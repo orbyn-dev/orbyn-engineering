@@ -30,8 +30,7 @@ export function useEngineOptions(): { options: EngineOption[]; name(id: string |
  * `profile-narrow`, `profile-none`; docs/execution-profiles-and-library.md, Part 1). Hidden entirely when the service has no profiles route. Built-ins
  * are listed first and are read-only: Duplicate makes an editable copy. A profile whose engine is not startable stays in the list with
  * its reason; Orbyn never swaps the engine. A profile is copied on apply, so deleting one never changes a thread or crew.
- * Planned, not drawn: Default profile and Make default (no default in the contract), and the count of threads that use a profile
- * before deleting it (no read gives it).
+ * Planned, not drawn: the count of crews that use a profile before deleting it (no read gives it).
  */
 export function ProfilesSettings() {
   const { list, error, settled, reload } = useProfiles();
@@ -49,9 +48,25 @@ export function ProfilesSettings() {
   const none = saved === 0 && starts.length > 0;
   const finish = (text: string) => { setOpen(null); setNotice(text); reload(); };
 
+  const toggleDefault = async (profile: Profile) => {
+    const clearing = profile.id === list.default_profile_id;
+    try {
+      await profilesApi().setDefault(clearing ? null : profile.id);
+      finish(clearing ? `Cleared ${plain(profile.name, 40)} as default.` : `Set ${plain(profile.name, 40)} as default.`);
+    } catch (failure) {
+      if (failure instanceof ApiFailure && failure.code === "not_found") {
+        setNotice("That profile is no longer in the list.");
+        reload();
+        return;
+      }
+      setNotice(failure instanceof ApiFailure ? plain(failure.message, 200) : "Couldn’t update the default profile.");
+    }
+  };
+
   const items = (profile: Profile): MenuItem[] => [
     ...(profile.builtin ? [] : [{ label: "Edit", onSelect: () => setOpen({ kind: "edit", profile }) }]),
     { label: "Duplicate", disabled: atLimit, title: atLimit ? `You have ${list.limit} saved profiles. Delete one to add another.` : undefined, onSelect: () => setOpen({ kind: "new", seed: { ...draftOf(profile), name: duplicateName(profile.name, profiles.map((one) => one.name)) } }) },
+    { label: profile.id === list.default_profile_id ? "Clear default" : "Make default", onSelect: () => void toggleDefault(profile) },
     ...(profile.builtin ? [] : [{ label: "Delete", destructive: true, separatorBefore: true, onSelect: () => setOpen({ kind: "delete", profile }) }]),
   ];
 
@@ -81,10 +96,12 @@ export function ProfilesSettings() {
         {profiles.map((profile) => {
           const state = availabilityText(profile.availability, name(profile.engine));
           const pill = availabilityPill(profile.availability);
+          const isDefault = profile.id === list.default_profile_id;
           return (
             <li className="prf-row" key={profile.id} data-usable={usable(profile) || undefined}>
               <div className="prf-main">
                 <span className="prf-name">{plain(profile.name, 60)}</span>
+                {isDefault ? <Pill>Default</Pill> : null}
                 {profile.builtin ? <Pill>Built-in</Pill> : null}
                 {pill ? <Pill tone="warn">{pill}</Pill> : null}
               </div>
@@ -99,7 +116,6 @@ export function ProfilesSettings() {
         })}
       </ul>
       )}
-      {none ? null : <p className="prf-planned"><Pill>Default profile · Planned</Pill></p>}
       <Presence>
         {menu ? <Menu x={menu.x} y={menu.y} origin="top left" label={`Profile ${plain(menu.profile.name, 40)}`} items={items(menu.profile)} onClose={() => setMenu(null)} /> : null}
       </Presence>
@@ -145,6 +161,9 @@ function DeleteProfile({ profile, onDone, onGone, onClose }: { profile: Profile;
         }
       }}
     >
+      {profile.active_threads > 0 ? (
+        <p>{profile.active_threads === 1 ? "Used by 1 active thread" : `Used by ${profile.active_threads} active threads`}</p>
+      ) : null}
       <p>Threads and crews that used it keep the choices they started with. This can’t be undone.</p>
     </ConfirmDialog>
   );

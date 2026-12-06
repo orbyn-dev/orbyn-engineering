@@ -8,7 +8,7 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use axum::routing::{get, post, put};
-use orbyn_contracts::{ApplyProfile, ProfileDraft, UpdateProfile};
+use orbyn_contracts::{ApplyProfile, ProfileDraft, SetDefaultProfile, UpdateProfile};
 
 use crate::http::{ApiJson, ApiResult, AppState};
 
@@ -16,13 +16,21 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/profiles", get(list).post(create))
         .route("/api/profiles/check", post(check))
+        .route("/api/profiles/default", put(set_default))
         .route("/api/profiles/{id}", get(one).patch(update).delete(remove))
         .route("/api/threads/{id}/profile", put(apply_thread))
 }
 
-/// A bare array: built-ins first.
+/// Built-ins first, then saved profiles, plus `limit` and `default_profile_id`.
 async fn list(State(state): State<AppState>) -> ApiResult<impl IntoResponse> {
     Ok(Json(state.core.list_profiles().await?))
+}
+
+async fn set_default(
+    State(state): State<AppState>,
+    ApiJson(body): ApiJson<SetDefaultProfile>,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(state.core.set_default_profile(&body).await?))
 }
 
 async fn one(

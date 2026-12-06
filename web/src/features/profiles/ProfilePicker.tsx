@@ -7,18 +7,35 @@ import { ConfirmDialog } from "../../ui/Dialog";
 import { Menu, type MenuItem } from "../../ui/Menu";
 import { Presence } from "../../ui/Presence";
 import { profilesApi, useProfiles, useProfilesOffered } from "./api";
-import type { ProfileGrant, Profile } from "./contract";
+import type { Profile, ProfileApplication, ProfileGrant } from "./contract";
 import { useEngineOptions } from "./ProfilesSettings";
 import { availabilityText, grantsFromFailure, grantsOf, grantText, plain, profileLine, usable } from "./model";
 import "./profiles.css";
 
-/** What a thread last got from a profile, kept for this session only: the contract has no read for it. */
-interface Application { id?: string; name: string; model: string | undefined; mode: string | undefined; engine: string | undefined }
-const applied = new Map<string, Application>();
+/** What a thread last got from a profile in this session, overriding before `refreshThread` lands or when tests pass a stub thread. */
+type LocalApplication =
+  | {
+      kind: "applied";
+      baseline: ProfileApplication | null;
+      application: ProfileApplication;
+      model: string | undefined;
+      mode: string | undefined;
+      synced: boolean;
+    }
+  | {
+      kind: "cleared";
+      baseline: ProfileApplication;
+    };
+const applied = new Map<string, LocalApplication>();
 const appliedListeners = new Set<() => void>();
 const notifyApplied = () => { for (const listener of appliedListeners) listener(); };
 /** For tests and a swapped client: the chip forgets what it last applied. */
 export const forgetApplications = (): void => { applied.clear(); notifyApplied(); };
+
+function sameApplication(a: ProfileApplication | null, b: ProfileApplication | null): boolean {
+  if (a === null || b === null) return a === b;
+  return a.profile_id === b.profile_id && a.applied_at === b.applied_at && a.revision === b.revision;
+}
 
 const FAILURE_TEXT = new Map<string, string>([
   ["revision_conflict", "That profile changed. Open the menu again to see what it sets now."],
@@ -71,16 +88,24 @@ export function profileMenuItems({
       onSelect: () => onSelect(profile),
     };
   });
-  if (!includeNoProfile) return profileItems;
-  return [
-    {
-      label: "No profile",
-      selected: activeId === undefined && activeName === undefined,
-      leadCheck: true,
-      onSelect: onClear,
-    },
-    ...profileItems,
-  ];
+  if (includeNoProfile) {
+    return [
+      {
+        label: "No profile",
+        selected: activeId === undefined && activeName === undefined,
+        leadCheck: true,
+        onSelect: onClear,
+      },
+      ...profileItems,
+    ];
+  }
+  if ((activeId !== undefined || activeName !== undefined) && onClear) {
+    return [
+      ...profileItems,
+      { label: "Clear profile", separatorBefore: true, leadCheck: true, onSelect: onClear },
+    ];
+  }
+  return profileItems;
 }
 
 export interface ThreadProfilePicker {
@@ -89,6 +114,31 @@ export interface ThreadProfilePicker {
   busy: boolean;
   items(options?: { includeNoProfile?: boolean }): MenuItem[];
   confirmDialog: ReactNode;
+}
+
+function resolveCurrent(thread: Thread): { application: ProfileApplication | null; edited: boolean } {
+  const local = applied.get(thread.id);
+  const server = thread.profile_application ?? null;
+  if (!local) {
+    return { application: server, edited: server?.customized ?? false };
+  }
+  if (local.kind === "cleared") {
+    // Mask only the baseline application that was cleared; any newer server application wins.
+    if (sameApplication(server, local.baseline)) {
+      return { application: null, edited: false };
+    }
+    return { application: server, edited: server?.customized ?? false };
+  }
+  if (local.synced) {
+    if (!sameApplication(server, local.application)) {
+      return { application: server, edited: server?.customized ?? false };
+    }
+  } else if (server && !sameApplication(server, local.application) && !sameApplication(server, local.baseline)) {
+    return { application: server, edited: server.customized };
+  }
+  const active = server && sameApplication(server, local.application) ? server : local.application;
+  const diverged = thread.model !== local.model || thread.lifecycle?.permission_mode !== local.mode;
+  return { application: active, edited: active.customized || diverged };
 }
 
 /**
@@ -118,10 +168,32 @@ export function useProfilePicker({
     appliedListeners.add(listener);
     return () => { appliedListeners.delete(listener); };
   }, []);
+  const serverApplication = thread.profile_application ?? null;
 
-  const mine = applied.get(thread.id);
-  const edited = mine !== undefined && (thread.model !== mine.model || thread.lifecycle?.permission_mode !== mine.mode);
-  const chip = mine ? (edited ? `${plain(mine.name, 24)}, edited` : plain(mine.name, 24)) : "No profile";
+  useEffect(() => {
+    const local = applied.get(thread.id);
+    if (!local) return;
+    if (local.kind === "cleared") {
+      if (!sameApplication(serverApplication, local.baseline)) {
+        applied.delete(thread.id);
+      }
+      return;
+    }
+    if (sameApplication(serverApplication, local.application)) {
+      if (!local.synced) local.synced = true;
+    } else if (local.synced || (serverApplication !== null && !sameApplication(serverApplication, local.baseline))) {
+      applied.delete(thread.id);
+    }
+  }, [thread.id, serverApplication]);
+
+  const profiles = list?.profiles ?? [];
+  const { application, edited } = resolveCurrent(thread);
+  const exists = application !== null && profiles.some((profile) => profile.id === application.profile_id);
+  const chip = !application
+    ? "No profile"
+    : !exists
+      ? (edited ? `${plain(application.name, 24)} (removed), edited` : `${plain(application.name, 24)} (removed)`)
+      : (edited ? `${plain(application.name, 24)}, edited` : plain(application.name, 24));
 
   const apply = async (profile: Profile, ack: ProfileGrant[]) => {
     if (pending.current) return;
@@ -129,12 +201,27 @@ export function useProfilePicker({
     setBusy(true);
     onError(null);
     try {
+      const baseline = thread.profile_application ?? null;
       const answer = await profilesApi().applyToThread(thread.id, { profile_id: profile.id, seen_revision: profile.revision, ...(ack.length > 0 ? { ack_grants: ack } : {}) });
-      applied.set(thread.id, { id: profile.id, name: profile.name, model: answer.applied.model, mode: answer.applied.permission_mode, engine: answer.applied.engine });
+      if (answer.application) {
+        applied.set(thread.id, { kind: "applied", baseline, application: answer.application, model: answer.applied.model, mode: answer.applied.permission_mode, synced: false });
+      }
       await refreshThread(thread.id);
       // The thread now carries the values the service set; the chip compares against them.
       const fresh = useWorkspace.getState().threads[thread.id];
-      applied.set(thread.id, { id: profile.id, name: profile.name, model: fresh?.model ?? answer.applied.model, mode: fresh?.lifecycle?.permission_mode ?? answer.applied.permission_mode, engine: answer.applied.engine });
+      const nextApplication = fresh?.profile_application ?? answer.application;
+      if (nextApplication) {
+        applied.set(thread.id, {
+          kind: "applied",
+          baseline,
+          application: nextApplication,
+          model: fresh?.model ?? answer.applied.model,
+          mode: fresh?.lifecycle?.permission_mode ?? answer.applied.permission_mode,
+          synced: sameApplication(thread.profile_application ?? null, nextApplication),
+        });
+      } else {
+        applied.delete(thread.id);
+      }
       notifyApplied();
     } catch (error) {
       if (error instanceof ApiFailure && error.code === "confirm_required" && ack.length === 0) {
@@ -154,18 +241,22 @@ export function useProfilePicker({
   };
 
   const clear = async () => {
-    if (!mine || pending.current) return;
+    if (!application || pending.current) return;
     pending.current = true;
     setBusy(true);
     onError(null);
     try {
       await profilesApi().applyToThread(thread.id, { profile_id: null });
-      applied.delete(thread.id);
+      if (thread.profile_application) {
+        applied.set(thread.id, { kind: "cleared", baseline: thread.profile_application });
+      } else {
+        applied.delete(thread.id);
+      }
+      await refreshThread(thread.id);
       notifyApplied();
     } catch (error) {
       if (error instanceof ApiFailure) {
-        const known = FAILURE_TEXT.get(error.code);
-        onError(`Couldn’t clear the profile. ${known ?? plain(error.message, 200)}`);
+        onError(`Couldn’t clear the profile. ${FAILURE_TEXT.get(error.code) ?? plain(error.message, 200)}`);
       } else {
         onError("Couldn’t clear the profile. Something went wrong.");
       }
@@ -204,8 +295,8 @@ export function useProfilePicker({
       list
         ? profileMenuItems({
             profiles: list.profiles,
-            activeId: mine?.id,
-            activeName: mine?.name,
+            activeId: application?.profile_id,
+            activeName: application?.name,
             engineName,
             includeNoProfile: options?.includeNoProfile,
             onClear: () => void clear(),
@@ -222,7 +313,7 @@ export function useProfilePicker({
  * model and permission mode once; the picks beside it then show the result. A profile that grants full access or Autopilot Full asks
  * for one confirm that lists the grants, every time. A profile whose engine is not startable is disabled with its reason: Orbyn
  * never falls back to another engine. The chip reads "Name, edited" once the thread's model or permission mode differs from what
- * the profile set. Planned: the chip after a reload (no read gives the thread's profile).
+ * the profile set, or "Name (removed)" if the profile has been deleted.
  */
 export function ProfilePicker(props: { thread: Thread; disabled: boolean; onError(message: string | null): void; picker?: ThreadProfilePicker }) {
   return props.picker ? <PickerButton picker={props.picker} disabled={props.disabled} /> : <StandalonePicker {...props} />;

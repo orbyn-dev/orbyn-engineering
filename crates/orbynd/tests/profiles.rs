@@ -63,10 +63,38 @@ async fn a_built_in_applies_to_a_thread_with_no_acknowledgement() {
     assert_eq!(body["application"]["name"], "Careful");
     assert_eq!(body["application"]["customized"], false);
     assert_eq!(applied_rows(&service, &thread).await, 1);
-    // Clearing forgets the chip: the answer carries a null application.
+    // GET /api/threads/{id} and GET /api/threads hydrate profile_application, and GET /api/profiles reflects active_threads.
+    let thread_json = service.json(&format!("/api/threads/{thread}")).await;
+    assert_eq!(
+        thread_json["profile_application"]["profile_id"],
+        "builtin:careful"
+    );
+    assert_eq!(thread_json["profile_application"]["customized"], false);
+    let threads_json = service.json("/api/threads").await;
+    let listed_thread = threads_json
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["id"] == thread)
+        .unwrap();
+    assert_eq!(
+        listed_thread["profile_application"]["profile_id"],
+        "builtin:careful"
+    );
+    let profiles_json = service.json("/api/profiles").await;
+    let careful = profiles_json["profiles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["id"] == "builtin:careful")
+        .unwrap();
+    assert_eq!(careful["active_threads"], 1);
+    // Clearing forgets the chip: the answer carries a null application, and GET /api/threads/{id} omits it.
     let (status, body) = put(&service, &path, json!({ "profile_id": null })).await;
     assert_eq!(status, 200, "{body}");
     assert!(body["application"].is_null(), "{body}");
+    let after_clear = service.json(&format!("/api/threads/{thread}")).await;
+    assert!(after_clear.get("profile_application").is_none());
     service.stop().await;
 }
 

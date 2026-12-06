@@ -155,3 +155,61 @@ it("profile-picker-composer: reads Name, edited once the thread's model differs 
   view.rerender(<ProfilePicker thread={thread({ model: "claude-haiku" })} disabled={false} onError={vi.fn()} />);
   expect(screen.getByRole("button", { name: /^Profile:/ })).toHaveTextContent("Careful, edited");
 });
+
+it("profile-picker-composer: restores the chip across reload from thread.profile_application, handles deleted profiles, and clears on Clear profile", async () => {
+  const mock = createProfilesMock();
+  setProfilesApi(mock);
+  const user = userEvent.setup();
+  const persisted = thread({
+    profile_application: {
+      profile_id: "builtin:fast",
+      name: "Fast",
+      revision: 1,
+      customized: false,
+      applied_at: "2026-11-22T00:00:00Z",
+    },
+  });
+  const view = render(<ProfilePicker thread={persisted} disabled={false} onError={vi.fn()} />);
+  const trigger = await screen.findByRole("button", { name: /^Profile:/ });
+  expect(trigger).toHaveTextContent("Fast");
+  await user.click(trigger);
+  expect(await screen.findByRole("menuitem", { name: /^Fast/ })).toHaveAttribute("aria-current", "true");
+
+  await user.click(screen.getByRole("menuitem", { name: "Clear profile" }));
+  await waitFor(() => expect(mock.writes).toEqual(["apply:thread:t1:null"]));
+  await waitFor(() => expect(screen.getByRole("button", { name: /^Profile:/ })).toHaveTextContent("No profile"));
+
+  view.rerender(
+    <ProfilePicker
+      thread={thread({
+        profile_application: {
+          profile_id: "deleted-id",
+          name: "Old custom",
+          revision: 2,
+          customized: false,
+          applied_at: "2026-11-22T00:00:00Z",
+        },
+      })}
+      disabled={false}
+      onError={vi.fn()}
+    />,
+  );
+  expect(screen.getByRole("button", { name: /^Profile:/ })).toHaveTextContent("Old custom (removed)");
+
+  view.rerender(
+    <ProfilePicker
+      thread={thread({
+        profile_application: {
+          profile_id: "builtin:careful",
+          name: "Careful",
+          revision: 1,
+          customized: true,
+          applied_at: "2026-11-22T00:00:00Z",
+        },
+      })}
+      disabled={false}
+      onError={vi.fn()}
+    />,
+  );
+  expect(screen.getByRole("button", { name: /^Profile:/ })).toHaveTextContent("Careful, edited");
+});

@@ -36,8 +36,8 @@ it("draws nothing, and no error, when the profiles route answers 404", async () 
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
-// Planned, not drawn in ProfilesSettings.tsx: Default profile badge, Make default menu item, and thread/crew usage count on delete.
-it("profile-list: lists the built-ins first, each as read-only, then saved profiles with preset lines, Add profile, and the Planned boundary", async () => {
+// Planned, not drawn in ProfilesSettings.tsx: crew usage count on delete.
+it("profile-list: lists the built-ins first, each as read-only, then saved profiles with preset lines and Add profile", async () => {
   setProfilesApi(createProfilesMock());
   render(<ProfilesSettings />);
   expect(await screen.findByRole("heading", { name: "Execution profiles" })).toBeVisible();
@@ -49,22 +49,49 @@ it("profile-list: lists the built-ins first, each as read-only, then saved profi
   expect(within(rows[0]!).getByText("Keep the thread’s engine · Builder · Supervised · Autopilot Off")).toBeVisible();
   expect(within(rows[4]!).getByText("Engine not found")).toBeVisible();
   expect(within(rows[4]!).getByText(/Codex is not installed\./)).toBeVisible();
-  expect(screen.getByText("Default profile · Planned")).toBeVisible();
+  expect(screen.queryByText(/Default profile · Planned/)).toBeNull();
   expect(screen.queryByText(/read.only mode/i)).toBeNull();
 });
 
-it("profile-list: offers Edit and Delete only on a saved profile, and only Duplicate on a built-in", async () => {
+it("profile-list: offers Make default and Clear default on both built-in and saved profiles, and renders Default pill", async () => {
+  const mock = createProfilesMock({ defaultProfileId: "builtin:fast" });
+  setProfilesApi(mock);
+  render(<ProfilesSettings />);
+  const user = userEvent.setup();
+  const list = await screen.findByRole("list", { name: "Profiles" });
+  const rows = within(list).getAllByRole("listitem");
+  expect(within(rows[1]!).getByText("Default")).toBeVisible();
+  expect(within(rows[0]!).queryByText("Default")).toBeNull();
+
+  await menuOf(user, "Night shift", "Make default");
+  await waitFor(() => expect(mock.writes).toContain("default:01j0000000000000000000a001"));
+  await waitFor(() => {
+    const updatedRows = within(screen.getByRole("list", { name: "Profiles" })).getAllByRole("listitem");
+    expect(within(updatedRows[3]!).getByText("Default")).toBeVisible();
+    expect(within(updatedRows[1]!).queryByText("Default")).toBeNull();
+  });
+
+  await menuOf(user, "Night shift", "Clear default");
+  await waitFor(() => expect(mock.writes).toContain("default:"));
+  await waitFor(() => {
+    expect(within(screen.getByRole("list", { name: "Profiles" })).queryByText("Default")).toBeNull();
+  });
+});
+
+it("profile-list: offers Edit and Delete only on a saved profile, and Duplicate and Make default on built-in and saved", async () => {
   setProfilesApi(createProfilesMock());
   render(<ProfilesSettings />);
   const user = userEvent.setup();
   await user.click(await screen.findByRole("button", { name: "Actions for Careful" }));
   expect(await screen.findByRole("menuitem", { name: "Duplicate" })).toBeVisible();
+  expect(screen.getByRole("menuitem", { name: "Make default" })).toBeVisible();
   expect(screen.queryByRole("menuitem", { name: "Edit" })).toBeNull();
   expect(screen.queryByRole("menuitem", { name: "Delete" })).toBeNull();
   await user.keyboard("{Escape}");
   await user.click(await screen.findByRole("button", { name: "Actions for Night shift" }));
   expect(await screen.findByRole("menuitem", { name: "Edit" })).toBeVisible();
   expect(screen.getByRole("menuitem", { name: "Duplicate" })).toBeVisible();
+  expect(screen.getByRole("menuitem", { name: "Make default" })).toBeVisible();
   expect(screen.getByRole("menuitem", { name: "Delete" })).toBeVisible();
 });
 
@@ -216,6 +243,23 @@ it("profile-in-use: deletes a saved profile after one confirm, with Cancel focus
   await user.click(del);
   await waitFor(() => expect(mock.writes).toEqual(["remove:01j0000000000000000000a001"]));
   await waitFor(() => expect(screen.queryByText("Night shift")).toBeNull());
+});
+
+it("profile-in-use: shows active_threads usage count inside the Delete confirmation dialog when active_threads > 0", async () => {
+  const fixtures = profileFixtures().map((p) => (p.name === "Night shift" ? { ...p, active_threads: 1 } : p.name === "Hands off" ? { ...p, active_threads: 3 } : p));
+  const mock = createProfilesMock({ profiles: fixtures });
+  setProfilesApi(mock);
+  render(<ProfilesSettings />);
+  const user = userEvent.setup();
+  await menuOf(user, "Night shift", "Delete");
+  let dialog = await screen.findByRole("dialog", { name: "Delete Night shift?" });
+  expect(within(dialog).getByText("Used by 1 active thread")).toBeVisible();
+  expect(within(dialog).getByText("Threads and crews that used it keep the choices they started with. This can’t be undone.")).toBeVisible();
+  await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+
+  await menuOf(user, "Hands off", "Delete");
+  dialog = await screen.findByRole("dialog", { name: "Delete Hands off?" });
+  expect(within(dialog).getByText("Used by 3 active threads")).toBeVisible();
 });
 
 it("profile-in-use: treats a profile that is already gone as done, with the list read again", async () => {

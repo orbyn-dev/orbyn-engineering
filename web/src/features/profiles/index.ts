@@ -2,5 +2,5 @@
 export { ProfilesSettings } from "./ProfilesSettings";
 export { ProfilePicker, forgetApplications, profileMenuItems, useProfilePicker, type ProfileMenuItemsOptions, type ThreadProfilePicker } from "./ProfilePicker";
 export { profilesApi, setProfilesApi, useProfiles, useProfilesOffered } from "./api";
-export { grantsFromFailure, plain, profileLine } from "./model";
-export type { ApplyProfileAnswer, ApplyBody, Profile, ProfileDraft, ProfilesApi } from "./contract";
+export { grantsFromFailure, grantsOf, grantText, plain, profileLine, usable } from "./model";
+export type { ApplyProfileAnswer, ApplyBody, Profile, ProfileDraft, ProfileGrant, ProfilesApi } from "./contract";

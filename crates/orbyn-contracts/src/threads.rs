@@ -5,7 +5,7 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use ts_rs::TS;
 
-use crate::{AutoSettleChoice, Run, RunState, Worktree};
+use crate::{AutoSettleChoice, ProfileApplication, Run, RunState, Worktree};
 
 wire! {
 pub struct Thread {
@@ -57,6 +57,10 @@ pub struct Thread {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub imported_at: Option<String>,
+    /// Last execution profile applied to this thread, if any and not cleared.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub profile_application: Option<ProfileApplication>,
 }
 }
 
