@@ -27,6 +27,7 @@ mod options;
 mod outcome;
 mod pi_delta;
 mod pi_extension;
+mod pi_session;
 mod pool;
 mod process;
 mod run;

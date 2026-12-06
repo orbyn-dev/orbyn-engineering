@@ -385,7 +385,7 @@ async fn fork_thread(
 ) -> ApiResult<impl IntoResponse> {
     Ok((
         StatusCode::CREATED,
-        Json(state.core.fork_thread(&id, &body, LOCAL_USER)?),
+        Json(state.core.fork_thread(&id, &body, LOCAL_USER).await?),
     ))
 }
 
