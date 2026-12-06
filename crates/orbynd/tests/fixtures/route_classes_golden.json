@@ -371,6 +371,7 @@
     ["POST","/api/crew/lessons/{id}/enable","person"],
     ["POST","/api/crew/lessons/{id}/promote","person"],
     ["POST","/api/crew/lessons/{id}/undo","person"],
+    ["POST","/api/crew/needs-you/answer","person"],
     ["POST","/api/crew/needs-you/dismiss","local"],
     ["POST","/api/crew/needs-you/notify","local"],
     ["POST","/api/crew/profile/apply","person"],

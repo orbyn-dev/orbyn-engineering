@@ -295,6 +295,8 @@ impl Core {
                 question_hidden: false,
                 checks_undecided: None,
                 thread_id: None,
+                question_id: None,
+                worker_role: None,
                 code: None,
                 free_bytes: None,
                 floor_gb: None,
@@ -349,6 +351,8 @@ impl Core {
                 question_hidden: hidden,
                 checks_undecided: None,
                 thread_id: Some(wait.worker_thread_id),
+                question_id: None,
+                worker_role: None,
                 code: None,
                 free_bytes: None,
                 floor_gb: None,
@@ -426,6 +430,8 @@ impl Core {
                     thread_id: place
                         .lead_thread_id
                         .filter(|_| kind == wire::NeedsYouKind::TaskNeedsPerson),
+                    question_id: None,
+                    worker_role: None,
                     code: None,
                     free_bytes: None,
                     floor_gb: None,
@@ -465,6 +471,8 @@ impl Core {
                 question_hidden: false,
                 checks_undecided: None,
                 thread_id: None,
+                question_id: None,
+                worker_role: None,
                 code: None,
                 free_bytes: None,
                 floor_gb: None,
@@ -502,6 +510,8 @@ impl Core {
                     question_hidden: false,
                     checks_undecided: None,
                     thread_id: None,
+                    question_id: None,
+                    worker_role: None,
                     code: None,
                     free_bytes: None,
                     floor_gb: None,
@@ -542,12 +552,100 @@ impl Core {
                     question_hidden: false,
                     checks_undecided: None,
                     thread_id: None,
+                    question_id: None,
+                    worker_role: None,
                     code: None,
                     free_bytes: None,
                     floor_gb: None,
                 });
             }
         }
+
+        // A crew worker's open `crew_ask` (or bus) question addressed to the lead/person, read directly from `crew_messages`
+        // where no `answer` message replies to it yet and its task is not final. Surfacing this after task-level blockers
+        // (`CouldNotStop`, `AskUserQuestion`, `CouldNotStart`, `ManualCheck`, `UNDECIDED_CHECKS`, merge waits) ensures an older
+        // unanswered `crew_ask` never masks a task's blocking wait or Board card, while still surfacing every open question on
+        // active non-blocking tasks so the person can reply inline and wake any paused `crew_ask` call.
+        let mut bus_question_tasks = BTreeSet::new();
+        let mut seen_questions = BTreeSet::new();
+        for wait in self
+            .store
+            .crew_bus_questions(scope.crew(), scope.project())?
+        {
+            if !scope.keeps(wait.project_id.as_deref(), &wait.task.crew_id)
+                || seen.contains(&wait.task.id)
+                || !seen_questions.insert(wait.message.id.as_str().to_owned())
+            {
+                continue;
+            }
+            bus_question_tasks.insert(wait.task.id.clone());
+            let kind = wire::NeedsYouKind::TaskNeedsPerson;
+            let asked = wait.message.body.as_str();
+            let name =
+                self.needs_you_title(&person, &mut scrubs, &wait.task.id, &wait.task.crew_id)?;
+            let scrub = match scrubs.entry(wait.task.crew_id.clone()) {
+                Entry::Occupied(entry) => entry.into_mut(),
+                Entry::Vacant(entry) => {
+                    entry.insert(Scrub::of_crew(self, &person, &wait.task.crew_id)?)
+                }
+            };
+            // The scan decides for the whole text: when it hides a secret neither the question nor the reason is given.
+            let (question, hidden) = scrub.marked(asked, QUESTION_MAX);
+            let (reason, question) = if hidden {
+                (None, None)
+            } else {
+                (line(scrub.text(asked, REASON_MAX)), line(question))
+            };
+            let raw_role = wait
+                .member
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty() && !s.starts_with("sha256:"))
+                .or_else(|| {
+                    wait.message
+                        .author
+                        .member
+                        .as_ref()
+                        .map(|m| m.as_str().trim())
+                        .filter(|s| !s.is_empty() && !s.starts_with("sha256:"))
+                })
+                .or_else(|| {
+                    wait.brief_kind
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                })
+                .map(str::to_owned)
+                .unwrap_or_else(|| wire_name(&wait.message.author.role));
+            let worker_role = line(scrub.text(&raw_role, 60));
+            let thread_id = wait
+                .lead_thread_id
+                .filter(|id| !id.trim().is_empty())
+                .or_else(|| wait.worker_thread_id.filter(|id| !id.trim().is_empty()));
+            items.push(wire::NeedsYouItem {
+                id: wait.task.id.clone(),
+                kind,
+                project_id: wait.project_id,
+                crew_id: Some(wait.task.crew_id),
+                since: wait.message.created_at.as_str().to_owned(),
+                dismissible: dismissible(kind),
+                reason,
+                name,
+                engine: None,
+                model: None,
+                task_kind: None,
+                question,
+                question_hidden: hidden,
+                checks_undecided: None,
+                thread_id,
+                question_id: Some(wait.message.id.as_str().to_owned()),
+                worker_role,
+                code: None,
+                free_bytes: None,
+                floor_gb: None,
+            });
+        }
+        seen.extend(bus_question_tasks);
 
         for review in self
             .store
@@ -580,6 +678,8 @@ impl Core {
                 question_hidden: false,
                 checks_undecided: None,
                 thread_id: None,
+                question_id: None,
+                worker_role: None,
                 code: None,
                 free_bytes: None,
                 floor_gb: None,
@@ -638,6 +738,8 @@ impl Core {
                 question_hidden: false,
                 checks_undecided: None,
                 thread_id: None,
+                question_id: None,
+                worker_role: None,
                 code: None,
                 free_bytes: None,
                 floor_gb: None,
@@ -674,6 +776,8 @@ impl Core {
                 question_hidden: false,
                 checks_undecided: None,
                 thread_id: None,
+                question_id: None,
+                worker_role: None,
                 code: None,
                 free_bytes: None,
                 floor_gb: None,
@@ -704,6 +808,8 @@ impl Core {
                 question_hidden: false,
                 checks_undecided: None,
                 thread_id: None,
+                question_id: None,
+                worker_role: None,
                 code: None,
                 free_bytes: None,
                 floor_gb: None,
@@ -752,6 +858,8 @@ impl Core {
                             question_hidden: false,
                             checks_undecided: None,
                             thread_id: None,
+                            question_id: None,
+                            worker_role: None,
                             code: Some("disk_low".to_owned()),
                             free_bytes: Some(free),
                             floor_gb: Some(floor_gb),
@@ -785,6 +893,7 @@ impl Core {
                 .unwrap_or(i64::MIN)
                 .cmp(&parse_time(&a.since).unwrap_or(i64::MIN));
             at.then_with(|| a.id.cmp(&b.id))
+                .then_with(|| a.question_id.cmp(&b.question_id))
         });
         Ok(items)
     }

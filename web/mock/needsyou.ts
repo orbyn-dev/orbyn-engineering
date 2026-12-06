@@ -30,6 +30,8 @@ import type { BackgroundCrew } from "../src/generated/BackgroundCrew.ts";
 import type { BackgroundCrewList } from "../src/generated/BackgroundCrewList.ts";
 import type { BackgroundRun } from "../src/generated/BackgroundRun.ts";
 import type { BackgroundRunList } from "../src/generated/BackgroundRunList.ts";
+import type { NeedsYouAnswerBody } from "../src/generated/NeedsYouAnswerBody.ts";
+import type { NeedsYouAnswered } from "../src/generated/NeedsYouAnswered.ts";
 import type { NeedsYouDismissBody } from "../src/generated/NeedsYouDismissBody.ts";
 import type { NeedsYouItem } from "../src/generated/NeedsYouItem.ts";
 import type { NeedsYouRef } from "../src/generated/NeedsYouRef.ts";
@@ -352,6 +354,21 @@ const inboxQuestionRows = (): NeedsYouItem[] => [
   question("task-q-no-thread", "Render markup as text", "Is <b>x</b> shown as text?", "2026-11-07T14:03:00Z"),
 ];
 
+/** `crew-inbox-crew-ask`: an open `crew_ask` worker question waiting on the lead/person with `question_id` and `worker_role`. */
+const crewAskQuestionRows = (): NeedsYouItem[] => [
+  notifyItem({
+    id: "task-crew-ask",
+    kind: "task_needs_person",
+    since: "2026-11-07T14:04:00Z",
+    name: "Tighten the redirect allow-list",
+    reason: "Which redirect allow-list should the callback accept?",
+    question: "Which redirect allow-list should the callback accept?",
+    thread_id: "t-crew-ask-lead",
+    question_id: "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+    worker_role: "worker-3cda9f10",
+  }),
+];
+
 /** The items of each KC10 scenario, before the notify write marks any of them told. */
 function notifyRows(scenario: string): NeedsYouItem[] {
   if (scenario === "crew-notify-one") {
@@ -463,12 +480,13 @@ const liveLowDiskRows = (): NeedsYouItem[] => [
 
 /** The scenarios in which nothing waits in any of this mock's reads. */
 const emptyScenario = (scenario: string): boolean =>
-  scenario === "crew-empty" || scenario === "crew-inbox-question" || scenario === "crew-low-disk-live" || scenario.startsWith("crew-background-watch") || scenario.startsWith("crew-could-not-stop") || scenario.startsWith("crew-worker-stopped-twice") || scenario.startsWith("crew-manual-check") || scenario === "crew-merge-gate-waiting" || scenario === "crew-merge-waiting" || scenario === "crew-merge-waiting-broken";
+  scenario === "crew-empty" || scenario === "crew-inbox-question" || scenario === "crew-inbox-crew-ask" || scenario === "crew-low-disk-live" || scenario.startsWith("crew-background-watch") || scenario.startsWith("crew-could-not-stop") || scenario.startsWith("crew-worker-stopped-twice") || scenario.startsWith("crew-manual-check") || scenario === "crew-merge-gate-waiting" || scenario === "crew-merge-waiting" || scenario === "crew-merge-waiting-broken";
 
 /** The Needs you mock of one API instance: the tellings it has already answered live no longer than the instance. */
 export function createNeedsYouMock() {
   const announced = new Set<string>();
   const dismissed = new Set<string>();
+  const answeredQuestions = new Set<string>();
   /** The merges answered (Looks good, a comment, a revert): the Review queue no longer lists them, as the service's does not. */
   const answered = new Set<string>();
   /** The merges reverted here: the Review queue keeps them, below the pending ones, as the service's does. */
@@ -479,6 +497,7 @@ export function createNeedsYouMock() {
   function itemsOf(scenario: string): NeedsYouItem[] {
     if (scenario.startsWith("crew-notify-")) return notifyRows(scenario);
     if (scenario === "crew-inbox-question") return inboxQuestionRows();
+    if (scenario === "crew-inbox-crew-ask") return crewAskQuestionRows();
     if (scenario === "crew-could-not-start-disk") return couldNotStartRows(true);
     if (scenario.startsWith("crew-could-not-start")) return couldNotStartRows();
     if (scenario === "crew-low-disk-live") return liveLowDiskRows();
@@ -528,6 +547,24 @@ export function createNeedsYouMock() {
       return { status: 200, body: { dismissed: true } };
     }
 
+    if (path === "/api/crew/needs-you/answer") {
+      if (method !== "POST") return null;
+      if (scenario === "crew-notify-missing") return { status: 404, body: { code: "not_found", message: "route" } };
+      const { question_id, answer } = (body ?? {}) as Partial<NeedsYouAnswerBody>;
+      const trimmed = typeof answer === "string" ? answer.trim() : "";
+      if (typeof question_id !== "string" || trimmed.length === 0 || trimmed.length > 4000) {
+        return { status: 400, body: { code: "invalid_input", message: "answer must be 1 to 4000 characters" } };
+      }
+      const item = itemsOf(scenario).find((one) => one.question_id === question_id && !answeredQuestions.has(question_id));
+      if (!item) return { status: 404, body: { code: "not_found", message: `crew question ${question_id}` } };
+      answeredQuestions.add(question_id);
+      const reply: NeedsYouAnswered = {
+        message_id: "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+        delivery: "live",
+      };
+      return { status: 200, body: reply };
+    }
+
     const review = /^\/api\/crew\/autopilot\/review\/([^/]+)\/(looks-good|comment|comment-preview|revert|revert-check)$/.exec(path);
     if (review) {
       const [, task = "", route = ""] = review;
@@ -572,7 +609,7 @@ export function createNeedsYouMock() {
     if (method !== "GET") return null;
     if (path === "/api/crew/needs-you") {
       if (scenario === "crew-notify-missing") return { status: 404, body: { code: "not_found", message: "route" } };
-      const items = itemsOf(scenario).filter((one) => !dismissed.has(keyOf(one)));
+      const items = itemsOf(scenario).filter((one) => !dismissed.has(keyOf(one)) && !(one.question_id && answeredQuestions.has(one.question_id)));
       return { status: 200, body: { items, count: items.length } };
     }
     const empty = emptyScenario(scenario);
@@ -603,5 +640,5 @@ export function createNeedsYouMock() {
 
   /** Whether this instance has dismissed the item, so the board mock moves its card out of Needs you as the service's board does. */
   const isDismissed = (kind: NeedsYouRef["kind"], id: string): boolean => dismissed.has(keyOf({ kind, id }));
-  return { handle, isDismissed, reset: () => { announced.clear(); dismissed.clear(); answered.clear(); reverted.clear(); } };
+  return { handle, isDismissed, reset: () => { announced.clear(); dismissed.clear(); answeredQuestions.clear(); answered.clear(); reverted.clear(); } };
 }
