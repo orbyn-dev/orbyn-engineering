@@ -25,6 +25,6 @@ reviewer_precision?: Array<AutopilotReviewerPrecision>,
  */
 solo_baseline?: AutopilotSoloBaseline | null, 
 /**
- * The circuit breaker lowers an area from Full to On, and the merge gate reads it (slice 4j). Earning a higher mode is not built.
+ * The circuit breaker lowers an area from Full to On, and the merge gate reads it (slice 4j). Areas start on On and earn Full after clean merges.
  */
 autonomy_by_area: boolean, truncated: boolean, };

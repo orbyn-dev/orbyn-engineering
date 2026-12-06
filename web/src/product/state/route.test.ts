@@ -46,6 +46,8 @@ describe("routes", () => {
     { name: "crew", tab: "review", view: "digest" },
     { name: "crew", tab: "review", view: "dashboard" },
     { name: "crew", tab: "review", view: "dashboard", repo: "p/app" },
+    { name: "crew", tab: "review", view: "dashboard", days: 30 },
+    { name: "crew", tab: "review", view: "dashboard", repo: "p/app", days: 90 },
     { name: "settings", section: "crew", crewPage: "escapes" },
     { name: "settings", section: "crew", crewPage: "escapes", repo: "p/app" },
     { name: "settings", section: "crew", crewPage: "possible", repo: "p/app" },
@@ -87,7 +89,12 @@ describe("routes", () => {
     expect(routeHref({ name: "crew", tab: "review" })).toBe("#/crew/review");
     expect(routeHref({ name: "crew", tab: "review", view: "dashboard" })).toBe("#/crew/review/dashboard");
     expect(routeHref({ name: "crew", tab: "review", view: "dashboard", repo: "p/app" })).toBe("#/crew/review/dashboard?repo=p%2Fapp");
+    expect(routeHref({ name: "crew", tab: "review", view: "dashboard", repo: "p/app", days: 30 })).toBe("#/crew/review/dashboard?repo=p%2Fapp&days=30");
+    expect(routeHref({ name: "crew", tab: "review", view: "dashboard", days: 90 })).toBe("#/crew/review/dashboard?days=90");
+    expect(parseRoute("#/crew/review/dashboard?repo=p%2Fapp&days=30")).toEqual({ name: "crew", tab: "review", view: "dashboard", repo: "p/app", days: 30 });
+    expect(parseRoute("#/crew/review/dashboard?repo=p%2Fapp&days=45")).toEqual({ name: "crew", tab: "review", view: "dashboard", repo: "p/app" });
     expect(parseRoute("#/crew/review/dashboard?repo=p%2Fapp")).toEqual({ name: "crew", tab: "review", view: "dashboard", repo: "p/app" });
+    expect(parseRoute("#/settings/crew/dashboard?repo=p%2Fapp&days=90")).toEqual({ name: "crew", tab: "review", view: "dashboard", repo: "p/app", days: 90 });
     expect(parseRoute("#/crew/review/dashboard")).toEqual({ name: "crew", tab: "review", view: "dashboard" });
     expect(parseRoute("#/crew/review")).toEqual({ name: "crew", tab: "review" });
     // The Merge queue and the Digest are the tab's other two built sub-views.

@@ -12,7 +12,7 @@ PR says so. Row: G18 in [parity](parity.md).
 | --- | --- | --- |
 | Merges in the window, reverts, revert rate (a rate from 10 merges) | `GET /api/crew/trust?project=` | Live. Window is the service's own, 60 days (`window_days`); no `days` parameter. |
 | Merges and reverts by engine, by area | the same read | Live. At most 50 rows each, `truncated` says more exist. |
-| The mode each area is on, its record and the changes of mode | `GET /api/crew/autopilot/areas`, `.../areas/history`, `.../thresholds` | Live. Window 14 days. Escapes are not measured. |
+| The mode each area is on, its record and the changes of mode | `GET /api/crew/autopilot/areas`, `.../areas/history`, `.../thresholds` | Live. Window 30 days. Confirmed escapes are measured (`record.escapes`). |
 | Autonomy rate, cycle time, cost per engine, merges per week, who reverted, the merges of a small repo | `GET /api/crew/dashboard` below | **Served** by the service; the production client sends it (a `404` falls back to the trust record and Planned tiles). |
 
 Against a service without that read (a `404`) the page draws Autonomy, Cycle time and Cost as Planned tiles (a dash, never a zero), the bars as a Planned "Over time" heading,

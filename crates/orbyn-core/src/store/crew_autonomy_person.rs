@@ -46,10 +46,10 @@ fn current(tx: &Transaction<'_>, project: &str, area: &str) -> Result<Option<Are
         .optional()?)
 }
 
-/// The merges of the project in the window that touched the area, and how many of them are reverted now. The same count the breaker
-/// makes from `crew_merges_of_project`, done in the transaction.
-fn window_counts(tx: &Transaction<'_>, write: &PersonWrite<'_>) -> Result<(u32, u32)> {
-    Ok(tx.query_row(
+/// The merges of the project in the window that touched the area, how many of them are reverted now,
+/// and confirmed escapes of the project that touched the area in the window.
+fn window_counts(tx: &Transaction<'_>, write: &PersonWrite<'_>) -> Result<(u32, u32, u32)> {
+    let (merges, reverts): (u32, u32) = tx.query_row(
         "SELECT COUNT(*), COALESCE(SUM(m.review_state = 'reverted'), 0) FROM crew_merges m
          JOIN crew_runs r ON r.task_id = m.task_id
          JOIN threads t ON t.id = r.lead_thread_id
@@ -57,7 +57,17 @@ fn window_counts(tx: &Transaction<'_>, write: &PersonWrite<'_>) -> Result<(u32, 
            AND EXISTS (SELECT 1 FROM json_each(m.areas) j WHERE j.value = ?3)",
         params![write.project_id, write.window_since, write.area],
         |row| Ok((row.get(0)?, row.get(1)?)),
-    )?)
+    )?;
+    let escapes: u32 = tx.query_row(
+        "SELECT COUNT(*) FROM crew_escapes e
+         WHERE e.project_id = ?1
+           AND e.state = 'confirmed'
+           AND COALESCE(e.decided_unix, e.found_unix) >= ?2
+           AND EXISTS (SELECT 1 FROM json_each(e.areas) j WHERE j.value = ?3)",
+        params![write.project_id, write.window_since, write.area],
+        |row| row.get(0),
+    )?;
+    Ok((merges, reverts, escapes))
 }
 
 impl Store {
@@ -65,7 +75,7 @@ impl Store {
     pub fn record_area_override(&self, write: &PersonWrite<'_>) -> Result<bool> {
         self.commit(|tx, _| {
             let row = current(tx, write.project_id, write.area)?;
-            let (merges, reverts) = window_counts(tx, write)?;
+            let (merges, reverts, escapes) = window_counts(tx, write)?;
             if let Some(seen) = write.seen
                 && (
                     seen.merges,
@@ -77,16 +87,16 @@ impl Store {
                     "This area changed since you looked. Reload it and choose again.".into(),
                 ));
             }
-            let record = json!({ "merges": merges, "reverts": reverts, "window_days": 14, "escapes": null }).to_string();
+            let record = json!({ "merges": merges, "reverts": reverts, "window_days": 30, "escapes": escapes }).to_string();
             let held = row.as_ref().and_then(|r| r.person_override.as_deref());
             if held == write.choice {
                 return Ok(false);
             }
             if write.choice == Some("keep_ceiling")
-                && row.as_ref().is_none_or(|r| r.state != "demoted")
+                && row.as_ref().is_some_and(|r| r.state == "follows")
             {
                 return Err(CoreError::Invalid(
-                    "This area is not lowered, so there is nothing to keep.".into(),
+                    "This area already follows its ceiling, so there is nothing to keep.".into(),
                 ));
             }
             let kind = if write.choice.is_some() {
@@ -125,7 +135,7 @@ impl Store {
             )?;
             tx.execute(
                 "INSERT INTO crew_area_modes (project_id, area, state, override, override_at, updated_at)
-                 VALUES (?1, ?2, 'follows', ?3, ?4, ?5)
+                 VALUES (?1, ?2, 'earning', ?3, ?4, ?5)
                  ON CONFLICT(project_id, area) DO UPDATE SET override = ?3, override_at = ?4, updated_at = ?5",
                 params![
                     write.project_id,

@@ -188,6 +188,8 @@ async fn under_full_a_high_risk_diff_merges_and_goes_to_the_top_of_the_review_qu
     .await;
     let low = passed(&m.w, &["docs/**"], "Write a note.").await;
     let high = passed(&m.w, &["migrations/**"], "Add a migration.").await;
+    let project = m.w.core.store.thread(&m.w.lead).unwrap().project_id;
+    crate::crew::fixtures::promote_area(&m.w.core, &project, "migrations/002_more.sql", NOW);
     assert_eq!(
         m.w.core
             .crew_queue_merge(&low, &m.target, NOW)

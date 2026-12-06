@@ -1,17 +1,16 @@
 //! Autonomy by area (slice 4j). A circuit breaker per area: an area (the first two folders of the paths merges touched,
-//! [`area_of`](super::area_of)) of a project whose recent merges were reverted too often is recorded as `demoted`, and returns when
-//! it has stayed clean. **Enforced at the merge gate** (`effective`): a lowered area holds a Full crew to `On` for the diffs that
-//! touch it, and a person can keep the ceiling or set the area to `Off` (`person`). The approval chain and the risk tier do not read
-//! an area. Earning a higher mode and the screens are not built.
+//! [`area_of`](super::area_of)) starts on `On` (`earning`) and earns `Full` after 10 consecutive clean merges in 30 days. Once
+//! promoted (`follows`), any revert, confirmed escape, or requested change lowers it to `On` (`demoted`), and it returns when it
+//! has 10 consecutive clean merges in 30 days since `recovery_since`. **Enforced at the merge gate** (`effective`): an area that is
+//! `earning` or `demoted` holds a Full crew to `On` for the diffs that touch it, and a person can keep the ceiling or set the area
+//! to `Off` (`person`). The approval chain and the risk tier do not read an area.
 //!
 //! The thresholds below are Engineering's proposal and are served as such (`proposed: true`). The 60-day revert rate in
 //! `merge/risk` is separate and keeps raising the risk tier. A demotion lowers an area from `Full` to `On` only; a ceiling of `On` or
-//! `Off` is never changed, and the record is still shown. Escapes (a defect found after a merge that no revert shows) are not
-//! measured: there is no source for them, and no count includes them.
+//! `Off` is never changed, and the record is still shown.
 //!
-//! The record is counted from `crew_merges` each time, never stored. Each breaker write adds its `crew_area_events` row and then
-//! changes `crew_area_modes`, in one transaction. The breaker acts when a revert passes through `revert_merge` and checks the way back
-//! when a merge is recorded or queued, so a return waits for at most one merge.
+//! The record is counted from `crew_merges` and `crew_escapes` each time, never stored. Each breaker write adds its
+//! `crew_area_events` row and then changes `crew_area_modes`, in one transaction.
 
 mod breaker;
 mod decide;
@@ -23,12 +22,16 @@ mod view;
 pub(crate) use effective::AreaCache;
 
 /// The window the breaker reads, in days. Proposed.
-pub const WINDOW_DAYS: i64 = 14;
+pub const WINDOW_DAYS: i64 = 30;
+/// Rolling window for earning Full from On, in days. Proposed.
+pub const PROMOTE_WINDOW_DAYS: i64 = 30;
+/// Consecutive clean merges in the promote window needed to earn Full. Proposed.
+pub const PROMOTE_MERGES: u32 = 10;
 /// Merges the window needs before the breaker decides anything. Proposed.
-pub const MIN_MERGES: u32 = 5;
+pub const MIN_MERGES: u32 = 10;
 /// Reverted merges in the window that lower an area. Proposed.
-pub const TRIP_REVERTS: u32 = 2;
-/// Days without a revert before a lowered area can return. Proposed.
-pub const RECOVERY_DAYS: i64 = 14;
-/// Merges since the lowering, none reverted, before it can return. Proposed.
-pub const RECOVERY_MERGES: u32 = 5;
+pub const TRIP_REVERTS: u32 = 1;
+/// Days in the recovery window for a lowered area to return. Proposed.
+pub const RECOVERY_DAYS: i64 = 30;
+/// Consecutive clean merges since `recovery_since` (within 30 days) before a lowered area can return. Proposed.
+pub const RECOVERY_MERGES: u32 = 10;

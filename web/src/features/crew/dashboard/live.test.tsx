@@ -313,6 +313,26 @@ describe("the dashboard in the Review tab", () => {
     await waitFor(() => expect(sent()).toContain("GET /api/crew/trust?project=p-planner"));
     expect(await screen.findByRole("heading", { name: "Dashboard" })).toBeInTheDocument();
   });
+
+  it("syncs project and days with the URL and localStorage when changed in the UI without losing focus", async () => {
+    const user = userEvent.setup();
+    answers.dashboard = (days) => ({
+      status: 200,
+      body: {
+        project: "p-app", days, as_of: 1_762_500_000, min_rate_sample: 10, min_median_sample: 5,
+        merges: 38, unaided: 30, reverted: 2, reverted_auto: 1, reverted_by_person: 1,
+        cycle: null, weeks: [], engines: [], areas: [], reverts: [], recent: [], truncated: false,
+      },
+    });
+    window.location.hash = "#/crew/review/dashboard?repo=p-app&days=60";
+    render(<ReviewTab />);
+    await waitFor(() => expect(sent()).toContain("GET /api/crew/dashboard?project=p-app&days=60&utc_offset_minutes=" + (-new Date().getTimezoneOffset())));
+    const radio30 = screen.getByRole("radio", { name: "30 days" });
+    await user.click(radio30);
+    await waitFor(() => expect(window.location.hash).toBe("#/crew/review/dashboard?repo=p-app&days=30"));
+    expect(JSON.parse(window.localStorage.getItem("orbyn.crew-dashboard") ?? "{}")).toEqual({ project: "p-app", days: 30 });
+    expect(screen.getByRole("radio", { name: "30 days" })).toHaveFocus();
+  });
 });
 
 describe("the live Dashboard frames", () => {

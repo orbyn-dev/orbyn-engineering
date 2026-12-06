@@ -192,7 +192,7 @@ pub struct AutopilotTrust {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub solo_baseline: Option<AutopilotSoloBaseline>,
-    /// The circuit breaker lowers an area from Full to On, and the merge gate reads it (slice 4j). Earning a higher mode is not built.
+    /// The circuit breaker lowers an area from Full to On, and the merge gate reads it (slice 4j). Areas start on On and earn Full after clean merges.
     pub autonomy_by_area: bool,
     pub truncated: bool,
 }
@@ -1023,9 +1023,10 @@ pub struct AutopilotHeldList {
 }
 
 wire_enum! {
-/// Where an area stands under the circuit breaker. `demoted` (just lowered, nothing clean yet), `recovering` (lowered, the way back in progress) and
-/// `criteria_met` (the way back is met; it returns at the next merge) are read by the merge gate.
+/// Where an area stands under the circuit breaker. `earning` (started on On, earning Full), `demoted` (just lowered, nothing clean yet),
+/// `recovering` (lowered, the way back in progress) and `criteria_met` (the way back is met; it returns at the next merge) are read by the merge gate.
 pub enum AutopilotAreaState {
+    Earning,
     Follows,
     Demoted,
     Recovering,
@@ -1037,15 +1038,25 @@ pub enum AutopilotAreaState {
 }
 
 wire! {
-/// The record the breaker reads for one area: merges made in the window and how many of them were reverted. Escapes are not measured.
+/// The record the breaker reads for one area: merges made in the window, how many of them were reverted, and confirmed escapes.
 pub struct AutopilotAreaRecord {
     pub merges: u32,
     pub reverts: u32,
-    /// Always absent: there is no escape backend, so nothing counts escapes.
+    /// Confirmed escapes in the window, when counted.
     #[serde(default)]
     #[ts(optional = nullable)]
     pub escapes: Option<u32>,
     pub window_days: u32,
+}
+}
+
+wire! {
+/// Progress toward earning Full for an area that started on On.
+pub struct AutopilotAreaPromotion {
+    pub clean_merges: u32,
+    pub merges_needed: u32,
+    pub window_days: u32,
+    pub total_merges: u32,
 }
 }
 
@@ -1089,6 +1100,9 @@ pub struct AutopilotAreaRow {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub recovery: Option<AutopilotAreaRecovery>,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub promotion: Option<AutopilotAreaPromotion>,
     #[serde(default, rename = "override")]
     #[ts(optional = nullable)]
     pub person_override: Option<AutopilotAreaOverride>,
@@ -1103,7 +1117,7 @@ pub struct AutopilotAreas {
     pub ceiling: AutopilotMode,
     #[ts(type = "number")]
     pub as_of: i64,
-    /// True: the merge gate reads each area's mode. Earning a higher mode is not built.
+    /// True: the merge gate reads each area's mode.
     pub enforced: bool,
     pub total: u32,
     pub rows: Vec<AutopilotAreaRow>,
@@ -1115,7 +1129,7 @@ wire! {
 pub struct AutopilotAreaEvent {
     #[ts(type = "number")]
     pub id: i64,
-    /// `demoted`, `recovery_reset`, `restored`, `override_set` or `override_cleared`.
+    /// `promoted`, `demoted`, `recovery_reset`, `restored`, `override_set` or `override_cleared`.
     pub kind: String,
     #[serde(default)]
     #[ts(optional = nullable)]
@@ -1125,9 +1139,12 @@ pub struct AutopilotAreaEvent {
     pub to_mode: Option<String>,
     /// `breaker` or `person`.
     pub decided_by: String,
-    /// The revert commit, `restore:<recovery start>` or `person:<audit id>`.
+    /// The revert commit, `promote:<merge id>`, `escape:<id>`, `comment:<merge id>`, `restore:<recovery start>` or `person:<audit id>`.
     pub cause: String,
     pub record: AutopilotAreaRecord,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub reason: Option<String>,
     #[ts(type = "number")]
     pub at: i64,
 }
@@ -1156,6 +1173,12 @@ pub struct AutopilotThresholds {
     pub recovery_days: u32,
     /// Merges since the lowering, none reverted, before it can return.
     pub recovery_merges: u32,
+    /// Rolling window for earning Full from On.
+    #[serde(default)]
+    pub promote_window_days: u32,
+    /// Consecutive clean merges in the promote window needed to earn Full.
+    #[serde(default)]
+    pub promote_merges: u32,
     pub proposed: bool,
 }
 }

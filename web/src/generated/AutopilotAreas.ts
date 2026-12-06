@@ -11,6 +11,6 @@ export type AutopilotAreas = { project: string,
  */
 ceiling: AutopilotMode, as_of: number, 
 /**
- * True: the merge gate reads each area's mode. Earning a higher mode is not built.
+ * True: the merge gate reads each area's mode.
  */
 enforced: boolean, total: number, rows: Array<AutopilotAreaRow>, };

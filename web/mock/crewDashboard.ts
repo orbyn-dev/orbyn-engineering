@@ -191,20 +191,30 @@ const trustOf = (history: DashboardHistory): AutopilotTrust => {
   };
 };
 
-const record = (merges: number, reverts: number) => ({ merges, reverts, escapes: null, window_days: 14 });
-const area = (name: string, state: AutopilotAreaRow["state"], now: AutopilotAreaRow["now"], line: string, merges: number, reverts: number, since: number | null = null): AutopilotAreaRow => ({
-  area: name, area_key: name, ceiling: "full", now, state, line, since, record: record(merges, reverts), recovery: null, override: null,
+const record = (merges: number, reverts: number, escapes: number | null = 0) => ({ merges, reverts, escapes, window_days: 30 });
+const area = (
+  name: string,
+  state: AutopilotAreaRow["state"],
+  now: AutopilotAreaRow["now"],
+  line: string,
+  merges: number,
+  reverts: number,
+  since: number | null = null,
+  escapes: number | null = 0,
+  promotion: AutopilotAreaRow["promotion"] = null,
+): AutopilotAreaRow => ({
+  area: name, area_key: name, ceiling: "full", now, state, line, since, record: record(merges, reverts, escapes), recovery: null, promotion, override: null,
 });
 const AREAS: AutopilotAreas = {
   project: "orbyn-engineering", ceiling: "full", as_of: NOW, enforced: true, total: 4,
   rows: [
-    area("web/auth", "demoted", "on", "2 reverts in 14 days", 9, 2, NOW - 14 * 86_400),
-    area("docs/guides", "follows", "full", "Follows your ceiling", 12, 0),
-    area("web/app", "follows", "full", "Follows your ceiling", 7, 0),
-    area(".github/workflows", "not_enough_data", "full", "No change until there is data", 3, 0),
+    area("web/auth", "demoted", "on", "2 reverts in 30 days", 9, 2, NOW - 14 * 86_400, 0),
+    area("docs/guides", "follows", "full", "Follows your ceiling", 12, 0, null, 0),
+    area("web/app", "earning", "on", "Earning Full: 7 of 10 clean merges in 30 days.", 7, 0, null, 0, { clean_merges: 7, merges_needed: 10, window_days: 30, total_merges: 7 }),
+    area(".github/workflows", "not_enough_data", "full", "No change until there is data", 3, 0, null, 0),
   ],
 };
-const THRESHOLDS: AutopilotThresholds = { window_days: 14, min_merges: 5, trip_reverts: 2, recovery_days: 7, recovery_merges: 5, proposed: true };
+const THRESHOLDS: AutopilotThresholds = { window_days: 30, min_merges: 10, trip_reverts: 1, recovery_days: 30, recovery_merges: 10, promote_window_days: 30, promote_merges: 10, proposed: true };
 
 export interface CrewDashboardMock extends DashboardClient {
   /** Every read made, in order: `history:<project>:<days>`, `projects:<days>`, `trust:<project>`, `areas:<project>`, `thresholds`, `area-history:<project>:<area>`. */
@@ -253,8 +263,10 @@ export function createCrewDashboardMock(init: { delayMs?: number; failAll?: bool
       reads.push(`area-history:${project}:${areaKey}`);
       await gate(signal);
       const events = areaKey === "web/auth"
-        ? [{ id: 1, kind: "demoted", from_mode: "full", to_mode: "on", decided_by: "breaker", cause: "abc1234", record: record(9, 2), at: NOW - 14 * 86_400 }]
-        : [];
+        ? [{ id: 1, kind: "demoted", from_mode: "full", to_mode: "on", decided_by: "breaker", cause: "abc1234", record: record(9, 2, 0), reason: "Revert in 30 days", at: NOW - 14 * 86_400 }]
+        : areaKey === "docs/guides"
+          ? [{ id: 2, kind: "promoted", from_mode: "on", to_mode: "full", decided_by: "breaker", cause: "promote:12", record: record(10, 0, 0), reason: "10 clean merges in 30 days", at: NOW - 20 * 86_400 }]
+          : [];
       return { project, area: areaKey, events, truncated: false };
     },
     history: init.withHistory === false ? null : async ({ project, days }, signal) => {

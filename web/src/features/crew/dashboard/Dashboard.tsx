@@ -25,6 +25,10 @@ export interface DashboardProps {
   compact?: boolean;
   /** A project the address named. */
   wanted?: string;
+  /** A period the address named. */
+  wantedDays?: Period;
+  /** Called when the person picks a project or period (not in sample mode). */
+  onChoice?: (project: string, days: Period) => void;
   /** Where the page starts, for the Preview frames. */
   initial?: { project?: string; metric?: Metric; menu?: boolean };
 }
@@ -240,13 +244,25 @@ function ProjectView({ client, id, name, days, compact, metric, onMetric, onWind
  * hold and a Planned mark where they hold nothing: no figure is made up and none is zero for want of data. Every tile says the number of merges it rests
  * on, a rate shows only from the minimum sample, and cost stays per engine in its own unit.
  */
-export function Dashboard({ projects, client: given, sample, compact, wanted, initial }: DashboardProps) {
+export function Dashboard({ projects, client: given, sample, compact, wanted, wantedDays, onChoice, initial }: DashboardProps) {
   const client = given ?? dashboardClient();
   const [kept] = useState(() => (sample ? { project: null, days: null } : readChoice()));
   const [project, setProject] = useState<string>(() => [wanted, initial?.project, kept.project].find((id) => known(id, projects)) ?? projects[0]?.id ?? "");
-  const [days, setDays] = useState<Period>(kept.days ?? 60);
+  const [days, setDays] = useState<Period>(wantedDays ?? kept.days ?? 60);
   const [metric, setMetric] = useState<Metric | null>(initial?.metric ?? null);
   const [window_, setWindow] = useState<number | null>(null);
+  useEffect(() => {
+    if (known(wanted, projects)) {
+      setProject((prev) => {
+        if (prev === wanted) return prev;
+        setMetric(null);
+        return wanted;
+      });
+    }
+  }, [wanted, projects]);
+  useEffect(() => {
+    if (wantedDays !== undefined) setDays(wantedDays);
+  }, [wantedDays]);
   const fixed = client.history === null || window_ !== null;
   const shown = fixed ? (window_ ?? 60) : days;
   // The counts read only serves the three periods: a window the service reports itself (a trust record's 45 days, say) gets no counts.
@@ -255,7 +271,10 @@ export function Dashboard({ projects, client: given, sample, compact, wanted, in
     setProject(next);
     setDays(period);
     setMetric(null);
-    if (!sample && next !== "") writeChoice({ project: next, days: period });
+    if (!sample && next !== "") {
+      writeChoice({ project: next, days: period });
+      onChoice?.(next, period);
+    }
   };
   const current = projects.find((entry) => entry.id === project);
   return (

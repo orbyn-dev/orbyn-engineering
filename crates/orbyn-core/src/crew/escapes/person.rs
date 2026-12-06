@@ -64,17 +64,22 @@ impl Core {
     ) -> Result<wire::EscapeRow> {
         self.escape_scope(&body.project, id)?;
         let note = note_of(body.note.as_deref())?;
+        let now = unix_now();
         let record = self.store.decide_escape(
             &body.project,
             id,
             decision,
             &body.seen,
             note.as_deref(),
-            unix_now(),
+            now,
         )?;
         // A person's confirm is the escape source: the lesson is written after the log has it, and never blocks the confirm.
         if decision == EscapeDecision::Confirm {
             self.learn_confirmed_escape(&record);
+            if let Err(error) = self.area_breaker_after_escape(&record, now) {
+                tracing::warn!(%error, escape_id = %record.id, "area breaker failed after escape confirm");
+                self.area_breaker_failed(&record.merge_task_id, "escape", None, &error);
+            }
         }
         Ok(row_wire(&record))
     }
@@ -83,15 +88,20 @@ impl Core {
     pub fn crew_escape_mark(&self, body: &wire::EscapeMark) -> Result<wire::EscapeRow> {
         self.escape_scope(&body.project, &body.merge_task_id)?;
         let note = note_of(body.note.as_deref())?;
+        let now = unix_now();
         let record = self.store.mark_escape(
             &body.project,
             &body.merge_task_id,
             body.seen.as_ref(),
             note.as_deref(),
-            unix_now(),
+            now,
         )?;
         // A mark is a confirm: the escape source writes its lesson, once per escape.
         self.learn_confirmed_escape(&record);
+        if let Err(error) = self.area_breaker_after_escape(&record, now) {
+            tracing::warn!(%error, escape_id = %record.id, "area breaker failed after escape mark");
+            self.area_breaker_failed(&record.merge_task_id, "escape", None, &error);
+        }
         Ok(row_wire(&record))
     }
 
