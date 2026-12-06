@@ -40,6 +40,22 @@ describe("the Reassign picker and confirm", () => {
     expect(dialog).toHaveTextContent("on opencode");
     expect(auditA11y(document.body)).toEqual([]);
   });
+
+  it("passes the audit for an active task's Stop and reassign confirm", async () => {
+    installMockFetch().reset("crew");
+    const user = userEvent.setup();
+    render(<BoardView />);
+    const running = await screen.findByRole("region", { name: /^Running/ });
+    await user.click(await within(running).findByRole("button", { name: /^Actions for Use next/ }));
+    await user.click(await screen.findByRole("menuitem", { name: "Reassign engine" }));
+    const picker = await screen.findByRole("dialog", { name: "Reassign engine" });
+    await user.click(within(picker).getByRole("radio", { name: /^opencode/ }));
+    await user.click(within(picker).getByRole("button", { name: "Reassign" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveAccessibleName("Stop and reassign this task?");
+    expect(dialog).toHaveTextContent("on opencode");
+    expect(auditA11y(document.body)).toEqual([]);
+  });
 });
 
 describe("the Path classes read-only banner", () => {

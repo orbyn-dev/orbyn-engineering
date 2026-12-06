@@ -90,6 +90,9 @@ pub struct FlowCard {
     pub can_cancel: bool,
     /// Its checks may be run again: it passed, or it stopped for a benign reason after its checks ran, and it has a checkout.
     pub can_rerun: bool,
+    /// The task may be reassigned to another engine: it could not start, or it has not ended and is not a background run.
+    #[serde(default)]
+    pub can_reassign: bool,
     /// Checks passed out of run in the final verification; present only on a passed task. A task still verifying, failed or stopped
     /// has none: the core keeps no record per verification attempt to count from.
     #[serde(default)]

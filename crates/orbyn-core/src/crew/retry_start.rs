@@ -1,20 +1,19 @@
-//! A person's retry of a task that could not start (Crew Preview): the worker never ran because the start was refused, and the card
-//! offers "Retry on another engine". Person only: the route is local only and listed in `changes::STATE_CHANGING`, and no Crew tool
-//! calls this.
+//! A person's retry or reassignment of a Crew task (Crew Preview). Person only: the routes are local only and listed in
+//! `changes::STATE_CHANGING`, and no Crew tool calls this.
 //!
-//! The task's brief and key stay with the lead, and a new task is the lead's `crew_start`, whose router skips an engine that cannot
-//! run a worker. So the retry does what a person cannot do from here: it checks that another engine could take the task, cancels the
-//! refused one through the person's cancel (its intent row first, its leases released, a final result), and tells the lead through
-//! its queue to start it again. Nothing is routed or started here.
+//! `crew_retry_elsewhere` is strictly for a task whose worker never ran (`could_not_start`). `crew_reassign` accepts either a
+//! task that could not start OR any active non-final task, preserving all task history in SQLite via `crew_cancel_task`, and
+//! asking the lead through its queue to start it again on the chosen engine.
 //!
-//! Order, each step failing closed: the task must exist and derive as `could_not_start` (else `task_busy`); an engine other than the
-//! one that refused must be installed, on, signed in and allowed to run crew workers (else `task_busy`, with the sentence the card
-//! shows); then the cancel; then the message, only if this call made the cancel (a task already cancelled by another window is
-//! `task_busy` and the lead is not asked).
+//! Order, each step failing closed: the task must exist and be eligible (`could_not_start` for retry; `could_not_start` or
+//! non-final for reassign) and not belong to a background lead (else `task_busy`); an engine other than the current/refusing
+//! one must be installed, on, signed in, not `reviewer_only`, and allowed to run crew workers (else `task_busy`); then the
+//! cancel (preserving task/run/object/result/thread rows); then the lead follow-up, only if this call made the cancel (a task
+//! already cancelled by another window is `task_busy` and the lead is not asked).
 
 use std::sync::Arc;
 
-use orbyn_contracts::{CrewTaskRetried, ResultState};
+use orbyn_contracts::{BriefEffect, CrewTaskRetried, EngineCrewRole, LeaseMode, ResultState};
 
 use super::valid_id;
 use crate::app::Core;
@@ -38,9 +37,9 @@ impl Core {
         self.crew_retry_with(task_id, actor, || {}).await
     }
 
-    /// Cancels a task that could not start and asks its lead to start it again on the engine the person named (a card dropped
-    /// on an engine chip). The same checks and order as the retry; the named engine must itself be installed, on, signed in
-    /// and allowed to run crew workers, and not the one that refused.
+    /// Cancels a task (either one that could not start, or an active non-final task) and asks its lead to start it again on
+    /// the engine the person named. The named engine must be installed, on, signed in, not `reviewer_only`, allowed to run crew
+    /// workers, and not the task's current/refusing engine.
     pub async fn crew_reassign(
         self: &Arc<Self>,
         task_id: &str,
@@ -75,59 +74,94 @@ impl Core {
             .crew_task(task_id)?
             .ok_or_else(|| CoreError::NotFound(format!("crew task {task_id}")))?;
         let facts = self.flow_facts(task)?;
-        if !facts.could_not_start() {
+        let could_not_start = facts.could_not_start();
+        if chosen.is_none() && !could_not_start {
             return Err(CoreError::CrewTaskBusy(
                 "This task did start, so it cannot be retried on another engine.".into(),
             ));
         }
+        if chosen.is_some() && !could_not_start && super::lifecycle::is_final(&facts.task.state) {
+            return Err(CoreError::CrewTaskBusy(
+                "This task has already finished, so it cannot be reassigned.".into(),
+            ));
+        }
         let Some(run) = facts.run.clone() else {
-            return Err(CoreError::NotFound(format!("crew run {task_id}")));
+            return Err(CoreError::CrewTaskBusy(
+                "This task has no run yet, so it cannot be retried on another engine.".into(),
+            ));
         };
         if self.crew_background_lead(&run.lead_thread_id) {
             return Err(CoreError::CrewTaskBusy(
                 "A background run is not retried here. Start a new run with Run now.".into(),
             ));
         }
-        let refused = facts.route.as_ref().map(|r| r.engine.as_str().to_owned());
-        let project = self.store.thread(&run.lead_thread_id)?.project_id;
-        let machine = self.crew_machine(Some(&project)).await?;
+        let current = facts
+            .route
+            .as_ref()
+            .map(|r| r.engine.as_str().to_owned())
+            .or_else(|| {
+                run.worker_thread_id
+                    .as_deref()
+                    .and_then(|thread_id| self.store.thread(thread_id).ok())
+                    .map(|thread| thread.engine)
+            });
+        let writes = facts.brief.as_ref().is_some_and(|b| {
+            b.allowed_effects.contains(&BriefEffect::WriteLeased)
+                || b.files.iter().any(|f| f.mode == LeaseMode::Write)
+        });
+        let project = match self.store.thread(&run.lead_thread_id) {
+            Ok(thread) => Some(thread.project_id),
+            Err(CoreError::NotFound(_)) => None,
+            Err(err) => return Err(err),
+        };
+        let machine = self.crew_machine(project.as_deref()).await?;
         let another = machine.views.iter().any(|view| {
             view.worth_reading()
                 && engine_refusal(view.tier, &view.family).is_none()
-                && refused.as_deref() != Some(view.id.as_str())
+                && view.crew_refusal.is_none()
+                && view.crew_role != EngineCrewRole::ReviewerOnly
+                && (!writes || view.facts().write_block().is_none())
+                && current.as_deref() != Some(view.id.as_str())
                 && chosen.is_none_or(|id| id == view.id.as_str())
         });
         if !another {
-            return Err(CoreError::CrewTaskBusy(
-                if chosen.is_some() {
+            let msg = if chosen.is_some() {
+                if !could_not_start && chosen == current.as_deref() {
+                    "This task is already on that engine. Pick another."
+                } else if could_not_start {
                     CHOSEN_ENGINE_REFUSED
                 } else {
-                    NO_OTHER_ENGINE
+                    "That engine is not set up to run crew workers. Pick another."
                 }
-                .into(),
-            ));
+            } else {
+                NO_OTHER_ENGINE
+            };
+            return Err(CoreError::CrewTaskBusy(msg.into()));
         }
-        let why = self
-            .store
-            .crew_results(task_id)?
-            .into_iter()
-            .rev()
-            .find(|r| r.state == ResultState::NeedsPerson)
-            .map(|r| super::redact(&r.summary))
-            .unwrap_or_default();
+        let why = if could_not_start {
+            self.store
+                .crew_results(task_id)?
+                .into_iter()
+                .rev()
+                .find(|r| r.state == ResultState::NeedsPerson)
+                .map(|r| super::redact(&r.summary))
+                .unwrap_or_default()
+        } else {
+            String::new()
+        };
+        let reason = if could_not_start {
+            "Could not start; retried on another engine."
+        } else {
+            "Reassigned to another engine by the person."
+        };
         between();
-        let cancelled = self
-            .crew_cancel_task(
-                task_id,
-                Some("Could not start; retried on another engine."),
-                actor,
-            )
-            .await?;
+        let cancelled = self.crew_cancel_task(task_id, Some(reason), actor).await?;
         self.retry_after_cancel(
             cancelled.already,
+            could_not_start,
             task_id,
             &run.lead_thread_id,
-            refused,
+            current,
             chosen,
             &why,
         )
@@ -135,12 +169,14 @@ impl Core {
 
     /// The lead is asked only when this call made the cancel. A task already cancelled was dismissed or retried by someone else
     /// meanwhile (another window): asking again would override the dismiss or start the task twice.
+    #[allow(clippy::too_many_arguments)]
     fn retry_after_cancel(
         self: &Arc<Self>,
         already: bool,
+        could_not_start: bool,
         task_id: &str,
         lead_thread_id: &str,
-        refused: Option<String>,
+        current: Option<String>,
         chosen: Option<&str>,
         why: &str,
     ) -> Result<CrewTaskRetried> {
@@ -149,16 +185,22 @@ impl Core {
                 "This task was already cancelled, so nothing was started again.".into(),
             ));
         }
-        let on = refused.map_or_else(String::new, |engine| format!(" on {engine}"));
+        let on = current.map_or_else(String::new, |engine| format!(" on {engine}"));
         let ask = match chosen {
             Some(engine) => format!(
                 "start it again with crew_start on the engine {engine} (give the brief that engine, assigned by the person)"
             ),
             None => "start it again with crew_start; the router now picks an engine that can run a crew worker".to_owned(),
         };
-        let note = format!(
-            "Task {task_id} could not start{on}: {why} The person cancelled it and asks you to {ask}."
-        );
+        let note = if could_not_start {
+            format!(
+                "Task {task_id} could not start{on}: {why} The person cancelled it and asks you to {ask}."
+            )
+        } else {
+            format!(
+                "Task {task_id}{on} was reassigned by the person. They cancelled it without losing task history and ask you to {ask}."
+            )
+        };
         let lead_told = match self.enqueue_for_lead(lead_thread_id, &note) {
             Ok(()) => true,
             Err(error) => {

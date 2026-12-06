@@ -248,6 +248,7 @@ describe("CardMenu Add reviewer lane gating", () => {
     updated_at: "2026-11-07T15:00:00Z",
     can_cancel: false,
     can_rerun: false,
+    can_reassign: true,
     could_not_start: false,
     checks: null,
     working: null,

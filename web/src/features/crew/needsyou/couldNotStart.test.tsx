@@ -42,7 +42,7 @@ async function open(scenario: "crew" | `crew-${string}`) {
 
 const card = (over: Partial<FlowCard> = {}): FlowCard => ({
   id: "t1", name: "Build it", kind: "implement", owner: "Lead", state: "needs_person", updated_at: "2026-11-07T14:00:00Z",
-  could_not_start: true, can_cancel: true, can_rerun: false, ...over,
+  could_not_start: true, can_cancel: true, can_rerun: false, can_reassign: true, ...over,
 });
 
 /** A could-not-start card whose refusal the service named in its structured answer, never in the reason. */

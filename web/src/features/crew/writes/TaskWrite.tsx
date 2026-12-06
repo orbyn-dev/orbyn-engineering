@@ -23,6 +23,13 @@ const COPY: Record<Ask, { title: string; body: string; confirm: string; tone: "d
   },
 };
 
+const ACTIVE_REASSIGN = {
+  title: "Stop and reassign this task?",
+  body: "Stops the active run without losing task history, and asks its lead to start it again on the chosen engine.",
+  confirm: "Reassign",
+  tone: "primary" as const,
+};
+
 /** Why an action is off, or null when it can be chosen. */
 export interface Can {
   enabled: boolean;
@@ -34,26 +41,26 @@ export interface Can {
  * card's advisory flags (the service decides, and refuses what it must). Choosing an action opens a confirm; nothing is sent before
  * its confirm button is pressed, and no path but that click sends anything.
  */
-export function useTaskWrite({ id, name, allowCancel, allowRerun, allowProve = false, onDone }: { id: string; name: string; allowCancel: boolean; allowRerun: boolean; allowProve?: boolean; onDone?(): void }) {
+export function useTaskWrite({ id, name, allowCancel, allowRerun, allowProve = false, allowReassign = false, onDone }: { id: string; name: string; allowCancel: boolean; allowRerun: boolean; allowProve?: boolean; allowReassign?: boolean; onDone?(): void }) {
   const op = useWrites((state) => state.ops[id]);
   const anyRerun = useWrites((state) => rerunBusy(state.ops));
   const remote = useConnection((state) => state.remote);
-  const [asking, setAsking] = useState<{ kind: WriteKind; engine: string } | null>(null);
+  const [asking, setAsking] = useState<{ kind: WriteKind; engine: string; active?: boolean } | null>(null);
 
   const can = (kind: WriteKind): Can => {
     if (remote) return { enabled: false, why: "Not available from another computer" };
     if (op?.phase === "busy") return { enabled: false, why: "Waiting for the answer" };
     if ((kind === "rerun" || kind === "prove") && anyRerun) return { enabled: false, why: kind === "prove" ? "Another check run is running" : "Another re-run is running" };
-    const allowed = kind === "cancel" ? allowCancel : kind === "prove" ? allowProve : allowRerun;
+    const allowed = kind === "cancel" ? allowCancel : kind === "prove" ? allowProve : kind === "reassign" ? allowReassign : allowRerun;
     return allowed ? { enabled: true, why: null } : { enabled: false, why: null };
   };
 
-  const dialog = asking ? <ConfirmWrite kind={asking.kind} name={asking.engine ? `${name} · on ${asking.engine}` : name} onClose={() => setAsking(null)} onConfirm={(reason) => { setAsking(null); void runWrite(asking.kind, id, reason, onDone, asking.engine); }} /> : null;
-  return { op, can, ask: (kind: WriteKind) => setAsking({ kind, engine: "" }), reassign: (engine: string) => setAsking({ kind: "reassign", engine }), dialog };
+  const dialog = asking ? <ConfirmWrite kind={asking.kind} active={asking.active} name={asking.engine ? `${name} · on ${asking.engine}` : name} onClose={() => setAsking(null)} onConfirm={(reason) => { setAsking(null); void runWrite(asking.kind, id, reason, onDone, asking.engine); }} /> : null;
+  return { op, can, ask: (kind: WriteKind) => setAsking({ kind, engine: "" }), reassign: (engine: string, active = false) => setAsking({ kind: "reassign", engine, active }), dialog };
 }
 
-export function ConfirmWrite({ kind, name, onClose, onConfirm }: { kind: Ask; name: string; onClose(): void; onConfirm(reason: string): void }) {
-  const copy = COPY[kind];
+export function ConfirmWrite({ kind, name, active = false, onClose, onConfirm }: { kind: Ask; name: string; active?: boolean; onClose(): void; onConfirm(reason: string): void }) {
+  const copy = kind === "reassign" && active ? ACTIVE_REASSIGN : COPY[kind];
   const [reason, setReason] = useState("");
   // A second press while the first is being handled sends nothing.
   const sent = useRef(false);
@@ -98,7 +105,7 @@ export function WriteStatus({ id, op, children }: { id: string; op: Op | undefin
   if (op.phase === "busy") {
     return (
       <p className="tw-status" role="status">
-        {op.kind === "cancel" ? "Cancelling…" : op.kind === "retry" || op.kind === "reassign" ? "Retrying…" : op.kind === "prove" ? "Running the checks on the pull request’s latest commit. This can take up to 30 minutes." : "Re-running the checks. This can take up to 30 minutes."}
+        {op.kind === "cancel" ? "Cancelling…" : op.kind === "retry" ? "Retrying…" : op.kind === "reassign" ? (op.engine ? `Reassigning to ${op.engine}…` : "Reassigning…") : op.kind === "prove" ? "Running the checks on the pull request’s latest commit. This can take up to 30 minutes." : "Re-running the checks. This can take up to 30 minutes."}
         {children}
       </p>
     );

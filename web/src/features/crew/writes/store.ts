@@ -10,7 +10,7 @@ import { writesApi } from "./api";
 export type WriteKind = "cancel" | "rerun" | "prove" | "retry" | "reassign";
 
 export type Op =
-  | { kind: WriteKind; phase: "busy" }
+  | { kind: WriteKind; phase: "busy"; engine?: string }
   | { kind: "cancel"; phase: "done"; answer: CrewTaskCancelled }
   | { kind: "rerun"; phase: "done"; answer: CrewTaskRerunDone }
   | { kind: "prove"; phase: "done"; answer: CrewHeadProofDone }
@@ -67,7 +67,7 @@ export const rerunBusy = (ops: Record<string, Op>) =>
 export async function runWrite(kind: WriteKind, id: string, reason: string, onDone?: () => void, engine = ""): Promise<void> {
   const ops = useWrites.getState().ops;
   if (ops[id]?.phase === "busy" || ((kind === "rerun" || kind === "prove") && rerunBusy(ops))) return;
-  put(id, { kind, phase: "busy" });
+  put(id, { kind, phase: "busy", ...(engine ? { engine } : {}) });
   try {
     if (kind === "cancel") put(id, { kind, phase: "done", answer: await writesApi.cancel(id, reason) });
     else if (kind === "retry") put(id, { kind, phase: "done", answer: await writesApi.retry(id) });

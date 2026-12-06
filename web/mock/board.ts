@@ -36,6 +36,7 @@ const card = (column: FlowColumnId, id: string, kind: string, name: string, engi
   could_not_start: false,
   can_cancel: !["passed", "stopped", "cancelled"].includes(state),
   can_rerun: state === "passed",
+  can_reassign: !["passed", "stopped", "cancelled"].includes(state),
   ...extra,
 });
 
@@ -85,6 +86,7 @@ function couldNotStop(): Row[] {
       column: "needs_you",
       state: "cancelled",
       can_cancel: false,
+      can_reassign: false,
       needs_you: "could_not_stop",
       reason: "The worker could not be stopped. Stop it again.",
     };

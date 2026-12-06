@@ -1,12 +1,14 @@
 import { Ellipsis } from "lucide-react";
 import { useRef, useState } from "react";
 import type { FlowCard } from "../../../generated/FlowCard";
+import { useConnection } from "../../../product/state/connection";
 import { Menu, type MenuItem } from "../../../ui/Menu";
 import { Presence } from "../../../ui/Presence";
 import { ReassignPicker } from "./ReassignPicker";
 import type { Can } from "../writes/TaskWrite";
 
 const AFTER = "Planned";
+const FINAL_STATES = new Set(["passed", "stopped", "cancelled"]);
 
 const inert = (label: string, note: string): MenuItem => ({
   label,
@@ -26,31 +28,45 @@ function write(label: string, can: Can, ask: () => void): MenuItem {
 }
 
 /**
- * What the card's menu draws. Cancel and Re-run checks are drawn only for a task they could apply to (the card's advisory flags: the
- * service decides) and, chosen, open a confirm first. The rest are target design: Planned, and inert.
+ * Reassign is the keyboard and menu way to reassign a task to another engine (either a task that could not start, or an active
+ * non-final task). It opens the writer picker (frame acp-status-crew-writer-picker); the picked engine then opens a single confirm.
+ * The service decides (409 when the task has ended or the engine cannot run it).
  */
-/**
- * Reassign is the keyboard and menu way to the drop on an engine chip: only a task that could not start moves. It is one item that
- * opens the writer picker (frame acp-status-crew-writer-picker); the picked engine then opens the confirm. The service decides (409
- * when the engine may not run it).
- */
-function reassignItems(card: Pick<FlowCard, "could_not_start" | "engine">, pick: () => void, engines: string[]): MenuItem[] {
-  if (!card.could_not_start) return [inert("Reassign engine", "Only a task that could not start")];
-  if (engines.every((one) => one === card.engine)) return [inert("Reassign engine", "No other engine is listed")];
+function reassignItems(
+  card: Pick<FlowCard, "state" | "could_not_start" | "engine"> & { can_reassign?: boolean },
+  actions: { can(kind: "cancel" | "rerun"): Can; reassign(engine: string, active?: boolean): void },
+  pick: () => void,
+  engines: string[],
+  remote: boolean,
+): MenuItem[] {
+  if (remote || actions.can("cancel").why === "Not available from another computer") {
+    return [inert("Reassign engine", "Not available from another computer")];
+  }
+  if (!(card.could_not_start || card.can_reassign)) {
+    const note = FINAL_STATES.has(card.state) ? "Task has already finished" : "Not available for this task";
+    return [inert("Reassign engine", note)];
+  }
+  if (actions.can("cancel").why === "Waiting for the answer") {
+    return [inert("Reassign engine", "Waiting for the answer")];
+  }
+  if (engines.every((one) => one === card.engine)) {
+    return [inert("Reassign engine", "No other engine is listed")];
+  }
   return [{ label: "Reassign engine", onSelect: pick }];
 }
 
 export function cardItems(
-  card: Pick<FlowCard, "can_cancel" | "can_rerun" | "state" | "could_not_start" | "engine">,
-  actions: { can(kind: "cancel" | "rerun"): Can; ask(kind: "cancel" | "rerun"): void; reassign(engine: string): void },
+  card: Pick<FlowCard, "can_cancel" | "can_rerun" | "state" | "could_not_start" | "engine"> & { can_reassign?: boolean },
+  actions: { can(kind: "cancel" | "rerun"): Can; ask(kind: "cancel" | "rerun"): void; reassign(engine: string, active?: boolean): void },
   engines: string[] = [],
   pick: () => void = () => {},
   addReviewer?: () => void,
+  remote = false,
 ): MenuItem[] {
   return [
     ...(card.can_cancel ? [write("Cancel", actions.can("cancel"), () => actions.ask("cancel"))] : []),
     ...(card.can_rerun ? [write("Re-run checks", actions.can("rerun"), () => actions.ask("rerun"))] : []),
-    ...reassignItems(card, pick, engines),
+    ...reassignItems(card, actions, pick, engines, remote),
     inert("Message into a lane", AFTER),
     addReviewer ? { label: "Add reviewer lane", onSelect: addReviewer } : inert("Add reviewer lane", AFTER),
     ...(card.state === "needs_person" ? [inert("Answer a worker’s question", AFTER)] : []),
@@ -69,6 +85,7 @@ export function CardMenu({
   engines: string[];
   onAddReviewer?: () => void;
 }) {
+  const remote = useConnection((state) => state.remote);
   const button = useRef<HTMLButtonElement>(null);
   const [at, setAt] = useState<{ x: number; y: number } | null>(null);
   const [picking, setPicking] = useState(false);
@@ -88,7 +105,17 @@ export function CardMenu({
       >
         <Ellipsis size={14} aria-hidden />
       </button>
-      <Presence>{at ? <Menu x={at.x} y={at.y} label="Task actions" items={cardItems(card, actions, engines, () => setPicking(true), onAddReviewer)} onClose={() => setAt(null)} /> : null}</Presence>
+      <Presence>
+        {at ? (
+          <Menu
+            x={at.x}
+            y={at.y}
+            label="Task actions"
+            items={cardItems(card, actions, engines, () => setPicking(true), onAddReviewer, remote)}
+            onClose={() => setAt(null)}
+          />
+        ) : null}
+      </Presence>
       {picking ? (
         <ReassignPicker
           name={card.name}
@@ -97,7 +124,7 @@ export function CardMenu({
           onClose={() => setPicking(false)}
           onPick={(engine) => {
             setPicking(false);
-            actions.reassign(engine);
+            actions.reassign(engine, !card.could_not_start);
           }}
         />
       ) : null}
