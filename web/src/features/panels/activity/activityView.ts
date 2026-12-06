@@ -18,10 +18,21 @@ export function filterActivity(entries: readonly TimelineEntry[], filter: Activi
 
 /** The calls made and the time from the first to the last; the time needs two stamped calls. */
 export function summarizeActivity(entries: readonly TimelineEntry[]): string | null {
-  const calls = entries.filter(isCall);
-  if (calls.length === 0) return null;
-  const count = `${calls.length} ${calls.length === 1 ? "call" : "calls"}`;
-  const times = calls.map((entry) => Date.parse(entry.ts)).filter((time) => !Number.isNaN(time));
-  if (times.length < 2) return count;
-  return `${count} · ${workDuration(Math.max(...times) - Math.min(...times))}`;
+  let count = 0;
+  let stamped = 0;
+  let min = Infinity;
+  let max = -Infinity;
+  for (const entry of entries) {
+    if (!isCall(entry)) continue;
+    count += 1;
+    const time = Date.parse(entry.ts);
+    if (!Number.isNaN(time)) {
+      stamped += 1;
+      if (time < min) min = time;
+      if (time > max) max = time;
+    }
+  }
+  if (count === 0) return null;
+  const label = `${count} ${count === 1 ? "call" : "calls"}`;
+  return stamped >= 2 ? `${label} · ${workDuration(max - min)}` : label;
 }
