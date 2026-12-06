@@ -20,10 +20,13 @@ device; nothing is uploaded; the signed proof and its verify step stay Planned.
 Plan (frame `runpage-plan-long`): the Brief section's Plan shows the first eight steps of the worker's own plan, each with
 its engine and state, and, for a plan of nine or more steps, one button "Show all N steps" (N the real count, at most the
 service's 30) that reveals the rest in the same list and becomes "Show fewer steps". A plan the engine did not report says
-"No plan was reported." The saved file and the PR comment do not carry the plan yet (the section chooser waits on it, below).
+"No plan was reported." The saved HTML page, the Markdown PR comment and the section chooser (`PublishDialog`, frames
+`runpage-publish-menu` and `runpage-publish-preview`) carry `Plan`: enabled and on by default when the run has steps,
+showing the step count in Preview, and disabled with "No plan was reported." (and listed under Not included) when none were
+reported.
 
-Planned and shown as such: signed proof, Verify (frame `runpage-verify`), opening the page from another device (frame
-`runpage-other-device`).
+Planned and shown as such (`post-beta`): signed proof, Verify (frame `runpage-verify`), opening the page from another device
+(frame `runpage-other-device`), Share a link, and Diff in the section chooser.
 
 ## The read (built)
 
@@ -66,7 +69,9 @@ running check's text is not drawn as final. A final task's empty string becomes 
 | Pull request's current head | not in this read: the read starts no process and asks no forge. The web takes it from the pull request page's own detail read (`head_sha`) | one hash | Built (web) |
 
 Rules: reads only, behind Crew Preview like every Crew route; the core redacts, the web never trusts it (it cleans again).
-The web work is covered by component and unit tests against fixtures and the mock, not by a run against a real service.
+`web/e2e/real/run-page.spec.ts` exercises reading real `plan` steps from `GET /api/crew/flow/tasks/{id}/run` and toggling
+`Plan` in the save-or-copy chooser and preview against a real `orbynd` (fake Claude worker on macOS); the remaining Run page
+flows (stale proof, pull request Run tab, host save dialog) are covered by component and unit tests against fixtures and the mock.
 
 ## The run link (built)
 
@@ -84,12 +89,12 @@ invalid_input`.
 The web asks only while Crew Preview is on, where a Crew route would otherwise answer 404 (`useCrewFlag`); any other failure
 than a 404 is reported to its caller and draws no tab either, so the pull request page's own read is never affected.
 
-## Saving the page: host commands (built, host only)
+## Saving the page: host commands (built, host and web)
 
-Built (host); the web drawing of Save as file, Show in Finder and the error line (frames `runpage-publish-menu`,
-`runpage-published`, `runpage-publish-error`) is pending. The page builds the HTML text; the shell shows the system save
-dialog and writes it. Only the product document's main window may call either command, and a page reaches a save dialog or
-the file manager through these two commands only (no dialog or opener capability is granted).
+Built (host and web): Save as file, Show in folder, the error line and the section chooser (`PublishDialog`, frames
+`runpage-publish-menu`, `runpage-publish-preview`, `runpage-published`, `runpage-publish-error`). The page builds the HTML text;
+the shell shows the system save dialog and writes it. Only the product document's main window may call either command, and a
+page reaches a save dialog or the file manager through these two commands only (no dialog or opener capability is granted).
 
 `save_run_page` takes `{ name: string, contents: string }`:
 
@@ -130,8 +135,8 @@ have.
   installed packages or build output fails there (never a false pass); a manual check keeps the person's earlier answer; the
   saved page and the PR comment do not show the proof; a proof does not authorise a merge on the new head (the merge still
   pins the published commit).
-- The section chooser before saving (`runpage-publish-menu`) is drawn for a page of Result, Plan, Route, Checks, Findings,
-  Diff and Prompt. Nothing stores a task's plan steps and no read carries the route's own table (which engine did what,
-  and why), while the diff is not on the run page at all, so a chooser cannot offer the sections the frame names. One
-  limited to the sections this page does have would be a different panel, so it waits on the plan rows and the route
-  table instead of inventing them.
+- The section chooser (`PublishDialog`, frames `runpage-publish-menu` and `runpage-publish-preview`) is built for Result
+  (locked on), Plan (enabled when `plan` steps exist, disabled with "No plan was reported." otherwise), Route, Checks, Findings,
+  Prompt (off by default; disabled when no prompt was saved) and Secrets hidden (locked on). No read carries the route's own
+  per-task table (which engine did what, and why), so Route still shows the single summary line; `Diff` (which lives in
+  Changes, not on the run page) and `Share a link` remain marked `Planned` (`post-beta`).

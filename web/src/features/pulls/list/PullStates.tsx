@@ -64,6 +64,35 @@ export const NoPulls = () => (
   </Block>
 );
 
+/** Empty state when one repository of a multi-repository project has no pull requests under the active pill (`pulls-repo-empty`). */
+export const NoRepoPulls = ({ repoName, pill, showGitHint }: { repoName: string; pill: string; showGitHint: boolean }) => (
+  <Block icon={<GitPullRequest size={16} aria-hidden />} title={`No ${pill} pull requests in ${repoName}.`}>
+    Pull requests from this repository show up here, with checks and review state.
+    {showGitHint ? (
+      <>
+        <br />
+        Open one from the Git menu of {repoName} in a thread that includes it.
+      </>
+    ) : null}
+  </Block>
+);
+
+/** Partial-failure bar when one repository in a multi-repository project failed to load while the others still list (`pulls-repo-read-failed`). */
+export const RepoReadFailedBanner = ({ repoName, onRetry }: { repoName: string; onRetry(): void }) => (
+  <PullsBanner
+    live
+    tone="err"
+    icon={<span className="pulls-repo-dot-err" aria-hidden />}
+    actions={
+      <Button small tone="secondary" onClick={onRetry}>
+        Retry {repoName}
+      </Button>
+    }
+  >
+    <b>{repoName}{"\u2019"}s pull requests could not be read.</b> The list below is the other repositories; its count is left out of Open.
+  </PullsBanner>
+);
+
 export const Unreachable = ({ forge, onRetry, onCopy }: { forge: string; onRetry(): void; onCopy(): void }) => (
   <Block
     icon={<X size={16} aria-hidden />}

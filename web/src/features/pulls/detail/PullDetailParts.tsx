@@ -128,6 +128,39 @@ export function TitleForm({
   );
 }
 
+/** The inline base branch editor shown when Change base branch is selected. */
+export function BaseBranch({
+  editing,
+  base,
+  onCancel,
+  onSave,
+}: {
+  editing: boolean;
+  base: string;
+  onCancel(): void;
+  onSave(base: string): void;
+}) {
+  if (!editing) return <>{base}</>;
+  return (
+    <input
+      className="pull-base"
+      aria-label="Base branch"
+      defaultValue={base}
+      key={base}
+      autoFocus
+      onKeyDown={(event) => {
+        if (event.key === "Enter") event.currentTarget.blur();
+        if (event.key === "Escape") onCancel();
+      }}
+      onBlur={(event) => {
+        const next = event.target.value.trim();
+        onCancel();
+        if (next && next !== base) onSave(next);
+      }}
+    />
+  );
+}
+
 type PageHead = (title: ReactNode, pill?: ReactNode) => ReactNode;
 
 /** The pull request while its first read runs: the page's skeleton, or a plain loading row in the panel. */
