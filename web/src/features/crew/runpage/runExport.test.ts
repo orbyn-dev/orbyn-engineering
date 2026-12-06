@@ -1,7 +1,8 @@
 import { describe, expect, it, vi, afterEach } from "vitest";
 import type { FlowRunCheck } from "../../../generated/FlowRunCheck";
 import { HOSTILE, runPage, runningRunPage, taskDetail } from "./fixture";
-import { RUN_COMMENT_CAP, SAVED_ON_DEVICE, WITHHELD, cleanText, fileNameOf, runPageHtml, runPageMarkdown, runPageModel } from "./runExport";
+import { DEFAULT_CHOICES, sizesOf } from "./publishChoices";
+import { INCLUDE_ALL, RUN_COMMENT_CAP, SAVED_ON_DEVICE, WITHHELD, cleanText, fileNameOf, runPageHtml, runPageMarkdown, runPageModel } from "./runExport";
 
 const NOW = "2026-11-07T15:03:00Z";
 afterEach(() => vi.restoreAllMocks());
@@ -268,7 +269,7 @@ describe("the static page", () => {
   it("has no script, no remote resource and no active element", () => {
     expect(html.startsWith("<!doctype html>")).toBe(true);
     const tags = [...html.matchAll(/<\/?([a-z0-9]+)([^>]*)>/gi)];
-    const allowed = new Set(["html", "head", "meta", "title", "style", "body", "main", "h1", "h2", "p", "span", "dl", "dt", "dd", "ul", "li", "strong", "code", "br"]);
+    const allowed = new Set(["html", "head", "meta", "title", "style", "body", "main", "h1", "h2", "p", "span", "dl", "dt", "dd", "ul", "ol", "li", "strong", "code", "br"]);
     for (const [, name, attrs] of tags) {
       expect(allowed.has(name!.toLowerCase())).toBe(true);
       expect(attrs).not.toMatch(/\son\w+=|javascript:|src=|href=|url\(/i);
@@ -347,5 +348,64 @@ describe("the model's stored proof", () => {
     expect(withProof({ head: "not a hash", outcome: "passed", at: "", checks: [] }).pull?.proof).toBeNull();
     expect(withProof({ head, outcome: "maybe", at: "", checks: [] }).pull?.proof).toBeNull();
     expect(withProof(null).pull?.proof).toBeNull();
+  });
+});
+
+describe("the plan in the saved page and the PR comment", () => {
+  const withPlan = runPageModel(taskDetail(), NOW, runPage({
+    plan: [
+      { step: `Inspect auth/redirect.ts ${HOSTILE}`, engine: "claude", status: "completed" },
+      { step: "Use token=hunter2value in /Users/anhdang/repo/a.ts", engine: "codex", status: "running" },
+      { step: "Verify login redirect", engine: "claude", status: "pending" },
+    ],
+  }));
+
+  it("includes ordered, sanitized plan steps and status in the saved HTML and honors include.plan", () => {
+    const html = runPageHtml(withPlan);
+    expect(html).toContain("<h2>Plan</h2>");
+    expect(html).toContain("3 steps · 1 done");
+    expect(html).toContain("Done");
+    expect(html).toContain("Working");
+    expect(html).toContain("Waiting");
+    expect(html).not.toMatch(/<script/i);
+    expect(html).not.toMatch(/hunter2value|anhdang/);
+    const tags = [...html.matchAll(/<\/?([a-z0-9]+)([^>]*)>/gi)];
+    const allowed = new Set(["html", "head", "meta", "title", "style", "body", "main", "h1", "h2", "p", "span", "dl", "dt", "dd", "ul", "ol", "li", "strong", "code", "br"]);
+    for (const [, name, attrs] of tags) {
+      expect(allowed.has(name!.toLowerCase())).toBe(true);
+      expect(attrs).not.toMatch(/\son\w+=|javascript:|src=|href=|url\(/i);
+    }
+
+    const excluded = runPageHtml(withPlan, { ...INCLUDE_ALL, plan: false });
+    expect(excluded).not.toContain("<h2>Plan</h2>");
+    expect(excluded).not.toContain("Verify login redirect");
+  });
+
+  it("includes escaped numbered plan steps in the PR comment and honors include.plan", () => {
+    const md = runPageMarkdown(withPlan, 142);
+    expect(md).toContain("Plan: 3 steps · 1 done");
+    expect(md).toContain("1. Inspect");
+    expect(md).toContain("3. Verify login redirect (claude · Waiting)");
+    expect(md).not.toMatch(/(^|[^\\])</);
+    expect(md).not.toContain("](");
+    expect(md).not.toMatch(/@octocat|#123|https?:\/\/|www\.|hunter2value|anhdang/);
+
+    const excluded = runPageMarkdown(withPlan, 142, false, { ...INCLUDE_ALL, plan: false });
+    expect(excluded).not.toContain("Plan:");
+    expect(excluded).not.toContain("Verify login redirect");
+  });
+
+  it("omits the Plan section when the run reported no plan or has no run read, and sizes it as 0", () => {
+    const emptyPlan = runPageModel(taskDetail(), NOW, runPage({ plan: [] }));
+    expect(runPageHtml(emptyPlan)).not.toContain("<h2>Plan</h2>");
+    expect(runPageMarkdown(emptyPlan, 142)).not.toContain("Plan:");
+    expect(sizesOf(emptyPlan, DEFAULT_CHOICES).plan).toBe(0);
+
+    const noRun = runPageModel(taskDetail(), NOW);
+    expect(runPageHtml(noRun)).not.toContain("<h2>Plan</h2>");
+    expect(runPageMarkdown(noRun, 142)).not.toContain("Plan:");
+    expect(sizesOf(noRun, DEFAULT_CHOICES).plan).toBe(0);
+
+    expect(sizesOf(withPlan, DEFAULT_CHOICES).plan).toBeGreaterThan(0);
   });
 });
