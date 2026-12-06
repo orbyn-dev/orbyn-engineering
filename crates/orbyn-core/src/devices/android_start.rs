@@ -86,7 +86,7 @@ impl Devices {
 
     /// `adb -s <serial> emu kill` and a bounded wait. An emulator we own that does not end is signalled by its own
     /// pid (only while its recorded start time still matches); one we do not own is never signalled.
-    async fn stop_android(
+    pub(super) async fn stop_android(
         &self,
         adb: &Tool,
         device: &Device,
@@ -101,7 +101,7 @@ impl Devices {
             self.emulators.mark_expected_stop(name);
         }
         let serial = tool_id;
-        let listed_serial = serial != name
+        let listed_serial = (serial != name || device.state == DeviceState::Booted)
             && is_emulator_serial(serial)
             && matches!(
                 device.state,

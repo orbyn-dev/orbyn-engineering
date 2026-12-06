@@ -10,7 +10,7 @@ const STATES = new Map<string, string>([
   ["shutdown", "Shut down"],
   ["booted", "Running"],
   ["booting", "Starting"],
-  // Planned words the frames draw (device-frozen, device-crashed); the service contract has neither yet.
+  // Android emulator states sent by the service (frozen in state.rs; crashed in emulator.rs).
   ["frozen", "Not responding"],
   ["crashed", "Stopped"],
 ]);

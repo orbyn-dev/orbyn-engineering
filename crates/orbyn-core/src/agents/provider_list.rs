@@ -137,7 +137,7 @@ fn note(status: &EngineStatus, facts: &ProviderFacts, labels: &[ProviderLabel]) 
     if OWN_ROW.contains(&family) {
         return Some(
             match family {
-                "fx" => "Starts over ACP. Its Auto mode is described as writing without asking.",
+                "fx" => "Starts over ACP. Supervised asks through its own ask mode; its Auto and Full access modes write without asking.",
                 "muse" => "Starts through the engine host. Only tried with a test agent.",
                 "pi" => {
                     "Starts through the engine host. Never run against a real Pi, and it never asks before it acts."

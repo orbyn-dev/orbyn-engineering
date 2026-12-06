@@ -23,6 +23,7 @@ fn repo(path: &Path) {
 struct Fixture {
     dir: TempDir,
     service: Service,
+    project: String,
     thread: String,
     /// The thread's checkout: the project folder for a thread on the current checkout.
     checkout: PathBuf,
@@ -38,6 +39,7 @@ async fn git_fixture() -> Fixture {
     Fixture {
         dir,
         service,
+        project,
         thread,
         checkout: folder,
     }
@@ -439,6 +441,117 @@ async fn vcs_refresh_status_reads_git_fresh_and_refuses_a_non_git_folder() {
         .service
         .send(
             &format!("/api/threads/{thread}/vcs/refresh-status"),
+            json!({}),
+        )
+        .await;
+    assert_eq!(status, 403, "{body}");
+    assert_eq!(body["code"], "folder_untrusted", "{body}");
+}
+
+// ---------------------------------------------------------- R5 refreshBranch
+
+#[tokio::test]
+async fn vcs_refresh_branch_reads_git_fresh_and_refuses_non_git_or_untrusted() {
+    let f = git_fixture().await;
+    let listed = f
+        .service
+        .json(&format!("/api/projects/{}/worktrees?refresh=1", f.project))
+        .await;
+    let expected_worktree_id = listed["worktrees"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|worktree| worktree["is_main"] == true)
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let short_head = |dir: &Path| {
+        let out = std::process::Command::new("git")
+            .args(["rev-parse", "--short", "HEAD"])
+            .current_dir(dir)
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    };
+
+    let route = format!("/api/threads/{}/vcs/refresh-branch", f.thread);
+    let response = f.service.post(&route).send().await.unwrap();
+    let status = response.status().as_u16();
+    let body: Value = response.json().await.unwrap();
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["project_id"], f.project);
+    assert_eq!(body["worktree_id"], expected_worktree_id);
+    assert_eq!(body["branch"], "main");
+    assert_eq!(body["detached"], false);
+    assert_eq!(body["head"], short_head(&f.checkout));
+    assert!(body["upstream"].is_null());
+    assert_eq!(body["ahead"], 0);
+    assert_eq!(body["behind"], 0);
+
+    // Switching and committing outside Orbyn (with a tracking upstream) is read fresh immediately.
+    let remote = f.dir.path().join("remote.git");
+    std::fs::create_dir_all(&remote).unwrap();
+    run_git(&remote, &["init", "--bare", "-q"]);
+    run_git(
+        &f.checkout,
+        &["remote", "add", "origin", remote.to_str().unwrap()],
+    );
+    run_git(&f.checkout, &["push", "-u", "-q", "origin", "main"]);
+    run_git(
+        &f.checkout,
+        &["switch", "-q", "-c", "topic", "--track", "origin/main"],
+    );
+    std::fs::write(f.checkout.join("a.txt"), "two\n").unwrap();
+    run_git(&f.checkout, &["add", "a.txt"]);
+    run_git(&f.checkout, &["commit", "-q", "-m", "second"]);
+
+    let (status, body) = f.service.send(&route, json!({})).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["project_id"], f.project);
+    assert_eq!(body["worktree_id"], expected_worktree_id);
+    assert_eq!(body["branch"], "topic");
+    assert_eq!(body["detached"], false);
+    assert_eq!(body["head"], short_head(&f.checkout));
+    assert_eq!(body["upstream"], "origin/main");
+    assert_eq!(body["ahead"], 1);
+    assert_eq!(body["behind"], 0);
+
+    // Detaching HEAD outside Orbyn is read fresh as well.
+    run_git(&f.checkout, &["checkout", "-q", "--detach", "HEAD"]);
+    let (status, body) = f.service.send(&route, json!({})).await;
+    assert_eq!(status, 200, "{body}");
+    assert!(body["branch"].is_null());
+    assert_eq!(body["detached"], true);
+    assert_eq!(body["head"], short_head(&f.checkout));
+    assert!(body["upstream"].is_null());
+    assert_eq!(body["ahead"], 0);
+    assert_eq!(body["behind"], 0);
+
+    // A folder outside Git has no branch state to refresh.
+    let project = non_git_project(&f.service, &f.dir, "plain").await;
+    let thread = f.service.thread(&project, "codex").await;
+    let (status, body) = f
+        .service
+        .send(
+            &format!("/api/threads/{thread}/vcs/refresh-branch"),
+            json!({}),
+        )
+        .await;
+    assert_eq!(status, 400, "{body}");
+    assert_eq!(body["code"], "invalid_input", "{body}");
+
+    // An untrusted checkout is not read at all.
+    let untrusted = f.dir.path().join("untrusted");
+    repo(&untrusted);
+    let project = f.service.project(&untrusted, false).await;
+    let thread = f.service.thread(&project, "codex").await;
+    let (status, body) = f
+        .service
+        .send(
+            &format!("/api/threads/{thread}/vcs/refresh-branch"),
             json!({}),
         )
         .await;
