@@ -99,6 +99,9 @@ fn seed(app: &Served, scope: &str, repo: Option<&str>, text: &str) -> String {
             }],
             edited_by_person: true,
             names_path: false,
+            seen_count: None,
+            window_days: None,
+            correction_subtype: None,
         })
         .unwrap()
         .expect("a lesson with no fingerprint is written")
@@ -126,6 +129,9 @@ fn seed_with_evidence(app: &Served, repo: &str, text: &str, evidence: &[&str]) -
                 .collect(),
             edited_by_person: false,
             names_path: false,
+            seen_count: None,
+            window_days: None,
+            correction_subtype: None,
         })
         .unwrap()
         .expect("a lesson with no fingerprint is written")
@@ -924,4 +930,97 @@ async fn with_preview_off_every_lesson_route_is_not_found() {
             "{method} {path} answers as an absent route does"
         );
     }
+}
+
+#[tokio::test]
+async fn seen_count_window_days_and_correction_subtype_round_trip_over_http() {
+    let app = serve("lessons-meta-fields", true, false).await;
+    let repo = project(&app, "meta");
+
+    let fp = app
+        .core
+        .store
+        .write_crew_lesson(NewCrewLesson {
+            scope: "repo".to_owned(),
+            project_id: Some(repo.clone()),
+            source: "fingerprint".to_owned(),
+            check_kind: Some("command".to_owned()),
+            path_class: Some("src".to_owned()),
+            text: "Checks failed on src.".to_owned(),
+            fingerprint: None,
+            evidence: vec![LessonEvidence {
+                kind: "task".to_owned(),
+                id: "t1".to_owned(),
+            }],
+            edited_by_person: false,
+            names_path: false,
+            seen_count: Some(3),
+            window_days: Some(60),
+            correction_subtype: None,
+        })
+        .unwrap()
+        .unwrap();
+    let person = app
+        .core
+        .store
+        .write_crew_lesson(NewCrewLesson {
+            scope: "repo".to_owned(),
+            project_id: Some(repo.clone()),
+            source: "person".to_owned(),
+            check_kind: None,
+            path_class: None,
+            text: "Use the answer helper.".to_owned(),
+            fingerprint: None,
+            evidence: vec![LessonEvidence {
+                kind: "task".to_owned(),
+                id: "t2".to_owned(),
+            }],
+            edited_by_person: true,
+            names_path: false,
+            seen_count: None,
+            window_days: None,
+            correction_subtype: Some("finding_edit".to_owned()),
+        })
+        .unwrap()
+        .unwrap();
+
+    let (status, fp_detail) = detail(&app, &fp.id).await;
+    assert_eq!(status, 200);
+    assert_eq!(fp_detail["lesson"]["seen_count"], 3);
+    assert_eq!(fp_detail["lesson"]["window_days"], 60);
+    assert_eq!(fp_detail["lesson"]["correction_subtype"], Value::Null);
+
+    let (status, person_detail) = detail(&app, &person.id).await;
+    assert_eq!(status, 200);
+    assert_eq!(person_detail["lesson"]["seen_count"], Value::Null);
+    assert_eq!(person_detail["lesson"]["window_days"], Value::Null);
+    assert_eq!(
+        person_detail["lesson"]["correction_subtype"],
+        "finding_edit"
+    );
+
+    // Backward-compatibility: legacy JSON without the new fields deserializes with None defaults.
+    let legacy = json!({
+        "id": "les_legacy",
+        "scope": "repo",
+        "repo": repo,
+        "source": "person",
+        "text": "Legacy row.",
+        "state": "active",
+        "hidden_by_cap": false,
+        "names_path": false,
+        "edited_by_person": true,
+        "uses": 0,
+        "left_out_of": 0,
+        "evidence": [],
+        "created_at": "2026-11-07T15:30:00Z",
+        "updated_at": "2026-11-07T15:30:00Z",
+        "last_used_at": null,
+        "rev": 1,
+        "in_next_brief": true
+    });
+    let parsed: orbyn_contracts::Lesson = serde_json::from_value(legacy).unwrap();
+    assert_eq!(parsed.seen_count, None);
+    assert_eq!(parsed.window_days, None);
+    assert_eq!(parsed.correction_subtype, None);
 }

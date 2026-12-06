@@ -373,6 +373,9 @@ fn deleting_a_lesson_later_leaves_the_samples_ids_as_they_were() {
             evidence: Vec::new(),
             edited_by_person: true,
             names_path: false,
+            seen_count: None,
+            window_days: None,
+            correction_subtype: None,
         })
         .unwrap()
         .unwrap();
@@ -388,6 +391,9 @@ fn deleting_a_lesson_later_leaves_the_samples_ids_as_they_were() {
             evidence: Vec::new(),
             edited_by_person: true,
             names_path: false,
+            seen_count: None,
+            window_days: None,
+            correction_subtype: None,
         })
         .unwrap()
         .unwrap();

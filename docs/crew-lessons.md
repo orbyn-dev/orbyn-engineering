@@ -23,6 +23,9 @@ touch the router, the verifier, an answer key, a lease, a budget or a check.
   "names_path": false,        // text names a repo-relative path (repo scope only; promoting such a lesson is refused until edited)
   "uses": 3,                  // briefs that carried it
   "left_out_of": 0,           // briefs it was left out of because the key check failed ("Left out of 1 brief")
+  "seen_count": 2,            // tasks of this repo that carried the same failure fingerprint within `window_days`, or null
+  "window_days": 60,          // window length in days for `seen_count`, or null
+  "correction_subtype": null, // "answer" | "override" | "finding_edit" for a person correction, or null
   "skill": null,              // the skill's name while a skill made from it exists ("Now a skill"); then in_next_brief is false
   "evidence": [ { "kind": "task", "id": "..." } ],   // at most 5, ids only
   "created_at": "...", "updated_at": "...", "last_used_at": null,

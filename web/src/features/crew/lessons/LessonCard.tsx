@@ -12,13 +12,15 @@ import {
   SCOPE_WORD,
   sourceChip,
   briefsWord,
+  correctionSubtypeWord,
   happenedWords,
   moment,
+  seenWords,
   sourceWordOf,
   usedWords,
 } from "./model";
 import { takeAdded } from "./saved";
-import type { Lesson, LessonDetail } from "./types";
+import type { Lesson, LessonDetail, LessonEvidence } from "./types";
 import { UNDO_MS, showLessonUndo } from "./undo";
 import type { LessonReader } from "./useLesson";
 import { useLesson } from "./useLesson";
@@ -257,6 +259,28 @@ function AppliesTo({ lesson, repo, name }: { lesson: Lesson; repo: string; name:
   );
 }
 
+/** The source chip, with the muted repeat count or person correction subtype when the read carries it. */
+function LearnedFrom({ lesson, evidence }: { lesson: Lesson; evidence: readonly LessonEvidence[] }) {
+  const sourceWord = sourceWordOf(lesson.source, evidence);
+  const note =
+    lesson.source === "fingerprint"
+      ? seenWords(lesson.seen_count, lesson.window_days)
+      : lesson.source === "person"
+        ? correctionSubtypeWord(lesson.correction_subtype)
+        : null;
+  return (
+    <>
+      <span className={sourceChip(lesson.source)}>{sourceWord}</span>
+      {note ? (
+        <>
+          {" "}
+          <span style={{ color: "var(--color-muted)" }}>{note}</span>
+        </>
+      ) : null}
+    </>
+  );
+}
+
 /**
  * Where the lesson came from, as the read carries it: its source, the evidence ids only (never their content), what its
  * kind of lesson means, when it was learned, where it applies and when it was last updated.
@@ -265,7 +289,7 @@ function WhereItCameFrom({ detail, repo, name }: { detail: LessonDetail; repo: s
   const lesson = detail.lesson;
   const sourceWord = sourceWordOf(lesson.source, detail.evidence);
   const rows: (readonly [string, ReactNode])[] = [
-    ["Learned from", <span className={sourceChip(lesson.source)}>{sourceWord}</span>],
+    ["Learned from", <LearnedFrom lesson={lesson} evidence={detail.evidence} />],
   ];
   // Evidence is ids only. A person's lesson with none was added by hand, and says so; other sources always carry one.
   if (detail.evidence.length > 0) rows.push(["Source", <EvidenceIds evidence={detail.evidence} />]);

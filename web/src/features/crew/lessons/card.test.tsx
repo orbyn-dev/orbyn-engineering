@@ -669,4 +669,93 @@ describe("a lesson's card on the real route", () => {
     expect(await loaded()).toBeInTheDocument();
     expect(calls.filter(({ url }) => /\/api\/crew\/lessons\/les-1/.test(url))).toHaveLength(2);
   });
+
+  it("draws muted Seen on N tasks in 60 days when seen_count > 1, and omits it when <= 1 or absent", async () => {
+    answers.detail = {
+      status: 200,
+      body: detail({
+        lesson: lesson({ source: "fingerprint", seen_count: 3, window_days: 60 }),
+      }),
+    };
+    const first = open();
+    await loaded();
+    const seen = screen.getByText("Seen on 3 tasks in 60 days");
+    expect(seen).toBeInTheDocument();
+    expect(seen).toHaveStyle({ color: "var(--color-muted)" });
+    first.unmount();
+
+    // Defaults to 60 days when window_days is absent, and uses window_days when provided.
+    answers.detail = {
+      status: 200,
+      body: detail({
+        lesson: lesson({ source: "fingerprint", seen_count: 4, window_days: null }),
+      }),
+    };
+    const defaulted = open();
+    await loaded();
+    expect(screen.getByText("Seen on 4 tasks in 60 days")).toBeInTheDocument();
+    defaulted.unmount();
+
+    answers.detail = {
+      status: 200,
+      body: detail({
+        lesson: lesson({ source: "fingerprint", seen_count: 5, window_days: 30 }),
+      }),
+    };
+    const custom = open();
+    await loaded();
+    expect(screen.getByText("Seen on 5 tasks in 30 days")).toBeInTheDocument();
+    custom.unmount();
+
+    for (const seen_count of [1, 0, null, undefined]) {
+      answers.detail = {
+        status: 200,
+        body: detail({
+          lesson: lesson({ source: "fingerprint", seen_count }),
+        }),
+      };
+      const { unmount } = open();
+      await loaded();
+      expect(screen.queryByText(/Seen on /)).toBeNull();
+      unmount();
+    }
+  });
+
+  it("draws the muted person correction subtype for answer, override and finding_edit", async () => {
+    const cases = [
+      { subtype: "answer", text: "From your answer" },
+      { subtype: "override", text: "From your override" },
+      { subtype: "finding_edit", text: "From your finding edit" },
+    ] as const;
+    for (const one of cases) {
+      answers.detail = {
+        status: 200,
+        body: detail({
+          lesson: lesson({ source: "person", correction_subtype: one.subtype }),
+          evidence: [{ kind: "task", id: "5d1c8e0" }],
+        }),
+      };
+      const { unmount } = open();
+      await loaded();
+      expect(screen.getByText("Your correction")).toBeInTheDocument();
+      const note = screen.getByText(one.text);
+      expect(note).toBeInTheDocument();
+      expect(note).toHaveStyle({ color: "var(--color-muted)" });
+      unmount();
+    }
+
+    // Omitted when correction_subtype is absent (e.g. added by hand).
+    answers.detail = {
+      status: 200,
+      body: detail({
+        lesson: lesson({ source: "person", correction_subtype: null }),
+        evidence: [],
+      }),
+    };
+    const hand = open();
+    await loaded();
+    expect(screen.getByText("Added by you")).toBeInTheDocument();
+    expect(screen.queryByText(/^From /)).toBeNull();
+    hand.unmount();
+  });
 });

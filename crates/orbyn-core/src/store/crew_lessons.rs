@@ -1,4 +1,4 @@
-//! Crew lessons at rest (migrations 80, 81, 84 and 85, KC5 slices 1 to 3 and KC9): the short, device-local sentences the
+//! Crew lessons at rest (migrations 80, 81, 84, 85 and 104, KC5 slices 1 to 3 and KC9): the short, device-local sentences the
 //! crew keeps about one repository or all of them, with where each came from.
 //!
 //! A lesson is data in a brief, never a rule: nothing here routes, verifies, holds a lease, reads an answer key or
@@ -86,6 +86,12 @@ pub struct CrewLesson {
     pub rev: u32,
     /// The soft-delete time while the 10 s Undo is open; none while the lesson is live.
     pub deleted_at: Option<String>,
+    /// How many tasks of the repository carried the same failure fingerprint within `window_days`; none for other sources.
+    pub seen_count: Option<u32>,
+    /// The window length in days for `seen_count`; none when not tracked.
+    pub window_days: Option<u32>,
+    /// The person action subtype (`answer`, `override`, or `finding_edit`) for a `person` lesson; none otherwise.
+    pub correction_subtype: Option<String>,
 }
 
 /// A lesson to write. The store fills the id and times and decides the cap.
@@ -101,6 +107,9 @@ pub struct NewCrewLesson {
     pub evidence: Vec<LessonEvidence>,
     pub edited_by_person: bool,
     pub names_path: bool,
+    pub seen_count: Option<u32>,
+    pub window_days: Option<u32>,
+    pub correction_subtype: Option<String>,
 }
 
 pub(super) fn lesson_row(row: &Row<'_>) -> rusqlite::Result<CrewLesson> {
@@ -132,6 +141,13 @@ pub(super) fn lesson_row(row: &Row<'_>) -> rusqlite::Result<CrewLesson> {
         last_used_at: row.get("last_used_at")?,
         rev: u32::try_from(row.get::<_, i64>("rev")?).unwrap_or(u32::MAX),
         deleted_at: row.get("deleted_at")?,
+        seen_count: row
+            .get::<_, Option<i64>>("seen_count")?
+            .map(|n| u32::try_from(n).unwrap_or(u32::MAX)),
+        window_days: row
+            .get::<_, Option<i64>>("window_days")?
+            .map(|n| u32::try_from(n).unwrap_or(u32::MAX)),
+        correction_subtype: row.get("correction_subtype")?,
     })
 }
 
@@ -350,6 +366,9 @@ impl Store {
                             evidence: evidence.clone(),
                             edited_by_person: false,
                             names_path: false,
+                            seen_count: None,
+                            window_days: None,
+                            correction_subtype: None,
                         },
                     )?
                     .ok_or_else(|| {
@@ -594,6 +613,26 @@ impl Store {
             .map(|(id, _)| id)
             .collect())
     }
+
+    /// Updates the observed task count and window on an existing live fingerprint lesson without rewriting its text,
+    /// bumping `rev`, or writing an audit row. A deleted or forgotten lesson is untouched.
+    pub fn record_crew_lesson_seen(
+        &self,
+        fingerprint: &str,
+        seen_count: u32,
+        window_days: u32,
+    ) -> Result<()> {
+        self.commit(|tx, _| {
+            purge_deleted(tx, &purge_before())?;
+            tx.execute(
+                "UPDATE crew_lessons
+                 SET seen_count = ?2, window_days = ?3
+                 WHERE fingerprint = ?1 AND deleted_at IS NULL",
+                params![fingerprint, i64::from(seen_count), i64::from(window_days)],
+            )?;
+            Ok(())
+        })
+    }
 }
 
 fn write_lesson(tx: &Transaction<'_>, new: &NewCrewLesson) -> Result<Option<CrewLesson>> {
@@ -619,6 +658,9 @@ fn write_lesson(tx: &Transaction<'_>, new: &NewCrewLesson) -> Result<Option<Crew
         "source": new.source,
         "fingerprint": new.fingerprint,
         "evidence": evidence,
+        "seen_count": new.seen_count,
+        "window_days": new.window_days,
+        "correction_subtype": new.correction_subtype,
     });
     let actor = if new.edited_by_person { "user" } else { "core" };
     insert_audit(
@@ -637,8 +679,9 @@ fn write_lesson(tx: &Transaction<'_>, new: &NewCrewLesson) -> Result<Option<Crew
     tx.execute(
         "INSERT INTO crew_lessons
             (id, scope, project_id, source, check_kind, path_class, text, fingerprint, evidence, state,
-             hidden_by_cap, edited_by_person, names_path, uses, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'active', 0, ?10, ?11, 0, ?12, ?12)",
+             hidden_by_cap, edited_by_person, names_path, uses, seen_count, window_days, correction_subtype,
+             created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'active', 0, ?10, ?11, 0, ?12, ?13, ?14, ?15, ?15)",
         params![
             id,
             new.scope,
@@ -651,6 +694,9 @@ fn write_lesson(tx: &Transaction<'_>, new: &NewCrewLesson) -> Result<Option<Crew
             serde_json::to_string(kept)?,
             i64::from(new.edited_by_person),
             i64::from(new.names_path),
+            new.seen_count.map(i64::from),
+            new.window_days.map(i64::from),
+            new.correction_subtype,
             at,
         ],
     )?;
