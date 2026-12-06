@@ -123,8 +123,9 @@ impl Core {
         // A durable attempt is required before any filesystem effect. No contents or
         // arbitrary client paths are copied to the audit record.
         self.store.append_audit(&audit)?;
+        let asked_repo = crate::repos::asked_repo();
         let prepared = async {
-            let thread = self.store.thread(thread_id)?;
+            let thread = self.scoped_thread(thread_id)?;
             let project = self.store.project(&thread.project_id)?;
             if !project.trusted {
                 return Err(CoreError::FolderUntrustedFiles);
@@ -132,9 +133,10 @@ impl Core {
             if !Path::new(&thread.cwd).is_dir() {
                 return Err(CoreError::NotFound("thread checkout".into()));
             }
-            let guard = Guard::with_library(
+            let guard = Guard::with_library_for_thread(
                 Path::new(&thread.cwd),
                 &self.config.data_dir,
+                &thread.id,
                 self.workspace.root().ok(),
             )?;
             Ok((project, guard))
@@ -160,6 +162,16 @@ impl Core {
             let result = workspace.admit_with(|| {
                 if !store.project(&project_id)?.trusted {
                     return Err(CoreError::FolderUntrustedFiles);
+                }
+                if let Some(repo_id) = asked_repo.as_deref()
+                    && repo_id != project_id
+                    && store
+                        .repo(&project_id, repo_id)?
+                        .is_some_and(|row| !row.trusted)
+                {
+                    return Err(CoreError::RepoUntrusted(
+                        "Trust this repository before using it.".into(),
+                    ));
                 }
                 refuse_active_sessions(&store, &terminals, &roots)?;
                 apply(&guard, &action)
