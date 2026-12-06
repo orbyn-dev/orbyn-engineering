@@ -51,7 +51,7 @@ async fn add_check_route_enforces_gates_auth_person_key_and_persists_without_evi
         post_check(remote.port, "sha256:abc", Some("token"), None, &sample_body).await;
     assert_eq!((status, body["code"].as_str()), (403, Some("local_only")));
 
-    // Enforced Person key: missing key -> 403 desktop_required; missing token -> 401.
+    // Enforced Person key: missing key -> 403 person_required; missing token -> 401.
     let app = serve_with(
         "addchk-person",
         true,
@@ -75,7 +75,7 @@ async fn add_check_route_enforces_gates_auth_person_key_and_persists_without_evi
     let (status, body) = post_check(app.port, &task, Some("token"), None, &sample_body).await;
     assert_eq!(
         (status, body["code"].as_str()),
-        (403, Some("desktop_required"))
+        (403, Some("person_required"))
     );
 
     // Active task (running) -> 409 task_busy.
