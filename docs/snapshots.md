@@ -41,7 +41,7 @@ Client settings, kept where the web keeps the other client settings, sent to the
 | `snapshot_animations` | bool | `true` (reduced motion turns it off whatever this says) |
 | `snapshot_excluded_apps` | string[] of app ids, max 64, each max 255 | `[]` (added to the built-in list) |
 
-`both-shift-keys` and `modifier-pair` shortcuts are not part of the beta shape. The page shows them as a disabled choice with the reason "Planned".
+`both-shift-keys` and `modifier-pair` shortcuts are not part of the beta shape. The page shows them as a disabled choice with the reason "Planned". Their rules are written and tested without any OS call, so the native key tap can feed them later: `{kind: "both-shift-keys"}` and `{kind: "modifier-pair", first, second}` (two different modifiers of `command`, `control`, `alt`, `shift`, kept in that order). A gesture fires when exactly its modifiers are held together, no other key or mouse button is pressed meanwhile, and one of them is released within 800 ms of the first press (shell: `snapshot/modifier_gesture.rs`; web: `features/snapshot/modifierShortcut.ts`). Neither is wired: `snapshot_configure` still takes the chord only, and the tap needs its own grant (Input Monitoring on macOS) and the security review (row 36) first.
 
 ## Shell commands (Tauri)
 

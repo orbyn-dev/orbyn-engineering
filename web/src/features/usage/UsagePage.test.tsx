@@ -637,3 +637,34 @@ it("usage-providers, usage-providers-unsupported: gives each provider a Not repo
   expect(screen.queryByRole("meter")).toBeNull();
   expect(screen.queryByText(/% used/)).toBeNull();
 });
+
+it("#2747: omits reset sub-line, reset clock, and placeholder text when resets_at is null", async () => {
+  vi.spyOn(api, "limits").mockResolvedValue(
+    limitsOf([
+      {
+        engine: "codex", checked_at: "", limits: {}, plan: null,
+        windows: [
+          codexWindow({ id: "primary", label: "5 hours", used_percent: 42, window_minutes: 300, resets_at: null }),
+          codexWindow({ id: "secondary", label: "7 days", used_percent: 93, window_minutes: 10080, resets_at: null }),
+        ],
+      },
+    ]),
+  );
+  useWorkspace.setState({ engines: { data: [engine("codex", "Codex")], error: null, loading: false } });
+  await openLimits();
+
+  const five = await screen.findByRole("group", { name: "5-hour window" });
+  expect(within(five).getByRole("meter", { name: "5-hour window" })).toHaveAttribute("aria-valuenow", "42");
+  expect(five).toHaveTextContent("42% used");
+  expect(five.querySelector("small")).toBeNull();
+  expect(five.querySelector(".limit-at")).toBeNull();
+  expect(five).not.toHaveTextContent(/Resets|Unknown|N\/A|—/);
+
+  const week = screen.getByRole("group", { name: "Weekly limit" });
+  expect(within(week).getByRole("meter", { name: "Weekly limit" })).toHaveAttribute("aria-valuenow", "93");
+  expect(week).toHaveTextContent("93% used");
+  expect(week).toHaveTextContent("Near the limit");
+  expect(week.querySelector("small")).toBeNull();
+  expect(week.querySelector(".limit-at")).toBeNull();
+  expect(week).not.toHaveTextContent(/Resets|Unknown|N\/A|—/);
+});

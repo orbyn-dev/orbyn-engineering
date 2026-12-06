@@ -209,12 +209,16 @@ impl Spawned {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        // The runner's own Claude session or task-tool switches must not decide a test: a test that
-        // needs one asks for it through the environment it hands over here.
+        // The runner's own Claude session, task-tool switches, or exported Git identity must not
+        // decide a test: a test that needs one asks for it through the environment it hands over here.
         for name in [
             "CLAUDECODE",
             "ORBYN_CLAUDE_TASK_TOOLS",
             "CLAUDE_CODE_ENABLE_TODO_TOOLS",
+            "GIT_AUTHOR_NAME",
+            "GIT_AUTHOR_EMAIL",
+            "GIT_COMMITTER_NAME",
+            "GIT_COMMITTER_EMAIL",
         ] {
             command.env_remove(name);
         }
