@@ -33,7 +33,7 @@ function TaskFolderLine({ root, branch, count, max }: { root: string; branch: st
       <code className="repos-path" title={plain(root)}>{plain(root)}</code>
       <IconButton label={copied ? "Copied" : "Copy task folder path"} onClick={() => void copy()}>{copied ? <Check size={14} aria-hidden /> : <Copy size={14} aria-hidden />}</IconButton>
       <span className="field-hint repos-task-branch">
-        <span className="repos-task-branch-label">One branch for every repository:</span>
+        <span className="repos-task-branch-label">One branch for every repository:</span>{" "}
         <code className="repos-branch" title={plain(branch)}>{plain(branch)}</code>
       </span>
       <span className="field-hint">{count} of {max} repositories</span>

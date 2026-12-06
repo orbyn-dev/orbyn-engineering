@@ -305,11 +305,13 @@ test.describe("populated dashboard via dev seed-merges", () => {
     const autopilotByArea = page.locator("h5:has-text('Autopilot by area') + .cx-aptb");
     await expect(autopilotByArea).toContainText("Now");
     await expect(autopilotByArea).toContainText("src");
-    await expect(autopilotByArea).toContainText("Full");
-    await expect(autopilotByArea).toContainText("Follows your ceiling");
+    await expect(autopilotByArea).toContainText("On");
+    await expect(autopilotByArea).toContainText("Earning Full: 7 of 10 clean merges in 30 days");
     await expect(autopilotByArea).toContainText("1 of 10");
-    await expect(autopilotByArea).toContainText("reverted · 14 days · 10 merges");
-    await expect(autopilotByArea).toContainText("Not measured");
+    await expect(autopilotByArea).toContainText("reverted · 30 days · 10 merges");
+    const srcEscapedCell = autopilotByArea.locator("[data-area-state]").filter({ hasText: "src" }).locator(":scope > div").nth(3);
+    await expect(srcEscapedCell.locator("b")).toHaveText("0");
+    await expect(srcEscapedCell.locator("small")).toHaveText("confirmed · 30 days");
 
     await page.getByRole("button", { name: "Project: dashboard-repo" }).click();
     const menu = page.getByRole("menu", { name: "Project" });
