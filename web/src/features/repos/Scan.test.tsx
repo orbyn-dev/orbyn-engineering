@@ -281,3 +281,69 @@ it("says so, with no error, when the service has no scan route", async () => {
   expect(await within(dialog).findByRole("status")).toHaveTextContent("cannot scan a folder");
   expect(within(dialog).queryByRole("alert")).toBeNull();
 });
+
+it("disables Add N repositories while a re-scan is in flight", async () => {
+  let release: (value: RepoScan | null) => void = () => {};
+  const second = new Promise<RepoScan | null>((resolve) => { release = resolve; });
+  const mock = createReposMock();
+  const real = mock.scan;
+  let calls = 0;
+  mock.scan = (project, path, signal) => (++calls === 2 ? second : real(project, path, signal));
+
+  const { dialog } = open("folder", mock);
+  const { user, results } = await scanOf(dialog, "/work");
+  const addBtn = within(dialog).getByRole("button", { name: "Add 2 repositories" });
+  expect(addBtn).toBeEnabled();
+
+  const field = within(dialog).getByRole("textbox", { name: "Folder or .code-workspace file" });
+  await user.clear(field);
+  await user.type(field, "/second");
+  await user.click(within(dialog).getByRole("button", { name: "Scan" }));
+
+  expect(within(dialog).getByRole("status")).toHaveTextContent("Reading…");
+  expect(addBtn).toBeDisabled();
+  expect(addBtn).toHaveAttribute("aria-disabled", "true");
+  expect(within(results).getByRole("checkbox", { name: /orbyn-docs/ })).toBeDisabled();
+  expect(mock.writes).toEqual([]);
+
+  await act(async () => {
+    release({
+      path: "/second",
+      is_git: false,
+      code_workspace_file: null,
+      truncated: false,
+      folders: [{ name: "fresh-repo", path: "/second/fresh-repo", is_git: true, source: "child", in_project: false, refused: null }],
+    });
+    await Promise.resolve();
+  });
+
+  expect(within(dialog).queryByText("Reading…")).toBeNull();
+  expect(await within(dialog).findByRole("button", { name: "Add 1 repository" })).toBeEnabled();
+});
+
+it("closes cleanly without TrustDialog when added folders are already trusted", async () => {
+  const mock = createReposMock();
+  const realAdd = mock.addFolder;
+  mock.addFolder = async (projectId, path) => ({ ...(await realAdd(projectId, path)), trusted: true });
+
+  const { changed, closed, dialog } = open("folder", mock);
+  const { user } = await scanOf(dialog, "/work");
+
+  await user.click(within(dialog).getByRole("button", { name: "Add 2 repositories" }));
+  await waitFor(() => expect(closed).toHaveBeenCalledTimes(1));
+  expect(changed).toHaveBeenCalledTimes(1);
+  expect(mock.writes).toEqual(["add:/work/orbyn-docs", "add:/work/notes"]);
+  expect(screen.queryByRole("dialog", { name: /^Trust / })).toBeNull();
+});
+
+it("submits a scan when pressing Enter in the path field", async () => {
+  const { mock, dialog } = open();
+  const user = userEvent.setup();
+  const field = within(dialog).getByRole("textbox", { name: "Folder or .code-workspace file" });
+  await user.type(field, "/work{Enter}");
+
+  const results = await within(dialog).findByRole("region", { name: "Scan results" });
+  expect(within(results).getByText("orbyn-docs")).toBeVisible();
+  expect(mock.scans).toEqual(["scan:/work"]);
+  expect(mock.writes).toEqual([]);
+});

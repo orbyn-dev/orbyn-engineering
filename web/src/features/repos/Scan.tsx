@@ -120,7 +120,7 @@ export function ScanDialog({ projectId, projectName, mode = "folder", onClose, o
   useEffect(() => () => latest.current?.abort(), []);
 
   const run = async () => {
-    if (typed === "" || adding) return;
+    if (typed === "" || adding || writing.current) return;
     latest.current?.abort();
     const abort = new AbortController();
     latest.current = abort;
@@ -129,7 +129,7 @@ export function ScanDialog({ projectId, projectName, mode = "folder", onClose, o
     setAbsent(false);
     try {
       const result = await reposApi().scan(projectId, typed, abort.signal);
-      if (abort.signal.aborted) return;
+      if (abort.signal.aborted || writing.current) return;
       setAbsent(result === null);
       setScan(result);
       setAdded(new Map());
@@ -137,7 +137,7 @@ export function ScanDialog({ projectId, projectName, mode = "folder", onClose, o
       closeAfterTrustRef.current = false;
       setSelected(new Set(result ? defaultSelectedScanPaths(result.folders) : []));
     } catch (failure) {
-      if (abort.signal.aborted) return;
+      if (abort.signal.aborted || writing.current) return;
       setScan(null);
       setSelected(new Set());
       setError(toFailure(failure).message);
@@ -184,8 +184,9 @@ export function ScanDialog({ projectId, projectName, mode = "folder", onClose, o
   const selectedCount = selectedFolders.length;
 
   const addSelected = async () => {
-    if (writing.current || selectedFolders.length === 0) return;
+    if (writing.current || scanning || selectedFolders.length === 0) return;
     writing.current = true;
+    latest.current?.abort();
     setAdding(true);
     setError(null);
     const newlyAdded: RepoRow[] = [];
@@ -260,8 +261,8 @@ export function ScanDialog({ projectId, projectName, mode = "folder", onClose, o
             <Button
               tone="primary"
               busy={adding}
-              disabled={selectedCount === 0}
-              aria-disabled={selectedCount === 0 || adding ? true : undefined}
+              disabled={selectedCount === 0 || scanning}
+              aria-disabled={selectedCount === 0 || scanning || adding ? true : undefined}
               onClick={() => void addSelected()}
             >
               {addReposLabel(selectedCount)}
@@ -279,7 +280,7 @@ export function ScanDialog({ projectId, projectName, mode = "folder", onClose, o
               <input
                 {...field}
                 data-dialog-focus
-                className="dialog-field mono"
+                className="dialog-field dialog-field-mono mono"
                 value={path}
                 placeholder={PLACEHOLDER[mode]}
                 spellCheck={false}

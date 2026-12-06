@@ -16,3 +16,9 @@ it("clamps the narrow Repos popover to 320 px and truncates names, paths and bra
   expect(narrow).toMatch(/\.repos-pop \.repos-name,\s*\.repos-pop \.repos-path,\s*\.repos-pop \.repos-branch \{[^}]*white-space:\s*nowrap;[^}]*overflow:\s*hidden;[^}]*text-overflow:\s*ellipsis;[^}]*min-width:\s*0;[^}]*max-width:\s*100%;/);
   expect(narrow).toMatch(/\.repos-pop \.repos-branch \{[^}]*display:\s*block;/);
 });
+
+it("keeps ScanDialog body scrollable, styles .mono, and raises .pill.repos-pill-ok specificity", () => {
+  expect(css).toMatch(/\.dialog\.repos-scan \.dialog-body \{[^}]*overflow: auto;[^}]*min-height: 0;/);
+  expect(css).toMatch(/\.repos-scan \.mono \{[^}]*font-family: var\(--font-mono\);/);
+  expect(css).toMatch(/\.pill\.repos-pill-ok \{[^}]*background: var\(--color-greenSoft\);[^}]*color: var\(--color-green\);/);
+});
