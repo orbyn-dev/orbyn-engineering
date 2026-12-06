@@ -372,6 +372,9 @@ pub fn prepare_custom_engine(engine: &mut CustomEngine) -> Result<()> {
     if matches!(engine.id.as_str(), "claude" | "codex") || engine.tier == EngineTier::Native {
         return Err(CoreError::Invalid("That engine is built in.".into()));
     }
+    if engine.id == "pi" {
+        super::pi_args::check(&engine.args)?;
+    }
     if engine.tier == EngineTier::Agui
         && !(engine.target.starts_with("http://") || engine.target.starts_with("https://"))
     {
@@ -600,5 +603,20 @@ mod custom_engine_tests {
             let mut good = engine("a", "A", EngineTier::Agui, target);
             prepare_custom_engine(&mut good).unwrap();
         }
+    }
+
+    #[test]
+    fn a_custom_pi_engine_validates_launch_arguments() {
+        let mut bad = engine("pi", "Pi", EngineTier::Acp, "pi");
+        bad.args = vec!["--mode".into(), "json".into()];
+        assert!(message(prepare_custom_engine(&mut bad)).contains("controlled by Orbyn"));
+
+        let mut ext = engine("pi", "Pi", EngineTier::Acp, "pi");
+        ext.args = vec!["-e".into(), "/tmp/ext.mjs".into()];
+        assert!(message(prepare_custom_engine(&mut ext)).contains("controlled by Orbyn"));
+
+        let mut good = engine("pi", "Pi", EngineTier::Acp, "pi");
+        good.args = vec!["--account".into(), "work".into(), "--no-extensions".into()];
+        prepare_custom_engine(&mut good).unwrap();
     }
 }

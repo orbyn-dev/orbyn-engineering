@@ -512,7 +512,7 @@ const handlers = {
   },
   send: (r) => {
     if (env.STANDIN_SDK_MISSING) throw new Error("The Claude Agent SDK is not available in this build.");
-    const text = String(r.message);
+    const text = typeof r.message === "string" ? r.message : String(r.message?.text ?? "");
     if (family === "acp") {
       const engineSessionId = `acp-${r.sessionId}`;
       runs.set(r.id, { cancelled: false, text, session: r.sessionId, engineSessionId, uuid: r.messageId });
