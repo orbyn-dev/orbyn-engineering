@@ -158,10 +158,22 @@ pub struct FlowBrief {
 }
 
 wire! {
+/// One candidate engine rejected by the router.
+pub struct FlowRouteRejection {
+    pub engine: String,
+    pub why: crate::RejectionWhy,
+    pub reason: String,
+}
+}
+
+wire! {
 pub struct FlowRoute {
     pub engine: String,
     pub model: String,
     pub tier: String,
+    #[serde(default)]
+    #[ts(optional, as = "Option<Vec<FlowRouteRejection>>")]
+    pub rejected: Vec<FlowRouteRejection>,
 }
 }
 
@@ -207,6 +219,17 @@ pub struct FlowLane {
 }
 
 wire! {
+/// Person ruling marking a finding as not a problem.
+pub struct FlowFindingDismissal {
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub reason: Option<String>,
+    #[ts(type = "number")]
+    pub at: i64,
+}
+}
+
+wire! {
 /// A reviewer's finding. Only `check: confirmed` and `blocks: true` stops a task.
 pub struct FlowFinding {
     pub id: String,
@@ -228,6 +251,14 @@ pub struct FlowFinding {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub fix_task: Option<String>,
+    /// The commit the finding was reported against.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub commit: Option<String>,
+    /// Person ruling when marked as not a problem.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub dismissed: Option<FlowFindingDismissal>,
 }
 }
 
@@ -402,6 +433,30 @@ pub struct FlowLaneDetail {
     pub rule_absent: Option<String>,
     /// Every finding this lane filed, in every round.
     pub findings: Vec<FlowFinding>,
+    /// Published branch of the reviewed work task, when its worker published one.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub worker_branch: Option<String>,
+    /// Thread id of the reviewed work task's run, for linking to `#/threads/{thread_id}`.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub worker_thread_id: Option<String>,
+    /// Human-readable title of the reviewed work task's run.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub worker_thread_title: Option<String>,
+    /// Thread id of this reviewer lane's own run, for linking to `#/threads/{thread_id}`.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub lane_thread_id: Option<String>,
+    /// Human-readable title of this reviewer lane's own run.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub lane_thread_title: Option<String>,
+    /// Routing decision for this reviewer lane's latest round, including rejected engines.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub route: Option<FlowRoute>,
     // A list was cut at its cap.
     pub truncated: bool,
 }

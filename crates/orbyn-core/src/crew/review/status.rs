@@ -98,6 +98,13 @@ impl Core {
             .collect();
         let fixes = self.store.crew_fixes_of(subject).map_err(internal)?;
         let gates = self.store.crew_gates(subject).map_err(internal)?;
+        let dismissals: BTreeMap<String, crate::store::FindingDismissal> = self
+            .store
+            .crew_finding_dismissals(subject)
+            .map_err(internal)?
+            .into_iter()
+            .map(|d| (d.finding_id.clone(), d))
+            .collect();
 
         // Lane -> its rounds, with the fingerprints a finished round reported.
         let mut lanes: BTreeMap<String, Vec<Value>> = BTreeMap::new();
@@ -169,9 +176,10 @@ impl Core {
             let here = place(stored);
             let cluster: Vec<&crate::store::StoredFinding> =
                 findings.iter().filter(|o| place(o) == here).collect();
-            let confirmed = cluster
-                .iter()
-                .any(|o| decision(o.finding.id.as_str()) == Some(GateDecision::Confirmed));
+            let confirmed = cluster.iter().any(|o| {
+                !dismissals.contains_key(o.finding.id.as_str())
+                    && decision(o.finding.id.as_str()) == Some(GateDecision::Confirmed)
+            });
             let place_fixes: Vec<&crate::store::CrewFix> = fixes
                 .iter()
                 .filter(|f| {
@@ -198,7 +206,8 @@ impl Core {
             // A fix clears a place only if a confirmed finding there has a repro: the lead's repro was in the fix's key, or the
             // lead supplied one that passed after it. A finding confirmed by agreement alone has none, so it keeps blocking.
             let proven = cluster.iter().any(|o| {
-                decision(o.finding.id.as_str()) == Some(GateDecision::Confirmed)
+                !dismissals.contains_key(o.finding.id.as_str())
+                    && decision(o.finding.id.as_str()) == Some(GateDecision::Confirmed)
                     && self
                         .store
                         .crew_finding_repro(o.finding.id.as_str())
@@ -229,11 +238,17 @@ impl Core {
                 FindingStatus::Fixed => "unreported",
                 other => other.name(),
             };
-            let blocks = blocks_place && latest && check == "confirmed";
+            let dismissed = dismissals.get(stored.finding.id.as_str());
+            let blocks = dismissed.is_none() && blocks_place && latest && check == "confirmed";
             blocked |= blocks;
             let fix = place_fixes.first();
             let loop_stopped =
                 blocks && fix.is_some_and(|f| f.finding_id != stored.finding.id.as_str());
+            let status_name = if dismissed.is_some() {
+                "dismissed"
+            } else {
+                status_name
+            };
             shown.push(json!({
                 "id": stored.finding.id,
                 "lane": stored.lane,
@@ -247,6 +262,10 @@ impl Core {
                 "blocks": blocks,
                 "fix_task": fix.map(|f| &f.fix_task_id),
                 "loop_stopped": loop_stopped,
+                "dismissed": dismissed.map_or(Value::Null, |d| json!({
+                    "reason": d.reason,
+                    "at": d.created_unix,
+                })),
             }));
         }
         let lanes: Vec<Value> = lanes
