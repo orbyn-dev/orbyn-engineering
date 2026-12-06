@@ -21,9 +21,9 @@ const SLOW_READ =
 /**
  * Watches the page's slow reads and resolves once none is left and none has changed for 300 ms.
  * The details card's Limits row shares their two slots: opened while the thread page's own reads
- * (commands, models) still hold them, its first read is aborted before it starts and the shared
- * limits store keeps that abort as a failed check, so no Limits row draws. Wait for the page to
- * finish reading what it opened with first, as a person reading the thread does.
+ * (models, or commands once triggered) still hold them, its first read is aborted before it starts
+ * and the shared limits store keeps that abort as a failed check, so no Limits row draws. Wait for
+ * the page to finish reading what it opened with first, as a person reading the thread does.
  */
 function slowReadsSettled(page: Page): () => Promise<void> {
   const inFlight = new Set<unknown>();
@@ -111,12 +111,11 @@ test("thread details show what's left, and checks stay five minutes apart", asyn
     if (/\/api\/threads\/[^/]+\/limits/.test(request.url())) checks += 1;
   });
   const settled = slowReadsSettled(page);
-  // The thread page opens with two slow reads of its own: the composer's slash commands and the
-  // engine's models. Wait for both, then for the lane to fall quiet, before the details card reads.
-  const pageReads = Promise.all([
-    page.waitForResponse((response) => /\/api\/threads\/[^/]+\/commands$/.test(new URL(response.url()).pathname)),
-    page.waitForResponse((response) => /\/api\/engines\/[^/]+\/models$/.test(new URL(response.url()).pathname)),
-  ]);
+  // Thread open waits for the engine's models read (#2922 defers `/commands` until `/` is typed
+  // or Compact/meter need it), then for the lane to fall quiet, before the details card reads.
+  const pageReads = page.waitForResponse((response) =>
+    /\/api\/engines\/[^/]+\/models$/.test(new URL(response.url()).pathname),
+  );
   await page.goto(`${service.page}#/threads/${first.id}`);
   await pageReads;
   await settled();
