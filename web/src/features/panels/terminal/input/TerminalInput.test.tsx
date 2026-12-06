@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -5,7 +7,7 @@ import type { MockApi } from "../../../../../mock/api";
 import { useConnection } from "../../../../product/state/connection";
 import { useUi } from "../../../../product/state/ui";
 import { useWorkspace } from "../../../../product/state/workspace";
-import { installMockFetch } from "../../../../test-support";
+import { installMockFetch, setViewportWidth } from "../../../../test-support";
 import { wire } from "../../../../wire.test-support";
 import { registerTerminal } from "../terminalControls";
 import { recordCommand } from "./history";
@@ -236,5 +238,49 @@ describe("terminal input", () => {
     await user.keyboard("{Tab}");
     expect(screen.getByText("No suggestions for “wwv”.")).toBeTruthy();
     expect(field.value).toBe("wwv");
+  });
+  it("english-narrow: detects a sentence in Suggest mode, routes to the engine, lets Esc keep it in the shell, and declares wrap CSS at 640 px", async () => {
+    const priorWidth = window.innerWidth;
+    setViewportWidth(640);
+    try {
+      const { field, user } = setup();
+      await user.type(field, "why does the redirect test fail?");
+      const modes = screen.getByRole("group", { name: "Where Enter sends the line" });
+      expect(within(modes).getAllByRole("button").map((button) => button.textContent)).toEqual(["Suggest", "Shell", "Engine"]);
+      expect(document.querySelector(".term-input-chip")).toHaveTextContent("Prompt to Claude");
+      expect(screen.getByText(/Reads like a question\. Enter sends it as a prompt to Claude \(Sonnet\); Esc keeps it in the shell\./)).toBeTruthy();
+      await user.keyboard("{Escape}");
+      expect(document.querySelector(".term-input-chip")).toHaveTextContent("Shell");
+      expect(screen.getByText(/Nothing is sent to Claude/)).toBeTruthy();
+      await user.keyboard("{Enter}");
+      expect(write).toHaveBeenCalledExactlyOnceWith("why does the redirect test fail?\r");
+      expect(prompts()).toHaveLength(0);
+
+      const css = readFileSync(join(process.cwd(), "src/styles/terminalInput.css"), "utf8");
+      expect(css).toMatch(/\.term-input-head,\s*\.term-input-undo,\s*\.term-input-note\s*\{[^}]*flex-wrap:\s*wrap;/s);
+      expect(css).toMatch(/\.term-input-paint,\s*\.term-input-stack textarea\s*\{[^}]*white-space:\s*pre-wrap;[^}]*overflow-wrap:\s*anywhere;/s);
+    } finally {
+      Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: priorWidth });
+    }
+  });
+  it("input-narrow: opens the full-width completions listbox for a command and declares wrap and popup width rules in CSS at 640 px", async () => {
+    const priorWidth = window.innerWidth;
+    setViewportWidth(640);
+    try {
+      const { field, user } = setup();
+      await user.type(field, "git ch");
+      const list = screen.getByRole("listbox", { name: "Completions" });
+      const options = within(list).getAllByRole("option");
+      expect(options).toHaveLength(1);
+      expect(options[0]).toHaveTextContent("checkout");
+      expect(options[0]).toHaveTextContent("Switch branch or restore files");
+      expect(screen.getByText(/Enter runs/)).toBeVisible();
+
+      const css = readFileSync(join(process.cwd(), "src/styles/terminalInput.css"), "utf8");
+      expect(css).toMatch(/\.term-input-pop\s*\{[^}]*left:\s*0;[^}]*right:\s*0;/s);
+      expect(css).toMatch(/\.term-input-paint,\s*\.term-input-stack textarea\s*\{[^}]*white-space:\s*pre-wrap;[^}]*overflow-wrap:\s*anywhere;/s);
+    } finally {
+      Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: priorWidth });
+    }
   });
 });

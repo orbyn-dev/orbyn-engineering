@@ -41,7 +41,7 @@ fn resolve_config_dir(value: Option<&OsStr>, base: &Path) -> Option<PathBuf> {
 }
 
 /// The shared lookup, minus an empty `HOME`, which this module reads as unset.
-fn home() -> Option<PathBuf> {
+pub(crate) fn home() -> Option<PathBuf> {
     crate::util::home_dir().filter(|home| !home.as_os_str().is_empty())
 }
 
@@ -183,15 +183,15 @@ fn directories(root: &Path) -> Vec<PathBuf> {
 }
 
 #[derive(Default)]
-struct Frontmatter {
-    name: Option<String>,
-    description: Option<String>,
-    user_invocable: Option<bool>,
+pub(crate) struct Frontmatter {
+    pub(crate) name: Option<String>,
+    pub(crate) description: Option<String>,
+    pub(crate) user_invocable: Option<bool>,
 }
 
 /// The leading `---` block of a `SKILL.md`. A file without a closing marker is
 /// not a skill Claude would load.
-fn frontmatter(text: &str) -> Option<Frontmatter> {
+pub(crate) fn frontmatter(text: &str) -> Option<Frontmatter> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let mut lines = text.lines();
     if lines.next()?.trim() != "---" {
@@ -436,13 +436,17 @@ fn resolve(base: &Path, path: &Path) -> PathBuf {
 }
 
 fn expand_home(path: &Path) -> PathBuf {
+    expand_home_with(path, home().as_deref())
+}
+
+pub(crate) fn expand_home_with(path: &Path, home_dir: Option<&Path>) -> PathBuf {
     let text = path.to_string_lossy();
     if text == "~" {
-        return home().unwrap_or_else(|| path.to_path_buf());
+        return home_dir.map_or_else(|| path.to_path_buf(), Path::to_path_buf);
     }
     let rest = text.strip_prefix("~/").or_else(|| text.strip_prefix("~\\"));
     match rest {
-        Some(rest) => home().map_or_else(|| path.to_path_buf(), |home| home.join(rest)),
+        Some(rest) => home_dir.map_or_else(|| path.to_path_buf(), |home| home.join(rest)),
         None => path.to_path_buf(),
     }
 }

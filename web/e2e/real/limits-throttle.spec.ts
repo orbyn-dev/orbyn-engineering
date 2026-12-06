@@ -12,8 +12,9 @@ import { openDetails, startProject, type Service } from "./service";
  * Covered: the five-minute window expiring (a reopened card reads inside 4 min: no; after 5 min: one automatic read,
  * no force); the app coming back into focus reads only once the answer is older than the window; the label counting
  * up on the shared 30 s clock and not moving while the page is hidden, catching up on return; the 30 s backoff after
- * a failed automatic read, then the next read going out; a failed manual refresh (force=true) keeping the figures,
- * naming the button Try again, and a retry recovering.
+ * a failed automatic read, then the next read going out; waking after the window expires with a failing automatic read
+ * keeping the old figures and showing no alert, then a manual refresh recovering; a failed manual refresh (force=true)
+ * keeping the figures, naming the button Try again, and a retry recovering.
  *
  * Not covered: the Usage page and /usage-limits panel (same store and clock, only this row is driven), and a live
  * engine's own report.
@@ -135,6 +136,18 @@ async function focusApp(page: Page) {
   await page.clock.runFor(300);
 }
 
+/** Switches the page's visibility state so both the age clock and wake refresh observe hide/show transitions. */
+async function setVisibility(page: Page, hidden: boolean) {
+  await page.evaluate((nextHidden) => {
+    Object.defineProperty(document, "hidden", { configurable: true, get: () => nextHidden });
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      get: () => (nextHidden ? "hidden" : "visible"),
+    });
+    document.dispatchEvent(new Event("visibilitychange"));
+  }, hidden);
+}
+
 test("a reopened card reads nothing inside five minutes and one automatic read after", async ({ page }) => {
   const requests = recordLimits(page);
   const settle = await openThread(page);
@@ -246,5 +259,40 @@ test("a failed manual refresh keeps the figures, reads Try again, and a retry re
   expect(isForced(requests[2]!)).toBe(true);
   await expect(row.getByRole("alert")).toHaveCount(0);
   await expect(row.getByRole("button", { name: "Refresh limits" })).toBeEnabled();
+  await expect(row.getByText("Checked just now")).toBeVisible();
+});
+
+test("waking after five minutes with a failing read keeps the old figures and shows no alert", async ({ page }) => {
+  const requests = recordLimits(page);
+  const settle = await openThread(page);
+  const row = await openRow(page, settle);
+  expect(requests).toHaveLength(1);
+  await expect(row.getByText("Checked just now")).toBeVisible();
+
+  await setVisibility(page, true);
+  await page.clock.runFor(5 * MIN + 10_000);
+  expect(requests, "staying hidden across the five-minute boundary sends nothing").toHaveLength(1);
+  await expect(row.getByText("Checked just now"), "the label stays paused while hidden").toBeVisible();
+
+  await page.route(LIMITS_ROUTE, (route) => route.abort("failed"));
+  await setVisibility(page, false);
+  await focusApp(page);
+  await expect.poll(() => requests.length).toBe(2);
+  expect(isForced(requests[1]!), "the wake read is automatic, not forced").toBe(false);
+  await settle();
+
+  await expect(row.getByText("5 hours 88% left"), "the store hands back the old figures").toBeVisible();
+  await expect(row.getByRole("alert"), "a failing automatic wake read shows no alert").toHaveCount(0);
+  await expect(row.getByRole("button", { name: "Refresh limits" })).toBeEnabled();
+  await expect(row.getByRole("button", { name: "Try again" })).toHaveCount(0);
+  await expect(row.getByText("Checked 5 min ago"), "the label catches up to the last good answer").toBeVisible();
+
+  await page.unroute(LIMITS_ROUTE);
+  await row.getByRole("button", { name: "Refresh limits" }).click();
+  await expect.poll(() => requests.length, { message: "a manual refresh skips the backoff" }).toBe(3);
+  expect(isForced(requests[2]!)).toBe(true);
+  await settle();
+  await expect(row.getByText("5 hours 88% left")).toBeVisible();
+  await expect(row.getByRole("alert")).toHaveCount(0);
   await expect(row.getByText("Checked just now")).toBeVisible();
 });

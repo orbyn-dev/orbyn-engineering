@@ -14,17 +14,16 @@ import { openPanelTab, startProject, type PullFixture, type Service } from "./se
  * the second repository's branch and one merged pull request for the primary.
  *
  * Reached here: the header Git menu's repository picker and its Push plan for the primary (no `repo_id`) and
- * for the second repository (`repo_id` on the request, and the branch in that repository's own remote); and the
+ * for the second repository (`repo_id` on the request, and the branch in that repository's own remote); the
  * second repository's per-repository Git menu in Changes, which names its pull request's state word, offers
  * Review and Merge, and merges #7 with that repository's `repo_id` (the stand-in gh log has one `pr merge`, for
- * number 7 only); Review on that open pull request (`repo_id` on the review route, one approval at the forge); and, once it is
- * merged, Create pull request in that menu (`repo_id` in the git action, one `pr create` for the thread's branch).
+ * number 7 only); Review on that open pull request (`repo_id` on the review route, one approval at the forge); once it is
+ * merged, Create pull request in that menu (`repo_id` in the git action, one `pr create` for the thread's branch); and
+ * the Pull requests screen (`#/pulls`), picking the multi-repository project, filtering to the second repository in the
+ * `Repository` menu, and opening its pull request detail with repository naming (`pull-detail-repo`).
  *
- * Not reached here: the header PR chip, its list and its Watch switch. They read every repository of the thread — the
- * primary with no `repo_id` and one `?repo_id=` read per other repository, with Watch and Unlink sending that row's
- * `repo_id` (docs/multi-repo.md, "As built") — and the mock covers them; this spec drives the other repository's pull
- * request from its own Git menu instead. A pull request screen per repository is not built (the pulls page is keyed by
- * project, not repository), so the second repository's pull request is shown only in that menu.
+ * Not reached here: the header PR chip, its list and its Watch switch (covered in `multi-repo-pr-chip.spec.ts` and
+ * unit tests).
  */
 
 test.setTimeout(120_000);
@@ -391,4 +390,47 @@ test("Create pull request in the second repository's Git menu opens one there wi
   const updatedMenu = page.getByRole("menu", { name: `Git menu for ${secondName}`, exact: true });
   await expect(updatedMenu.getByRole("menuitem", { name: new RegExp(`Pull request #${createdPull.number}`) })).toContainText("Open");
   await expect(updatedMenu.getByRole("menuitem", { name: /^Create pull request/ })).toHaveCount(0);
+});
+
+const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+test("the Pull requests screen filters a multi-repository project by Repository and opens the second repository's pull request with repository naming", async ({ page }) => {
+  await page.setViewportSize(WINDOW);
+  const repos = await service.api<ThreadRepoView[]>("GET", `/api/threads/${threadId}/repos`);
+  const openPull = repos.find((repo) => repo.repo_id === secondRepoId)?.pull_request;
+  if (!openPull || openPull.state !== "open") {
+    throw new Error("Expected an open pull request on the second repository from the previous test.");
+  }
+
+  await page.goto(`${service.page}#/pulls`);
+  await expect(page.getByRole("heading", { name: "Pull requests", exact: true })).toBeVisible({ timeout: 30_000 });
+
+  await page.getByRole("button", { name: "All projects", exact: true }).click();
+  const projectMenu = page.getByRole("menu", { name: "Project", exact: true });
+  await expect(projectMenu).toBeVisible();
+  const projectItem = projectMenu.getByRole("menuitemradio", { name: new RegExp(`^${escapeRegExp(primaryName)}`) });
+  await expect(projectItem).toBeVisible({ timeout: 30_000 });
+  await projectItem.click();
+
+  const repoBtn = page.getByRole("button", { name: "All repositories", exact: true });
+  await expect(repoBtn).toBeVisible({ timeout: 30_000 });
+  await repoBtn.click();
+  const repoMenu = page.getByRole("menu", { name: "Repository", exact: true });
+  await expect(repoMenu).toBeVisible();
+  await repoMenu.getByRole("menuitemradio", { name: new RegExp(`^${escapeRegExp(secondName)}`) }).click();
+  await expect(page.getByRole("button", { name: secondName, exact: true })).toBeVisible();
+
+  const row = page.locator("ul.pull-rows > li").filter({ hasText: openPull.title });
+  await expect(row).toHaveCount(1, { timeout: 30_000 });
+  const meta = row.locator(".pull-row-meta");
+  await expect(meta).toHaveText(new RegExp(`^#${openPull.number} · ${escapeRegExp(threadBranch)} · [^·]+$`));
+  await expect(meta).not.toContainText(secondName);
+
+  await row.locator(".pull-open").click();
+  await expect(page.locator(".pull-sub")).toContainText(`#${openPull.number} · ${secondName}`, { timeout: 30_000 });
+  const statusRepo = page.locator(".pull-status .pull-kv").filter({ hasText: "Repository" });
+  await expect(statusRepo).toContainText(secondName);
+  await expect(page.locator(".pull-merge-hint")).toContainText(
+    `Merge and Review act on ${secondName} only; the other repositories\u2019 pull requests in this thread are not touched.`,
+  );
 });

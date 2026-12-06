@@ -82,16 +82,22 @@ async fn a_real_capture_reaches_evidence_and_flow_without_content_or_key_text() 
         .find(|row| row.check.as_str() == "chk-shot")
         .unwrap();
     assert_eq!(stored.artifacts[0].hash.as_str(), artifact.hash);
+    assert!(view.finished);
+    assert_eq!(row.proves.as_deref(), Some(proves));
+    assert!(
+        row.label
+            .as_deref()
+            .is_some_and(|label| !label.contains(url)),
+        "{row:?}"
+    );
     let text = serde_json::to_string(&view).unwrap();
     for withheld in [
         url,
-        proves,
         "\"png_base64\"",
         directory.to_str().unwrap(),
         stored.id.as_str(),
         "\"command\"",
         "\"excerpt\"",
-        "\"proves\"",
     ] {
         assert!(!text.contains(withheld), "Flow leaked {withheld}");
     }

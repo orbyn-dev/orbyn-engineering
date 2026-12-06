@@ -14,15 +14,29 @@ interface Props {
   onClose(): void;
 }
 
-const WORDS: Record<Choice, { name: string; note: string; off: string }> = {
+const WORDS: Record<Choice, { name: string; note: string; off: string; unavailable?: string }> = {
+  plan: {
+    name: "Plan",
+    note: "The worker’s plan steps, with engine and state.",
+    off: "Off.",
+    unavailable: "No plan was reported.",
+  },
   route: { name: "Route", note: "Which engine ran this task.", off: "Off." },
   checks: { name: "Checks", note: "Commands, exit codes and durations.", off: "Off." },
   findings: { name: "Findings", note: "Confirmed and dropped, with evidence.", off: "Off." },
-  prompt: { name: "Prompt", note: "Your words, quoted.", off: "Off. It can hold private context." },
+  prompt: {
+    name: "Prompt",
+    note: "Your words, quoted.",
+    off: "Off. It can hold private context.",
+    unavailable: "No prompt was saved for this task.",
+  },
 };
 
 /** The count a section is drawn with in the preview. */
 function countOf(model: RunPageModel, part: Choice): string {
+  if (part === "plan" && model.plan && model.plan.length > 0) {
+    return `, ${model.plan.length} ${model.plan.length === 1 ? "step" : "steps"}`;
+  }
   if (part === "checks") return model.checkList ? `, ${model.checkList.length}` : "";
   if (part === "findings") return `, ${model.findings.length + model.findingsOmitted}`;
   return "";
@@ -31,16 +45,26 @@ function countOf(model: RunPageModel, part: Choice): string {
 /**
  * Frames `runpage-publish-menu` and `runpage-publish-preview`: Save as file and Copy PR comment both open this panel, which
  * chooses what a reader will see and previews it section by section before anything is written or copied. Nothing is
- * uploaded. The result is always in and secrets are always hidden, so both are drawn locked with their reason; the plan and
- * the diff are not on this page, so they are named as Planned rather than offered. A shared link is Planned too.
+ * uploaded. The result is always in and secrets are always hidden, so both are drawn locked with their reason; the diff is
+ * not on this page, so it is named as Planned rather than offered. A shared link is Planned too.
  */
 export function PublishDialog({ model, pull, saved, onSave, onCopy, onClose }: Props) {
   const [chosen, setChosen] = useState<Include>(DEFAULT_CHOICES);
   const [view, setView] = useState<"choose" | "preview">("choose");
-  const sizes = useMemo(() => sizesOf(model, chosen), [model, chosen]);
-  const available = (part: Choice): boolean => part !== "prompt" || model.prompt != null;
-  const on = (part: Choice): boolean => chosen[part] && available(part);
-  const effective: Include = { route: on("route"), checks: on("checks"), findings: on("findings"), prompt: on("prompt") };
+  const hasPlan = model.plan != null && model.plan.length > 0;
+  const hasPrompt = model.prompt != null;
+  const effective = useMemo<Include>(
+    () => ({
+      plan: chosen.plan && hasPlan,
+      route: chosen.route,
+      checks: chosen.checks,
+      findings: chosen.findings,
+      prompt: chosen.prompt && hasPrompt,
+    }),
+    [chosen, hasPlan, hasPrompt],
+  );
+  const available = (part: Choice): boolean => (part === "plan" ? hasPlan : part === "prompt" ? hasPrompt : true);
+  const sizes = useMemo(() => sizesOf(model, effective), [model, effective]);
   const actions = (save: string) => (
     <>
       {view === "preview" ? <Button onClick={() => setView("choose")}>Back</Button> : <Button onClick={onClose}>Cancel</Button>}
@@ -50,7 +74,7 @@ export function PublishDialog({ model, pull, saved, onSave, onCopy, onClose }: P
   );
 
   if (view === "preview") {
-    const left = [...CHOICES.filter((part) => !effective[part]).map((part) => WORDS[part].name), "Plan", "Diff"];
+    const left = [...CHOICES.filter((part) => !effective[part]).map((part) => WORDS[part].name), "Diff"];
     return (
       <Dialog title="Preview: what is saved or copied" className="rp-dialog" onClose={onClose} footer={actions("Save as file…")}>
         <table className="rp-table">
@@ -75,6 +99,27 @@ export function PublishDialog({ model, pull, saved, onSave, onCopy, onClose }: P
     );
   }
 
+  const choiceRow = (part: Choice) => {
+    const isAvailable = available(part);
+    const isChecked = effective[part];
+    return (
+      <li key={part} className={`rp-opt ${isAvailable ? "" : "rp-dis"}`}>
+        <input
+          type="checkbox"
+          aria-label={WORDS[part].name}
+          checked={isChecked}
+          disabled={!isAvailable}
+          onChange={(event) => setChosen({ ...chosen, [part]: event.target.checked })}
+        />
+        <span>
+          <b>{WORDS[part].name}</b>
+          <small>{!isAvailable ? WORDS[part].unavailable : isChecked ? WORDS[part].note : WORDS[part].off}</small>
+        </span>
+        <span className="rp-sz">{isAvailable ? kb(sizes[part]) : ""}</span>
+      </li>
+    );
+  };
+
   return (
     <Dialog title="Save or copy this run" className="rp-dialog" onClose={onClose} footer={actions("Save as file")}>
       <p className="rp-muted">Orbyn uploads nothing. Choose what a reader will see; Save as file and Copy PR comment use the same choices.</p>
@@ -84,32 +129,13 @@ export function PublishDialog({ model, pull, saved, onSave, onCopy, onClose }: P
           <span><b>Result</b><small>Included.</small></span>
           <span className="rp-sz">{kb(sizes.result)}</span>
         </li>
-        <li className="rp-opt rp-dis">
-          <input type="checkbox" aria-label="Plan" checked={false} disabled />
-          <span><b>Plan</b> <span className="rp-chip rp-planned">Planned</span><small>Nothing stores a task’s plan steps yet.</small></span>
-          <span className="rp-sz" />
-        </li>
-        {CHOICES.map((part) => (
-          <li key={part} className={`rp-opt ${available(part) ? "" : "rp-dis"}`}>
-            <input
-              type="checkbox"
-              aria-label={WORDS[part].name}
-              checked={on(part)}
-              disabled={!available(part)}
-              onChange={(event) => setChosen({ ...chosen, [part]: event.target.checked })}
-            />
-            <span>
-              <b>{WORDS[part].name}</b>
-              <small>{!available(part) ? "No prompt was saved for this task." : on(part) ? WORDS[part].note : WORDS[part].off}</small>
-            </span>
-            <span className="rp-sz">{available(part) ? kb(sizes[part]) : ""}</span>
-          </li>
-        ))}
+        {CHOICES.filter((part) => part !== "prompt").map(choiceRow)}
         <li className="rp-opt rp-dis">
           <input type="checkbox" aria-label="Diff" checked={false} disabled />
           <span><b>Diff</b> <span className="rp-chip rp-planned">Planned</span><small>Off. It is already in the pull request.</small></span>
           <span className="rp-sz" />
         </li>
+        {choiceRow("prompt")}
         <li className="rp-opt">
           <input type="checkbox" aria-label="Secrets hidden" checked disabled />
           <span><b>Secrets hidden</b><small>Locked on: anything that looks like a key or a token is hidden in everything saved or copied, and this cannot be turned off.</small></span>
