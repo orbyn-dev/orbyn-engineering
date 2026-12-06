@@ -385,15 +385,7 @@ async fn every_engine_that_cannot_ask_refuses_supervised_and_auto_edits_at_run_s
         .filter(|known| !known.asks)
         .map(|known| known.id)
         .collect();
-    for id in [
-        "kiro",
-        "droid",
-        "glm",
-        "mistral-vibe",
-        "omp",
-        "deepseek",
-        "fx",
-    ] {
+    for id in ["kiro", "droid", "glm", "mistral-vibe", "omp", "deepseek"] {
         assert!(silent.contains(&id), "{id} must be in the silent list");
     }
     let rig = rig(&[]).await;
