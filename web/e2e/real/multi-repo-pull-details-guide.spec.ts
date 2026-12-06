@@ -1,6 +1,7 @@
-import { expect, test, type Response } from "@playwright/test";
+import { expect, test, type Page, type Response } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { send, settled, startProject, threadIdOf, type PullFixture, type Service } from "./service";
 
@@ -165,7 +166,13 @@ function detailsResponseFor(
 }
 
 test.beforeAll(async () => {
-  ({ service, projectId } = await startProject({ multiRepo: true, fakeEngines: true, forge: fixtures }));
+  // PullGuide chooses the first installed engine, and only the fake codex driver executes `[mcp-call:...]` turns.
+  ({ service, projectId } = await startProject({
+    multiRepo: true,
+    fakeEngines: true,
+    forge: fixtures,
+    env: { ORBYN_CLAUDE_BIN: join(tmpdir(), "orbyn-e2e-missing-claude") },
+  }));
   const run = dirname(service.dataDir);
   const secondRemote = join(run, "github.com/o/second.git");
   mkdirSync(dirname(secondRemote), { recursive: true });
