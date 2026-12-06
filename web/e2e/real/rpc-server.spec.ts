@@ -210,6 +210,32 @@ test("signalProcess stops a process the service started, and it is gone from the
   expect(await rawStatus("POST", `/api/diagnostics/processes/${own}/stop`)).toBe(400);
 });
 
+test("reclaimDatabaseSpace: repair rewrites the database, frees what deleted threads left and keeps the data readable", async () => {
+  interface Storage { database: { bytes: number; reclaimable_bytes: number; repair_suggested: boolean } }
+  const keep = await api<{ id: string }>("POST", "/api/threads", { project_id: projectId, engine: "claude", title: "Repair keeps me" });
+  // Rows with long text, then deleted: the pages they held go to the database's free list.
+  const filler = "x".repeat(400);
+  const ids: string[] = [];
+  for (let index = 0; index < 150; index += 1) {
+    ids.push((await api<{ id: string }>("POST", "/api/threads", { project_id: projectId, engine: "claude", title: `Repair filler ${index} ${filler}` })).id);
+  }
+  for (const id of ids) expect(await rawStatus("DELETE", `/api/threads/${id}`)).toBeLessThan(300);
+
+  const before = (await api<Storage>("GET", "/api/diagnostics")).database;
+  expect(before.bytes).toBeGreaterThan(0);
+  // Without free pages to give back, a route that answered 204 and did nothing would pass every check below.
+  expect(before.reclaimable_bytes).toBeGreaterThan(0);
+  expect(before.repair_suggested).toBe(false);
+  // 204, no body: this is the same route `orbyn doctor --fix` calls.
+  expect(await rawStatus("POST", "/api/diagnostics/repair")).toBe(204);
+  const after = (await api<Storage>("GET", "/api/diagnostics")).database;
+  expect(after.reclaimable_bytes).toBe(0);
+  expect(after.bytes).toBeLessThanOrEqual(before.bytes);
+  // The rewrite lost nothing the person had.
+  const thread = await api<{ id: string; title: string }>("GET", `/api/threads/${keep.id}`);
+  expect(thread.title).toBe("Repair keeps me");
+});
+
 test("reclaimDatabaseSpace (POST /api/diagnostics/repair) is refused while a run is active and runs after it ends", async () => {
   const thread = await api<{ id: string }>("POST", "/api/threads", { project_id: projectId, engine: "claude", title: "Repair held" });
   const run = await api<{ id: string }>("POST", `/api/threads/${thread.id}/runs`, { prompt: "[hang]" });

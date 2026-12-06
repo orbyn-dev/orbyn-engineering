@@ -20,6 +20,8 @@ it("says each list line as the frame does", () => {
   expect(listLine(row({ state: "restarting", restart: { attempt: 3, limit: 5, next_try_seconds: 4 } }), NOW)).toBe("Restart 3 of 5 · next try in 4 s");
   expect(listLine(row({ state: "cant_start", stops_in_window: 5, last_error: { message: "the host did not say hello within 10 seconds", causes: [] } }), NOW))
     .toBe("Stopped 5 times in 5 minutes. Last error: the host did not say hello within 10 seconds.");
+  // A crashed host waits for the person's Try again, so the line no longer promises a restart.
+  expect(listLine(row({ state: "crashed", stopped_at: at(9, 41), failed_threads: 2 }), NOW)).toBe("Stopped at 09:41. 2 threads failed.");
   expect(listLine(row({ state: "version_mismatch", protocol: 2, app_protocol: 1 }), NOW)).toBe("The engine host does not match this app version. Host protocol 2, app protocol 1.");
   expect(listLine(row({ state: "not_started" }), NOW)).toBe("Starts with the first thread that uses it.");
   expect(listLine(row({ state: "starting" }), NOW)).toBe("Waiting for the host to say hello");

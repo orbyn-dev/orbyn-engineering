@@ -1,13 +1,14 @@
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { createDevicesMock, createDevicesPlannedMock } from "../../../mock/devices";
+import { createAgentDeviceApiMock, createDevicesMock, createDevicesPlannedMock } from "../../../mock/devices";
 import { api } from "../../api/client";
 import type { Thread } from "../../api/types";
 import { installMockFetch, setViewportWidth } from "../../test-support";
 import { useConnection } from "../../product/state/connection";
 import { useUi } from "../../product/state/ui";
 import { setDevicesApi } from "../devices";
+import { setAgentApi } from "../devices/agentApi";
 import { setDevicesPlannedApi } from "../devices/planned";
 import { PanelHost } from "./PanelHost";
 
@@ -22,7 +23,7 @@ beforeEach(() => {
   useConnection.setState({ offline: false, serviceDown: false });
   useUi.setState({ panelOpen: true, panelTab: null, terminalOpen: false, panelTabOrder: ["diff", "browser", "activity", "side", "tools", "linked", "review", "devices"], panelTabsClosed: ["tools", "linked", "review"] });
 });
-afterEach(() => { setDevicesApi(null); setDevicesPlannedApi(null); vi.unstubAllGlobals(); });
+afterEach(() => { setDevicesApi(null); setDevicesPlannedApi(null); setAgentApi(null); vi.unstubAllGlobals(); });
 
 const host = () => render(<PanelHost thread={thread} mode="docked" closing={false} moves={false} content={{}} maximized={false} onToggleMaximize={() => {}} onReturn={() => {}} />);
 const openLauncher = async () => {
@@ -103,4 +104,29 @@ it("does not show the Devices entry on a phone", async () => {
   expect(screen.queryByRole("menuitem", { name: "Devices" })).toBeNull();
   expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).not.toContain("DevicesBeta");
   await user.keyboard("{Escape}");
+});
+
+it("counts a waiting agent request on the Devices tab, and drops the count once it is answered", async () => {
+  const agent = createAgentDeviceApiMock({ access: true, request: { id: "req-1", agent: "Claude Code", device: "iPhone 16", thread: "thread-1" } });
+  setAgentApi(agent);
+  setDevicesApi(createDevicesMock());
+  setDevicesPlannedApi(createDevicesPlannedMock());
+  useUi.setState({ panelTab: "devices" });
+  host();
+  const tab = await screen.findByRole("tab", { name: "Devices, 1 request waiting" });
+  expect(tab).toHaveTextContent("1");
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "Allow once" }));
+  await waitFor(() => expect(tabs()).toContain("Devices"));
+  expect(screen.queryByRole("tab", { name: /request waiting/ })).toBeNull();
+  expect(agent.writes).toEqual([{ type: "answer", id: "req-1", decision: "once" }]);
+});
+
+it("shows no count on the Devices tab when nothing waits", async () => {
+  setAgentApi(createAgentDeviceApiMock({ access: true }));
+  setDevicesApi(createDevicesMock());
+  setDevicesPlannedApi(createDevicesPlannedMock());
+  host();
+  await waitFor(() => expect(tabs()).toContain("Devices"));
+  expect(document.querySelector(".ctx-count")).toBeNull();
 });

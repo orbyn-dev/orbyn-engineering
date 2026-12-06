@@ -40,14 +40,14 @@
       "description": "A repository-relative path with forward slashes: no leading slash, no drive, no empty or dot-dot segment.",
       "type": "string",
       "maxLength": 1024,
-      "pattern": "^[A-Za-z0-9._@+ -]+(/[A-Za-z0-9._@+ -]+)*$",
+      "pattern": "^[A-Za-z0-9._@+ \\[\\]-]+(/[A-Za-z0-9._@+ \\[\\]-]+)*$",
       "not": { "pattern": "(^|/)\\.\\.(/|$)" }
     },
     "path_pattern": {
       "description": "A rel_path, optionally ending in /** to cover a directory tree. v0 has no other glob syntax.",
       "type": "string",
       "maxLength": 1024,
-      "pattern": "^[A-Za-z0-9._@+ -]+(/[A-Za-z0-9._@+ -]+)*(/\\*\\*)?$",
+      "pattern": "^[A-Za-z0-9._@+ \\[\\]-]+(/[A-Za-z0-9._@+ \\[\\]-]+)*(/\\*\\*)?$",
       "not": { "pattern": "(^|/)\\.\\.(/|$)" }
     },
     "text_short": { "type": "string", "minLength": 1, "maxLength": 1000 },

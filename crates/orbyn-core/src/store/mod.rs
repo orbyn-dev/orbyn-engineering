@@ -130,6 +130,8 @@ mod native_sessions;
 mod plan_mode_drop_tests;
 mod profiles;
 #[cfg(test)]
+mod pull_guide_repos_tests;
+#[cfg(test)]
 mod pull_repos_tests;
 #[cfg(test)]
 mod pull_watch_repos_tests;

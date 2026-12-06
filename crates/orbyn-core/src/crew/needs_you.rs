@@ -10,7 +10,8 @@
 //! then a merge waiting on
 //! the person (after it landed, for review, and before it lands, at the merge gate), then a command Autopilot held for the
 //! person, then a background run waiting for review, then a stopped task with a trip wire, then a stopped task whose worker
-//! stopped twice. Other stopped and cancelled tasks are not items. Every text is one line, redacted and capped at 160
+//! stopped twice. Other stopped and cancelled tasks are not items. A crew worker's own open question (`AskUserQuestion`) is a
+//! `TaskNeedsPerson` item read from the live pending question, so it comes first and ends with the question. Every text is one line, redacted and capped at 160
 //! characters; a task carries its own scrubbed reason when its latest `needs_person` result has one (the question, the refusal
 //! that kept it from starting, a manual check), and every other kind carries fixed core words.
 //!
@@ -168,6 +169,20 @@ fn later(one: &str, other: &str) -> bool {
         .map_or_else(|| one > other, |(one, other)| one > other)
 }
 
+/// The text of a worker's question as the item words it: the first question, and how many more came with it.
+fn worker_question_text(questions: &[wire::Question]) -> String {
+    let first = questions
+        .first()
+        .map(|asked| asked.question.trim())
+        .filter(|text| !text.is_empty())
+        .or_else(|| questions.first().map(|asked| asked.header.trim()))
+        .unwrap_or_default();
+    match questions.len() {
+        0 | 1 => first.to_owned(),
+        more => format!("{first} ({more} questions in one request)"),
+    }
+}
+
 /// One line: whitespace collapsed, empty dropped. The text was already redacted and capped.
 fn line(text: String) -> Option<String> {
     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -280,6 +295,57 @@ impl Core {
                 question_hidden: false,
                 checks_undecided: None,
                 thread_id: None,
+            });
+        }
+
+        // A crew WORKER's engine question that waits for the person (`AskUserQuestion` in its run). The item is read from the live
+        // pending question joined to the worker's own thread, so it is the question's own wait: answered, dismissed, timed out or
+        // ended with its run, the question leaves `pending` and the item is gone with it; nothing is stored here that could
+        // outlive it. It reads as the task's question (`TaskNeedsPerson`), so every reader draws it as the one question row, and
+        // it comes before the task's other rules so one question is one item. The person answers it where every engine question
+        // is answered, in the worker's thread.
+        for wait in self
+            .store
+            .crew_worker_questions(scope.crew(), scope.project())?
+        {
+            if !scope.keeps(wait.project_id.as_deref(), &wait.task.crew_id)
+                || !seen.insert(wait.task.id.clone())
+            {
+                continue;
+            }
+            let kind = wire::NeedsYouKind::TaskNeedsPerson;
+            let asked = worker_question_text(&wait.questions);
+            let scrub = match scrubs.entry(wait.task.crew_id.clone()) {
+                Entry::Occupied(entry) => entry.into_mut(),
+                Entry::Vacant(entry) => {
+                    entry.insert(Scrub::of_crew(self, &person, &wait.task.crew_id)?)
+                }
+            };
+            // The scan decides for the whole text: when it hides a secret neither the question nor the reason is given.
+            let (question, hidden) = scrub.marked(&asked, QUESTION_MAX);
+            let (reason, question) = if hidden {
+                (None, None)
+            } else {
+                (line(scrub.text(&asked, REASON_MAX)), line(question))
+            };
+            let name =
+                self.needs_you_title(&person, &mut scrubs, &wait.task.id, &wait.task.crew_id)?;
+            items.push(wire::NeedsYouItem {
+                id: wait.task.id.clone(),
+                kind,
+                project_id: wait.project_id,
+                crew_id: Some(wait.task.crew_id),
+                since: wait.since,
+                dismissible: dismissible(kind),
+                reason,
+                name,
+                engine: None,
+                model: None,
+                task_kind: None,
+                question,
+                question_hidden: hidden,
+                checks_undecided: None,
+                thread_id: Some(wait.worker_thread_id),
             });
         }
 

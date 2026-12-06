@@ -4,13 +4,13 @@
 //!
 //! This version runs the command kinds (`command`, `test`, `lint`, `typecheck`,
 //! `custom_script`), `file_scope`, `diff_size`, `schema`, `secret_scan`, `repo_required`,
-//! `http_probe` and the page kinds (`preview`, `visual_compare`, `screenshot_only`,
+//! `http_probe`, `licence_scan` and the page kinds (`preview`, `visual_compare`, `screenshot_only`,
 //! `performance_budget`, `accessibility_audit`) where the desktop app registers its page host;
 //! `manual` is a person's decision, taken in the verifier itself. Without that host a page kind
-//! reports `skipped` with the accepted limit it records (#793), as does `licence_scan`, which this
-//! version does not run at all: the limit names what the kind needs and the decision that has to
-//! come first, so the result lists it as not verified and says why rather than passing or
-//! failing on a guess.
+//! reports `skipped` with the accepted limit it records (#793), as does `licence_scan` when the
+//! project's `.orbyn/crew.json` lists no allowed licences (it reads licences offline from the checkout
+//! and runs when it does): the limit names what the kind needs and the decision that has to come
+//! first, so the result lists it as not verified and says why rather than passing or failing on a guess.
 
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -203,6 +203,12 @@ pub(super) async fn run_check_with(
         Ok(CheckParams::Empty(_)) => {
             if check.kind == CheckKind::SecretScan {
                 secret_scan(site, description, started).await
+            } else if check.kind == CheckKind::LicenceScan {
+                let allowed = TIMEOUT.min(site.deadline.saturating_duration_since(Instant::now()));
+                match super::licence::scan(site, allowed, description, started).await {
+                    super::licence::Scan::Done(result) => *result,
+                    super::licence::Scan::NotConfigured => skipped(check, started),
+                }
             } else {
                 skipped(check, started)
             }
@@ -281,7 +287,7 @@ const ACCEPTED_LIMITS: [(CheckKind, &str); 6] = [
     ),
     (
         CheckKind::LicenceScan,
-        "A licence scan needs a decision on allowed licences as data the owner signs off, and an offline dependency licence source.",
+        "A licence scan is not configured: .orbyn/crew.json lists no allowed licences, and Orbyn ships no default list. The decision is the project's: set licences.allowed.",
     ),
 ];
 
