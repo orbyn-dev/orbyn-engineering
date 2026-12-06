@@ -277,11 +277,16 @@ input[type="checkbox"][role="switch"][aria-readonly="true"] {
   cursor: pointer;
   transition:
     background-color var(--m-fast) var(--m-io),
-    border-color var(--m-fast) var(--m-io);
+    border-color var(--m-fast) var(--m-io),
+    box-shadow var(--m-fast) var(--m-io),
+    transform var(--m-fast) var(--m-io);
 }
 .btn:hover:not(:disabled) {
   background: var(--color-hover);
   border-color: var(--color-borderHover);
+}
+.btn:active:not(:disabled) {
+  transform: scale(0.97);
 }
 .btn:disabled {
   opacity: 0.55;
@@ -568,6 +573,15 @@ input[type="checkbox"][role="switch"][aria-readonly="true"] {
   padding: 8px 12px;
   border-radius: var(--radius-sm);
   font-size: var(--text-small);
+  transition:
+    translate var(--m-base) var(--m-out),
+    opacity var(--m-base) var(--m-out);
+}
+@starting-style {
+  .banner {
+    translate: 0 -8px;
+    opacity: 0;
+  }
 }
 .banner svg {
   flex: none;
@@ -600,15 +614,17 @@ input[type="checkbox"][role="switch"][aria-readonly="true"] {
 }
 .dialog::backdrop {
   background: var(--color-backdrop);
-  transition: opacity var(--m-base);
+  transition: opacity var(--m-base) var(--m-out);
 }
 .dialog {
   transition:
-    scale var(--m-fast),
-    opacity var(--m-fast);
+    translate var(--m-base) var(--m-out),
+    scale var(--m-base) var(--m-out),
+    opacity var(--m-base) var(--m-out);
 }
 @starting-style {
   .dialog[open] {
+    translate: 0 8px;
     scale: 0.98;
     opacity: 0;
   }
@@ -850,12 +866,14 @@ input[type="checkbox"][role="switch"][aria-readonly="true"] {
   font-size: var(--text-meta);
   pointer-events: none;
   transition:
-    scale var(--m-fast),
-    opacity var(--m-fast);
+    translate var(--m-fast) var(--m-out),
+    scale var(--m-fast) var(--m-out),
+    opacity var(--m-fast) var(--m-out);
   transform-origin: left top;
 }
 @starting-style {
   .hover-card {
+    translate: 0 -2px;
     scale: 0.98;
     opacity: 0;
   }
@@ -930,8 +948,8 @@ input[type="checkbox"][role="switch"][aria-readonly="true"] {
     0 0 0 1px var(--color-borderStrong);
   font-size: var(--text-nav);
   transition:
-    translate var(--m-base) var(--ease-drawer),
-    opacity var(--m-base);
+    translate var(--m-base) var(--m-out),
+    opacity var(--m-base) var(--m-out);
 }
 .toast > svg {
   flex: none;
@@ -1005,7 +1023,7 @@ input[type="checkbox"][role="switch"][aria-readonly="true"] {
 }
 @starting-style {
   .toast {
-    translate: 0 8px;
+    translate: 0 12px;
     opacity: 0;
   }
 }
@@ -1022,6 +1040,9 @@ input[type="checkbox"][role="switch"][aria-readonly="true"] {
   box-shadow:
     0 16px 48px var(--color-shadow),
     0 0 0 1px var(--color-borderStrong);
+  transition:
+    translate var(--m-base) var(--m-out),
+    opacity var(--m-base) var(--m-out);
 }
 .palette-error {
   padding: 8px 16px;
@@ -1058,6 +1079,16 @@ input[type="checkbox"][role="switch"][aria-readonly="true"] {
 }
 .palette::backdrop {
   background: transparent;
+  transition: opacity var(--m-base) var(--m-out);
+}
+@starting-style {
+  .palette[open] {
+    translate: 0 -8px;
+    opacity: 0;
+  }
+  .palette[open]::backdrop {
+    opacity: 0;
+  }
 }
 .palette-search {
   display: flex;
@@ -1187,6 +1218,9 @@ input[type="checkbox"][role="switch"][aria-readonly="true"] {
     transition-delay: 0s !important;
     animation: none !important;
     scroll-behavior: auto !important;
+  }
+  .btn:active:not(:disabled) {
+    transform: none;
   }
 }
 
