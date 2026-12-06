@@ -54,6 +54,7 @@ function revertedEntryOf(item: AutopilotReviewItem): QueueEntry {
   return {
     id: item.task_id,
     mergeCommit: item.merge_commit,
+    mergedUnix: item.merged_unix,
     tier: item.risk,
     title: item.candidate || item.task_id,
     meta: [`Merged ${formatWhen(item.merged_unix)}`, who ? `reverted by ${who}` : "reverted", ...built, item.merge_commit.slice(0, 7)].join(" · "),
@@ -84,6 +85,7 @@ export function entryOf(item: AutopilotReviewItem): QueueEntry {
   return {
     id: item.task_id,
     mergeCommit: item.merge_commit,
+    mergedUnix: item.merged_unix,
     tier: item.risk,
     title: item.candidate || item.task_id,
     meta: `Merged ${formatWhen(item.merged_unix)} · ${plural(item.files, "file", "files")}, ${plural(item.lines, "line", "lines")} · ${item.merge_commit.slice(0, 7)}`,

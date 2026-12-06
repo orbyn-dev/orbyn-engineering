@@ -17,7 +17,7 @@ import { EmptyState } from "./Parts";
 import { PromotedAreaBanners } from "./PromotedAreaBanners";
 import type { AutopilotReviewQueue } from "../../../../generated/AutopilotReviewQueue";
 import type { AutopilotWatch } from "../../../../generated/AutopilotWatch";
-import type { QueueData } from "./model";
+import type { QueueData, QueueEntry } from "./model";
 import { ReviewQueue } from "./ReviewQueue";
 import { useReviewActions } from "./useReviewActions";
 import { WatchSection } from "./WatchSection";
@@ -26,10 +26,10 @@ import { WatchSection } from "./WatchSection";
  * The capacity banner above the queue, read on its own: while the read is on its way or after it failed, the queue is not held back
  * and nothing of it changes. It never writes.
  */
-function CapacityNotice({ project }: { project: string }) {
+function CapacityNotice({ project, onOpenOldest }: { project: string; onOpenOldest?: () => void }) {
   const read = useCapacityState(project);
   if (read.status !== "ready") return null;
-  return <CapacityBanner state={read.data} />;
+  return <CapacityBanner state={read.data} onOpenOldest={onOpenOldest} />;
 }
 
 /**
@@ -112,6 +112,22 @@ function ReviewQueueView() {
   );
 }
 
+function oldestWaitingTaskId(data: QueueData | null): string | undefined {
+  if (!data) return undefined;
+  let oldest: QueueEntry | undefined;
+  for (const entry of data.entries) {
+    if (entry.state === "reverted") continue;
+    if (!oldest) {
+      oldest = entry;
+      continue;
+    }
+    const a = entry.mergedUnix ?? Number.MAX_SAFE_INTEGER;
+    const b = oldest.mergedUnix ?? Number.MAX_SAFE_INTEGER;
+    if (a < b) oldest = entry;
+  }
+  return oldest?.id;
+}
+
 function ReviewQueueBody({
   read,
   data,
@@ -125,6 +141,7 @@ function ReviewQueueBody({
   actions: ReturnType<typeof useReviewActions>;
   onWatch: (watch: AutopilotWatch) => void;
 }) {
+  const [focusRequest, setFocusRequest] = useState<{ id: string; seq: number } | null>(null);
   if (read.status === "loading") return <Loading label="Reading the Review queue" rows={4} />;
   if (read.status === "error") return <ErrorState title="Can’t read the Review queue" failure={read.error} onRetry={() => void read.reload()} />;
   const elsewhere = read.data.waiting_elsewhere?.reduce((sum, row) => sum + (Number.isFinite(row.count) && row.count > 0 ? Math.floor(row.count) : 0), 0) ?? 0;
@@ -139,7 +156,9 @@ function ReviewQueueBody({
         {elsewhere} more {elsewhere === 1 ? "waits" : "wait"} for you in <a href={routeHref({ name: "crew", tab: "inbox" })}>the Inbox</a>
       </p>
     ) : null;
-  const notice = repo === "loading" || repo === null ? null : <CapacityNotice project={repo.id} />;
+  const oldestId = oldestWaitingTaskId(data);
+  const onOpenOldest = oldestId ? () => setFocusRequest((prev) => ({ id: oldestId, seq: (prev?.seq ?? 0) + 1 })) : undefined;
+  const notice = repo === "loading" || repo === null ? null : <CapacityNotice project={repo.id} onOpenOldest={onOpenOldest} />;
   const promoted = <PromotedAreaBanners promoted={read.data.promoted_areas} />;
   const backgroundRuns = read.data.background_runs ?? [];
   const background = <BackgroundReviewSection runs={backgroundRuns} total={read.data.background_total} />;
@@ -163,7 +182,7 @@ function ReviewQueueBody({
       {line}
       {notice}
       {promoted}
-      <ReviewQueue data={data} onAnswer={actions.onAnswer} onLooksGood={actions.onLooksGood} answering={actions.pending} />
+      <ReviewQueue data={data} onAnswer={actions.onAnswer} onLooksGood={actions.onLooksGood} answering={actions.pending} focusRequest={focusRequest} />
       {background}
     </>
   );

@@ -1,16 +1,21 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { FlowCard } from "../../../generated/FlowCard";
 import type { FlowColumnId } from "../../../generated/FlowColumnId";
+import type { HeldStart } from "../../../generated/HeldStart";
 import { useConnection } from "../../../product/state/connection";
 import { useWorkspace } from "../../../product/state/workspace";
 import { ErrorState, Empty, Loading } from "../../../product/ui/states";
 import { Button } from "../../../ui/controls";
+import { useRepo } from "../autopilot/approvals/AutonomyAreas";
+import { CapacityBanner } from "../autopilot/review/CapacityBanner";
+import { useCapacityState } from "../capacity/live/useCapacity";
 import { RESUMED_CARD, wasResumed } from "../flow/live/model";
 import { WORKER_MAY_RUN } from "../needsyou/assemble";
 import { useCrewPreview } from "../autopilot/approvals/useCrew";
 import { useFlowCrews } from "../flow/live/useFlow";
 import { useTaskWrite, WriteStatus } from "../writes/TaskWrite";
 import { runWrite, useWrites } from "../writes/store";
+import { CapacityPausedDialog, heldKindLabel, pausedClock } from "./CapacityPausedDialog";
 import { CardMenu } from "./CardMenu";
 import { useBoardFocus } from "./focus";
 import { ago, checksLine, COLUMNS, modelLine, moreOf, stopLine, waitingLine, workingLine, type ColumnSpec } from "./model";
@@ -80,6 +85,10 @@ function CrewBoard({ crew }: { crew: string }) {
   const [overrides, setOverrides] = useState<Partial<Record<FlowColumnId, boolean>>>({});
   const [ref, narrow] = useNarrow();
   const { first, board, cardsOf, nextOf, showMore, busy, failure } = useBoard({ crew, engine, kind });
+  const repo = useRepo();
+  const projectId = repo !== "loading" && repo !== null ? repo.id : "";
+  const capacity = useCapacityState(projectId, projectId !== "");
+  const [openedHeld, setOpenedHeld] = useState<{ item: HeldStart; rank: number } | null>(null);
   const asked = useBoardFocus((state) => (state.crew === crew ? state.task : null));
   const [missing, setMissing] = useState(false);
   const [movedIds, setMovedIds] = useState<Record<string, boolean>>({});
@@ -136,11 +145,15 @@ function CrewBoard({ crew }: { crew: string }) {
   if (first.status === "error" && !board) return <ErrorState title="Can’t read the board" failure={first.error} onRetry={() => void first.reload()} />;
   if (!board) return null;
 
-  // Wide, every column but the two rails is open; narrow, Needs you and Running open first and the rest are collapsed with their counts.
-  const isOpen = (spec: ColumnSpec) => overrides[spec.id] ?? (narrow ? spec.id === "needs_you" || spec.id === "running" : !spec.rail);
+  const heldItems = capacity.status === "ready" ? capacity.data.held.filter((row) => row.state === "held") : [];
+
+  // Wide, every column but the two rails is open; narrow, Needs you and Running open first (plus Queued when paused starts wait) and the rest are collapsed with their counts.
+  const isOpen = (spec: ColumnSpec) =>
+    overrides[spec.id] ?? (narrow ? spec.id === "needs_you" || spec.id === "running" || (spec.id === "queued" && heldItems.length > 0) : !spec.rail);
 
   return (
     <div ref={ref} className="bd-body" data-narrow={narrow || undefined}>
+      {capacity.status === "ready" ? <CapacityBanner state={capacity.data} surface="board" /> : null}
       <div className="bd-chips" role="group" aria-label="Filter the board">
         <button type="button" className="bd-chip" aria-pressed={engine === null && kind === null} onClick={() => { setEngine(null); setKind(null); }}>
           All {board.total}
@@ -166,13 +179,14 @@ function CrewBoard({ crew }: { crew: string }) {
           This crew has more tasks than one read covers; the newest are shown.
         </p>
       ) : null}
-      {board.total === 0 ? (
+      {board.total === 0 && heldItems.length === 0 ? (
         <Empty title="No tasks yet">Cards are briefs the lead writes; a person can ask the lead for one.</Empty>
       ) : (
         <div className="bd-cols">
           {COLUMNS.map((spec) => {
             const column = board.columns.find((one) => one.column === spec.id);
-            const count = column?.count ?? 0;
+            const baseCount = column?.count ?? 0;
+            const count = spec.id === "queued" ? baseCount + heldItems.length : baseCount;
             const cards = cardsOf(spec.id);
             const open = isOpen(spec);
             const header = (
@@ -193,13 +207,23 @@ function CrewBoard({ crew }: { crew: string }) {
                       {cards.map((card) => (
                         <Card key={card.id} card={card} engines={usable} moved={Boolean(movedIds[card.id])} onChanged={() => handleChanged(card.id)} />
                       ))}
+                      {spec.id === "queued"
+                        ? heldItems.map((item, idx) => (
+                            <HeldCapacityCard
+                              key={item.id}
+                              item={item}
+                              rank={idx + 1}
+                              onOpen={() => setOpenedHeld({ item, rank: idx + 1 })}
+                            />
+                          ))
+                        : null}
                     </ul>
                     {spec.id === "needs_you" && count === 0 ? (
                       <div className="bd-empty">Nothing waits for you. The Inbox, the Review queue and the sidebar say the same.</div>
                     ) : null}
                     {nextOf(spec.id) !== null ? (
                       <Button small busy={busy[spec.id]} onClick={() => void showMore(spec.id)}>
-                        +{moreOf(count, cards.length)} more
+                        +{moreOf(baseCount, cards.length)} more
                       </Button>
                     ) : null}
                     {failure?.column === spec.id ? <ErrorState compact title="Can’t read more cards" failure={failure.error} onRetry={() => void showMore(spec.id)} /> : null}
@@ -210,7 +234,28 @@ function CrewBoard({ crew }: { crew: string }) {
           })}
         </div>
       )}
+      {openedHeld ? (
+        <CapacityPausedDialog item={openedHeld.item} rank={openedHeld.rank} onClose={() => setOpenedHeld(null)} />
+      ) : null}
     </div>
+  );
+}
+
+function HeldCapacityCard({ item, rank, onOpen }: { item: HeldStart; rank: number; onOpen: () => void }) {
+  return (
+    <li className="bd-card" data-held={item.id}>
+      <div className="bd-held-head">
+        <span className="bd-st">Waiting for capacity</span>
+        <span className="bd-fifo">{`#${rank}`}</span>
+      </div>
+      <div className="bd-t">{heldKindLabel(item.kind)}</div>
+      <div className="bd-ln">{`Paused since ${pausedClock(item.first_seen_unix)} · review queue over its limit`}</div>
+      <div className="bd-ca">
+        <Button small onClick={onOpen}>
+          Open
+        </Button>
+      </div>
+    </li>
   );
 }
 

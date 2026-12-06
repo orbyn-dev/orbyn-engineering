@@ -99,6 +99,7 @@ pub const READS: &[(&str, &str)] = &[
     ("GET", "/api/crew/backtest/{id}/report"),
     ("GET", "/api/crew/capacity"),
     ("GET", "/api/crew/capacity/coverage"),
+    ("GET", "/api/crew/capacity/coverage/area"),
     ("GET", "/api/crew/preview"),
     ("GET", "/api/crew/autopilot"),
     ("GET", "/api/crew/autopilot/guards"),
@@ -268,7 +269,11 @@ mod tests {
                 "{path}"
             );
         }
-        for path in ["/api/crew/capacity", "/api/crew/capacity/coverage"] {
+        for path in [
+            "/api/crew/capacity",
+            "/api/crew/capacity/coverage",
+            "/api/crew/capacity/coverage/area",
+        ] {
             assert!(!changes_crew_state(path), "{path}");
         }
     }

@@ -86,3 +86,13 @@
   .rv-dialog .rv-main { flex-direction: column; align-items: flex-start; }
   .rv-dialog .rv-marks { justify-content: flex-start; }
 }
+
+/* Capacity banner + held/paused cards on the Taskboard */
+.bd-root .crew-bn { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 0; padding: 9px 12px; border-radius: var(--radius-10); background: var(--color-sunken); color: var(--color-text); font-size: var(--text-nav); }
+.bd-root .crew-bn-acts { display: flex; flex-wrap: wrap; gap: 6px; margin-left: auto; }
+.bd-held-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
+.bd-fifo { font-family: var(--font-mono); font-size: 11px; color: var(--color-muted); }
+.bd-ca { display: flex; gap: 6px; margin-top: 2px; }
+.bd-paused-kv { margin: 0; display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: 6px 12px; font-size: 12px; }
+.bd-paused-kv dt { color: var(--color-muted); }
+.bd-paused-kv dd { margin: 0; color: var(--color-text); font-weight: 500; overflow-wrap: anywhere; }

@@ -70,6 +70,7 @@
     ["GET","/api/crew/backtest/{id}/report","local"],
     ["GET","/api/crew/capacity","local"],
     ["GET","/api/crew/capacity/coverage","local"],
+    ["GET","/api/crew/capacity/coverage/area","local"],
     ["GET","/api/crew/classes","local"],
     ["GET","/api/crew/classes/test","local"],
     ["GET","/api/crew/dashboard","local"],

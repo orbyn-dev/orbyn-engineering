@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiFailure } from "../../../../api/client";
 import type { Project } from "../../../../api/types";
+import type { AreaCoverageDetail } from "../../../../generated/AreaCoverageDetail";
 import type { CapacityState } from "../../../../generated/CapacityState";
 import type { ReviewCoverage } from "../../../../generated/ReviewCoverage";
 import { useWorkspace } from "../../../../product/state/workspace";
@@ -39,21 +40,50 @@ const coverage = (over: Partial<ReviewCoverage> = {}): ReviewCoverage => ({
   ...over,
 });
 
+const areaDetail = (over: Partial<AreaCoverageDetail> = {}): AreaCoverageDetail => ({
+  project_id: "p-app",
+  area: "auth/",
+  since_unix: 0,
+  merges: 9,
+  agent_lines: 1420,
+  reviewed_lines: 910,
+  in_queue_lines: 310,
+  not_measured_merges: 0,
+  files: [
+    { path: "auth/login.ts", merges: 5, agent_lines: 820, reviewed_lines: 510, in_queue_lines: 200, not_in_queue_lines: 110 },
+    { path: "auth/session.ts", merges: 4, agent_lines: 600, reviewed_lines: 400, in_queue_lines: 110, not_in_queue_lines: 90 },
+  ],
+  truncated: false,
+  ...over,
+});
+
 type Answer = { status: number; body?: unknown } | "never" | "reject";
 let hold: { project: string; answer: Promise<Response> } | null;
-let answers: { preview: Answer; capacity: Answer; save: Answer; coverage: Answer; projects: Answer; coverageBy: Record<string, Answer> };
+let answers: { preview: Answer; capacity: Answer; save: Answer; coverage: Answer; areaCoverage: Answer; projects: Answer; coverageBy: Record<string, Answer> };
 const sent = () => vi.mocked(fetch).mock.calls.map(([url, init]) => `${init?.method ?? "GET"} ${String(url)}`);
 
 beforeEach(() => {
   hold = null;
-  answers = { preview: { status: 200, body: { enabled: true } }, capacity: { status: 200, body: state() }, save: { status: 200, body: state() }, coverage: { status: 200, body: coverage() }, projects: { status: 200, body: [project] }, coverageBy: {} };
+  answers = { preview: { status: 200, body: { enabled: true } }, capacity: { status: 200, body: state() }, save: { status: 200, body: state() }, coverage: { status: 200, body: coverage() }, areaCoverage: { status: 200, body: areaDetail() }, projects: { status: 200, body: [project] }, coverageBy: {} };
   useWorkspace.setState({ projects: { data: [project], loading: false, error: null } });
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: string, init?: RequestInit) => {
       const url = String(input);
       // A write answers from its own set: a save's answer is never the read's.
-      const answer = init?.method === "POST" ? answers.save : url.startsWith("/api/projects") ? answers.projects : url.includes("/api/crew/preview") ? answers.preview : url.includes("/api/crew/capacity/coverage") ? (answers.coverageBy[new URL(url, "http://x").searchParams.get("project") ?? ""] ?? answers.coverage) : url.includes("/api/crew/capacity") ? answers.capacity : { status: 404 };
+      const answer = init?.method === "POST"
+        ? answers.save
+        : url.startsWith("/api/projects")
+          ? answers.projects
+          : url.includes("/api/crew/preview")
+            ? answers.preview
+            : url.includes("/api/crew/capacity/coverage/area")
+              ? answers.areaCoverage
+              : url.includes("/api/crew/capacity/coverage")
+                ? (answers.coverageBy[new URL(url, "http://x").searchParams.get("project") ?? ""] ?? answers.coverage)
+                : url.includes("/api/crew/capacity")
+                  ? answers.capacity
+                  : { status: 404 };
       if (hold && url.includes("/api/crew/capacity/coverage") && new URL(url, "http://x").searchParams.get("project") === hold.project) return hold.answer;
       if (answer === "never") return new Promise<Response>(() => undefined);
       // The device lost its network: `request` turns this into its own network failure.
@@ -415,7 +445,7 @@ describe("Review coverage on the real routes", () => {
     expect(docs.textContent?.match(/Not\u00a0measured/g)?.length).toBeGreaterThanOrEqual(4);
     const row = [...container.querySelectorAll(".cx-aptb > div")].find((cell) => cell.textContent?.startsWith("docs/"))!;
     expect(row.textContent).toContain("3 merges Not\u00a0measured");
-    expect(row.nextElementSibling?.textContent).toBe("Not\u00a0measured");
+    expect(row.nextElementSibling?.querySelector("b")?.textContent).toBe("Not\u00a0measured");
   });
 
   it("shows the read error, and Try again reads once more", async () => {
@@ -526,8 +556,8 @@ describe("Review coverage states and the project picker", () => {
     expect(screen.queryByRole("button", { name: /Try/ })).toBeNull();
     expect(container.querySelectorAll(".cx-t15list, .cx-t15row")).toHaveLength(0);
     expect(container.textContent).not.toMatch(/Merges with no provenance note|Before provenance began|Try the/);
-    // Planned: only the link from an area to its files.
-    expect(screen.getAllByText("Planned")).toHaveLength(1);
+    // No Planned pills remain once area drill-down is live.
+    expect(screen.queryByText("Planned")).toBeNull();
     expect(sent().filter((call) => !call.startsWith("GET "))).toEqual([]);
   });
 
@@ -559,11 +589,36 @@ describe("Review coverage states and the project picker", () => {
     expect(container.querySelector("button")).toBeNull();
   });
 
-  it("marks the link from an area to its files as Planned, drawn as text, not as a control", async () => {
+  it("opens an area's per-file breakdown when an area tile or row is clicked and navigates back via the breadcrumb", async () => {
+    const user = userEvent.setup();
     const { container } = render(<LiveCapacity view="coverage" />);
-    await screen.findAllByText("auth/");
-    expect(container.querySelector(".cx-t10r")?.textContent).toBe("Open an area for its filesPlanned");
-    expect(container.querySelector(".cx-t10r button, .cx-t10r a")).toBeNull();
+    const links = await screen.findAllByRole("link", { name: "auth/" });
+    expect(links.length).toBeGreaterThanOrEqual(2);
+    expect(container.querySelector(".cx-t10r")?.textContent).toBe("Open an area for its files");
+    expect(screen.queryByText("Planned")).toBeNull();
+
+    await user.click(links[0]!);
+    expect(await screen.findByText("auth/login.ts")).toBeInTheDocument();
+    expect(screen.getByText("auth/session.ts")).toBeInTheDocument();
+    expect(screen.getByRole("navigation", { name: "Breadcrumb" })).toHaveTextContent("DashboardReview coverageauth/");
+    expect(sent()).toContain("GET /api/crew/capacity/coverage/area?project=p-app&area=auth%2F");
+    expect(sent().filter((call) => !call.startsWith("GET "))).toEqual([]);
+
+    await user.click(screen.getByRole("link", { name: "Review coverage" }));
+    expect(await screen.findByText("By area")).toBeInTheDocument();
+  });
+
+  it("shows truncated notice, read errors with retry, and empty area state cleanly in AreaCoverageView", async () => {
+    answers.areaCoverage = { status: 500, body: { code: "notes_unreadable", message: "Notes failed." } };
+    const user = userEvent.setup();
+    render(<LiveCapacity view="coverage" area="auth/" />);
+    expect(await screen.findByText(/Couldn’t read the per-file coverage for this area/)).toBeInTheDocument();
+
+    answers.areaCoverage = { status: 200, body: areaDetail({ truncated: true, not_measured_merges: 2 }) };
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("auth/login.ts")).toBeInTheDocument();
+    expect(screen.getByRole("note")).toHaveTextContent("Showing the top 2 files by agent-written lines.");
+    expect(screen.getByText(/2 merges in auth\/ aren’t in this breakdown\./)).toBeInTheDocument();
   });
 
   it("a failed read draws the banner, the raw error as the service gave it and one dash tile, never one per area", async () => {
