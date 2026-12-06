@@ -794,16 +794,32 @@ async fn generic_preference_writes_and_agent_mcp_cannot_bypass_service_owned_bac
         .unwrap_err();
     assert!(matches!(err, CoreError::Invalid(ref msg) if msg.contains("set by the service")));
 
-    // Agent MCP tool `orbyn_environment_preferences_update` goes through `set_preferences` and is refused.
-    let (answer, is_error) = rig
-        .w
-        .call(
-            &rig.w.lead_token,
+    // Agent MCP tool `orbyn_environment_preferences_update` (even with FullAccess) goes through `set_preferences` and is refused.
+    let full_access = crate::tools::mcp::McpBinding {
+        scope: crate::governance::approvals::RunScope {
+            run_id: "run-backtest-guard".into(),
+            thread_id: rig.w.lead.clone(),
+            project_id: rig.project.clone(),
+            engine: "alpha".into(),
+            family: "alpha".into(),
+            write_scope: None,
+            mode: wire::PermissionMode::FullAccess,
+        },
+        permission_prompt: false,
+        skills: Vec::new(),
+    };
+    let mcp_err = core
+        .call_orbyn_tool(
+            &full_access,
             "orbyn_environment_preferences_update",
-            json!({ "values": { "crew_backtest_settings": payload.clone() } }),
+            &json!({ "values": { "crew_backtest_settings": payload.clone() } }),
         )
-        .await;
-    assert!(is_error, "{answer}");
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        mcp_err,
+        CoreError::Invalid(ref msg) if msg.contains("set by the service")
+    ));
 
     // Scoped preference write (`PUT /api/settings/preferences`) is also refused (`SERVICE_OWNED`).
     let scoped = core
