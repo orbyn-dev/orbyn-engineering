@@ -39,6 +39,13 @@ const Row = ({ label, children }: { label: string; children: ReactNode }) => (
   <div className="repos-start-row"><span className="repos-start-label">{label}</span><span className="repos-start-control">{children}</span></div>
 );
 
+/** `400 invalid` rejections that belong to the `Branch name` field rather than the dialog footer. */
+const isBranchFailure = (failure: unknown): failure is ApiFailure =>
+  failure instanceof ApiFailure &&
+  (failure.code === "invalid" || failure.status === 400) &&
+  (failure.message.includes("already has a branch named ") ||
+    failure.message === "That is not a valid branch name.");
+
 /**
  * New thread in a project with several repositories: which of them the thread works in, the branch each starts from, the optional
  * first message, and the engine and permission it starts with. An untrusted repository is dimmed and cannot be ticked, so nothing runs
@@ -73,6 +80,7 @@ export function NewThreadDialog({ projectId, projectName, start, engineControl, 
   const branches = edit?.branches ?? {};
   const baseOf = (row: RepoRow) => branches[row.id] ?? row.branch ?? row.branches[0] ?? "";
   const [branchText, setBranchText] = useState("");
+  const [branchServerError, setBranchServerError] = useState<string | null>(null);
   // Optional: queued as the thread's first turn when it is not empty. Trimming happens at start.
   const [messageText, setMessageText] = useState("");
   // Repositories the service refused as not trusted (`409 repo_untrusted`), read again from the project's list: the trust prompt is offered for each.
@@ -82,6 +90,7 @@ export function NewThreadDialog({ projectId, projectName, start, engineControl, 
   const taskFolder = ticked.length >= 2;
   const branchCheck = branchText.trim() === "" ? null : checkBranchName(branchText);
   const branchError = taskFolder && branchCheck && !branchCheck.ok ? branchCheck.reason : undefined;
+  const shownBranchError = branchError ?? branchServerError ?? undefined;
   const branchBad = branchError !== undefined;
   const refused = rows.filter((row) => !canJoinThread(row) && repoState(row) === "untrusted");
   // The service wants two to `limit` repositories; one repository uses the normal New thread. It still decides: this only keeps the button honest.
@@ -96,7 +105,10 @@ export function NewThreadDialog({ projectId, projectName, start, engineControl, 
     }
     throw failure;
   };
-  const change = (next: Partial<{ ticked: string[]; branches: Record<string, string> }>) => setEdit({ ticked, branches, ...next });
+  const change = (next: Partial<{ ticked: string[]; branches: Record<string, string> }>) => {
+    if (next.ticked !== undefined) setBranchServerError(null);
+    setEdit({ ticked, branches, ...next });
+  };
   const selectAll = () => {
     const joinableIds = new Set(joinable.map((row) => row.id));
     const picked = new Set(ticked.filter((id) => joinableIds.has(id)));
@@ -109,9 +121,15 @@ export function NewThreadDialog({ projectId, projectName, start, engineControl, 
   const selectNone = () => change({ ticked: [] });
   return (
     <>
-    <ActionDialog title={<>New thread in {plain(projectName)} <Pill tone="info">Beta</Pill></>} confirmLabel={startLabel(ticked.length)} disabled={needsTwo || ticked.length > limit || !view || branchBad}
+    <ActionDialog title={<>New thread in {plain(projectName)} <Pill tone="info">Beta</Pill></>} confirmLabel={startLabel(ticked.length)} disabled={needsTwo || ticked.length > limit || !view || branchBad} className="repos-new-thread"
       onClose={onClose}
+      onFailure={(failure) => {
+        if (!isBranchFailure(failure)) return false;
+        setBranchServerError(failure.message);
+        return true;
+      }}
       onConfirm={async () => {
+        setBranchServerError(null);
         const message = messageText.trim();
         const thread = await reposApi().startThread(projectId, { repos: ticked.map((repoId) => ({ repo_id: repoId, base_branch: baseOf(rows.find((row) => row.id === repoId)!) })), ...start, ...(taskFolder && branchCheck?.ok ? { branch_name: branchCheck.name } : {}), ...(message === "" ? {} : { message }) })
           .catch((failure: unknown) => {
@@ -145,8 +163,8 @@ export function NewThreadDialog({ projectId, projectName, start, engineControl, 
         </>
       ) : <p className="field-hint">Loading repositories…</p>}
       {taskFolder ? (
-        <Field label="Branch name" hint="Optional. One new branch with this name is made in every chosen repository. Leave it empty and Orbyn picks one name for all." error={branchError}>
-          {(field) => <input {...field} className="dialog-field mono" value={branchText} placeholder="feat/login-fix" spellCheck={false} maxLength={200} onChange={(event) => setBranchText(event.target.value)} />}
+        <Field label="Branch name (optional)" hint="Same branch name is cut across every chosen repository" error={shownBranchError}>
+          {(field) => <input {...field} className="dialog-field mono" value={branchText} placeholder="Leave blank to generate one name" spellCheck={false} maxLength={200} onChange={(event) => { setBranchText(event.target.value); setBranchServerError(null); }} />}
         </Field>
       ) : null}
       <Field label="First message" hint="Optional. The thread starts on this message. Leave it empty to start without one.">

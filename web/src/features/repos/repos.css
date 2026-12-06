@@ -8,6 +8,8 @@
 .repos-state { display: inline-flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
 .repos .form-actions { padding-top: 10px; }
 .repos-dialog { max-width: min(480px, calc(100vw - 24px)); }
+.repos-new-thread.repos-dialog { width: min(540px, calc(100vw - 24px)); max-width: min(540px, calc(100vw - 24px)); }
+.repos-dialog input.dialog-field[aria-invalid="true"] { border-color: var(--color-danger); }
 .repos-visibility { display: flex; gap: 16px; border: 0; margin: 8px 0; padding: 0; }
 .repos-visibility legend { padding: 0 0 4px; color: var(--color-muted); font-size: var(--text-meta); }
 .repos-visibility label { display: inline-flex; align-items: center; gap: 6px; }
