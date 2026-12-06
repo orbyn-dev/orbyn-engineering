@@ -134,10 +134,14 @@ export function DraftView({ projectId }: { projectId: string | null }) {
     ? draftOverride
     : { scope, modelEdited: false, accessEdited: false, profileId: undefined };
 
+  const unmanaged = isUnmanaged(engine);
   const isProfileStartable = (candidate: Profile | null): candidate is Profile => {
     if (!candidate || !usable(candidate)) return false;
-    if (candidate.engine !== null) return installed.some((entry) => entry.id === candidate.engine);
-    return engine !== null;
+    if (candidate.engine !== null) {
+      const target = installed.find((entry) => entry.id === candidate.engine);
+      return target !== undefined && !isUnmanaged(target);
+    }
+    return engine !== null && !unmanaged;
   };
   const defaultProfile = profileList?.default_profile_id
     ? (profileList.profiles.find((one) => one.id === profileList.default_profile_id) ?? null)
@@ -147,16 +151,18 @@ export function DraftView({ projectId }: { projectId: string | null }) {
     : typeof scoped.profileId === "string"
       ? (profileList?.profiles.find((one) => one.id === scoped.profileId) ?? null)
       : (isProfileStartable(defaultProfile) ? defaultProfile : null);
-  const activeProfile = isProfileStartable(selectedProfile) ? selectedProfile : null;
+  const activeProfile = !unmanaged && isProfileStartable(selectedProfile) ? selectedProfile : null;
   const profileEdited = activeProfile !== null && (scoped.modelEdited || scoped.accessEdited);
 
   useEffect(() => {
     if (scoped.profileId !== undefined || !isProfileStartable(defaultProfile)) return;
     if (modelDefaults.loading || modelDefaults.error) return;
+    const switchesEngine = !scoped.modelEdited && !modelDefaults.explicit && defaultProfile.engine !== null && engine?.id !== defaultProfile.engine;
+    if (unmanaged && !switchesEngine) return;
     if (!scoped.accessEdited && chosenAccess !== defaultProfile.permission_mode) {
       setAccess(defaultProfile.permission_mode);
     }
-    if (!scoped.modelEdited && !modelDefaults.explicit && defaultProfile.engine !== null && engine?.id !== defaultProfile.engine) {
+    if (switchesEngine && defaultProfile.engine !== null) {
       setChoice({ engine: defaultProfile.engine, model: null, effort: null });
     }
   }, [
@@ -168,6 +174,7 @@ export function DraftView({ projectId }: { projectId: string | null }) {
     modelDefaults.error,
     modelDefaults.explicit,
     engine?.id,
+    unmanaged,
     installed.length,
     scoped.profileId,
     scoped.accessEdited,
@@ -186,7 +193,6 @@ export function DraftView({ projectId }: { projectId: string | null }) {
     setPrefs({ draftProject: chosenProject });
   }, [chosenProject, setPrefs]);
 
-  const unmanaged = isUnmanaged(engine);
   // A mode the chosen engine does not offer would run Supervised, so it starts that way.
   const access = shownAccess(engine, chosenAccess);
 
@@ -223,6 +229,7 @@ export function DraftView({ projectId }: { projectId: string | null }) {
       ...(newWorktree && baseBranch.trim() ? { base_branch: baseBranch.trim() } : {}),
       skill_profile: null,
     });
+    putThread(thread);
     let appliedAnswer: ApplyProfileAnswer | null = null;
     if (applyProfile) {
       appliedAnswer = await profilesApi().applyToThread(thread.id, {
@@ -239,8 +246,6 @@ export function DraftView({ projectId }: { projectId: string | null }) {
           ? { lifecycle: { ...thread.lifecycle, permission_mode: appliedAnswer.applied.permission_mode } }
           : {}),
       });
-    } else {
-      putThread(thread);
     }
     const attached = await Promise.all(files.map((file) => api.uploadAttachment(thread.id, file)));
     const shots = await Promise.all(snapShots.map(async (shot) => {
@@ -260,7 +265,7 @@ export function DraftView({ projectId }: { projectId: string | null }) {
       {
         ...(pickedEffort ? { effort: pickedEffort } : {}),
         ...(Object.keys(extras).length > 0 ? { options: extras } : {}),
-        ...(appliedAnswer || access === "supervised" ? {} : { permission_mode: access }),
+        ...(unmanaged || appliedAnswer || access === "supervised" ? {} : { permission_mode: access }),
       },
     );
     addPrompt(thread.id, { runId: run.id, text });
@@ -292,7 +297,7 @@ export function DraftView({ projectId }: { projectId: string | null }) {
   const send = async (ackGrants: ProfileGrant[] = []) => {
     const text = prompt.trim();
     if (!text || busy || checkoutLoading || checkoutError || modelDefaults.loading || modelDefaults.error || !engine || untrusted()) return;
-    const targetProfile = activeProfile && !profileEdited ? activeProfile : null;
+    const targetProfile = !unmanaged && activeProfile && !profileEdited ? activeProfile : null;
     if (targetProfile && ackGrants.length === 0) {
       const grants = grantsOf(targetProfile);
       if (grants.length > 0) {
@@ -323,7 +328,7 @@ export function DraftView({ projectId }: { projectId: string | null }) {
   const startInBackground = async (ackGrants: ProfileGrant[] = []) => {
     const text = prompt.trim();
     if (!text || busy || checkoutLoading || checkoutError || modelDefaults.loading || modelDefaults.error || !engine || untrusted()) return;
-    const targetProfile = activeProfile && !profileEdited ? activeProfile : null;
+    const targetProfile = !unmanaged && activeProfile && !profileEdited ? activeProfile : null;
     if (targetProfile && ackGrants.length === 0) {
       const grants = grantsOf(targetProfile);
       if (grants.length > 0) {
@@ -704,7 +709,7 @@ export function DraftView({ projectId }: { projectId: string | null }) {
           onClose={() => setProfileMenu(null)}
           items={[
             ...[...profileList.profiles].sort((a, b) => Number(b.builtin) - Number(a.builtin)).map((profile) => {
-              const ok = usable(profile) && (profile.engine === null || installed.some((entry) => entry.id === profile.engine));
+              const ok = isProfileStartable(profile);
               return {
                 label: plain(profile.name, 40),
                 selected: activeProfile?.id === profile.id,

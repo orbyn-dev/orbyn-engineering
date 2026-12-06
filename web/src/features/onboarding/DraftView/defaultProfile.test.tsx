@@ -85,3 +85,54 @@ it("does not override an explicit user model change during the draft", async () 
   await waitFor(() => expect(runs()).toHaveLength(1));
   expect(profiles.writes).toEqual([]);
 });
+
+it("does not pre-select or apply a default profile when the active engine is unmanaged", async () => {
+  mock.handle("PUT", "/api/projects/p-app/preferences", { values: { default_engine: "cursor", default_model: "cursor-model", disabled_engines: [] } });
+  mock.setEngineModels("cursor", {
+    engine: "cursor",
+    source: "engine",
+    checked_at: "fixture",
+    error: null,
+    fallback: false,
+    options: [],
+    agents: [],
+    output_styles: [],
+    models: [{ id: "cursor-model", label: "Cursor model", description: null, is_default: true, custom: false, options: [] }],
+  });
+  useWorkspace.setState({
+    engines: { data: [{ id: "cursor", name: "Cursor", auth: "logged_in", installed: true, capabilities: { managed: false } } as EngineStatus], loading: false, error: null },
+  });
+  const profiles = createProfilesMock({ defaultProfileId: "builtin:fast" });
+  setProfilesApi(profiles);
+  render(<DraftView projectId="p-app" />);
+
+  const send = screen.getByRole("button", { name: "Send" });
+  await waitFor(() => expect(send).toBeEnabled());
+  expect(screen.queryByRole("button", { name: /^Profile:/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Permissions:/ })).toBeNull();
+
+  const user = userEvent.setup();
+  await user.click(send);
+  await waitFor(() => expect(created()).toHaveLength(1));
+  await waitFor(() => expect(runs()).toHaveLength(1));
+  expect(profiles.writes).toEqual([]);
+  expect(runs()[0]?.body).toEqual({ prompt: "Fixture prompt" });
+});
+
+it("keeps a created thread in the workspace when applying the default profile fails", async () => {
+  const profiles = createProfilesMock({ defaultProfileId: "builtin:fast" });
+  profiles.failNext("engine_unavailable");
+  setProfilesApi(profiles);
+  render(<DraftView projectId="p-app" />);
+  expect(await screen.findByRole("button", { name: "Profile: Fast" })).toBeVisible();
+
+  const user = userEvent.setup();
+  const send = screen.getByRole("button", { name: "Send" });
+  await waitFor(() => expect(send).toBeEnabled());
+  await user.click(send);
+
+  await waitFor(() => expect(created()).toHaveLength(1));
+  await waitFor(() => expect(Object.keys(useWorkspace.getState().threads)).toHaveLength(1));
+  expect(runs()).toHaveLength(0);
+  expect(await screen.findByText(/That engine is not available/)).toBeVisible();
+});

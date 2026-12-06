@@ -13,16 +13,29 @@ import { availabilityText, grantsFromFailure, grantsOf, grantText, plain, profil
 import "./profiles.css";
 
 /** What a thread last got from a profile in this session, overriding before `refreshThread` lands or when tests pass a stub thread. */
-interface LocalApplication {
-  application: ProfileApplication | null;
-  model: string | undefined;
-  mode: string | undefined;
-}
+type LocalApplication =
+  | {
+      kind: "applied";
+      baseline: ProfileApplication | null;
+      application: ProfileApplication;
+      model: string | undefined;
+      mode: string | undefined;
+      synced: boolean;
+    }
+  | {
+      kind: "cleared";
+      baseline: ProfileApplication;
+    };
 const applied = new Map<string, LocalApplication>();
 const appliedListeners = new Set<() => void>();
 const notifyApplied = () => { for (const listener of appliedListeners) listener(); };
 /** For tests and a swapped client: the chip forgets what it last applied. */
 export const forgetApplications = (): void => { applied.clear(); notifyApplied(); };
+
+function sameApplication(a: ProfileApplication | null, b: ProfileApplication | null): boolean {
+  if (a === null || b === null) return a === b;
+  return a.profile_id === b.profile_id && a.applied_at === b.applied_at && a.revision === b.revision;
+}
 
 const FAILURE_TEXT = new Map<string, string>([
   ["revision_conflict", "That profile changed. Open the menu again to see what it sets now."],
@@ -109,13 +122,21 @@ function resolveCurrent(thread: Thread): { application: ProfileApplication | nul
   if (!local) {
     return { application: server, edited: server?.customized ?? false };
   }
-  if (local.application === null) {
-    return { application: null, edited: false };
+  if (local.kind === "cleared") {
+    // Mask only the baseline application that was cleared; any newer server application wins.
+    if (sameApplication(server, local.baseline)) {
+      return { application: null, edited: false };
+    }
+    return { application: server, edited: server?.customized ?? false };
   }
-  if (server && (server.profile_id !== local.application.profile_id || server.applied_at !== local.application.applied_at)) {
+  if (local.synced) {
+    if (!sameApplication(server, local.application)) {
+      return { application: server, edited: server?.customized ?? false };
+    }
+  } else if (server && !sameApplication(server, local.application) && !sameApplication(server, local.baseline)) {
     return { application: server, edited: server.customized };
   }
-  const active = server ?? local.application;
+  const active = server && sameApplication(server, local.application) ? server : local.application;
   const diverged = thread.model !== local.model || thread.lifecycle?.permission_mode !== local.mode;
   return { application: active, edited: active.customized || diverged };
 }
@@ -147,6 +168,23 @@ export function useProfilePicker({
     appliedListeners.add(listener);
     return () => { appliedListeners.delete(listener); };
   }, []);
+  const serverApplication = thread.profile_application ?? null;
+
+  useEffect(() => {
+    const local = applied.get(thread.id);
+    if (!local) return;
+    if (local.kind === "cleared") {
+      if (!sameApplication(serverApplication, local.baseline)) {
+        applied.delete(thread.id);
+      }
+      return;
+    }
+    if (sameApplication(serverApplication, local.application)) {
+      if (!local.synced) local.synced = true;
+    } else if (local.synced || (serverApplication !== null && !sameApplication(serverApplication, local.baseline))) {
+      applied.delete(thread.id);
+    }
+  }, [thread.id, serverApplication?.profile_id, serverApplication?.applied_at, serverApplication?.revision]);
 
   const profiles = list?.profiles ?? [];
   const { application, edited } = resolveCurrent(thread);
@@ -163,12 +201,27 @@ export function useProfilePicker({
     setBusy(true);
     onError(null);
     try {
+      const baseline = thread.profile_application ?? null;
       const answer = await profilesApi().applyToThread(thread.id, { profile_id: profile.id, seen_revision: profile.revision, ...(ack.length > 0 ? { ack_grants: ack } : {}) });
-      applied.set(thread.id, { application: answer.application, model: answer.applied.model, mode: answer.applied.permission_mode });
+      if (answer.application) {
+        applied.set(thread.id, { kind: "applied", baseline, application: answer.application, model: answer.applied.model, mode: answer.applied.permission_mode, synced: false });
+      }
       await refreshThread(thread.id);
       // The thread now carries the values the service set; the chip compares against them.
       const fresh = useWorkspace.getState().threads[thread.id];
-      applied.set(thread.id, { application: fresh?.profile_application ?? answer.application, model: fresh?.model ?? answer.applied.model, mode: fresh?.lifecycle?.permission_mode ?? answer.applied.permission_mode });
+      const nextApplication = fresh?.profile_application ?? answer.application;
+      if (nextApplication) {
+        applied.set(thread.id, {
+          kind: "applied",
+          baseline,
+          application: nextApplication,
+          model: fresh?.model ?? answer.applied.model,
+          mode: fresh?.lifecycle?.permission_mode ?? answer.applied.permission_mode,
+          synced: sameApplication(thread.profile_application ?? null, nextApplication),
+        });
+      } else {
+        applied.delete(thread.id);
+      }
       notifyApplied();
     } catch (error) {
       if (error instanceof ApiFailure && error.code === "confirm_required" && ack.length === 0) {
@@ -194,7 +247,11 @@ export function useProfilePicker({
     onError(null);
     try {
       await profilesApi().applyToThread(thread.id, { profile_id: null });
-      applied.set(thread.id, { application: null, model: undefined, mode: undefined });
+      if (thread.profile_application) {
+        applied.set(thread.id, { kind: "cleared", baseline: thread.profile_application });
+      } else {
+        applied.delete(thread.id);
+      }
       await refreshThread(thread.id);
       notifyApplied();
     } catch (error) {

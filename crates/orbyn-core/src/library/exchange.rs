@@ -111,6 +111,7 @@ impl Core {
             document.profiles = self
                 .list_profiles()
                 .await?
+                .profiles
                 .into_iter()
                 .filter(|profile| !profile.builtin)
                 .map(|profile| ProfileDraft {
@@ -234,6 +235,7 @@ impl Core {
         let saved_profiles: Vec<String> = self
             .list_profiles()
             .await?
+            .profiles
             .into_iter()
             .map(|profile| key(&profile.name))
             .collect();

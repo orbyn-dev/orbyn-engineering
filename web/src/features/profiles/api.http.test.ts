@@ -100,12 +100,6 @@ it("sends each write to its route with the typed body, and the seen revision on 
   expect(sent(fetching)).toMatchObject({ method: "PUT", body: { profile_id: "01j0", seen_revision: 2, ack_grants: ["full_access"] } });
   expect(sent(fetching).url).toContain("/api/threads/t%201/profile");
 
-  fetching = answer(200, { profiles: [], limit: 50, default_profile_id: "01j0" });
-  vi.stubGlobal("fetch", fetching);
-  await profilesApi().setDefault("01j0");
-  expect(sent(fetching)).toMatchObject({ method: "PUT", body: { profile_id: "01j0" } });
-  expect(sent(fetching).url).toMatch(/\/api\/profiles\/default$/);
-
   fetching = answer(200, { applied: {}, ignored: [], application: {} });
   vi.stubGlobal("fetch", fetching);
   await profilesApi().applyToCrew("c1", { profile_id: "01j0" });

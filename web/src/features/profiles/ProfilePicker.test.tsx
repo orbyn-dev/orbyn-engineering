@@ -179,7 +179,6 @@ it("profile-picker-composer: restores the chip across reload from thread.profile
   await waitFor(() => expect(mock.writes).toEqual(["apply:thread:t1:null"]));
   await waitFor(() => expect(screen.getByRole("button", { name: /^Profile:/ })).toHaveTextContent("No profile"));
 
-  forgetApplications();
   view.rerender(
     <ProfilePicker
       thread={thread({
