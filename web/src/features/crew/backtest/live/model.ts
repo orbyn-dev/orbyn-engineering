@@ -1,5 +1,7 @@
+import type { BacktestEngineBudget } from "../../../../generated/BacktestEngineBudget";
 import type { BacktestLaneRun } from "../../../../generated/BacktestLaneRun";
 import type { BacktestRun } from "../../../../generated/BacktestRun";
+import type { BacktestSettings } from "../../../../generated/BacktestSettings";
 import type { BacktestStartLane } from "../../../../generated/BacktestStartLane";
 import type { BacktestStartRun } from "../../../../generated/BacktestStartRun";
 import type { BacktestState } from "../../../../generated/BacktestState";
@@ -76,6 +78,17 @@ export function startBudgetEntries(run: BacktestStartRun): { engine: string; tok
   const engines = [...new Set([...run.lanes.map((lane) => lane.engine), ...run.budgets.map((entry) => entry.engine)])];
   return engines.map((engine) => ({ engine, tokens: budgets.get(engine) ?? null }));
 }
+
+/** Per-engine token budgets from saved settings, never summed across engines. */
+export function settingsBudgetEntries(settings: BacktestSettings): { engine: string; tokens: number | null }[] {
+  const budgets = new Map(settings.budgets.map((entry) => [entry.engine, entry.tokens]));
+  const engines = [...new Set([...settings.lanes.map((lane) => lane.engine), ...settings.budgets.map((entry) => entry.engine)])];
+  return engines.map((engine) => ({ engine, tokens: budgets.get(engine) ?? null }));
+}
+
+/** One engine's saved token cap, or null when unset. */
+export const budgetForEngine = (budgets: readonly BacktestEngineBudget[], engine: string): number | null =>
+  budgets.find((entry) => entry.engine === engine)?.tokens ?? null;
 
 export const laneStateText: Record<BacktestLaneRun["state"], string> = {
   pending: "Not started",

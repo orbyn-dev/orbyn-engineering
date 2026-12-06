@@ -1,8 +1,12 @@
 //! Which pull requests a backtest may replay: merged within the history window and old enough that the outcome
 //! window has closed, so a later revert or fix would already show.
 
-/// How far back a backtest looks, in days.
+/// How far back a backtest looks by default, in days.
 pub const HISTORY_DAYS: i64 = 180;
+/// Bounds and default for configurable history windows, in days.
+pub const MIN_HISTORY_DAYS: u32 = 1;
+pub const MAX_HISTORY_DAYS: u32 = 365;
+pub const DEFAULT_HISTORY_DAYS: u32 = 180;
 /// How long a merge waits for its outcome, in days. A younger merge has not had its chance to escape yet.
 pub const OUTCOME_DAYS: i64 = 30;
 
@@ -17,10 +21,16 @@ pub struct PastPr {
 
 /// The pull requests merged at most 180 days ago and at least 30 days ago (both ends included), in the order given.
 pub fn eligible_prs(prs: &[PastPr], now_unix: i64) -> Vec<&PastPr> {
+    eligible_prs_for_days(prs, now_unix, DEFAULT_HISTORY_DAYS)
+}
+
+/// The pull requests merged at most `history_days` ago and at least 30 days ago (both ends included), in the order given.
+pub fn eligible_prs_for_days(prs: &[PastPr], now_unix: i64, history_days: u32) -> Vec<&PastPr> {
+    let max_age = i64::from(history_days.clamp(MIN_HISTORY_DAYS, MAX_HISTORY_DAYS)) * DAY_SECS;
     prs.iter()
         .filter(|pr| {
             let age = now_unix.saturating_sub(pr.merged_unix);
-            (OUTCOME_DAYS * DAY_SECS..=HISTORY_DAYS * DAY_SECS).contains(&age)
+            (OUTCOME_DAYS * DAY_SECS..=max_age).contains(&age)
         })
         .collect()
 }

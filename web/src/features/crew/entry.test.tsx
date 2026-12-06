@@ -249,12 +249,11 @@ describe("Settings › Crew › Review capacity › Coverage (entry-crew-coverag
 });
 
 describe("Settings › Crew › Reviewer backtest (entry-crew-backtest-page and its states)", () => {
-  it("shows the not-approved line first, then the rows from the estimate and the last run's lanes and budgets", async () => {
+  it("shows the configured banner, then the rows from the estimate and saved opt-in lanes and budgets", async () => {
     mock.reset("crew-backtest");
     open("#/settings/crew/backtest");
     expect(await screen.findByText("Crew › Reviewer backtest")).toBeVisible();
-    expect(screen.getByText("The live runner is not approved.")).toBeVisible();
-    expect(await screen.findByText("64 pull requests")).toBeVisible();
+    expect(await screen.findByText(/64 pull requests/)).toBeVisible();
     expect(screen.getByText("Measured")).toBeVisible();
     expect(await screen.findByText("correctness · claude · sonnet-5-5")).toBeVisible();
     expect(screen.getByText("1.5M tokens")).toBeVisible();
@@ -264,14 +263,15 @@ describe("Settings › Crew › Reviewer backtest (entry-crew-backtest-page and 
       expect(within(row).queryByText("Not shown")).toBeNull();
     }
     expect(within(screen.getByText("Last backtest").closest(".cx-setrow") as HTMLElement).getByText("Finished")).toBeVisible();
+    expect(screen.getByRole("link", { name: "Run a backtest" })).toBeVisible();
     expect(screen.getByText("What this tells you, and what it doesn’t")).toBeVisible();
   });
 
-  it("draws no start and no stop, and opening it sends only the two reads", async () => {
-    mock.reset("crew-backtest");
+  it("shows the unset banner when no run budget is saved, and opening sends only the two reads", async () => {
+    mock.reset("crew-backtest-none");
     open("#/settings/crew/backtest");
-    await screen.findByText("64 pull requests");
-    expect(screen.queryByRole("button", { name: /start|stop|run a backtest/i })).toBeNull();
+    expect(await screen.findByText("No run budget is set, so a backtest can’t start.")).toBeVisible();
+    expect(screen.getAllByRole("button", { name: "Set a run budget" }).length).toBeGreaterThan(0);
     expect(writes()).toEqual([]);
     expect(reads("/api/crew/backtest").map(([url]) => String(url)).sort()).toEqual([
       "/api/crew/backtest/estimate?project=p-app",
@@ -308,23 +308,22 @@ describe("Settings › Crew › Reviewer backtest (entry-crew-backtest-page and 
     expect(button).toHaveAttribute("title", "No merged pull request is old enough to replay yet");
   });
 
-  it("a run in progress replaces the not-approved line with a banner that opens its report (-running)", async () => {
+  it("a run in progress replaces the banner with a running banner that opens its report (-running)", async () => {
     mock.reset("crew-backtest");
     answer(/\/api\/crew\/backtest\/estimate/, () => json(200, estimate({ running: "run-live" })));
     open("#/settings/crew/backtest");
     expect(await screen.findByText("A backtest is running.")).toBeVisible();
     expect(screen.getByText(/Only one runs at a time: it finishes by itself\./)).toBeVisible();
-    expect(screen.queryByText("The live runner is not approved.")).toBeNull();
+    expect(screen.queryByText("No run budget is set, so a backtest can’t start.")).toBeNull();
     expect(screen.queryByText(/stops it on its report/i)).toBeNull();
     expect(screen.getByRole("link", { name: "Open the running backtest" })).toHaveAttribute("href", "#/settings/crew/backtest/report?id=run-live");
   });
 
-  it("draws the title, intro and not-approved line while the estimate is read, with the status read out (-loading)", async () => {
+  it("draws the title and intro while the estimate is read, with the status read out (-loading)", async () => {
     mock.reset("crew-backtest");
     answer(/\/api\/crew\/backtest\/estimate/, () => new Promise<Response>(() => undefined));
     open("#/settings/crew/backtest");
     expect(await screen.findByText("Crew › Reviewer backtest")).toBeVisible();
-    expect(screen.getByText("The live runner is not approved.")).toBeVisible();
     expect(await screen.findByText("Reading the backtest estimate")).toBeInTheDocument();
     expect(screen.queryByText("What it replays")).toBeNull();
   });

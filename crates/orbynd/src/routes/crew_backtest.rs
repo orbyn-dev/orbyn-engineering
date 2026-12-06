@@ -26,12 +26,14 @@ type Pairs =
 pub fn reads() -> Router<AppState> {
     Router::new()
         .route("/api/crew/backtest/estimate", get(estimate))
+        .route("/api/crew/backtest/settings", get(settings))
         .route("/api/crew/backtest/start-view", get(start_view))
         .route("/api/crew/backtest/{id}/report", get(report))
 }
 
 pub fn writes() -> Router<AppState> {
     Router::new()
+        .route("/api/crew/backtest/settings", post(save_settings))
         .route("/api/crew/backtest/start", post(start))
         .route("/api/crew/backtest/{id}/stop", post(stop))
 }
@@ -44,33 +46,70 @@ async fn estimate(State(state): State<AppState>, pairs: Pairs) -> ApiResult<impl
     let pairs = pairs
         .map(|axum::extract::Query(pairs)| pairs)
         .map_err(|_| CoreError::Invalid("the query is not valid".into()))?;
-    let (project, lanes) = read_query(&pairs)?;
-    Ok(Json(state.core.crew_backtest_estimate(&project, &lanes)?))
+    let (project, lanes, history_days) = read_query(&pairs)?;
+    Ok(Json(state.core.crew_backtest_estimate_for_days(
+        &project,
+        &lanes,
+        history_days,
+    )?))
 }
 
-/// The lanes of the query in order: each `lane` opens one, and the `engine` and `model` after it (once each) fill it.
+struct PendingLane {
+    lane: String,
+    engine: Option<String>,
+    model: Option<String>,
+    kind: Option<wire::BacktestLaneKind>,
+}
+
+/// The lanes of the query in order: each `lane` opens one, and `engine`, `model`, and optional `kind` after it
+/// (once each) fill it. Omitted `kind` defaults to `review`.
 fn read_query(
     pairs: &[(String, String)],
-) -> Result<(String, Vec<wire::BacktestLaneInput>), CoreError> {
+) -> Result<(String, Vec<wire::BacktestLaneInput>, Option<u32>), CoreError> {
     let mut project = None;
-    // (lane, engine, model) as far as the query has said.
-    let mut open: Vec<(String, Option<String>, Option<String>)> = Vec::new();
+    let mut history_days = None;
+    let mut open: Vec<PendingLane> = Vec::new();
     for (name, value) in pairs {
         match name.as_str() {
             "project" if project.is_none() => project = Some(value.clone()),
             "project" => return Err(CoreError::Invalid("give project once".into())),
-            "lane" => open.push((value.clone(), None, None)),
+            "history_days" if history_days.is_none() => {
+                let parsed = value.parse::<u32>().map_err(|_| {
+                    CoreError::Invalid("history_days must be a whole number from 1 to 365".into())
+                })?;
+                history_days = Some(parsed);
+            }
+            "history_days" => return Err(CoreError::Invalid("give history_days once".into())),
+            "lane" => open.push(PendingLane {
+                lane: value.clone(),
+                engine: None,
+                model: None,
+                kind: None,
+            }),
             "engine" | "model" => {
                 let Some(last) = open.last_mut() else {
                     return Err(CoreError::Invalid(format!("give a lane before its {name}")));
                 };
                 let slot = if name == "engine" {
-                    &mut last.1
+                    &mut last.engine
                 } else {
-                    &mut last.2
+                    &mut last.model
                 };
                 if slot.replace(value.clone()).is_some() {
                     return Err(CoreError::Invalid(format!("give {name} once for a lane")));
+                }
+            }
+            "kind" => {
+                let Some(last) = open.last_mut() else {
+                    return Err(CoreError::Invalid("give a lane before its kind".into()));
+                };
+                let kind = match value.as_str() {
+                    "review" => wire::BacktestLaneKind::Review,
+                    "check" => wire::BacktestLaneKind::Check,
+                    _ => return Err(CoreError::Invalid("a lane kind is review or check".into())),
+                };
+                if last.kind.replace(kind).is_some() {
+                    return Err(CoreError::Invalid("give kind once for a lane".into()));
                 }
             }
             other => {
@@ -82,18 +121,39 @@ fn read_query(
     }
     let lanes = open
         .into_iter()
-        .map(|(lane, engine, model)| {
+        .map(|pending| {
             Ok(wire::BacktestLaneInput {
-                lane,
-                engine: engine
+                lane: pending.lane,
+                engine: pending
+                    .engine
                     .ok_or_else(|| CoreError::Invalid("every lane has an engine".into()))?,
-                model: model.ok_or_else(|| CoreError::Invalid("every lane has a model".into()))?,
-                kind: wire::BacktestLaneKind::Review,
+                model: pending
+                    .model
+                    .ok_or_else(|| CoreError::Invalid("every lane has a model".into()))?,
+                kind: pending.kind.unwrap_or(wire::BacktestLaneKind::Review),
             })
         })
         .collect::<Result<Vec<_>, CoreError>>()?;
     let project = project.ok_or_else(|| CoreError::Invalid("project is required".into()))?;
-    Ok((project, lanes))
+    Ok((project, lanes, history_days))
+}
+
+/// Reads the project's saved opt-in reviewer backtest settings from `project_preferences`.
+async fn settings(State(state): State<AppState>, query: QueryMap) -> ApiResult<impl IntoResponse> {
+    let project = query
+        .0
+        .get("project")
+        .cloned()
+        .ok_or_else(|| CoreError::Invalid("project is required".into()))?;
+    Ok(Json(state.core.crew_backtest_settings(&project)?))
+}
+
+/// Saves a project's opt-in reviewer backtest settings (`project_preferences`), audited as `crew.backtest.settings`.
+async fn save_settings(
+    State(state): State<AppState>,
+    ApiJson(body): ApiJson<wire::UpdateBacktestSettingsBody>,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(state.core.crew_backtest_save_settings(&body)?))
 }
 
 /// The input a start request needs, read back from the project's most recent run: its lanes (with the kind each was
