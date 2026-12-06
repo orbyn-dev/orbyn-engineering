@@ -15,6 +15,7 @@ import type { FlowFact } from "../src/generated/FlowFact.ts";
 import type { FlowMap } from "../src/generated/FlowMap.ts";
 import type { FlowMessage } from "../src/generated/FlowMessage.ts";
 import type { FlowNode } from "../src/generated/FlowNode.ts";
+import type { FlowSendMessageResult } from "../src/generated/FlowSendMessageResult.ts";
 import type { MockResponse } from "./api.ts";
 import { MOCK_CREW } from "./flow.ts";
 
@@ -24,7 +25,7 @@ import { HOSTILE } from "./hostile.ts";
 const NOW = Date.parse("2026-11-07T15:00:00Z");
 const at = (minutes: number) => new Date(NOW - minutes * 60_000).toISOString();
 
-const lead = (): FlowNode => ({ member: "lead", role: "lead", engine: "claude", model: "Opus 5.5", effort: "medium", quiet: "active", engine_status: "ready", subagents: "reported", outcome: "Fix login redirect", lease: [], read_only: true, unread: 0, created_at: at(134), updated_at: at(1) });
+const lead = (): FlowNode => ({ member: "lead", role: "lead", engine: "claude", model: "Opus 5.5", effort: "medium", quiet: "active", engine_status: "ready", subagents: "reported", outcome: "Fix login redirect", lease: [], read_only: true, unread: 0, created_at: at(134), updated_at: at(1), message_delivery: null });
 /** The Taskboard card each sample worker's task is, so a map node can be opened on the Board. */
 const CARDS: Record<string, string> = { implement: "b-running", tests: "b-verifying", review: "b-needs" };
 const worker = (member: string, engine: string, model: string, state: string, outcome: string, extra: Partial<FlowNode> = {}): FlowNode => ({
@@ -45,6 +46,7 @@ const worker = (member: string, engine: string, model: string, state: string, ou
   started_by: "lead",
   created_at: at(30),
   updated_at: at(2),
+  message_delivery: engine === "codex" || engine === "claude" ? "live" : "next_turn",
   ...extra,
 });
 
@@ -120,9 +122,57 @@ const facts = (scenario: string): FlowFact[] =>
 
 const missing = (what: string): MockResponse => ({ status: 404, body: { code: "not_found", message: `${what} not found` } });
 
-/** The answer for a map read, or null when the route is not one of these (or Crew is off) and the other Crew mocks answer. */
-export function mapMock(scenario: string, method: string, path: string, query: URLSearchParams): MockResponse | null {
-  if (method !== "GET" || !(scenario === "crew" || scenario.startsWith("crew-"))) return null;
+const KIND_LABELS: Record<string, string> = { fact: "a fact", question: "a question", handoff: "a handoff", blocker: "a blocker", answer: "an answer" };
+const ENDED = new Set(["passed", "failed", "stopped", "cancelled"]);
+const RESERVED = new Set(["all", "core", "person", "lead"]);
+
+let sentMessages: FlowMessage[] = [];
+let sentCounter = 0;
+
+export function resetMapMock(): void {
+  sentMessages = [];
+  sentCounter = 0;
+}
+
+/** The answer for a map read or lane send, or null when the route is not one of these (or Crew is off) and the other Crew mocks answer. */
+export function mapMock(scenario: string, method: string, path: string, query: URLSearchParams, payload?: unknown): MockResponse | null {
+  if (!(scenario === "crew" || scenario.startsWith("crew-"))) return null;
+  if (method === "POST" && path === "/api/crew/flow/messages/send") {
+    const data = (payload && typeof payload === "object" ? payload : {}) as Record<string, unknown>;
+    const crew = typeof data.crew === "string" ? data.crew : "";
+    const to = typeof data.to === "string" ? data.to : "";
+    const rawBody = typeof data.body === "string" ? data.body : "";
+    const kind = typeof data.kind === "string" ? data.kind : "fact";
+    if (!crew) return { status: 400, body: { code: "invalid_input", message: "crew is required" } };
+    if (crew !== MOCK_CREW) return missing("crew");
+    if (!to || RESERVED.has(to)) return { status: 400, body: { code: "invalid_input", message: "to: must name a worker member" } };
+    const trimmed = rawBody.trim();
+    if (!trimmed) return { status: 400, body: { code: "invalid_input", message: "body: message body is required" } };
+    if (trimmed.length > 4000) return { status: 400, body: { code: "invalid_input", message: "body: at most 4000 characters" } };
+    if (/sk-[A-Za-z0-9]{10,}|ghp_[A-Za-z0-9]{10,}|SECRET_KEY/.test(trimmed)) {
+      return { status: 400, body: { code: "invalid_input", message: "a secret was found in a field; objects hold no secrets" } };
+    }
+    if (!["fact", "question", "handoff", "blocker"].includes(kind)) {
+      return { status: 400, body: { code: "invalid_input", message: "kind: must be fact, question, handoff or blocker" } };
+    }
+    const target = nodes(scenario).find((node) => node.role !== "lead" && node.member === to);
+    if (!target) return missing("member");
+    if (ENDED.has(target.state ?? "")) return { status: 409, body: { code: "run_closed", message: "run has ended" } };
+    const expectedDelivery = target.message_delivery === "live" ? "live" : "next_turn";
+    const delivery = expectedDelivery === "live" ? "live" : "held";
+    const id = `m-sent-${++sentCounter}`;
+    const label = KIND_LABELS[kind] ?? "a message";
+    sentMessages = [{ id, at: new Date(NOW).toISOString(), from: "person", to: target.member, kind, label, delivery }, ...sentMessages];
+    const body: FlowSendMessageResult = {
+      id,
+      to: target.member,
+      delivery,
+      expected_delivery: expectedDelivery,
+      label: trimmed.slice(0, 80),
+    };
+    return { status: 200, body };
+  }
+  if (method !== "GET") return null;
   if (path !== "/api/crew/flow/map" && path !== "/api/crew/flow/messages" && path !== "/api/crew/flow/facts") return null;
   const crew = query.get("crew");
   if (!crew) return { status: 422, body: { code: "invalid", message: "crew is required" } };
@@ -136,7 +186,8 @@ export function mapMock(scenario: string, method: string, path: string, query: U
   }
   if (path === "/api/crew/flow/messages") {
     const member = query.get("member");
-    const all = sample(scenario).filter((row) => !member || row.from === member || row.to === member || row.to === "all");
+    const combined = [...sentMessages, ...sample(scenario)];
+    const all = combined.filter((row) => !member || row.from === member || row.to === member || row.to === "all");
     const limit = Number(query.get("limit") ?? 50);
     const offset = Number(query.get("offset") ?? 0);
     const end = Math.min(offset + limit, all.length);

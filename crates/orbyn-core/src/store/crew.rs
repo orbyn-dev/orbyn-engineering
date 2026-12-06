@@ -122,18 +122,24 @@ pub(super) fn insert_object(
     belongs_to(&task, object)?;
     let id = object.id().as_str();
     match object {
-        CrewObject::Message(o) => tx.execute(
-            "INSERT INTO crew_messages (id, task_id, recipient, kind, body, sender)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT(id) DO NOTHING",
-            params![
-                id,
-                task_id,
-                o.to.as_str(),
-                super::wire_name(o.kind)?,
-                body,
-                o.author.member.as_ref().map_or("", |m| m.as_str())
-            ],
-        )?,
+        CrewObject::Message(o) => {
+            let sender = match &o.author.member {
+                Some(member) => member.as_str().to_owned(),
+                None => super::wire_name(o.author.role)?,
+            };
+            tx.execute(
+                "INSERT INTO crew_messages (id, task_id, recipient, kind, body, sender)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT(id) DO NOTHING",
+                params![
+                    id,
+                    task_id,
+                    o.to.as_str(),
+                    super::wire_name(o.kind)?,
+                    body,
+                    sender
+                ],
+            )?
+        }
         CrewObject::Fact(o) => tx.execute(
             "INSERT INTO crew_facts (id, task_id, crew_id, key, rev, author, body)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) ON CONFLICT(id) DO NOTHING",

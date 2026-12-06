@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use super::flow_board::FlowWorking;
+use super::message::MessageKind;
 
 wire_enum! {
 pub enum FlowRole {
@@ -143,6 +144,10 @@ pub struct FlowNode {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(optional, as = "Option<Vec<FlowSubagentRow>>")]
     pub subagent_rows: Vec<FlowSubagentRow>,
+    /// How a message reaches this worker (`live` for Codex/steerable native, `next_turn` for ACP); `null` for the lead.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub message_delivery: Option<FlowDeliveryMode>,
 }
 }
 
@@ -236,5 +241,29 @@ pub struct FlowFactList {
     pub facts: Vec<FlowFact>,
     pub total: u32,
     pub truncated: bool,
+}
+}
+
+wire! {
+/// Body of `POST /api/crew/flow/messages/send`: a person's message to one worker of a crew.
+#[serde(deny_unknown_fields)]
+pub struct FlowSendMessageBody {
+    pub crew: String,
+    pub to: String,
+    pub body: String,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub kind: Option<MessageKind>,
+}
+}
+
+wire! {
+/// Answer from `POST /api/crew/flow/messages/send`.
+pub struct FlowSendMessageResult {
+    pub id: String,
+    pub to: String,
+    pub delivery: FlowDeliveryMode,
+    pub expected_delivery: FlowDeliveryMode,
+    pub label: String,
 }
 }

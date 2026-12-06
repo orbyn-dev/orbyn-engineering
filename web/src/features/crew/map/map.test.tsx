@@ -614,3 +614,72 @@ describe("how long a worker has been going", () => {
     expect(running.textContent).not.toContain("28m");
   });
 });
+
+describe("sending a message from Swim Lanes (lanes-message)", () => {
+  it("shows live badge for Codex, next turn badge for ACP, sends with person key, shows inline status and refreshes without leaving Lanes", async () => {
+    const user = await openLanes();
+    const form = screen.getByRole("form", { name: "Message a worker" });
+    const targetPicker = within(form).getByRole("combobox", { name: "Target worker" });
+    const kindPicker = within(form).getByRole("combobox", { name: "Message kind" });
+    const input = within(form).getByRole("textbox", { name: "Message" });
+    const sendBtn = within(form).getByRole("button", { name: "Send" });
+
+    // Select Codex worker (`tests`) -> badge shows "live".
+    await user.selectOptions(targetPicker, "tests");
+    expect(within(form).getByTestId("lane-target-delivery")).toHaveTextContent("live");
+    await user.selectOptions(kindPicker, "handoff");
+    await user.type(input, "Check //evil.com redirect");
+    await user.click(sendBtn);
+
+    const status = await within(form).findByRole("status");
+    expect(status).toHaveTextContent("Sent to tests");
+    expect(status).toHaveTextContent("live");
+    expect(input).toHaveValue("");
+    // Stays in Swim Lanes and refreshed messages show the new person message.
+    expect(screen.getByRole("group", { name: "Swim lanes" })).toBeVisible();
+    const sendCalls = calls("/api/crew/flow/messages/send");
+    expect(sendCalls).toHaveLength(1);
+    expect(new Headers(sendCalls[0]![1]?.headers).get("x-orbyn-person")).toBe("mock-person-key");
+    await waitFor(() => expect(screen.getByText("9 of 9 shown")).toBeVisible());
+    const lines = within(screen.getByRole("list", { name: "Messages" })).getAllByRole("listitem").map((one) => one.textContent ?? "");
+    expect(lines[0]).toMatch(/person → tests · a handoff · live$/);
+
+    // Select ACP worker (`review` on opencode) -> badge shows "next turn", inline status shows held + next turn.
+    await user.selectOptions(targetPicker, "review");
+    expect(within(form).getByTestId("lane-target-delivery")).toHaveTextContent("next turn");
+    await user.selectOptions(kindPicker, "fact");
+    await user.type(input, "Note for opencode");
+    await user.click(sendBtn);
+
+    await waitFor(() => expect(within(form).getByRole("status")).toHaveTextContent("Sent to review"));
+    expect(within(form).getByRole("status")).toHaveTextContent("held");
+    expect(within(form).getByRole("status")).toHaveTextContent("next turn");
+  });
+
+  it("shows an inline secret/validation error without leaving Swim Lanes", async () => {
+    const user = await openLanes();
+    const form = screen.getByRole("form", { name: "Message a worker" });
+    await user.selectOptions(within(form).getByRole("combobox", { name: "Target worker" }), "tests");
+    await user.type(within(form).getByRole("textbox", { name: "Message" }), "use sk-abcdefghijklmnopqrstuvwxyz0123");
+    await user.click(within(form).getByRole("button", { name: "Send" }));
+
+    const alert = await within(form).findByRole("alert");
+    expect(alert).toHaveTextContent("secret");
+    expect(screen.getByRole("group", { name: "Swim lanes" })).toBeVisible();
+  });
+
+  it("disables the composer with a note when remote", async () => {
+    useConnection.setState({ remote: true });
+    await openLanes();
+    const form = screen.getByRole("form", { name: "Message a worker" });
+    expect(within(form).getByRole("button", { name: "Send" })).toBeDisabled();
+    expect(within(form).getByText("Do this from the computer the app runs on.")).toBeVisible();
+  });
+
+  it("disables the composer with a note when no active worker exists", async () => {
+    await openLanes("crew-map-empty");
+    const form = screen.getByRole("form", { name: "Message a worker" });
+    expect(within(form).getByRole("button", { name: "Send" })).toBeDisabled();
+    expect(within(form).getByText("No active workers to message.")).toBeVisible();
+  });
+});

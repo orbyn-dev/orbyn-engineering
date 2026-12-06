@@ -38,11 +38,26 @@ pub(super) fn quiet_of(state: &str, idle_secs: Option<i64>) -> FlowQuiet {
 /// whatever its tier, says "not reported".
 const SUBAGENT_FAMILIES: [&str; 2] = ["claude", "codex"];
 
+/// Native drivers whose `RunHandle::input` supports mid-turn `steer_live` (`codex`, `claude`).
+/// ACP, AG-UI, terminal, and other engines wait for the next turn.
+const STEERABLE_NATIVE_FAMILIES: [&str; 2] = ["claude", "codex"];
+
 pub(super) fn reports_subagents(tier: orbyn_contracts::EngineTier, family: &str) -> bool {
     tier == orbyn_contracts::EngineTier::Native && SUBAGENT_FAMILIES.contains(&family)
 }
 
-pub(super) fn delivery_of(mode: Option<&str>) -> Option<FlowDeliveryMode> {
+pub(in crate::crew) fn expected_message_delivery(
+    tier: orbyn_contracts::EngineTier,
+    family: &str,
+) -> FlowDeliveryMode {
+    if tier == orbyn_contracts::EngineTier::Native && STEERABLE_NATIVE_FAMILIES.contains(&family) {
+        FlowDeliveryMode::Live
+    } else {
+        FlowDeliveryMode::NextTurn
+    }
+}
+
+pub(in crate::crew) fn delivery_of(mode: Option<&str>) -> Option<FlowDeliveryMode> {
     match mode? {
         "live" => Some(FlowDeliveryMode::Live),
         "next_turn" => Some(FlowDeliveryMode::NextTurn),
@@ -98,6 +113,24 @@ fn flow_node_tokens(c: crate::store::CumulativeTokens) -> Option<wire::FlowNodeT
 }
 
 impl Core {
+    /// Expected delivery mode for a worker running on `engine`, from the engine registry's cached statuses.
+    pub(in crate::crew) async fn engine_message_delivery(
+        &self,
+        engine: &str,
+    ) -> Result<FlowDeliveryMode> {
+        let statuses = self
+            .engines
+            .statuses(false)
+            .await
+            .map_err(|_| CoreError::Internal("the engines could not be read".into()))?;
+        Ok(statuses
+            .iter()
+            .find(|s| s.id == engine)
+            .map_or(FlowDeliveryMode::NextTurn, |s| {
+                expected_message_delivery(s.tier, s.instance_of.as_deref().unwrap_or(&s.id))
+            }))
+    }
+
     /// One crew's map. Up to 64 nodes (the lead first, then the newest workers) and 200 edges.
     pub async fn crew_flow_map(&self, crew: &str) -> Result<wire::FlowMap> {
         self.flow_map_with(
@@ -125,18 +158,20 @@ impl Core {
 
         // The registry's statuses, by engine id. Never `refresh = true` from a route: the first call may probe the engines once under the
         // statuses lock and every later call is the cached list, as the Providers list reads it. No model list is read.
-        let statuses: BTreeMap<String, (FlowEngineStatus, bool)> = self
+        let statuses: BTreeMap<String, (FlowEngineStatus, bool, FlowDeliveryMode)> = self
             .engines
             .statuses(false)
             .await
             .map_err(|_| CoreError::Internal("the engines could not be read".into()))?
             .iter()
             .map(|s| {
+                let family = s.instance_of.as_deref().unwrap_or(&s.id);
                 (
                     s.id.clone(),
                     (
                         status_of(&ProviderFacts::of(s)),
-                        reports_subagents(s.tier, s.instance_of.as_deref().unwrap_or(&s.id)),
+                        reports_subagents(s.tier, family),
+                        expected_message_delivery(s.tier, family),
                     ),
                 )
             })
@@ -144,7 +179,9 @@ impl Core {
         let engine_status = |engine: &str| {
             statuses
                 .get(engine)
-                .map_or(FlowEngineStatus::SignInUnconfirmed, |(status, _)| *status)
+                .map_or(FlowEngineStatus::SignInUnconfirmed, |(status, _, _)| {
+                    *status
+                })
         };
 
         // Who was told what and is still waiting, and how long each worker has been silent: one bounded query each.
@@ -201,7 +238,7 @@ impl Core {
                 branch: None,
                 working: None,
                 engine_status: engine_status(&engine),
-                subagents: if statuses.get(&engine).is_some_and(|(_, native)| *native) {
+                subagents: if statuses.get(&engine).is_some_and(|(_, native, _)| *native) {
                     FlowSubagents::Reported
                 } else {
                     FlowSubagents::NotReported
@@ -215,6 +252,7 @@ impl Core {
                 updated_at: None,
                 tokens: None,
                 subagent_rows: Vec::new(),
+                message_delivery: None,
             });
         }
         for (task, run, brief, route) in rows {
@@ -238,11 +276,16 @@ impl Core {
                 .as_deref()
                 .and_then(|t| tokens.get(t).copied())
                 .unwrap_or_default();
-            let subagents = if statuses.get(&engine).is_some_and(|(_, native)| *native) {
+            let subagents = if statuses.get(&engine).is_some_and(|(_, native, _)| *native) {
                 FlowSubagents::Reported
             } else {
                 FlowSubagents::NotReported
             };
+            let message_delivery = Some(
+                statuses
+                    .get(&engine)
+                    .map_or(FlowDeliveryMode::NextTurn, |(_, _, delivery)| *delivery),
+            );
             let subagent_rows = if subagents == FlowSubagents::Reported {
                 run.worker_thread_id
                     .as_deref()
@@ -296,6 +339,7 @@ impl Core {
                 updated_at: Some(task.updated_at.clone()),
                 tokens: flow_node_tokens(node_tokens),
                 subagent_rows,
+                message_delivery,
                 engine: scrub.text(&engine, 60),
             });
         }
@@ -428,6 +472,39 @@ mod tests {
         assert!(!reports_subagents(Tier::Agui, "claude"));
         assert!(!reports_subagents(Tier::Terminal, "claude"));
         assert!(!reports_subagents(Tier::Agui, "remote"));
+    }
+
+    #[test]
+    fn steerable_native_engines_deliver_live_and_acp_delivers_next_turn() {
+        use orbyn_contracts::EngineTier as Tier;
+        assert_eq!(
+            expected_message_delivery(Tier::Native, "codex"),
+            FlowDeliveryMode::Live
+        );
+        assert_eq!(
+            expected_message_delivery(Tier::Native, "claude"),
+            FlowDeliveryMode::Live
+        );
+        assert_eq!(
+            expected_message_delivery(Tier::Native, "alpha"),
+            FlowDeliveryMode::NextTurn
+        );
+        assert_eq!(
+            expected_message_delivery(Tier::Acp, "opencode"),
+            FlowDeliveryMode::NextTurn
+        );
+        assert_eq!(
+            expected_message_delivery(Tier::Acp, "codex"),
+            FlowDeliveryMode::NextTurn
+        );
+        assert_eq!(
+            expected_message_delivery(Tier::Agui, "claude"),
+            FlowDeliveryMode::NextTurn
+        );
+        assert_eq!(
+            expected_message_delivery(Tier::Terminal, "codex"),
+            FlowDeliveryMode::NextTurn
+        );
     }
 
     #[test]

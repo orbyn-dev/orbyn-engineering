@@ -1,4 +1,10 @@
-import { useState } from "react";
+import { useState, type FormEvent } from "react";
+import { canSendPersonKey } from "../../../api/personKey";
+import type { FlowNode } from "../../../generated/FlowNode";
+import type { FlowSendMessageResult } from "../../../generated/FlowSendMessageResult";
+import type { MessageKind } from "../../../generated/MessageKind";
+import { toFailure } from "../../../lib/useAsync";
+import { useConnection } from "../../../product/state/connection";
 import { ErrorState, Empty, Loading } from "../../../product/ui/states";
 import { Button } from "../../../ui/controls";
 import { useCrewPreview } from "../autopilot/approvals/useCrew";
@@ -6,7 +12,8 @@ import { useRefresh } from "../flow/live/useFlow";
 import { useNarrow } from "../board/useWidth";
 import { CrewPick } from "./CrewPick";
 import { MessageLines } from "./MapView";
-import { clock, memberFilterable, memberName, modelWord, ordered, swimLayout } from "./model";
+import { mapApi } from "./api";
+import { clock, deliveryWord, endedState, memberFilterable, memberName, modelWord, ordered, swimLayout } from "./model";
 import { useCrewFacts, useCrewMap, useCrewMessages } from "./useMap";
 import "./map.css";
 
@@ -42,6 +49,11 @@ function CrewLanes({ crew }: { crew: string }) {
   if (map.status === "error" && !map.data) return <ErrorState title="Can’t read the lanes" failure={map.error} onRetry={() => void map.reload()} />;
   const nodes = ordered(map.data!.nodes);
   const swim = narrow ? null : swimLayout(nodes, messages.rows);
+  const refresh = () => {
+    void map.reload();
+    void messages.first.reload();
+    void facts.reload();
+  };
   return (
     <div className="mp-body" ref={measure}>
       {swim === null ? (
@@ -69,6 +81,7 @@ function CrewLanes({ crew }: { crew: string }) {
             </label>
             {messages.first.data ? <span className="mp-count">{messages.rows.length} of {messages.total} shown</span> : null}
           </div>
+          <LaneMessageComposer crew={crew} nodes={nodes} onSent={refresh} />
           {swim ? (
             <section className="mp-swim" role="group" aria-label="Swim lanes">
               <div className="mp-ltl" style={{ width: swim.width, height: swim.height }}>
@@ -169,5 +182,134 @@ function CrewLanes({ crew }: { crew: string }) {
         </section>
       </div>
     </div>
+  );
+}
+
+type LaneMessageKind = Exclude<MessageKind, "answer">;
+const MESSAGE_KINDS: { value: LaneMessageKind; label: string }[] = [
+  { value: "fact", label: "Fact" },
+  { value: "handoff", label: "Handoff" },
+  { value: "question", label: "Question" },
+  { value: "blocker", label: "Blocker" },
+];
+
+function LaneMessageComposer({ crew, nodes, onSent }: { crew: string; nodes: FlowNode[]; onSent(): void }) {
+  const remote = useConnection((state) => state.remote);
+  const desktop = canSendPersonKey();
+  const activeWorkers = nodes.filter((node) => node.role !== "lead" && !endedState(node.state) && memberFilterable(node.member));
+  const [target, setTarget] = useState("");
+  const [kind, setKind] = useState<LaneMessageKind>("fact");
+  const [draft, setDraft] = useState("");
+  const [sending, setSending] = useState(false);
+  const [result, setResult] = useState<FlowSendMessageResult | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const selected = activeWorkers.find((node) => node.member === target) ?? activeWorkers[0] ?? null;
+  const selectedDelivery = deliveryWord(selected?.message_delivery);
+  const disabledNote = remote
+    ? "Do this from the computer the app runs on."
+    : !desktop
+      ? "Sending messages needs the Orbyn desktop app."
+      : activeWorkers.length === 0
+        ? "No active workers to message."
+        : null;
+  const disabled = disabledNote !== null;
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (disabled || sending || !selected) return;
+    const body = draft.trim();
+    if (!body) return;
+    setSending(true);
+    setError(null);
+    try {
+      const sent = await mapApi.sendMessage({ crew, to: selected.member, body, kind });
+      setResult(sent);
+      setDraft("");
+      onSent();
+    } catch (failure) {
+      setResult(null);
+      setError(toFailure(failure).message);
+    } finally {
+      setSending(false);
+    }
+  }
+
+  return (
+    <form className="mp-send" aria-label="Message a worker" onSubmit={(event) => void submit(event)}>
+      <div className="mp-send-row">
+        <label>
+          <span className="sr-only">Target worker</span>
+          <select
+            value={selected?.member ?? ""}
+            onChange={(event) => {
+              setTarget(event.target.value);
+              if (error) setError(null);
+            }}
+            disabled={disabled || sending}
+          >
+            {activeWorkers.length === 0 ? <option value="">No active workers</option> : null}
+            {activeWorkers.map((node) => {
+              const mode = deliveryWord(node.message_delivery);
+              return (
+                <option key={node.member} value={node.member}>
+                  {node.member}
+                  {mode ? ` · ${mode}` : ""}
+                </option>
+              );
+            })}
+          </select>
+        </label>
+        {selected && selectedDelivery ? (
+          <span
+            className={"mp-st " + (selected.message_delivery === "live" ? "mp-info" : "mp-neutral")}
+            data-testid="lane-target-delivery"
+          >
+            {selectedDelivery}
+          </span>
+        ) : null}
+        <label>
+          <span className="sr-only">Message kind</span>
+          <select value={kind} onChange={(event) => setKind(event.target.value as LaneMessageKind)} disabled={disabled || sending}>
+            {MESSAGE_KINDS.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <input
+          type="text"
+          className="mp-send-input"
+          aria-label="Message"
+          placeholder="Send a message to this worker…"
+          value={draft}
+          onChange={(event) => {
+            setDraft(event.target.value);
+            if (error) setError(null);
+          }}
+          disabled={disabled || sending}
+        />
+        <Button small tone="primary" type="submit" busy={sending} disabled={disabled || draft.trim() === ""}>
+          Send
+        </Button>
+      </div>
+      {disabledNote ? <p className="mp-muted">{disabledNote}</p> : null}
+      {result ? (
+        <p className="mp-send-status" role="status">
+          Sent to <b>{result.to}</b> ·{" "}
+          <span className={"mp-st " + (result.delivery === "live" ? "mp-info" : "mp-neutral")}>
+            {deliveryWord(result.delivery) ?? result.delivery}
+          </span>
+          {result.delivery === "held" && result.expected_delivery === "next_turn" ? " · next turn" : ""}
+          {result.label ? ` — ${result.label}` : ""}
+        </p>
+      ) : null}
+      {error ? (
+        <p className="mp-send-error" role="alert">
+          {error}
+        </p>
+      ) : null}
+    </form>
   );
 }

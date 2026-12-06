@@ -115,6 +115,11 @@ pub const GUARDS: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/crew/flow/messages/send",
+        "core crew_send_lane_message: local only, person transport, Preview, active worker target only (rejects all/core/person/ended), H1 key-leak and H2 secret refusal, audited; no hop limit",
+    ),
+    (
+        "POST",
         "/api/crew/tasks/{id}/merge",
         "core forge queue: stored task/project target, person-owned CI policy, pinned head/base, durable effect reconciliation; person release, local only",
     ),
@@ -531,6 +536,7 @@ pub fn routes(state: AppState) -> Router<AppState> {
         .merge(super::crew_oracle::writes())
         .merge(super::crew_skill_proposals::writes())
         .merge(super::crew_tasks::writes())
+        .merge(super::crew_map::writes())
         .route("/api/crew/tasks/{id}/rerun-checks", post(rerun_checks))
         .route("/api/crew/tasks/{id}/prove-head", post(prove_head))
         .route("/api/crew/tasks/{id}/checks", post(add_task_check))
