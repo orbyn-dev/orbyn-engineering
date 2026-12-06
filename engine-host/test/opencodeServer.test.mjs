@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -65,4 +65,30 @@ test("spawnServer: stop is safe to call again after the process has gone", async
   server.stop();
   await server.exited;
   server.stop();
+});
+
+// The one test that runs the real program. It needs the OpenCode desktop app's bundled CLI (or the
+// path in ORBYN_OPENCODE_CLI), runs in an empty HOME so no login of the person's is read, and is
+// skipped where that program is not installed.
+const realCli = process.env.ORBYN_OPENCODE_CLI ?? "/Applications/OpenCode.app/Contents/Resources/opencode-cli";
+
+test("spawnServer: the real opencode serve prints a banner the launcher reads, and the password it was given is enforced", { skip: !existsSync(realCli) && "OpenCode CLI not installed" }, async () => {
+  const home = mkdtempSync(join(tmpdir(), "oc-real-home-"));
+  const server = await spawnServer({
+    command: realCli,
+    args: ["serve", "--hostname=127.0.0.1", "--port=0"],
+    env: { PATH: "/usr/bin:/bin", HOME: home, OPENCODE_PASSWORD: "stand-in-test-password" },
+    cwd: home,
+  });
+  try {
+    assert.match(server.url, /^http:\/\/127\.0\.0\.1:\d+$/);
+    const anonymous = await fetch(`${server.url}/api/server`);
+    assert.equal(anonymous.status, 401, "a request without the password is refused");
+    const basic = `Basic ${Buffer.from("opencode:stand-in-test-password").toString("base64")}`;
+    const signedIn = await fetch(`${server.url}/api/server`, { headers: { Authorization: basic } });
+    assert.notEqual(signedIn.status, 401, "the password from OPENCODE_PASSWORD is accepted");
+  } finally {
+    server.stop();
+    await server.exited;
+  }
 });

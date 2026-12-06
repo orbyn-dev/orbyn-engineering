@@ -26,6 +26,7 @@ mod muse_delta;
 mod options;
 mod outcome;
 mod pi_delta;
+mod pi_extension;
 mod pool;
 mod process;
 mod run;

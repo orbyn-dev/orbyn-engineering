@@ -371,20 +371,24 @@ provider-pi (MIT, Copyright (c) 2026 T3 Tools Inc., commit `9168ca73d02003557725
   this family.
 - **Options.** `open.options`: `piPath?`, `model?` (`provider/model`), `effort?` (Pi thinking level: `off`, `minimal`, `low`, `medium`, `high`,
   `xhigh`, `max`), `args?` (extra launch arguments as a list; `--mode`, `--session`, `--print`, `--fork`, `--resume`, `--continue`, `--approve`,
-  `--api-key` and positional prompts are `invalid_request`), `extensionPath?` and `extensionSha256?` (below). `confinement.argvPrefix`, `.env` and `.cwd` apply to the process as for Muse. `open`
+  `--api-key` and positional prompts are `invalid_request`), `extensionPath?`, `extensionSha256?` and `extensionEnv?` (below). `confinement.argvPrefix`, `.env` and `.cwd` apply to the process as for Muse. `open`
   `operation` `create` starts Pi, `resume` starts it on `engineSessionId` (a session file path) and fails `session_lost` if Pi opens another file,
   `open` `fork` is `unsupported` (use the `fork` request). `engineSessionId` is the session file path. `model` and `effort` are applied at `open` and per `send` only when Pi's state
   differs.
 - **One extension, hash-checked.** Pi runs an extension with the person's full rights, so the host loads at most one: the file the core names in
-  `options.extensionPath` (absolute) with its expected sha-256 in `options.extensionSha256` (64 hex digits). Orbyn's own extension is written by the core
-  into its data folder; the core passes its path and the hash of what it wrote. The host hashes the file immediately before every Pi launch (`open`,
+  `options.extensionPath` (absolute) with its expected sha-256 in `options.extensionSha256` (64 hex digits). Orbyn's own extension (`pi_extension.mjs` in the core) is written by the core
+  into the run's private folder (under its data folder); the core passes its path and the hash of what it wrote. The host hashes the file immediately before every Pi launch (`open`,
   `models` with the same two fields on the request, `fork`) and before a `rollback`, and starts Pi with `--extension <resolved path>` (`realpath`). A
   missing, unreadable, non-regular or changed file is a `PiExtensionTampered` engine error and Pi is not started. `options.args` may repeat that one file as
   `--extension`/`-e` (not twice); any other `--extension`/`-e` value (another path, a second one, a relative path, a path that does not exist, a symlink
   that resolves elsewhere, any at all when no extension is named), a relative or symlinked `extensionPath`, and a malformed hash are a `PiExtensionRefused`
-  engine error. A fork launch still checks the file and its arguments, then strips the flag and runs `--no-extensions`. The extension's bearer reaches Pi
-  through `confinement.env` only: never argv, never the file, never a frame the host emits (tested). Pi reads the file after the check, so a swap in that gap is
-  not caught by the host; the core's data folder permissions are the boundary. The core does not write the file or send these options yet.
+  engine error. A fork launch still checks the file and its arguments, then strips the flag and runs `--no-extensions`. `options.extensionEnv?` is `{ORBYN_PI_MCP_ENDPOINT_FILE: <absolute path>}` and nothing else (any other name or a relative path is
+  a `PiExtensionRefused`; it needs the extension it is for): the host adds that one variable to Pi's environment, after `confinement.env`, for
+  `open` only (a fork runs no extension). The core never sends the run's token: the endpoint, token included, sits in an owner-only file in the
+  run's folder and the extension reads it, so the token is in no argument, no environment and no frame (tested). Pi reads the file after the check, so a
+  swap in that gap is not caught by the host; the run folder's owner-only permissions are the boundary. The core writes the file and sends these
+  options on `open` (`crates/orbyn-core/src/agents/driver/host/pi_extension.rs`); it sends nothing on the host-wide `models` request, which has no run
+  and no endpoint (the extension adds tools, not models).
 - **Frames.** `delta.update` is Pi's own event untouched, except that `agent_end` carries only its `type` (its `messages` repeat the conversation
   and could pass the frame limit). A run ends with exactly one `runDone` after Pi's `agent_settled` and an idle probe; `result.usage` is the sum over
   the run's assistant messages. Before `runDone` a `session` frame names the turn: `turnId` is the id of the run's first user-message entry in Pi's

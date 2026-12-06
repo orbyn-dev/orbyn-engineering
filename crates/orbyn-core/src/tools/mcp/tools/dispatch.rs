@@ -863,9 +863,12 @@ impl Core {
             }
             "orbyn_pull_guide_read" => {
                 let number = pull_number(args)?;
+                let repo = self
+                    .store
+                    .linked_pull_repo(&own.id, &own.project_id, number)?;
                 json!({
                     "number": number,
-                    "guide": self.store.pull_guide(&own.project_id, number)?,
+                    "guide": self.store.pull_guide(&own.project_id, &repo, number)?,
                 })
             }
             "orbyn_pull_guide_write" => {
@@ -882,9 +885,12 @@ impl Core {
                     stops: &stops,
                     thread_id: &own.id,
                 };
-                let written_at = self
+                let repo = self
                     .store
-                    .write_pull_guide(&own.project_id, number, &guide)?;
+                    .linked_pull_repo(&own.id, &own.project_id, number)?;
+                let written_at =
+                    self.store
+                        .write_pull_guide(&own.project_id, &repo, number, &guide)?;
                 json!({
                     "number": number,
                     "head_sha": head_sha,

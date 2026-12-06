@@ -186,12 +186,14 @@ const MAX_EXTENSION_BYTES = 4 * 1024 * 1024;
  * Checks the launch arguments and the one allowed extension, now: returns the arguments without extension flags and the resolved path
  * of the verified file (undefined when none is named). Call it right before every launch.
  */
-export async function verifyLaunch({ args, extensionPath, extensionSha256 } = {}) {
+export async function verifyLaunch({ args, extensionPath, extensionSha256, extensionEnv } = {}) {
   const { rest, paths } = splitExtensions(checkLaunchArgs(args));
   if (extensionPath === undefined && extensionSha256 === undefined) {
     if (paths.length > 0) throw refused("no extension is allowed for this session.");
+    if (extensionEnv !== undefined) throw refused("an extension environment needs the extension it is for.");
     return { args: rest, extensionPath: undefined };
   }
+  const env = checkExtensionEnv(extensionEnv);
   if (typeof extensionPath !== "string" || !isAbsolute(extensionPath)) throw refused("the allowed extension needs an absolute path.");
   if (typeof extensionSha256 !== "string" || !/^[0-9a-f]{64}$/i.test(extensionSha256)) throw refused("the allowed extension needs a sha-256 as 64 hex digits.");
   if (paths.length > 1) throw refused("only one extension is allowed.");
@@ -223,7 +225,21 @@ export async function verifyLaunch({ args, extensionPath, extensionSha256 } = {}
     throw tampered("cannot be read");
   }
   if (createHash("sha256").update(bytes).digest("hex") !== extensionSha256.toLowerCase()) throw tampered("changed");
-  return { args: rest, extensionPath: real };
+  return { args: rest, extensionPath: real, extensionEnv: env };
+}
+
+/** The one variable the core may hand the extension: the path of the owner-only file that holds its endpoint (never the endpoint itself). */
+export const EXTENSION_ENDPOINT_FILE_ENV = "ORBYN_PI_MCP_ENDPOINT_FILE";
+
+function checkExtensionEnv(extensionEnv) {
+  if (extensionEnv === undefined) return {};
+  const entries = extensionEnv !== null && typeof extensionEnv === "object" && !Array.isArray(extensionEnv) ? Object.entries(extensionEnv) : undefined;
+  if (entries === undefined) throw refused("the extension environment must be an object.");
+  for (const [name, value] of entries) {
+    if (name !== EXTENSION_ENDPOINT_FILE_ENV) throw refused(`the extension environment may only name ${EXTENSION_ENDPOINT_FILE_ENV}.`);
+    if (typeof value !== "string" || !isAbsolute(value)) throw refused(`${name} must be an absolute path.`);
+  }
+  return Object.fromEntries(entries);
 }
 
 /** Launch arguments without tool selection and explicit extensions: a forking Pi must not run tools or extensions (T3 mcpInjection.ts). */
@@ -741,6 +757,8 @@ export function piFamily({ spawn = defaultSpawn, startTimeoutMs = START_TIMEOUT_
         const fromCore = confinement?.env !== undefined;
         const env = {};
         for (const [name, value] of Object.entries(fromCore ? confinement.env : process.env)) if (typeof value === "string") env[name] = value;
+        // The extension's own variable (the path of its endpoint file); a fork runs no extension.
+        if (!forking) Object.assign(env, launched.extensionEnv);
         const binary = request.options?.piPath ?? "pi";
         const launch = prefix === undefined ? piLaunch(binary, env) : { command: binary, args: [] };
         const [command, ...head] = prefix === undefined ? [launch.command, ...launch.args] : [...prefix, binary];
