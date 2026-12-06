@@ -1116,12 +1116,14 @@
 }
 
 @media (max-width: 599px) {
+  .settings-crumbs { padding: 12px 16px 0; }
   .settings-note { flex-wrap: wrap; }
   .settings-note > span { flex: 1 1 100%; }
 }
 
-/* The row an address names (pb-k55-row-anchor): a steady 2 px ring in the Browser panel pointer's blue on the selected background; the halo that fades
-   over about half a second is left out with reduced motion (pb-k55-row-anchor-still). The ring is inset, so the window's edge never cuts it. */
+/* The row an address names (pb-k55-row-anchor): a steady 2 px inset ring in the Browser panel pointer's blue on the selected background;
+   the 3 px halo that fades over about half a second fits inside the 4 px narrow gutter (16 px body padding minus 12 px row margin)
+   so it never clips at 375 px, and is left out with reduced motion (pb-k55-row-anchor-still). */
 .settings-page [data-anchored="true"] {
   margin-inline: -12px;
   padding-inline: 12px;
@@ -1132,8 +1134,8 @@
   animation: set-anchor-halo 500ms ease-out;
 }
 @keyframes set-anchor-halo {
-  from { box-shadow: inset 0 0 0 2px var(--color-blueSolid), 0 0 0 5px color-mix(in srgb, var(--color-blueSolid) 30%, transparent); }
-  to { box-shadow: inset 0 0 0 2px var(--color-blueSolid), 0 0 0 5px transparent; }
+  from { box-shadow: inset 0 0 0 2px var(--color-blueSolid), 0 0 0 3px color-mix(in srgb, var(--color-blueSolid) 30%, transparent); }
+  to { box-shadow: inset 0 0 0 2px var(--color-blueSolid), 0 0 0 3px transparent; }
 }
 @media (prefers-reduced-motion: reduce) {
   .settings-page [data-anchored="true"] { animation: none; }

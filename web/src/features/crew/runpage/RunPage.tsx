@@ -5,7 +5,7 @@ import { useWaited } from "../../../lib/motion";
 import { useUi } from "../../../product/state/ui";
 import { Empty, ErrorState } from "../../../product/ui/states";
 import { Button } from "../../../ui/controls";
-import { useFlowTask, useRunPage } from "../flow/live/useFlow";
+import { useFlowTask, useRunPage, useTaskArtifacts } from "../flow/live/useFlow";
 import { hasDesktopSave, revealSaved, savePage, type SaveFailure } from "./hostSave";
 import { PlanSteps } from "./PlanSteps";
 import { PublishDialog } from "./PublishDialog";
@@ -55,13 +55,15 @@ export function RunPage({
 }) {
   const pushToast = useUi((state) => state.pushToast);
   const runRead = useRunPage(detail.row.id);
+  const artifactsRead = useTaskArtifacts(detail.row.id);
   const noRunRead =
     runRead.error instanceof ApiFailure && runRead.error.status === 404;
   const runFailure = runRead.error && !noRunRead ? runRead.error : null;
   const run = runRead.data ?? undefined;
+  const artifacts = artifactsRead.data ?? undefined;
   const model = useMemo(
-    () => runPageModel(detail, new Date().toISOString(), run),
-    [detail, run],
+    () => runPageModel(detail, new Date().toISOString(), run, artifacts),
+    [detail, run, artifacts],
   );
   // The checks a person ran on the head the pull request is at now, when there are any: the page compares the stored proof's head
   // with the pull request's own, which the run read cannot know. A proof for that head replaces the stale banner.
@@ -91,7 +93,7 @@ export function RunPage({
   const save = async (chosen: Include) => {
     setPanel(false);
     setLastChosen(chosen);
-    const made = runPageModel(detail, new Date().toISOString(), run);
+    const made = runPageModel(detail, new Date().toISOString(), run, artifacts);
     const outcome = await savePage(
       fileNameOf(made.title),
       runPageHtml(made, chosen),
@@ -142,7 +144,7 @@ export function RunPage({
   const copyComment = async (chosen: Include) => {
     setPanel(false);
     const text = runPageMarkdown(
-      runPageModel(detail, new Date().toISOString(), run),
+      runPageModel(detail, new Date().toISOString(), run, artifacts),
       pull,
       saved,
       chosen,

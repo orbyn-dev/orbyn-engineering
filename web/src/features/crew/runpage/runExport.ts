@@ -6,6 +6,7 @@
 import type { FlowRunCheck } from "../../../generated/FlowRunCheck";
 import type { FlowRunPage } from "../../../generated/FlowRunPage";
 import type { FlowRunProof } from "../../../generated/FlowRunProof";
+import type { FlowTaskArtifacts } from "../../../generated/FlowTaskArtifacts";
 import type { FlowTaskDetail } from "../../../generated/FlowTaskDetail";
 import { cellOf, decidedBy, plain } from "../flow/live/model";
 import { checkWord, findingStatusWord } from "../map/model";
@@ -131,6 +132,24 @@ export interface RunPageStep {
   status: "pending" | "running" | "completed";
 }
 
+/** One file in the task's local checkout diff, cleaned again. */
+export interface RunPageDiffFile {
+  path: string;
+  status: "added" | "deleted" | "modified";
+  added: number;
+  removed: number;
+}
+
+/** The task's local git diff summary from the artifacts read, cleaned again and held to `LIST_CAP`. */
+export interface RunPageDiff {
+  base: string;
+  files: RunPageDiffFile[];
+  filesTotal: number;
+  added: number;
+  removed: number;
+  truncated: boolean;
+}
+
 export interface RunPagePull {
   number: number | null;
   branch: string | null;
@@ -173,6 +192,10 @@ export interface RunPageModel {
   pull: RunPagePull | null;
   /** The worker's last plan from the run read (frame `runpage-plan-long`); empty when its engine reported none, null when there is no run read. */
   plan: RunPageStep[] | null;
+  /** The task's local checkout diff from the artifacts read; null when there is no artifacts read or no diff. */
+  diff: RunPageDiff | null;
+  /** Why there is no diff (`no_checkout`, `no_base`, `unreadable`) when the artifacts read reported one. */
+  diffAbsent: string | null;
   /** The run read cut a list at its cap. */
   runTruncated: boolean;
   /** The sections this page cannot fill, named so the page never implies them. */
@@ -220,6 +243,37 @@ function planOf(run: FlowRunPage): RunPageStep[] {
   return steps;
 }
 
+const safeCount = (value: unknown): number =>
+  typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : 0;
+
+/** The local git diff summary the artifacts read carries, cleaned again and held to `LIST_CAP`. */
+function diffOf(artifacts?: FlowTaskArtifacts): RunPageDiff | null {
+  const diff = artifacts?.diff;
+  if (!diff) return null;
+  const rawFiles = Array.isArray(diff.files) ? diff.files : [];
+  const files: RunPageDiffFile[] = [];
+  for (const one of rawFiles.slice(0, LIST_CAP)) {
+    const path = cleanText(one.path ?? "", CAP.line);
+    if (path === "") continue;
+    const status = one.status === "added" || one.status === "deleted" ? one.status : "modified";
+    files.push({
+      path,
+      status,
+      added: safeCount(one.added),
+      removed: safeCount(one.removed),
+    });
+  }
+  const filesTotal = Math.max(files.length, safeCount(diff.files_total));
+  return {
+    base: textOrNull(diff.base, CAP.commit) ?? "",
+    files,
+    filesTotal,
+    added: safeCount(diff.added),
+    removed: safeCount(diff.removed),
+    truncated: diff.truncated === true || rawFiles.length > LIST_CAP || filesTotal > files.length,
+  };
+}
+
 /** One check, cleaned again. The task's `finished` is the signal: until it is final its key words are withheld, even if an
  * older service still sends them. A final task's empty text is said as not recorded, never left blank. */
 function checkOf(check: FlowRunCheck, finished: boolean): RunPageCheck {
@@ -263,8 +317,8 @@ function proofOf(proof: FlowRunProof | null | undefined, finished: boolean): Run
   };
 }
 
-/** What the page and the comment say, from one Flow task read and, when the service answers it, the run read. */
-export function runPageModel(detail: FlowTaskDetail, now: string, run?: FlowRunPage): RunPageModel {
+/** What the page and the comment say, from one Flow task read and, when the service answers them, the run and artifacts reads. */
+export function runPageModel(detail: FlowTaskDetail, now: string, run?: FlowRunPage, artifacts?: FlowTaskArtifacts): RunPageModel {
   const { row } = detail;
   const state = STATES[row.state] ?? { word: "In progress", tone: "run" as const };
   const checks = cellOf(row, "checks");
@@ -317,6 +371,8 @@ export function runPageModel(detail: FlowTaskDetail, now: string, run?: FlowRunP
     commit: textOrNull(run?.commit, CAP.commit),
     pull,
     plan: run ? planOf(run) : null,
+    diff: diffOf(artifacts),
+    diffAbsent: textOrNull(artifacts?.diff_absent, 40),
     runTruncated: run ? run.truncated === true || run.checks.length > LIST_CAP || run.not_verified.length > LIST_CAP : false,
     planned: run
       ? [...(pull?.head || pull?.url ? [] : ["Pull request URL and head (stale proof)"]), "Signed proof and verify"]
@@ -346,10 +402,22 @@ export function planSummary(steps: RunPageStep[]): string {
   return `${steps.length} ${steps.length === 1 ? "step" : "steps"} · ${done === steps.length ? "all done" : `${done} done`}`;
 }
 
-/** The optional sections a person chooses (frame `runpage-publish-menu`). The result is always in; the diff is not on this
- * page at all. Every one is on when a caller names no choice, so the page and the comment stay what they were. */
-export interface Include { plan: boolean; route: boolean; checks: boolean; findings: boolean; prompt: boolean }
-export const INCLUDE_ALL: Include = { plan: true, route: true, checks: true, findings: true, prompt: true };
+/** Whether a model carries a non-empty local diff. */
+export const hasDiff = (diff: RunPageDiff | null | undefined): diff is RunPageDiff =>
+  diff != null && (diff.filesTotal > 0 || diff.files.length > 0);
+
+/** Summary line for a non-empty diff (`2 files · +18 −4`). */
+export function diffSummary(diff: RunPageDiff): string {
+  return `${diff.filesTotal} ${diff.filesTotal === 1 ? "file" : "files"} · +${diff.added} −${diff.removed}`;
+}
+
+const shortDiffBase = (base: string): string =>
+  base.length > 12 && /^[0-9a-f]+$/i.test(base) ? base.slice(0, 7).toLowerCase() : base;
+
+/** The optional sections a person chooses (frame `runpage-publish-menu`). The result is always in; every one is on when a
+ * caller names no choice, so the page and the comment stay what they were. */
+export interface Include { plan: boolean; route: boolean; checks: boolean; findings: boolean; diff: boolean; prompt: boolean }
+export const INCLUDE_ALL: Include = { plan: true, route: true, checks: true, findings: true, diff: true, prompt: true };
 
 const li = (html: string) => `<li>${html}</li>`;
 
@@ -378,6 +446,12 @@ export function runPageHtml(model: RunPageModel, include: Include = INCLUDE_ALL)
   const checks = !include.checks ? "" : model.checkList
     ? `<h2>Checks</h2><p>${summary}</p>${model.checkList.length === 0 ? `<p class="mute">No checks were recorded for this run.</p>` : `<ul>${model.checkList.map(checkItem).join("")}</ul>`}${model.runTruncated ? `<p class="mute">A list of this run was cut at its cap.</p>` : ""}`
     : `<h2>Checks</h2><p>${summary} <span class="mute">Counts only; the commands are Planned.</span></p>`;
+  const diffItem = (one: RunPageDiffFile): string =>
+    li(`<code>${e(one.path)}</code> <span class="chip">${e(one.status)}</span> <span class="mute">+${one.added} −${one.removed}</span>`);
+  const diffOmitted = hasDiff(model.diff) ? Math.max(0, model.diff.filesTotal - model.diff.files.length) : 0;
+  const diffSection = !include.diff || !hasDiff(model.diff)
+    ? ""
+    : `<h2>Diff</h2><p class="mute">${e(diffSummary(model.diff))}${model.diff.base ? ` · base <code>${e(shortDiffBase(model.diff.base))}</code>` : ""}</p><ul>${model.diff.files.map(diffItem).join("")}</ul>${diffOmitted > 0 ? `<p class="mute">${diffOmitted} more ${diffOmitted === 1 ? "file is" : "files are"} not listed.</p>` : model.diff.truncated ? `<p class="mute">The diff file list was cut at its cap.</p>` : ""}`;
   const runMeta = model.hasRun
     ? `<h2>Commit and pull request</h2><dl><dt>Commit</dt><dd>${model.commit ? e(model.commit) : "No commit recorded."}</dd><dt>Pull request</dt><dd>${pullText(model.pull, e)}</dd>${model.pull?.url ? `<dt>Address</dt><dd>${e(model.pull.url)}</dd>` : ""}${model.pull?.head ? `<dt>Published head</dt><dd>${e(model.pull.head)}</dd>` : ""}</dl>${model.pull?.head || model.pull?.url ? "" : `<p class="mute">Planned: the pull request URL and head, so the page cannot say the proof is stale.</p>`}`
     : "";
@@ -398,6 +472,7 @@ ${prompt}
 ${plan}
 ${checks}
 ${include.findings ? `<h2>Findings</h2>${findings}` : ""}
+${diffSection}
 ${model.gates.length > 0 ? `<h2>Gates</h2><ul>${model.gates.map((gate) => li(e(gate))).join("")}</ul>` : ""}
 ${model.merge ? `<h2>Merge</h2><p>${e(model.merge)}</p>` : ""}
 ${runMeta}
@@ -441,12 +516,24 @@ export function runPageMarkdown(model: RunPageModel, pull: number | null, savedO
     }
     if (model.runTruncated) runHead.push("_A list was cut at its cap._");
   }
+  const diffLines: string[] = [];
+  if (include.diff && hasDiff(model.diff)) {
+    const d = model.diff;
+    diffLines.push(`Diff: ${m(diffSummary(d))}${d.base ? ` (base ${m(shortDiffBase(d.base))})` : ""}`);
+    for (const one of d.files) {
+      diffLines.push(`- ${m(one.path)} (${m(one.status)}, ${m(`+${one.added} −${one.removed}`)})`);
+    }
+    const omitted = Math.max(0, d.filesTotal - d.files.length);
+    if (omitted > 0) diffLines.push(`- …and ${omitted} more ${omitted === 1 ? "file" : "files"}`);
+    else if (d.truncated) diffLines.push("_The diff file list was cut at its cap._");
+  }
   const count = !include.findings ? "" : `Findings: ${model.findings.length + model.findingsOmitted} (${model.confirmed} confirmed)`;
   const head = [
     `### Crew run${pull != null ? ` for #${pull}` : ""}: ${m(model.title)}`,
     `Result: **${model.stateWord}** · round ${model.round} · ${m(model.madeAt)}`,
     ...(model.hasRun ? runHead : model.checks && include.checks ? [`Checks: ${m(model.checks)}`] : []),
     ...(model.route && include.route ? [`Route: ${m(model.route)}`] : []),
+    ...diffLines,
   ];
   const foot = ["", `_Made on the device that ran the crew. Not on this summary yet: ${m(model.planned.join("; "))}. Nothing was uploaded._`, ...(savedOnDevice ? [SAVED_ON_DEVICE] : [])];
   const listed = include.findings ? model.findings.length + model.findingsOmitted : 0;

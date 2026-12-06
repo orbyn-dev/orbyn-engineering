@@ -30,12 +30,17 @@ import { libraryReady, startService, type Service } from "./service";
  * Covered:
  * - A worker stopped for its budget (`tripwire_stop`, "The task used up its budget, so the worker stopped."): the field, the
  *   Taskboard's Needs you column, the Review queue's `waiting_elsewhere` and its line, the dashboard's Right now row, and the
- *   Map's own words; one dismissal clears them and the crew reads Idle. The Inbox draws one row for it and the sidebar's
+ *   Map's own words; Inbox UI dismissal clears them (keeping `localStorage` `null`) and the crew reads Idle. The Inbox draws one row for it and the sidebar's
  *   Crew count says 1 (#2698); its dismissal clears both (#2704).
  * - The Map's Working word and its why line ("Checks running") while a worker's check runs, with the summary counts and the
  *   board's and dashboard's own reads of the same work.
  * - A merge held at the gate (`merge_gate_waiting`, Autopilot Off): a passed worker task queued through the person's route, a
  *   forge-shaped origin with stand-in `gh` and SSH programs, and the person's release that drops the item.
+ * - A worker stopped for repeated check failure (`repeated_failure`, "The same check kept failing, so the worker stopped."):
+ *   the field, Board Needs you, Inbox + sidebar count 1, Review `waiting_elsewhere`, Dashboard Right now, Inbox UI dismissal
+ *   (with `localStorage` staying `null`) clearing all readers, and the `Stopped · Cancelled` rail showing the sentence.
+ * - A task stopped by the lead (`lead_stopped`, "The lead stopped this task."): `crew_stop` while `verifying`, verifying
+ *   `GET /api/crew/needs-you` and Inbox stay empty, and the `Stopped · Cancelled` rail renders the sentence.
  * - A task no check can decide (`task_needs_person`, "No check this version can run decided the task, so a person decides."):
  *   the field with its sentence typed `checks_undecided`, the Inbox's one "Needs your decision" row with Open thread and no Dismiss, the sidebar's
  *   count, the board card, the Review line, the dashboard row, and a refused dismissal.
@@ -55,6 +60,11 @@ import { libraryReady, startService, type Service } from "./service";
 const WINDOW = { width: 1500, height: 1000 };
 const PAGE_READY = 30_000;
 const BUDGET_WORDS = "The task used up its budget, so the worker stopped.";
+const REPEATED_WORDS = "The same check kept failing, so the worker stopped.";
+const LEAD_STOPPED_WORDS = "The lead stopped this task.";
+const BOARD_EMPTY_NEEDS_YOU =
+  "Nothing waits for you. The Inbox, the Review queue and the sidebar say the same.";
+const DISMISSED_STOPS_KEY = "orbyn.needsyou.dismissedStops";
 const GATE_WORDS = "A merge waits for your release.";
 
 let root: string;
@@ -262,6 +272,42 @@ const mapRow = (page: Page, outcome: string) =>
     hasText: outcome,
   });
 
+/** Dismisses the single Inbox row via UI, asserts the service call + null localStorage, and verifies Inbox + sidebar clear together. */
+async function dismissInInbox(page: Page, kind: string, id: string) {
+  await page.goto(`${service.page}#/crew/inbox`);
+  const rows = page
+    .getByRole("list", { name: "Needs you" })
+    .getByRole("listitem");
+  await expect(rows).toHaveCount(1, { timeout: PAGE_READY });
+  const dismissRequest = page.waitForRequest(
+    (req) =>
+      req.method() === "POST" &&
+      new URL(req.url()).pathname === "/api/crew/needs-you/dismiss",
+  );
+  const dismissResponse = page.waitForResponse(
+    (res) =>
+      res.request().method() === "POST" &&
+      new URL(res.url()).pathname === "/api/crew/needs-you/dismiss",
+  );
+  await rows.first().getByRole("button", { name: /^Dismiss/ }).click();
+  const req = await dismissRequest;
+  const res = await dismissResponse;
+  expect(req.postDataJSON()).toEqual({ kind, id });
+  expect(res.status()).toBe(200);
+  expect(await res.json()).toEqual({ dismissed: true });
+  expect(
+    await page.evaluate(
+      (key) => window.localStorage.getItem(key),
+      DISMISSED_STOPS_KEY,
+    ),
+  ).toBeNull();
+  await expect(
+    page.getByText("Nothing needs you", { exact: true }),
+  ).toBeVisible({ timeout: PAGE_READY });
+  await expect(crewCount(page)).toHaveCount(0);
+  expect((await needsYou()).items).toEqual([]);
+}
+
 const BUDGET_OUTCOME =
   "Write note.txt, commit it and report it. [crew-worker:note.txt:the note is committed]";
 let budgetTask: string;
@@ -363,20 +409,8 @@ test("one dismissal clears the board, the review line and the dashboard, leaves 
   test.setTimeout(180_000);
   await page.setViewportSize(WINDOW);
 
-  const answered = await service.api<{ dismissed: boolean }>(
-    "POST",
-    "/api/crew/needs-you/dismiss",
-    { kind: "tripwire_stop", id: budgetTask },
-  );
-  expect(answered.dismissed).toBe(true);
-  expect((await needsYou()).items).toEqual([]);
-
-  // The Inbox row and the sidebar's count clear with the field (#2704), not on this device alone.
-  await page.goto(`${service.page}#/crew/inbox`);
-  await expect(
-    page.getByText("Nothing needs you", { exact: true }),
-  ).toBeVisible({ timeout: PAGE_READY });
-  await expect(crewCount(page)).toHaveCount(0);
+  // The Inbox row and the sidebar's count clear together with the service's dismissal (#2704), not localStorage.
+  await dismissInInbox(page, "tripwire_stop", budgetTask);
 
   expect((await review()).waiting_elsewhere ?? []).toEqual([]);
   await page.goto(`${service.page}#/crew/review`);
@@ -394,13 +428,11 @@ test("one dismissal clears the board, the review line and the dashboard, leaves 
 
   // The card leaves Needs you and sits on the Stopped rail; the task itself is untouched.
   await page.goto(`${service.page}#/crew/board`);
-  await expect(
-    page.getByText(
-      "Nothing waits for you. The Inbox, the Review queue and the sidebar say the same.",
-    ),
-  ).toBeVisible({ timeout: PAGE_READY });
-  const rail = page.getByRole("region", { name: /^Stopped/ });
-  await rail.getByRole("button", { name: /^Stopped/ }).click();
+  await expect(page.getByText(BOARD_EMPTY_NEEDS_YOU)).toBeVisible({
+    timeout: PAGE_READY,
+  });
+  const rail = page.getByRole("region", { name: /^Stopped · Cancelled/ });
+  await rail.getByRole("button", { name: /^Stopped · Cancelled/ }).click();
   const stopped = rail.locator(`[data-task="${budgetTask}"]`);
   await expect(stopped).toBeVisible();
   await expect(stopped).toContainText(BUDGET_WORDS);
@@ -566,6 +598,159 @@ test("a passed worker's merge held at the gate is one item the field, the Inbox,
   await expect(crewCount(page)).toHaveCount(0);
   expect((await review()).waiting_elsewhere ?? []).toEqual([]);
   expect((await dashboard(page)).live.needs_you).toEqual([]);
+});
+
+const REPEATED_OUTCOME =
+  "Write repeated.txt, commit it and report it. [crew-worker:repeated.txt:the repeated note is committed]";
+
+test("a worker stopped for repeated check failure (`repeated_failure`) is one item across the board, review, dashboard, Inbox and sidebar, and Inbox dismissal clears all readers", async ({
+  page,
+}) => {
+  test.setTimeout(240_000);
+  await page.setViewportSize(WINDOW);
+  expect((await needsYou()).items).toEqual([]);
+
+  const { task: repeatedTask, crew: repeatedCrew } = await startWorker(
+    REPEATED_OUTCOME,
+    "repeated.txt",
+    "exit 1",
+    10,
+  );
+  await expect
+    .poll(async () => (await run(repeatedTask)).state, { timeout: 90_000 })
+    .toBe("stopped");
+
+  const list = await needsYou();
+  expect(list.items).toHaveLength(1);
+  const item = list.items[0]!;
+  expect([item.kind, item.id, item.dismissible, item.reason]).toEqual([
+    "tripwire_stop",
+    repeatedTask,
+    true,
+    REPEATED_WORDS,
+  ]);
+  expectTitled(item, REPEATED_OUTCOME);
+
+  await page.goto(`${service.page}#/crew/board`);
+  const column = page.getByRole("region", { name: /^Needs you, 1/ });
+  const card = column.locator(`[data-task="${repeatedTask}"]`);
+  await expect(card).toBeVisible({ timeout: PAGE_READY });
+  await expect(card).toContainText(REPEATED_WORDS);
+  await expect(
+    page
+      .getByRole("region", { name: /^Stopped · Cancelled/ })
+      .locator(`[data-task="${repeatedTask}"]`),
+  ).toHaveCount(0);
+
+  await page.goto(`${service.page}#/crew/inbox`);
+  const rows = page
+    .getByRole("list", { name: "Needs you" })
+    .getByRole("listitem");
+  await expect(rows).toHaveCount(1, { timeout: PAGE_READY });
+  await expect(rows.first()).toContainText(REPEATED_WORDS);
+  await expect(rows.first()).toContainText(
+    REPEATED_OUTCOME.split(/\s+/).join(" ").slice(0, 60),
+  );
+  await expectNoRawId(rows, item);
+  await expect(crewCount(page)).toHaveAttribute(
+    "aria-label",
+    "1 thing waits for you",
+  );
+
+  expect((await review()).waiting_elsewhere).toEqual([
+    { kind: "tripwire_stop", count: 1 },
+  ]);
+  await page.goto(`${service.page}#/crew/review`);
+  await expect(page.getByTestId("waiting-elsewhere")).toHaveText(
+    /^1 more waits for you in the Inbox/,
+    { timeout: PAGE_READY },
+  );
+
+  expect((await dashboard(page)).live.needs_you).toEqual([
+    { kind: "tripwire_stop", count: 1 },
+  ]);
+  await page.goto(`${service.page}#/crew/review/dashboard?repo=${projectId}`);
+  const tile = rightNow(page).locator('[data-tile="Needs you"]');
+  await expect(tile).toContainText("A task stopped by a trip wire", {
+    timeout: PAGE_READY,
+  });
+  await expect(tile).not.toContainText("Nothing waits for you.");
+
+  await dismissInInbox(page, "tripwire_stop", repeatedTask);
+
+  expect((await review()).waiting_elsewhere ?? []).toEqual([]);
+  await page.goto(`${service.page}#/crew/review`);
+  await expect(page.getByText("Nothing to review")).toBeVisible({
+    timeout: PAGE_READY,
+  });
+  await expect(page.getByTestId("waiting-elsewhere")).toHaveCount(0);
+
+  expect((await dashboard(page)).live.needs_you).toEqual([]);
+  await page.goto(`${service.page}#/crew/review/dashboard?repo=${projectId}`);
+  await expect(rightNow(page).locator('[data-tile="Needs you"]')).toContainText(
+    "Nothing waits for you.",
+    { timeout: PAGE_READY },
+  );
+
+  await page.goto(`${service.page}#/crew/board`);
+  await expect(page.getByText(BOARD_EMPTY_NEEDS_YOU)).toBeVisible({
+    timeout: PAGE_READY,
+  });
+  const rail = page.getByRole("region", { name: /^Stopped · Cancelled/ });
+  await rail.getByRole("button", { name: /^Stopped · Cancelled/ }).click();
+  const stopped = rail.locator(`[data-task="${repeatedTask}"]`);
+  await expect(stopped).toBeVisible();
+  await expect(stopped).toContainText(REPEATED_WORDS);
+  expect((await run(repeatedTask)).state).toBe("stopped");
+  expect((await flowMap(repeatedCrew)).idle).toBe(true);
+});
+
+const LEAD_STOP_OUTCOME =
+  "Write lead-stop.txt, commit it and report it. [crew-worker:lead-stop.txt:the lead stop note is committed]";
+
+test("a task stopped by the lead (`lead_stopped`) stays out of Needs you and renders its sentence on the Board Stopped rail", async ({
+  page,
+}) => {
+  test.setTimeout(240_000);
+  await page.setViewportSize(WINDOW);
+  expect((await needsYou()).items).toEqual([]);
+
+  // Hold verification open so the task stays deterministically active (`verifying`) until the lead calls `crew_stop`.
+  const { task: leadStopTask, crew: leadStopCrew } = await startWorker(
+    LEAD_STOP_OUTCOME,
+    "lead-stop.txt",
+    "sleep 30",
+    10,
+  );
+  await expect
+    .poll(async () => (await run(leadStopTask)).state, { timeout: 60_000 })
+    .toBe("verifying");
+  expect((await needsYou()).items).toEqual([]);
+
+  await service.api("POST", `/api/threads/${leadStopCrew}/runs`, {
+    prompt: `[mcp-call:crew_stop]${JSON.stringify({ task: leadStopTask })}[/mcp-call]`,
+  });
+  await expect
+    .poll(async () => (await run(leadStopTask)).state, { timeout: 30_000 })
+    .toBe("stopped");
+
+  expect((await needsYou()).items).toEqual([]);
+  await page.goto(`${service.page}#/crew/inbox`);
+  await expect(
+    page.getByText("Nothing needs you", { exact: true }),
+  ).toBeVisible({ timeout: PAGE_READY });
+  await expect(crewCount(page)).toHaveCount(0);
+
+  await page.goto(`${service.page}#/crew/board`);
+  await expect(page.getByText(BOARD_EMPTY_NEEDS_YOU)).toBeVisible({
+    timeout: PAGE_READY,
+  });
+  const rail = page.getByRole("region", { name: /^Stopped · Cancelled/ });
+  await rail.getByRole("button", { name: /^Stopped · Cancelled/ }).click();
+  const stopped = rail.locator(`[data-task="${leadStopTask}"]`);
+  await expect(stopped).toBeVisible();
+  await expect(stopped).toContainText(LEAD_STOPPED_WORDS);
+  expect((await needsYou()).items).toEqual([]);
 });
 
 const UNDECIDED_OUTCOME =
