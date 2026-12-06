@@ -106,16 +106,18 @@ export function PublishDialog({ model, pull, saved, onSave, onCopy, onClose }: P
     const left = CHOICES.filter((part) => !effective[part]).map((part) => WORDS[part].name);
     return (
       <Dialog title="Preview: what is saved or copied" className="rp-dialog" onClose={onClose} footer={actions("Save as file…")}>
-        <table className="rp-table">
-          <thead><tr><th scope="col">What is saved or copied</th><th scope="col">Size</th></tr></thead>
-          <tbody>
-            <tr><td>Result</td><td>{kb(sizes.result)}</td></tr>
-            {CHOICES.filter((part) => effective[part]).map((part) => (
-              <tr key={part}><td>{WORDS[part].name}{countOf(model, part)}</td><td>{kb(sizes[part])}</td></tr>
-            ))}
-            {left.length > 0 ? <tr><td><b>Not included</b><small>{left.join(", ")}</small></td><td>—</td></tr> : null}
-          </tbody>
-        </table>
+        <div className="rp-table-wrap">
+          <table className="rp-table">
+            <thead><tr><th scope="col">What is saved or copied</th><th scope="col">Size</th></tr></thead>
+            <tbody>
+              <tr><td>Result</td><td>{kb(sizes.result)}</td></tr>
+              {CHOICES.filter((part) => effective[part]).map((part) => (
+                <tr key={part}><td>{WORDS[part].name}{countOf(model, part)}</td><td>{kb(sizes[part])}</td></tr>
+              ))}
+              {left.length > 0 ? <tr><td><b>Not included</b><small>{left.join(", ")}</small></td><td>—</td></tr> : null}
+            </tbody>
+          </table>
+        </div>
         <p className="rp-muted">
           {sizes.hidden === 0
             ? "No value was hidden. Anything that looks like a key or a token is hidden in the file and in the comment, and this cannot be turned off."
