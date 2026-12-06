@@ -5,6 +5,7 @@ import * as client from "../../api/client";
 import type { Thread } from "../../api/types";
 import type { ThreadFamily } from "../../generated/ThreadFamily";
 import { useWorkspace } from "../../product/state/workspace";
+import { setViewportWidth } from "../../test-support";
 import { FamilyChip, FamilyLine, FamilyPanel } from "./index";
 
 const make = (id: string, parent: string | null, relation: string | null, title = `Thread ${id}`): Thread =>
@@ -145,5 +146,182 @@ describe("panel tab", () => {
     await user.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByRole("link", { name: /Try cookie-based redirect/ })).toBeInTheDocument();
     expect(spy).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("thread family frames", () => {
+  const familyThread = (id: string, parent: string | null, relation: string | null, title: string, over: Partial<Thread> = {}): Thread =>
+    ({
+      ...make(id, parent, relation, title),
+      ...over,
+      lifecycle: {
+        ...make(id, parent, relation, title).lifecycle,
+        ...(over.lifecycle ?? {}),
+      } as Thread["lifecycle"],
+    }) as Thread;
+
+  const five = () => {
+    const rRoot = familyThread("a", null, null, "Fix login redirect", {
+      active_run: { state: "running" } as Thread["active_run"],
+    });
+    const rFork = familyThread("b", "a", "fork", "Try cookie-based redirect", {
+      updated_at: new Date(Date.now() - 86_460_000).toISOString(),
+    });
+    const rSub1 = familyThread("d", "b", "subagent", "Run the e2e shard", {
+      updated_at: new Date(Date.now() - 86_460_000).toISOString(),
+      lifecycle: { parent_thread_id: "b", relation: "subagent", archived_at: "2026-11-21T12:00:00Z" } as Thread["lifecycle"],
+    });
+    const rSide = familyThread("c", "a", "side", "Where is inside() used?", {
+      updated_at: new Date(Date.now() - 3 * 3_600_000 - 60_000).toISOString(),
+    });
+    const rSub2 = familyThread("e", "a", "subagent", "Check callers of after()", {
+      engine: "codex",
+      updated_at: new Date(Date.now() - 3 * 3_600_000 - 60_000).toISOString(),
+    });
+    return { rRoot, rFork, rSub1, rSide, rSub2, list: [rRoot, rFork, rSub1, rSide, rSub2] };
+  };
+
+  beforeEach(() => {
+    useWorkspace.setState({
+      engines: {
+        status: "ready",
+        data: [
+          { id: "claude", name: "Claude Code" },
+          { id: "codex", name: "Codex" },
+        ],
+        error: null,
+      },
+    } as never);
+  });
+
+  it("t3gap-family-header: renders the relation line and Linked 4 chip for fork, side, subagent and root headers", async () => {
+    const { rRoot, rFork, rSide, rSub2, list } = five();
+    useWorkspace.setState({ threads: Object.fromEntries(list.map((entry) => [entry.id, entry])) } as never);
+    serve(list);
+
+    const forkView = render(<><FamilyLine thread={rFork} /><FamilyChip thread={rFork} /></>);
+    expect(screen.getByText(/Fork of/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Fix login redirect" })).toHaveAttribute("href", "#/threads/a");
+    const forkChip = await screen.findByRole("button", { name: "Linked threads" });
+    expect(forkChip).toHaveTextContent("Linked 4");
+    expect(forkChip).toHaveAttribute("aria-haspopup", "dialog");
+    expect(forkChip).toHaveAttribute("aria-expanded", "false");
+    forkView.unmount();
+
+    const sideView = render(<><FamilyLine thread={rSide} /><FamilyChip thread={rSide} /></>);
+    // The stage draws "Linked to"; the app's model labels the side relation "Side chat" and formats "<relation> of".
+    expect(screen.getByText(/Side chat of/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Fix login redirect" })).toHaveAttribute("href", "#/threads/a");
+    expect(await screen.findByRole("button", { name: "Linked threads" })).toHaveTextContent("Linked 4");
+    sideView.unmount();
+
+    const subView = render(<><FamilyLine thread={rSub2} /><FamilyChip thread={rSub2} /></>);
+    expect(screen.getByText(/Subagent of/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Fix login redirect" })).toHaveAttribute("href", "#/threads/a");
+    expect(await screen.findByRole("button", { name: "Linked threads" })).toHaveTextContent("Linked 4");
+    subView.unmount();
+
+    render(<><FamilyLine thread={rRoot} /><FamilyChip thread={rRoot} /></>);
+    expect(screen.queryByText(/ of /)).toBeNull();
+    expect(await screen.findByRole("button", { name: "Linked threads" })).toHaveTextContent("Linked 4");
+  });
+
+  it("t3gap-family-tree: opens the 5-member tree root-first with depths, archived members, engines and status, and a row opens that thread", async () => {
+    const { rRoot, list } = five();
+    useWorkspace.setState({ threads: Object.fromEntries(list.map((entry) => [entry.id, entry])) } as never);
+    serve(list);
+    const user = userEvent.setup();
+    const view = render(<FamilyChip thread={rRoot} />);
+    const chip = await screen.findByRole("button", { name: "Linked threads" });
+    expect(chip).toHaveTextContent("Linked 4");
+    await user.click(chip);
+    expect(chip).toHaveAttribute("aria-expanded", "true");
+
+    const dialog = await screen.findByRole("dialog", { name: "Linked threads" });
+    expect(within(dialog).getByText("Linked threads · 5 in this family")).toBeInTheDocument();
+    const rows = within(dialog).getAllByRole("link");
+    expect(rows).toHaveLength(5);
+
+    expect(rows[0]).toHaveAttribute("aria-current", "true");
+    expect(within(rows[0]!).getByText("Root")).toBeInTheDocument();
+    expect(within(rows[0]!).getByText("Fix login redirect")).toBeInTheDocument();
+    expect(within(rows[0]!).getByText("This thread")).toBeInTheDocument();
+    expect(within(rows[0]!).getByText("Running")).toBeInTheDocument();
+    expect(within(rows[0]!).getByText("Claude Code")).toBeInTheDocument();
+
+    expect(rows[1]).not.toHaveAttribute("aria-current");
+    expect(within(rows[1]!).getByText("Fork")).toBeInTheDocument();
+    expect(within(rows[1]!).getByText("Try cookie-based redirect")).toBeInTheDocument();
+    expect(within(rows[1]!).getByText("1d")).toBeInTheDocument();
+    expect(within(rows[1]!).getByText("Claude Code")).toBeInTheDocument();
+
+    expect(within(rows[2]!).getByText("Subagent")).toBeInTheDocument();
+    expect(within(rows[2]!).getByText("Run the e2e shard")).toBeInTheDocument();
+    expect(within(rows[2]!).getByText("1d")).toBeInTheDocument();
+    expect(within(rows[2]!).getByText("Claude Code")).toBeInTheDocument();
+
+    // The stage labels the side pill "Linked"; the app labels it "Side chat".
+    expect(within(rows[3]!).getByText("Side chat")).toBeInTheDocument();
+    expect(within(rows[3]!).getByText("Where is inside() used?")).toBeInTheDocument();
+    expect(within(rows[3]!).getByText("3h")).toBeInTheDocument();
+    expect(within(rows[3]!).getByText("Claude Code")).toBeInTheDocument();
+
+    expect(within(rows[4]!).getByText("Subagent")).toBeInTheDocument();
+    expect(within(rows[4]!).getByText("Check callers of after()")).toBeInTheDocument();
+    expect(within(rows[4]!).getByText("3h")).toBeInTheDocument();
+    expect(within(rows[4]!).getByText("Codex")).toBeInTheDocument();
+
+    await user.click(rows[1]!);
+    expect(window.location.hash).toBe("#/threads/b");
+    view.unmount();
+
+    render(<FamilyPanel thread={rRoot} onStart={() => undefined} />);
+    expect(await screen.findAllByRole("link")).toHaveLength(5);
+    expect(screen.getByRole("link", { name: /Run the e2e shard/ })).toBeInTheDocument();
+  });
+
+  it("t3gap-family-phone: on a phone renders the relation line and opens the family as a bottom sheet with Close and current-thread mark", async () => {
+    setViewportWidth(500);
+    try {
+      const { rSide, list } = five();
+      useWorkspace.setState({ threads: Object.fromEntries(list.map((entry) => [entry.id, entry])) } as never);
+      serve(list, "c");
+      const user = userEvent.setup();
+      render(<><FamilyLine thread={rSide} /><FamilyChip thread={rSide} /></>);
+
+      expect(screen.getByText(/Side chat of/)).toBeInTheDocument();
+      expect(screen.getByRole("link", { name: "Fix login redirect" })).toHaveAttribute("href", "#/threads/a");
+      const chip = await screen.findByRole("button", { name: "Linked threads" });
+      expect(chip).toHaveTextContent("Linked 4");
+      expect(chip).toHaveAttribute("aria-expanded", "false");
+
+      await user.click(chip);
+      expect(chip).toHaveAttribute("aria-expanded", "true");
+      const sheet = await screen.findByRole("dialog", { name: "Linked threads" });
+      expect(sheet).toHaveAttribute("aria-modal", "true");
+      expect(sheet).toHaveClass("pulls-sheet");
+      // The stage sheet heading reads "Linked threads · 5"; the app uses "Linked threads · 5 in this family".
+      expect(within(sheet).getByText("Linked threads · 5 in this family")).toBeInTheDocument();
+      expect(within(sheet).getByRole("button", { name: "Close" })).toBeInTheDocument();
+
+      const rows = within(sheet).getAllByRole("link");
+      expect(rows).toHaveLength(5);
+      expect(rows[3]).toHaveAttribute("aria-current", "true");
+      expect(within(rows[3]!).getByText("Where is inside() used?")).toBeInTheDocument();
+      expect(within(rows[3]!).getByText("This thread")).toBeInTheDocument();
+      expect(within(rows[0]!).getByText("Root")).toBeInTheDocument();
+      expect(within(rows[0]!).getByText("Running")).toBeInTheDocument();
+      expect(within(rows[4]!).getByText("Codex")).toBeInTheDocument();
+
+      await user.click(within(sheet).getByRole("button", { name: "Close" }));
+      await waitFor(() => expect(chip).toHaveAttribute("aria-expanded", "false"));
+
+      await user.click(chip);
+      const reopened = await screen.findByRole("dialog", { name: "Linked threads" });
+      await user.click(within(reopened).getByRole("link", { name: /Check callers of after\(\)/ }));
+      expect(window.location.hash).toBe("#/threads/e");
+    } finally {
+      setViewportWidth(1400);
+    }
   });
 });
