@@ -163,7 +163,7 @@ function ReviewQueueBody({
       {line}
       {notice}
       {promoted}
-      <ReviewQueue data={data} onAnswer={actions.onAnswer} onLooksGood={actions.onLooksGood} answering={actions.pending} />
+      <ReviewQueue data={data} onAnswer={actions.onAnswer} onLooksGood={actions.onLooksGood} onProposeCheck={actions.onProposeCheck} answering={actions.pending} />
       {background}
     </>
   );

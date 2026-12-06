@@ -6,9 +6,11 @@ import { toFailure } from "../../../lib/useAsync";
 import { Dialog } from "../../../ui/Dialog";
 import { Button, Field } from "../../../ui/controls";
 import { flowApi } from "../flow/live/api";
+import "./runpage.css";
 
 interface Props {
   taskId: string;
+  title?: string;
   onSaved(check: FlowRunAddedCheck): void;
   onClose(): void;
 }
@@ -61,7 +63,7 @@ function parseOptionalInt(raw: string, label: string, min = 0): number | undefin
  * Single-confirmation modal to save a new persistent check definition on a closed task (`orbyn-designs#894`).
  * Never calls `/rerun-checks` or `/prove-head`.
  */
-export function AddCheckDialog({ taskId, onSaved, onClose }: Props) {
+export function AddCheckDialog({ taskId, title = "Add check", onSaved, onClose }: Props) {
   const [kind, setKind] = useState<CheckKind>("command");
   const [proves, setProves] = useState("");
   const [doesNotProve, setDoesNotProve] = useState("");
@@ -208,7 +210,7 @@ export function AddCheckDialog({ taskId, onSaved, onClose }: Props) {
 
   return (
     <Dialog
-      title="Add check"
+      title={title}
       className="rp-dialog"
       busy={busy}
       onClose={onClose}

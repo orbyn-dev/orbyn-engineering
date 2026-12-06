@@ -203,16 +203,86 @@ describe("M31: the answers' own fields", () => {
     expect(screen.getByRole("button", { name: "Reverted 2" })).toBeVisible();
   });
 
-  it("M31: review-reverted: Propose a check stays Planned and nothing offers a second answer on a merge that is already reverted", async () => {
+  it("M31: review-reverted: Propose a check is enabled without Planned on live reverted cards, and nothing offers Looks good, Comment, or Revert", async () => {
     mock.reset("crew-review-reverted");
     render(<ReviewTab />);
     for (const title of ["crew/returnto-rename", "crew/legacy-link"]) {
       const card = await cardOf(title);
-      const propose = within(card).getByRole("button", { name: /Propose a check/ });
-      expect(propose).toBeDisabled();
-      expect(propose).toHaveTextContent("Planned");
+      const propose = within(card).getByRole("button", { name: "Propose a check" });
+      expect(propose).toBeEnabled();
+      expect(propose).not.toHaveTextContent("Planned");
       for (const name of ["Looks good", "Comment", "Revert"]) expect(within(card).queryByRole("button", { name })).toBeNull();
     }
+  });
+
+  it("M31: review-reverted: Propose a check saves a persistent check on the reverted task without re-running it and keeps the card visible", async () => {
+    mock.reset("crew-review-reverted");
+    const user = userEvent.setup();
+    render(<ReviewTab />);
+    const card = await cardOf("crew/returnto-rename");
+    await user.click(within(card).getByRole("button", { name: "Propose a check" }));
+
+    const dialog = await screen.findByRole("dialog", { name: "Propose a check" });
+    await user.type(within(dialog).getByLabelText("What should it prove?"), "Rejects unknown returnTo target");
+    await user.selectOptions(within(dialog).getByLabelText("Check kind"), "test");
+    await user.type(within(dialog).getByLabelText("Command"), "pnpm test return-to");
+    await user.click(within(dialog).getByRole("button", { name: "Save check" }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Propose a check" })).toBeNull());
+    const posts = vi
+      .mocked(fetch)
+      .mock.calls.filter(([url, init]) => String(url).endsWith("/api/crew/tasks/task-returnto/checks") && (init as RequestInit | undefined)?.method === "POST");
+    expect(posts).toHaveLength(1);
+    expect(new Headers((posts[0]![1] as RequestInit).headers).get("x-orbyn-person")).toBeTruthy();
+    expect(JSON.parse(String((posts[0]![1] as RequestInit).body))).toEqual({
+      kind: "test",
+      proves: "Rejects unknown returnTo target",
+      does_not_prove: null,
+      params: { run: "pnpm test return-to" },
+    });
+    for (const [url] of vi.mocked(fetch).mock.calls) {
+      expect(String(url)).not.toMatch(/rerun-checks|prove-head/);
+    }
+
+    const banner = (await screen.findByText("Check saved")).closest('[role="status"]');
+    expect(banner).not.toBeNull();
+    expect(banner).toHaveTextContent("Check saved");
+    expect(banner).toHaveTextContent("pnpm test return-to for crew/returnto-rename. Saved · not run — the task was not re-run.");
+    expect(await cardOf("crew/returnto-rename")).toBeVisible();
+  });
+
+  it("M31: review-reverted: a refused Propose a check keeps the dialog open with its error and saves nothing", async () => {
+    mock.reset("crew-review-reverted");
+    mock.fail("/api/crew/tasks/task-returnto/checks", 1, 400, "invalid_input", "Check command refused by rule N1.", "POST");
+    const user = userEvent.setup();
+    render(<ReviewTab />);
+    await user.click(within(await cardOf("crew/returnto-rename")).getByRole("button", { name: "Propose a check" }));
+
+    const dialog = await screen.findByRole("dialog", { name: "Propose a check" });
+    await user.type(within(dialog).getByLabelText("What should it prove?"), "Rejects unknown returnTo target");
+    await user.type(within(dialog).getByLabelText("Command"), "pnpm test return-to");
+    await user.click(within(dialog).getByRole("button", { name: "Save check" }));
+
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("Check command refused by rule N1.");
+    expect(within(dialog).getByLabelText("Command")).toHaveValue("pnpm test return-to");
+    expect(screen.queryByText(/Check saved/)).toBeNull();
+    expect(await cardOf("crew/returnto-rename")).toBeVisible();
+  });
+
+  it("M31: review-reverted: opening Propose a check replaces an open Comment or Revert dialog cleanly", async () => {
+    mock.reset("crew-review-reverted");
+    const user = userEvent.setup();
+    render(<ReviewTab />);
+    await user.click(within(await cardOf("crew/keys-rotate")).getByRole("button", { name: "Comment" }));
+    expect(await screen.findByRole("dialog", { name: "Comment on this merge" })).toBeVisible();
+
+    await user.click(within(await cardOf("crew/returnto-rename")).getByRole("button", { name: "Propose a check" }));
+    expect(screen.queryByRole("dialog", { name: "Comment on this merge" })).toBeNull();
+    expect(await screen.findByRole("dialog", { name: "Propose a check" })).toBeVisible();
+
+    await user.click(within(await cardOf("crew/keys-rotate")).getByRole("button", { name: "Revert" }));
+    expect(screen.queryByRole("dialog", { name: "Propose a check" })).toBeNull();
+    expect(await screen.findByRole("dialog", { name: "Revert this merge" })).toBeVisible();
   });
 
   it("M31: review-reverted: the Reverted filter lists only the reverted merges", async () => {

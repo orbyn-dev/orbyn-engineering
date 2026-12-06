@@ -2,6 +2,7 @@ import { useRef, useState, type ReactNode } from "react";
 import { toFailure } from "../../../../lib/useAsync";
 import type { AutopilotAnswered } from "../../../../generated/AutopilotAnswered";
 import { needsApi } from "../../needsyou/api";
+import { AddCheckDialog } from "../../runpage/AddCheckDialog";
 import { Banner } from "./Banner";
 import { LiveCommentDialog } from "./LiveReviewDialogs";
 import { LiveRevertDialog } from "./LiveRevertDialog";
@@ -28,6 +29,7 @@ function revertText(title: string, answered: AutopilotAnswered): string {
  */
 export function useReviewActions(reload: () => Promise<unknown>) {
   const [dialog, setDialog] = useState<{ entry: QueueEntry; kind: OpenDialog } | null>(null);
+  const [proposeEntry, setProposeEntry] = useState<QueueEntry | null>(null);
   const [outcome, setOutcome] = useState<Outcome | null>(null);
   const [answers, setAnswers] = useState(0);
   const [pending, setPending] = useState(false);
@@ -71,6 +73,21 @@ export function useReviewActions(reload: () => Promise<unknown>) {
     ) : (
       <LiveRevertDialog entry={dialog.entry} onClose={() => setDialog(null)} onSent={sent(dialog.entry, "revert")} />
     )
+  ) : proposeEntry ? (
+    <AddCheckDialog
+      taskId={proposeEntry.id}
+      title="Propose a check"
+      onSaved={(check) => {
+        const title = proposeEntry.title;
+        setProposeEntry(null);
+        setOutcome({
+          tone: "plain",
+          heading: "Check saved",
+          text: `${check.label} for ${title}. Saved · not run — the task was not re-run.`,
+        });
+      }}
+      onClose={() => setProposeEntry(null)}
+    />
   ) : null;
   return {
     note,
@@ -82,7 +99,13 @@ export function useReviewActions(reload: () => Promise<unknown>) {
     onLooksGood,
     onAnswer: (entry: QueueEntry, kind: OpenDialog) => {
       setOutcome(null);
+      setProposeEntry(null);
       setDialog({ entry, kind });
+    },
+    onProposeCheck: (entry: QueueEntry) => {
+      setOutcome(null);
+      setDialog(null);
+      setProposeEntry(entry);
     },
   };
 }
