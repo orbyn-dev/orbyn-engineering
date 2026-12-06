@@ -26,15 +26,19 @@ import { libraryReady, startService, type Service } from "./service";
  * question; the Inbox draws the existing "Asked you a question" row, the board, the Review line, the dashboard and the sidebar
  * read the same field, and it leaves with the question: answered in the worker's thread, or when the task is cancelled.
  *
- * Not covered: an answer given in the app. The Inbox row carries Open thread only, as every question row does, and a worker's
- * thread draws the read-only "Runs on its own" bar where the composer, and so the question card, would be: no screen answers a
- * worker's question yet. The specs answer through the questions route (`POST /api/questions/{id}/answer`), which is what a
- * window's Answer would send.
+ * The answer is given in the app, in the worker's own thread: the Inbox row carries Open thread only, as every question row does, and
+ * the worker's thread draws the existing question card (options and free text) in place of its read-only "Runs on its own" bar
+ * while the question waits; answering or clearing it brings the bar back. A question the service's secret scan hid is one line
+ * and a masked answer box. Not covered: several questions pending at once (the fake worker asks one at a time and blocks on it,
+ * so the "first (and N more)" count is covered by jsdom tests only).
+ *
+ * Set `ORBYN_E2E_SHOTS` to a folder to have the states saved there as PNG files.
  */
 
 const WINDOW = { width: 1500, height: 1000 };
 const PAGE_READY = 30_000;
 const ASKED = "Which target wins when both next and returnTo are set?";
+const HIDDEN_LINE = "Hidden: it looked like a key or a token.";
 const HOSTILE = "<img src=x onerror=alert(1)> and **bold** text";
 // The service sends the text with its opening angle bracket escaped; a window draws exactly what it sends, as plain text.
 const HOSTILE_SENT = "&lt;img src=x onerror=alert(1)> and **bold** text";
@@ -96,7 +100,12 @@ interface Started {
 }
 
 /** A lead thread that calls `crew_start` with a worker brief whose check passes, and the task it started. */
-async function startWorker(outcome: string, file: string): Promise<Started> {
+async function startWorker(
+  outcome: string,
+  file: string,
+  /** False when the brief's marker is not the task's name (the one card of a new crew is the task). */
+  titled = true,
+): Promise<Started> {
   const thread = await service.api<{ id: string }>("POST", "/api/threads", {
     project_id: projectId,
     engine: "codex",
@@ -143,9 +152,12 @@ async function startWorker(outcome: string, file: string): Promise<Started> {
   const board = await service.api<{
     columns: { cards: { id: string; name: string }[] }[];
   }>("GET", `/api/crew/flow/board?crew=${encodeURIComponent(thread.id)}`);
-  const card = board.columns
-    .flatMap((column) => column.cards)
-    .find((one) => one.name === outcome);
+  const cards = board.columns.flatMap((column) => column.cards);
+  const card = titled
+    ? cards.find((one) => one.name === outcome)
+    : cards.length === 1
+      ? cards[0]
+      : undefined;
   expect(card, "the task this lead started is on its board").toBeTruthy();
   return { task: card!.id, crew: thread.id };
 }
@@ -167,6 +179,15 @@ const dashboard = (page: Page) =>
         `/api/crew/dashboard?project=${encodeURIComponent(projectId)}&days=60&utc_offset_minutes=${offset}`,
       ),
     );
+/** Saves the page as a PNG in the folder `ORBYN_E2E_SHOTS` names, when it is set. */
+async function shot(page: Page, name: string) {
+  const dir = process.env.ORBYN_E2E_SHOTS;
+  if (dir) await page.screenshot({ path: join(dir, `${name}.png`) });
+}
+const askCard = (page: Page) =>
+  page.getByRole("region", { name: "Question from the agent" });
+const bar = (page: Page) =>
+  page.getByRole("status").filter({ hasText: "Runs on its own" });
 const crewCount = (page: Page) => page.locator(".fv-nav-count");
 const rightNow = (page: Page) => page.getByRole("group", { name: "Right now" });
 const pending = (thread: string) =>
@@ -252,20 +273,38 @@ test("a worker's question is one item every reader draws, and answering it clear
     { timeout: PAGE_READY, ignoreCase: true },
   );
 
-  // Open thread from the Inbox row lands on the worker's thread, where the question is answered.
+  // Open thread from the Inbox row lands on the worker's thread, where the question card stands in place of the bar.
   await page.goto(`${service.page}#/crew/inbox`);
   await rows.first().getByRole("button", { name: "Open thread" }).click();
   await expect
     .poll(() => decodeURIComponent(new URL(page.url()).hash))
     .toContain(item.thread_id!);
-  // The worker's thread is read-only (its bar says it runs on its own); the answer goes through the questions route.
+  await expect(askCard(page)).toBeVisible({ timeout: PAGE_READY });
+  await expect(askCard(page)).toContainText("The agent asks");
+  await expect(askCard(page)).not.toContainText("more");
+  await expect(askCard(page).locator(".question p")).toHaveText(ASKED);
   await expect(
-    page.getByRole("status").filter({ hasText: "Runs on its own" }),
-  ).toBeVisible({ timeout: PAGE_READY });
-  const [question] = await pending(item.thread_id!);
-  await service.api("POST", `/api/questions/${question!.id}/answer`, {
-    answers: { [ASKED]: ["Yes"] },
+    askCard(page).getByRole("button", { name: /Yes/ }),
+  ).toBeVisible();
+  await expect(askCard(page).getByRole("button", { name: /No/ })).toBeVisible();
+  await expect(askCard(page).getByPlaceholder("Other answer")).toBeVisible();
+  await expect(askCard(page).getByText("Attach a file")).toBeVisible();
+  await expect(bar(page)).toHaveCount(0);
+  await shot(page, "worker-question-pending");
+
+  // Answer from the worker's thread with an option: the card goes, the bar returns and the worker goes on.
+  await askCard(page).getByRole("button", { name: /Yes/ }).click();
+  await askCard(page).getByRole("button", { name: "Submit answers" }).click();
+  await expect(bar(page)).toBeVisible({ timeout: PAGE_READY });
+  await expect(askCard(page)).toHaveCount(0);
+  await shot(page, "worker-question-answered");
+  expect(await pending(item.thread_id!)).toEqual([]);
+  // The thread stops saying it waits on the person once the worker runs again.
+  await expect(bar(page)).not.toContainText("Waiting for you", {
+    timeout: PAGE_READY,
   });
+  await expect(page.getByText("Waiting for you")).toHaveCount(0);
+  await shot(page, "worker-question-answered-settled");
 
   // The field is empty at once, the worker goes on, commits, reports and its check passes.
   await expect
@@ -281,6 +320,92 @@ test("a worker's question is one item every reader draws, and answering it clear
   await expect(crewCount(page)).toHaveCount(0);
   expect((await review()).waiting_elsewhere).toEqual([]);
   expect((await dashboard(page)).live.needs_you).toEqual([]);
+});
+
+test("a typed answer from the worker's own thread clears the item and the worker goes on", async ({
+  page,
+}) => {
+  test.setTimeout(240_000);
+  await page.setViewportSize(WINDOW);
+  const started = await startWorker(
+    `Write ask-b.txt, commit it and report it. [crew-ask:${ASKED}] [crew-worker:ask-b.txt:the file is committed]`,
+    "ask-b.txt",
+  );
+  const item = await asked();
+  await page.goto(
+    `${service.page}#/threads/${encodeURIComponent(item.thread_id!)}`,
+  );
+  await expect(askCard(page)).toBeVisible({ timeout: PAGE_READY });
+  await expect(askCard(page).locator(".question p")).toHaveText(ASKED);
+  await expect(bar(page)).toHaveCount(0);
+  // A 640 px window (the small layout) keeps the whole card inside the window.
+  await page.setViewportSize({ width: 640, height: 900 });
+  await expect(askCard(page)).toBeVisible();
+  const box = await askCard(page).boundingBox();
+  expect(box!.x).toBeGreaterThanOrEqual(0);
+  expect(box!.x + box!.width).toBeLessThanOrEqual(640);
+  await shot(page, "worker-question-narrow");
+  await page.setViewportSize(WINDOW);
+  // Submit waits for an answer; a typed one is enough.
+  const submit = askCard(page).getByRole("button", { name: "Submit answers" });
+  await expect(submit).toBeDisabled();
+  await askCard(page).getByPlaceholder("Other answer").fill("Both, next first");
+  await expect(submit).toBeEnabled();
+  await submit.click();
+  await expect(bar(page)).toBeVisible({ timeout: PAGE_READY });
+  await expect(askCard(page)).toHaveCount(0);
+  await expect
+    .poll(async () => (await needsYou()).items, { timeout: 30_000 })
+    .toEqual([]);
+  await expect
+    .poll(async () => (await run(started.task)).state, { timeout: 90_000 })
+    .toBe("passed");
+  expect(git(project, "log", "--format=%s", "-n", "5")).toContain(
+    "the file is committed",
+  );
+});
+
+test("a question the service hid is one line and a masked answer box, never any of its text", async ({
+  page,
+}) => {
+  test.setTimeout(240_000);
+  await page.setViewportSize(WINDOW);
+  const started = await startWorker(
+    `Write ask-e.txt, commit it and report it. [crew-ask:Is it fine to use {ghp-token} for the deploy?] [crew-worker:ask-e.txt:the file is committed]`,
+    "ask-e.txt",
+    false,
+  );
+  const item = await asked();
+  expect(item.question_hidden).toBe(true);
+  expect(item.question).toBeNull();
+  await page.goto(`${service.page}#/crew/inbox`);
+  const row = page
+    .getByRole("list", { name: "Needs you" })
+    .getByRole("listitem")
+    .first();
+  await expect(row).toContainText("The worker is waiting for your answer.", {
+    timeout: PAGE_READY,
+  });
+  await row.getByRole("button", { name: "Open thread" }).click();
+  await expect(askCard(page)).toBeVisible({ timeout: PAGE_READY });
+  await expect(askCard(page).locator(".question p")).toHaveText(HIDDEN_LINE);
+  await expect(askCard(page)).not.toContainText("ghp_");
+  await expect(askCard(page)).not.toContainText("deploy");
+  await expect(askCard(page).locator("button[data-option]")).toHaveCount(0);
+  await expect(askCard(page).getByText("Attach a file")).toHaveCount(0);
+  const box = askCard(page).getByPlaceholder("Answer, not stored");
+  await expect(box).toHaveAttribute("type", "password");
+  await shot(page, "worker-question-secret");
+  await box.fill("sk-typed-by-the-person");
+  await askCard(page).getByRole("button", { name: "Submit answers" }).click();
+  await expect(bar(page)).toBeVisible({ timeout: PAGE_READY });
+  await expect(askCard(page)).toHaveCount(0);
+  await expect
+    .poll(async () => (await needsYou()).items, { timeout: 30_000 })
+    .toEqual([]);
+  await expect
+    .poll(async () => (await run(started.task)).state, { timeout: 90_000 })
+    .toBe("passed");
 });
 
 test("cancelling the task clears the item and the worker's question is closed", async ({
@@ -312,6 +437,12 @@ test("cancelling the task clears the item and the worker's question is closed", 
   });
   await expect(crewCount(page)).toHaveCount(0);
   expect((await review()).waiting_elsewhere).toEqual([]);
+  // The worker's thread has no card left: the read-only bar is back.
+  await page.goto(
+    `${service.page}#/threads/${encodeURIComponent(item.thread_id!)}`,
+  );
+  await expect(bar(page)).toBeVisible({ timeout: PAGE_READY });
+  await expect(askCard(page)).toHaveCount(0);
 });
 
 test("a worker's hostile question text is drawn as plain text, never as markup", async ({

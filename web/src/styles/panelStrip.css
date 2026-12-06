@@ -53,6 +53,23 @@
   border-radius: 2px;
   background: var(--color-text);
 }
+/* The waiting count on the Devices tab (frame device-agent-panel-waiting). */
+.ctx-count {
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  box-sizing: border-box;
+  border-radius: 7px;
+  background: var(--color-warn);
+  color: var(--color-onAccent);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 14px;
+  text-align: center;
+}
 .ctx-slot:focus-visible {
   outline: 2px solid var(--color-focus);
   outline-offset: -2px;

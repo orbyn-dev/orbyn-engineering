@@ -6,6 +6,7 @@ use crate::app::Core;
 use crate::error::{CoreError, Result};
 use crate::redaction::Redactor;
 use crate::source_control::branch_names;
+use crate::source_control::forge::cache::DetailCache;
 use crate::source_control::forge::{
     self, DETAIL_FIELDS, DETAILS_ROW_LIMIT, DetailsOutcome, Forge, PullFilter, fetch_pull,
     forge_of, no_such_pull,
@@ -38,6 +39,9 @@ pub(super) fn branch_refs(listing: &str, branch: &str) -> (bool, Option<String>)
     }
     (local, remote)
 }
+
+/// A project and, for a repository other than its own, that repository's id.
+type DetailsSite<'a> = (&'a str, Option<&'a str>);
 
 impl Core {
     pub async fn link_pull(&self, id: &str, number: u64) -> Result<PullRequest> {
@@ -368,12 +372,21 @@ impl Core {
     /// without details leaves those rows out whole. A spent rate limit pauses details for
     /// two minutes and leaves every row without them.
     pub async fn pull_details(&self, request: &PullDetailsRequest) -> Result<PullDetailsResponse> {
-        let mut projects: Vec<(&str, Vec<&orbyn_contracts::PullDetailsRef>)> = Vec::new();
+        // One group per project and repository: a number belongs to one repository, so the
+        // project's own id names the same repository as an entry that names none.
+        fn named(pull: &orbyn_contracts::PullDetailsRef) -> Option<&str> {
+            pull.repo_id
+                .as_deref()
+                .filter(|repo| *repo != pull.project_id)
+        }
+        let mut projects: Vec<(DetailsSite<'_>, Vec<&orbyn_contracts::PullDetailsRef>)> =
+            Vec::new();
         let mut rows = 0;
         for pull in &request.pulls {
-            let repeated = projects.iter().any(|(id, refs)| {
-                *id == pull.project_id && refs.iter().any(|r| r.number == pull.number)
-            });
+            let site = (pull.project_id.as_str(), named(pull));
+            let repeated = projects
+                .iter()
+                .any(|(id, refs)| *id == site && refs.iter().any(|r| r.number == pull.number));
             if repeated {
                 continue;
             }
@@ -381,9 +394,9 @@ impl Core {
                 break;
             }
             rows += 1;
-            match projects.iter_mut().find(|(id, _)| *id == pull.project_id) {
+            match projects.iter_mut().find(|(id, _)| *id == site) {
                 Some((_, refs)) => refs.push(pull),
-                None => projects.push((pull.project_id.as_str(), vec![pull])),
+                None => projects.push((site, vec![pull])),
             }
         }
         // `left` is read by the caller, which holds the cache's lock: taking it here would wait on itself.
@@ -400,10 +413,12 @@ impl Core {
             }),
         };
         let mut found: Vec<PullDetails> = Vec::new();
-        for (project_id, refs) in projects {
-            let Ok((project, forge)) = self.pull_site(project_id).await else {
+        for ((project_id, repo_id), refs) in projects {
+            let site = crate::in_repo(repo_id.map(str::to_owned), self.pull_site(project_id));
+            let Ok((project, forge)) = site.await else {
                 continue;
             };
+            let scope = DetailCache::scope(project_id, &project.path);
             if forge != Forge::GitHub {
                 continue;
             }
@@ -419,7 +434,7 @@ impl Core {
                     let cached = if request.fresh {
                         None
                     } else {
-                        cache.lookup(project_id, pull.number, pull.updated_at.as_deref(), now)
+                        cache.lookup(&scope, pull.number, pull.updated_at.as_deref(), now)
                     };
                     match cached {
                         Some(details) => known.push(details),
@@ -435,8 +450,14 @@ impl Core {
                         let now = Instant::now();
                         let mut cache = self.pull_details.lock().unwrap();
                         for pull in missing {
-                            if let Some(details) = asked.remove(&pull.number) {
-                                cache.store(details.clone(), pull.updated_at.as_deref(), now);
+                            if let Some(mut details) = asked.remove(&pull.number) {
+                                details.repo_id = repo_id.map(str::to_owned);
+                                cache.store(
+                                    &scope,
+                                    details.clone(),
+                                    pull.updated_at.as_deref(),
+                                    now,
+                                );
                                 known.push(details);
                             }
                         }

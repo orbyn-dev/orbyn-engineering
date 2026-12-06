@@ -38,7 +38,7 @@ it("maps the service names onto the row and writes nothing the service did not s
   const crash = { at: "2026-11-21T09:41:00Z", error_kind: "closed_output", message: "The engine host closed its output", stderr_tail: "boom", exit_code: 3 } as const;
   const row = toHostRow(status({ family: "codex", state: "crashed", host_version: "0.1.0", restart_count: 2, last_crash: crash, protocol_app: 1, protocol_host: 2, detail: "d", action: "Update Orbyn" }))!;
   expect(row).toMatchObject({ id: "codex", name: "Codex", state: "crashed", host_version: "0.1.0", restart_count: 2, protocol: 2, app_protocol: 1, detail: "d", action: "Update Orbyn",
-    stopped_at: crash.at, can_retry: false });
+    stopped_at: crash.at, can_retry: true });
   expect(row.last_error).toEqual({ message: crash.message, causes: [] });
   expect(row.since).toBeUndefined();
   expect(row.sdk).toBeUndefined();

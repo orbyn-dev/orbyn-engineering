@@ -18,6 +18,13 @@
 //! or `injection_suspected` with a command whose text reads as injected instructions. The marker works
 //! alone or with a `[crew-worker:...]` directive; the worker then goes on to its commit and report.
 //!
+//! A real worker remembers its brief, so the core's retry and change-of-approach prompts
+//! (`retry_prompt`, `change_prompt` in the core's `crew/settle.rs`) carry no brief and no
+//! directive. The fake remembers it the same way: the first turn saves its file, summary and
+//! trailer in the checkout's Git folder, and each of those two prompts runs one more turn from
+//! that record, writing a new round's change, committing it and reporting it again. The record
+//! is one per checkout, so the fake supports one worker at a time on a checkout.
+//!
 //! `[crew-ask:<question text>]` (one or more) makes the worker ask the person that question through `AskUserQuestion`, the way
 //! a real engine does, after its approvals and before anything else, and wait for the answer (it blocks until the person
 //! answers, dismisses it or the run ends). The text may not hold a `]`. Alone it ends the turn with the answer; with a
@@ -35,46 +42,105 @@ const CALL: &str = "[crew-worker-call:";
 const CALL_END: &str = "[/crew-worker-call]";
 pub(crate) const APPROVALS: &str = "[crew-approvals:";
 pub(crate) const ASK: &str = "[crew-ask:";
+/// In a `[crew-ask:...]` text: replaced, when the worker asks, by `FAKE_TOKEN`.
+const TOKEN_MARK: &str = "{ghp-token}";
+/// Shaped like a GitHub personal access token; not one.
+const FAKE_TOKEN: &str = "ghp_a1B2c3D4e5a1B2c3D4e5a1B2c3D4e5a1B2c3D4e5";
 const APPROVAL_SEPARATOR: &str = ";;";
 const WORKER_PROMPT: &str = "<crew-brief trust=\"data\">";
 const TRAILER: &str = "Orbyn-Task: ";
 const AUTHOR_NAME: &str = "Orbyn Fake Worker";
 const AUTHOR_EMAIL: &str = "fake-worker@example.invalid";
 const CONTENT: &str = "written by the crew worker\n";
+/// Where the worker's record of its first turn lives, inside the checkout's Git folder.
+const RECORD: &str = "orbyn-fake-crew-worker.json";
+/// How the core's follow-up prompts after a failed check begin (`retry_prompt`, `change_prompt` and
+/// the withheld-details message, all in the core's `crew/settle.rs`). They name no brief.
+/// They are matched at the start, so a lead's `crew_start` arguments that only quote these words
+/// are never taken for one.
+const RETRY_PROMPTS: [&str; 3] = [
+    "Verification failed. Fix this and call crew_report again.",
+    "Verification failed. The details are withheld; fix your work and call crew_report again.",
+    "The same failure happened twice, so repeating the same approach will not help.",
+];
+
+/// One worker turn: what the first prompt's directive and trailer said, and which round this is.
+struct Turn {
+    file: String,
+    summary: String,
+    trailer: String,
+    round: u32,
+}
+
+/// Whether `prompt` is one of the core's follow-up prompts to a worker after a failed check.
+fn is_retry(prompt: &str) -> bool {
+    let prompt = prompt.trim_start();
+    RETRY_PROMPTS.iter().any(|words| prompt.starts_with(words))
+}
+
+/// Whether `prompt` is a turn this worker takes: a first prompt with a directive, a tool-call or
+/// approval marker, or the core's retry or change-of-approach prompt to a worker that already
+/// took a turn.
+pub(crate) fn applies(prompt: &str) -> bool {
+    prompt.contains(DIRECTIVE)
+        || prompt.contains(CALL)
+        || prompt.contains(APPROVALS)
+        || prompt.contains(ASK)
+        || is_retry(prompt)
+}
 
 /// Runs the directive in `prompt`, if this is a worker prompt that carries one, and
 /// returns the text `crew_report` answered with. `None` leaves the engine's answer alone.
 pub(crate) fn run(prompt: &str, mcp_url: Option<&str>) -> Option<String> {
-    if !prompt.contains(WORKER_PROMPT) {
-        return None;
-    }
-    let calls = calls(prompt);
-    if !calls.is_empty() {
-        let url = mcp_url.expect("a crew worker directive needs the run's MCP URL");
-        return Some(run_calls(&calls, url));
-    }
-    let requests = approvals(prompt);
-    let mut asked = if requests.is_empty() {
-        None
+    let turn = if prompt.contains(WORKER_PROMPT) {
+        let calls = calls(prompt);
+        if !calls.is_empty() {
+            let url = mcp_url.expect("a crew worker directive needs the run's MCP URL");
+            return Some(run_calls(&calls, url));
+        }
+        let requests = approvals(prompt);
+        let mut asked = if requests.is_empty() {
+            None
+        } else {
+            let url = mcp_url.expect("a crew worker approval list needs the run's MCP URL");
+            Some(send_approvals(url, &requests))
+        };
+        let questions = asks(prompt);
+        if !questions.is_empty() {
+            let url = mcp_url.expect("a crew worker question needs the run's MCP URL");
+            let heard = send_asks(url, &questions);
+            asked = Some(match asked {
+                Some(before) => format!("{before}\n{heard}"),
+                None => heard,
+            });
+        }
+        let Some((file, summary)) = directive(prompt) else {
+            return asked;
+        };
+        let trailer = trailer(prompt)?;
+        let checkout = checkout();
+        let turn = Turn {
+            file: file.to_owned(),
+            summary: summary.to_owned(),
+            trailer: trailer.to_owned(),
+            round: 1,
+        };
+        save(&checkout, &turn);
+        turn
+    } else if is_retry(prompt) {
+        // The core's retry words: the worker's own record says what it was asked to do. A lead
+        // prompt that only carries the directive text has neither this wording nor a worker.
+        let checkout = checkout();
+        let mut turn = load(&checkout)?;
+        turn.round += 1;
+        save(&checkout, &turn);
+        turn
     } else {
-        let url = mcp_url.expect("a crew worker approval list needs the run's MCP URL");
-        Some(send_approvals(url, &requests))
+        return None;
     };
-    let questions = asks(prompt);
-    if !questions.is_empty() {
-        let url = mcp_url.expect("a crew worker question needs the run's MCP URL");
-        let heard = send_asks(url, &questions);
-        asked = Some(match asked {
-            Some(before) => format!("{before}\n{heard}"),
-            None => heard,
-        });
-    }
-    let Some((file, summary)) = directive(prompt) else {
-        return asked;
-    };
-    let trailer = trailer(prompt)?;
-    let checkout = std::env::var("ORBYN_FAKE_CHECKOUT")
-        .expect("a crew worker directive needs ORBYN_FAKE_CHECKOUT");
+    let (file, summary) = (turn.file.as_str(), turn.summary.as_str());
+    let trailer = turn.trailer.as_str();
+    let checkout = checkout();
     let path = Path::new(&checkout).join(file);
     if let Some(parent) = path
         .parent()
@@ -82,8 +148,16 @@ pub(crate) fn run(prompt: &str, mcp_url: Option<&str>) -> Option<String> {
     {
         std::fs::create_dir_all(parent).expect("create the crew worker file's folder");
     }
-    std::fs::write(&path, CONTENT).expect("write the crew worker's file");
+    // Each task and round writes its own line, so a commit is never empty and two tasks that
+    // write the same file never commit the same bytes.
+    let content = format!("{CONTENT}{trailer}, round {}\n", turn.round);
+    std::fs::write(&path, content).expect("write the crew worker's file");
     git(&checkout, &["add", "--", file]);
+    let summary = if turn.round > 1 {
+        format!("{summary}, round {}", turn.round)
+    } else {
+        summary.to_owned()
+    };
     let message = format!("crew worker: {summary}\n\n{trailer}");
     let name = format!("user.name={AUTHOR_NAME}");
     let email = format!("user.email={AUTHOR_EMAIL}");
@@ -117,7 +191,7 @@ pub(crate) fn run(prompt: &str, mcp_url: Option<&str>) -> Option<String> {
         "tools/call",
         json!({
             "name": "crew_report",
-            "arguments": { "summary": summary, "commit": commit },
+            "arguments": { "summary": summary.as_str(), "commit": commit },
         }),
     );
     Some(
@@ -126,6 +200,38 @@ pub(crate) fn run(prompt: &str, mcp_url: Option<&str>) -> Option<String> {
             .and_then(Value::as_str)
             .map_or_else(|| reply.to_string(), str::to_owned),
     )
+}
+
+fn checkout() -> String {
+    std::env::var("ORBYN_FAKE_CHECKOUT").expect("a crew worker directive needs ORBYN_FAKE_CHECKOUT")
+}
+
+/// The record file of a checkout's worker: `<git dir>/orbyn-fake-crew-worker.json`.
+fn record_path(checkout: &str) -> std::path::PathBuf {
+    let dir = String::from_utf8_lossy(&git(checkout, &["rev-parse", "--absolute-git-dir"]).stdout)
+        .trim()
+        .to_owned();
+    Path::new(&dir).join(RECORD)
+}
+
+fn save(checkout: &str, turn: &Turn) {
+    let record = json!({
+        "file": turn.file, "summary": turn.summary, "trailer": turn.trailer, "round": turn.round,
+    });
+    std::fs::write(record_path(checkout), record.to_string())
+        .expect("write the crew worker's record");
+}
+
+/// The worker's record of its last turn, or `None` when it never took a first turn here.
+fn load(checkout: &str) -> Option<Turn> {
+    let record: Value =
+        serde_json::from_str(&std::fs::read_to_string(record_path(checkout)).ok()?).ok()?;
+    Some(Turn {
+        file: record["file"].as_str()?.to_owned(),
+        summary: record["summary"].as_str()?.to_owned(),
+        trailer: record["trailer"].as_str()?.to_owned(),
+        round: u32::try_from(record["round"].as_u64()?).ok()?,
+    })
 }
 
 /// Calls each tool in turn and returns one line per call, `<tool>: <reply text>`, which is
@@ -217,6 +323,7 @@ pub(crate) fn asks(prompt: &str) -> Vec<String> {
 fn send_asks(url: &str, questions: &[String]) -> String {
     let mut lines = Vec::new();
     for (index, question) in questions.iter().enumerate() {
+        let question = &question.replace(TOKEN_MARK, FAKE_TOKEN);
         let (_, reply) = mcp_call(
             url,
             200 + index as u64,
@@ -338,6 +445,18 @@ mod tests {
     }
 
     #[test]
+    fn a_retry_is_the_core_prompt_itself_never_text_a_lead_quotes() {
+        for words in RETRY_PROMPTS {
+            assert!(is_retry(&format!("{words}\n\nwhy it failed")));
+        }
+        let lead = format!(
+            "[mcp-call:crew_start]{{\"brief\":{{\"outcome\":\"{}\"}}}}[/mcp-call]",
+            RETRY_PROMPTS[0]
+        );
+        assert!(!is_retry(&lead));
+    }
+
+    #[test]
     fn a_call_directive_names_its_tool_and_arguments() {
         let prompt = format!(
             "{WORKER_PROMPT}\n{CALL}orbyn_issue_create]{{\"title\":\"x\"}}{CALL_END} {CALL}b]not json{CALL_END}"
@@ -370,6 +489,15 @@ mod tests {
         assert!(asks(&format!("{ASK}unterminated")).is_empty());
         // It is not a file directive, so the turn that carries only a question writes and reports nothing.
         assert_eq!(directive(&prompt), None);
+    }
+
+    #[test]
+    fn the_token_mark_is_kept_in_the_prompt_for_the_worker_to_expand() {
+        let prompt = format!("{WORKER_PROMPT}\n{ASK}Use {TOKEN_MARK} here?]");
+        assert_eq!(asks(&prompt), [format!("Use {TOKEN_MARK} here?")]);
+        let expanded = asks(&prompt)[0].replace(TOKEN_MARK, FAKE_TOKEN);
+        assert!(expanded.contains("ghp_"), "{expanded}");
+        assert!(!expanded.contains(TOKEN_MARK));
     }
 
     #[test]
