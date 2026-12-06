@@ -40,6 +40,7 @@ export const SETTINGS: readonly SettingSearchItem[] = [
   {"id": "general-archive-confirmation", "title": "Archive confirmation", "section": "general"},
   {"id": "general-delete-confirmation", "title": "Delete confirmation", "section": "general"},
   {"id": "general-quit-confirmation", "title": "Quit confirmation", "section": "general", "macosOnly": true},
+  {"id": "general-quick-launcher", "title": "Quick launcher", "section": "general", "desktopOnly": true},
   {"id": "threads-import-history", "title": "Import history", "section": "threads"},
   {"id": "about-triage", "title": "Triage a problem", "section": "about"},
   {"id": "chat-chat-width", "title": "Chat width", "section": "chat"},

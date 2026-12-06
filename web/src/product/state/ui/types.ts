@@ -194,6 +194,8 @@ export interface Prefs {
   welcomeDone: boolean;
   /** The agent history step ended in an import with nothing left behind; skipping it never sets this. */
   welcomeHistoryDone: boolean;
+  /** Quick launcher global shortcut (Pass 514), kept with client settings. */
+  quickLauncherShortcut: SnapShotShortcutPref;
   /** Snap Shot (K49, docs/snapshots.md), with the rest of the client settings. */
   snapshotEnabled: boolean;
   snapshotShortcut: SnapShotShortcutPref;

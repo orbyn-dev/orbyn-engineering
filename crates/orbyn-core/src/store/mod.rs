@@ -15,6 +15,7 @@ mod catalog;
 mod changes;
 mod checkpoints;
 mod crew;
+mod crew_added_lanes;
 mod crew_artifact_prunes;
 mod crew_autonomy;
 mod crew_autonomy_person;
@@ -176,6 +177,7 @@ pub use billed_events::{AccountRead, BilledEvent, BilledTotal, Recorded, parse_b
 pub use changes::{KeptChange, Snapshot};
 pub use checkpoints::NativeSessionMove;
 pub use crew::{CrewPinnedRef, CrewTask};
+pub use crew_added_lanes::AddedLane;
 pub use crew_autonomy::{AreaChange, AreaEvent, AreaMode, AreaWrite};
 pub use crew_autonomy_person::{PersonWrite, Seen};
 pub use crew_autopilot::{AutopilotEvent, EVENT_KINDS};

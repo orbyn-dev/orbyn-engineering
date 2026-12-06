@@ -118,6 +118,8 @@ pub const ENFORCED: &[(&str, &str)] = &[
     ("POST", "/api/crew/projects/{id}/pinned-ref/confirm"),
     ("POST", "/api/crew/projects/{id}/pinned-ref/reset"),
     ("POST", "/api/crew/projects/{id}/worker-provider/set"),
+    ("POST", "/api/crew/flow/tasks/{id}/lanes"),
+    ("POST", "/api/crew/flow/tasks/{id}/lanes/cancel"),
     ("POST", "/api/crew/review/{task_id}/consent"),
     ("POST", "/api/crew/review/{task_id}/remove-lane"),
     ("POST", "/api/crew/settings/engine-tiers/save"),
@@ -784,6 +786,16 @@ pub const PERSON: &[(&str, &str, &str)] = &[
         "POST",
         "/api/crew/flow/findings/{id}/dismiss",
         "Crew write behind local_only: the person dismisses a finding as not a problem with an optional one-line reason",
+    ),
+    (
+        "POST",
+        "/api/crew/flow/tasks/{id}/lanes",
+        "Crew write behind local_only: the person adds or queues a review lane with optional focus, engine and tier",
+    ),
+    (
+        "POST",
+        "/api/crew/flow/tasks/{id}/lanes/cancel",
+        "Crew write behind local_only: the person cancels a person-added review lane",
     ),
     (
         "POST",

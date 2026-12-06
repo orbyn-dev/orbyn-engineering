@@ -25,12 +25,20 @@ impl Core {
         orbyn_contracts::CrewCommit::new(expected_commit).map_err(invalid)?;
         CrewToken::new(lane).map_err(invalid)?;
         let status = self.review_status(subject)?;
+        let added = self.store.crew_added_lanes(subject).map_err(internal)?;
         let latest = self
             .store
             .crew_reviews_of(subject)
             .map_err(internal)?
             .into_iter()
-            .filter(|r| r.role == "review" && r.lane == lane)
+            .filter(|r| {
+                r.role == "review"
+                    && r.lane == lane
+                    && !added.iter().any(|a| {
+                        a.state == "cancelled"
+                            && a.lane_task_id.as_deref() == Some(r.task_id.as_str())
+                    })
+            })
             .max_by_key(|r| r.round);
         match latest {
             Some(review) => self.lane_gate(&review, expected_commit, &status["findings"]),

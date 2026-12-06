@@ -42,7 +42,7 @@ function InlineQuestionReply({ item, handlers }: { item: NeedsItem; handlers: Ne
       <div className="ny-reply-row">
         <input
           type="text"
-          className="ny-reply-input"
+          className="ny-reply-field"
           value={reply}
           onChange={(event) => setReply(event.target.value)}
           placeholder="Write a reply…"

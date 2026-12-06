@@ -6,6 +6,10 @@ rust-version.workspace = true
 publish.workspace = true
 license-file.workspace = true
 
+[features]
+# Local Engine device client for debug-only ORBYN_ENGINE_URL testing. Off by default.
+engine-client = ["orbyn-core/engine-client"]
+
 [[bin]]
 name = "orbynd"
 path = "src/main.rs"

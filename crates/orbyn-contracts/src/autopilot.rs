@@ -268,6 +268,10 @@ pub struct AutopilotReviewItem {
     #[serde(default)]
     #[ts(optional, as = "Option<Vec<AutopilotAreaMode>>")]
     pub area_modes: Vec<AutopilotAreaMode>,
+    /// The areas of this merge that recently earned `Full` and still hold it. Empty when none does.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<String>>")]
+    pub promoted_areas: Vec<String>,
     /// The engine routed to build the task, when the task has a route decision.
     #[serde(default)]
     #[ts(optional = nullable)]
@@ -351,6 +355,24 @@ pub struct AutopilotReviewQueue {
     pub waiting_elsewhere: Vec<AutopilotWaitingElsewhere>,
     #[ts(type = "number")]
     pub now_unix: i64,
+    /// Areas that recently earned `Full` and still hold it under a `Full` ceiling, newest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<AutopilotPromotedArea>>")]
+    pub promoted_areas: Vec<AutopilotPromotedArea>,
+}
+}
+
+wire! {
+/// An area that recently earned `Full` and still holds it under a `Full` ceiling.
+pub struct AutopilotPromotedArea {
+    pub project_id: String,
+    /// The area, scrubbed for display.
+    pub area: String,
+    /// The area as stored (`area_key` of the areas read).
+    pub area_key: String,
+    #[ts(type = "number")]
+    pub promoted_at: i64,
+    pub record: AutopilotAreaRecord,
 }
 }
 

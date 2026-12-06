@@ -1277,10 +1277,22 @@ async fn manual_artifact_prune_enforces_person_key_closed_state_and_updates_arti
     assert_eq!((status, &body["code"]), (400, &json!("invalid_input")));
 
     // Close the task as passed, then prune with person key.
-    app.core.store.move_crew_task(&task, "routed", None).unwrap();
-    app.core.store.move_crew_task(&task, "running", None).unwrap();
-    app.core.store.move_crew_task(&task, "verifying", None).unwrap();
-    app.core.store.pass_crew_task(&task, &[evidence_id]).unwrap();
+    app.core
+        .store
+        .move_crew_task(&task, "routed", None)
+        .unwrap();
+    app.core
+        .store
+        .move_crew_task(&task, "running", None)
+        .unwrap();
+    app.core
+        .store
+        .move_crew_task(&task, "verifying", None)
+        .unwrap();
+    app.core
+        .store
+        .pass_crew_task(&task, &[evidence_id])
+        .unwrap();
 
     let (status, body) = app.post_person(&prune_path, Some(&key)).await;
     assert_eq!(status, 200, "{body}");

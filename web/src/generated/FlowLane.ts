@@ -28,4 +28,12 @@ same_engine?: boolean | null, same_engine_allowed_by?: CrewSameEngineAllowedBy |
 /**
  * `"lead" | "worker" | "reviewer"`; omitted when unknown.
  */
-level?: string | null, };
+level?: string | null, 
+/**
+ * True when a person explicitly added this lane.
+ */
+added_by_person?: boolean, 
+/**
+ * True when a person added this lane after its review stage had already passed (`lane-after-pass`).
+ */
+added_after_pass?: boolean, };

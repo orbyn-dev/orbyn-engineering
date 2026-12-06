@@ -166,6 +166,17 @@ impl Store {
             .collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
+    /// Every `"promoted"` area event at or after `since`, newest first, at most `limit` rows.
+    pub fn promoted_area_events_since(&self, since: i64, limit: u32) -> Result<Vec<AreaEvent>> {
+        let conn = self.reader();
+        let mut statement = conn.prepare(
+            "SELECT * FROM crew_area_events WHERE at >= ?1 AND kind = 'promoted' ORDER BY at DESC, id DESC LIMIT ?2",
+        )?;
+        Ok(statement
+            .query_map(params![since, limit], event_row)?
+            .collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
     /// The trail of one area, newest first, at most `limit` rows.
     pub fn area_events(&self, project_id: &str, area: &str, limit: u32) -> Result<Vec<AreaEvent>> {
         let conn = self.reader();
