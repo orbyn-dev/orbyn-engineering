@@ -136,3 +136,29 @@ it("opens nothing on the card for a crash that left neither how it ended nor wor
   expect(text.textContent).toBe("line one\n<b>two</b> https://example.com");
   expect(text.querySelector("a, b")).toBeNull();
 });
+
+it("enginehost-crashed-try-again, -busy, -failed: the card draws Try again beside Crashed, shows the spinner while sent, and says why in red when it fails", async () => {
+  const crashed: HostRow = { id: "codex", name: "Codex", state: "crashed", stopped_at: new Date(2026, 10, 21, 9, 41).toISOString(), failed_threads: 2, can_retry: true,
+    last_error: { message: "The host process closed its output.", causes: [] } };
+  const mock = createEngineHostMock({ hosts: [crashed], delayMs: 30 });
+  setEngineHostApi(mock);
+  const user = userEvent.setup();
+  const { unmount } = render(<EngineHostCard engineId="codex" />);
+  const button = await screen.findByRole("button", { name: "Try again" });
+  expect(within(button.closest(".setting-line") as HTMLElement).getByText("Crashed")).toBeVisible();
+  expect(screen.getByText("Stopped at 09:41. 2 threads failed.")).toBeVisible();
+  await user.click(button);
+  expect(button).toHaveAttribute("aria-busy", "true");
+  expect(screen.queryByRole("dialog")).toBeNull();
+  await waitFor(() => expect(mock.writes).toEqual(["retry:codex"]));
+  unmount();
+
+  const failing = createEngineHostMock({ hosts: [crashed] });
+  failing.retry = async () => { throw new Error("The service did not answer. Nothing changed."); };
+  setEngineHostApi(failing);
+  render(<EngineHostCard engineId="codex" />);
+  await user.click(await screen.findByRole("button", { name: "Try again" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("The service did not answer. Nothing changed.");
+  expect(screen.getByRole("button", { name: "Try again" })).toBeEnabled();
+  expect(screen.getByText("Crashed")).toBeVisible();
+});

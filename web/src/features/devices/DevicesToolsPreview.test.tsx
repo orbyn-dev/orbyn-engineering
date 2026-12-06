@@ -69,26 +69,69 @@ it("draws the platform table as its own panel", async () => {
   expect(screen.queryByRole("region", { name: "Device tools" })).toBeNull();
 });
 
+const thread = () => within(document.querySelector<HTMLElement>(".dtp-thread")!);
+
 it("draws the waiting permission card with the thread header saying Waiting for you", async () => {
   render(<DevicesToolsPreview frame="device-agent-permission" />);
   expect(await screen.findByText("Waiting for you")).toBeVisible();
-  expect(await screen.findByText("Claude Code")).toBeVisible();
-  expect(screen.getByText(/use the/)).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Deny" })).toBeVisible();
+  expect(await thread().findByText("Claude Code")).toBeVisible();
+  expect(thread().getByText(/use the/)).toBeInTheDocument();
+  expect(thread().getByRole("button", { name: "Deny" })).toBeVisible();
   expect(screen.getByPlaceholderText("Type a reply to decline with feedback")).toBeVisible();
 });
 
 it("draws the lead's answer, the granted chip and the revoked chip state", async () => {
   const lead = render(<DevicesToolsPreview frame="device-agent-permission-lead" />);
-  expect(await screen.findByText(/Lead allowed/)).toBeVisible();
-  expect(screen.getByText("Autopilot Full")).toBeVisible();
-  expect(screen.getByText("Agent access is on")).toBeVisible();
+  await screen.findByPlaceholderText("Ask anything. @ files, $ skills, / commands");
+  expect(await thread().findByText(/Lead allowed/)).toBeVisible();
+  expect(thread().getByText("Autopilot Full")).toBeVisible();
+  expect(thread().getByText("Agent access is on")).toBeVisible();
   lead.unmount();
 
   render(<DevicesToolsPreview frame="device-agent-permission-granted" />);
   const chip = await screen.findByRole("button", { name: "Device" });
   expect(chip).toHaveAttribute("title", "Claude Code · this thread");
   expect(screen.queryByText("Waiting for you")).toBeNull();
+});
+
+// H27 step 1: the same request sits in the Devices panel and in the thread beside it.
+const panel = () => within(document.querySelector<HTMLElement>(".dtp-agent-panel")!);
+
+it("draws the one waiting request in the Devices panel and the thread (device-agent-panel-waiting)", async () => {
+  render(<DevicesToolsPreview frame="device-agent-panel-waiting" />);
+  await waitFor(() => expect(screen.getAllByRole("group", { name: "Device permission request" })).toHaveLength(2));
+  expect(panel().getByRole("group", { name: "Device permission request" })).toHaveTextContent("Let Claude Code use the iPhone 16 simulator?");
+  expect(thread().getByRole("group", { name: "Device permission request" })).toBeVisible();
+});
+
+it("clears both cards when the panel answers (device-agent-panel-answered)", async () => {
+  render(<DevicesToolsPreview frame="device-agent-panel-waiting" />);
+  await waitFor(() => expect(screen.getAllByRole("group", { name: "Device permission request" })).toHaveLength(2));
+  const user = userEvent.setup();
+  await user.click(panel().getByRole("button", { name: "Allow for this thread" }));
+  await waitFor(() => expect(screen.queryByRole("group", { name: "Device permission request" })).toBeNull());
+  expect((agentApi() as AgentDeviceApiMock).writes).toEqual([{ type: "answer", id: "req-1", decision: "thread" }]);
+});
+
+it("clears both cards when the thread answers", async () => {
+  render(<DevicesToolsPreview frame="device-agent-panel-waiting" />);
+  await waitFor(() => expect(screen.getAllByRole("group", { name: "Device permission request" })).toHaveLength(2));
+  const user = userEvent.setup();
+  await user.click(thread().getByRole("button", { name: "Deny" }));
+  await waitFor(() => expect(screen.queryByRole("group", { name: "Device permission request" })).toBeNull());
+  expect((agentApi() as AgentDeviceApiMock).writes).toEqual([{ type: "answer", id: "req-1", decision: "deny" }]);
+});
+
+it("draws no card in the panel for the answered and lead frames, and the lead's row in the lead frame", async () => {
+  const answered = render(<DevicesToolsPreview frame="device-agent-panel-answered" />);
+  expect(await screen.findByRole("button", { name: "Device" })).toBeVisible();
+  expect(screen.queryByRole("group", { name: "Device permission request" })).toBeNull();
+  answered.unmount();
+
+  render(<DevicesToolsPreview frame="device-agent-panel-lead" />);
+  await waitFor(() => expect(panel().getByText(/Lead allowed/)).toBeVisible());
+  expect(panel().getByText(/Lead allowed/).closest("p")).toHaveTextContent("Lead allowed iPhone 16 for this thread · Autopilot Full · Agent access is on");
+  expect(screen.queryByRole("group", { name: "Device permission request" })).toBeNull();
 });
 
 it("draws the revoked state without the chip and with the agent's plain message", async () => {

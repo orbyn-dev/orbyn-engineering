@@ -287,7 +287,7 @@ async fn github_and_a_gitlab_merge_that_is_not_a_rebase_leave_the_head_check_to_
 }
 
 /// The first message a thread was sent, as its prompt events carry it.
-async fn prompt_of(service: &Service, thread: &str) -> String {
+pub(super) async fn prompt_of(service: &Service, thread: &str) -> String {
     service.finished(thread).await;
     service
         .all_events(thread)
@@ -304,7 +304,7 @@ async fn prompt_of(service: &Service, thread: &str) -> String {
         .collect()
 }
 
-async fn put_json(service: &Service, path: &str, body: Value) -> u16 {
+pub(super) async fn put_json(service: &Service, path: &str, body: Value) -> u16 {
     service
         .client
         .put(format!("{}{path}", service.url))
