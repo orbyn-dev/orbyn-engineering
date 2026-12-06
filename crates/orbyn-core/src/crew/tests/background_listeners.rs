@@ -887,6 +887,35 @@ async fn no_interval_means_no_pass_and_a_stop_ends_the_looping_future() {
     assert!(matches!(done, Ok(Ok(()))), "{done:?}");
 }
 
+#[tokio::test]
+async fn dev_background_interval_allows_sub_minute_polling_and_enforces_floor() {
+    let dir = crate::testing::TempDir::new();
+    let mut bad = crate::CoreConfig::new(dir.path().join("bad"), "http://127.0.0.1:1".into());
+    bad.crew_preview = true;
+    bad.dev_background_watch_interval = Some(Duration::from_millis(49));
+    let bad_core = Arc::new(crate::app::Core::open(bad).unwrap());
+    let err = bad_core
+        .run_crew_background_listeners(CancellationToken::new())
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("50ms to 24 hours"), "{err}");
+
+    let mut good = crate::CoreConfig::new(dir.path().join("good"), "http://127.0.0.1:1".into());
+    good.crew_preview = true;
+    good.dev_background_watch_interval = Some(Duration::from_millis(100));
+    let looping = Arc::new(crate::app::Core::open(good).unwrap());
+    let stop = CancellationToken::new();
+    let (core, looping_token) = (looping.clone(), stop.clone());
+    let listeners =
+        tokio::spawn(async move { core.run_crew_background_listeners(looping_token).await });
+    tokio::time::sleep(Duration::from_millis(250)).await;
+    stop.cancel();
+    let done = tokio::time::timeout(Duration::from_secs(30), listeners)
+        .await
+        .expect("sub-minute dev interval loops cleanly and cancels");
+    assert!(matches!(done, Ok(Ok(()))), "{done:?}");
+}
+
 #[test]
 fn an_event_claim_is_first_write_wins() {
     let dir = crate::testing::TempDir::new();

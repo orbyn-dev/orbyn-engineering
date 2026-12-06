@@ -115,6 +115,28 @@ fn background_watch_interval(raw: Option<&std::ffi::OsStr>) -> Result<Option<Dur
     .transpose()
 }
 
+/// Debug and test builds only: overrides the background listeners' interval down to 50ms,
+/// so real-service watch tests can run multi-window transitions in seconds. Release builds
+/// do not compile or read this variable.
+#[cfg(any(test, debug_assertions))]
+fn dev_background_watch_interval(
+    preview: bool,
+    raw: Option<&std::ffi::OsStr>,
+) -> Result<Option<Duration>, String> {
+    if !preview {
+        return Ok(None);
+    }
+    raw.map(|raw| {
+        let millis = raw
+            .to_str()
+            .and_then(|s| s.parse::<u64>().ok())
+            .filter(|ms| (50..=86_400_000).contains(ms))
+            .ok_or("ORBYN_DEV_BACKGROUND_WATCH_INTERVAL_MS must be 50 to 86400000, or unset.")?;
+        Ok(Duration::from_millis(millis))
+    })
+    .transpose()
+}
+
 /// Local startup policy only. Neither HTTP nor a tool can change these values.
 fn crew_merge_config(
     preview: bool,
@@ -259,6 +281,13 @@ fn core_config(args: &ServeArgs, base_url: String) -> Result<CoreConfig, String>
     } else {
         None
     };
+    #[cfg(any(test, debug_assertions))]
+    {
+        config.dev_background_watch_interval = dev_background_watch_interval(
+            config.crew_preview,
+            std::env::var_os("ORBYN_DEV_BACKGROUND_WATCH_INTERVAL_MS").as_deref(),
+        )?;
+    }
     Ok(config)
 }
 
@@ -545,15 +574,16 @@ async fn serve(args: ServeArgs) -> Result<(), String> {
     } else {
         None
     };
-    let crew_background =
-        if core.config.crew_preview && core.config.crew_background_watch_interval.is_some() {
-            let (core, background_stop) = (core.clone(), stop.child_token());
-            Some(tokio::spawn(async move {
-                core.run_crew_background_listeners(background_stop).await
-            }))
-        } else {
-            None
-        };
+    let crew_background = if core.config.crew_preview
+        && core.config.effective_background_watch_interval().is_some()
+    {
+        let (core, background_stop) = (core.clone(), stop.child_token());
+        Some(tokio::spawn(async move {
+            core.run_crew_background_listeners(background_stop).await
+        }))
+    } else {
+        None
+    };
     if args.parent_stdin {
         let (activity, quit) = (core.clone(), stop.clone());
         tokio::spawn(async move { activity.run_shell_activity(quit).await });
@@ -754,7 +784,7 @@ mod crew_merge_config_tests {
 
 #[cfg(test)]
 mod background_watch_interval_tests {
-    use super::background_watch_interval;
+    use super::{background_watch_interval, dev_background_watch_interval};
     use std::ffi::OsStr;
 
     #[test]
@@ -772,6 +802,30 @@ mod background_watch_interval_tests {
             assert_eq!(
                 background_watch_interval(Some(OsStr::new(bad))).unwrap_err(),
                 "ORBYN_CREW_BACKGROUND_WATCH_INTERVAL_SECS must be 60 to 86400, or unset for off.",
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn dev_background_interval_is_off_without_preview_and_bounded() {
+        assert_eq!(
+            dev_background_watch_interval(false, Some(OsStr::new("bad"))).unwrap(),
+            None
+        );
+        assert_eq!(dev_background_watch_interval(true, None).unwrap(), None);
+        assert_eq!(
+            dev_background_watch_interval(true, Some(OsStr::new("50"))).unwrap(),
+            Some(std::time::Duration::from_millis(50))
+        );
+        assert_eq!(
+            dev_background_watch_interval(true, Some(OsStr::new("86400000"))).unwrap(),
+            Some(std::time::Duration::from_secs(86400))
+        );
+        for bad in ["0", "49", "86400001", "invalid", "-1"] {
+            assert_eq!(
+                dev_background_watch_interval(true, Some(OsStr::new(bad))).unwrap_err(),
+                "ORBYN_DEV_BACKGROUND_WATCH_INTERVAL_MS must be 50 to 86400000, or unset.",
                 "{bad}"
             );
         }
