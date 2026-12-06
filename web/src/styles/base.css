@@ -144,6 +144,9 @@ select {
   color: var(--color-text);
   font-size: var(--control-fs);
   line-height: 1.4;
+  transition:
+    border-color var(--m-fast) var(--m-io),
+    box-shadow var(--m-fast) var(--m-io);
 }
 /*
  * A search or filter pill draws the field: its wrapper owns the fill, padding and focus ring, and the input inside is
@@ -215,7 +218,7 @@ input[type="checkbox"][role="switch"] {
   border-radius: var(--radius-pill);
   background: var(--color-borderStrong);
   cursor: pointer;
-  transition: background-color var(--m-fast) var(--m-io);
+  transition: background-color var(--m-fast) var(--m-out);
 }
 input[type="checkbox"][role="switch"]::after {
   content: "";
@@ -226,13 +229,13 @@ input[type="checkbox"][role="switch"]::after {
   height: 14px;
   border-radius: 50%;
   background: var(--color-background);
-  transition: left var(--m-fast) var(--m-io);
+  transition: transform var(--m-fast) var(--m-out);
 }
 input[type="checkbox"][role="switch"]:checked {
   background: var(--color-primary);
 }
 input[type="checkbox"][role="switch"]:checked::after {
-  left: 14px;
+  transform: translateX(12px);
 }
 input[type="checkbox"][role="switch"]:disabled,
 input[type="checkbox"][role="switch"][aria-readonly="true"] {
@@ -480,6 +483,15 @@ input[type="checkbox"][role="switch"][aria-readonly="true"] {
 .field-error {
   color: var(--color-danger);
   font-size: var(--text-small);
+  transition:
+    opacity var(--m-base) var(--m-out),
+    translate var(--m-base) var(--m-out);
+}
+@starting-style {
+  .field-error {
+    opacity: 0;
+    translate: 0 -4px;
+  }
 }
 .form {
   display: flex;
@@ -741,10 +753,13 @@ input[type="checkbox"][role="switch"][aria-readonly="true"] {
 .collapsible-panel {
   height: var(--collapsible-panel-height, auto);
   overflow: clip;
-  transition: height var(--m-base);
+  transition:
+    height var(--m-base) var(--m-out),
+    opacity var(--m-base) var(--m-out);
 }
 .collapsible-panel[data-collapsed] {
   height: 0;
+  opacity: 0;
 }
 .popup-menu {
   position: fixed;
@@ -1221,6 +1236,9 @@ input[type="checkbox"][role="switch"][aria-readonly="true"] {
   }
   .btn:active:not(:disabled) {
     transform: none;
+  }
+  .field-error {
+    translate: none;
   }
 }
 
