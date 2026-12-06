@@ -96,6 +96,7 @@ export const prefsOf = (state: Prefs & { desktopPanelOpen?: boolean | null }): P
   environmentIdentification: state.environmentIdentification,
   welcomeDone: state.welcomeDone,
   welcomeHistoryDone: state.welcomeHistoryDone,
+  quickLauncherShortcut: state.quickLauncherShortcut,
   snapshotEnabled: state.snapshotEnabled,
   snapshotShortcut: state.snapshotShortcut,
   snapshotIncludeAccessibility: state.snapshotIncludeAccessibility,
@@ -244,6 +245,7 @@ export function savedPrefs(): Partial<Prefs> {
   return {
     ...saved,
     ...cleanSnapshotPrefs(saved),
+    quickLauncherShortcut: cleanChordPref(saved.quickLauncherShortcut, defaults.quickLauncherShortcut),
     panelOpen: saved.panelOpen === true,
     panelTab,
     panelTabOrder: tabs.order,
@@ -259,16 +261,20 @@ export function savedPrefs(): Partial<Prefs> {
   };
 }
 
+/** Parses a saved keyboard chord pref defensively, falling back to `fallback` when missing or invalid. */
+function cleanChordPref(chord: unknown, fallback: Prefs["snapshotShortcut"]): Prefs["snapshotShortcut"] {
+  return isPlainObject(chord)
+    && chord.kind === "chord" && typeof chord.key === "string" && chord.key !== "" && chord.key.length <= 32
+    && (chord.mod === true || chord.shift === true || chord.alt === true || chord.ctrl === true)
+    ? { kind: "chord" as const, key: chord.key, mod: chord.mod === true, shift: chord.shift === true, alt: chord.alt === true, ctrl: chord.ctrl === true }
+    : fallback;
+}
+
 /** Snap Shot settings from a save that may predate them or carry a damaged value (docs/snapshots.md limits). */
 function cleanSnapshotPrefs(saved: Partial<Prefs>): Pick<Prefs,
   "snapshotEnabled" | "snapshotShortcut" | "snapshotIncludeAccessibility" | "snapshotPlaySound" |
   "snapshotSound" | "snapshotFlash" | "snapshotAnimations" | "snapshotExcludedApps"> {
-  const chord = saved.snapshotShortcut;
-  const shortcut = isPlainObject(chord)
-    && chord.kind === "chord" && typeof chord.key === "string" && chord.key !== "" && chord.key.length <= 32
-    && (chord.mod === true || chord.shift === true || chord.alt === true || chord.ctrl === true)
-    ? { kind: "chord" as const, key: chord.key, mod: chord.mod === true, shift: chord.shift === true, alt: chord.alt === true, ctrl: chord.ctrl === true }
-    : defaults.snapshotShortcut;
+  const shortcut = cleanChordPref(saved.snapshotShortcut, defaults.snapshotShortcut);
   const excluded = Array.isArray(saved.snapshotExcludedApps)
     ? [...new Set(saved.snapshotExcludedApps.filter((id): id is string => typeof id === "string").map((id) => id.trim()).filter((id) => id !== "" && id.length <= 255))].slice(0, 64)
     : [];

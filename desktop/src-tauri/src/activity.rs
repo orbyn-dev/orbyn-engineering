@@ -7,22 +7,26 @@ use tauri::{AppHandle, Manager};
 
 pub const TRAY: &str = "main";
 
-/// Text for the tray's tooltip. Windows has no badge count, so unread threads show here.
+/// Text for the tray's tooltip. Windows has no badge count, so running, waiting and unread threads show here.
 pub fn summary(activity: Activity) -> String {
     let mut parts = Vec::new();
     if activity.running > 0 {
         parts.push(format!("{} running", activity.running));
     }
     if activity.waiting > 0 {
-        parts.push(format!("{} need you", activity.waiting));
+        parts.push(if activity.waiting == 1 {
+            "1 needs you".to_owned()
+        } else {
+            format!("{} need you", activity.waiting)
+        });
     }
     if activity.unread > 0 {
-        parts.push(format!("{} unread", activity.unread));
+        parts.push(format!("{} finished unseen", activity.unread));
     }
     if parts.is_empty() {
-        "Orbyn Engineering".to_owned()
+        "Orbyn — idle".to_owned()
     } else {
-        format!("Orbyn Engineering: {}", parts.join(", "))
+        parts.join(" · ")
     }
 }
 
@@ -157,7 +161,7 @@ mod tests {
             ..activity(0, 1)
         };
         assert_eq!(badge(unread), Some(5));
-        assert_eq!(summary(unread), "Orbyn Engineering: 1 need you, 4 unread");
+        assert_eq!(summary(unread), "1 needs you · 4 finished unseen");
     }
 
     #[test]
@@ -233,11 +237,16 @@ mod tests {
 
     #[test]
     fn the_tooltip_says_what_is_going_on() {
-        assert_eq!(summary(activity(0, 0)), "Orbyn Engineering");
-        assert_eq!(summary(activity(2, 0)), "Orbyn Engineering: 2 running");
+        assert_eq!(summary(activity(0, 0)), "Orbyn — idle");
+        assert_eq!(summary(activity(2, 0)), "2 running");
+        assert_eq!(summary(activity(2, 1)), "2 running · 1 needs you");
+        assert_eq!(summary(activity(2, 3)), "2 running · 3 need you");
         assert_eq!(
-            summary(activity(2, 1)),
-            "Orbyn Engineering: 2 running, 1 need you"
+            summary(Activity {
+                unread: 1,
+                ..activity(2, 1)
+            }),
+            "2 running · 1 needs you · 1 finished unseen"
         );
     }
 }

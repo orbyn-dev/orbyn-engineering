@@ -15,9 +15,9 @@ mod macos;
 #[cfg_attr(not(test), allow(dead_code))]
 mod modifier_gesture;
 mod pending;
-mod settings;
+pub(crate) mod settings;
 mod setup;
-mod shortcut;
+pub(crate) mod shortcut;
 mod state;
 #[cfg(not(target_os = "macos"))]
 mod stub;
@@ -45,6 +45,7 @@ pub use commands::{
     snapshot_take,
 };
 pub use settings::Settings;
+pub(crate) use settings::{Chord, ShortcutKind};
 pub use state::SnapShotState;
 
 use std::sync::atomic::{AtomicBool, Ordering};
