@@ -88,7 +88,7 @@ it("hunk-actions: a hunk's header offers Revert hunk and Copy hunk and its added
     const removed = patch.querySelector(".l.del")!;
     expect(within(removed as HTMLElement).queryByRole("button", { name: "Edit this line" })).toBeNull();
     await user.click(copyHunk);
-    expect(writeText).toHaveBeenCalledWith(HUNK);
+    expect(writeText).toHaveBeenCalledWith(HUNK.trimEnd());
     await waitFor(() => expect(useUi.getState().toasts.at(-1)?.text).toBe("Hunk copied"));
   } finally {
     if (prevClipboard) Object.defineProperty(navigator, "clipboard", prevClipboard);

@@ -163,6 +163,7 @@ it("details-popover: opens from the header Details button with the default rows 
     "Local servers",
     "Limits",
     "Scripts",
+    "Engine",
     "Open in an outside editor",
   ]);
   expect(within(card).queryByText("Usage")).toBeNull();
