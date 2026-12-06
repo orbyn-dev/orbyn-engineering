@@ -61,20 +61,36 @@ describe("the Settings breadcrumb (K55)", () => {
     expect(window.location.hash).toBe("#/settings/appearance");
   });
 
-  it("keeps the back link, and no breadcrumb, on a sub-page in a narrow window", async () => {
+  it("swaps the breadcrumb for a back link on a sub-page at <= 599 px, and keeps the full breadcrumb at >= 600 px (including 640 px)", async () => {
     const original = globalThis.ResizeObserver;
-    class Narrow {
-      constructor(private readonly cb: ResizeObserverCallback) {}
-      observe() { this.cb([{ contentRect: { width: 600 } } as ResizeObserverEntry], this as unknown as ResizeObserver); }
-      disconnect() {}
-      unobserve() {}
-    }
-    vi.stubGlobal("ResizeObserver", Narrow);
+    const observeWidth = (width: number) => {
+      class Measured {
+        constructor(private readonly cb: ResizeObserverCallback) {}
+        observe() { this.cb([{ contentRect: { width } } as ResizeObserverEntry], this as unknown as ResizeObserver); }
+        disconnect() {}
+        unobserve() {}
+      }
+      vi.stubGlobal("ResizeObserver", Measured);
+    };
     try {
-      render(<SettingsPage section="appearance" sub="theme-editor" onClose={() => undefined} />);
-      const back = await screen.findByRole("link", { name: "Back to Appearance" });
-      expect(back).toHaveAttribute("href", "#/settings/appearance");
-      expect(screen.queryByRole("navigation", { name: "Breadcrumb" })).toBeNull();
+      for (const width of [375, 599]) {
+        observeWidth(width);
+        const { unmount } = render(<SettingsPage section="appearance" sub="theme-editor" onClose={() => undefined} />);
+        const back = await screen.findByRole("link", { name: "Back to Appearance" });
+        expect(back).toHaveAttribute("href", "#/settings/appearance");
+        expect(screen.queryByRole("navigation", { name: "Breadcrumb" })).toBeNull();
+        unmount();
+      }
+      for (const width of [600, 640]) {
+        observeWidth(width);
+        const { unmount } = render(<SettingsPage section="appearance" sub="theme-editor" onClose={() => undefined} />);
+        const nav = await screen.findByRole("navigation", { name: "Breadcrumb" });
+        expect(within(nav).getByRole("link", { name: "Settings" })).toHaveAttribute("href", "#/settings/general");
+        expect(within(nav).getByRole("link", { name: "Appearance" })).toHaveAttribute("href", "#/settings/appearance");
+        expect(within(nav).getByText("Theme editor")).toHaveAttribute("aria-current", "page");
+        expect(screen.queryByRole("link", { name: /^Back to/ })).toBeNull();
+        unmount();
+      }
     } finally {
       vi.stubGlobal("ResizeObserver", original);
     }

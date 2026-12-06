@@ -276,10 +276,24 @@ describe("redact-settings-narrow", () => {
     expect(shell).toMatch(/\.settings-page\s*\{[^}]*grid-template-columns: minmax\(0, 1fr\);[^}]*grid-template-rows: auto minmax\(0, 1fr\);/);
     expect(shell).toMatch(/\.settings-group\s*\{\s*display: none;/);
     expect(shell).toMatch(/\.settings-nav\s*\{[^}]*flex-direction: row;[^}]*overflow-x: auto;/);
+    expect(shell).toMatch(/\.settings-head\s*\{\s*padding: 12px 16px 4px;/);
+    expect(shell).toMatch(/\.settings-body\s*\{\s*padding: 6px 16px 32px;/);
 
     const secrets = stylesheet("src/features/settings/secrets/Secrets.css");
     expect(secrets).toMatch(
       /\.settings-page \.setting-line-desc:has\(\+ \.setting-line-control input\[role="switch"\]\)\s*\{[^}]*overflow: hidden;\s*text-overflow: ellipsis;\s*white-space: nowrap;\s*max-width: 100%;/s,
     );
+  });
+
+  it("keeps the desktop sidebar at 600 px and 640 px and aligns the compact header at 599 px", () => {
+    setViewportWidth(600);
+    expect(window.matchMedia("(max-width: 599px)").matches).toBe(false);
+    setViewportWidth(640);
+    expect(window.matchMedia("(max-width: 599px)").matches).toBe(false);
+    setViewportWidth(599);
+    expect(window.matchMedia("(max-width: 599px)").matches).toBe(true);
+    const design = stylesheet("src/features/settings/settingsDesign.css");
+    const narrowCrumbs = narrowBlock(design, "@media (max-width: 599px)", ".settings-crumbs");
+    expect(narrowCrumbs).toMatch(/\.settings-crumbs\s*\{\s*padding: 12px 16px 0;/);
   });
 });
