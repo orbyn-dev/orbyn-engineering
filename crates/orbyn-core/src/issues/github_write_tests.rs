@@ -12,6 +12,8 @@ use std::sync::{Arc, Mutex};
 type Calls = Arc<Mutex<Vec<(Vec<String>, Option<String>)>>>;
 /// One scripted `gh` call: its arguments and, when it reads one, the JSON body it sent.
 type GhAnswer = Arc<dyn Fn(Forge, &Path, &[&str], Option<&str>) -> Result<String> + Send + Sync>;
+/// One named failure-or-truncation reply factory for a scripted `gh` write case.
+type ReplyCase = (&'static str, fn() -> Result<String>);
 
 fn calls() -> Calls {
     Arc::new(Mutex::new(Vec::new()))
@@ -137,8 +139,14 @@ async fn a_create_sends_the_persons_text_as_json_values_and_answers_the_new_issu
 
 #[tokio::test]
 async fn a_create_that_gets_no_answer_says_the_issue_was_possibly_created() {
+    let calls = calls();
+    let record = calls.clone();
     let fixture = Arc::new(
-        |_forge: Forge, _cwd: &Path, _args: &[&str], _input: Option<&str>| -> Result<String> {
+        move |_forge: Forge, _cwd: &Path, args: &[&str], input: Option<&str>| -> Result<String> {
+            record
+                .lock()
+                .unwrap()
+                .push((strings(args), input.map(str::to_owned)));
             Err(CoreError::Git("gh did not finish in time.".into()))
         },
     );
@@ -153,7 +161,7 @@ async fn a_create_that_gets_no_answer_says_the_issue_was_possibly_created() {
     })
     .await
     .unwrap_err();
-    match error {
+    match &error {
         CoreError::TrackerUnavailable(message) => {
             assert!(
                 message.contains("possibly created"),
@@ -165,6 +173,95 @@ async fn a_create_that_gets_no_answer_says_the_issue_was_possibly_created() {
             );
         }
         other => panic!("a create with no answer is tracker_unavailable, got {other:?}"),
+    }
+    assert_eq!((error.status(), error.code()), (502, "tracker_unavailable"));
+    assert_eq!(seen(&calls).len(), 1, "a timed-out create never retries");
+}
+
+#[tokio::test]
+async fn a_create_with_a_dropped_connection_or_truncated_reply_fails_safely_and_never_retries() {
+    type ReplyCase = (&'static str, fn() -> Result<String>, &'static str);
+    const POSSIBLY_CREATED: &str = "GitHub did not answer, so the issue was possibly created. Re-read the list before writing it again.";
+    let cases: [ReplyCase; 4] = [
+        (
+            "eof",
+            || {
+                Err(CoreError::Git(
+                    "Post \"https://api.github.com/repos/acme/app/issues\": unexpected EOF secret-detail"
+                        .into(),
+                ))
+            },
+            POSSIBLY_CREATED,
+        ),
+        (
+            "reset",
+            || {
+                Err(CoreError::Git(
+                    "read tcp 127.0.0.1:1234: connection reset by peer secret-detail".into(),
+                ))
+            },
+            POSSIBLY_CREATED,
+        ),
+        (
+            "io_eof",
+            || {
+                Err(CoreError::Io(std::io::Error::new(
+                    std::io::ErrorKind::UnexpectedEof,
+                    "secret-detail",
+                )))
+            },
+            POSSIBLY_CREATED,
+        ),
+        (
+            "truncated_json",
+            || Ok("{\"number\":".to_owned()),
+            "GitHub answered something unreadable.",
+        ),
+    ];
+    let new = NewIssue {
+        title: "T",
+        body: "",
+        labels: &[],
+        assignees: &[],
+    };
+    for (kind, answer, expected) in cases {
+        let calls = calls();
+        let record = calls.clone();
+        let fixture = Arc::new(
+            move |_forge: Forge,
+                  _cwd: &Path,
+                  args: &[&str],
+                  input: Option<&str>|
+                  -> Result<String> {
+                record
+                    .lock()
+                    .unwrap()
+                    .push((strings(args), input.map(str::to_owned)));
+                answer()
+            },
+        );
+        let error =
+            with_crew_input_fixture(fixture, async { github().create("acme/app", &new).await })
+                .await
+                .map(|_| ())
+                .unwrap_err();
+        assert!(
+            matches!(
+                &error,
+                CoreError::TrackerUnavailable(m) if m == expected
+            ),
+            "{kind}: {error:?}"
+        );
+        assert_eq!((error.status(), error.code()), (502, "tracker_unavailable"));
+        let msg = error.public_message();
+        assert!(
+            !msg.contains("secret-detail")
+                && !msg.contains("EOF")
+                && !msg.contains("reset")
+                && !msg.contains("number"),
+            "{kind}: {msg}"
+        );
+        assert_eq!(seen(&calls).len(), 1, "{kind}: one gh call only");
     }
 }
 
@@ -1408,4 +1505,105 @@ async fn candidates_say_when_there_were_more_than_the_two_hundred_kept() {
         found.truncated,
         "a full last page may have more, so a missing name is not proof of ineligibility"
     );
+}
+
+#[tokio::test]
+async fn comment_react_update_and_set_state_timeout_and_drop_without_retrying() {
+    let cases: [ReplyCase; 4] = [
+        ("timeout", || {
+            Err(CoreError::Git(
+                "gh did not finish in time. secret-detail".into(),
+            ))
+        }),
+        ("eof", || {
+            Err(CoreError::Git(
+                "Post \"https://api.github.com/graphql\": unexpected EOF secret-detail".into(),
+            ))
+        }),
+        ("reset", || {
+            Err(CoreError::Git(
+                "read tcp: connection reset by peer secret-detail".into(),
+            ))
+        }),
+        ("io_eof", || {
+            Err(CoreError::Io(std::io::Error::new(
+                std::io::ErrorKind::UnexpectedEof,
+                "secret-detail",
+            )))
+        }),
+    ];
+    let edit = IssueEdit {
+        title: Some("New title"),
+        body: None,
+        labels: None,
+        assignees: None,
+    };
+    for (kind, answer) in cases {
+        for op in ["comment", "react", "update", "set_state"] {
+            let calls = calls();
+            let record = calls.clone();
+            let fixture = Arc::new(
+                move |_forge: Forge,
+                      _cwd: &Path,
+                      args: &[&str],
+                      input: Option<&str>|
+                      -> Result<String> {
+                    let args = strings(args);
+                    record
+                        .lock()
+                        .unwrap()
+                        .push((args.clone(), input.map(str::to_owned)));
+                    if args.iter().any(|arg| arg.contains("OrbynIssueNode")) {
+                        return Ok(
+                            json!({ "data": { "repository": { "issue": { "id": "I_issue_7" } } } })
+                                .to_string(),
+                        );
+                    }
+                    answer()
+                },
+            );
+            let error = with_crew_input_fixture(fixture, async {
+                match op {
+                    "comment" => github()
+                        .comment("acme/app", "7", "Looks good.")
+                        .await
+                        .map(|_| ()),
+                    "react" => github()
+                        .react("acme/app", "7", None, IssueReaction::Heart, true)
+                        .await
+                        .map(|_| ()),
+                    "update" => github().update("acme/app", "7", &edit).await.map(|_| ()),
+                    "set_state" => github()
+                        .set_state("acme/app", "7", "Closed", None)
+                        .await
+                        .map(|_| ()),
+                    _ => unreachable!(),
+                }
+            })
+            .await
+            .unwrap_err();
+            assert!(
+                matches!(
+                    &error,
+                    CoreError::TrackerUnavailable(m)
+                        if m == "GitHub did not answer." && !m.contains("possibly created")
+                ),
+                "{kind} {op}: {error:?}"
+            );
+            assert_eq!((error.status(), error.code()), (502, "tracker_unavailable"));
+            let msg = error.public_message();
+            assert!(
+                !msg.contains("secret-detail")
+                    && !msg.contains("did not finish")
+                    && !msg.contains("connection reset"),
+                "{kind} {op}: {msg}"
+            );
+            let expected_calls = if op == "react" { 2 } else { 1 };
+            assert_eq!(
+                seen(&calls).len(),
+                expected_calls,
+                "{kind} {op}: one write call only"
+            );
+        }
+    }
 }

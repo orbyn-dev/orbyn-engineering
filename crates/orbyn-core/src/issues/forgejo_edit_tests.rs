@@ -7,6 +7,7 @@ use crate::issues::fake_http::{Reply, Seen, Server};
 use orbyn_contracts::IssueCloseReason;
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 /// The method and address of every write the server saw, edits included.
 fn written_requests(seen: &[Seen]) -> Vec<String> {
@@ -787,5 +788,65 @@ async fn a_refused_edit_maps_to_the_contract_error_and_never_its_raw_body() {
             !text.contains("raw-tracker-text") && !text.contains("secret-detail"),
             "{text}"
         );
+    }
+}
+
+#[tokio::test]
+async fn update_and_set_state_timeout_and_drop_without_retrying() {
+    let edit = IssueEdit {
+        title: Some("New title"),
+        body: None,
+        labels: None,
+        assignees: None,
+    };
+    for (kind, timeout, make_reply) in [
+        (
+            "timeout",
+            Duration::from_millis(200),
+            Reply::hang as fn() -> Reply,
+        ),
+        (
+            "drop_connection",
+            Duration::from_secs(5),
+            Reply::drop_connection as fn() -> Reply,
+        ),
+        (
+            "truncated_body",
+            Duration::from_secs(5),
+            Reply::truncated_body as fn() -> Reply,
+        ),
+    ] {
+        for op in ["update", "set_state"] {
+            let server = Server::start(move |_| make_reply()).await;
+            let forgejo = Forgejo::for_test(&server.base, super::tests::TOKEN, timeout);
+            let error = match op {
+                "update" => forgejo
+                    .update("grp/proj", "21", &edit)
+                    .await
+                    .map(|_| ())
+                    .unwrap_err(),
+                "set_state" => forgejo
+                    .set_state("grp/proj", "21", "Closed", None)
+                    .await
+                    .map(|_| ())
+                    .unwrap_err(),
+                _ => unreachable!(),
+            };
+            assert!(
+                matches!(
+                    &error,
+                    CoreError::TrackerUnavailable(m)
+                        if m == "Forgejo did not answer." && !m.contains("possibly created")
+                ),
+                "{kind} {op}: {error:?}"
+            );
+            assert_eq!((error.status(), error.code()), (502, "tracker_unavailable"));
+            assert!(!error.public_message().contains(super::tests::TOKEN));
+            assert_eq!(
+                written_requests(&server.seen()).len(),
+                1,
+                "{kind} {op}: one PATCH only"
+            );
+        }
     }
 }

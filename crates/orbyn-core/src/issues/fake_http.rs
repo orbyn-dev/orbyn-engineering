@@ -44,12 +44,20 @@ impl Seen {
     }
 }
 
+#[derive(Clone, Copy)]
+enum ReplyMode {
+    Normal,
+    Hang,
+    DropConnection,
+    TruncatedBody,
+}
+
 /// What the server answers.
 pub(crate) struct Reply {
     status: u16,
     headers: Vec<(String, String)>,
     body: Vec<u8>,
-    hang: bool,
+    mode: ReplyMode,
     with_length: bool,
 }
 
@@ -59,7 +67,7 @@ impl Reply {
             status,
             headers: Vec::new(),
             body,
-            hang: false,
+            mode: ReplyMode::Normal,
             with_length: true,
         }
     }
@@ -78,7 +86,21 @@ impl Reply {
 
     pub fn hang() -> Self {
         let mut reply = Self::raw(200, Vec::new());
-        reply.hang = true;
+        reply.mode = ReplyMode::Hang;
+        reply
+    }
+
+    /// Accepts and reads the request, then closes the socket without sending any HTTP response.
+    pub fn drop_connection() -> Self {
+        let mut reply = Self::raw(200, Vec::new());
+        reply.mode = ReplyMode::DropConnection;
+        reply
+    }
+
+    /// Sends HTTP 200 with a declared `content-length`, writes part of the body, then closes early.
+    pub fn truncated_body() -> Self {
+        let mut reply = Self::raw(200, br#"{"partial":"#.to_vec());
+        reply.mode = ReplyMode::TruncatedBody;
         reply
     }
 
@@ -157,9 +179,27 @@ impl Server {
                         .unwrap_or_else(PoisonError::into_inner)
                         .push(request.clone());
                     let reply = handler(&request);
-                    if reply.hang {
-                        tokio::time::sleep(Duration::from_secs(30)).await;
-                        return;
+                    match reply.mode {
+                        ReplyMode::Hang => {
+                            tokio::time::sleep(Duration::from_secs(30)).await;
+                            return;
+                        }
+                        ReplyMode::DropConnection => {
+                            let _ = stream.shutdown().await;
+                            return;
+                        }
+                        ReplyMode::TruncatedBody => {
+                            let declared = reply.body.len() + 64;
+                            let head = format!(
+                                "HTTP/1.1 {} X\r\nconnection: close\r\ncontent-length: {declared}\r\n\r\n",
+                                reply.status
+                            );
+                            let _ = stream.write_all(head.as_bytes()).await;
+                            let _ = stream.write_all(&reply.body).await;
+                            let _ = stream.shutdown().await;
+                            return;
+                        }
+                        ReplyMode::Normal => {}
                     }
                     let mut head = format!("HTTP/1.1 {} X\r\nconnection: close\r\n", reply.status);
                     for (name, value) in &reply.headers {

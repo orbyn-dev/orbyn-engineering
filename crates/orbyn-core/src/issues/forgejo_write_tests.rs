@@ -414,3 +414,125 @@ async fn a_create_the_tracker_never_answered_says_it_was_possibly_created() {
         "{error:?}"
     );
 }
+
+#[tokio::test]
+async fn a_create_timeout_and_dropped_connection_stay_possibly_created_and_never_retry() {
+    for (kind, timeout, make_reply) in [
+        (
+            "timeout",
+            Duration::from_millis(200),
+            Reply::hang as fn() -> Reply,
+        ),
+        (
+            "drop_connection",
+            Duration::from_secs(5),
+            Reply::drop_connection as fn() -> Reply,
+        ),
+        (
+            "truncated_body",
+            Duration::from_secs(5),
+            Reply::truncated_body as fn() -> Reply,
+        ),
+    ] {
+        let server = Server::start(move |req| {
+            if req.path().ends_with("/labels") {
+                return Reply::json(&json!([]));
+            }
+            make_reply()
+        })
+        .await;
+        let error = Forgejo::for_test(&server.base, TOKEN, timeout)
+            .create("o/r", &new_issue("T", "", &[], &[]))
+            .await
+            .map(|_| ())
+            .unwrap_err();
+        assert!(
+            matches!(
+                &error,
+                CoreError::TrackerUnavailable(m)
+                    if m == "Forgejo did not answer, so the issue was possibly created. Re-read the list before writing it again."
+            ),
+            "{kind}: {error:?}"
+        );
+        assert_eq!((error.status(), error.code()), (502, "tracker_unavailable"));
+        assert!(!error.public_message().contains(TOKEN));
+        assert_eq!(
+            written_requests(&server.seen()).len(),
+            1,
+            "{kind}: one POST only"
+        );
+    }
+}
+
+#[tokio::test]
+async fn comment_and_react_timeout_and_drop_without_retrying() {
+    for (kind, timeout, make_reply) in [
+        (
+            "timeout",
+            Duration::from_millis(200),
+            Reply::hang as fn() -> Reply,
+        ),
+        (
+            "drop_connection",
+            Duration::from_secs(5),
+            Reply::drop_connection as fn() -> Reply,
+        ),
+        (
+            "truncated_body",
+            Duration::from_secs(5),
+            Reply::truncated_body as fn() -> Reply,
+        ),
+    ] {
+        for op in ["comment", "react_add", "react_remove"] {
+            let server = Server::start(move |req| {
+                let path = req.path();
+                if path == "/api/v1/user" {
+                    return Reply::json(&json!({ "login": "ann" }));
+                }
+                if path.ends_with("/reactions") && req.line.starts_with("GET ") {
+                    return Reply::json(&if op == "react_remove" {
+                        json!([{ "content": "+1", "user": { "login": "ann" } }])
+                    } else {
+                        json!([])
+                    });
+                }
+                make_reply()
+            })
+            .await;
+            let forgejo = Forgejo::for_test(&server.base, TOKEN, timeout);
+            let error = match op {
+                "comment" => forgejo
+                    .comment("grp/proj", "21", "Looks good.")
+                    .await
+                    .map(|_| ())
+                    .unwrap_err(),
+                "react_add" => forgejo
+                    .react("grp/proj", "21", None, IssueReaction::ThumbsUp, true)
+                    .await
+                    .map(|_| ())
+                    .unwrap_err(),
+                "react_remove" => forgejo
+                    .react("grp/proj", "21", None, IssueReaction::ThumbsUp, false)
+                    .await
+                    .map(|_| ())
+                    .unwrap_err(),
+                _ => unreachable!(),
+            };
+            assert!(
+                matches!(
+                    &error,
+                    CoreError::TrackerUnavailable(m)
+                        if m == "Forgejo did not answer." && !m.contains("possibly created")
+                ),
+                "{kind} {op}: {error:?}"
+            );
+            assert_eq!((error.status(), error.code()), (502, "tracker_unavailable"));
+            assert!(!error.public_message().contains(TOKEN));
+            assert_eq!(
+                written_requests(&server.seen()).len(),
+                1,
+                "{kind} {op}: one write only"
+            );
+        }
+    }
+}
