@@ -2,7 +2,7 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { HOSTILE } from "../../runpage/fixture";
-import { emptyTaskArtifacts, taskArtifactDiff, taskArtifacts } from "./fixture";
+import { emptyTaskArtifacts, prunedTaskArtifacts, taskArtifactDiff, taskArtifacts } from "./fixture";
 import { TaskArtifacts } from "./TaskArtifacts";
 
 const answer = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
@@ -49,8 +49,10 @@ describe("the artifacts view", () => {
     expect(screen.getByTitle("The artifacts read carries the checks, the artifacts and the change, never the brief")).toBeInTheDocument();
     expect(screen.getByTitle("The artifacts read carries no findings")).toBeInTheDocument();
     expect(screen.getByTitle("The artifacts read carries no pull request")).toBeInTheDocument();
-    // The bytes and a pruned mark have no answer; the rules stay the design's own.
-    expect(screen.getByTitle(/Nothing records that an artifact’s bytes were pruned/)).toBeInTheDocument();
+    // The hash-only rule is shown without a Planned chip, and the unpruned artifact has no pruned notice.
+    expect(view).toHaveTextContent("An artifact keeps its hash only; its bytes are not served.");
+    expect(screen.queryByTitle(/Nothing records that an artifact’s bytes were pruned/)).toBeNull();
+    expect(view).not.toHaveTextContent("Pruned after 30 days (not stored on this device)");
     expect(view).toHaveTextContent("Rules for every artifact");
     expect(view).toHaveTextContent("Pinned to a commit.");
     // With no head served, nothing is claimed stale: the Rules card says the head was not read.
@@ -175,6 +177,67 @@ describe("the artifacts view", () => {
     expect(done.container.querySelector("img, script")).toBeNull();
     expect(done.container.innerHTML).not.toContain("<img src=x");
     expect(done.container).toHaveTextContent(HOSTILE);
+  });
+
+  it("renders neutral muted retention metadata for pruned artifacts (retention and manual), shows 'No artifact captured' when none named, and escapes hostile values", async () => {
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(answer(prunedTaskArtifacts("retention", "2026-10-28T12:00:00Z")))));
+    const retention = render(<TaskArtifacts id="task-redirect" onBack={() => undefined} />);
+    const notice = await screen.findByText("Pruned after 30 days (not stored on this device)");
+    expect(notice).toHaveClass("fv-muted", "fv-artifact-pruned");
+    expect(notice).toHaveAttribute("title", "Pruned 2026-10-28T12:00:00Z (retention)");
+    expect(notice.className).not.toMatch(/warn|stale|alert|danger/i);
+    expect(retention.container).toHaveTextContent("log · pnpm-test-auth.log");
+    expect(retention.container).toHaveTextContent("sha256:7e1c4b94a");
+    expect(screen.queryByRole("alert")).toBeNull();
+    retention.unmount();
+
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(answer(prunedTaskArtifacts("manual", "2026-11-01T09:15:00Z")))));
+    const manual = render(<TaskArtifacts id="task-redirect" onBack={() => undefined} />);
+    const manualNotice = await screen.findByText("Pruned after 30 days (not stored on this device)");
+    expect(manualNotice).toHaveClass("fv-muted", "fv-artifact-pruned");
+    expect(manualNotice).toHaveAttribute("title", "Pruned 2026-11-01T09:15:00Z (manual)");
+    manual.unmount();
+
+    const noneNamed = taskArtifacts({
+      checks: [
+        { id: "check-1", kind: "test", task: "task-redirect", outcome: "pass", exit_code: 0, duration_ms: 4000, commit: "a41c9e2c0ffee0123456789abcdef0123456789a", artifacts: [] },
+      ],
+    });
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(answer(noneNamed))));
+    const emptyArtifacts = render(<TaskArtifacts id="task-redirect" onBack={() => undefined} />);
+    await screen.findByText("Check 1 of 1");
+    expect(emptyArtifacts.container).toHaveTextContent("No artifact captured");
+    expect(emptyArtifacts.container).not.toHaveTextContent("No check named an artifact.");
+    emptyArtifacts.unmount();
+
+    const hostilePruned = taskArtifacts({
+      checks: [
+        {
+          id: "check-1",
+          kind: "command",
+          task: "task-redirect",
+          outcome: "fail",
+          duration_ms: 10,
+          commit: "a41c9e2",
+          artifacts: [
+            {
+              kind: "log",
+              name: HOSTILE,
+              hash: "sha256:deadbeef",
+              pruned_at: HOSTILE,
+              pruned_reason: "manual",
+            },
+          ],
+        },
+      ],
+    });
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(answer(hostilePruned))));
+    const hostile = render(<TaskArtifacts id="task-redirect" onBack={() => undefined} />);
+    const hostileNotice = await screen.findByText("Pruned after 30 days (not stored on this device)");
+    expect(hostileNotice).toHaveAttribute("title", `Pruned ${HOSTILE} (manual)`);
+    expect(hostile.container.querySelector("img, script")).toBeNull();
+    expect(hostile.container.querySelector(".fv-artifacts li > span")!.innerHTML).not.toContain("<img src=x");
+    expect(hostile.container).toHaveTextContent(HOSTILE);
   });
 
   it("goes back to the task", async () => {

@@ -15,6 +15,7 @@ mod catalog;
 mod changes;
 mod checkpoints;
 mod crew;
+mod crew_artifact_prunes;
 mod crew_autonomy;
 mod crew_autonomy_person;
 #[cfg(test)]
