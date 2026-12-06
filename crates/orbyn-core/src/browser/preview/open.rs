@@ -188,6 +188,7 @@ impl Core {
                 crashed: false,
                 file_chooser: None,
                 downloads: Vec::new(),
+                console: Vec::new(),
                 load: super::load::IDLE.to_owned(),
                 load_error: None,
             }),

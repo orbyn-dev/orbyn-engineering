@@ -23,6 +23,7 @@
     ["DELETE","/api/threads/{id}","local"],
     ["DELETE","/api/threads/{id}/mcp-app-context","local"],
     ["DELETE","/api/threads/{id}/previews/{tab}","local"],
+    ["DELETE","/api/threads/{id}/previews/{tab}/console","local"],
     ["DELETE","/api/threads/{id}/previews/{tab}/recording","local"],
     ["DELETE","/api/threads/{id}/pulls/{number}","local"],
     ["DELETE","/api/threads/{id}/pulls/{number}/watch","local"],

@@ -240,17 +240,28 @@ pub struct BrowserSession {
     _stderr: Option<BrowserStderr>,
 }
 
-/// The events a preview's bridge reads: a file chooser and a download's progress.
-const KEPT_EVENTS: [&str; 3] = [
+/// The events a preview's bridge reads: file chooser, downloads and console logs.
+const KEPT_EVENTS: [&str; 6] = [
     "Page.fileChooserOpened",
     "Browser.downloadWillBegin",
     "Browser.downloadProgress",
+    "Runtime.consoleAPICalled",
+    "Runtime.exceptionThrown",
+    "Log.entryAdded",
 ];
 /// Bounds the kept events; progress of one download only keeps its latest.
 const MAX_KEPT: usize = 256;
 
 /// Keeps one bridge event. A download's progress replaces its earlier progress, so a
-/// large file cannot fill the list, and past the bound the oldest goes.
+/// large file cannot fill the list, and past the bound the oldest console event goes
+/// first so a console flood cannot evict pending file-chooser or download events.
+fn is_console_event(event: &Value) -> bool {
+    matches!(
+        event.get("method").and_then(Value::as_str),
+        Some("Runtime.consoleAPICalled" | "Runtime.exceptionThrown" | "Log.entryAdded")
+    )
+}
+
 fn keep_event(kept: &mut Vec<Value>, event: Value) {
     let method = event.get("method").and_then(Value::as_str).unwrap_or("");
     if !KEPT_EVENTS.contains(&method) {
@@ -264,7 +275,8 @@ fn keep_event(kept: &mut Vec<Value>, event: Value) {
         });
     }
     if kept.len() >= MAX_KEPT {
-        kept.remove(0);
+        let evict = kept.iter().position(is_console_event).unwrap_or(0);
+        kept.remove(evict);
     }
     kept.push(event);
 }
@@ -1337,6 +1349,40 @@ mod tests {
             keep_event(&mut kept, json!({ "method": "Page.fileChooserOpened" }));
         }
         assert_eq!(kept.len(), MAX_KEPT);
+        keep_event(
+            &mut kept,
+            json!({ "method": "Runtime.consoleAPICalled", "params": { "type": "error" } }),
+        );
+        assert_eq!(kept.last().unwrap()["method"], "Runtime.consoleAPICalled");
+    }
+
+    #[test]
+    fn console_flood_preserves_pending_chooser_and_download_events() {
+        let mut kept = Vec::new();
+        keep_event(
+            &mut kept,
+            json!({ "method": "Page.fileChooserOpened", "params": { "backendNodeId": 7 } }),
+        );
+        keep_event(
+            &mut kept,
+            json!({ "method": "Browser.downloadWillBegin", "params": { "guid": "d1" } }),
+        );
+        for index in 0..(MAX_KEPT * 2) {
+            keep_event(
+                &mut kept,
+                json!({
+                    "method": "Runtime.consoleAPICalled",
+                    "params": { "type": "log", "args": [{ "type": "number", "value": index }] }
+                }),
+            );
+        }
+        assert_eq!(kept.len(), MAX_KEPT);
+        assert_eq!(kept[0]["method"], "Page.fileChooserOpened");
+        assert_eq!(kept[1]["method"], "Browser.downloadWillBegin");
+        assert_eq!(
+            kept.last().unwrap().pointer("/params/args/0/value"),
+            Some(&json!(MAX_KEPT * 2 - 1))
+        );
     }
 
     #[test]

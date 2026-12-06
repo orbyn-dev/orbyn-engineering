@@ -64,6 +64,10 @@ pub fn routes() -> Router<AppState> {
             "/api/threads/{id}/previews/{tab}/recording",
             post(start_recording).delete(stop_recording),
         )
+        .route(
+            "/api/threads/{id}/previews/{tab}/console",
+            delete(clear_console),
+        )
         .route("/ws/preview/{id}/{tab}", get(stream))
         .route("/ws/preview/{id}/{tab}/pointer", get(pointers))
         .route("/api/threads/{id}/servers", get(servers))
@@ -366,6 +370,15 @@ pub async fn close(
     Path((id, tab)): Path<(String, String)>,
 ) -> ApiResult<StatusCode> {
     state.core.previews.close(&id, &tab)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+pub async fn clear_console(
+    State(state): State<AppState>,
+    Path((id, tab)): Path<(String, String)>,
+) -> ApiResult<StatusCode> {
+    state.core.store.thread(&id)?;
+    state.core.previews.clear_console(&id, &tab)?;
     Ok(StatusCode::NO_CONTENT)
 }
 

@@ -97,6 +97,7 @@ async fn refresh_metadata(tab: &Tab) {
     let icon = session.read_within(FAVICON, READ_TIMEOUT).await;
     let state = session.read_within(LOAD_STATE, READ_TIMEOUT).await;
     let loading = session.main_frame_loading();
+    preview_bridge::settle(&tab.bridge, &mut session, &tab.files).await;
     let destination_known = history.is_ok();
     if let Ok(history) = history {
         tab.note_history(&history);
