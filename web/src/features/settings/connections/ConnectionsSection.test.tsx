@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createEngineHostMock } from "../../../../mock/engineHost";
 import { App } from "../../../app/App";
 import type { EngineStatus } from "../../../api/types";
+import type { EngineCapabilities } from "../../../generated/EngineCapabilities";
 import { parseRoute, SETTINGS_SECTIONS } from "../../../product/state/route";
 import { useConnection, watchConnection } from "../../../product/state/connection";
 import { useWorkspace } from "../../../product/state/workspace";
@@ -16,26 +17,38 @@ import ConnectionsPreview from "./ConnectionsPreview";
 import { ConnectionsSection } from "./ConnectionsSection";
 import { connectionsPreviewRoute } from "./previews";
 
-const makeEngine = (patch: Partial<EngineStatus>): EngineStatus =>
-  ({
-    id: "claude",
-    name: "Claude Code",
-    tier: "native",
-    capabilities: { managed: true, approvals: true, threads: true },
-    installed: true,
-    path: "/opt/homebrew/bin/claude",
-    version: "2.1.318",
-    auth: "logged_in",
-    installer: "homebrew",
-    latest: null,
-    support: "tested",
-    update_command: null,
-    manual_hint: null,
-    sign_in_command: null,
-    updating: false,
-    problem: null,
-    ...patch,
-  }) as unknown as EngineStatus;
+const TEST_CAPABILITIES: EngineCapabilities = {
+  streaming: true,
+  approvals: true,
+  resume: true,
+  mcp: true,
+  sandbox: true,
+  managed: true,
+  skill_delivery: [],
+  goal_control: false,
+  decline_feedback: false,
+  permission_modes: ["supervised"],
+};
+
+const makeEngine = (patch: Partial<EngineStatus>): EngineStatus => ({
+  id: "claude",
+  name: "Claude Code",
+  tier: "native",
+  capabilities: TEST_CAPABILITIES,
+  installed: true,
+  path: "/opt/homebrew/bin/claude",
+  version: "2.1.318",
+  auth: "logged_in",
+  installer: "homebrew",
+  latest: null,
+  support: "tested",
+  update_command: null,
+  manual_hint: null,
+  sign_in_command: null,
+  updating: false,
+  problem: null,
+  ...patch,
+});
 
 beforeEach(() => {
   installMockFetch();

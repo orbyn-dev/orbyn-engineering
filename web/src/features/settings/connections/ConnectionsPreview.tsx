@@ -1,8 +1,22 @@
 import type { EngineStatus } from "../../../api/types";
+import type { EngineCapabilities } from "../../../generated/EngineCapabilities";
 import type { HostRow } from "../../enginehost";
 import { ConnectionsView } from "./ConnectionsSection";
 import type { ConnectionPreviewFrame } from "./previewNames";
 import "./connections.css";
+
+const SAMPLE_CAPABILITIES: EngineCapabilities = {
+  streaming: true,
+  approvals: true,
+  resume: true,
+  mcp: true,
+  sandbox: true,
+  managed: true,
+  skill_delivery: [],
+  goal_control: false,
+  decline_feedback: false,
+  permission_modes: ["supervised"],
+};
 
 const SAMPLE_HOSTS: HostRow[] = [
   {
@@ -36,14 +50,14 @@ const SAMPLE_ENGINES: EngineStatus[] = [
     id: "claude",
     name: "Claude Code",
     tier: "native",
-    capabilities: { managed: true, approvals: true, threads: true } as EngineStatus["capabilities"],
+    capabilities: SAMPLE_CAPABILITIES,
     installed: true,
     path: "/opt/homebrew/bin/claude",
     version: "2.1.318",
     auth: "logged_in",
-    installer: "homebrew" as EngineStatus["installer"],
+    installer: "homebrew",
     latest: null,
-    support: "tested" as EngineStatus["support"],
+    support: "tested",
     update_command: null,
     manual_hint: null,
     sign_in_command: null,
@@ -54,14 +68,14 @@ const SAMPLE_ENGINES: EngineStatus[] = [
     id: "goose",
     name: "Goose",
     tier: "acp",
-    capabilities: { managed: true, approvals: true, threads: true } as EngineStatus["capabilities"],
+    capabilities: SAMPLE_CAPABILITIES,
     installed: true,
     path: "/opt/homebrew/bin/goose",
     version: "1.4.0",
     auth: "logged_out",
-    installer: "homebrew" as EngineStatus["installer"],
+    installer: "homebrew",
     latest: null,
-    support: "tested" as EngineStatus["support"],
+    support: "tested",
     update_command: null,
     manual_hint: null,
     sign_in_command: null,
@@ -72,14 +86,14 @@ const SAMPLE_ENGINES: EngineStatus[] = [
     id: "codex",
     name: "Codex",
     tier: "native",
-    capabilities: { managed: false, approvals: false, threads: false } as EngineStatus["capabilities"],
+    capabilities: { ...SAMPLE_CAPABILITIES, managed: false, approvals: false },
     installed: false,
     path: null,
     version: null,
     auth: "unknown",
-    installer: "unknown" as EngineStatus["installer"],
+    installer: "unknown",
     latest: null,
-    support: "tested" as EngineStatus["support"],
+    support: "tested",
     update_command: null,
     manual_hint: null,
     sign_in_command: null,
@@ -115,7 +129,7 @@ export default function ConnectionsPreview({ frame }: { frame: ConnectionPreview
           remote={false}
           hosts={SAMPLE_HOSTS}
           engines={SAMPLE_ENGINES}
-          accountSync={{ kind: "online", waiting: 0, last_synced: null }}
+          accountSync={{ kind: "online", waiting: 0, not_synced: 0, conflicts: 0 }}
           initialView={frame === "conn-compare" ? "compare" : "defs"}
           onCheckConnection={noop}
           onRetryService={noop}
