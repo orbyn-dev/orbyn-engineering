@@ -1,6 +1,6 @@
 import { create } from "zustand";
 
-export type CrewPanelView = "background" | "merge-queue";
+export type CrewPanelView = "background" | "merge-queue" | "dashboard" | "capacity" | "coverage";
 
 interface CrewPanelFocus {
   /** Which view the "+" launcher asked the Crew side-panel tab to open on: read once, then cleared. */

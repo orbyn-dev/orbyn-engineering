@@ -1,7 +1,11 @@
-import { useEffect, useId, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useId, useState, type KeyboardEvent } from "react";
 import { navigate } from "../../../../product/state/route";
 import { Empty, ErrorState, Loading } from "../../../../product/ui/states";
 import { Button } from "../../../../ui/controls";
+import { CompactCapacity } from "../../capacity/live/CompactCapacity";
+import { CompactCoverage } from "../../capacity/live/CompactCoverage";
+import type { Period } from "../../dashboard/contract";
+import { LiveDashboard } from "../../dashboard/LiveDashboard";
 import { MergeQueueView } from "../review/MergeQueueView";
 import { useRepo } from "./AutonomyAreas";
 import { BackgroundCards } from "./Background";
@@ -15,18 +19,28 @@ import "./autopilot.css";
 const PANEL_VIEWS: readonly { id: CrewPanelView; label: string }[] = [
   { id: "background", label: "Background" },
   { id: "merge-queue", label: "Merge queue" },
+  { id: "dashboard", label: "Dashboard" },
+  { id: "capacity", label: "Capacity" },
+  { id: "coverage", label: "Coverage" },
 ];
 
 /**
- * The Crew tab in the side panel (Crew Designs `background-narrow-panel` & `mergequeue-narrow-panel`): its own header,
- * the Crew views (`Background` and `Merge queue`), and the active view's cards. Read-only: Open in Crew and a card only
- * navigate; a card of a watch also asks the Background tab for that watch, as a Needs you row does.
+ * The Crew tab in the side panel (Crew Designs `background-narrow-panel`, `mergequeue-narrow-panel`, `dash-narrow-panel`,
+ * `capacity-narrow-panel`, and `capacity-coverage-narrow-panel`): its own header, the Crew views (`Background`,
+ * `Merge queue`, `Dashboard`, `Capacity`, and `Coverage`), and the active view's compact cards. Read-only: Open in
+ * Crew and cards only navigate; a Background watch card also asks the Background tab for that watch.
  */
 export function CrewPanelTab() {
   const repo = useRepo();
   const baseId = useId();
   const [view, setView] = useState<CrewPanelView>(() => useCrewPanelFocus.getState().view ?? "background");
+  const [dashChoice, setDashChoice] = useState<{ repo: string; days: Period } | null>(null);
+  const [capProject, setCapProject] = useState<string | null>(null);
   const asked = useCrewPanelFocus((state) => state.view);
+
+  const rememberDash = useCallback((chosenRepo: string, days: Period) => {
+    setDashChoice((prev) => (prev?.repo === chosenRepo && prev?.days === days ? prev : { repo: chosenRepo, days }));
+  }, []);
 
   useEffect(() => {
     if (asked === null) return;
@@ -35,6 +49,30 @@ export function CrewPanelTab() {
   }, [asked]);
 
   const openMergeQueueInCrew = () => navigate({ name: "crew", tab: "review", view: "merge-queue" });
+
+  const openInCrew = () => {
+    if (view === "background") {
+      navigate({ name: "crew", tab: "background" });
+    } else if (view === "merge-queue") {
+      openMergeQueueInCrew();
+    } else if (view === "dashboard") {
+      navigate({
+        name: "crew",
+        tab: "review",
+        view: "dashboard",
+        ...(dashChoice ? { repo: dashChoice.repo, days: dashChoice.days } : {}),
+      });
+    } else if (view === "capacity") {
+      navigate({ name: "crew", tab: "review" });
+    } else {
+      navigate({
+        name: "settings",
+        section: "crew",
+        crewPage: "coverage",
+        ...(capProject ? { repo: capProject } : {}),
+      });
+    }
+  };
 
   const onTabKey = (event: KeyboardEvent<HTMLElement>) => {
     const active = PANEL_VIEWS.findIndex((entry) => `${baseId}-tab-${entry.id}` === (document.activeElement as HTMLElement | null)?.id);
@@ -57,11 +95,7 @@ export function CrewPanelTab() {
       <div className="cx-phd2">
         <span className="cx-cwpv" style={{ marginLeft: 0 }}>Preview</span>
         <span className="cx-pha">
-          <Button
-            small
-            tone="quiet"
-            onClick={() => (view === "merge-queue" ? openMergeQueueInCrew() : navigate({ name: "crew", tab: "background" }))}
-          >
+          <Button small tone="quiet" onClick={openInCrew}>
             Open in Crew
           </Button>
         </span>
@@ -88,6 +122,18 @@ export function CrewPanelTab() {
       <div id={`${baseId}-panel`} role="tabpanel" aria-labelledby={`${baseId}-tab-${view}`}>
         {view === "merge-queue" ? (
           <MergeQueueView compact onOpenInCrew={openMergeQueueInCrew} />
+        ) : view === "dashboard" ? (
+          <LiveDashboard
+            compact
+            wanted={dashChoice?.repo}
+            wantedDays={dashChoice?.days}
+            onChoice={rememberDash}
+            onResolved={rememberDash}
+          />
+        ) : view === "capacity" ? (
+          <CompactCapacity initial={capProject ?? undefined} onProjectChange={setCapProject} />
+        ) : view === "coverage" ? (
+          <CompactCoverage initial={capProject ?? undefined} onProjectChange={setCapProject} />
         ) : repo === "loading" ? (
           <Loading label="Reading background crews" rows={4} />
         ) : repo === null ? (
