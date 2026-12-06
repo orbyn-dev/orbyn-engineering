@@ -10,9 +10,9 @@ import type { VcsStatus } from "../generated/VcsStatus";
 const q = encodeURIComponent;
 
 export const rpcWritesApi = {
-  /** Person. Creates a file or folder, moves or renames, or deletes a file or empty folder in the thread's own checkout. */
-  mutateFile: (threadId: string, action: ExplorerFileAction) =>
-    request<void>("POST", `/api/threads/${q(threadId)}/files/mutate`, action),
+  /** Person. Creates a file or folder, moves or renames, or deletes a file or empty folder in the thread's checkout (`repoId` absent is the primary repository). */
+  mutateFile: (threadId: string, action: ExplorerFileAction, repoId?: string) =>
+    request<void>("POST", `/api/threads/${q(threadId)}/files/mutate${repoId === undefined ? "" : `?repo_id=${q(repoId)}`}`, action),
   /** Person. Removes a linked worktree Orbyn made, by the opaque id of a fresh listing. Refused while the worktree holds changed, untracked or ignored files, or a thread; commits and branches are never touched. */
   removeWorktree: (projectId: string, worktreeId: string) =>
     request<void>("DELETE", `/api/projects/${q(projectId)}/worktrees/${q(worktreeId)}`),

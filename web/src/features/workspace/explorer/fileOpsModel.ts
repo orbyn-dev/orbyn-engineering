@@ -20,9 +20,9 @@ export type CreateKind = "file" | "folder";
 
 /**
  * A folder the person may change: a folder of the open thread's own checkout (its folder, or a subfolder of the
- * worktree it runs in), or the root of the repository its file tree is showing when that repository is the primary one.
- * The mutate route names paths relative to the thread's own folder and takes no repository, so another repository's
- * tree is not offered.
+ * worktree it runs in), or a folder of a multi-repository thread's chosen repository when that repository is trusted
+ * (and has a `readRepoId` when it is not the primary one). The mutate route is scoped to that repository's worktree
+ * (`?repo_id=` for non-primary repositories), so paths are relative to that repository's root.
  */
 export interface FolderPlace {
   kind: "worktree" | "checkout";
@@ -69,10 +69,19 @@ const checkoutPlace = (projectId: string, checkout: ThreadCheckout, levelPath: s
   checkout,
   levelPath,
   parentKey: levelPath === "" ? checkoutKey(checkout) : checkoutFolderKey(checkout, levelPath),
-  opFolder: joinPath(checkout.repoName, levelPath),
+  opFolder: levelPath,
   displayPath: diskPath(diskPath(cwd, checkout.repoName), levelPath),
   depth,
 });
+
+const checkoutWritable = (checkout: ThreadCheckout, thread: Thread): boolean =>
+  checkout.threadId === thread.id &&
+  checkout.trusted !== false &&
+  (checkout.primary || checkout.readRepoId !== undefined);
+
+/** The `repo_id` query parameter `mutateFile` sends for `place`: undefined for a worktree or primary checkout. */
+export const mutateRepoId = (place: FolderPlace): string | undefined =>
+  place.kind === "checkout" ? place.checkout?.readRepoId : undefined;
 
 const worktreePlace = (projectId: string, worktree: ExplorerWorktree, levelPath: string, cwd: string, depth: number, opFolder?: string, parentKey?: string): FolderPlace => ({
   kind: "worktree",
@@ -89,7 +98,7 @@ const worktreePlace = (projectId: string, worktree: ExplorerWorktree, levelPath:
 export function folderPlaceOf(row: Row, thread: Thread | null): FolderPlace | null {
   if (!thread || row.kind !== "dir" || row.path === undefined) return null;
   if (row.checkout) {
-    if (!row.checkout.primary) return null;
+    if (!checkoutWritable(row.checkout, thread)) return null;
     return checkoutPlace(row.projectId, row.checkout, row.path, thread.cwd, row.depth);
   }
   if (!row.worktree) return null;
@@ -109,8 +118,7 @@ export function worktreeRootPlace(row: Row, thread: Thread | null): FolderPlace 
 
 /** The root of the repository the open thread's explorer is showing, when the mutate route can reach it. */
 export function checkoutRootPlace(rows: readonly Row[], thread: Thread | null, checkout: ThreadCheckout | null): FolderPlace | null {
-  if (!thread || !checkout) return null;
-  if (!checkout.primary || checkout.threadId !== thread.id) return null;
+  if (!thread || !checkout || !checkoutWritable(checkout, thread)) return null;
   const root = rows.find((row) => row.kind === "repo" && row.checkout === checkout);
   if (!root) return null;
   return checkoutPlace(root.projectId, checkout, "", thread.cwd, root.depth);
@@ -136,7 +144,7 @@ export function filePlaceOf(row: Row, thread: Thread | null): FilePlace | null {
   const path = row.path;
   const folderPath = parentOf(path);
   if (row.checkout) {
-    if (!row.checkout.primary) return null;
+    if (!checkoutWritable(row.checkout, thread)) return null;
     return { row, folder: checkoutPlace(row.projectId, row.checkout, folderPath, thread.cwd, row.depth - 1), path, name: fileName(path) };
   }
   if (!row.worktree) return null;
@@ -150,6 +158,7 @@ export function parentPlaceOf(place: FolderPlace, thread: Thread | null): Folder
   if (!thread) return null;
   const parent = parentOf(place.levelPath);
   if (place.kind === "checkout" && place.checkout) {
+    if (!checkoutWritable(place.checkout, thread)) return null;
     return checkoutPlace(place.projectId, place.checkout, parent, thread.cwd, place.depth - 1);
   }
   if (!place.worktree) return null;
