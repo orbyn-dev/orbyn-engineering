@@ -122,10 +122,18 @@ async fn a_custom_diff_prefix_does_not_hide_a_staged_file() {
 async fn identical_hunks_repo(dir: &Path) {
     repo(dir).await;
     let lines: Vec<String> = (1..=40)
-        .map(|n| if n == 3 || n == 38 { "old".into() } else { format!("line {n}") })
+        .map(|n| {
+            if n == 3 || n == 38 {
+                "old".into()
+            } else {
+                format!("line {n}")
+            }
+        })
         .collect();
     std::fs::write(dir.join("a.txt"), lines.join("\n") + "\n").unwrap();
-    git(dir, &["commit", "-q", "-am", "old twice"]).await.unwrap();
+    git(dir, &["commit", "-q", "-am", "old twice"])
+        .await
+        .unwrap();
 }
 
 async fn stage_patch(dir: &Path, base: &str, edited: &str) {
@@ -141,11 +149,19 @@ async fn identical_replacements_in_distant_hunks_are_matched_by_base_position() 
         identical_hunks_repo(dir.path()).await;
         let base = std::fs::read_to_string(dir.path().join("a.txt")).unwrap();
         let both = base.replace("old\n", "new\n");
-        let mut only = base.clone().split('\n').map(String::from).collect::<Vec<_>>();
+        let mut only = base
+            .clone()
+            .split('\n')
+            .map(String::from)
+            .collect::<Vec<_>>();
         only[staged_line - 1] = "new".into();
         stage_patch(dir.path(), &both, &only.join("\n")).await;
         let files = diff(dir.path(), None).await.unwrap();
-        assert_eq!(staging(&files, "a.txt"), expected, "staged line {staged_line}");
+        assert_eq!(
+            staging(&files, "a.txt"),
+            expected,
+            "staged line {staged_line}"
+        );
     }
 }
 

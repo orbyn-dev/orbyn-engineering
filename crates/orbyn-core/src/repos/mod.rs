@@ -7,8 +7,8 @@ mod source;
 mod threads;
 
 pub use scope::in_repo;
-pub(crate) use scope::{asked_repo, repo_asked};
 pub(crate) use scope::trusted_worktrees;
+pub(crate) use scope::{asked_repo, repo_asked};
 
 use crate::app::Core;
 use crate::error::{CoreError, Result};

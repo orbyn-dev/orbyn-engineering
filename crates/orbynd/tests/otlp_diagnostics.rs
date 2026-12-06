@@ -57,8 +57,10 @@ async fn collector() -> (String, Seen) {
                 };
                 let _ = stream
                     .write_all(
-                        format!("HTTP/1.1 {status}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n")
-                            .as_bytes(),
+                        format!(
+                            "HTTP/1.1 {status}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+                        )
+                        .as_bytes(),
                     )
                     .await;
             });
@@ -187,7 +189,10 @@ async fn a_checked_traces_url_exports_request_spans_and_the_summary_matches() {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     assert_eq!(history["active"], true, "{history}");
-    assert!(info_spans >= 3, "spans at the collector: {info_spans}; {history}");
+    assert!(
+        info_spans >= 3,
+        "spans at the collector: {info_spans}; {history}"
+    );
     let signals: Vec<&str> = history["attempts"]
         .as_array()
         .unwrap()
