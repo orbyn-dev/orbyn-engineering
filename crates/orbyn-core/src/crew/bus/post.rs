@@ -384,7 +384,7 @@ impl Core {
             return Err(CoreError::TaskEnded);
         }
         if record.answered {
-            return Err(CoreError::Conflict(
+            return Err(CoreError::Stale(
                 "This question has already been answered.".into(),
             ));
         }

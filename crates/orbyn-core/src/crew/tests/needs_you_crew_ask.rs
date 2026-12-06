@@ -293,7 +293,7 @@ async fn validation_refuses_blank_overlong_secret_key_leak_finalized_and_repeat_
     // None of the refused attempts answered the question.
     assert_eq!(bus_question_items(items(&w), &task_id).len(), 1);
 
-    // Valid answer succeeds, and a second answer is refused as Conflict.
+    // Valid answer succeeds, and a second answer is refused as Stale (409).
     w.core
         .crew_answer_bus_question(&qid, "Proceed with Option A.", "user")
         .await
@@ -302,7 +302,7 @@ async fn validation_refuses_blank_overlong_secret_key_leak_finalized_and_repeat_
         w.core
             .crew_answer_bus_question(&qid, "Second answer.", "user")
             .await,
-        Err(CoreError::Conflict(_))
+        Err(CoreError::Stale(_))
     ));
 
     // Finalized task refuses new answers even for an unanswered question.

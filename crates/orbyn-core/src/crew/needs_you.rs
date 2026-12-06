@@ -563,6 +563,8 @@ impl Core {
             bus_question_tasks.insert(wait.task.id.clone());
             let kind = wire::NeedsYouKind::TaskNeedsPerson;
             let asked = wait.message.body.as_str();
+            let name =
+                self.needs_you_title(&person, &mut scrubs, &wait.task.id, &wait.task.crew_id)?;
             let scrub = match scrubs.entry(wait.task.crew_id.clone()) {
                 Entry::Occupied(entry) => entry.into_mut(),
                 Entry::Vacant(entry) => {
@@ -576,8 +578,6 @@ impl Core {
             } else {
                 (line(scrub.text(asked, REASON_MAX)), line(question))
             };
-            let name =
-                self.needs_you_title(&person, &mut scrubs, &wait.task.id, &wait.task.crew_id)?;
             let raw_role = wait
                 .member
                 .as_deref()
