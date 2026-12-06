@@ -13,23 +13,22 @@ it("answers a 404 from the list as no feature, with no error", async () => {
   await expect(profilesApi().list()).resolves.toBeNull();
 });
 
-it("reads the real answer, a bare array, and drops entries that are not profiles", async () => {
-  vi.stubGlobal("fetch", answer(200, [{ id: "builtin:careful", name: "Careful" }, "junk", { id: "01j0", name: "Mine" }]));
+it("reads the ProfileList shape, drops non-profile entries, and reads default_profile_id", async () => {
+  vi.stubGlobal("fetch", answer(200, { profiles: [{ id: "builtin:careful", name: "Careful" }, "junk", { id: "01j0", name: "Mine" }], limit: 50, default_profile_id: "01j0" }));
   const list = await profilesApi().list();
   expect(list?.profiles.map((one) => one.id)).toEqual(["builtin:careful", "01j0"]);
+  expect(list?.default_profile_id).toBe("01j0");
+  expect(list?.limit).toBe(50);
 });
 
-it("answers an empty bare array as an empty list, not as no feature", async () => {
-  vi.stubGlobal("fetch", answer(200, []));
+it("answers an empty profiles list as an empty list, not as no feature", async () => {
+  vi.stubGlobal("fetch", answer(200, { profiles: [], limit: 50 }));
   await expect(profilesApi().list()).resolves.toEqual({ profiles: [], limit: 50 });
 });
 
-it("answers the old wrapper shape as no feature", async () => {
-  vi.stubGlobal("fetch", answer(200, { profiles: [{ id: "builtin:careful" }], limit: 50 }));
+it("answers a bare array or non-list object as no feature", async () => {
+  vi.stubGlobal("fetch", answer(200, [{ id: "builtin:careful" }]));
   await expect(profilesApi().list()).resolves.toBeNull();
-});
-
-it("answers a body that is not a profile list as no feature", async () => {
   vi.stubGlobal("fetch", answer(200, { hello: "world" }));
   await expect(profilesApi().list()).resolves.toBeNull();
 });
@@ -39,8 +38,8 @@ it("lets any other failure through, so it is not mistaken for a missing feature"
   await expect(profilesApi().list()).rejects.toMatchObject({ code: "tool_failed" });
 });
 
-it("takes the limit of 50 from the client constant, since the answer carries none", async () => {
-  vi.stubGlobal("fetch", answer(200, [{ id: "builtin:careful", name: "Careful" }]));
+it("falls back to the limit of 50 if limit is omitted", async () => {
+  vi.stubGlobal("fetch", answer(200, { profiles: [{ id: "builtin:careful", name: "Careful" }] }));
   expect((await profilesApi().list())?.limit).toBe(50);
 });
 
@@ -89,11 +88,23 @@ it("sends each write to its route with the typed body, and the seen revision on 
   await profilesApi().remove("01j0");
   expect(sent(fetching).method).toBe("DELETE");
 
+  fetching = answer(200, { profiles: [], limit: 50, default_profile_id: "01j0" });
+  vi.stubGlobal("fetch", fetching);
+  await profilesApi().setDefault("01j0");
+  expect(sent(fetching)).toMatchObject({ method: "PUT", body: { profile_id: "01j0" } });
+  expect(sent(fetching).url).toMatch(/\/api\/profiles\/default$/);
+
   fetching = answer(200, { applied: {}, ignored: [], application: {} });
   vi.stubGlobal("fetch", fetching);
   await profilesApi().applyToThread("t 1", { profile_id: "01j0", seen_revision: 2, ack_grants: ["full_access"] });
   expect(sent(fetching)).toMatchObject({ method: "PUT", body: { profile_id: "01j0", seen_revision: 2, ack_grants: ["full_access"] } });
   expect(sent(fetching).url).toContain("/api/threads/t%201/profile");
+
+  fetching = answer(200, { profiles: [], limit: 50, default_profile_id: "01j0" });
+  vi.stubGlobal("fetch", fetching);
+  await profilesApi().setDefault("01j0");
+  expect(sent(fetching)).toMatchObject({ method: "PUT", body: { profile_id: "01j0" } });
+  expect(sent(fetching).url).toMatch(/\/api\/profiles\/default$/);
 
   fetching = answer(200, { applied: {}, ignored: [], application: {} });
   vi.stubGlobal("fetch", fetching);
@@ -103,6 +114,7 @@ it("sends each write to its route with the typed body, and the seen revision on 
 
 it("treats every write as Person-class and the reads and the check as not", () => {
   expect(sendsPersonKey("POST", "/api/profiles")).toBe(true);
+  expect(sendsPersonKey("PUT", "/api/profiles/default")).toBe(true);
   expect(sendsPersonKey("PUT", "/api/threads/t1/profile")).toBe(true);
   expect(sendsPersonKey("POST", "/api/profiles/check")).toBe(false);
   expect(sendsPersonKey("GET", "/api/profiles")).toBe(false);
@@ -123,5 +135,10 @@ it("invalidates kept profiles cache on create, update and remove", async () => {
   writeKept("profiles:0", { profiles: [], limit: 50 });
   vi.stubGlobal("fetch", answer(204, null));
   await profilesApi().remove("p1");
+  expect(readKept("profiles:0")).toBeUndefined();
+
+  writeKept("profiles:0", { profiles: [], limit: 50 });
+  vi.stubGlobal("fetch", answer(200, { profiles: [], limit: 50 }));
+  await profilesApi().setDefault(null);
   expect(readKept("profiles:0")).toBeUndefined();
 });

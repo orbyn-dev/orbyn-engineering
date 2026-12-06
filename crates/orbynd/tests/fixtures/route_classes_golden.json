@@ -582,6 +582,7 @@
     ["PUT","/api/engines/{id}/code-mode","person"],
     ["PUT","/api/library/env-sets/{id}/keys/{key}","person"],
     ["PUT","/api/preferences","person"],
+    ["PUT","/api/profiles/default","person"],
     ["PUT","/api/projects/{id}/preferences","person"],
     ["PUT","/api/settings","local"],
     ["PUT","/api/settings/engine-credentials/{engine}","person"],

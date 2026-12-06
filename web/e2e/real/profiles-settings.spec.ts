@@ -7,6 +7,7 @@ import { startProject, type Service } from "./service";
  * then removes it; the service's own list agrees after every step.
  */
 type Profile = { id: string; name: string; builtin: boolean };
+type ProfileList = { profiles: Profile[] };
 
 let service: Service;
 test.beforeAll(async () => {
@@ -16,7 +17,7 @@ test.afterAll(async () => {
   await service?.stop();
 });
 
-const saved = async () => (await service.api<Profile[]>("GET", "/api/profiles")).filter((one) => !one.builtin);
+const saved = async () => (await service.api<ProfileList>("GET", "/api/profiles")).profiles.filter((one) => !one.builtin);
 
 test("duplicate a built-in, rename the copy and delete it from the profiles list", async ({ page }) => {
   test.setTimeout(90_000);

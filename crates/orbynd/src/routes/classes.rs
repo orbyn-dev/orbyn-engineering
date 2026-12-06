@@ -262,6 +262,7 @@ pub const ENFORCED: &[(&str, &str)] = &[
     ("POST", "/api/threads/{id}/issue-links/remove"),
     // Execution profiles (docs/execution-profiles-and-library.md, Part 1).
     ("POST", "/api/profiles"),
+    ("PUT", "/api/profiles/default"),
     ("PATCH", "/api/profiles/{id}"),
     ("DELETE", "/api/profiles/{id}"),
     ("PUT", "/api/threads/{id}/profile"),
@@ -1285,6 +1286,11 @@ pub const PERSON: &[(&str, &str, &str)] = &[
         "POST",
         "/api/profiles",
         "the person saves an execution profile, which can name full access or Autopilot Full",
+    ),
+    (
+        "PUT",
+        "/api/profiles/default",
+        "sets or clears the default execution profile for new threads and crews",
     ),
     (
         "PATCH",

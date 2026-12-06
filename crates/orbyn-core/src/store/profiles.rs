@@ -3,10 +3,12 @@
 //! editing or deleting a profile never changes work that already used it. Every write adds its audit row first, in the
 //! same transaction, with ids, names and grant codes only.
 
+use std::collections::HashMap;
+
 use orbyn_contracts::{
     AutopilotMode, ModelSelection, PermissionMode, ProfileApplication, ProfileGrant, ProfileTier,
 };
-use rusqlite::{OptionalExtension, Transaction, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde_json::{Value, json};
 
 use super::threads::{has_active_run, notify};
@@ -16,6 +18,7 @@ use crate::util::{new_id, now};
 
 /// At most this many saved profiles (built-ins are not counted).
 pub const PROFILE_LIMIT: usize = 50;
+const DEFAULT_PROFILE_KEY: &str = "default_execution_profile_id";
 
 /// The four settings, a name and a description: what a create writes and what a change leaves behind.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -187,6 +190,30 @@ pub(super) fn forget_applications(tx: &Transaction<'_>, scope_ids: &[String]) ->
     Ok(())
 }
 
+/// Reads the last applied profile for one thread or crew, if any.
+pub(super) fn read_application(
+    conn: &Connection,
+    kind: &str,
+    scope_id: &str,
+) -> Result<Option<ProfileApplication>> {
+    Ok(conn
+        .query_row(
+            "SELECT profile_id, name_at_apply, revision_at_apply, customized, applied_at
+             FROM profile_applications WHERE scope_kind = ?1 AND scope_id = ?2",
+            params![kind, scope_id],
+            |row| {
+                Ok(ProfileApplication {
+                    profile_id: row.get(0)?,
+                    name: row.get(1)?,
+                    revision: u32::try_from(row.get::<_, i64>(2)?).unwrap_or(u32::MAX),
+                    customized: row.get(3)?,
+                    applied_at: row.get(4)?,
+                })
+            },
+        )
+        .optional()?)
+}
+
 impl Store {
     /// Saved profiles, oldest first. Built-ins are not here.
     pub fn execution_profiles(&self) -> Result<Vec<ProfileRow>> {
@@ -315,6 +342,7 @@ impl Store {
     }
 
     /// Deletes a profile. Application rows stay: the chip shows the stored name with "(removed)".
+    /// Clears `default_profile_id` when the deleted profile was the default.
     pub fn delete_execution_profile(&self, id: &str) -> Result<()> {
         self.commit(|tx, _| {
             let current = load(tx, id)?;
@@ -326,8 +354,93 @@ impl Store {
                 json!({ "id": id, "name": current.settings.name }),
             )?;
             tx.execute("DELETE FROM profiles WHERE id = ?1", [id])?;
+            tx.execute(
+                "DELETE FROM settings WHERE key = ?1 AND value = ?2",
+                params![DEFAULT_PROFILE_KEY, id],
+            )?;
             Ok(())
         })
+    }
+
+    /// Reads the durable default execution profile id, if one is set.
+    pub fn default_execution_profile_id(&self) -> Result<Option<String>> {
+        self.setting(DEFAULT_PROFILE_KEY)
+    }
+
+    /// Sets or clears the durable default execution profile id.
+    pub fn set_default_execution_profile(
+        &self,
+        id: Option<&str>,
+        builtin: bool,
+    ) -> Result<Option<String>> {
+        self.commit(|tx, _| match id {
+            Some(id) => {
+                if !builtin {
+                    let exists: bool = tx.query_row(
+                        "SELECT EXISTS (SELECT 1 FROM profiles WHERE id = ?1)",
+                        [id],
+                        |row| row.get(0),
+                    )?;
+                    if !exists {
+                        return Err(CoreError::NotFound("profile".into()));
+                    }
+                }
+                audit(
+                    tx,
+                    "profile.default_set",
+                    id,
+                    None,
+                    json!({ "profile_id": id }),
+                )?;
+                tx.execute(
+                    "INSERT INTO settings (key, value) VALUES (?1, ?2)
+                     ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+                    params![DEFAULT_PROFILE_KEY, id],
+                )?;
+                Ok(Some(id.to_owned()))
+            }
+            None => {
+                audit(tx, "profile.default_cleared", "default", None, json!({}))?;
+                tx.execute("DELETE FROM settings WHERE key = ?1", [DEFAULT_PROFILE_KEY])?;
+                Ok(None)
+            }
+        })
+    }
+
+    /// Count of active (non-archived) threads per `profile_id`.
+    pub fn active_thread_counts_by_profile(&self) -> Result<HashMap<String, u32>> {
+        let reader = self.reader();
+        let mut statement = reader.prepare(
+            "SELECT pa.profile_id, COUNT(*)
+             FROM profile_applications pa
+             JOIN threads t ON t.id = pa.scope_id
+             WHERE pa.scope_kind = 'thread' AND t.archived_at IS NULL
+             GROUP BY pa.profile_id",
+        )?;
+        let rows = statement.query_map([], |row| {
+            let id: String = row.get(0)?;
+            let count: i64 = row.get(1)?;
+            Ok((id, u32::try_from(count).unwrap_or(u32::MAX)))
+        })?;
+        let mut counts = HashMap::new();
+        for row in rows {
+            let (id, count) = row?;
+            counts.insert(id, count);
+        }
+        Ok(counts)
+    }
+
+    /// Count of active (non-archived) threads for a single `profile_id`.
+    pub fn active_thread_count_for_profile(&self, profile_id: &str) -> Result<u32> {
+        let count: i64 = self.reader().query_row(
+            "SELECT COUNT(*)
+             FROM profile_applications pa
+             JOIN threads t ON t.id = pa.scope_id
+             WHERE pa.scope_kind = 'thread' AND pa.profile_id = ?1 AND t.archived_at IS NULL",
+            [profile_id],
+            |row| row.get(0),
+        )?;
+        Ok(u32::try_from(count).unwrap_or(u32::MAX))
     }
 
     /// What a thread or crew last got, `None` when nothing was applied or it was cleared.
@@ -336,23 +449,7 @@ impl Store {
         kind: &str,
         scope_id: &str,
     ) -> Result<Option<ProfileApplication>> {
-        Ok(self
-            .reader()
-            .query_row(
-                "SELECT profile_id, name_at_apply, revision_at_apply, customized, applied_at
-                 FROM profile_applications WHERE scope_kind = ?1 AND scope_id = ?2",
-                params![kind, scope_id],
-                |row| {
-                    Ok(ProfileApplication {
-                        profile_id: row.get(0)?,
-                        name: row.get(1)?,
-                        revision: u32::try_from(row.get::<_, i64>(2)?).unwrap_or(u32::MAX),
-                        customized: row.get(3)?,
-                        applied_at: row.get(4)?,
-                    })
-                },
-            )
-            .optional()?)
+        read_application(&self.reader(), kind, scope_id)
     }
 
     /// The values an application copied, as stored.

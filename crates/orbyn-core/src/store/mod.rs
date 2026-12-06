@@ -1047,6 +1047,7 @@ fn with_run_state(conn: &Connection, mut thread: Thread) -> Result<Thread> {
             |row| row.get(0),
         )?;
     }
+    thread.profile_application = profiles::read_application(conn, "thread", &thread.id)?;
     Ok(thread)
 }
 
@@ -1224,6 +1225,7 @@ fn thread_row(row: &Row<'_>) -> rusqlite::Result<Thread> {
         removed_project_name: row.get("removed_project_name")?,
         source: row.get("source")?,
         imported_at: row.get("imported_at")?,
+        profile_application: None,
         cwd: row.get("cwd")?,
         worktree,
         skill_profile: row.get("skill_profile")?,
