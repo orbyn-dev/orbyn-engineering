@@ -336,20 +336,25 @@ describe("dash-narrow-panel", () => {
     const { container } = render(<CrewPanelTab />);
     const dash = await screen.findByRole("region", { name: "Crew dashboard" });
     expect(dash).toHaveAttribute("data-compact", "");
-    expect(await screen.findByRole("button", { name: /Project:/ })).toBeVisible();
+    await waitFor(() => expect(screen.getByRole("button", { name: /Project:/ })).toBeVisible());
     expect(screen.getByRole("radiogroup", { name: "Period" })).toBeVisible();
     expectNoInlineWidthPast(container, width);
   });
 
   it("declares single-column compact dashboard rules and wrapped panel segmented tabs", () => {
     const dashCss = stylesheet("src/features/crew/dashboard/dashboard.css");
-    expect(dashCss).toMatch(/\.cx-dash\[data-compact\]\s*\{[^}]*min-width:\s*0;/s);
+    expect(dashCss).toMatch(/\.cx-dash\[data-compact\]\s*\{[^}]*min-width:\s*0;[^}]*padding:\s*10px 10px 12px;/s);
+    expect(dashCss).toMatch(/\.cx-dash\[data-compact\]\s+\.cx-t10pm\s*\{[^}]*position:\s*static/s);
+    expect(dashCss).toMatch(/\.cx-dash\[data-compact\]\s+\.cx-t10sel\s*\{[^}]*max-width:\s*100%;[^}]*min-width:\s*0;[^}]*overflow:\s*hidden/s);
     expect(dashCss).toMatch(/\.cx-dash\[data-compact\]\s+\.cx-t10g,\s*\.cx-dash\[data-compact\]\s+\.cx-t10g\.cx-t10two\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)\s*;?/s);
     expect(dashCss).toMatch(/\.cx-dash\[data-compact\]\s+\.cx-t10c\s*\{[^}]*min-width:\s*0;[^}]*overflow-wrap:\s*anywhere/s);
-    expect(dashCss).toMatch(/\.cx-dash\[data-compact\]\s+\.cx-t10pop\s*\{[^}]*max-width:\s*100%;[^}]*min-width:\s*0/s);
+    expect(dashCss).toMatch(/\.cx-dash\[data-compact\]\s+\.cx-t10pop\s*\{[^}]*left:\s*0;[^}]*right:\s*0;[^}]*max-width:\s*100%;[^}]*min-width:\s*0/s);
+    const frameCss = stylesheet("src/features/crew/shared/frame.css");
+    expect(frameCss).toMatch(/\.cx-frame:has\(\.cx-dash\[data-compact\]\)\s*\{[^}]*overflow:\s*visible;/s);
     const autopilotCss = stylesheet("src/features/crew/autopilot/approvals/autopilot.css");
     expect(autopilotCss).toMatch(/\.ap-crew-tab\s+\.cx-segx\s*\{[^}]*flex-wrap:\s*wrap/s);
     expect(autopilotCss).toMatch(/\.ap-crew-tab\s*>\s*\[role="tabpanel"\]\s*\{[^}]*min-width:\s*0/s);
+    expect(autopilotCss).toMatch(/\.ap-crew-tab\s+\.cx-stage\s*\{[^}]*padding-bottom:\s*0;/s);
   });
 });
 

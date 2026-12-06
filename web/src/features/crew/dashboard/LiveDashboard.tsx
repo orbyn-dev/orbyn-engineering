@@ -24,11 +24,13 @@ export function LiveDashboard({
   wantedDays,
   compact,
   onChoice,
+  onResolved,
 }: {
   wanted?: string;
   wantedDays?: Period;
   compact?: boolean;
   onChoice?: (project: string, days: Period) => void;
+  onResolved?: (project: string, days: Period) => void;
 }) {
   const on = useCrewPreview();
   const projects = useVisibleProjects();
@@ -57,6 +59,7 @@ export function LiveDashboard({
         wanted={wanted}
         wantedDays={wantedDays}
         onChoice={compact ? onChoice : (next, period) => redirect({ name: "crew", tab: "review", view: "dashboard", repo: next, days: period })}
+        onResolved={onResolved}
       />
     </Card>
   );

@@ -20,6 +20,8 @@ interface CapacitySummary {
   extra?: string;
 }
 
+const limitRelation = (waiting: number, limit: number) => (waiting > limit ? "over" : waiting === limit ? "at" : "under");
+
 function summarizeCapacity(state: CapacityState): CapacitySummary {
   if (state.paused != null) {
     const heldWaiting = state.held.filter((row) => row.state === "held").length;
@@ -35,12 +37,11 @@ function summarizeCapacity(state: CapacityState): CapacitySummary {
   }
   const banner = capacityBannerOf(state);
   if (banner?.kind === "resumed") {
-    const limitWord = banner.waiting === banner.limit ? "at" : "under";
     return {
       title: "New low-priority starts have resumed",
       chip: "Active",
       chipClass: "cx-apchip",
-      body: `${changes(banner.waiting)} ${banner.waiting === 1 ? "is" : "are"} waiting, ${limitWord} your limit of ${count(banner.limit)}. ${count(banner.began)} paused ${banner.began === 1 ? "task" : "tasks"} began.`,
+      body: `${changes(banner.waiting)} ${banner.waiting === 1 ? "is" : "are"} waiting, ${limitRelation(banner.waiting, banner.limit)} your limit of ${count(banner.limit)}. ${count(banner.began)} paused ${banner.began === 1 ? "task" : "tasks"} began.`,
     };
   }
   if (!state.pause_enabled) {
@@ -54,12 +55,11 @@ function summarizeCapacity(state: CapacityState): CapacitySummary {
       body: `${changes(state.waiting)} ${state.waiting === 1 ? "is" : "are"} waiting; limit ${limitPhrase}. Crew does not pause new low-priority starts until you turn pausing on.`,
     };
   }
-  const limitWord = state.waiting === state.limit ? "at" : "under";
   return {
     title: "Within your review limit",
     chip: "Active",
     chipClass: "cx-apchip",
-    body: `${changes(state.waiting)} ${state.waiting === 1 ? "is" : "are"} waiting, ${limitWord} your limit of ${count(state.limit)}.`,
+    body: `${changes(state.waiting)} ${state.waiting === 1 ? "is" : "are"} waiting, ${limitRelation(state.waiting, state.limit)} your limit of ${count(state.limit)}.`,
   };
 }
 

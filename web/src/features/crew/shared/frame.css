@@ -38,6 +38,9 @@
   border-radius: var(--radius-xl);
   overflow: hidden;
 }
+.cx-frame:has(.cx-dash[data-compact]) {
+  overflow: visible;
+}
 .cx-frame *,
 .cx-frame *::before,
 .cx-frame *::after {

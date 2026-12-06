@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Project } from "../../../../api/types";
 import { useVisibleProjects, useWorkspace } from "../../../../product/state/workspace";
 import { Empty, ErrorState, Loading } from "../../../../product/ui/states";
@@ -68,6 +68,9 @@ export function CompactProjectFrame({
   const refresh = useWorkspace((state) => state.refreshProjects);
   const [chosen, setChosen] = useState<string | null>(initial ?? null);
 
+  const onProjectChangeRef = useRef(onProjectChange);
+  onProjectChangeRef.current = onProjectChange;
+
   useEffect(() => {
     if (on) void refresh();
   }, [on, refresh]);
@@ -77,6 +80,12 @@ export function CompactProjectFrame({
       setChosen((prev) => (prev === initial ? prev : initial));
     }
   }, [initial, projects]);
+
+  const resolved = on && projects ? (projects.find((entry) => entry.id === chosen) ?? projects[0]) : undefined;
+  const resolvedId = resolved?.id;
+  useEffect(() => {
+    if (resolvedId) onProjectChangeRef.current?.(resolvedId);
+  }, [resolvedId]);
 
   if (!on) return null;
   if (projects === null) {
@@ -90,7 +99,7 @@ export function CompactProjectFrame({
       </Frame>
     );
   }
-  const project = projects.find((entry) => entry.id === chosen) ?? projects[0];
+  const project = resolved;
   if (!project) {
     return (
       <Frame live>

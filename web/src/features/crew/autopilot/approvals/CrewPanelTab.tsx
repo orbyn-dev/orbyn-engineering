@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useId, useState, type KeyboardEvent } from "react";
 import { navigate } from "../../../../product/state/route";
 import { Empty, ErrorState, Loading } from "../../../../product/ui/states";
 import { Button } from "../../../../ui/controls";
@@ -38,6 +38,10 @@ export function CrewPanelTab() {
   const [capProject, setCapProject] = useState<string | null>(null);
   const asked = useCrewPanelFocus((state) => state.view);
 
+  const rememberDash = useCallback((chosenRepo: string, days: Period) => {
+    setDashChoice((prev) => (prev?.repo === chosenRepo && prev?.days === days ? prev : { repo: chosenRepo, days }));
+  }, []);
+
   useEffect(() => {
     if (asked === null) return;
     setView(asked);
@@ -65,7 +69,7 @@ export function CrewPanelTab() {
         name: "settings",
         section: "crew",
         crewPage: "coverage",
-        ...(capProject ? { repo: capProject } : repo && repo !== "loading" ? { repo: repo.id } : {}),
+        ...(capProject ? { repo: capProject } : {}),
       });
     }
   };
@@ -119,7 +123,13 @@ export function CrewPanelTab() {
         {view === "merge-queue" ? (
           <MergeQueueView compact onOpenInCrew={openMergeQueueInCrew} />
         ) : view === "dashboard" ? (
-          <LiveDashboard compact onChoice={(chosenRepo, days) => setDashChoice({ repo: chosenRepo, days })} />
+          <LiveDashboard
+            compact
+            wanted={dashChoice?.repo}
+            wantedDays={dashChoice?.days}
+            onChoice={rememberDash}
+            onResolved={rememberDash}
+          />
         ) : view === "capacity" ? (
           <CompactCapacity initial={capProject ?? undefined} onProjectChange={setCapProject} />
         ) : view === "coverage" ? (

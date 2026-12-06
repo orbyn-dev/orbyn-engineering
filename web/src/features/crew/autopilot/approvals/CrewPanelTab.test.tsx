@@ -550,4 +550,217 @@ describe("the Crew tab body", () => {
     expect(useCrewPanelFocus.getState().view).toBeNull();
     expect(await screen.findByRole("region", { name: "Review coverage" })).toBeVisible();
   });
+
+  it("routes Dashboard Open in Crew to single repo when localStorage holds ALL, and preserves choice across tab switches when localStorage throws", async () => {
+    window.localStorage.setItem("orbyn.crew-dashboard", JSON.stringify({ project: "*", days: 60 }));
+    useWorkspace.setState({ projects: { data: [project, planner], loading: false, error: null } });
+    const realFetch = globalThis.fetch;
+    const dashboardOf = (proj: string, days: number) => ({
+      project: proj,
+      days,
+      as_of: 1_762_500_000,
+      min_rate_sample: 10,
+      min_median_sample: 5,
+      merges: proj === "p-planner" ? 14 : 38,
+      unaided: proj === "p-planner" ? 12 : 27,
+      reverted: 0,
+      reverted_auto: 0,
+      reverted_by_person: 0,
+      cycle: null,
+      weeks: [],
+      engines: [],
+      areas: [],
+      reverts: [],
+      recent: [],
+      truncated: false,
+    });
+    vi.stubGlobal("fetch", vi.fn(async (input: string, init?: RequestInit) => {
+      const url = String(input);
+      if (url.startsWith("/api/projects")) return new Response(JSON.stringify([project, planner]), { status: 200 });
+      if (url.startsWith("/api/crew/dashboard?")) {
+        const q = new URL(url, "http://x").searchParams;
+        return new Response(JSON.stringify(dashboardOf(q.get("project") ?? "p-app", Number(q.get("days") ?? 60))), { status: 200 });
+      }
+      return realFetch(input, init);
+    }));
+    try {
+      mock.reset("crew");
+      const user = userEvent.setup();
+      useCrewPanelFocus.getState().ask("dashboard");
+      const first = render(<CrewPanelTab />);
+      expect(await screen.findByText("71%")).toBeVisible();
+      await user.click(screen.getByRole("button", { name: "Open in Crew" }));
+      expect(window.location.hash).toBe("#/crew/review/dashboard?repo=p-app&days=60");
+      first.unmount();
+
+      window.location.hash = "";
+      vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+        throw new Error("storage blocked");
+      });
+      vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+        throw new Error("storage blocked");
+      });
+      useCrewPanelFocus.getState().ask("dashboard");
+      render(<CrewPanelTab />);
+      expect(await screen.findByText("71%")).toBeVisible();
+      await user.click(screen.getByRole("radio", { name: "30 days" }));
+      await user.click(screen.getByRole("button", { name: /Project:/ }));
+      await user.click(within(screen.getByRole("menu", { name: "Project" })).getByRole("menuitemradio", { name: /orbyn-planner/ }));
+      expect(await screen.findByText("86%")).toBeVisible();
+
+      await user.click(screen.getByRole("tab", { name: "Background" }));
+      await user.click(screen.getByRole("tab", { name: "Dashboard" }));
+      expect(await screen.findByText("86%")).toBeVisible();
+      expect(screen.getByRole("radio", { name: "30 days" })).toHaveAttribute("aria-checked", "true");
+      await user.click(screen.getByRole("button", { name: "Open in Crew" }));
+      expect(window.location.hash).toBe("#/crew/review/dashboard?repo=p-planner&days=30");
+    } finally {
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("syncs project selection between Capacity and Coverage via ProjectChip even when first project is non-git, and covers Capacity/Coverage edge states", async () => {
+    const notes = { id: "p-notes", name: "plain-notes", trusted: true, is_git: false, path: "/fixture/notes" } as Project;
+    useWorkspace.setState({ projects: { data: [notes, planner], loading: false, error: null } });
+
+    const capByProject: Record<string, { status: number; body: unknown }> = {
+      "p-notes": { status: 500, body: { code: "boom", message: "Capacity store unavailable." } },
+      "p-planner": {
+        status: 200,
+        body: {
+          project: "p-planner",
+          waiting: 10,
+          limit: 8,
+          sampling: "off",
+          pause_enabled: true,
+          settings_saved: true,
+          paused: null,
+          plan: [],
+          held: [],
+          picked: [],
+        } satisfies CapacityState,
+      },
+    };
+    const covByProject: Record<string, ReviewCoverage> = {
+      "p-notes": {
+        project: "p-notes",
+        began_unix: 1_790_000_000,
+        as_of_unix: 1_793_984_400,
+        merges: 0,
+        not_measured_merges: 2,
+        agent_lines: 0,
+        reviewed_lines: 0,
+        in_queue_lines: 0,
+        areas: [],
+        engines: [],
+      },
+      "p-planner": {
+        project: "p-planner",
+        began_unix: 1_790_000_000,
+        as_of_unix: 1_793_984_400,
+        merges: 3,
+        not_measured_merges: 1,
+        agent_lines: 200,
+        reviewed_lines: 50,
+        in_queue_lines: 50,
+        areas: [
+          { area: "core/api", merges: 3, agent_lines: 200, reviewed_lines: 50, in_queue_lines: 50, not_measured_merges: 2 },
+          { area: "legacy/docs", merges: 0, agent_lines: 0, reviewed_lines: 0, in_queue_lines: 0, not_measured_merges: 3 },
+        ],
+        engines: [],
+      },
+    };
+    const overdueHigh: AutopilotReviewItem = {
+      task_id: "task-overdue",
+      risk: "high",
+      reasons: ["touches auth/"],
+      merge_commit: "9be4410c0ffee0123456789abcdef0123456789a",
+      before_commit: "f1a0c63c0ffee0123456789abcdef0123456789a",
+      candidate: "crew/overdue-high",
+      files: 1,
+      lines: 10,
+      merged_unix: 1_793_900_000,
+      due_unix: 1_793_901_000,
+      overdue: true,
+      proof: {},
+      not_verified: [],
+      cost: {},
+      watch: "green",
+      needs_person: null,
+      review_state: "pending",
+    };
+    const revertedHigh: AutopilotReviewItem = {
+      ...overdueHigh,
+      task_id: "task-reverted",
+      candidate: "crew/reverted-high",
+      review_state: "reverted",
+    };
+    let reviewItems: AutopilotReviewItem[] = [overdueHigh, revertedHigh];
+
+    const realFetch = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn(async (input: string, init?: RequestInit) => {
+      const url = String(input);
+      if (url.startsWith("/api/projects")) return new Response(JSON.stringify([notes, planner]), { status: 200 });
+      if (url.startsWith("/api/crew/capacity/coverage?")) {
+        const proj = new URL(url, "http://x").searchParams.get("project") ?? "p-notes";
+        return new Response(JSON.stringify(covByProject[proj] ?? covByProject["p-notes"]), { status: 200 });
+      }
+      if (url.startsWith("/api/crew/capacity?")) {
+        const proj = new URL(url, "http://x").searchParams.get("project") ?? "p-notes";
+        const ans = capByProject[proj]!;
+        return new Response(JSON.stringify(ans.body), { status: ans.status });
+      }
+      if (url.startsWith("/api/crew/autopilot/review")) {
+        return new Response(JSON.stringify({ items: reviewItems, total: reviewItems.length, next_offset: null, waiting_elsewhere: [], now_unix: 1_793_905_000 }), { status: 200 });
+      }
+      return realFetch(input, init);
+    }));
+
+    try {
+      mock.reset("crew-capacity");
+      const user = userEvent.setup();
+      useCrewPanelFocus.getState().ask("capacity");
+      render(<CrewPanelTab />);
+
+      // Capacity error while review queue succeeds: both ErrorState and High cards render; reverted High item excluded
+      const capPanel = await screen.findByRole("region", { name: "Review capacity" });
+      expect(await within(capPanel).findByRole("alert")).toHaveTextContent("Can’t read review capacity");
+      expect(within(capPanel).getByText("crew/overdue-high")).toBeVisible();
+      expect(within(capPanel).getByText("Overdue")).toBeVisible();
+      expect(within(capPanel).queryByText("crew/reverted-high")).toBeNull();
+
+      // Switch to p-planner via ProjectChip (also tests defensive waiting > limit -> "over")
+      await user.click(within(capPanel).getByRole("button", { name: /plain-notes/ }));
+      await user.click(await screen.findByRole("menuitem", { name: "orbyn-planner" }));
+      expect(await screen.findByText("Within your review limit")).toBeVisible();
+      const updatedCapPanel = screen.getByRole("region", { name: "Review capacity" });
+      expect(within(updatedCapPanel).getByText(/10 changes are waiting, over your limit of 8/)).toBeVisible();
+
+      // Switch to Coverage: inherits p-planner, checks area.not_measured_merges > 0 and area.agent_lines === 0
+      await user.click(screen.getByRole("tab", { name: "Coverage" }));
+      const covPanel = await screen.findByRole("region", { name: "Review coverage" });
+      expect(await within(covPanel).findByText("200 agent or unconfirmed lines · 75% not read")).toBeVisible();
+      expect(within(covPanel).getByText(/3 merges · 2 merges Not\smeasured/)).toBeVisible();
+      expect(within(covPanel).getByText("legacy/docs")).toBeVisible();
+      expect(within(covPanel).getByText(/3 merges Not\smeasured/)).toBeVisible();
+      expect(within(covPanel).getByRole("link", { name: "Open in Crew" })).toHaveAttribute("href", "#/settings/crew/capacity/coverage?repo=p-planner");
+
+      // Switch Coverage back to non-git p-notes: checks began_unix != null && agent_lines === 0 + header Open in Crew uses p-notes
+      await user.click(within(covPanel).getByRole("button", { name: /orbyn-planner/ }));
+      await user.click(await screen.findByRole("menuitem", { name: "plain-notes" }));
+      expect(await screen.findByText("No agent-written lines are recorded yet")).toBeVisible();
+      const updatedCovPanel = screen.getByRole("region", { name: "Review coverage" });
+      expect(within(updatedCovPanel).getByText(/since recording began has lines to count/)).toBeVisible();
+      await user.click(screen.getByRole("button", { name: "Open in Crew" }));
+      expect(window.location.hash).toBe("#/settings/crew/capacity/coverage?repo=p-notes");
+
+      // Empty High items note when queue has no pending High item
+      reviewItems = [revertedHigh];
+      await user.click(screen.getByRole("tab", { name: "Capacity" }));
+      expect(await screen.findByText("No High-risk changes are waiting for review.")).toBeVisible();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

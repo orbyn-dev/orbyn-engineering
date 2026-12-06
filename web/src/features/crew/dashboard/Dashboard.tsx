@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useWaited } from "../../../lib/motion";
 import { routeHref } from "../../../product/state/route";
 import { AllRepos } from "./AllRepos";
@@ -29,6 +29,8 @@ export interface DashboardProps {
   wantedDays?: Period;
   /** Called when the person picks a project or period (not in sample mode). */
   onChoice?: (project: string, days: Period) => void;
+  /** Called when the resolved single-project selection and period change (without writing prefs or redirecting). */
+  onResolved?: (project: string, days: Period) => void;
   /** Where the page starts, for the Preview frames. */
   initial?: { project?: string; metric?: Metric; menu?: boolean };
 }
@@ -244,7 +246,7 @@ function ProjectView({ client, id, name, days, compact, metric, onMetric, onWind
  * hold and a Planned mark where they hold nothing: no figure is made up and none is zero for want of data. Every tile says the number of merges it rests
  * on, a rate shows only from the minimum sample, and cost stays per engine in its own unit.
  */
-export function Dashboard({ projects, client: given, sample, compact, wanted, wantedDays, onChoice, initial }: DashboardProps) {
+export function Dashboard({ projects, client: given, sample, compact, wanted, wantedDays, onChoice, onResolved, initial }: DashboardProps) {
   const client = given ?? dashboardClient();
   const [kept] = useState(() => (sample ? { project: null, days: null } : readChoice()));
   const valid = (id: string | null | undefined): id is string =>
@@ -253,6 +255,11 @@ export function Dashboard({ projects, client: given, sample, compact, wanted, wa
   const [days, setDays] = useState<Period>(wantedDays ?? kept.days ?? 60);
   const [metric, setMetric] = useState<Metric | null>(initial?.metric ?? null);
   const [window_, setWindow] = useState<number | null>(null);
+  const resolvedRef = useRef(onResolved);
+  resolvedRef.current = onResolved;
+  useEffect(() => {
+    if (project !== "" && project !== ALL) resolvedRef.current?.(project, days);
+  }, [project, days]);
   useEffect(() => {
     const isWantedValid = compact
       ? typeof wanted === "string" && projects.some((entry) => entry.id === wanted)

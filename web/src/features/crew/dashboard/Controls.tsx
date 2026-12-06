@@ -41,10 +41,10 @@ export function ProjectMenu({ projects, current, days, client, onPick, open: ini
     if (id !== current) onPick(id);
   };
   return (
-    <span ref={root} style={{ position: "relative", display: "inline-flex" }}>
+    <span ref={root} className="cx-t10pm">
       <button type="button" className="cx-t10sel" aria-haspopup="menu" aria-expanded={open} aria-label={`Project: ${label}`} onClick={() => setOpen(!open)}>
         <Ic n="folder" sm />
-        {label}
+        <span className="cx-t10lbl">{label}</span>
         <Ic n="down" sm />
       </button>
       {open ? (
