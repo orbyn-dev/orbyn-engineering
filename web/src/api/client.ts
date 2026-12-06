@@ -22,6 +22,8 @@ import type { ProjectImageSearchResult } from "../generated/ProjectImageSearchRe
 import type { ProjectIconResource } from "../generated/ProjectIconResource";
 import type { ResolveThreadPath } from "../generated/ResolveThreadPath";
 import type { ResolvedThreadPath } from "../generated/ResolvedThreadPath";
+import type { McpAppToolInfo } from "../generated/McpAppToolInfo";
+import type { TerminalAttentionOpen } from "../generated/TerminalAttentionOpen";
 import type {
   BranchInfo,
   GitAction,
@@ -280,7 +282,7 @@ export const api = {
     }),
   /** The app's own tool as its server advertises it: name, description and input schema. */
   mcpAppToolInfo: (threadId: string, renderId: string, signal?: AbortSignal) =>
-    request<import("../generated/McpAppToolInfo").McpAppToolInfo>(
+    request<McpAppToolInfo>(
       "GET",
       `/api/threads/${q(threadId)}/mcp-apps/${q(renderId)}/tool-info`,
       undefined,
@@ -339,7 +341,7 @@ export const api = {
     request<unknown>("GET", `/api/threads/${q(threadId)}/items/${q(itemId)}`, undefined, signal),
   /** The engine consoles waiting for the person in one thread now (docs/cli-agent-attention.md). Local, read-only. */
   terminalAttention: (threadId: string, signal?: AbortSignal) =>
-    request<import("../generated/TerminalAttentionOpen").TerminalAttentionOpen>(
+    request<TerminalAttentionOpen>(
       "GET",
       `/api/threads/${q(threadId)}/terminal-attention`,
       undefined,

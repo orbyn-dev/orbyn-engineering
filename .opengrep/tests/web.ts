@@ -17,10 +17,22 @@ function f(el: HTMLElement, html: string, code: string) {
 createServer((request, response) => {
   // ruleid: orbyn-js-reflected-html-from-url
   response.end(`<p>${request.url}</p>`);
+  const parsed = new URL(request.url ?? "/", "http://127.0.0.1");
+  const q = parsed.searchParams.get("q") ?? "";
+  // ruleid: orbyn-js-reflected-html-from-url
+  response.end(`<p>${q}</p>`);
+  const direct = new URL(request.url ?? "/", "http://127.0.0.1").searchParams.get("name") ?? "";
+  // ruleid: orbyn-js-reflected-html-from-url
+  response.write(`<p>${direct}</p>`);
 });
 createServer((req, res) => {
   // ok: orbyn-js-reflected-html-from-url
   res.end(`<p>${encodeURIComponent(req.url)}</p>`);
+  const parsed = new URL(req.url ?? "/", "http://127.0.0.1");
+  // ok: orbyn-js-reflected-html-from-url
+  res.end(`<p>${escapeHtml(parsed.searchParams.get("q") ?? "")}</p>`);
+  // ok: orbyn-js-reflected-html-from-url
+  res.end(`<p>${new URL("https://example.com/?q=safe").searchParams.get("q")}</p>`);
   // ok: orbyn-js-reflected-html-from-url
   res.end("<p>static</p>");
 });
@@ -115,5 +127,17 @@ export function names(name: string, text: string) {
   const c = text.replace(/<!--[\s\S]*?-->/g, "");
   // ok: orbyn-js-strip-html-comment-incomplete
   const d = text.replace(/\s+/g, " ");
-  return [a, b, c, d];
+  // ruleid: orbyn-js-incomplete-multi-char-sanitization
+  const e = text.replace(/<script[\s\S]*?<\/script>/gi, "");
+  // ruleid: orbyn-js-incomplete-multi-char-sanitization
+  const f = text.replace(/\.\.\//g, "");
+  // ruleid: orbyn-js-incomplete-multi-char-sanitization
+  const g = text.replace(/-->/g, "");
+  // ruleid: orbyn-js-incomplete-multi-char-sanitization
+  const h = text.replaceAll("../", "");
+  // ok: orbyn-js-incomplete-multi-char-sanitization
+  const i = text.replace(/\.\.\//g, "_");
+  // ok: orbyn-js-incomplete-multi-char-sanitization
+  const j = text.replace(/</g, "&lt;");
+  return [a, b, c, d, e, f, g, h, i, j];
 }
