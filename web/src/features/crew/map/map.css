@@ -73,6 +73,14 @@
 .mp-muted { margin: 0; color: var(--color-muted); font-size: 12px; }
 .mp-col, .mp-board { display: flex; flex-direction: column; gap: 8px; }
 .mp-tool { display: flex; align-items: center; gap: 10px; }
+.mp-send { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border-radius: 10px; background: var(--color-sunken); }
+.mp-send-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.mp-send select { height: 26px; max-width: 240px; border: 0; border-radius: 8px; background: var(--color-surface); color: var(--color-text); font: inherit; font-size: 12px; padding: 0 8px; }
+.mp-send-input { flex: 1 1 180px; min-width: 0; height: 26px; border: 0; border-radius: 8px; background: var(--color-surface); color: var(--color-text); font: inherit; font-size: 12px; padding: 0 10px; }
+.mp-send-input:focus-visible, .mp-send select:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.mp-send-status { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--color-textSoft); font-size: 12px; }
+.mp-send-status b { font-weight: 500; color: var(--color-text); }
+.mp-send-error { margin: 0; color: var(--color-danger); font-size: 12px; }
 .mp-count { margin-left: auto; color: var(--color-muted); font-size: 12px; }
 .mp-note-inline { margin-left: 6px; color: var(--color-muted); font-size: 11.5px; }
 .mp-h { margin: 8px 0 0; font-size: 13px; font-weight: 500; color: var(--color-text); }

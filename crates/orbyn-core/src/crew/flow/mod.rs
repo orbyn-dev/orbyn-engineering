@@ -26,7 +26,7 @@ mod board;
 mod cells;
 pub(super) mod facts;
 mod gates;
-mod map;
+pub(super) mod map;
 mod messages;
 mod review_controls;
 mod run_page;

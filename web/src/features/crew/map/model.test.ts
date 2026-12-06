@@ -4,6 +4,8 @@ import type { FlowMessage } from "../../../generated/FlowMessage";
 import type { FlowNode } from "../../../generated/FlowNode";
 import type { FlowNodeTokens } from "../../../generated/FlowNodeTokens";
 import type { FlowEdge } from "../../../generated/FlowEdge";
+import type { FlowSendMessageBody } from "../../../generated/FlowSendMessageBody";
+import type { FlowSendMessageResult } from "../../../generated/FlowSendMessageResult";
 import { checkWord, clock, deliveryWord, elapsedWord, engineProblem, engineStatusWord, findingLifecycleBadge, findingStatusWord, kindLabel, laneFacts, leaseWord, modelWord, ordered, quietWord, stateWord, subagentsWord, swimLayout, treeLayout } from "./model";
 
 describe("the node's words", () => {
@@ -75,7 +77,10 @@ describe("the message line", () => {
     expectTypeOf<FlowFact>().not.toHaveProperty("value");
     expectTypeOf<FlowNode>().not.toHaveProperty("thread");
     expectTypeOf<FlowNode["tokens"]>().toEqualTypeOf<FlowNodeTokens | null | undefined>();
+    expectTypeOf<FlowNode["message_delivery"]>().toEqualTypeOf<FlowNode["message_delivery"]>();
     expectTypeOf<FlowNode>().not.toHaveProperty("level");
+    expectTypeOf<FlowSendMessageBody>().toHaveProperty("crew");
+    expectTypeOf<FlowSendMessageResult>().toHaveProperty("expected_delivery");
   });
 });
 

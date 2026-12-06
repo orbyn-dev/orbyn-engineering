@@ -372,6 +372,7 @@
     ["POST","/api/crew/escapes/{id}/dismiss","person"],
     ["POST","/api/crew/escapes/{id}/gap","person"],
     ["POST","/api/crew/flow/findings/{id}/dismiss","person"],
+    ["POST","/api/crew/flow/messages/send","person"],
     ["POST","/api/crew/flow/runs/{id}/verify","local"],
     ["POST","/api/crew/flow/tasks/{id}/artifacts/prune","person"],
     ["POST","/api/crew/flow/tasks/{id}/lanes","person"],

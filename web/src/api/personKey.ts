@@ -81,6 +81,7 @@ export const PERSON_ROUTES: readonly (readonly [method: string, pattern: string]
   ["POST", "/api/crew/escapes/{id}/check/retry"],
   ["POST", "/api/crew/escapes/{id}/check/withdraw"],
   ["POST", "/api/crew/flow/findings/{id}/dismiss"],
+  ["POST", "/api/crew/flow/messages/send"],
   ["POST", "/api/crew/flow/tasks/{id}/artifacts/prune"],
   // Crew lessons (docs/crew-lessons.md): every write is Person-class; the two reads are Local.
   ["POST", "/api/crew/lessons"],

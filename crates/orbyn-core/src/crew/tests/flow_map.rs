@@ -114,6 +114,7 @@ async fn the_map_has_a_lead_and_the_workers_and_says_how_each_message_was_delive
             "engine_status",
             "lease",
             "member",
+            "message_delivery",
             "model",
             "outcome",
             "quiet",
@@ -1008,6 +1009,7 @@ async fn total_only_fallback_and_subagent_rows_respect_reporting_boundary() {
         .find(|n| n.task.as_deref() == Some(task_claude.as_str()))
         .unwrap();
     assert_eq!(claude_node.subagents, FlowSubagents::Reported);
+    assert_eq!(claude_node.message_delivery, Some(FlowDeliveryMode::Live));
     assert_eq!(claude_node.subagent_rows.len(), 1);
     let row = &claude_node.subagent_rows[0];
     assert!(
@@ -1038,6 +1040,7 @@ async fn total_only_fallback_and_subagent_rows_respect_reporting_boundary() {
         .find(|n| n.task.as_deref() == Some(task_acp.as_str()))
         .unwrap();
     assert_eq!(acp_node.subagents, FlowSubagents::NotReported);
+    assert_eq!(acp_node.message_delivery, Some(FlowDeliveryMode::NextTurn));
     assert_eq!(
         acp_node.tokens,
         Some(FlowNodeTokens {

@@ -60,6 +60,8 @@ describe("which requests carry the person key", () => {
     expect(sendsPersonKey("GET", "/api/crew/lessons/les_1?repo=p1")).toBe(false);
     expect(sendsPersonKey("POST", "/api/crew/skill-proposals/prop_1/approve")).toBe(true);
     expect(sendsPersonKey("POST", "/api/crew/skill-proposals/prop_1/dismiss")).toBe(true);
+    expect(sendsPersonKey("POST", "/api/crew/flow/messages/send")).toBe(true);
+    expect(sendsPersonKey("GET", "/api/crew/flow/messages?crew=c1")).toBe(false);
     expect(sendsPersonKey("GET", "/api/crew/skill-proposals?repo=p1")).toBe(false);
     expect(sendsPersonKey("POST", "/api/crew/skill-proposals/prop_1")).toBe(false);
     expect(sendsPersonKey("GET", "/api/crew/projects/p1/worker-provider")).toBe(false);
