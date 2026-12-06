@@ -10,6 +10,8 @@ use serde_json::{Value, json};
 use crate::agents::driver::EngineEvent;
 
 const INTERRUPTED: &str = "Interrupted before a result.";
+const MAX_NOTIFY_MESSAGE_CHARS: usize = 500;
+const MAX_NOTIFY_TITLE_CHARS: usize = 120;
 
 /// What a Pi run sends, in order. A tool call id names one call, so a repeated start or end
 /// cannot open or close it twice.
@@ -31,6 +33,54 @@ fn field<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
     value.get(key).and_then(Value::as_str)
 }
 
+fn is_invisible_format(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}'
+    )
+}
+
+fn clean_notify_text(raw: &str, max_chars: usize) -> Option<String> {
+    let stripped = crate::agents::attention::excerpt::plain(raw);
+    let mut out = String::new();
+    for word in stripped.split_whitespace() {
+        let word: String = word
+            .chars()
+            .filter(|ch| !is_invisible_format(*ch))
+            .collect();
+        if word.is_empty() {
+            continue;
+        }
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(&word);
+    }
+    if out.is_empty() {
+        return None;
+    }
+    if let Some((cut, _)) = out.char_indices().nth(max_chars) {
+        out.truncate(cut);
+        if max_chars > 1
+            && let Some((last_char, _)) = out.char_indices().last()
+        {
+            out.truncate(last_char);
+            out.push('…');
+        }
+    }
+    Some(out)
+}
+
+fn notify_level(update: &Value) -> Option<&'static str> {
+    let raw = field(update, "notifyType").or_else(|| field(update, "level"))?;
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "info" => Some("info"),
+        "warning" | "warn" => Some("warning"),
+        "error" => Some("error"),
+        _ => None,
+    }
+}
+
 impl PiMapper {
     /// The host's `runDone.result.usage`: the run total, summed over its assistant messages.
     pub(crate) fn note_result_usage(&mut self, usage: Option<&Value>) {
@@ -50,6 +100,7 @@ impl PiMapper {
             }
             Some("tool_execution_start") => self.tool_start(update, &mut events),
             Some("tool_execution_end") => self.tool_end(update, &mut events),
+            Some("extension_ui_request") => self.extension_ui(update, &mut events),
             Some("turn_end" | "agent_end") => self.close_turn(&mut events),
             _ => {}
         }
@@ -296,6 +347,34 @@ impl PiMapper {
         self.close_text(events);
         self.close_reasoning(events);
     }
+
+    fn extension_ui(&self, update: &Value, events: &mut Vec<EngineEvent>) {
+        if field(update, "method") != Some("notify") {
+            return;
+        }
+        let Some(message) = field(update, "message")
+            .and_then(|raw| clean_notify_text(raw, MAX_NOTIFY_MESSAGE_CHARS))
+        else {
+            return;
+        };
+        let mut payload = serde_json::Map::new();
+        payload.insert("message".into(), Value::String(message));
+        if let Some(level) = notify_level(update) {
+            payload.insert("level".into(), Value::String(level.to_owned()));
+        }
+        if let Some(title) =
+            field(update, "title").and_then(|raw| clean_notify_text(raw, MAX_NOTIFY_TITLE_CHARS))
+        {
+            payload.insert("title".into(), Value::String(title));
+        }
+        events.push(
+            AgUiEvent::Custom {
+                name: "pi.notify".into(),
+                value: Value::Object(payload),
+            }
+            .into(),
+        );
+    }
 }
 
 #[cfg(test)]
@@ -422,5 +501,118 @@ mod tests {
             events.as_slice(),
             [EngineEvent::Usage(usage)] if usage.total_tokens == Some(14)
         ));
+    }
+
+    #[test]
+    fn a_recorded_extension_notify_becomes_a_pi_notify_event() {
+        let events = replay("simple");
+        let notices: Vec<&Value> = events
+            .iter()
+            .filter_map(|event| match event {
+                EngineEvent::Agui(AgUiEvent::Custom { name, value }) if name == "pi.notify" => {
+                    Some(value)
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            notices,
+            vec![&json!({
+                "message": "t3-code MCP unavailable: T3_MCP_URL or T3_MCP_BEARER_TOKEN is missing.",
+                "level": "warning",
+            })]
+        );
+    }
+
+    #[test]
+    fn extension_notify_sanitizes_bounds_and_ignores_empty_or_other_methods() {
+        let mut mapper = PiMapper::default();
+        assert!(
+            mapper
+                .map(&json!({
+                    "type": "extension_ui_request",
+                    "id": "ui-1",
+                    "method": "confirm",
+                    "message": "ignored"
+                }))
+                .is_empty()
+        );
+        for empty in [
+            json!({ "type": "extension_ui_request", "method": "notify" }),
+            json!({ "type": "extension_ui_request", "method": "notify", "message": "   \t\n  " }),
+            json!({ "type": "extension_ui_request", "method": "notify", "message": "\x1b[31m\x1b[0m\u{0007}\u{202E}" }),
+        ] {
+            assert!(mapper.map(&empty).is_empty(), "expected empty: {empty}");
+        }
+
+        let long_msg = "a".repeat(super::MAX_NOTIFY_MESSAGE_CHARS + 25);
+        let long_title = "t".repeat(super::MAX_NOTIFY_TITLE_CHARS + 10);
+        let mapped = mapper.map(&json!({
+            "type": "extension_ui_request",
+            "method": "notify",
+            "title": format!("  \x1b[1m{long_title}\x1b[0m  "),
+            "message": format!("\x1b]0;spoof\x07\x1b[31mhello\x1b[0m\rworld\n\n{long_msg}"),
+            "level": "WARN",
+        }));
+        assert_eq!(mapped.len(), 1);
+        let EngineEvent::Agui(AgUiEvent::Custom { name, value }) = &mapped[0] else {
+            panic!("expected custom event");
+        };
+        assert_eq!(name, "pi.notify");
+        assert_eq!(value["level"], "warning");
+        let message = value["message"].as_str().unwrap();
+        assert!(message.starts_with("world "));
+        assert!(!message.contains('\x1b') && !message.contains('\r') && !message.contains('\n'));
+        assert_eq!(message.chars().count(), super::MAX_NOTIFY_MESSAGE_CHARS);
+        assert!(message.ends_with('…'));
+        let title = value["title"].as_str().unwrap();
+        assert_eq!(title.chars().count(), super::MAX_NOTIFY_TITLE_CHARS);
+        assert!(title.ends_with('…'));
+
+        // Unrecognized level is omitted rather than forwarded untrusted, while plain message stays.
+        let plain = mapper.map(&json!({
+            "type": "extension_ui_request",
+            "method": "notify",
+            "message": "  saved  ",
+            "notifyType": "custom-untrusted",
+        }));
+        assert!(matches!(
+            plain.as_slice(),
+            [EngineEvent::Agui(AgUiEvent::Custom { name, value })]
+                if name == "pi.notify" && value == &json!({ "message": "saved" })
+        ));
+    }
+
+    #[test]
+    fn extension_notify_mid_text_does_not_close_the_open_assistant_message() {
+        let mut mapper = PiMapper::default();
+        mapper.map(&json!({
+            "type": "message_update",
+            "assistantMessageEvent": { "type": "text_delta", "delta": "part 1 " }
+        }));
+        let during = mapper.map(&json!({
+            "type": "extension_ui_request",
+            "method": "notify",
+            "message": "background info",
+            "notifyType": "info"
+        }));
+        assert_eq!(during.len(), 1);
+        assert!(matches!(
+            &during[0],
+            EngineEvent::Agui(AgUiEvent::Custom { name, .. }) if name == "pi.notify"
+        ));
+        let next = mapper.map(&json!({
+            "type": "message_update",
+            "assistantMessageEvent": { "type": "text_delta", "delta": "part 2" }
+        }));
+        assert_eq!(
+            count(&next, |e| matches!(e, AgUiEvent::TextMessageStart { .. })),
+            0
+        );
+        let ended = mapper.finish();
+        assert_eq!(
+            count(&ended, |e| matches!(e, AgUiEvent::TextMessageEnd { .. })),
+            1
+        );
     }
 }

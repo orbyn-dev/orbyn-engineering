@@ -28,7 +28,9 @@ describe("which requests carry the person key", () => {
     expect(sendsPersonKey("PATCH", "/api/threads/t1")).toBe(true);
     expect(sendsPersonKey("PUT", "/api/threads/t1/files/content")).toBe(true);
     expect(sendsPersonKey("POST", "/api/threads/t1/files/mutate")).toBe(true);
+    expect(sendsPersonKey("POST", "/api/threads/t1/files/mutate?repo_id=r2")).toBe(true);
     expect(sendsPersonKey("DELETE", "/api/projects/p/worktrees/w")).toBe(true);
+    expect(sendsPersonKey("POST", "/api/threads/t1/vcs/refresh-branch")).toBe(false);
     expect(sendsPersonKey("POST", "/api/threads/t1/vcs/refresh-status")).toBe(false);
     expect(sendsPersonKey("POST", "/api/account/sign-in/digits")).toBe(true);
     expect(sendsPersonKey("POST", "/api/crew/tasks/t1/merge")).toBe(true);
@@ -337,6 +339,8 @@ describe("the device actions of docs/devices.md", () => {
   it("send the key for every action type through one route, and not for the reads", async () => {
     expect(sendsPersonKey("POST", "/api/devices/android%3APixel_Fold/actions")).toBe(true);
     expect(sendsPersonKey("POST", "/api/devices/ios%3AUDID/actions")).toBe(true);
+    expect(sendsPersonKey("POST", "/api/devices/android%3Aa/shutdown")).toBe(true);
+    expect(sendsPersonKey("POST", "/api/devices/ios%3Au1/shutdown")).toBe(true);
     expect(sendsPersonKey("POST", "/api/devices/tools/agent-device/install")).toBe(true);
     expect(sendsPersonKey("PUT", "/api/devices/android%3Aa/tools")).toBe(true);
     expect(sendsPersonKey("POST", "/api/devices/ios%3Au1/push")).toBe(true);

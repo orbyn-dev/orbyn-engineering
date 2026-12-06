@@ -635,7 +635,23 @@ impl EngineDriver for HostDriver {
         self.inner.feedback(request).await
     }
 
-    async fn revert_session(&self, cwd: &Path, session: &str, before_turn: &str) -> Result<()> {
+    async fn revert_session(
+        &self,
+        cwd: &Path,
+        session: &str,
+        before_turn: &str,
+    ) -> Result<Option<String>> {
+        if self.pool.family == "pi" {
+            return super::pi_session::revert(
+                &self.pool,
+                &self.program,
+                &self.args,
+                cwd,
+                session,
+                before_turn,
+            )
+            .await;
+        }
         if self.pool.family != "claude" {
             return self.inner.revert_session(cwd, session, before_turn).await;
         }
@@ -656,10 +672,31 @@ impl EngineDriver for HostDriver {
                 Some(cwd),
             )?;
             self.pool.note_resume_at(&engine, session, &at)?;
-            return Ok(());
+            return Ok(None);
         }
         let at = crate::agents::claude_history::resume_point(session, before_turn, Some(cwd))?;
-        self.pool.note_resume_at(&engine, session, &at)
+        self.pool.note_resume_at(&engine, session, &at)?;
+        Ok(None)
+    }
+
+    async fn fork_session(
+        &self,
+        cwd: &Path,
+        session: &str,
+        at_turn: Option<&str>,
+    ) -> Result<Option<String>> {
+        if self.pool.family == "pi" {
+            return super::pi_session::fork(
+                &self.pool,
+                &self.program,
+                &self.args,
+                cwd,
+                session,
+                at_turn,
+            )
+            .await;
+        }
+        self.inner.fork_session(cwd, session, at_turn).await
     }
 
     async fn forget_revert(&self, _cwd: &Path, session: &str) {
@@ -686,7 +723,7 @@ impl EngineDriver for HostDriver {
     }
 
     fn keeps_turn_overrides(&self) -> bool {
-        self.inner.keeps_turn_overrides()
+        self.pool.family == "pi" || self.inner.keeps_turn_overrides()
     }
 
     // A warm process is a CLI process. It exists only while the person's setting is the CLI path (read each time, as a run reads

@@ -57,6 +57,12 @@ describe("promptHistory", () => {
   it("has no history for a thread with no messages", () => {
     expect(promptHistory([])).toEqual([]);
   });
+
+  it("reuses cached prompt history for the same items array", () => {
+    const items = [message("first", "user"), message("reply", "assistant")];
+    const first = promptHistory(items);
+    expect(promptHistory(items)).toBe(first);
+  });
 });
 
 describe("recallStep", () => {

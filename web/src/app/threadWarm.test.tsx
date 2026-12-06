@@ -63,4 +63,22 @@ describe("thread-switch: the first switch finds the thread already read", () => 
     await user.hover(row);
     expect(eventReads("t-done")).toHaveLength(before);
   });
+
+  it("thread-switch: keeps document panel-motion steady and deduplicates /repos across thread-header readers", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    const nav = await screen.findByRole("navigation", { name: "Workspace" });
+    await waitFor(() => expect(document.documentElement.dataset.panelMotion).toBe("on"));
+    const observed: Array<string | undefined> = [];
+    const watch = new MutationObserver(() => observed.push(document.documentElement.dataset.panelMotion));
+    watch.observe(document.documentElement, { attributes: true, attributeFilter: ["data-panel-motion"] });
+    const before = vi.mocked(fetch).mock.calls.filter(([url]) => url === "/api/threads/t-done/repos").length;
+    const row = await within(nav).findByRole("link", { name: new RegExp(TARGET) });
+    await user.click(row);
+    await waitFor(() => expect(screen.getByRole("heading", { name: TARGET })).toBeInTheDocument());
+    watch.disconnect();
+    expect(observed).not.toContain("off");
+    const reposReads = vi.mocked(fetch).mock.calls.filter(([url]) => url === "/api/threads/t-done/repos").length - before;
+    expect(reposReads).toBe(1);
+  });
 });

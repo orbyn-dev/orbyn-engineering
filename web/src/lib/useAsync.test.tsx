@@ -1,5 +1,7 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { dataChanged } from "../api/shell";
+import { COALESCE_MS, startDataRefresh, topics } from "./dataRefresh";
 import { readKept, writeKept } from "./keptData";
 import { type LoadContext, useAsync } from "./useAsync";
 
@@ -440,6 +442,63 @@ describe("useAsync", () => {
       expect(again.result.current.status).toBe("error");
       expect(again.result.current.data).toBe("good");
       expect(result.current.data).toBe("good");
+    });
+
+    it("skips the mount reload while kept data is younger than staleMs", async () => {
+      const load = vi.fn().mockResolvedValueOnce("first").mockResolvedValueOnce("second");
+      const { result, unmount } = renderHook(() => useAsync("fresh-ms", load, { keep: true, staleMs: 10_000 }));
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      expect(result.current.data).toBe("first");
+      expect(load).toHaveBeenCalledTimes(1);
+      unmount();
+
+      vi.advanceTimersByTime(5_000);
+      const warm = renderHook(() => useAsync("fresh-ms", load, { keep: true, staleMs: 10_000 }));
+      expect(warm.result.current.status).toBe("ready");
+      expect(warm.result.current.refreshing).toBe(false);
+      expect(warm.result.current.data).toBe("first");
+      expect(load).toHaveBeenCalledTimes(1);
+      warm.unmount();
+
+      vi.advanceTimersByTime(5_001);
+      const stale = renderHook(() => useAsync("fresh-ms", load, { keep: true, staleMs: 10_000 }));
+      expect(stale.result.current.refreshing).toBe(true);
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      expect(load).toHaveBeenCalledTimes(2);
+      expect(stale.result.current.data).toBe("second");
+    });
+
+    it("keeps refreshing false and ignores refreshOn while enabled is false, then aborts on unmount when enabled", async () => {
+      const stop = startDataRefresh();
+      try {
+        const signals: AbortSignal[] = [];
+        const load = vi.fn((signal: AbortSignal) => {
+          signals.push(signal);
+          return new Promise<string>(() => undefined);
+        });
+        const { result, rerender, unmount } = renderHook(
+          ({ enabled }: { enabled: boolean }) =>
+            useAsync("idle-refresh", load, { enabled, keep: true, staleMs: 10_000, refreshOn: topics("models") }),
+          { initialProps: { enabled: false } },
+        );
+        expect(result.current.refreshing).toBe(false);
+        expect(load).not.toHaveBeenCalled();
+
+        dataChanged("models");
+        await act(() => vi.advanceTimersByTimeAsync(COALESCE_MS));
+        expect(load).not.toHaveBeenCalled();
+        expect(result.current.refreshing).toBe(false);
+
+        rerender({ enabled: true });
+        await act(() => vi.advanceTimersByTimeAsync(0));
+        expect(load).toHaveBeenCalledTimes(1);
+        expect(signals[0]?.aborted).toBe(false);
+
+        unmount();
+        expect(signals[0]?.aborted).toBe(true);
+      } finally {
+        stop();
+      }
     });
   });
 });

@@ -359,7 +359,7 @@ impl EngineDriver for CodexDriver {
         cwd: &std::path::Path,
         session: &str,
         before_turn: &str,
-    ) -> Result<()> {
+    ) -> Result<Option<String>> {
         let short = self.short_session_in(cwd).await?;
         match short
             .rpc
@@ -384,7 +384,7 @@ impl EngineDriver for CodexDriver {
                 CALL_TIMEOUT,
             )
             .await?;
-        Ok(())
+        Ok(None)
     }
 
     async fn start_run(

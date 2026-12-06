@@ -98,6 +98,13 @@ export function LimitBanner({ thread }: { thread: Thread }) {
 /** Above this share of the context window, the thread is "nearly full" and the banner offers to compact. */
 export const CONTEXT_FULL_PERCENT = 90;
 
+/** Whether the thread's context window is at or above the compact-offer threshold while idle. */
+export function isContextNearlyFull(usage: Parameters<typeof usageShare>[0], active: boolean): boolean {
+  if (active) return false;
+  const share = usageShare(usage);
+  return share !== null && Math.min((share.used / share.window) * 100, 100) >= CONTEXT_FULL_PERCENT;
+}
+
 /**
  * When the context window is nearly full, the banner says how full and offers
  * Compact now. It reuses the composer's context-percent source and the same

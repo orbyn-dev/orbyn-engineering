@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { ApiFailure, request } from "../../api/client";
+import { forgetKept } from "../../lib/keptData";
 import { useAsync } from "../../lib/useAsync";
 import { PROFILE_LIMIT, type ApplyProfileAnswer, type ApplyBody, type Profile, type ProfileCheck, type ProfileDraft, type ProfileList, type ProfilesApi } from "./contract";
 
@@ -26,10 +27,26 @@ const http: ProfilesApi = {
     }
   },
   check: (draft, signal) => request<ProfileCheck>("POST", "/api/profiles/check", draft, signal),
-  create: (draft: ProfileDraft) => request<Profile>("POST", "/api/profiles", draft),
-  update: (id, draft, seenRevision) => request<Profile>("PATCH", `/api/profiles/${q(id)}`, { ...draft, seen_revision: seenRevision }),
+  create: async (draft: ProfileDraft) => {
+    try {
+      return await request<Profile>("POST", "/api/profiles", draft);
+    } finally {
+      forgetKept("profiles:");
+    }
+  },
+  update: async (id, draft, seenRevision) => {
+    try {
+      return await request<Profile>("PATCH", `/api/profiles/${q(id)}`, { ...draft, seen_revision: seenRevision });
+    } finally {
+      forgetKept("profiles:");
+    }
+  },
   async remove(id) {
-    await request<unknown>("DELETE", `/api/profiles/${q(id)}`);
+    try {
+      await request<unknown>("DELETE", `/api/profiles/${q(id)}`);
+    } finally {
+      forgetKept("profiles:");
+    }
   },
   applyToThread: (threadId, body: ApplyBody) => request<ApplyProfileAnswer>("PUT", `/api/threads/${q(threadId)}/profile`, body),
   applyToCrew: (crewId, body) => request<ApplyProfileAnswer>("POST", "/api/crew/profile/apply", { crew_id: crewId, ...body }),
@@ -51,6 +68,7 @@ export const profilesApi = (): ProfilesApi => current;
 
 /** Tests and the dev-only preview install the mock here; `null` puts the real client back. */
 export function setProfilesApi(next: ProfilesApi | null): void {
+  forgetKept("profiles:");
   current = next ?? http;
   probe = null;
   version += 1;
@@ -85,7 +103,7 @@ export function useProfilesOffered(): boolean {
 /** The profile list. `list` is `null` while loading and when the service reports no profiles feature. The read is latest-wins (`useAsync`). */
 export function useProfiles(): { list: ProfileList | null; error: ApiFailure | null; settled: boolean; reload(): void } {
   const seen = useApiVersion();
-  const read = useAsync(`profiles:${seen}`, (signal) => profilesApi().list(signal));
+  const read = useAsync(`profiles:${seen}`, (signal) => profilesApi().list(signal), { keep: true, staleMs: 60_000 });
   return {
     list: read.status === "ready" ? read.data : null,
     error: read.status === "error" ? read.error : null,

@@ -102,9 +102,17 @@ test("a phone opens the panel as a sheet with no resize handle and no maximise",
   await page.goto(`${service.page}#/threads/${id}`);
   await expect(page.getByRole("log", { name: "Thread messages" })).toBeVisible({ timeout: 30_000 });
   await expect(panel(page)).toHaveCount(0);
-  const toggle = page.getByRole("button", { name: "Show side panel" });
+  const layout = page.getByRole("group", { name: "Layout" });
+  const layoutButtons = await layout.getByRole("button").evaluateAll((buttons) =>
+    buttons.map((button) => button.getAttribute("aria-label") ?? button.textContent?.trim() ?? ""),
+  );
+  const terminalAt = layoutButtons.indexOf("Terminal");
+  expect(terminalAt).toBeGreaterThanOrEqual(0);
+  expect(layoutButtons.slice(terminalAt, terminalAt + 3)).toEqual(["Terminal", "Show side panel", "Thread menu"]);
+  const toggle = layout.getByRole("button", { name: "Show side panel", exact: true });
   await expect(toggle).toBeVisible();
-  await expect(toggle).not.toHaveAttribute("aria-pressed", "true");
+  expect(await toggle.getAttribute("data-panel-toggle")).not.toBeNull();
+  expect(await toggle.getAttribute("aria-pressed")).toBeNull();
   await toggle.click();
   const side = panel(page);
   await expect(side).toHaveAttribute("data-mode", "sheet");
@@ -117,13 +125,16 @@ test("a phone opens the panel as a sheet with no resize handle and no maximise",
   // Close side panel and Back to thread both return to the thread with focus on the header button.
   await side.getByRole("button", { name: "Close side panel" }).click();
   await expect(side).toHaveCount(0);
+  await expect(page.getByRole("log", { name: "Thread messages" })).toBeVisible();
   await expect(toggle).toBeFocused();
-  await expect(toggle).not.toHaveAttribute("aria-pressed", "true");
+  expect(await toggle.getAttribute("aria-pressed")).toBeNull();
   await toggle.click();
   await expect(panel(page)).toHaveAttribute("data-mode", "sheet");
   await panel(page).getByRole("button", { name: "Back to thread" }).click();
   await expect(panel(page)).toHaveCount(0);
+  await expect(page.getByRole("log", { name: "Thread messages" })).toBeVisible();
   await expect(toggle).toBeFocused();
+  expect(await toggle.getAttribute("aria-pressed")).toBeNull();
   // The shortcut still opens the sheet.
   await page.keyboard.press("ControlOrMeta+Alt+b");
   await expect(panel(page)).toHaveAttribute("data-mode", "sheet");

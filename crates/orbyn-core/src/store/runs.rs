@@ -217,6 +217,61 @@ impl Store {
             .optional()?)
     }
 
+    /// The session and optional turn id to pass to `EngineDriver::fork_session`.
+    /// Returns `Ok(None)` when the parent thread has no active native session, has a pending
+    /// handoff, or when `run_id` cannot be mapped cleanly to a turn in that session.
+    pub(crate) fn native_fork_point(
+        &self,
+        thread_id: &str,
+        run_id: Option<&str>,
+        before: bool,
+    ) -> Result<Option<(String, Option<String>)>> {
+        let conn = self.reader();
+        let thread: Option<(String, Option<String>, Option<String>)> = conn
+            .query_row(
+                "SELECT engine, engine_session, handoff FROM threads WHERE id = ?1",
+                [thread_id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .optional()?;
+        let Some((_engine, Some(session), None)) = thread else {
+            return Ok(None);
+        };
+        let Some(run_id) = run_id else {
+            return Ok(Some((session, None)));
+        };
+        let turn: Option<Option<String>> = if before {
+            conn.query_row(
+                "SELECT p.engine_turn
+                   FROM runs p
+                   JOIN threads t ON t.id = p.thread_id
+                  WHERE p.thread_id = ?1
+                    AND p.engine = t.engine
+                    AND p.engine_session = t.engine_session
+                    AND p.rowid < (SELECT r.rowid FROM runs r WHERE r.id = ?2 AND r.thread_id = ?1)
+                  ORDER BY p.rowid DESC
+                  LIMIT 1",
+                params![thread_id, run_id],
+                |row| row.get(0),
+            )
+            .optional()?
+        } else {
+            conn.query_row(
+                "SELECT r.engine_turn
+                   FROM runs r
+                   JOIN threads t ON t.id = r.thread_id
+                  WHERE r.id = ?2
+                    AND r.thread_id = ?1
+                    AND r.engine = t.engine
+                    AND r.engine_session = t.engine_session",
+                params![thread_id, run_id],
+                |row| row.get(0),
+            )
+            .optional()?
+        };
+        Ok(turn.flatten().map(|turn| (session, Some(turn))))
+    }
+
     /// Keeps an engine item for the inspector. Later reports replace earlier ones.
     pub fn record_item(&self, run_id: &str, item: &ItemRecord) -> Result<()> {
         self.commit(|tx, _| {

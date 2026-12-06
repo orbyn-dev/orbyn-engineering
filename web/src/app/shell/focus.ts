@@ -9,10 +9,14 @@ export function useToastClearance(key: string) {
     const root = document.documentElement;
     let composer: Element | null = null;
     let active = true;
+    let lastLift = "";
     const apply = () => {
       const rect = composer?.getBoundingClientRect();
       const lift = rect && rect.height > 0 ? Math.max(0, window.innerHeight - rect.top + 8) : 0;
-      root.style.setProperty("--toast-lift", `${lift}px`);
+      const value = `${lift}px`;
+      if (value === lastLift) return;
+      lastLift = value;
+      root.style.setProperty("--toast-lift", value);
     };
     const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => {
       if (!active) return;

@@ -35,7 +35,10 @@ export const percentLabel = (value: number) =>
 export function ContextMeter({ threadId, disabled }: { threadId: string; disabled: boolean }) {
   const usage = useThreadLogs((state) => state.logs[threadId]?.usage);
   const share = usageShare(usage);
-  const commands = useAsync(`meter-commands:${threadId}`, (signal) => api.commands(threadId, signal), { refreshOn: topics("models", `models:${engineOf(threadId)}`) });
+  const commands = useAsync(`meter-commands:${threadId}`, (signal) => api.commands(threadId, signal), {
+    enabled: share !== null,
+    refreshOn: topics("models", `models:${engineOf(threadId)}`),
+  });
   const [error, setError] = useState<string | null>(null);
   if (!share) return null;
   const percent = Math.min((share.used / share.window) * 100, 100);
@@ -93,11 +96,15 @@ export function CompactOffer({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Codex streams its usage into the log; Claude's is kept on the thread, so it is read once a turn.
+  const eligible = !dismissed && engine === "claude" && !active && items.length > 0;
   const logged = useThreadLogs((state) => state.logs[threadId]?.usage);
   const lastTs = items.at(-1)?.ts ?? "";
-  const kept = useAsync(`compact-usage:${threadId}:${lastTs}`, (signal) => api.threadUsage(threadId, signal));
+  const kept = useAsync(`compact-usage:${threadId}:${lastTs}`, (signal) => api.threadUsage(threadId, signal), { enabled: eligible && !logged });
   const usage = logged ?? kept.data ?? null;
-  const commands = useAsync(`compact-commands:${threadId}`, (signal) => api.commands(threadId, signal), { refreshOn: topics("models", `models:${engineOf(threadId)}`) });
+  const commands = useAsync(`compact-commands:${threadId}`, (signal) => api.commands(threadId, signal), {
+    enabled: eligible,
+    refreshOn: topics("models", `models:${engineOf(threadId)}`),
+  });
   if (dismissed || !offerCompact({ engine, activeRun: active, items, arrivedAt, usage })) return null;
   // The lifetime decides the window, so nothing is offered before the kept report has been read.
   if (!logged && kept.status === "loading") return null;

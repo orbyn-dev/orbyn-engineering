@@ -29,7 +29,7 @@ function useEditorLauncher(threadId: string, fileManagerId: string | undefined) 
  * popover that is closed or a panel that is hidden.
  */
 export function FavoriteEditorShortcut({ threadId }: { threadId: string }) {
-  const editors = useAsync("editors", (signal) => api.editors(signal));
+  const editors = useAsync("editors", (signal) => api.editors(signal), { keep: true, staleMs: 60_000 });
   const preferred = useUi((state) => state.preferredEditor);
   const list = editors.data ?? [];
   const primary = primaryEditor(list, preferred);
@@ -43,8 +43,8 @@ export function FavoriteEditorShortcut({ threadId }: { threadId: string }) {
 
 /** Opens the thread's checkout, or a file at a line, in a detected editor. */
 export function OpenInEditor({ threadId }: { threadId: string }) {
-  const editors = useAsync("editors", (signal) => api.editors(signal));
-  const keymap = useAsync("keybindings", (signal) => api.keybindings(signal));
+  const editors = useAsync("editors", (signal) => api.editors(signal), { keep: true, staleMs: 60_000 });
+  const keymap = useAsync("keybindings", (signal) => api.keybindings(signal), { keep: true, staleMs: 60_000 });
   const preferred = useUi((state) => state.preferredEditor);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const list = editors.data ?? [];

@@ -307,10 +307,16 @@ async fn a_removal_rule_posted_to_keybindings_takes_a_default_out_and_persists()
             .iter()
             .any(|rule| rule["key"] == key.as_str() && rule["command"] == command.as_str())
     };
-    assert!(!listed(&view), "the returned view drops the removed default");
+    assert!(
+        !listed(&view),
+        "the returned view drops the removed default"
+    );
     assert!(!listed(&service.json("/api/keybindings").await));
     let written = std::fs::read_to_string(view["path"].as_str().unwrap()).unwrap();
-    assert!(written.contains(&key) && written.contains("remove"), "{written}");
+    assert!(
+        written.contains(&key) && written.contains("remove"),
+        "{written}"
+    );
     let bare = service
         .client
         .post(format!("{}/api/keybindings", service.url))

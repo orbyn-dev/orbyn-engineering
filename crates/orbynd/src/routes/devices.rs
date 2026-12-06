@@ -36,6 +36,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/devices/{id}/actions", post(act))
         .route("/api/devices/{id}/start", post(start))
         .route("/api/devices/{id}/restart", post(restart))
+        .route("/api/devices/{id}/shutdown", post(shutdown))
         .route("/api/devices/{id}/tools", get(tools_state).put(change_tool))
         .route("/api/devices/{id}/elements", get(elements))
         .route("/api/devices/{id}/push", post(push))
@@ -128,6 +129,16 @@ async fn start(State(state): State<AppState>, Path(id): Path<String>) -> ApiResu
 async fn restart(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult<Json<Device>> {
     let result = state.core.devices.restart(&id).await;
     audit_power(&state, "devices.restart", &id, &result)?;
+    Ok(Json(result?))
+}
+
+/// Shuts a booted device down from the person's click; empty body, answers the device row. Person-class by the route table.
+async fn shutdown(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Device>> {
+    let result = state.core.devices.shutdown(&id).await;
+    audit_power(&state, "devices.shutdown", &id, &result)?;
     Ok(Json(result?))
 }
 

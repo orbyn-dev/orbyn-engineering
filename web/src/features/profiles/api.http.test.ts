@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { sendsPersonKey } from "../../api/personKey";
+import { readKept, writeKept } from "../../lib/keptData";
 import { profilesApi, setProfilesApi } from "./api";
 import { emptyDraft, grantsFromFailure } from "./model";
 
@@ -105,4 +106,22 @@ it("treats every write as Person-class and the reads and the check as not", () =
   expect(sendsPersonKey("PUT", "/api/threads/t1/profile")).toBe(true);
   expect(sendsPersonKey("POST", "/api/profiles/check")).toBe(false);
   expect(sendsPersonKey("GET", "/api/profiles")).toBe(false);
+});
+
+it("invalidates kept profiles cache on create, update and remove", async () => {
+  const draft = { ...emptyDraft(), name: "Mine" };
+  writeKept("profiles:0", { profiles: [], limit: 50 });
+  vi.stubGlobal("fetch", answer(201, { id: "p1", name: "Mine" }));
+  await profilesApi().create(draft);
+  expect(readKept("profiles:0")).toBeUndefined();
+
+  writeKept("profiles:0", { profiles: [], limit: 50 });
+  vi.stubGlobal("fetch", answer(200, { id: "p1", name: "Mine" }));
+  await profilesApi().update("p1", draft, 1);
+  expect(readKept("profiles:0")).toBeUndefined();
+
+  writeKept("profiles:0", { profiles: [], limit: 50 });
+  vi.stubGlobal("fetch", answer(204, null));
+  await profilesApi().remove("p1");
+  expect(readKept("profiles:0")).toBeUndefined();
 });

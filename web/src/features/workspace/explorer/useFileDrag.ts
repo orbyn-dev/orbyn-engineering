@@ -5,7 +5,7 @@ import { rpcWritesApi } from "../../../api/rpcWrites";
 import { toFailure } from "../../../lib/useAsync";
 import { usePrefersReducedMotion } from "../../../lib/useLayout";
 import { useUi } from "../../../product/state/ui";
-import { fileKeyOf, folderKeyOf, renameTargets } from "./fileOpsModel";
+import { fileKeyOf, folderKeyOf, mutateRepoId, renameTargets } from "./fileOpsModel";
 import { retargetFileTabs } from "./fileOpsTabs";
 import { FILE_MOVE_TYPE, moveSourceOf, moveTargetOf, planMove, type MoveSource } from "./fileDragModel";
 import { retargetMovedFolder } from "./fileDragTabs";
@@ -122,7 +122,7 @@ export function useFileDrag({
     if (!thread) return;
     setMovingKey(item.rowKey);
     try {
-      await rpcWritesApi.mutateFile(thread.id, { action: "move", path: item.opPath, destination });
+      await rpcWritesApi.mutateFile(thread.id, { action: "move", path: item.opPath, destination }, mutateRepoId(item.folder));
     } catch (failure) {
       useUi.getState().pushToast(`Couldn’t move it. ${toFailure(failure).message}`);
       setMovingKey(null);

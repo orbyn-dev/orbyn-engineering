@@ -1,7 +1,7 @@
 import { expect, test, type Locator, type Page, type Request, type Response } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { dirname, join } from "node:path";
 import { PERSON_HEADER } from "../../src/api/personKey";
 import { desktopPerson } from "./desktop-person";
 import { openExplorer, startProject, startService, type Service } from "./service";
@@ -17,13 +17,13 @@ import { openExplorer, startProject, startService, type Service } from "./servic
  * name in the rename refusal. Not covered by the UI tests: other refusals and the tab a created
  * file opens as.
  *
- * The explorer draws no file controls on another worktree or on a non-primary repository, so
+ * The explorer draws no file controls on another worktree or on an untrusted repository, so
  * those cases and the missing person key are sent straight to the service's routes and asserted
  * on the service's answer and on disk: `POST /api/threads/{id}/files/mutate` for a thread that
- * runs in a second worktree and for a multi-repository thread (whose folder is the task
- * folder, not a worktree, so the mutate is refused), `POST
- * /api/projects/{id}/worktrees/{worktree}/file-actions` for a worktree addressed by id, and the
- * same write without the person key on a service that enforces it.
+ * runs in a second worktree, `POST /api/threads/{id}/files/mutate` (no `repo_id` for the primary
+ * repository and `?repo_id=<id>` for a secondary repository) through the Explorer UI on a
+ * multi-repository thread, `POST /api/projects/{id}/worktrees/{worktree}/file-actions` for a
+ * worktree addressed by id, and the same write without the person key on a service that enforces it.
  */
 let service: Service;
 let threadId = "";
@@ -338,14 +338,19 @@ test.describe("on a multi-repository thread", () => {
   test.describe.configure({ mode: "serial", timeout: 60_000 });
 
   let multi: Service;
+  let multiKey = "";
   let threadOf = "";
+  let secondRepoId = "";
   let primaryWorktree = "";
   let secondWorktree = "";
+  let primaryName = "";
   let secondName = "";
 
   test.beforeAll(async () => {
-    const started = await startProject({ multiRepo: true, fakeEngines: true });
+    const started = await startProject({ multiRepo: true, fakeEngines: true, parentStdin: true });
     multi = started.service;
+    multiKey = multi.personKey ?? "";
+    if (!multiKey) throw new Error("The multi-repo fixture did not receive a person key.");
     const projectId = started.projectId;
     // The same notes.txt is in both repositories before the thread is cut, so each worktree starts with its own copy.
     writeFileSync(join(multi.repo, "notes.txt"), "primary notes\n");
@@ -358,10 +363,11 @@ test.describe("on a multi-repository thread", () => {
       git(secondRepo, ...args);
     }
     const added = await multi.api<{ id: string }>("POST", `/api/projects/${projectId}/repos/add-folder`, { path: secondRepo });
-    await multi.api("POST", `/api/projects/${projectId}/repos/${added.id}/trust`);
+    secondRepoId = added.id;
+    await multi.api("POST", `/api/projects/${projectId}/repos/${secondRepoId}/trust`);
 
     const thread = await multi.api<{ id: string }>("POST", `/api/projects/${projectId}/repo-threads`, {
-      repos: [{ repo_id: projectId, base_branch: "main" }, { repo_id: added.id, base_branch: "main" }],
+      repos: [{ repo_id: projectId, base_branch: "main" }, { repo_id: secondRepoId, base_branch: "main" }],
       engine: "codex",
       model: null,
       permission_mode: "supervised",
@@ -369,8 +375,9 @@ test.describe("on a multi-repository thread", () => {
     threadOf = thread.id;
     const folder = await multi.api<{ root: string; repos: { repo_id: string; name: string }[] }>("GET", `/api/threads/${threadOf}/task-folder`);
     const primary = folder.repos.find((repo) => repo.repo_id === projectId);
-    const second = folder.repos.find((repo) => repo.repo_id === added.id);
+    const second = folder.repos.find((repo) => repo.repo_id === secondRepoId);
     if (!primary || !second) throw new Error("The task folder is missing a repository.");
+    primaryName = primary.name;
     secondName = second.name;
     primaryWorktree = join(folder.root, primary.name);
     secondWorktree = join(folder.root, second.name);
@@ -379,29 +386,123 @@ test.describe("on a multi-repository thread", () => {
   });
   test.afterAll(() => multi.stop());
 
-  test("a mutate on a multi-repository thread is refused for both repositories and changes nothing", async () => {
-    // The thread's folder is the task folder that holds the worktrees, not one worktree, so the
-    // thread-level mutate has no checkout to act in; the folders are edited by worktree id instead.
-    const route = `/api/threads/${threadOf}/files/mutate`;
-    const primaryName = basename(primaryWorktree);
+  async function sendRepoMutate(
+    page: Page,
+    repoId: string | null,
+    action: unknown,
+    trigger: () => Promise<void>,
+  ): Promise<Response> {
+    const answer = page.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        new URL(response.url()).pathname === `/api/threads/${threadOf}/files/mutate`,
+    );
+    await trigger();
+    const response = await answer;
+    expect(new URL(response.url()).searchParams.get("repo_id")).toBe(repoId);
+    expect(response.request().postDataJSON()).toEqual(action);
+    expect((await response.request().allHeaders())[PERSON_HEADER]).toBe(multiKey);
+    return response;
+  }
 
-    for (const folder of [primaryName, secondName]) {
-      const created = await call(multi, "POST", route, { action: "create_file", path: `${folder}/made-by-mutate.txt` });
-      expect(created.status).toBe(400);
-      expect(created.body).toMatchObject({ code: "invalid_input" });
-    }
-    const renamed = await call(multi, "POST", route, {
-      action: "move",
-      path: `${secondName}/notes.txt`,
-      destination: `${secondName}/renamed-notes.txt`,
-    });
-    expect(renamed.status).toBe(400);
+  test("creates, renames, and deletes in both the primary repository (no repo_id) and a secondary repository (?repo_id=)", async ({ page }) => {
+    await page.setViewportSize({ width: 1400, height: 900 });
+    await desktopPerson(page, multiKey);
+    await page.goto(`${multi.page}#/threads/${threadOf}`);
+    const tree = await openExplorer(page);
+    const sidebar = page.getByRole("navigation", { name: "Workspace" });
+    const repoChip = sidebar.getByRole("button", { name: /^Repository:/ });
+    await expect(repoChip).toHaveAccessibleName(`Repository: ${primaryName}`);
+    await expect(tree.getByRole("treeitem", { name: named("notes.txt") })).toBeVisible();
 
-    expect(existsSync(join(primaryWorktree, "made-by-mutate.txt"))).toBe(false);
-    expect(existsSync(join(secondWorktree, "made-by-mutate.txt"))).toBe(false);
-    expect(readFileSync(join(primaryWorktree, "notes.txt"), "utf8")).toBe("primary notes\n");
+    // Primary repository: create, rename, and delete send repo-relative paths with no repo_id.
+    const primaryField = await beginCreate(page, "New file");
+    await primaryField.fill("primary-created.txt");
+    const primaryCreated = await sendRepoMutate(
+      page,
+      null,
+      { action: "create_file", path: "primary-created.txt" },
+      () => primaryField.press("Enter"),
+    );
+    expect(primaryCreated.status()).toBe(204);
+    expect(existsSync(join(primaryWorktree, "primary-created.txt"))).toBe(true);
+    expect(existsSync(join(secondWorktree, "primary-created.txt"))).toBe(false);
+
+    const primaryNotes = tree.getByRole("treeitem", { name: named("notes.txt") });
+    await primaryNotes.focus();
+    await page.keyboard.press("F2");
+    const primaryRename = tree.getByRole("textbox", { name: "Rename notes.txt", exact: true });
+    await primaryRename.fill("primary-renamed.txt");
+    const primaryRenamed = await sendRepoMutate(
+      page,
+      null,
+      { action: "move", path: "notes.txt", destination: "primary-renamed.txt" },
+      () => primaryRename.press("Enter"),
+    );
+    expect(primaryRenamed.status()).toBe(204);
+    expect(existsSync(join(primaryWorktree, "notes.txt"))).toBe(false);
+    expect(readFileSync(join(primaryWorktree, "primary-renamed.txt"), "utf8")).toBe("primary notes\n");
     expect(readFileSync(join(secondWorktree, "notes.txt"), "utf8")).toBe("second notes\n");
-    expect(existsSync(join(secondWorktree, "renamed-notes.txt"))).toBe(false);
+
+    const primaryCreatedRow = tree.getByRole("treeitem", { name: named("primary-created.txt") });
+    await primaryCreatedRow.focus();
+    await page.keyboard.press("Delete");
+    const primaryDeleteDialog = page.getByRole("dialog", { name: "Delete primary-created.txt?", exact: true });
+    const primaryDeleted = await sendRepoMutate(
+      page,
+      null,
+      { action: "delete", path: "primary-created.txt" },
+      () => primaryDeleteDialog.getByRole("button", { name: "Delete primary-created.txt", exact: true }).click(),
+    );
+    expect(primaryDeleted.status()).toBe(204);
+    expect(existsSync(join(primaryWorktree, "primary-created.txt"))).toBe(false);
+
+    // Switch to the secondary repository: create, rename, and delete send ?repo_id=secondRepoId and repo-relative paths.
+    await repoChip.click();
+    await page.getByRole("menu", { name: "Repository" }).getByRole("menuitem", { name: secondName }).click();
+    await expect(repoChip).toHaveAccessibleName(`Repository: ${secondName}`);
+    await expect(tree.getByRole("treeitem", { name: named("notes.txt") })).toBeVisible();
+
+    const secondField = await beginCreate(page, "New file");
+    await secondField.fill("second-created.txt");
+    const secondCreated = await sendRepoMutate(
+      page,
+      secondRepoId,
+      { action: "create_file", path: "second-created.txt" },
+      () => secondField.press("Enter"),
+    );
+    expect(secondCreated.status()).toBe(204);
+    expect(existsSync(join(secondWorktree, "second-created.txt"))).toBe(true);
+    expect(existsSync(join(primaryWorktree, "second-created.txt"))).toBe(false);
+
+    const secondNotes = tree.getByRole("treeitem", { name: named("notes.txt") });
+    await secondNotes.focus();
+    await page.keyboard.press("F2");
+    const secondRename = tree.getByRole("textbox", { name: "Rename notes.txt", exact: true });
+    await secondRename.fill("second-renamed.txt");
+    const secondRenamed = await sendRepoMutate(
+      page,
+      secondRepoId,
+      { action: "move", path: "notes.txt", destination: "second-renamed.txt" },
+      () => secondRename.press("Enter"),
+    );
+    expect(secondRenamed.status()).toBe(204);
+    expect(existsSync(join(secondWorktree, "notes.txt"))).toBe(false);
+    expect(readFileSync(join(secondWorktree, "second-renamed.txt"), "utf8")).toBe("second notes\n");
+    expect(readFileSync(join(primaryWorktree, "primary-renamed.txt"), "utf8")).toBe("primary notes\n");
+
+    const secondCreatedRow = tree.getByRole("treeitem", { name: named("second-created.txt") });
+    await secondCreatedRow.focus();
+    await page.keyboard.press("Delete");
+    const secondDeleteDialog = page.getByRole("dialog", { name: "Delete second-created.txt?", exact: true });
+    const secondDeleted = await sendRepoMutate(
+      page,
+      secondRepoId,
+      { action: "delete", path: "second-created.txt" },
+      () => secondDeleteDialog.getByRole("button", { name: "Delete second-created.txt", exact: true }).click(),
+    );
+    expect(secondDeleted.status()).toBe(204);
+    expect(existsSync(join(secondWorktree, "second-created.txt"))).toBe(false);
   });
 });
 

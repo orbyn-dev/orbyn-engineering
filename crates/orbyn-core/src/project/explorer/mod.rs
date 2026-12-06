@@ -14,7 +14,7 @@ mod tree;
 mod watch;
 mod write;
 
-pub use branch::BranchFollow;
+pub use branch::{BranchFollow, StatusFollow};
 pub use watch::ExplorerWatch;
 
 /// A person's path cleaned for a file route: relative, `/` separators, nothing to resolve
@@ -231,6 +231,11 @@ impl Target {
 fn worktree_id(path: &std::path::Path) -> String {
     let text = path.to_string_lossy();
     format!("wt-{}", &sha256_hex(text.as_bytes())[..16])
+}
+
+/// The explorer worktree id of `path` after canonicalising it the same way `Target::new` does.
+pub(crate) fn worktree_id_of(path: &std::path::Path) -> String {
+    worktree_id(&plain(path))
 }
 
 fn well_formed(id: &str) -> bool {

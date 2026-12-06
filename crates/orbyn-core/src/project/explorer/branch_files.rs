@@ -1,6 +1,6 @@
-//! The few files of a checkout's Git folder that say where it stands, watched for `vcs-branch:`: the checkout's own `HEAD`, the
-//! current branch's ref file and `packed-refs`. The explorer's watch skips `.git`, so a switch or commit made outside Orbyn would
-//! otherwise wait for the next cue.
+//! The few files of a checkout's Git folder that say where it stands, watched for `vcs-branch:` and `vcs-status:`: the checkout's
+//! own `HEAD`, the current branch's ref file, `packed-refs`, the config files (and `index` when `watch_index` is set). The explorer's
+//! watch skips `.git`, so a switch, stage or commit made outside Orbyn would otherwise wait for the next cue.
 //!
 //! Git replaces these files by renaming a `.lock` over them, so the watch is on their directories, not on the files: the checkout's
 //! git dir (for a linked worktree, its own folder under `worktrees/`), the common git dir and the folder that holds the branch's ref
@@ -78,12 +78,18 @@ pub(super) struct GitFiles {
     common: PathBuf,
     targets: Arc<Mutex<Targets>>,
     watched: BTreeSet<PathBuf>,
+    watch_index: bool,
 }
 
 impl GitFiles {
     /// Watches the git dir and the common dir of the checkout at `cwd`. `None` when Git or the watcher is unavailable; the caller
     /// then relies on the explorer's cue alone.
-    pub(super) async fn new(cwd: &Path, index: usize, touched: Arc<Dirty>) -> Option<Self> {
+    pub(super) async fn new(
+        cwd: &Path,
+        index: usize,
+        touched: Arc<Dirty>,
+        watch_index: bool,
+    ) -> Option<Self> {
         let (gitdir, common) = resolve(cwd).await?;
         let targets = Arc::new(Mutex::new(Targets::default()));
         let seen = targets.clone();
@@ -112,6 +118,7 @@ impl GitFiles {
             common,
             targets,
             watched: BTreeSet::new(),
+            watch_index,
         };
         files.retarget(None);
         Some(files)
@@ -127,6 +134,9 @@ impl GitFiles {
             self.common.join("packed-refs"),
             self.common.join("config"),
         ]);
+        if self.watch_index {
+            files.insert(self.gitdir.join("index"));
+        }
         let mut dirs = BTreeSet::from([self.gitdir.clone(), self.common.clone()]);
         if let Some(branch) = branch {
             let reference = branch

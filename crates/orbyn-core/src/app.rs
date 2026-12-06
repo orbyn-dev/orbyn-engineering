@@ -123,13 +123,17 @@ pub struct CoreConfig {
     /// The background listeners' periodic pass (schedule windows due and CI heads watched), behind the Crew Preview
     /// flag. None is off: no pass runs, not even at startup; 60s..24h only.
     pub crew_background_watch_interval: Option<Duration>,
+    /// Debug and test builds only: overrides `crew_background_watch_interval` down to milliseconds
+    /// (`ORBYN_DEV_BACKGROUND_WATCH_INTERVAL_MS` at service start), so real-service watch tests can
+    /// poll in seconds instead of waiting 60s. Release builds have neither field nor env var.
+    #[cfg(any(test, debug_assertions))]
+    pub dev_background_watch_interval: Option<Duration>,
     /// Whether a crew worker's process starts under the restriction (and is refused where
     /// none exists). Ships `true`; only tests of crew logic with fake engines turn it off.
     pub crew_confine_workers: bool,
     /// Whether a writing crew worker runs in its own worktree instead of the lead's checkout
-    /// (issue #436). Ships `false`: the worktree, its recorded checkout and the protected-file and
-    /// index-flag baselines a start records from it are built, and turning it on for everyone waits
-    /// for the rest of #436 — the worker's process group, and stopping it when its turn ends.
+    /// (issue #436). Ships `true`: a writing worker gets `<repo>-wt/crew-<member>` on branch
+    /// `crew-<member>` and the protected-file and index-flag baselines are recorded from it.
     pub crew_writer_worktrees: bool,
     /// How often the lifecycle asks whether automatic cleanup is due. Ships one hour; only a
     /// debug build's `ORBYN_AUTO_CLEANUP_CHECK_MS` shortens it, so a real-service test need not wait.
@@ -169,10 +173,22 @@ impl CoreConfig {
             crew_merge_required_checks: Vec::new(),
             crew_merge_watch_interval: None,
             crew_background_watch_interval: None,
+            #[cfg(any(test, debug_assertions))]
+            dev_background_watch_interval: None,
             crew_confine_workers: true,
-            crew_writer_worktrees: false,
+            crew_writer_worktrees: true,
             auto_cleanup_check: Duration::from_secs(60 * 60),
         }
+    }
+
+    /// Effective background listener interval: production `60s..=24h` config, or in debug/test
+    /// builds the optional `dev_background_watch_interval` override.
+    pub fn effective_background_watch_interval(&self) -> Option<Duration> {
+        #[cfg(any(test, debug_assertions))]
+        if let Some(dev) = self.dev_background_watch_interval {
+            return Some(dev);
+        }
+        self.crew_background_watch_interval
     }
 }
 
