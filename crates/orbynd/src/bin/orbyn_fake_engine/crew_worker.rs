@@ -48,6 +48,8 @@ const TOKEN_MARK: &str = "{ghp-token}";
 const FAKE_TOKEN: &str = "ghp_a1B2c3D4e5a1B2c3D4e5a1B2c3D4e5a1B2c3D4e5";
 const APPROVAL_SEPARATOR: &str = ";;";
 const WORKER_PROMPT: &str = "<crew-brief trust=\"data\">";
+const CONTEXT_OPEN: &str = "<orbyn_context>";
+const CONTEXT_CLOSE: &str = "</orbyn_context>";
 const TRAILER: &str = "Orbyn-Task: ";
 const AUTHOR_NAME: &str = "Orbyn Fake Worker";
 const AUTHOR_EMAIL: &str = "fake-worker@example.invalid";
@@ -72,10 +74,20 @@ struct Turn {
     round: u32,
 }
 
+/// Strips the core's leading `<orbyn_context>...</orbyn_context>` block when present.
+fn strip_context(prompt: &str) -> &str {
+    let trimmed = prompt.trim_start();
+    let Some(rest) = trimmed.strip_prefix(CONTEXT_OPEN) else {
+        return trimmed;
+    };
+    rest.split_once(CONTEXT_CLOSE)
+        .map_or(trimmed, |(_, body)| body.trim_start())
+}
+
 /// Whether `prompt` is one of the core's follow-up prompts to a worker after a failed check.
 fn is_retry(prompt: &str) -> bool {
-    let prompt = prompt.trim_start();
-    RETRY_PROMPTS.iter().any(|words| prompt.starts_with(words))
+    let body = strip_context(prompt);
+    RETRY_PROMPTS.iter().any(|words| body.starts_with(words))
 }
 
 /// Whether `prompt` is a turn this worker takes: a first prompt with a directive, a tool-call or
@@ -448,12 +460,18 @@ mod tests {
     fn a_retry_is_the_core_prompt_itself_never_text_a_lead_quotes() {
         for words in RETRY_PROMPTS {
             assert!(is_retry(&format!("{words}\n\nwhy it failed")));
+            assert!(is_retry(&format!(
+                "{CONTEXT_OPEN}\nCheckout: /tmp/repo.\n{CONTEXT_CLOSE}\n\n{words}\n\nwhy it failed"
+            )));
         }
         let lead = format!(
             "[mcp-call:crew_start]{{\"brief\":{{\"outcome\":\"{}\"}}}}[/mcp-call]",
             RETRY_PROMPTS[0]
         );
         assert!(!is_retry(&lead));
+        assert!(!is_retry(&format!(
+            "{CONTEXT_OPEN}\nCheckout: /tmp/repo.\n{CONTEXT_CLOSE}\n\n{lead}"
+        )));
     }
 
     #[test]
