@@ -10,7 +10,7 @@
 //! `changes::STATE_CHANGING`, and no Crew tool calls this.
 //!
 //! Order, each step failing closed:
-//! 1. the task must exist, be a work task, be `passed`, have a key and a forge intent the forge numbered. One run at a time on the
+//! 1. the task must exist, be a work task, belong to a trusted project (still live), be `passed`, have a key and a forge intent the forge numbered. One run at a time on the
 //!    device (the claim a re-run and a live verification use) and a gap of [`MIN_GAP_SECS`] between two proofs of one task.
 //! 2. one transaction takes the claim and writes the intent row `crew.task.prove_head`, before the forge is asked or a command runs.
 //! 3. the pull request is read from the forge through the pinned origin (`crew_pull`): the same number, source and target the intent
@@ -75,6 +75,7 @@ impl Core {
         if self.store.crew_task(task_id)?.is_none() || !self.store.crew_task_is_work(task_id)? {
             return Err(CoreError::NotFound(format!("crew task {task_id}")));
         }
+        self.store.require_trusted_crew_task(task_id)?;
         let (task, run, intent) = self.store.begin_crew_head_proof(task_id, actor, gap)?;
         let core = self.clone();
         let (id, who) = (task.id.clone(), actor.to_owned());
