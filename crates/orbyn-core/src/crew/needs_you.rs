@@ -297,6 +297,9 @@ impl Core {
                 thread_id: None,
                 question_id: None,
                 worker_role: None,
+                code: None,
+                free_bytes: None,
+                floor_gb: None,
             });
         }
 
@@ -350,6 +353,9 @@ impl Core {
                 thread_id: Some(wait.worker_thread_id),
                 question_id: None,
                 worker_role: None,
+                code: None,
+                free_bytes: None,
+                floor_gb: None,
             });
         }
 
@@ -426,6 +432,9 @@ impl Core {
                         .filter(|_| kind == wire::NeedsYouKind::TaskNeedsPerson),
                     question_id: None,
                     worker_role: None,
+                    code: None,
+                    free_bytes: None,
+                    floor_gb: None,
                 });
             }
         }
@@ -464,6 +473,9 @@ impl Core {
                 thread_id: None,
                 question_id: None,
                 worker_role: None,
+                code: None,
+                free_bytes: None,
+                floor_gb: None,
             });
         }
 
@@ -500,6 +512,9 @@ impl Core {
                     thread_id: None,
                     question_id: None,
                     worker_role: None,
+                    code: None,
+                    free_bytes: None,
+                    floor_gb: None,
                 });
             }
         }
@@ -539,6 +554,9 @@ impl Core {
                     thread_id: None,
                     question_id: None,
                     worker_role: None,
+                    code: None,
+                    free_bytes: None,
+                    floor_gb: None,
                 });
             }
         }
@@ -622,6 +640,9 @@ impl Core {
                 thread_id,
                 question_id: Some(wait.message.id.as_str().to_owned()),
                 worker_role,
+                code: None,
+                free_bytes: None,
+                floor_gb: None,
             });
         }
         seen.extend(bus_question_tasks);
@@ -659,6 +680,9 @@ impl Core {
                 thread_id: None,
                 question_id: None,
                 worker_role: None,
+                code: None,
+                free_bytes: None,
+                floor_gb: None,
             });
         }
 
@@ -716,6 +740,9 @@ impl Core {
                 thread_id: None,
                 question_id: None,
                 worker_role: None,
+                code: None,
+                free_bytes: None,
+                floor_gb: None,
             });
         }
 
@@ -751,6 +778,9 @@ impl Core {
                 thread_id: None,
                 question_id: None,
                 worker_role: None,
+                code: None,
+                free_bytes: None,
+                floor_gb: None,
             });
         }
         for place in &stopped {
@@ -780,7 +810,63 @@ impl Core {
                 thread_id: None,
                 question_id: None,
                 worker_role: None,
+                code: None,
+                free_bytes: None,
+                floor_gb: None,
             });
+        }
+
+        // Live low-disk pause: surface any scoped project whose volume is below crew_min_free_gb
+        // so the Inbox and Dashboard warn immediately even before a start fails. Not dismissible:
+        // it clears once disk space meets the floor.
+        if scope.crew().is_none() {
+            let floor_gb = self.crew_min_free_gb();
+            for project in self
+                .projects()?
+                .into_iter()
+                .filter(|project| !project.library && !project.scratch)
+                .filter(|project| scope.project().is_none_or(|id| id == project.id))
+                .take(CAP)
+            {
+                let path = std::path::Path::new(&project.path);
+                if let Some((free, reason)) = crate::crew::start::low_disk_check(path, floor_gb) {
+                    let id = format!("disk-low:{}", project.id);
+                    if valid_id(&id).is_ok() && seen.insert(id.clone()) {
+                        let since = if project.created_at.is_empty() {
+                            format_unix(now)
+                        } else {
+                            project.created_at
+                        };
+                        let safe = super::guard::redact(&project.name);
+                        let name = line(crate::redaction::cut_safely(
+                            &person.labelled(safe.trim()),
+                            REASON_MAX,
+                        ));
+                        items.push(wire::NeedsYouItem {
+                            id,
+                            kind: wire::NeedsYouKind::CouldNotStart,
+                            project_id: Some(project.id),
+                            crew_id: None,
+                            since,
+                            dismissible: false,
+                            reason: Some(reason),
+                            name,
+                            engine: None,
+                            model: None,
+                            task_kind: None,
+                            question: None,
+                            question_hidden: false,
+                            checks_undecided: None,
+                            thread_id: None,
+                            question_id: None,
+                            worker_role: None,
+                            code: Some("disk_low".to_owned()),
+                            free_bytes: Some(free),
+                            floor_gb: Some(floor_gb),
+                        });
+                    }
+                }
+            }
         }
 
         Ok(items)
@@ -850,6 +936,9 @@ impl Core {
             .into_iter()
             .find(|item| item.kind == kind && item.id == id)
             .ok_or_else(|| CoreError::NotFound(format!("needs you item {id}")))?;
+        if !item.dismissible {
+            return Err(CoreError::Invalid("this item cannot be dismissed".into()));
+        }
         self.store
             .dismiss_crew_needs_you(&wire_name(&kind), id, &item.since, actor)?;
         Ok(wire::NeedsYouDismissed { dismissed: true })

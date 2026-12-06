@@ -32,7 +32,7 @@ export function overrideItems(row: AutopilotAreaRow, choose: (row: AutopilotArea
   const offItem = { label: "Off", selected: held === "off", leadCheck: true, content: optionLine("Off", `Everything in ${row.area} waits for you`), onSelect: () => choose(row, "off") };
   if (held === "keep_ceiling") return [follow, keepItem];
   if (held === "off") return [follow, offItem];
-  return [follow, ...(isLowered(row) && row.ceiling === "full" && row.now !== row.ceiling ? [keepItem] : []), offItem];
+  return [follow, ...((isLowered(row) || row.state === "earning") && row.ceiling === "full" && row.now !== row.ceiling ? [keepItem] : []), offItem];
 }
 
 /** The warning before a choice that changes what waits for the person: the same dialog for Keep the ceiling and Off. */

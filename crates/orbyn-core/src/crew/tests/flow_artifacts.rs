@@ -485,3 +485,179 @@ async fn the_diff_names_its_author_and_branch_and_still_carries_no_patch() {
     file_keys.sort();
     assert_eq!(file_keys, ["added", "path", "removed", "status"]);
 }
+
+#[tokio::test]
+async fn artifact_diff_pins_base_to_checked_commit_populates_lease_and_withholds_secrets() {
+    let (key, command, proves) = artifact_key();
+    let w = world(true, arc(|_, root| built(root))).await;
+    let subject = w.built_with(key.clone()).await;
+    commit_all(&w.repo, "checked commit");
+    let checked_commit = head_of(&w.repo).await;
+
+    // Record a new Evidence row on `checked_commit`, then advance HEAD to a later commit so `head != checked_commit`.
+    let mut ev = w.core.store.crew_evidence(&subject).unwrap().pop().unwrap();
+    ev.commit = orbyn_contracts::CrewCommit::new(&checked_commit).unwrap();
+    ev.id = orbyn_contracts::CrewObject::Evidence(ev.clone())
+        .computed_id()
+        .unwrap();
+    w.core
+        .store
+        .add_crew_object(&subject, &orbyn_contracts::CrewObject::Evidence(ev))
+        .unwrap();
+
+    std::fs::write(w.repo.join("src").join("after_check.txt"), "after check\n").unwrap();
+    commit_all(&w.repo, "after check commit");
+    let later_head = head_of(&w.repo).await;
+    assert_ne!(later_head, checked_commit);
+
+    publish_branch(&w, &subject, "crew/pinned-diff");
+    let run = w.core.store.crew_run(&subject).unwrap().unwrap();
+    let worktree = run.worktree.clone().unwrap();
+    let worker_thread = run.worker_thread_id.clone().unwrap();
+
+    let diff = w
+        .core
+        .crew_flow_task_artifacts_diff(&subject)
+        .await
+        .unwrap();
+    assert_eq!(diff.task, subject);
+    assert_eq!(diff.base.as_deref(), run.base_commit.as_deref());
+    assert_eq!(
+        diff.checked_commit.as_deref(),
+        Some(checked_commit.as_str())
+    );
+    assert_eq!(diff.head.as_deref(), Some(later_head.as_str()));
+    assert_eq!(diff.head_absent, None);
+    assert_eq!(diff.diff_absent, None);
+    assert_eq!(diff.author.as_deref(), Some(run.member.as_str()));
+    assert_eq!(diff.branch.as_deref(), Some("crew/pinned-diff"));
+    assert!(
+        !diff.lease.is_empty(),
+        "granted lease paths are populated on the diff view"
+    );
+    assert!(!diff.truncated);
+    assert!(
+        diff.files.iter().any(|f| f.path == "src/lib.txt"),
+        "checked_commit includes src/lib.txt"
+    );
+    assert!(
+        !diff.files.iter().any(|f| f.path == "src/after_check.txt"),
+        "pinned diff excludes commits after checked_commit"
+    );
+    let lib_file = diff.files.iter().find(|f| f.path == "src/lib.txt").unwrap();
+    assert!(
+        lib_file
+            .patch
+            .contains("diff --git a/src/lib.txt b/src/lib.txt"),
+        "pinned unified patch is present"
+    );
+    assert!(!lib_file.binary);
+
+    // Zero worktree, thread_id, or answer key leak anywhere in the serialized diff view.
+    let json = serde_json::to_string(&diff).unwrap();
+    assert!(!json.contains(&worktree), "worktree path leaked");
+    assert!(!json.contains(&worker_thread), "worker thread_id leaked");
+    if run.lead_thread_id != diff.crew {
+        assert!(!json.contains(&run.lead_thread_id), "lead thread_id leaked");
+    }
+    assert!(!json.contains("thread_id"), "thread_id field leaked");
+    assert!(!json.contains(&command), "answer key command leaked");
+    assert!(!json.contains(&proves), "answer key proves leaked");
+    let key_id = w.core.store.crew_answer_key(&subject).unwrap().unwrap().id;
+    assert!(!json.contains(key_id.as_str()), "answer key id leaked");
+
+    // The summary endpoint `crew_flow_task_artifacts` must remain patch-free.
+    let summary = w.core.crew_flow_task_artifacts(&subject).await.unwrap();
+    let summary_json = serde_json::to_value(&summary).unwrap();
+    assert!(summary_json["diff"]["files"][0].get("patch").is_none());
+}
+
+#[tokio::test]
+async fn artifact_diff_reports_absent_cases_and_truncates_large_diffs() {
+    let w = world(true, arc(|_, root| built(root))).await;
+    // 1. Task with no run -> no_checkout
+    let stamper = crate::crew::Stamper {
+        crew_id: orbyn_contracts::CrewId::new("crew-1").unwrap(),
+        engine: orbyn_contracts::CrewToken::new("claude").unwrap(),
+        member: orbyn_contracts::CrewMember::new("lead-01").unwrap(),
+        now: orbyn_contracts::CrewTimestamp::new("2026-11-12T10:00:00Z").unwrap(),
+    };
+    let brief = stamper
+        .brief(&json!({
+            "kind": "implement",
+            "outcome": "No run.",
+            "inputs": [],
+            "files": [{ "path": "src/**", "mode": "write" }],
+            "allowed_effects": ["read_repo", "write_leased", "run_checks"],
+            "stop_when": ["Done."],
+            "budget": { "turns": 20, "minutes": 30 }
+        }))
+        .unwrap();
+    let key = stamper
+        .answer_key(
+            &json!({
+                "checks": [{ "id": "chk-run", "kind": "command", "params": { "run": "true" }, "proves": "It runs." }],
+                "protected_paths": []
+            }),
+            &brief.id,
+        )
+        .unwrap();
+    let no_run = w
+        .core
+        .store
+        .create_crew_task(&brief, &key, "run-none-diff")
+        .unwrap();
+    let absent = w
+        .core
+        .crew_flow_task_artifacts_diff(&no_run.id)
+        .await
+        .unwrap();
+    assert_eq!(absent.diff_absent.as_deref(), Some("no_checkout"));
+    assert_eq!(absent.head_absent.as_deref(), Some("no_checkout"));
+    assert!(absent.files.is_empty());
+
+    // 2. Task with checkout and >200 files -> truncated=true
+    let subject = w.built_work().await;
+    let bulk = w.repo.join("src").join("bulk_diff");
+    std::fs::create_dir_all(&bulk).unwrap();
+    for n in 0..205u32 {
+        std::fs::write(bulk.join(format!("{n:03}.txt")), "line\n").unwrap();
+    }
+    commit_all(&w.repo, "bulk checked");
+    let checked_commit = head_of(&w.repo).await;
+    let mut ev = w.core.store.crew_evidence(&subject).unwrap().pop().unwrap();
+    ev.commit = orbyn_contracts::CrewCommit::new(&checked_commit).unwrap();
+    ev.id = orbyn_contracts::CrewObject::Evidence(ev.clone())
+        .computed_id()
+        .unwrap();
+    w.core
+        .store
+        .add_crew_object(&subject, &orbyn_contracts::CrewObject::Evidence(ev))
+        .unwrap();
+
+    let capped = w
+        .core
+        .crew_flow_task_artifacts_diff(&subject)
+        .await
+        .unwrap();
+    assert_eq!(capped.files.len(), 200);
+    assert!(capped.truncated);
+    assert_eq!(capped.files_total, 206);
+
+    // 3. Clearing base_commit reports no_base
+    {
+        let conn = w.core.store.reader();
+        conn.execute(
+            "UPDATE crew_runs SET base_commit = NULL WHERE task_id = ?1",
+            rusqlite::params![subject],
+        )
+        .unwrap();
+    }
+    let no_base = w
+        .core
+        .crew_flow_task_artifacts_diff(&subject)
+        .await
+        .unwrap();
+    assert_eq!(no_base.diff_absent.as_deref(), Some("no_base"));
+    assert!(no_base.files.is_empty());
+}

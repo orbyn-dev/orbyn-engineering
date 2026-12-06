@@ -238,6 +238,13 @@ impl Core {
                     "person_told",
                     &json!({ "about": "comment", "recorded": true }),
                 );
+                let updated = self
+                    .store
+                    .crew_merge(task_id)?
+                    .unwrap_or_else(|| record.clone());
+                if let Err(error) = self.area_breaker_after_comment(&updated, now) {
+                    self.area_breaker_failed(task_id, "comment", None, &error);
+                }
                 drop(_one_at_a_time);
                 // Race: the locks are released here, so if a paused answer overlaps a successful start, the waiting note
                 // can land after the start cleared it. The generic note had the same exposure; the next answer fixes it.

@@ -90,7 +90,7 @@ function ActionButton({ item, action, handlers }: { item: NeedsItem; action: Nee
 /** One item of the inbox as a row: rank, what it is, who asked, the risk in words, what waiting costs, and its actions. */
 export function NeedsRow({ item, rank, handlers }: { item: NeedsItem; rank: number; handlers: NeedsActions }) {
   return (
-    <li className="ny-item" data-kind={item.kind}>
+    <li className="ny-item" data-kind={item.kind} data-tone={item.lowDisk ? "amber" : undefined} data-low-disk={item.lowDisk ? "true" : undefined}>
       <span className="ny-rk" aria-hidden>{rank}</span>
       <div className="ny-tt">
         <b>{item.kind === "could_not_start" ? KIND_ONE[item.kind] : item.kind === "could_not_stop" ? `${KIND_ONE[item.kind]}: ${item.title}` : item.title}</b>
@@ -103,8 +103,9 @@ export function NeedsRow({ item, rank, handlers }: { item: NeedsItem; rank: numb
         {item.hint ? <div className="ny-m">{item.hint}</div> : null}
         <InlineQuestionReply item={item} handlers={handlers} />
       </div>
-      {item.actions.length > 0 ? (
+      {item.cleanupHref || item.actions.length > 0 ? (
         <div className="ny-ac">
+          {item.cleanupHref ? <a className="btn btn-primary btn-small ny-cleanup" href={item.cleanupHref}>Clean up</a> : null}
           {item.actions.map((action) => <ActionButton key={action.key} item={item} action={action} handlers={handlers} />)}
         </div>
       ) : null}
@@ -118,7 +119,7 @@ export function NeedsCard({ item, handlers }: { item: NeedsItem; handlers: Needs
   const chips = item.kind === "review";
   const kind = [KIND_ONE[item.kind], chips && item.risk ? RISK_WORD[item.risk] : null, chips && item.undo === "hard" ? "hard to undo" : null].filter(Boolean).join(" · ");
   return (
-    <li className="ny-card" data-kind={item.kind}>
+    <li className="ny-card" data-kind={item.kind} data-tone={item.lowDisk ? "amber" : undefined} data-low-disk={item.lowDisk ? "true" : undefined}>
       <span className="ny-k">{kind}</span>
       <span className="ny-t">{item.title}</span>
       {/* A task that could not start is named by its title, and its reason is the line below: the engine does not take the name's place. */}
@@ -126,8 +127,9 @@ export function NeedsCard({ item, handlers }: { item: NeedsItem; handlers: Needs
       {item.cost ? <span className="ny-ln">{item.cost}</span> : null}
       {item.hint ? <span className="ny-k">{item.hint}</span> : null}
       <InlineQuestionReply item={item} handlers={handlers} />
-      {item.actions.length > 0 ? (
+      {item.cleanupHref || item.actions.length > 0 ? (
         <div className="ny-ca">
+          {item.cleanupHref ? <a className="btn btn-primary btn-small ny-cleanup" href={item.cleanupHref}>Clean up</a> : null}
           {item.actions.map((action) => <ActionButton key={action.key} item={item} action={action} handlers={handlers} />)}
         </div>
       ) : null}

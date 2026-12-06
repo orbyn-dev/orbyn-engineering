@@ -96,6 +96,10 @@ export interface NeedsItem {
   questionId?: string;
   /** The asking worker's scrubbed role or member label, when the source names one. */
   workerRole?: string;
+  /** True when the refusal is low disk (`disk_low`), styling the row/card amber. */
+  lowDisk?: boolean;
+  /** Settings › Maintenance link (`#/settings/maintenance`) offered on a low-disk row. */
+  cleanupHref?: string;
 }
 
 /** The inbox as a filter and a list. */

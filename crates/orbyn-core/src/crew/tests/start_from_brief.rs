@@ -1,6 +1,7 @@
 //! A person starts a task from a brief (Crew Preview), on fake engines. The fixed refusals, the secret scan, the server-side
 //! evidence read, the one task a start stores, the five second gap, and a key that no goal or evidence path can widen.
 
+use std::collections::BTreeMap;
 #[cfg(unix)]
 use std::path::Path;
 use std::sync::Arc;
@@ -8,10 +9,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use orbyn_contracts as wire;
-use orbyn_contracts::{CrewError, CrewTaskFromBrief, ErrorCode};
+use orbyn_contracts::{
+    AutopilotMode, CrewError, CrewTaskFromBrief, ErrorCode, PermissionMode, ProfileDraft,
+    ProfileGrant, ProfileTier,
+};
 use serde_json::{Value, json};
 
-use super::harness::{Turn, World, world};
+use super::harness::{Turn, World, world, world_with};
 use crate::crew::background_start::refusal;
 #[cfg(unix)]
 use crate::crew::background_start::write_entries;
@@ -37,6 +41,8 @@ fn body(project: &str, goal: &str, brief: &str) -> CrewTaskFromBrief {
         brief: brief.to_owned(),
         evidence: None,
         profile: None,
+        ack_grants: Vec::new(),
+        seen_revision: None,
     }
 }
 
@@ -452,6 +458,18 @@ fn a_client_sent_output_is_refused_by_the_wire_type() {
     });
     let parsed: CrewTaskFromBrief = serde_json::from_value(clean.clone()).unwrap();
     assert!(parsed.evidence.is_none());
+    assert!(parsed.ack_grants.is_empty());
+    assert!(parsed.seen_revision.is_none());
+    let with_profile = json!({
+        "project": "p", "goal": "g", "brief": "b",
+        "profile": "01j0", "seen_revision": 2, "ack_grants": ["full_access", "autopilot_full"],
+    });
+    let parsed_profile: CrewTaskFromBrief = serde_json::from_value(with_profile).unwrap();
+    assert_eq!(parsed_profile.seen_revision, Some(2));
+    assert_eq!(
+        parsed_profile.ack_grants,
+        vec![ProfileGrant::FullAccess, ProfileGrant::AutopilotFull]
+    );
     let mut top = clean.clone();
     top["output"] = json!("client text");
     let error = serde_json::from_value::<CrewTaskFromBrief>(top).unwrap_err();
@@ -600,4 +618,248 @@ async fn a_refused_start_does_not_use_up_the_gap() {
         )
         .await
         .expect("a refused start leaves the gap free");
+}
+
+#[tokio::test]
+async fn a_grant_raising_profile_requires_confirmation_then_succeeds_with_ack_grants() {
+    let w = world(true, Arc::new(|_, _| Turn::Hang)).await;
+    let project = project(&w);
+    let profile = w
+        .core
+        .create_profile(&ProfileDraft {
+            name: "Hands off".into(),
+            description: String::new(),
+            engine: None,
+            model_tier: ProfileTier::Builder,
+            permission_mode: PermissionMode::FullAccess,
+            autopilot_mode: AutopilotMode::Full,
+        })
+        .await
+        .unwrap();
+    let threads = w
+        .core
+        .store
+        .list_threads(Some(project.as_str()), false)
+        .unwrap()
+        .len();
+    let mut payload = body(&project, "Fix the flaky test.", "Make it reliable.");
+    payload.profile = Some(profile.id.clone());
+    payload.seen_revision = Some(profile.revision);
+
+    let error = w
+        .core
+        .crew_start_from_brief_within(&payload, "user", START_GAP_SECS)
+        .await
+        .unwrap_err();
+    match &error {
+        CoreError::Refused {
+            status,
+            code,
+            detail,
+            ..
+        } => {
+            assert_eq!((*status, *code), (409, "confirm_required"));
+            assert_eq!(detail["grants"], json!(["full_access", "autopilot_full"]));
+        }
+        other => panic!("expected 409 confirm_required, got {other:?}"),
+    }
+    assert_eq!(
+        w.core
+            .store
+            .list_threads(Some(project.as_str()), false)
+            .unwrap()
+            .len(),
+        threads
+    );
+    assert!(
+        w.core
+            .store
+            .list_audit(None, 500)
+            .unwrap()
+            .iter()
+            .all(
+                |row| row.action != "profile.applied" && row.action != "crew.task.start_from_brief"
+            )
+    );
+
+    payload.ack_grants = vec![ProfileGrant::FullAccess, ProfileGrant::AutopilotFull];
+    let answer = w
+        .core
+        .crew_start_from_brief_within(&payload, "user", START_GAP_SECS)
+        .await
+        .expect("a refused start leaves the gap free and matching ack_grants succeeds");
+    let task = w.core.store.crew_task(&answer.task_id).unwrap().unwrap();
+    assert_eq!(
+        w.core
+            .store
+            .crew_autopilot_mode_of(&format!("crew:{}", task.crew_id))
+            .unwrap()
+            .as_deref(),
+        Some("full")
+    );
+    let application = w
+        .core
+        .store
+        .profile_application("crew", &task.crew_id)
+        .unwrap()
+        .expect("crew profile application is stored");
+    assert_eq!(application.profile_id, profile.id);
+    let applied_audit = w
+        .core
+        .store
+        .list_audit(None, 500)
+        .unwrap()
+        .into_iter()
+        .find(|row| row.action == "profile.applied")
+        .expect("profile.applied audit row");
+    assert_eq!(applied_audit.detail["scope"], "crew");
+    assert_eq!(
+        applied_audit.detail["grants"],
+        json!(["full_access", "autopilot_full"])
+    );
+}
+
+#[tokio::test]
+async fn a_stale_seen_revision_refuses_start_without_consuming_gap() {
+    let w = world(true, Arc::new(|_, _| Turn::Hang)).await;
+    let project = project(&w);
+    let profile = w
+        .core
+        .create_profile(&ProfileDraft {
+            name: "Safe preset".into(),
+            description: String::new(),
+            engine: None,
+            model_tier: ProfileTier::Builder,
+            permission_mode: PermissionMode::Supervised,
+            autopilot_mode: AutopilotMode::Off,
+        })
+        .await
+        .unwrap();
+    let threads = w
+        .core
+        .store
+        .list_threads(Some(project.as_str()), false)
+        .unwrap()
+        .len();
+    let mut payload = body(&project, "Fix the flaky test.", "Make it reliable.");
+    payload.profile = Some(profile.id.clone());
+    payload.seen_revision = Some(profile.revision + 1);
+
+    let error = w
+        .core
+        .crew_start_from_brief_within(&payload, "user", START_GAP_SECS)
+        .await
+        .unwrap_err();
+    assert_eq!((error.status(), error.code()), (409, "revision_conflict"));
+    assert_eq!(
+        w.core
+            .store
+            .list_threads(Some(project.as_str()), false)
+            .unwrap()
+            .len(),
+        threads
+    );
+
+    payload.seen_revision = Some(profile.revision);
+    w.core
+        .crew_start_from_brief_within(&payload, "user", START_GAP_SECS)
+        .await
+        .expect("matching seen_revision starts after conflict");
+}
+
+#[tokio::test]
+async fn project_disabled_and_unstartable_profile_engines_refuse_and_whitespace_skips() {
+    let w = world_with(
+        true,
+        Arc::new(|_, _| Turn::Hang),
+        &[("alpha", false), ("beta", false)],
+    )
+    .await;
+    let project = project(&w);
+    let beta_profile = w
+        .core
+        .create_profile(&ProfileDraft {
+            name: "Beta preset".into(),
+            description: String::new(),
+            engine: Some("beta".into()),
+            model_tier: ProfileTier::Builder,
+            permission_mode: PermissionMode::Supervised,
+            autopilot_mode: AutopilotMode::Off,
+        })
+        .await
+        .unwrap();
+    w.core
+        .set_preferences(
+            Some(&project),
+            &BTreeMap::from([("disabled_engines".to_owned(), json!(["beta"]))]),
+        )
+        .unwrap();
+
+    let threads = w
+        .core
+        .store
+        .list_threads(Some(project.as_str()), false)
+        .unwrap()
+        .len();
+    let mut disabled_payload = body(&project, "Fix the flaky test.", "Make it reliable.");
+    disabled_payload.profile = Some(beta_profile.id.clone());
+    let error = w
+        .core
+        .crew_start_from_brief_within(&disabled_payload, "user", START_GAP_SECS)
+        .await
+        .unwrap_err();
+    assert_eq!((error.status(), error.code()), (409, "engine_unavailable"));
+    assert_eq!(
+        w.core
+            .store
+            .list_threads(Some(project.as_str()), false)
+            .unwrap()
+            .len(),
+        threads
+    );
+
+    let missing_profile = w
+        .core
+        .create_profile(&ProfileDraft {
+            name: "Missing preset".into(),
+            description: String::new(),
+            engine: Some("missing-engine".into()),
+            model_tier: ProfileTier::Builder,
+            permission_mode: PermissionMode::Supervised,
+            autopilot_mode: AutopilotMode::Off,
+        })
+        .await
+        .unwrap();
+    let mut missing_payload = body(&project, "Fix the flaky test.", "Make it reliable.");
+    missing_payload.profile = Some(missing_profile.id.clone());
+    let error = w
+        .core
+        .crew_start_from_brief_within(&missing_payload, "user", START_GAP_SECS)
+        .await
+        .unwrap_err();
+    assert_eq!((error.status(), error.code()), (409, "engine_unavailable"));
+    assert_eq!(
+        w.core
+            .store
+            .list_threads(Some(project.as_str()), false)
+            .unwrap()
+            .len(),
+        threads
+    );
+
+    let mut whitespace_payload = body(&project, "Fix the flaky test.", "Make it reliable.");
+    whitespace_payload.profile = Some("   ".into());
+    let answer = w
+        .core
+        .crew_start_from_brief_within(&whitespace_payload, "user", START_GAP_SECS)
+        .await
+        .expect("whitespace profile skips cleanly");
+    let task = w.core.store.crew_task(&answer.task_id).unwrap().unwrap();
+    assert!(
+        w.core
+            .store
+            .profile_application("crew", &task.crew_id)
+            .unwrap()
+            .is_none()
+    );
 }

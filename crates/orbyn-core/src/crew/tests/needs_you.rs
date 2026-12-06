@@ -1018,3 +1018,93 @@ async fn every_title_on_the_read_is_the_tasks_title_and_never_its_id() {
             .is_none_or(|name| name != item.id && !name.starts_with("sha256:"))
     }));
 }
+
+#[tokio::test]
+async fn live_low_disk_pause_appears_with_structured_fields_and_clears_when_space_returns() {
+    const GIB: u64 = 1024 * 1024 * 1024;
+    let w = crew(arc(|_, _| Turn::Hang)).await;
+    let project_id = w.core.store.thread(&w.lead).unwrap().project_id;
+    let repo = w.repo.clone();
+
+    // Below 1 GiB (640 MB) formats whole MB; above 1 GiB and below 5 GB formats 1-decimal GB.
+    crate::host::disk::set_free_for_test(&repo, Some(640 * 1024 * 1024));
+    let item = item_of(
+        &w,
+        NeedsYouKind::CouldNotStart,
+        &format!("disk-low:{project_id}"),
+    );
+    assert!(
+        !item.dismissible,
+        "live low-disk pause clears only when space returns"
+    );
+    assert_eq!(item.project_id.as_deref(), Some(project_id.as_str()));
+    assert_eq!(item.code.as_deref(), Some("disk_low"));
+    assert_eq!(item.free_bytes, Some(640 * 1024 * 1024));
+    assert_eq!(item.floor_gb, Some(5));
+    assert_eq!(
+        item.reason.as_deref(),
+        Some("Not started: 640 MB free, Crew needs 5 GB. Free space and try again.")
+    );
+    assert_eq!(item.name.as_deref(), Some("project"));
+
+    // Dismissal is refused because live low-disk pause is not dismissible.
+    let refused = w
+        .core
+        .crew_needs_you_dismiss(NeedsYouKind::CouldNotStart, &item.id, "user");
+    assert!(matches!(refused, Err(CoreError::Invalid(_))), "{refused:?}");
+
+    // Project scope sees the live item; another project or a crew scope does not.
+    assert!(
+        w.core
+            .needs_you_all(Scope::Project(&project_id))
+            .unwrap()
+            .iter()
+            .any(|one| one.id == item.id)
+    );
+    assert!(
+        w.core
+            .needs_you_all(Scope::Project("other-project"))
+            .unwrap()
+            .iter()
+            .all(|one| one.id != item.id)
+    );
+    assert!(
+        w.core
+            .needs_you_all(Scope::Crew(&w.lead))
+            .unwrap()
+            .iter()
+            .all(|one| one.id != item.id)
+    );
+
+    // 3.4 * 10^9 bytes formats as 3.1 GB.
+    crate::host::disk::set_free_for_test(&repo, Some(3_400_000_000));
+    let gb_item = item_of(&w, NeedsYouKind::CouldNotStart, &item.id);
+    assert_eq!(
+        gb_item.reason.as_deref(),
+        Some("Not started: 3.1 GB free, Crew needs 5 GB. Free space and try again.")
+    );
+    assert_eq!(gb_item.free_bytes, Some(3_400_000_000));
+
+    // A scratch project is excluded even when its volume is low on disk.
+    let scratch = w.core.new_scratch().unwrap();
+    let scratch_path = std::path::PathBuf::from(&scratch.path);
+    crate::host::disk::set_free_for_test(&scratch_path, Some(640 * 1024 * 1024));
+    assert!(
+        items(&w)
+            .iter()
+            .all(|one| one.id != format!("disk-low:{}", scratch.id))
+    );
+    assert!(
+        w.core
+            .needs_you_all(Scope::Project(&scratch.id))
+            .unwrap()
+            .iter()
+            .all(|one| one.id != format!("disk-low:{}", scratch.id))
+    );
+    crate::host::disk::set_free_for_test(&scratch_path, None);
+
+    // Freeing space clears the item without needing a dismissal.
+    crate::host::disk::set_free_for_test(&repo, Some(20 * GIB));
+    assert!(items(&w).iter().all(|one| one.id != item.id));
+    crate::host::disk::set_free_for_test(&repo, None);
+}

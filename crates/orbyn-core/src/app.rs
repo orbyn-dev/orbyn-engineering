@@ -891,6 +891,46 @@ impl Core {
         git::diff(Path::new(&thread.cwd), base).await
     }
 
+    pub async fn staged_diff(&self, thread_id: &str) -> Result<Vec<orbyn_contracts::FileDiff>> {
+        let thread = self.scoped_thread(thread_id)?;
+        let project = self.store.project(&thread.project_id)?;
+        if !project.is_git {
+            return Ok(Vec::new());
+        }
+        if !project.trusted {
+            return Err(CoreError::FolderUntrusted);
+        }
+        git::staged_diff(Path::new(&thread.cwd)).await
+    }
+
+    pub async fn unstage_hunk(
+        &self,
+        thread_id: &str,
+        path: &str,
+        patch: &str,
+        actor: &str,
+    ) -> Result<()> {
+        let thread = self.scm_idle(thread_id)?;
+        let project = self.store.project(&thread.project_id)?;
+        if !project.is_git {
+            return Err(CoreError::Invalid(
+                "Unstaging is only available in Git repositories.".into(),
+            ));
+        }
+        git::validate_unstage_hunk(path, patch)?;
+        self.store.append_audit(&AuditRecord {
+            actor: actor.to_owned(),
+            action: "git.unstage_hunk".into(),
+            target: path.to_owned(),
+            decision: None,
+            source: "user".into(),
+            thread_id: Some(thread.id.clone()),
+            run_id: None,
+            detail: serde_json::Value::Null,
+        })?;
+        git::unstage_hunk(Path::new(&thread.cwd), path, patch).await
+    }
+
     /// The Jujutsu working-copy change of a thread's checkout, or `None` when it
     /// is not a jj checkout of its own. Reading lets jj snapshot, so it needs trust.
     pub async fn thread_jj_status(

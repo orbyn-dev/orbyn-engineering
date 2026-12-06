@@ -158,6 +158,7 @@ interface Failure {
   status: number;
   code: string;
   message: string;
+  detail?: unknown;
 }
 
 export interface MockOptions {
@@ -774,7 +775,7 @@ export function createMockApi(options: MockOptions = {}) {
     const failure = failures.find((f) => pathname.startsWith(f.path) && f.remaining > 0 && (f.method === undefined || method === undefined || f.method === method));
     if (!failure) return null;
     failure.remaining -= 1;
-    return err(failure.status, failure.code, failure.message);
+    return err(failure.status, failure.code, failure.message, failure.detail);
   }
 
   function route(method: string, path: string, query: URLSearchParams, body: unknown): MockResponse {
@@ -1780,8 +1781,8 @@ export function createMockApi(options: MockOptions = {}) {
       return threads;
     },
     /** Queues a failure for the next `times` requests under `path` (only those with this `method`, when one is given). */
-    fail(path: string, times: number, status = 500, code = "internal", message = "Something went wrong.", method?: string) {
-      failures.push({ path, remaining: times, status, code, message, method });
+    fail(path: string, times: number, status = 500, code = "internal", message = "Something went wrong.", method?: string, detail?: unknown) {
+      failures.push({ path, remaining: times, status, code, message, method, detail });
     },
     handle(method: string, url: string, body?: unknown, confirm?: string): MockResponse {
       const parsed = new URL(url, "http://mock.local");
@@ -1795,12 +1796,14 @@ export function createMockApi(options: MockOptions = {}) {
         if (answered) return answered;
       }
       if (parsed.pathname.startsWith("/api/account")) return accountMock.handle(method, parsed.pathname, body);
-      if (parsed.pathname.startsWith("/api/settings/secrets")) return secretsMock.handle(method, parsed.pathname, body);
+      if (parsed.pathname.startsWith("/api/settings/secrets")) return secretsMock.handle(method, parsed.pathname, body, parsed.searchParams);
       if (parsed.pathname.startsWith("/api/crew")) return crewBriefMock.handle(method, parsed.pathname, body) ?? reviewControlsMock.handle(scenario, method, parsed.pathname, body) ?? mapMock(scenario, method, parsed.pathname, parsed.searchParams) ?? boardMock(scenario, method, parsed.pathname, parsed.searchParams, (id) => needsYouMock.isDismissed("could_not_start", id)) ?? dashboardMock.handle(scenario, method, parsed.pathname, parsed.searchParams) ?? flowMock(scenario, method, parsed.pathname, parsed.searchParams) ?? backgroundMock.handle(method, parsed.pathname, parsed.searchParams, body) ?? needsYouMock.handle(scenario, method, parsed.pathname, body) ?? escapesMock.handle(method, parsed.pathname, parsed.searchParams, body) ?? lessonsMock.handle(method, parsed.pathname, parsed.searchParams, body) ?? proposalsMock.handle(method, parsed.pathname, parsed.searchParams, body) ?? backtestMock.handle(method, parsed.pathname) ?? capacityMock.handle(scenario, method, parsed.pathname, body) ?? crewMock.handle(method, parsed.pathname, body, parsed.searchParams, confirm);
       return route(method, parsed.pathname, parsed.searchParams, body);
     },
     /** The thread terminals and their command blocks: seed what the service lists, read it back after a write. */
     terminals: terminalsMock,
+    /** Settings › Secrets & redaction ledger mock. */
+    secrets: secretsMock,
     /** The start from a brief: the next answer, and the body the last start carried. */
     crewBrief: crewBriefMock,
     /** The engine's questions: put one in front of a thread, read how it was settled. */

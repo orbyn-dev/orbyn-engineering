@@ -663,8 +663,23 @@ fn telemetry_interval() -> Result<std::time::Duration, String> {
     }
 }
 
-#[tokio::main]
-async fn main() -> std::process::ExitCode {
+fn main() -> std::process::ExitCode {
+    #[cfg(target_os = "linux")]
+    orbyn_core::host::confine::linux::maybe_exec_confined_from_args();
+    let runtime = match tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            eprintln!("Failed to start runtime: {error}");
+            return std::process::ExitCode::FAILURE;
+        }
+    };
+    runtime.block_on(async_main())
+}
+
+async fn async_main() -> std::process::ExitCode {
     tracing_subscriber::registry()
         .with(
             tracing_subscriber::fmt::layer()

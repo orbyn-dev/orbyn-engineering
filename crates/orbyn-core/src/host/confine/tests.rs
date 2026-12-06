@@ -32,7 +32,7 @@ fn terminal_engines_and_codex_are_refused_and_others_are_not() {
     assert!(engine_refusal(EngineTier::Acp, "acp-agent").is_none());
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 #[test]
 fn where_no_restriction_exists_nothing_is_wrapped_and_the_reason_is_plain() {
     assert_eq!(unavailable().as_deref(), Some(UNSUPPORTED_PLATFORM));

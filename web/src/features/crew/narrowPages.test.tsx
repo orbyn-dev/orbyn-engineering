@@ -186,9 +186,9 @@ describe("kc8-resumed-inbox-narrow", () => {
     expectNoInlineWidthPast(container, width);
   });
 
-  it("declares the 560 px row stacking that puts the actions under the title", () => {
+  it("declares the below-640 px row stacking that puts the actions under the title", () => {
     const css = stylesheet("src/features/crew/needsyou/needsyou.css");
-    const narrow = narrowBlock(css, "@media (max-width: 560px)", ".ny-item");
+    const narrow = narrowBlock(css, "@media (max-width: 639px)", ".ny-item");
     expect(narrow).toMatch(/\.ny-item\s*\{\s*grid-template-columns: 28px minmax\(0, 1fr\);/);
     expect(narrow).toMatch(/\.ny-ac\s*\{\s*grid-column: 2;[^}]*justify-content: flex-start;/);
     expect(css).toMatch(/\.ny-note\s*\{[^}]*font-size: 12px;/s);

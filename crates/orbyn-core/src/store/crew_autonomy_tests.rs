@@ -261,3 +261,127 @@ fn a_persons_choice_writes_the_audit_row_first_and_a_refused_event_undoes_it() {
     );
     assert_eq!(audit_rows(&store), 2);
 }
+
+#[test]
+fn migration_109_preserves_rows_triggers_and_allows_earning_and_promoted() {
+    let dir = TempDir::new();
+    let db = dir.path().join("orbyn.db");
+    // Open at schema 108 first, seed existing mode + event rows, then upgrade to 109.
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    conn.execute_batch(
+        "CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL);",
+    )
+    .unwrap();
+    for (version, sql) in MIGRATIONS.iter().filter(|(v, _)| *v < 109) {
+        conn.execute_batch(sql).unwrap();
+        conn.execute(
+            "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, '2026-01-01T00:00:00Z')",
+            [version],
+        )
+        .unwrap();
+    }
+    conn.execute(
+        "INSERT INTO crew_area_modes (project_id, area, state, tripped_at, trip_reason, recovery_since, override, override_at, updated_at)
+         VALUES ('p1', 'src/old', 'demoted', 50, '{\"reverts\":2}', 50, 'off', 60, 70)",
+        [],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO crew_area_events (project_id, area, kind, from_mode, to_mode, decided_by, cause, record, at)
+         VALUES ('p1', 'src/old', 'demoted', 'full', 'on', 'breaker', 'c1', '{\"merges\":5,\"reverts\":2}', 50)",
+        [],
+    )
+    .unwrap();
+    drop(conn);
+
+    // Reopen through Store::open to apply migration 109.
+    let store = Store::open(&db, "a").unwrap();
+    let old_mode = store.area_mode("p1", "src/old").unwrap().unwrap();
+    assert_eq!(old_mode.state, "demoted");
+    assert_eq!(old_mode.person_override.as_deref(), Some("off"));
+    let old_events = store.area_events("p1", "src/old", 10).unwrap();
+    assert_eq!(old_events.len(), 1);
+    assert_eq!(old_events[0].kind, "demoted");
+
+    // Immutability triggers still block UPDATE and DELETE after rebuild.
+    let writer = store.writer();
+    for sql in [
+        "UPDATE crew_area_events SET cause = 'tampered'",
+        "DELETE FROM crew_area_events",
+    ] {
+        let error = writer.execute(sql, []).unwrap_err().to_string();
+        assert!(error.contains("immutable"), "{sql}: {error}");
+    }
+    // Accepts 'earning' state in crew_area_modes.
+    writer
+        .execute(
+            "INSERT INTO crew_area_modes (project_id, area, state, updated_at) VALUES ('p1', 'src/new', 'earning', 100)",
+            [],
+        )
+        .unwrap();
+    drop(writer);
+
+    // Accepts 'promoted' event kind and AreaChange::Promote preserves 'off' while clearing 'keep_ceiling'.
+    assert!(
+        store
+            .record_area_change(&AreaWrite {
+                project_id: "p1",
+                area: "src/old",
+                kind: "promoted",
+                from_mode: Some("on"),
+                to_mode: Some("full"),
+                decided_by: "breaker",
+                cause: "promote:1",
+                record: &json!({ "merges": 10, "reverts": 0, "window_days": 30, "escapes": 0 }),
+                at: 200,
+                change: AreaChange::Promote,
+            })
+            .unwrap()
+    );
+    let promoted = store.area_mode("p1", "src/old").unwrap().unwrap();
+    assert_eq!(promoted.state, "follows");
+    assert_eq!(promoted.tripped_at, None);
+    assert_eq!(promoted.trip_reason, None);
+    assert_eq!(promoted.recovery_since, None);
+    assert_eq!(promoted.person_override.as_deref(), Some("off"));
+
+    // keep_ceiling is allowed when absent or earning, inserts state = 'earning', and is refused when follows.
+    assert!(
+        store
+            .record_area_override(&person(Some("keep_ceiling"), None))
+            .unwrap()
+    );
+    let kept = store.area_mode("p1", "src/a").unwrap().unwrap();
+    assert_eq!(kept.state, "earning");
+    assert_eq!(kept.person_override.as_deref(), Some("keep_ceiling"));
+    let ev = &store.area_events("p1", "src/a", 5).unwrap()[0];
+    assert_eq!(ev.record["window_days"], 30);
+    assert_eq!(ev.record["escapes"], 0);
+
+    // Promoting an area with keep_ceiling clears keep_ceiling and sets state = 'follows'.
+    assert!(
+        store
+            .record_area_change(&AreaWrite {
+                project_id: "p1",
+                area: "src/a",
+                kind: "promoted",
+                from_mode: Some("on"),
+                to_mode: Some("full"),
+                decided_by: "breaker",
+                cause: "promote:2",
+                record: &json!({ "merges": 10, "reverts": 0, "window_days": 30, "escapes": 0 }),
+                at: 400,
+                change: AreaChange::Promote,
+            })
+            .unwrap()
+    );
+    let after_promote = store.area_mode("p1", "src/a").unwrap().unwrap();
+    assert_eq!(after_promote.state, "follows");
+    assert_eq!(after_promote.person_override, None);
+
+    // keep_ceiling is refused once state == 'follows'.
+    assert!(matches!(
+        store.record_area_override(&person(Some("keep_ceiling"), None)),
+        Err(crate::error::CoreError::Invalid(_))
+    ));
+}

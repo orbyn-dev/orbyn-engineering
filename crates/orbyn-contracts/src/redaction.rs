@@ -171,3 +171,35 @@ pub struct RedactionPatternTest {
     pub broad: bool,
 }
 }
+
+wire! {
+/// One entry of the read-only redaction ledger: what was hidden or changed, when, and where, with no raw secret values.
+pub struct RedactionLedgerEntry {
+    pub id: String,
+    pub at: String,
+    pub source: String,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub thread_id: Option<String>,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub task_id: Option<String>,
+    pub summary: String,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub category: Option<String>,
+    pub hidden_count: u32,
+}
+}
+
+wire! {
+/// Read-only redaction ledger page. Crew ledger redaction is always locked on (`crew_locked: true`).
+pub struct RedactionLedger {
+    pub crew_locked: bool,
+    pub entries: Vec<RedactionLedgerEntry>,
+    pub total: u32,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub next_offset: Option<u32>,
+}
+}

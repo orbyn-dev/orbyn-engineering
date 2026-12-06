@@ -83,4 +83,16 @@ question_id?: string | null,
 /**
  * The asking worker's scrubbed role or member label, set for an open `crew_ask` question. Never an internal task or thread id.
  */
-worker_role?: string | null, };
+worker_role?: string | null, 
+/**
+ * Structured refusal code (for example `disk_low`) when a `could_not_start` item carries one.
+ */
+code?: string | null, 
+/**
+ * Free bytes measured on the refused volume when `code` is `disk_low`.
+ */
+free_bytes?: number | null, 
+/**
+ * Configured free-space floor in GB when `code` is `disk_low`.
+ */
+floor_gb?: number | null, };

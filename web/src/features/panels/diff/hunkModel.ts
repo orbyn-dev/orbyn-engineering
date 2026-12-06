@@ -57,6 +57,20 @@ export function changedLines(hunk: Hunk): string {
 /** The hunk as git writes it, for Copy hunk. */
 export const hunkPatch = (hunk: Hunk) => [hunk.header, ...hunk.rows.map((row) => row.line.text)].join("\n");
 
+/** The diff header lines before the first hunk (`diff --git`, `---`, `+++`). */
+export function patchHeader(patch: string): string {
+  const lines = patch.split("\n");
+  const first = lines.findIndex((text) => text.startsWith("@@"));
+  return (first >= 0 ? lines.slice(0, first) : lines).join("\n");
+}
+
+/** One hunk combined with its file header, suitable for `git apply --cached --reverse`. */
+export function singleHunkPatch(filePatch: string, hunk: Hunk): string {
+  const header = patchHeader(filePatch);
+  const body = hunkPatch(hunk);
+  return header ? `${header}\n${body}\n` : `${body}\n`;
+}
+
 /** The file's lines, each with the line ending it has. */
 const linesOfText = (content: string) => content.match(/[^\n]*\n|[^\n]+$/g) ?? [];
 const endingOf = (line: string) => /\r?\n$/.exec(line)?.[0] ?? "";

@@ -16,7 +16,7 @@ const SHOWS: Record<string, string[]> = {
   "dash-error": ["Couldn’t read the run history on this device. Nothing was changed.", "Copy the error", "Try again", "Not shown while the history can’t be read"],
   "dash-narrow-panel": ["71%", "27 of 38 merges · last 60 days", "41 min", "Open in Crew"],
   "dash-narrow-window": ["71%", "27 of 38 merges", "41 min", "5%", "6.1M tokens"],
-  "dash-area-history": ["Autopilot by area", "Repo ceiling: Full", "web/auth", "Demoted", "2 of 9", "reverted · 14 days · 9 merges", "Follows your ceiling", "No change until there is data", "3 merges, below the 5 needed", "Not measured", "Changes of mode", "Full → On", "2 reverts in 14 days, in 9 merges", "Escapes are not measured"],
+  "dash-area-history": ["Autopilot by area", "Repo ceiling: Full", "web/auth", "Demoted", "2 of 9", "reverted · 30 days · 9 merges", "Follows your ceiling", "Earning Full: 7 of 10 clean merges in 30 days", "No change until there is data", "3 merges, below the 10 needed", "confirmed · 30 days", "Changes of mode", "On → Full", "10 clean merges in 30 days · 10 merges, 0 reverts, 0 escapes", "Full → On", "Revert in 30 days · 9 merges, 2 reverts, 0 escapes"],
 };
 
 describe("Crew dashboard frames (Crew Designs, 23. Dashboard)", () => {

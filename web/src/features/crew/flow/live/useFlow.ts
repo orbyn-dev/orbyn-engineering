@@ -17,6 +17,12 @@ export const useRunPage = (id: string, enabled = true) => useAsync(`flow-run:${i
 /** One task's checks, the artifacts they named and the change they read. A 404 means this service has no artifacts read. */
 export const useTaskArtifacts = (id: string, enabled = true) => useAsync(`flow-artifacts:${id}`, (signal) => flowApi.artifacts(id, signal), { enabled });
 
+/** One task's pinned read-only unified diff. A 404 means this service has no artifact diff read. */
+export const useTaskArtifactDiff = (id: string) => useAsync(`flow-artifact-diff:${id}`, (signal) => flowApi.artifactDiff(id, signal));
+
+/** One task's read-only gate provenance. A 404 means this service has no gates read. */
+export const useTaskGates = (id: string) => useAsync(`flow-gates:${id}`, (signal) => flowApi.gates(id, signal));
+
 /**
  * One reviewer lane in full: what it was given, the rule that asked for it and the findings it filed. Only a screen that
  * shows the lane asks for it, so a task's lanes cost nothing until one is opened.

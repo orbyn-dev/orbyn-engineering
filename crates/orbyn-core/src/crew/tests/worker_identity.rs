@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use serde_json::json;
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 use super::harness::world_confined;
 use super::harness::{Turn, brief, key, world};
 
@@ -51,7 +51,7 @@ async fn a_worker_run_names_its_task_and_the_brief_asks_for_the_trailer() {
     check(world(true, Arc::new(|_, _| Turn::Hang)).await).await;
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 #[tokio::test]
 async fn a_confined_worker_run_names_its_task_too() {
     check(world_confined(Arc::new(|_, _| Turn::Hang)).await).await;

@@ -83,10 +83,31 @@ pub struct Profile {
     pub created_at: String,
     pub updated_at: String,
     pub availability: ProfileAvailability,
+    /// Active (non-archived) threads that currently record this profile as last applied.
+    #[serde(default)]
+    pub active_threads: u32,
     /// Only `GET /api/profiles/{id}` and the answers of a create or a change.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub warnings: Option<Vec<ProfileWarning>>,
+}
+}
+
+wire! {
+/// `GET /api/profiles` and `PUT /api/profiles/default`.
+pub struct ProfileList {
+    pub profiles: Vec<Profile>,
+    pub limit: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub default_profile_id: Option<String>,
+}
+}
+
+wire! {
+/// `PUT /api/profiles/default`. `profile_id: null` or whitespace clears the default profile.
+pub struct SetDefaultProfile {
+    pub profile_id: Option<String>,
 }
 }
 

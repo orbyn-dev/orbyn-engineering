@@ -1086,3 +1086,124 @@ async fn a_lane_read_reports_read_only_checkout_rules_and_keeps_h1_withheld() {
         assert!(!json.contains(thread), "H1: thread id leaked");
     }
 }
+
+#[tokio::test]
+async fn task_gates_endpoint_returns_provenance_and_withholds_reason_until_final() {
+    let w = crew(arc(|n, root| match n {
+        0 => built(root),
+        _ => reviewed(vec![]),
+    }))
+    .await;
+    let subject = w.built_work().await;
+    let run = w.core.store.crew_run(&subject).unwrap().unwrap();
+    let task = w.task(&subject);
+
+    // Run a review lane so a review gate exists too.
+    let lanes = w.review(&subject, &["correctness"]).await;
+    for lane in &lanes {
+        w.until_state(lane, "passed").await;
+    }
+
+    // Add a ConfirmedFinding gate and a Person gate to cover all three deciders ("code", "finding", "person").
+    let ev = w.core.store.crew_evidence(&subject).unwrap().remove(0);
+    let mut finding_gate = orbyn_contracts::Gate {
+        v: 0,
+        id: ev.id.clone(),
+        crew_id: orbyn_contracts::CrewId::new(&task.crew_id).unwrap(),
+        author: orbyn_contracts::CrewAuthor {
+            engine: orbyn_contracts::CrewToken::new("core").unwrap(),
+            member: None,
+            role: orbyn_contracts::CrewRole::Core,
+        },
+        created_at: orbyn_contracts::CrewTimestamp::new("2026-11-12T10:05:00Z").unwrap(),
+        run_id: orbyn_contracts::CrewId::new(&task.run_id).unwrap(),
+        stage: orbyn_contracts::GateStage::FindingCheck,
+        subject: ev.id.clone(),
+        decision: orbyn_contracts::GateDecision::Confirmed,
+        decided_by: orbyn_contracts::GateDecider::ConfirmedFinding,
+        evidence: vec![ev.id.clone()],
+        reason: orbyn_contracts::CrewShortText::new("Repro confirmed the finding.").unwrap(),
+        lane: None,
+    };
+    finding_gate.id = CrewObject::Gate(finding_gate.clone())
+        .computed_id()
+        .unwrap();
+    w.core
+        .store
+        .add_crew_object(&subject, &CrewObject::Gate(finding_gate))
+        .unwrap();
+
+    let mut person_gate = orbyn_contracts::Gate {
+        v: 0,
+        id: ev.id.clone(),
+        crew_id: orbyn_contracts::CrewId::new(&task.crew_id).unwrap(),
+        author: orbyn_contracts::CrewAuthor {
+            engine: orbyn_contracts::CrewToken::new("person").unwrap(),
+            member: None,
+            role: orbyn_contracts::CrewRole::Person,
+        },
+        created_at: orbyn_contracts::CrewTimestamp::new("2026-11-12T10:10:00Z").unwrap(),
+        run_id: orbyn_contracts::CrewId::new(&task.run_id).unwrap(),
+        stage: orbyn_contracts::GateStage::Checks,
+        subject: ev.id.clone(),
+        decision: orbyn_contracts::GateDecision::Pass,
+        decided_by: orbyn_contracts::GateDecider::Person,
+        evidence: Vec::new(),
+        reason: orbyn_contracts::CrewShortText::new("Verified manually by person.").unwrap(),
+        lane: None,
+    };
+    person_gate.id = CrewObject::Gate(person_gate.clone()).computed_id().unwrap();
+    w.core
+        .store
+        .add_crew_object(&subject, &CrewObject::Gate(person_gate))
+        .unwrap();
+
+    // Finished task: reasons are visible, commits are >=7 chars, deciders map strictly.
+    let finished = w.core.crew_flow_task_gates(&subject).await.unwrap();
+    assert!(finished.finished);
+    assert!(!finished.truncated);
+    assert!(finished.gates.iter().any(|g| g.decider == "code"
+        && g.rule == "Checks"
+        && g.commit.as_deref().is_some_and(|c| c.len() >= 7)
+        && g.reason.is_some()));
+    assert!(finished.gates.iter().any(|g| g.decider == "finding"
+        && g.stage == "finding_check"
+        && g.rule == "Finding check"
+        && g.outcome == "confirmed"
+        && g.commit.as_deref() == Some(ev.commit.as_str())
+        && g.reason.as_deref() == Some("Repro confirmed the finding.")));
+    assert!(finished.gates.iter().any(|g| g.decider == "person"
+        && g.stage == "checks"
+        && g.reason.as_deref() == Some("Verified manually by person.")));
+    assert!(finished.gates.iter().any(|g| g.stage == "review"
+        && g.lane.as_deref() == Some("correctness")
+        && g.rule.starts_with("Review · correctness")
+        && g.commit.as_deref().is_some_and(|c| c.len() >= 7)));
+
+    // Open task: H1 withholds every gate `reason`, while keeping provenance fields.
+    {
+        let conn = w.core.store.reader();
+        conn.execute(
+            "UPDATE crew_tasks SET state = 'verifying' WHERE id = ?1",
+            rusqlite::params![subject],
+        )
+        .unwrap();
+    }
+    let open = w.core.crew_flow_task_gates(&subject).await.unwrap();
+    assert!(!open.finished);
+    assert!(!open.gates.is_empty());
+    assert!(open.gates.iter().all(|g| g.reason.is_none()));
+    let open_json = serde_json::to_string(&open).unwrap();
+    assert!(!open_json.contains("Repro confirmed the finding."));
+    assert!(!open_json.contains("Verified manually by person."));
+    if let Some(wt) = &run.worktree {
+        assert!(!open_json.contains(wt));
+    }
+    if let Some(worker_thread) = &run.worker_thread_id {
+        assert!(!open_json.contains(worker_thread));
+    }
+    if run.lead_thread_id != task.crew_id {
+        assert!(!open_json.contains(&run.lead_thread_id));
+    }
+    assert!(!open_json.contains("thread_id"));
+}

@@ -1,6 +1,6 @@
 //! A crew worker's process cannot find the service from the data folder: the same
 //! `orbyn status` that reaches a stand-in service unrestricted fails under the worker's rules.
-#![cfg(target_os = "macos")]
+#![cfg(any(target_os = "macos", target_os = "linux"))]
 
 use std::io::{Read, Write};
 use std::net::TcpListener;

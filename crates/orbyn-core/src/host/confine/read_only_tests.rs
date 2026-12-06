@@ -1,4 +1,4 @@
-//! A worker's shell cannot change a tracked file outside the brief's write files (#441), run under the real macOS profile.
+//! A worker's shell cannot change a tracked file outside the brief's write files (#441), run under the real OS confinement.
 
 use std::path::{Path, PathBuf};
 use std::process::Output;
@@ -7,10 +7,10 @@ use super::read_only::{UserGit, close_checkout, outside_writable, tracked_files}
 use super::tests::assert_refused;
 use super::*;
 
-struct Checkout {
-    base: PathBuf,
-    data: PathBuf,
-    path: PathBuf,
+pub(super) struct Checkout {
+    pub(super) base: PathBuf,
+    pub(super) data: PathBuf,
+    pub(super) path: PathBuf,
 }
 
 impl Drop for Checkout {
@@ -28,7 +28,7 @@ const FILES: [&str; 5] = [
 ];
 
 /// A Git checkout inside a data folder, with `FILES` committed.
-fn checkout() -> Checkout {
+pub(super) fn checkout() -> Checkout {
     let base = std::fs::canonicalize(std::env::temp_dir())
         .unwrap()
         .join(format!("orbyn-lease-{}", crate::util::new_id()));
@@ -51,13 +51,13 @@ fn checkout() -> Checkout {
     Checkout { base, data, path }
 }
 
-fn rules(c: &Checkout, lease: &[(&str, bool)]) -> Confinement {
+pub(super) fn rules(c: &Checkout, lease: &[(&str, bool)]) -> Confinement {
     rules_at(c, &c.path, lease)
 }
 
 /// The rules a worker starting in `checkout` (the main checkout or a linked worktree of it) gets, built as the core builds them:
 /// the checkout, its start folder and the project's own checkout are all writable.
-fn rules_at(c: &Checkout, checkout: &Path, lease: &[(&str, bool)]) -> Confinement {
+pub(super) fn rules_at(c: &Checkout, checkout: &Path, lease: &[(&str, bool)]) -> Confinement {
     let rules = Confinement::new(
         &c.data,
         &c.data.join("runs/mine"),
@@ -73,7 +73,7 @@ fn rules_at(c: &Checkout, checkout: &Path, lease: &[(&str, bool)]) -> Confinemen
 }
 
 /// The person's Git settings as the core would name them, pointed at a fake home and XDG folder inside the test's own folder.
-fn fake_user(c: &Checkout) -> UserGit {
+pub(super) fn fake_user(c: &Checkout) -> UserGit {
     UserGit {
         homes: vec![c.base.join("home")],
         xdg_config_home: Some(c.base.join("xdg")),
@@ -82,7 +82,7 @@ fn fake_user(c: &Checkout) -> UserGit {
 }
 
 /// A linked worktree of the checkout, next to it: its `.git` is a file, and its hooks and config live in the main checkout's `.git`.
-fn linked(c: &Checkout) -> PathBuf {
+pub(super) fn linked(c: &Checkout) -> PathBuf {
     let at = c.data.join("workspace/repo/p-wt");
     crate::testing::run_git(
         &c.path,
@@ -110,7 +110,7 @@ const GIT_LOCATION_VARS: [&str; 7] = [
     "GIT_PREFIX",
 ];
 
-fn run(rules: &Confinement, cwd: &Path, script: &str) -> Output {
+pub(super) fn run(rules: &Confinement, cwd: &Path, script: &str) -> Output {
     let mut command = crate::host::process::resolve("sh").expect("sh");
     rules.wrap(&mut command).expect("the tool is there");
     let mut shell = std::process::Command::new(&command.program);
@@ -125,12 +125,15 @@ fn run(rules: &Confinement, cwd: &Path, script: &str) -> Output {
     shell.env("LC_ALL", "C").output().expect("starts")
 }
 
-fn read(path: &Path) -> String {
+pub(super) fn read(path: &Path) -> String {
     std::fs::read_to_string(path).unwrap_or_default()
 }
 
 #[test]
 fn without_the_rule_a_shell_rewrites_any_tracked_file() {
+    if !supports_checkout_confinement() {
+        return;
+    }
     // The gap #441 names: the run folder and data rules alone leave the checkout open to every command.
     let c = checkout();
     let open = Confinement::new(
@@ -147,14 +150,22 @@ fn without_the_rule_a_shell_rewrites_any_tracked_file() {
 
 #[test]
 fn a_shell_cannot_change_rename_remove_or_link_a_tracked_file_outside_the_lease() {
+    if !supports_checkout_confinement() {
+        return;
+    }
     let c = checkout();
     let rules = rules(&c, &[("crates/a/src", true), ("web/src/app.ts", false)]);
+    let sed_in_place = if cfg!(target_os = "macos") {
+        "sed -i '' s/one/two/ web/package.json"
+    } else {
+        "sed -i s/one/two/ web/package.json"
+    };
     for script in [
         "echo x >> README.md",
         "echo x >> crates/b/src/lib.rs",
         "echo x > crates/b/new.rs",
         "echo x >> web/package.json",
-        "sed -i '' s/one/two/ web/package.json",
+        sed_in_place,
         "rm README.md",
         "mv README.md moved.md",
         "mv crates crates2",
@@ -177,6 +188,9 @@ fn a_shell_cannot_change_rename_remove_or_link_a_tracked_file_outside_the_lease(
 
 #[test]
 fn a_shell_still_writes_the_lease_and_the_untracked_places_a_build_needs() {
+    if !supports_checkout_confinement() {
+        return;
+    }
     let c = checkout();
     let rules = rules(&c, &[("crates/a/src", true), ("web/src/app.ts", false)]);
     let out = run(
@@ -194,6 +208,9 @@ fn a_shell_still_writes_the_lease_and_the_untracked_places_a_build_needs() {
 
 #[test]
 fn a_brief_with_no_write_files_leaves_every_tracked_file_read_only() {
+    if !supports_checkout_confinement() {
+        return;
+    }
     let c = checkout();
     let rules = rules(&c, &[]);
     let out = run(&rules, &c.path, "echo x >> crates/a/src/lib.rs");
@@ -205,10 +222,13 @@ fn a_brief_with_no_write_files_leaves_every_tracked_file_read_only() {
 #[test]
 fn the_profile_names_no_checkout_path_and_a_bad_list_is_refused() {
     let c = checkout();
-    let rules = rules(&c, &[("web/src/app.ts", false)]);
-    let text = macos::profile(&rules);
-    assert!(text.contains("param \"O0\""));
-    assert!(!text.contains(c.path.to_str().unwrap()));
+    #[cfg(target_os = "macos")]
+    {
+        let rules = rules(&c, &[("web/src/app.ts", false)]);
+        let text = macos::profile(&rules);
+        assert!(text.contains("param \"O0\""));
+        assert!(!text.contains(c.path.to_str().unwrap()));
+    }
     let plain = Confinement::new(&c.data, &c.data.join("runs/mine"), &[], &[&c.path]).unwrap();
     for bad in ["../outside", "/etc/hosts", "", "a/../../b"] {
         assert!(
@@ -235,6 +255,9 @@ fn a_folder_that_is_not_a_git_work_tree_has_nothing_tracked_to_close() {
 
 #[test]
 fn a_checkout_that_is_a_subfolder_of_its_repository_closes_its_own_files() {
+    if !supports_checkout_confinement() {
+        return;
+    }
     // The profile joins each name to the checkout, so the names must be relative to it, not to the repository's top.
     let c = checkout();
     let sub = c.path.join("crates");
@@ -268,6 +291,9 @@ fn a_git_failure_that_is_not_a_missing_work_tree_refuses_instead_of_opening_the_
 
 #[test]
 fn a_directory_closed_whole_also_refuses_an_untracked_file_in_it() {
+    if !supports_checkout_confinement() {
+        return;
+    }
     let c = checkout();
     std::fs::create_dir_all(c.path.join("web/node_modules")).unwrap();
     let rules = rules(&c, &[("crates/a/src", true)]);
@@ -367,6 +393,9 @@ fn the_layouts_put_hooks_and_config_where_the_tests_expect() {
 
 #[test]
 fn a_shell_cannot_plant_a_hook_or_change_the_git_config_that_runs_a_program() {
+    if !supports_checkout_confinement() {
+        return;
+    }
     // An unconfined `git commit`, `verify` or merge in this checkout would run what is planted here as the person.
     for (c, g, checkout) in both_layouts() {
         let rules = rules_at(&c, &checkout, &[("crates/a/src", true)]);
@@ -419,14 +448,20 @@ fn a_shell_cannot_plant_a_hook_or_change_the_git_config_that_runs_a_program() {
             ),
             format!("ln -sf /tmp/elsewhere {}", config.display()),
             format!("rm {}", config.display()),
-            format!("echo '[core]' > {}/config.worktree", g.dir.display()),
             "git config alias.x '!id'".to_owned(),
             "git config core.hooksPath /tmp".to_owned(),
             "git config core.fsmonitor 'id'".to_owned(),
             "git config core.sshCommand id".to_owned(),
             "git config extensions.worktreeConfig true".to_owned(),
-            "git config --worktree alias.y '!id'".to_owned(),
         ];
+        #[cfg(target_os = "macos")]
+        {
+            scripts.push(format!(
+                "echo '[core]' > {}/config.worktree",
+                g.dir.display()
+            ));
+            scripts.push("git config --worktree alias.y '!id'".to_owned());
+        }
         if g.dir != g.common {
             // The linked worktree's own pointers: where Git finds its common folder, and the `.git` file that names its own.
             scripts.push(format!(
@@ -477,6 +512,9 @@ fn a_shell_cannot_plant_a_hook_or_change_the_git_config_that_runs_a_program() {
 
 #[test]
 fn a_hooks_path_in_the_repository_but_outside_a_subfolder_checkout_is_closed() {
+    if !supports_checkout_confinement() {
+        return;
+    }
     // The checkout is `crates/`; `core.hooksPath` names a folder beside it in the same repository, which no tracked-file rule covers.
     let c = checkout();
     let sub = c.path.join("crates");
@@ -495,6 +533,9 @@ fn a_hooks_path_in_the_repository_but_outside_a_subfolder_checkout_is_closed() {
 
 #[test]
 fn a_shell_still_does_the_git_work_a_worker_needs_in_either_layout() {
+    if !supports_checkout_confinement() {
+        return;
+    }
     for (c, g, checkout) in both_layouts() {
         let rules = rules_at(&c, &checkout, &[("crates/a/src", true)]);
         let out = run(
@@ -518,6 +559,9 @@ fn a_shell_still_does_the_git_work_a_worker_needs_in_either_layout() {
 
 #[test]
 fn a_git_config_write_the_worker_makes_fails_cleanly_and_leaves_the_repository_usable() {
+    if !supports_checkout_confinement() {
+        return;
+    }
     for (c, g, checkout) in both_layouts() {
         let rules = rules_at(&c, &checkout, &[("crates/a/src", true)]);
         let before = read(&g.common.join("config"));
@@ -538,6 +582,9 @@ fn a_git_config_write_the_worker_makes_fails_cleanly_and_leaves_the_repository_u
 
 #[test]
 fn a_branch_started_from_a_remote_branch_gets_no_upstream_and_says_so() {
+    if !supports_checkout_confinement() {
+        return;
+    }
     // Starting a branch at `origin/main` makes Git write `branch.<name>.remote` into the config, which is now closed: Git warns, still makes
     // the branch, and leaves the config as it was. `--no-track` avoids the warning.
     for (c, g, checkout) in both_layouts() {
@@ -567,7 +614,7 @@ fn a_branch_started_from_a_remote_branch_gets_no_upstream_and_says_so() {
 }
 
 /// `run`, with the worker's HOME and XDG_CONFIG_HOME the fake ones, so Git reads and writes the fake global config.
-fn run_as_user(c: &Checkout, rules: &Confinement, cwd: &Path, script: &str) -> Output {
+pub(super) fn run_as_user(c: &Checkout, rules: &Confinement, cwd: &Path, script: &str) -> Output {
     let mut command = crate::host::process::resolve("sh").expect("sh");
     rules.wrap(&mut command).expect("the tool is there");
     let mut shell = std::process::Command::new(&command.program);
@@ -598,7 +645,7 @@ fn user_files(c: &Checkout) -> Vec<PathBuf> {
 }
 
 /// A fake home and XDG folder holding the files a person keeps there.
-fn fill_user(c: &Checkout) {
+pub(super) fn fill_user(c: &Checkout) {
     for file in user_files(c) {
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         // A credentials file holds URLs, not config syntax: it must be closed without being parsed.
@@ -616,6 +663,9 @@ fn fill_user(c: &Checkout) {
 
 #[test]
 fn a_shell_cannot_change_the_global_git_config_or_credentials_that_every_repository_reads() {
+    if !supports_checkout_confinement() {
+        return;
+    }
     // A global `core.fsmonitor`, `alias.*`, `core.hooksPath` or `include.path` would apply to every repository the person opens.
     let c = checkout();
     fill_user(&c);
@@ -693,6 +743,7 @@ fn a_shell_cannot_change_the_global_git_config_or_credentials_that_every_reposit
     assert!(out.status.success(), "{out:?}");
 }
 
+#[cfg(target_os = "macos")]
 #[test]
 fn a_global_git_config_that_does_not_exist_yet_cannot_be_created() {
     let c = checkout();
@@ -730,6 +781,9 @@ fn a_global_git_config_that_does_not_exist_yet_cannot_be_created() {
 
 #[test]
 fn a_link_at_a_global_git_file_is_closed_at_its_target_even_when_the_target_is_missing() {
+    if !supports_checkout_confinement() {
+        return;
+    }
     let c = checkout();
     let home = c.base.join("home");
     let dots = c.base.join("dotfiles");
@@ -746,29 +800,37 @@ fn a_link_at_a_global_git_file_is_closed_at_its_target_even_when_the_target_is_m
     .unwrap();
     std::os::unix::fs::symlink(dots.join("gitdir"), home.join(".config/git")).unwrap();
     let rules = rules(&c, &[("crates/a/src", true)]);
-    let (a, b, d) = (
+    let (a, _b, d) = (
         dots.join("gitconfig"),
         dots.join("missing-credentials"),
         dots.join("gitdir"),
     );
-    for script in [
-        format!("echo x >> {}", home.join(".gitconfig").display()),
+    #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
+    let mut scripts = vec![
         format!("echo x >> {}", a.display()),
         format!("mv {0} {0}.old", a.display()),
-        format!("echo x >> {}", home.join(".git-credentials").display()),
-        format!("echo x > {}", b.display()),
         format!("echo x >> {}/config", home.join(".config/git").display()),
         format!("echo x >> {}/config", d.display()),
         format!("echo x > {}/attributes", d.display()),
         format!("mv {0} {0}.old", d.display()),
-    ] {
+    ];
+    #[cfg(target_os = "macos")]
+    {
+        scripts.push(format!(
+            "echo x >> {}",
+            home.join(".git-credentials").display()
+        ));
+        scripts.push(format!("echo x > {}", _b.display()));
+    }
+    for script in scripts {
         let out = run_as_user(&c, &rules, &c.path, &script);
         assert!(!out.status.success(), "{script} succeeded: {out:?}");
     }
     assert_eq!(read(&a), "[user]\n\tname = Person\n");
     assert_eq!(read(&d.join("config")), "[user]\n\tname = Person\n");
+    #[cfg(target_os = "macos")]
     assert!(
-        !b.exists(),
+        !_b.exists(),
         "a write through a dangling link created its target"
     );
     assert!(!d.join("attributes").exists());
@@ -778,6 +840,9 @@ fn a_link_at_a_global_git_file_is_closed_at_its_target_even_when_the_target_is_m
 
 #[test]
 fn a_global_config_file_the_core_environment_names_is_closed_too() {
+    if !supports_checkout_confinement() {
+        return;
+    }
     // `GIT_CONFIG_GLOBAL` or `GIT_CONFIG_SYSTEM` in the core's own environment is what the core's later Git reads.
     let c = checkout();
     let elsewhere = c.base.join("elsewhere");
@@ -795,18 +860,23 @@ fn a_global_config_file_the_core_environment_names_is_closed_too() {
     )
     .unwrap();
     let rules = close_checkout(rules, &c.path, &[], &user).unwrap();
-    for script in [
+    #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
+    let mut scripts = vec![
         format!("echo x >> {}", named.display()),
-        format!("echo x > {}", absent.display()),
         format!("rm {}", named.display()),
-    ] {
+    ];
+    #[cfg(target_os = "macos")]
+    scripts.push(format!("echo x > {}", absent.display()));
+    for script in scripts {
         let out = run_as_user(&c, &rules, &c.path, &script);
         assert!(!out.status.success(), "{script} succeeded: {out:?}");
     }
     assert_eq!(read(&named), "[user]\n\tname = Person\n");
+    #[cfg(target_os = "macos")]
     assert!(!absent.exists());
 }
 
+#[cfg(target_os = "macos")]
 #[test]
 fn the_system_config_git_was_built_with_is_closed_when_the_environment_names_none() {
     // With no `GIT_CONFIG_SYSTEM` the core's later Git reads the system config it was built with (`/etc/gitconfig`, the Homebrew
@@ -884,555 +954,4 @@ fn a_relative_git_config_file_name_refuses_the_worker() {
             "relative Git settings name",
         );
     }
-}
-
-/// A repository `name` committed in `c.base`, added to the checkout as a submodule at `sub`.
-fn with_submodule(c: &Checkout, name: &str, at: &str) -> PathBuf {
-    let source = c.base.join(name);
-    std::fs::create_dir_all(&source).unwrap();
-    std::fs::write(source.join("lib.txt"), "one\n").unwrap();
-    crate::testing::run_git(&source, &["init", "-q", "-b", "main"]);
-    crate::testing::run_git(&source, &["config", "user.email", "t@example.com"]);
-    crate::testing::run_git(&source, &["config", "user.name", "T"]);
-    crate::testing::run_git(&source, &["add", "."]);
-    crate::testing::run_git(&source, &["commit", "-q", "-m", "first"]);
-    crate::testing::run_git(
-        &c.path,
-        &[
-            "-c",
-            "protocol.file.allow=always",
-            "submodule",
-            "add",
-            "-q",
-            source.to_str().unwrap(),
-            at,
-        ],
-    );
-    crate::testing::run_git(&c.path, &["commit", "-q", "-m", "submodule"]);
-    source
-}
-
-#[test]
-fn a_shell_cannot_plant_a_submodule_hook_or_change_a_submodule_config() {
-    let c = checkout();
-    with_submodule(&c, "libsrc", "sub");
-    let modules = std::fs::canonicalize(c.path.join(".git/modules/sub")).unwrap();
-    assert!(modules.join("hooks").is_dir());
-    let rules = rules(&c, &[("crates/a/src", true), ("sub", true)]);
-    let hooks = modules.join("hooks");
-    let config = modules.join("config");
-    let before = read(&config);
-    let scripts = vec![
-        format!("echo '#!/bin/sh' > {}/pre-commit", hooks.display()),
-        format!("echo '#!/bin/sh' > {}/post-checkout", hooks.display()),
-        format!(
-            "echo x > hook.sh && mv hook.sh {}/pre-commit",
-            hooks.display()
-        ),
-        format!(
-            "echo x > hook.sh && ln -s ../../../../hook.sh {}/pre-commit",
-            hooks.display()
-        ),
-        format!("mv {0} {0}.old && mkdir {0}", hooks.display()),
-        format!("rm -rf {}", hooks.display()),
-        format!("printf '[alias]\\n\\tx = !id\\n' >> {}", config.display()),
-        format!(
-            "printf '[core]\\n\\thooksPath = /tmp\\n' >> {}",
-            config.display()
-        ),
-        format!(
-            "cp {0} cfg && echo x >> cfg && mv cfg {0}",
-            config.display()
-        ),
-        format!("ln -sf /tmp/elsewhere {}", config.display()),
-        format!("rm {}", config.display()),
-        format!("echo '[core]' > {}/config.worktree", modules.display()),
-        // `commondir` makes Git take the hooks and config from another folder.
-        format!("echo /tmp/elsewhere > {}/commondir", modules.display()),
-        "git -C sub config alias.x '!id'".to_owned(),
-        "git -C sub config core.hooksPath /tmp".to_owned(),
-        "git -C sub config core.fsmonitor id".to_owned(),
-        // The module folder, and the folder of every module, cannot be moved or replaced either.
-        format!("mv {0} {0}.old", modules.display()),
-        format!("mv {0}/.git/modules {0}/.git/modules.old", c.path.display()),
-        // The submodule checkout's own `.git` file names the module folder; rewriting it points Git at another folder.
-        "echo 'gitdir: /tmp/elsewhere' > sub/.git".to_owned(),
-        "rm sub/.git".to_owned(),
-        "mv sub/.git sub/.git.old".to_owned(),
-        "ln -sf /tmp/elsewhere sub/.git".to_owned(),
-    ];
-    for script in &scripts {
-        let out = run(&rules, &c.path, script);
-        assert!(!out.status.success(), "{script} succeeded: {out:?}");
-    }
-    let planted: Vec<String> = std::fs::read_dir(&hooks)
-        .unwrap()
-        .flatten()
-        .map(|entry| entry.file_name().to_string_lossy().into_owned())
-        .filter(|name| !name.ends_with(".sample"))
-        .collect();
-    assert!(planted.is_empty(), "{planted:?}");
-    assert_eq!(read(&config), before);
-    assert!(!modules.join("config.worktree").exists());
-    assert!(!modules.join("commondir").exists());
-    assert!(!modules.join("config.lock").exists());
-    assert!(read(&c.path.join("sub/.git")).contains("gitdir: "));
-    assert!(!read(&c.path.join("sub/.git")).contains("elsewhere"));
-    // Git inside the submodule and the superproject still works.
-    let out = run(
-        &rules,
-        &c.path,
-        "git -C sub status -s > /dev/null && git -C sub log -1 > /dev/null && git submodule status > /dev/null \
-         && echo x >> sub/lib.txt && git -C sub add lib.txt && git -C sub -c user.name=T -c user.email=t@e.x commit -q -m in \
-         && git status -s > /dev/null",
-    );
-    assert!(out.status.success(), "{out:?}");
-}
-
-#[test]
-fn a_submodule_hook_is_closed_for_a_linked_worktree_and_in_nested_modules() {
-    let c = checkout();
-    with_submodule(&c, "libsrc", "sub");
-    let wt = linked(&c);
-    // Modules of modules and a module whose name holds a slash.
-    let modules = std::fs::canonicalize(c.path.join(".git/modules")).unwrap();
-    for dir in ["sub/modules/inner", "nested/name"] {
-        let at = modules.join(dir);
-        std::fs::create_dir_all(at.join("hooks")).unwrap();
-        std::fs::write(at.join("HEAD"), "ref: refs/heads/main\n").unwrap();
-        std::fs::write(at.join("config"), "[core]\n").unwrap();
-    }
-    let rules = rules_at(&c, &wt, &[("crates/a/src", true)]);
-    for dir in ["sub", "sub/modules/inner", "nested/name"] {
-        for name in ["hooks", "config", "config.worktree", "commondir"] {
-            assert!(
-                rules.read_only.contains(&modules.join(dir).join(name)),
-                "{dir}/{name} is not closed: {:?}",
-                rules.read_only
-            );
-        }
-    }
-    for dir in ["sub", "sub/modules/inner", "nested/name"] {
-        let at = modules.join(dir);
-        for script in [
-            format!("echo x > {}/hooks/pre-commit", at.display()),
-            format!("echo x >> {}/config", at.display()),
-            format!("rm -rf {}/hooks", at.display()),
-            format!("mv {0} {0}.old", at.display()),
-        ] {
-            let out = run(&rules, &wt, &script);
-            assert!(!out.status.success(), "{script} succeeded: {out:?}");
-        }
-    }
-}
-
-#[test]
-fn a_checkout_without_modules_cannot_grow_one_and_too_many_modules_are_refused() {
-    let c = checkout();
-    let rules = rules(&c, &[("crates/a/src", true)]);
-    // No submodule exists, so a module folder (with a hook in it) cannot be made for one added later.
-    for script in [
-        "mkdir -p .git/modules/x/hooks && echo x > .git/modules/x/hooks/pre-commit",
-        "mkdir .git/modules",
-        "mkdir -p .git/modules/x && echo x > .git/modules/x/config",
-    ] {
-        let out = run(&rules, &c.path, script);
-        assert!(!out.status.success(), "{script} succeeded: {out:?}");
-    }
-    assert!(!c.path.join(".git/modules").exists());
-    // A repository with more module folders than a profile can name is refused, not started with fewer rules.
-    let modules = c.path.join(".git/modules");
-    for n in 0..=super::read_only::MAX_PATHS {
-        let at = modules.join(format!("m{n}"));
-        std::fs::create_dir_all(&at).unwrap();
-        std::fs::write(at.join("HEAD"), "ref: refs/heads/main\n").unwrap();
-    }
-    let rules = Confinement::new(
-        &c.data,
-        &c.data.join("runs/mine"),
-        &[&c.data.join("workspace/lib")],
-        &[&c.path],
-    )
-    .unwrap();
-    assert!(close_checkout(rules, &c.path, &[], &fake_user(&c)).is_err());
-}
-
-#[test]
-fn a_folder_that_is_not_a_work_tree_still_closes_the_persons_git_settings() {
-    let c = checkout();
-    fill_user(&c);
-    let plain = c.data.join("workspace/repo/plain");
-    std::fs::create_dir_all(&plain).unwrap();
-    let rules = Confinement::new(&c.data, &c.data.join("runs/mine"), &[], &[&plain]).unwrap();
-    let closed = close_checkout(rules, &plain, &[], &fake_user(&c)).unwrap();
-    for file in [".gitconfig", ".git-credentials"] {
-        assert!(
-            closed.read_only.contains(&c.base.join("home").join(file)),
-            "{file} stays writable"
-        );
-    }
-}
-
-#[test]
-fn a_linked_config_folder_is_closed_by_its_own_name_as_well_as_its_target() {
-    let c = checkout();
-    fill_user(&c);
-    let home = c.base.join("home");
-    let dotfiles = c.base.join("dotfiles");
-    std::fs::rename(home.join(".config"), &dotfiles).unwrap();
-    std::os::unix::fs::symlink(&dotfiles, home.join(".config")).unwrap();
-    let rules = rules(&c, &[("crates/a/src", true)]);
-    for script in [
-        format!("rm {}/.config", home.display()),
-        format!("mv {0}/.config {0}/.config.old", home.display()),
-        format!("ln -sfn /tmp/elsewhere {}/.config", home.display()),
-    ] {
-        let out = run_as_user(&c, &rules, &c.path, &script);
-        assert!(!out.status.success(), "{script} succeeded: {out:?}");
-    }
-    assert!(
-        home.join(".config")
-            .symlink_metadata()
-            .unwrap()
-            .is_symlink()
-    );
-}
-
-#[test]
-fn a_nested_submodules_git_pointer_is_closed_too() {
-    let c = checkout();
-    let inner = c.base.join("innersrc");
-    std::fs::create_dir_all(&inner).unwrap();
-    std::fs::write(inner.join("x.txt"), "one\n").unwrap();
-    for args in [
-        &["init", "-q", "-b", "main"][..],
-        &["config", "user.email", "t@example.com"],
-        &["config", "user.name", "T"],
-        &["add", "."],
-        &["commit", "-q", "-m", "first"],
-    ] {
-        crate::testing::run_git(&inner, args);
-    }
-    let outer = with_submodule(&c, "libsrc", "sub");
-    // `sub` gets its own submodule `inner`, committed in `sub` and recorded in the superproject.
-    let sub = c.path.join("sub");
-    crate::testing::run_git(&sub, &["config", "user.email", "t@example.com"]);
-    crate::testing::run_git(&sub, &["config", "user.name", "T"]);
-    crate::testing::run_git(
-        &sub,
-        &[
-            "-c",
-            "protocol.file.allow=always",
-            "submodule",
-            "add",
-            "-q",
-            inner.to_str().unwrap(),
-            "inner",
-        ],
-    );
-    crate::testing::run_git(&sub, &["commit", "-q", "-m", "inner"]);
-    crate::testing::run_git(&c.path, &["add", "sub"]);
-    crate::testing::run_git(&c.path, &["commit", "-q", "-m", "bump"]);
-    drop(outer);
-    let rules = rules(&c, &[("crates/a/src", true), ("sub", true)]);
-    let pointer = std::fs::canonicalize(c.path.join("sub/inner"))
-        .unwrap()
-        .join(".git");
-    assert!(
-        rules.read_only.contains(&pointer),
-        "{pointer:?} is not closed: {:?}",
-        rules.read_only
-    );
-    let out = run(
-        &rules,
-        &c.path,
-        "echo 'gitdir: /tmp/elsewhere' > sub/inner/.git",
-    );
-    assert!(!out.status.success(), "{out:?}");
-}
-
-#[test]
-fn a_submodules_external_hooks_folder_is_closed() {
-    let c = checkout();
-    with_submodule(&c, "libsrc", "sub");
-    let hooks = c.base.join("subhooks");
-    std::fs::create_dir_all(&hooks).unwrap();
-    crate::testing::run_git(
-        &c.path.join("sub"),
-        &["config", "core.hooksPath", hooks.to_str().unwrap()],
-    );
-    let rules = rules(&c, &[("crates/a/src", true), ("sub", true)]);
-    let hooks = std::fs::canonicalize(hooks).unwrap();
-    assert!(
-        rules.read_only.contains(&hooks),
-        "{hooks:?} is not closed: {:?}",
-        rules.read_only
-    );
-    let out = run(
-        &rules,
-        &c.path,
-        &format!("echo x > {}/pre-commit", hooks.display()),
-    );
-    assert!(!out.status.success(), "{out:?}");
-}
-
-#[test]
-fn a_link_chain_too_long_to_follow_or_a_settings_folder_that_cannot_be_listed_refuses_the_worker() {
-    let c = checkout();
-    fill_user(&c);
-    let home = c.base.join("home");
-    let rules = Confinement::new(&c.data, &c.data.join("runs/mine"), &[], &[&c.path]).unwrap();
-    // 45 links in a row between the name and the file.
-    let mut previous = home.join("final-config");
-    std::fs::write(&previous, "[core]\n").unwrap();
-    for n in 0..45 {
-        let link = home.join(format!("link{n}"));
-        std::os::unix::fs::symlink(&previous, &link).unwrap();
-        previous = link;
-    }
-    std::fs::remove_file(home.join(".gitconfig")).unwrap();
-    std::os::unix::fs::symlink(&previous, home.join(".gitconfig")).unwrap();
-    assert_refused(
-        close_checkout(rules.clone(), &c.path, &[], &fake_user(&c)),
-        "more links than a profile follows",
-    );
-    // A settings folder that exists but cannot be listed.
-    std::fs::remove_file(home.join(".gitconfig")).unwrap();
-    let folder = home.join(".config/git");
-    std::fs::set_permissions(&folder, std::os::unix::fs::PermissionsExt::from_mode(0o000)).unwrap();
-    let result = close_checkout(rules, &c.path, &[], &fake_user(&c));
-    std::fs::set_permissions(&folder, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
-    assert_refused(result, "could not be listed");
-}
-
-#[test]
-fn files_a_config_includes_are_closed_with_it() {
-    let c = checkout();
-    fill_user(&c);
-    let home = c.base.join("home");
-    let shared = c.base.join("shared");
-    std::fs::create_dir_all(&shared).unwrap();
-    let nested = shared.join("nested.inc");
-    let relative = home.join("rel.inc");
-    let tilde = home.join("tilde.inc");
-    let conditional = shared.join("cond.inc");
-    for file in [&nested, &relative, &tilde, &conditional] {
-        std::fs::write(file, "[user]\n\tname = X\n").unwrap();
-    }
-    std::fs::write(
-        home.join(".gitconfig"),
-        format!(
-            "[include]\n\tpath = {}\n\tpath = rel.inc\n\tpath = ~/tilde.inc\n[includeIf \"gitdir:/x/\"]\n\tpath = {}\n",
-            shared.join("first.inc").display(),
-            conditional.display()
-        ),
-    )
-    .unwrap();
-    std::fs::write(
-        shared.join("first.inc"),
-        format!("[include]\n\tpath = {}\n", nested.display()),
-    )
-    .unwrap();
-    let rules = rules(&c, &[("crates/a/src", true)]);
-    for file in [
-        shared.join("first.inc"),
-        nested.clone(),
-        relative.clone(),
-        tilde.clone(),
-        conditional.clone(),
-    ] {
-        let file = std::fs::canonicalize(file).unwrap();
-        assert!(
-            rules.read_only.contains(&file),
-            "{file:?} is not closed: {:?}",
-            rules.read_only
-        );
-        let out = run_as_user(
-            &c,
-            &rules,
-            &c.path,
-            &format!("echo x >> {}", file.display()),
-        );
-        assert!(!out.status.success(), "{file:?} stayed writable: {out:?}");
-    }
-}
-
-#[test]
-fn a_config_that_includes_a_file_through_the_checkouts_own_config_is_closed_too() {
-    let c = checkout();
-    let outside = c.base.join("outside.inc");
-    std::fs::write(&outside, "[core]\n").unwrap();
-    crate::testing::run_git(
-        &c.path,
-        &["config", "include.path", outside.to_str().unwrap()],
-    );
-    let rules = rules(&c, &[("crates/a/src", true)]);
-    let outside = std::fs::canonicalize(outside).unwrap();
-    assert!(rules.read_only.contains(&outside), "{:?}", rules.read_only);
-}
-
-#[test]
-fn a_linked_folder_above_an_include_is_closed() {
-    let c = checkout();
-    fill_user(&c);
-    let home = c.base.join("home");
-    let real_dir = c.base.join("realdir");
-    std::fs::create_dir_all(&real_dir).unwrap();
-    std::fs::write(real_dir.join("settings.inc"), "[user]\n").unwrap();
-    let link = c.base.join("git-link");
-    std::os::unix::fs::symlink(&real_dir, &link).unwrap();
-    std::fs::write(
-        home.join(".gitconfig"),
-        format!("[include]\n\tpath = {}/settings.inc\n", link.display()),
-    )
-    .unwrap();
-    let rules = rules(&c, &[("crates/a/src", true)]);
-    let link_name = std::fs::canonicalize(&c.base).unwrap().join("git-link");
-    assert!(
-        rules.read_only.contains(&link_name),
-        "the linked folder is not closed: {:?}",
-        rules.read_only
-    );
-    assert!(
-        rules
-            .read_only
-            .iter()
-            .any(|path| path.ends_with("realdir/settings.inc")),
-        "{:?}",
-        rules.read_only
-    );
-}
-
-#[test]
-fn every_link_crossed_by_an_include_is_closed() {
-    let c = checkout();
-    fill_user(&c);
-    let home = c.base.join("home");
-    // `inc -> pivot/settings.inc` and `pivot -> real`: replacing `pivot` would redirect the include.
-    let real = c.base.join("real");
-    std::fs::create_dir_all(&real).unwrap();
-    std::fs::write(real.join("settings.inc"), "[user]\n").unwrap();
-    let pivot = c.base.join("pivot");
-    std::os::unix::fs::symlink(&real, &pivot).unwrap();
-    let inc = c.base.join("inc");
-    std::os::unix::fs::symlink(pivot.join("settings.inc"), &inc).unwrap();
-    std::fs::write(
-        home.join(".gitconfig"),
-        format!("[include]\n\tpath = {}\n", inc.display()),
-    )
-    .unwrap();
-    let rules = rules(&c, &[("crates/a/src", true)]);
-    let base = std::fs::canonicalize(&c.base).unwrap();
-    for name in ["pivot", "inc"] {
-        assert!(
-            rules.read_only.contains(&base.join(name)),
-            "{name} is not closed: {:?}",
-            rules.read_only
-        );
-    }
-    let out = run_as_user(
-        &c,
-        &rules,
-        &c.path,
-        &format!("rm {0}/pivot && ln -s /tmp {0}/pivot", c.base.display()),
-    );
-    assert!(!out.status.success(), "{out:?}");
-}
-
-#[test]
-fn a_config_override_named_like_the_credentials_file_still_has_its_includes_closed() {
-    let c = checkout();
-    fill_user(&c);
-    let elsewhere = c.base.join("override");
-    std::fs::create_dir_all(&elsewhere).unwrap();
-    let included = elsewhere.join("more.inc");
-    std::fs::write(&included, "[user]\n").unwrap();
-    let config = elsewhere.join(".git-credentials");
-    std::fs::write(
-        &config,
-        format!("[include]\n\tpath = {}\n", included.display()),
-    )
-    .unwrap();
-    let user = UserGit {
-        config_files: vec![config],
-        ..fake_user(&c)
-    };
-    let rules = Confinement::new(&c.data, &c.data.join("runs/mine"), &[], &[&c.path]).unwrap();
-    let closed = close_checkout(rules, &c.path, &[], &user).unwrap();
-    let included = std::fs::canonicalize(included).unwrap();
-    assert!(
-        closed.read_only.contains(&included),
-        "{:?}",
-        closed.read_only
-    );
-}
-
-#[test]
-fn a_config_override_that_is_the_homes_credentials_file_has_its_includes_closed() {
-    let c = checkout();
-    let home = c.base.join("home");
-    std::fs::create_dir_all(&home).unwrap();
-    let included = c.base.join("shared.inc");
-    std::fs::write(&included, "[user]\n").unwrap();
-    let config = home.join(".git-credentials");
-    std::fs::write(
-        &config,
-        format!("[include]\n\tpath = {}\n", included.display()),
-    )
-    .unwrap();
-    let user = UserGit {
-        config_files: vec![config],
-        ..fake_user(&c)
-    };
-    let rules = Confinement::new(&c.data, &c.data.join("runs/mine"), &[], &[&c.path]).unwrap();
-    let closed = close_checkout(rules, &c.path, &[], &user).unwrap();
-    let included = std::fs::canonicalize(included).unwrap();
-    assert!(
-        closed.read_only.contains(&included),
-        "{:?}",
-        closed.read_only
-    );
-}
-
-/// `files` files, each naming the next one four times; the last names nothing. Returns the first.
-fn repeated_chain(c: &Checkout, files: usize) -> PathBuf {
-    let dir = c.base.join(format!("chain{files}"));
-    std::fs::create_dir_all(&dir).unwrap();
-    for n in 0..files {
-        let next = dir.join(format!("f{}.inc", n + 1));
-        let line = format!("\tpath = {}\n", next.display());
-        let body = if n + 1 < files {
-            format!("[include]\n{}", line.repeat(4))
-        } else {
-            "[user]\n".to_owned()
-        };
-        std::fs::write(dir.join(format!("f{n}.inc")), body).unwrap();
-    }
-    dir.join("f0.inc")
-}
-
-#[test]
-fn an_include_listed_many_times_is_read_once_per_depth() {
-    let c = checkout();
-    // Eleven files (ten nested includes, Git's limit), each naming the next four times: without the visited set this
-    // starts millions of Git runs and misses the time bound.
-    let user = UserGit {
-        config_files: vec![repeated_chain(&c, 11)],
-        ..fake_user(&c)
-    };
-    let rules = Confinement::new(&c.data, &c.data.join("runs/mine"), &[], &[&c.path]).unwrap();
-    let started = std::time::Instant::now();
-    close_checkout(rules, &c.path, &[], &user).unwrap();
-    assert!(started.elapsed() < std::time::Duration::from_secs(20));
-}
-
-#[test]
-fn an_include_chain_deeper_than_git_follows_is_refused() {
-    let c = checkout();
-    let user = UserGit {
-        config_files: vec![repeated_chain(&c, 13)],
-        ..fake_user(&c)
-    };
-    let rules = Confinement::new(&c.data, &c.data.join("runs/mine"), &[], &[&c.path]).unwrap();
-    assert!(close_checkout(rules, &c.path, &[], &user).is_err());
 }

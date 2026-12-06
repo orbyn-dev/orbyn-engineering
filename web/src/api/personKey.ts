@@ -191,6 +191,7 @@ export const PERSON_ROUTES: readonly (readonly [method: string, pattern: string]
   ["POST", "/api/threads/{id}/computer"],
   ["POST", "/api/threads/{id}/console"],
   ["POST", "/api/threads/{id}/terminals/{terminal}/answer"],
+  ["POST", "/api/threads/{id}/diff/unstage"],
   ["POST", "/api/threads/{id}/files/mutate"],
   ["PUT", "/api/threads/{id}/files/content"],
   ["POST", "/api/threads/{id}/pulls/{number}/merge"],
@@ -223,6 +224,7 @@ export const PERSON_ROUTES: readonly (readonly [method: string, pattern: string]
   ["POST", "/api/browser-profiles/{id}/rename"],
   // Execution profiles (docs/execution-profiles-and-library.md, Part 1): every write is Person-class. The reads and `POST /api/profiles/check` are Local.
   ["POST", "/api/profiles"],
+  ["PUT", "/api/profiles/default"],
   ["PATCH", "/api/profiles/{id}"],
   ["DELETE", "/api/profiles/{id}"],
   ["PUT", "/api/threads/{id}/profile"],
