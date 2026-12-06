@@ -565,11 +565,9 @@ pub(crate) fn claude(args: &[String]) {
     }
 
     // `[crew-worker:<file>:<summary>]` is a whole Crew worker turn: write, commit, report,
-    // and answer with the report's reply. It runs only in the core's worker prompt.
-    if prompt.contains("[crew-worker:")
-        || prompt.contains("[crew-worker-call:")
-        || prompt.contains(crew_worker::APPROVALS)
-    {
+    // and answer with the report's reply. It runs only in the core's worker prompt and in the
+    // retry and change-of-approach prompts the core sends that worker after a failed check.
+    if crew_worker::applies(&prompt) {
         let url = flag("--mcp-config")
             .and_then(|path| std::fs::read_to_string(path).ok())
             .and_then(|text| serde_json::from_str::<Value>(&text).ok())
