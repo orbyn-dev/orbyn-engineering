@@ -300,7 +300,7 @@ fn event_reason(
     }
 }
 
-fn event_wire(event: &AreaEvent) -> wire::AutopilotAreaEvent {
+pub(crate) fn event_record(event: &AreaEvent) -> wire::AutopilotAreaRecord {
     let count = |key: &str| {
         event.record[key]
             .as_u64()
@@ -315,9 +315,23 @@ fn event_wire(event: &AreaEvent) -> wire::AutopilotAreaEvent {
     let merges = count("merges");
     let reverts = count("reverts");
     let escapes = opt_count("escapes");
-    let requested_changes = count("requested_changes");
     let window_days = opt_count("window_days").unwrap_or_else(|| to_u32(WINDOW_DAYS));
-    let reason = event_reason(event, window_days, reverts, escapes, requested_changes);
+    record_wire(merges, reverts, escapes, window_days)
+}
+
+fn event_wire(event: &AreaEvent) -> wire::AutopilotAreaEvent {
+    let record = event_record(event);
+    let requested_changes = event.record["requested_changes"]
+        .as_u64()
+        .and_then(|n| u32::try_from(n).ok())
+        .unwrap_or(0);
+    let reason = event_reason(
+        event,
+        record.window_days,
+        record.reverts,
+        record.escapes,
+        requested_changes,
+    );
     wire::AutopilotAreaEvent {
         id: event.id,
         kind: event.kind.clone(),
@@ -325,7 +339,7 @@ fn event_wire(event: &AreaEvent) -> wire::AutopilotAreaEvent {
         to_mode: event.to_mode.clone(),
         decided_by: event.decided_by.clone(),
         cause: redact(&event.cause),
-        record: record_wire(merges, reverts, escapes, window_days),
+        record,
         reason,
         at: event.at,
     }

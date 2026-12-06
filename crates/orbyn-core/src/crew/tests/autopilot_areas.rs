@@ -1369,3 +1369,200 @@ async fn window_expiry_and_streak_resets_keep_earning_area_on_on() {
     assert_eq!(row.state, wire::AutopilotAreaState::Earning);
     assert_eq!(row.promotion.unwrap().clean_merges, 2);
 }
+
+#[tokio::test]
+async fn review_queue_lists_promoted_areas_and_clears_on_demotion_override_or_lower_ceiling() {
+    let mut r = rig().await;
+    let mut earn_tasks = Vec::new();
+    for n in 1..=10 {
+        earn_tasks.push(r.merge_recorded(&["src/earn"], NOW - (20 - n) * DAY).await);
+    }
+    let tenth = earn_tasks.last().unwrap().clone();
+    let other_task = r.merge_recorded(&["src/other"], NOW - 5 * DAY).await;
+
+    let queue =
+        r.w.core
+            .autopilot_review_queue(NOW, Page::new(None, None).unwrap())
+            .unwrap();
+    assert_eq!(queue.promoted_areas.len(), 1);
+    let promoted = &queue.promoted_areas[0];
+    assert_eq!(promoted.project_id, r.project);
+    assert_eq!(promoted.area, "src/earn");
+    assert_eq!(promoted.area_key, "src/earn");
+    assert_eq!(promoted.promoted_at, NOW - 10 * DAY);
+    assert_eq!(
+        promoted.record,
+        wire::AutopilotAreaRecord {
+            merges: 10,
+            reverts: 0,
+            escapes: Some(0),
+            window_days: 30,
+        }
+    );
+    let tenth_item = queue
+        .items
+        .iter()
+        .find(|item| item.task_id == tenth)
+        .expect("promoted merge in review queue");
+    assert_eq!(tenth_item.promoted_areas, vec!["src/earn".to_owned()]);
+    assert!(
+        tenth_item.area_modes.is_empty(),
+        "promoted areas must not populate lowered area_modes"
+    );
+    let other_item = queue
+        .items
+        .iter()
+        .find(|item| item.task_id == other_task)
+        .expect("non-promoted merge in review queue");
+    assert!(other_item.promoted_areas.is_empty());
+
+    // Lowering the repo ceiling below Full suppresses both banner and card marker.
+    r.w.core
+        .set_crew_autopilot_mode(&ModeScope::Repo(r.project.clone()), Mode::On)
+        .unwrap();
+    let under_on =
+        r.w.core
+            .autopilot_review_queue(NOW, Page::new(None, None).unwrap())
+            .unwrap();
+    assert!(under_on.promoted_areas.is_empty());
+    assert!(
+        under_on
+            .items
+            .iter()
+            .all(|item| item.promoted_areas.is_empty())
+    );
+    r.w.core
+        .set_crew_autopilot_mode(&ModeScope::Repo(r.project.clone()), Mode::Full)
+        .unwrap();
+    let restored_ceiling =
+        r.w.core
+            .autopilot_review_queue(NOW, Page::new(None, None).unwrap())
+            .unwrap();
+    assert_eq!(restored_ceiling.promoted_areas.len(), 1);
+
+    // Subsequent demotion clears both banner and card marker.
+    r.revert(&tenth, NOW - 2 * DAY);
+    let after_demote =
+        r.w.core
+            .autopilot_review_queue(NOW, Page::new(None, None).unwrap())
+            .unwrap();
+    assert!(after_demote.promoted_areas.is_empty());
+    assert!(
+        after_demote
+            .items
+            .iter()
+            .all(|item| item.promoted_areas.is_empty())
+    );
+
+    // Manual `off` override suppresses both banner and card marker.
+    let mut manual = rig().await;
+    let mut manual_tasks = Vec::new();
+    for n in 1..=10 {
+        manual_tasks.push(
+            manual
+                .merge_recorded(&["src/manual"], NOW - (20 - n) * DAY)
+                .await,
+        );
+    }
+    let manual_tenth = manual_tasks.last().unwrap().clone();
+    let before_off = manual
+        .w
+        .core
+        .autopilot_review_queue(NOW, Page::new(None, None).unwrap())
+        .unwrap();
+    assert_eq!(before_off.promoted_areas.len(), 1);
+    manual
+        .w
+        .core
+        .autopilot_area_override(
+            &wire::AutopilotAreaOverrideBody {
+                project: manual.project.clone(),
+                area: "src/manual".into(),
+                choice: "off".into(),
+                acknowledged: true,
+                seen: wire::AutopilotAreaSeen {
+                    merges: 10,
+                    reverts: 0,
+                    tripped_at: None,
+                },
+                reason: Some("hold manually".into()),
+            },
+            NOW - DAY,
+        )
+        .await
+        .unwrap();
+    let after_off = manual
+        .w
+        .core
+        .autopilot_review_queue(NOW, Page::new(None, None).unwrap())
+        .unwrap();
+    assert!(after_off.promoted_areas.is_empty());
+    let manual_item = after_off
+        .items
+        .iter()
+        .find(|item| item.task_id == manual_tenth)
+        .expect("manual area merge in review queue");
+    assert!(manual_item.promoted_areas.is_empty());
+}
+
+#[tokio::test]
+async fn review_queue_scrubs_promoted_areas_and_degrades_on_store_error() {
+    use orbyn_contracts::{PatternKind, PatternScope, RedactionPatternInput};
+    let mut r = rig().await;
+    let canary = format!("{}-{}", "zebra", "keys");
+    let area = format!("src/{canary}");
+    r.w.core
+        .save_redaction_pattern(
+            "local",
+            None,
+            &RedactionPatternInput {
+                name: "Canary key".into(),
+                pattern: canary.clone(),
+                kind: PatternKind::Text,
+                applies_to: PatternScope::Anywhere,
+                accept_broad: None,
+            },
+        )
+        .unwrap();
+    let mut last = String::new();
+    for n in 1..=10 {
+        last = r.merge_recorded(&[&area], NOW - (20 - n) * DAY).await;
+    }
+
+    let queue =
+        r.w.core
+            .autopilot_review_queue(NOW, Page::new(None, None).unwrap())
+            .unwrap();
+    assert_eq!(queue.promoted_areas.len(), 1);
+    assert_eq!(queue.promoted_areas[0].area_key, area);
+    assert!(
+        !queue.promoted_areas[0].area.contains(&canary)
+            && queue.promoted_areas[0]
+                .area
+                .contains("[hidden: Canary key]"),
+        "{}",
+        queue.promoted_areas[0].area
+    );
+    let item = queue
+        .items
+        .iter()
+        .find(|item| item.task_id == last)
+        .expect("scrubbed merge in review queue");
+    assert_eq!(item.promoted_areas.len(), 1);
+    assert!(
+        !item.promoted_areas[0].contains(&canary)
+            && item.promoted_areas[0].contains("[hidden: Canary key]"),
+        "{}",
+        item.promoted_areas[0]
+    );
+
+    // Store read error degrades gracefully to empty promoted_areas without failing the Review queue.
+    r.w.core.store.break_area_modes_for_test();
+    let degraded =
+        r.w.core
+            .autopilot_review_queue(NOW, Page::new(None, None).unwrap())
+            .unwrap();
+    assert!(degraded.promoted_areas.is_empty());
+    assert!(!degraded.items.is_empty());
+    r.w.core.store.fix_area_modes_for_test();
+}

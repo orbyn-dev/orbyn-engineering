@@ -6,7 +6,7 @@ const asList = (value: unknown): unknown[] => (Array.isArray(value) ? value : []
 const count = (value: unknown): number => (typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.floor(value) : 0);
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
-const when = (unix: number) =>
+export const formatWhen = (unix: number) =>
   new Date(unix * 1000).toLocaleString("en-US", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false });
 
 /** The proof phrases the merge's own record can state: checks, lanes and vendors, findings, what was not verified. Nothing is guessed. */
@@ -56,7 +56,7 @@ function revertedEntryOf(item: AutopilotReviewItem): QueueEntry {
     mergeCommit: item.merge_commit,
     tier: item.risk,
     title: item.candidate || item.task_id,
-    meta: [`Merged ${when(item.merged_unix)}`, who ? `reverted by ${who}` : "reverted", ...built, item.merge_commit.slice(0, 7)].join(" · "),
+    meta: [`Merged ${formatWhen(item.merged_unix)}`, who ? `reverted by ${who}` : "reverted", ...built, item.merge_commit.slice(0, 7)].join(" · "),
     proof: item.certain_run ? ["Cause was certain"] : [],
     state: "reverted",
     footer: reason ? `${footer} · ${reason}` : footer,
@@ -73,14 +73,21 @@ export function entryOf(item: AutopilotReviewItem): QueueEntry {
     : overdue
       ? "The review window has passed"
       : item.due_unix
-        ? `Review by ${when(item.due_unix)}`
+        ? `Review by ${formatWhen(item.due_unix)}`
         : "No review deadline";
+  const marker =
+    !item.area_modes?.length && item.promoted_areas?.length
+      ? item.promoted_areas.length === 1
+        ? `Promoted: ${item.promoted_areas[0]} is on Full`
+        : `Promoted: ${item.promoted_areas.join(", ")} are on Full`
+      : undefined;
   return {
     id: item.task_id,
     mergeCommit: item.merge_commit,
     tier: item.risk,
     title: item.candidate || item.task_id,
-    meta: `Merged ${when(item.merged_unix)} · ${plural(item.files, "file", "files")}, ${plural(item.lines, "line", "lines")} · ${item.merge_commit.slice(0, 7)}`,
+    meta: `Merged ${formatWhen(item.merged_unix)} · ${plural(item.files, "file", "files")}, ${plural(item.lines, "line", "lines")} · ${item.merge_commit.slice(0, 7)}`,
+    ...(marker ? { marker } : {}),
     proof: proofPhrases(item),
     state: overdue ? "overdue" : "waiting",
     footer,

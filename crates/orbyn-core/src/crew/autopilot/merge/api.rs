@@ -23,7 +23,9 @@ use super::risk::{
 };
 use crate::app::Core;
 use crate::crew::autopilot::ledger;
-use crate::crew::autopilot::{IN_A_ROW, IN_A_RUN, Mode, ModeScope, RULES, review_window};
+use crate::crew::autopilot::{
+    IN_A_ROW, IN_A_RUN, Mode, ModeScope, PROMOTE_WINDOW_DAYS, RULES, event_record, review_window,
+};
 use crate::crew::background::parse_wire;
 use crate::crew::needs_you::Scope;
 use crate::crew::{key_needles, redact, withhold};
@@ -341,6 +343,12 @@ fn strings(value: &Value) -> Vec<String> {
         .collect()
 }
 
+#[derive(Default)]
+struct ActivePromotions {
+    banners: Vec<wire::AutopilotPromotedArea>,
+    keys: BTreeSet<(String, String)>,
+}
+
 /// Cleans text and stored JSON for one task: redacted, the task's key withheld, and scanned.
 ///
 /// The person's own patterns (Settings › Secrets) mask what is shown, here and nowhere else: the stored rows are never
@@ -420,6 +428,13 @@ impl<'a> Scrubs<'a> {
             core,
             person: Arc::default(),
             seen: HashMap::new(),
+        }
+    }
+
+    fn display(&self) -> Scrub {
+        Scrub {
+            needles: Vec::new(),
+            person: Arc::clone(&self.person),
         }
     }
 
@@ -1033,6 +1048,7 @@ impl Core {
         self.crew_preview_only()?;
         let all = self.crew_review_queue(now)?;
         let mut scrubs = Scrubs::new(self)?;
+        let promotions = self.active_promoted_areas(now, &scrubs.display());
         let mut areas = crate::crew::autopilot::AreaCache::new();
         let total = all.merges.len();
         let background_total = all.background.len();
@@ -1112,6 +1128,32 @@ impl Core {
                             .collect()
                     })
                     .unwrap_or_default();
+                let promoted_areas = if promotions.keys.is_empty() {
+                    Vec::new()
+                } else if let Some(m) = record.as_ref() {
+                    match self.project_of_task(&item.task_id) {
+                        Ok(Some(project_id)) => {
+                            let mut seen_areas = BTreeSet::new();
+                            m.areas
+                                .iter()
+                                .filter(|area_key| {
+                                    promotions
+                                        .keys
+                                        .contains(&(project_id.clone(), (*area_key).clone()))
+                                        && seen_areas.insert((*area_key).as_str())
+                                })
+                                .map(|area_key| scrub.text(area_key))
+                                .collect()
+                        }
+                        Ok(None) => Vec::new(),
+                        Err(error) => {
+                            tracing::warn!(%error, task_id = %item.task_id, "could not read project for promoted areas");
+                            Vec::new()
+                        }
+                    }
+                } else {
+                    Vec::new()
+                };
                 // The route that built the task, read before its id moves. A store error is no route: the rest of the row
                 // still reads.
                 let route = self
@@ -1165,6 +1207,7 @@ impl Core {
                     watch,
                     needs_person: item.needs_person.as_deref().map(|n| scrub.text(n)),
                     area_modes,
+                    promoted_areas,
                     engine,
                     model,
                     certain_run,
@@ -1185,7 +1228,67 @@ impl Core {
                 .map(|(kind, count)| wire::AutopilotWaitingElsewhere { kind, count })
                 .collect(),
             now_unix: now,
+            promoted_areas: promotions.banners,
         })
+    }
+
+    fn active_promoted_areas(&self, now: i64, scrub: &Scrub) -> ActivePromotions {
+        let since = now - PROMOTE_WINDOW_DAYS * 86_400;
+        let events = match self.store.promoted_area_events_since(since, MODES_MAX) {
+            Ok(events) => events,
+            Err(error) => {
+                tracing::warn!(%error, "could not read promoted area events for the Review queue");
+                return ActivePromotions::default();
+            }
+        };
+        let mut seen = BTreeSet::new();
+        let mut ceilings: HashMap<String, Mode> = HashMap::new();
+        let mut banners = Vec::new();
+        let mut keys = BTreeSet::new();
+        for event in events {
+            let key = (event.project_id.clone(), event.area.clone());
+            if !seen.insert(key.clone()) {
+                continue;
+            }
+            let ceiling = *ceilings
+                .entry(event.project_id.clone())
+                .or_insert_with(|| self.crew_project_mode(&event.project_id));
+            if ceiling != Mode::Full {
+                continue;
+            }
+            let latest = match self.store.area_events(&event.project_id, &event.area, 1) {
+                Ok(rows) => rows,
+                Err(error) => {
+                    tracing::warn!(%error, project = %event.project_id, area = %event.area, "could not read latest area event for the Review queue");
+                    continue;
+                }
+            };
+            if latest.first().is_none_or(|e| e.kind != "promoted") {
+                continue;
+            }
+            let mode = match self.store.area_mode(&event.project_id, &event.area) {
+                Ok(mode) => mode,
+                Err(error) => {
+                    tracing::warn!(%error, project = %event.project_id, area = %event.area, "could not read area mode for the Review queue");
+                    continue;
+                }
+            };
+            if !mode.is_some_and(|m| {
+                m.state == "follows" && m.person_override.as_deref() != Some("off")
+            }) {
+                continue;
+            }
+            keys.insert(key);
+            banners.push(wire::AutopilotPromotedArea {
+                project_id: event.project_id,
+                area: scrub.text(&event.area),
+                area_key: event.area,
+                promoted_at: event.at,
+                record: event_record(&event),
+            });
+        }
+        banners.sort_by_key(|p| std::cmp::Reverse(p.promoted_at));
+        ActivePromotions { banners, keys }
     }
 
     /// The merges after this one on its branch, which a revert has to leave alone or ask about. A read: the check that decides is

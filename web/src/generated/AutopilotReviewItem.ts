@@ -29,6 +29,10 @@ needs_person?: string | null,
  */
 area_modes?: Array<AutopilotAreaMode>, 
 /**
+ * The areas of this merge that recently earned `Full` and still hold it. Empty when none does.
+ */
+promoted_areas?: Array<string>, 
+/**
  * The engine routed to build the task, when the task has a route decision.
  */
 engine?: string | null, 
