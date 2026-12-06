@@ -17,7 +17,8 @@ import { openPanelTab, startProject, type PullFixture, type Service } from "./se
  * for the second repository (`repo_id` on the request, and the branch in that repository's own remote); and the
  * second repository's per-repository Git menu in Changes, which names its pull request's state word, offers
  * Review and Merge, and merges #7 with that repository's `repo_id` (the stand-in gh log has one `pr merge`, for
- * number 7 only).
+ * number 7 only); Review on that open pull request (`repo_id` on the review route, one approval at the forge); and, once it is
+ * merged, Create pull request in that menu (`repo_id` in the git action, one `pr create` for the thread's branch).
  *
  * Not reached here: the header PR chip, its list and its Watch switch. They read every repository of the thread — the
  * primary with no `repo_id` and one `?repo_id=` read per other repository, with Watch and Unlink sending that row's
@@ -252,6 +253,33 @@ test("the header Git menu pushes the picked repository to its own remote, and th
   expect(pushedAt(secondRemote, threadBranch)).not.toBe(primaryHead);
 });
 
+test("Review in the second repository's Git menu reviews that repository's pull request with its repo_id", async ({ page }) => {
+  await page.setViewportSize(WINDOW);
+  await page.goto(`${service.page}#/threads/${threadId}`);
+  const panel = await openPanelTab(page, "Diff");
+  const group = panel.getByRole("group", { name: `${secondName} changes`, exact: true });
+  await expect(group).toBeVisible({ timeout: 30_000 });
+  await group.getByRole("button", { name: `Git actions for ${secondName}`, exact: true }).click();
+  await page.getByRole("menu", { name: `Git menu for ${secondName}`, exact: true }).getByRole("menuitem", { name: /^Review/ }).click();
+  const dialog = page.getByRole("dialog", { name: `Review pull request #${SECOND_PULL} in ${secondName}`, exact: true });
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText(`Reviews pull request #${SECOND_PULL} in ${secondName} only.`);
+  await dialog.getByRole("textbox", { name: "Note" }).fill("Looks right.");
+  const sent = page.waitForRequest((request) => request.method() === "POST" && new URL(request.url()).pathname === `/api/threads/${threadId}/pulls/${SECOND_PULL}/review`);
+  const answered = page.waitForResponse((response) => response.request().method() === "POST" && new URL(response.url()).pathname === `/api/threads/${threadId}/pulls/${SECOND_PULL}/review`);
+  await dialog.getByRole("button", { name: "Submit review", exact: true }).click();
+  const request = await sent;
+  expect(new URL(request.url()).searchParams.get("repo_id")).toBe(secondRepoId);
+  expect(request.postDataJSON()).toMatchObject({ event: "approve", body: "Looks right." });
+  expect((await answered).status()).toBeLessThan(300);
+  await expect(dialog).toHaveCount(0);
+  // The stand-in forge saw one review, an approval with that note, on the second repository's pull request only.
+  const reviews = service.ghCalls().filter((call) => call[0] === "pr" && call[1] === "review");
+  expect(reviews.map((call) => call[2])).toEqual([String(SECOND_PULL)]);
+  expect(service.ghPull(SECOND_PULL)).toMatchObject({ reviewed: "--approve", reviewBody: "Looks right." });
+  expect(service.ghPull(PRIMARY_PULL).reviewed).toBeUndefined();
+});
+
 test("the second repository's Git menu names its open pull request and merges it with that repository's repo_id", async ({ page }) => {
   await page.setViewportSize(WINDOW);
   await page.goto(`${service.page}#/threads/${threadId}`);
@@ -315,4 +343,52 @@ test("the second repository's Git menu names its open pull request and merges it
   const repos = await service.api<ThreadRepoView[]>("GET", `/api/threads/${threadId}/repos`);
   expect(repos.find((repo) => repo.repo_id === secondRepoId)?.pull_request).toMatchObject({ number: SECOND_PULL, state: "merged" });
   expect(repos.find((repo) => repo.repo_id === projectId)?.pull_request).toMatchObject({ number: PRIMARY_PULL, state: "merged" });
+});
+
+test("Create pull request in the second repository's Git menu opens one there with its repo_id once its last pull request is merged", async ({ page }) => {
+  await page.setViewportSize(WINDOW);
+  await page.goto(`${service.page}#/threads/${threadId}`);
+  const panel = await openPanelTab(page, "Diff");
+  const group = panel.getByRole("group", { name: `${secondName} changes`, exact: true });
+  await expect(group).toBeVisible({ timeout: 30_000 });
+  await group.getByRole("button", { name: `Git actions for ${secondName}`, exact: true }).click();
+  const menu = page.getByRole("menu", { name: `Git menu for ${secondName}`, exact: true });
+  // The merged pull request is still named, but only a Create is offered now, not Review or Merge.
+  await expect(menu.getByRole("menuitem", { name: new RegExp(`Pull request #${SECOND_PULL}`) })).toContainText("Merged");
+  await expect(menu.getByRole("menuitem", { name: /^(Review|Merge)/ })).toHaveCount(0);
+  const before = service.ghCalls().filter((call) => call[0] === "pr" && call[1] === "create").length;
+  await menu.getByRole("menuitem", { name: /^Create pull request/ }).click();
+  const dialog = page.getByRole("dialog", { name: `Create a pull request for ${secondName}`, exact: true });
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("textbox", { name: "Title" }).fill("Second repository follow-up");
+  const sent = page.waitForRequest((request) => request.method() === "POST" && new URL(request.url()).pathname === `/api/threads/${threadId}/git/action`);
+  const answered = page.waitForResponse((response) => response.request().method() === "POST" && new URL(response.url()).pathname === `/api/threads/${threadId}/git/action`);
+  const refreshed = page.waitForResponse((response) => response.request().method() === "GET" && new URL(response.url()).pathname === `/api/threads/${threadId}/repos`);
+  await dialog.getByRole("button", { name: "Create pull request", exact: true }).click();
+  const body = (await sent).postDataJSON() as Record<string, unknown>;
+  expect(body.repo_id).toBe(secondRepoId);
+  expect(JSON.stringify(body)).toContain("Second repository follow-up");
+  const response = await answered;
+  expect(response.status()).toBe(200);
+  const result = (await response.json()) as { phases: { name: string; ok: boolean }[] };
+  expect(result.phases.some((phase) => phase.name === "pull_request" && phase.ok)).toBe(true);
+  expect(result.phases.every((phase) => phase.ok)).toBe(true);
+  await expect(dialog).toHaveCount(0);
+  expect((await refreshed).status()).toBe(200);
+  await expect.poll(() => service.ghCalls().filter((call) => call[0] === "pr" && call[1] === "create").length).toBe(before + 1);
+  const created = service.ghCalls().filter((call) => call[0] === "pr" && call[1] === "create").at(-1) ?? [];
+  expect(created).toContain("Second repository follow-up");
+  expect(created[created.indexOf("--head") + 1]).toBe(threadBranch);
+
+  const repos = await service.api<ThreadRepoView[]>("GET", `/api/threads/${threadId}/repos`);
+  const createdPull = repos.find((repo) => repo.repo_id === secondRepoId)?.pull_request;
+  expect(createdPull).toMatchObject({ title: "Second repository follow-up", state: "open", head: threadBranch });
+  if (!createdPull) throw new Error("Expected a created pull request on the second repository.");
+  expect(createdPull.number).not.toBe(SECOND_PULL);
+  expect(repos.find((repo) => repo.repo_id === projectId)?.pull_request).toMatchObject({ number: PRIMARY_PULL, state: "merged" });
+
+  await group.getByRole("button", { name: `Git actions for ${secondName}`, exact: true }).click();
+  const updatedMenu = page.getByRole("menu", { name: `Git menu for ${secondName}`, exact: true });
+  await expect(updatedMenu.getByRole("menuitem", { name: new RegExp(`Pull request #${createdPull.number}`) })).toContainText("Open");
+  await expect(updatedMenu.getByRole("menuitem", { name: /^Create pull request/ })).toHaveCount(0);
 });
