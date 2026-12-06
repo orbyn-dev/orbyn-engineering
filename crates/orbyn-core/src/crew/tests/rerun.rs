@@ -620,3 +620,140 @@ async fn an_agents_request_to_the_route_is_refused_by_n1() {
             .contains(&("POST", "/api/crew/tasks/{id}/rerun-checks"))
     );
 }
+
+#[tokio::test]
+async fn an_untrusted_or_unknown_project_is_refused_before_anything_is_claimed_or_run() {
+    let w = world(true, Arc::new(|_, _| Turn::Hang)).await;
+    let dir = checkout(&w, "untrusted");
+    let id = task_in(&w.core, &dir, &["touch ran"], "passed").await;
+    let project = w
+        .core
+        .store
+        .add_project(crate::store::NewProject {
+            path: &dir.to_string_lossy(),
+            name: "fixture",
+            is_git: true,
+            managed: false,
+            scratch: false,
+        })
+        .unwrap();
+    w.core.store.untrust_project_for_test(&project.id);
+
+    let error = w
+        .core
+        .crew_rerun_checks(&id, None, "user")
+        .await
+        .unwrap_err();
+    assert_eq!(code(&error), ("folder_untrusted", 403), "{error}");
+    assert!(
+        !dir.join("ran").exists(),
+        "an untrusted project ran a command"
+    );
+    assert!(
+        rerun_audit(&w).is_empty(),
+        "a refused request wrote an intent row"
+    );
+    assert!(
+        w.core
+            .store
+            .crew_run(&id)
+            .unwrap()
+            .unwrap()
+            .verifying_since
+            .is_none(),
+        "a refused request took a claim"
+    );
+
+    // Removed project and orphan lead thread both fail closed too.
+    w.core
+        .store
+        .remove_project_keeping_threads(&project.id, "user")
+        .unwrap();
+    let error = w
+        .core
+        .crew_rerun_checks(&id, None, "user")
+        .await
+        .unwrap_err();
+    assert_eq!(code(&error), ("folder_untrusted", 403), "{error}");
+    let orphan = crate::crew::rerun::fixtures::task_for_lead(
+        &w.core,
+        "missing-lead-thread",
+        &dir,
+        &["touch ran"],
+        "passed",
+    )
+    .await;
+    let error = w
+        .core
+        .crew_rerun_checks(&orphan, None, "user")
+        .await
+        .unwrap_err();
+    assert_eq!(code(&error), ("folder_untrusted", 403), "{error}");
+    assert!(!dir.join("ran").exists());
+    assert!(rerun_audit(&w).is_empty());
+}
+
+#[tokio::test]
+async fn a_background_crew_task_requires_a_trusted_project() {
+    let w = world(true, Arc::new(|_, _| Turn::Hang)).await;
+    let dir = checkout(&w, "bg-trust");
+    let project = w
+        .core
+        .store
+        .add_project(crate::store::NewProject {
+            path: &dir.to_string_lossy(),
+            name: "bg-trust",
+            is_git: true,
+            managed: false,
+            scratch: false,
+        })
+        .unwrap();
+    w.core.store.trust_project(&project.id, "user").unwrap();
+    let crew = w
+        .core
+        .store
+        .create_background_crew(
+            &crate::store::NewBackground {
+                project_id: &project.id,
+                name: "watch",
+                template: "fix_failing_ci",
+                trigger_kind: "ci_failure",
+                trigger_settings: &json!({}),
+                budget_turns: 10,
+                budget_minutes: 10,
+                daily_runs: 5,
+                daily_turns: 50,
+                utc_offset_minutes: 0,
+            },
+            "user",
+        )
+        .unwrap();
+    w.core
+        .store
+        .set_background_enabled(&crew.id, true, "user")
+        .unwrap();
+    let bg_run = w.core.store.start_background_run(&crew.id).unwrap();
+    let id = crate::crew::rerun::fixtures::task_for_lead(
+        &w.core,
+        &bg_run.id,
+        &dir,
+        &["touch ran"],
+        "passed",
+    )
+    .await;
+
+    w.core.store.untrust_project_for_test(&project.id);
+    let error = w
+        .core
+        .crew_rerun_checks(&id, None, "user")
+        .await
+        .unwrap_err();
+    assert_eq!(code(&error), ("folder_untrusted", 403), "{error}");
+    assert!(!dir.join("ran").exists());
+    assert!(rerun_audit(&w).is_empty());
+
+    w.core.store.trust_project(&project.id, "user").unwrap();
+    let done = w.core.crew_rerun_checks(&id, None, "user").await.unwrap();
+    assert_eq!(done.gate, CrewRerunGate::Pass);
+    assert!(dir.join("ran").exists());
+}
