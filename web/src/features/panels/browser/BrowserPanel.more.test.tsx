@@ -1,7 +1,10 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { PreviewTab } from "../../../api/types";
+import { setViewportWidth } from "../../../test-support";
 import { BrowserPanel } from "./BrowserPanel";
 import { useBrowserPanels } from "./browserPanels";
 import { useUi } from "../../../product/state/ui";
@@ -196,5 +199,34 @@ describe("the Preview's more menu", () => {
     failed!.action!.run();
     await waitFor(() => expect(toasts().map((toast) => toast.text)).toContain("Cookies cleared · the page reloaded"));
     expect(clears(posts)).toHaveLength(2);
+  });
+
+  it("preview-more-narrow: opens the More menu and Appearance submenu in a 320 px viewport with viewport-clamped CSS", async () => {
+    const priorWidth = window.innerWidth;
+    setViewportWidth(320);
+    try {
+      serve();
+      const { user, menu } = await openMore();
+      expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
+        "Hard reload",
+        "Zoom in",
+        "Zoom out",
+        "Actual size",
+        "Appearance",
+        "Show device toolbar",
+        "Float over chat",
+        "Move to another panel",
+        "Open in separate window",
+        "Clear cookies",
+        "Clear cache",
+      ]);
+      await user.click(within(menu).getByRole("menuitem", { name: "Appearance" }));
+      const submenu = await screen.findByRole("menu", { name: "Appearance" });
+      expect(within(submenu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["System", "Light", "Dark"]);
+      const baseCss = readFileSync(join(process.cwd(), "src/styles/base.css"), "utf8");
+      expect(baseCss).toMatch(/\.popup-menu\s*\{[^}]*max-width:\s*min\(320px,\s*calc\(100vw - 16px\)\);/s);
+    } finally {
+      Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: priorWidth });
+    }
   });
 });

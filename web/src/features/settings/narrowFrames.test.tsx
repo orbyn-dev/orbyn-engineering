@@ -13,9 +13,10 @@ import { SettingsPage } from "./SettingsPage";
 
 /**
  * The Settings frames that change at a narrow window: textgen-narrow,
- * textgen-project-own-narrow and update-tracks-narrow. The repo has no layout
- * in jsdom, so each width renders the real screen and the media/container rule
- * that stacks it is read from the stylesheet source, scoped to its own block.
+ * textgen-project-own-narrow, update-tracks-narrow and redact-settings-narrow.
+ * The repo has no layout in jsdom, so each width renders the real screen and
+ * the media/container rule that stacks it is read from the stylesheet source,
+ * scoped to its own block.
  */
 let mock: MockApi;
 
@@ -204,5 +205,81 @@ describe("updater-signed-refused-narrow", () => {
     expect(screen.getByText("0.42.1 · 0.43.0 is available")).toBeVisible();
     expect(screen.getByRole("button", { name: "Retry download" })).toBeVisible();
     expectNoInlineWidthPast(container, width);
+  });
+});
+
+const SECRETS_FORMATS = [
+  ["Private key block", "-----BEGIN … PRIVATE KEY-----"],
+  ["API key", "sk-••••••••"],
+  ["GitHub token", "ghp_••••••••"],
+  ["AWS access key", "AKIA••••••••"],
+  ["AWS secret key", "40 characters after an access key"],
+  ["Slack token", "xoxb-••••••••"],
+  ["Bearer token", "Bearer ••••••••"],
+  ["JSON Web Token", "eyJ•••••.•••••.•••••"],
+  ["Environment values named like a secret", "KEY, TOKEN, SECRET, PASSWORD"],
+] as const;
+
+describe("redact-settings-narrow", () => {
+  it.each([320, 520, 640])("redact-settings-narrow: keeps every Secrets row, switch and Manage reachable at %i px", async (width) => {
+    setViewportWidth(width);
+    const { container } = render(<SettingsPage section="secrets" onClose={() => undefined} />);
+
+    await screen.findByText("Where values are hidden");
+    expect(screen.getByRole("searchbox", { name: "Search settings" })).toHaveAttribute("placeholder", "Find a setting");
+    const nav = screen.getByRole("navigation", { name: "Settings sections" });
+    expect(within(nav).getByRole("link", { name: "Secrets" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("heading", { level: 1, name: "Secrets" })).toBeInTheDocument();
+    expect(container.querySelector(".settings-title")).toHaveTextContent("Secrets");
+    expect(screen.getByText(/Orbyn hides values that look like secrets in the Crew ledger and in what Crew stores\./)).toBeVisible();
+
+    expect(screen.getByRole("heading", { name: "Where values are hidden" })).toBeVisible();
+    expect(screen.getByText("Terminal blocks", { selector: ".setting-line-title" })).toBeVisible();
+    expect(screen.getByText("Replaced by a grey mask.")).toBeVisible();
+    expect(screen.getByRole("switch", { name: "Terminal blocks" })).toBeChecked();
+
+    const agentsRow = screen.getByText("What agents read", { selector: ".setting-line-title" }).closest(".setting-line") as HTMLElement;
+    expect(within(agentsRow).getByText(/On by default\. Switched off per project\./)).toBeVisible();
+    expect(within(agentsRow).queryByRole("switch")).toBeNull();
+    expect(within(agentsRow).queryByRole("button")).toBeNull();
+
+    expect(screen.getByText("Crew ledger and Crew objects", { selector: ".setting-line-title" })).toBeVisible();
+    expect(screen.getByText(/Locked on\. Crew blocks every recognised format/)).toBeVisible();
+    expect(screen.getByText("On, locked")).toBeVisible();
+    expect(screen.queryByRole("switch", { name: /Crew ledger/ })).toBeNull();
+
+    expect(screen.getByText("Projects with redaction off", { selector: ".setting-line-title" })).toBeVisible();
+    expect(screen.getByText("None. Redaction is on in every project.")).toBeVisible();
+    const manage = screen.getAllByRole("button", { name: "Manage" });
+    expect(manage).toHaveLength(1);
+    expect(manage[0]).toBeVisible();
+
+    expect(screen.getByRole("heading", { name: "Recognised formats" })).toBeVisible();
+    expect(screen.getByText("They apply to terminal blocks and to what agents read. Crew uses every format whatever is set here.")).toBeVisible();
+    for (const [label, example] of SECRETS_FORMATS) {
+      expect(screen.getByText(label, { selector: ".setting-line-title" })).toBeVisible();
+      expect(screen.getByText(example)).toBeVisible();
+      expect(screen.getByRole("switch", { name: label })).toBeChecked();
+    }
+
+    expect(screen.getByRole("heading", { name: "Your patterns" })).toBeVisible();
+    expect(screen.getByText("They apply to the Crew ledger when you read it, old rows included, and to what agents read and to terminal blocks.")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Add pattern" })).toBeVisible();
+    expect(screen.queryByText(/not applied yet/i)).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expectNoInlineWidthPast(container, width);
+  });
+
+  it("redact-settings-narrow: stacks the settings shell below 600 px and declares single-line ellipsis on switch descriptions", () => {
+    const pages = stylesheet("src/styles/pages.css");
+    const shell = narrowBlock(pages, "@media (max-width: 599px)", ".settings-page");
+    expect(shell).toMatch(/\.settings-page\s*\{[^}]*grid-template-columns: minmax\(0, 1fr\);[^}]*grid-template-rows: auto minmax\(0, 1fr\);/);
+    expect(shell).toMatch(/\.settings-group\s*\{\s*display: none;/);
+    expect(shell).toMatch(/\.settings-nav\s*\{[^}]*flex-direction: row;[^}]*overflow-x: auto;/);
+
+    const secrets = stylesheet("src/features/settings/secrets/Secrets.css");
+    expect(secrets).toMatch(
+      /\.settings-page \.setting-line-desc:has\(\+ \.setting-line-control input\[role="switch"\]\)\s*\{[^}]*overflow: hidden;\s*text-overflow: ellipsis;\s*white-space: nowrap;\s*max-width: 100%;/s,
+    );
   });
 });

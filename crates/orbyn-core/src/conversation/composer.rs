@@ -12,6 +12,7 @@ use crate::app::Core;
 use crate::error::{CoreError, Result};
 use crate::source_control::git::git;
 use crate::tools::claude_skills::{self, ClaudeSkill};
+use crate::tools::pi_skills::{self, PiSkill};
 use crate::util::{new_id, now};
 
 pub const MAX_PROMPT_CHARS: usize = 120_000;
@@ -248,11 +249,13 @@ impl Core {
             .into_iter()
             .filter(|name| name.to_lowercase().contains(&needle))
             .collect();
-        if driver.family() == "claude" {
-            for skill in self.claude_skills(Path::new(&thread.cwd)) {
-                if skill.name.to_lowercase().contains(&needle) && !skills.contains(&skill.name) {
-                    skills.push(skill.name);
-                }
+        let trusted = self
+            .store
+            .project(&thread.project_id)
+            .is_ok_and(|project| project.trusted);
+        for (name, _) in self.engine_skills(&driver.family(), Path::new(&thread.cwd), trusted) {
+            if name.to_lowercase().contains(&needle) && !skills.contains(&name) {
+                skills.push(name);
             }
         }
         let threads = self
@@ -289,6 +292,11 @@ impl Core {
         let driver = self.engines.driver(&thread.engine)?;
         let descriptor = driver.descriptor();
         let native = descriptor.tier == EngineTier::Native;
+        let family = driver.family();
+        let trusted = self
+            .store
+            .project(&thread.project_id)
+            .is_ok_and(|project| project.trusted);
         let mut commands = Vec::new();
         let mut push = |name: &str, description: &str, source: &str| {
             if !commands.iter().any(|c: &SlashCommand| c.name == name) {
@@ -299,12 +307,14 @@ impl Core {
                 });
             }
         };
-        if native {
+        if native || family == "pi" {
             push(
                 "compact",
                 "Summarize the conversation to free up context",
                 "orbyn",
             );
+        }
+        if native {
             push(
                 "goal",
                 "Keep working across turns until this is true",
@@ -318,7 +328,8 @@ impl Core {
         for agent in self.store.engine_agents(&thread.engine)? {
             push(&agent.name, &agent.description, "agent");
         }
-        for folder in command_folders(&driver.family(), Path::new(&thread.cwd)) {
+        let base = self.workspace.root().ok();
+        for folder in command_folders(&family, Path::new(&thread.cwd), base.as_deref(), trusted) {
             for (name, description) in command_files(&folder) {
                 push(&name, &description, "engine");
             }
@@ -331,13 +342,28 @@ impl Core {
             for name in route.map(|route| route.selection).unwrap_or_default() {
                 push(&name, "Library skill", "skill");
             }
-            if driver.family() == "claude" {
-                for skill in self.claude_skills(Path::new(&thread.cwd)) {
-                    push(&skill.name, &skill.description, "skill");
-                }
+            for (name, description) in self.engine_skills(&family, Path::new(&thread.cwd), trusted)
+            {
+                push(&name, &description, "skill");
             }
         }
         Ok(commands)
+    }
+
+    fn engine_skills(&self, family: &str, checkout: &Path, trusted: bool) -> Vec<(String, String)> {
+        match family {
+            "claude" => self
+                .claude_skills(checkout)
+                .into_iter()
+                .map(|skill| (skill.name, skill.description))
+                .collect(),
+            "pi" => self
+                .pi_skills(checkout, trusted)
+                .into_iter()
+                .map(|skill| (skill.name, skill.description))
+                .collect(),
+            _ => Vec::new(),
+        }
     }
 
     /// The Claude CLI's own skills for this thread: its config directory, the start
@@ -353,19 +379,30 @@ impl Core {
         let plugin_cache = std::env::var_os(claude_skills::PLUGIN_CACHE_ENV).map(PathBuf::from);
         claude_skills::discover(&config, checkout, &base, plugin_cache.as_deref())
     }
+
+    /// Pi's own skills for this thread: `$PI_CODING_AGENT_DIR/skills` (or
+    /// `~/.pi/agent/skills`), `~/.agents/skills`, and — only when `trusted` is true —
+    /// `<checkout>/.pi/skills` and `<checkout>/.agents/skills`.
+    fn pi_skills(&self, checkout: &Path, trusted: bool) -> Vec<PiSkill> {
+        let base = self.workspace.root().ok();
+        let agent_dir = pi_skills::agent_dir(base.as_deref());
+        let home = claude_skills::home();
+        pi_skills::discover(agent_dir.as_deref(), home.as_deref(), checkout, trusted)
+    }
 }
 
 /// Where this engine keeps custom commands. Target files are only read.
-fn command_folders(engine: &str, checkout: &Path) -> Vec<PathBuf> {
-    let home = || {
-        std::env::var_os("HOME")
-            .or_else(|| std::env::var_os("USERPROFILE"))
-            .map(PathBuf::from)
-    };
+fn command_folders(
+    engine: &str,
+    checkout: &Path,
+    base: Option<&Path>,
+    trusted: bool,
+) -> Vec<PathBuf> {
     let dir = |name: &str, fallback: &str| {
         std::env::var_os(name)
+            .filter(|value| !value.is_empty())
             .map(PathBuf::from)
-            .or_else(|| home().map(|home| home.join(fallback)))
+            .or_else(|| claude_skills::home().map(|home| home.join(fallback)))
     };
     match engine {
         "claude" => [
@@ -379,8 +416,21 @@ fn command_folders(engine: &str, checkout: &Path) -> Vec<PathBuf> {
             .map(|base| base.join("prompts"))
             .into_iter()
             .collect(),
+        "pi" => command_folders_for_pi(checkout, trusted, pi_skills::agent_dir(base)),
         _ => Vec::new(),
     }
+}
+
+fn command_folders_for_pi(
+    checkout: &Path,
+    trusted: bool,
+    agent_dir: Option<PathBuf>,
+) -> Vec<PathBuf> {
+    trusted
+        .then(|| checkout.join(".pi/prompts"))
+        .into_iter()
+        .chain(agent_dir.map(|dir| dir.join("prompts")))
+        .collect()
 }
 
 /// `name.md` files with the `description:` line of their front matter, sorted.
@@ -393,7 +443,7 @@ fn command_files(folder: &Path) -> Vec<(String, String)> {
         .take(MAX_COMMAND_FILES)
         .filter_map(|entry| {
             let path = entry.path();
-            if path.extension().and_then(|ext| ext.to_str()) != Some("md") {
+            if !path.is_file() || path.extension().and_then(|ext| ext.to_str()) != Some("md") {
                 return None;
             }
             let name = path.file_stem()?.to_str()?.to_owned();
@@ -856,5 +906,251 @@ mod tests {
                 Err(CoreError::Invalid(_))
             ));
         }
+    }
+
+    #[test]
+    fn pi_command_folders_gate_checkout_prompts_on_trust() {
+        let checkout = Path::new("/repo");
+        let agent = PathBuf::from("/people/ana/.pi/agent");
+        assert_eq!(
+            command_folders_for_pi(checkout, true, Some(agent.clone())),
+            vec![
+                PathBuf::from("/repo/.pi/prompts"),
+                PathBuf::from("/people/ana/.pi/agent/prompts"),
+            ]
+        );
+        assert_eq!(
+            command_folders_for_pi(checkout, false, Some(agent)),
+            vec![PathBuf::from("/people/ana/.pi/agent/prompts")]
+        );
+        assert!(command_folders_for_pi(checkout, false, None).is_empty());
+    }
+
+    fn write_pi_skill(root: &Path, name: &str, description: &str) {
+        let dir = root.join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("SKILL.md"),
+            format!("---\nname: {name}\ndescription: {description}\n---\n"),
+        )
+        .unwrap();
+    }
+
+    async fn pi_composer_fixture(trusted: bool) -> (TempDir, Core, String, PathBuf) {
+        let dir = TempDir::new();
+        let lib = crate::testing::library(&dir.path().join("library"));
+        let data = dir.path().join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        let mut config = crate::app::CoreConfig::new(data, "http://127.0.0.1:1".into());
+        config.engines.lookup_latest = false;
+        config.engines.engine_host = crate::agents::driver::host::HostConfig::from_env(
+            Some("/nonexistent/orbyn-engine-host".into()),
+            Some("0"),
+        )
+        .map(|host| host.with_pi(Some("1")));
+        let core = Core::open(config).unwrap();
+        if core.engines.driver("pi").is_err() {
+            core.store
+                .save_custom_engine(
+                    &orbyn_contracts::CustomEngine {
+                        id: "pi".into(),
+                        name: "Pi".into(),
+                        tier: EngineTier::Acp,
+                        target: "pi".into(),
+                        args: Vec::new(),
+                    },
+                    "t",
+                )
+                .unwrap();
+        }
+        core.workspace
+            .setup(orbyn_contracts::WorkspaceSetup {
+                url: None,
+                adopt_path: Some(lib.to_string_lossy().into_owned()),
+            })
+            .await
+            .unwrap();
+        let checkout = dir.path().join("checkout");
+        std::fs::create_dir_all(&checkout).unwrap();
+        let project = core
+            .store
+            .add_project(crate::store::NewProject {
+                path: &checkout.to_string_lossy(),
+                name: "checkout",
+                is_git: false,
+                managed: false,
+                scratch: false,
+            })
+            .unwrap();
+        if trusted {
+            core.store.trust_project(&project.id, "t").unwrap();
+        }
+        let thread = core
+            .store
+            .create_thread(crate::store::NewThread {
+                project_id: project.id,
+                title: "pi-thread".into(),
+                engine: "pi".into(),
+                model: None,
+                cwd: checkout.to_string_lossy().into_owned(),
+                worktree: None,
+                skill_profile: None,
+                parent_thread_id: None,
+                relation: None,
+                scratch: false,
+            })
+            .unwrap();
+        (dir, core, thread.id, checkout)
+    }
+
+    fn seed_pi_checkout_assets(checkout: &Path) {
+        // Collides with library skill `how`; library must win without duplicating.
+        write_pi_skill(&checkout.join(".pi/skills"), "how", "Repo pi shadow");
+        write_pi_skill(
+            &checkout.join(".pi/skills"),
+            "i48-shared-skill",
+            "From repo pi",
+        );
+        write_pi_skill(
+            &checkout.join(".agents/skills"),
+            "i48-shared-skill",
+            "From repo agents",
+        );
+        write_pi_skill(
+            &checkout.join(".agents/skills"),
+            "i48-agent-skill",
+            "Only in repo agents",
+        );
+        let prompts = checkout.join(".pi/prompts");
+        std::fs::create_dir_all(&prompts).unwrap();
+        std::fs::write(
+            prompts.join("i48-review.md"),
+            "---\ndescription: Review staged diff\n---\nReview the diff.\n",
+        )
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn pi_thread_offers_compact_prompts_and_deduped_skills_when_trusted() {
+        let (_dir, core, thread, checkout) = pi_composer_fixture(true).await;
+        seed_pi_checkout_assets(&checkout);
+
+        let all_mentions = core.mentions(&thread, "").await.unwrap();
+        assert_eq!(
+            all_mentions
+                .skills
+                .iter()
+                .filter(|name| name.as_str() == "how")
+                .count(),
+            1,
+            "{all_mentions:?}"
+        );
+        assert_eq!(
+            all_mentions
+                .skills
+                .iter()
+                .filter(|name| name.as_str() == "i48-shared-skill")
+                .count(),
+            1,
+            "{all_mentions:?}"
+        );
+        assert!(
+            all_mentions.skills.contains(&"i48-agent-skill".to_owned()),
+            "{all_mentions:?}"
+        );
+
+        let filtered = core.mentions(&thread, "i48-agent").await.unwrap();
+        assert_eq!(filtered.skills, ["i48-agent-skill"]);
+
+        let commands_no_skills = core.slash_commands(&thread, false).await.unwrap();
+        assert!(
+            commands_no_skills
+                .iter()
+                .any(|c| c.name == "compact" && c.source == "orbyn"),
+            "{commands_no_skills:?}"
+        );
+        assert!(
+            !commands_no_skills.iter().any(|c| c.name == "goal"),
+            "{commands_no_skills:?}"
+        );
+        assert!(
+            commands_no_skills.iter().any(|c| c.name == "i48-review"
+                && c.source == "engine"
+                && c.description == "Review staged diff"),
+            "{commands_no_skills:?}"
+        );
+        assert!(
+            !commands_no_skills.iter().any(|c| c.source == "skill"),
+            "{commands_no_skills:?}"
+        );
+
+        let commands_with_skills = core.slash_commands(&thread, true).await.unwrap();
+        let how: Vec<_> = commands_with_skills
+            .iter()
+            .filter(|c| c.name == "how")
+            .collect();
+        assert_eq!(how.len(), 1, "{how:?}");
+        assert_eq!(how[0].description, "Library skill");
+        assert_eq!(how[0].source, "skill");
+
+        let shared: Vec<_> = commands_with_skills
+            .iter()
+            .filter(|c| c.name == "i48-shared-skill")
+            .collect();
+        assert_eq!(shared.len(), 1, "{shared:?}");
+        assert_eq!(shared[0].description, "From repo pi");
+        assert_eq!(shared[0].source, "skill");
+
+        assert!(
+            commands_with_skills
+                .iter()
+                .any(|c| c.name == "i48-agent-skill"
+                    && c.source == "skill"
+                    && c.description == "Only in repo agents"),
+            "{commands_with_skills:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn pi_thread_in_untrusted_checkout_omits_repo_skills_and_prompts() {
+        let (_dir, core, thread, checkout) = pi_composer_fixture(false).await;
+        seed_pi_checkout_assets(&checkout);
+
+        let mentions = core.mentions(&thread, "").await.unwrap();
+        assert!(mentions.skills.contains(&"how".to_owned()), "{mentions:?}");
+        assert!(
+            !mentions.skills.contains(&"i48-shared-skill".to_owned()),
+            "{mentions:?}"
+        );
+        assert!(
+            !mentions.skills.contains(&"i48-agent-skill".to_owned()),
+            "{mentions:?}"
+        );
+
+        let commands = core.slash_commands(&thread, true).await.unwrap();
+        assert!(
+            commands
+                .iter()
+                .any(|c| c.name == "compact" && c.source == "orbyn"),
+            "{commands:?}"
+        );
+        assert!(
+            commands
+                .iter()
+                .any(|c| c.name == "how" && c.source == "skill"),
+            "{commands:?}"
+        );
+        assert!(
+            !commands.iter().any(|c| c.name == "i48-review"),
+            "{commands:?}"
+        );
+        assert!(
+            !commands.iter().any(|c| c.name == "i48-shared-skill"),
+            "{commands:?}"
+        );
+        assert!(
+            !commands.iter().any(|c| c.name == "i48-agent-skill"),
+            "{commands:?}"
+        );
     }
 }
