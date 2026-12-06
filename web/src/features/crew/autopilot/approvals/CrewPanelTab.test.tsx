@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../../mock/api";
@@ -6,6 +6,7 @@ import type { Project } from "../../../../generated/Project";
 import { useWorkspace } from "../../../../product/state/workspace";
 import { installMockFetch } from "../../../../test-support";
 import { CrewPanelTab } from "./CrewPanelTab";
+import { useCrewPanelFocus } from "./crewPanelFocus";
 import { useWatchFocus } from "./watchFocus";
 
 const project = { id: "p-app", name: "orbyn-engineering", trusted: true, is_git: true, path: "/fixture/app" } as Project;
@@ -16,6 +17,7 @@ beforeEach(() => {
   window.location.hash = "";
   useWorkspace.setState({ projects: { data: [project], loading: false, error: null } });
   useWatchFocus.getState().clear();
+  useCrewPanelFocus.getState().clear();
 });
 
 const crewWrites = () =>
@@ -101,5 +103,89 @@ describe("the Crew tab body", () => {
     expect(card).toHaveTextContent(/Next window \w{3} \d{1,2} \w{3}, \d\d:\d\d/);
     expect(screen.queryByRole("alert")).toBeNull();
     expect(document.querySelector(".ap-error")).toBeNull();
+  });
+
+  it("switches between Background and Merge queue via click and arrow keys, and navigates Open in Crew + cards to #/crew/review/merge-queue", async () => {
+    mock.reset("crew-review-queue");
+    const user = userEvent.setup();
+    render(<CrewPanelTab />);
+    const tablist = screen.getByRole("tablist", { name: "Crew views" });
+    const bgTab = within(tablist).getByRole("tab", { name: "Background" });
+    const mqTab = within(tablist).getByRole("tab", { name: "Merge queue" });
+    expect(bgTab).toHaveAttribute("aria-selected", "true");
+    expect(mqTab).toHaveAttribute("aria-selected", "false");
+
+    bgTab.focus();
+    await user.keyboard("{ArrowRight}");
+    expect(mqTab).toHaveFocus();
+    expect(mqTab).toHaveAttribute("aria-selected", "true");
+    expect(bgTab).toHaveAttribute("aria-selected", "false");
+
+    const queue = await screen.findByRole("region", { name: "Merge queue" });
+    expect(within(queue).getByText("task-keys")).toBeVisible();
+    expect(within(queue).getByText("Re-checking combined")).toBeVisible();
+    expect(within(queue).getByText("task-docs")).toBeVisible();
+    expect(screen.queryByRole("region", { name: "How the queue works" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Merging is code" })).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Open in Crew" }));
+    expect(window.location.hash).toBe("#/crew/review/merge-queue");
+
+    window.location.hash = "";
+    await user.click(within(queue).getByText("task-redirect").closest("button")!);
+    expect(window.location.hash).toBe("#/crew/review/merge-queue");
+    expect(crewWrites()).toEqual([]);
+
+    mqTab.focus();
+    await user.keyboard("{ArrowLeft}");
+    expect(bgTab).toHaveFocus();
+    expect(bgTab).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("renders Merge queue empty and error+retry states in compact mode even without a git project", async () => {
+    useWorkspace.setState({ projects: { data: [], loading: false, error: null } });
+    mock.reset("crew-empty");
+    const user = userEvent.setup();
+    const first = render(<CrewPanelTab />);
+    await user.click(screen.getByRole("tab", { name: "Merge queue" }));
+    expect(await screen.findByText("Nothing in the merge queue")).toBeVisible();
+    first.unmount();
+
+    const realFetch = globalThis.fetch;
+    let failing = true;
+    vi.stubGlobal("fetch", vi.fn(async (input: string, init?: RequestInit) =>
+      failing && input.startsWith("/api/crew/autopilot/merge-queue")
+        ? new Response(JSON.stringify({ code: "internal", message: "Queue unavailable." }), { status: 500 })
+        : realFetch(input, init)));
+    try {
+      mock.reset("crew-review-queue");
+      useCrewPanelFocus.getState().ask("merge-queue");
+      const { unmount } = render(<CrewPanelTab />);
+      const alert = await screen.findByRole("alert");
+      expect(alert).toHaveTextContent("Can’t read the merge queue");
+      failing = false;
+      await user.click(within(alert).getByRole("button", { name: "Retry" }));
+      expect(await screen.findByText("task-keys")).toBeVisible();
+      expect(screen.queryByRole("alert")).toBeNull();
+      unmount();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("opens directly on Merge queue when useCrewPanelFocus asks and clears the store", async () => {
+    mock.reset("crew-review-queue");
+    useCrewPanelFocus.getState().ask("merge-queue");
+    render(<CrewPanelTab />);
+    expect(screen.getByRole("tab", { name: "Merge queue" })).toHaveAttribute("aria-selected", "true");
+    expect(useCrewPanelFocus.getState().view).toBeNull();
+    expect(await screen.findByText("task-keys")).toBeVisible();
+
+    act(() => {
+      useCrewPanelFocus.getState().ask("background");
+    });
+    expect(await screen.findByRole("list", { name: "Background crews" })).toBeVisible();
+    expect(screen.getByRole("tab", { name: "Background" })).toHaveAttribute("aria-selected", "true");
+    expect(useCrewPanelFocus.getState().view).toBeNull();
   });
 });

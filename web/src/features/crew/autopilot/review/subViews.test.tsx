@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../../mock/api";
 import { installMockFetch } from "../../../../test-support";
+import { MergeQueueView } from "./MergeQueueView";
 import { ReviewTab } from "./ReviewTab";
 
 /**
@@ -52,6 +53,47 @@ describe("the Merge queue sub-view of the Review tab", () => {
     render(<ReviewTab />);
     expect(await screen.findByText("Nothing in the merge queue")).toBeVisible();
     expect(screen.queryByRole("region", { name: "Merge queue" })).toBeNull();
+  });
+
+  it("renders compact 320px cards without the notes sidebar and opens Crew on card click", async () => {
+    mock.reset("crew-review-queue");
+    const onOpenInCrew = vi.fn();
+    const user = userEvent.setup();
+    render(<MergeQueueView compact onOpenInCrew={onOpenInCrew} />);
+    expect(screen.getByText("Reading the merge queue")).toBeInTheDocument();
+    const queue = await screen.findByRole("region", { name: "Merge queue" });
+    expect(queue).toHaveClass("crew-mq-compact");
+    expect(within(queue).getAllByRole("listitem")).toHaveLength(3);
+    expect(screen.queryByRole("region", { name: "How the queue works" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Merging is code" })).toBeNull();
+
+    await user.click(within(queue).getByText("task-redirect").closest("button")!);
+    expect(onOpenInCrew).toHaveBeenCalledWith(expect.objectContaining({ n: 2, title: "task-redirect" }));
+  });
+
+  it("renders compact empty state and error+retry state", async () => {
+    mock.reset("crew-empty");
+    const { rerender } = render(<MergeQueueView compact />);
+    expect(await screen.findByText("Nothing in the merge queue")).toBeVisible();
+
+    const realFetch = globalThis.fetch;
+    let failing = true;
+    vi.stubGlobal("fetch", vi.fn(async (input: string, init?: RequestInit) =>
+      failing && input.startsWith("/api/crew/autopilot/merge-queue")
+        ? new Response(JSON.stringify({ code: "internal", message: "Broke." }), { status: 500 })
+        : realFetch(input, init)));
+    mock.reset("crew-review-queue");
+    try {
+      rerender(<MergeQueueView key="retry" compact />);
+      const alert = await screen.findByRole("alert");
+      expect(alert).toHaveClass("error-compact");
+      expect(alert).toHaveTextContent("Can’t read the merge queue");
+      failing = false;
+      await userEvent.setup().click(within(alert).getByRole("button", { name: "Retry" }));
+      expect(await screen.findByText("task-keys")).toBeVisible();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 

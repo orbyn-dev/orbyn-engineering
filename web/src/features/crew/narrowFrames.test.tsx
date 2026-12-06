@@ -12,6 +12,7 @@ import { installMockFetch, setViewportWidth } from "../../test-support";
 import { BackgroundCreate } from "./autopilot/approvals/BackgroundCreate";
 import { CrewDiskFloor } from "./autopilot/approvals/CrewDiskFloor";
 import { CrewPanelTab } from "./autopilot/approvals/CrewPanelTab";
+import { useCrewPanelFocus } from "./autopilot/approvals/crewPanelFocus";
 import { DeviceNotifications } from "./notify/DeviceNotifications";
 
 /**
@@ -85,6 +86,7 @@ beforeEach(() => {
   useConnection.setState({ remote: false });
   useWorkspace.setState({ projects: { data: [{ id: "p-app", name: "orbyn-engineering", trusted: true, is_git: true, path: "/fixture/app" } as Project], loading: false, error: null } });
   useUi.setState({ crewNotifications: true, threadNotifications: true });
+  useCrewPanelFocus.getState().clear();
   ComputerNotification.permission = "denied";
   vi.stubGlobal("Notification", ComputerNotification);
   window.location.hash = "";
@@ -296,5 +298,32 @@ describe("background-narrow-panel", () => {
     expect(narrow).toContain(".ap-trig");
     expect(narrow).toContain(".ap-pair");
     expect(narrow).toMatch(/grid-template-columns:\s*minmax\(0,\s*1fr\)/);
+  });
+});
+
+describe("mergequeue-narrow-panel", () => {
+  it.each([320, 520, 640])("keeps merge-queue cards single-column with status and tier at %i px", async (width) => {
+    setViewportWidth(width);
+    mock.reset("crew-review-queue");
+    useCrewPanelFocus.getState().ask("merge-queue");
+    const { container } = render(<CrewPanelTab />);
+    const queue = await screen.findByRole("region", { name: "Merge queue" });
+    expect(queue).toHaveClass("crew-mq-compact");
+    const list = within(queue).getByRole("list", { name: "Merge queue" });
+    expect(list).toHaveClass("crew-mq-cards");
+    expect(within(list).getAllByRole("listitem")).toHaveLength(3);
+    expect(within(list).getByText("Re-checking combined")).toBeVisible();
+    expect(screen.queryByRole("region", { name: "How the queue works" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Merging is code" })).toBeNull();
+    expectNoInlineWidthPast(container, width);
+  });
+
+  it("declares wrapping and zero-min-width compact card rules in review.css and segmented button rules in autopilot.css", () => {
+    const reviewCss = stylesheet("src/features/crew/autopilot/review/review.css");
+    expect(reviewCss).toMatch(/\.crew-mq-card\s*\{[^}]*min-width:\s*0;[^}]*overflow-wrap:\s*anywhere;/s);
+    expect(reviewCss).toMatch(/\.crew-mq-card \.crew-panel-line\s*\{[^}]*flex-wrap:\s*wrap;[^}]*min-width:\s*0;/s);
+    const autopilotCss = stylesheet("src/features/crew/autopilot/approvals/autopilot.css");
+    expect(autopilotCss).toMatch(/\.ap-crew-tab \.cx-segx button\s*\{/s);
+    expect(autopilotCss).toMatch(/\.ap-crew-tab \.cx-segx button\.cx-on\s*\{/s);
   });
 });

@@ -1200,3 +1200,80 @@ button.crew-risk {
   font-weight: 500;
   color: var(--color-text);
 }
+
+/* Compact Merge queue cards inside the 320 px Crew side-panel tab */
+.crew-mq-compact {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.crew-mq-compact-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  color: var(--color-muted);
+  font-size: var(--text-meta);
+}
+.crew-mq-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  min-width: 0;
+}
+.crew-mq-card {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  width: 100%;
+  min-width: 0;
+  padding: 9px 11px;
+  border: 0;
+  border-radius: var(--radius-10);
+  background: var(--color-sunken);
+  color: var(--color-textSoft);
+  font: inherit;
+  font-size: var(--text-meta);
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+button.crew-mq-card {
+  cursor: pointer;
+}
+.crew-mq-card:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 1px;
+}
+.crew-mq-card .crew-panel-line {
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.crew-mq-card .crew-n {
+  flex: none;
+  background: var(--color-background);
+  box-shadow: inset 0 0 0 1px var(--color-borderStrong);
+}
+.crew-mq-card b {
+  font-weight: 500;
+  color: var(--color-text);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.crew-mq-card small {
+  color: var(--color-muted);
+  font-size: var(--text-label);
+  line-height: 1.4;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.crew-mq-card.crew-mq-run {
+  background: var(--color-infoSoft);
+}
+.crew-mq-card.crew-mq-out {
+  background: var(--color-dangerSoft);
+}
