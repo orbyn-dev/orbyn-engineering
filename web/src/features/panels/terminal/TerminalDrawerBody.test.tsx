@@ -15,7 +15,7 @@ import { runHandlers } from "../../../product/shell/shortcuts";
 import { registerTerminal, terminalKey } from "./terminalControls";
 import { useAttention } from "./attention/store";
 
-vi.mock("./TerminalPanel", () => ({ TerminalPanel: ({ terminalId, autoFocus }: { terminalId?: string; autoFocus?: boolean }) => <div data-autofocus={autoFocus ? "yes" : "no"}>Output of {terminalId ?? "main"}<textarea className="xterm-helper-textarea" aria-label="xterm" /></div> }));
+vi.mock("./TerminalPanel", () => ({ TerminalPanel: ({ terminalId, autoFocus, observe }: { terminalId?: string; autoFocus?: boolean; observe?: boolean }) => <div data-autofocus={autoFocus ? "yes" : "no"} data-observe={observe ? "yes" : "no"}>Output of {terminalId ?? "main"}<textarea className="xterm-helper-textarea" aria-label="xterm" /></div> }));
 
 let mock: MockApi;
 const deletes = () => wire().filter((call) => call.method === "DELETE").map((call) => call.path);
@@ -167,6 +167,25 @@ describe("terminal drawer", () => {
     expect(screen.getByRole("button", { name: "Stop" })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Watch only" }));
     expect(screen.queryByRole("button", { name: "Stop" })).not.toBeInTheDocument();
+  });
+
+  it("terminal: names the first tab Terminal, shows a spinner on a running process tab, and switches into Watch only mode", async () => {
+    serve([terminal({})]);
+    const user = userEvent.setup();
+    render(<TerminalDrawerBody threadId="th" onClose={() => undefined} />);
+    const tabs = await screen.findAllByRole("tab");
+    expect(tabs[0]).toHaveAccessibleName("Terminal");
+    expect(within(screen.getByRole("tab", { name: /npm test/ })).getByLabelText("Working")).toHaveClass("spin");
+    expect(screen.getByText("Output of main").closest("[data-observe]")).toHaveAttribute("data-observe", "no");
+
+    const watch = screen.getByRole("button", { name: "Watch only" });
+    await user.click(watch);
+    expect(watch).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByText("Output of main").closest("[data-observe]")).toHaveAttribute("data-observe", "yes");
+    await user.click(screen.getByRole("tab", { name: /npm test/ }));
+    expect(screen.queryByRole("button", { name: "Stop" })).not.toBeInTheDocument();
+    // Note: clickable links/file paths and ANSI colours in the raw terminal are tested in TerminalPanel.test.tsx;
+    // CommandBlocks mounts alongside TerminalPanel in both interactive and Watch only modes.
   });
 
   it("asks before ending a running terminal, with Cancel focused, and closes an idle one without asking", async () => {

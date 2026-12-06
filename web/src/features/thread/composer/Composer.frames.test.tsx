@@ -10,9 +10,9 @@ import { Composer } from "./Composer";
 
 const engineOf = (modes: PermissionMode[]) =>
   ({ id: "codex", name: "Codex", installed: true, capabilities: { managed: true, permission_modes: modes, approvals: true, skill_delivery: [] } }) as unknown as EngineStatus;
-const threadOf = (id: string): Thread => ({ id, project_id: `${id}-project`, title: "Fix login redirect", engine: "codex", model: "gpt-5.2-codex", cwd: "/r",
+const threadOf = (id: string, over: Partial<Thread> = {}): Thread => ({ id, project_id: `${id}-project`, title: "Fix login redirect", engine: "codex", model: "gpt-5.2-codex", cwd: "/r",
   worktree: null, skill_profile: null, scratch: false, active_run: null, last_run_state: null, created_at: "", updated_at: "",
-  lifecycle: { permission_mode: "supervised" } }) as unknown as Thread;
+  lifecycle: { permission_mode: "supervised" }, ...over }) as unknown as Thread;
 const catalog: EngineModels = { engine: "codex", source: "engine", checked_at: "fixture", error: null, fallback: false,
   models: [{ id: "gpt-5.2-codex", label: "GPT-5.2 Codex", description: null, is_default: true, custom: false, options: [] }],
   options: [], agents: [], output_styles: [] };
@@ -26,12 +26,70 @@ beforeEach(() => {
 });
 afterEach(() => vi.restoreAllMocks());
 
-function setup(id: string, modes: PermissionMode[]) {
+function setup(id: string, modes: PermissionMode[], over: Partial<Thread> = {}) {
   const engine = engineOf(modes);
   useWorkspace.setState({ engines: { data: [engine], error: null, loading: false } });
-  vi.spyOn(api, "thread").mockResolvedValue(threadOf(id));
-  return render(<Composer thread={threadOf(id)} engine={engine} showContext />);
+  const thread = threadOf(id, over);
+  vi.spyOn(api, "thread").mockResolvedValue(thread);
+  return render(<Composer thread={thread} engine={engine} showContext />);
 }
+
+it("composer: shows model and effort values as pills, attaches files as chips, offers @ mentions, and keeps Effort/Fast out of the model picker", async () => {
+  const user = userEvent.setup();
+  const richCatalog: EngineModels = {
+    engine: "codex",
+    source: "engine",
+    checked_at: "fixture",
+    error: null,
+    fallback: false,
+    models: [{
+      id: "gpt-5.2-codex",
+      label: "GPT-5.2 Codex",
+      description: "Strong at long edits across many files.",
+      is_default: true,
+      custom: false,
+      options: [
+        { id: "effort", label: "Effort", values: [{ id: "medium", label: "Medium", default: true }, { id: "high", label: "High", default: false }] },
+        { id: "service_tier", label: "Speed", values: [{ id: "default", label: "Default", default: true }, { id: "priority", label: "Fast", default: false }] },
+      ],
+    }],
+    options: [],
+    agents: [],
+    output_styles: [],
+  };
+  useModelStore.setState({ byEngine: { codex: richCatalog }, loading: {}, errors: {} });
+  vi.spyOn(api, "models").mockResolvedValue(richCatalog);
+  vi.spyOn(api, "uploadAttachment").mockResolvedValue({ id: "att-1", name: "screenshot.png" } as never);
+  vi.spyOn(api, "mentions").mockResolvedValue({ skills: [], files: ["auth/redirect.ts"], threads: [] });
+
+  setup("frame-composer", ["supervised", "auto_edits", "auto", "full_access"], { effort: "high" });
+  expect(await screen.findByRole("button", { name: "GPT-5.2 Codex" })).toBeVisible();
+  const effort = screen.getByRole("button", { name: "Effort: High · Permissions: Supervised" });
+  expect(effort).toHaveTextContent("High");
+  expect(effort).not.toHaveTextContent(/^Effort$/);
+  expect(screen.getByRole("button", { name: "Permissions: Supervised" })).toBeVisible();
+
+  await user.click(effort);
+  const optionsMenu = await screen.findByRole("menu", { name: "Composer options" });
+  expect(within(optionsMenu).getByRole("group", { name: "Effort" })).toBeVisible();
+  expect(within(optionsMenu).getByRole("menuitemradio", { name: "Fast" })).toBeVisible();
+  await user.keyboard("{Escape}");
+
+  await user.click(screen.getByRole("button", { name: "GPT-5.2 Codex" }));
+  const picker = await screen.findByRole("dialog", { name: "Choose a model" });
+  expect(within(picker).getByRole("combobox", { name: "Search models" })).toBeVisible();
+  expect(within(picker).queryByRole("group", { name: "Effort" })).toBeNull();
+  expect(within(picker).queryByText("Fast")).toBeNull();
+  await user.keyboard("{Escape}");
+
+  await user.upload(screen.getByLabelText("Attach files", { selector: "input" }), new File(["x"], "screenshot.png"));
+  expect(await screen.findByText("screenshot.png")).toBeVisible();
+  await user.type(screen.getByRole("textbox"), "@redir");
+  const suggestions = await screen.findByRole("listbox", { name: "Suggestions" });
+  expect(within(suggestions).getByRole("option", { name: "@auth/redirect.ts" })).toBeVisible();
+  // Note: when the composer bar is narrow (< NARROW_BAR), the app folds controls into a "Composer controls"
+  // overflow menu rather than combining model and effort into a single "Sonnet 5.5 · Medium" pill.
+});
 
 it("composer-no-effort: an engine with no effort setting hides the effort pill and keeps the model pill and the access mode", async () => {
   setup("frame-no-effort", ["supervised", "auto_edits", "auto", "full_access"]);
