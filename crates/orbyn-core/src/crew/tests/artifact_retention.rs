@@ -142,10 +142,19 @@ fn seed_task_with_log(
         .add_crew_object(&task.id, &CrewObject::parse(&ev).unwrap())
         .unwrap();
 
-    w.core.store.move_crew_task(&task.id, "routed", None).unwrap();
-    w.core.store.move_crew_task(&task.id, "running", None).unwrap();
+    w.core
+        .store
+        .move_crew_task(&task.id, "routed", None)
+        .unwrap();
+    w.core
+        .store
+        .move_crew_task(&task.id, "running", None)
+        .unwrap();
     if close {
-        w.core.store.move_crew_task(&task.id, "verifying", None).unwrap();
+        w.core
+            .store
+            .move_crew_task(&task.id, "verifying", None)
+            .unwrap();
         w.core.store.pass_crew_task(&task.id, &[ev_id]).unwrap();
     }
     (task.id, blob, hash)
@@ -178,10 +187,19 @@ async fn closed_tasks_respect_30_day_retention_window_and_preserve_immutable_evi
     let hex = digest(&SHOT_PNG);
     let base_dir = w.core.crew_page_evidence_dir(&old_closed);
     let main_blob = base_dir.join("objects").join(format!("{hex}.png"));
-    assert!(main_blob.is_file(), "main screenshot blob exists before prune");
+    assert!(
+        main_blob.is_file(),
+        "main screenshot blob exists before prune"
+    );
 
-    let rerun_blob = base_dir.join("reruns").join("objects").join(format!("{hex}.log"));
-    let proof_blob = base_dir.join("proofs").join("objects").join(format!("{hex}.png"));
+    let rerun_blob = base_dir
+        .join("reruns")
+        .join("objects")
+        .join(format!("{hex}.log"));
+    let proof_blob = base_dir
+        .join("proofs")
+        .join("objects")
+        .join(format!("{hex}.png"));
     std::fs::create_dir_all(rerun_blob.parent().unwrap()).unwrap();
     std::fs::create_dir_all(proof_blob.parent().unwrap()).unwrap();
     std::fs::write(&rerun_blob, b"rerun log").unwrap();
@@ -194,8 +212,7 @@ async fn closed_tasks_respect_30_day_retention_window_and_preserve_immutable_evi
         seed_task_with_log(&w, &crew_id, "recent-29d", true, b"recent log");
 
     // 3) Open (`running`) task aged 40 days -> NEVER pruned.
-    let (open_id, open_blob, _) =
-        seed_task_with_log(&w, &crew_id, "open-40d", false, b"open log");
+    let (open_id, open_blob, _) = seed_task_with_log(&w, &crew_id, "open-40d", false, b"open log");
 
     age_task(&w, &old_closed, 31);
     age_task(&w, &recent_closed, 29);
@@ -215,16 +232,26 @@ async fn closed_tasks_respect_30_day_retention_window_and_preserve_immutable_evi
 
     let evidence = w.core.store.crew_evidence(&old_closed).unwrap();
     assert_eq!(evidence.len(), 1);
-    assert_eq!(evidence[0].artifacts[0].hash.as_str(), format!("sha256:{hex}"));
+    assert_eq!(
+        evidence[0].artifacts[0].hash.as_str(),
+        format!("sha256:{hex}")
+    );
 
     let view = w.core.crew_flow_task_artifacts(&old_closed).await.unwrap();
     let artifact = &view.checks[0].artifacts[0];
     assert_eq!(artifact.kind, ArtifactKind::Screenshot);
     assert_eq!(artifact.hash, format!("sha256:{hex}"));
     assert!(artifact.pruned_at.is_some());
-    assert_eq!(artifact.pruned_reason, Some(FlowArtifactPrunedReason::Retention));
+    assert_eq!(
+        artifact.pruned_reason,
+        Some(FlowArtifactPrunedReason::Retention)
+    );
 
-    let recent_view = w.core.crew_flow_task_artifacts(&recent_closed).await.unwrap();
+    let recent_view = w
+        .core
+        .crew_flow_task_artifacts(&recent_closed)
+        .await
+        .unwrap();
     assert_eq!(recent_view.checks[0].artifacts[0].pruned_at, None);
     assert_eq!(recent_view.checks[0].artifacts[0].pruned_reason, None);
 
@@ -246,7 +273,10 @@ async fn closed_tasks_respect_30_day_retention_window_and_preserve_immutable_evi
         "UPDATE crew_artifact_prunes SET pruned_reason = 'manual' WHERE task_id = ?1",
         [&old_closed],
     );
-    assert!(update_err.is_err(), "crew_artifact_prunes must block UPDATE");
+    assert!(
+        update_err.is_err(),
+        "crew_artifact_prunes must block UPDATE"
+    );
 
     // Re-running sweep is idempotent.
     assert_eq!(
@@ -262,7 +292,13 @@ async fn closed_tasks_respect_30_day_retention_window_and_preserve_immutable_evi
         .reader()
         .execute("DELETE FROM crew_tasks WHERE id = ?1", [&old_closed])
         .unwrap();
-    assert!(w.core.store.crew_pruned_artifacts(&old_closed).unwrap().is_empty());
+    assert!(
+        w.core
+            .store
+            .crew_pruned_artifacts(&old_closed)
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[tokio::test]
@@ -333,7 +369,11 @@ async fn manual_prune_is_idempotent_handles_linked_fixes_and_distinguishes_no_ar
     // Pruning a closed task with no artifacts returns Ok(0), and Flow still shows empty artifacts (distinct from pruned).
     assert_eq!(
         w.core
-            .prune_crew_task_artifacts(&no_artifact_task, FlowArtifactPrunedReason::Manual, "person")
+            .prune_crew_task_artifacts(
+                &no_artifact_task,
+                FlowArtifactPrunedReason::Manual,
+                "person"
+            )
             .unwrap(),
         0
     );
@@ -382,8 +422,14 @@ async fn manual_prune_is_idempotent_handles_linked_fixes_and_distinguishes_no_ar
         .store
         .create_crew_task(&rev_brief, &rev_key, &rev_run_id)
         .unwrap();
-    w.core.store.move_crew_task(&rev_task.id, "routed", None).unwrap();
-    w.core.store.move_crew_task(&rev_task.id, "running", None).unwrap();
+    w.core
+        .store
+        .move_crew_task(&rev_task.id, "routed", None)
+        .unwrap();
+    w.core
+        .store
+        .move_crew_task(&rev_task.id, "running", None)
+        .unwrap();
 
     w.core
         .store
@@ -495,8 +541,11 @@ async fn manual_prune_is_idempotent_handles_linked_fixes_and_distinguishes_no_ar
         Err(CoreError::Invalid(_))
     ));
     assert!(matches!(
-        w.core
-            .prune_crew_task_artifacts("sha256:missing", FlowArtifactPrunedReason::Manual, "person"),
+        w.core.prune_crew_task_artifacts(
+            "sha256:missing",
+            FlowArtifactPrunedReason::Manual,
+            "person"
+        ),
         Err(CoreError::Invalid(_))
     ));
 }

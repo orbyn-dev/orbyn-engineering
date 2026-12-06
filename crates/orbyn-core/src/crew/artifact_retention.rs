@@ -58,7 +58,10 @@ impl Core {
         }
         for fix in fixes {
             let fix_task = self.store.crew_task(&fix.fix_task_id)?.ok_or_else(|| {
-                CoreError::Invalid(format!("linked fix task {} does not exist", fix.fix_task_id))
+                CoreError::Invalid(format!(
+                    "linked fix task {} does not exist",
+                    fix.fix_task_id
+                ))
             })?;
             if !lifecycle::is_final(&fix_task.state) {
                 return Err(CoreError::Invalid(format!(
