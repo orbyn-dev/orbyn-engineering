@@ -1,6 +1,6 @@
 import { SyncFooter, useSignedInAccount } from "../../account";
 import { useLayoutWidth } from "../../../lib/useLayout";
-import { ChartColumn, Clock, GitPullRequest, Settings, SquarePen } from "lucide-react";
+import { Brain, ChartColumn, Clock, GitPullRequest, Settings, SquarePen } from "lucide-react";
 import { Fragment, useRef, useState, type ReactNode } from "react";
 import { routeHref, type Route } from "../../../product/state/route";
 import { DEFAULT_SIDEBAR_WIDTH, useUi } from "../../../product/state/ui";
@@ -98,6 +98,12 @@ const navRows: { label: string; icon: ReactNode; route: Route; current(route: Ro
     icon: <Clock size={15} aria-hidden />,
     route: { name: "tasks" },
     current: (route) => route.name === "tasks" || (route.name === "settings" && route.section === "tasks"),
+  },
+  {
+    label: "Memory",
+    icon: <Brain size={15} aria-hidden />,
+    route: { name: "memory" },
+    current: (route) => route.name === "memory",
   },
 ];
 

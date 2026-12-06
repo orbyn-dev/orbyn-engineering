@@ -273,6 +273,12 @@ export const PERSON_ROUTES: readonly (readonly [method: string, pattern: string]
   ["POST", "/api/threads/{id}/transcripts"],
   // Snap Shot source (docs/snapshots.md): the window text that reaches the next prompt as untrusted text.
   ["PUT", "/api/attachments/{id}/source"],
+  // Persistent memory: every write, approve, forget and restore is Person-class; reads are Local.
+  ["POST", "/api/memory"],
+  ["PATCH", "/api/memory/{id}"],
+  ["POST", "/api/memory/{id}/approve"],
+  ["DELETE", "/api/memory/{id}"],
+  ["POST", "/api/memory/{id}/restore"],
 ];
 
 /**

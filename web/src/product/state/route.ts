@@ -95,6 +95,7 @@ export type Route =
   | { name: "welcome" }
   | { name: "skills"; skill?: string }
   | { name: "tasks" }
+  | { name: "memory" }
   /** Crew Preview: drawn only while the service says Crew is on. `view` is a sub-view of the tab it sits in, and `repo` the project a sub-view that picks its own opens for. */
   | { name: "crew"; tab: CrewTab; task?: string; view?: CrewReviewView; repo?: string; days?: 30 | 60 | 90 }
   /** The list, or one pull request of one project, or a branch that has no pull request yet (the `pr-detail-none` page of issue 506, read through `GET /api/projects/{id}/branches/detail`). `number` and `branch` are mutually exclusive. `run` names the tab the way in asked for (`?run=1`): the list's Crew run marker opens the pull request on its Run page. */
@@ -154,6 +155,8 @@ export function routeHref(route: Route): string {
       return route.skill === undefined ? "#/skills" : `#/skills/${enc(route.skill)}`;
     case "tasks":
       return "#/tasks";
+    case "memory":
+      return "#/memory";
     case "crew": {
       if (route.task !== undefined) return route.tab === "flow" && isCrewTaskId(route.task) ? `#/crew/flow/task/${enc(route.task)}` : "#/";
       const base = route.view !== undefined ? `#/crew/${route.tab}/${route.view}` : `#/crew/${route.tab}`;
@@ -271,6 +274,8 @@ export function parseRoute(hash: string): Route {
       return first ? { name: "skills", skill: first } : { name: "skills" };
     case "tasks":
       return { name: "tasks" };
+    case "memory":
+      return { name: "memory" };
     case "crew": {
       const tab = CREW_TABS.find((entry) => entry === first) ?? "approvals";
       // A sub-view names a view of the tab it belongs to; a second segment under any other tab names nothing.

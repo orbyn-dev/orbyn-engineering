@@ -74,6 +74,10 @@ const markers = [
   "preview/connections",
   "conn-defs",
   "conn-compare",
+  // Memory design preview (features/memory): the dev-only hash route and its preview container.
+  "preview/memory",
+  "preview\\/memory",
+  "mem-preview-root",
 ];
 const dir = process.argv[2] ?? "dist";
 const walk = (path) =>

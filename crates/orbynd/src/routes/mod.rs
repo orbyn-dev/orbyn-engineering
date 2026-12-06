@@ -36,6 +36,7 @@ mod issues;
 mod library;
 mod mcp_apps;
 mod media;
+mod memory;
 mod precompressed;
 mod preview;
 mod profiles;
@@ -186,6 +187,7 @@ pub fn router(state: AppState) -> Router {
         .merge(profiles::routes())
         .merge(repos::routes())
         .merge(library::routes())
+        .merge(memory::routes())
         .merge(explorer::routes())
         .merge(files::routes())
         .merge(raw_files::routes())
