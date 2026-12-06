@@ -2,9 +2,11 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiFailure } from "../../../api/client";
 import { pullsApi } from "../../../api/pulls";
-import type { PullCheck, PullRequestDetail } from "../../../api/types";
+import type { PullCheck, PullRequestDetail, Thread } from "../../../api/types";
+import { forgetKept } from "../../../lib/keptData";
 import { useConnection } from "../../../product/state/connection";
 import { useWorkspace } from "../../../product/state/workspace";
+import { setViewportWidth } from "../../../test-support";
 import { PullDetail } from "./PullDetail";
 
 const pull = (over: Record<string, unknown> = {}): PullRequestDetail["pull"] =>
@@ -359,5 +361,199 @@ describe("the page's tabs and checks", () => {
     ]);
     expect(screen.getByRole("button", { name: /Squash and merge/ })).toBeInTheDocument();
     expect(merge()).toBeEnabled();
+  });
+});
+
+describe("linked threads and change breakdown frames", () => {
+  const stageBreakdown = { files: 4n, added: 1n, modified: 2n, deleted: 0n, renamed: 1n, additions: 24n, deletions: 9n };
+  const linkedThread = (id: string, title: string, over: Partial<Thread> = {}): Thread =>
+    ({
+      id,
+      project_id: "p",
+      title,
+      engine: "claude",
+      model: null,
+      cwd: "/x",
+      worktree: { path: "/x", branch: "fix/login", base: "main" },
+      skill_profile: null,
+      active_run: null,
+      last_run_state: "completed",
+      created_at: "2026-11-20T12:00:00Z",
+      updated_at: new Date(Date.now() - 2 * 3_600_000 - 60_000).toISOString(),
+      scratch: false,
+      ...over,
+    }) as unknown as Thread;
+  const stageThreads = () => [
+    linkedThread("t1", "Fix login redirect", { active_run: { state: "running" } as Thread["active_run"] }),
+    linkedThread("t2", "Redirect tests", { engine: "codex" }),
+    linkedThread("t3", "Try cookie-based redirect", {
+      last_run_state: "failed",
+      worktree: { path: "/x", branch: "fix/login-cookie", base: "main" },
+    }),
+  ];
+
+  beforeEach(() => {
+    window.location.hash = "";
+    useWorkspace.setState({
+      engines: {
+        status: "ready",
+        data: [
+          { id: "claude", name: "Claude Code" },
+          { id: "codex", name: "Codex" },
+        ],
+        error: null,
+      },
+    } as never);
+  });
+
+  it("t3gap-linked-pr-detail: shows Change breakdown and Linked threads on Summary with every kind, line counts and thread state, and clicking a row opens the thread", async () => {
+    vi.mocked(pullsApi.breakdown).mockResolvedValue(stageBreakdown);
+    vi.mocked(pullsApi.linkedThreads).mockResolvedValue(stageThreads());
+    await show(detail({ changed_files: 4 }));
+    expect(screen.getByRole("heading", { name: "Return to the page people came from" })).toBeInTheDocument();
+    expect(document.querySelector(".pull-sub")).toHaveTextContent("#142 · orbyn-engineering");
+    expect(document.querySelector(".pull-sub")).toHaveTextContent("Open");
+    expect(screen.getByRole("link", { name: "Open on GitHub" })).toHaveAttribute("href", "https://github.com/o/r/pull/142");
+    expect(screen.getByRole("button", { name: "More actions" })).toBeInTheDocument();
+    expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Summary", "Guide", "Conversation · 3", "Files changed · 4", "Checks · 4"]);
+    expect(document.querySelector(".pull-summary")).toHaveTextContent("Login now returns people to the page they came from when next points inside the app, and to / otherwise.");
+
+    const breakdown = document.querySelector(".pull-breakdown") as HTMLElement;
+    expect(breakdown.closest(".pull-main")).not.toBeNull();
+    expect(within(breakdown).getByText("Change breakdown")).toBeInTheDocument();
+    expect([...breakdown.querySelectorAll(".pull-bar i")].map((el) => [el.getAttribute("data-kind"), (el as HTMLElement).style.width])).toEqual([
+      ["added", "25%"],
+      ["modified", "50%"],
+      ["renamed", "25%"],
+    ]);
+    for (const [name, count] of [["Added", "1"], ["Modified", "2"], ["Deleted", "0"], ["Renamed", "1"]]) {
+      expect(within(breakdown).getByText(name!).parentElement).toHaveTextContent(`${count}${name}`);
+    }
+    expect(within(breakdown).getByText("4 files")).toBeInTheDocument();
+    expect(breakdown).toHaveTextContent("+24 −9 lines");
+
+    expect(row("Status")).toHaveTextContent("Open");
+    expect(row("Branch")).toHaveTextContent("fix/login → main");
+    expect(row("Review")).toHaveTextContent("Requested from @sam");
+    expect(row("Conflicts")).toHaveTextContent("None");
+
+    const linked = document.querySelector(".pull-linked") as HTMLElement;
+    expect(linked.closest(".pull-side")).not.toBeNull();
+    expect(within(linked).getByText("Linked threads · 3")).toBeInTheDocument();
+    const links = within(linked).getAllByRole("link");
+    expect(links).toHaveLength(3);
+    expect(within(links[0]!).getByText("Fix login redirect")).toBeInTheDocument();
+    // The stage draws a Working spinner next to Running and an icon next to Failed; the app draws coloured text only.
+    expect(within(links[0]!).getByText("Running")).toHaveAttribute("data-tone", "run");
+    expect(links[0]!).toHaveTextContent("Claude Code · fix/login");
+    expect(within(links[1]!).getByText("Redirect tests")).toBeInTheDocument();
+    expect(within(links[1]!).getByText("2h")).toHaveAttribute("data-tone", "age");
+    expect(links[1]!).toHaveTextContent("Codex · fix/login");
+    expect(within(links[2]!).getByText("Try cookie-based redirect")).toBeInTheDocument();
+    expect(within(links[2]!).getByText("Failed")).toHaveAttribute("data-tone", "fail");
+    expect(links[2]!).toHaveTextContent("Claude Code · fix/login-cookie");
+
+    fireEvent.click(links[1]!);
+    expect(window.location.hash).toBe("#/threads/t2");
+  });
+
+  it("t3gap-linked-pr-detail-none: says No thread is linked to this pull request when none is linked, while Change breakdown stays intact", async () => {
+    vi.mocked(pullsApi.breakdown).mockResolvedValue(stageBreakdown);
+    vi.mocked(pullsApi.linkedThreads).mockResolvedValue([]);
+    await show(detail({ changed_files: 4 }));
+    const breakdown = document.querySelector(".pull-breakdown") as HTMLElement;
+    expect(within(breakdown).getByText("Change breakdown")).toBeInTheDocument();
+    expect(within(breakdown).getByText("4 files")).toBeInTheDocument();
+    expect(breakdown).toHaveTextContent("+24 −9 lines");
+    const linked = document.querySelector(".pull-linked") as HTMLElement;
+    expect(within(linked).getByText("Linked threads")).toBeInTheDocument();
+    expect(within(linked).queryByText(/Linked threads ·/)).toBeNull();
+    expect(within(linked).getByText("No thread is linked to this pull request.")).toBeInTheDocument();
+    expect(within(linked).queryAllByRole("link")).toHaveLength(0);
+  });
+
+  it("t3gap-linked-pr-detail-loading: keeps the Linked threads title and shows quiet static bars after 400 ms while loading", async () => {
+    vi.mocked(pullsApi.breakdown).mockResolvedValue(stageBreakdown);
+    vi.mocked(pullsApi.linkedThreads).mockReturnValue(new Promise(() => undefined));
+    await show(detail({ changed_files: 4 }));
+    const breakdown = document.querySelector(".pull-breakdown") as HTMLElement;
+    expect(within(breakdown).getByText("4 files")).toBeInTheDocument();
+    expect(breakdown).toHaveTextContent("+24 −9 lines");
+    const linked = document.querySelector(".pull-linked") as HTMLElement;
+    expect(within(linked).getByText("Linked threads")).toBeInTheDocument();
+    expect(within(linked).queryByLabelText("Loading linked threads")).toBeNull();
+    await act(async () => void (await vi.advanceTimersByTimeAsync(400)));
+    const skeleton = within(linked).getByLabelText("Loading linked threads");
+    expect(skeleton).toHaveAttribute("aria-busy", "true");
+    expect(skeleton.querySelectorAll("span")).toHaveLength(2);
+  });
+
+  it("t3gap-linked-pr-detail-error: each card fails on its own with Retry while the rest of the page stays", async () => {
+    vi.mocked(pullsApi.breakdown)
+      .mockRejectedValueOnce(new ApiFailure("unexpected", "GitHub did not send the file list.", 502))
+      .mockResolvedValue(stageBreakdown);
+    vi.mocked(pullsApi.linkedThreads)
+      .mockRejectedValueOnce(new ApiFailure("unexpected", "boom", 500))
+      .mockResolvedValue(stageThreads());
+    await show(detail({ changed_files: 4 }));
+
+    expect(screen.getByRole("heading", { name: "Return to the page people came from" })).toBeInTheDocument();
+    expect(row("Status")).toHaveTextContent("Open");
+    expect(row("Branch")).toHaveTextContent("fix/login → main");
+    expect(row("Review")).toHaveTextContent("Requested from @sam");
+    expect(row("Conflicts")).toHaveTextContent("None");
+
+    const breakdown = document.querySelector(".pull-breakdown") as HTMLElement;
+    expect(within(breakdown).getByText("Change breakdown")).toBeInTheDocument();
+    expect(within(breakdown).getByRole("alert")).toHaveTextContent("Can’t load the breakdown. GitHub did not send the file list.");
+    const linked = document.querySelector(".pull-linked") as HTMLElement;
+    expect(within(linked).getByText("Linked threads")).toBeInTheDocument();
+    expect(within(linked).getByRole("alert")).toHaveTextContent("Can’t load the linked threads. Nothing is changed.");
+
+    fireEvent.click(within(breakdown).getByRole("button", { name: "Retry" }));
+    await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+    expect(within(breakdown).getByText("4 files")).toBeInTheDocument();
+    expect(within(linked).getByRole("alert")).toHaveTextContent("Can’t load the linked threads. Nothing is changed.");
+
+    fireEvent.click(within(linked).getByRole("button", { name: "Retry" }));
+    await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+    expect(within(linked).getByText("Linked threads · 3")).toBeInTheDocument();
+    expect(within(linked).getAllByRole("link")).toHaveLength(3);
+  });
+
+  it("t3gap-linked-pr-phone: renders Change breakdown and Linked threads below the tabs for both linked and unlinked pull requests", async () => {
+    setViewportWidth(390);
+    try {
+      vi.mocked(pullsApi.breakdown).mockResolvedValue(stageBreakdown);
+      vi.mocked(pullsApi.linkedThreads).mockResolvedValue(stageThreads());
+      await show(detail({ changed_files: 4 }));
+      expect(screen.getByRole("heading", { name: "Return to the page people came from" })).toBeInTheDocument();
+      expect(document.querySelector(".pull-sub")).toHaveTextContent("#142 · orbyn-engineering");
+      const tabs = document.querySelector(".pull-page-tabs") as HTMLElement;
+      const body = document.querySelector(".pull-page-body") as HTMLElement;
+      expect(tabs.compareDocumentPosition(body) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+      const breakdown = within(body).getByText("Change breakdown").closest(".pull-breakdown") as HTMLElement;
+      const linked = within(body).getByText("Linked threads · 3").closest(".pull-linked") as HTMLElement;
+      expect(breakdown.compareDocumentPosition(linked) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+      expect(within(breakdown).getByText("4 files")).toBeInTheDocument();
+      expect(breakdown).toHaveTextContent("+24 −9 lines");
+      expect(within(linked).getAllByRole("link")).toHaveLength(3);
+      expect(within(linked).getByText("Fix login redirect")).toBeInTheDocument();
+      expect(within(linked).getByText("Redirect tests")).toBeInTheDocument();
+      expect(within(linked).getByText("Try cookie-based redirect")).toBeInTheDocument();
+
+      cleanup();
+      forgetKept();
+      vi.mocked(pullsApi.linkedThreads).mockResolvedValue([]);
+      await show(detail({ changed_files: 4 }));
+      const breakdownNone = document.querySelector(".pull-breakdown") as HTMLElement;
+      const linkedNone = document.querySelector(".pull-linked") as HTMLElement;
+      expect(within(breakdownNone).getByText("4 files")).toBeInTheDocument();
+      expect(breakdownNone).toHaveTextContent("+24 −9 lines");
+      expect(within(linkedNone).getByText("Linked threads")).toBeInTheDocument();
+      expect(within(linkedNone).getByText("No thread is linked to this pull request.")).toBeInTheDocument();
+    } finally {
+      setViewportWidth(1400);
+    }
   });
 });
