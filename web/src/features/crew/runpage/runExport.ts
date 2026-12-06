@@ -271,7 +271,7 @@ const webAddress = (url: string | null | undefined): string | null => {
 };
 
 /** The stored proof, cleaned again. One whose head is not a hash or whose verdict is not `passed` or `failed` is ignored, never guessed at. */
-function proofOf(proof: FlowRunProof | null | undefined, finished: boolean): RunPageProof | null {
+export function proofOf(proof: FlowRunProof | null | undefined, finished: boolean): RunPageProof | null {
   if (!proof || typeof proof.head !== "string" || !/^[0-9a-f]{7,64}$/i.test(proof.head)) return null;
   if (proof.outcome !== "passed" && proof.outcome !== "failed") return null;
   const checks = Array.isArray(proof.checks) ? proof.checks : [];

@@ -101,6 +101,7 @@ export function ReviewCard({
         )}
       </div>
       <div className="crew-apq-rb">
+        {entry.flaky ? <Tag tone="am">Flaky</Tag> : null}
         {entry.overdueTag ? <Tag tone="hi">{entry.overdueTag}</Tag> : null}
         {entry.footer}
       </div>

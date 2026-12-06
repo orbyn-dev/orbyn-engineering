@@ -55,6 +55,30 @@ pub struct WorkerQuestionWait {
     pub questions: Vec<orbyn_contracts::Question>,
 }
 
+/// One crew worker's open `crew_ask` (or bus) question addressed to the lead/person, read from `crew_messages` where no
+/// `answer` message replies to it yet and its task is not final.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BusQuestionWait {
+    pub task: CrewTask,
+    pub project_id: Option<String>,
+    pub lead_thread_id: Option<String>,
+    pub worker_thread_id: Option<String>,
+    pub member: Option<String>,
+    pub brief_kind: Option<String>,
+    pub message: orbyn_contracts::CrewMessage,
+}
+
+/// One stored bus message looked up by id for answering an open `crew_ask` question from Needs you.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BusQuestionRecord {
+    pub task: CrewTask,
+    pub lead_thread_id: Option<String>,
+    pub worker_thread_id: Option<String>,
+    pub member: Option<String>,
+    pub message: orbyn_contracts::CrewMessage,
+    pub answered: bool,
+}
+
 /// Whether `one` is a later RFC 3339 time than `other`. A pair that does not parse falls back to the stored strings, which are
 /// written in one format.
 fn later(one: &str, other: &str) -> bool {
@@ -115,6 +139,181 @@ impl Store {
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(rows)
+    }
+
+    /// Every open `crew_ask` / bus question sent by a worker or reviewer to `lead` (or `all`) whose task is not final and
+    /// which has no `answer` message with `in_reply_to == question.id` in the crew, newest first.
+    pub fn crew_bus_questions(
+        &self,
+        crew: Option<&str>,
+        project: Option<&str>,
+    ) -> Result<Vec<BusQuestionWait>> {
+        let mut sql = String::from(
+            "SELECT t.*,
+                    th.project_id AS lead_project,
+                    r.lead_thread_id AS lead_thread_id,
+                    r.worker_thread_id AS worker_thread_id,
+                    r.member AS run_member,
+                    json_extract(b.body, '$.kind') AS brief_kind,
+                    m.body AS message_body
+             FROM crew_messages m
+             JOIN crew_tasks t ON t.id = m.task_id
+             LEFT JOIN crew_runs r ON r.task_id = t.id
+             LEFT JOIN threads th ON th.id = r.lead_thread_id
+             LEFT JOIN crew_briefs b ON b.id = t.id
+             WHERE m.kind = 'question'
+               AND m.recipient IN ('lead', 'all')
+               AND t.state NOT IN ('passed', 'stopped', 'cancelled')
+               AND NOT EXISTS (
+                   SELECT 1 FROM crew_messages a
+                   JOIN crew_tasks at ON at.id = a.task_id
+                   WHERE at.crew_id = t.crew_id
+                     AND a.kind = 'answer'
+                     AND json_extract(a.body, '$.in_reply_to') = m.id
+               )",
+        );
+        let mut args: Vec<rusqlite::types::Value> = Vec::new();
+        if let Some(crew) = crew {
+            sql.push_str(" AND t.crew_id = ?");
+            args.push(rusqlite::types::Value::Text(crew.to_owned()));
+        }
+        if let Some(project) = project {
+            sql.push_str(" AND th.project_id = ?");
+            args.push(rusqlite::types::Value::Text(project.to_owned()));
+        }
+        sql.push_str(
+            " ORDER BY COALESCE(json_extract(m.body, '$.created_at'), t.updated_at) DESC, m.id",
+        );
+        let rows = {
+            let conn = self.reader();
+            let mut statement = conn.prepare(&sql)?;
+            statement
+                .query_map(rusqlite::params_from_iter(args.iter()), |row| {
+                    Ok((
+                        super::crew::task_row(row)?,
+                        row.get::<_, Option<String>>("lead_project")?,
+                        row.get::<_, Option<String>>("lead_thread_id")?,
+                        row.get::<_, Option<String>>("worker_thread_id")?,
+                        row.get::<_, Option<String>>("run_member")?,
+                        row.get::<_, Option<String>>("brief_kind")?,
+                        row.get::<_, String>("message_body")?,
+                    ))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        let mut found = Vec::new();
+        for (
+            task,
+            project_id,
+            lead_thread_id,
+            worker_thread_id,
+            member,
+            brief_kind,
+            message_body,
+        ) in rows
+        {
+            let message = match super::crew::read_object(&message_body)? {
+                orbyn_contracts::CrewObject::Message(message) => message,
+                other => {
+                    return Err(crate::error::CoreError::Internal(format!(
+                        "crew_messages holds a {}",
+                        other.type_name()
+                    )));
+                }
+            };
+            if !matches!(
+                message.author.role,
+                orbyn_contracts::CrewRole::Worker | orbyn_contracts::CrewRole::Reviewer
+            ) || !matches!(message.to.as_str(), "lead" | "all")
+            {
+                continue;
+            }
+            found.push(BusQuestionWait {
+                task,
+                project_id,
+                lead_thread_id,
+                worker_thread_id,
+                member,
+                brief_kind,
+                message,
+            });
+        }
+        Ok(found)
+    }
+
+    /// Looks up one stored message by `question_id` with its task, run and whether an `answer` message already replies to it.
+    pub fn crew_bus_question(&self, question_id: &str) -> Result<Option<BusQuestionRecord>> {
+        let row = self
+            .reader()
+            .query_row(
+                "SELECT t.*,
+                        r.lead_thread_id AS lead_thread_id,
+                        r.worker_thread_id AS worker_thread_id,
+                        r.member AS run_member,
+                        m.body AS message_body,
+                        EXISTS (
+                            SELECT 1 FROM crew_messages a
+                            JOIN crew_tasks at ON at.id = a.task_id
+                            WHERE at.crew_id = t.crew_id
+                              AND a.kind = 'answer'
+                              AND json_extract(a.body, '$.in_reply_to') = m.id
+                        ) AS answered
+                 FROM crew_messages m
+                 JOIN crew_tasks t ON t.id = m.task_id
+                 LEFT JOIN crew_runs r ON r.task_id = t.id
+                 WHERE m.id = ?1",
+                [question_id],
+                |row| {
+                    Ok((
+                        super::crew::task_row(row)?,
+                        row.get::<_, Option<String>>("lead_thread_id")?,
+                        row.get::<_, Option<String>>("worker_thread_id")?,
+                        row.get::<_, Option<String>>("run_member")?,
+                        row.get::<_, String>("message_body")?,
+                        row.get::<_, bool>("answered")?,
+                    ))
+                },
+            )
+            .optional()?;
+        let Some((task, lead_thread_id, worker_thread_id, member, message_body, answered)) = row
+        else {
+            return Ok(None);
+        };
+        let message = match super::crew::read_object(&message_body)? {
+            orbyn_contracts::CrewObject::Message(message) => message,
+            other => {
+                return Err(crate::error::CoreError::Internal(format!(
+                    "crew_messages holds a {}",
+                    other.type_name()
+                )));
+            }
+        };
+        Ok(Some(BusQuestionRecord {
+            task,
+            lead_thread_id,
+            worker_thread_id,
+            member,
+            message,
+            answered,
+        }))
+    }
+
+    /// Records the audit row and the person's `answer` message in one transaction while the task is still live.
+    pub fn record_crew_question_answer(
+        &self,
+        task_id: &str,
+        object: &orbyn_contracts::CrewObject,
+        audit: &AuditRecord,
+    ) -> Result<()> {
+        let body = super::crew::checked(object)?;
+        self.commit(|tx, _| {
+            let task = super::crew::find_task(tx, task_id)?;
+            if crate::crew::lifecycle::is_final(&task.state) {
+                return Err(crate::error::CoreError::TaskEnded);
+            }
+            insert_audit(tx, audit)?;
+            super::crew::insert_object(tx, task_id, object, &body)
+        })
     }
 
     /// Every task in one of `states`, newest first, with the project of its lead thread. `crew` and `project`

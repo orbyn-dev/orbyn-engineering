@@ -5,16 +5,20 @@
 //! with sets needs the person's acknowledgement of the `env_values` grant. Only a Person route reaches it; no Crew or Autopilot path
 //! calls it.
 
-use orbyn_contracts::{ProfileGrant, RunWorkflow, RunWorkflowAnswer};
+use orbyn_contracts::{
+    ApplyEnvSet, EnvKeychain, ProfileGrant, RunWorkflow, RunWorkflowAnswer, Thread,
+};
 use serde_json::json;
 
-use super::{keychain_error, params};
+use super::{ENV_SETS_PER_WORKFLOW, keychain_error, params};
 use crate::app::Core;
 use crate::credentials::{EnvError, EnvSecret};
 use crate::error::{CoreError, Result};
-use crate::host::terminal::{PtySpec, RunSecrets, TerminalLabel, library_shell_command};
+use crate::host::terminal::{
+    PtySpec, RunSecrets, TerminalLabel, default_shell, library_shell_command,
+};
 use crate::redaction::LiteralMasker;
-use crate::store::AuditRecord;
+use crate::store::{AuditRecord, EnvSetRow};
 use crate::util::new_id;
 
 /// The grant codes a run needs. The one place the list is decided: `untrusted_source` for an entry that was not written here and
@@ -39,9 +43,12 @@ fn grant_codes(grants: &[ProfileGrant]) -> Vec<String> {
 }
 
 impl Core {
-    /// `POST /api/library/workflows/{id}/run` (Person).
-    pub async fn run_workflow(&self, id: &str, body: &RunWorkflow) -> Result<RunWorkflowAnswer> {
-        let thread = match (&body.thread_id, &body.project_id) {
+    fn resolve_target_thread(
+        &self,
+        thread_id: Option<&str>,
+        project_id: Option<&str>,
+    ) -> Result<Thread> {
+        let thread = match (thread_id, project_id) {
             (Some(thread), None) => self.store.thread(thread)?,
             (None, Some(project)) => {
                 // Terminals belong to threads: a project's most recently changed one hosts the run.
@@ -60,6 +67,45 @@ impl Core {
         if !self.store.project(&thread.project_id)?.trusted {
             return Err(CoreError::FolderUntrusted);
         }
+        Ok(thread)
+    }
+
+    fn build_run_secrets(
+        &self,
+        sets: &[EnvSetRow],
+        unavailable_is_error: bool,
+    ) -> Result<Option<RunSecrets>> {
+        let mut secrets: Vec<EnvSecret> = Vec::new();
+        for set in sets {
+            match self.env_sets.spawn_values(&set.id, &set.fields.keys) {
+                Ok(values) => {
+                    for value in values {
+                        // A later set wins over an earlier one with the same key.
+                        secrets.retain(|one| one.key != value.key);
+                        secrets.push(value);
+                    }
+                }
+                Err(EnvError::Unavailable) if !unavailable_is_error => {}
+                Err(error) => return Err(keychain_error(error)),
+            }
+        }
+        if secrets.is_empty() {
+            return Ok(None);
+        }
+        let pairs: Vec<(&str, &str)> = secrets
+            .iter()
+            .map(|one| (one.key.as_str(), one.expose()))
+            .collect();
+        Ok(Some(RunSecrets {
+            mask: LiteralMasker::new(&pairs)?,
+            env: secrets,
+        }))
+    }
+
+    /// `POST /api/library/workflows/{id}/run` (Person).
+    pub async fn run_workflow(&self, id: &str, body: &RunWorkflow) -> Result<RunWorkflowAnswer> {
+        let thread =
+            self.resolve_target_thread(body.thread_id.as_deref(), body.project_id.as_deref())?;
         let row = self.store.library_workflow(id)?;
         let command = params::render_command(
             &row.fields.command,
@@ -68,8 +114,26 @@ impl Core {
             params::Shell::native(),
         )?;
 
+        let requested_ids: Vec<String> = match &body.env_set_ids {
+            Some(ids) => {
+                let mut unique = Vec::new();
+                for set_id in ids {
+                    if !unique.contains(set_id) {
+                        unique.push(set_id.clone());
+                    }
+                }
+                if unique.len() > ENV_SETS_PER_WORKFLOW {
+                    return Err(CoreError::Invalid(format!(
+                        "env_set_ids: list at most {ENV_SETS_PER_WORKFLOW} sets."
+                    )));
+                }
+                unique
+            }
+            None => row.fields.env_set_ids.clone(),
+        };
+
         let mut sets = Vec::new();
-        for set_id in &row.fields.env_set_ids {
+        for set_id in &requested_ids {
             if let Ok(set) = self.store.library_env_set(set_id) {
                 sets.push(set);
             }
@@ -91,33 +155,7 @@ impl Core {
             });
         }
 
-        let mut secrets: Vec<EnvSecret> = Vec::new();
-        for set in &sets {
-            match self.env_sets.spawn_values(&set.id, &set.fields.keys) {
-                Ok(values) => {
-                    for value in values {
-                        // A later set wins over an earlier one with the same key.
-                        secrets.retain(|one| one.key != value.key);
-                        secrets.push(value);
-                    }
-                }
-                // No keychain here: the set contributes no values, and the run goes on.
-                Err(EnvError::Unavailable) => {}
-                Err(error) => return Err(keychain_error(error)),
-            }
-        }
-        let run_secrets = if secrets.is_empty() {
-            None
-        } else {
-            let pairs: Vec<(&str, &str)> = secrets
-                .iter()
-                .map(|one| (one.key.as_str(), one.expose()))
-                .collect();
-            Some(RunSecrets {
-                mask: LiteralMasker::new(&pairs)?,
-                env: secrets,
-            })
-        };
+        let run_secrets = self.build_run_secrets(&sets, false)?;
 
         let terminal = new_id();
         if untrusted {
@@ -159,6 +197,61 @@ impl Core {
                 engine: false,
             },
             run_secrets,
+        )?;
+        Ok(RunWorkflowAnswer {
+            terminal_id: terminal,
+        })
+    }
+
+    /// `POST /api/library/env-sets/{id}/apply` (Person): opens a shell terminal in the thread
+    /// with the environment set's saved values injected and masked on output.
+    pub async fn apply_env_set(&self, id: &str, body: &ApplyEnvSet) -> Result<RunWorkflowAnswer> {
+        let thread =
+            self.resolve_target_thread(body.thread_id.as_deref(), body.project_id.as_deref())?;
+        let set = self.store.library_env_set(id)?;
+        if self.env_sets.state() == EnvKeychain::Unavailable {
+            return Err(keychain_error(EnvError::Unavailable));
+        }
+        let run_secrets = self
+            .build_run_secrets(std::slice::from_ref(&set), true)?
+            .ok_or_else(|| {
+                CoreError::Invalid(
+                    "This environment set has no saved values on this computer yet.".into(),
+                )
+            })?;
+        let applied_keys: Vec<String> = run_secrets.env.iter().map(|one| one.key.clone()).collect();
+        let terminal = new_id();
+        self.store.append_audit(&AuditRecord {
+            actor: "user".into(),
+            action: "library.env_set.applied".into(),
+            target: set.id.clone(),
+            decision: None,
+            source: "user".into(),
+            thread_id: Some(thread.id.clone()),
+            run_id: None,
+            detail: json!({
+                "env_set": set.id,
+                "name": set.fields.name,
+                "keys": applied_keys,
+                "terminal": terminal,
+            }),
+        })?;
+        self.terminals.open_named_with(
+            &thread.id,
+            &terminal,
+            TerminalLabel {
+                title: Some(set.fields.name.clone()),
+                ..TerminalLabel::default()
+            },
+            PtySpec {
+                program: default_shell(),
+                args: Vec::new(),
+                cwd: thread.cwd.into(),
+                cols: 120,
+                rows: 32,
+                engine: false,
+            },
+            Some(run_secrets),
         )?;
         Ok(RunWorkflowAnswer {
             terminal_id: terminal,

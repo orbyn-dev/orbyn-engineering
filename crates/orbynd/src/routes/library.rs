@@ -12,8 +12,8 @@ use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use axum::routing::{get, post, put};
 use orbyn_contracts::{
-    CopySuggestion, EnvSetDraft, PromptDraft, RenderValues, RunWorkflow, SetEnvValue, UpdateEnvSet,
-    UpdatePrompt, UpdateWorkflow, WorkflowDraft,
+    ApplyEnvSet, CopySuggestion, EnvSetDraft, PromptDraft, RenderValues, RunWorkflow, SetEnvValue,
+    UpdateEnvSet, UpdatePrompt, UpdateWorkflow, WorkflowDraft,
 };
 
 use crate::http::{ApiJson, ApiResult, AppState};
@@ -42,6 +42,7 @@ pub fn routes() -> Router<AppState> {
             "/api/library/env-sets/{id}",
             get(env_set).patch(update_env_set).delete(delete_env_set),
         )
+        .route("/api/library/env-sets/{id}/apply", post(apply_env_set))
         .route(
             "/api/library/env-sets/{id}/keys/{key}",
             put(set_key).delete(remove_key),
@@ -205,6 +206,14 @@ async fn remove_key(
     Path((id, key)): Path<(String, String)>,
 ) -> ApiResult<impl IntoResponse> {
     Ok(Json(state.core.remove_env_key(&id, &key)?))
+}
+
+async fn apply_env_set(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    ApiJson(body): ApiJson<ApplyEnvSet>,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(state.core.apply_env_set(&id, &body).await?))
 }
 
 /// The document the client saves: core writes no file and takes no path.

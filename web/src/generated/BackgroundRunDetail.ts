@@ -10,4 +10,4 @@ export type BackgroundRunDetail = { run: BackgroundRun, crew_id: string,
 /**
  * The crew's name, shown the way every crew read shows it.
  */
-name: string, template: BackgroundTemplate, };
+name: string, template: BackgroundTemplate, task_id?: string | null, };

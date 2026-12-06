@@ -979,6 +979,9 @@
 .set-track.off {
   opacity: 0.55;
 }
+.set-track:not(.off) {
+  cursor: pointer;
+}
 .set-track b {
   display: block;
   font-weight: 500;

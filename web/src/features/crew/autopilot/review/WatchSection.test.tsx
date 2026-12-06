@@ -67,4 +67,11 @@ describe("Watch on main on the Review tab", () => {
     expect(await screen.findByRole("list", { name: "Merges to review" })).toBeVisible();
     expect(screen.queryByRole("region", { name: "Watch on main" })).toBeNull();
   });
+
+  it("renders a neutral amber Flaky pill when AutopilotWatchRow.flaky is true", async () => {
+    const watch = await open("crew-watch-flaky");
+    const pills = watch.getAllByText("Flaky");
+    expect(pills.length).toBeGreaterThanOrEqual(1);
+    for (const pill of pills) expect(pill).toHaveClass("crew-tag-am");
+  });
 });

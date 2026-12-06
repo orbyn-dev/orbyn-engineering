@@ -12,6 +12,7 @@ import { navigate, type Route } from "../../../product/state/route";
 import { useUi } from "../../../product/state/ui";
 import { useConnection } from "../../../product/state/connection";
 import { groupNoticeOf, NEEDS_YOU_INBOX, noticeOf } from "./text";
+import { isNeedsYouTriggerEnabled } from "./triggers";
 
 /** The first read waits a little after the shell mounts, as the scheduled-task notices do. */
 export const CREW_NOTIFY_FIRST_POLL_MS = 5_000;
@@ -55,10 +56,12 @@ export function useCrewNotifications(): void {
     const flush = async () => {
       flushTimer = undefined;
       if (stopped || buffered.size === 0) return;
-      const entries = [...buffered.values()];
+      const triggers = useUi.getState().crewNotificationTriggers;
+      const entries = [...buffered.values()].filter(({ item }) => isNeedsYouTriggerEnabled(item.kind, triggers));
+      buffered.clear();
+      if (entries.length === 0) return;
       // The item is offered once per wait in this session, whatever the answer or a failed call.
       for (const { item } of entries) asked.add(keyOf(item));
-      buffered.clear();
       const claimed: NeedsYouItem[] = [];
       for (let at = 0; at < entries.length; at += CREW_NOTIFY_MAX) {
         const chunk = entries.slice(at, at + CREW_NOTIFY_MAX);
@@ -91,8 +94,10 @@ export function useCrewNotifications(): void {
 
     /** Buffers the items this session has not offered yet; the first one starts the window. */
     const offer = (items: NeedsYouItem[]) => {
+      const triggers = useUi.getState().crewNotificationTriggers;
       let opened = false;
       for (const item of items) {
+        if (!isNeedsYouTriggerEnabled(item.kind, triggers)) continue;
         const key = keyOf(item);
         if (asked.has(key) || buffered.has(key)) continue;
         buffered.set(key, { item, ref: { kind: item.kind, id: item.id } });

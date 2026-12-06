@@ -20,6 +20,8 @@ export interface WatchChip {
 
 export interface WatchListRow {
   chip: WatchChip;
+  /** Whether recent pass/fail checks oscillated. */
+  flaky: boolean;
   /** The list's "Last run or check" cell. */
   lastLine: string;
   /** The line under the name: "Watch · no model · npm test web/nav/redirect". */
@@ -38,6 +40,8 @@ export interface WatchBanner {
   text: string;
   /** The one action the banner offers, or null. */
   action: "needs_you" | "run" | null;
+  /** The Flow task started when `action` is `"run"`, when known. */
+  taskId?: string | null;
 }
 
 export interface WatchTail {
@@ -67,6 +71,7 @@ export interface WatchChangesView {
 
 export interface WatchView {
   chip: WatchChip;
+  flaky: boolean;
   banner: WatchBanner;
   facts: WatchFact[];
   tail: WatchTail | null;
@@ -129,7 +134,7 @@ export function watchLastLine(crew: WatchCrew, status: BackgroundWatchStatus | n
 
 /** One list row of a watch. */
 export function watchRow(crew: WatchCrew, status: BackgroundWatchStatus | null, changes: BackgroundWatchChange[], now: Date): WatchListRow {
-  return { chip: watchChip(crew, status), lastLine: watchLastLine(crew, status, changes, now), subLine: watchSubLine(crew), startsWhen: watchStartsWhen(crew) };
+  return { chip: watchChip(crew, status), flaky: Boolean(status?.flaky), lastLine: watchLastLine(crew, status, changes, now), subLine: watchSubLine(crew), startsWhen: watchStartsWhen(crew) };
 }
 
 const stateAtBaseline = (change: BackgroundWatchChange): string => (change.exit_code === 0 ? "Passing" : "Failing");
@@ -234,6 +239,7 @@ export function watchBanner(crew: WatchCrew, status: BackgroundWatchStatus, chan
             title: `Failing: started ${templateNameOf(crew.template)}`,
             text: `It turned failing on ${whenAt(newest.at)}: the check exited ${exit}. That change started one run of the ${templateNameOf(crew.template)} template at ${clockOf(newest.at)}.`,
             action: "run",
+            taskId: newest.task_id ?? null,
           }
         : {
             title: "Failing: raised in Needs you",
@@ -307,6 +313,7 @@ export function watchTail(status: BackgroundWatchStatus): WatchTail | null {
 export function watchView(crew: WatchCrew, status: BackgroundWatchStatus, changes: BackgroundWatchChange[], now: Date, repo: string): WatchView {
   return {
     chip: watchChip(crew, status),
+    flaky: Boolean(status.flaky),
     banner: watchBanner(crew, status, changes, now),
     facts: watchFacts(crew, status, changes, now, repo),
     tail: watchTail(status),

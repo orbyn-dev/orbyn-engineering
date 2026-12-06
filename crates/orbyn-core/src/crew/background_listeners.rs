@@ -846,11 +846,12 @@ impl Core {
                 Fired::Started(run.id)
             }
             Err(error) => {
-                tracing::warn!(
-                    crew = %crew,
-                    "a background event was refused: {}",
-                    error.public_message()
-                );
+                let message = error.public_message();
+                if message.starts_with("daily budget spent:") {
+                    tracing::info!(crew = %crew, "a background event stopped cleanly: {message}");
+                } else {
+                    tracing::warn!(crew = %crew, "a background event was refused: {message}");
+                }
                 let reason = refusal_reason(&error);
                 if let Err(audit) = self
                     .store

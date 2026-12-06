@@ -18,6 +18,8 @@ import type { BackgroundRunList } from "../../../generated/BackgroundRunList";
 import type { FlowBoard } from "../../../generated/FlowBoard";
 import type { FlowCard } from "../../../generated/FlowCard";
 import type { FlowCrewList } from "../../../generated/FlowCrewList";
+import type { NeedsYouAnswerBody } from "../../../generated/NeedsYouAnswerBody";
+import type { NeedsYouAnswered } from "../../../generated/NeedsYouAnswered";
 import type { NeedsYouDismissBody } from "../../../generated/NeedsYouDismissBody";
 import type { NeedsYouDismissed } from "../../../generated/NeedsYouDismissed";
 import type { NeedsYouItem } from "../../../generated/NeedsYouItem";
@@ -150,6 +152,11 @@ export const needsApi = {
   dismissNeedsYou(kind: NeedsYouKind, id: string): Promise<NeedsYouDismissed> {
     const body: NeedsYouDismissBody = { kind, id };
     return request<NeedsYouDismissed>("POST", "/api/crew/needs-you/dismiss", body);
+  },
+  /** Submits a person's direct reply to an open worker `crew_ask` question from the Needs you inbox. */
+  answerNeedsYou(questionId: string, answer: string): Promise<NeedsYouAnswered> {
+    const body: NeedsYouAnswerBody = { question_id: questionId, answer };
+    return request<NeedsYouAnswered>("POST", "/api/crew/needs-you/answer", body);
   },
   /** The background crews that have a run waiting for review, each with its runs. */
   async backgroundWaiting(signal?: AbortSignal): Promise<{ crew: BackgroundCrew; runs: BackgroundRun[] }[]> {

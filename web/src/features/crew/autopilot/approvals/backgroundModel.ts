@@ -32,6 +32,8 @@ export interface BackgroundCrew {
   mode: Mode | null;
   /** A watch's row: its state chip and its check line, from the watch reads. A crew that is not a watch, or one whose watch read did not answer, has none. */
   watch?: WatchListRow | null;
+  dailyBudgetReached?: boolean;
+  nextWindowAt?: string | null;
 }
 export interface BackgroundRun {
   id: string;
@@ -39,12 +41,14 @@ export interface BackgroundRun {
   template: TemplateId;
   startedBy: string;
   result: string;
-  /** The route's three run states. "Merged" and "Failed" are only drawn by the preview views: the route reports neither. */
-  state: "Merged" | "Running" | "Stopped" | "Failed" | "Needs review" | "Not started" | null;
+  /** The route's run states. "Merged" and "Failed" are only drawn by the preview views: the route reports neither. */
+  state: "Merged" | "Running" | "Stopped" | "Failed" | "Needs review" | "Not started" | "Daily budget reached" | null;
   /** Why a stopped run stopped: "Budget", "Repeated failure", "Engine error" or "Turned off"; for a run that never started, "Disk". */
   reason?: string | null;
-  /** A muted line under the result: the run never started, so no worker ran. Only a not-started run has one. */
+  /** A muted line under the result: the run never started, or when the next daily window opens. */
   note?: string | null;
+  dailyBudgetReached?: boolean;
+  nextWindowAt?: string | null;
   mode: Mode | null;
 }
 export interface BackgroundView {
@@ -145,9 +149,14 @@ const NOT_STARTED_FALLBACK = "Not started: Crew needs more free disk space. Free
 const notStartedWordOf = (run: WireRun): string | undefined =>
   run.state === "stopped" && !run.stop_reason && run.reason_code && Object.hasOwn(NOT_STARTED_WORD, run.reason_code) ? NOT_STARTED_WORD[run.reason_code] : undefined;
 
+const isDailyBudgetRun = (run: WireRun): boolean => Boolean(run.daily_budget_reached || run.reason_code === "daily_budget");
+
 /** "Sat 7 Nov, 15:11 · 12 turns, 9 min": the newest run of a crew, or "Never run". */
 export function lastRunLine(run: WireRun | undefined): string | null {
   if (!run) return null;
+  if (run.reason_code === "daily_budget") {
+    return run.next_window_at ? `Daily budget reached · next window ${whenLong(run.next_window_at)}` : "Daily budget reached";
+  }
   // A start the guard refused spent nothing: the cell says so with the chip's own words, not "0 turns, 0 min".
   const refused = notStartedWordOf(run);
   if (refused) return `Not started · ${refused}`;
@@ -156,6 +165,7 @@ export function lastRunLine(run: WireRun | undefined): string | null {
 
 /** A crew's state as the route reports it; a stopped crew says why, from its newest run. */
 export function crewStatus(crew: WireCrew, newest: WireRun | undefined): string {
+  if (crew.daily_budget_reached || (newest && isDailyBudgetRun(newest))) return "Daily budget reached";
   if (crew.state === "running") return "Running";
   if (crew.state === "needs_review") return "Needs review";
   if (crew.state === "stopped") return `Stopped${newest && reasonOf(newest) ? ` · ${reasonOf(newest)}` : ""}`;
@@ -173,6 +183,25 @@ const STARTED_BY: Record<BackgroundTriggerKind, (trigger: BackgroundTrigger) => 
 /** One row of Recent runs: only what the route reports. */
 export function runRow(run: WireRun, crew: WireCrew, now: Date): BackgroundRun {
   const ended = run.ended_at ?? run.updated_at;
+  if (isDailyBudgetRun(run)) {
+    const notStarted = !run.stop_reason && run.reason_code === "daily_budget";
+    const result = notStarted
+      ? run.review_reason?.trim() || "Daily budget reached."
+      : `${run.turns_spent} of ${run.budget.turns} turns · ${run.minutes_spent} of ${run.budget.minutes} min`;
+    return {
+      id: run.id,
+      name: crew.name,
+      template: TEMPLATE_OF[crew.template],
+      startedBy: `${STARTED_BY[crew.trigger.kind](crew.trigger)} · ${whenShort(run.started_at, now)}`,
+      result,
+      note: run.next_window_at ? `Next window ${whenLong(run.next_window_at)}` : null,
+      state: "Daily budget reached",
+      reason: null,
+      dailyBudgetReached: true,
+      nextWindowAt: run.next_window_at ?? null,
+      mode: null,
+    };
+  }
   const notStartedWord = notStartedWordOf(run);
   if (notStartedWord) {
     // The design's row: the service's refusal text word for word, the muted line, and no spend because nothing ran.
@@ -207,6 +236,7 @@ export function runRow(run: WireRun, crew: WireCrew, now: Date): BackgroundRun {
 /** The state chip one run draws, in the Recent runs table's words: "Stopped · Budget", "Not started · Disk", "Running" or
  *  "Needs review". A run that never started carries the code's own word ("Disk") instead of a state. */
 export function runChipOf(run: WireRun): { text: string; tone: ChipTone } {
+  if (isDailyBudgetRun(run)) return { text: "Daily budget reached", tone: "dim" };
   const notStartedWord = notStartedWordOf(run);
   if (notStartedWord) return { text: `Not started · ${notStartedWord}`, tone: "am" };
   if (run.state === "running") return { text: "Running", tone: "dim" };
@@ -228,20 +258,21 @@ export interface RunDetailView {
  *  The read's other fields (the run's id, updated_at and review_reason) are not drawn there. */
 export function runDetailView(detail: BackgroundRunDetail): RunDetailView {
   const chip = runChipOf(detail.run);
-  return {
-    chip,
-    facts: [
-      { label: "Crew", text: detail.name },
-      { label: "Template", text: templateNameOf(detail.template) },
-      { label: "Ran at", text: whenLong(detail.run.started_at) },
-      // A run still going has no end; the app's own mark for an absent value, never a sentence the design did not draw.
-      { label: "Ended", text: detail.run.ended_at ? whenLong(detail.run.ended_at) : "—" },
-      { label: "State", text: chip.text },
-      { label: "Spent", text: spentAgainstBudget(detail.run) },
-      { label: "Review waiting", text: detail.run.review_waiting ? "Yes" : "No" },
-      { label: "Crew id", text: detail.crew_id, mono: true },
-    ],
-  };
+  const facts: RunDetailView["facts"] = [
+    { label: "Crew", text: detail.name },
+    { label: "Template", text: templateNameOf(detail.template) },
+    { label: "Ran at", text: whenLong(detail.run.started_at) },
+    // A run still going has no end; the app's own mark for an absent value, never a sentence the design did not draw.
+    { label: "Ended", text: detail.run.ended_at ? whenLong(detail.run.ended_at) : "—" },
+    { label: "State", text: chip.text },
+    { label: "Spent", text: spentAgainstBudget(detail.run) },
+    { label: "Review waiting", text: detail.run.review_waiting ? "Yes" : "No" },
+    { label: "Crew id", text: detail.crew_id, mono: true },
+  ];
+  if (isDailyBudgetRun(detail.run) && detail.run.next_window_at) {
+    facts.push({ label: "Next window", text: whenLong(detail.run.next_window_at) });
+  }
+  return { chip, facts };
 }
 
 /** A watch's own read, as the list needs it: its last check and the newest change the check line names. */
@@ -253,6 +284,8 @@ export interface WatchReadRow {
 /** One crew's row. A watch draws its state and its check line from its own reads; every other crew draws its newest run. */
 export function crewRow(crew: WireCrew, newest: WireRun | undefined, watch: WatchReadRow | undefined, now: Date): BackgroundCrew {
   const watchRowView = crew.trigger.kind === "watch" && watch ? watchRow(crew, watch.status, watch.changes, now) : null;
+  const dailyBudgetReached = crew.daily_budget_reached || (newest ? isDailyBudgetRun(newest) : false);
+  const nextWindowAt = crew.next_window_at ?? newest?.next_window_at ?? null;
   return {
     id: crew.id,
     name: crew.name,
@@ -263,6 +296,8 @@ export function crewRow(crew: WireCrew, newest: WireRun | undefined, watch: Watc
     status: watchRowView ? watchRowView.chip.text : crewStatus(crew, newest),
     mode: null,
     watch: watchRowView,
+    ...(dailyBudgetReached ? { dailyBudgetReached: true } : {}),
+    ...(nextWindowAt ? { nextWindowAt } : {}),
   };
 }
 

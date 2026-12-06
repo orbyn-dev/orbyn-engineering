@@ -134,6 +134,7 @@ impl Core {
                     culprit,
                     dependents,
                     failing_check,
+                    flaky,
                 } => {
                     for record in &records {
                         if crew_id.is_none_or(|crew| record.crew_id == crew)
@@ -151,10 +152,13 @@ impl Core {
                                 && crew_id.is_none_or(|crew| record.crew_id == crew)
                         })
                     }) {
-                        let body = with_failing_check(
+                        let mut body = with_failing_check(
                             json!({ "why": why, "dependents": dependents, "asks": true }),
                             failing_check.as_ref(),
                         );
+                        if flaky {
+                            body["flaky"] = json!(true);
+                        }
                         self.merge_event(task, "main_broken", &body);
                         self.merge_event(
                             task,

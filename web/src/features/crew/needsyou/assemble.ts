@@ -13,7 +13,8 @@ import type { NeedsYouItem } from "../../../generated/NeedsYouItem";
 import { SECRET_WHY, type TerminalWait } from "../../../product/state/terminalWaits";
 import { whenLong } from "../autopilot/approvals/when";
 import { couldNotStartItems, lowDiskNeedsItems, NEVER_RAN, type CouldNotStartCard } from "./lowDisk";
-import { KIND_FILTER, NEEDS_KINDS, NO_CHIP, type NeedsItem, type NeedsKind, type NeedsView } from "./model";
+import { type NeedsItem } from "./model";
+export { only, rank, viewOf } from "./rank";
 
 export { couldNotStartItems, lowDiskNeedsItems, NEVER_RAN, type CouldNotStartCard };
 
@@ -303,21 +304,34 @@ export const QUESTION_WAITING = "The worker is waiting for your answer.";
 export function questionItems(read: { items: NeedsYouItem[] }): NeedsItem[] {
   return read.items
     .filter((item) => item.kind === "task_needs_person")
-    .map((item) => ({
-      id: `question:${item.id}`,
-      kind: "questions" as const,
-      title: item.checks_undecided ? UNDECIDED_TITLE : QUESTION_TITLE,
-      risk: null,
-      undo: null,
-      from: nameOf(item) ?? A_TASK,
-      cost: item.reason?.trim() || QUESTION_WAITING,
-      since: time(item.since),
-      ...shared(item),
-      actions: item.thread_id ? [{ key: "open-thread" as const, label: "Open thread", primary: true }] : [],
-      ref: item.thread_id || item.id,
-      ...(item.thread_id ? { thread: item.thread_id } : {}),
-      ...(item.project_id ? { project: item.project_id } : {}),
-    }));
+    .map((item) => {
+      const questionId = item.question_id?.trim() || undefined;
+      const workerRole = item.worker_role?.trim() || undefined;
+      const taskName = nameOf(item);
+      const from = workerRole && taskName ? `${workerRole} · ${taskName}` : workerRole ?? taskName ?? A_TASK;
+      const cost = questionId
+        ? item.question?.trim() || item.reason?.trim() || QUESTION_WAITING
+        : item.reason?.trim() || QUESTION_WAITING;
+      return {
+        id: questionId ? `question:${item.id}:${questionId}` : `question:${item.id}`,
+        kind: "questions" as const,
+        title: item.checks_undecided ? UNDECIDED_TITLE : QUESTION_TITLE,
+        risk: null,
+        undo: null,
+        from,
+        cost,
+        since: time(item.since),
+        ...shared(item),
+        actions: item.thread_id
+          ? [{ key: "open-thread" as const, label: "Open thread", ...(questionId ? {} : { primary: true }) }]
+          : [],
+        ref: item.thread_id || item.id,
+        ...(item.thread_id ? { thread: item.thread_id } : {}),
+        ...(item.project_id ? { project: item.project_id } : {}),
+        ...(questionId ? { questionId } : {}),
+        ...(workerRole ? { workerRole } : {}),
+      };
+    });
 }
 
 /** The words of a trip wire stop from the stops ledger (`GET /api/crew/stops`). It lists the latest wires and says nothing of an answer, so it makes no row of its own: `tripwireItems` does. */
@@ -489,11 +503,6 @@ export function watchItems(read: { items: NeedsYouItem[]; names: Record<string, 
   });
 }
 
-const RISK_RANK: Record<Risk, number> = { high: 0, medium: 1, low: 2 };
-
-/** The kinds that ask nothing of the person (needsyou-demoted: a demotion blocks nothing), ranked below every waiting item. */
-const BLOCKS_NOTHING: ReadonlySet<NeedsKind> = new Set(["autonomy"]);
-
 /**
  * An area the circuit breaker demoted, as the Needs you inbox's one line (Crew Designs: needsyou-demoted). The route's record is the
  * trip's own numbers, so the line names them. Only a demotion under a Full ceiling is a row: a recovering or criteria-met area is not a
@@ -523,30 +532,3 @@ export function autonomyItems(rows: AutopilotAreaRow[], project: string): NeedsI
       ref: row.area_key,
     }));
 }
-
-/**
- * The inbox's order: risk first, for the items whose source states one; then, within one risk tier, the kinds that block
- * nothing (a demotion) below the kinds that wait on the person (needsyou-demoted); then the oldest first (docs/crew.md), an
- * unknown time last, then the id so a tie never moves. Reversibility and the cost of waiting are ranked by no source today.
- */
-export function rank(items: NeedsItem[]): NeedsItem[] {
-  return [...items].sort((a, b) => {
-    const risk = (a.risk ? RISK_RANK[a.risk] : 3) - (b.risk ? RISK_RANK[b.risk] : 3);
-    if (risk) return risk;
-    const waiting = Number(BLOCKS_NOTHING.has(a.kind)) - Number(BLOCKS_NOTHING.has(b.kind));
-    if (waiting) return waiting;
-    if (a.since !== b.since) return (a.since ?? Number.POSITIVE_INFINITY) - (b.since ?? Number.POSITIVE_INFINITY);
-    return a.id.localeCompare(b.id);
-  });
-}
-
-/** The filter chips: one for each kind that has an item, in the designs' order. */
-export function viewOf(items: NeedsItem[]): NeedsView {
-  const filters = NEEDS_KINDS.filter((kind) => !NO_CHIP.has(kind)).flatMap((kind) => {
-    const count = items.filter((item) => item.kind === kind).length;
-    return count ? [{ kind, label: KIND_FILTER[kind], count }] : [];
-  });
-  return { items, filters };
-}
-
-export const only = (items: NeedsItem[], kind: NeedsKind | "all") => (kind === "all" ? items : items.filter((item) => item.kind === kind));

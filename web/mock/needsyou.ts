@@ -30,6 +30,8 @@ import type { BackgroundCrew } from "../src/generated/BackgroundCrew.ts";
 import type { BackgroundCrewList } from "../src/generated/BackgroundCrewList.ts";
 import type { BackgroundRun } from "../src/generated/BackgroundRun.ts";
 import type { BackgroundRunList } from "../src/generated/BackgroundRunList.ts";
+import type { NeedsYouAnswerBody } from "../src/generated/NeedsYouAnswerBody.ts";
+import type { NeedsYouAnswered } from "../src/generated/NeedsYouAnswered.ts";
 import type { NeedsYouDismissBody } from "../src/generated/NeedsYouDismissBody.ts";
 import type { NeedsYouItem } from "../src/generated/NeedsYouItem.ts";
 import type { NeedsYouRef } from "../src/generated/NeedsYouRef.ts";
@@ -125,7 +127,7 @@ const laterMerges = (scenario: string): AutopilotRevertCheck["later_merges"] =>
       : [];
 
 const watchRow = (id: string, sha: string, minutes: number, over: Partial<AutopilotWatch["rows"][number]> = {}): AutopilotWatch["rows"][number] => ({
-  task_id: id, merge_commit: `${sha}0ffee0123456789abcdef0123456789abcd`.slice(0, 40), risk: "medium", watch: "unknown", review_state: "waiting", merged_unix: NOW - minutes * 60, ...over,
+  task_id: id, merge_commit: `${sha}0ffee0123456789abcdef0123456789abcd`.slice(0, 40), risk: "medium", watch: "unknown", review_state: "waiting", flaky: false, merged_unix: NOW - minutes * 60, ...over,
 });
 const logRow = (kind: string, minutes: number, title: string | null): AutopilotWatch["recent"][number] => ({
   id: minutes, task_id: "task-x", crew_id: MOCK_CREW, kind, at: new Date((NOW - minutes * 60) * 1000).toISOString(), paths: [], needs_second_engine: false, body: {}, ...(title ? { title } : {}),
@@ -145,6 +147,11 @@ const watchBody = (scenario: string): AutopilotWatch => {
       return { rows: [watchRow("rename-helper", "9be4410", 120, { watch: "green", review_state: "reverted", reverted_commit: "c0ffee1" })], total: 1, broken: 0, unwatched: 0, recent: [logRow("reverted", 4, "Rename the legacy returnTo helper")] };
     case "crew-watch-asks":
       return { rows: three.map((row, at) => (at === 2 ? { ...row, watch: "broken", needs_person: "Main broke after this merge and the cause is not certain." } : row)), total: 3, broken: 1, unwatched: 0, recent: [logRow("main_broken", 5, null)] };
+    case "crew-watch-flaky":
+      return {
+        rows: three.map((row, at) => (at === 1 ? { ...row, watch: "broken", flaky: true, needs_person: "The failure does not reproduce the same way with and without that merge, so it may be flaky." } : row)),
+        total: 3, broken: 1, unwatched: 0, recent: [logRow("main_broken", 5, null)],
+      };
     default:
       return { rows: [], total: 0, broken: 0, unwatched: 2, recent: [] };
   }
@@ -161,6 +168,7 @@ const crew = (): BackgroundCrew => ({
   enabled: true,
   state: "needs_review",
   reviews_waiting: 1,
+  daily_budget_reached: false,
   created_at: "2026-11-01T10:00:00Z",
   updated_at: "2026-11-07T14:00:00Z",
 });
@@ -175,6 +183,7 @@ const run = (): BackgroundRun => ({
   budget: { turns: 40, minutes: 30 },
   review_waiting: true,
   review_reason: "It used its whole turn budget before the checks passed",
+  daily_budget_reached: false,
   started_at: "2026-11-07T13:40:00Z",
   updated_at: "2026-11-07T14:00:00Z",
   ended_at: "2026-11-07T14:00:00Z",
@@ -345,6 +354,21 @@ const inboxQuestionRows = (): NeedsYouItem[] => [
   question("task-q-no-thread", "Render markup as text", "Is <b>x</b> shown as text?", "2026-11-07T14:03:00Z"),
 ];
 
+/** `crew-inbox-crew-ask`: an open `crew_ask` worker question waiting on the lead/person with `question_id` and `worker_role`. */
+const crewAskQuestionRows = (): NeedsYouItem[] => [
+  notifyItem({
+    id: "task-crew-ask",
+    kind: "task_needs_person",
+    since: "2026-11-07T14:04:00Z",
+    name: "Tighten the redirect allow-list",
+    reason: "Which redirect allow-list should the callback accept?",
+    question: "Which redirect allow-list should the callback accept?",
+    thread_id: "t-crew-ask-lead",
+    question_id: "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+    worker_role: "worker-3cda9f10",
+  }),
+];
+
 /** The items of each KC10 scenario, before the notify write marks any of them told. */
 function notifyRows(scenario: string): NeedsYouItem[] {
   if (scenario === "crew-notify-one") {
@@ -456,12 +480,13 @@ const liveLowDiskRows = (): NeedsYouItem[] => [
 
 /** The scenarios in which nothing waits in any of this mock's reads. */
 const emptyScenario = (scenario: string): boolean =>
-  scenario === "crew-empty" || scenario === "crew-inbox-question" || scenario === "crew-low-disk-live" || scenario.startsWith("crew-background-watch") || scenario.startsWith("crew-could-not-stop") || scenario.startsWith("crew-worker-stopped-twice") || scenario.startsWith("crew-manual-check") || scenario === "crew-merge-gate-waiting" || scenario === "crew-merge-waiting" || scenario === "crew-merge-waiting-broken";
+  scenario === "crew-empty" || scenario === "crew-inbox-question" || scenario === "crew-inbox-crew-ask" || scenario === "crew-low-disk-live" || scenario.startsWith("crew-background-watch") || scenario.startsWith("crew-could-not-stop") || scenario.startsWith("crew-worker-stopped-twice") || scenario.startsWith("crew-manual-check") || scenario === "crew-merge-gate-waiting" || scenario === "crew-merge-waiting" || scenario === "crew-merge-waiting-broken";
 
 /** The Needs you mock of one API instance: the tellings it has already answered live no longer than the instance. */
 export function createNeedsYouMock() {
   const announced = new Set<string>();
   const dismissed = new Set<string>();
+  const answeredQuestions = new Set<string>();
   /** The merges answered (Looks good, a comment, a revert): the Review queue no longer lists them, as the service's does not. */
   const answered = new Set<string>();
   /** The merges reverted here: the Review queue keeps them, below the pending ones, as the service's does. */
@@ -472,6 +497,7 @@ export function createNeedsYouMock() {
   function itemsOf(scenario: string): NeedsYouItem[] {
     if (scenario.startsWith("crew-notify-")) return notifyRows(scenario);
     if (scenario === "crew-inbox-question") return inboxQuestionRows();
+    if (scenario === "crew-inbox-crew-ask") return crewAskQuestionRows();
     if (scenario === "crew-could-not-start-disk") return couldNotStartRows(true);
     if (scenario.startsWith("crew-could-not-start")) return couldNotStartRows();
     if (scenario === "crew-low-disk-live") return liveLowDiskRows();
@@ -521,6 +547,24 @@ export function createNeedsYouMock() {
       return { status: 200, body: { dismissed: true } };
     }
 
+    if (path === "/api/crew/needs-you/answer") {
+      if (method !== "POST") return null;
+      if (scenario === "crew-notify-missing") return { status: 404, body: { code: "not_found", message: "route" } };
+      const { question_id, answer } = (body ?? {}) as Partial<NeedsYouAnswerBody>;
+      const trimmed = typeof answer === "string" ? answer.trim() : "";
+      if (typeof question_id !== "string" || trimmed.length === 0 || trimmed.length > 4000) {
+        return { status: 400, body: { code: "invalid_input", message: "answer must be 1 to 4000 characters" } };
+      }
+      const item = itemsOf(scenario).find((one) => one.question_id === question_id && !answeredQuestions.has(question_id));
+      if (!item) return { status: 404, body: { code: "not_found", message: `crew question ${question_id}` } };
+      answeredQuestions.add(question_id);
+      const reply: NeedsYouAnswered = {
+        message_id: "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+        delivery: "live",
+      };
+      return { status: 200, body: reply };
+    }
+
     const review = /^\/api\/crew\/autopilot\/review\/([^/]+)\/(looks-good|comment|comment-preview|revert|revert-check)$/.exec(path);
     if (review) {
       const [, task = "", route = ""] = review;
@@ -565,7 +609,7 @@ export function createNeedsYouMock() {
     if (method !== "GET") return null;
     if (path === "/api/crew/needs-you") {
       if (scenario === "crew-notify-missing") return { status: 404, body: { code: "not_found", message: "route" } };
-      const items = itemsOf(scenario).filter((one) => !dismissed.has(keyOf(one)));
+      const items = itemsOf(scenario).filter((one) => !dismissed.has(keyOf(one)) && !(one.question_id && answeredQuestions.has(one.question_id)));
       return { status: 200, body: { items, count: items.length } };
     }
     const empty = emptyScenario(scenario);
@@ -596,5 +640,5 @@ export function createNeedsYouMock() {
 
   /** Whether this instance has dismissed the item, so the board mock moves its card out of Needs you as the service's board does. */
   const isDismissed = (kind: NeedsYouRef["kind"], id: string): boolean => dismissed.has(keyOf({ kind, id }));
-  return { handle, isDismissed, reset: () => { announced.clear(); dismissed.clear(); answered.clear(); reverted.clear(); } };
+  return { handle, isDismissed, reset: () => { announced.clear(); dismissed.clear(); answeredQuestions.clear(); answered.clear(); reverted.clear(); } };
 }

@@ -25,7 +25,7 @@ const wire = (over: Partial<AutopilotLogRow>): AutopilotLogRow => ({ id: 1, task
 
 const crew = { id: "bg", name: "Fix failing CI", reviews_waiting: 1 } as BackgroundCrew;
 const bgRun = (over: Partial<BackgroundRun> = {}): BackgroundRun => ({
-  id: "r1", crew_id: "bg", state: "needs_review", turns_spent: 1, minutes_spent: 1, budget: { turns: 1, minutes: 1 }, review_waiting: true, review_reason: "Budget reached", started_at: "2026-11-07T13:00:00Z", updated_at: "2026-11-07T14:00:00Z", ...over,
+  id: "r1", crew_id: "bg", state: "needs_review", turns_spent: 1, minutes_spent: 1, budget: { turns: 1, minutes: 1 }, review_waiting: true, daily_budget_reached: false, review_reason: "Budget reached", started_at: "2026-11-07T13:00:00Z", updated_at: "2026-11-07T14:00:00Z", ...over,
 });
 
 const limits = { inARow: 3, inARun: 20 };
@@ -212,6 +212,52 @@ describe("each source becomes one inbox row", () => {
   it("questions count in the Questions chip", () => {
     const items = questionItems({ items: [questionItem({ thread_id: "t-1" }), questionItem({ id: "task-q2", thread_id: "t-2" })] });
     expect(viewOf(items).filters).toEqual([{ kind: "questions", label: "Questions", count: 2 }]);
+  });
+
+  it("a crew_ask question carries questionId, workerRole, distinct id per question, and full question text", () => {
+    const q1 = "sha256:1111111111111111111111111111111111111111111111111111111111111111";
+    const q2 = "sha256:2222222222222222222222222222222222222222222222222222222222222222";
+    const longQuestion = "Which redirect allow-list should we use? ".repeat(6).trim();
+    const items = questionItems({
+      items: [
+        questionItem({
+          id: "task-ask",
+          thread_id: "t-lead",
+          question_id: q1,
+          worker_role: "worker-3cda9f10",
+          question: longQuestion,
+          reason: longQuestion.slice(0, 160),
+        }),
+        questionItem({
+          id: "task-ask",
+          thread_id: null,
+          name: null,
+          question_id: q2,
+          worker_role: "reviewer-89ab1234",
+          question: "Second question?",
+          reason: "Second question?",
+        }),
+      ],
+    });
+    expect(items).toHaveLength(2);
+    expect(items[0]).toMatchObject({
+      id: `question:task-ask:${q1}`,
+      kind: "questions",
+      from: "worker-3cda9f10 · Pick the redirect target",
+      cost: longQuestion,
+      questionId: q1,
+      workerRole: "worker-3cda9f10",
+      actions: [{ key: "open-thread", label: "Open thread" }],
+    });
+    expect(items[0]?.actions[0]?.primary).toBeUndefined();
+    expect(items[1]).toMatchObject({
+      id: `question:task-ask:${q2}`,
+      from: "reviewer-89ab1234",
+      cost: "Second question?",
+      questionId: q2,
+      workerRole: "reviewer-89ab1234",
+      actions: [],
+    });
   });
 
   it("a daily-cap stop shows the core's reason verbatim and says to wait for the reset; the lifetime stop keeps its words", () => {

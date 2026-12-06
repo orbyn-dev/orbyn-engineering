@@ -15,6 +15,7 @@ export function useProof(
   row: { id: string; name: string; state: string },
   reload: () => void,
   disabledReason?: string | null,
+  label = "Run the checks again",
 ) {
   const write = useTaskWrite({
     id: row.id,
@@ -33,7 +34,7 @@ export function useProof(
       title={can.why ?? undefined}
       onClick={() => write.ask("prove")}
     >
-      Run the checks again
+      {label}
     </Button>
   );
   const op = write.op?.kind === "prove" ? write.op : undefined;

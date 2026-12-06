@@ -16,4 +16,4 @@ review_state: string, needs_person?: string | null, reverted_commit?: string | n
 /**
  * Why a person reverted it, when they said; none otherwise and until the merge reads `reverted`.
  */
-reverted_reason?: string | null, merged_unix: number, };
+reverted_reason?: string | null, flaky: boolean, merged_unix: number, };

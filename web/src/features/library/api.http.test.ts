@@ -87,17 +87,30 @@ it("treats every library write as Person-class and the reads and renders as not"
   for (const [method, path] of [["GET", "/api/library"], ["GET", "/api/library/workflows"], ["POST", "/api/library/workflows/w/render"], ["POST", "/api/library/prompts/p/render"], ["GET", "/api/library/env-sets/e"], ["GET", "/api/projects/p/library/suggestions"], ["GET", "/api/library/export"]] as const) expect(sendsPersonKey(method, path), `${method} ${path}`).toBe(false);
 });
 
-it("sends ack_grants with every run: none for a first try, and exactly the list given for a resend", async () => {
+it("sends ack_grants with every run: none for a first try, and exactly the list given for a resend, and env_set_ids only when overridden", async () => {
   let fetching = answer(200, { terminal_id: "t1" });
   vi.stubGlobal("fetch", fetching);
   await expect(libraryApi().runWorkflow("w1", { a: "b" }, { project_id: "p 1" })).resolves.toEqual({ terminal_id: "t1" });
   expect(sent(fetching)).toMatchObject({ method: "POST", body: { values: { a: "b" }, project_id: "p 1", ack_grants: [] } });
   expect(sent(fetching).body).not.toHaveProperty("thread_id");
+  expect(sent(fetching).body).not.toHaveProperty("env_set_ids");
   fetching = answer(200, { terminal_id: "t2" });
   vi.stubGlobal("fetch", fetching);
-  await libraryApi().runWorkflow("w1", {}, { thread_id: "th" }, ["env_values", "untrusted_source"]);
+  await libraryApi().runWorkflow("w1", {}, { thread_id: "th" }, ["env_values", "untrusted_source"], ["01je"]);
   expect(sent(fetching).body.ack_grants).toEqual(["env_values", "untrusted_source"]);
+  expect(sent(fetching).body.env_set_ids).toEqual(["01je"]);
   expect(sent(fetching).url).toContain("/api/library/workflows/w1/run");
+});
+
+it("applies an env set as a Person write with thread_id and never exposes a secret", async () => {
+  const fetching = answer(200, { terminal_id: "term-env" });
+  vi.stubGlobal("fetch", fetching);
+  await expect(libraryApi().applyEnvSet("01j/e 1", { thread_id: "th 1" })).resolves.toEqual({ terminal_id: "term-env" });
+  const call = sent(fetching);
+  expect(call.method).toBe("POST");
+  expect(call.url).toContain("/api/library/env-sets/01j%2Fe%201/apply");
+  expect(call.body).toEqual({ thread_id: "th 1" });
+  expect(sendsPersonKey("POST", "/api/library/env-sets/e/apply")).toBe(true);
 });
 
 it("refuses a run answer that is not a terminal id, and keeps the 409 confirm_required detail as the service sent it", async () => {

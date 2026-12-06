@@ -230,6 +230,11 @@ pub const GUARDS: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/crew/needs-you/answer",
+        "core crew_answer_bus_question: Preview, non-empty bounded reply (1 to 4000 characters), secret-scanned and key-checked (H2/H1), open worker crew_ask question addressed to lead on a live task, stamped as Lead answer with audit row first, wakes any paused crew_ask call directly and otherwise delivers to the worker; no agent tool; local only",
+    ),
+    (
+        "POST",
         "/api/crew/needs-you/dismiss",
         "core crew_needs_you_dismiss: Preview, a dismissible kind only, the id must be a current item of that kind, the audit row first in the same transaction as the device-local dismissal keyed by the item's since; hides only that item and never touches the task, merge or run; local only",
     ),
@@ -505,6 +510,7 @@ pub fn routes(state: AppState) -> Router<AppState> {
             post(retry_elsewhere),
         )
         .route("/api/crew/tasks/{id}/reassign", post(reassign))
+        .route("/api/crew/needs-you/answer", post(needs_you_answer))
         .route("/api/crew/needs-you/dismiss", post(needs_you_dismiss))
         .route("/api/crew/needs-you/notify", post(needs_you_notify))
         .route("/api/crew/autopilot/digest/claim", post(digest_claim))
@@ -1337,6 +1343,19 @@ async fn reassign(
 /// Everything that waits for the person, across every crew. Read-only.
 async fn needs_you(State(state): State<AppState>) -> ApiResult<impl IntoResponse> {
     Ok(Json(state.core.crew_needs_you()?))
+}
+
+/// A person answers an open `crew_ask` question directly from the Needs you inbox.
+async fn needs_you_answer(
+    State(state): State<AppState>,
+    ApiJson(body): ApiJson<wire::NeedsYouAnswerBody>,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(
+        state
+            .core
+            .crew_answer_bus_question(&body.question_id, &body.answer, "user")
+            .await?,
+    ))
 }
 
 /// A person hides one dismissible inbox item on this device. Nothing behind the item changes.

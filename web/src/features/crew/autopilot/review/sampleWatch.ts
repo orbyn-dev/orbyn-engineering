@@ -99,6 +99,7 @@ export const watchAsks: WatchData = {
 
 export const watchFlaky: WatchData = {
   health: FAILED,
+  flaky: true,
   strip: {
     tone: "bad",
     heading: "Main broke at 15:11. The failure didn’t reproduce, so Crew isn’t certain it was the merge.",

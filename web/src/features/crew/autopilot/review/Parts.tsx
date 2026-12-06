@@ -79,10 +79,10 @@ export function Status({ tone, working, children }: { tone: StatusTone; working?
   );
 }
 
-const TAG_CLASS = { hi: "crew-tag crew-tag-hi", lo: "crew-tag crew-tag-lo" } as const;
+const TAG_CLASS = { hi: "crew-tag crew-tag-hi", lo: "crew-tag crew-tag-lo", am: "crew-tag crew-tag-am" } as const;
 const BOX_CLASS = { amber: "crew-box crew-box-amber", red: "crew-box crew-box-red" } as const;
 
-export function Tag({ children, tone }: { children: ReactNode; tone?: "hi" | "lo" }) {
+export function Tag({ children, tone }: { children: ReactNode; tone?: "hi" | "lo" | "am" }) {
   return <span className={tone ? TAG_CLASS[tone] : "crew-tag"}>{children}</span>;
 }
 

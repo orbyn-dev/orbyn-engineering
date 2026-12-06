@@ -106,6 +106,7 @@ export const PERSON_ROUTES: readonly (readonly [method: string, pattern: string]
   ["POST", "/api/crew/tasks/{id}/rerun-checks"],
   ["POST", "/api/crew/tasks/{id}/retry-elsewhere"],
   ["POST", "/api/crew/tasks/{id}/reassign"],
+  ["POST", "/api/crew/needs-you/answer"],
   // Engines, updates, workspace and the shell.
   ["POST", "/api/acp/registry/{id}"],
   ["DELETE", "/api/acp/registry/{id}"],
@@ -257,6 +258,7 @@ export const PERSON_ROUTES: readonly (readonly [method: string, pattern: string]
   ["POST", "/api/library/env-sets"],
   ["PATCH", "/api/library/env-sets/{id}"],
   ["DELETE", "/api/library/env-sets/{id}"],
+  ["POST", "/api/library/env-sets/{id}/apply"],
   ["PUT", "/api/library/env-sets/{id}/keys/{key}"],
   ["DELETE", "/api/library/env-sets/{id}/keys/{key}"],
   ["POST", "/api/library/import"],

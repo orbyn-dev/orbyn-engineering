@@ -70,6 +70,10 @@ const markers = [
   "preview\\/attention",
   "createAttentionMock",
   "atp-thread",
+  // Connections definition & compare design previews (features/settings/connections): the dev-only hash route and frame ids.
+  "preview/connections",
+  "conn-defs",
+  "conn-compare",
 ];
 const dir = process.argv[2] ?? "dist";
 const walk = (path) =>
