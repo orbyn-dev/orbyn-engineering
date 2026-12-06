@@ -13,10 +13,12 @@ import { RESUMED_CARD, wasResumed } from "../flow/live/model";
 import { WORKER_MAY_RUN } from "../needsyou/assemble";
 import { useCrewPreview } from "../autopilot/approvals/useCrew";
 import { useFlowCrews } from "../flow/live/useFlow";
+import { addReviewLane } from "../writes/api";
 import { useTaskWrite, WriteStatus } from "../writes/TaskWrite";
 import { runWrite, useWrites } from "../writes/store";
 import { CapacityPausedDialog, heldKindLabel, pausedClock } from "./CapacityPausedDialog";
 import { CardMenu } from "./CardMenu";
+import { ReviewerPicker } from "./ReviewerPicker";
 import { useBoardFocus } from "./focus";
 import { ago, checksLine, COLUMNS, modelLine, moreOf, stopLine, waitingLine, workingLine, type ColumnSpec } from "./model";
 import { useBoard } from "./useBoard";
@@ -78,8 +80,10 @@ function Board() {
 
 function CrewBoard({ crew }: { crew: string }) {
   // Reassign offers every engine the service reports as installed (the composer picker's list), not only the engines the board routes cards to.
+  // Add reviewer lane offers all workspace engines (including reviewer_only and unmanaged).
   const engineList = useWorkspace((state) => state.engines.data);
   const usable = useMemo(() => (engineList ?? []).filter((entry) => entry.installed).map((entry) => entry.id), [engineList]);
+  const allEngines = useMemo(() => (engineList ?? []).map((entry) => entry.id), [engineList]);
   const [engine, setEngine] = useState<string | null>(null);
   const [kind, setKind] = useState<string | null>(null);
   const [overrides, setOverrides] = useState<Partial<Record<FlowColumnId, boolean>>>({});
@@ -92,6 +96,8 @@ function CrewBoard({ crew }: { crew: string }) {
   const asked = useBoardFocus((state) => (state.crew === crew ? state.task : null));
   const [missing, setMissing] = useState(false);
   const [movedIds, setMovedIds] = useState<Record<string, boolean>>({});
+  const [reviewerCard, setReviewerCard] = useState<FlowCard | null>(null);
+  const [laneNotices, setLaneNotices] = useState<Record<string, string>>({});
   const moveTimers = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
 
   useEffect(() => {
@@ -205,7 +211,21 @@ function CrewBoard({ crew }: { crew: string }) {
                   <>
                     <ul className="bd-cards">
                       {cards.map((card) => (
-                        <Card key={card.id} card={card} engines={usable} moved={Boolean(movedIds[card.id])} onChanged={() => handleChanged(card.id)} />
+                        <Card
+                          key={card.id}
+                          card={card}
+                          engines={usable}
+                          moved={Boolean(movedIds[card.id])}
+                          laneNotice={laneNotices[card.id] ?? null}
+                          onDismissLaneNotice={() =>
+                            setLaneNotices((now) => {
+                              const { [card.id]: _gone, ...rest } = now;
+                              return rest;
+                            })
+                          }
+                          onAddReviewer={() => setReviewerCard(card)}
+                          onChanged={() => handleChanged(card.id)}
+                        />
                       ))}
                       {spec.id === "queued"
                         ? heldItems.map((item, idx) => (
@@ -237,6 +257,25 @@ function CrewBoard({ crew }: { crew: string }) {
       {openedHeld ? (
         <CapacityPausedDialog item={openedHeld.item} rank={openedHeld.rank} onClose={() => setOpenedHeld(null)} />
       ) : null}
+      {reviewerCard ? (
+        <ReviewerPicker
+          name={reviewerCard.name}
+          engines={allEngines}
+          narrow={narrow}
+          taskState={reviewerCard.state}
+          onClose={() => setReviewerCard(null)}
+          onSubmit={async (body) => {
+            const result = await addReviewLane(reviewerCard.id, body);
+            const queued = result.when === "next_round" || result.state === "queued";
+            const message = queued
+              ? `Queued ${result.lane} reviewer lane for the next round.`
+              : `Added ${result.lane} reviewer lane.`;
+            setLaneNotices((now) => ({ ...now, [reviewerCard.id]: message }));
+            setReviewerCard(null);
+            void first.reload();
+          }}
+        />
+      ) : null}
     </div>
   );
 }
@@ -259,7 +298,23 @@ function HeldCapacityCard({ item, rank, onOpen }: { item: HeldStart; rank: numbe
   );
 }
 
-function Card({ card, engines, moved = false, onChanged }: { card: FlowCard; engines: string[]; moved?: boolean; onChanged(): void }) {
+function Card({
+  card,
+  engines,
+  moved = false,
+  laneNotice = null,
+  onDismissLaneNotice,
+  onAddReviewer,
+  onChanged,
+}: {
+  card: FlowCard;
+  engines: string[];
+  moved?: boolean;
+  laneNotice?: string | null;
+  onDismissLaneNotice?(): void;
+  onAddReviewer?: () => void;
+  onChanged(): void;
+}) {
   const write = useTaskWrite({
     id: card.id,
     name: card.name,
@@ -296,7 +351,7 @@ function Card({ card, engines, moved = false, onChanged }: { card: FlowCard; eng
       <div className="bd-k">
         <b>{card.kind || "task"}</b>
         <span>updated {ago(card.updated_at)}</span>
-        <CardMenu card={card} actions={write} engines={engines} />
+        <CardMenu card={card} actions={write} engines={engines} onAddReviewer={onAddReviewer} />
       </div>
       <div className="bd-t">{card.name || "Untitled task"}</div>
       <div className="bd-e">
@@ -339,6 +394,16 @@ function Card({ card, engines, moved = false, onChanged }: { card: FlowCard; eng
         </div>
       ) : null}
       <WriteStatus id={card.id} op={reassigning ? undefined : write.op} />
+      {laneNotice ? (
+        <div className="tw-status" role="status">
+          <span>{laneNotice}</span>
+          {onDismissLaneNotice ? (
+            <button type="button" className="tw-dismiss" onClick={onDismissLaneNotice}>
+              Dismiss
+            </button>
+          ) : null}
+        </div>
+      ) : null}
       {write.dialog}
     </li>
   );

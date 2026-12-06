@@ -82,9 +82,21 @@
 .rv-state[data-tone="warn"] { background: var(--color-warnSoft); color: var(--color-warnText); }
 .rv-dialog.rv-narrow .rv-main { flex-direction: column; align-items: flex-start; }
 .rv-dialog.rv-narrow .rv-marks { justify-content: flex-start; }
+.rv-fields { display: grid; gap: 8px; margin-bottom: 10px; }
+.rv-row-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.rv-field { display: grid; gap: 4px; font-size: 12px; color: var(--color-muted); min-width: 0; }
+.rv-field select,
+.rv-field input,
+.rv-field textarea { width: 100%; box-sizing: border-box; font: inherit; color: var(--color-text); background: var(--color-surface); border: 1px solid var(--color-border); border-radius: 8px; padding: 6px 8px; }
+.rv-field textarea { resize: vertical; font-size: 13px; }
+.rv-field [aria-invalid="true"] { border-color: var(--color-danger); }
+.rv-hint { margin: 0; color: var(--color-muted); font-size: 11.5px; line-height: 1.4; overflow-wrap: anywhere; }
+.rv-dialog .field-error { margin: 4px 0 0; font-size: 12px; color: var(--color-danger); overflow-wrap: anywhere; }
+.rv-dialog.rv-narrow .rv-row-fields { grid-template-columns: 1fr; }
 @media (max-width: 640px) {
   .rv-dialog .rv-main { flex-direction: column; align-items: flex-start; }
   .rv-dialog .rv-marks { justify-content: flex-start; }
+  .rv-dialog .rv-row-fields { grid-template-columns: 1fr; }
 }
 
 /* Capacity banner + held/paused cards on the Taskboard */
