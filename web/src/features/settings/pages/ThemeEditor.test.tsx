@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, it, vi } from "vitest";
@@ -142,4 +144,15 @@ it("does not let the click reach the part of the app it picked", async () => {
   expect(reached).not.toHaveBeenCalled();
   await user.keyboard("{Escape}");
   behind.remove();
+});
+
+it("reveals .main-view[hidden] with display: contents !important while inspecting (#2877)", () => {
+  const read = (path: string) => readFileSync(join(process.cwd(), "src", path), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  const base = read("styles/base.css");
+  const shell = read("styles/shell.css");
+  const settings = read("features/settings/settingsDesign.css");
+  expect(base).toMatch(/\[hidden\]\s*\{\s*display:\s*none\s*!important;\s*\}/);
+  expect(shell).toMatch(/\.main-view\s*\{\s*display:\s*contents;\s*\}/);
+  expect(settings).toMatch(/html\[data-inspecting\]\s+\.settings-page\s*\{\s*display:\s*none;\s*\}/);
+  expect(settings).toMatch(/html\[data-inspecting\]\s+\.main-view\[hidden\]\s*\{\s*display:\s*contents\s*!important;\s*\}/);
 });

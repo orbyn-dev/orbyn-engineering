@@ -28,6 +28,8 @@ import type { BranchAction } from "../generated/BranchAction";
 import type { BranchDetail } from "../generated/BranchDetail";
 import type { GitActionResult } from "../generated/GitActionResult";
 import type { PullChangeBreakdown } from "../generated/PullChangeBreakdown";
+import type { RepoRow } from "../generated/RepoRow";
+import type { ReposView } from "../generated/ReposView";
 
 const q = encodeURIComponent;
 /** `?repo_id=` for a repository other than the primary; nothing when there is none, so single-repository calls are unchanged. */
@@ -146,9 +148,23 @@ export const pullsApi = {
     request<PullStack>("GET", withQuery(`${base(projectId, number)}/stack`, repoId), undefined, signal),
   stackAction: (projectId: string, number: number, action: string, method?: string, repoId?: string) =>
     request<PullBulkResult[]>("POST", withQuery(`${base(projectId, number)}/stack`, repoId), { action, ...(method ? { method } : {}) }),
-  /** One project's open pull requests; `repoId` lists one repository of it, absent is the project's own. */
-  projectPulls: (projectId: string, query: string, signal?: AbortSignal, repoId?: string) =>
-    request<PullRequest[]>("GET", `/api/projects/${q(projectId)}/pulls?state=open&q=${q(query)}${repoId ? `&repo_id=${q(repoId)}` : ""}`, undefined, signal),
+  /** One project's pull requests; `repoId` lists one repository of it, absent is the project's own. */
+  projectPulls: (projectId: string, query: string, signal?: AbortSignal, repoId?: string, state = "open", force = false) =>
+    request<PullRequest[]>(
+      "GET",
+      `/api/projects/${q(projectId)}/pulls?state=${q(state)}&q=${q(query)}${repoId ? `&repo_id=${q(repoId)}` : ""}${force ? "&refresh=1" : ""}`,
+      undefined,
+      signal,
+    ),
+  /** Repositories registered on one project (`[]` when single-repo or multi-repo flag is off). */
+  async projectRepos(projectId: string, signal?: AbortSignal): Promise<RepoRow[]> {
+    try {
+      const view = await request<ReposView>("GET", `/api/projects/${q(projectId)}/repos`, undefined, signal);
+      return typeof view === "object" && view !== null && Array.isArray(view.repositories) ? view.repositories : [];
+    } catch {
+      return [];
+    }
+  },
   /** The thread's pull requests. `repoId` picks one repository of a multi-repository thread; absent is the primary and sends no parameter. */
   linked: (threadId: string, signal?: AbortSignal, repoId?: string) =>
     request<PullRequest[]>("GET", `/api/threads/${q(threadId)}/pulls${repoQuery(repoId)}`, undefined, signal),

@@ -88,6 +88,7 @@ beforeEach(() => {
   ]);
   vi.spyOn(pullsApi, "details").mockResolvedValue({ details: [{ project_id: "p", number: 142, comment_count: 3 }], paused: [] } as never);
   vi.spyOn(pullsApi, "forges").mockResolvedValue([{ id: "github", name: "GitHub", program: "gh", installed: true, version: null, signed_in: true, enabled: true, accounts: ["me"], viewer: "me", problem: null }]);
+  vi.spyOn(pullsApi, "projectRepos").mockResolvedValue([]);
   vi.spyOn(pullsApi, "stack").mockResolvedValue({ layers: [], position: 0 } as never);
   vi.spyOn(pullsApi, "reviewerCandidates").mockResolvedValue([]);
   vi.spyOn(pullsApi, "labelCandidates").mockResolvedValue([]);
@@ -864,5 +865,20 @@ describe("one pull request of the project's second repository", () => {
     await open();
     const [body] = vi.mocked(pullsApi.details).mock.calls[0]!;
     expect(body.pulls).toEqual([expect.objectContaining({ project_id: "p", repo_id: "r2", number: 142 })]);
+  });
+
+  it("pull-detail-repo: names the repository under the title, first in the status card, and in the merge/review note", async () => {
+    vi.spyOn(pullsApi, "projectRepos").mockResolvedValue([
+      { id: "p", name: "orbyn-engineering", path: "/w/p", primary: true, trusted: true, is_git: true, has_remote: true, branch: "main", branches: ["main"], clone: null },
+      { id: "r2", name: "orbyn-planner", path: "/w/r2", primary: false, trusted: true, is_git: true, has_remote: true, branch: "main", branches: ["main"], clone: null },
+    ]);
+    await open();
+    expect(document.querySelector(".pull-sub")).toHaveTextContent("#142 · orbyn-planner");
+    const status = document.querySelector(".pull-status")!;
+    expect(within(status as HTMLElement).getByText("Repository")).toBeInTheDocument();
+    expect(within(status as HTMLElement).getByText("orbyn-planner")).toBeInTheDocument();
+    expect(document.querySelector(".pull-merge-hint")).toHaveTextContent(
+      "Merge and Review act on orbyn-planner only; the other repositories’ pull requests in this thread are not touched.",
+    );
   });
 });

@@ -5,6 +5,8 @@ export { checksOf };
 
 /** What the details request returns for one pull request. */
 export type PullDetails = PullDetailsResponse["details"][number];
+/** A listed pull request row, optionally scoped to one repository of a multi-repository project. */
+export type PullRowEntry = PullListEntry & { repo_id?: string; repo_name?: string };
 
 export type PullState = "open" | "closed" | "merged";
 export type ReviewKey = "approved" | "changes_requested" | "review_required";
@@ -47,9 +49,10 @@ export interface PullData {
 }
 export const pullData: PullData = { reviewRequests: false, viewerLogin: false, commentCount: false, createdAt: false };
 
-/** The details the service sends for one listed pull request, by `project:number`. */
+/** The details the service sends for one listed pull request, by `project[@repo]:number`. */
 export type DetailsByKey = ReadonlyMap<string, PullDetails>;
-export const detailsKey = (project: string, number: number) => `${project}:${number}`;
+export const detailsKey = (project: string, number: number, repoId?: string) =>
+  repoId ? `${project}@${repoId}:${number}` : `${project}:${number}`;
 
 /** Whether a filter can only be answered from details, which the list does not carry. */
 export const needsDetails = (filters: PullFilters) => filters.review.includes("review_required") || filters.requestedFrom.length > 0;
@@ -168,8 +171,8 @@ const sameLogin = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 export const reviewAskedOf = (details: PullDetails | undefined, viewers: readonly string[]) =>
   Boolean(details?.requested_reviewers?.some((one) => one.kind === "user" && viewers.some((login) => sameLogin(login, one.name))));
 
-export function visiblePulls(
-  entries: readonly PullListEntry[],
+export function visiblePulls<T extends PullRowEntry>(
+  entries: readonly T[],
   filters: PullFilters,
   labels: readonly string[],
   sort: PullSort,
@@ -177,8 +180,8 @@ export function visiblePulls(
   viewers: readonly string[] = [],
   /** What the details request has returned so far. */
   details: DetailsByKey = new Map(),
-): PullListEntry[] {
-  const detailsOf = ({ project_id, pull }: PullListEntry) => details.get(detailsKey(project_id, pull.number));
+): T[] {
+  const detailsOf = ({ project_id, repo_id, pull }: PullRowEntry) => details.get(detailsKey(project_id, pull.number, repo_id));
   const kept = entries.filter((entry) => {
     const { project_id, pull } = entry;
     if (filters.project && project_id !== filters.project) return false;
@@ -348,12 +351,12 @@ export function bodyOpensWith(body: string | null | undefined, title: string): b
  * the details failed, the columns stay so the table does not jump.
  */
 export function emptyColumns(
-  rows: readonly PullListEntry[],
+  rows: readonly PullRowEntry[],
   details: DetailsByKey,
   viewers: readonly string[],
 ): { reviewers: boolean; review: boolean } {
   if (rows.length === 0) return { reviewers: false, review: false };
-  const known = rows.map((entry) => details.get(detailsKey(entry.project_id, entry.pull.number)));
+  const known = rows.map((entry) => details.get(detailsKey(entry.project_id, entry.pull.number, entry.repo_id)));
   if (known.some((row) => row === undefined)) return { reviewers: false, review: false };
   const rowsWith = known as PullDetails[];
   return {
