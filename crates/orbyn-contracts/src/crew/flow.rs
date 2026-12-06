@@ -338,6 +338,24 @@ pub struct FlowLaneGiven {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub diff_absent: Option<String>,
+    /// A reviewer lane always runs on a read-only checkout.
+    #[serde(default)]
+    pub read_only_checkout: bool,
+    /// The author's transcript is never shared with a reviewer lane.
+    #[serde(default)]
+    pub author_transcript_shared: bool,
+}
+}
+
+wire! {
+/// One repository rule entry that asked for a lane, read from `.orbyn/crew.json`.
+pub struct FlowLaneRuleEntry {
+    pub title: String,
+    pub source_path: String,
+    pub locked: bool,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub when_paths: Option<Vec<String>>,
 }
 }
 
@@ -354,6 +372,9 @@ pub struct FlowLaneRule {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub when_paths: Option<Vec<String>>,
+    /// Active repository rule entries that matched this lane, read-only.
+    #[serde(default)]
+    pub rules: Vec<FlowLaneRuleEntry>,
 }
 }
 

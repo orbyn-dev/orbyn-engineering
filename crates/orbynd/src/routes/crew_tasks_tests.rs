@@ -165,7 +165,9 @@ async fn a_lane_is_read_by_name_and_one_that_did_not_run_is_not_there() {
     }
     for path in [
         format!("{base}?lane=correctness"),
+        format!("{base}/correctness"),
         "/api/crew/flow/tasks/sha256:abc/lanes?lane=correctness".to_owned(),
+        "/api/crew/flow/tasks/sha256:abc/lanes/correctness".to_owned(),
     ] {
         let (status, body) = app.get(&path).await;
         assert_eq!(status, 404, "{path}");
@@ -179,6 +181,93 @@ async fn a_lane_is_read_by_name_and_one_that_did_not_run_is_not_there() {
             "a response holds the key's id"
         );
     }
+    for path in [
+        format!("{base}/a%20b"),
+        format!("{base}/Correctness"),
+        "/api/crew/flow/tasks/..%2F..%2Fetc/lanes/correctness".to_owned(),
+    ] {
+        let (status, body) = app.get(&path).await;
+        assert_eq!(status, 400, "{path}");
+        assert_eq!(body["code"], "invalid_input", "{path}");
+    }
+}
+
+#[tokio::test]
+async fn a_lane_is_read_by_path_with_full_detail_for_local_and_remote_without_leaks() {
+    let app = serve("lane-by-id", true, false).await;
+    let (task, key_text) = seed_task(&app.core, "lane-subject");
+    let (reviewer, _) = seed_task(&app.core, "lane-reviewer");
+    let key_id = app.core.store.crew_answer_key(&task).unwrap().unwrap().id;
+    let secret_thread = "secret-worker-thread-798";
+    let secret_worktree = "/tmp/secret-worktree-798";
+    let commit = "a".repeat(40);
+    app.core
+        .store
+        .add_crew_run(&task, "lead-thread-798", "worker-01")
+        .unwrap();
+    app.core
+        .store
+        .set_crew_worker(&task, secret_thread, secret_worktree, None)
+        .unwrap();
+    app.core
+        .store
+        .add_crew_review(&orbyn_core::store::CrewReview {
+            task_id: reviewer.clone(),
+            subject_id: task.clone(),
+            lane: "correctness".into(),
+            role: "review".into(),
+            round: 1,
+            commit: commit.clone(),
+            check_of: None,
+        })
+        .unwrap();
+
+    let path = format!("/api/crew/flow/tasks/{task}/lanes/correctness");
+    let (status, body) = app.get(&path).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["crew"], "crew-1");
+    assert_eq!(body["task"], task.as_str());
+    assert_eq!(body["lane"]["lane"], "correctness");
+    assert_eq!(body["lane"]["task"], reviewer.as_str());
+    assert_eq!(body["lane"]["commit"], commit.as_str());
+    assert_eq!(body["given"]["purpose"], "Task lane-subject.");
+    assert_eq!(body["given"]["read_only_checkout"], true);
+    assert_eq!(body["given"]["author_transcript_shared"], false);
+    assert_eq!(body["findings"], json!([]));
+
+    let text = body.to_string();
+    for secret in [
+        key_text.as_str(),
+        key_id.as_str(),
+        secret_thread,
+        secret_worktree,
+    ] {
+        assert!(!text.contains(secret), "H1 leak in lane response: {secret}");
+    }
+
+    // Remote viewer can read the lane too.
+    let remote = serve("lane-by-id-remote", true, true).await;
+    let (r_task, _) = seed_task(&remote.core, "lane-remote-subject");
+    let (r_reviewer, _) = seed_task(&remote.core, "lane-remote-reviewer");
+    remote
+        .core
+        .store
+        .add_crew_review(&orbyn_core::store::CrewReview {
+            task_id: r_reviewer,
+            subject_id: r_task.clone(),
+            lane: "correctness".into(),
+            role: "review".into(),
+            round: 1,
+            commit,
+            check_of: None,
+        })
+        .unwrap();
+    let (status, remote_body) = remote
+        .get(&format!("/api/crew/flow/tasks/{r_task}/lanes/correctness"))
+        .await;
+    assert_eq!(status, 200, "{remote_body}");
+    assert_eq!(remote_body["given"]["read_only_checkout"], true);
+    assert_eq!(remote_body["given"]["author_transcript_shared"], false);
 }
 
 #[tokio::test]
@@ -450,6 +539,7 @@ async fn with_the_flag_off_they_are_not_there() {
         "/api/crew/flow/run-link?project=p&number=1",
         "/api/crew/flow/tasks/sha256:abc",
         "/api/crew/flow/tasks/sha256:abc/artifacts",
+        "/api/crew/flow/tasks/sha256:abc/lanes/correctness",
         "/api/crew/flow/tasks/sha256:abc/run",
         "/api/crew/tasks/sha256:abc/samples",
         "/api/crew/tasks/sha256:abc/ledger",

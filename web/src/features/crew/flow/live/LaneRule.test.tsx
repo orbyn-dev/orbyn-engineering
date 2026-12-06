@@ -29,8 +29,22 @@ const laneDetail = (over: Partial<FlowLaneDetail> = {}): FlowLaneDetail => ({
     same_engine: false,
     same_engine_allowed_by: null,
   },
-  given: { purpose: "Use next when it points inside the app", commit: COMMIT, checks_passed: 3, checks_of: 3, diff: null, diff_absent: "unreadable" },
-  rule: { by_rule: true, locked: true, when_paths: ["**/auth/**", "**/keys/**"] },
+  given: {
+    purpose: "Use next when it points inside the app",
+    commit: COMMIT,
+    checks_passed: 3,
+    checks_of: 3,
+    diff: null,
+    diff_absent: "unreadable",
+    read_only_checkout: true,
+    author_transcript_shared: false,
+  },
+  rule: {
+    by_rule: true,
+    locked: true,
+    when_paths: ["**/auth/**", "**/keys/**"],
+    rules: [{ title: "security", source_path: ".orbyn/crew.json", locked: true, when_paths: ["**/auth/**", "**/keys/**"] }],
+  },
   rule_absent: null,
   findings: [],
   truncated: false,
@@ -53,10 +67,17 @@ describe("readLane", () => {
     const fetch = stub(laneDetail());
     const read = await readLane("task/one two", "security");
     expect(read.lane.lane).toBe("security");
-    expect(read.rule).toEqual({ by_rule: true, locked: true, when_paths: ["**/auth/**", "**/keys/**"] });
+    expect(read.rule).toEqual({
+      by_rule: true,
+      locked: true,
+      when_paths: ["**/auth/**", "**/keys/**"],
+      rules: [{ title: "security", source_path: ".orbyn/crew.json", locked: true, when_paths: ["**/auth/**", "**/keys/**"] }],
+    });
     expect(read.given.purpose).toBe("Use next when it points inside the app");
+    expect(read.given.read_only_checkout).toBe(true);
+    expect(read.given.author_transcript_shared).toBe(false);
     expect(fetch).toHaveBeenCalledTimes(1);
-    expect(fetch.mock.calls[0]![0]).toBe("/api/crew/flow/tasks/task%2Fone%20two/lanes?lane=security");
+    expect(fetch.mock.calls[0]![0]).toBe("/api/crew/flow/tasks/task%2Fone%20two/lanes/security");
   });
 
   it("keeps the read's own reason for a rule it could not read", async () => {
@@ -92,7 +113,7 @@ describe("LaneRule", () => {
   });
 
   it("says no rule names the lane when the read says the review call asked for it", async () => {
-    stub(laneDetail({ lane: { ...laneDetail().lane, lane: "licence", group: "code" }, rule: { by_rule: false, locked: false, when_paths: null } }));
+    stub(laneDetail({ lane: { ...laneDetail().lane, lane: "licence", group: "code" }, rule: { by_rule: false, locked: false, when_paths: null, rules: [] } }));
     const user = userEvent.setup();
     render(<LaneRule task="task-redirect" lane="licence" />);
     await user.click(screen.getByRole("button", { name: "Rule" }));
@@ -102,7 +123,7 @@ describe("LaneRule", () => {
   });
 
   it("says a rule asks for the lane on every change when it names no paths", async () => {
-    stub(laneDetail({ rule: { by_rule: true, locked: false, when_paths: null } }));
+    stub(laneDetail({ rule: { by_rule: true, locked: false, when_paths: null, rules: [{ title: "security", source_path: ".orbyn/crew.json", locked: false, when_paths: null }] } }));
     const user = userEvent.setup();
     render(<LaneRule task="task-redirect" lane="security" />);
     await user.click(screen.getByRole("button", { name: "Rule" }));

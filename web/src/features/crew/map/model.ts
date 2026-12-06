@@ -148,8 +148,16 @@ export function findingStatusWord(status: string): string {
     case "regressed": return "Regressed";
     case "superseded": return "Superseded";
     case "unreported": return "Not reported since";
+    case "dismissed": return "Dismissed";
     default: return status.replaceAll("_", " ");
   }
+}
+
+/** A finding's lifecycle state pill: Dismissed when dismissed, Confirmed in red when confirmed, else Unconfirmed or Not checked yet (muted). */
+export function findingLifecycleBadge(finding: { check: string; status: string }): { text: string; tone: "neutral" | "err" } {
+  if (finding.status === "dismissed") return { text: "Dismissed", tone: "neutral" };
+  if (finding.check === "confirmed") return { text: "Confirmed", tone: "err" };
+  return { text: checkWord(finding.check), tone: "neutral" };
 }
 
 /** What a reviewer lane says about how it ran: the tier, the commit it read, and whether it ran on the engine that built the work. */

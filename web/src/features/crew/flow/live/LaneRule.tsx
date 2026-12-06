@@ -19,7 +19,7 @@ const ruleAbsent = (reason: string | null | undefined): string =>
 /**
  * One reviewer lane's rule (Crew Designs, frames `lane-rules` and `lane-locked`): whether a rule in the repository named the
  * lane, whether that rule locks it, and the paths a rule names for it. The rule comes from
- * `GET /api/crew/flow/tasks/{id}/lanes?lane=<lane>`, which reads `.orbyn/crew.json` at the commit the work started from, so
+ * `GET /api/crew/flow/tasks/{id}/lanes/{lane_id}`, which reads `.orbyn/crew.json` at the commit the work started from, so
  * it is asked for only when the person opens it: a task draws many lanes and none of them asks for its rule until then.
  * Nothing is drawn while reading, when the read fails, when the service has no lane read or when the lane is not the one
  * answered, the way the zoom's restart history behaves, so a row never claims a rule it was not told.

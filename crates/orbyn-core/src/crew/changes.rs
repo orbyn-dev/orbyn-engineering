@@ -143,6 +143,7 @@ pub const READS: &[(&str, &str)] = &[
     ("GET", "/api/crew/flow/tasks/{id}"),
     ("GET", "/api/crew/flow/tasks/{id}/artifacts"),
     ("GET", "/api/crew/flow/tasks/{id}/lanes"),
+    ("GET", "/api/crew/flow/tasks/{id}/lanes/{lane_id}"),
     ("GET", "/api/crew/flow/tasks/{id}/run"),
     ("GET", "/api/crew/tasks/{id}/ledger"),
     ("GET", "/api/crew/tasks/{id}/samples"),

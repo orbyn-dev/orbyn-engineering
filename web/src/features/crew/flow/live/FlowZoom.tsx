@@ -15,6 +15,7 @@ import { LaneRule } from "./LaneRule";
 import { RequiredLanes } from "./RemoveLane";
 import { flowApi } from "./api";
 import { RunPage } from "../../runpage/RunPage";
+import { LaneDetail } from "./LaneDetail";
 import { TaskArtifacts } from "./TaskArtifacts";
 import { TaskGates } from "./TaskGates";
 import { RestartHistory } from "./RestartHistory";
@@ -64,21 +65,30 @@ function Detail({ detail, back, onChanged }: { detail: FlowTaskDetail; back: Rea
   const write = useTaskWrite({ id: row.id, name: row.name, allowCancel: !final, allowRerun: row.state === "passed", onDone: onChanged });
   const cancel = write.can("cancel");
   const rerun = write.can("rerun");
-  // The Run page, the artifacts view and the gates view are this task's records as screens of their own: the Run page and the
-  // artifacts view read their own routes, and the gates view reads this task's detail. None of them writes.
-  const [view, setView] = useState<"task" | "run" | "artifacts" | "gates">("task");
-  if (view === "run") {
+  // The Run page, the artifacts view, the gates view and the lane view are this task's records as screens of their own:
+  // the Run page, artifacts view and lane view read their own routes, and the gates view reads this task's detail. None of them writes.
+  const [view, setView] = useState<
+    | { kind: "task" }
+    | { kind: "run" }
+    | { kind: "artifacts" }
+    | { kind: "gates" }
+    | { kind: "lane"; lane: string }
+  >({ kind: "task" });
+  if (view.kind === "run") {
     return (
       <div className="fv-body fv-zoom">
-        <RunPage detail={detail} onBack={() => setView("task")} />
+        <RunPage detail={detail} onBack={() => setView({ kind: "task" })} />
       </div>
     );
   }
-  if (view === "artifacts") {
-    return <TaskArtifacts id={row.id} name={row.name || "Untitled task"} onBack={() => setView("task")} />;
+  if (view.kind === "artifacts") {
+    return <TaskArtifacts id={row.id} name={row.name || "Untitled task"} onBack={() => setView({ kind: "task" })} />;
   }
-  if (view === "gates") {
-    return <TaskGates id={row.id} name={row.name || "Untitled task"} onBack={() => setView("task")} />;
+  if (view.kind === "gates") {
+    return <TaskGates id={row.id} name={row.name || "Untitled task"} onBack={() => setView({ kind: "task" })} />;
+  }
+  if (view.kind === "lane") {
+    return <LaneDetail id={row.id} lane={view.lane} name={row.name || "Untitled task"} onBack={() => setView({ kind: "task" })} />;
   }
   return (
     <div className="fv-body fv-zoom">
@@ -88,13 +98,13 @@ function Detail({ detail, back, onChanged }: { detail: FlowTaskDetail; back: Rea
         <span className="fv-badge">{round.text}</span>
         <span className="fv-badge">{plain(row.state)}</span>
         <span className="fv-spacer" />
-        <button type="button" className="fv-off" onClick={() => setView("artifacts")}>
+        <button type="button" className="fv-off" onClick={() => setView({ kind: "artifacts" })}>
           Artifacts
         </button>
-        <button type="button" className="fv-off" onClick={() => setView("gates")}>
+        <button type="button" className="fv-off" onClick={() => setView({ kind: "gates" })}>
           Gates
         </button>
-        <button type="button" className="fv-off" onClick={() => setView("run")}>
+        <button type="button" className="fv-off" onClick={() => setView({ kind: "run" })}>
           Run page
         </button>
         <button type="button" className="fv-off" disabled={!cancel.enabled} title={cancel.why ?? undefined} onClick={() => write.ask("cancel")}>
@@ -135,7 +145,7 @@ function Detail({ detail, back, onChanged }: { detail: FlowTaskDetail; back: Rea
               {lanes.length > 0 || consents.length > 0 ? (
                 <ul className="fv-lanes">
                   {lanes.map((lane) => (
-                    <LaneRow key={`${lane.lane}-${lane.task}`} lane={lane} task={row.id} />
+                    <LaneRow key={`${lane.lane}-${lane.task}`} lane={lane} task={row.id} onOpen={() => setView({ kind: "lane", lane: lane.lane })} />
                   ))}
                   {consents.map((consent) => <ReviewConsent key={consentKey(consent)} consent={consent} onChanged={onChanged} />)}
                 </ul>
@@ -286,15 +296,15 @@ function Detail({ detail, back, onChanged }: { detail: FlowTaskDetail; back: Rea
   );
 }
 
-function LaneRow({ lane, task }: { lane: FlowLane; task: string }) {
+function LaneRow({ lane, task, onOpen }: { lane: FlowLane; task: string; onOpen(): void }) {
   const facts = laneFacts(lane).filter((fact) => fact !== "Same engine as author");
   return (
     <li>
-      <span>
+      <button type="button" className="fv-lane-open" onClick={onOpen}>
         {lane.lane}
         {lane.engine ? ` · ${lane.engine}` : ""}
         {lane.model ? ` · ${lane.model}` : ""}
-      </span>
+      </button>
       <span className="fv-n">{laneWord(lane)}</span>
       {facts.length > 0 ? <span className="fv-lane-facts">{facts.join(" · ")}</span> : null}
       {lane.same_engine ? <span className="fv-badge">Same engine as author</span> : null}

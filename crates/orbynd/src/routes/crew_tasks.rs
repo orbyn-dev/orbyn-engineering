@@ -27,6 +27,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/crew/flow/tasks/{id}", get(task))
         .route("/api/crew/flow/tasks/{id}/artifacts", get(task_artifacts))
         .route("/api/crew/flow/tasks/{id}/lanes", get(lanes))
+        .route("/api/crew/flow/tasks/{id}/lanes/{lane_id}", get(lane_by_id))
         .route("/api/crew/flow/tasks/{id}/run", get(run))
         .route("/api/crew/tasks/{id}/ledger", get(task_ledger))
         .route("/api/crew/tasks/{id}/samples", get(task_samples))
@@ -92,6 +93,14 @@ async fn lanes(
         .map(String::as_str)
         .ok_or_else(|| CoreError::Invalid("lane is required".into()))?;
     Ok(Json(state.core.crew_flow_lane(&id, lane).await?))
+}
+
+/// One reviewer lane of a task by its lane name (`lane_id`), as the task zoom shows it.
+async fn lane_by_id(
+    State(state): State<AppState>,
+    Path((id, lane_id)): Path<(String, String)>,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(state.core.crew_flow_lane(&id, &lane_id).await?))
 }
 
 /// One task's Run page: its prompt, the checks the verifier ran, what was not verified and the pull request it made.

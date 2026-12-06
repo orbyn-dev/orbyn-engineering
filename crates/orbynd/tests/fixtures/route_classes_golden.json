@@ -87,6 +87,7 @@
     ["GET","/api/crew/flow/tasks/{id}","local"],
     ["GET","/api/crew/flow/tasks/{id}/artifacts","local"],
     ["GET","/api/crew/flow/tasks/{id}/lanes","local"],
+    ["GET","/api/crew/flow/tasks/{id}/lanes/{lane_id}","local"],
     ["GET","/api/crew/flow/tasks/{id}/run","local"],
     ["GET","/api/crew/guard/targets","local"],
     ["GET","/api/crew/guard/test","local"],

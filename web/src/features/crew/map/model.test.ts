@@ -3,7 +3,7 @@ import type { FlowFact } from "../../../generated/FlowFact";
 import type { FlowMessage } from "../../../generated/FlowMessage";
 import type { FlowNode } from "../../../generated/FlowNode";
 import type { FlowEdge } from "../../../generated/FlowEdge";
-import { checkWord, clock, deliveryWord, elapsedWord, engineProblem, engineStatusWord, findingStatusWord, kindLabel, laneFacts, leaseWord, modelWord, ordered, quietWord, stateWord, subagentsWord, swimLayout, treeLayout } from "./model";
+import { checkWord, clock, deliveryWord, elapsedWord, engineProblem, engineStatusWord, findingLifecycleBadge, findingStatusWord, kindLabel, laneFacts, leaseWord, modelWord, ordered, quietWord, stateWord, subagentsWord, swimLayout, treeLayout } from "./model";
 
 describe("the node's words", () => {
   it("words a task's state, with Needs you the only amber, Failed red and the lead plain", () => {
@@ -79,10 +79,15 @@ describe("the message line", () => {
 });
 
 describe("findings and reviewer lanes", () => {
-  it("uses the wire words: not checked yet for unchecked and pending, unconfirmed, and no Dropped", () => {
+  it("uses the wire words: not checked yet for unchecked and pending, unconfirmed, dismissed, and no Dropped", () => {
     expect(["confirmed", "unconfirmed", "pending", "unchecked"].map(checkWord)).toEqual(["Confirmed", "Unconfirmed", "Not checked yet", "Not checked yet"]);
-    expect(["open", "fixed", "regressed", "superseded", "unreported"].map(findingStatusWord)).toEqual(["Open", "Fixed", "Regressed", "Superseded", "Not reported since"]);
-    expect([...["confirmed", "unconfirmed", "pending", "unchecked"].map(checkWord), ...["open", "fixed", "regressed", "superseded", "unreported"].map(findingStatusWord)]).not.toContain("Dropped");
+    expect(["open", "fixed", "regressed", "superseded", "unreported", "dismissed"].map(findingStatusWord)).toEqual(["Open", "Fixed", "Regressed", "Superseded", "Not reported since", "Dismissed"]);
+    expect([...["confirmed", "unconfirmed", "pending", "unchecked"].map(checkWord), ...["open", "fixed", "regressed", "superseded", "unreported", "dismissed"].map(findingStatusWord)]).not.toContain("Dropped");
+    expect(findingLifecycleBadge({ check: "unconfirmed", status: "open" })).toEqual({ text: "Unconfirmed", tone: "neutral" });
+    expect(findingLifecycleBadge({ check: "confirmed", status: "open" })).toEqual({ text: "Confirmed", tone: "err" });
+    expect(findingLifecycleBadge({ check: "confirmed", status: "dismissed" })).toEqual({ text: "Dismissed", tone: "neutral" });
+    expect(findingLifecycleBadge({ check: "pending", status: "open" })).toEqual({ text: "Not checked yet", tone: "neutral" });
+    expect(findingLifecycleBadge({ check: "unchecked", status: "open" })).toEqual({ text: "Not checked yet", tone: "neutral" });
   });
 
   it("says how a lane ran: its tier, the commit it read and whether it was the author's engine; nothing for what is unknown", () => {
