@@ -1,8 +1,9 @@
 //! The path guard of the explorer. A client names a worktree by id and a path inside
 //! it; nothing else decides where a read lands.
 
+use std::ffi::OsStr;
 use std::io::Read;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use crate::error::{CoreError, Result};
 use crate::governance::approvals::resolve_existing;
@@ -89,35 +90,72 @@ pub(super) struct Resolved {
 }
 
 impl Guard {
-    /// The library's `repo/` is excluded only when the library sits inside the root, so the
-    /// comparison is made between canonical paths: a root registered under another spelling
-    /// (an 8.3 short name, `/var` for `/private/var`) is the same folder.
-    pub fn with_library(root: &Path, data: &Path, library: Option<PathBuf>) -> Result<Self> {
-        let canonical =
-            crate::util::canonicalize(root).map_err(|_| CoreError::NotFound("worktree".into()))?;
-        let library_repo = library
-            .and_then(|library| resolve_existing(&library))
-            .filter(|library| library.starts_with(&canonical))
-            .map(|library| library.join("repo"));
-        Self::new(&canonical, data, library_repo)
+    fn canonical_root(root: &Path) -> Result<PathBuf> {
+        crate::util::canonicalize(root).map_err(|_| CoreError::NotFound("worktree".into()))
     }
 
-    /// The root is canonicalized, never refused for its spelling: every later check compares
-    /// against the folder it really is, so reads and writes stay inside it whatever name the
-    /// project was registered under.
-    pub fn new(root: &Path, data: &Path, library_repo: Option<PathBuf>) -> Result<Self> {
-        let root =
-            crate::util::canonicalize(root).map_err(|_| CoreError::NotFound("worktree".into()))?;
-        // Missing protected folders remain protected against creation too.
-        let data = resolve_existing(data);
-        Ok(Self {
+    fn library_repo(canonical: &Path, library: Option<PathBuf>) -> Option<PathBuf> {
+        library
+            .and_then(|library| resolve_existing(&library))
+            .filter(|library| library.starts_with(canonical))
+            .map(|library| library.join("repo"))
+    }
+
+    fn build(root: PathBuf, data: Option<PathBuf>, library_repo: Option<PathBuf>) -> Self {
+        Self {
             data,
             excluded: library_repo
                 .and_then(|path| resolve_existing(&path))
                 .into_iter()
                 .collect(),
             root,
-        })
+        }
+    }
+
+    /// The library's `repo/` is excluded only when the library sits inside the root, so the
+    /// comparison is made between canonical paths: a root registered under another spelling
+    /// (an 8.3 short name, `/var` for `/private/var`) is the same folder.
+    pub fn with_library(root: &Path, data: &Path, library: Option<PathBuf>) -> Result<Self> {
+        let canonical = Self::canonical_root(root)?;
+        let library_repo = Self::library_repo(&canonical, library);
+        Self::new(&canonical, data, library_repo)
+    }
+
+    /// Like [`Guard::with_library`], except a thread's own managed worktree at
+    /// `data/threads/<thread_id>/<repo>` is allowed while arbitrary roots inside `data`
+    /// remain refused.
+    pub(super) fn with_library_for_thread(
+        root: &Path,
+        data: &Path,
+        thread_id: &str,
+        library: Option<PathBuf>,
+    ) -> Result<Self> {
+        let canonical = Self::canonical_root(root)?;
+        let is_normal_id = !thread_id.is_empty()
+            && Path::new(thread_id).components().collect::<Vec<_>>()
+                == [Component::Normal(OsStr::new(thread_id))];
+        let thread_dir = is_normal_id
+            .then(|| resolve_existing(&data.join("threads").join(thread_id)))
+            .flatten();
+        let is_managed = thread_dir
+            .as_ref()
+            .is_some_and(|dir| within(&canonical, dir) && canonical != *dir);
+        let library_repo = Self::library_repo(&canonical, library);
+        let data = if is_managed {
+            None
+        } else {
+            resolve_existing(data)
+        };
+        Ok(Self::build(canonical, data, library_repo))
+    }
+
+    /// The root is canonicalized, never refused for its spelling: every later check compares
+    /// against the folder it really is, so reads and writes stay inside it whatever name the
+    /// project was registered under.
+    pub fn new(root: &Path, data: &Path, library_repo: Option<PathBuf>) -> Result<Self> {
+        let root = Self::canonical_root(root)?;
+        // Missing protected folders remain protected against creation too.
+        Ok(Self::build(root, resolve_existing(data), library_repo))
     }
 
     /// True when the real location may be read.
@@ -463,5 +501,82 @@ mod tests {
         let guard = Guard::new(&root, &root.join("data"), None).unwrap();
         assert!(guard.write_dir(&root.join("junction")).is_err());
         assert!(guard.write_dir(&root.join("inside")).is_ok());
+    }
+
+    #[test]
+    fn thread_guard_allows_managed_worktree_while_keeping_data_and_traversal_refused() {
+        let dir = crate::testing::TempDir::new();
+        let base = crate::util::canonicalize(dir.path()).unwrap();
+        let data = base.join("data");
+        let thread_dir = data.join("threads/thread-1");
+        let repo = thread_dir.join("repo-a");
+        let other = data.join("other");
+        std::fs::create_dir_all(&repo).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::write(data.join("service.json"), "{}").unwrap();
+        std::fs::write(repo.join("file.txt"), "hello").unwrap();
+        std::fs::write(other.join("other.txt"), "secret").unwrap();
+
+        let guard = Guard::with_library_for_thread(&repo, &data, "thread-1", None).unwrap();
+        assert!(guard.resolve("file.txt").is_ok());
+        assert!(guard.mutation_path("file.txt").is_ok());
+        assert!(guard.mutation_path("new.txt").is_ok());
+
+        for blocked in ["..", "../service.json", ".git", ".git/config"] {
+            outside(guard.resolve(blocked), blocked);
+            outside(guard.mutation_path(blocked), blocked);
+        }
+
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&data, repo.join("link-data")).unwrap();
+            std::os::unix::fs::symlink(data.join("service.json"), repo.join("link-service"))
+                .unwrap();
+            for link in ["link-data", "link-data/service.json", "link-service"] {
+                outside(guard.resolve(link), link);
+                outside(guard.mutation_path(link), link);
+            }
+        }
+
+        let data_root = Guard::with_library_for_thread(&data, &data, "thread-1", None).unwrap();
+        outside(data_root.resolve("service.json"), "data root service.json");
+        outside(data_root.mutation_path("new.txt"), "data root new.txt");
+
+        let direct_thread =
+            Guard::with_library_for_thread(&thread_dir, &data, "thread-1", None).unwrap();
+        outside(
+            direct_thread.resolve("repo-a/file.txt"),
+            "direct thread dir resolve",
+        );
+        outside(
+            direct_thread.mutation_path("repo-a/new.txt"),
+            "direct thread dir mutate",
+        );
+
+        let other_dir = Guard::with_library_for_thread(&other, &data, "thread-1", None).unwrap();
+        outside(other_dir.resolve("other.txt"), "data/other resolve");
+        outside(other_dir.mutation_path("new.txt"), "data/other mutate");
+
+        for bad_id in ["..", "", "a/b", ".", "thread-2"] {
+            let bad = Guard::with_library_for_thread(&repo, &data, bad_id, None).unwrap();
+            outside(
+                bad.resolve("file.txt"),
+                &format!("bad id resolve {bad_id:?}"),
+            );
+            outside(
+                bad.mutation_path("new.txt"),
+                &format!("bad id mutate {bad_id:?}"),
+            );
+        }
+
+        let plain_guard = Guard::with_library(&repo, &data, None).unwrap();
+        outside(
+            plain_guard.resolve("file.txt"),
+            "Guard::with_library resolve inside data",
+        );
+        outside(
+            plain_guard.mutation_path("new.txt"),
+            "Guard::with_library mutate inside data",
+        );
     }
 }

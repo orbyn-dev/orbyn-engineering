@@ -13,7 +13,7 @@ import { AddProviderDialog } from "./ProviderInstances";
 import { ProviderTable } from "./ProviderTable";
 import { ProvidersSection } from "./Providers";
 
-/** Settings > Providers as the Engineer designs draw it (frames s-providers, s-x-provider-detail, s-x-provider-detail-update, s-x-provider-states, s-x-provider-add). */
+/** Settings > Providers as the Engineer designs draw it (frames s-providers, s-x-provider-detail, s-x-provider-detail-update, s-x-provider-states, s-x-provider-add, acp-label, acp-detail). */
 let mock: MockApi;
 beforeEach(() => {
   mock = installMockFetch();
@@ -153,4 +153,33 @@ it("s-x-provider-add: the Add provider dialog offers what was found, the ACP reg
   await user.click(within(group).getByRole("radio", { name: /Another agent from the ACP registry/ }));
   await user.click(within(dialog).getByRole("button", { name: "Continue" }));
   await waitFor(() => expect(onRegistry).toHaveBeenCalledTimes(1));
+});
+
+it("acp-label: an ACP registry agent row in Settings › Providers shows its name, version and Ready with no ACP protocol label or row", async () => {
+  seedPreference(mock, "disabled_engines", []);
+  const goose = engine({ id: "goose", name: "Goose", tier: "acp", version: "1.4.0", auth: "not_applicable", path: "/opt/homebrew/bin/goose" });
+  const store = { raw: [], instances: [], disabled: false, error: null, conflict: false, save: vi.fn(), reload: vi.fn() };
+  render(<ProviderTable store={store} onOpen={() => undefined} onEdit={() => undefined} engines={[goose]} catalog={{ providers: [
+    entry({ id: "goose", name: "Goose" }),
+  ] }} />);
+  const table = await screen.findByRole("table", { name: "Providers" });
+  const row = within(table).getByText("Goose", { selector: ".name" }).closest("[role=row]") as HTMLElement;
+  expect(within(row).getByText("G")).toBeVisible();
+  expect(within(row).getByText("Goose")).toBeVisible();
+  expect(within(row).getByText("via ACP")).toBeVisible();
+  expect(within(row).getByText("1.4.0")).toBeVisible();
+  expect(within(row).getByText("Ready")).toBeVisible();
+  expect(within(row).queryByText(/Prefers ACP v2|falls back to v1|ACP v2|ACP v1|\bProtocol\b/i)).toBeNull();
+});
+
+it("acp-detail: an ACP agent detail page shows its name, Version and Check for update with no protocol row", async () => {
+  const goose = engine({ id: "goose", name: "Goose", tier: "acp", version: "1.4.0", latest: null, auth: "not_applicable", path: "/opt/homebrew/bin/goose" });
+  render(<ProviderDetail engine={goose} store={detailStore} onBack={() => undefined} onEdit={() => undefined} />);
+  expect(screen.getByRole("button", { name: "Providers" })).toBeVisible();
+  expect(screen.getByRole("heading", { name: "Goose" })).toBeVisible();
+  expect(screen.getByText("Version")).toBeVisible();
+  expect(screen.getByText("1.4.0")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Check for update" })).toBeVisible();
+  await screen.findByRole("button", { name: "Add custom model" });
+  expect(screen.queryByText(/Prefers ACP v2|falls back to v1|ACP v2|ACP v1|\bProtocol\b/i)).toBeNull();
 });

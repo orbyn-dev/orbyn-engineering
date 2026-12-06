@@ -10,6 +10,7 @@ pub mod maintenance;
 pub mod manifest;
 pub mod notice;
 pub mod outcomes;
+pub(crate) mod pi_args;
 pub mod probe;
 #[cfg(any(test, feature = "test-support"))]
 pub mod stand_in;
@@ -258,6 +259,9 @@ impl EngineManager {
     /// `engine`, launched the way the known engine `base` has to be, if it is one.
     fn custom_driver_for(&self, engine: CustomEngine, base: &str) -> Result<Arc<dyn EngineDriver>> {
         let known = known_engine(base);
+        if known.is_some_and(|known| known.id == "pi") {
+            pi_args::check(&engine.args)?;
+        }
         let tier = engine.tier;
         let rust: Arc<dyn EngineDriver> = match tier {
             EngineTier::Acp => Arc::new(match known {
