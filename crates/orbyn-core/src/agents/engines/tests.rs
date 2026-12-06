@@ -1342,3 +1342,90 @@ async fn pi_is_absent_unless_its_flag_is_on_and_then_offers_only_no_approvals() 
     // Wrapped by the host: another family's flag never wraps it, and Pi's own does.
     assert!(!engines.driver("claude").is_err());
 }
+
+#[tokio::test]
+async fn saving_pi_instances_refuses_invalid_launch_arguments_and_accepts_valid_ones() {
+    use std::collections::BTreeMap;
+
+    use crate::Core;
+    use crate::app::CoreConfig;
+
+    let dir = TempDir::new();
+    let mut config = CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
+    config.engines.lookup_latest = false;
+    config.engines.engine_host = Some(
+        crate::agents::driver::host::HostConfig::from_env(
+            Some("/nonexistent/orbyn-engine-host".into()),
+            Some("0"),
+        )
+        .unwrap()
+        .with_pi(Some("1")),
+    );
+    let core = Core::open(config).unwrap();
+    if cfg!(all(target_os = "macos", target_arch = "x86_64")) {
+        // HostConfig disables the engine host on macOS x86_64; register `pi` locally so
+        // `check_instances` still exercises `instances::check -> pi_args::check`.
+        core.store
+            .save_custom_engine(
+                &CustomEngine {
+                    id: "pi".into(),
+                    name: "Pi".into(),
+                    tier: EngineTier::Acp,
+                    target: "pi".into(),
+                    args: Vec::new(),
+                },
+                "test",
+            )
+            .unwrap();
+    }
+
+    let save = |instances: serde_json::Value| {
+        core.set_preferences(
+            None,
+            &BTreeMap::from([(instances::PREFERENCE.to_owned(), instances)]),
+        )
+    };
+
+    for bad_args in [
+        serde_json::json!(["--mode", "json"]),
+        serde_json::json!(["--extension", "/tmp/ext.mjs"]),
+        serde_json::json!(["-e=/tmp/ext.mjs"]),
+        serde_json::json!(["--provider", "openrouter"]),
+        serde_json::json!(["hello"]),
+    ] {
+        let err = save(serde_json::json!([
+            { "id": "pi-work", "driver": "pi", "args": bad_args }
+        ]))
+        .unwrap_err();
+        assert!(
+            matches!(err, CoreError::Invalid(_)),
+            "expected Invalid for {bad_args}, got {err:?}"
+        );
+    }
+
+    save(serde_json::json!([{
+        "id": "pi-work",
+        "driver": "pi",
+        "args": ["--provider", "openrouter", "--model", "deepseek/v4", "--thinking=high", "--account", "work"]
+    }]))
+    .unwrap();
+    assert!(core.engines.driver("pi-work").is_ok());
+
+    // Even if a stored custom `pi` engine carries invalid args, building its driver refuses them.
+    core.store
+        .save_custom_engine(
+            &CustomEngine {
+                id: "pi".into(),
+                name: "Pi".into(),
+                tier: EngineTier::Acp,
+                target: "pi".into(),
+                args: vec!["--api-key".into(), "secret".into()],
+            },
+            "test",
+        )
+        .unwrap();
+    assert!(matches!(
+        core.engines.driver("pi"),
+        Err(CoreError::Invalid(_))
+    ));
+}
