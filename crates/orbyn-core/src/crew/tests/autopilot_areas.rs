@@ -1570,10 +1570,11 @@ async fn review_queue_scrubs_promoted_areas_and_degrades_on_store_error() {
             },
         )
         .unwrap();
-    let mut last = String::new();
+    let mut tasks = Vec::new();
     for n in 1..=10 {
-        last = r.merge_recorded(&[&area], NOW - (20 - n) * DAY).await;
+        tasks.push(r.merge_recorded(&[&area], NOW - (20 - n) * DAY).await);
     }
+    let last = tasks.last().unwrap();
 
     let queue =
         r.w.core

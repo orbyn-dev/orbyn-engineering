@@ -1134,16 +1134,17 @@ impl Core {
                     match self.project_of_task(&item.task_id) {
                         Ok(Some(project_id)) => {
                             let mut seen_areas = BTreeSet::new();
-                            m.areas
-                                .iter()
-                                .filter(|area_key| {
-                                    promotions
-                                        .keys
-                                        .contains(&(project_id.clone(), (*area_key).clone()))
-                                        && seen_areas.insert((*area_key).as_str())
-                                })
-                                .map(|area_key| scrub.text(area_key))
-                                .collect()
+                            let mut out = Vec::new();
+                            for area_key in &m.areas {
+                                if promotions
+                                    .keys
+                                    .contains(&(project_id.clone(), area_key.clone()))
+                                    && seen_areas.insert(area_key.as_str())
+                                {
+                                    out.push(scrub.text(area_key));
+                                }
+                            }
+                            out
                         }
                         Ok(None) => Vec::new(),
                         Err(error) => {
@@ -1291,13 +1292,15 @@ impl Core {
             if !mode.is_some_and(|m| m.state == "follows" && m.person_override.is_none()) {
                 continue;
             }
+            let record = event_record(&event);
+            let area = scrub.text(&event.area);
             keys.insert(key);
             banners.push(wire::AutopilotPromotedArea {
                 project_id: event.project_id,
-                area: scrub.text(&event.area),
+                area,
                 area_key: event.area,
                 promoted_at: event.at,
-                record: event_record(&event),
+                record,
             });
         }
         banners.sort_by_key(|p| std::cmp::Reverse(p.promoted_at));
