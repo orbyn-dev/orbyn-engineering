@@ -4,6 +4,7 @@ import type { HostRow } from "../../enginehost";
 import { ConnectionsView } from "./ConnectionsSection";
 import type { ConnectionPreviewFrame } from "./previewNames";
 import "./connections.css";
+import "./preview.css";
 
 const SAMPLE_CAPABILITIES: EngineCapabilities = {
   streaming: true,

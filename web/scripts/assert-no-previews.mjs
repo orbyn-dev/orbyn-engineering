@@ -70,10 +70,12 @@ const markers = [
   "preview\\/attention",
   "createAttentionMock",
   "atp-thread",
-  // Connections definition & compare design previews (features/settings/connections): the dev-only hash route and frame ids.
+  // Connections definition & compare design previews (features/settings/connections): the dev-only hash route, preview shell and non-colliding frame id.
+  // `.conn-compare-*` / `conn-compare-heading` belong to the live read-only ConnectionsSection compare grid in production.
   "preview/connections",
+  "preview\\/connections",
+  "conn-preview-stage",
   "conn-defs",
-  "conn-compare",
   // Memory design preview (features/memory): the dev-only hash route and its preview container.
   "preview/memory",
   "preview\\/memory",
