@@ -351,7 +351,7 @@ async fn lead_question_to_all_is_not_surfaced_and_route_is_n1_protected() {
 
 #[tokio::test]
 async fn bus_question_messages_keep_canonical_answer_shape() {
-    let w = world(arc(|_, _| Turn::Hang)).await;
+    let w = world(true, arc(|_, _| Turn::Hang)).await;
     let (ans, err) = w
         .start(brief(json!({ "outcome": "Check shape." })), key())
         .await;
@@ -383,4 +383,135 @@ async fn bus_question_messages_keep_canonical_answer_shape() {
         Some(qid.as_str())
     );
     assert!(CrewObject::parse(&CrewObject::Message(ans_msg.clone()).to_value()).is_ok());
+}
+
+#[tokio::test]
+async fn older_unanswered_crew_ask_does_not_mask_manual_check_or_undecided_checks() {
+    let w = crew(arc(|_, _| Turn::Hang)).await;
+
+    // 1. Task asks a crew_ask question, then waits on a ManualCheck in `needs_person`.
+    let manual_id = started_hanging(&w, "Manual check after question.").await;
+    let m_token = bind(&w.core, &w.worker(&manual_id), "run-manual");
+    let (mq, merr) = w
+        .call(
+            &m_token,
+            "crew_ask",
+            json!({ "to": "lead", "body": "Older question before manual check?", "wait_seconds": 0 }),
+        )
+        .await;
+    assert!(!merr, "{mq}");
+    assert_eq!(bus_question_items(items(&w), &manual_id).len(), 1);
+    assert_eq!(
+        w.core.crew_flow_card(&manual_id).unwrap().needs_you,
+        Some(NeedsYouKind::TaskNeedsPerson)
+    );
+
+    w.core
+        .store
+        .begin_crew_verification(&manual_id, "engine-run-1", None)
+        .unwrap();
+    w.core
+        .crew_needs_person(&manual_id, "A manual check waits.", false);
+    w.core
+        .store
+        .park_manual_check(&manual_id, "chk-manual", 1_800_000_000)
+        .unwrap();
+
+    let manual_rows: Vec<_> = items(&w)
+        .into_iter()
+        .filter(|item| item.id == manual_id)
+        .collect();
+    assert_eq!(manual_rows.len(), 1, "{manual_rows:?}");
+    assert_eq!(manual_rows[0].kind, NeedsYouKind::ManualCheck);
+    assert_eq!(
+        w.core.crew_flow_card(&manual_id).unwrap().needs_you,
+        Some(NeedsYouKind::ManualCheck)
+    );
+
+    // 2. Task asks a crew_ask question, then enters `needs_person` with UNDECIDED_CHECKS.
+    let undecided_id = started_hanging(&w, "Undecided checks after question.").await;
+    let u_token = bind(&w.core, &w.worker(&undecided_id), "run-undecided");
+    let (uq, uerr) = w
+        .call(
+            &u_token,
+            "crew_ask",
+            json!({ "to": "lead", "body": "Older question before undecided?", "wait_seconds": 0 }),
+        )
+        .await;
+    assert!(!uerr, "{uq}");
+
+    w.core
+        .store
+        .begin_crew_verification(&undecided_id, "engine-run-2", None)
+        .unwrap();
+    w.core.crew_needs_person(
+        &undecided_id,
+        "No check this version can run decided the task, so a person decides.",
+        false,
+    );
+
+    let undecided_rows: Vec<_> = items(&w)
+        .into_iter()
+        .filter(|item| item.id == undecided_id)
+        .collect();
+    assert_eq!(undecided_rows.len(), 1, "{undecided_rows:?}");
+    assert_eq!(undecided_rows[0].kind, NeedsYouKind::TaskNeedsPerson);
+    assert_eq!(undecided_rows[0].checks_undecided, Some(true));
+    assert!(undecided_rows[0].question_id.is_none());
+}
+
+#[tokio::test]
+async fn refuses_non_worker_or_non_question_or_worker_to_worker_message_ids() {
+    let d = duo().await;
+
+    // Lead-authored question -> Invalid.
+    let (lead_q, l_err) = d
+        .call(
+            &d.w.lead_token,
+            "crew_post",
+            json!({ "to": "all", "kind": "question", "body": "Lead asks workers?" }),
+        )
+        .await;
+    assert!(!l_err, "{lead_q}");
+    let lead_qid = lead_q["id"].as_str().unwrap();
+    assert!(matches!(
+        d.w.core
+            .crew_answer_bus_question(lead_qid, "Reply.", "user")
+            .await,
+        Err(CoreError::Invalid(_))
+    ));
+
+    // Worker non-question (`fact`) addressed to lead -> Invalid.
+    let (fact_m, f_err) = d
+        .call(
+            &d.ta,
+            "crew_post",
+            json!({ "to": "lead", "kind": "fact", "body": "Build uses port 8080." }),
+        )
+        .await;
+    assert!(!f_err, "{fact_m}");
+    let fact_id = fact_m["id"].as_str().unwrap();
+    assert!(matches!(
+        d.w.core
+            .crew_answer_bus_question(fact_id, "Reply.", "user")
+            .await,
+        Err(CoreError::Invalid(_))
+    ));
+
+    // Worker-to-worker question (`to: mb`) -> Invalid.
+    let (peer_q, p_err) = d
+        .call(
+            &d.ta,
+            "crew_ask",
+            json!({ "to": d.mb, "body": "Peer question?", "wait_seconds": 0 }),
+        )
+        .await;
+    assert!(!p_err, "{peer_q}");
+    let peer_qid = peer_q["question"].as_str().unwrap();
+    assert!(matches!(
+        d.w.core
+            .crew_answer_bus_question(peer_qid, "Reply.", "user")
+            .await,
+        Err(CoreError::Invalid(_))
+    ));
 }
