@@ -84,7 +84,7 @@ pub struct CapacityState {
     #[ts(optional = nullable)]
     pub paused: Option<PausedStart>,
     pub plan: Vec<SamplePlan>,
-    /// Starts that review capacity refused while pausing was on, most recently seen first, at most 200 per project. Empty
+    /// Starts that review capacity refused while pausing was on, oldest first seen first (FIFO), at most 200 per project. Empty
     /// when none was refused. A row stays, marked `started`, after the same trigger starts.
     #[serde(default)]
     pub held: Vec<HeldStart>,
@@ -172,5 +172,44 @@ pub struct ReviewCoverage {
     pub in_queue_lines: u32,
     pub areas: Vec<AreaCoverage>,
     pub engines: Vec<EngineCoverage>,
+}
+}
+
+wire! {
+/// Agent-written lines of one file in one area, counted per merge hunk.
+pub struct AreaFileCoverage {
+    pub path: String,
+    #[ts(type = "number")]
+    pub merges: u64,
+    #[ts(type = "number")]
+    pub agent_lines: u64,
+    #[ts(type = "number")]
+    pub reviewed_lines: u64,
+    #[ts(type = "number")]
+    pub in_queue_lines: u64,
+    #[ts(type = "number")]
+    pub not_in_queue_lines: u64,
+}
+}
+
+wire! {
+/// `GET /api/crew/capacity/coverage/area?project=&area=&since=`: per-file coverage inside one area.
+pub struct AreaCoverageDetail {
+    pub project_id: String,
+    pub area: String,
+    #[ts(type = "number")]
+    pub since_unix: i64,
+    #[ts(type = "number")]
+    pub merges: u64,
+    #[ts(type = "number")]
+    pub agent_lines: u64,
+    #[ts(type = "number")]
+    pub reviewed_lines: u64,
+    #[ts(type = "number")]
+    pub in_queue_lines: u64,
+    #[ts(type = "number")]
+    pub not_measured_merges: u64,
+    pub files: Vec<AreaFileCoverage>,
+    pub truncated: bool,
 }
 }

@@ -1,5 +1,5 @@
-import { routeHref } from "../../../../product/state/route";
-import { useState } from "react";
+import { navigate, routeHref } from "../../../../product/state/route";
+import { useEffect, useState } from "react";
 import type { Project } from "../../../../api/types";
 import type { ReviewCoverage } from "../../../../generated/ReviewCoverage";
 import { Loading } from "../../../../product/ui/states";
@@ -10,9 +10,10 @@ import type { CrewOrigin } from "../../../../product/state/route";
 import { Frame } from "../../shared/Frame";
 import { useCrewHref } from "../../shared/nav";
 import { Ic, Seg } from "../../shared/parts";
-import { Planned, WHY } from "../Planned";
+import { AreaCoverageView } from "./AreaCoverageView";
 import { count, dateOf, engineLabel, merges, momentOf, NOT_MEASURED, share, split } from "./model";
 import { useCoverage } from "./useCapacity";
+import "./capacity-live.css";
 
 const TABLE = "minmax(0,1.1fr) minmax(0,1.2fr) minmax(0,.9fr) minmax(0,.9fr) minmax(0,1fr) minmax(0,1.1fr)";
 const ENGINE_TABLE = "minmax(0,1.3fr) minmax(0,1.2fr) minmax(0,1fr) minmax(0,1.1fr)";
@@ -76,24 +77,56 @@ function Back({ project, from }: { project: string; from: CrewOrigin | undefined
   );
 }
 
-export function LiveCoverage({ project, name, projects, onPick, from }: { project: string; name: string; projects: readonly Project[]; onPick(id: string): void; from?: CrewOrigin }) {
+export function LiveCoverage({
+  project,
+  name,
+  projects,
+  onPick,
+  from,
+  area,
+}: {
+  project: string;
+  name: string;
+  projects: readonly Project[];
+  onPick(id: string): void;
+  from?: CrewOrigin;
+  area?: string;
+}) {
+  const [selectedArea, setSelectedArea] = useState<string | undefined>(area);
+  useEffect(() => {
+    setSelectedArea(area);
+  }, [area]);
   const read = useCoverage(project);
+  const openArea = (target: string) => {
+    setSelectedArea(target);
+    navigate({ name: "settings", section: "crew", crewPage: "coverage", repo: project, area: target, ...(from ? { from } : {}) });
+  };
+  const closeArea = () => {
+    setSelectedArea(undefined);
+    navigate({ name: "settings", section: "crew", crewPage: "coverage", repo: project, ...(from ? { from } : {}) });
+  };
   return (
     <Frame live>
       <div className="cx-cwpg">
         <div className="cx-t14pg">
-          <Back project={project} from={from} />
-          <div className="cx-t10hd">
-            <b>Review coverage</b>
-            <span className="cx-rtag cx-lo">This device only</span>
-            <span className="cx-t10sp">
-              <ProjectChip name={name} projects={projects} current={project} onPick={onPick} />
-              <Seg kind="cwseg" on={0} items={["Since provenance began"]} />
-            </span>
-          </div>
-          {read.status === "loading" ? <Loading label="Reading review coverage" rows={3} /> : null}
-          {read.status === "error" ? <CoverageError failure={read.error} onRetry={() => void read.reload()} /> : null}
-          {read.status === "ready" ? <CoverageMap coverage={read.data} name={name} /> : null}
+          {selectedArea ? (
+            <AreaCoverageView project={project} projectName={name} area={selectedArea} from={from} onBack={closeArea} />
+          ) : (
+            <>
+              <Back project={project} from={from} />
+              <div className="cx-t10hd">
+                <b>Review coverage</b>
+                <span className="cx-rtag cx-lo">This device only</span>
+                <span className="cx-t10sp">
+                  <ProjectChip name={name} projects={projects} current={project} onPick={onPick} />
+                  <Seg kind="cwseg" on={0} items={["Since provenance began"]} />
+                </span>
+              </div>
+              {read.status === "loading" ? <Loading label="Reading review coverage" rows={3} /> : null}
+              {read.status === "error" ? <CoverageError failure={read.error} onRetry={() => void read.reload()} /> : null}
+              {read.status === "ready" ? <CoverageMap coverage={read.data} name={name} project={project} from={from} onOpenArea={openArea} /> : null}
+            </>
+          )}
         </div>
       </div>
     </Frame>
@@ -125,7 +158,20 @@ function CoverageError({ failure, onRetry }: { failure: ApiFailure; onRetry: () 
   );
 }
 
-function CoverageMap({ coverage, name }: { coverage: ReviewCoverage; name: string }) {
+function CoverageMap({
+  coverage,
+  name,
+  project,
+  from,
+  onOpenArea,
+}: {
+  coverage: ReviewCoverage;
+  name: string;
+  project: string;
+  from?: CrewOrigin;
+  onOpenArea: (area: string) => void;
+}) {
+  const href = useCrewHref();
   const since = coverage.began_unix;
   // Recording never began, or no merge has lines: there is no map, and nothing is counted as zero.
   if (since == null || coverage.agent_lines === 0) {
@@ -165,9 +211,19 @@ function CoverageMap({ coverage, name }: { coverage: ReviewCoverage; name: strin
           const { unread: left, notInQueue } = split(area);
           const pct = share(left, area.agent_lines);
           const none = area.agent_lines === 0;
+          const areaHref = href({ page: "coverage", project, area: area.area, ...(from ? { from } : {}) });
           return (
             <div className="cx-t15tile" key={area.area}>
-              <b className="cx-a">{area.area}</b>
+              <a
+                href={areaHref}
+                className="cx-linkname"
+                onClick={(event) => {
+                  event.preventDefault();
+                  onOpenArea(area.area);
+                }}
+              >
+                <b className="cx-a">{area.area}</b>
+              </a>
               <b className="cx-n">{pct ? `${count(left)} of ${count(area.agent_lines)}` : NOT_MEASURED}</b>
               <small>{pct ? `lines no person has reviewed · ${pct}` : `No lines are recorded for this area · ${merges(area.not_measured_merges)} ${NOT_MEASURED}`}</small>
               <div className="cx-sp3">
@@ -182,12 +238,9 @@ function CoverageMap({ coverage, name }: { coverage: ReviewCoverage; name: strin
       </div>
       <h5 className="cx-t10h5">
         By area
-        <span className="cx-t10r">
-          Open an area for its files
-          <Planned why={WHY.files} />
-        </span>
+        <span className="cx-t10r">Open an area for its files</span>
       </h5>
-      <div className="cx-aptb" style={{ gridTemplateColumns: TABLE }}>
+      <div className="cx-aptb cx-cov-table" style={{ gridTemplateColumns: TABLE }}>
         <div className="cx-h">Area</div>
         <div className="cx-h">Agent or unconfirmed lines</div>
         <div className="cx-h">Reviewed</div>
@@ -198,21 +251,34 @@ function CoverageMap({ coverage, name }: { coverage: ReviewCoverage; name: strin
           const { unread: left, notInQueue } = split(area);
           const none = area.agent_lines === 0;
           const cell = (n: number) => (none ? NOT_MEASURED : count(n));
+          const areaHref = href({ page: "coverage", project, area: area.area, ...(from ? { from } : {}) });
           return [
-            <div key={`${area.area}-0`}><b>{area.area}</b><small>{none ? `${merges(area.not_measured_merges)} ${NOT_MEASURED}` : `${merges(area.merges)}${area.not_measured_merges > 0 ? ` · ${merges(area.not_measured_merges)} ${NOT_MEASURED}` : ""}`}</small></div>,
-            <div key={`${area.area}-1`}><b>{cell(area.agent_lines)}</b></div>,
-            <div key={`${area.area}-2`}><b>{cell(area.reviewed_lines)}</b></div>,
-            <div key={`${area.area}-3`}><b>{cell(area.in_queue_lines)}</b></div>,
-            <div key={`${area.area}-4`}><b>{cell(notInQueue)}</b></div>,
-            <div key={`${area.area}-5`}><b>{cell(left)}</b>{none ? null : <small>{share(left, area.agent_lines)}</small>}</div>,
+            <div key={`${area.area}-0`}>
+              <a
+                href={areaHref}
+                className="cx-linkname"
+                onClick={(event) => {
+                  event.preventDefault();
+                  onOpenArea(area.area);
+                }}
+              >
+                <b>{area.area}</b>
+              </a>
+              <small>{none ? `${merges(area.not_measured_merges)} ${NOT_MEASURED}` : `${merges(area.merges)}${area.not_measured_merges > 0 ? ` · ${merges(area.not_measured_merges)} ${NOT_MEASURED}` : ""}`}</small>
+            </div>,
+            <div key={`${area.area}-1`}><span className="cx-cov-narrow">Agent or unconfirmed lines</span><b>{cell(area.agent_lines)}</b></div>,
+            <div key={`${area.area}-2`}><span className="cx-cov-narrow">Reviewed</span><b>{cell(area.reviewed_lines)}</b></div>,
+            <div key={`${area.area}-3`}><span className="cx-cov-narrow">In your queue</span><b>{cell(area.in_queue_lines)}</b></div>,
+            <div key={`${area.area}-4`}><span className="cx-cov-narrow">Not in a queue</span><b>{cell(notInQueue)}</b></div>,
+            <div key={`${area.area}-5`}><span className="cx-cov-narrow">No person has read</span><b>{cell(left)}</b>{none ? null : <small>{share(left, area.agent_lines)}</small>}</div>,
           ];
         })}
         <div><b>All areas</b><small>{merges(coverage.merges)}</small></div>
-        <div><b>{count(coverage.agent_lines)}</b></div>
-        <div><b>{count(coverage.reviewed_lines)}</b></div>
-        <div><b>{count(coverage.in_queue_lines)}</b></div>
-        <div><b>{count(split(coverage).notInQueue)}</b></div>
-        <div><b>{count(unread)}</b><small>{share(unread, coverage.agent_lines)}</small></div>
+        <div><span className="cx-cov-narrow">Agent or unconfirmed lines</span><b>{count(coverage.agent_lines)}</b></div>
+        <div><span className="cx-cov-narrow">Reviewed</span><b>{count(coverage.reviewed_lines)}</b></div>
+        <div><span className="cx-cov-narrow">In your queue</span><b>{count(coverage.in_queue_lines)}</b></div>
+        <div><span className="cx-cov-narrow">Not in a queue</span><b>{count(split(coverage).notInQueue)}</b></div>
+        <div><span className="cx-cov-narrow">No person has read</span><b>{count(unread)}</b><small>{share(unread, coverage.agent_lines)}</small></div>
       </div>
       <h5 className="cx-t10h5">By engine</h5>
       <div className="cx-aptb" style={{ gridTemplateColumns: ENGINE_TABLE }}>

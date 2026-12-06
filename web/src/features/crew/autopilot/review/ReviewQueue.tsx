@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Button } from "../../../../ui/controls";
 import { Banner } from "./Banner";
 import { CrewFrame } from "./CrewFrame";
@@ -48,6 +48,7 @@ export function ReviewQueue({
   onLooksGood,
   onProposeCheck,
   answering,
+  focusRequest,
 }: {
   data: QueueData;
   onOpen?(entry: QueueEntry, dialog?: OpenDialog): void;
@@ -55,8 +56,21 @@ export function ReviewQueue({
   onLooksGood?(entry: QueueEntry): void | Promise<void>;
   onProposeCheck?(entry: QueueEntry): void;
   answering?: boolean;
+  focusRequest?: { id: string; seq: number } | null;
 }) {
   const [filter, setFilter] = useState<QueueFilter>("to-review");
+  useEffect(() => {
+    if (!focusRequest) return;
+    setFilter("to-review");
+    const frame = requestAnimationFrame(() => {
+      const target = [...document.querySelectorAll<HTMLElement>("[data-review-task]")].find(
+        (node) => node.getAttribute("data-review-task") === focusRequest.id,
+      );
+      target?.scrollIntoView?.({ block: "center" });
+      target?.focus();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [focusRequest]);
   const counts = queueCounts(data);
   const list = visible(data, filter);
   return (

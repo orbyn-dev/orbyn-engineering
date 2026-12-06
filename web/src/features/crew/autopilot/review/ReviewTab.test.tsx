@@ -207,8 +207,19 @@ describe("the capacity banners on the live Review tab", () => {
     });
   });
 
-  it("draws the over banner with the paused counts, a link to the limit, and a Planned way to the oldest merge", async () => {
+  it("draws the over banner with the paused counts, a link to the limit, and Open the oldest focusing the oldest waiting merge", async () => {
     mock.reset("crew-review-queue");
+    const real = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const response = await real(input, init);
+      if (!String(input).includes("/api/crew/autopilot/review")) return response;
+      const body = (await response.json()) as { items?: Array<{ task_id: string; merged_unix: number }> };
+      for (const item of body.items ?? []) {
+        if (item.task_id === "task-docs") item.merged_unix = 1_700_000_000;
+        if (item.task_id === "task-keys") item.merged_unix = 1_700_010_000;
+      }
+      return new Response(JSON.stringify(body), { status: response.status });
+    });
     serveCapacity(capacityState({ waiting: 9, paused: { waiting: 9, limit: 8 } }));
     const user = userEvent.setup();
     render(<ReviewTab />);
@@ -218,10 +229,20 @@ describe("the capacity banners on the live Review tab", () => {
     expect(banner).toHaveTextContent(
       "New low-priority starts are paused: your review queue is over its limit. 9 changes are waiting for your review and your limit is 8. Running work carries on, and tasks you start and High-priority work are not paused.",
     );
-    const oldest = within(banner).getByRole("button", { name: /Open the oldest/ });
-    expect(oldest).toBeDisabled();
-    expect(oldest).toHaveTextContent("Planned");
+    const oldest = within(banner).getByRole("button", { name: "Open the oldest" });
+    expect(oldest).toBeEnabled();
+    expect(oldest).not.toHaveTextContent("Planned");
     expect(within(banner).queryByRole("button", { name: "Dismiss" })).toBeNull();
+
+    // Even if the person filtered to High, clicking "Open the oldest" resets to To review and focuses the oldest waiting merge.
+    await user.click(screen.getByRole("button", { name: "High 1" }));
+    expect(screen.queryByText("crew/docs-login")).toBeNull();
+    await user.click(oldest);
+    await waitFor(() => {
+      const card = document.querySelector<HTMLElement>('[data-review-task="task-docs"]');
+      expect(card).not.toBeNull();
+      expect(document.activeElement).toBe(card);
+    });
 
     await user.click(within(banner).getByRole("button", { name: "Change the limit" }));
     expect(window.location.hash).toBe("#/settings/crew/capacity");
@@ -334,7 +355,10 @@ describe("the capacity banners on the live Review tab", () => {
     render(<ReviewTab />);
 
     expect(await screen.findByText("Nothing to review")).toBeVisible();
-    expect(await bannerOf("New low-priority starts are paused: your review queue is over its limit.")).toBeVisible();
+    const banner = await bannerOf("New low-priority starts are paused: your review queue is over its limit.");
+    expect(banner).toBeVisible();
+    expect(within(banner).queryByText("Planned")).toBeNull();
+    expect(within(banner).queryByRole("button", { name: "Open the oldest" })).toBeNull();
     expect(writes()).toEqual([]);
   });
 

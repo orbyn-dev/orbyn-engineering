@@ -18,6 +18,7 @@ pub fn reads() -> Router<AppState> {
     Router::new()
         .route("/api/crew/capacity", get(capacity))
         .route("/api/crew/capacity/coverage", get(coverage))
+        .route("/api/crew/capacity/coverage/area", get(coverage_area))
 }
 
 pub fn writes() -> Router<AppState> {
@@ -34,13 +35,16 @@ fn project(query: &QueryMap) -> Result<String, CoreError> {
         .ok_or_else(|| CoreError::Invalid("project is required".into()))
 }
 
-async fn capacity(State(state): State<AppState>, query: QueryMap) -> ApiResult<impl IntoResponse> {
-    Ok(Json(state.core.crew_capacity_state(&project(&query)?)?))
+fn area_query(query: &QueryMap) -> Result<String, CoreError> {
+    query
+        .0
+        .get("area")
+        .cloned()
+        .ok_or_else(|| CoreError::Invalid("area is required".into()))
 }
 
-/// `since` is unix seconds; left out it is 0, every merge.
-async fn coverage(State(state): State<AppState>, query: QueryMap) -> ApiResult<impl IntoResponse> {
-    let since = query
+fn since_query(query: &QueryMap) -> Result<i64, CoreError> {
+    Ok(query
         .0
         .get("since")
         .map(|text| {
@@ -50,10 +54,30 @@ async fn coverage(State(state): State<AppState>, query: QueryMap) -> ApiResult<i
                 .ok_or_else(|| CoreError::Invalid("since is unix seconds".into()))
         })
         .transpose()?
-        .unwrap_or(0);
-    Ok(Json(
-        state.core.crew_review_coverage(&project(&query)?, since)?,
-    ))
+        .unwrap_or(0))
+}
+
+async fn capacity(State(state): State<AppState>, query: QueryMap) -> ApiResult<impl IntoResponse> {
+    Ok(Json(state.core.crew_capacity_state(&project(&query)?)?))
+}
+
+/// `since` is unix seconds; left out it is 0, every merge.
+async fn coverage(State(state): State<AppState>, query: QueryMap) -> ApiResult<impl IntoResponse> {
+    Ok(Json(state.core.crew_review_coverage(
+        &project(&query)?,
+        since_query(&query)?,
+    )?))
+}
+
+async fn coverage_area(
+    State(state): State<AppState>,
+    query: QueryMap,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(state.core.crew_capacity_coverage_area(
+        &project(&query)?,
+        &area_query(&query)?,
+        since_query(&query)?,
+    )?))
 }
 
 async fn set_settings(

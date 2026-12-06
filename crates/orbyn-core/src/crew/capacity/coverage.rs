@@ -51,6 +51,30 @@ pub struct CoverageMap {
     pub engines: Vec<EngineCoverage>,
 }
 
+/// The most file rows returned for a single area's coverage detail.
+pub const AREA_COVERAGE_FILES_MAX: usize = 200;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AreaFileCoverage {
+    pub path: String,
+    pub merges: u64,
+    pub agent_lines: u64,
+    pub reviewed_lines: u64,
+    pub in_queue_lines: u64,
+    pub not_in_queue_lines: u64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AreaCoverageFiles {
+    pub merges: u64,
+    pub agent_lines: u64,
+    pub reviewed_lines: u64,
+    pub in_queue_lines: u64,
+    pub not_measured_merges: u64,
+    pub files: Vec<AreaFileCoverage>,
+    pub truncated: bool,
+}
+
 /// What a merge's review state means for its lines.
 enum Standing {
     Reviewed,
@@ -157,6 +181,101 @@ pub fn coverage(
         })
         .collect();
     map
+}
+
+fn add_u64(total: &mut u64, n: u64) {
+    *total = total.saturating_add(n);
+}
+
+/// Per-file coverage inside one `area`, over `merges` merged at or after `since`. Sorted by `agent_lines DESC, path ASC`
+/// and capped at [`AREA_COVERAGE_FILES_MAX`].
+pub fn area_coverage_files(
+    merges: &[MergeProvenance<'_>],
+    began: &BTreeMap<String, i64>,
+    area: &str,
+    since: i64,
+) -> AreaCoverageFiles {
+    area_coverage_files_capped(merges, began, area, since, AREA_COVERAGE_FILES_MAX)
+}
+
+pub(crate) fn area_coverage_files_capped(
+    merges: &[MergeProvenance<'_>],
+    began: &BTreeMap<String, i64>,
+    area: &str,
+    since: i64,
+    cap: usize,
+) -> AreaCoverageFiles {
+    let mut out = AreaCoverageFiles::default();
+    let mut files: BTreeMap<&str, AreaFileCoverage> = BTreeMap::new();
+    for item in merges.iter().filter(|m| m.merge.merged_unix >= since) {
+        let Some(standing) = standing(item.merge) else {
+            continue;
+        };
+        let measured = began
+            .get(&item.merge.repo)
+            .is_some_and(|began| item.merge.merged_unix >= *began)
+            && item.hunks.iter().any(|h| h.note_ref.is_some());
+        if !measured {
+            if item.merge.areas.iter().any(|a| a == area) {
+                add_u64(&mut out.not_measured_merges, 1);
+            }
+            continue;
+        }
+        let mut touched: BTreeSet<&str> = BTreeSet::new();
+        for stored in item.hunks {
+            if !matches!(
+                stored.hunk.author,
+                Author::Agent { .. } | Author::Unknown { .. }
+            ) {
+                continue;
+            }
+            if area_of(&stored.hunk.hunk.path) != area {
+                continue;
+            }
+            let len = u64::from(stored.hunk.hunk.len);
+            let path = stored.hunk.hunk.path.as_str();
+            add_u64(&mut out.agent_lines, len);
+            let row = files.entry(path).or_default();
+            add_u64(&mut row.agent_lines, len);
+            match standing {
+                Standing::Reviewed => {
+                    add_u64(&mut out.reviewed_lines, len);
+                    add_u64(&mut row.reviewed_lines, len);
+                }
+                Standing::InQueue => {
+                    add_u64(&mut out.in_queue_lines, len);
+                    add_u64(&mut row.in_queue_lines, len);
+                }
+                Standing::Unreviewed => {
+                    add_u64(&mut row.not_in_queue_lines, len);
+                }
+            }
+            touched.insert(path);
+        }
+        if !touched.is_empty() {
+            add_u64(&mut out.merges, 1);
+            for path in touched {
+                if let Some(row) = files.get_mut(path) {
+                    add_u64(&mut row.merges, 1);
+                }
+            }
+        }
+    }
+    let mut list: Vec<AreaFileCoverage> = files
+        .into_iter()
+        .map(|(path, row)| AreaFileCoverage {
+            path: path.to_owned(),
+            ..row
+        })
+        .collect();
+    list.sort_by(|a, b| {
+        (std::cmp::Reverse(a.agent_lines), &a.path)
+            .cmp(&(std::cmp::Reverse(b.agent_lines), &b.path))
+    });
+    out.truncated = list.len() > cap;
+    list.truncate(cap);
+    out.files = list;
+    out
 }
 
 #[cfg(test)]
@@ -322,5 +441,122 @@ mod tests {
         let areas: Vec<_> = c.areas.iter().map(|a| a.area.as_str()).collect();
         assert_eq!(areas, ["auth/login", "docs/x.md"]);
         assert_eq!(c.areas[0].merges, 1);
+    }
+
+    #[test]
+    fn area_coverage_files_groups_by_path_sorts_and_truncates_at_cap() {
+        let m1 = merge("m1", "looks_good", "high", 100);
+        let m2 = merge("m2", "waiting", "medium", 110);
+        let m3 = merge("m3", "waiting", "low", 120);
+        let mut unmeasured = merge("m4", "looks_good", "high", 130);
+        unmeasured.areas = vec!["auth/login".to_owned(), "web/app".to_owned()];
+        let reverted = merge("m5", "reverted", "high", 140);
+        let h1 = [
+            hunk("auth/login/a.rs", 10, agent(), true),
+            hunk(
+                "auth/login/b.rs",
+                25,
+                Author::Unknown {
+                    engine: "claude".into(),
+                    model: None,
+                },
+                true,
+            ),
+            hunk("auth/login/a.rs", 5, Author::Person, true),
+            hunk("web/app/z.ts", 99, agent(), true),
+        ];
+        let h2 = [
+            hunk("auth/login/a.rs", 15, agent(), true),
+            hunk("auth/login/c.rs", 10, agent(), true),
+        ];
+        let h3 = [hunk("auth/login/c.rs", 5, agent(), true)];
+        let hr = [hunk("auth/login/a.rs", 50, agent(), true)];
+        let all = [
+            MergeProvenance {
+                merge: &m1,
+                hunks: &h1,
+            },
+            MergeProvenance {
+                merge: &m2,
+                hunks: &h2,
+            },
+            MergeProvenance {
+                merge: &m3,
+                hunks: &h3,
+            },
+            MergeProvenance {
+                merge: &unmeasured,
+                hunks: &[],
+            },
+            MergeProvenance {
+                merge: &reverted,
+                hunks: &hr,
+            },
+        ];
+        let detail = area_coverage_files(&all, &began(50), "auth/login", 0);
+        assert_eq!(
+            (
+                detail.merges,
+                detail.agent_lines,
+                detail.reviewed_lines,
+                detail.in_queue_lines,
+                detail.not_measured_merges,
+                detail.truncated,
+            ),
+            (3, 65, 35, 25, 1, false)
+        );
+        // Sorted by agent_lines DESC, path ASC: a.rs (25), b.rs (25), c.rs (15).
+        assert_eq!(detail.files.len(), 3);
+        assert_eq!(
+            detail.files[0],
+            AreaFileCoverage {
+                path: "auth/login/a.rs".into(),
+                merges: 2,
+                agent_lines: 25,
+                reviewed_lines: 10,
+                in_queue_lines: 15,
+                not_in_queue_lines: 0,
+            }
+        );
+        assert_eq!(
+            detail.files[1],
+            AreaFileCoverage {
+                path: "auth/login/b.rs".into(),
+                merges: 1,
+                agent_lines: 25,
+                reviewed_lines: 25,
+                in_queue_lines: 0,
+                not_in_queue_lines: 0,
+            }
+        );
+        assert_eq!(
+            detail.files[2],
+            AreaFileCoverage {
+                path: "auth/login/c.rs".into(),
+                merges: 2,
+                agent_lines: 15,
+                reviewed_lines: 0,
+                in_queue_lines: 10,
+                not_in_queue_lines: 5,
+            }
+        );
+
+        // Over 200 files truncates to 200 while preserving full totals.
+        let many_hunks: Vec<StoredHunk> = (0..205)
+            .map(|i| hunk(&format!("auth/login/f{i:03}.rs"), 2, agent(), true))
+            .collect();
+        let big = area_coverage_files(
+            &[MergeProvenance {
+                merge: &m1,
+                hunks: &many_hunks,
+            }],
+            &began(50),
+            "auth/login",
+            0,
+        );
+        assert!(big.truncated);
+        assert_eq!(big.files.len(), AREA_COVERAGE_FILES_MAX);
+        assert_eq!(big.agent_lines, 410);
+        assert_eq!(big.reviewed_lines, 410);
     }
 }
