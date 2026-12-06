@@ -5,6 +5,7 @@ import type { ProjectSettingsSelection } from "../../generated/ProjectSettingsSe
 export const SETTINGS_SECTIONS = [
   "general",
   "account",
+  "connections",
   "appearance",
   "chat",
   "diffs",
