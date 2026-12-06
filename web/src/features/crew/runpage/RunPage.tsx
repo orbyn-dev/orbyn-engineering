@@ -350,9 +350,9 @@ export function RunPage({
           checkList.length === 0 ? (
             <p className="rp-muted">No checks were recorded for this run.</p>
           ) : (
-            <ul>
+            <ul className="rp-checks">
               {checkList.map((one, at) => (
-                <li key={at}>
+                <li key={at} className="rp-check">
                   <b>{one.outcome}</b> <code>{one.command}</code>
                   {stale ? (
                     <>

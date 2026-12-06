@@ -554,6 +554,8 @@
 .pull-page {
   display: flex;
   flex-direction: column;
+  min-width: 0;
+  max-width: 100%;
   min-height: 100%;
 }
 .pull-meta {
@@ -579,7 +581,10 @@
 }
 .pull-page-tabs {
   display: flex;
+  flex-wrap: wrap;
   gap: 2px;
+  min-width: 0;
+  max-width: 100%;
   padding: 0 28px 8px;
   border-bottom: 1px solid var(--color-divider);
 }
@@ -591,6 +596,7 @@
   background: transparent;
   color: var(--color-muted);
   font-size: var(--text-nav);
+  white-space: nowrap;
   cursor: pointer;
 }
 .pull-page-tabs button:hover {
@@ -602,6 +608,8 @@
 }
 .pull-page-body {
   flex: 1;
+  min-width: 0;
+  max-width: 100%;
   padding: 12px 28px 24px;
   font-size: var(--text-small);
 }
@@ -646,6 +654,18 @@
   .pull-page-body,
   .pull-page .pull-stack {
     padding-inline: 16px;
+  }
+}
+@media (max-width: 640px) {
+  .pull-page-tabs {
+    flex-wrap: wrap;
+    min-width: 0;
+    max-width: 100%;
+    overflow-x: auto;
+  }
+  .pull-page-body {
+    min-width: 0;
+    max-width: 100%;
   }
 }
 

@@ -186,3 +186,54 @@ it("runpage-narrow: renders the single-column Run page with Save as file and Cop
     Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: priorWidth });
   }
 });
+
+it("pagecheck-narrow-window: stacks Preview, Accessibility, Performance, and Visual check cards in one column below 640 px with contained tables and evidence", async () => {
+  const priorWidth = window.innerWidth;
+  const user = userEvent.setup();
+  setViewportWidth(639);
+  try {
+    readRun(runPage({
+      state: "failed",
+      checks: [
+        { label: "preview: not run by this version. Needs a browser engine.", outcome: "skipped", duration_ms: 0, proves: "The login page loads with no console errors.", commit: "a41c9e2", kind: "preview", limit: "Needs a browser engine." },
+        { label: "preview: The browser could not load the page.", outcome: "error", duration_ms: 1200, proves: "The login page responds cleanly.", commit: "a41c9e2", kind: "preview" },
+        { label: "accessibility_audit: login page", outcome: "fail", duration_ms: 2100, proves: "No serious accessibility violations.", commit: "a41c9e2", kind: "accessibility_audit", page: { kind: "accessibility", violations: 3, minor: 0, moderate: 1, serious: 1, critical: 1, rules: ["color-contrast", "image-alt"], truncated: false } },
+        { label: "performance_budget: login page", outcome: "fail", duration_ms: 3400, proves: "LCP stays within budget.", commit: "a41c9e2", kind: "performance_budget", page: { kind: "performance", metric: "largest-contentful-paint", measured: 3180, limit: 2500, unit: "ms", truncated: false } },
+        { label: "visual_compare: login page", outcome: "fail", duration_ms: 1800, proves: "Login screenshot stays within pixel budget.", commit: "a41c9e2", kind: "visual_compare", page: { kind: "visual", differing_pixels: 4200, total_pixels: 1024000, limit_ppm: 1000, truncated: false } },
+      ],
+      not_verified: ["preview: not run by this version. Needs a browser engine.", "preview: The browser could not load the page."],
+    }));
+    const { container } = render(<RunPage detail={taskDetail({ row: { ...taskDetail().row, state: "failed" } })} pull={142} />);
+    await screen.findByText("accessibility_audit: login page");
+
+    const checksList = container.querySelector(".rp-checks") as HTMLElement;
+    expect(checksList).not.toBeNull();
+    const cards = [...checksList.querySelectorAll(".rp-check")];
+    expect(cards).toHaveLength(5);
+    expect(screen.getAllByLabelText("What the page check saw")).toHaveLength(3);
+    expect(screen.getByText("Critical 1 · Serious 1 · Moderate 1")).toBeVisible();
+    expect(screen.getByText("largest-contentful-paint: 3,180 ms against a limit of 2,500 ms.")).toBeVisible();
+    expect(screen.getByText("4,200 of 1,024,000 pixels differ.")).toBeVisible();
+    expect(screen.getByText("preview: not run by this version. Needs a browser engine.", { selector: ".rp-check code" })).toBeVisible();
+
+    // Opening the publish preview mounts `.rp-table` inside `.rp-table-wrap` without widening the viewport.
+    await user.click(screen.getByRole("button", { name: "Save as file" }));
+    await user.click(within(screen.getByRole("dialog", { name: "Save or copy this run" })).getByRole("button", { name: "Preview what is saved or copied" }));
+    const previewDialog = screen.getByRole("dialog", { name: "Preview: what is saved or copied" });
+    expect(previewDialog.querySelector(".rp-table-wrap > table.rp-table")).not.toBeNull();
+    expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(document.documentElement.clientWidth);
+
+    const css = readFileSync(join(process.cwd(), "src/features/crew/runpage/runpage.css"), "utf8");
+    expect(css).toMatch(/\.rp\s*\{[^}]*container-type:\s*inline-size;/s);
+    expect(css).toMatch(/\.rp-sec\s*\{[^}]*min-width:\s*0;/s);
+    expect(css).toMatch(/\.rp-evidence\s*\{[^}]*min-width:\s*0;[^}]*max-width:\s*100%;[^}]*overflow-x:\s*auto;[^}]*overflow-wrap:\s*anywhere;/s);
+    expect(css).toMatch(/\.rp-table-wrap\s*\{[^}]*min-width:\s*0;[^}]*max-width:\s*100%;[^}]*overflow-x:\s*auto;/s);
+    for (const query of [/@media\s*\(max-width:\s*639px\)/g, /@container\s*\(max-width:\s*639px\)/g]) {
+      const blocks = [...css.matchAll(new RegExp(`${query.source}\\s*\\{(?:[^{}]|\\{[^}]*\\})*\\}`, "g"))].map((m) => m[0]).join("\n");
+      expect(blocks).toMatch(/\.rp\s+\.rp-checks\s*\{[^}]*display:\s*grid;[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\);[^}]*min-width:\s*0;/s);
+      expect(blocks).toMatch(/\.rp\s+\.rp-check,\s*\.rp\s+\.rp-checks\s*>\s*li\s*\{[^}]*min-width:\s*0;[^}]*max-width:\s*100%;[^}]*overflow-wrap:\s*anywhere;/s);
+    }
+  } finally {
+    Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: priorWidth });
+  }
+});
