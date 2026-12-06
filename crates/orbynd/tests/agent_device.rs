@@ -1136,12 +1136,13 @@ async fn a_person_who_takes_the_device_over_stops_the_agent_until_they_hand_it_b
 async fn multiple_pending_device_requests_return_oldest_first_and_answer_individually() {
     let dir = TempDir::new();
     let (service, key) = agent_access_service(&dir).await;
-    let (_thread1, run1) = hanging_run(&service, &dir).await;
+    let folder = dir.path().join("app");
+    std::fs::create_dir_all(&folder).unwrap();
+    let project = service.project(&folder, true).await;
+    let _thread1 = service.thread(&project, "claude").await;
+    let run1 = service.admit(&_thread1, "[hang]").await;
     let (_, token1) = token_file(&dir, &run1).await;
-    let folder2 = dir.path().join("app-two");
-    std::fs::create_dir_all(&folder2).unwrap();
-    let project2 = service.project(&folder2, true).await;
-    let _thread2 = service.thread(&project2, "claude").await;
+    let _thread2 = service.thread(&project, "claude").await;
     let run2 = service.admit(&_thread2, "[hang]").await;
     let (_, token2) = token_file(&dir, &run2).await;
 
