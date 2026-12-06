@@ -167,17 +167,8 @@ async fn fx_effort_is_the_sessions_config_option_chosen_per_model_and_sent_befor
 #[tokio::test]
 async fn fx_without_a_sign_in_raises_the_sign_in_event_and_reads_signed_out() {
     let dir = TempDir::new();
-    let (service, project, thread) =
+    let (service, _project, thread) =
         fx_service_with(&dir, &[("ORBYN_FAKE_ACP_FX_NO_SIGN_IN", "1")]).await;
-    let notice_path = format!("/api/projects/{project}/engines/fx/notice");
-    let (code, _) = service
-        .send(&format!("{notice_path}/acknowledge"), json!(null))
-        .await;
-    assert_eq!(code, 200);
-    let (code, saved) = service
-        .patch(&thread, json!({ "permission_mode": "no_approvals" }))
-        .await;
-    assert_eq!(code, 200, "{saved}");
     service.admit(&thread, "hello").await;
     assert_eq!(service.finished(&thread).await, "failed");
     let events = service.all_events(&thread).await;
