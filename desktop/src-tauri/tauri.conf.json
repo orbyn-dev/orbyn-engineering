@@ -26,7 +26,8 @@
       "capabilities": [
         "main",
         "main-macos",
-        "main-windows"
+        "main-windows",
+        "shell-windows"
       ]
     }
   },

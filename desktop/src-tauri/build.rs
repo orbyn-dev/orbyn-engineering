@@ -24,6 +24,12 @@ fn main() {
         "snapshot_take",
         "snapshot_discard",
         "snapshot_setup",
+        "quick_launcher_state",
+        "quick_launcher_configure",
+        "quick_launcher_setup",
+        "quick_launcher_open",
+        "quick_launcher_hide",
+        "menubar_action",
         "window_menu_run",
         "window_set_maximize_rect",
     ]);

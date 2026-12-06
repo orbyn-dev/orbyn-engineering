@@ -13,6 +13,7 @@ import { Menu } from "../../../ui/Menu";
 import { Presence } from "../../../ui/Presence";
 import { DETAIL_ROWS, detailsMenuItems } from "../../../product/ui/details";
 import { DesktopApp } from "./DesktopApp";
+import { QuickLauncherSettingsSection } from "../../launcher";
 import { SnapshotSettingsSection } from "../../snapshot";
 import { PreferenceGroups } from "../rows/PreferenceRows";
 import { Toggle } from "./parts";
@@ -209,6 +210,7 @@ export function GeneralSection() {
       ] }]} />
       <BackgroundPauseBlock state={background} macos={macos} />
       <DesktopApp />
+      <QuickLauncherSettingsSection />
       <SnapshotSettingsSection />
       <p className="set-grp">Ask before</p>
       <SettingGroup>

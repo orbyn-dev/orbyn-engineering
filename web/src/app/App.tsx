@@ -13,6 +13,7 @@ import { AttentionPreview, attentionPreviewRoute, CommandBlocksPreview, commandB
 import { CrewPreview, crewPreviewRoute } from "../features/crew";
 import { PreviewScreen, previewScreenRoute } from "../features/platform";
 import { SnapshotPreview, SnapshotRuntime, snapshotPreviewRoute } from "../features/snapshot";
+import { LauncherRuntime, LauncherWindowHost, launcherWindowRoute } from "../features/launcher";
 import { DevicesPreview, devicesPreviewRoute } from "../features/devices";
 import { ConnectionsPreview, connectionsPreviewRoute } from "../features/settings";
 import { MemoryPreview, memoryPreviewRoute } from "../features/memory";
@@ -196,7 +197,9 @@ function BootedApp() {
       );
     case "ready": {
       const preview = previewWindowRoute(window.location.hash);
-      return <><SnapshotRuntime />{preview ? <PreviewWindow {...preview} /> : <Shell />}</>;
+      const launcherSurface = launcherWindowRoute(window.location.hash);
+      if (launcherSurface) return <LauncherWindowHost surface={launcherSurface} />;
+      return <><SnapshotRuntime />{preview ? <PreviewWindow {...preview} /> : <><LauncherRuntime /><Shell /></>}</>;
     }
   }
 }
