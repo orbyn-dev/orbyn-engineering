@@ -175,6 +175,8 @@ async fn the_cells_follow_a_task_through_its_review_and_the_reads_change_nothing
             .into_iter()
             .collect::<Vec<_>>(),
         [
+            "added_after_pass",
+            "added_by_person",
             "commit",
             "confirmed",
             "engine",

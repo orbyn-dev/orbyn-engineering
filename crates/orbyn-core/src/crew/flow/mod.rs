@@ -38,7 +38,7 @@ use std::collections::BTreeMap;
 use orbyn_contracts as wire;
 use serde_json::Value;
 
-use self::cells::{cells, in_filter, is_security, latest_rounds, round};
+use self::cells::{active_latest_rounds, cells, in_filter, is_security, round};
 use self::facts::Facts;
 use self::scrub::{Scrub, TEXT_MAX};
 use super::lifecycle::is_final;
@@ -284,9 +284,10 @@ impl Core {
             .as_array()
             .cloned()
             .unwrap_or_default();
+        let added_lanes = self.store.crew_added_lanes(&facts.task.id)?;
         let mut lanes = Vec::new();
         let mut commits = BTreeMap::new();
-        for (lane, round, state, task) in latest_rounds(&facts.review) {
+        for (lane, round, state, task) in active_latest_rounds(&facts.review) {
             let mine = |f: &&Value| f["lane"] == lane.as_str() && f["round"] == round;
             let of = |check: &str| {
                 findings_all
@@ -313,6 +314,9 @@ impl Core {
             if let Some(commit) = commit {
                 commits.insert(task.clone(), commit.to_owned());
             }
+            let added_row = added_lanes
+                .iter()
+                .find(|a| a.lane_task_id.as_deref() == Some(task.as_str()));
             lanes.push(wire::FlowLane {
                 group: if is_security(&lane) {
                     "security"
@@ -348,6 +352,8 @@ impl Core {
                             None
                         }
                     }),
+                added_by_person: added_row.is_some(),
+                added_after_pass: added_row.is_some_and(|a| a.after_pass),
                 lane: shown,
                 task,
                 round,
@@ -363,6 +369,27 @@ impl Core {
             .any(|l| l.lane == crate::crew::SECURITY_LANE && l.same_engine == Some(true));
         if lanes.len() > LANES_MAX {
             lanes.truncate(LANES_MAX);
+            truncated = true;
+        }
+        let mut queued_lanes: Vec<wire::FlowQueuedLane> = added_lanes
+            .iter()
+            .filter(|a| a.state == "queued" && a.when_mode == "next_round")
+            .map(|a| wire::FlowQueuedLane {
+                id: a.id.clone(),
+                lane: scrub.text(&a.lane, 60),
+                group: if is_security(&a.lane) {
+                    "security"
+                } else {
+                    "code"
+                }
+                .to_owned(),
+                requested_engine: a.requested_engine.as_deref().map(|e| scrub.text(e, 80)),
+                requested_tier: a.requested_tier.clone(),
+                created_at: a.created_unix,
+            })
+            .collect();
+        if queued_lanes.len() > LANES_MAX {
+            queued_lanes.truncate(LANES_MAX);
             truncated = true;
         }
         let mut review_consents = review_controls::consents(&facts, &scrub);
@@ -475,6 +502,7 @@ impl Core {
             },
             route: facts.route.as_ref().map(|r| flow_route(r, &scrub)),
             lanes,
+            queued_lanes,
             review_consents,
             same_engine_security_high,
             findings,

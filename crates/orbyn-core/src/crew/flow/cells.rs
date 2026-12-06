@@ -25,14 +25,15 @@ fn cell(stage: FlowStage, state: FlowCellState) -> FlowCell {
     }
 }
 
-/// The lanes of the review: `(lane, round, state of that round's run)` for each lane's latest round.
-pub(super) fn latest_rounds(review: &Value) -> Vec<(String, u32, String, String)> {
+/// Active lanes of the review, excluding rounds from cancelled person-added optional lanes.
+pub(super) fn active_latest_rounds(review: &Value) -> Vec<(String, u32, String, String)> {
     review["lanes"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(|lane| {
-            let last = lane["rounds"].as_array()?.last()?;
+            let rounds = lane["rounds"].as_array()?;
+            let last = rounds.iter().rfind(|r| r["cancelled_added"] != true)?;
             Some((
                 lane["lane"].as_str()?.to_owned(),
                 u32::try_from(last["round"].as_u64()?).ok()?,
@@ -181,7 +182,7 @@ fn lanes(facts: &Facts, security: bool) -> FlowCell {
     } else {
         FlowStage::Code
     };
-    let mine: Vec<_> = latest_rounds(&facts.review)
+    let mine: Vec<_> = active_latest_rounds(&facts.review)
         .into_iter()
         .filter(|(lane, ..)| is_security(lane) == security)
         .collect();
@@ -225,7 +226,7 @@ fn finding(facts: &Facts) -> FlowCellState {
     let findings = facts.review["findings"].as_array();
     let any =
         |key: &str, value: &str| findings.is_some_and(|all| all.iter().any(|f| f[key] == value));
-    let rounds = latest_rounds(&facts.review);
+    let rounds = active_latest_rounds(&facts.review);
     if facts.review["blocked"] == true
         || blocks_in(&facts.review, false)
         || blocks_in(&facts.review, true)
@@ -310,7 +311,7 @@ pub(super) fn round(facts: &Facts) -> u32 {
     let fixed = u32::try_from(facts.fixes.len())
         .unwrap_or(u32::MAX)
         .saturating_add(1);
-    let reviewed = latest_rounds(&facts.review)
+    let reviewed = active_latest_rounds(&facts.review)
         .iter()
         .map(|(_, round, ..)| *round)
         .max()

@@ -370,6 +370,8 @@
     ["POST","/api/crew/flow/findings/{id}/dismiss","person"],
     ["POST","/api/crew/flow/runs/{id}/verify","local"],
     ["POST","/api/crew/flow/tasks/{id}/artifacts/prune","person"],
+    ["POST","/api/crew/flow/tasks/{id}/lanes","person"],
+    ["POST","/api/crew/flow/tasks/{id}/lanes/cancel","person"],
     ["POST","/api/crew/guard/targets/add","person"],
     ["POST","/api/crew/guard/targets/{id}/remove","person"],
     ["POST","/api/crew/lead/{thread_id}/close","person"],

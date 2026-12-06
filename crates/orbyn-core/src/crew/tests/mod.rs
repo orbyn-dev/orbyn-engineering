@@ -118,6 +118,7 @@ mod visual;
 #[cfg(unix)]
 mod rerun;
 mod review;
+mod review_add_lane;
 mod review_controls;
 mod review_fix;
 mod review_gates;

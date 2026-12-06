@@ -190,10 +190,26 @@ impl Core {
         let Ok(reviews) = self.store.crew_reviews_of(subject_id) else {
             return;
         };
+        let added_lanes = self.store.crew_added_lanes(subject_id).unwrap_or_default();
+        let queued_rows: Vec<crate::store::AddedLane> = added_lanes
+            .iter()
+            .filter(|a| a.state == "queued" && a.when_mode == "next_round")
+            .cloned()
+            .collect();
         let mut lanes: Vec<String> = Vec::new();
-        for review in reviews.iter().filter(|r| r.role == "review") {
+        for review in reviews.iter().filter(|r| {
+            r.role == "review"
+                && !added_lanes.iter().any(|a| {
+                    a.state == "cancelled" && a.lane_task_id.as_deref() == Some(r.task_id.as_str())
+                })
+        }) {
             if !lanes.contains(&review.lane) {
                 lanes.push(review.lane.clone());
+            }
+        }
+        for queued in &queued_rows {
+            if !lanes.contains(&queued.lane) {
+                lanes.push(queued.lane.clone());
             }
         }
         for lane in lanes {
@@ -205,21 +221,42 @@ impl Core {
                     return;
                 }
             }
-            let Ok(token) = CrewToken::new(lane) else {
+            let Ok(token) = CrewToken::new(lane.clone()) else {
                 continue;
             };
-            if let Err(error) = self
-                .start_review_run(
-                    &thread,
-                    &stamper,
-                    &subject,
-                    &token,
-                    &commit,
-                    super::lanes::Run::Lane,
-                )
+            let queued = queued_rows.iter().find(|q| q.lane == lane);
+            let options = match queued {
+                Some(q) => super::lanes::ReviewRunOptions::from_added(q),
+                None => super::lanes::ReviewRunOptions::default(),
+            };
+            match self
+                .start_review_run_with(super::lanes::ReviewRunRequest {
+                    thread: &thread,
+                    stamper: &stamper,
+                    subject: &subject,
+                    lane: &token,
+                    commit: &commit,
+                    kind: super::lanes::Run::Lane,
+                    options: &options,
+                })
                 .await
             {
-                tracing::warn!(%error, "could not run a lane again after a fix");
+                Ok(answer) => {
+                    if let Some(q) = queued
+                        && answer["routed"] == true
+                        && (answer["worker"].is_object() || answer["worker"].is_string())
+                        && let Some(lane_task_id) = answer["task"].as_str()
+                    {
+                        let _ = self.store.mark_added_lane_launched(
+                            &q.id,
+                            lane_task_id,
+                            crate::util::unix_now(),
+                        );
+                    }
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "could not run a lane again after a fix");
+                }
             }
         }
     }
