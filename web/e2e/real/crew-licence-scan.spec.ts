@@ -297,7 +297,7 @@ async function verifyTaskScreens(
     await expect(artifacts).toBeVisible();
     await expect(artifacts).toContainText(/log.*sha256:/);
   } else {
-    await expect(checkResults).toContainText("No check named an artifact.");
+    await expect(checkResults).toContainText("No artifact captured");
   }
 
   // Run page screen

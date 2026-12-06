@@ -129,6 +129,7 @@ pub const ENFORCED: &[(&str, &str)] = &[
     ("POST", "/api/crew/tasks/{id}/checks/{check}/decide"),
     ("POST", "/api/crew/tasks/{id}/retry-elsewhere"),
     ("POST", "/api/crew/tasks/{id}/reassign"),
+    ("POST", "/api/crew/flow/tasks/{id}/artifacts/prune"),
     ("POST", "/api/crew/lead/{thread_id}/close"),
     ("POST", "/api/crew/needs-you/answer"),
     // Code Mode: stopping a live script run is the person's own stop button (docs/code-mode.md).
@@ -786,6 +787,11 @@ pub const PERSON: &[(&str, &str, &str)] = &[
         "POST",
         "/api/crew/settings/engine-tiers/save",
         "Crew write behind local_only: the person assigns ACP engines to tiers",
+    ),
+    (
+        "POST",
+        "/api/crew/flow/tasks/{id}/artifacts/prune",
+        "Crew write behind local_only: the person prunes local artifact blobs of a closed task while keeping their hashes",
     ),
     (
         "POST",

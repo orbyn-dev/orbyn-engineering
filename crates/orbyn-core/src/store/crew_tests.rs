@@ -406,6 +406,7 @@ fn a_database_without_crew_tables_gets_them_in_30_to_39() {
             "crew_answer_keys",
             "crew_area_events",
             "crew_area_modes",
+            "crew_artifact_prunes",
             "crew_autopilot_events",
             "crew_autopilot_modes",
             "crew_background",

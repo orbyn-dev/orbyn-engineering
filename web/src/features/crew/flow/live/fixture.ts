@@ -34,6 +34,38 @@ export function taskArtifacts(over: Partial<FlowTaskArtifacts> = {}): FlowTaskAr
   };
 }
 
+/** The same read with a pruned artifact: the hash stays in the evidence, while the local blob was pruned. */
+export function prunedTaskArtifacts(
+  reason: "retention" | "manual" = "retention",
+  prunedAt = "2026-10-28T12:00:00Z",
+  over: Partial<FlowTaskArtifacts> = {},
+): FlowTaskArtifacts {
+  return taskArtifacts({
+    finished: true,
+    checks: [
+      {
+        id: "check-1",
+        kind: "test",
+        task: "task-redirect",
+        outcome: "pass",
+        exit_code: 0,
+        duration_ms: 4000,
+        commit: COMMIT,
+        artifacts: [
+          {
+            kind: "log",
+            name: "pnpm-test-auth.log",
+            hash: "sha256:7e1c4b94a",
+            pruned_at: prunedAt,
+            pruned_reason: reason,
+          },
+        ],
+      },
+    ],
+    ...over,
+  });
+}
+
 /** The same read answered empty: no check ran, and the task has no checkout to read a change from. */
 export function emptyTaskArtifacts(over: Partial<FlowTaskArtifacts> = {}): FlowTaskArtifacts {
   return taskArtifacts({ checks: [], diff: null, diff_absent: "no_checkout", truncated: false, ...over });

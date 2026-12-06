@@ -4,6 +4,7 @@
 //! `starts` for what a start refuses, `runs` for a task from its first turn to its end.
 
 mod accessibility;
+mod artifact_retention;
 mod audit_edges;
 mod autopilot;
 mod autopilot_areas;

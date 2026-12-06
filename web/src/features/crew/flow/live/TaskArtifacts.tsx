@@ -179,9 +179,9 @@ function ChecksCard({ checks, head, finished }: { checks: FlowCheck[]; head: str
           </ol>
         </>
       )}
-      {checks.length > 0 && !named ? <p className="fv-muted">No check named an artifact.</p> : null}
+      {checks.length > 0 && !named ? <p className="fv-muted">No artifact captured</p> : null}
       <p className="fv-muted">
-        An artifact keeps its hash only; its bytes are not served. <Planned why="Nothing records that an artifact’s bytes were pruned, so a pruned artifact and one never written look the same" />
+        An artifact keeps its hash only; its bytes are not served.
       </p>
     </section>
   );
@@ -189,10 +189,20 @@ function ChecksCard({ checks, head, finished }: { checks: FlowCheck[]; head: str
 
 /** One artifact a check named: its kind, the name its producer wrote when it wrote one, and the hash it is kept by. */
 function Artifact({ artifact }: { artifact: FlowArtifact }) {
+  const prunedTitle = artifact.pruned_at
+    ? artifact.pruned_reason
+      ? `Pruned ${artifact.pruned_at} (${artifact.pruned_reason})`
+      : `Pruned ${artifact.pruned_at}`
+    : undefined;
   return (
     <>
       <span>{artifact.name ? `${plain(artifact.kind)} · ${artifact.name}` : plain(artifact.kind)}</span>
       <code className="fv-path">{artifact.hash}</code>
+      {artifact.pruned_at ? (
+        <span className="fv-muted fv-artifact-pruned" title={prunedTitle}>
+          Pruned after 30 days (not stored on this device)
+        </span>
+      ) : null}
     </>
   );
 }

@@ -405,6 +405,11 @@ pub const GUARDS: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/crew/flow/tasks/{id}/artifacts/prune",
+        "core prune_crew_task_artifacts: Preview, valid closed task id and closed linked fix tasks only, deletes local PNG/log blobs without following symlinks and records crew_artifact_prunes + audit row; no agent tool reaches it; local only",
+    ),
+    (
+        "POST",
         "/api/crew/lead/{thread_id}/close",
         "core crew_close_lead: Preview; every non-final task the thread leads is cancelled one by one through the audited cancel with a fixed reason, ids only in the answer; one that ended meanwhile is skipped and one that could not be stopped is named and the loop goes on; the thread's own close or archive proceeds either way; no agent tool reaches it; local only",
     ),
@@ -494,6 +499,7 @@ pub fn routes(state: AppState) -> Router<AppState> {
         .merge(super::crew_escapes::writes())
         .merge(super::crew_lessons::writes())
         .merge(super::crew_skill_proposals::writes())
+        .merge(super::crew_tasks::writes())
         .route("/api/crew/tasks/{id}/rerun-checks", post(rerun_checks))
         .route("/api/crew/tasks/{id}/prove-head", post(prove_head))
         .route("/api/crew/tasks/{id}/checks", post(add_task_check))

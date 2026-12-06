@@ -186,7 +186,14 @@ impl Core {
                         self.auto_pull().await;
                     }
                 }
-                _ = cleanup_checks.tick() => self.auto_cleanup().await,
+                _ = cleanup_checks.tick() => {
+                    self.auto_cleanup().await;
+                    if let Err(error) = self.prune_closed_crew_artifacts(
+                        crate::crew::DEFAULT_ARTIFACT_RETENTION_DAYS,
+                    ) {
+                        tracing::warn!(%error, "closed crew artifact retention failed");
+                    }
+                }
             }
         }
     }

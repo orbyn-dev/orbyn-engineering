@@ -127,13 +127,14 @@ impl Core {
                 })
         };
         let kinds = self.check_kinds(&building)?;
+        let pruned = self.store.crew_pruned_artifacts(&building)?;
         let checks: Vec<wire::FlowCheck> = facts
             .build_evidence
             .iter()
             .take(CHECKS_MAX)
             .map(|row| {
                 let show_text = finished && !is_repro_or_finding(row);
-                flow_check(row, &building, &kinds, &scrub, show_text)
+                flow_check(row, &building, &kinds, &scrub, show_text, &pruned)
             })
             .collect();
         let truncated = facts.build_evidence.len() > CHECKS_MAX;
@@ -255,6 +256,7 @@ fn flow_check(
     kinds: &HashMap<String, wire::CheckKind>,
     scrub: &Scrub,
     show_text: bool,
+    pruned: &HashMap<String, (String, wire::FlowArtifactPrunedReason)>,
 ) -> wire::FlowCheck {
     let (label, proves) = if show_text {
         let (label, _) = scrub.check_text(row.command.as_str(), CHECK_TEXT_MAX);
@@ -279,13 +281,22 @@ fn flow_check(
         artifacts: row
             .artifacts
             .iter()
-            .map(|artifact| wire::FlowArtifact {
-                kind: artifact.kind,
-                name: artifact
-                    .name
-                    .as_ref()
-                    .map(|name| scrub.text(name.as_str(), NAME_MAX)),
-                hash: artifact.hash.as_str().to_owned(),
+            .map(|artifact| {
+                let (pruned_at, pruned_reason) = pruned
+                    .get(artifact.hash.as_str())
+                    .map_or((None, None), |(at, reason)| {
+                        (Some(at.clone()), Some(*reason))
+                    });
+                wire::FlowArtifact {
+                    kind: artifact.kind,
+                    name: artifact
+                        .name
+                        .as_ref()
+                        .map(|name| scrub.text(name.as_str(), NAME_MAX)),
+                    hash: artifact.hash.as_str().to_owned(),
+                    pruned_at,
+                    pruned_reason,
+                }
             })
             .collect(),
     }

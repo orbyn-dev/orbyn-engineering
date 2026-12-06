@@ -13,9 +13,11 @@ use axum::Json;
 use axum::Router;
 use axum::extract::{Path, State};
 use axum::response::IntoResponse;
-use axum::routing::get;
+use axum::routing::{get, post};
+use orbyn_contracts as wire;
 use orbyn_core::CoreError;
 use orbyn_core::crew::Page;
+use serde_json::json;
 
 use crate::http::{ApiResult, AppState, QueryMap};
 
@@ -36,6 +38,13 @@ pub fn routes() -> Router<AppState> {
         .route("/api/crew/flow/tasks/{id}/run", get(run))
         .route("/api/crew/tasks/{id}/ledger", get(task_ledger))
         .route("/api/crew/tasks/{id}/samples", get(task_samples))
+}
+
+pub fn writes() -> Router<AppState> {
+    Router::new().route(
+        "/api/crew/flow/tasks/{id}/artifacts/prune",
+        post(prune_task_artifacts),
+    )
 }
 
 pub(super) fn number(query: &QueryMap, name: &str) -> Result<Option<u32>, CoreError> {
@@ -100,6 +109,19 @@ async fn task_gates(
     Path(id): Path<String>,
 ) -> ApiResult<impl IntoResponse> {
     Ok(Json(state.core.crew_flow_task_gates(&id).await?))
+}
+
+/// Prunes local artifact blobs for a closed task (and any closed linked fix tasks) while keeping their hashes.
+async fn prune_task_artifacts(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<impl IntoResponse> {
+    let pruned = state.core.prune_crew_task_artifacts(
+        &id,
+        wire::FlowArtifactPrunedReason::Manual,
+        "person",
+    )?;
+    Ok(Json(json!({ "pruned": pruned })))
 }
 
 /// `lane` (required): the lane's own name, as the task zoom shows it.
