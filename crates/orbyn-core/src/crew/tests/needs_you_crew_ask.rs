@@ -430,7 +430,17 @@ async fn older_unanswered_crew_ask_does_not_mask_manual_check_or_undecided_check
     );
 
     // 2. Task asks a crew_ask question, then enters `needs_person` with UNDECIDED_CHECKS.
-    let undecided_id = started_hanging(&w, "Undecided checks after question.").await;
+    let (u_ans, u_start_err) = w
+        .start(
+            brief(json!({
+                "outcome": "Undecided checks after question.",
+                "files": [{ "path": "docs/**", "mode": "write" }],
+            })),
+            key(),
+        )
+        .await;
+    assert!(!u_start_err, "{u_ans}");
+    let undecided_id = u_ans["task"].as_str().unwrap().to_owned();
     let u_token = bind(&w.core, &w.worker(&undecided_id), "run-undecided");
     let (uq, uerr) = w
         .call(

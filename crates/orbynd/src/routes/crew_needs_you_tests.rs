@@ -248,6 +248,10 @@ async fn needs_you_answer_requires_person_key_local_only_preview_and_delivers_an
         .unwrap();
     app.core
         .store
+        .move_crew_task(&task_id, "routed", None)
+        .unwrap();
+    app.core
+        .store
         .move_crew_task(&task_id, "running", None)
         .unwrap();
     let task = app.core.store.crew_task(&task_id).unwrap().unwrap();
