@@ -360,3 +360,32 @@ async fn another_projects_thread_is_not_found() {
     assert_eq!((status, answer["code"].as_str()), (404, Some("not_found")));
     assert!(app.audit().is_empty());
 }
+
+#[tokio::test]
+async fn ack_grants_and_seen_revision_are_validated_at_the_http_boundary() {
+    let app = serve("grants-wire", true, false, Some(PERSON_KEY)).await;
+    let project = app.project("repo", true);
+
+    // An unknown grant code is refused at deserialization before touching core.
+    let mut bad_grant = body(&project);
+    bad_grant["ack_grants"] = json!(["not_a_grant"]);
+    let (status, answer) = app.start(&bad_grant).await;
+    assert_eq!(
+        (status, answer["code"].as_str()),
+        (400, Some("invalid_input")),
+        "{answer}"
+    );
+
+    // Valid seen_revision and ack_grants deserialize cleanly and reach core (which lacks a routed engine here).
+    let mut valid = body(&project);
+    valid["profile"] = json!("builtin:careful");
+    valid["seen_revision"] = json!(1);
+    valid["ack_grants"] = json!(["full_access"]);
+    let (status, answer) = app.start(&valid).await;
+    assert_eq!(
+        (status, answer["code"].as_str()),
+        (502, Some("engine_unavailable")),
+        "{answer}"
+    );
+    assert!(app.audit().is_empty());
+}

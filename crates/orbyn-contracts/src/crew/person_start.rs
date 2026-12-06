@@ -25,6 +25,14 @@ pub struct CrewTaskFromBrief {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub profile: Option<String>,
+    /// The grant codes the person saw. Only a grant-raising profile needs them.
+    #[serde(default)]
+    #[ts(optional, as = "Option<Vec<crate::ProfileGrant>>")]
+    pub ack_grants: Vec<crate::ProfileGrant>,
+    /// When present and stale, `409 revision_conflict` and nothing is started.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub seen_revision: Option<u32>,
 }
 }
 

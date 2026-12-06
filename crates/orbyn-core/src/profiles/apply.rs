@@ -180,19 +180,24 @@ impl Core {
         })
     }
 
-    /// Applies the profile a person selected when starting a crew from a brief to the new crew. The start carries no grant codes,
-    /// so a profile that raises permissions is refused with `confirm_required` before the task is stored. The router still picks
-    /// the worker's engine: a crew keeps no engine or permission mode of its own, so only the Autopilot mode and the recorded
-    /// application change.
+    /// Applies the profile a person selected when starting a crew from a brief to the new crew. Checks `seen_revision` and
+    /// `ack_grants` before checking the machine (including project `disabled_engines`), so a stale revision answers
+    /// `409 revision_conflict` and an unacknowledged grant-raising profile answers `409 confirm_required` before anything is stored.
+    /// The router still picks the worker's engine: a crew keeps no engine or permission mode of its own, so only the Autopilot mode
+    /// and the recorded application change.
     pub(crate) async fn apply_crew_profile_at_start(
         &self,
         crew_id: &str,
+        project_id: &str,
         profile_id: &str,
+        seen_revision: Option<u32>,
+        ack_grants: &[ProfileGrant],
     ) -> Result<()> {
         let profile = self.profile_row(profile_id)?;
-        let grants = check_grants(&profile, &[])?;
+        check_seen(&profile, seen_revision)?;
+        let grants = check_grants(&profile, ack_grants)?;
         let machine = self
-            .profile_machine(profile.settings.engine.as_slice(), true)
+            .profile_machine_in(profile.settings.engine.as_slice(), true, Some(project_id))
             .await?;
         self.apply_crew_with(crew_id, &profile, grants, &machine)
             .map(|_| ())
