@@ -320,12 +320,37 @@ for (const one of CASES) {
     }) => {
       test.setTimeout(180_000);
       await page.setViewportSize(WINDOW);
-      const answered = await service.api<{ dismissed: boolean }>(
-        "POST",
-        "/api/crew/needs-you/dismiss",
-        { kind: "tripwire_stop", id: task },
+
+      await page.goto(`${service.page}#/crew/inbox`);
+      const rows = page
+        .getByRole("list", { name: "Needs you" })
+        .getByRole("listitem");
+      await expect(rows).toHaveCount(1, { timeout: PAGE_READY });
+      const dismissRequest = page.waitForRequest(
+        (req) =>
+          req.method() === "POST" &&
+          new URL(req.url()).pathname === "/api/crew/needs-you/dismiss",
       );
-      expect(answered.dismissed).toBe(true);
+      const dismissResponse = page.waitForResponse(
+        (res) =>
+          res.request().method() === "POST" &&
+          new URL(res.url()).pathname === "/api/crew/needs-you/dismiss",
+      );
+      await rows.first().getByRole("button", { name: /^Dismiss/ }).click();
+      const req = await dismissRequest;
+      const res = await dismissResponse;
+      expect(req.postDataJSON()).toEqual({ kind: "tripwire_stop", id: task });
+      expect(res.status()).toBe(200);
+      expect(await res.json()).toEqual({ dismissed: true });
+      expect(
+        await page.evaluate(() =>
+          window.localStorage.getItem("orbyn.needsyou.dismissedStops"),
+        ),
+      ).toBeNull();
+      await expect(
+        page.getByText("Nothing needs you", { exact: true }),
+      ).toBeVisible({ timeout: PAGE_READY });
+      await expect(crewCount(page)).toHaveCount(0);
       expect((await needsYou()).items).toEqual([]);
 
       expect((await review()).waiting_elsewhere ?? []).toEqual([]);
@@ -344,12 +369,25 @@ for (const one of CASES) {
       ).toContainText("Nothing waits for you.", { timeout: PAGE_READY });
 
       await page.goto(`${service.page}#/crew/board`);
-      const rail = page.getByRole("region", { name: /^Stopped/ });
-      await rail.getByRole("button", { name: /^Stopped/ }).click();
+      await expect(
+        page.getByText(
+          "Nothing waits for you. The Inbox, the Review queue and the sidebar say the same.",
+        ),
+      ).toBeVisible({ timeout: PAGE_READY });
+      const rail = page.getByRole("region", { name: /^Stopped · Cancelled/ });
+      await rail.getByRole("button", { name: /^Stopped · Cancelled/ }).click();
       await expect(rail.locator(`[data-task="${task}"]`)).toContainText(
         one.words,
         { timeout: PAGE_READY },
       );
+
+      expect((await flowMap(crew)).idle).toBe(true);
+      await page.goto(`${service.page}#/crew/map`);
+      await expect(page.getByTestId("map-summary")).toHaveText(
+        "1 worker · 0 working · 0 need you · Idle",
+        { timeout: PAGE_READY },
+      );
+      await expect(page.locator(".mp-idle")).toHaveCount(1);
     });
 
     /** #2704: the Inbox row and the sidebar's count are the field's, so the service's dismissal clears them with the rest. */
