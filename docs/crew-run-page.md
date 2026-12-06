@@ -7,9 +7,9 @@ device; nothing is uploaded; the signed proof and its verify step stay Planned.
 
 | Piece | Where | Behaviour |
 | --- | --- | --- |
-| Static page and PR comment | `web/src/features/crew/runpage/runExport.ts` | Pure functions from one `FlowTaskDetail` and, when the service answers it, the task's `FlowRunPage`. HTML: one inline style, a `default-src 'none'` policy, no script, no link, no remote resource, every value escaped. Markdown: every punctuation mark, mention, issue reference, link and HTML escaped, at most 4000 characters, findings cut with an "and N more" line. |
+| Static page and PR comment | `web/src/features/crew/runpage/runExport.ts` | Pure functions from one `FlowTaskDetail` and, when the service answers them, the task's `FlowRunPage` and `FlowTaskArtifacts` (for the local diff summary). HTML: one inline style, a `default-src 'none'` policy, no script, no link, no remote resource, every value escaped. Markdown: every punctuation mark, mention, issue reference, link and HTML escaped, at most 4000 characters, findings cut with an "and N more" line. |
 | Redaction | `cleanText` in the same file | Control and bidi characters, key-shaped words, `key=value` pairs and any path on the person's machine are hidden before escaping; each text is capped. The run read's prompt, check command, proves line, branch and commit pass it again after the service's own redaction. |
-| Run view | `runpage/RunPage.tsx` | Opened from the Flow task zoom ("Run page"). It reads `GET /api/crew/flow/tasks/{id}/run` through `useRunPage`; a 404 (an older service, or no run read) keeps today's Flow-based Planned marks, and any other failure shows the existing error with Retry beside the Flow page rather than losing it. When the read answers it fills the prompt (with the hidden and truncated notes), each check's outcome, exit code, duration, command and proves, the not-verified lines, the commit and the pull request number, branch and commit. A check's command and proves say "Withheld until the run finishes." until the task is final, never a blank or a made-up value. Save as file is a Blob and an anchor (object URL revoked after 1 s) with the "Download started" toast. Copy PR comment writes the Markdown once and shows a clipboard failure. One click, one action; neither action requests anything. |
+| Run view | `runpage/RunPage.tsx` | Opened from the Flow task zoom ("Run page"). It reads `GET /api/crew/flow/tasks/{id}/run` through `useRunPage` and `GET /api/crew/flow/tasks/{id}/artifacts` through `useTaskArtifacts`; a 404 (an older service, or no run/artifacts read) keeps today's Flow-based Planned marks and marks `Diff` unavailable without error, and any other run read failure shows the existing error with Retry beside the Flow page rather than losing it. When the reads answer they fill the prompt (with the hidden and truncated notes), the worker's plan, each check's outcome, exit code, duration, command and proves, the not-verified lines, the commit and pull request number, branch and commit, and the local diff summary for export. A check's command and proves say "Withheld until the run finishes." until the task is final, never a blank or a made-up value. Save as file is a Blob and an anchor (object URL revoked after 1 s) with the "Download started" toast. Copy PR comment writes the Markdown once and shows a clipboard failure. One click, one action; neither action requests anything. |
 | Run tab on a pull request | `pulls/detail/PullDetail.tsx`, `runpage/link.ts` | Drawn when the service's run link read names the Crew task whose run published this pull request (`GET /api/crew/flow/run-link`, `Core::crew_run_link`), and shown as `RunTab`. No link is no tab: a `404` (no Crew task made it, or a service older than the read), Crew Preview off, and any other failure all leave the tab out rather than draw an empty one, and the pull request page's own read is never affected. The client asks nothing while Preview is off, where every Crew route is absent and the browser logs the 404 (`useCrewFlag`). No match by branch or title. |
 | The Crew run marker | `pulls/list/RunMark.tsx`, `pulls/model/usePullRuns.ts`, `pulls/detail/useRunTab.tsx` | Drawn from the same run link read, one pull request at a time: the marker leads the list row's metadata line and sits between the detail page's title and its sub line, as `pr-row-actions-hover`, `pr-detail-cards` and every other pull request frame draw it. The pull requests the read names are asked for once the rows are known, so a row it does not name keeps no marker rather than an empty one: a `404`, another device's ledger and a failed read all draw none. Crew Preview off asks no Crew route. The marker is a button, and the frame's tooltip is what it does: "Made by a crew. Opens its run page." Pressing it opens the run page of that run: in the detail page it selects the Run tab, and on a row it opens the pull request with the Run tab already selected, which the address names (`?run=1`) so the intent survives the shell's remount, and the promise holds without a screen of its own. The row's metadata line sits outside the title button, so the marker is a control of its own rather than a button inside a button; a tab asked for by name waits for the run link read and falls back to the Summary once that answer names no run or the read fails, the same as a tab nobody asked for. Every other way in still opens the page on the Summary. |
 | The checks' order | `runPageModel` in `runExport.ts` | Frame `runpage-failed`: a check that failed or errored leads, then the rest in the read's own order, so a failed run never makes a reader scroll past a passing check to find the one that stopped it. A skipped check is neither a pass nor a break, the same rule the core's Flow cells use. The page, the saved file and the PR comment all draw that order. |
@@ -23,10 +23,13 @@ service's 30) that reveals the rest in the same list and becomes "Show fewer ste
 "No plan was reported." The saved HTML page, the Markdown PR comment and the section chooser (`PublishDialog`, frames
 `runpage-publish-menu` and `runpage-publish-preview`) carry `Plan`: enabled and on by default when the run has steps,
 showing the step count in Preview, and disabled with "No plan was reported." (and listed under Not included) when none were
-reported.
+reported. `PublishDialog` and the exports also carry `Diff`: fed from `GET /api/crew/flow/tasks/{id}/artifacts` (`diff`),
+enabled and on by default when the task's checkout has changed files (showing the file count in Preview and the sanitized
+file list and line counts in HTML and Markdown exports), and disabled with the reason when the diff is empty or unavailable
+(no checkout, no base commit, unreadable, or absent).
 
 Planned and shown as such (`post-beta`): signed proof, Verify (frame `runpage-verify`), opening the page from another device
-(frame `runpage-other-device`), Share a link, and Diff in the section chooser.
+(frame `runpage-other-device`), and Share a link.
 
 ## The read (built)
 
@@ -69,9 +72,10 @@ running check's text is not drawn as final. A final task's empty string becomes 
 | Pull request's current head | not in this read: the read starts no process and asks no forge. The web takes it from the pull request page's own detail read (`head_sha`) | one hash | Built (web) |
 
 Rules: reads only, behind Crew Preview like every Crew route; the core redacts, the web never trusts it (it cleans again).
-`web/e2e/real/run-page.spec.ts` exercises reading real `plan` steps from `GET /api/crew/flow/tasks/{id}/run` and toggling
-`Plan` in the save-or-copy chooser and preview against a real `orbynd` (fake Claude worker on macOS); the remaining Run page
-flows (stale proof, pull request Run tab, host save dialog) are covered by component and unit tests against fixtures and the mock.
+`web/e2e/real/run-page.spec.ts` exercises reading real `plan` steps from `GET /api/crew/flow/tasks/{id}/run` and a real
+`diff` from `GET /api/crew/flow/tasks/{id}/artifacts` and toggling `Plan` and `Diff` in the save-or-copy chooser and preview
+against a real `orbynd` (fake Claude worker on macOS); the remaining Run page flows (stale proof, pull request Run tab, host
+save dialog) are covered by component and unit tests against fixtures and the mock.
 
 ## The run link (built)
 
@@ -137,6 +141,7 @@ have.
   pins the published commit).
 - The section chooser (`PublishDialog`, frames `runpage-publish-menu` and `runpage-publish-preview`) is built for Result
   (locked on), Plan (enabled when `plan` steps exist, disabled with "No plan was reported." otherwise), Route, Checks, Findings,
-  Prompt (off by default; disabled when no prompt was saved) and Secrets hidden (locked on). No read carries the route's own
-  per-task table (which engine did what, and why), so Route still shows the single summary line; `Diff` (which lives in
-  Changes, not on the run page) and `Share a link` remain marked `Planned` (`post-beta`).
+  Diff (enabled when `artifacts.diff` has changed files, disabled with the absent/empty reason otherwise), Prompt (off by default;
+  disabled when no prompt was saved) and Secrets hidden (locked on). No read carries the route's own per-task table (which
+  engine did what, and why), so Route still shows the single summary line; hosted `Share a link`, `Signed proof`, `Verify` and
+  cross-device opening remain marked `Planned` (`post-beta`).
