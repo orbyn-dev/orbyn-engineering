@@ -121,7 +121,12 @@
 .page-sub .fam-chip {
   margin-top: 6px;
 }
+.fam-line > svg {
+  flex: none;
+}
 .fam-line a {
+  flex: 0 1 auto;
+  min-width: 0;
   max-width: 28ch;
   overflow: hidden;
   color: inherit;
