@@ -1071,3 +1071,173 @@ async fn detail_names_the_platform_whose_tool_is_missing_and_keeps_the_other() {
     assert_eq!(detail["id"], "android:Pixel_8", "{detail}");
     assert_eq!(detail["state"], "booted", "{detail}");
 }
+
+async fn post_shutdown(service: &Service, id: &str, key: Option<&str>) -> (u16, Value) {
+    let mut request = service.post(&format!("/api/devices/{id}/shutdown"));
+    if let Some(key) = key {
+        request = request.header("x-orbyn-person", key);
+    }
+    let response = request.send().await.unwrap();
+    let status = response.status().as_u16();
+    (status, response.json().await.unwrap_or(Value::Null))
+}
+
+async fn shutdown_audit_rows(service: &Service) -> Vec<Value> {
+    service
+        .json("/api/audit?limit=100")
+        .await
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| row["action"] == "devices.shutdown")
+        .cloned()
+        .collect()
+}
+
+#[tokio::test]
+async fn shutdown_needs_the_person_and_a_refused_call_starts_no_tool() {
+    let dir = TempDir::new();
+    let service = service(&dir);
+    for (id, key) in [
+        ("ios:UDID-1", None),
+        ("ios:UDID-1", Some("not-the-key")),
+        ("android:Pixel_8", None),
+    ] {
+        let (status, answer) = post_shutdown(&service, id, key).await;
+        assert_eq!(status, 403, "{id}: {answer}");
+        assert_eq!(answer["code"], "person_required", "{id}: {answer}");
+        assert_eq!(
+            answer["message"],
+            "This action needs the person at the desktop app."
+        );
+    }
+    assert!(
+        calls(&dir).is_empty(),
+        "a refused shutdown started a device tool: {}",
+        calls(&dir)
+    );
+    assert!(shutdown_audit_rows(&service).await.is_empty());
+
+    let shell_less_dir = TempDir::new();
+    let shell_less = service_with(&shell_less_dir, false);
+    let (status, answer) = post_shutdown(&shell_less, "ios:UDID-1", None).await;
+    assert_eq!(status, 403, "{answer}");
+    assert_eq!(answer["code"], "desktop_required", "{answer}");
+    assert_eq!(
+        answer["message"],
+        "This action is only available in the desktop app."
+    );
+    assert!(calls(&shell_less_dir).is_empty());
+}
+
+#[tokio::test]
+async fn shutdown_stops_an_ios_simulator_and_an_android_emulator_with_audit_rows() {
+    let dir = TempDir::new();
+    let service = service(&dir);
+    let key = service.person_key.as_deref().unwrap();
+
+    let (status, ios) = post_shutdown(&service, "ios:UDID-1", Some(key)).await;
+    assert_eq!(status, 200, "{ios}");
+    assert_eq!(ios["id"], "ios:UDID-1");
+    assert_eq!(ios["platform"], "ios");
+    assert_eq!(ios["state"], "shutdown");
+    assert!(ios.get("device").is_none(), "{ios}");
+    assert!(calls(&dir).contains(r#""args":["simctl","shutdown","UDID-1"]"#));
+    assert_eq!(
+        service.json("/api/devices/ios:UDID-1").await["state"],
+        "shutdown"
+    );
+
+    let (status, android) = post_shutdown(&service, "android:Pixel_8", Some(key)).await;
+    assert_eq!(status, 200, "{android}");
+    assert_eq!(android["id"], "android:Pixel_8");
+    assert_eq!(android["platform"], "android");
+    assert_eq!(android["state"], "shutdown");
+    assert!(android.get("device").is_none(), "{android}");
+    assert!(calls(&dir).contains(r#""args":["-s","emulator-5554","emu","kill"]"#));
+    assert_eq!(
+        service.json("/api/devices/android:Pixel_8").await["state"],
+        "shutdown"
+    );
+
+    let rows = shutdown_audit_rows(&service).await;
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    let ios_row = rows
+        .iter()
+        .find(|row| row["target"] == "ios:UDID-1")
+        .expect("iOS shutdown audit row");
+    assert_eq!(
+        ios_row["detail"],
+        json!({ "device": "ios:UDID-1", "platform": "ios", "outcome": "done" })
+    );
+    let android_row = rows
+        .iter()
+        .find(|row| row["target"] == "android:Pixel_8")
+        .expect("Android shutdown audit row");
+    assert_eq!(
+        android_row["detail"],
+        json!({ "device": "android:Pixel_8", "platform": "android", "outcome": "done" })
+    );
+}
+
+#[tokio::test]
+async fn shutdown_refuses_an_already_shutdown_or_unknown_device_without_running_a_tool() {
+    let dir = TempDir::new();
+    let service = service(&dir);
+    let key = service.person_key.as_deref().unwrap();
+
+    for id in ["ios:UDID-2", "android:Tablet"] {
+        let (status, answer) = post_shutdown(&service, id, Some(key)).await;
+        assert_eq!(status, 409, "{id}: {answer}");
+        assert_eq!(answer["code"], "device_not_booted", "{id}: {answer}");
+        assert_eq!(answer["message"], "Start the device first.");
+    }
+    let rows = shutdown_audit_rows(&service).await;
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert!(rows.iter().all(|row| row["detail"]["outcome"] == "refused"));
+
+    for id in ["ios:NOPE", "android:Nope", "pixel", "android:"] {
+        let (status, answer) = post_shutdown(&service, id, Some(key)).await;
+        assert_eq!(status, 404, "{id}: {answer}");
+        assert_eq!(answer["code"], "device_not_found", "{id}: {answer}");
+        assert_eq!(answer["message"], "That device is no longer there.");
+    }
+    assert_eq!(shutdown_audit_rows(&service).await.len(), 2);
+
+    let log = calls(&dir);
+    assert!(!log.contains(r#""shutdown""#), "{log}");
+    assert!(!log.contains(r#""kill""#), "{log}");
+}
+
+#[tokio::test]
+async fn shutdown_refuses_when_the_platforms_tool_is_missing_and_keeps_the_other() {
+    let no_xcrun_dir = TempDir::new();
+    let no_xcrun = service_without_tool(&no_xcrun_dir, "xcrun");
+    let key = no_xcrun.person_key.as_deref().unwrap();
+
+    let (status, answer) = post_shutdown(&no_xcrun, "ios:UDID-1", Some(key)).await;
+    assert_eq!(status, 409, "{answer}");
+    assert_eq!(answer["code"], "tool_missing", "{answer}");
+    assert_eq!(
+        answer["message"],
+        "Xcode was not found. Install Xcode, then try again."
+    );
+    let (status, android) = post_shutdown(&no_xcrun, "android:Pixel_8", Some(key)).await;
+    assert_eq!(status, 200, "{android}");
+    assert_eq!(android["state"], "shutdown");
+
+    let no_adb_dir = TempDir::new();
+    let no_adb = service_without_tool(&no_adb_dir, "adb");
+    let key = no_adb.person_key.as_deref().unwrap();
+
+    let (status, answer) = post_shutdown(&no_adb, "android:Pixel_8", Some(key)).await;
+    assert_eq!(status, 409, "{answer}");
+    assert_eq!(answer["code"], "tool_missing", "{answer}");
+    assert_eq!(
+        answer["message"],
+        "Android tools were not found. Install Android platform-tools and the emulator."
+    );
+    let (status, ios) = post_shutdown(&no_adb, "ios:UDID-1", Some(key)).await;
+    assert_eq!(status, 200, "{ios}");
+    assert_eq!(ios["state"], "shutdown");
+}

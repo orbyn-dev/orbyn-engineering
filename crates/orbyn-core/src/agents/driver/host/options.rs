@@ -111,6 +111,7 @@ pub fn pi(spec: &RunSpec, program: &str, args: &[String]) -> Result<Value> {
     options.insert("piPath".into(), json!(program));
     // The host checks them (it refuses `--mode`, `--session` and the rest it owns) and adds them last.
     if !args.is_empty() {
+        crate::agents::engines::pi_args::check(args)?;
         options.insert("args".into(), json!(args));
     }
     if let Some(model) = &spec.model {

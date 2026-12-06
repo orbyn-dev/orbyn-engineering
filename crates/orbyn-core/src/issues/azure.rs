@@ -18,7 +18,7 @@ pub(crate) use self::edit::state_category;
 use self::edit::{html_body, state_of};
 use super::frame::cut;
 use super::host::{tracker_origin_override, validate_host};
-use super::query::{AssigneeFilter, IssueQuery, StateFilter};
+use super::query::{AssigneeFilter, IssueQuery, IssueSort, StateFilter};
 use super::{IssueEdit, IssueSource, MAX_SCOPE_BYTES, NewIssue, ScopeList};
 use crate::error::{CoreError, Result};
 use async_trait::async_trait;
@@ -62,7 +62,13 @@ const MAX_ASSIGNEE: usize = 320;
 /// The closed `System.State` names, and the open ones for the record: an unknown state is open.
 const CLOSED_STATES: [&str; 5] = ["Closed", "Done", "Resolved", "Removed", "Completed"];
 const HEAD: &str = "SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @project AND [System.WorkItemType] <> 'Test Case'";
-const ORDER: &str = " ORDER BY [System.ChangedDate] DESC";
+/// The WIQL ordering for each `sort` value, newest first.
+const fn order(sort: IssueSort) -> &'static str {
+    match sort {
+        IssueSort::Updated => " ORDER BY [System.ChangedDate] DESC",
+        IssueSort::Created => " ORDER BY [System.CreatedDate] DESC",
+    }
+}
 /// The only fields a listing asks for: exactly what `summary` maps, so a large description is never read.
 const LIST_FIELDS: &str = "System.Id,System.Title,System.State,System.CreatedBy,System.AssignedTo,System.CreatedDate,System.ChangedDate,System.Tags,Microsoft.VSTS.Common.ClosedDate";
 
@@ -496,7 +502,7 @@ fn wiql(query: &IssueQuery) -> Result<String> {
             ));
         }
     }
-    Ok(format!("{HEAD}{state}{rest}{ORDER}"))
+    Ok(format!("{HEAD}{state}{rest}{}", order(query.sort)))
 }
 
 fn clip(text: &str, max_chars: usize) -> String {
