@@ -19,20 +19,25 @@ const PLAN_ROWS: u32 = 4;
 const AREA_MAX: usize = 300;
 
 fn valid_area(area: &str) -> Result<()> {
-    let segments: Vec<&str> = area.split('/').collect();
     let fine = !area.is_empty()
         && area.len() <= AREA_MAX
         && !area.chars().any(char::is_control)
         && !area.contains('\\')
-        && segments.len() <= 2
-        && segments
-            .iter()
-            .all(|s| !s.is_empty() && *s != "." && *s != "..");
+        && area.split('/').count() <= 2
+        && area
+            .split('/')
+            .all(|s| !s.is_empty() && s != "." && s != "..");
     if fine {
         Ok(())
     } else {
         Err(CoreError::Invalid("that area is not valid".into()))
     }
+}
+
+struct ProjectMergesProvenance {
+    merges: Vec<crate::store::MergeRecord>,
+    hunks: Vec<Vec<crate::store::StoredHunk>>,
+    began: BTreeMap<String, i64>,
 }
 
 fn sampling_wire(sampling: Sampling) -> wire::CapacitySampling {
@@ -132,14 +137,7 @@ impl Core {
         })
     }
 
-    fn load_merges_with_provenance(
-        &self,
-        project_id: &str,
-    ) -> Result<(
-        Vec<crate::store::MergeRecord>,
-        Vec<Vec<crate::store::StoredHunk>>,
-        BTreeMap<String, i64>,
-    )> {
+    fn load_merges_with_provenance(&self, project_id: &str) -> Result<ProjectMergesProvenance> {
         self.store.project(project_id)?;
         let merges = self.store.crew_merges_of_project(project_id)?;
         let mut hunks = Vec::with_capacity(merges.len());
@@ -152,7 +150,11 @@ impl Core {
                 began.insert(merge.repo.clone(), at);
             }
         }
-        Ok((merges, hunks, began))
+        Ok(ProjectMergesProvenance {
+            merges,
+            hunks,
+            began,
+        })
     }
 
     /// The project's review coverage since `since` (unix seconds, 0 for all). Merge-level review only.
@@ -162,13 +164,14 @@ impl Core {
         since: i64,
     ) -> Result<wire::ReviewCoverage> {
         self.crew_preview_only()?;
-        let (merges, hunks, began) = self.load_merges_with_provenance(project_id)?;
-        let items: Vec<_> = merges
+        let loaded = self.load_merges_with_provenance(project_id)?;
+        let items: Vec<_> = loaded
+            .merges
             .iter()
-            .zip(&hunks)
+            .zip(&loaded.hunks)
             .map(|(merge, hunks)| MergeProvenance { merge, hunks })
             .collect();
-        let map = coverage(&items, &began, since);
+        let map = coverage(&items, &loaded.began, since);
         Ok(wire::ReviewCoverage {
             project: project_id.to_owned(),
             began_unix: map.began_unix,
@@ -216,13 +219,14 @@ impl Core {
         if since < 0 {
             return Err(CoreError::Invalid("since is unix seconds".into()));
         }
-        let (merges, hunks, began) = self.load_merges_with_provenance(project_id)?;
-        let items: Vec<_> = merges
+        let loaded = self.load_merges_with_provenance(project_id)?;
+        let items: Vec<_> = loaded
+            .merges
             .iter()
-            .zip(&hunks)
+            .zip(&loaded.hunks)
             .map(|(merge, hunks)| MergeProvenance { merge, hunks })
             .collect();
-        let detail = area_coverage_files(&items, &began, area, since);
+        let detail = area_coverage_files(&items, &loaded.began, area, since);
         Ok(wire::AreaCoverageDetail {
             project_id: project_id.to_owned(),
             area: area.to_owned(),

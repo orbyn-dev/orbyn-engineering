@@ -259,8 +259,7 @@ async fn area_coverage_validates_inputs_and_returns_per_file_breakdown() {
     );
 
     waiting(&w, 1).await;
-    let mut merge = w.core.store.crew_merges_of_project(&p).unwrap().remove(0);
-    merge.areas = vec!["src/w0".into()];
+    let merge = w.core.store.crew_merges_of_project(&p).unwrap().remove(0);
     w.core
         .store
         .record_crew_hunks(

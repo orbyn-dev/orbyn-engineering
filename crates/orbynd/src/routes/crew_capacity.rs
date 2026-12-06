@@ -44,7 +44,7 @@ fn area_query(query: &QueryMap) -> Result<String, CoreError> {
 }
 
 fn since_query(query: &QueryMap) -> Result<i64, CoreError> {
-    query
+    Ok(query
         .0
         .get("since")
         .map(|text| {
@@ -53,8 +53,8 @@ fn since_query(query: &QueryMap) -> Result<i64, CoreError> {
                 .filter(|n| *n >= 0)
                 .ok_or_else(|| CoreError::Invalid("since is unix seconds".into()))
         })
-        .transpose()
-        .map(|v| v.unwrap_or(0))
+        .transpose()?
+        .unwrap_or(0))
 }
 
 async fn capacity(State(state): State<AppState>, query: QueryMap) -> ApiResult<impl IntoResponse> {
