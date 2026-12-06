@@ -464,6 +464,16 @@ impl Devices {
         }
         .ok_or_else(|| tool_missing(device.platform))?;
 
+        if matches!(input, DeviceActionInput::PowerOff { .. }) {
+            self.shutdown_listed(&device, tool_id, exit).await?;
+            let device = self.read_back(reference, &device, true).await?;
+            return Ok(DeviceActionOutput {
+                ok: true,
+                device,
+                image: None,
+            });
+        }
+
         if matches!(
             input,
             DeviceActionInput::Screenshot { .. } | DeviceActionInput::Frame { .. }
@@ -522,13 +532,7 @@ impl Devices {
             exit,
         )
         .await?;
-        let device = self
-            .read_back(
-                reference,
-                &device,
-                matches!(input, DeviceActionInput::PowerOff { .. }),
-            )
-            .await?;
+        let device = self.read_back(reference, &device, false).await?;
         Ok(DeviceActionOutput {
             ok: true,
             device,

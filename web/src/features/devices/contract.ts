@@ -18,9 +18,8 @@ export type { ToolControl } from "../../generated/ToolControl";
 
 export type Platform = "android" | "ios";
 /**
- * The service answers `booted`, `shutdown`, `booting` and `frozen` (with `unresponsive_secs`); `crashed` is in its
- * contract (with `exit_code` and `ended_secs_ago`) but not sent yet. `booting` has no label here until its frame is
- * built, so it reads as Unknown; a word the service adds later is shown as Unknown.
+ * The service answers `booted`, `shutdown`, `booting`, `frozen` (with `unresponsive_secs`), and `crashed` (with
+ * `exit_code` and `ended_secs_ago`). A word the service adds later is shown as Unknown.
  */
 export type DeviceState = "shutdown" | "booted" | "booting" | "frozen" | "crashed";
 /** The device's current orientation in the contract's order. Only when the device is booted and the tool reports it. */
