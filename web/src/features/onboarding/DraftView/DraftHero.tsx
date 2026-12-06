@@ -1,7 +1,7 @@
 import { ChevronDown } from "lucide-react";
 import type { Project } from "../../../api/types";
 import { SkillsNotice } from "../SkillsNotice";
-import { SUGGESTIONS } from "./suggestions";
+import { StarterPrompts } from "../../../product/ui/StarterPrompts";
 
 /** Hero heading, project picker trigger, skills notice, and starter prompt suggestions. */
 export function DraftHero({
@@ -64,16 +64,7 @@ export function DraftHero({
         )}
       </p>
       <SkillsNotice />
-      {(project || pending) && !prompt && !naming ? (
-        <div className="draft-suggestions" role="group" aria-label="Suggestions">
-          {SUGGESTIONS.map(({ icon: Icon, label, text }) => (
-            <button key={label} type="button" onClick={() => onSuggestion(text)}>
-              <Icon size={14} aria-hidden />
-              {label}
-            </button>
-          ))}
-        </div>
-      ) : null}
+      {(project || pending) && !prompt && !naming ? <StarterPrompts onSelect={onSuggestion} /> : null}
     </div>
   );
 }

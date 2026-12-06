@@ -43,6 +43,7 @@ import {
   useState,
   type ClipboardEvent,
   type KeyboardEvent,
+  type RefObject,
 } from "react";
 import { api } from "../api";
 import type { EngineStatus, Thread } from "../../../api/types";
@@ -85,6 +86,7 @@ export function Composer({
   onSendFailed,
   showContext,
   side = false,
+  fieldRef,
 }: {
   thread: Thread;
   engine: EngineStatus | null;
@@ -95,13 +97,15 @@ export function Composer({
   showContext: boolean;
   /** This composer belongs to a side chat in the panel. */
   side?: boolean;
+  fieldRef?: RefObject<HTMLTextAreaElement | null>;
 }) {
   const draft = useUi((state) => state.drafts[thread.id] ?? "");
   const setDraft = useUi((state) => state.setDraft);
   const addPrompt = useThreadLogs((state) => state.addPrompt);
   const refreshThread = useWorkspace((state) => state.refreshThread);
   const layout = useLayoutWidth();
-  const field = useRef<HTMLTextAreaElement>(null);
+  const ownField = useRef<HTMLTextAreaElement>(null);
+  const field = fieldRef ?? ownField;
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [caret, setCaret] = useState(0);

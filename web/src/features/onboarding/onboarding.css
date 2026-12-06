@@ -414,30 +414,6 @@ input.welcome-radio:checked {
   min-height: 24px;
   font-size: var(--text-small);
 }
-.draft-suggestions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 8px;
-  margin-top: 6px;
-}
-.draft-suggestions button {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  height: 32px;
-  padding: 0 12px;
-  border: 0;
-  border-radius: var(--radius-lg);
-  background: var(--color-chip);
-  color: var(--color-textSoft);
-  font-size: var(--text-nav);
-  cursor: pointer;
-}
-.draft-suggestions button:hover {
-  background: var(--color-selected);
-  color: var(--color-text);
-}
 .draft-naming {
   margin: 6px 0 0;
   color: var(--color-muted);
