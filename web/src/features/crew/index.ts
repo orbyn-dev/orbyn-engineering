@@ -17,6 +17,7 @@ export { ProofFromCrewCard } from "./runpage/ProofFromCrewCard";
 export { runLinkClient, setRunLinkClient, type RunLink, type RunLinkClient } from "./runpage/link";
 export { crewStartDiskLow, crewStartOutcome, diskLowOf, diskSentence, floorText, freeText, isCrewStartTool, NO_WORKER_RAN, type DiskLow } from "./tool";
 export { CrewToolBlock } from "./thread/CrewToolBlock";
+export { CrewSummaryCard } from "./thread/CrewSummaryCard";
 // Skill proposals and the skills added from lessons (KC9): the words the Skills page draws and the read it makes.
 export {
   ADDED_EMPTY_LINE,
