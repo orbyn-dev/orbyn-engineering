@@ -240,11 +240,11 @@ the gap Crew fills. openbot is non-commercial: no code or text from it, only the
 - **Lead**: an ordinary thread on whatever engine the person picks. It gets the Crew tools. It writes briefs and
   reviews results. It does no routing maths.
 - **Router** (Rust, no model): picks the engine for each brief. The decision and its reasons are stored and shown.
-- **Workers**: threads on the chosen engines. A writing worker's own worktree is built and off by default (#436): behind
-  `CoreConfig::crew_writer_worktrees` it gets a checkout of its own, and with the flag off, which is how it ships, the
-  worker runs in the lead's checkout (see "Isolation"). Depth is 1: workers cannot start workers.
+- **Workers**: threads on the chosen engines. With `CoreConfig::crew_writer_worktrees` on by default (#436), a
+  writing worker gets a checkout of its own; read-only workers and correction reviews run in the lead's checkout
+  (see "Isolation"). Depth is 1: workers cannot start workers.
 - **Crew bus** (Rust): owns runs, messages and the shared board.
-- **Verifier** (Rust): runs the answer-key checks in the worker's checkout (the lead's, until worker worktrees are switched on).
+- **Verifier** (Rust): runs the answer-key checks in the worker's checkout (its own worktree for a writer, or the lead's checkout when shared).
 
 **Models and effort per role.** These come from the repository's harness (`harness.py resolve`: library defaults, then
 the owner's file, then the repository's `.orbyn/harness.json`). Effort is medium for every role and never higher.
@@ -497,7 +497,7 @@ Guards, all enforced in code:
 
 **Isolation**
 
-- **Built, off by default (#436):** a writing worker gets a checkout of its own, `<repo>-wt/crew-<member>` beside the
+- **Writer worktrees (#436, on by default):** a writing worker gets a checkout of its own, `<repo>-wt/crew-<member>` beside the
   clone on branch `crew-<member>`, made before its thread and removed when that start fails. A failed start removes only
   the checkout it made, and keeps even that one while its worker cannot be confirmed stopped; a checkout that already
   existed is never removed, so the member keeps what it held. It is one folder per crew member, reused across that
@@ -508,12 +508,11 @@ Guards, all enforced in code:
   member instead of blocking every retry, but only while that record says Orbyn made it and the folder is still this
   clone's checkout. Any other folder there is kept and the start refuses until a person moves or removes it, so a
   person's folder is never deleted for Orbyn's convenience, and a checkout git lists on another branch is never taken for
-  a worker's. It is switched on by `CoreConfig::crew_writer_worktrees`, which ships `false` until the rest of #436 is
-  built: the worker's process group, and its stop, when its turn ends. A start records the key's protected files and the
-  checkout's index flags from the checkout its worker's checks read — its own when it has one, the lead's otherwise — so
-  the verifier judges the worker in that checkout instead of refusing a record taken from another directory. Read-only
-  workers share the lead's checkout either way.
-- **Today, with the flag off:** workers run in the lead's checkout. There is no merge gate for a single worker, and diff checks see the lead's uncommitted changes too.
+  a worker's. It is controlled by `CoreConfig::crew_writer_worktrees` (`true` by default; when turned off, workers run in
+  the lead's checkout, where diff checks see the lead's uncommitted changes too). A start records the key's protected
+  files and the checkout's index flags from the checkout its worker's checks read — its own when it has one, the lead's
+  otherwise — so the verifier judges the worker in that checkout instead of refusing a record taken from another
+  directory. Read-only workers and correction reviews share the lead's checkout either way.
 - The brief's file lease prevents two writers on the same files, and a worker's file-change tool outside it is refused
   at the gate with the lease's own words, before the write; the verifier's `file_scope` is no longer what catches it. On
   macOS the worker's process also cannot write a tracked file outside the brief's write files, whatever tool it uses

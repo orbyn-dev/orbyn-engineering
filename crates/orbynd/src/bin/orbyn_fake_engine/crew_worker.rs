@@ -3,7 +3,7 @@
 //! The core writes the worker's prompt around the brief, so a JSON directive cannot reach
 //! it; this directive is plain text inside the brief's `outcome`. It runs only in that
 //! prompt, never in a lead's `[mcp-call:crew_start]` arguments that carry the same brief.
-//! The worker writes the file in `ORBYN_FAKE_CHECKOUT`, commits it with the trailer line
+//! The worker writes the file in its current checkout (or `ORBYN_FAKE_CHECKOUT`), commits it with the trailer line
 //! the prompt asks for, calls `crew_report` with the new commit, and answers with the
 //! tool's own reply. Without the directive every engine turn behaves as it did.
 //!
@@ -72,9 +72,21 @@ struct Turn {
     round: u32,
 }
 
+/// Strips the core's leading `<orbyn_context>...</orbyn_context>` wrapper so retry matching sees
+/// the follow-up prompt itself.
+fn strip_context(prompt: &str) -> &str {
+    let trimmed = prompt.trim_start();
+    if trimmed.starts_with("<orbyn_context>")
+        && let Some((_, rest)) = trimmed.split_once("</orbyn_context>")
+    {
+        return rest;
+    }
+    trimmed
+}
+
 /// Whether `prompt` is one of the core's follow-up prompts to a worker after a failed check.
 fn is_retry(prompt: &str) -> bool {
-    let prompt = prompt.trim_start();
+    let prompt = strip_context(prompt).trim_start();
     RETRY_PROMPTS.iter().any(|words| prompt.starts_with(words))
 }
 
@@ -203,6 +215,11 @@ pub(crate) fn run(prompt: &str, mcp_url: Option<&str>) -> Option<String> {
 }
 
 fn checkout() -> String {
+    if let Ok(cwd) = std::env::current_dir()
+        && cwd.join(".git").exists()
+    {
+        return cwd.to_string_lossy().into_owned();
+    }
     std::env::var("ORBYN_FAKE_CHECKOUT").expect("a crew worker directive needs ORBYN_FAKE_CHECKOUT")
 }
 
@@ -448,12 +465,18 @@ mod tests {
     fn a_retry_is_the_core_prompt_itself_never_text_a_lead_quotes() {
         for words in RETRY_PROMPTS {
             assert!(is_retry(&format!("{words}\n\nwhy it failed")));
+            assert!(is_retry(&format!(
+                "<orbyn_context>\nCheckout: /tmp/wt\n</orbyn_context>\n\n{words}\n\nwhy it failed"
+            )));
         }
         let lead = format!(
             "[mcp-call:crew_start]{{\"brief\":{{\"outcome\":\"{}\"}}}}[/mcp-call]",
             RETRY_PROMPTS[0]
         );
         assert!(!is_retry(&lead));
+        assert!(!is_retry(&format!(
+            "<orbyn_context>\nCheckout: /tmp/repo\n</orbyn_context>\n\n{lead}"
+        )));
     }
 
     #[test]
