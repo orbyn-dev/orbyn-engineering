@@ -28,6 +28,8 @@ pub const STATE_CHANGING: &[(&str, &str)] = &[
     ("POST", "/api/crew/autopilot/review/{id}/comment"),
     // A read in a POST (the comment is in the body): marked so an agent cannot ask it, and local only.
     ("POST", "/api/crew/autopilot/review/{id}/comment-preview"),
+    // Verification of a run's signed proof: read-only check in a POST, marked so an agent cannot call it and local only.
+    ("POST", "/api/crew/flow/runs/{id}/verify"),
     ("POST", "/api/crew/autopilot/review/{id}/revert"),
     ("POST", "/api/crew/approvals/{id}/approve-once"),
     ("POST", "/api/crew/approvals/{id}/deny"),

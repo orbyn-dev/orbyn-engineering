@@ -25,6 +25,7 @@ import type { FlowLaneDetail } from "../src/generated/FlowLaneDetail.ts";
 import type { FlowLaneRule } from "../src/generated/FlowLaneRule.ts";
 import type { FlowRunLink } from "../src/generated/FlowRunLink.ts";
 import type { FlowRunPage } from "../src/generated/FlowRunPage.ts";
+import type { FlowRunVerifyResult } from "../src/generated/FlowRunVerifyResult.ts";
 import type { FlowStage } from "../src/generated/FlowStage.ts";
 import type { FlowTaskArtifacts } from "../src/generated/FlowTaskArtifacts.ts";
 import type { FlowTaskArtifactDiff } from "../src/generated/FlowTaskArtifactDiff.ts";
@@ -316,7 +317,19 @@ const invalid = (message: string): MockResponse => ({ status: 422, body: { code:
 
 /** The answer for a Flow read, or null when the route is not one of these (or Crew is off) and the other Crew mocks answer. */
 export function flowMock(scenario: string, method: string, path: string, query: URLSearchParams): MockResponse | null {
-  if (method !== "GET" || !path.startsWith("/api/crew/flow/") || !(scenario === "crew" || scenario.startsWith("crew-"))) return null;
+  if (!path.startsWith("/api/crew/flow/") || !(scenario === "crew" || scenario.startsWith("crew-"))) return null;
+  if (method === "POST") {
+    const verifyId = /^\/api\/crew\/flow\/runs\/([^/]+)\/verify$/.exec(path)?.[1];
+    if (!verifyId) return null;
+    const all = scenario === "crew-flow-many" ? many() : scenario === "crew-flow-empty" ? [] : samples();
+    const found = [...all, ...many()].find((one) => one.row.id === decodeURIComponent(verifyId));
+    if (!found) return missing("task");
+    const body: FlowRunVerifyResult = found.run?.finished
+      ? { status: "verified", signed_at: found.row.updated_at }
+      : { status: "unsigned", signed_at: null };
+    return { status: 200, body };
+  }
+  if (method !== "GET") return null;
   const truncated = scenario === "crew-flow-truncated";
   const all = scenario === "crew-flow-many" ? many() : scenario === "crew-flow-empty" ? [] : samples();
   if (scenario.startsWith("crew-review-")) {

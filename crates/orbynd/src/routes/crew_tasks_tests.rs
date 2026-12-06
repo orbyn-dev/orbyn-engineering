@@ -68,6 +68,19 @@ impl Served {
         let text = response.text().await.unwrap();
         (status, serde_json::from_str(&text).unwrap_or(Value::Null))
     }
+
+    pub(super) async fn post(&self, path: &str) -> (u16, Value) {
+        let url = format!("http://127.0.0.1:{}{path}", self.port);
+        let response = reqwest::Client::new()
+            .post(url)
+            .bearer_auth("token")
+            .send()
+            .await
+            .unwrap();
+        let status = response.status().as_u16();
+        let text = response.text().await.unwrap();
+        (status, serde_json::from_str(&text).unwrap_or(Value::Null))
+    }
 }
 
 impl Drop for Served {
@@ -779,4 +792,140 @@ async fn the_artifacts_diff_and_gates_routes_answer_valid_requests_and_withhold_
             .await;
         assert_eq!(missing_status, 404, "{suffix}");
     }
+}
+
+#[tokio::test]
+async fn verify_run_endpoint_checks_gate_auth_remote_and_proof_states() {
+    // Flag off: 404.
+    let off = serve("verify-off", false, false).await;
+    let (status, _) = off.post("/api/crew/flow/runs/sha256:abc/verify").await;
+    assert_eq!(status, 404);
+
+    // Remote viewer: 403 local_only.
+    let remote = serve("verify-remote", true, true).await;
+    let (status, body) = remote.post("/api/crew/flow/runs/sha256:abc/verify").await;
+    assert_eq!((status, body["code"].as_str()), (403, Some("local_only")));
+
+    // Local Preview on: unknown task -> 404, unsigned seeded task -> 200 unsigned.
+    let app = serve("verify-local", true, false).await;
+    let (status, _) = app.post("/api/crew/flow/runs/sha256:abc/verify").await;
+    assert_eq!(status, 404);
+
+    let (task, key_text) = seed_task(&app.core, "verify-local");
+    let (status, body) = app
+        .post(&format!("/api/crew/flow/runs/{task}/verify"))
+        .await;
+    assert_eq!(status, 200);
+    assert_eq!(body["status"], "unsigned");
+    assert!(body.get("signed_at").is_none_or(Value::is_null));
+
+    // A signed final result verifies as verified with signed_at; tampering returns mismatch.
+    let task_row = app.core.store.crew_task(&task).unwrap().unwrap();
+    let mut evidence = json!({
+        "v": 0, "type": "evidence", "id": "",
+        "crew_id": task_row.crew_id.clone(),
+        "author": { "role": "core", "engine": "orbyn" },
+        "created_at": "2026-11-12T10:04:59Z",
+        "run_id": task_row.run_id.clone(),
+        "check": "chk-run",
+        "command": key_text,
+        "outcome": "pass",
+        "exit_code": 0,
+        "duration_ms": 5,
+        "commit": "a".repeat(40),
+        "log_hash": format!("sha256:{}", "b".repeat(64)),
+        "excerpt": "",
+        "artifacts": [],
+        "proves": "It runs.",
+        "does_not_prove": "Anything else."
+    });
+    evidence["id"] = json!(object_id(&evidence).unwrap());
+    let evidence_id = evidence["id"].as_str().unwrap().to_owned();
+    app.core
+        .store
+        .add_crew_object(&task, &CrewObject::parse(&evidence).unwrap())
+        .unwrap();
+
+    let stamper = Stamper {
+        crew_id: wire::CrewId::new("crew-1").unwrap(),
+        engine: wire::CrewToken::new("core").unwrap(),
+        member: wire::CrewMember::new("worker-1").unwrap(),
+        now: wire::CrewTimestamp::new("2026-11-12T10:05:00Z").unwrap(),
+    };
+    let mut result = wire::CrewResult {
+        v: 0,
+        id: wire::CrewHash::new(format!("sha256:{}", "0".repeat(64))).unwrap(),
+        crew_id: stamper.crew_id,
+        author: wire::CrewAuthor {
+            role: wire::CrewRole::Core,
+            engine: stamper.engine,
+            member: None,
+        },
+        created_at: stamper.now,
+        run_id: wire::CrewId::new(task_row.run_id.clone()).unwrap(),
+        brief: wire::CrewHash::new(task.clone()).unwrap(),
+        state: wire::ResultState::Passed,
+        r#final: true,
+        stop_reason: None,
+        summary: "Passed.".into(),
+        branch: None,
+        commit: None,
+        checks: vec![wire::ResultCheck {
+            check: wire::CrewId::new("chk-run").unwrap(),
+            evidence: wire::CrewHash::new(evidence_id.clone()).unwrap(),
+            outcome: wire::CheckOutcome::Pass,
+        }],
+        not_verified: Vec::new(),
+        attempts: 1,
+        usage: wire::ResultUsage {
+            turns: Some(1),
+            minutes: Some(1),
+            tokens_in: None,
+            tokens_out: None,
+            cost_micros: None,
+        },
+        route: None,
+        report: None,
+    };
+    result.id = CrewObject::Result(result.clone()).computed_id().unwrap();
+    app.core
+        .store
+        .add_crew_object(&task, &CrewObject::Result(result.clone()))
+        .unwrap();
+    app.core
+        .store
+        .move_crew_task(&task, "routed", None)
+        .unwrap();
+    app.core
+        .store
+        .move_crew_task(&task, "running", None)
+        .unwrap();
+    app.core
+        .store
+        .move_crew_task(&task, "verifying", None)
+        .unwrap();
+    let passed_row = app
+        .core
+        .store
+        .pass_crew_task(&task, &[evidence_id])
+        .unwrap();
+    app.core
+        .sign_run_proof_for_test(&passed_row, &result)
+        .unwrap();
+
+    let (status, body) = app
+        .post(&format!("/api/crew/flow/runs/{task}/verify"))
+        .await;
+    assert_eq!(status, 200);
+    assert_eq!(body["status"], "verified");
+    assert!(body["signed_at"].as_str().is_some_and(|at| !at.is_empty()));
+
+    let mut sig = app.core.store.crew_run_signature(&task).unwrap().unwrap();
+    sig.digest = format!("sha256:{}", "a".repeat(64));
+    app.core.store.record_crew_run_signature(&sig).unwrap();
+    let (status, body) = app
+        .post(&format!("/api/crew/flow/runs/{task}/verify"))
+        .await;
+    assert_eq!(status, 200);
+    assert_eq!(body["status"], "mismatch");
 }

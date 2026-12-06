@@ -240,6 +240,11 @@ pub const GUARDS: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/crew/flow/runs/{id}/verify",
+        "core crew_flow_run_verify: Preview, no body; read-only check of the task's stored Ed25519 run proof signature and object hashes on this device; answers verified with signed timestamp, mismatch or unsigned; local only",
+    ),
+    (
+        "POST",
         "/api/crew/tasks/{id}/rerun-checks",
         "core crew_rerun_checks: the person's re-run of the key's checks only; the task must be passed, or stopped for a benign reason after its checks ran live (a safety stop is refused), with a key and a checkout, no live verification, no open worker run, no other re-run on the device and a 10 second gap per task (409 task_busy); the intent audit row before any command, every command screened by the always-denied list and the blast-radius guard (a refused check is not run), bounded in time, the outcome row after with counts only; no Evidence or Gate is stored; the answer has counts and the ids of refused checks, never a command, output or claim, and no state changes; optional reason 1 to 200 characters, redacted; no agent tool reaches it; local only",
     ),
@@ -472,6 +477,10 @@ pub fn routes(state: AppState) -> Router<AppState> {
         .merge(super::crew_skill_proposals::writes())
         .route("/api/crew/tasks/{id}/rerun-checks", post(rerun_checks))
         .route("/api/crew/tasks/{id}/prove-head", post(prove_head))
+        .route(
+            "/api/crew/flow/runs/{id}/verify",
+            post(super::crew_tasks::verify_run),
+        )
         .route(
             "/api/crew/tasks/{id}/checks/{check}/decide",
             post(decide_manual_check),

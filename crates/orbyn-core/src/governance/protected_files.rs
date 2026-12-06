@@ -9,6 +9,8 @@ use crate::governance::approvals::resolve_existing;
 
 /// The local API's service token file.
 const SERVICE_FILE: &str = "service.json";
+/// This device's Crew run-proof signing key.
+const CREW_SIGNING_KEY: &str = "crew-signing.key";
 const ACCOUNT_PREFIX: &str = "account-";
 const ACCOUNT_SUFFIXES: [&str; 2] = [".store", ".sealed"];
 
@@ -43,6 +45,7 @@ fn same_path(left: &Path, right: &Path) -> bool {
 fn protected_name(name: &str) -> bool {
     let name = folded(name);
     name == SERVICE_FILE
+        || name == CREW_SIGNING_KEY
         || (name.starts_with(ACCOUNT_PREFIX)
             && ACCOUNT_SUFFIXES.iter().any(|suffix| name.ends_with(suffix)))
 }
@@ -196,6 +199,7 @@ mod tests {
             "account-snapshot-default.sealed",
             "account-other.store",
             "account-other.sealed",
+            "crew-signing.key",
             "service.json",
         ] {
             assert!(is_protected(&data, &data.join(name)), "{name}");
@@ -217,6 +221,7 @@ mod tests {
             &data.join("ACCOUNT-KEYS-DEFAULT.STORE")
         ));
         assert!(is_protected(&data, &data.join("SERVICE.JSON")));
+        assert!(is_protected(&data, &data.join("CREW-SIGNING.KEY")));
         assert!(names_protected(
             &data,
             &format!("cat {}/ACCOUNT-KEYS-DEFAULT.STORE", data.to_string_lossy())
@@ -255,6 +260,7 @@ mod tests {
         for name in [
             "account-keys-default.store",
             "account-snapshot-default.sealed",
+            "crew-signing.key",
             "service.json",
         ] {
             assert!(

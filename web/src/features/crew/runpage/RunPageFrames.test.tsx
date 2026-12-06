@@ -44,7 +44,7 @@ it("runpage: a crew's Run page draws the header, the actions, the brief, the che
   expect(screen.getByRole("button", { name: "Copy PR comment" })).toBeEnabled();
   // The sections, in the order the page draws them, with the signed proof last.
   expect([...container.querySelectorAll(".rp-sec > h3")].map((heading) => heading.textContent)).toEqual([
-    "Brief", "Checks", "Not verified", "Commit and pull request", "Findings", "Gates", "Merge", "Signed proof Planned",
+    "Brief", "Checks", "Not verified", "Commit and pull request", "Findings", "Gates", "Merge", "Signed proof",
   ]);
   expect(screen.getByRole("heading", { name: "Prompt" })).toBeVisible();
   expect(screen.getByText("Return people to the page they came from. Add tests.")).toBeVisible();
@@ -52,11 +52,9 @@ it("runpage: a crew's Run page draws the header, the actions, the brief, the che
   expect(screen.getByText("The mobile app’s redirect: no check covers it.")).toBeVisible();
   expect(screen.getByText("#142")).toBeVisible();
   expect(screen.getByText("crew/task-redirect")).toBeVisible();
-  // The signed proof is Planned and says so; nothing in it is an example value.
-  expect(screen.getByText("Signing the result and verifying it are not in the beta. This page is a snapshot of this device’s records.")).toBeVisible();
-  expect(screen.getByRole("button", { name: /Verify/ })).toBeDisabled();
-  expect(screen.getByTitle("Signing the result is not in the beta")).toHaveTextContent("Planned");
-  expect(screen.getByTitle("The page is built from this device's records")).toHaveTextContent("Planned");
+  // The signed proof section offers Verify and carries no example value.
+  expect(screen.getByText("This page is a snapshot of this device’s records.")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Verify" })).toBeEnabled();
   expect(container.textContent).not.toMatch(/7F3A|crew-result/);
 });
 
@@ -155,7 +153,7 @@ it("runpage-static: the saved page is one static page that says it is a snapshot
   for (const line of ["3 of 3 passed", "pnpm lint", "pnpm test:e2e --project=macos", "exit 0", "1 min 48 s", "Proves: Login returns to the page people came from.", "commit a41c9e2",
     "next accepts //host as a path", "auth/redirect.ts:18", "Confirmed", "Fixed", "The mobile app’s redirect: no check covers it."]) expect(text).toContain(line);
   // The proof is Planned and made up nowhere: the page names it, with no key, statement or example value.
-  expect(text).toContain("Still Planned, so not on this page: Pull request URL and head (stale proof); Signed proof and verify. Only confirmed findings block; model reviews are advisory.");
+  expect(text).toContain("Still Planned, so not on this page: Pull request URL and head (stale proof). Only confirmed findings block; model reviews are advisory.");
   expect(text).not.toMatch(/7F3A|crew-result|orbyn verify/);
 });
 
@@ -173,7 +171,7 @@ it("runpage-narrow: renders the single-column Run page with Save as file and Cop
     expect(screen.getByText("Workers run as you, with your machine’s permissions.")).toBeVisible();
     expect(screen.getByText("Return people to the page they came from. Add tests.")).toBeVisible();
     expect(screen.getByText("3 of 3 passed")).toBeVisible();
-    expect(screen.getByText("Signing the result and verifying it are not in the beta. This page is a snapshot of this device’s records.")).toBeVisible();
+    expect(screen.getByText("This page is a snapshot of this device’s records.")).toBeVisible();
     expect(screen.getByText("next accepts //host as a path")).toBeVisible();
     expect(screen.getByText("Only confirmed findings block. Model reviews are advisory.")).toBeVisible();
     expect(screen.queryByRole("button", { name: "More sections" })).toBeNull();

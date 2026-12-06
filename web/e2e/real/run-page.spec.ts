@@ -117,6 +117,8 @@ test("the Run page reads real plan steps and diff and toggles Plan and Diff in t
   await expect(diffCheckbox).toBeEnabled();
   await expect(diffCheckbox).toBeChecked();
 
+  await expect(dialog.getByRole("checkbox", { name: "Share a link" })).toBeDisabled();
+  await expect(dialog.getByRole("checkbox", { name: "Share a link" })).toHaveAttribute("title", "Requires a hosted share link");
   await dialog.getByRole("button", { name: "Preview what is saved or copied" }).click();
   const preview = page.getByRole("dialog", { name: "Preview: what is saved or copied" });
   await expect(preview.getByRole("cell", { name: "Plan, 1 step" })).toBeVisible();
@@ -129,6 +131,8 @@ test("the Run page reads real plan steps and diff and toggles Plan and Diff in t
   await preview.getByRole("button", { name: "Back" }).click();
   await dialog.getByRole("checkbox", { name: "Plan" }).uncheck();
   await dialog.getByRole("checkbox", { name: "Diff" }).uncheck();
+  await expect(dialog.getByRole("checkbox", { name: "Share a link" })).toBeDisabled();
+  await expect(dialog.getByRole("checkbox", { name: "Share a link" })).toHaveAttribute("title", "Requires a hosted share link");
   await dialog.getByRole("button", { name: "Preview what is saved or copied" }).click();
   await expect(preview.getByRole("cell", { name: /^Plan/ })).toHaveCount(0);
   await expect(preview.getByRole("cell", { name: /^Diff/ })).toHaveCount(0);
@@ -138,4 +142,7 @@ test("the Run page reads real plan steps and diff and toggles Plan and Diff in t
 
   await preview.getByRole("button", { name: "Copy PR comment" }).click();
   await expect(region.getByRole("status")).toContainText("Copied to the clipboard");
+
+  await region.getByRole("button", { name: "Verify" }).click();
+  await expect(region.getByText(/^Verified · signed at /)).toBeVisible();
 });

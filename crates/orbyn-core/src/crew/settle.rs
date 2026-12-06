@@ -169,6 +169,11 @@ impl Core {
         self.store
             .add_crew_object(&task.id, &CrewObject::Result(result.clone()))
             .map_err(internal)?;
+        if result.r#final
+            && let Err(error) = self.sign_run_proof(task, &result)
+        {
+            tracing::warn!(%error, task = %task.id, "could not sign a crew task's final run proof");
+        }
         Ok(result)
     }
 

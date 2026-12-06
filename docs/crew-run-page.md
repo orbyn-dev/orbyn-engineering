@@ -1,7 +1,9 @@
 # Crew Run page (W11): what is built and what the reads still miss
 
 Frames: `runpage-*` in `orbyn-designs/artifacts/engineer-designs.html`. Beta ruling: the page is generated on the person's
-device; nothing is uploaded; the signed proof and its verify step stay Planned.
+device; nothing is uploaded. Signed proof verification (`Verify`), read-only opening of saved snapshots when the live
+task is absent (`runpage-other-device`), and the disabled `Share a link` tooltip (`Requires a hosted share link`) are
+delivered; hosted `Share a link` itself stays `Planned` (`post-beta`).
 
 ## Built (web only)
 
@@ -16,6 +18,8 @@ device; nothing is uploaded; the signed proof and its verify step stay Planned.
 | The stale proof | `runpage/stale.ts`, `runpage/RunPage.tsx`, `pulls/detail/PullDetail.tsx` | Frame `runpage-stale`. The Run tab passes the pull request page's own current head (`head_sha` of its detail read) to the page; the run read carries the head the run published (`pull.head`). When both are hashes and neither is a prefix of the other, the page shows "This pull request has new commits since this run. The proof covers a41c9e2; the pull request is now at e7d03bb. The checks below are from the earlier commit." (short heads, seven characters), the checks' summary reads "Passed on a41c9e2" (or "Did not pass on …" for a failed run) in place of the count, and each check carries a "Stale" label. Equal heads, a missing head on either side or text that is not a hash show nothing, and a pull request whose publish recorded neither the address nor the head keeps today's Planned line. The page also shows the address (`pull.url`) and the published head as plain text, never a link. "Run the checks again" is the person's own proof on the new head (`POST /api/crew/tasks/{id}/prove-head`, no body, Crew Preview): it asks first, checks the pull request's current head out in an isolated checkout, runs the task's checks there and stores the result keyed to that head. The run read (`GET .../run`, still no process and no forge read) carries the stored `pull.proof` (head, `passed` or `failed`, time and the checks); the page compares the proof's head with the pull request's current head, and when they are the same commit (full or short) the banner clears, the checks read "Passed on e7d03bb" with the proof's checks and no "Stale" label. A proof that did not pass says so and keeps the button; a proof on an earlier head clears nothing for a newer one. States: running ("Running the checks on the pull request's latest commit. This can take up to 30 minutes."), passed, did not pass, no check could be run, and the service's own words for a refusal. Off when the task did not pass, while a re-run or live check is running, or from another device. |
 | The saved-on-device line | `runPageMarkdown` in `runExport.ts`, `runpage/RunPage.tsx` | Frame `runpage-publish-menu`: once a file was saved, Copy PR comment ends with "Run page saved on this device", and never a path (a path would carry the person's name and folders into the pull request). Before a save the line is not there, and the saved file itself never carries it. |
 | The 400 ms shape | `runpage/shape.tsx` | Frame `runpage-loading`: the tab opens at once and no page is drawn for the first 400 ms, so a quick read draws the page and never flashes a skeleton. Past that the page's own shape is drawn: the header, the line that does not change ("On this device. Nothing is uploaded."), four placeholder sections and the signed proof card saying "Checking…". No value, count or copy the page has not read is drawn, and no control it cannot answer. Both of the page's reads hold that shape, the task and its run read, so a quick task read beside a slow run read draws the shape rather than "No check result yet." over records it has not read. |
+| Signed proof and Verify | `flow/run_verify.rs`, `store/crew_run_signatures.rs`, `runpage/SignedProof.tsx`, `runpage/RunPage.tsx` | Frame `runpage-verify`: when a work task ends with a final `CrewResult`, the core signs a canonical SHA-256 digest of the task's brief, final result, commit and cited evidence ids with this device's Ed25519 key (`<data_dir>/crew-signing.key`, protected from workers) and stores the signature in `crew_run_signatures` (migration 106). Pressing `Verify` calls `POST /api/crew/flow/runs/{id}/verify` (Local, behind `local_only` and Crew Preview; read-only, never blocks reading the page) and shows green `"Verified · signed at {time}"` when the signature and every content-addressed object hash match, red `"Proof does not match"` when any signature or hash fails, or muted `"Not signed on this device"` when no local signature exists or the signing key belongs to another device. |
+| Opening a saved snapshot on another device | `runpage/RunTab.tsx`, `runpage/RunPage.tsx` | Frame `runpage-other-device`: when a saved snapshot is opened with no `task_id` or when the live task is absent (`404`) on this device, `RunPage` and `RunTab` render the read-only saved snapshot without showing an error alert, show the muted banner `"Opened from a saved file · live task not on this device"`, and disable live-task actions (`Verify`, `Run the checks again`) with `"Live task not on this device"`. |
 
 Plan (frame `runpage-plan-long`): the Brief section's Plan shows the first eight steps of the worker's own plan, each with
 its engine and state, and, for a plan of nine or more steps, one button "Show all N steps" (N the real count, at most the
@@ -28,8 +32,7 @@ enabled and on by default when the task's checkout has changed files (showing th
 file list and line counts in HTML and Markdown exports), and disabled with the reason when the diff is empty or unavailable
 (no checkout, no base commit, unreadable, or absent).
 
-Planned and shown as such (`post-beta`): signed proof, Verify (frame `runpage-verify`), opening the page from another device
-(frame `runpage-other-device`), and Share a link.
+Planned and shown as such (`post-beta`): hosted `Share a link` (disabled with tooltip `"Requires a hosted share link"` when no hosted share link is configured).
 
 ## The read (built)
 
@@ -143,5 +146,5 @@ have.
   (locked on), Plan (enabled when `plan` steps exist, disabled with "No plan was reported." otherwise), Route, Checks, Findings,
   Diff (enabled when `artifacts.diff` has changed files, disabled with the absent/empty reason otherwise), Prompt (off by default;
   disabled when no prompt was saved) and Secrets hidden (locked on). No read carries the route's own per-task table (which
-  engine did what, and why), so Route still shows the single summary line; hosted `Share a link`, `Signed proof`, `Verify` and
-  cross-device opening remain marked `Planned` (`post-beta`).
+  engine did what, and why), so Route still shows the single summary line; hosted `Share a link` remains disabled with tooltip
+  `"Requires a hosted share link"` and marked `Planned` (`post-beta`) when no hosted share link is configured.
