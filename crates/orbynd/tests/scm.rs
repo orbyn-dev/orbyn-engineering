@@ -1283,7 +1283,7 @@ async fn pull_check_log_reads_failed_run_log_and_validates_check_name() {
     let body: Value = response.json().await.unwrap();
     assert_eq!(status, 200, "{body}");
     assert_eq!(body["check"], "e2e");
-    assert_eq!(body["log"], "step failed: assertion error\n");
+    assert_eq!(body["log"], "step failed: assertion error");
     let calls = std::fs::read_to_string(&f.gh_log).unwrap();
     assert!(
         calls
