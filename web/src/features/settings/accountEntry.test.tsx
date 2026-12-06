@@ -10,10 +10,20 @@ beforeEach(() => {
 });
 
 describe("the Account category in Settings", () => {
-  it("is not in the list while the gate is off", async () => {
+  it("settings-account-gate-off: hides Account from the Settings list while accounts are off and shows General with no disabled item", async () => {
     render(<SettingsPage section={null} onClose={() => undefined} />);
-    expect(await screen.findByRole("link", { name: "General" })).toBeVisible();
+    const general = await screen.findByRole("link", { name: "General" });
+    expect(general).toBeVisible();
+    expect(general).toHaveAttribute("aria-current", "page");
     expect(screen.queryByRole("link", { name: "Account" })).toBeNull();
+    expect(screen.queryByText("Account")).toBeNull();
+    expect(screen.getByText("Applies to this computer")).toBeVisible();
+    expect(await screen.findByText("Quit confirmation")).toBeVisible();
+    expect(screen.getByText("New threads start in")).toBeVisible();
+    expect(screen.getByText("Thread notifications")).toBeVisible();
+    expect(screen.getByText("In-app notifications")).toBeVisible();
+    expect(screen.queryByText("Open at launch")).toBeNull();
+    expect(screen.queryByText("Send anonymous crash reports")).toBeNull();
   });
 
   it("goes to General when the address names Account and the gate is off", async () => {
