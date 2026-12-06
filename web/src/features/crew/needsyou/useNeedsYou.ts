@@ -8,7 +8,7 @@ import { crewApi } from "../autopilot/approvals/api";
 import { useHeldCommands, type HoldControl } from "../autopilot/approvals/held";
 import type { AutopilotAreaRow } from "../../../generated/AutopilotAreaRow";
 import type { AutopilotAreas } from "../../../generated/AutopilotAreas";
-import { autonomyItems, backgroundItems, couldNotStartItems, couldNotStopItems, heldItems, mainItems, manualCheckItems, mergeGateItems, mergeWaitItems, questionItems, rank, secondEngineItems, terminalAttentionItems, tripwireItems, watchItems, workerStoppedTwiceItems } from "./assemble";
+import { autonomyItems, backgroundItems, couldNotStartItems, couldNotStopItems, heldItems, lowDiskNeedsItems, mainItems, manualCheckItems, mergeGateItems, mergeWaitItems, questionItems, rank, secondEngineItems, terminalAttentionItems, tripwireItems, watchItems, workerStoppedTwiceItems } from "./assemble";
 import { useSecondEngineNotices } from "./secondEngines";
 import { needsApi } from "./api";
 import type { NeedsItem } from "./model";
@@ -134,12 +134,14 @@ export function useNeedsYou(project: string | null): NeedsState {
   const areaRows = areas.data?.rows;
   const items = useMemo(() => {
     const now = Date.now();
+    const refusedCardIds = new Set((refused.data ?? []).map((card) => card.id));
     return rank([
       ...heldItems(heldRows, now),
       // A trip wire stop is a row of the field; the stops ledger only words it, and is not needed for the row to be there.
       ...(shared.data ? tripwireItems(shared.data.stops, stops.data?.recent, { inARow: stops.data?.in_a_row_limit ?? 0, inARun: stops.data?.in_a_run_limit ?? 0 }) : []),
       ...(shared.data ? workerStoppedTwiceItems(shared.data.twice).filter((one) => !dismissed.has(dismissKey(one.id))) : []),
       ...(refused.data ? couldNotStartItems(refused.data).filter((one) => !dismissed.has(dismissKey(one.id))) : []),
+      ...(shared.data ? lowDiskNeedsItems(shared.data.couldNotStart).filter((one) => !refusedCardIds.has(one.ref) && (!one.dismissible || !dismissed.has(dismissKey(one.id)))) : []),
       ...(shared.data ? couldNotStopItems(shared.data.stopped) : []),
       ...(shared.data ? mergeGateItems(shared.data.gate) : []),
       // A landed merge whose review waits: the field names the wait, the Review queue read names the merge.
@@ -158,17 +160,22 @@ export function useNeedsYou(project: string | null): NeedsState {
   // with the shared read: until it answers, its entries stay.
   // A could-not-start row's hide is kept in the same list, so it is pruned only once its own read has answered too.
   const twice = shared.data?.twice;
+  const sharedCouldNotStart = shared.data?.couldNotStart;
   const refusedCards = refused.data;
   useEffect(() => {
     if (!twice || !refusedCards) return;
-    const present = new Set([...workerStoppedTwiceItems(twice), ...couldNotStartItems(refusedCards)].map((one) => dismissKey(one.id)));
+    const present = new Set([
+      ...workerStoppedTwiceItems(twice),
+      ...couldNotStartItems(refusedCards),
+      ...(sharedCouldNotStart ? lowDiskNeedsItems(sharedCouldNotStart).filter((one) => one.dismissible) : []),
+    ].map((one) => dismissKey(one.id)));
     setDismissed((now) => {
       const kept = [...now].filter((key) => present.has(key));
       if (kept.length === now.size) return now;
       writeDismissed(DISMISSED_KEY, new Set(kept));
       return new Set(kept);
     });
-  }, [twice, refusedCards]);
+  }, [twice, sharedCouldNotStart, refusedCards]);
   // A dismissed demotion returns only if the area trips again (a new trip time is a new row). Only this repository's own entries are
   // pruned: another repository's stay until it is shown again.
   useEffect(() => {

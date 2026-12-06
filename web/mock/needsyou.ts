@@ -428,14 +428,35 @@ const digestBody = (empty: boolean): AutopilotDigest => {
 };
 
 /** `crew-could-not-start*`: the field's own items for the two refused tasks of the board mock (the same task ids), dismissible. */
-const couldNotStartRows = (): NeedsYouItem[] => [
-  notifyItem({ id: "b-refused1", kind: "could_not_start", since: "2026-11-07T14:02:00Z", dismissible: true, reason: "Crew workers on Codex are not available yet." }),
-  notifyItem({ id: "b-refused2", kind: "could_not_start", since: "2026-11-07T14:03:00Z", dismissible: true, reason: "Crew workers on Codex are not available yet." }),
+const couldNotStartRows = (disk = false): NeedsYouItem[] =>
+  disk
+    ? [
+        notifyItem({ id: "b-refused1", kind: "could_not_start", since: "2026-11-07T14:02:00Z", dismissible: true, code: "disk_low", free_bytes: 3_400_000_000, floor_gb: 5, reason: "Not started: 3.1 GB free, Crew needs 5 GB. Free space and try again." }),
+        notifyItem({ id: "b-refused2", kind: "could_not_start", since: "2026-11-07T14:03:00Z", dismissible: true, code: "disk_low", free_bytes: 3_400_000_000, floor_gb: 5, reason: "Not started: 3.1 GB free, Crew needs 5 GB. Free space and try again." }),
+      ]
+    : [
+        notifyItem({ id: "b-refused1", kind: "could_not_start", since: "2026-11-07T14:02:00Z", dismissible: true, reason: "Crew workers on Codex are not available yet." }),
+        notifyItem({ id: "b-refused2", kind: "could_not_start", since: "2026-11-07T14:03:00Z", dismissible: true, reason: "Crew workers on Codex are not available yet." }),
+      ];
+
+/** `crew-low-disk-live`: live project low-disk pause (< 1 GiB, whole MB, non-dismissible). */
+const liveLowDiskRows = (): NeedsYouItem[] => [
+  notifyItem({
+    id: "disk-low:p-app",
+    kind: "could_not_start",
+    name: "orbyn-engineering",
+    since: "2026-11-07T14:03:00Z",
+    dismissible: false,
+    code: "disk_low",
+    free_bytes: 640 * 1024 * 1024,
+    floor_gb: 5,
+    reason: "Not started: 640 MB free, Crew needs 5 GB. Free space and try again.",
+  }),
 ];
 
 /** The scenarios in which nothing waits in any of this mock's reads. */
 const emptyScenario = (scenario: string): boolean =>
-  scenario === "crew-empty" || scenario === "crew-inbox-question" || scenario.startsWith("crew-background-watch") || scenario.startsWith("crew-could-not-stop") || scenario.startsWith("crew-worker-stopped-twice") || scenario.startsWith("crew-manual-check") || scenario === "crew-merge-gate-waiting" || scenario === "crew-merge-waiting" || scenario === "crew-merge-waiting-broken";
+  scenario === "crew-empty" || scenario === "crew-inbox-question" || scenario === "crew-low-disk-live" || scenario.startsWith("crew-background-watch") || scenario.startsWith("crew-could-not-stop") || scenario.startsWith("crew-worker-stopped-twice") || scenario.startsWith("crew-manual-check") || scenario === "crew-merge-gate-waiting" || scenario === "crew-merge-waiting" || scenario === "crew-merge-waiting-broken";
 
 /** The Needs you mock of one API instance: the tellings it has already answered live no longer than the instance. */
 export function createNeedsYouMock() {
@@ -451,7 +472,9 @@ export function createNeedsYouMock() {
   function itemsOf(scenario: string): NeedsYouItem[] {
     if (scenario.startsWith("crew-notify-")) return notifyRows(scenario);
     if (scenario === "crew-inbox-question") return inboxQuestionRows();
+    if (scenario === "crew-could-not-start-disk") return couldNotStartRows(true);
     if (scenario.startsWith("crew-could-not-start")) return couldNotStartRows();
+    if (scenario === "crew-low-disk-live") return liveLowDiskRows();
     if (scenario === "crew-manual-check" || scenario === "crew-manual-check-no-reason") return manualCheckRows(scenario === "crew-manual-check");
     if (scenario === "crew-tripwire" || scenario === "crew-injected") return tripwireRows(scenario === "crew-injected");
     return scenario === "crew-background-watch-needsyou" ? watchRows("p-app") : scenario === "crew-background-watch-needsyou-p-two" ? watchRows("p-two") : scenario === "crew-could-not-stop" ? couldNotStopRows() : scenario === "crew-could-not-stop-no-name" ? couldNotStopRows(null) : scenario === "crew-could-not-stop-and-watch" ? [...couldNotStopRows(), ...watchRows("p-app")] : scenario === "crew-worker-stopped-twice" ? workerStoppedTwiceRows() : scenario === "crew-worker-stopped-twice-no-reason" ? workerStoppedTwiceRows("") : scenario === "crew-merge-gate-waiting" ? mergeGateRows() : (scenario === "crew-merge-waiting" || scenario === "crew-merge-waiting-broken") ? mergeWaitRows() : [];

@@ -92,6 +92,10 @@ export interface NeedsItem {
   thread?: string;
   /** The project the item belongs to, when the source names one (a watch row opens its page on that project). */
   project?: string;
+  /** True when the refusal is low disk (`disk_low`), styling the row/card amber. */
+  lowDisk?: boolean;
+  /** Settings › Maintenance link (`#/settings/maintenance`) offered on a low-disk row. */
+  cleanupHref?: string;
 }
 
 /** The inbox as a filter and a list. */
