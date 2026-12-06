@@ -294,11 +294,22 @@ test.describe("populated dashboard via dev seed-merges", () => {
     await expect(byEngine).toContainText("4 merges");
     await expect(byEngine).toContainText("No cost reported");
 
-    const byArea = page.locator("h5:has-text('By area') + .cx-aptb");
+    const byArea = page.locator("h5:has-text('By area'):has-text('Open Trust') + .cx-aptb");
+    await expect(byArea).toContainText("Autonomy");
     await expect(byArea).toContainText("src");
+    await expect(byArea).toContainText("10 merges");
     await expect(byArea).toContainText("100% merged without you · 10 of 10");
     await expect(byArea).toContainText("1 of 10");
     await expect(byArea).toContainText("reverted · 10%");
+
+    const autopilotByArea = page.locator("h5:has-text('Autopilot by area') + .cx-aptb");
+    await expect(autopilotByArea).toContainText("Now");
+    await expect(autopilotByArea).toContainText("src");
+    await expect(autopilotByArea).toContainText("Full");
+    await expect(autopilotByArea).toContainText("Follows your ceiling");
+    await expect(autopilotByArea).toContainText("1 of 10");
+    await expect(autopilotByArea).toContainText("reverted · 14 days · 10 merges");
+    await expect(autopilotByArea).toContainText("Not measured");
 
     await page.getByRole("button", { name: "Project: dashboard-repo" }).click();
     const menu = page.getByRole("menu", { name: "Project" });
