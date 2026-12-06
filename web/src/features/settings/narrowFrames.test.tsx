@@ -325,7 +325,8 @@ describe("providers-narrow", () => {
 });
 
 describe("enginehost-keychain-list-narrow", () => {
-  it.each([320, 520])("keeps EngineHost, KeyStorage and Source Control Hosts rows reachable without overflow at %i px", async (width) => {
+  it.each([320, 520])("keeps EngineHost, KeyStorage, ACP registry and Source Control Hosts rows reachable without overflow at %i px", async (width) => {
+    const user = userEvent.setup();
     setViewportWidth(width);
     setEngineHostApi(createEngineHostMock());
     await useWorkspace.getState().refreshEngines();
@@ -338,26 +339,47 @@ describe("enginehost-keychain-list-narrow", () => {
     expectNoInlineWidthPast(providers.container, width);
     expect(hostTable.scrollWidth).toBeLessThanOrEqual(hostTable.clientWidth);
     expect(keyTable.scrollWidth).toBeLessThanOrEqual(keyTable.clientWidth);
+
+    await user.click(screen.getByRole("button", { name: "Browse" }));
+    const acpTable = await screen.findByRole("table", { name: "ACP registry" });
+    expect(acpTable).toHaveClass("set-tbl", "eh-table");
+    for (const row of within(acpTable).getAllByRole("row")) {
+      expect(row.style.gridTemplateColumns).toBe("");
+    }
+    expect(within(acpTable).getByText("Not available", { selector: ".set-pill" })).toBeVisible();
+    expect(within(acpTable).getByText("Can't be installed here")).toBeVisible();
+    expectNoInlineWidthPast(providers.container, width);
+    expect(acpTable.scrollWidth).toBeLessThanOrEqual(acpTable.clientWidth);
     providers.unmount();
 
     const sourceControl = render(<SettingsPage section="source-control" onClose={() => undefined} />);
     const hostsTable = await screen.findByRole("table", { name: "Hosts" });
+    expect(hostsTable).toHaveClass("set-tbl", "set-hosts");
     expect(within(hostsTable).getByText("GitHub", { selector: ".name" })).toBeVisible();
     expectNoInlineWidthPast(sourceControl.container, width);
     expect(hostsTable.scrollWidth).toBeLessThanOrEqual(hostsTable.clientWidth);
   });
 
-  it("stacks EngineHost rows and .set-host rows below 420 px with minmax(0, 1fr) so names never squeeze", () => {
+  it("stacks EngineHost/ACP registry rows and .set-host rows via container queries with wrapping pills and actions", () => {
     const engineHostCss = stylesheet("src/features/settings/engineHost/engineHost.css");
     expect(engineHostCss).toMatch(/\.eh-table\s*\{\s*container-type: inline-size;/);
+    expect(engineHostCss).toMatch(/\.eh-table \.name,\s*\.eh-table \.sub\s*\{\s*overflow-wrap: anywhere;/s);
     const ehNarrow = narrowBlock(engineHostCss, "@container (max-width: 419px)", ".eh-table .set-tr");
     expect(ehNarrow).toMatch(/\.eh-table \.set-tr\s*\{[^}]*grid-template-columns: 28px minmax\(0, 1fr\);/s);
     expect(ehNarrow).toMatch(/\.eh-table \.set-tr > :nth-child\(2\)\s*\{\s*min-width: 0;/);
     expect(ehNarrow).toMatch(/\.eh-table \.set-tr > :nth-child\(3\)\s*\{[^}]*grid-column: 2;/s);
     expect(ehNarrow).toMatch(/\.eh-table \.set-tr > :nth-child\(4\)\s*\{[^}]*grid-column: 2;/s);
+    expect(ehNarrow).toMatch(/\.eh-table \.set-pill\s*\{[^}]*max-width: 100%;[^}]*height: auto;[^}]*overflow-wrap: anywhere;\s*white-space: normal;/s);
+    expect(ehNarrow).toMatch(/\.eh-table \.set-tr \.row-actions\s*\{[^}]*flex-wrap: wrap;[^}]*max-width: 100%;/s);
 
     const hostRowsCss = stylesheet("src/features/settings/sections/hostRows.css");
-    const hostNarrow = narrowBlock(hostRowsCss, "@media (max-width: 419px)", ".set-host");
+    expect(hostRowsCss).not.toMatch(/@media/);
+    expect(hostRowsCss).toMatch(/\.set-hosts\s*\{\s*container-type: inline-size;/);
+    const hostCompact = narrowBlock(hostRowsCss, "@container (max-width: 599px)", ".set-host");
+    expect(hostCompact).toMatch(/\.set-host\s*\{[^}]*grid-template-columns: 28px minmax\(0, 1fr\) minmax\(0, 96px\) minmax\(0, 88px\);\s*gap: 8px;/s);
+    expect(hostCompact).toMatch(/\.set-host > :nth-child\(3\)\s*\{\s*min-width: 0;/);
+    expect(hostCompact).toMatch(/\.set-host \.set-pill\s*\{[^}]*max-width: 100%;[^}]*height: auto;[^}]*overflow-wrap: anywhere;\s*white-space: normal;/s);
+    const hostNarrow = narrowBlock(hostRowsCss, "@container (max-width: 419px)", ".set-host");
     expect(hostNarrow).toMatch(/\.set-host\s*\{[^}]*grid-template-columns: 28px minmax\(0, 1fr\);/s);
     expect(hostNarrow).toMatch(/\.set-host > :nth-child\(2\)\s*\{\s*min-width: 0;/);
     expect(hostNarrow).toMatch(/\.set-host > :nth-child\(3\)\s*\{[^}]*grid-column: 2;/s);

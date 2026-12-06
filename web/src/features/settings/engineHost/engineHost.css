@@ -17,8 +17,12 @@
 .eh-table .set-tr {
   grid-template-columns: 28px minmax(0, 1fr) auto auto;
 }
-.eh-table .name {
+.eh-table .name,
+.eh-table .sub {
   overflow-wrap: anywhere;
+}
+.eh-table .set-tr > :nth-child(2) {
+  min-width: 0;
 }
 .eh-chips {
   display: flex;
@@ -41,13 +45,16 @@
   }
   .eh-table .set-tr > :nth-child(3) {
     grid-column: 2;
+    justify-self: start;
     justify-content: flex-start;
     min-width: 0;
+    max-width: 100%;
   }
   .eh-table .set-tr > :nth-child(4) {
     grid-column: 2;
     justify-self: start;
     min-width: 0;
+    max-width: 100%;
   }
   .eh-table .set-tr > :nth-child(4):empty {
     display: none;
@@ -58,6 +65,12 @@
     min-height: 22px;
     overflow-wrap: anywhere;
     white-space: normal;
+  }
+  .eh-table .set-tr .row-actions {
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    max-width: 100%;
+    overflow-wrap: anywhere;
   }
 }
 .eh-caption {

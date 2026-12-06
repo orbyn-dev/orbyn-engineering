@@ -1,4 +1,7 @@
 /* Settings › Source control › Hosts: four columns, and the quieter row of a host that is off. */
+.set-hosts {
+  container-type: inline-size;
+}
 .set-host {
   grid-template-columns: 28px minmax(0, 1fr) 150px 200px;
 }
@@ -48,13 +51,23 @@
 .set-host .sub {
   overflow-wrap: anywhere;
 }
-@media (max-width: 600px) {
+@container (max-width: 599px) {
   .set-host {
     grid-template-columns: 28px minmax(0, 1fr) minmax(0, 96px) minmax(0, 88px);
     gap: 8px;
   }
+  .set-host > :nth-child(3) {
+    min-width: 0;
+  }
+  .set-host .set-pill {
+    max-width: 100%;
+    height: auto;
+    min-height: 22px;
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
 }
-@media (max-width: 419px) {
+@container (max-width: 419px) {
   .set-host {
     grid-template-columns: 28px minmax(0, 1fr);
     align-items: start;
@@ -68,18 +81,13 @@
     grid-column: 2;
     justify-self: start;
     min-width: 0;
+    max-width: 100%;
   }
   .set-host > :nth-child(4) {
     grid-column: 2;
     justify-self: start;
     justify-content: flex-start;
     min-width: 0;
-  }
-  .set-host .set-pill {
     max-width: 100%;
-    height: auto;
-    min-height: 22px;
-    overflow-wrap: anywhere;
-    white-space: normal;
   }
 }

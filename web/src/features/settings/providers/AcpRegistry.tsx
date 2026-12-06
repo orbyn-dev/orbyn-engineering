@@ -12,6 +12,7 @@ import { ConfirmDialog } from "../../../ui/Dialog";
 import { Empty, Loading } from "../../../product/ui/states";
 import { useEngineUpdates } from "./engineUpdates";
 import { BackBar } from "./ProviderViews";
+import "../engineHost/engineHost.css";
 
 const clock = (at: number) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
 
@@ -77,13 +78,13 @@ export function AcpRegistryView({ onBack }: { onBack(): void }) {
       ) : rows.length === 0 ? (
         needle ? <Empty title={`No agent matches “${text.trim()}”`}><p>Check the spelling or clear the search.</p></Empty> : <Empty title="The registry is empty" />
       ) : (
-        <div className="set-tbl" role="table" aria-label="ACP registry">
+        <div className="set-tbl eh-table" role="table" aria-label="ACP registry">
           {rows.map((entry) => {
             const how = HOW[entry.installable[0] ?? ""];
             const version = entry.engine ? engines?.find((engine) => engine.id === entry.engine)?.version : null;
             const busy = installing === entry.id || (entry.engine !== null && entry.engine in running);
             return (
-              <div key={entry.id} role="row" className="set-tr" style={{ gridTemplateColumns: "28px minmax(0, 1fr) auto auto" }}>
+              <div key={entry.id} role="row" className="set-tr">
                 <span role="cell"><span className="set-mark">{entry.name.charAt(0).toUpperCase()}</span></span>
                 <span role="cell">
                   <span className="name">{entry.name}</span><br />
