@@ -37,6 +37,14 @@ export interface ForgejoPersonFixture {
   full_name?: string;
 }
 
+export interface ForgejoTemplateFixture {
+  /** Repository folder holding the entry, e.g. `.forgejo/issue_template` or `.gitea/issue_template`. */
+  folder: string;
+  name: string;
+  content?: string;
+  type?: "file" | "dir";
+}
+
 export interface ForgejoIssueFixture {
   number: number;
   title: string;
@@ -86,6 +94,8 @@ export interface ForgejoStandIn {
    * `retryAfter` is given) and changes nothing; the request is still recorded. `GET` stays normal. `null` switches it off.
    */
   failWrites(status: 500 | 429 | null, options?: { retryAfter?: string }): void;
+  /** Replaces the repository's template contents entries served under `/contents/...`. */
+  setTemplates(files: ForgejoTemplateFixture[]): void;
   stop(): Promise<void>;
 }
 
@@ -94,6 +104,7 @@ export interface ForgejoStandInOptions {
   issues?: ForgejoIssueFixture[];
   labels?: ForgejoLabelFixture[];
   people?: ForgejoPersonFixture[];
+  templates?: ForgejoTemplateFixture[];
 }
 
 const STAMP = "2026-01-01T00:00:00Z";
@@ -142,6 +153,7 @@ export async function startForgejoStandIn(options: ForgejoStandInOptions = {}): 
   const people = (options.people ?? DEFAULT_FORGEJO_PEOPLE).map((person) => ({ ...person }));
   const issues = new Map<number, ForgejoIssueFixture>();
   for (const issue of options.issues ?? DEFAULT_FORGEJO_ISSUES) issues.set(issue.number, structuredClone(issue));
+  let templates: ForgejoTemplateFixture[] = (options.templates ?? []).map((entry) => ({ ...entry }));
   const closedAt = new Map<number, string>();
   /** The close and reopen entries a `state` write recorded, per issue, as the issue `timeline` lists them (other entries are never needed). */
   const timelineEntries = new Map<number, { id: number; type: "close" | "reopen"; created_at: string; user: { login: string } }[]>();
@@ -203,6 +215,33 @@ export async function startForgejoStandIn(options: ForgejoStandInOptions = {}): 
       const paged = <T>(rows: T[]) => rows.slice((page - 1) * limit, page * limit);
       if (method === "GET" && rest === "/labels") return answer(200, paged(labels));
       if (method === "GET" && rest === "/assignees") return answer(200, paged(people));
+      if (method === "GET" && rest.startsWith("/contents/")) {
+        const wanted = decodeURIComponent(rest.slice("/contents/".length)).replace(/^\/+|\/+$/g, "");
+        const entries = templates.filter((entry) => entry.folder.replace(/^\/+|\/+$/g, "") === wanted);
+        if (entries.length > 0) {
+          return answer(
+            200,
+            entries.map((entry) => ({
+              name: entry.name,
+              path: `${wanted}/${entry.name}`,
+              type: entry.type ?? "file",
+            })),
+          );
+        }
+        const file = templates.find(
+          (entry) => (entry.type ?? "file") === "file" && `${entry.folder.replace(/^\/+|\/+$/g, "")}/${entry.name}` === wanted,
+        );
+        if (file) {
+          return answer(200, {
+            name: file.name,
+            path: wanted,
+            type: "file",
+            encoding: "base64",
+            content: Buffer.from(file.content ?? "", "utf8").toString("base64"),
+          });
+        }
+        return answer(404, { message: "Not Found" });
+      }
       if (method === "GET" && rest === "/issues" && searchFails) return answer(500, { message: "stand-in Forgejo is failing searches" });
       if (method === "GET" && rest === "/issues") {
         const wanted = query.state ?? "open";
@@ -321,6 +360,9 @@ export async function startForgejoStandIn(options: ForgejoStandInOptions = {}): 
     },
     failWrites: (status, options) => {
       writeFailure = status === null ? null : { status, ...(options?.retryAfter === undefined ? {} : { retryAfter: options.retryAfter }) };
+    },
+    setTemplates: (files) => {
+      templates = files.map((entry) => ({ ...entry }));
     },
     stop: () =>
       new Promise<void>((done) => {

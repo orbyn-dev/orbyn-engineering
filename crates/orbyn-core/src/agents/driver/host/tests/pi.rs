@@ -459,3 +459,100 @@ async fn a_pi_instances_configured_launch_arguments_reach_the_host_at_open() {
     );
     rig.pool.shutdown().await;
 }
+
+fn pi_driver(rig: &super::Rig) -> HostDriver {
+    HostDriver::new(inner(), rig.pool.clone(), "/people/bin/pi".into())
+        .with_args(vec!["--offline".into(), "--verbose".into()])
+}
+
+#[tokio::test]
+async fn pi_models_come_from_the_host_with_their_thinking_levels_as_efforts() {
+    let Some(rig) = standin_family("pi", &[], fast()) else {
+        return;
+    };
+    let catalog = pi_driver(&rig)
+        .models()
+        .await
+        .unwrap()
+        .expect("Pi answers a catalog");
+    assert_eq!(
+        catalog
+            .models
+            .iter()
+            .map(|model| (model.id.as_str(), model.label.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            ("anthropic/claude-sonnet-4", "Claude Sonnet 4"),
+            ("openrouter/plain", "Plain")
+        ]
+    );
+    let effort = &catalog.models[0].options[0];
+    assert_eq!(effort.id, "effort");
+    assert_eq!(
+        effort
+            .values
+            .iter()
+            .map(|value| (value.id.as_str(), value.label.as_str(), value.default))
+            .collect::<Vec<_>>(),
+        [
+            ("low", "Low", false),
+            ("medium", "Medium", true),
+            ("high", "High", false),
+            ("xhigh", "Extra High", false)
+        ]
+    );
+    assert!(catalog.models[0].is_default && !catalog.models[1].is_default);
+    assert!(catalog.models[1].options.is_empty());
+    rig.pool.shutdown().await;
+}
+
+#[tokio::test]
+async fn the_pi_models_request_names_the_persons_program_and_arguments_in_a_private_folder() {
+    let Some(rig) = standin_family("pi", &[], fast()) else {
+        return;
+    };
+    pi_driver(&rig).models().await.unwrap();
+    let request = rig
+        .raw()
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .find(|line| line["type"] == "models")
+        .expect("models went to the host");
+    assert_eq!(request["piPath"], "/people/bin/pi");
+    assert_eq!(
+        request["args"],
+        serde_json::json!(["--offline", "--verbose"])
+    );
+    assert!(
+        request["cwd"]
+            .as_str()
+            .is_some_and(|cwd| cwd.contains("orbyn-probe-"))
+    );
+    assert!(request.get("sessionId").is_none());
+    rig.pool.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_failed_pi_models_request_is_an_error_not_an_empty_list() {
+    let Some(rig) = standin_family("pi", &[("STANDIN_PI_MODELS_FAIL", "1")], fast()) else {
+        return;
+    };
+    let error = pi_driver(&rig)
+        .models()
+        .await
+        .expect_err("the failure must reach the caller");
+    assert!(
+        error.to_string().contains("Invalid model inventory"),
+        "the engine's own message is shown: {error}"
+    );
+    rig.pool.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_host_without_the_models_capability_leaves_pi_with_no_catalog() {
+    let Some(rig) = standin_family("pi", &[("STANDIN_CAPS", "steer,rollback")], fast()) else {
+        return;
+    };
+    assert!(pi_driver(&rig).models().await.unwrap().is_none());
+    rig.pool.shutdown().await;
+}

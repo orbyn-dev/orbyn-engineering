@@ -327,6 +327,28 @@
   font-family: var(--font-mono);
   font-size: var(--text-kbd);
 }
+.pulls-k[data-zero] {
+  opacity: 0.65;
+}
+.pulls-k.pulls-repo-err {
+  color: var(--color-red, var(--color-danger));
+  font-family: inherit;
+}
+.pulls-repo-scroll {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+.pulls-repo-dot-err {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--color-red, var(--color-danger));
+  display: inline-block;
+  flex: none;
+}
 .pulls-mh {
   padding: 6px 9px 3px;
   color: var(--color-muted);
