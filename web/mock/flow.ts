@@ -126,7 +126,7 @@ function samples(): Sample[] {
           { id: "check-1", kind: "test", task: "task-redirect", outcome: "pass", exit_code: 0, duration_ms: 4000, commit: RUN_COMMIT, artifacts: [] },
           { id: "check-2", kind: "lint", task: "task-redirect", outcome: "fail", exit_code: 1, duration_ms: 22000, commit: RUN_COMMIT, artifacts: [] },
         ],
-        diff: SAMPLE_DIFF, diff_absent: null, head: RUN_COMMIT, head_absent: null, truncated: false,
+        diff: SAMPLE_DIFF, diff_absent: null, head: RUN_COMMIT, head_absent: null, finished: false, truncated: false,
       },
     },
     {
@@ -156,7 +156,7 @@ function samples(): Sample[] {
           { id: "check-2", kind: "test", task: "task-failed", outcome: "fail", exit_code: 1, duration_ms: 22000, commit: RUN_COMMIT, artifacts: [] },
           { id: "lead-repro-1", task: "task-failed", outcome: "fail", exit_code: 1, duration_ms: 1000, commit: RUN_COMMIT, artifacts: [] },
         ],
-        diff: SAMPLE_DIFF, diff_absent: null, head: RUN_COMMIT, head_absent: null, truncated: false,
+        diff: SAMPLE_DIFF, diff_absent: null, head: RUN_COMMIT, head_absent: null, finished: false, truncated: false,
       },
     },
     {
@@ -193,10 +193,10 @@ function samples(): Sample[] {
       artifacts: {
         task: "task-merged", crew: MOCK_CREW,
         checks: [
-          { id: "check-1", kind: "lint", task: "task-merged", outcome: "pass", exit_code: 0, duration_ms: 4000, commit: RUN_COMMIT, artifacts: [] },
-          { id: "check-2", kind: "test", task: "task-merged", outcome: "pass", exit_code: 0, duration_ms: 22000, commit: RUN_COMMIT, artifacts: [] },
+          { id: "check-1", kind: "lint", task: "task-merged", outcome: "pass", exit_code: 0, duration_ms: 4000, commit: RUN_COMMIT, label: "pnpm lint", proves: "The changed files follow the style rules.", artifacts: [] },
+          { id: "check-2", kind: "test", task: "task-merged", outcome: "pass", exit_code: 0, duration_ms: 22000, commit: RUN_COMMIT, label: "pnpm test docs", proves: "The example shows the redirect.", artifacts: [] },
         ],
-        diff: null, diff_absent: "no_checkout", head: null, head_absent: "no_checkout", truncated: false,
+        diff: null, diff_absent: "no_checkout", head: null, head_absent: "no_checkout", finished: true, truncated: false,
       },
     },
     {
@@ -219,7 +219,7 @@ function samples(): Sample[] {
       // The read answers and is empty: no check ran, and the checkout could not be read.
       artifacts: {
         task: "task-stopped", crew: MOCK_CREW,
-        checks: [], diff: null, diff_absent: "unreadable", truncated: false,
+        checks: [], diff: null, diff_absent: "unreadable", finished: true, truncated: false,
       },
     },
   ];
