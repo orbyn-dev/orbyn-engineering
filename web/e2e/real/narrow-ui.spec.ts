@@ -608,6 +608,11 @@ test("t3gap-family-phone: fork relation line ellipsizes and Linked threads opens
   await expect(sheet).toBeVisible();
   await expect(sheet).toHaveAttribute("aria-modal", "true");
   await expect(sheet.locator("[data-sheet-handle]")).toBeVisible();
+  // .pulls-sheet enters with @starting-style { translate: 0 100% } over --m-slow (300ms); wait for it to settle at bottom: 0.
+  await expect.poll(async () => {
+    const box = await sheet.boundingBox();
+    return box ? box.y + box.height : Infinity;
+  }).toBeLessThanOrEqual(845);
   const sheetBox = await expectFitsInside(sheet, 390);
   expect(sheetBox.x).toBeLessThanOrEqual(1);
   expect(Math.abs(sheetBox.width - 390)).toBeLessThanOrEqual(2);
