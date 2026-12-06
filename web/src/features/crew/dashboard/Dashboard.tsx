@@ -247,19 +247,24 @@ function ProjectView({ client, id, name, days, compact, metric, onMetric, onWind
 export function Dashboard({ projects, client: given, sample, compact, wanted, wantedDays, onChoice, initial }: DashboardProps) {
   const client = given ?? dashboardClient();
   const [kept] = useState(() => (sample ? { project: null, days: null } : readChoice()));
-  const [project, setProject] = useState<string>(() => [wanted, initial?.project, kept.project].find((id) => known(id, projects)) ?? projects[0]?.id ?? "");
+  const valid = (id: string | null | undefined): id is string =>
+    compact ? typeof id === "string" && projects.some((entry) => entry.id === id) : known(id, projects);
+  const [project, setProject] = useState<string>(() => [wanted, initial?.project, kept.project].find(valid) ?? projects[0]?.id ?? "");
   const [days, setDays] = useState<Period>(wantedDays ?? kept.days ?? 60);
   const [metric, setMetric] = useState<Metric | null>(initial?.metric ?? null);
   const [window_, setWindow] = useState<number | null>(null);
   useEffect(() => {
-    if (known(wanted, projects)) {
+    const isWantedValid = compact
+      ? typeof wanted === "string" && projects.some((entry) => entry.id === wanted)
+      : known(wanted, projects);
+    if (isWantedValid && wanted !== undefined) {
       setProject((prev) => {
         if (prev === wanted) return prev;
         setMetric(null);
         return wanted;
       });
     }
-  }, [wanted, projects]);
+  }, [wanted, projects, compact]);
   useEffect(() => {
     if (wantedDays !== undefined) setDays(wantedDays);
   }, [wantedDays]);
@@ -284,13 +289,13 @@ export function Dashboard({ projects, client: given, sample, compact, wanted, wa
         {sample ? <span className="cx-rtag cx-lo">Sample data</span> : null}
         <span className="cx-rtag cx-lo">This device only</span>
         <span className="cx-t10sp">
-          <ProjectMenu projects={projects} current={project} days={menuDays} client={client} onPick={(id) => choose(id, days)} open={initial?.menu} />
+          <ProjectMenu projects={projects} current={project} days={menuDays} client={client} onPick={(id) => choose(id, days)} open={initial?.menu} allowAll={!compact} />
           <PeriodChoice days={shown} fixed={fixed} onPick={(period) => choose(project, period)} />
         </span>
       </div>
       {projects.length === 0 ? (
         <small className="cx-t10f">There is no project to show.</small>
-      ) : project === ALL ? (
+      ) : !compact && project === ALL ? (
         <AllRepos client={client} projects={projects} days={PERIODS.find((period) => period === shown) ?? 60} onOpen={(id) => choose(id, days)} />
       ) : (
         <ProjectView

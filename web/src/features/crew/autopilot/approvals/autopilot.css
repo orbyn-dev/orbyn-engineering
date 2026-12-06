@@ -16,10 +16,11 @@
 .ap-panel { flex: 1; min-height: 0; overflow: auto; padding: 14px 20px 24px; }
 /* The Crew tab body in the side panel: its header, Crew views and the background/merge-queue cards, in one column. */
 .ap-crew-tab { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
-.ap-crew-tab .cx-segx { max-width: 100%; }
-.ap-crew-tab .cx-segx button { height: 24px; padding: 0 10px; border: 0; border-radius: 7px; display: inline-flex; align-items: center; background: transparent; color: var(--color-muted); font: inherit; font-size: 12px; white-space: nowrap; cursor: pointer; }
+.ap-crew-tab .cx-segx { max-width: 100%; flex-wrap: wrap; }
+.ap-crew-tab .cx-segx button { height: 24px; padding: 0 8px; border: 0; border-radius: 7px; display: inline-flex; align-items: center; background: transparent; color: var(--color-muted); font: inherit; font-size: 12px; white-space: nowrap; cursor: pointer; }
 .ap-crew-tab .cx-segx button.cx-on { background: var(--color-surface); color: var(--color-text); box-shadow: 0 0 0 1px var(--color-border); }
 .ap-crew-tab .cx-segx button:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.ap-crew-tab > [role="tabpanel"] { min-width: 0; }
 .ap-crew-tab .crew-state { margin: 24px auto; }
 .ap-tabs { display: flex; gap: 2px; padding: 0 20px; border-bottom: 1px solid var(--color-border); flex: none; }
 .ap-tabs [role="tab"] { height: 32px; padding: 0 10px; border: 0; background: none; color: var(--color-muted); font: inherit; font-size: var(--text-meta); border-bottom: 2px solid transparent; cursor: pointer; }

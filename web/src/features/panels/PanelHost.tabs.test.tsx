@@ -350,6 +350,51 @@ describe("surface tabs", () => {
     expect(useCrewPanelFocus.getState().view).toBeNull();
   });
 
+  it("lists all 5 Crew views in the + launcher and opens Dashboard, Capacity, and Coverage directly while clearing focus", async () => {
+    mock.reset("crew-capacity");
+    const prevProjects = useWorkspace.getState().projects;
+    useWorkspace.setState({ projects: { data: [{ id: "p-app", name: "orbyn-engineering", trusted: true, is_git: true, path: "/fixture/app" } as never], error: null, loading: false } });
+    useUi.setState({
+      panelTabOrder: ["diff", "browser", "activity", "side", "crew", "tools", "linked", "review", "devices", "library", "gate", FILE],
+      panelTabsClosed: ["crew", "tools", "linked", "review", "devices", "library", "gate"],
+      panelTab: null,
+    });
+    const user = userEvent.setup();
+    try {
+      panel();
+      await user.click(screen.getByRole("button", { name: "Open a tab" }));
+      const item = await screen.findByRole("menuitem", { name: "Crew views" });
+      await waitFor(() => expect(item).not.toBeDisabled());
+      await user.click(item);
+      for (const label of ["Background", "Merge queue", "Dashboard", "Capacity", "Coverage"]) {
+        expect(await screen.findByRole("menuitem", { name: label })).toBeVisible();
+      }
+
+      await user.click(screen.getByRole("menuitem", { name: "Dashboard" }));
+      expect(useUi.getState().panelTab).toBe("crew");
+      expect(useCrewPanelFocus.getState().view).toBeNull();
+      const region = await screen.findByRole("region", { name: "Crew" });
+      expect(within(region).getByRole("tab", { name: "Dashboard" })).toHaveAttribute("aria-selected", "true");
+      expect(await within(region).findByRole("region", { name: "Crew dashboard" })).toBeVisible();
+
+      await user.click(screen.getByRole("button", { name: "Open a tab" }));
+      await user.click(await screen.findByRole("menuitem", { name: "Crew views" }));
+      await user.click(await screen.findByRole("menuitem", { name: "Capacity" }));
+      expect(useCrewPanelFocus.getState().view).toBeNull();
+      expect(within(region).getByRole("tab", { name: "Capacity" })).toHaveAttribute("aria-selected", "true");
+      expect(await within(region).findByRole("region", { name: "Review capacity" })).toBeVisible();
+
+      await user.click(screen.getByRole("button", { name: "Open a tab" }));
+      await user.click(await screen.findByRole("menuitem", { name: "Crew views" }));
+      await user.click(await screen.findByRole("menuitem", { name: "Coverage" }));
+      expect(useCrewPanelFocus.getState().view).toBeNull();
+      expect(within(region).getByRole("tab", { name: "Coverage" })).toHaveAttribute("aria-selected", "true");
+      expect(await within(region).findByRole("region", { name: "Review coverage" })).toBeVisible();
+    } finally {
+      useWorkspace.setState({ projects: prevProjects });
+    }
+  });
+
   it("draws the entries shell 1a left out, in the launcher, with the Files tab the explorer replaced gone", async () => {
     const user = userEvent.setup();
     panel();

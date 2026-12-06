@@ -4,51 +4,18 @@ import type { Project } from "../../../../api/types";
 import type { ReviewCoverage } from "../../../../generated/ReviewCoverage";
 import { Loading } from "../../../../product/ui/states";
 import { NETWORK_ERROR, type ApiFailure } from "../../../../api/client";
-import { Menu, type MenuItem } from "../../../../ui/Menu";
-import { Presence } from "../../../../ui/Presence";
 import type { CrewOrigin } from "../../../../product/state/route";
 import { Frame } from "../../shared/Frame";
 import { useCrewHref } from "../../shared/nav";
 import { Ic, Seg } from "../../shared/parts";
 import { AreaCoverageView } from "./AreaCoverageView";
+import { ProjectChip } from "./ProjectChip";
 import { count, dateOf, engineLabel, merges, momentOf, NOT_MEASURED, share, split } from "./model";
 import { useCoverage } from "./useCapacity";
 import "./capacity-live.css";
 
 const TABLE = "minmax(0,1.1fr) minmax(0,1.2fr) minmax(0,.9fr) minmax(0,.9fr) minmax(0,1fr) minmax(0,1.1fr)";
 const ENGINE_TABLE = "minmax(0,1.3fr) minmax(0,1.2fr) minmax(0,1fr) minmax(0,1.1fr)";
-
-/** The project chip. With several projects it opens a short menu: the one shown is checked, and choosing another reads that project. */
-function ProjectChip({ name, projects, current, onPick }: { name: string; projects: readonly Project[]; current: string; onPick(id: string): void }) {
-  const [at, setAt] = useState<{ x: number; y: number } | null>(null);
-  if (projects.length < 2) return <span className="cx-t10sel"><Ic n="folder" sm />{name}</span>;
-  const items: MenuItem[] = projects.map((entry) => ({
-    label: entry.name,
-    icon: <Ic n="folder" sm />,
-    selected: entry.id === current,
-    leadCheck: true,
-    onSelect: () => onPick(entry.id),
-  }));
-  return (
-    <>
-      <button
-        type="button"
-        className="cx-t10sel"
-        aria-haspopup="menu"
-        aria-expanded={at !== null}
-        onClick={(event) => {
-          const rect = event.currentTarget.getBoundingClientRect();
-          setAt(at ? null : { x: rect.left, y: rect.bottom + 4 });
-        }}
-      >
-        <Ic n="folder" sm />
-        {name}
-        <Ic n="down" sm />
-      </button>
-      <Presence>{at ? <Menu x={at.x} y={at.y} label="Project" items={items} minWidth={230} onClose={() => setAt(null)} /> : null}</Presence>
-    </>
-  );
-}
 
 /**
  * Crew Designs v77, `capacity-coverage` and its empty, not-begun, gaps, low, error, loading and picker states, on the real coverage read. Coverage is counted

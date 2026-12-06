@@ -16,7 +16,7 @@ export interface Choosable {
  * closes on Escape, on a click elsewhere and on choosing. Each repository's merges for the page's period are read once when the menu opens (and
  * again for a new period) and drawn beside its name; while that read runs or fails, the menu is exactly as it was, with no count and no error.
  */
-export function ProjectMenu({ projects, current, days, client, onPick, open: initialOpen }: { projects: readonly Choosable[]; current: string; days: Period | null; client: DashboardClient; onPick(id: string): void; open?: boolean }) {
+export function ProjectMenu({ projects, current, days, client, onPick, open: initialOpen, allowAll = true }: { projects: readonly Choosable[]; current: string; days: Period | null; client: DashboardClient; onPick(id: string): void; open?: boolean; allowAll?: boolean }) {
   const [open, setOpen] = useState(initialOpen === true);
   const counts = useMenuCounts(client, days, open);
   const root = useRef<HTMLSpanElement>(null);
@@ -69,11 +69,15 @@ export function ProjectMenu({ projects, current, days, client, onPick, open: ini
               </button>
             );
           })}
-          <div className="cx-t10g2">Or</div>
-          <button type="button" role="menuitemradio" aria-checked={current === ALL} className={current === ALL ? "cx-t10o cx-on" : "cx-t10o"} onClick={() => choose(ALL)}>
-            {current === ALL ? <Ic n="check2" sm /> : <Ic n="folder" sm />}
-            All projects
-          </button>
+          {allowAll ? (
+            <>
+              <div className="cx-t10g2">Or</div>
+              <button type="button" role="menuitemradio" aria-checked={current === ALL} className={current === ALL ? "cx-t10o cx-on" : "cx-t10o"} onClick={() => choose(ALL)}>
+                {current === ALL ? <Ic n="check2" sm /> : <Ic n="folder" sm />}
+                All projects
+              </button>
+            </>
+          ) : null}
           {counts?.truncated ? <div className="cx-t10nt">Counts are shown for some projects only.</div> : null}
         </div>
       ) : null}

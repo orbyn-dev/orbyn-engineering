@@ -407,4 +407,57 @@ describe("the live Dashboard frames", () => {
     expect(document.body.textContent).not.toContain("Autopilot by area");
     expect(document.body.textContent).not.toContain("Over time");
   });
+
+  it("LiveDashboard compact ignores stored All preference, hides All projects menu item, and never mutates location hash on switch", async () => {
+    const user = userEvent.setup();
+    const onChoice = vi.fn();
+    window.localStorage.setItem("orbyn.crew-dashboard", JSON.stringify({ project: "*", days: 60 }));
+    window.location.hash = "#/thread/t-1";
+    answers.dashboard = (days) => ({
+      status: 200,
+      body: {
+        project: "p-app",
+        days,
+        as_of: 1_762_500_000,
+        min_rate_sample: 10,
+        min_median_sample: 5,
+        merges: 38,
+        unaided: 27,
+        reverted: 2,
+        reverted_auto: 1,
+        reverted_by_person: 1,
+        cycle: { median_s: 2460, p90_s: 7500 },
+        weeks: [],
+        engines: [],
+        areas: [],
+        reverts: [],
+        recent: [],
+        truncated: false,
+      },
+    });
+
+    const { container } = render(<LiveDashboard compact onChoice={onChoice} />);
+    await screen.findByText("71%");
+
+    const frame = container.querySelector<HTMLElement>(".cx-frame");
+    expect(frame).toHaveClass("cx-live");
+    expect(frame).not.toHaveClass("cx-sheetpage");
+    expect(container.querySelector(".cx-dash")).toHaveAttribute("data-compact", "");
+    expect(screen.queryByTestId("all-projects")).toBeNull();
+    expect(sent()).toContain(`GET /api/crew/dashboard?project=p-app&days=60&utc_offset_minutes=${-new Date().getTimezoneOffset()}`);
+
+    await user.click(screen.getByRole("button", { name: /Project:/ }));
+    const menu = screen.getByRole("menu", { name: "Project" });
+    expect(within(menu).queryByRole("menuitemradio", { name: "All projects" })).toBeNull();
+    expect(within(menu).queryByText("Or")).toBeNull();
+    expect(within(menu).getAllByRole("menuitemradio").map((item) => item.textContent)).toEqual(["orbyn-engineering", "orbyn-planner"]);
+
+    await user.click(within(menu).getByRole("menuitemradio", { name: "orbyn-planner" }));
+    expect(onChoice).toHaveBeenCalledWith("p-planner", 60);
+    expect(window.location.hash).toBe("#/thread/t-1");
+
+    await user.click(screen.getByRole("radio", { name: "30 days" }));
+    expect(onChoice).toHaveBeenCalledWith("p-planner", 30);
+    expect(window.location.hash).toBe("#/thread/t-1");
+  });
 });

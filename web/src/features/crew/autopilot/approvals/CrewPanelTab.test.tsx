@@ -1,8 +1,11 @@
-import { act, render, screen, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../../mock/api";
+import type { AutopilotReviewItem } from "../../../../generated/AutopilotReviewItem";
+import type { CapacityState } from "../../../../generated/CapacityState";
 import type { Project } from "../../../../generated/Project";
+import type { ReviewCoverage } from "../../../../generated/ReviewCoverage";
 import { useWorkspace } from "../../../../product/state/workspace";
 import { installMockFetch } from "../../../../test-support";
 import { CrewPanelTab } from "./CrewPanelTab";
@@ -10,11 +13,13 @@ import { useCrewPanelFocus } from "./crewPanelFocus";
 import { useWatchFocus } from "./watchFocus";
 
 const project = { id: "p-app", name: "orbyn-engineering", trusted: true, is_git: true, path: "/fixture/app" } as Project;
+const planner = { id: "p-planner", name: "orbyn-planner", trusted: true, is_git: true, path: "/fixture/planner" } as Project;
 let mock: MockApi;
 
 beforeEach(() => {
   mock = installMockFetch();
   window.location.hash = "";
+  window.localStorage.clear();
   useWorkspace.setState({ projects: { data: [project], loading: false, error: null } });
   useWatchFocus.getState().clear();
   useCrewPanelFocus.getState().clear();
@@ -187,5 +192,362 @@ describe("the Crew tab body", () => {
     expect(await screen.findByRole("list", { name: "Background crews" })).toBeVisible();
     expect(screen.getByRole("tab", { name: "Background" })).toHaveAttribute("aria-selected", "true");
     expect(useCrewPanelFocus.getState().view).toBeNull();
+  });
+
+  it("lists all 5 views and supports roving ArrowRight, ArrowLeft, Home, and End keyboard navigation", async () => {
+    mock.reset("crew-background");
+    const user = userEvent.setup();
+    render(<CrewPanelTab />);
+    const tablist = screen.getByRole("tablist", { name: "Crew views" });
+    const tabs = within(tablist).getAllByRole("tab");
+    expect(tabs.map((tab) => tab.textContent)).toEqual(["Background", "Merge queue", "Dashboard", "Capacity", "Coverage"]);
+
+    const expectSelected = (name: string) => {
+      for (const tab of tabs) {
+        const match = tab.textContent === name;
+        expect(tab).toHaveAttribute("aria-selected", match ? "true" : "false");
+        expect(tab).toHaveAttribute("tabindex", match ? "0" : "-1");
+      }
+    };
+
+    tabs[0]!.focus();
+    expectSelected("Background");
+
+    await user.keyboard("{ArrowRight}");
+    expect(tabs[1]).toHaveFocus();
+    expectSelected("Merge queue");
+
+    await user.keyboard("{ArrowRight}");
+    expect(tabs[2]).toHaveFocus();
+    expectSelected("Dashboard");
+
+    await user.keyboard("{ArrowRight}");
+    expect(tabs[3]).toHaveFocus();
+    expectSelected("Capacity");
+
+    await user.keyboard("{ArrowRight}");
+    expect(tabs[4]).toHaveFocus();
+    expectSelected("Coverage");
+
+    await user.keyboard("{ArrowRight}");
+    expect(tabs[0]).toHaveFocus();
+    expectSelected("Background");
+
+    await user.keyboard("{End}");
+    expect(tabs[4]).toHaveFocus();
+    expectSelected("Coverage");
+
+    await user.keyboard("{ArrowLeft}");
+    expect(tabs[3]).toHaveFocus();
+    expectSelected("Capacity");
+
+    await user.keyboard("{Home}");
+    expect(tabs[0]).toHaveFocus();
+    expectSelected("Background");
+  });
+
+  it("renders Dashboard compact single-column tiles without mutating the hash on period/project switch, and routes Open in Crew with chosen repo/days", async () => {
+    useWorkspace.setState({ projects: { data: [project, planner], loading: false, error: null } });
+    const realFetch = globalThis.fetch;
+    const dashboardOf = (proj: string, days: number) => ({
+      project: proj,
+      days,
+      as_of: 1_762_500_000,
+      min_rate_sample: 10,
+      min_median_sample: 5,
+      merges: proj === "p-planner" ? 14 : 38,
+      unaided: proj === "p-planner" ? 12 : 27,
+      reverted: proj === "p-planner" ? 0 : 2,
+      reverted_auto: proj === "p-planner" ? 0 : 1,
+      reverted_by_person: proj === "p-planner" ? 0 : 1,
+      cycle: { median_s: 2460, p90_s: 7500 },
+      weeks: [{ start: 1_761_523_200, merges: 12, unaided: 9, reverted: 1 }],
+      engines: [{ name: "claude", merges: 21, unaided: 16, reverted: 1, cost: { unit: "tokens", amount: 6_100_000 } }],
+      areas: [{ name: "web/auth", merges: 15, unaided: 8, reverted: 2 }],
+      reverts: [],
+      recent: [],
+      truncated: false,
+    });
+    vi.stubGlobal("fetch", vi.fn(async (input: string, init?: RequestInit) => {
+      const url = String(input);
+      if (url.startsWith("/api/projects")) {
+        return new Response(JSON.stringify([project, planner]), { status: 200 });
+      }
+      if (url.startsWith("/api/crew/dashboard?")) {
+        const q = new URL(url, "http://x").searchParams;
+        return new Response(JSON.stringify(dashboardOf(q.get("project") ?? "p-app", Number(q.get("days") ?? 60))), { status: 200 });
+      }
+      return realFetch(input, init);
+    }));
+    try {
+      mock.reset("crew");
+      const user = userEvent.setup();
+      useCrewPanelFocus.getState().ask("dashboard");
+      const { container } = render(<CrewPanelTab />);
+      expect(await screen.findByText("71%")).toBeVisible();
+      expect(container.querySelector(".cx-dash")).toHaveAttribute("data-compact", "");
+      expect(container.querySelector(".cx-t10bars")).toBeNull();
+      expect(container.querySelector(".cx-aptb")).toBeNull();
+      expect(container.querySelector(".cx-t13tl")).toBeNull();
+      expect(container.textContent).not.toContain("Over time");
+
+      await user.click(screen.getByRole("radio", { name: "30 days" }));
+      expect(window.location.hash).toBe("");
+
+      await user.click(screen.getByRole("button", { name: /Project:/ }));
+      const menu = screen.getByRole("menu", { name: "Project" });
+      expect(within(menu).queryByRole("menuitemradio", { name: "All projects" })).toBeNull();
+      await user.click(within(menu).getByRole("menuitemradio", { name: /orbyn-planner/ }));
+      expect(await screen.findByText("86%")).toBeVisible();
+      expect(window.location.hash).toBe("");
+
+      await user.click(screen.getByRole("button", { name: "Open in Crew" }));
+      expect(window.location.hash).toBe("#/crew/review/dashboard?repo=p-planner&days=30");
+      expect(crewWrites()).toEqual([]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("renders Capacity over, off, within limit, resumed, and partial-failure states with read-only High waiting cards and expected routes", async () => {
+    const baseState = (over: Partial<CapacityState> = {}): CapacityState => ({
+      project: "p-app",
+      waiting: 5,
+      limit: 8,
+      sampling: "off",
+      pause_enabled: false,
+      settings_saved: true,
+      paused: null,
+      plan: [],
+      held: [],
+      picked: [],
+      ...over,
+    });
+    const highWithDue: AutopilotReviewItem = {
+      task_id: "task-keys",
+      risk: "high",
+      reasons: ["touches auth/"],
+      merge_commit: "9be4410c0ffee0123456789abcdef0123456789a",
+      before_commit: "f1a0c63c0ffee0123456789abcdef0123456789a",
+      candidate: "crew/keys-rotate",
+      files: 3,
+      lines: 41,
+      merged_unix: 1_793_900_000,
+      due_unix: 1_793_910_000,
+      overdue: false,
+      proof: { task_checks: [{ check: "tests", outcome: "passed" }] },
+      not_verified: ["load check"],
+      cost: {},
+      watch: "green",
+      needs_person: null,
+      review_state: "pending",
+    };
+    const highNoDue: AutopilotReviewItem = {
+      ...highWithDue,
+      task_id: "task-redirect",
+      candidate: "crew/redirect-impl",
+      due_unix: null,
+      overdue: false,
+      proof: {},
+      not_verified: [],
+    };
+    const mediumItem: AutopilotReviewItem = {
+      ...highWithDue,
+      task_id: "task-docs",
+      risk: "medium",
+      candidate: "crew/docs-login",
+      overdue: true,
+    };
+
+    let currentCap: CapacityState = baseState({
+      pause_enabled: true,
+      waiting: 9,
+      paused: { waiting: 9, limit: 8 },
+      held: [{ id: "h1", kind: "comment_fix", key: "k1", state: "held", waiting: 9, limit: 8, first_seen_unix: 100, last_seen_unix: 200, started_unix: null }],
+    });
+    let queueFail = false;
+
+    const realFetch = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn(async (input: string, init?: RequestInit) => {
+      const url = String(input);
+      if (url.startsWith("/api/crew/capacity?")) {
+        return new Response(JSON.stringify(currentCap), { status: 200 });
+      }
+      if (url.startsWith("/api/crew/autopilot/review")) {
+        if (queueFail) return new Response(JSON.stringify({ code: "internal", message: "Queue down." }), { status: 500 });
+        return new Response(JSON.stringify({ items: [highWithDue, highNoDue, mediumItem], total: 3, next_offset: null, waiting_elsewhere: [], now_unix: 1_793_905_000 }), { status: 200 });
+      }
+      return realFetch(input, init);
+    }));
+
+    try {
+      mock.reset("crew-capacity-over");
+      const user = userEvent.setup();
+      useCrewPanelFocus.getState().ask("capacity");
+      const first = render(<CrewPanelTab />);
+      const panel = await screen.findByRole("region", { name: "Review capacity" });
+      expect(await within(panel).findByText("New low-priority starts are paused")).toBeVisible();
+      expect(within(panel).getByText("Paused")).toHaveClass("cx-apchip", "cx-dim");
+      expect(within(panel).getByText(/1 paused start is waiting for queue space/)).toBeVisible();
+
+      const list = within(panel).getByRole("list", { name: "High waiting changes" });
+      expect(within(list).getAllByRole("listitem")).toHaveLength(2);
+      expect(within(list).getByText("crew/keys-rotate")).toBeVisible();
+      expect(within(list).getByText(/Checks 1 of 1/)).toBeVisible();
+      expect(within(list).getByText(/Review by /)).toBeVisible();
+      expect(within(list).getByText("crew/redirect-impl")).toBeVisible();
+      expect(within(list).queryByText(/2 h left/)).toBeNull();
+      expect(within(panel).getByText("1 more Medium change. Open in Crew shows the whole queue.")).toBeVisible();
+      expect(within(panel).queryByText("crew/docs-login")).toBeNull();
+      expect(within(panel).queryByRole("button", { name: /Save|Change the limit|Set a limit/ })).toBeNull();
+      expect(within(panel).queryByRole("switch")).toBeNull();
+
+      expect(within(panel).getByRole("link", { name: "Limit settings" })).toHaveAttribute("href", "#/settings/crew/capacity?repo=p-app");
+      expect(within(panel).getByRole("link", { name: "Open in Crew" })).toHaveAttribute("href", "#/crew/review");
+      await user.click(screen.getByRole("button", { name: "Open in Crew" }));
+      expect(window.location.hash).toBe("#/crew/review");
+      expect(crewWrites()).toEqual([]);
+      first.unmount();
+
+      // off
+      currentCap = baseState({ pause_enabled: false, settings_saved: false, waiting: 2 });
+      useCrewPanelFocus.getState().ask("capacity");
+      const offRender = render(<CrewPanelTab />);
+      expect(await screen.findByText("Pausing is off")).toBeVisible();
+      expect(screen.getByText("Off")).toHaveClass("cx-apchip", "cx-dim");
+      expect(screen.getByText(/default is 8 \(not saved yet\)/)).toBeVisible();
+      offRender.unmount();
+
+      // within limit
+      currentCap = baseState({ pause_enabled: true, paused: null, waiting: 4, limit: 8 });
+      useCrewPanelFocus.getState().ask("capacity");
+      const withinRender = render(<CrewPanelTab />);
+      expect(await screen.findByText("Within your review limit")).toBeVisible();
+      expect(screen.getByText("Active")).toHaveClass("cx-apchip");
+      expect(screen.getByText(/4 changes are waiting, under your limit of 8/)).toBeVisible();
+      withinRender.unmount();
+
+      // resumed
+      currentCap = baseState({
+        pause_enabled: true,
+        paused: null,
+        waiting: 6,
+        limit: 8,
+        held: [{ id: "h1", kind: "comment_fix", key: "k1", state: "started", waiting: 9, limit: 8, first_seen_unix: 100, last_seen_unix: 200, started_unix: 500 }],
+      });
+      useCrewPanelFocus.getState().ask("capacity");
+      const resumedRender = render(<CrewPanelTab />);
+      expect(await screen.findByText("New low-priority starts have resumed")).toBeVisible();
+      expect(screen.getByText(/1 paused task began/)).toBeVisible();
+      resumedRender.unmount();
+
+      // partial failure: queue fails while capacity state stays visible
+      queueFail = true;
+      useCrewPanelFocus.getState().ask("capacity");
+      const partialRender = render(<CrewPanelTab />);
+      expect(await screen.findByText("New low-priority starts have resumed")).toBeVisible();
+      const alert = await screen.findByRole("alert");
+      expect(alert).toHaveTextContent("Can’t read waiting changes");
+      queueFail = false;
+      await user.click(within(alert).getByRole("button", { name: "Retry" }));
+      expect(await screen.findByText("crew/keys-rotate")).toBeVisible();
+      expect(screen.queryByRole("alert")).toBeNull();
+      partialRender.unmount();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("renders Coverage cards, empty/not-begun state, error+retry, and Open in Crew route without tables or Sample data", async () => {
+    const emptyCoverage: ReviewCoverage = {
+      project: "p-app",
+      began_unix: null,
+      as_of_unix: 1_793_984_400,
+      merges: 0,
+      not_measured_merges: 4,
+      agent_lines: 0,
+      reviewed_lines: 0,
+      in_queue_lines: 0,
+      areas: [],
+      engines: [],
+    };
+    let mode: "ok" | "empty" | "error" = "ok";
+    const realFetch = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn(async (input: string, init?: RequestInit) => {
+      const url = String(input);
+      if (url.startsWith("/api/crew/capacity/coverage")) {
+        if (mode === "error") return new Response(JSON.stringify({ code: "internal", message: "Notes unreadable." }), { status: 500 });
+        if (mode === "empty") return new Response(JSON.stringify(emptyCoverage), { status: 200 });
+      }
+      return realFetch(input, init);
+    }));
+
+    try {
+      mock.reset("crew-capacity");
+      const user = userEvent.setup();
+      useCrewPanelFocus.getState().ask("coverage");
+      const first = render(<CrewPanelTab />);
+      const panel = await screen.findByRole("region", { name: "Review coverage" });
+      expect(await within(panel).findByText("3,660 agent or unconfirmed lines · 62% not read")).toBeVisible();
+      expect(within(panel).getByText("This device only")).toBeVisible();
+      expect(within(panel).queryByText("Sample data")).toBeNull();
+      expect(within(panel).getByText(/2,280 of 3,660 lines no person has read/)).toBeVisible();
+      expect(within(panel).getByText(/14 merges are Not\smeasured/)).toBeVisible();
+
+      const areas = within(panel).getByRole("list", { name: "Coverage by area" });
+      expect(within(areas).getAllByRole("listitem")).toHaveLength(4);
+      expect(within(areas).getByText("web/auth")).toBeVisible();
+      expect(within(areas).getByText("Reviewed 910 · In your queue 200 · Not in a queue 310")).toBeVisible();
+      expect(within(areas).queryByRole("link", { name: "web/auth" })).toBeNull();
+      expect(panel.textContent).not.toContain("By engine");
+      expect(panel.querySelector(".cx-aptb")).toBeNull();
+      expect(within(panel).getByRole("link", { name: "Open in Crew" })).toHaveAttribute("href", "#/settings/crew/capacity/coverage?repo=p-app");
+
+      await user.click(screen.getByRole("button", { name: "Open in Crew" }));
+      expect(window.location.hash).toBe("#/settings/crew/capacity/coverage?repo=p-app");
+      expect(crewWrites()).toEqual([]);
+      first.unmount();
+
+      mode = "empty";
+      useCrewPanelFocus.getState().ask("coverage");
+      const emptyRender = render(<CrewPanelTab />);
+      expect(await screen.findByText("No agent-written lines are recorded yet")).toBeVisible();
+      expect(screen.getByText(/4 merges are Not\smeasured/)).toBeVisible();
+      emptyRender.unmount();
+
+      mode = "error";
+      useCrewPanelFocus.getState().ask("coverage");
+      render(<CrewPanelTab />);
+      const alert = await screen.findByRole("alert");
+      expect(alert).toHaveTextContent("Couldn’t read the provenance notes");
+      mode = "ok";
+      await user.click(within(alert).getByRole("button", { name: "Retry" }));
+      expect(await screen.findByText("3,660 agent or unconfirmed lines · 62% not read")).toBeVisible();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("opens directly on Dashboard, Capacity, and Coverage via useCrewPanelFocus and clears focus", async () => {
+    mock.reset("crew-capacity");
+    useCrewPanelFocus.getState().ask("dashboard");
+    render(<CrewPanelTab />);
+    expect(screen.getByRole("tab", { name: "Dashboard" })).toHaveAttribute("aria-selected", "true");
+    expect(useCrewPanelFocus.getState().view).toBeNull();
+    await waitFor(() => expect(screen.getByRole("heading", { name: "Dashboard" })).toBeVisible());
+
+    act(() => {
+      useCrewPanelFocus.getState().ask("capacity");
+    });
+    expect(screen.getByRole("tab", { name: "Capacity" })).toHaveAttribute("aria-selected", "true");
+    expect(useCrewPanelFocus.getState().view).toBeNull();
+    expect(await screen.findByRole("region", { name: "Review capacity" })).toBeVisible();
+
+    act(() => {
+      useCrewPanelFocus.getState().ask("coverage");
+    });
+    expect(screen.getByRole("tab", { name: "Coverage" })).toHaveAttribute("aria-selected", "true");
+    expect(useCrewPanelFocus.getState().view).toBeNull();
+    expect(await screen.findByRole("region", { name: "Review coverage" })).toBeVisible();
   });
 });
