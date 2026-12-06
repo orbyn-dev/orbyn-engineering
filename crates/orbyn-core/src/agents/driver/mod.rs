@@ -123,6 +123,8 @@ pub struct RunSpec {
     /// A JSON Schema the engine enforces on this turn's final message itself (M20), for an engine that takes one natively
     /// (`EngineDriver::native_result_schema`). The core still validates the message it gets; this only constrains it.
     pub result_schema: Option<serde_json::Value>,
+    /// Paths to files attached to this turn (masked copies where applicable).
+    pub attachments: Vec<PathBuf>,
 }
 
 /// A separate, ephemeral approval turn. It has no checkout, session, attachments,

@@ -664,6 +664,7 @@ async fn a_program_that_is_another_cli_is_never_launched() {
         confine: None,
         crew_task: None,
         result_schema: None,
+        attachments: Vec::new(),
     };
     refused(driver.start_run(spec, tx).await.err().expect("refused"));
     refused(driver.models().await.unwrap_err());
