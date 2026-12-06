@@ -1,8 +1,9 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import type { EngineStatus } from "../../../api/types";
 import { installMockFetch } from "../../../test-support";
+import { wireWrites } from "../../../wire.test-support";
 import { useConnection } from "../../../product/state/connection";
 import { useWorkspace } from "../../../product/state/workspace";
 import { ProviderDetail } from "./ProviderDetail";
@@ -145,25 +146,48 @@ it("shows only the service's sentence for a failed or signed-out start, not the 
   expect(screen.queryByText(/Couldn’t run \/opt\/claude/)).toBeNull();
 });
 
-it("says which thread runs on the engine and offers it, instead of a Remove that would fail", async () => {
+it("install-remove-blocked: says which thread runs on the engine and offers it, instead of a Remove that would fail", async () => {
   installMockFetch();
+  window.location.hash = "";
+  const user = userEvent.setup();
   useWorkspace.setState({ threads: { t1: { id: "t1", title: "Fix login redirect", engine: "claude", active_run: { id: "r1" } } as never } });
-  const removable = { ...engine, tier: "acp" } as EngineStatus;
-  render(<ProviderDetail engine={removable} store={store} onBack={() => undefined} onEdit={() => undefined} />);
-  expect(await screen.findByText("A thread is running on Claude Code: “Fix login redirect”. Stop it, then remove it.")).toBeVisible();
-  expect(screen.getByRole("button", { name: "Remove Claude Code" })).toBeDisabled();
-  expect(screen.getByRole("button", { name: "Open thread" })).toBeVisible();
-  useWorkspace.setState({ threads: {} });
+  try {
+    const removable = { ...engine, tier: "acp" } as EngineStatus;
+    render(<ProviderDetail engine={removable} store={store} onBack={() => undefined} onEdit={() => undefined} />);
+    expect(screen.getByRole("button", { name: "Providers" })).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Claude Code" })).toBeVisible();
+    expect(screen.getByText("Remove", { selector: ".setting-line-title" })).toBeVisible();
+    expect(await screen.findByText("A thread is running on Claude Code: “Fix login redirect”. Stop it, then remove it.")).toBeVisible();
+    const remove = screen.getByRole("button", { name: "Remove Claude Code" });
+    expect(remove).toHaveTextContent("Remove…");
+    expect(remove).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Open thread" }));
+    expect(window.location.hash).toBe("#/threads/t1");
+  } finally {
+    useWorkspace.setState({ threads: {} });
+  }
 });
 
-it("asks once, in the design's words, before removing an engine", async () => {
-  installMockFetch();
+it("install-remove: asks once, in the design's words, before removing an engine", async () => {
+  installMockFetch().reset("empty");
   useWorkspace.setState({ threads: {} });
+  const onBack = vi.fn();
   const user = userEvent.setup();
-  render(<ProviderDetail engine={{ ...engine, tier: "acp" } as EngineStatus} store={store} onBack={() => undefined} onEdit={() => undefined} />);
+  render(<ProviderDetail engine={{ ...engine, tier: "acp" } as EngineStatus} store={store} onBack={onBack} onEdit={() => undefined} />);
+  expect(screen.getByRole("button", { name: "Providers" })).toBeVisible();
+  expect(screen.getByRole("heading", { name: "Claude Code" })).toBeVisible();
+  expect(screen.getByText("Remove", { selector: ".setting-line-title" })).toBeVisible();
   expect(await screen.findByText("Removes this engine from Orbyn. Its sign-in and sessions stay with the engine.")).toBeVisible();
-  await user.click(screen.getByRole("button", { name: "Remove Claude Code" }));
+  const remove = screen.getByRole("button", { name: "Remove Claude Code" });
+  expect(remove).toHaveTextContent("Remove…");
+  expect(remove).toHaveClass("set-remove");
+  await user.click(remove);
   const dialog = await screen.findByRole("dialog", { name: "Remove Claude Code?" });
   expect(within(dialog).getByText("It leaves Orbyn’s list. Its sign-in and sessions stay with the engine.")).toBeVisible();
-  expect(within(dialog).getByRole("button", { name: "Remove" })).toBeVisible();
+  expect(within(dialog).getByRole("button", { name: "Cancel" })).toBeVisible();
+  const confirm = within(dialog).getByRole("button", { name: "Remove" });
+  expect(confirm).toHaveClass("btn-danger");
+  await user.click(confirm);
+  await waitFor(() => expect(wireWrites()).toContainEqual({ method: "DELETE", path: "/api/engines/custom/claude" }));
+  await waitFor(() => expect(onBack).toHaveBeenCalledTimes(1));
 });

@@ -8,10 +8,11 @@
 //! diff and a checkout's head are not stored; a reviewer lane's read (`flow::crew_flow_lane`) reads the same change
 //! pinned at the commit the lane read.
 //!
-//! **What it never returns.** The answer key or any part of a check beyond its id and kind: not its command, its output, what
-//! it proves, and not an Evidence id. The task's key is read for its checks' ids and kinds only, to label a row, which is the
-//! one place a Flow read opens a key at all; every text is redacted, the key's text withheld and the length cut
-//! ([`scrub`](super::scrub)). Nothing here writes, approves, merges or reverts.
+//! **What it never returns.** Output, an `Evidence` id, or any check text while the task can still be answered (H1): while
+//! open, only each check's id, kind, outcome and named artifacts leave the core. Once the task and its build are final
+//! (`passed`, `stopped`, or `cancelled`), each non-repro check also carries its scrubbed and capped command (`label`) and
+//! `proves` line, still withholding any running sibling task's key via [`Scrub::of_run`]. Every text is redacted, keys of live
+//! tasks withheld and lengths cut ([`scrub`](super::scrub)). Nothing here writes, approves, merges or reverts.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -24,6 +25,7 @@ use tokio::time::timeout;
 use super::facts::Facts;
 use super::scrub::Scrub;
 use crate::app::Core;
+use crate::crew::lifecycle::is_final;
 use crate::crew::valid_id;
 use crate::error::{CoreError, Result};
 
@@ -34,11 +36,12 @@ pub const DIFF_FILES_MAX: usize = 200;
 /// How long the change may spend in git before the read gives up and says it could not read it. A checkout held by another
 /// process, such as a long `git gc` or a lock a worker left, must not hold this GET open: the caller asks again.
 const GIT_READ_MAX: Duration = Duration::from_secs(10);
-/// The longest path, and the longest artifact name, the read shows in characters.
+/// The longest path, artifact name, member, branch and check text the read shows in characters.
 const PATH_MAX: usize = 400;
 const NAME_MAX: usize = 120;
 const MEMBER_MAX: usize = 60;
 const BRANCH_MAX: usize = 200;
+const CHECK_TEXT_MAX: usize = 200;
 
 /// One file that changed, before it is put in the view.
 struct Change {
@@ -63,21 +66,49 @@ impl Core {
             .ok_or_else(|| CoreError::NotFound("task".into()))?;
         let person = self.display_redactor()?;
         let facts = self.flow_facts(task)?;
-        let scrub = Scrub::of_crew(self, &person, &facts.task.crew_id)?;
+        let scrub = Scrub::of_run(self, &person, &facts.task.crew_id, &facts.task.id)?;
         // The task that is building now: the latest fix when a finding sent one, else the task itself. Its rows are the ones
         // the checks bar counts, and the newest of them is the verification that decided the task.
         let building = facts
             .fixes
             .last()
             .map_or_else(|| facts.task.id.clone(), |(fix, _)| fix.fix_task_id.clone());
+        let build_final = facts.fixes.last().is_none_or(|(_, state)| is_final(state));
+        let finished = is_final(&facts.task.state) && build_final;
+        let repros: Vec<(String, String)> = if finished {
+            self.store
+                .crew_repros_of(&facts.task.id)?
+                .iter()
+                .filter_map(|repro| serde_json::from_str::<wire::CrewCheck>(&repro.repro).ok())
+                .map(|check| {
+                    (
+                        check.id.as_str().to_owned(),
+                        check.proves.as_str().to_owned(),
+                    )
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let is_repro_or_finding = |row: &Evidence| {
+            row.check.as_str() == "finding-agreement"
+                || repros.iter().any(|(id, proves)| {
+                    (row.check.as_str() == id.as_str()
+                        || row.check.as_str().strip_suffix("-fix") == Some(id.as_str()))
+                        && row.proves.as_str() == proves.as_str()
+                })
+        };
         let kinds = self.check_kinds(&building)?;
-        let mut checks: Vec<wire::FlowCheck> = facts
+        let checks: Vec<wire::FlowCheck> = facts
             .build_evidence
             .iter()
-            .map(|row| flow_check(row, &building, &kinds, &scrub))
+            .take(CHECKS_MAX)
+            .map(|row| {
+                let show_text = finished && !is_repro_or_finding(row);
+                flow_check(row, &building, &kinds, &scrub, show_text)
+            })
             .collect();
-        let truncated = checks.len() > CHECKS_MAX;
-        checks.truncate(CHECKS_MAX);
+        let truncated = facts.build_evidence.len() > CHECKS_MAX;
         let (diff, diff_absent) = diff_of(&facts, &scrub).await;
         let (head, head_absent) = head_of(&facts).await;
         let author = facts
@@ -95,6 +126,7 @@ impl Core {
             branch,
             head,
             head_absent,
+            finished,
             truncated,
         })
     }
@@ -114,13 +146,25 @@ impl Core {
     }
 }
 
-/// One stored row as the checks bar draws it: which check, how it went, on which commit, and what it named.
+/// One stored row as the checks bar draws it: which check, how it went, on which commit, optional post-close text, and
+/// what it named.
 fn flow_check(
     row: &Evidence,
     task: &str,
     kinds: &HashMap<String, wire::CheckKind>,
     scrub: &Scrub,
+    show_text: bool,
 ) -> wire::FlowCheck {
+    let (label, proves) = if show_text {
+        let (label, _) = scrub.check_text(row.command.as_str(), CHECK_TEXT_MAX);
+        let (proves, _) = scrub.check_text(row.proves.as_str(), CHECK_TEXT_MAX);
+        (
+            (!label.is_empty()).then_some(label),
+            (!proves.is_empty()).then_some(proves),
+        )
+    } else {
+        (None, None)
+    };
     wire::FlowCheck {
         id: row.check.as_str().to_owned(),
         kind: kinds.get(row.check.as_str()).copied(),
@@ -129,6 +173,8 @@ fn flow_check(
         exit_code: row.exit_code,
         duration_ms: row.duration_ms,
         commit: row.commit.as_str().to_owned(),
+        label,
+        proves,
         artifacts: row
             .artifacts
             .iter()

@@ -87,3 +87,20 @@ fn muse_options_are_model_and_effort_only() {
         "the host states the ask mode; the core never sends one that skips approvals"
     );
 }
+
+#[test]
+fn pi_options_validate_launch_arguments() {
+    let mut spec = run_spec();
+    spec.mcp_url = None;
+    let valid = vec!["--account".into(), "work".into(), "--offline".into()];
+    let options = super::pi(&spec, "/people/bin/pi", &valid).unwrap();
+    assert_eq!(options["args"], json!(["--account", "work", "--offline"]));
+
+    for bad in [
+        vec!["--mode".into(), "json".into()],
+        vec!["-e".into(), "/tmp/ext.mjs".into()],
+        vec!["--provider".into(), "openrouter".into()],
+    ] {
+        assert!(super::pi(&spec, "pi", &bad).is_err(), "{bad:?}");
+    }
+}
