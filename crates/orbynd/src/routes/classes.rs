@@ -102,6 +102,7 @@ pub const ENFORCED: &[(&str, &str)] = &[
     ("POST", "/api/crew/escapes/{id}/check/retry"),
     ("POST", "/api/crew/escapes/{id}/check/withdraw"),
     ("POST", "/api/crew/escapes/{id}/check/approve"),
+    ("POST", "/api/crew/flow/findings/{id}/dismiss"),
     ("POST", "/api/crew/lessons"),
     ("PATCH", "/api/crew/lessons/{id}"),
     ("DELETE", "/api/crew/lessons/{id}"),
@@ -239,6 +240,7 @@ pub const ENFORCED: &[(&str, &str)] = &[
     ("POST", "/api/threads/{id}/computer"),
     ("POST", "/api/threads/{id}/console"),
     ("POST", "/api/threads/{id}/terminals/{terminal}/answer"),
+    ("POST", "/api/threads/{id}/diff/unstage"),
     ("PUT", "/api/threads/{id}/files/content"),
     ("POST", "/api/threads/{id}/files/mutate"),
     ("POST", "/api/threads/{id}/pulls/{number}/merge"),
@@ -765,6 +767,11 @@ pub const PERSON: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/crew/flow/findings/{id}/dismiss",
+        "Crew write behind local_only: the person dismisses a finding as not a problem with an optional one-line reason",
+    ),
+    (
+        "POST",
         "/api/crew/review/{task_id}/consent",
         "Crew write behind local_only: the person consents once or waits for a same-engine reviewer",
     ),
@@ -1152,6 +1159,11 @@ pub const PERSON: &[(&str, &str, &str)] = &[
         "POST",
         "/api/threads/{id}/terminals/{terminal}/answer",
         "types an answer into a terminal as the person",
+    ),
+    (
+        "POST",
+        "/api/threads/{id}/diff/unstage",
+        "unstages a hunk in the person's checkout index",
     ),
     (
         "POST",

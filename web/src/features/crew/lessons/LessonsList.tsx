@@ -3,7 +3,7 @@ import type { ApiFailure } from "../../../api/client";
 import type { Project } from "../../../api/types";
 import { toFailure } from "../../../lib/useAsync";
 import { Button } from "../../../ui/controls";
-import { navigate, routeHref } from "../../../product/state/route";
+import { navigate } from "../../../product/state/route";
 import type { Lesson, LessonFilter } from "./types";
 import { dayOf } from "../autopilot/approvals/ledger";
 import { ProjectChip } from "../escape/live/parts";
@@ -13,7 +13,7 @@ import { sourceWord } from "./model";
 import { useLessons, type LessonsReady } from "./useLessons";
 import { ProposalsSection } from "./proposals/ProposalsSection";
 import { LessonUndoToast } from "./UndoToast";
-import { ReadError } from "./LessonParts";
+import { LessonSkillPill, ReadError } from "./LessonParts";
 import { Loading } from "../../../product/ui/states";
 import "./lessons.css";
 
@@ -149,14 +149,7 @@ function LessonRow({ lesson, project, hidden }: { lesson: Lesson; project: strin
   return (
     <div className="cx-lsrow">
       <div className="cx-lsmain">
-        {lesson.skill ? (
-          <span className="cx-lsskill">
-            <span className="cx-apchip cx-skill">Now a skill</span>{" "}
-            <a className="cx-lsskillname" href={routeHref({ name: "skills", skill: lesson.skill })}>
-              {lesson.skill}
-            </a>
-          </span>
-        ) : null}
+        {lesson.skill ? <LessonSkillPill skill={lesson.skill} /> : null}
         <b>{lesson.text}</b>
         <div className="cx-lsmeta">
           <span>{sourceWord(lesson.source)}</span>

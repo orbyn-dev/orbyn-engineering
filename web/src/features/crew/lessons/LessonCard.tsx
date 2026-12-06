@@ -34,6 +34,7 @@ import {
   LeftOutBanner,
   LessonField,
   LessonHead,
+  LessonSkillPill,
   OffBanner,
   PermissionsNote,
   PromoteRefused,
@@ -242,6 +243,11 @@ function TheLesson({ lesson }: { lesson: Lesson }) {
         The lesson
         {lesson.state === "disabled" ? <span className="cx-apchip cx-dim" style={{ verticalAlign: "middle", marginLeft: "6px" }}>Off</span> : null}
       </h6>
+      {lesson.skill ? (
+        <div style={{ marginBottom: "4px" }}>
+          <LessonSkillPill skill={lesson.skill} />
+        </div>
+      ) : null}
       <p style={{ fontSize: "13px", lineHeight: 1.5, color: "var(--color-text)" }}>{lesson.text}</p>
     </div>
   );

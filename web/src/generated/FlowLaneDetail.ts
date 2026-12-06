@@ -3,6 +3,7 @@ import type { FlowFinding } from "./FlowFinding";
 import type { FlowLane } from "./FlowLane";
 import type { FlowLaneGiven } from "./FlowLaneGiven";
 import type { FlowLaneRule } from "./FlowLaneRule";
+import type { FlowRoute } from "./FlowRoute";
 
 /**
  * One reviewer lane in full: the row the task zoom shows, what it was given, the repository rule that asked for it and the
@@ -24,4 +25,28 @@ rule_absent?: string | null,
 /**
  * Every finding this lane filed, in every round.
  */
-findings: Array<FlowFinding>, truncated: boolean, };
+findings: Array<FlowFinding>, 
+/**
+ * Published branch of the reviewed work task, when its worker published one.
+ */
+worker_branch?: string | null, 
+/**
+ * Thread id of the reviewed work task's run, for linking to `#/threads/{thread_id}`.
+ */
+worker_thread_id?: string | null, 
+/**
+ * Human-readable title of the reviewed work task's run.
+ */
+worker_thread_title?: string | null, 
+/**
+ * Thread id of this reviewer lane's own run, for linking to `#/threads/{thread_id}`.
+ */
+lane_thread_id?: string | null, 
+/**
+ * Human-readable title of this reviewer lane's own run.
+ */
+lane_thread_title?: string | null, 
+/**
+ * Routing decision for this reviewer lane's latest round, including rejected engines.
+ */
+route?: FlowRoute | null, truncated: boolean, };

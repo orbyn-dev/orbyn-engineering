@@ -158,6 +158,7 @@ interface Failure {
   status: number;
   code: string;
   message: string;
+  detail?: unknown;
 }
 
 export interface MockOptions {
@@ -774,7 +775,7 @@ export function createMockApi(options: MockOptions = {}) {
     const failure = failures.find((f) => pathname.startsWith(f.path) && f.remaining > 0 && (f.method === undefined || method === undefined || f.method === method));
     if (!failure) return null;
     failure.remaining -= 1;
-    return err(failure.status, failure.code, failure.message);
+    return err(failure.status, failure.code, failure.message, failure.detail);
   }
 
   function route(method: string, path: string, query: URLSearchParams, body: unknown): MockResponse {
@@ -1780,8 +1781,8 @@ export function createMockApi(options: MockOptions = {}) {
       return threads;
     },
     /** Queues a failure for the next `times` requests under `path` (only those with this `method`, when one is given). */
-    fail(path: string, times: number, status = 500, code = "internal", message = "Something went wrong.", method?: string) {
-      failures.push({ path, remaining: times, status, code, message, method });
+    fail(path: string, times: number, status = 500, code = "internal", message = "Something went wrong.", method?: string, detail?: unknown) {
+      failures.push({ path, remaining: times, status, code, message, method, detail });
     },
     handle(method: string, url: string, body?: unknown, confirm?: string): MockResponse {
       const parsed = new URL(url, "http://mock.local");

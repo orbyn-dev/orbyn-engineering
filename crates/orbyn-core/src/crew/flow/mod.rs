@@ -10,7 +10,8 @@
 //! checkout at the commit the work started from and the commit the lane read, read-only, and never as a patch.
 //!
 //! What every view but the Run page never returns: the answer key, or any part of a check (command, output, what it
-//! proves), a repro, a thread id, a path on this machine, a bus message. A text is redacted, the key's text withheld and
+//! proves), a repro, a thread id (except `FlowLaneDetail`'s `worker_thread_id`, `worker_thread_title`, `lane_thread_id`, and
+//! `lane_thread_title` for linking to `#/threads/{thread_id}` per #2893), a path on this machine, a bus message. A text is redacted, the key's text withheld and
 //! the length cut ([`scrub`]). A gate's reason is read only once the task is final, so a running task shows no check text at
 //! all (H1). One read here parts from that rule and says why: the Run page (`run_page`), which names a check's command and
 //! what it proves only once the task is final, never a repro or a finding's comparison, and never a key of another task of
@@ -66,6 +67,24 @@ fn strings(value: &Value) -> Vec<String> {
 
 fn short(id: &str) -> String {
     id.chars().take(12).collect()
+}
+
+fn flow_route(r: &wire::RouteDecision, scrub: &Scrub) -> wire::FlowRoute {
+    wire::FlowRoute {
+        engine: r.engine.as_str().to_owned(),
+        model: scrub.text(r.model.as_str(), 80),
+        tier: wire_name(&r.tier),
+        rejected: r
+            .rejected
+            .iter()
+            .take(32)
+            .map(|rej| wire::FlowRouteRejection {
+                engine: rej.engine.as_str().to_owned(),
+                why: rej.why,
+                reason: scrub.text(rej.text.as_str(), TEXT_MAX),
+            })
+            .collect(),
+    }
 }
 
 /// The typed word a stored stop detail names, for the Flow row and the board card. A word this code does not
@@ -354,29 +373,37 @@ impl Core {
             |f: &Value, key: &str, max: usize| scrub.text(f[key].as_str().unwrap_or(""), max);
         // The review's derived JSON keeps each finding's standing, not the reviewer's own evidence: read that once.
         let written = self.store.crew_findings_of(&facts.task.id)?;
-        let evidence = |f: &Value| {
-            written
-                .iter()
-                .find(|s| s.finding.id.as_str() == f["id"].as_str().unwrap_or(""))
-                .map_or_else(String::new, |s| {
-                    scrub.text(s.finding.evidence.as_str(), TEXT_MAX)
-                })
+        let stored_finding = |f: &Value| {
+            let id = f["id"].as_str().unwrap_or("");
+            written.iter().find(|s| s.finding.id.as_str() == id)
         };
         let mut findings: Vec<wire::FlowFinding> = findings_all
             .iter()
-            .map(|f| wire::FlowFinding {
-                id: f["id"].as_str().unwrap_or("").to_owned(),
-                lane: text(f, "lane", 60),
-                round: u32::try_from(f["round"].as_u64().unwrap_or(1)).unwrap_or(1),
-                severity: text(f, "severity", 20),
-                path: text(f, "path", TEXT_MAX),
-                line: u32::try_from(f["line"].as_u64().unwrap_or(0)).unwrap_or(0),
-                claim: text(f, "claim", TEXT_MAX),
-                evidence: evidence(f),
-                check: text(f, "check", 20),
-                status: text(f, "status", 20),
-                blocks: f["blocks"] == true,
-                fix_task: f["fix_task"].as_str().map(str::to_owned),
+            .map(|f| {
+                let saved = stored_finding(f);
+                wire::FlowFinding {
+                    id: f["id"].as_str().unwrap_or("").to_owned(),
+                    lane: text(f, "lane", 60),
+                    round: u32::try_from(f["round"].as_u64().unwrap_or(1)).unwrap_or(1),
+                    severity: text(f, "severity", 20),
+                    path: text(f, "path", TEXT_MAX),
+                    line: u32::try_from(f["line"].as_u64().unwrap_or(0)).unwrap_or(0),
+                    claim: text(f, "claim", TEXT_MAX),
+                    evidence: saved.map_or_else(String::new, |s| {
+                        scrub.text(s.finding.evidence.as_str(), TEXT_MAX)
+                    }),
+                    check: text(f, "check", 20),
+                    status: text(f, "status", 20),
+                    blocks: f["blocks"] == true,
+                    fix_task: f["fix_task"].as_str().map(str::to_owned),
+                    commit: saved.map(|s| scrub.text(s.finding.commit.as_str(), 64)),
+                    dismissed: f.get("dismissed").filter(|d| !d.is_null()).map(|d| {
+                        wire::FlowFindingDismissal {
+                            reason: d["reason"].as_str().map(|r| scrub.text(r, TEXT_MAX)),
+                            at: d["at"].as_i64().unwrap_or(0),
+                        }
+                    }),
+                }
             })
             .collect();
         if findings.len() > FINDINGS_MAX {
@@ -446,11 +473,7 @@ impl Core {
                 budget_turns: facts.brief.as_ref().map_or(0, |b| b.budget.turns),
                 budget_minutes: facts.brief.as_ref().map_or(0, |b| b.budget.minutes),
             },
-            route: facts.route.as_ref().map(|r| wire::FlowRoute {
-                engine: r.engine.as_str().to_owned(),
-                model: scrub.text(r.model.as_str(), 80),
-                tier: wire_name(&r.tier),
-            }),
+            route: facts.route.as_ref().map(|r| flow_route(r, &scrub)),
             lanes,
             review_consents,
             same_engine_security_high,
@@ -521,6 +544,17 @@ impl Core {
         // may have changed, so the change is read from the commit the lane's own round recorded.
         let stored = commits.get(&row.task).map(String::as_str);
         let (diff, diff_absent) = lane_diff(checkout, base, stored, &scrub).await;
+        let worker_branch = artifacts::published_branch(&self.store, &[id], &scrub)?;
+        let worker_thread_id = run.as_ref().and_then(|r| r.worker_thread_id.clone());
+        let worker_thread_title = self.thread_title(worker_thread_id.as_deref(), &scrub)?;
+        let lane_run = self.store.crew_run(&row.task)?;
+        let lane_thread_id = lane_run.as_ref().and_then(|r| r.worker_thread_id.clone());
+        let lane_thread_title = self.thread_title(lane_thread_id.as_deref(), &scrub)?;
+        let route = self
+            .store
+            .crew_route_decisions(&row.task)?
+            .pop()
+            .map(|r| flow_route(&r, &scrub));
         Ok(wire::FlowLaneDetail {
             crew,
             task: detail.row.id,
@@ -538,8 +572,25 @@ impl Core {
             rule,
             rule_absent,
             findings,
+            worker_branch,
+            worker_thread_id,
+            worker_thread_title,
+            lane_thread_id,
+            lane_thread_title,
+            route,
             truncated: detail.truncated,
         })
+    }
+
+    fn thread_title(&self, thread_id: Option<&str>, scrub: &Scrub) -> Result<Option<String>> {
+        let Some(tid) = thread_id else {
+            return Ok(None);
+        };
+        match self.store.thread(tid) {
+            Ok(thread) => Ok(Some(scrub.text(&thread.title, 120))),
+            Err(CoreError::NotFound(_)) => Ok(None),
+            Err(err) => Err(err),
+        }
     }
 }
 

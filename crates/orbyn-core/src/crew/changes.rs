@@ -18,6 +18,7 @@ pub const STATE_CHANGING: &[(&str, &str)] = &[
     ("POST", "/api/crew/capacity/tasks/{id}"),
     ("POST", "/api/crew/review/{id}/consent"),
     ("POST", "/api/crew/review/{id}/remove-lane"),
+    ("POST", "/api/crew/flow/findings/{id}/dismiss"),
     ("PUT", "/api/crew/autopilot/mode"),
     ("POST", "/api/crew/autopilot/digest/schedule/set"),
     ("POST", "/api/crew/autopilot/confirm"),

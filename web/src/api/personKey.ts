@@ -77,6 +77,7 @@ export const PERSON_ROUTES: readonly (readonly [method: string, pattern: string]
   ["POST", "/api/crew/escapes/{id}/check/approve"],
   ["POST", "/api/crew/escapes/{id}/check/retry"],
   ["POST", "/api/crew/escapes/{id}/check/withdraw"],
+  ["POST", "/api/crew/flow/findings/{id}/dismiss"],
   // Crew lessons (docs/crew-lessons.md): every write is Person-class; the two reads are Local.
   ["POST", "/api/crew/lessons"],
   ["PATCH", "/api/crew/lessons/{id}"],
@@ -191,6 +192,7 @@ export const PERSON_ROUTES: readonly (readonly [method: string, pattern: string]
   ["POST", "/api/threads/{id}/computer"],
   ["POST", "/api/threads/{id}/console"],
   ["POST", "/api/threads/{id}/terminals/{terminal}/answer"],
+  ["POST", "/api/threads/{id}/diff/unstage"],
   ["POST", "/api/threads/{id}/files/mutate"],
   ["PUT", "/api/threads/{id}/files/content"],
   ["POST", "/api/threads/{id}/pulls/{number}/merge"],

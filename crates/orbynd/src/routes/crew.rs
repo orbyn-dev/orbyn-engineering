@@ -90,6 +90,11 @@ pub const GUARDS: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/crew/flow/findings/{id}/dismiss",
+        "core crew_dismiss_finding: local only, person transport, optional one-line bounded reason, finding is not from a finding_check second review, durable immutable dismissal and audit row first, never runs a model; no model tool",
+    ),
+    (
+        "POST",
         "/api/crew/tasks/{id}/merge",
         "core forge queue: stored task/project target, person-owned CI policy, pinned head/base, durable effect reconciliation; person release, local only",
     ),
@@ -196,7 +201,7 @@ pub const GUARDS: &[(&str, &str, &str)] = &[
     (
         "POST",
         "/api/crew/tasks",
-        "core crew_start_from_brief: Preview, a trusted project, a one-line goal of 1 to 200 characters, a brief of 1 to 8000 and evidence read server-side from a terminal block of the same project (another project's thread, an unknown thread, terminal or block, and a still-running block are one not_found), redacted and cut to 16 KiB; a known crew profile, everything secret-scanned and redacted before storage; one start per project per 5 seconds (409 too_soon); a Medium person-started task through the router whose key is the project's writable files and a size cap; audit ids and counts only; no agent tool reaches it; local only",
+        "core crew_start_from_brief: Preview, a trusted project, a one-line goal of 1 to 200 characters, a brief of 1 to 8000 and evidence read server-side from a terminal block of the same project (another project's thread, an unknown thread, terminal or block, and a still-running block are one not_found), redacted and cut to 16 KiB; a known crew profile (checking seen_revision, ack_grants, and project engine availability), everything secret-scanned and redacted before storage; one start per project per 5 seconds (409 too_soon); a Medium person-started task through the router whose key is the project's writable files and a size cap; audit ids and counts only; no agent tool reaches it; local only",
     ),
     (
         "POST",
@@ -410,6 +415,10 @@ pub fn routes(state: AppState) -> Router<AppState> {
         .route(
             "/api/crew/review/{task_id}/remove-lane",
             post(remove_review_lane),
+        )
+        .route(
+            "/api/crew/flow/findings/{id}/dismiss",
+            post(dismiss_flow_finding),
         )
         .route("/api/crew/autopilot/mode", put(set_mode))
         .route(
@@ -754,6 +763,21 @@ async fn remove_review_lane(
     Ok(Json(
         state.core.crew_remove_review_lane(&task_id, &body).await?,
     ))
+}
+
+async fn dismiss_flow_finding(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    body: Bytes,
+) -> ApiResult<impl IntoResponse> {
+    state.core.crew_preview_state()?;
+    let body: serde_json::Value = if body.iter().all(u8::is_ascii_whitespace) {
+        serde_json::json!({})
+    } else {
+        serde_json::from_slice(&body)
+            .map_err(|_| CoreError::Invalid("the body is { \"reason\": text } or empty".into()))?
+    };
+    Ok(Json(state.core.crew_dismiss_finding(&id, &body).await?))
 }
 
 /// The default branch this project remembers, the one the checkout reads now, and whether a start would accept it. Read-only.

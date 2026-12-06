@@ -251,6 +251,22 @@ function FragmentRow({ label, value }: { label: string; value: ReactNode }) {
   );
 }
 
+/** A lesson that graduated into a skill (KC9): a neutral pill paired with a read-only link to the skill file. */
+export function LessonSkillPill({ skill }: { skill: string }) {
+  return (
+    <span className="cx-lsskill">
+      <span className="cx-apchip">Added as skill</span>{" "}
+      <a
+        className="cx-lsskillname"
+        href={routeHref({ name: "skills", skill })}
+        title={`Open read-only skill file for ${skill}`}
+      >
+        {skill}
+      </a>
+    </span>
+  );
+}
+
 /**
  * One evidence id as its own element: a task opens its crew task page, an escape the Escapes page, and a revert or merge is plain
  * text. Shared by a lesson's card and the proposal screens, so every place that names evidence links it the same way; the

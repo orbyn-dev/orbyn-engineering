@@ -84,6 +84,7 @@ impl Core {
             && read_only.commit.as_str() == review.commit;
         let held = findings.as_array().into_iter().flatten().any(|f| {
             f["lane"] == review.lane
+                && f["dismissed"].is_null()
                 && (f["blocks"] == true
                     || matches!(f["check"].as_str(), Some("unchecked" | "pending")))
         });
@@ -126,6 +127,18 @@ impl Core {
                 if gate.created_at.as_str() > created_at.as_str() {
                     created_at = gate.created_at.clone();
                 }
+            }
+        }
+        for dismissal in self
+            .store
+            .crew_finding_dismissals(&subject.id)
+            .map_err(internal)?
+            .into_iter()
+            .filter(|d| d.lane == review.lane)
+        {
+            let at = crate::crew::leases::timestamp(dismissal.created_unix)?;
+            if at.as_str() > created_at.as_str() {
+                created_at = at;
             }
         }
         let mut gate = Gate {

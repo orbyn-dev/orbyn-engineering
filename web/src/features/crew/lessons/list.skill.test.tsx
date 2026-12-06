@@ -33,20 +33,22 @@ beforeEach(() => {
 });
 
 describe("a lesson the proposals approved into a skill", () => {
-  it("draws the Now a skill chip, the skill's link and that it is not used now", async () => {
+  it("draws the neutral Added as skill pill, the read-only skill link and that it is not used now", async () => {
     render(<LiveLessons view="list" initial="p-app" />);
     const link = await screen.findByRole("link", { name: "redirect-checks" });
     expect(link).toHaveAttribute("href", routeHref({ name: "skills", skill: "redirect-checks" }));
     const row = link.closest(".cx-lsrow") as HTMLElement;
-    expect(row).toHaveTextContent("Now a skill");
+    const pill = row.querySelector(".cx-lsskill .cx-apchip") as HTMLElement;
+    expect(pill).toHaveTextContent("Added as skill");
+    expect(pill).not.toHaveClass("cx-skill");
     expect(row).toHaveTextContent("Used in 2 briefs · not used now, it is a skill");
   });
 
   it("draws no chip and no skill link on a lesson that did not become one", async () => {
     render(<LiveLessons view="list" initial="p-app" />);
     const plain = (await screen.findByText("A lesson that stayed a lesson.")).closest(".cx-lsrow") as HTMLElement;
-    expect(plain).not.toHaveTextContent("Now a skill");
+    expect(plain).not.toHaveTextContent("Added as skill");
     expect(plain.querySelector(".cx-lsskill")).toBeNull();
-    expect(screen.getAllByText("Now a skill")).toHaveLength(1);
+    expect(screen.getAllByText("Added as skill")).toHaveLength(1);
   });
 });
