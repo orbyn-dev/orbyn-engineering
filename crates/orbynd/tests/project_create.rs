@@ -69,9 +69,11 @@ async fn service(dir: &TempDir, identity: bool) -> (Service, std::path::PathBuf)
 }
 
 async fn listed(service: &Service, id: &str) -> bool {
-    service.json("/api/projects").await.as_array().is_some_and(|rows| {
-        rows.iter().any(|row| row["id"] == id)
-    })
+    service
+        .json("/api/projects")
+        .await
+        .as_array()
+        .is_some_and(|rows| rows.iter().any(|row| row["id"] == id))
 }
 
 #[tokio::test]
@@ -79,17 +81,26 @@ async fn a_project_with_a_readme_gets_a_file_and_one_first_commit_on_main() {
     let dir = TempDir::new();
     let (service, home) = service(&dir, true).await;
     let (status, project) = service
-        .send("/api/projects/create", json!({"name":"Hello","readme":true}))
+        .send(
+            "/api/projects/create",
+            json!({"name":"Hello","readme":true}),
+        )
         .await;
     assert_eq!(status, 201, "{project}");
     // The project's name is its folder slug; the README keeps the name as typed.
     assert_eq!(project["name"], "hello");
     let path = Path::new(project["path"].as_str().unwrap());
     assert!(path.ends_with("repo/hello"), "{path:?}");
-    assert_eq!(std::fs::read_to_string(path.join("README.md")).unwrap(), "# Hello\n");
+    assert_eq!(
+        std::fs::read_to_string(path.join("README.md")).unwrap(),
+        "# Hello\n"
+    );
     assert_eq!(git(path, &home, &["branch", "--show-current"]), "main");
     assert_eq!(git(path, &home, &["rev-list", "--count", "HEAD"]), "1");
-    assert_eq!(git(path, &home, &["log", "-1", "--format=%s"]), "Initial commit");
+    assert_eq!(
+        git(path, &home, &["log", "-1", "--format=%s"]),
+        "Initial commit"
+    );
     assert_eq!(git(path, &home, &["status", "--porcelain"]), "");
     assert!(listed(&service, project["id"].as_str().unwrap()).await);
     service.stop().await;
@@ -117,11 +128,17 @@ async fn a_failed_first_commit_is_not_returned_and_the_project_and_readme_stand(
     let dir = TempDir::new();
     let (service, home) = service(&dir, false).await;
     let (status, project) = service
-        .send("/api/projects/create", json!({"name":"noident","readme":true}))
+        .send(
+            "/api/projects/create",
+            json!({"name":"noident","readme":true}),
+        )
         .await;
     assert_eq!(status, 201, "{project}");
     let path = Path::new(project["path"].as_str().unwrap());
-    assert_eq!(std::fs::read_to_string(path.join("README.md")).unwrap(), "# noident\n");
+    assert_eq!(
+        std::fs::read_to_string(path.join("README.md")).unwrap(),
+        "# noident\n"
+    );
     assert!(!has_head(path, &home));
     assert!(project.get("commit_error").is_none() && project.get("commitError").is_none());
     assert!(listed(&service, project["id"].as_str().unwrap()).await);
@@ -157,7 +174,10 @@ async fn a_chosen_empty_folder_is_used_and_an_occupied_one_is_refused_untouched(
     assert_eq!(status, 400, "{body}");
     assert!(body.to_string().contains("is not empty"), "{body}");
     assert!(!busy.join(".git").exists());
-    assert_eq!(std::fs::read_to_string(busy.join("mine.txt")).unwrap(), "keep");
+    assert_eq!(
+        std::fs::read_to_string(busy.join("mine.txt")).unwrap(),
+        "keep"
+    );
 
     let (status, body) = service
         .send(
@@ -183,7 +203,10 @@ async fn a_duplicate_name_and_a_path_like_name_are_refused_and_create_nothing() 
         .await;
     assert_eq!(status, 400, "{body}");
     assert!(body.to_string().contains("dup already exists."), "{body}");
-    let repo = Path::new(first["path"].as_str().unwrap()).parent().unwrap().to_owned();
+    let repo = Path::new(first["path"].as_str().unwrap())
+        .parent()
+        .unwrap()
+        .to_owned();
     let before = std::fs::read_dir(&repo).unwrap().count();
     for name in ["../escape", "nested/name", "..", "bad\nname"] {
         let (status, body) = service
@@ -198,6 +221,13 @@ async fn a_duplicate_name_and_a_path_like_name_are_refused_and_create_nothing() 
     assert_eq!(std::fs::read_dir(&repo).unwrap().count(), before);
     assert!(!dir.path().join("escape").exists());
     let rows: Value = service.json("/api/projects").await;
-    assert_eq!(rows.as_array().unwrap().iter().filter(|r| r["name"] == "dup").count(), 1);
+    assert_eq!(
+        rows.as_array()
+            .unwrap()
+            .iter()
+            .filter(|r| r["name"] == "dup")
+            .count(),
+        1
+    );
     service.stop().await;
 }

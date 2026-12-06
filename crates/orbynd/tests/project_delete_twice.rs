@@ -26,7 +26,12 @@ async fn deleting_a_removed_project_again_answers_not_found() {
     };
     assert_eq!(delete().await.status().as_u16(), 200);
     let again = delete().await;
-    assert_eq!(again.status().as_u16(), 404, "{}", again.text().await.unwrap());
+    assert_eq!(
+        again.status().as_u16(),
+        404,
+        "{}",
+        again.text().await.unwrap()
+    );
     // An id that never existed answers the same.
     let never = service
         .client

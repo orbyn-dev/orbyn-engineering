@@ -8,8 +8,8 @@ mod support;
 use std::net::TcpListener;
 use std::time::Duration;
 
-use serde_json::{json, Value};
-use support::{run_git, Options, Service, TempDir};
+use serde_json::{Value, json};
+use support::{Options, Service, TempDir, run_git};
 
 fn upstream(path: &std::path::Path) {
     std::fs::create_dir_all(path).unwrap();

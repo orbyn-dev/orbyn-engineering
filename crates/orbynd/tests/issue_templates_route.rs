@@ -137,17 +137,18 @@ async fn the_route_lists_markdown_templates_only_and_reads_one_file_each() {
                     "---\nname: Bug report\nabout: Something is broken\nlabels: 'bug, ui'\n---\n\n**What happened?**\n",
                 ),
             ),
-            (
-                "plain.md",
-                contents("plain.md", "Describe the change.\n"),
-            ),
+            ("plain.md", contents("plain.md", "Describe the change.\n")),
         ],
     );
     let service = connected(&dir).await;
     let (status, body) = read(&service, "tracker=github&scope=acme%2Fapp").await;
     assert_eq!(status, 200, "{body}");
     let list = body.as_array().expect("a list");
-    assert_eq!(list.len(), 2, "forms, config and folders are not templates: {body}");
+    assert_eq!(
+        list.len(),
+        2,
+        "forms, config and folders are not templates: {body}"
+    );
     assert_eq!(list[0]["id"], "bug_report.md", "{body}");
     assert_eq!(list[0]["name"], "Bug report", "{body}");
     assert_eq!(list[0]["description"], "Something is broken", "{body}");
