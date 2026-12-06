@@ -7,6 +7,7 @@ import { Toasts } from "../../product/ui/Toasts";
 import { MemoryView, type MemoryScopeFilter } from "./MemoryPage";
 import { MEMORY_FRAMES, type MemoryFrameId } from "./previews";
 import "./memory.css";
+import "./preview.css";
 
 const PROJECTS = [
   { id: "proj-orbyn", name: "orbyn-engineering" },
@@ -30,7 +31,7 @@ const SAMPLE_ENTRIES: MemoryEntry[] = [
   {
     id: "mem-approved-1",
     title: "Use theme tokens in feature CSS",
-    lesson: "Keep all colors on CSS custom properties in tokens.css and never put --color-faint on text.",
+    lesson: "Keep all colors on CSS custom properties in tokens.css and use muted text tokens for secondary copy.",
     why: "Enforced by tokens.test.ts and tokens.contrast.test.ts.",
     scope: "project",
     project_id: "proj-orbyn",

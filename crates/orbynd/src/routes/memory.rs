@@ -11,7 +11,7 @@ use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use axum::routing::{get, post};
 use orbyn_contracts::{CreateMemoryInput, MemoryScope, UpdateMemoryInput};
-use orbyn_core::store::MemoryFilter;
+use orbyn_core::memory::MemoryFilter;
 use serde::Deserialize;
 
 use crate::http::{ApiFailure, ApiJson, ApiResult, AppState};

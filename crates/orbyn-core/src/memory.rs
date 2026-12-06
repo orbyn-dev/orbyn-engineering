@@ -9,7 +9,8 @@ use crate::app::Core;
 use crate::error::{CoreError, Result};
 use crate::profiles::clean;
 use crate::redaction::Redactor;
-use crate::store::{MemoryFilter, NewMemory};
+pub use crate::store::MemoryFilter;
+use crate::store::NewMemory;
 
 pub const TITLE_MAX: usize = 200;
 pub const LESSON_MAX: usize = 2000;
