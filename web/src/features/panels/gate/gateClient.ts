@@ -1,14 +1,57 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { api, type ApiFailure } from "../../../api/client";
+import type { GateHistorySummary as WireGateHistorySummary } from "../../../generated/GateHistorySummary";
 import { toFailure } from "../../../lib/useAsync";
 import type { GateHistorySummary, ThreadGateApi, ThreadGateState } from "./gateTypes";
 
+function formatWhenLabel(createdAtUnix: number, nowMs = Date.now()): string {
+  const diffSeconds = Math.max(0, Math.floor(nowMs / 1000 - createdAtUnix));
+  if (diffSeconds < 60) return "Just now";
+  const minutes = Math.floor(diffSeconds / 60);
+  if (minutes < 60) return `${minutes}m ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours}h ago`;
+  return `${Math.floor(hours / 24)}d ago`;
+}
+
+/** Converts a `/api/gate/history` wire payload to the page's display shape. */
+export function fromWireGateHistory(wire: WireGateHistorySummary, nowMs = Date.now()): GateHistorySummary {
+  return {
+    periodLabel: wire.period_label,
+    counts: {
+      reviews: wire.counts.reviews,
+      passed: wire.counts.passed,
+      blocked: wire.counts.blocked,
+      overridden: wire.counts.overridden,
+    },
+    entries: wire.entries.map((entry) => ({
+      id: entry.id,
+      title: entry.title,
+      branch: entry.branch,
+      whenLabel: formatWhenLabel(entry.created_at_unix, nowMs),
+      outcome: entry.outcome,
+      ...(entry.exit_code !== undefined ? { exitCode: entry.exit_code } : {}),
+      ...(entry.log !== undefined ? { log: entry.log } : {}),
+      ...(entry.thread_id !== undefined ? { threadId: entry.thread_id } : {}),
+    })),
+    ...(wire.error_notice !== undefined
+      ? {
+          errorNotice: {
+            message: wire.error_notice.message,
+            canOpenProviders: wire.error_notice.can_open_providers,
+          },
+        }
+      : {}),
+  };
+}
+
 /**
- * PROVISIONAL: there is no `/api/threads/{id}/gate` service route yet. The default client answers `null` and issues
- * no request so existing threads and panel strips stay unchanged. Tests and dev previews install a client via `setGateApi`.
+ * Per-thread gate read (`read`) remains provisional until `/api/threads/{id}/gate` lands; standalone history
+ * (`readHistory`) reads live from `GET /api/gate/history`. Tests and dev previews install overrides via `setGateApi`.
  */
 const provisionalGateApi: ThreadGateApi = {
   read: async () => null,
-  readHistory: async () => null,
+  readHistory: async (signal) => fromWireGateHistory(await api.gateHistory(signal)),
 };
 
 let current: ThreadGateApi = provisionalGateApi;
@@ -126,31 +169,46 @@ export function useThreadGate(threadId: string): {
 /** Reads the standalone review gate history (`t-gate-log`); resets cleanly and aborts stale reads on unmount or changes. */
 export function useGateHistory(): {
   history: GateHistorySummary | null;
+  loading: boolean;
+  error: ApiFailure | null;
   reload(): void;
 } {
   const seen = useGateVersion();
   const [localTick, setLocalTick] = useState(0);
   const [history, setHistory] = useState<GateHistorySummary | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<ApiFailure | null>(null);
 
   const reload = useCallback(() => setLocalTick((value) => value + 1), []);
 
   useEffect(() => {
     const controller = new AbortController();
     setHistory(null);
+    setError(null);
     const readHistory = gateApi().readHistory;
     if (!readHistory) {
+      setLoading(false);
       return () => controller.abort();
     }
+    setLoading(true);
     void readHistory(controller.signal).then(
       (next) => {
-        if (!controller.signal.aborted) setHistory(next);
+        if (!controller.signal.aborted) {
+          setHistory(next);
+          setError(null);
+          setLoading(false);
+        }
       },
-      () => {
-        if (!controller.signal.aborted) setHistory(null);
+      (failure) => {
+        if (!controller.signal.aborted) {
+          setHistory(null);
+          setError(toFailure(failure));
+          setLoading(false);
+        }
       },
     );
     return () => controller.abort();
   }, [seen, localTick]);
 
-  return { history, reload };
+  return { history, loading, error, reload };
 }

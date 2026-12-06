@@ -120,6 +120,7 @@ mod device_grants;
 #[cfg(test)]
 mod device_grants_tests;
 pub use device_grants::{DeviceGrant, DeviceGrantFacts};
+mod gate_history;
 mod hub;
 mod installs;
 mod issues;

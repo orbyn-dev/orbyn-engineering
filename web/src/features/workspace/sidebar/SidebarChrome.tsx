@@ -1,6 +1,6 @@
 import { SyncFooter, useSignedInAccount } from "../../account";
 import { useLayoutWidth } from "../../../lib/useLayout";
-import { Brain, ChartColumn, Clock, GitPullRequest, Settings, SquarePen } from "lucide-react";
+import { Brain, ChartColumn, Clock, GitPullRequest, Settings, ShieldCheck, SquarePen } from "lucide-react";
 import { Fragment, useRef, useState, type ReactNode } from "react";
 import { routeHref, type Route } from "../../../product/state/route";
 import { DEFAULT_SIDEBAR_WIDTH, useUi } from "../../../product/state/ui";
@@ -137,7 +137,9 @@ export function SidebarNav({ route, ledger }: { route: Route; ledger: boolean })
           {row.label === "Pull requests" ? <><IssuesNav current={route.name === "issues"} /><CrewNavRow route={route} /></> : null}
         </Fragment>
       ))}
-      <SkillsNav route={route} />
+      <div className="side-label">Tools</div>
+      <NavRow label="Review gate" icon={<ShieldCheck size={15} aria-hidden />} route={{ name: "gate" }} current={route.name === "gate"} />
+      <SkillsNav route={route} showHeader={false} />
     </div>
   );
 }

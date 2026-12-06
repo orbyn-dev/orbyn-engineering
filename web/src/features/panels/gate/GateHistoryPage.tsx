@@ -2,7 +2,7 @@ import { AlertTriangle } from "lucide-react";
 import { useEffect, useState } from "react";
 import { navigate } from "../../../product/state/route";
 import { copyText } from "../../../product/ui/copyText";
-import { Empty, NarrowBack } from "../../../product/ui/states";
+import { Empty, ErrorState, Loading, NarrowBack } from "../../../product/ui/states";
 import { Button } from "../../../ui/controls";
 import { useGateHistory } from "./gateClient";
 import type { GateHistoryOutcome } from "./gateTypes";
@@ -15,9 +15,9 @@ const OUTCOME_LABEL: Record<GateHistoryOutcome, string> = {
   error: "Couldn’t run",
 };
 
-/** Standalone review gate run history (`t-gate-log`, Pass 551). */
+/** Standalone review gate run history (`t-gate-log`, Pass 551 / Pass 569). */
 export function GateHistoryPage() {
-  const { history } = useGateHistory();
+  const { history, loading, error, reload } = useGateHistory();
   const [openLogs, setOpenLogs] = useState<Set<string>>(() => new Set());
 
   useEffect(() => {
@@ -47,7 +47,11 @@ export function GateHistoryPage() {
         </div>
       </header>
 
-      {isEmpty ? (
+      {loading && !history ? (
+        <Loading label="Loading review gate history" rows={4} />
+      ) : error ? (
+        <ErrorState title="Couldn’t load review gate history" failure={error} onRetry={reload} />
+      ) : isEmpty ? (
         <Empty title="No review gate runs yet">
           <p>Review gate runs and overrides from your threads appear here.</p>
         </Empty>
@@ -117,7 +121,7 @@ export function GateHistoryPage() {
                       ) : null}
                     </div>
                     <div className="gate-hist-cell" role="cell">
-                      <span className="gate-hist-branch">{entry.branch}</span>
+                      <span className="gate-hist-branch">{entry.branch || "—"}</span>
                     </div>
                     <div className="gate-hist-cell" role="cell">
                       <span className="gate-hist-when">{entry.whenLabel}</span>

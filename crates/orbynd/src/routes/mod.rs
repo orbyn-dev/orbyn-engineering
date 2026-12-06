@@ -31,6 +31,7 @@ mod engine_credentials;
 mod engines;
 mod explorer;
 mod files;
+mod gate;
 mod governance;
 mod interactions;
 mod issues;
@@ -135,6 +136,8 @@ mod engine_credentials_tests;
 #[cfg(test)]
 mod engine_host_tests;
 #[cfg(test)]
+mod gate_tests;
+#[cfg(test)]
 mod governance_tests;
 #[cfg(test)]
 mod json_refusal_tests;
@@ -208,6 +211,7 @@ pub fn router(state: AppState) -> Router {
         .merge(runs::routes(state.clone()))
         .merge(interactions::routes())
         .merge(skills::routes())
+        .merge(gate::routes())
         .merge(governance::routes())
         .merge(stream::routes())
         .merge(stream_mux::routes())

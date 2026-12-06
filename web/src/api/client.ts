@@ -547,6 +547,9 @@ export const api = {
   restoreWorkspace: (threadId: string, runId: string, point: RestorePoint) =>
     request<void>("POST", `/api/threads/${q(threadId)}/restore`, { run_id: runId, point }),
 
+  gateHistory: (signal?: AbortSignal) =>
+    request<import("../generated/GateHistorySummary").GateHistorySummary>("GET", "/api/gate/history", undefined, signal),
+
 
 
 };

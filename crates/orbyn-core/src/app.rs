@@ -958,6 +958,20 @@ impl Core {
         crate::source_control::jj::status(&root).await.map(Some)
     }
 
+    /// Standalone review gate history for the last 7 days (`GET /api/gate/history`).
+    pub fn gate_history(&self) -> Result<orbyn_contracts::GateHistorySummary> {
+        let person = self.display_redactor()?;
+        let mut summary = self.store.gate_history(crate::util::unix_now(), 100)?;
+        for entry in &mut summary.entries {
+            entry.title = person.labelled(&entry.title);
+            entry.branch = person.labelled(&entry.branch);
+            if let Some(log) = &mut entry.log {
+                *log = person.labelled(log);
+            }
+        }
+        Ok(summary)
+    }
+
     /// Stops every engine, terminal and browser this process owns.
     pub async fn shutdown(&self) {
         self.runs.shutdown().await;
