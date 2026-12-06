@@ -179,27 +179,44 @@ async fn a_create_that_gets_no_answer_says_the_issue_was_possibly_created() {
 }
 
 #[tokio::test]
-async fn a_create_with_a_dropped_connection_or_truncated_reply_stays_possibly_created_and_never_retries()
- {
+async fn a_create_with_a_dropped_connection_or_truncated_reply_fails_safely_and_never_retries() {
+    type ReplyCase = (&'static str, fn() -> Result<String>, &'static str);
+    const POSSIBLY_CREATED: &str = "GitHub did not answer, so the issue was possibly created. Re-read the list before writing it again.";
     let cases: [ReplyCase; 4] = [
-        ("eof", || {
-            Err(CoreError::Git(
-                "Post \"https://api.github.com/repos/acme/app/issues\": unexpected EOF secret-detail"
-                    .into(),
-            ))
-        }),
-        ("reset", || {
-            Err(CoreError::Git(
-                "read tcp 127.0.0.1:1234: connection reset by peer secret-detail".into(),
-            ))
-        }),
-        ("io_eof", || {
-            Err(CoreError::Io(std::io::Error::new(
-                std::io::ErrorKind::UnexpectedEof,
-                "secret-detail",
-            )))
-        }),
-        ("truncated_json", || Ok("{\"number\":".to_owned())),
+        (
+            "eof",
+            || {
+                Err(CoreError::Git(
+                    "Post \"https://api.github.com/repos/acme/app/issues\": unexpected EOF secret-detail"
+                        .into(),
+                ))
+            },
+            POSSIBLY_CREATED,
+        ),
+        (
+            "reset",
+            || {
+                Err(CoreError::Git(
+                    "read tcp 127.0.0.1:1234: connection reset by peer secret-detail".into(),
+                ))
+            },
+            POSSIBLY_CREATED,
+        ),
+        (
+            "io_eof",
+            || {
+                Err(CoreError::Io(std::io::Error::new(
+                    std::io::ErrorKind::UnexpectedEof,
+                    "secret-detail",
+                )))
+            },
+            POSSIBLY_CREATED,
+        ),
+        (
+            "truncated_json",
+            || Ok("{\"number\":".to_owned()),
+            "GitHub answered something unreadable.",
+        ),
     ];
     let new = NewIssue {
         title: "T",
@@ -207,7 +224,7 @@ async fn a_create_with_a_dropped_connection_or_truncated_reply_stays_possibly_cr
         labels: &[],
         assignees: &[],
     };
-    for (kind, answer) in cases {
+    for (kind, answer, expected) in cases {
         let calls = calls();
         let record = calls.clone();
         let fixture = Arc::new(
@@ -231,15 +248,17 @@ async fn a_create_with_a_dropped_connection_or_truncated_reply_stays_possibly_cr
         assert!(
             matches!(
                 &error,
-                CoreError::TrackerUnavailable(m)
-                    if m == "GitHub did not answer, so the issue was possibly created. Re-read the list before writing it again."
+                CoreError::TrackerUnavailable(m) if m == expected
             ),
             "{kind}: {error:?}"
         );
         assert_eq!((error.status(), error.code()), (502, "tracker_unavailable"));
         let msg = error.public_message();
         assert!(
-            !msg.contains("secret-detail") && !msg.contains("EOF") && !msg.contains("reset"),
+            !msg.contains("secret-detail")
+                && !msg.contains("EOF")
+                && !msg.contains("reset")
+                && !msg.contains("number"),
             "{kind}: {msg}"
         );
         assert_eq!(seen(&calls).len(), 1, "{kind}: one gh call only");
