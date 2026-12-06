@@ -4,14 +4,16 @@ const units: [Intl.RelativeTimeFormatUnit, number][] = [
   ["minute", 60],
 ];
 
+let relativeFormatter: Intl.RelativeTimeFormat | undefined;
+
 /** "3 min ago" style; the absolute value goes in `title`/`dateTime`. */
 export function relativeTime(iso: string, now = Date.now()): string {
   const seconds = (now - new Date(iso).getTime()) / 1000;
   if (Number.isNaN(seconds)) return "";
   if (Math.abs(seconds) < 60) return "Just now";
-  const format = new Intl.RelativeTimeFormat(undefined, { numeric: "auto", style: "short" });
+  relativeFormatter ??= new Intl.RelativeTimeFormat(undefined, { numeric: "auto", style: "short" });
   for (const [unit, size] of units) {
-    if (Math.abs(seconds) >= size) return format.format(-Math.round(seconds / size), unit);
+    if (Math.abs(seconds) >= size) return relativeFormatter.format(-Math.round(seconds / size), unit);
   }
   return "";
 }
@@ -36,21 +38,52 @@ export function elapsed(fromIso: string, toMs: number): string {
   return `${Math.floor(minutes / 60)}h ${String(minutes % 60).padStart(2, "0")}m`;
 }
 
-export function clockTime(iso: string, format: "locale" | "12-hour" | "24-hour" = "locale"): string {
-  const date = new Date(iso);
+type ClockFormat = "locale" | "12-hour" | "24-hour";
+
+let localeIsTwelve: boolean | undefined;
+const clockFormatters = new Map<ClockFormat, Intl.DateTimeFormat>();
+let fullFormatter: Intl.DateTimeFormat | undefined;
+
+function clockFormatter(format: ClockFormat): Intl.DateTimeFormat {
+  let formatter = clockFormatters.get(format);
+  if (formatter) return formatter;
   const hour12 = format === "locale" ? undefined : format === "12-hour";
+  if (format === "locale" && localeIsTwelve === undefined) {
+    localeIsTwelve = /^h1[12]$/.test(new Intl.DateTimeFormat(undefined, { hour: "numeric" }).resolvedOptions().hourCycle ?? "");
+  }
+  const twelve = format === "12-hour" || (format === "locale" && localeIsTwelve === true);
+  formatter = new Intl.DateTimeFormat(undefined, {
+    hour: twelve ? "numeric" : "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12,
+  });
+  clockFormatters.set(format, formatter);
+  return formatter;
+}
+
+export function clockTime(iso: string, format: ClockFormat = "locale"): string {
+  const date = new Date(iso);
   // No leading zero on a 12-hour clock (a 24-hour one keeps two digits), and AM or PM in capitals.
-  const twelve = format === "12-hour" || (format === "locale" && /^h1[12]$/.test(new Intl.DateTimeFormat(undefined, { hour: "numeric" }).resolvedOptions().hourCycle ?? ""));
   return Number.isNaN(date.getTime())
     ? ""
-    : date
-        .toLocaleTimeString(undefined, { hour: twelve ? "numeric" : "2-digit", minute: "2-digit", second: "2-digit", hour12 })
+    : clockFormatter(format)
+        .format(date)
         .replace(/\b(am|pm)\b/gi, (mark) => mark.toUpperCase());
 }
 
 export function fullTime(iso: string): string {
   const date = new Date(iso);
-  return Number.isNaN(date.getTime()) ? iso : date.toLocaleString();
+  if (Number.isNaN(date.getTime())) return iso;
+  fullFormatter ??= new Intl.DateTimeFormat(undefined, {
+    year: "numeric",
+    month: "numeric",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+    second: "2-digit",
+  });
+  return fullFormatter.format(date);
 }
 
 /** Pretty-prints JSON tool arguments; anything else is returned untouched. */

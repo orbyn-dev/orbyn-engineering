@@ -24,8 +24,22 @@ afterEach(() => vi.restoreAllMocks());
 
 /** The page's dialog: the merge menu already chose the method, so the dialog only says which. */
 const open = async (method = "squash") => {
-  render(<MergeDialog projectId="p" detail={detail} initialMethod={method} fixedMethod onClose={vi.fn()} onMerged={vi.fn()} onStale={vi.fn()} />);
+  const view = render(<MergeDialog projectId="p" detail={detail} initialMethod={method} fixedMethod onClose={vi.fn()} onMerged={vi.fn()} onStale={vi.fn()} />);
   await flush();
+  return view;
+};
+
+const expectStageFields = () => {
+  expect(screen.getByRole("dialog", { name: "Merge pull request", hidden: true })).toBeInTheDocument();
+  expect(screen.getByText("Squash and merge #142 into main.")).toBeInTheDocument();
+  const message = screen.getByRole("textbox", { name: "Commit message" }) as HTMLTextAreaElement;
+  expect(message.value).toContain("Login returns people to the page they came from.");
+  expect(message.value).toContain("- Checks that next stays on this origin");
+  expect(message.value).toContain("- Tests cover the redirect and the fallback");
+  expect(screen.getByRole("checkbox", { name: "Merge when checks pass" })).not.toBeChecked();
+  expect(screen.getByRole("checkbox", { name: "Delete the branch" })).not.toBeChecked();
+  expect(screen.getByRole("button", { name: "Cancel" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Merge" })).toBeEnabled();
 };
 
 describe("the merge dialog on the page", () => {
@@ -93,5 +107,73 @@ describe("the merge dialog on the page", () => {
     expect(screen.getByRole("dialog", { name: "Merge pull request", hidden: true })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Merge" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Cancel" })).toBeEnabled();
+  });
+
+  it("shipped-merge-credits-chosen-on: switching Remove agent credits on while the account setting is off updates the hint, sends true on merge, and leaves the setting unchanged", async () => {
+    vi.mocked(pullsApi.creditsSetting).mockResolvedValue(false);
+    const first = await open();
+    expectStageFields();
+    const credits = screen.getByRole("switch", { name: "Remove agent credits" });
+    expect(credits).not.toBeChecked();
+    expect(credits).toHaveAccessibleDescription("Follows your account setting. Credit lines stay in this merge.");
+    fireEvent.click(credits);
+    expect(credits).toBeChecked();
+    expect(credits).toHaveAccessibleDescription("Credit lines are stripped from this merge.");
+    expect(screen.queryByText(/Follows your account setting\./)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Merge" }));
+    await flush();
+    expect(vi.mocked(pullsApi.merge).mock.calls[0]?.[2]).toMatchObject({ remove_agent_credits: true });
+    first.unmount();
+    await open();
+    const next = screen.getByRole("switch", { name: "Remove agent credits" });
+    expect(next).not.toBeChecked();
+    expect(next).toHaveAccessibleDescription("Follows your account setting. Credit lines stay in this merge.");
+  });
+
+  it("shipped-merge-credits-chosen-off: switching Remove agent credits off while the account setting is on updates the hint, sends false on merge, and starts from the account setting next time", async () => {
+    vi.mocked(pullsApi.creditsSetting).mockResolvedValue(true);
+    const first = await open();
+    expectStageFields();
+    const credits = screen.getByRole("switch", { name: "Remove agent credits" });
+    expect(credits).toBeChecked();
+    expect(credits).toHaveAccessibleDescription("Follows your account setting. Credit lines are stripped from this merge.");
+    fireEvent.click(credits);
+    expect(credits).not.toBeChecked();
+    expect(credits).toHaveAccessibleDescription("Credit lines stay in this merge.");
+    expect(screen.queryByText(/Follows your account setting\./)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Merge" }));
+    await flush();
+    expect(vi.mocked(pullsApi.merge).mock.calls[0]?.[2]).toMatchObject({ remove_agent_credits: false });
+    first.unmount();
+    await open();
+    const next = screen.getByRole("switch", { name: "Remove agent credits" });
+    expect(next).toBeChecked();
+    expect(next).toHaveAccessibleDescription("Follows your account setting. Credit lines are stripped from this merge.");
+  });
+
+  it("shipped-merge-credits-unknown: when the account setting cannot be read, the switch starts off with only Follows your account setting., untouched Merge omits credits, and moving the switch sends the choice", async () => {
+    vi.mocked(pullsApi.creditsSetting).mockRejectedValueOnce(new ApiFailure("bad_gateway", "no", 502));
+    const failed = await open();
+    expectStageFields();
+    const credits = screen.getByRole("switch", { name: "Remove agent credits" });
+    expect(credits).not.toBeChecked();
+    expect(credits).toHaveAccessibleDescription("Follows your account setting.");
+    fireEvent.click(screen.getByRole("button", { name: "Merge" }));
+    await flush();
+    expect(vi.mocked(pullsApi.merge).mock.calls[0]?.[2]).not.toHaveProperty("remove_agent_credits");
+    failed.unmount();
+
+    vi.mocked(pullsApi.creditsSetting).mockReturnValueOnce(new Promise(() => {}));
+    await open();
+    expectStageFields();
+    const pending = screen.getByRole("switch", { name: "Remove agent credits" });
+    expect(pending).not.toBeChecked();
+    expect(pending).toHaveAccessibleDescription("Follows your account setting.");
+    fireEvent.click(pending);
+    expect(pending).toBeChecked();
+    expect(pending).toHaveAccessibleDescription("Credit lines are stripped from this merge.");
+    fireEvent.click(screen.getByRole("button", { name: "Merge" }));
+    await flush();
+    expect(vi.mocked(pullsApi.merge).mock.calls[1]?.[2]).toMatchObject({ remove_agent_credits: true });
   });
 });

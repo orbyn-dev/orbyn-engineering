@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { pullsApi } from "../api";
-import type { PullListEntry } from "../../../api/types";
 import { useWaited } from "../../../lib/motion";
-import { detailsKey, type DetailsByKey, type PullDetails } from "./pullModel";
+import { detailsKey, type DetailsByKey, type PullDetails, type PullRowEntry } from "./pullModel";
 
 /** The service answers at most this many rows in one details request. */
 const CHUNK = 100;
@@ -38,7 +37,7 @@ export interface PullDetailsState {
  * asked for once the rows are known so the list paints first. A request is made per list
  * read; a failure leaves what was already known in place and says so.
  */
-export function usePullDetails(entries: readonly PullListEntry[]): PullDetailsState {
+export function usePullDetails(entries: readonly PullRowEntry[]): PullDetailsState {
   const [status, setStatus] = useState<DetailsStatus>("idle");
   const [byKey, setByKey] = useState<DetailsByKey>(new Map());
   const [paused, setPaused] = useState<readonly string[]>([]);
@@ -70,7 +69,7 @@ export function usePullDetails(entries: readonly PullListEntry[]): PullDetailsSt
       setNextCheckAt(null);
     }
     // The service answers at most 100 rows a request, so the rows go in chunks, the top of the list first.
-    const chunks: PullListEntry[][] = [];
+    const chunks: PullRowEntry[][] = [];
     for (let at = 0; at < list.length; at += CHUNK) chunks.push(list.slice(at, at + CHUNK));
     let failed = false;
     let resume: string | null = null;
@@ -82,14 +81,22 @@ export function usePullDetails(entries: readonly PullListEntry[]): PullDetailsSt
         const chunk = chunks[next++]!;
         try {
           const response = await pullsApi.details(
-            { pulls: chunk.map(({ project_id, pull }) => ({ project_id, number: pull.number, updated_at: pull.updated_at })), fresh: own },
+            {
+              pulls: chunk.map(({ project_id, repo_id, pull }) => ({
+                project_id,
+                ...(repo_id ? { repo_id } : {}),
+                number: pull.number,
+                updated_at: pull.updated_at,
+              })),
+              fresh: own,
+            },
             abort.signal,
           );
           if (id !== generation.current) return;
           setByKey((known) => {
             const merged = new Map(known);
             for (const one of response.details) {
-              const key = detailsKey(one.project_id, one.number);
+              const key = detailsKey(one.project_id, one.number, one.repo_id);
               // A paused field is one the service withheld, not one that is gone: what the row had stays until the pause ends.
               const had = known.get(key) as Record<string, unknown> | undefined;
               const next = { ...one } as Record<string, unknown>;

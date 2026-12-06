@@ -1015,6 +1015,31 @@ describe("App against the mock API", () => {
     expect(behind?.childElementCount).toBeGreaterThan(0);
   });
 
+  it("toggles data-inspecting while keeping the covered thread mounted in .main-view", async () => {
+    const user = userEvent.setup();
+    go("#/threads/t-done");
+    const { container } = render(<App />);
+    await screen.findByRole("button", { name: "Show side panel" });
+
+    const nav = screen.getByRole("navigation", { name: "Workspace" });
+    await user.click(nav.querySelector<HTMLAnchorElement>('a[href="#/settings"]')!);
+    const settingsRegion = await screen.findByRole("region", { name: "Settings" });
+    await user.click(within(settingsRegion).getByRole("link", { name: "Appearance" }));
+    await user.click(await screen.findByRole("button", { name: "Edit…" }));
+    await user.click(await screen.findByRole("button", { name: "Inspect" }));
+
+    expect(document.documentElement.dataset.inspecting).toBe("true");
+    const behind = container.querySelector(".main-view");
+    expect(behind).not.toBeNull();
+    expect(behind).toHaveAttribute("hidden");
+    expect(behind).not.toHaveAttribute("inert");
+    expect(within(behind as HTMLElement).getByRole("button", { name: "Show side panel", hidden: true })).toBeInTheDocument();
+
+    await user.keyboard("{Escape}");
+    expect(document.documentElement.dataset.inspecting).toBeUndefined();
+    expect(await screen.findByText("Nothing picked. The colours are as they were.")).toBeInTheDocument();
+  });
+
   it("switches the workspace layout and remembers it", async () => {
     const user = userEvent.setup();
     go("#/settings/appearance");
