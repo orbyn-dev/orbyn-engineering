@@ -24,4 +24,8 @@ commit?: string | null,
 /**
  * The lane ran on the engine that built the work.
  */
-same_engine?: boolean | null, same_engine_allowed_by?: CrewSameEngineAllowedBy | null, };
+same_engine?: boolean | null, same_engine_allowed_by?: CrewSameEngineAllowedBy | null, 
+/**
+ * `"lead" | "worker" | "reviewer"`; omitted when unknown.
+ */
+level?: string | null, };

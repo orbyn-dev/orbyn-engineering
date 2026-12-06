@@ -199,6 +199,10 @@ pub struct FlowLane {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub same_engine_allowed_by: Option<crate::CrewSameEngineAllowedBy>,
+    /// `"lead" | "worker" | "reviewer"`; omitted when unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub level: Option<String>,
 }
 }
 

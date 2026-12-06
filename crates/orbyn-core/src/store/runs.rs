@@ -1,6 +1,8 @@
 //! Run lifecycle writes. Every transition is a compare-and-set on the previous
 //! state and the owner epoch, so a late event or a stale process cannot move a run.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use orbyn_contracts::{
     AgUiEvent, Approval, ApprovalState, Run, RunState, ThreadEvent, ThreadItemRecord, ThreadUsage,
 };
@@ -334,8 +336,76 @@ impl Store {
                 "UPDATE threads SET usage = ?2 WHERE id = ?1",
                 params![guard.thread_id, text],
             )?;
+            tx.execute(
+                "UPDATE runs SET usage = ?2 WHERE id = ?1",
+                params![run_id, text],
+            )?;
             Ok(())
         })
+    }
+
+    /// Cumulative token counts across all runs on `thread_id` that recorded usage.
+    pub fn thread_cumulative_tokens(&self, thread_id: &str) -> Result<CumulativeTokens> {
+        let conn = self.reader();
+        let mut statement = conn.prepare(
+            "SELECT engine, engine_session, usage FROM runs
+             WHERE thread_id = ?1 AND usage IS NOT NULL
+             ORDER BY rowid ASC",
+        )?;
+        let mut rows = statement.query([thread_id])?;
+        let mut acc = ThreadTokenAcc::default();
+        while let Some(row) = rows.next()? {
+            let engine: String = row.get(0)?;
+            let engine_session: Option<String> = row.get(1)?;
+            let raw: String = row.get(2)?;
+            if let Ok(usage) = serde_json::from_str::<ThreadUsage>(&raw) {
+                acc.push(&engine, engine_session, &usage);
+            }
+        }
+        Ok(acc.finish())
+    }
+
+    /// Batch cumulative token counts for `thread_ids`, keyed by `thread_id`.
+    pub fn threads_cumulative_tokens(
+        &self,
+        thread_ids: &[String],
+    ) -> Result<BTreeMap<String, CumulativeTokens>> {
+        if thread_ids.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        let mut unique: Vec<&str> = Vec::with_capacity(thread_ids.len());
+        let mut seen = BTreeSet::new();
+        for id in thread_ids {
+            if seen.insert(id.as_str()) {
+                unique.push(id.as_str());
+            }
+        }
+        let conn = self.reader();
+        let mut accs: BTreeMap<String, ThreadTokenAcc> = BTreeMap::new();
+        for chunk in unique.chunks(500) {
+            let marks = vec!["?"; chunk.len()].join(",");
+            let mut statement = conn.prepare(&format!(
+                "SELECT thread_id, engine, engine_session, usage FROM runs
+                 WHERE thread_id IN ({marks}) AND usage IS NOT NULL
+                 ORDER BY rowid ASC"
+            ))?;
+            let mut rows = statement.query(rusqlite::params_from_iter(chunk.iter().copied()))?;
+            while let Some(row) = rows.next()? {
+                let thread_id: String = row.get(0)?;
+                let engine: String = row.get(1)?;
+                let engine_session: Option<String> = row.get(2)?;
+                let raw: String = row.get(3)?;
+                if let Ok(usage) = serde_json::from_str::<ThreadUsage>(&raw) {
+                    accs.entry(thread_id)
+                        .or_default()
+                        .push(&engine, engine_session, &usage);
+                }
+            }
+        }
+        Ok(accs
+            .into_iter()
+            .map(|(thread_id, acc)| (thread_id, acc.finish()))
+            .collect())
     }
 
     pub fn usage(&self, thread_id: &str) -> Result<Option<ThreadUsage>> {
@@ -942,4 +1012,182 @@ fn expire_pending(
         expired.push(approval);
     }
     Ok(expired)
+}
+
+/// Cumulative token counts aggregated across the runs of a thread.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CumulativeTokens {
+    pub tokens_in: Option<u64>,
+    pub tokens_out: Option<u64>,
+    pub tokens_cached: Option<u64>,
+    pub tokens_total: Option<u64>,
+}
+
+fn add_opt_u64(acc: &mut Option<u64>, val: Option<u64>) {
+    if let Some(val) = val {
+        *acc = Some(acc.unwrap_or(0).saturating_add(val));
+    }
+}
+
+fn add_tokens(acc: &mut CumulativeTokens, delta: CumulativeTokens) {
+    add_opt_u64(&mut acc.tokens_in, delta.tokens_in);
+    add_opt_u64(&mut acc.tokens_out, delta.tokens_out);
+    add_opt_u64(&mut acc.tokens_cached, delta.tokens_cached);
+    add_opt_u64(&mut acc.tokens_total, delta.tokens_total);
+}
+
+fn extract_run_tokens(engine: &str, usage: &ThreadUsage) -> CumulativeTokens {
+    let raw = &usage.raw;
+    if engine == "codex" && raw.pointer("/total").is_some() {
+        return CumulativeTokens {
+            tokens_in: raw.pointer("/total/inputTokens").and_then(Value::as_u64),
+            tokens_out: raw.pointer("/total/outputTokens").and_then(Value::as_u64),
+            tokens_cached: raw
+                .pointer("/total/cachedInputTokens")
+                .and_then(Value::as_u64),
+            tokens_total: usage
+                .total_tokens
+                .or_else(|| raw.pointer("/total/totalTokens").and_then(Value::as_u64)),
+        };
+    }
+    if raw.get("input_tokens").is_some() || raw.get("output_tokens").is_some() {
+        let in_key = raw.get("input_tokens").and_then(Value::as_u64);
+        let cache_read = raw.get("cache_read_input_tokens").and_then(Value::as_u64);
+        let cache_creation = raw
+            .get("cache_creation_input_tokens")
+            .and_then(Value::as_u64);
+        let tokens_cached = match (cache_read, cache_creation) {
+            (None, None) => None,
+            _ => Some(
+                cache_read
+                    .unwrap_or(0)
+                    .saturating_add(cache_creation.unwrap_or(0)),
+            ),
+        };
+        let tokens_in = if in_key.is_some() || tokens_cached.is_some() {
+            Some(
+                in_key
+                    .unwrap_or(0)
+                    .saturating_add(tokens_cached.unwrap_or(0)),
+            )
+        } else {
+            None
+        };
+        let tokens_out = raw.get("output_tokens").and_then(Value::as_u64);
+        let tokens_total = usage.total_tokens.or_else(|| {
+            Some(
+                tokens_in
+                    .unwrap_or(0)
+                    .saturating_add(tokens_out.unwrap_or(0)),
+            )
+        });
+        return CumulativeTokens {
+            tokens_in,
+            tokens_out,
+            tokens_cached,
+            tokens_total,
+        };
+    }
+    if raw.get("inputTokens").is_some() || raw.get("outputTokens").is_some() {
+        let tokens_in = raw.get("inputTokens").and_then(Value::as_u64);
+        let tokens_out = raw.get("outputTokens").and_then(Value::as_u64);
+        let cache_read = raw.get("cacheReadTokens").and_then(Value::as_u64);
+        let cache_write = raw.get("cacheWriteTokens").and_then(Value::as_u64);
+        let tokens_cached = match (cache_read, cache_write) {
+            (None, None) => None,
+            _ => Some(
+                cache_read
+                    .unwrap_or(0)
+                    .saturating_add(cache_write.unwrap_or(0)),
+            ),
+        };
+        let tokens_total = usage.total_tokens.or_else(|| {
+            Some(
+                tokens_in
+                    .unwrap_or(0)
+                    .saturating_add(tokens_out.unwrap_or(0)),
+            )
+        });
+        return CumulativeTokens {
+            tokens_in,
+            tokens_out,
+            tokens_cached,
+            tokens_total,
+        };
+    }
+    CumulativeTokens {
+        tokens_in: None,
+        tokens_out: None,
+        tokens_cached: None,
+        tokens_total: usage.total_tokens,
+    }
+}
+
+#[derive(Default)]
+struct ThreadTokenAcc {
+    sum: CumulativeTokens,
+    codex_by_session: BTreeMap<String, CumulativeTokens>,
+    codex_sessionless_latest: Option<CumulativeTokens>,
+}
+
+impl ThreadTokenAcc {
+    fn push(&mut self, engine: &str, engine_session: Option<String>, usage: &ThreadUsage) {
+        if engine == "codex" {
+            if let Some(session) = engine_session
+                && usage.raw.pointer("/total").is_some()
+            {
+                self.codex_by_session
+                    .insert(session, extract_run_tokens(engine, usage));
+                return;
+            }
+            if usage.raw.pointer("/last").is_some() {
+                let last_in = usage
+                    .raw
+                    .pointer("/last/inputTokens")
+                    .and_then(Value::as_u64);
+                let last_out = usage
+                    .raw
+                    .pointer("/last/outputTokens")
+                    .and_then(Value::as_u64);
+                let last_cached = usage
+                    .raw
+                    .pointer("/last/cachedInputTokens")
+                    .and_then(Value::as_u64);
+                let last_total = usage
+                    .raw
+                    .pointer("/last/totalTokens")
+                    .and_then(Value::as_u64)
+                    .or_else(|| match (last_in, last_out) {
+                        (Some(i), Some(o)) => Some(i.saturating_add(o)),
+                        _ => None,
+                    })
+                    .or(usage.total_tokens);
+                add_tokens(
+                    &mut self.sum,
+                    CumulativeTokens {
+                        tokens_in: last_in,
+                        tokens_out: last_out,
+                        tokens_cached: last_cached,
+                        tokens_total: last_total,
+                    },
+                );
+                return;
+            }
+            if usage.raw.pointer("/total").is_some() {
+                self.codex_sessionless_latest = Some(extract_run_tokens(engine, usage));
+                return;
+            }
+        }
+        add_tokens(&mut self.sum, extract_run_tokens(engine, usage));
+    }
+
+    fn finish(mut self) -> CumulativeTokens {
+        for tokens in self.codex_by_session.into_values() {
+            add_tokens(&mut self.sum, tokens);
+        }
+        if let Some(tokens) = self.codex_sessionless_latest {
+            add_tokens(&mut self.sum, tokens);
+        }
+        self.sum
+    }
 }

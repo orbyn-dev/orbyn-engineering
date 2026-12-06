@@ -331,6 +331,10 @@ impl Core {
                 task,
                 round,
                 state,
+                level: route
+                    .as_ref()
+                    .filter(|r| r.role == orbyn_contracts::RouteRole::Review)
+                    .map(|_| "reviewer".to_owned()),
             });
         }
         let same_engine_security_high = lanes

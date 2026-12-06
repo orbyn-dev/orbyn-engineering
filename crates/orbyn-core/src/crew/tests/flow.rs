@@ -168,6 +168,7 @@ async fn the_cells_follow_a_task_through_its_review_and_the_reads_change_nothing
             "findings",
             "group",
             "lane",
+            "level",
             "model",
             "round",
             "same_engine",
@@ -179,6 +180,7 @@ async fn the_cells_follow_a_task_through_its_review_and_the_reads_change_nothing
         ]
     );
     assert_eq!(lane.group, "code");
+    assert_eq!(lane.level.as_deref(), Some("reviewer"));
     assert_eq!(
         lane.tier.as_deref(),
         Some("lead"),

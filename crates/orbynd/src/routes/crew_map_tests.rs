@@ -63,3 +63,92 @@ fn the_map_route_never_asks_the_registry_to_refresh() {
     let forced = ["statuses(", "true)"].concat();
     assert!(!include_str!("crew_map.rs").contains(&forced));
 }
+
+#[tokio::test]
+async fn map_route_reports_worker_cumulative_tokens_and_null_for_lead() {
+    use orbyn_contracts::ThreadUsage;
+    use orbyn_core::store::{Admission, NewProject, NewThread};
+
+    let app = serve("map-tokens", true, false).await;
+    let project = app
+        .core
+        .store
+        .add_project(NewProject {
+            path: "/tmp/orbynd-map-tokens",
+            name: "map-tokens",
+            is_git: true,
+            managed: false,
+            scratch: false,
+        })
+        .unwrap();
+    app.core.store.trust_project(&project.id, "tester").unwrap();
+    let worker_thread = app
+        .core
+        .store
+        .create_thread(NewThread {
+            project_id: project.id,
+            title: "worker".into(),
+            engine: "claude".into(),
+            model: None,
+            cwd: "/tmp/orbynd-map-tokens".into(),
+            worktree: None,
+            skill_profile: None,
+            parent_thread_id: None,
+            relation: None,
+            scratch: false,
+        })
+        .unwrap();
+    let run = app
+        .core
+        .store
+        .admit_run(Admission {
+            thread_id: &worker_thread.id,
+            prompt: "work",
+            actor: "system:crew",
+        })
+        .unwrap();
+    app.core.store.mark_starting(&run.id).unwrap();
+    app.core.store.mark_running(&run.id).unwrap();
+    app.core
+        .store
+        .record_usage(
+            &run.id,
+            &ThreadUsage {
+                total_tokens: Some(150),
+                context_window: None,
+                raw: json!({ "input_tokens": 120, "output_tokens": 30 }),
+            },
+        )
+        .unwrap();
+
+    let (task, _) = super::crew_tasks_tests::seed_task(&app.core, "tokens");
+    app.core
+        .store
+        .add_crew_run(&task, "lead-thread", "worker-01")
+        .unwrap();
+    app.core
+        .store
+        .set_crew_worker(&task, &worker_thread.id, "/tmp/orbynd-map-tokens", None)
+        .unwrap();
+
+    let (status, map) = app.get("/api/crew/flow/map?crew=crew-1").await;
+    assert_eq!(status, 200, "{map}");
+    let nodes = map["nodes"].as_array().unwrap();
+    let lead = nodes.iter().find(|n| n["role"] == "lead").unwrap();
+    assert_eq!(lead["tokens"], json!(null));
+
+    let worker = nodes
+        .iter()
+        .find(|n| n["task"] == task)
+        .expect("worker node present");
+    assert_eq!(
+        worker["tokens"],
+        json!({
+            "input": 120,
+            "output": 30,
+            "cached": null,
+            "total": 150,
+            "unit": "tokens"
+        })
+    );
+}

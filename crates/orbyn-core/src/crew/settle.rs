@@ -123,6 +123,10 @@ impl Core {
             u64::try_from((created - at).max(0) / 60).unwrap_or(0)
         });
         let turns = self.store.crew_turns_spent(&task.id).ok();
+        let tokens = match run.worker_thread_id.as_deref() {
+            Some(tid) => self.store.thread_cumulative_tokens(tid).map_err(internal)?,
+            None => crate::store::CumulativeTokens::default(),
+        };
         let mut not_verified: Vec<CrewShortText> = judged
             .map(|j| j.not_verified.iter().map(|s| short(s)).collect())
             .unwrap_or_default();
@@ -153,8 +157,8 @@ impl Core {
             usage: ResultUsage {
                 turns,
                 minutes: Some(minutes),
-                tokens_in: None,
-                tokens_out: None,
+                tokens_in: tokens.tokens_in,
+                tokens_out: tokens.tokens_out,
                 cost_micros: None,
             },
             route,

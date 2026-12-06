@@ -191,7 +191,9 @@ pub use crew_escapes::{
 pub use crew_eval_samples::CrewEvalSample;
 #[cfg(test)]
 pub(crate) use crew_flow::last_events_sql;
-pub use crew_flow::{DELIVERY_WINDOW, LIVE_WORKERS_MAX, LiveWorker, MESSAGE_WINDOW, MemberTimes};
+pub use crew_flow::{
+    DELIVERY_WINDOW, LIVE_WORKERS_MAX, LiveWorker, MESSAGE_WINDOW, MemberTimes, SubagentThreadRow,
+};
 pub use crew_guard::ENTRIES_MAX as GUARD_ENTRIES_MAX;
 pub use crew_head_proofs::{HeadProof, ProofOutcome};
 pub use crew_lessons::{CrewLesson, EVIDENCE_MAX, LessonEvidence, NewCrewLesson, UNDO_SECS};
@@ -230,7 +232,7 @@ use crate::util::{new_id, now};
 pub use approvals::{NewApproval, RememberRule};
 pub use hub::EventHub;
 pub use queue::{PullGuideWrite, WatchRow, WatchUpdate};
-pub use runs::{Admission, Recovery};
+pub use runs::{Admission, CumulativeTokens, Recovery};
 pub(crate) use setup::{NewSetup, SetupState};
 use threads::thread_family_ids;
 pub use threads::{LifecycleRules, LimitStop, TickReport, default_settings};
