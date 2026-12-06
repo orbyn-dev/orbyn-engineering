@@ -1,9 +1,10 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ApiFailure } from "../../../api/client";
+import { api, ApiFailure } from "../../../api/client";
 import { pullsApi } from "../../../api/pulls";
 import type { Thread } from "../../../api/types";
+import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { breakdownBars, ChangeBreakdownCard, LinkedThreadsCard } from "./PullLinkedCards";
 
@@ -16,7 +17,8 @@ const thread = (id: string, title: string, over: Partial<Thread> = {}): Thread =
 
 beforeEach(() => {
   window.location.hash = "";
-  useWorkspace.setState({ engines: { status: "ready", data: [{ id: "claude", name: "Claude Code" }], error: null } } as never);
+  useUi.setState({ toasts: [] });
+  useWorkspace.setState({ engines: { status: "ready", data: [{ id: "claude", name: "Claude Code" }], error: null }, threads: {} } as never);
 });
 afterEach(() => vi.restoreAllMocks());
 
@@ -101,5 +103,50 @@ describe("Linked threads card", () => {
     render(<LinkedThreadsCard projectId="p1" number={142} />);
     expect(screen.getByText("Linked threads")).toBeInTheDocument();
     expect(await screen.findByLabelText("Loading linked threads")).toHaveAttribute("aria-busy", "true");
+  });
+
+  it("archives a linked thread with an Undo toast, updates the card and workspace, and disables archive while running", async () => {
+    const running = thread("t1", "Running thread", { active_run: { state: "running" } as Thread["active_run"] });
+    const idle = thread("t2", "Idle thread");
+    const alreadyArchived = thread("t3", "Old thread", { lifecycle: { archived_at: "2026-11-21T00:00:00Z" } as Thread["lifecycle"] });
+    const linked = vi.spyOn(pullsApi, "linkedThreads").mockResolvedValue([running, idle, alreadyArchived]);
+    const patch = vi.spyOn(api, "patchThread")
+      .mockResolvedValueOnce({ ...idle, lifecycle: { archived_at: "2026-12-06T00:00:00Z" } } as Thread)
+      .mockResolvedValueOnce({ ...idle, lifecycle: { archived_at: null } } as Thread);
+    const user = userEvent.setup();
+    render(<LinkedThreadsCard projectId="p1" number={142} />);
+    expect(await screen.findByText("Linked threads · 2")).toBeInTheDocument();
+    expect(screen.queryByText("Old thread")).toBeNull();
+    const buttons = screen.getAllByRole("button", { name: "Archive thread" });
+    expect(buttons).toHaveLength(2);
+    expect(buttons[0]).toBeDisabled();
+    expect(buttons[1]).toBeEnabled();
+
+    await user.click(buttons[1]!);
+    expect(patch).toHaveBeenCalledWith("t2", { archived: true });
+    await waitFor(() => expect(screen.queryByText("Idle thread")).toBeNull());
+    expect(screen.getByText("Linked threads · 1")).toBeInTheDocument();
+    const toast = useUi.getState().toasts[0]!;
+    expect(toast.text).toBe("Thread archived");
+    expect(toast.action?.label).toBe("Undo");
+
+    linked.mockResolvedValue([running, idle]);
+    toast.action?.run();
+    await waitFor(() => expect(patch).toHaveBeenCalledWith("t2", { archived: false }));
+    expect(await screen.findByText("Idle thread")).toBeInTheDocument();
+    expect(screen.getByText("Linked threads · 2")).toBeInTheDocument();
+  });
+
+  it("keeps the thread row and shows a toast if archiving fails", async () => {
+    const idle = thread("t2", "Idle thread");
+    vi.spyOn(pullsApi, "linkedThreads").mockResolvedValue([idle]);
+    vi.spyOn(api, "patchThread").mockRejectedValue(new ApiFailure("forbidden", "Person key required.", 403));
+    const user = userEvent.setup();
+    render(<LinkedThreadsCard projectId="p1" number={142} />);
+    await user.click(await screen.findByRole("button", { name: "Archive thread" }));
+    await waitFor(() =>
+      expect(useUi.getState().toasts.map((toast) => toast.text)).toEqual(["Couldn't archive the thread. Person key required."]),
+    );
+    expect(screen.getByText("Idle thread")).toBeInTheDocument();
   });
 });

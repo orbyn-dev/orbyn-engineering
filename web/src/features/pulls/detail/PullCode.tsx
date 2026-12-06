@@ -1,12 +1,14 @@
-import { FileDiff, MessageSquarePlus, Search, X } from "lucide-react";
+import { FileDiff, MessageSquarePlus, Search, SquarePen, X } from "lucide-react";
 import { useState } from "react";
 import type { PullFile, ReviewLineComment } from "../../../api/types";
 import { pullChanged } from "../model/pullTopics";
 import { toFailure, useAsync } from "../../../lib/useAsync";
+import { parseRoute } from "../../../product/state/route";
 import { useUi } from "../../../product/state/ui";
+import { useWorkspace } from "../../../product/state/workspace";
 import { Button, IconButton } from "../../../ui/controls";
 import { ErrorState, Loading } from "../../../product/ui/states";
-import { pullsIn } from "../api";
+import { pullsApi, pullsIn } from "../api";
 import { repoPart, usePullRepo } from "./pullRepo";
 
 interface PatchLine {
@@ -36,6 +38,8 @@ function FileRow({
   open,
   drafts,
   readOnly = false,
+  openDisabledReason,
+  onOpen,
   onViewed,
   onDraft,
 }: {
@@ -44,6 +48,9 @@ function FileRow({
   drafts: ReviewLineComment[];
   /** A single commit: comments and viewed marks belong to the whole pull request. */
   readOnly?: boolean;
+  /** Tooltip explaining why Open the file is disabled, when it cannot open. */
+  openDisabledReason?: string;
+  onOpen(): void;
   onViewed(viewed: boolean): void;
   onDraft(comment: ReviewLineComment | { path: string; line: number; body: null }): void;
 }) {
@@ -55,6 +62,18 @@ function FileRow({
         <span>{file.path}</span>
         <span className="diff-add">+{file.additions}</span>
         <span className="diff-del">-{file.deletions}</span>
+        <IconButton
+          label={`Open the file ${file.path}`}
+          title={openDisabledReason ?? "Open the file"}
+          disabled={Boolean(openDisabledReason)}
+          onClick={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            onOpen();
+          }}
+        >
+          <SquarePen size={14} aria-hidden />
+        </IconButton>
         {readOnly ? null : (
           <label className="pull-viewed" onClick={(event) => event.stopPropagation()}>
             <input type="checkbox" aria-label={`Viewed ${file.path}`} checked={file.viewed} onChange={(event) => onViewed(event.target.checked)} />
@@ -129,11 +148,14 @@ function FileRow({
 export function PullCode({
   projectId,
   number,
+  headBranch,
   shared,
   onReviewed,
 }: {
   projectId: string;
   number: number;
+  /** The pull request's head branch, to prefer a matching worktree when opening a file. */
+  headBranch?: string;
   /** The page already reads the changed files; the tab shows that read, not its own. */
   shared?: ReturnType<typeof useAsync<PullFile[]>>;
   onReviewed(): void;
@@ -152,6 +174,16 @@ export function PullCode({
   const [find, setFind] = useState("");
   const [busy, setBusy] = useState(false);
   const pushToast = useUi((state) => state.pushToast);
+  const projects = useWorkspace((state) => state.projects.data);
+  const scopedRepo = repoId && repoId !== projectId ? repoId : undefined;
+  const reposRead = useAsync(
+    scopedRepo ? `pull-project-repos:${projectId}:true` : `pull-project-repos:${projectId}:false`,
+    (signal) => (scopedRepo ? pullsApi.projectRepos(projectId, signal) : Promise.resolve([])),
+  );
+  const project = projects?.find((entry) => entry.id === projectId);
+  const repoUntrusted = scopedRepo
+    ? reposRead.data?.find((entry) => entry.id === scopedRepo)?.trusted === false || project?.trusted === false
+    : project?.trusted === false;
   if (files.status === "loading") return <Loading label="Loading files" rows={4} />;
   if (files.status === "error") {
     return <ErrorState compact title="Couldn't load the files" failure={files.error} onRetry={files.reload} />;
@@ -171,6 +203,33 @@ export function PullCode({
         void files.reload();
       },
     );
+  };
+  const openFile = async (path: string) => {
+    const scopedRepo = repoId && repoId !== projectId ? repoId : undefined;
+    const route = parseRoute(window.location.hash);
+    if (route.name === "thread") {
+      useUi.getState().openFileTab(scopedRepo ? { kind: "thread", path, repoId: scopedRepo } : { kind: "thread", path });
+      return;
+    }
+    try {
+      const { worktrees } = await pullsApi.projectWorktrees(projectId, scopedRepo);
+      const chosen = (headBranch ? worktrees.find((entry) => entry.branch === headBranch) : undefined)
+        ?? worktrees.find((entry) => entry.is_main)
+        ?? worktrees[0];
+      if (!chosen) {
+        pushToast("Couldn't open the file. No worktree found.");
+        return;
+      }
+      useUi.getState().openFileTab({
+        kind: "explorer",
+        projectId,
+        worktreeId: chosen.id,
+        path,
+        ...(scopedRepo ? { repoId: scopedRepo } : {}),
+      });
+    } catch (failure) {
+      pushToast(`Couldn't open the file. ${toFailure(failure).message}`);
+    }
   };
   const submit = async (event: string) => {
     setBusy(true);
@@ -223,20 +282,26 @@ export function PullCode({
           </Button>
         </div>
       ) : null}
-      {shown.map((file) => (
-        <FileRow
-          key={file.path}
-          file={file}
-          open={files.data.length <= 5}
-          drafts={drafts.filter((draft) => draft.path === file.path)}
-          readOnly={revision !== ""}
-          onViewed={(next) => mark(file, next)}
-          onDraft={(comment) => {
-            const rest = drafts.filter((draft) => !(draft.path === comment.path && draft.line === comment.line));
-            setDrafts(comment.body === null ? rest : [...rest, comment as ReviewLineComment]);
-          }}
-        />
-      ))}
+      {shown.map((file) => {
+        const deleted = file.status === "removed" || file.status === "deleted";
+        const openDisabledReason = repoUntrusted ? "Repository is untrusted" : deleted ? "File was deleted" : undefined;
+        return (
+          <FileRow
+            key={file.path}
+            file={file}
+            open={files.data.length <= 5}
+            drafts={drafts.filter((draft) => draft.path === file.path)}
+            readOnly={revision !== ""}
+            openDisabledReason={openDisabledReason}
+            onOpen={() => void openFile(file.path)}
+            onViewed={(next) => mark(file, next)}
+            onDraft={(comment) => {
+              const rest = drafts.filter((draft) => !(draft.path === comment.path && draft.line === comment.line));
+              setDrafts(comment.body === null ? rest : [...rest, comment as ReviewLineComment]);
+            }}
+          />
+        );
+      })}
       {drafts.length > 0 ? (
         <section className="pull-section" aria-label="Review">
           <h3>

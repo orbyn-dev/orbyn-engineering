@@ -72,6 +72,13 @@ fn refresh_of(query: &HashMap<String, String>) -> bool {
     matches!(query.get("refresh").map(String::as_str), Some("1" | "true"))
 }
 
+fn repo_id_of(query: &HashMap<String, String>) -> Option<String> {
+    query
+        .get("repo_id")
+        .filter(|value| !value.is_empty())
+        .cloned()
+}
+
 /// `?thread=<id>` names the thread asking, so a worktree another thread is running in
 /// comes back read-only for it.
 async fn worktrees(
@@ -80,11 +87,13 @@ async fn worktrees(
     Query(query): Params,
 ) -> ApiResult<impl IntoResponse> {
     let thread = Some(param(&query, "thread")).filter(|thread| !thread.is_empty());
+    let refresh = refresh_of(&query);
     Ok(Json(
-        state
-            .core
-            .explorer_worktrees(&id, thread, refresh_of(&query))
-            .await?,
+        orbyn_core::in_repo(
+            repo_id_of(&query),
+            state.core.explorer_worktrees(&id, thread, refresh),
+        )
+        .await?,
     ))
 }
 
@@ -95,17 +104,17 @@ async fn tree(
     Path((id, worktree)): Path<(String, String)>,
     Query(query): Params,
 ) -> ApiResult<impl IntoResponse> {
+    let path = param(&query, "path");
+    let filter = param(&query, "filter");
+    let refresh = refresh_of(&query);
     Ok(Json(
-        state
-            .core
-            .explorer_tree(
-                &id,
-                &worktree,
-                param(&query, "path"),
-                param(&query, "filter"),
-                refresh_of(&query),
-            )
-            .await?,
+        orbyn_core::in_repo(
+            repo_id_of(&query),
+            state
+                .core
+                .explorer_tree(&id, &worktree, path, filter, refresh),
+        )
+        .await?,
     ))
 }
 
@@ -114,11 +123,13 @@ async fn file(
     Path((id, worktree)): Path<(String, String)>,
     Query(query): Params,
 ) -> ApiResult<impl IntoResponse> {
+    let path = param(&query, "path");
     Ok(Json(
-        state
-            .core
-            .explorer_file(&id, &worktree, param(&query, "path"))
-            .await?,
+        orbyn_core::in_repo(
+            repo_id_of(&query),
+            state.core.explorer_file(&id, &worktree, path),
+        )
+        .await?,
     ))
 }
 

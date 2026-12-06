@@ -30,6 +30,7 @@ import type { GitActionResult } from "../generated/GitActionResult";
 import type { PullChangeBreakdown } from "../generated/PullChangeBreakdown";
 import type { RepoRow } from "../generated/RepoRow";
 import type { ReposView } from "../generated/ReposView";
+import type { ExplorerWorktrees } from "../generated/ExplorerWorktrees";
 
 const q = encodeURIComponent;
 /** `?repo_id=` for a repository other than the primary; nothing when there is none, so single-repository calls are unchanged. */
@@ -142,6 +143,10 @@ export const pullsApi = {
     request<void>("POST", withQuery(`${base(projectId, number)}/labels`, repoId), { add, remove }),
   approveWorkflow: (projectId: string, run: number, repoId?: string) =>
     request<void>("POST", withQuery(`/api/projects/${q(projectId)}/workflows/${run}/approve`, repoId)),
+  rerunCheck: (projectId: string, number: number, check: string, repoId?: string) =>
+    request<void>("POST", withQuery(`${base(projectId, number)}/checks/rerun`, repoId), { check }),
+  projectWorktrees: (projectId: string, repoId?: string, signal?: AbortSignal) =>
+    request<ExplorerWorktrees>("GET", withQuery(`/api/projects/${q(projectId)}/worktrees`, repoId), undefined, signal),
   closeMany: (projectId: string, numbers: number[]) =>
     request<PullBulkResult[]>("POST", `/api/projects/${q(projectId)}/pulls/close`, { numbers }),
   stack: (projectId: string, number: number, signal?: AbortSignal, repoId?: string) =>
@@ -226,6 +231,7 @@ export const pullsIn = (repoId?: string): typeof pullsApi => {
     setReviewers: (project, number, add, remove) => a.setReviewers(project, number, add, remove, repoId),
     setLabels: (project, number, add, remove) => a.setLabels(project, number, add, remove, repoId),
     approveWorkflow: (project, run) => a.approveWorkflow(project, run, repoId),
+    rerunCheck: (project, number, check) => a.rerunCheck(project, number, check, repoId),
     // The batched read names the repository on each entry, as the single reads name it in the query.
     details: (body, signal) => a.details({ ...body, pulls: body.pulls.map((pull) => ({ ...pull, repo_id: repoId })) }, signal),
     stack: (project, number, signal) => a.stack(project, number, signal, repoId),

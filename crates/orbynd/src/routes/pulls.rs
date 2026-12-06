@@ -8,7 +8,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
 use orbyn_contracts::{
     AddPullComment, AskAboutStop, BranchAction, BulkClosePulls, CheckoutPull, EditPullComment,
-    GeneratePullGuide, MergePull, PullAction, PullDetailsRequest, ReactPullComment,
+    GeneratePullGuide, MergePull, PullAction, PullDetailsRequest, ReactPullComment, RerunPullCheck,
     ResolvePullThread, SetFilesViewed, SetPullPeople, StackAction, SubmitReview, UpdatePull,
     WorkOnPull,
 };
@@ -64,6 +64,10 @@ fn repo_scoped_routes() -> Router<AppState> {
             get(detail).patch(update),
         )
         .route("/api/projects/{id}/pulls/{number}/checks", get(checks))
+        .route(
+            "/api/projects/{id}/pulls/{number}/checks/rerun",
+            post(rerun_check),
+        )
         .route(
             "/api/projects/{id}/pulls/{number}/comments",
             get(conversation).post(comment),
@@ -264,6 +268,18 @@ pub async fn approve_workflow(
     Path((id, run)): Path<(String, u64)>,
 ) -> ApiResult<StatusCode> {
     state.core.approve_workflow(&id, run, LOCAL_USER).await?;
+    Ok(StatusCode::ACCEPTED)
+}
+
+pub async fn rerun_check(
+    State(state): State<AppState>,
+    Path((id, number)): Path<(String, u64)>,
+    ApiJson(body): ApiJson<RerunPullCheck>,
+) -> ApiResult<StatusCode> {
+    state
+        .core
+        .rerun_pull_checks(&id, number, &body.check, LOCAL_USER)
+        .await?;
     Ok(StatusCode::ACCEPTED)
 }
 

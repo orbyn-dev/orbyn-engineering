@@ -160,6 +160,7 @@ export const PERSON_ROUTES: readonly (readonly [method: string, pattern: string]
   ["POST", "/api/projects/{id}/pulls/close"],
   ["PATCH", "/api/projects/{id}/pulls/{number}"],
   ["POST", "/api/projects/{id}/pulls/{number}/action"],
+  ["POST", "/api/projects/{id}/pulls/{number}/checks/rerun"],
   ["POST", "/api/projects/{id}/pulls/{number}/comments"],
   ["PATCH", "/api/projects/{id}/pulls/{number}/comments/{comment}"],
   ["POST", "/api/projects/{id}/pulls/{number}/comments/{comment}/react"],

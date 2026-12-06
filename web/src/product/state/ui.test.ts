@@ -249,6 +249,9 @@ describe("panel tab row", () => {
     expect(fresh.panelTabOrder.slice(0, 2)).toEqual([now, "diff"]);
     expect(fresh.layouts["a"]?.panelTab).toBe(now);
     expect(parseFileTab(old)).toEqual({ kind: "explorer", projectId: "p", worktreeId: "w", path: "a.ts" });
+    const repoExplorer = fileTabId({ kind: "explorer", projectId: "p", worktreeId: "w", path: "a.ts", repoId: "r2" });
+    expect(parseFileTab(repoExplorer)).toEqual({ kind: "explorer", projectId: "p", worktreeId: "w", path: "a.ts", repoId: "r2" });
+    expect(repoExplorer).not.toBe(now);
   });
 
   it("names a repository on its file tabs, and leaves an ordinary thread's tab id byte for byte as it was", async () => {

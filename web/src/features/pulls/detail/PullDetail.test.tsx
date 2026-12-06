@@ -1,12 +1,13 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { pullsApi } from "../../../api/pulls";
-import { ApiFailure } from "../../../api/client";
+import { api, ApiFailure } from "../../../api/client";
 import { dataChanged } from "../../../api/shell";
 import { COALESCE_MS, startDataRefresh } from "../../../lib/dataRefresh";
 import type { PullCheck, PullRequestDetail } from "../../../api/types";
 import { useConnection } from "../../../product/state/connection";
 import { useUi } from "../../../product/state/ui";
+import { useWorkspace } from "../../../product/state/workspace";
 import { setRunLinkClient } from "../../crew";
 import { resetMergeOptions } from "../model/mergeOptions";
 import { PullDetail } from "./PullDetail";
@@ -210,11 +211,18 @@ describe("one pull request as a page", () => {
     }
   });
 
-  it("pr-detail-failed: names the failing check in a banner, links its log and blocks Merge", async () => {
+  it("pr-detail-failed: names the failing check in a banner, links its log, offers Fix in a thread, and blocks Merge", async () => {
+    const refreshAll = vi.fn(() => Promise.resolve());
+    useWorkspace.setState({ engines: { status: "ready", data: [{ id: "claude", name: "Claude Code", installed: true }], error: null }, refreshAll, threads: {} } as never);
+    const createThread = vi.spyOn(api, "createThread").mockResolvedValue({ id: "t-fix", project_id: "p" } as never);
+    const startRun = vi.spyOn(api, "startRun").mockResolvedValue({ id: "r-fix" } as never);
+    window.location.hash = "";
     await show(detail({ checks_state: "fail", checks: { total: 4, passing: 3, failing: 1, running: 0, failing_names: ["e2e (macOS)"] } }));
     const banner = screen.getByText("e2e (macOS) failed", { selector: "b" }).closest(".pulls-banner") as HTMLElement;
     expect(banner).toHaveTextContent("login ignores unsafe next values");
     expect(within(banner).getByRole("link", { name: "View log" })).toHaveAttribute("href", "https://example.com/log");
+    const fixButton = within(banner).getByRole("button", { name: "Fix in a thread" });
+    expect(fixButton).toBeInTheDocument();
     expect(merge()).toBeDisabled();
     expect(screen.getByText("Merge is blocked by a failing check.")).toBeInTheDocument();
     // The side card names the count, and each job says how it ended.
@@ -222,6 +230,16 @@ describe("one pull request as a page", () => {
     expect(screen.getByText("Failed")).toBeInTheDocument();
     expect(screen.getByText("Passed", { selector: "b" })).toBeInTheDocument();
     expect(screen.getByText("Review").nextElementSibling).toHaveTextContent("Requested from @sam");
+
+    fireEvent.click(fixButton);
+    await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+    expect(createThread).toHaveBeenCalledWith(expect.objectContaining({ project_id: "p", engine: "claude", title: "Fix e2e (macOS) on #142" }));
+    expect(startRun).not.toHaveBeenCalled();
+    expect(useUi.getState().drafts["t-fix"]).toContain("Return to the page people came from");
+    expect(useUi.getState().drafts["t-fix"]).toContain("login ignores unsafe next values");
+    expect(useUi.getState().drafts["t-fix"]).toContain("https://example.com/log");
+    expect(refreshAll).toHaveBeenCalled();
+    expect(window.location.hash).toBe("#/threads/t-fix");
   });
 
   it("pr-detail-conflict: names a conflict in ink, saying only what the service says", async () => {

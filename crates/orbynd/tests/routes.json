@@ -440,6 +440,7 @@
     ["POST","/api/projects/{id}/pulls/close","person"],
     ["POST","/api/projects/{id}/pulls/{number}/action","person"],
     ["POST","/api/projects/{id}/pulls/{number}/checkout","local"],
+    ["POST","/api/projects/{id}/pulls/{number}/checks/rerun","person"],
     ["POST","/api/projects/{id}/pulls/{number}/comments","person"],
     ["POST","/api/projects/{id}/pulls/{number}/comments/{comment}/react","person"],
     ["POST","/api/projects/{id}/pulls/{number}/guide","local"],
