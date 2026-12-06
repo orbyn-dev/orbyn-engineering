@@ -323,3 +323,130 @@ async fn a_vcs_branch_topic_sends_the_status_first_then_each_change_and_refuses_
         }
     }
 }
+
+#[tokio::test]
+async fn a_vcs_status_topic_sends_the_status_first_then_each_change_and_refuses_like_the_explorer()
+{
+    let dir = TempDir::new();
+    let service = Service::start(&dir.path().join("data"), Options::default());
+    let folder = dir.path().join("app");
+    repo(&folder);
+    let project = service.project(&folder, true).await;
+    let listed = service
+        .json(&format!("/api/projects/{project}/worktrees"))
+        .await;
+    let worktree = listed["worktrees"][0]["id"].as_str().unwrap().to_owned();
+    let plain = dir.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let (status, added) = service
+        .send("/api/projects/add", json!({ "path": plain }))
+        .await;
+    assert_eq!(status, 201, "{added}");
+    let plain_project = added["id"].as_str().unwrap().to_owned();
+    let (status, _) = service
+        .send(&format!("/api/projects/{plain_project}/trust"), json!({}))
+        .await;
+    assert_eq!(status, 200);
+    let plain_listed = service
+        .json(&format!("/api/projects/{plain_project}/worktrees"))
+        .await;
+    let plain_worktree = plain_listed["worktrees"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let mut open = Open::start(&service).await;
+    let id = open.hello().await;
+    let path = format!("/api/stream/{id}/subscribe");
+
+    // Refusal parity with `explorer:` and `vcs-branch:`: empty list, bad pairs, unknown project/worktree, non-git folder.
+    let (status, body) = service.send(&path, json!({ "topic": "vcs-status:" })).await;
+    assert_eq!(status, 400, "{body}");
+    assert_eq!(body["message"], "That topic is not valid.");
+    let (status, body) = service
+        .send(&path, json!({ "topic": "vcs-status:not json" }))
+        .await;
+    assert_eq!(status, 400, "{body}");
+    assert_eq!(body["message"], "Expected project and worktree id pairs.");
+    let unknown = format!("vcs-status:{}", json!([["no-such-project", worktree]]));
+    let (vcs, _) = service.send(&path, json!({ "topic": unknown })).await;
+    let (explorer, _) = service
+        .send(
+            &path,
+            json!({ "topic": format!("explorer:{}", json!([["no-such-project", worktree]])) }),
+        )
+        .await;
+    assert_eq!(vcs, explorer);
+    assert_eq!(vcs, 404);
+    let (status, body) = service
+        .send(
+            &path,
+            json!({ "topic": format!("vcs-status:{}", json!([[project, "wt-0000000000000000"]])) }),
+        )
+        .await;
+    assert_eq!(status, 404, "{body}");
+    let (status, body) = service
+        .send(
+            &path,
+            json!({ "topic": format!("vcs-status:{}", json!([[plain_project, plain_worktree]])) }),
+        )
+        .await;
+    assert_eq!(status, 400, "{body}");
+    assert_eq!(body["code"], "invalid_input");
+
+    let topic = format!("vcs-status:{}", json!([[project, worktree]]));
+    let (status, body) = service.send(&path, json!({ "topic": topic })).await;
+    assert_eq!(status, 204, "{body}");
+    let (event, _, data) = open.frame().await;
+    assert_eq!(event, "topic");
+    assert_eq!(data["topic"], json!(topic));
+    assert_eq!(data["seq"], Value::Null);
+    assert_eq!(data["event"]["project_id"], json!(project));
+    assert_eq!(data["event"]["worktree_id"], json!(worktree));
+    assert_eq!(data["event"]["branch"], "main");
+    assert_eq!(data["event"]["detached"], false);
+    assert!(
+        !data["event"]["head"].as_str().unwrap_or("").is_empty(),
+        "{data}"
+    );
+    assert_eq!(data["event"]["upstream"], Value::Null);
+    assert_eq!(data["event"]["ahead"], 0);
+    assert_eq!(data["event"]["behind"], 0);
+    assert_eq!(data["event"]["changed"], 0);
+    assert_eq!(data["event"]["untracked"], 0);
+    assert_eq!(data["event"]["conflicted"], 0);
+
+    // An untracked file in the checkout triggers the explorer watch cue and updates `untracked`.
+    std::fs::write(folder.join("loose.txt"), "loose\n").unwrap();
+    loop {
+        let (_, _, data) = open.frame().await;
+        if data["event"]["untracked"] == 1 {
+            assert_eq!(data["topic"], json!(topic));
+            assert_eq!(data["event"]["changed"], 0);
+            assert_eq!(data["event"]["conflicted"], 0);
+            break;
+        }
+    }
+
+    // Modifying a tracked file updates `changed` while preserving `untracked`.
+    std::fs::write(folder.join("a.txt"), "two\n").unwrap();
+    loop {
+        let (_, _, data) = open.frame().await;
+        if data["event"]["changed"] == 1 && data["event"]["untracked"] == 1 {
+            assert_eq!(data["topic"], json!(topic));
+            break;
+        }
+    }
+
+    // A branch switch without touching working-tree files updates `branch` via the Git file watch.
+    run_git(&folder, &["switch", "-q", "-c", "feature"]);
+    loop {
+        let (_, _, data) = open.frame().await;
+        if data["event"]["branch"] == "feature" {
+            assert_eq!(data["topic"], json!(topic));
+            assert_eq!(data["event"]["changed"], 1);
+            assert_eq!(data["event"]["untracked"], 1);
+            break;
+        }
+    }
+}

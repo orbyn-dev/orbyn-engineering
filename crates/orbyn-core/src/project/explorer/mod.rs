@@ -14,7 +14,7 @@ mod tree;
 mod watch;
 mod write;
 
-pub use branch::BranchFollow;
+pub use branch::{BranchFollow, StatusFollow};
 pub use watch::ExplorerWatch;
 
 /// A person's path cleaned for a file route: relative, `/` separators, nothing to resolve

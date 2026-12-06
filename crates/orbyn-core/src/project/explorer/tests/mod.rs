@@ -113,6 +113,7 @@ mod hardening;
 mod membership;
 mod move_cap;
 mod remove;
+mod status;
 mod subfolder;
 mod worktrees;
 mod write;
