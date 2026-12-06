@@ -82,6 +82,7 @@ mod worktree;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use flow::scrub::Scrub;
 pub(crate) use workers::worker_refusal;
 
 pub use artifact_retention::DEFAULT_ARTIFACT_RETENTION_DAYS;

@@ -19,9 +19,27 @@ use crate::util::parse_time;
 const WINDOW_SECS: i64 = 7 * 86_400;
 const EVIDENCE_CHUNK: usize = 500;
 
+/// One row of gate history paired with the Crew task identity needed for redaction and H1 withholding.
+pub(crate) struct StoredGateHistoryItem {
+    pub crew_id: String,
+    pub task_id: String,
+    pub task_state: String,
+    pub entry: GateHistoryEntry,
+}
+
+/// Complete 7-day gate history payload returned by the store before Core scrubbing.
+pub(crate) struct StoredGateHistory {
+    pub period_label: String,
+    pub counts: GateHistoryCounts,
+    pub items: Vec<StoredGateHistoryItem>,
+    pub error_notice: Option<GateHistoryErrorNotice>,
+}
+
 struct RawGateRow {
     rowid: i64,
     task_id: String,
+    crew_id: String,
+    task_state: String,
     gate_body: String,
     task_created_at: String,
     task_updated_at: String,
@@ -38,6 +56,8 @@ struct RawGateRow {
 struct RawErrorTaskRow {
     rowid: i64,
     task_id: String,
+    crew_id: String,
+    task_state: String,
     task_created_at: String,
     task_updated_at: String,
     brief_body: Option<String>,
@@ -53,8 +73,9 @@ struct RawErrorTaskRow {
 struct ParsedGate {
     rowid: i64,
     task_id: String,
+    crew_id: String,
+    task_state: String,
     gate: Gate,
-    outcome: GateHistoryOutcome,
     created_at_unix: i64,
     title: String,
     branch: String,
@@ -64,7 +85,9 @@ struct ParsedGate {
 struct ParsedErrorTask {
     rowid: i64,
     task_id: String,
-    fallback_unix: i64,
+    crew_id: String,
+    task_state: String,
+    fallback_unix: Option<i64>,
     title: String,
     branch: String,
     thread_id: Option<String>,
@@ -72,12 +95,27 @@ struct ParsedErrorTask {
 
 struct SortableEntry {
     order: (i64, u8, i64),
-    entry: GateHistoryEntry,
+    item: StoredGateHistoryItem,
 }
 
 impl Store {
     /// Review gate history over the last 7 days, newest first, bounded by `limit`.
     pub fn gate_history(&self, now_unix: i64, limit: usize) -> Result<GateHistorySummary> {
+        let stored = self.gate_history_records(now_unix, limit)?;
+        Ok(GateHistorySummary {
+            period_label: stored.period_label,
+            counts: stored.counts,
+            entries: stored.items.into_iter().map(|item| item.entry).collect(),
+            error_notice: stored.error_notice,
+        })
+    }
+
+    /// Review gate history with per-entry `(crew_id, task_id, task_state)` metadata for Core scrubbing.
+    pub(crate) fn gate_history_records(
+        &self,
+        now_unix: i64,
+        limit: usize,
+    ) -> Result<StoredGateHistory> {
         let cutoff_unix = now_unix.saturating_sub(WINDOW_SECS);
         let conn = self.reader();
 
@@ -89,13 +127,15 @@ impl Store {
 
         for row in raw_gates {
             let gate = read_gate(&row.gate_body)?;
-            let Some(outcome) = map_gate_outcome(&gate) else {
+            if gate.decision == GateDecision::Unconfirmed {
                 continue;
-            };
-            let created_at_unix = parse_time(gate.created_at.as_str())
+            }
+            let Some(created_at_unix) = parse_time(gate.created_at.as_str())
                 .or_else(|| parse_time(&row.task_updated_at))
                 .or_else(|| parse_time(&row.task_created_at))
-                .unwrap_or(0);
+            else {
+                continue;
+            };
             if created_at_unix < cutoff_unix {
                 continue;
             }
@@ -119,8 +159,9 @@ impl Store {
             parsed_gates.push(ParsedGate {
                 rowid: row.rowid,
                 task_id: row.task_id,
+                crew_id: row.crew_id,
+                task_state: row.task_state,
                 gate,
-                outcome,
                 created_at_unix,
                 title,
                 branch,
@@ -130,9 +171,8 @@ impl Store {
 
         let mut parsed_errors = Vec::with_capacity(raw_errors.len());
         for row in raw_errors {
-            let fallback_unix = parse_time(&row.task_updated_at)
-                .or_else(|| parse_time(&row.task_created_at))
-                .unwrap_or(0);
+            let fallback_unix =
+                parse_time(&row.task_updated_at).or_else(|| parse_time(&row.task_created_at));
             let brief_outcome = read_brief_outcome(row.brief_body.as_deref())?;
             let title = resolve_title(
                 brief_outcome.as_deref(),
@@ -153,6 +193,8 @@ impl Store {
             parsed_errors.push(ParsedErrorTask {
                 rowid: row.rowid,
                 task_id: row.task_id,
+                crew_id: row.crew_id,
+                task_state: row.task_state,
                 fallback_unix,
                 title,
                 branch,
@@ -163,31 +205,29 @@ impl Store {
         let (evidence_by_id, evidence_by_task) = load_evidence_for_tasks(&conn, &task_ids)?;
 
         let mut items = Vec::with_capacity(parsed_gates.len() + parsed_errors.len());
-        let mut passed = 0u32;
-        let mut blocked = 0u32;
-        let mut overridden = 0u32;
 
         for gate in parsed_gates {
-            match gate.outcome {
-                GateHistoryOutcome::Passed => passed = passed.saturating_add(1),
-                GateHistoryOutcome::Blocked => blocked = blocked.saturating_add(1),
-                GateHistoryOutcome::Overridden => overridden = overridden.saturating_add(1),
-                GateHistoryOutcome::Error => {}
-            }
-            let (exit_code, log) = resolve_gate_evidence(&gate.gate, gate.outcome, &evidence_by_id);
+            let Some(outcome) = resolve_gate_outcome(&gate.gate, &evidence_by_id) else {
+                continue;
+            };
+            let (exit_code, log) = resolve_gate_evidence(&gate.gate, outcome, &evidence_by_id);
             let id = gate.gate.id.as_str().to_owned();
-            let _ = &gate.task_id;
             items.push(SortableEntry {
                 order: (gate.created_at_unix, 1, gate.rowid),
-                entry: GateHistoryEntry {
-                    id,
-                    title: gate.title,
-                    branch: gate.branch,
-                    created_at_unix: gate.created_at_unix,
-                    outcome: gate.outcome,
-                    exit_code,
-                    log,
-                    thread_id: gate.thread_id,
+                item: StoredGateHistoryItem {
+                    crew_id: gate.crew_id,
+                    task_id: gate.task_id,
+                    task_state: gate.task_state,
+                    entry: GateHistoryEntry {
+                        id,
+                        title: gate.title,
+                        branch: gate.branch,
+                        created_at_unix: gate.created_at_unix,
+                        outcome,
+                        exit_code,
+                        log,
+                        thread_id: gate.thread_id,
+                    },
                 },
             });
         }
@@ -195,36 +235,53 @@ impl Store {
         for err_task in parsed_errors {
             let (ev_unix, exit_code, log) =
                 resolve_error_evidence(&err_task.task_id, &evidence_by_task);
-            let created_at_unix = ev_unix.unwrap_or(err_task.fallback_unix);
+            let Some(created_at_unix) = ev_unix.or(err_task.fallback_unix) else {
+                continue;
+            };
             if created_at_unix < cutoff_unix {
                 continue;
             }
             items.push(SortableEntry {
                 order: (created_at_unix, 0, err_task.rowid),
-                entry: GateHistoryEntry {
-                    id: format!("error:{}", err_task.task_id),
-                    title: err_task.title,
-                    branch: err_task.branch,
-                    created_at_unix,
-                    outcome: GateHistoryOutcome::Error,
-                    exit_code,
-                    log,
-                    thread_id: err_task.thread_id,
+                item: StoredGateHistoryItem {
+                    crew_id: err_task.crew_id,
+                    task_id: err_task.task_id.clone(),
+                    task_state: err_task.task_state,
+                    entry: GateHistoryEntry {
+                        id: format!("error:{}", err_task.task_id),
+                        title: err_task.title,
+                        branch: err_task.branch,
+                        created_at_unix,
+                        outcome: GateHistoryOutcome::Error,
+                        exit_code,
+                        log,
+                        thread_id: err_task.thread_id,
+                    },
                 },
             });
         }
 
         items.sort_by(|a, b| b.order.cmp(&a.order));
-        let entries: Vec<GateHistoryEntry> = items
+
+        let mut passed = 0u32;
+        let mut blocked = 0u32;
+        let mut overridden = 0u32;
+        let mut error_count = 0usize;
+        for sortable in &items {
+            match sortable.item.entry.outcome {
+                GateHistoryOutcome::Passed => passed = passed.saturating_add(1),
+                GateHistoryOutcome::Blocked => blocked = blocked.saturating_add(1),
+                GateHistoryOutcome::Overridden => overridden = overridden.saturating_add(1),
+                GateHistoryOutcome::Error => error_count = error_count.saturating_add(1),
+            }
+        }
+
+        let kept: Vec<StoredGateHistoryItem> = items
             .into_iter()
             .take(limit)
-            .map(|item| item.entry)
+            .map(|sortable| sortable.item)
             .collect();
 
-        let error_count = entries
-            .iter()
-            .filter(|entry| entry.outcome == GateHistoryOutcome::Error)
-            .count();
         let error_notice = if error_count == 1 {
             Some(GateHistoryErrorNotice {
                 message: "One review couldn’t run because the engine or check stopped with an error. Check Providers if your model is signed out.".to_owned(),
@@ -243,7 +300,7 @@ impl Store {
 
         let reviews = passed.saturating_add(blocked).saturating_add(overridden);
 
-        Ok(GateHistorySummary {
+        Ok(StoredGateHistory {
             period_label: "Last 7 days".to_owned(),
             counts: GateHistoryCounts {
                 reviews,
@@ -251,7 +308,7 @@ impl Store {
                 blocked,
                 overridden,
             },
-            entries,
+            items: kept,
             error_notice,
         })
     }
@@ -262,6 +319,8 @@ fn load_gate_rows(conn: &Connection) -> Result<Vec<RawGateRow>> {
         "SELECT
             g.rowid,
             g.task_id,
+            t.crew_id,
+            t.state,
             g.body,
             t.created_at,
             t.updated_at,
@@ -280,6 +339,7 @@ fn load_gate_rows(conn: &Connection) -> Result<Vec<RawGateRow>> {
          LEFT JOIN threads wt ON wt.id = r.worker_thread_id
          LEFT JOIN threads lt ON lt.id = r.lead_thread_id
          LEFT JOIN crew_merge_queue mq ON mq.task_id = t.id
+         WHERE g.stage != 'finding_check'
          ORDER BY g.rowid DESC",
     )?;
     let rows = statement
@@ -287,17 +347,19 @@ fn load_gate_rows(conn: &Connection) -> Result<Vec<RawGateRow>> {
             Ok(RawGateRow {
                 rowid: row.get(0)?,
                 task_id: row.get(1)?,
-                gate_body: row.get(2)?,
-                task_created_at: row.get(3)?,
-                task_updated_at: row.get(4)?,
-                brief_body: row.get(5)?,
-                worker_thread_id: row.get(6)?,
-                lead_thread_id: row.get(7)?,
-                wt_title: row.get(8)?,
-                wt_branch: row.get(9)?,
-                lt_title: row.get(10)?,
-                lt_branch: row.get(11)?,
-                mq_branch: row.get(12)?,
+                crew_id: row.get(2)?,
+                task_state: row.get(3)?,
+                gate_body: row.get(4)?,
+                task_created_at: row.get(5)?,
+                task_updated_at: row.get(6)?,
+                brief_body: row.get(7)?,
+                worker_thread_id: row.get(8)?,
+                lead_thread_id: row.get(9)?,
+                wt_title: row.get(10)?,
+                wt_branch: row.get(11)?,
+                lt_title: row.get(12)?,
+                lt_branch: row.get(13)?,
+                mq_branch: row.get(14)?,
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -309,6 +371,8 @@ fn load_error_task_rows(conn: &Connection) -> Result<Vec<RawErrorTaskRow>> {
         "SELECT
             t.rowid,
             t.id,
+            t.crew_id,
+            t.state,
             t.created_at,
             t.updated_at,
             b.body,
@@ -327,7 +391,7 @@ fn load_error_task_rows(conn: &Connection) -> Result<Vec<RawErrorTaskRow>> {
          LEFT JOIN crew_merge_queue mq ON mq.task_id = t.id
          WHERE NOT EXISTS (
              SELECT 1 FROM crew_gates g
-             WHERE g.task_id = t.id AND g.decision = 'pass'
+             WHERE g.task_id = t.id
          )
            AND (
              t.stop_reason = 'engine_error'
@@ -343,16 +407,18 @@ fn load_error_task_rows(conn: &Connection) -> Result<Vec<RawErrorTaskRow>> {
             Ok(RawErrorTaskRow {
                 rowid: row.get(0)?,
                 task_id: row.get(1)?,
-                task_created_at: row.get(2)?,
-                task_updated_at: row.get(3)?,
-                brief_body: row.get(4)?,
-                worker_thread_id: row.get(5)?,
-                lead_thread_id: row.get(6)?,
-                wt_title: row.get(7)?,
-                wt_branch: row.get(8)?,
-                lt_title: row.get(9)?,
-                lt_branch: row.get(10)?,
-                mq_branch: row.get(11)?,
+                crew_id: row.get(2)?,
+                task_state: row.get(3)?,
+                task_created_at: row.get(4)?,
+                task_updated_at: row.get(5)?,
+                brief_body: row.get(6)?,
+                worker_thread_id: row.get(7)?,
+                lead_thread_id: row.get(8)?,
+                wt_title: row.get(9)?,
+                wt_branch: row.get(10)?,
+                lt_title: row.get(11)?,
+                lt_branch: row.get(12)?,
+                mq_branch: row.get(13)?,
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -421,13 +487,28 @@ fn read_evidence(text: &str) -> Result<Evidence> {
     }
 }
 
-fn map_gate_outcome(gate: &Gate) -> Option<GateHistoryOutcome> {
+fn resolve_gate_outcome(
+    gate: &Gate,
+    evidence_by_id: &HashMap<String, Evidence>,
+) -> Option<GateHistoryOutcome> {
     match gate.decision {
         GateDecision::Pass if gate.decided_by == GateDecider::Person => {
             Some(GateHistoryOutcome::Overridden)
         }
         GateDecision::Pass => Some(GateHistoryOutcome::Passed),
-        GateDecision::Fail | GateDecision::Confirmed => Some(GateHistoryOutcome::Blocked),
+        GateDecision::Fail => {
+            let cited: Vec<&Evidence> = gate
+                .evidence
+                .iter()
+                .filter_map(|id| evidence_by_id.get(id.as_str()))
+                .collect();
+            if !cited.is_empty() && cited.iter().all(|ev| ev.outcome == CheckOutcome::Error) {
+                Some(GateHistoryOutcome::Error)
+            } else {
+                Some(GateHistoryOutcome::Blocked)
+            }
+        }
+        GateDecision::Confirmed => Some(GateHistoryOutcome::Blocked),
         GateDecision::Unconfirmed => None,
     }
 }
@@ -680,6 +761,7 @@ mod tests {
         task_id: &str,
         run_id: &str,
         created_unix: i64,
+        stage: GateStage,
         decision: GateDecision,
         decided_by: GateDecider,
         evidence: Vec<CrewHash>,
@@ -700,7 +782,7 @@ mod tests {
             },
             created_at: ts(created_unix),
             run_id: CrewId::new(run_id).unwrap(),
-            stage: GateStage::Checks,
+            stage,
             subject: CrewHash::new(task_id).unwrap(),
             decision,
             decided_by,
@@ -726,7 +808,7 @@ mod tests {
     }
 
     #[test]
-    fn maps_passed_blocked_overridden_gates_with_branch_thread_and_evidence_log() {
+    fn maps_passed_blocked_overridden_gates_and_excludes_finding_check() {
         let (_dir, store) = open();
         let now_unix = 1_800_000_000;
 
@@ -800,12 +882,27 @@ mod tests {
             &t_blocked,
             "run-1",
             now_unix - 600,
+            GateStage::Checks,
             GateDecision::Fail,
             GateDecider::Code,
             vec![ev_fail.id.clone()],
         );
         store
             .add_crew_object(&t_blocked, &CrewObject::Gate(g_blocked.clone()))
+            .unwrap();
+
+        // Per-finding confirmation gate on the same task must be excluded so it doesn't inflate review counts.
+        let g_finding = make_gate(
+            &t_blocked,
+            "run-1",
+            now_unix - 500,
+            GateStage::FindingCheck,
+            GateDecision::Confirmed,
+            GateDecider::ConfirmedFinding,
+            vec![ev_fail.id.clone()],
+        );
+        store
+            .add_crew_object(&t_blocked, &CrewObject::Gate(g_finding))
             .unwrap();
 
         // 2. Passed gate (now - 3600s) with exit code 0 hidden from red badge, excerpt kept.
@@ -830,6 +927,7 @@ mod tests {
             &t_passed,
             "run-2",
             now_unix - 3600,
+            GateStage::Checks,
             GateDecision::Pass,
             GateDecider::Code,
             vec![ev_pass.id.clone()],
@@ -850,6 +948,7 @@ mod tests {
             &t_overridden,
             "run-3",
             now_unix - 7200,
+            GateStage::Checks,
             GateDecision::Pass,
             GateDecider::Person,
             vec![],
@@ -874,6 +973,7 @@ mod tests {
             &t_old,
             "run-4",
             now_unix - 8 * 86_400,
+            GateStage::Checks,
             GateDecision::Pass,
             GateDecider::Code,
             vec![ev_old.id],
@@ -911,14 +1011,19 @@ mod tests {
         assert_eq!(third.outcome, GateHistoryOutcome::Overridden);
         assert_eq!(third.exit_code, None);
         assert_eq!(third.log, None);
+
+        let records = store.gate_history_records(now_unix, 100).unwrap();
+        assert_eq!(records.items[0].crew_id, "crew-01");
+        assert_eq!(records.items[0].task_id, t_blocked);
+        assert_eq!(records.items[0].task_state, "briefed");
     }
 
     #[test]
-    fn maps_engine_error_and_evidence_error_tasks_and_populates_error_notice() {
+    fn deduplicates_check_error_gates_and_populates_error_notice() {
         let (_dir, store) = open();
         let now_unix = 1_800_000_000;
 
-        // Task stopped with engine_error and no passing gate.
+        // 1. Task stopped with engine_error and NO gates -> single Error row.
         let t_engine = make_task(
             &store,
             10,
@@ -939,8 +1044,8 @@ mod tests {
             )
             .unwrap();
 
-        // Task with errored evidence and no passing gate.
-        let t_ev_err = make_task(&store, 11, "Run check runner", now_unix - 120, "run-err-2");
+        // 2. Task with errored evidence and a Fail gate citing only that error evidence -> single Error row (NOT Blocked + Error).
+        let t_gate_err = make_task(&store, 11, "Run check runner", now_unix - 120, "run-err-2");
         let ev_err = make_evidence(
             "run-err-2",
             now_unix - 120,
@@ -949,10 +1054,22 @@ mod tests {
             "ERR reviewer model signed out",
         );
         store
-            .add_crew_object(&t_ev_err, &CrewObject::Evidence(ev_err))
+            .add_crew_object(&t_gate_err, &CrewObject::Evidence(ev_err.clone()))
+            .unwrap();
+        let g_err = make_gate(
+            &t_gate_err,
+            "run-err-2",
+            now_unix - 120,
+            GateStage::Checks,
+            GateDecision::Fail,
+            GateDecider::Code,
+            vec![ev_err.id],
+        );
+        store
+            .add_crew_object(&t_gate_err, &CrewObject::Gate(g_err.clone()))
             .unwrap();
 
-        // Task with errored evidence that later got a passing gate: should NOT produce an error row.
+        // 3. Task with errored evidence that later got a passing gate: no error row, 1 Passed row.
         let t_recovered = make_task(&store, 12, "Recovered task", now_unix - 60, "run-ok");
         let ev_old_err = make_evidence(
             "run-ok",
@@ -972,6 +1089,7 @@ mod tests {
             &t_recovered,
             "run-ok",
             now_unix - 60,
+            GateStage::Checks,
             GateDecision::Pass,
             GateDecider::Code,
             vec![ev_pass.id],
@@ -983,19 +1101,50 @@ mod tests {
         let summary = store.gate_history(now_unix, 100).unwrap();
         assert_eq!(summary.counts.reviews, 1);
         assert_eq!(summary.counts.passed, 1);
+        assert_eq!(summary.counts.blocked, 0);
         assert_eq!(summary.entries.len(), 3);
         assert_eq!(summary.entries[0].outcome, GateHistoryOutcome::Passed);
+        assert_eq!(summary.entries[1].id, g_err.id.as_str());
         assert_eq!(summary.entries[1].outcome, GateHistoryOutcome::Error);
         assert_eq!(summary.entries[1].exit_code, Some(2));
         assert_eq!(
             summary.entries[1].log.as_deref(),
             Some("ERR reviewer model signed out")
         );
+        assert_eq!(summary.entries[2].id, format!("error:{t_engine}"));
         assert_eq!(summary.entries[2].outcome, GateHistoryOutcome::Error);
         assert_eq!(summary.entries[2].title, "Verify provider guard");
 
         let notice = summary.error_notice.expect("error notice populated");
         assert!(notice.can_open_providers);
         assert!(notice.message.contains("2 reviews couldn’t run"));
+
+        // Truncating entries to limit=1 keeps full-window counts and error_notice accurate.
+        let limited = store.gate_history(now_unix, 1).unwrap();
+        assert_eq!(limited.entries.len(), 1);
+        assert_eq!(limited.counts.reviews, 1);
+        assert!(limited.error_notice.is_some());
+    }
+
+    #[test]
+    fn skips_unparseable_timestamps_even_when_now_is_under_window() {
+        let (_dir, store) = open();
+        let t_bad = make_task(&store, 20, "Corrupt timestamp", 100, "run-bad");
+        store.move_crew_task(&t_bad, "routed", None).unwrap();
+        store.move_crew_task(&t_bad, "running", None).unwrap();
+        store
+            .move_crew_task(&t_bad, "stopped", Some("engine_error"))
+            .unwrap();
+        store
+            .writer()
+            .execute(
+                "UPDATE crew_tasks SET created_at = 'not-a-date', updated_at = 'not-a-date' WHERE id = ?1",
+                params![t_bad],
+            )
+            .unwrap();
+
+        let summary = store.gate_history(500, 100).unwrap();
+        assert!(summary.entries.is_empty());
+        assert!(summary.error_notice.is_none());
     }
 }

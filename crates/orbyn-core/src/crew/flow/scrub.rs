@@ -16,7 +16,7 @@ use crate::redaction::{Redactor, cut_safely};
 /// Longest name, claim or reason a screen is given, in characters.
 pub(super) const TEXT_MAX: usize = 300;
 
-pub(in crate::crew) struct Scrub {
+pub(crate) struct Scrub {
     needles: Vec<String>,
     /// The keys and repros of the crew's tasks that have not ended. A finished task's Run page may name its own commands,
     /// but never one that is still a live task's key.
@@ -28,11 +28,7 @@ impl Scrub {
     /// The scrub for one crew: the answer keys of all its tasks and the lead's stored repros are withheld, as everywhere
     /// else in Crew (`crew_key_needles`), because a lead's free-text reason can quote any of them. Read once per call.
     /// Fails when the redaction settings or the keys cannot be read, so a row is not shown unscrubbed.
-    pub(in crate::crew) fn of_crew(
-        core: &Core,
-        person: &Arc<Redactor>,
-        crew_id: &str,
-    ) -> Result<Self> {
+    pub(crate) fn of_crew(core: &Core, person: &Arc<Redactor>, crew_id: &str) -> Result<Self> {
         let needles = core
             .crew_key_needles(crew_id)
             .map_err(|_| CoreError::Internal("the crew could not be read".into()))?;
@@ -45,7 +41,7 @@ impl Scrub {
 
     /// `of_crew`, plus what a Run page's checks must still withhold: the keys and repros of every task of the crew that is
     /// not final, except this page's own task. A finished task names its own checks; a running sibling's key stays secret.
-    pub(in crate::crew) fn of_run(
+    pub(crate) fn of_run(
         core: &Core,
         person: &Arc<Redactor>,
         crew_id: &str,
@@ -56,13 +52,13 @@ impl Scrub {
         Ok(scrub)
     }
 
-    pub(in crate::crew) fn text(&self, text: &str, max: usize) -> String {
+    pub(crate) fn text(&self, text: &str, max: usize) -> String {
         self.marked(text, max).0
     }
 
     /// As [`Scrub::text`], and whether anything was hidden: the key's text, a built-in secret format or the person's own
     /// pattern. The Run page says so beside a text it quotes.
-    pub(in crate::crew) fn marked(&self, text: &str, max: usize) -> (String, bool) {
+    pub(crate) fn marked(&self, text: &str, max: usize) -> (String, bool) {
         let safe = withhold(&redact(text), &self.needles);
         // The person's patterns run on the whole text: a cut first could leave the front of a value they no longer match.
         let trimmed = safe.trim();
@@ -84,7 +80,7 @@ impl Scrub {
     /// The text is redacted and the person's patterns still run. It is the one place Crew names a finished task's own key
     /// text, so it withholds every key and repro of a task that has not ended ([`Scrub::of_run`]); a text that still holds
     /// one is replaced, never shown. Nothing here reaches a worker before the task is final, and the page is a Local read.
-    pub(in crate::crew) fn check_text(&self, text: &str, max: usize) -> (String, bool) {
+    pub(crate) fn check_text(&self, text: &str, max: usize) -> (String, bool) {
         let safe = withhold(&redact(text), &self.check_needles);
         let labelled = self.person.labelled(safe.trim());
         let truncated = labelled.chars().count() > max;

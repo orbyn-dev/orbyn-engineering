@@ -176,7 +176,7 @@ export function useGateHistory(): {
   const seen = useGateVersion();
   const [localTick, setLocalTick] = useState(0);
   const [history, setHistory] = useState<GateHistorySummary | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(() => Boolean(gateApi().readHistory));
   const [error, setError] = useState<ApiFailure | null>(null);
 
   const reload = useCallback(() => setLocalTick((value) => value + 1), []);
