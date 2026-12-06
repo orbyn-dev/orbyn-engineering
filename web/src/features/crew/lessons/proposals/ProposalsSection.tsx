@@ -55,7 +55,7 @@ export function ProposalsSection({
   name: string;
   /** The lessons list the page already read, under the All filter; absent when the page shows the Hidden filter. */
   lessons?: readonly Lesson[];
-  /** The page's own lessons are read again after an approval, because its lessons now carry "Now a skill". */
+  /** The page's own lessons are read again after an approval, because its lessons now carry "Added as skill". */
   onLessonsChanged?: () => void;
 }) {
   const proposals = useProposals(project);

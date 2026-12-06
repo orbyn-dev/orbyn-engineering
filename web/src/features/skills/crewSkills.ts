@@ -5,6 +5,7 @@ import {
   useAllProposals,
   useCrewPreviewRead,
   type SkillProposal,
+  type SkillProposalLesson,
 } from "../crew";
 import { useVisibleProjects } from "../../product/state/workspace";
 
@@ -14,6 +15,12 @@ export interface AddedSkill {
   description: string;
   /** How many lessons the proposal was based on. */
   lessons: number;
+  /** When the proposal was approved (RFC 3339), or null when absent. */
+  approvedAt: string | null;
+  /** The source lessons the proposal was built from, with their evidence ids. */
+  sourceLessons: readonly SkillProposalLesson[];
+  /** The approved SKILL.md content as plain text. */
+  skillText: string;
   repo: { id: string; name: string };
 }
 
@@ -51,7 +58,17 @@ export function useCrewSkills(): CrewSkillsRead {
       // The skill the service wrote names itself; the text's front matter is only a fallback when the answer omits it.
       const name = proposal.skill?.name ?? text.name;
       if (!name) return [];
-      return [{ name, description: text.description ?? "", lessons: proposal.lessons.length, repo: group.repo }];
+      return [
+        {
+          name,
+          description: text.description ?? "",
+          lessons: proposal.lessons.length,
+          approvedAt: proposal.approved_at,
+          sourceLessons: proposal.lessons,
+          skillText: proposal.text,
+          repo: group.repo,
+        },
+      ];
     }),
   );
   return { status: "ready", proposed, added };
