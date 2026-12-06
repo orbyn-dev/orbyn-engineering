@@ -39,17 +39,18 @@ export const TOOLS_FRAMES = [
   "device-agent-permission-revoked",
   "device-agent-off",
   "device-agent-panel-waiting",
+  "device-agent-panel-waiting-several",
   "device-agent-panel-answered",
   "device-agent-panel-lead",
 ] as const;
 
 /**
  * The Devices-panel frames (H27 step 1) draw the same stage as the thread frames they were cloned from; the panel's own
- * card or row is the real panel's, and the thread beside it is the Planned one. `device-agent-panel-waiting-several` is
- * not drawn: the service's state carries one request, so there is nothing to seed it from.
+ * card or row is the real panel's, and the thread beside it is the Planned one.
  */
 const PANEL_FRAMES: Record<string, string> = {
   "device-agent-panel-waiting": "device-agent-permission",
+  "device-agent-panel-waiting-several": "device-agent-permission",
   "device-agent-panel-answered": "device-agent-permission-granted",
   "device-agent-panel-lead": "device-agent-permission-lead",
 };
@@ -99,6 +100,7 @@ const ELEMENT_SEEDS: Record<string, ElementsSeed> = {
 interface Seed {
   access: boolean;
   request: AgentDeviceRequest | null;
+  requests?: AgentDeviceRequest[];
   grant: AgentDeviceGrant | null;
 }
 
@@ -106,6 +108,11 @@ function agentSeed(named: string, device: Device): Seed {
   const frame = baseFrame(named);
   // These are the frame's own states: the permission frames show a person who has already turned access on. The default
   // mock stays off; drawing a frame seeds the state but never writes, so no render grants anything.
+  if (named === "device-agent-panel-waiting-several") {
+    const first: AgentDeviceRequest = { id: "req-1", agent: "Claude Code", device: device.name, thread: "preview-thread" };
+    const second: AgentDeviceRequest = { id: "req-2", agent: "Claude Code", device: "iPad Pro", thread: "preview-thread-2" };
+    return { access: true, request: second, requests: [first, second], grant: null };
+  }
   if (frame === "device-agent-permission") {
     return { access: true, request: { id: "req-1", agent: "Claude Code", device: device.name, thread: "preview-thread" }, grant: null };
   }
@@ -146,7 +153,7 @@ export function DevicesToolsPreview({ frame }: { frame: string }) {
       setDevicesPlannedApi(m.createDevicesPlannedMock());
       if (isAgentFrame(frame)) {
         const seed = agentSeed(frame, chosen);
-        setAgentApi(m.createAgentDeviceApiMock({ access: seed.access, request: seed.request, grant: seed.grant }));
+        setAgentApi(m.createAgentDeviceApiMock({ access: seed.access, request: seed.request, requests: seed.requests, grant: seed.grant }));
       } else {
         setAgentApi(null);
       }

@@ -147,7 +147,7 @@ export function ProviderDetail({ engine, store, onBack, onEdit }: {
       {issue || engine.problem ? <SettingsBanner tone="err" actions={<Button small busy={checking} onClick={() => void recheck()}>Check again</Button>}>
         {issue ?? `${engine.path ? `Couldn’t run ${engine.path}. ` : ""}${engine.problem}`}
       </SettingsBanner> : null}
-      {claudePath ? <ClaudePathBanner /> : <EngineHostBanner engineId={engine.id} />}
+      {claudePath ? <ClaudePathBanner /> : <EngineHostBanner engineId={family} />}
       {failure ? <p className="field-error" role="alert">{failure}</p> : null}
       {!engine.installed ? <VendorInstall engine={engine} view={install} checking={checking} onCheck={() => void recheck()} /> : null}
       <InstallBanner engine={engine} view={install} />
@@ -182,7 +182,7 @@ export function ProviderDetail({ engine, store, onBack, onEdit }: {
         <SettingRow title="Location"><code className="set-path">{engine.path ?? "Not found"}</code></SettingRow>
         {claudePath ? <ClaudePathSettings /> : null}
       </SettingGroup>
-      {claudePath ? null : <EngineHostCard engineId={engine.id} />}
+      {claudePath ? null : <EngineHostCard engineId={family} />}
       <EngineGapCard engine={engine} />
       {engine.installed && !engine.update_command && engine.manual_hint && !engine.compatibility ? <p className="setting-line-desc">{engine.manual_hint}</p> : null}
       {engine.installed && !opencode ? <CodeModeSetting engine={engine} /> : null}

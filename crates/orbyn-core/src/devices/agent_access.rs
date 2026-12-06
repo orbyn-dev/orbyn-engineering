@@ -27,10 +27,13 @@ impl Core {
         let setting = self.agent_access_setting(project)?;
         let installed = setting && agent_device_installed(&self.devices.tools().await);
         let (enabled, reason) = combine(setting, installed);
-        let request = self
+        let requests: Vec<AgentDeviceRequest> = self
             .store
-            .latest_pending_device_request(project)?
-            .map(|approval| agent_request(&approval));
+            .pending_device_requests(project)?
+            .iter()
+            .map(agent_request)
+            .collect();
+        let request = requests.last().cloned();
         let grant = self
             .store
             .latest_device_grant(project)?
@@ -39,6 +42,7 @@ impl Core {
         Ok(AgentAccessState {
             enabled,
             request,
+            requests,
             grant,
             reason: reason.map(str::to_owned),
         })
