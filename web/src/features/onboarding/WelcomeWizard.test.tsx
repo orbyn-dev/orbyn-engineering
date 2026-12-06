@@ -1,7 +1,9 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { installMockFetch } from "../../test-support";
+import { installMockFetch, setViewportWidth } from "../../test-support";
 import { holdFetch, wire, wireWrites } from "../../wire.test-support";
 import { scanHistory } from "./api";
 import type { EngineStatus } from "../../api/types";
@@ -443,4 +445,42 @@ it("connect-agent-ready: with every agent ready there is no Check again, and Con
   expect(screen.queryByRole("button", { name: "Check again" })).toBeNull();
   expect(screen.getByRole("button", { name: "Back" })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled();
+});
+
+it("welcome-agents-narrow: renders Step 1 agents with Ready, Copy command and ACP registry, and declares the 640 px layout rules in onboarding.css", async () => {
+  const priorWidth = window.innerWidth;
+  setViewportWidth(640);
+  try {
+    useWorkspace.setState({
+      engines: {
+        data: [
+          engine({ name: "Claude Code", version: "2.1.318" }),
+          engine({ id: "codex", name: "Codex", auth: "logged_out", version: "0.166.0", sign_in_command: "codex login" }),
+        ],
+        error: null,
+        loading: false,
+      },
+    });
+    useUi.getState().setWelcomeStep(1);
+    render(<WelcomeWizard onClose={() => undefined} />);
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+    expect(screen.getByRole("img", { name: "Step 1 of 3" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Connect an agent" })).toBeInTheDocument();
+    expect(screen.getByText("Pick at least one. You can add more in Settings · Providers.")).toBeInTheDocument();
+    const rows = Array.from(screen.getByRole("list", { name: "Agents on this computer" }).children);
+    expect(rows).toHaveLength(3);
+    expect(rows[0]).toHaveTextContent("Claude Code2.1.318 · installedReady");
+    expect(rows[1]).toHaveTextContent("Codex0.166.0 · installedcodex login");
+    expect(within(rows[1] as HTMLElement).getByRole("button", { name: "Copy the Codex command" })).toHaveTextContent("Copy");
+    expect(rows[2]).toHaveTextContent("ACP registryAgents that speak ACPIn Settings · ProvidersOpen");
+    expect(screen.getByRole("button", { name: "Check again" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Back" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled();
+
+    const css = readFileSync(join(process.cwd(), "src/features/onboarding/onboarding.css"), "utf8");
+    expect(css).toMatch(/@media\s*\(max-width:\s*640px\)\s*\{[^}]*\.welcome-agents li\s*\{[^}]*grid-template-columns:\s*28px minmax\(0, 1fr\) auto;/s);
+    expect(css).toMatch(/@media\s*\(max-width:\s*640px\)\s*\{[^}]*\.welcome-agent-next\s*\{[^}]*grid-column:\s*2 \/ -1;[^}]*grid-row:\s*2;/s);
+  } finally {
+    Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: priorWidth });
+  }
 });
