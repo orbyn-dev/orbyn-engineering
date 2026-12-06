@@ -125,6 +125,66 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+it("details-popover: opens from the header Details button with the default rows in order (Usage off), chevrons on actionable rows, Not reported Limits, no collapse control, opens Changes, and returns focus on Escape", async () => {
+  setViewportWidth(1400);
+  useUi.setState({ workspaceLayout: "console" });
+  const user = userEvent.setup();
+  vi.spyOn(api, "diff").mockResolvedValue(sampleDiff);
+  vi.spyOn(pullsApi, "linked").mockResolvedValue([pull142]);
+  vi.spyOn(pullsApi, "watches").mockResolvedValue([]);
+  vi.spyOn(pullsApi, "detail").mockResolvedValue(pull142Detail);
+  vi.spyOn(threadApi, "listScheduledTasks").mockResolvedValue([sampleTask("t-done")]);
+  vi.spyOn(api, "threadTools").mockResolvedValue(readyTools());
+  vi.spyOn(threadApi, "listThreadServers").mockResolvedValue([{ port: 5173, pid: 101, process: "vite", in_checkout: true }]);
+  vi.spyOn(threadApi, "listThreadScripts").mockResolvedValue({ path: "orbyn.toml", file: null, problem: null, scripts: sampleScripts });
+
+  const { container } = render(<App />);
+  const button = await screen.findByRole("button", { name: "Details" }, wait);
+  expect(button).toHaveAttribute("aria-pressed", "false");
+  await user.click(button);
+  expect(button).toHaveAttribute("aria-pressed", "true");
+
+  const card = await screen.findByRole("dialog", { name: "Thread details" });
+  expect(container.querySelector(".details-popover")).toContainElement(card);
+  expect(screen.queryByRole("complementary", { name: "Thread context" })).toBeNull();
+  expect(within(card).queryByRole("button", { name: /Collapse card|Expand card/ })).toBeNull();
+
+  expect(await within(card).findByText("Branch", {}, wait)).toBeInTheDocument();
+  expect(await within(card).findByText("#142", {}, wait)).toBeInTheDocument();
+  expect(await within(card).findByText("localhost:5173", {}, wait)).toBeInTheDocument();
+  expect(await within(card).findByText("4 scripts", {}, wait)).toBeInTheDocument();
+  const labels = [...card.querySelectorAll(".dl")].map((label) => label.textContent ?? "");
+  expect(labels).toEqual([
+    "Branch",
+    "Changes",
+    "Pull requests",
+    "Automations",
+    "Tools",
+    "Local servers",
+    "Limits",
+    "Scripts",
+    "Open in an outside editor",
+  ]);
+  expect(within(card).queryByText("Usage")).toBeNull();
+  expect(within(card).getByText("Limits").closest(".drow")).toHaveTextContent("Not reported");
+  for (const name of [/^Changes/, /^Pull requests/, /^Automations/, /^Tools/, /^Local servers/]) {
+    expect(hasChevron(within(card).getByRole("button", { name }))).toBe(true);
+  }
+
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Thread details" })).toBeNull());
+  expect(button).toHaveFocus();
+  expect(button).toHaveAttribute("aria-pressed", "false");
+
+  await user.click(button);
+  const reopened = await screen.findByRole("dialog", { name: "Thread details" });
+  await user.click(within(reopened).getByRole("button", { name: /^Changes/ }));
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Thread details" })).toBeNull());
+  expect(useUi.getState().panelOpen).toBe(true);
+  expect(useUi.getState().panelTab).toBe("diff");
+  expect(screen.queryByRole("tab", { name: "Details" })).toBeNull();
+});
+
 it("thread-details-reading: in the Reading layout Details opens the card as a popover, filled while open, with the card's rows", async () => {
   setViewportWidth(1400);
   const user = userEvent.setup();

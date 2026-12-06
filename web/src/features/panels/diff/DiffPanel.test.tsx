@@ -465,7 +465,7 @@ it("Split puts the old side on the left and the new side on the right, each with
 });
 
 // comment-hover, comment-select, comment-thread
-it("a line's number is the button that starts a comment; shift selects a range and the box opens under the last line", async () => {
+it("comment-select: a line's number is the button that starts a comment; shift selects a range and the box opens under the last line", async () => {
   const user = userEvent.setup();
   setup();
   await open();
@@ -482,7 +482,7 @@ it("a line's number is the button that starts a comment; shift selects a range a
   expect(screen.getByRole("group", { name: "Patch" }).querySelectorAll(".l.lsel")).toHaveLength(2);
 });
 
-it("dragging down the gutter selects the lines it passes over", async () => {
+it("comment-select: dragging down the gutter selects the lines it passes over", async () => {
   const user = userEvent.setup();
   setup();
   await open();
@@ -494,7 +494,7 @@ it("dragging down the gutter selects the lines it passes over", async () => {
   expect(await screen.findByText("Comment on lines 15–16")).toBeInTheDocument();
 });
 
-it("Comment adds the review chip with its range and excerpt, ⌘↵ sends it, and the comment stays under its line until removed", async () => {
+it("comment-select: Comment adds the review chip with its range and excerpt, ⌘↵ sends it, and the comment stays under its line until removed", async () => {
   const user = userEvent.setup();
   setup();
   await open();
@@ -521,7 +521,7 @@ it("Comment adds the review chip with its range and excerpt, ⌘↵ sends it, an
   expect(screen.queryByRole("note", { name: /Review comment/ })).toBeNull();
 });
 
-it("Esc cancels a comment without adding anything", async () => {
+it("comment-select: Esc cancels a comment without adding anything", async () => {
   const user = userEvent.setup();
   setup();
   await open();
@@ -532,7 +532,7 @@ it("Esc cancels a comment without adding anything", async () => {
   expect(useComposerChips.getState().chips.t ?? []).toHaveLength(0);
 });
 
-it("the keyboard moves between lines with the arrows, C comments on the line and Shift extends the range", async () => {
+it("comment-hover: the keyboard moves between lines with the arrows, the gutter holds the line number and +, C comments on the line and Shift extends the range", async () => {
   const user = userEvent.setup();
   setup();
   await open();
@@ -540,7 +540,10 @@ it("the keyboard moves between lines with the arrows, C comments on the line and
   patch.focus();
   // Rows: hunk, context 14, removed 15, added 15, added 16, context 17.
   await user.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}");
-  expect(patch.querySelector(".l.hov")).toHaveTextContent("const next");
+  const active = patch.querySelector(".l.hov")!;
+  expect(active).toHaveTextContent("const next");
+  expect(active.querySelector(".gut .gn")).toHaveTextContent("15");
+  expect(active.querySelector(".gut .gp")).toHaveTextContent("+");
   await user.keyboard("{Shift>}{ArrowDown}{/Shift}");
   expect(await screen.findByRole("toolbar", { name: "Selection" })).toBeInTheDocument();
   await user.keyboard("{Escape}");

@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -679,4 +681,54 @@ it("editor-comment-out-of-date: shows a stale comment on its original line with 
   await userEvent.click(within(card).getByRole("button", { name: "Remove comment" }));
   expect(useComposerChips.getState().chips["t"]).toEqual([]);
   expect(screen.queryByRole("dialog", { name: "Comment on line 3" })).toBeNull();
+});
+
+it("editor-narrow: in a narrow panel Save becomes a check icon, crumb drops folders and truncates the name, and the status bar drops metadata to keep cursor and saved state", async () => {
+  serve();
+  const { container } = render(
+    <div style={{ width: "320px" }}>
+      <div className="ctx-title">
+        <b>redirect.ts</b>
+        <EditorTitleExtras threadId="t" tabId="tab" onSave={() => void saveSession(KEY)} />
+      </div>
+      <Viewer threadId="t" tabId="tab" path="auth/redirect.ts" line={null} />
+    </div>,
+  );
+  const box = await editor();
+  expect(container.querySelector(".files-viewer")).toHaveAttribute("data-editor", "true");
+
+  const save = screen.getByRole("button", { name: "Save" });
+  expect(save.querySelector(".ed-save-text")).toHaveTextContent("Save");
+  expect(save.querySelector(".ed-save-check")).not.toBeNull();
+
+  const crumb = container.querySelector<HTMLElement>(".ed-crumb")!;
+  expect(crumb.querySelector(".ed-part")).toHaveTextContent("auth");
+  expect(crumb.querySelector("b")).toHaveTextContent("redirect.ts");
+  expect(crumb.querySelector("b")).toHaveAttribute("title", "auth/redirect.ts");
+  expect(within(crumb).getByRole("button", { name: /^Find/ })).toBeInTheDocument();
+  expect(within(crumb).getByRole("button", { name: /^Go to line/ })).toBeInTheDocument();
+
+  const status = container.querySelector<HTMLElement>(".ed-status")!;
+  expect(within(status).getByText("Ln 1, Col 1")).toBeInTheDocument();
+  expect(status.querySelector(".ed-meta")).toHaveTextContent("TypeScript · UTF-8 · LF · 2 spaces");
+  expect(status.querySelector(".ed-end")).toHaveTextContent("Saved");
+  await userEvent.type(box, "!");
+  expect(status.querySelector(".ed-end")).toHaveTextContent("Unsaved");
+
+  // jsdom cannot evaluate @container queries or layout ellipsis; verify the shipped CSS rules directly.
+  // Note: code lines in .ed-hl / .ed-ta scroll horizontally rather than truncating with text-overflow: ellipsis;
+  // .ed-crumb b truncates the file name with ellipsis.
+  const css = readFileSync(join(process.cwd(), "src/styles/editor.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  expect(css).toMatch(/\.files-viewer\[data-editor\],\s*\.explorer-file \{\s*container:\s*ed \/ inline-size;\s*\}/);
+  expect(css).toMatch(/\.ctx-title \{\s*container:\s*ctx-title \/ inline-size;\s*\}/);
+  expect(css).toMatch(/\.ed-crumb b \{[^}]*overflow:\s*hidden;[^}]*text-overflow:\s*ellipsis;\s*white-space:\s*nowrap;/);
+
+  const edNarrow = /@container ed \(max-width: 380px\) \{([\s\S]*?)\n\}/.exec(css)?.[1] ?? "";
+  expect(edNarrow).toMatch(/\.ed-part \{\s*display:\s*none;\s*\}/);
+  expect(edNarrow).toMatch(/\.ed-crumb > svg:first-child \{\s*display:\s*none;\s*\}/);
+  expect(edNarrow).toMatch(/\.ed-meta \{\s*display:\s*none;\s*\}/);
+
+  const titleNarrow = /@container ctx-title \(max-width: 380px\) \{([\s\S]*?)\n\}/.exec(css)?.[1] ?? "";
+  expect(titleNarrow).toMatch(/\.ed-save-text \{\s*display:\s*none;\s*\}/);
+  expect(titleNarrow).toMatch(/\.ed-save-check \{\s*display:\s*block;\s*\}/);
 });
