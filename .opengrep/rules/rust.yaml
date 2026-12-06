@@ -33,6 +33,7 @@ rules:
     languages: [rust]
     severity: WARNING
     mode: taint
+    options: { taint_interfile: true, taint_intrafile: true }
     message: "The request's own URL text reaches a filesystem path without being confined to a base directory: resolve it the way routes/ui.rs does (reject any non-normal component) or it can escape"
     pattern-sources:
       - pattern: $REQ.uri()
@@ -173,3 +174,13 @@ rules:
           metavariable: $X
           regex: (?i)^&?(self\.)?[a-z_]*(secret|token|password|passwd|api_?key|private_?key|bearer)[a-z_]*$
     metadata: {category: security, subcategory: [vuln], confidence: MEDIUM, cwe: ["CWE-532: Insertion of Sensitive Information into Log File"]}
+  - id: orbyn-rust-cleartext-http-url
+    languages: [rust]
+    severity: WARNING
+    message: "Hardcoded non-loopback http:// URL: confirm cleartext HTTP is intended (use https:// outside local loopback)"
+    patterns:
+      - pattern: "$URL"
+      - metavariable-regex:
+          metavariable: $URL
+          regex: (?i)(?:^|[^a-z0-9+.-])http://(?!127\.0\.0\.1(?::|/|"|\s|$)|localhost(?::|/|"|\s|$)|\[::1\](?::|/|"|\s|$)|[a-z0-9-]+\.localhost(?::|/|"|\s|$)|www\.w3\.org/|www\.apple\.com/DTDs/)[a-z0-9._\[\]:-]+
+    metadata: {category: security, subcategory: [audit], confidence: MEDIUM, cwe: ["CWE-319: Cleartext Transmission of Sensitive Information"], references: ["CodeQL rust/cleartext-transmission"]}
