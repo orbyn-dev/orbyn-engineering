@@ -285,10 +285,10 @@ async fn a_full_wake_channel_keeps_every_followed_worktree_pending() {
     let (_a, root_a) = project(&core, &dir, "a").await;
     let (_b, root_b) = project(&core, &dir, "b").await;
     let (dirty, _wake) = Dirty::new(1);
-    let _one = GitFiles::new(&root_a, 0, dirty.clone())
+    let _one = GitFiles::new(&root_a, 0, dirty.clone(), false)
         .await
         .expect("watch a");
-    let _two = GitFiles::new(&root_b, 1, dirty.clone())
+    let _two = GitFiles::new(&root_b, 1, dirty.clone(), false)
         .await
         .expect("watch b");
     for _ in 0..5 {

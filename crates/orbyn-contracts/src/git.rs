@@ -125,6 +125,19 @@ pub struct VcsBranch {
 }
 
 wire! {
+/// What the `vcs-status:` stream sends for one worktree: where its checkout stands and its working-tree counts.
+/// The first frame is the state now; later frames follow a change of branch, HEAD, tracking ref, distance or
+/// working-tree counts.
+pub struct VcsStatusUpdate {
+    pub project_id: String,
+    pub worktree_id: String,
+    #[serde(flatten)]
+    #[ts(flatten)]
+    pub status: VcsStatus,
+}
+}
+
+wire! {
 pub struct CreateBranch {
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]

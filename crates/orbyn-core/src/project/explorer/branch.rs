@@ -1,36 +1,81 @@
-//! The branch status stream behind `vcs-branch:`: where each watched worktree's checkout stands (branch or detached HEAD, tracking
-//! ref, ahead/behind). Two things cue a read: a `data_changed` for `explorer:<project>` (a window holds the explorer lease for the
-//! same worktrees), and a change to the few Git files that say where a followed checkout stands (see [`super::branch_files`]: its
-//! `HEAD`, the current branch's ref file and `packed-refs`). The explorer's own watch skips Git's folder, so a switch or commit made
-//! outside Orbyn is seen through the second. A read that differs from the last one sent is sent; one that does not is dropped.
-//! Reads for a burst of cues are folded into one, at most once per [`SETTLE`] after the first.
+//! The branch and status streams behind `vcs-branch:` and `vcs-status:`: where each watched worktree's checkout stands (branch
+//! or detached HEAD, tracking ref, ahead/behind) and, for `vcs-status:`, its working-tree counts (changed, untracked, conflicted).
+//! Two things cue a read: a `data_changed` for `explorer:<project>` (a window holds the explorer lease for the same worktrees), and
+//! a change to the few Git files that say where a followed checkout stands (see [`super::branch_files`]: its `HEAD`, the current
+//! branch's ref file, `packed-refs`, config files, and for `vcs-status:` its `index`). The explorer's own watch skips Git's folder,
+//! so a switch, stage or commit made outside Orbyn is seen through the second. A read that differs from the last one sent is sent;
+//! one that does not is dropped. Reads for a burst of cues are folded into one, at most once per [`SETTLE`] after the first.
 //!
 //! Known limit: the Git files watch covers those files only. A fetch updates `refs/remotes/...`, which is not watched, so ahead and
 //! behind change at the next cue after a fetch run outside Orbyn. If the watcher cannot start, the follow runs on the cue alone.
 
 use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
-use orbyn_contracts::{ShellEvent, VcsBranch};
+use orbyn_contracts::{ShellEvent, VcsBranch, VcsStatus, VcsStatusUpdate};
 use tokio::sync::broadcast::error::{RecvError, TryRecvError};
 use tokio::sync::mpsc;
 
 use super::branch_files::{Dirty, GitFiles};
-use super::{Core, CoreError, Result, topic};
+use super::{Core, CoreError, Result, Target, dirty_summary, topic};
 use crate::host::shell::ShellWatch;
 use crate::source_control::scm::checkout_position;
 
 /// After a cue, wait this long for the rest of a burst before reading Git.
 const SETTLE: Duration = Duration::from_millis(500);
 
-/// The first frames and the follower that yields the later ones.
-pub struct BranchFollow {
+trait FollowState: Clone + PartialEq + Send + Sync + 'static {
+    const WATCH_INDEX: bool;
+
+    fn branch(&self) -> Option<&str>;
+
+    fn read<'a>(
+        core: &'a Core,
+        project_id: &'a str,
+        worktree_id: &'a str,
+    ) -> impl Future<Output = Result<Self>> + Send + 'a;
+}
+
+impl FollowState for VcsBranch {
+    const WATCH_INDEX: bool = false;
+
+    fn branch(&self) -> Option<&str> {
+        self.branch.as_deref()
+    }
+
+    fn read<'a>(
+        core: &'a Core,
+        project_id: &'a str,
+        worktree_id: &'a str,
+    ) -> impl Future<Output = Result<Self>> + Send + 'a {
+        core.vcs_branch(project_id, worktree_id)
+    }
+}
+
+impl FollowState for VcsStatusUpdate {
+    const WATCH_INDEX: bool = true;
+
+    fn branch(&self) -> Option<&str> {
+        self.status.branch.as_deref()
+    }
+
+    fn read<'a>(
+        core: &'a Core,
+        project_id: &'a str,
+        worktree_id: &'a str,
+    ) -> impl Future<Output = Result<Self>> + Send + 'a {
+        core.vcs_status(project_id, worktree_id)
+    }
+}
+
+struct Follow<T> {
     core: Arc<Core>,
     watch: ShellWatch,
     pairs: Vec<(String, String)>,
-    last: HashMap<(String, String), VcsBranch>,
-    queue: VecDeque<VcsBranch>,
+    last: HashMap<(String, String), T>,
+    queue: VecDeque<T>,
     /// One per pair, in step with `pairs`; `None` where the watcher could not start. Dropped with the follow.
     files: Vec<Option<GitFiles>>,
     /// Indexes of pairs whose Git files changed; the receiver wakes the reader and `dirty` says which. `dirty` also keeps the
@@ -39,9 +84,14 @@ pub struct BranchFollow {
     dirty: Arc<Dirty>,
 }
 
+/// The first frames and the follower that yields the later ones for `vcs-branch:`.
+pub struct BranchFollow(Follow<VcsBranch>);
+
+/// The first frames and the follower that yields the later ones for `vcs-status:`.
+pub struct StatusFollow(Follow<VcsStatusUpdate>);
+
 impl Core {
-    /// The status of one worktree now, read from Git. A project that is not a Git repository is refused.
-    pub async fn vcs_branch(&self, project_id: &str, worktree_id: &str) -> Result<VcsBranch> {
+    async fn vcs_target(&self, project_id: &str, worktree_id: &str) -> Result<Target> {
         let target = self.explorer_target(project_id, worktree_id).await?;
         self.explorer_guard(&target)?;
         if !target.project.is_git {
@@ -49,6 +99,12 @@ impl Core {
                 "That folder is not a Git repository.".into(),
             ));
         }
+        Ok(target)
+    }
+
+    /// The branch status of one worktree now, read from Git. A project that is not a Git repository is refused.
+    pub async fn vcs_branch(&self, project_id: &str, worktree_id: &str) -> Result<VcsBranch> {
+        let target = self.vcs_target(project_id, worktree_id).await?;
         let position = checkout_position(&target.path).await?;
         Ok(VcsBranch {
             project_id: project_id.to_owned(),
@@ -62,12 +118,49 @@ impl Core {
         })
     }
 
+    /// The branch and working-tree status of one worktree now, read from Git. A project that is not a Git repository is refused.
+    pub async fn vcs_status(&self, project_id: &str, worktree_id: &str) -> Result<VcsStatusUpdate> {
+        let target = self.vcs_target(project_id, worktree_id).await?;
+        let position = checkout_position(&target.path).await?;
+        let dirty = dirty_summary(&target.path).await?;
+        Ok(VcsStatusUpdate {
+            project_id: project_id.to_owned(),
+            worktree_id: target.id,
+            status: VcsStatus {
+                branch: position.branch,
+                detached: position.detached,
+                head: position.head,
+                upstream: position.upstream,
+                ahead: position.ahead,
+                behind: position.behind,
+                changed: dirty.changed,
+                untracked: dirty.untracked,
+                conflicted: dirty.conflicted,
+            },
+        })
+    }
+
     /// Reads every pair now (any refusal fails the whole call, like the explorer's) and follows them. The shell watch is taken
     /// before the first read, so a cue that arrives meanwhile is not lost.
     pub async fn vcs_branch_follow(
         self: &Arc<Self>,
         pairs: &[(String, String)],
     ) -> Result<BranchFollow> {
+        self.follow(pairs).await.map(BranchFollow)
+    }
+
+    /// Reads every pair's full VCS status now (any refusal fails the whole call, like the explorer's) and follows them.
+    pub async fn vcs_status_follow(
+        self: &Arc<Self>,
+        pairs: &[(String, String)],
+    ) -> Result<StatusFollow> {
+        self.follow(pairs).await.map(StatusFollow)
+    }
+
+    async fn follow<T: FollowState>(
+        self: &Arc<Self>,
+        pairs: &[(String, String)],
+    ) -> Result<Follow<T>> {
         let watch = self.shell.watch();
         let pairs: Vec<(String, String)> = pairs
             .iter()
@@ -80,18 +173,20 @@ impl Core {
         let (dirty, wakes) = Dirty::new(64);
         let mut files = Vec::new();
         for (index, (project, worktree)) in pairs.iter().enumerate() {
-            let mut now = self.vcs_branch(project, worktree).await?;
+            let mut now = T::read(self, project, worktree).await?;
             // The Git files are watched after the first read, which also validates the pair; a second read closes the gap.
             let watcher = match self.explorer_target(project, worktree).await {
-                Ok(target) => GitFiles::new(&target.path, index, dirty.clone()).await,
+                Ok(target) => {
+                    GitFiles::new(&target.path, index, dirty.clone(), T::WATCH_INDEX).await
+                }
                 Err(_) => None,
             };
             let watcher = match watcher {
                 Some(mut watcher) => {
-                    watcher.retarget(now.branch.as_deref());
-                    if let Ok(again) = self.vcs_branch(project, worktree).await {
+                    watcher.retarget(now.branch());
+                    if let Ok(again) = T::read(self, project, worktree).await {
                         // The switch may have landed between the first read and the watch: follow the branch read last.
-                        watcher.retarget(again.branch.as_deref());
+                        watcher.retarget(again.branch());
                         now = again;
                     }
                     Some(watcher)
@@ -102,7 +197,7 @@ impl Core {
             queue.push_back(now.clone());
             last.insert((project.clone(), worktree.clone()), now);
         }
-        Ok(BranchFollow {
+        Ok(Follow {
             core: self.clone(),
             watch,
             pairs,
@@ -116,8 +211,22 @@ impl Core {
 }
 
 impl BranchFollow {
-    /// The next status to send: the first reads, then each change. `None` when the shell is gone.
+    /// The next branch status to send: the first reads, then each change. `None` when the shell is gone.
     pub async fn next(&mut self) -> Option<VcsBranch> {
+        self.0.next().await
+    }
+}
+
+impl StatusFollow {
+    /// The next full VCS status to send: the first reads, then each change. `None` when the shell is gone.
+    pub async fn next(&mut self) -> Option<VcsStatusUpdate> {
+        self.0.next().await
+    }
+}
+
+impl<T: FollowState> Follow<T> {
+    /// The next status to send: the first reads, then each change. `None` when the shell is gone.
+    async fn next(&mut self) -> Option<T> {
         loop {
             if let Some(status) = self.queue.pop_front() {
                 return Some(status);
@@ -145,13 +254,13 @@ impl BranchFollow {
                     continue;
                 }
                 // A read that fails (the worktree is going away) keeps what was last sent; the lease's end closes the topic.
-                let Ok(mut now) = self.core.vcs_branch(&pair.0, &pair.1).await else {
+                let Ok(mut now) = T::read(&self.core, &pair.0, &pair.1).await else {
                     continue;
                 };
                 // A switch moves the branch's ref file: watch the new one, and read again if the watch moved.
                 if let Some(Some(files)) = self.files.get_mut(index)
-                    && files.retarget(now.branch.as_deref())
-                    && let Ok(again) = self.core.vcs_branch(&pair.0, &pair.1).await
+                    && files.retarget(now.branch())
+                    && let Ok(again) = T::read(&self.core, &pair.0, &pair.1).await
                 {
                     now = again;
                 }
