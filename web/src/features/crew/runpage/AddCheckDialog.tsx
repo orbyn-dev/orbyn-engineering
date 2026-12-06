@@ -477,6 +477,7 @@ export function AddCheckDialog({ taskId, onSaved, onClose }: Props) {
                   {...props}
                   type="number"
                   min={0}
+                  max={1}
                   value={tolerancePermille}
                   placeholder="1"
                   onChange={(event) => setTolerancePermille(event.target.value)}

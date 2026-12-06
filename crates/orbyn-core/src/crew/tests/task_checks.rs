@@ -251,7 +251,8 @@ async fn enforces_per_task_cap_of_50_and_trust_and_preview_gates() {
     assert!(matches!(missing, CoreError::NotFound(_)), "{missing:?}");
 
     // Untrusted project -> FolderUntrusted.
-    w.core.store.untrust_project_for_test(&w.project);
+    let project_id = w.core.store.thread(&w.lead).unwrap().project_id;
+    w.core.store.untrust_project_for_test(&project_id);
     let untrusted = w
         .core
         .crew_add_task_check(&id, command_body("cargo test", "Tests"), "user")

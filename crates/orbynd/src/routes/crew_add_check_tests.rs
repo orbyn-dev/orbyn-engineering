@@ -1,9 +1,12 @@
 //! `POST /api/crew/tasks/{id}/checks` over HTTP: Preview gate, bearer auth, `Person` key, `local_only`,
-//! non-final task conflict, and persistence in `GET /api/crew/flow/tasks/{id}/run` without touching `crew_evidence` or `crew_gates`.
+//! `folder_untrusted`, non-final task conflict, and persistence in `GET /api/crew/flow/tasks/{id}/run`
+//! without touching `crew_evidence` or `crew_gates`.
 
+use orbyn_core::crew::fixtures::git;
+use orbyn_core::crew::rerun::fixtures::task_in;
 use serde_json::{Value, json};
 
-use super::crew_tasks_tests::{seed_task, serve, serve_with};
+use super::crew_tasks_tests::{serve, serve_with};
 use crate::http::access::Access;
 
 async fn post_check(
@@ -57,7 +60,13 @@ async fn add_check_route_enforces_gates_auth_person_key_and_persists_without_evi
             .with_dev_person_override(false),
     )
     .await;
-    let (task, _) = seed_task(&app.core, "addchk");
+    let repo = app.core.config.data_dir.join("repo");
+    git(&repo, &["init", "-q"]);
+    std::fs::write(repo.join("a.txt"), "a\n").unwrap();
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-q", "-m", "base"]);
+
+    let task = task_in(&app.core, &repo, &["echo ok"], "running").await;
 
     let (status, _) = post_check(app.port, &task, None, None, &sample_body).await;
     assert_eq!(status, 401);
@@ -68,7 +77,7 @@ async fn add_check_route_enforces_gates_auth_person_key_and_persists_without_evi
         (403, Some("desktop_required"))
     );
 
-    // Active task (briefed) -> 409 task_busy.
+    // Active task (running) -> 409 task_busy.
     let (status, body) = post_check(
         app.port,
         &task,
@@ -105,4 +114,27 @@ async fn add_check_route_enforces_gates_auth_person_key_and_persists_without_evi
     assert_eq!(status, 200);
     assert_eq!(run["added_checks"].as_array().unwrap().len(), 1);
     assert_eq!(run["added_checks"][0], added);
+
+    // Untrusted project -> 403 folder_untrusted.
+    let lead_thread_id = app
+        .core
+        .store
+        .crew_run(&task)
+        .unwrap()
+        .unwrap()
+        .lead_thread_id;
+    let project_id = app.core.store.thread(&lead_thread_id).unwrap().project_id;
+    app.core.store.untrust_project_for_test(&project_id);
+    let (status, body) = post_check(
+        app.port,
+        &task,
+        Some("token"),
+        Some("person-secret"),
+        &sample_body,
+    )
+    .await;
+    assert_eq!(
+        (status, body["code"].as_str()),
+        (403, Some("folder_untrusted"))
+    );
 }
