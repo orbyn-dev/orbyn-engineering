@@ -1,11 +1,14 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ApiFailure, api } from "../../../api/client";
+import { ApiFailure, NETWORK_ERROR, api } from "../../../api/client";
 import type { EngineModels, EngineStatus, Run, Thread } from "../../../api/types";
 import { useModelStore } from "../../../product/state/modelStore";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
+import { setViewportWidth } from "../../../test-support";
 import { setCursorThreadApi } from "../../cursorthread";
 import { createCursorThreadMock } from "../../../../mock/cursorThread";
 import { Composer } from "./Composer";
@@ -223,9 +226,33 @@ const kiroThread = (mode = "auto") => ({ ...thread, engine: "kiro", lifecycle: {
 const setupKiro = (mode = "auto") => {
   useWorkspace.setState({ engines: { data: [kiro], error: null, loading: false } });
   useModelStore.setState({ byEngine: { kiro: kiroCatalog }, loading: {}, errors: {} });
+  vi.spyOn(api, "models").mockResolvedValue(kiroCatalog);
   return render(<Composer thread={kiroThread(mode)} engine={kiro} showContext />);
 };
 const contextRow = () => document.querySelector(".composer-context");
+const readCss = (rel: string) => readFileSync(join(process.cwd(), rel), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+
+function expectUnmanagedComposerChrome() {
+  expect(contextRow()).toHaveTextContent("Unmanaged");
+  expect(contextRow()).toHaveTextContent("Orbyn cannot ask before Kiro acts.");
+  const modelButton = screen.getByRole("button", { name: "Auto" });
+  expect(within(modelButton).getByText("Unmanaged")).toBeVisible();
+  expect(screen.queryByRole("button", { name: /^Profile:/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Permissions:/ })).toBeNull();
+}
+
+function expectNarrowNoticeCss() {
+  const noticeCss = readCss("src/features/cursorthread/cursorthread.css");
+  const composerCss = readCss("src/styles/composer.css");
+  const baseCss = readCss("src/styles/base.css");
+  expect(noticeCss).toMatch(/\.ct-notice\s*\{[^}]*display:\s*flex/);
+  expect(noticeCss).toMatch(/\.ct-notice-body\s*\{[^}]*flex:\s*1;[^}]*flex-direction:\s*column;[^}]*min-width:\s*0/);
+  expect(noticeCss).toMatch(/\.ct-notice-actions\s*\{[^}]*flex-wrap:\s*wrap/);
+  expect(composerCss).toMatch(/\.composer-context\s*\{[^}]*display:\s*flex;\s*justify-content:\s*space-between/);
+  expect(composerCss).toMatch(/\.composer-context dl\s*\{[^}]*min-width:\s*0/);
+  expect(baseCss).toMatch(/\.unmanaged-label\s*\{[^}]*flex:\s*none;[^}]*white-space:\s*nowrap/);
+  expect(baseCss).toMatch(/\.unmanaged-note\s*\{[^}]*min-width:\s*0;[^}]*overflow:\s*hidden;[^}]*text-overflow:\s*ellipsis/);
+}
 
 describe("another engine Orbyn cannot gate", () => {
   it("draws the first-run notice with Orbyn's words, and no sandbox sentence", async () => {
@@ -267,5 +294,232 @@ describe("an engine that falls back instead", () => {
     await act(async () => undefined);
     expect(document.querySelector(".access-refused")).toBeNull();
     expect(contextRow()).not.toHaveTextContent(/Orbyn cannot ask|does not ask before acting/);
+  });
+});
+
+describe("unmanaged-thread frames", () => {
+  it("unmanaged-thread-first-run: draws the notice with Continue and Choose another engine, dims Send, keeps the draft, and acknowledges on Continue", async () => {
+    const start = vi.spyOn(api, "startRun").mockRejectedValueOnce(refusal("engine_notice_required")).mockResolvedValue({ id: "r1" } as Run);
+    const mock = createCursorThreadMock({ engines: ["kiro"] });
+    setCursorThreadApi(mock);
+    setupKiro();
+    await userEvent.click(screen.getByRole("button", { name: "Send" }));
+    const card = await screen.findByRole("group", { name: "Before the first Kiro run" });
+    expect(card).toHaveTextContent("Orbyn cannot ask before Kiro acts.");
+    expect(card).not.toHaveTextContent(/sandbox/i);
+    expect(within(card).getByRole("button", { name: "Continue" })).toBeEnabled();
+    expect(within(card).getByRole("button", { name: "Choose another engine" })).toBeEnabled();
+    expect(within(card).queryByRole("button", { name: "Cancel" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+    expect(field()).toHaveValue("Run the tests.");
+    expectUnmanagedComposerChrome();
+
+    await userEvent.click(within(card).getByRole("button", { name: "Continue" }));
+    await waitFor(() => expect(start).toHaveBeenCalledTimes(2));
+    expect(mock.writes.acknowledge).toEqual([{ project_id: "p", engine: "kiro" }]);
+    expect(screen.queryByRole("group", { name: "Before the first Kiro run" })).toBeNull();
+    expect(start.mock.calls[1]?.[1]).toBe("Run the tests.");
+  });
+
+  it("unmanaged-thread-first-run-narrow: keeps the notice card and unmanaged context row layout in a 640 px window", async () => {
+    setViewportWidth(640);
+    vi.spyOn(api, "startRun").mockRejectedValue(refusal("engine_notice_required"));
+    setupKiro();
+    await userEvent.click(screen.getByRole("button", { name: "Send" }));
+    const card = await screen.findByRole("group", { name: "Before the first Kiro run" });
+    expect(card).toHaveTextContent("Orbyn cannot ask before Kiro acts.");
+    expect(within(card).getByRole("button", { name: "Continue" })).toBeEnabled();
+    expect(within(card).getByRole("button", { name: "Choose another engine" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+    expect(field()).toHaveValue("Run the tests.");
+    expectUnmanagedComposerChrome();
+    expectNarrowNoticeCss();
+  });
+
+  it("unmanaged-thread-mode-refused: refuses a saved Supervised mode with Orbyn's words and sends one turn without changing the saved mode", async () => {
+    const start = vi.spyOn(api, "startRun").mockRejectedValue(refusal("engine_mode_refused"));
+    const patch = vi.spyOn(api, "patchThread");
+    const mock = createCursorThreadMock({ acknowledged: true, engines: ["kiro"] });
+    const sendWithout = vi.spyOn(mock, "sendWithoutApprovals");
+    setCursorThreadApi(mock);
+    setupKiro("supervised");
+    await userEvent.click(screen.getByRole("button", { name: "Send" }));
+    const card = await screen.findByRole("group", { name: "Kiro can’t start in Supervised mode" });
+    expect(card.querySelector("strong")).toHaveTextContent("Kiro can’t start in Supervised mode");
+    expect(card).toHaveTextContent("Orbyn cannot ask before Kiro acts. It can’t run where approvals are required.");
+    expect(card).toHaveTextContent("Running without approvals applies to this thread only. Orbyn does not remember it.");
+    expect(card).not.toHaveTextContent(/sandbox/i);
+    expect(within(card).getByRole("button", { name: "Run this thread without approvals" })).toBeEnabled();
+    expect(within(card).getByRole("button", { name: "Choose another engine" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+    expect(field()).toHaveValue("Run the tests.");
+    expectUnmanagedComposerChrome();
+
+    await userEvent.click(within(card).getByRole("button", { name: "Run this thread without approvals" }));
+    await waitFor(() => expect(field()).toHaveValue(""));
+    expect(sendWithout).toHaveBeenCalledTimes(1);
+    expect(sendWithout).toHaveBeenCalledWith("t1", { prompt: "Run the tests.", attachment_ids: [] });
+    expect(start).toHaveBeenCalledTimes(1);
+    expect(patch).not.toHaveBeenCalled();
+    expect(screen.queryByRole("group", { name: "Kiro can’t start in Supervised mode" })).toBeNull();
+  });
+
+  it("unmanaged-thread-mode-refused-narrow: keeps the Supervised refusal card layout in a 640 px window", async () => {
+    setViewportWidth(640);
+    vi.spyOn(api, "startRun").mockRejectedValue(refusal("engine_mode_refused"));
+    setupKiro("supervised");
+    await userEvent.click(screen.getByRole("button", { name: "Send" }));
+    const card = await screen.findByRole("group", { name: "Kiro can’t start in Supervised mode" });
+    expect(card).toHaveTextContent("Orbyn cannot ask before Kiro acts. It can’t run where approvals are required.");
+    expect(within(card).getByRole("button", { name: "Run this thread without approvals" })).toBeEnabled();
+    expect(within(card).getByRole("button", { name: "Choose another engine" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+    expectUnmanagedComposerChrome();
+    expectNarrowNoticeCss();
+  });
+
+  it("unmanaged-thread-mode-refused-auto-edits: names Auto edits in the refusal card for a saved auto_edits mode and sends one turn without changing it", async () => {
+    vi.spyOn(api, "startRun").mockRejectedValue(refusal("engine_mode_refused"));
+    const patch = vi.spyOn(api, "patchThread");
+    const mock = createCursorThreadMock({ acknowledged: true, engines: ["kiro"] });
+    const sendWithout = vi.spyOn(mock, "sendWithoutApprovals");
+    setCursorThreadApi(mock);
+    setupKiro("auto_edits");
+    await userEvent.click(screen.getByRole("button", { name: "Send" }));
+    const card = await screen.findByRole("group", { name: "Kiro can’t start in Auto edits mode" });
+    expect(card.querySelector("strong")).toHaveTextContent("Kiro can’t start in Auto edits mode");
+    expect(card).toHaveTextContent("Orbyn cannot ask before Kiro acts. It can’t run where approvals are required.");
+    expect(card).toHaveTextContent("Running without approvals applies to this thread only. Orbyn does not remember it.");
+    expect(card).not.toHaveTextContent("Auto-accept edits");
+    expect(within(card).getByRole("button", { name: "Run this thread without approvals" })).toBeEnabled();
+    expect(within(card).getByRole("button", { name: "Choose another engine" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+    expect(field()).toHaveValue("Run the tests.");
+    expectUnmanagedComposerChrome();
+
+    await userEvent.click(within(card).getByRole("button", { name: "Run this thread without approvals" }));
+    await waitFor(() => expect(field()).toHaveValue(""));
+    expect(sendWithout).toHaveBeenCalledTimes(1);
+    expect(patch).not.toHaveBeenCalled();
+  });
+
+  it("unmanaged-thread-mode-refused-auto-edits-narrow: keeps the Auto edits refusal card layout in a 640 px window", async () => {
+    setViewportWidth(640);
+    vi.spyOn(api, "startRun").mockRejectedValue(refusal("engine_mode_refused"));
+    setupKiro("auto_edits");
+    await userEvent.click(screen.getByRole("button", { name: "Send" }));
+    const card = await screen.findByRole("group", { name: "Kiro can’t start in Auto edits mode" });
+    expect(card.querySelector("strong")).toHaveTextContent("Kiro can’t start in Auto edits mode");
+    expect(within(card).getByRole("button", { name: "Run this thread without approvals" })).toBeEnabled();
+    expect(within(card).getByRole("button", { name: "Choose another engine" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+    expectUnmanagedComposerChrome();
+    expectNarrowNoticeCss();
+  });
+
+  it("unmanaged-thread-run-without-approvals-failed: shows the unreachable service alert above the card, keeps the card and draft, and lets the person press again", async () => {
+    vi.spyOn(api, "startRun").mockRejectedValue(refusal("engine_mode_refused"));
+    const patch = vi.spyOn(api, "patchThread");
+    const sendWithout = vi.fn().mockRejectedValue(new ApiFailure(NETWORK_ERROR, "Can't reach the Orbyn service.", 0));
+    setCursorThreadApi({
+      notice: async () => ({ engine: "kiro", project_id: "p", acknowledged: true, acknowledged_at: "2026-01-01T00:00:00Z" }),
+      acknowledge: async () => ({ engine: "kiro", project_id: "p", acknowledged: true, acknowledged_at: "2026-01-01T00:00:00Z" }),
+      sendWithoutApprovals: sendWithout,
+    });
+    setupKiro("supervised");
+    await userEvent.click(screen.getByRole("button", { name: "Send" }));
+    const runWithout = await screen.findByRole("button", { name: "Run this thread without approvals" });
+    await userEvent.click(runWithout);
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveClass("field-error", "composer-error");
+    expect(alert).toHaveTextContent("Couldn't start the run. Can't reach the Orbyn service. Your message is kept.");
+    const card = screen.getByRole("group", { name: "Kiro can’t start in Supervised mode" });
+    expect(alert.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+    expect(field()).toHaveValue("Run the tests.");
+    expect(patch).not.toHaveBeenCalled();
+
+    const retryButton = within(card).getByRole("button", { name: "Run this thread without approvals" });
+    expect(retryButton).toBeEnabled();
+    await userEvent.click(retryButton);
+    await waitFor(() => expect(sendWithout).toHaveBeenCalledTimes(2));
+  });
+
+  it("unmanaged-thread-run-without-approvals-failed-narrow: keeps the unreachable error line above the refusal card in a 640 px window", async () => {
+    setViewportWidth(640);
+    vi.spyOn(api, "startRun").mockRejectedValue(refusal("engine_mode_refused"));
+    setCursorThreadApi({
+      notice: async () => ({ engine: "kiro", project_id: "p", acknowledged: true, acknowledged_at: "2026-01-01T00:00:00Z" }),
+      acknowledge: async () => ({ engine: "kiro", project_id: "p", acknowledged: true, acknowledged_at: "2026-01-01T00:00:00Z" }),
+      sendWithoutApprovals: async () => { throw new ApiFailure(NETWORK_ERROR, "Can't reach the Orbyn service.", 0); },
+    });
+    setupKiro("supervised");
+    await userEvent.click(screen.getByRole("button", { name: "Send" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Run this thread without approvals" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveClass("field-error", "composer-error");
+    expect(alert).toHaveTextContent("Couldn't start the run. Can't reach the Orbyn service. Your message is kept.");
+    const card = screen.getByRole("group", { name: "Kiro can’t start in Supervised mode" });
+    expect(alert.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(card).getByRole("button", { name: "Run this thread without approvals" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+    expect(field()).toHaveValue("Run the tests.");
+    expectUnmanagedComposerChrome();
+    expectNarrowNoticeCss();
+  });
+
+  it("unmanaged-thread-run-without-approvals-service-error: shows the service's own sentence above the card and keeps the refusal card and draft", async () => {
+    vi.spyOn(api, "startRun").mockRejectedValue(refusal("engine_mode_refused"));
+    const patch = vi.spyOn(api, "patchThread");
+    const sendWithout = vi.fn().mockRejectedValue(new ApiFailure("engine_disabled", "kiro is turned off.", 409));
+    setCursorThreadApi({
+      notice: async () => ({ engine: "kiro", project_id: "p", acknowledged: true, acknowledged_at: "2026-01-01T00:00:00Z" }),
+      acknowledge: async () => ({ engine: "kiro", project_id: "p", acknowledged: true, acknowledged_at: "2026-01-01T00:00:00Z" }),
+      sendWithoutApprovals: sendWithout,
+    });
+    setupKiro("supervised");
+    await userEvent.click(screen.getByRole("button", { name: "Send" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Run this thread without approvals" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveClass("field-error", "composer-error");
+    expect(alert).toHaveTextContent("Couldn't start the run. kiro is turned off. Your message is kept.");
+    const card = screen.getByRole("group", { name: "Kiro can’t start in Supervised mode" });
+    expect(alert.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    expect(within(card).getByRole("button", { name: "Run this thread without approvals" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+    expect(field()).toHaveValue("Run the tests.");
+    expect(patch).not.toHaveBeenCalled();
+
+    await userEvent.click(within(card).getByRole("button", { name: "Run this thread without approvals" }));
+    await waitFor(() => expect(sendWithout).toHaveBeenCalledTimes(2));
+  });
+
+  it("unmanaged-thread-run-without-approvals-service-error-narrow: keeps the service error line above the refusal card in a 640 px window", async () => {
+    setViewportWidth(640);
+    vi.spyOn(api, "startRun").mockRejectedValue(refusal("engine_mode_refused"));
+    setCursorThreadApi({
+      notice: async () => ({ engine: "kiro", project_id: "p", acknowledged: true, acknowledged_at: "2026-01-01T00:00:00Z" }),
+      acknowledge: async () => ({ engine: "kiro", project_id: "p", acknowledged: true, acknowledged_at: "2026-01-01T00:00:00Z" }),
+      sendWithoutApprovals: async () => { throw new ApiFailure("engine_disabled", "kiro is turned off.", 409); },
+    });
+    setupKiro("supervised");
+    await userEvent.click(screen.getByRole("button", { name: "Send" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Run this thread without approvals" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveClass("field-error", "composer-error");
+    expect(alert).toHaveTextContent("Couldn't start the run. kiro is turned off. Your message is kept.");
+    const card = screen.getByRole("group", { name: "Kiro can’t start in Supervised mode" });
+    expect(alert.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(card).getByRole("button", { name: "Run this thread without approvals" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+    expect(field()).toHaveValue("Run the tests.");
+    expectUnmanagedComposerChrome();
+    expectNarrowNoticeCss();
   });
 });
