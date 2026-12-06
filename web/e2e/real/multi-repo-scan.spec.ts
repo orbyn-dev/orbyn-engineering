@@ -5,14 +5,14 @@ import { dirname, join } from "node:path";
 import { projectSettingsUrl, startProject, type Service } from "./service";
 
 /**
- * F70: the Settings › Projects › Repositories scan and `.code-workspace` import dialogs, through a real `orbynd` with
- * `ORBYN_MULTI_REPO=1` and a real browser.
+ * F70 & t3gap-repos-scan-dialog: the Settings › Projects › Repositories scan and `.code-workspace` import dialogs,
+ * through a real `orbynd` with `ORBYN_MULTI_REPO=1` and a real browser.
  *
- * The scan route is Person-class and writes nothing: a real folder's Git children are listed, and one result is added by the
- * dialog's own Add (one `add-folder` write) and trusted through the app's trust prompt (one `trust` write). Then a real
- * `.code-workspace` file the test writes is imported: its folders are listed, the folder outside the file's own folder is
- * refused and has no Add, and one folder from it is added and trusted. Each step reads the service's repository list back, so
- * the browser's own writes are the only ones that change it. Nothing is routed, slowed, stubbed or skipped.
+ * The scan route is Person-class and writes nothing: a real folder's Git children are listed as a batch checklist, and
+ * confirming adds selected rows (`add-folder`) and prompts to trust each untrusted one (`trust`). Then a real
+ * `.code-workspace` file the test writes is scanned: its folders are listed, the folder outside the file's own folder
+ * is refused and disabled, and the addable folder is added and trusted. Each step reads the service's repository list
+ * back, so the browser's own writes are the only ones that change it. Nothing is routed, slowed, stubbed or skipped.
  */
 
 test.setTimeout(90_000);
@@ -111,12 +111,13 @@ test("Settings scans a real folder, adds one listed row with one write and trust
   // The dialog reads no folder and writes nothing until the person asks for a scan.
   await section.getByRole("button", { name: "Add repository" }).click();
   await page.getByRole("menuitem", { name: "Scan a folder…" }).click();
-  const dialog = page.getByRole("dialog", { name: "Scan a folder" });
+  const dialog = page.getByRole("dialog", { name: "Scan a folder for repositories" });
   await expect(dialog).toBeVisible();
   await expect(dialog.getByRole("region", { name: "Scan results" })).toHaveCount(0);
+  await expect(dialog.getByRole("button", { name: "Add 0 repositories" })).toBeDisabled();
   expect(writes).toEqual([]);
 
-  await dialog.getByLabel("Folder on this computer").fill(scanRoot);
+  await dialog.getByLabel("Folder or .code-workspace file").fill(scanRoot);
   const scanning = page.waitForResponse((response) => response.request().method() === "POST" && new URL(response.url()).pathname === `/api/projects/${projectId}/repos/scan`);
   await dialog.getByRole("button", { name: "Scan", exact: true }).click();
   const scan = (await (await scanning).json()) as RepoScan;
@@ -124,38 +125,44 @@ test("Settings scans a real folder, adds one listed row with one write and trust
   expect(writes.map((write) => write.kind)).toEqual(["scan"]);
   expect(writes[0]?.body).toEqual({ path: scanRoot });
 
-  // The result rows are the real folder's: name, folder and Git, with an Add per row.
+  // The result rows are the real folder's: name, path, Git, and Child pills, batch-checked by default.
   const results = dialog.getByRole("region", { name: "Scan results" });
   await expect(results).toBeVisible();
-  await expect(results).toContainText("2 folders found.");
   await expect(results.getByRole("listitem")).toHaveCount(2);
   const one = results.getByRole("listitem").filter({ hasText: "scan-one" });
   const two = results.getByRole("listitem").filter({ hasText: "scan-two" });
-  await expect(one.locator(".repos-name")).toHaveText("scan-one");
-  await expect(one.locator(".repos-path")).toHaveText(scanOne);
+  const oneCheck = one.getByRole("checkbox");
+  const twoCheck = two.getByRole("checkbox");
+  await expect(one.locator(".repos-scan-name")).toHaveText("scan-one");
+  await expect(one.locator(".repos-scan-path")).toHaveText(scanOne);
   await expect(one.getByText("Git", { exact: true })).toBeVisible();
-  await expect(one.getByRole("button", { name: "Add scan-one" })).toBeEnabled();
-  await expect(two.locator(".repos-path")).toHaveText(scanTwo);
-  await expect(two.getByRole("button", { name: "Add scan-two" })).toBeEnabled();
+  await expect(one.getByText("Child", { exact: true })).toBeVisible();
+  await expect(oneCheck).toBeChecked();
+  await expect(oneCheck).toBeEnabled();
+  await expect(two.locator(".repos-scan-path")).toHaveText(scanTwo);
+  await expect(twoCheck).toBeChecked();
+  await expect(twoCheck).toBeEnabled();
+  await expect(dialog.getByText("2 selected · asks to trust after adding")).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Add 2 repositories" })).toBeEnabled();
   // The scan wrote nothing: the project still holds its own folder only.
   expect((await serviceRepos()).map((row) => row.name)).toEqual(["my-repo"]);
 
-  // Add is one write for the row that was clicked. The service answers the row untrusted, as add-folder does.
+  // Deselect scan-two so confirming adds only scan-one (one add-folder write). The service answers untrusted.
+  await twoCheck.uncheck();
+  await expect(twoCheck).not.toBeChecked();
+  await expect(dialog.getByText("1 selected · asks to trust after adding")).toBeVisible();
   const adding = page.waitForResponse((response) => response.request().method() === "POST" && new URL(response.url()).pathname === `/api/projects/${projectId}/repos/add-folder`);
-  await one.getByRole("button", { name: "Add scan-one" }).click();
+  await dialog.getByRole("button", { name: "Add 1 repository" }).click();
   const added = (await (await adding).json()) as RepoRow;
   expect(added.name).toBe("scan-one");
   expect(added.path).toBe(scanOne);
   expect(added.branch).toBe("main");
   expect(added.trusted).toBe(false);
-  await expect(one.getByText("Added, not trusted", { exact: true })).toBeVisible();
-  await expect(one.getByRole("button", { name: "Add scan-one" })).toHaveCount(0);
   expect(writes.map((write) => write.kind)).toEqual(["scan", "add-folder"]);
   expect(writes[1]?.body).toEqual({ path: scanOne });
   expect((await serviceRepos()).map((row) => [row.name, row.trusted])).toEqual([["my-repo", true], ["scan-one", false]]);
 
-  // Trust is the app's own prompt, one more write; then the row reads trusted and the service agrees.
-  await one.getByRole("button", { name: "Trust…" }).click();
+  // Trust opens automatically for the added untrusted row; confirming writes trust and closes both dialogs.
   const prompt = page.getByRole("dialog", { name: "Trust scan-one?" });
   await expect(prompt).toBeVisible();
   await expect(prompt).toContainText("Agents can read files, run commands and edit code in this folder.");
@@ -164,21 +171,40 @@ test("Settings scans a real folder, adds one listed row with one write and trust
   await prompt.getByRole("button", { name: "Trust folder", exact: true }).click();
   expect(((await (await trusting).json()) as RepoRow).trusted).toBe(true);
   await expect(prompt).toHaveCount(0);
-  await expect(one.getByText("Added, trusted", { exact: true })).toBeVisible();
+  await expect(dialog).toHaveCount(0);
   expect(writes.map((write) => write.kind)).toEqual(["scan", "add-folder", "trust"]);
   expect(writes[2]?.pathname).toBe(`/api/projects/${projectId}/repos/${added.id}/trust`);
   expect(writes[2]?.body).toBeNull();
   expect((await serviceRepos()).map((row) => [row.name, row.trusted])).toEqual([["my-repo", true], ["scan-one", true]]);
 
-  // Closing the dialog, the section lists the added repository with the branch the service answered and its trust state.
-  await dialog.getByRole("button", { name: "Done", exact: true }).click();
-  await expect(dialog).toHaveCount(0);
+  // The section lists the added repository with the branch the service answered and its trust state.
   await expect(section.getByRole("listitem")).toHaveCount(2);
   const row = section.getByRole("listitem").filter({ hasText: "scan-one" });
   await expect(row.locator(".repos-name")).toHaveText("scan-one");
   await expect(row.locator(".repos-path")).toHaveText(scanOne);
   await expect(row.locator(".repos-branch")).toHaveText("main");
   await expect(row.getByText("Trusted", { exact: true })).toBeVisible();
+
+  // Re-scanning marks scan-one as In project with a disabled checkbox; Cancel closes without writing.
+  await section.getByRole("button", { name: "Add repository" }).click();
+  await page.getByRole("menuitem", { name: "Scan a folder…" }).click();
+  const rescanDialog = page.getByRole("dialog", { name: "Scan a folder for repositories" });
+  await rescanDialog.getByLabel("Folder or .code-workspace file").fill(scanRoot);
+  const rescanning = page.waitForResponse((response) => response.request().method() === "POST" && new URL(response.url()).pathname === `/api/projects/${projectId}/repos/scan`);
+  await rescanDialog.getByRole("button", { name: "Scan", exact: true }).click();
+  await rescanning;
+  const rescanResults = rescanDialog.getByRole("region", { name: "Scan results" });
+  const rescanOne = rescanResults.getByRole("listitem").filter({ hasText: "scan-one" });
+  const rescanTwo = rescanResults.getByRole("listitem").filter({ hasText: "scan-two" });
+  await expect(rescanOne.getByRole("checkbox")).toBeChecked();
+  await expect(rescanOne.getByRole("checkbox")).toBeDisabled();
+  await expect(rescanOne.getByText("In project", { exact: true })).toBeVisible();
+  await expect(rescanTwo.getByRole("checkbox")).toBeChecked();
+  await expect(rescanTwo.getByRole("checkbox")).toBeEnabled();
+  await expect(rescanDialog.getByRole("button", { name: "Add 1 repository" })).toBeEnabled();
+  await rescanDialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(rescanDialog).toHaveCount(0);
+  expect((await serviceRepos()).map((entry) => [entry.name, entry.trusted])).toEqual([["my-repo", true], ["scan-one", true]]);
 });
 
 test("Settings imports a real .code-workspace file, refuses a folder outside it, and adds one listed row with one write then trusts it", async ({ page }) => {
@@ -191,62 +217,67 @@ test("Settings imports a real .code-workspace file, refuses a folder outside it,
 
   await section.getByRole("button", { name: "Add repository" }).click();
   await page.getByRole("menuitem", { name: "Import a .code-workspace file…" }).click();
-  const dialog = page.getByRole("dialog", { name: "Import a .code-workspace file" });
+  const dialog = page.getByRole("dialog", { name: "Scan a folder for repositories" });
   await expect(dialog).toBeVisible();
   expect(writes).toEqual([]);
 
-  await dialog.getByLabel(".code-workspace file").fill(workspaceFile);
+  await dialog.getByLabel("Folder or .code-workspace file").fill(workspaceFile);
   const reading = page.waitForResponse((response) => response.request().method() === "POST" && new URL(response.url()).pathname === `/api/projects/${projectId}/repos/scan`);
-  await dialog.getByRole("button", { name: "Read file", exact: true }).click();
+  await dialog.getByRole("button", { name: "Scan", exact: true }).click();
   const scan = (await (await reading).json()) as RepoScan;
   expect(scan.code_workspace_file).toBe("evidence.code-workspace");
   expect(writes.map((write) => write.kind)).toEqual(["scan"]);
   expect(writes[0]?.body).toEqual({ path: workspaceFile });
 
-  // The rows are the file's real folders: the one inside is addable, the one outside is refused in words and has no Add.
+  // The rows are the file's real folders: the one inside is checked, refused ones are disabled with Refused · <reason>.
+  await expect(dialog.locator(".repos-scan-workspace")).toHaveText("Workspace file: evidence.code-workspace · Scanned folders start untrusted.");
   const results = dialog.getByRole("region", { name: "Scan results" });
   await expect(results).toBeVisible();
-  await expect(results).toContainText("From evidence.code-workspace.");
-  await expect(results).toContainText("3 folders found.");
   await expect(results.getByRole("listitem")).toHaveCount(3);
   const inside = results.getByRole("listitem").filter({ hasText: "import-repo" });
   const outside = results.getByRole("listitem").filter({ hasText: "import-outside" });
   const missing = results.getByRole("listitem").filter({ hasText: "missing-folder" });
-  await expect(inside.locator(".repos-path")).toHaveText(importRepo);
+  await expect(inside.locator(".repos-scan-path")).toHaveText(importRepo);
   await expect(inside.getByText("Git", { exact: true })).toBeVisible();
-  await expect(inside.getByRole("button", { name: "Add import-repo" })).toBeEnabled();
-  await expect(outside).toContainText("Outside the workspace file's folder.");
-  await expect(outside.getByRole("button", { name: /^Add / })).toHaveCount(0);
-  await expect(missing).toContainText("This folder does not exist.");
-  await expect(missing.getByRole("button", { name: /^Add / })).toHaveCount(0);
+  await expect(inside.getByText("Workspace", { exact: true })).toBeVisible();
+  await expect(inside.getByRole("checkbox")).toBeChecked();
+  await expect(inside.getByRole("checkbox")).toBeEnabled();
+  await expect(outside).toContainText("Resolves outside the workspace file’s folder; pick it with Add folder.");
+  await expect(outside.getByText("Refused · outside", { exact: true })).toBeVisible();
+  await expect(outside.getByText("Workspace", { exact: true })).toBeVisible();
+  await expect(outside.getByRole("checkbox")).not.toBeChecked();
+  await expect(outside.getByRole("checkbox")).toBeDisabled();
+  await expect(missing).toContainText("Folder does not exist on disk.");
+  await expect(missing.getByText("Refused · missing", { exact: true })).toBeVisible();
+  await expect(missing.getByText("Workspace", { exact: true })).toBeVisible();
+  await expect(missing.getByRole("checkbox")).not.toBeChecked();
+  await expect(missing.getByRole("checkbox")).toBeDisabled();
+  await expect(dialog.getByText("1 selected · asks to trust after adding")).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Add 1 repository" })).toBeEnabled();
   // Reading a workspace file wrote nothing.
   expect((await serviceRepos()).map((row) => row.name)).toEqual(before.map((row) => row.name));
 
   const adding = page.waitForResponse((response) => response.request().method() === "POST" && new URL(response.url()).pathname === `/api/projects/${projectId}/repos/add-folder`);
-  await inside.getByRole("button", { name: "Add import-repo" }).click();
+  await dialog.getByRole("button", { name: "Add 1 repository" }).click();
   const added = (await (await adding).json()) as RepoRow;
   expect(added.name).toBe("import-repo");
   expect(added.path).toBe(importRepo);
   expect(added.branch).toBe("main");
   expect(added.trusted).toBe(false);
-  await expect(inside.getByText("Added, not trusted", { exact: true })).toBeVisible();
   expect(writes.map((write) => write.kind)).toEqual(["scan", "add-folder"]);
   expect(writes[1]?.body).toEqual({ path: importRepo });
   expect((await serviceRepos()).map((row) => [row.name, row.trusted])).toEqual([...before.map((row): [string, boolean] => [row.name, row.trusted]), ["import-repo", false]]);
 
-  await inside.getByRole("button", { name: "Trust…" }).click();
   const prompt = page.getByRole("dialog", { name: "Trust import-repo?" });
   await expect(prompt).toBeVisible();
   const trusting = page.waitForResponse((response) => response.request().method() === "POST" && new URL(response.url()).pathname === `/api/projects/${projectId}/repos/${added.id}/trust`);
   await prompt.getByRole("button", { name: "Trust folder", exact: true }).click();
   expect(((await (await trusting).json()) as RepoRow).trusted).toBe(true);
   await expect(prompt).toHaveCount(0);
-  await expect(inside.getByText("Added, trusted", { exact: true })).toBeVisible();
+  await expect(dialog).toHaveCount(0);
   expect(writes.map((write) => write.kind)).toEqual(["scan", "add-folder", "trust"]);
   expect((await serviceRepos()).map((row) => [row.name, row.trusted])).toContainEqual(["import-repo", true]);
 
-  await dialog.getByRole("button", { name: "Done", exact: true }).click();
-  await expect(dialog).toHaveCount(0);
   await expect(section.getByRole("listitem")).toHaveCount(before.length + 1);
   const row = section.getByRole("listitem").filter({ hasText: "import-repo" });
   await expect(row.locator(".repos-path")).toHaveText(importRepo);
