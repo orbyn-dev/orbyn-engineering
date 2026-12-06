@@ -93,6 +93,39 @@ pub(super) const HEAD: &str = "SELECT [System.Id] FROM WorkItems WHERE [System.T
 pub(super) const ORDER: &str = " ORDER BY [System.ChangedDate] DESC";
 
 #[tokio::test]
+async fn the_sort_option_picks_the_field_the_wiql_orders_by() {
+    let server = Server::start(|req| {
+        if req.path().ends_with("/wiql") {
+            wiql_ids(&[])
+        } else {
+            work_items(vec![])
+        }
+    })
+    .await;
+    let azure = reader(&server);
+    for (sort, order) in [
+        (
+            crate::issues::query::IssueSort::Created,
+            " ORDER BY [System.CreatedDate] DESC",
+        ),
+        (crate::issues::query::IssueSort::Updated, ORDER),
+    ] {
+        azure
+            .list(
+                "org/proj",
+                &IssueQuery {
+                    sort,
+                    ..IssueQuery::default()
+                },
+            )
+            .await
+            .unwrap();
+        let query = wiql_query(&server);
+        assert!(query.ends_with(order), "{query}");
+    }
+}
+
+#[tokio::test]
 async fn a_list_maps_fields_states_tags_and_assignee() {
     let server = Server::start(|req| {
         let base = base_of(req);

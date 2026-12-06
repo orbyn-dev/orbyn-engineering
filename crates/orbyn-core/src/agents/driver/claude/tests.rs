@@ -310,6 +310,7 @@ fn spec() -> RunSpec {
         confine: None,
         crew_task: None,
         result_schema: None,
+        attachments: Vec::new(),
     }
 }
 
