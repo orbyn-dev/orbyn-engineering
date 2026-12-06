@@ -204,11 +204,10 @@ async function expectWaitingCardAboveDevices(panel: Locator): Promise<Locator> {
 
   const list = devSection.getByRole("list", { name: "Devices" });
   await expect(list).toBeVisible();
-  const isBefore = await devSection.evaluate((section) => {
-    const ask = section.querySelector('[role="group"][aria-label="Device permission request"]');
-    const deviceList = section.querySelector('[role="list"][aria-label="Devices"]');
-    return Boolean(ask && deviceList && (ask.compareDocumentPosition(deviceList) & Node.DOCUMENT_POSITION_FOLLOWING));
-  });
+  const isBefore = await card.evaluate(
+    (ask, deviceList) => Boolean(deviceList && (ask.compareDocumentPosition(deviceList) & Node.DOCUMENT_POSITION_FOLLOWING)),
+    await list.elementHandle(),
+  );
   expect(isBefore).toBe(true);
   const cardBox = await card.boundingBox();
   const listBox = await list.boundingBox();
