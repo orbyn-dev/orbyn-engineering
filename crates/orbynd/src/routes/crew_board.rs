@@ -1,6 +1,6 @@
 //! The Crew Taskboard (Preview) over HTTP: one read, `GET /api/crew/flow/board`, a crew's work tasks grouped into the seven
 //! columns of the run states. Listed in `orbyn_core::crew::changes::READS`, so Autopilot's N1 marker does not treat it as a
-//! change. Nothing here moves a card: drag has no route, and cancel and re-run are the person's own writes elsewhere. Transport
+//! change. Nothing here moves a card directly: engine reassignment drag (`POST /api/crew/tasks/{id}/reassign`), cancel, and re-run are the person's own writes in `routes/crew`. Transport
 //! only: `orbyn_core::crew` builds the view and keeps the answer key, check text and counts, thread ids and paths out of it. It is
 //! merged into `crew::routes` before the Preview layer, so with the flag off it answers as a route that is not there.
 
