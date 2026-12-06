@@ -202,7 +202,7 @@ export interface RunPageModel {
   planned: string[];
 }
 
-const utc = (iso: string): string => {
+export const utc = (iso: string): string => {
   const at = new Date(iso);
   return Number.isNaN(at.getTime()) ? cleanText(iso, 40) : `${at.toISOString().slice(0, 16).replace("T", " ")} UTC`;
 };
@@ -375,8 +375,8 @@ export function runPageModel(detail: FlowTaskDetail, now: string, run?: FlowRunP
     diffAbsent: textOrNull(artifacts?.diff_absent, 40),
     runTruncated: run ? run.truncated === true || run.checks.length > LIST_CAP || run.not_verified.length > LIST_CAP : false,
     planned: run
-      ? [...(pull?.head || pull?.url ? [] : ["Pull request URL and head (stale proof)"]), "Signed proof and verify"]
-      : ["Prompt and plan", "Check commands, exit codes and durations", "What was not verified", "Signed proof and verify"],
+      ? (pull?.head || pull?.url ? [] : ["Pull request URL and head (stale proof)"])
+      : ["Prompt and plan", "Check commands, exit codes and durations", "What was not verified"],
   };
 }
 
@@ -455,9 +455,12 @@ export function runPageHtml(model: RunPageModel, include: Include = INCLUDE_ALL)
   const runMeta = model.hasRun
     ? `<h2>Commit and pull request</h2><dl><dt>Commit</dt><dd>${model.commit ? e(model.commit) : "No commit recorded."}</dd><dt>Pull request</dt><dd>${pullText(model.pull, e)}</dd>${model.pull?.url ? `<dt>Address</dt><dd>${e(model.pull.url)}</dd>` : ""}${model.pull?.head ? `<dt>Published head</dt><dd>${e(model.pull.head)}</dd>` : ""}</dl>${model.pull?.head || model.pull?.url ? "" : `<p class="mute">Planned: the pull request URL and head, so the page cannot say the proof is stale.</p>`}`
     : "";
+  const plannedLine = model.planned.length > 0
+    ? `${model.notVerified ? "Still Planned" : "Planned"}, so not on this page: ${model.planned.map(e).join("; ")}. `
+    : "";
   const notVerified = model.notVerified
-    ? `<h2>Not verified</h2>${model.notVerified.length === 0 ? `<p class="mute">Nothing was recorded as not verified.</p>` : `<ul>${model.notVerified.map((line) => li(e(line))).join("")}</ul>`}<p class="mute">Still Planned, so not on this page: ${model.planned.map(e).join("; ")}. Only confirmed findings block; model reviews are advisory.</p>`
-    : `<h2>Not verified</h2><p class="mute">Planned, so not on this page: ${model.planned.map(e).join("; ")}. Only confirmed findings block; model reviews are advisory.</p>`;
+    ? `<h2>Not verified</h2>${model.notVerified.length === 0 ? `<p class="mute">Nothing was recorded as not verified.</p>` : `<ul>${model.notVerified.map((line) => li(e(line))).join("")}</ul>`}<p class="mute">${plannedLine}Only confirmed findings block; model reviews are advisory.</p>`
+    : `<h2>Not verified</h2><p class="mute">${plannedLine}Only confirmed findings block; model reviews are advisory.</p>`;
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><meta name="referrer" content="no-referrer">
@@ -535,7 +538,8 @@ export function runPageMarkdown(model: RunPageModel, pull: number | null, savedO
     ...(model.route && include.route ? [`Route: ${m(model.route)}`] : []),
     ...diffLines,
   ];
-  const foot = ["", `_Made on the device that ran the crew. Not on this summary yet: ${m(model.planned.join("; "))}. Nothing was uploaded._`, ...(savedOnDevice ? [SAVED_ON_DEVICE] : [])];
+  const plannedSummary = model.planned.length > 0 ? ` Not on this summary yet: ${m(model.planned.join("; "))}.` : "";
+  const foot = ["", `_Made on the device that ran the crew.${plannedSummary} Nothing was uploaded._`, ...(savedOnDevice ? [SAVED_ON_DEVICE] : [])];
   const listed = include.findings ? model.findings.length + model.findingsOmitted : 0;
   /** The line that says how much of the list the cap left out. */
   const omittedLine = (shown: number) => `- …and ${listed - shown} more findings`;

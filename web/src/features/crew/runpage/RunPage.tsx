@@ -1,9 +1,10 @@
 import { useMemo, useState } from "react";
 import { ApiFailure } from "../../../api/client";
+import type { FlowRunPage } from "../../../generated/FlowRunPage";
+import type { FlowTaskArtifacts } from "../../../generated/FlowTaskArtifacts";
 import type { FlowTaskDetail } from "../../../generated/FlowTaskDetail";
-import { useWaited } from "../../../lib/motion";
 import { useUi } from "../../../product/state/ui";
-import { Empty, ErrorState } from "../../../product/ui/states";
+import { ErrorState } from "../../../product/ui/states";
 import { Button } from "../../../ui/controls";
 import { useFlowTask, useRunPage, useTaskArtifacts } from "../flow/live/useFlow";
 import { hasDesktopSave, revealSaved, savePage, type SaveFailure } from "./hostSave";
@@ -18,11 +19,20 @@ import {
 } from "./runExport";
 import { SaveError, SavedNotice } from "./SaveNotice";
 import { ProofBanners, useProof } from "./ProofBanners";
+import { SignedProof } from "./SignedProof";
 import { provedOf, shortHead, staleOf } from "./stale";
 import { RunPageShape } from "./shape";
 import "./runpage.css";
 
 type Copy = { kind: "copied"; at: string } | { kind: "failed" } | null;
+
+export interface SavedRunSnapshot {
+  detail: FlowTaskDetail;
+  run?: FlowRunPage;
+  artifacts?: FlowTaskArtifacts;
+}
+
+const LIVE_ABSENT_REASON = "Live task not on this device";
 
 const Planned = ({ why }: { why: string }) => (
   <span className="rp-chip rp-planned" title={why}>
@@ -31,13 +41,10 @@ const Planned = ({ why }: { why: string }) => (
 );
 
 /**
- * The Run page of one Crew task, built on this device from its Flow read and, when the service has it, the task's run read.
- * Save as file hands the person a static page and Copy PR comment puts Markdown on the clipboard; each is one click and
- * nothing is sent anywhere. A 404 run read means this service has none, so the page keeps the Flow-based Planned marks; any
- * other failure is reported beside the page without dropping it. What neither read carries (the plan, the signed proof,
- * another device) stays Planned, never filled in. The pull request's URL and head come from the run read; when the pull
- * request is at another head than the run published, the page says so (frame `runpage-stale`) and shows nothing when
- * either head is unknown.
+ * The Run page of one Crew task, built on this device from its Flow read and, when the service has it, the task's run read,
+ * or opened read-only from a saved snapshot (`runpage-other-device`). Save as file hands the person a static page and Copy PR
+ * comment puts Markdown on the clipboard; each is one click and nothing is uploaded. Verify checks this device's Ed25519
+ * signature (`POST /api/crew/flow/runs/{id}/verify`) on demand and never blocks reading.
  */
 export function RunPage({
   detail,
@@ -45,6 +52,10 @@ export function RunPage({
   currentHead = null,
   onBack,
   slow,
+  savedRun,
+  savedArtifacts,
+  fromSavedFile = false,
+  liveTaskAbsent: liveTaskAbsentProp = false,
 }: {
   detail: FlowTaskDetail;
   pull?: number | null;
@@ -52,15 +63,28 @@ export function RunPage({
     string | null;
   onBack?(): void;
   slow?: boolean;
+  savedRun?: FlowRunPage;
+  savedArtifacts?: FlowTaskArtifacts;
+  fromSavedFile?: boolean;
+  liveTaskAbsent?: boolean;
 }) {
   const pushToast = useUi((state) => state.pushToast);
-  const runRead = useRunPage(detail.row.id);
-  const artifactsRead = useTaskArtifacts(detail.row.id);
+  const taskId = detail.row.id.trim();
+  const probeLive = fromSavedFile && taskId !== "" && !liveTaskAbsentProp;
+  const taskProbe = useFlowTask(taskId, probeLive);
+  const liveTaskAbsent =
+    liveTaskAbsentProp
+    || taskId === ""
+    || (probeLive && taskProbe.error instanceof ApiFailure && taskProbe.error.status === 404);
+  const fetchRun = !liveTaskAbsent && (!fromSavedFile || savedRun === undefined);
+  const fetchArtifacts = !liveTaskAbsent && (!fromSavedFile || savedArtifacts === undefined);
+  const runRead = useRunPage(taskId, fetchRun);
+  const artifactsRead = useTaskArtifacts(taskId, fetchArtifacts);
   const noRunRead =
     runRead.error instanceof ApiFailure && runRead.error.status === 404;
-  const runFailure = runRead.error && !noRunRead ? runRead.error : null;
-  const run = runRead.data ?? undefined;
-  const artifacts = artifactsRead.data ?? undefined;
+  const runFailure = !liveTaskAbsent && !fromSavedFile && runRead.error && !noRunRead ? runRead.error : null;
+  const run = runRead.data ?? savedRun;
+  const artifacts = artifactsRead.data ?? savedArtifacts;
   const model = useMemo(
     () => runPageModel(detail, new Date().toISOString(), run, artifacts),
     [detail, run, artifacts],
@@ -75,7 +99,11 @@ export function RunPage({
     () => (proved ? null : staleOf(model.pull, currentHead)),
     [model.pull, currentHead, proved],
   );
-  const proof = useProof(detail.row, () => void runRead.reload());
+  const proof = useProof(
+    detail.row,
+    () => void runRead.reload(),
+    liveTaskAbsent ? LIVE_ABSENT_REASON : null,
+  );
   const [copy, setCopy] = useState<Copy>(null);
   /** A file was saved on this device, so the PR comment says so and carries no path (frame `runpage-publish-menu`). */
   const [saved, setSaved] = useState(false);
@@ -165,7 +193,9 @@ export function RunPage({
   // The page is built from two reads, so its shape covers both (frame `runpage-loading`): the task read above, and this
   // task's run read. Drawn here too, or a quick task read beside a slow run read would draw the page over records it has
   // not read yet ("No check result yet.", the Planned marks). A 404 still ends the wait and draws the page.
-  if (runRead.status === "loading") return <RunPageShape slow={slow} />;
+  if (fetchRun && runRead.status === "loading" && savedRun === undefined) {
+    return <RunPageShape slow={slow} />;
+  }
   return (
     <section className="rp" aria-label="Run page">
       <div className="rp-head">
@@ -258,6 +288,11 @@ export function RunPage({
         </p>
       ) : null}
       <ProofBanners stale={stale} proved={proved} proof={proof} />
+      {liveTaskAbsent ? (
+        <p className="rp-banner rp-other-device" role="status">
+          Opened from a saved file · live task not on this device
+        </p>
+      ) : null}
       {model.tone === "fail" ? (
         <p className="rp-banner" role="alert">
           {model.stateWord}: this run did not pass. Check the checks and the
@@ -494,63 +529,10 @@ export function RunPage({
         </div>
       ) : null}
 
-      <div className="rp-sec">
-        <h3>
-          Signed proof <Planned why="Signing the result is not in the beta" />
-        </h3>
-        <p className="rp-muted">
-          Signing the result and verifying it are not in the beta. This page is
-          a snapshot of this device’s records.
-        </p>
-        <div>
-          <Button small disabled title="Planned: verifying is not in the beta">
-            Verify <span className="rp-planned">(Planned)</span>
-          </Button>
-        </div>
-        <p className="rp-muted">
-          Opening this page from another device{" "}
-          <Planned why="The page is built from this device's records" />
-        </p>
-      </div>
-    </section>
-  );
-}
-
-/** The Run page of a task by id: reads the task, then draws it. While it reads, the page's own shape is drawn past a
- * 400 ms wait (frame `runpage-loading`), never before, so a quick read shows the page and no skeleton. The wait is owned
- * here, so the page taking over from the tab's shape does not start a second one. */
-export function RunTab({
-  task,
-  pull,
-  currentHead = null,
-  onBack,
-}: {
-  task: string;
-  pull: number | null;
-  currentHead?: string | null;
-  onBack?(): void;
-}) {
-  const read = useFlowTask(task);
-  const slow = useWaited(true);
-  if (read.status === "loading") return <RunPageShape slow={slow} />;
-  if (!read.data) {
-    return read.error instanceof ApiFailure && read.error.status === 404 ? (
-      <Empty title="This run isn’t in Flow" />
-    ) : (
-      <ErrorState
-        title="Can’t read this run"
-        failure={read.error}
-        onRetry={() => void read.reload()}
+      <SignedProof
+        taskId={taskId}
+        disabledReason={liveTaskAbsent ? LIVE_ABSENT_REASON : null}
       />
-    );
-  }
-  return (
-    <RunPage
-      detail={read.data}
-      pull={pull}
-      currentHead={currentHead}
-      onBack={onBack}
-      slow={slow}
-    />
+    </section>
   );
 }

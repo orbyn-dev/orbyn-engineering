@@ -830,3 +830,94 @@ async fn a_pull_request_recorded_without_an_address_names_the_head_and_no_url() 
     assert_eq!(pull.url, None);
     assert!(pull.head.is_some());
 }
+
+#[tokio::test]
+async fn verifying_a_finished_run_checks_its_local_signature_and_object_hashes() {
+    let w = world(true, arc(|_, root| built_noting(root))).await;
+    let (answer, error) = w
+        .start(
+            brief(json!({ "engine": { "id": "alpha", "assigned_by": "person" } })),
+            key(),
+        )
+        .await;
+    assert!(!error, "{answer}");
+    let id = answer["task"].as_str().unwrap().to_owned();
+    w.until_state(&id, "passed").await;
+
+    // A finished task is signed with this device's key and verifies cleanly (by task id and run id).
+    let verified = w.core.crew_flow_run_verify(&id).unwrap();
+    assert_eq!(
+        verified.status,
+        orbyn_contracts::FlowRunVerifyStatus::Verified
+    );
+    assert!(
+        verified
+            .signed_at
+            .as_deref()
+            .is_some_and(|at| !at.is_empty())
+    );
+    let run_id = w.core.store.crew_task(&id).unwrap().unwrap().run_id;
+    assert_eq!(w.core.crew_flow_run_verify(&run_id).unwrap(), verified);
+
+    // Unknown or non-work tasks return not_found.
+    assert!(matches!(
+        w.core.crew_flow_run_verify("sha256:does-not-exist"),
+        Err(CoreError::NotFound(_))
+    ));
+
+    // A tampered signature or digest fails with Mismatch.
+    let mut sig = w.core.store.crew_run_signature(&id).unwrap().unwrap();
+    sig.signature = "0".repeat(128);
+    w.core.store.record_crew_run_signature(&sig).unwrap();
+    let bad_sig = w.core.crew_flow_run_verify(&id).unwrap();
+    assert_eq!(
+        bad_sig.status,
+        orbyn_contracts::FlowRunVerifyStatus::Mismatch
+    );
+    assert_eq!(bad_sig.signed_at, None);
+
+    // A signature from another device (different public key) reads as Unsigned.
+    sig.public_key = "ff".repeat(32);
+    w.core.store.record_crew_run_signature(&sig).unwrap();
+    let other_device = w.core.crew_flow_run_verify(&id).unwrap();
+    assert_eq!(
+        other_device.status,
+        orbyn_contracts::FlowRunVerifyStatus::Unsigned
+    );
+    assert_eq!(other_device.signed_at, None);
+
+    // Removing the signing key file also reads as Unsigned without blocking reads.
+    std::fs::remove_file(w.core.config.data_dir.join("crew-signing.key")).unwrap();
+    let no_key = w.core.crew_flow_run_verify(&id).unwrap();
+    assert_eq!(
+        no_key.status,
+        orbyn_contracts::FlowRunVerifyStatus::Unsigned
+    );
+    assert!(w.core.crew_flow_run(&id).is_ok());
+}
+
+#[tokio::test]
+async fn an_unsigned_or_unfinished_task_verifies_as_unsigned_without_error() {
+    let w = world(true, arc(|_, root| built_noting(root))).await;
+    let (answer, error) = w
+        .start(
+            brief(json!({ "engine": { "id": "alpha", "assigned_by": "person" } })),
+            key(),
+        )
+        .await;
+    assert!(!error, "{answer}");
+    let id = answer["task"].as_str().unwrap().to_owned();
+    w.until_state(&id, "passed").await;
+
+    // Delete the signature row to simulate a run recorded before signing existed.
+    let conn = rusqlite::Connection::open(w.core.config.data_dir.join("orbyn.sqlite3")).unwrap();
+    conn.execute("DELETE FROM crew_run_signatures WHERE task_id = ?1", [&id])
+        .unwrap();
+
+    let unsigned = w.core.crew_flow_run_verify(&id).unwrap();
+    assert_eq!(
+        unsigned.status,
+        orbyn_contracts::FlowRunVerifyStatus::Unsigned
+    );
+    assert_eq!(unsigned.signed_at, None);
+}

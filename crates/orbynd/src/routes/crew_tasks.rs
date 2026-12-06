@@ -111,6 +111,14 @@ async fn run(
     Ok(Json(state.core.crew_flow_run(&id)?))
 }
 
+/// Verifies one task's signed run proof on this device. No body; read-only cryptographic check, mounted behind `local_only`.
+pub(super) async fn verify_run(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(state.core.crew_flow_run_verify(&id)?))
+}
+
 /// `project` (required) and `number` (required): the Crew task whose run published that project's pull request, for the
 /// pull request page's Run tab. `404` when no task made it, and for a project the service does not know.
 async fn run_link(State(state): State<AppState>, query: QueryMap) -> ApiResult<impl IntoResponse> {
