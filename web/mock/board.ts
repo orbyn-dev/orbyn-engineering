@@ -164,7 +164,35 @@ const fail = (status: number, code: string, message: string): MockResponse => ({
  * `crew-write-engine-cancelled` (502, the task is cancelled but its worker may still run), `crew-write-busy` (a re-run answers 409
  * task_busy); any other Crew scenario succeeds. A slow answer is made in a test, by holding the request.
  */
-function writeMock(scenario: string, path: string): MockResponse | null {
+function addedCheckBody(raw: unknown): Record<string, unknown> {
+  const input = raw !== null && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+  const kind = typeof input.kind === "string" ? input.kind : "command";
+  const proves = typeof input.proves === "string" && input.proves.trim() !== "" ? input.proves.trim() : "Saved check definition.";
+  const does_not_prove = typeof input.does_not_prove === "string" && input.does_not_prove.trim() !== "" ? input.does_not_prove.trim() : null;
+  const params = input.params !== null && typeof input.params === "object" && !Array.isArray(input.params) ? (input.params as Record<string, unknown>) : {};
+  const label =
+    typeof params.run === "string" && params.run.trim() !== ""
+      ? params.run.trim()
+      : typeof params.url === "string" && params.url.trim() !== ""
+        ? `${kind}: ${params.url.trim()}`
+        : typeof params.serve === "string" && params.serve.trim() !== ""
+          ? params.serve.trim()
+          : typeof params.name === "string" && params.name.trim() !== ""
+            ? `${kind}: ${params.name.trim()}`
+            : typeof input.kind === "string"
+              ? kind
+              : "pnpm test";
+  return {
+    id: "chk-mock-1",
+    kind,
+    proves,
+    does_not_prove,
+    label,
+    created_at: "2026-11-07T14:59:00Z",
+  };
+}
+
+function writeMock(scenario: string, path: string, body?: unknown): MockResponse | null {
   const found = WRITE.exec(path);
   if (!found) return null;
   const id = decodeURIComponent(found[1]!);
@@ -187,14 +215,7 @@ function writeMock(scenario: string, path: string): MockResponse | null {
   if (found[2] === "checks") {
     return {
       status: 200,
-      body: {
-        id: "chk-mock-1",
-        kind: "command",
-        proves: "Saved check definition.",
-        does_not_prove: null,
-        label: "pnpm test",
-        created_at: "2026-11-07T14:59:00Z",
-      },
+      body: addedCheckBody(body),
     };
   }
   if (found[2] === "prove-head") {
@@ -205,9 +226,9 @@ function writeMock(scenario: string, path: string): MockResponse | null {
 }
 
 /** The answer for a board read, or null when the route is not the board's (or Crew is off) and the other Crew mocks answer. */
-export function boardMock(scenario: string, method: string, path: string, query: URLSearchParams, dismissed: (id: string) => boolean = () => false): MockResponse | null {
+export function boardMock(scenario: string, method: string, path: string, query: URLSearchParams, dismissed: (id: string) => boolean = () => false, requestBody?: unknown): MockResponse | null {
   if (!(scenario === "crew" || scenario.startsWith("crew-"))) return null;
-  if (method === "POST") return writeMock(scenario, path);
+  if (method === "POST") return writeMock(scenario, path, requestBody);
   if (method !== "GET" || path !== "/api/crew/flow/board") return null;
   const crew = query.get("crew");
   if (!crew) return invalid("crew is required");

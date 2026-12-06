@@ -26,6 +26,7 @@ export function ReviewCard({
   onOpen,
   onAnswer,
   onLooksGood,
+  onProposeCheck,
   answering,
 }: {
   entry: QueueEntry;
@@ -34,6 +35,8 @@ export function ReviewCard({
   /** Draws Comment and Revert (Comment alone on a reverted card) without making the title a link: the live queue has no page for one merge. */
   onAnswer?(entry: QueueEntry, dialog: OpenDialog): void;
   onLooksGood?(entry: QueueEntry): void | Promise<void>;
+  /** Opens the Propose a check dialog on a live reverted card when the entry has a valid Crew task id. */
+  onProposeCheck?(entry: QueueEntry): void;
   /** An answer is on its way: Looks good waits on every card until it settles. */
   answering?: boolean;
 }) {
@@ -72,7 +75,13 @@ export function ReviewCard({
         {entry.state === "reverted" ? (
           <>
             {entry.revert ? <OpenRevert taskId={entry.revert.taskId} /> : <Act label="Open the revert" primary />}
-            <Act label="Propose a check" planned />
+            {onProposeCheck && isCrewTaskId(entry.id) ? (
+              <Button small onClick={() => onProposeCheck(entry)}>
+                Propose a check
+              </Button>
+            ) : (
+              <Act label="Propose a check" planned />
+            )}
             {/* The service refuses a comment on a reverted merge, so a live card (which carries its revert) draws none. */}
             {ask && !entry.revert ? (
               <Button small onClick={() => ask(entry, "comment")}>
