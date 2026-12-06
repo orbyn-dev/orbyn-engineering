@@ -6,6 +6,7 @@ import type { AutopilotAreas } from "../../../generated/AutopilotAreas";
 import type { AutopilotTrust } from "../../../generated/AutopilotTrust";
 import { useWorkspace } from "../../../product/state/workspace";
 import { ReviewTab } from "../autopilot/review/ReviewTab";
+import { Dashboard } from "./Dashboard";
 import { LiveDashboard } from "./LiveDashboard";
 import { dashboardClient, setDashboardClient } from "./contract";
 
@@ -311,5 +312,79 @@ describe("the dashboard in the Review tab", () => {
     render(<ReviewTab />);
     await waitFor(() => expect(sent()).toContain("GET /api/crew/trust?project=p-planner"));
     expect(await screen.findByRole("heading", { name: "Dashboard" })).toBeInTheDocument();
+  });
+});
+
+describe("the live Dashboard frames", () => {
+  it("dash-loading: shows the header, tile labels and skeletons after 400 ms with no figures while the read is pending", async () => {
+    answers.dashboard = "never";
+    answers.trust = "never";
+    const { container } = render(<LiveDashboard />);
+    await waitFor(() => expect(container.querySelectorAll(".cx-t10sk")).toHaveLength(12), { timeout: 3000 });
+    expect(screen.getByRole("heading", { name: "Dashboard" })).toBeInTheDocument();
+    expect(container.querySelector(".cx-t10hd")).toHaveTextContent("This device only");
+    expect(screen.getByRole("button", { name: "Project: orbyn-engineering" })).toBeInTheDocument();
+    expect(screen.getByRole("radiogroup", { name: "Period" })).toBeInTheDocument();
+    const cards = [...container.querySelectorAll(".cx-t10c")];
+    expect(cards.map((card) => card.querySelector(".cx-t10l")?.textContent)).toEqual(["Autonomy", "Cycle time", "Cost", "Revert rate"]);
+    expect(container.querySelectorAll(".cx-t10b")).toHaveLength(0);
+    for (const card of cards) expect(card.textContent).not.toMatch(/\d|%/);
+    expect(container.textContent).not.toContain("%");
+  });
+
+  it("dash-narrow-panel: renders compact single-column tiles with figures, Open in Crew, and no bars or tables", async () => {
+    answers.dashboard = {
+      status: 200,
+      body: {
+        project: "p-app",
+        days: 60,
+        as_of: 1_762_500_000,
+        min_rate_sample: 10,
+        min_median_sample: 5,
+        merges: 38,
+        unaided: 27,
+        reverted: 2,
+        reverted_auto: 1,
+        reverted_by_person: 1,
+        cycle: { median_s: 2460, p90_s: 7500 },
+        weeks: [{ start: 1_761_523_200, merges: 12, unaided: 9, reverted: 1 }],
+        engines: [{ name: "claude", merges: 21, unaided: 16, reverted: 1, cost: { unit: "tokens", amount: 6_100_000 } }],
+        areas: [{ name: "web/auth", merges: 15, unaided: 8, reverted: 2 }],
+        reverts: [{ title: "Rotate the signing key", at: 1_762_400_000, by: "person" }],
+        recent: [],
+        live: { needs_you: [{ kind: "task_needs_person", count: 1 }], working: [{ why: "running", count: 1 }], idle: false, truncated: false },
+        truncated: false,
+      },
+    };
+    const { container } = render(<Dashboard projects={[app, planner]} compact />);
+    await screen.findByText("71%");
+    const dash = container.querySelector<HTMLElement>(".cx-dash");
+    expect(dash).toHaveAttribute("data-compact", "");
+    const header = container.querySelector<HTMLElement>(".cx-t10hd");
+    const tiles = screen.getByTestId("dashboard-tiles");
+    expect(header).not.toBeNull();
+    if (header) {
+      expect(within(header).getByRole("button", { name: "Project: orbyn-engineering" })).toBeInTheDocument();
+      expect(within(header).getByRole("radiogroup", { name: "Period" })).toBeInTheDocument();
+      expect(header.compareDocumentPosition(tiles) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
+    expect(tile("Autonomy")).toHaveTextContent("71%");
+    expect(tile("Autonomy")).toHaveTextContent("27 of 38 merges · last 60 days");
+    expect(tile("Cycle time")).toHaveTextContent("41 minmedian");
+    expect(tile("Cost")).toHaveTextContent("Per engine");
+    expect(tile("Cost")).toHaveTextContent("claude6.1M tokens");
+    expect(tile("Revert rate")).toHaveTextContent("5%");
+    expect(tile("Revert rate")).toHaveTextContent("2 of 38 merges reverted");
+    expect(tile("Revert rate")).toHaveTextContent("1 reverted automatically, 1 by you · 38 merges");
+    expect(screen.getByRole("link", { name: "Open in Crew" })).toHaveAttribute("href", "#/crew/review/dashboard?repo=p-app");
+    expect(container.querySelector(".cx-t10bars")).toBeNull();
+    expect(screen.queryAllByRole("img", { name: /Merges per week/ })).toHaveLength(0);
+    expect(container.querySelector(".cx-aptb")).toBeNull();
+    expect(container.querySelector(".cx-t13tl")).toBeNull();
+    expect(screen.queryByRole("group", { name: "Right now" })).toBeNull();
+    expect(document.body.textContent).not.toContain("By engine");
+    expect(document.body.textContent).not.toContain("By area");
+    expect(document.body.textContent).not.toContain("Autopilot by area");
+    expect(document.body.textContent).not.toContain("Over time");
   });
 });
