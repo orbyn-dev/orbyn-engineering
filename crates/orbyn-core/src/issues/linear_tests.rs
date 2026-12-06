@@ -169,6 +169,37 @@ fn the_sort_option_picks_the_field_linear_orders_by() {
 }
 
 #[tokio::test]
+async fn a_listing_sends_the_sort_order_in_the_graphql_post_body() {
+    let server = Server::start(|_| list_reply(Vec::new(), false, None)).await;
+    let linear = reader(&server);
+    for (sort, order) in [
+        (
+            crate::issues::query::IssueSort::Created,
+            "orderBy: createdAt",
+        ),
+        (
+            crate::issues::query::IssueSort::Updated,
+            "orderBy: updatedAt",
+        ),
+    ] {
+        linear
+            .list(
+                "ENG",
+                &IssueQuery {
+                    sort,
+                    ..IssueQuery::default()
+                },
+            )
+            .await
+            .unwrap();
+        let sent = list_request(&server);
+        assert_eq!(sent.line, "POST /graphql HTTP/1.1");
+        let query = query_of(&sent);
+        assert!(query.contains(order), "{query}");
+    }
+}
+
+#[tokio::test]
 async fn a_list_maps_fields_states_labels_and_assignee() {
     let server = Server::start(|_| {
         let mut open = row("ENG-12");
@@ -446,6 +477,20 @@ async fn a_cursor_carries_to_the_next_page_and_only_for_its_own_team_and_filters
             "{scope} {text:?} {state:?} {text_cursor:?}"
         );
     }
+    let sort_changed = linear
+        .list(
+            "ENG",
+            &IssueQuery {
+                sort: crate::issues::query::IssueSort::Created,
+                ..with("ENG", "", StateFilter::Open, cursor.as_str())
+            },
+        )
+        .await
+        .map(|_| ());
+    assert!(
+        matches!(sort_changed, Err(CoreError::Invalid(_))),
+        "a cursor from Updated must be rejected when queried with Created"
+    );
     assert_eq!(
         server.seen().len(),
         before,

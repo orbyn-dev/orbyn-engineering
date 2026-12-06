@@ -286,8 +286,8 @@ and the `candidates` read are built (R15 PR5), and the list's `sort` orders the 
 
 `azure_devops` reads work items in `crates/orbyn-core/src/issues/azure.rs`, behind the same `ORBYN_ISSUES` flag.
 List and detail are built, and the thread link, start-thread, draft and find paths use them; the `update` and `state`
-writes and the `candidates` read are built (R15 PR6), and the list's `sort` is accepted and re-orders the page, though
-the fetch and the cut stay by update date.
+writes and the `candidates` read are built (R15 PR6), and the list's `sort` orders the fetch and the cut too
+(`ORDER BY [System.ChangedDate|CreatedDate] DESC`).
 
 - **Requests.** A listing is one `POST {host}/{org}/{project}/_apis/wit/wiql?api-version=7.1&$top=<n>` whose JSON
   body is a WIQL `SELECT` (below), then, when it names ids, one
@@ -401,8 +401,7 @@ the fetch and the cut stay by update date.
   Comments are plain text or markdown, not HTML, so they are only cut. Text is never read for instructions and the
   draft framing above is unchanged.
 - **Planned, not built.** Linked pull requests (`linked_pull_requests` stays empty), close reasons
-  (`close_reason` stays `null`), counts, comment paging beyond the first 50, the T3 list `sort` in the fetch (a
-  `created` sort re-orders the page, and the WIQL still orders by `ChangedDate`), and parsing
+  (`close_reason` stays `null`), counts, comment paging beyond the first 50, and parsing
   a pasted Azure DevOps work item link in `find` (it goes to the tracker as search text). Thread link,
   start-thread, draft and find already work through list and detail. A bare number is looked up as the work item
   id in every connected scope.
@@ -842,8 +841,8 @@ user's `gh`, the others through their keychain token); a tracker that needs a ke
   its colour. An assignee's `id` is Linear's workspace user id, which is what the write sends, and its `login` is the
   display name a read reports, with the person's own `name` when Linear gives one.
 - **`states`** is `Some` for every Linear detail, its create answer and both write answers: the team's workflow
-  states. every tracker now offers states, and Linear's list `sort` is
-  accepted and re-orders the page, but it is still fetched and cut by update date.
+  states. Every tracker now offers states, and Linear's list `sort` orders
+  the fetch and the cut (`orderBy: updatedAt` or `createdAt`).
 
 ### As built (R15 PR1 and R15 PR1b)
 
