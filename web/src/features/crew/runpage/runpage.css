@@ -95,6 +95,7 @@
 /* Crew Designs, `orbyn-designs#892` (`proof-pr`): Proof from Crew summary card on the PR Summary tab. */
 .rp-pr-card { display: flex; flex-direction: column; gap: 10px; min-width: 0; overflow-wrap: anywhere; border: 1px solid var(--color-border); }
 .rp-pr-card-bad { border-color: var(--color-dangerBorder); background: var(--color-dangerSoft); }
+.rp-pr-none { background: var(--color-sunken); }
 .rp-pr-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 .rp-pr-title { display: inline-flex; align-items: center; gap: 6px; color: var(--color-text); }
 .rp-pr-title h3 { margin: 0; font-size: 13px; font-weight: 500; color: var(--color-text); }
