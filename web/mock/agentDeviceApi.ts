@@ -65,13 +65,14 @@ export const createAgentMock = createAgentDeviceApiMock;
 export function createAgentDeviceApiMock(init: {
   access?: boolean;
   request?: AgentDeviceRequest | null;
+  requests?: AgentDeviceRequest[];
   grant?: AgentDeviceGrant | null;
   installed?: boolean;
   delayMs?: number;
 } = {}): AgentDeviceApiMock {
   let setting = init.access === true;
   let installed = init.installed !== false;
-  let request: AgentDeviceRequest | null = init.request ?? null;
+  let requests: AgentDeviceRequest[] = init.requests ? clone(init.requests) : init.request ? [clone(init.request)] : [];
   let grant: AgentDeviceGrant | null = init.grant ?? null;
   let readFail: string | null = null;
   let writeFail: string | null = null;
@@ -84,9 +85,11 @@ export function createAgentDeviceApiMock(init: {
   const take = (held: string | null): string | null => held;
   const snapshot = (): AgentAccessState => {
     const on = setting && installed;
+    const waiting = on ? clone(requests) : [];
     return {
       enabled: on,
-      request: on && request ? clone(request) : null,
+      request: waiting.at(-1) ?? null,
+      ...(waiting.length > 0 ? { requests: waiting } : {}),
       grant: on && grant ? clone(grant) : null,
       ...(setting && !installed ? { reason: INSTALL_FIRST } : {}),
     };
@@ -106,7 +109,7 @@ export function createAgentDeviceApiMock(init: {
     setState(next) {
       setting = next.enabled;
       installed = true;
-      request = next.request ? clone(next.request) : null;
+      requests = next.requests?.length ? clone(next.requests) : next.request ? [clone(next.request)] : [];
       grant = next.grant ? clone(next.grant) : null;
     },
     setInstalled(next) { installed = next; },
@@ -139,7 +142,7 @@ export function createAgentDeviceApiMock(init: {
       setting = enabled;
       if (!enabled) {
         // Turning the switch off clears every grant and waiting request; the device itself keeps running.
-        request = null;
+        requests = [];
         grant = null;
       }
       return snapshot();
@@ -148,9 +151,10 @@ export function createAgentDeviceApiMock(init: {
       writes.push({ type: "answer", id, decision, ...(reply === undefined ? {} : { reply }) });
       await enter();
       if (!(setting && installed)) refuse("agent_access_off");
-      const waiting = request;
-      if (!waiting || waiting.id !== id) return refuse("not_found");
-      request = null;
+      const index = requests.findIndex((one) => one.id === id);
+      if (index === -1) return refuse("not_found");
+      const waiting = requests[index]!;
+      requests = requests.filter((one) => one.id !== id);
       if (decision === "thread") {
         grant = {
           agent: waiting.agent,

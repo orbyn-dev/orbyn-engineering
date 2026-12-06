@@ -1130,3 +1130,65 @@ async fn a_person_who_takes_the_device_over_stops_the_agent_until_they_hand_it_b
         .send()
         .await;
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn multiple_pending_device_requests_return_oldest_first_and_answer_individually() {
+    let dir = TempDir::new();
+    let (service, key) = agent_access_service(&dir).await;
+    let folder = dir.path().join("app");
+    std::fs::create_dir_all(&folder).unwrap();
+    let project = service.project(&folder, true).await;
+    let _thread1 = service.thread(&project, "claude").await;
+    let run1 = service.admit(&_thread1, "[hang]").await;
+    let (_, token1) = token_file(&dir, &run1).await;
+    let _thread2 = service.thread(&project, "claude").await;
+    let run2 = service.admit(&_thread2, "[hang]").await;
+    let (_, token2) = token_file(&dir, &run2).await;
+
+    let open = |token: String, device: &'static str| {
+        service
+            .post("/api/devices/agent-access/requests")
+            .header(AGENT_HEADER, token)
+            .json(&json!({ "device": device, "agent": "Claude Code" }))
+            .send()
+    };
+
+    let res1 = open(token1, "android:Pixel_8").await.unwrap();
+    assert_eq!(res1.status().as_u16(), 200);
+    let body1: Value = res1.json().await.unwrap();
+    let id1 = body1["id"].as_str().unwrap().to_owned();
+
+    let res2 = open(token2, "ios:UDID-1").await.unwrap();
+    assert_eq!(res2.status().as_u16(), 200);
+    let body2: Value = res2.json().await.unwrap();
+    let id2 = body2["id"].as_str().unwrap().to_owned();
+
+    let state = service.json("/api/devices/agent-access").await;
+    let requests = state["requests"].as_array().expect("requests array");
+    assert_eq!(requests.len(), 2, "{state}");
+    assert_eq!(requests[0]["id"], json!(&id1));
+    assert_eq!(requests[1]["id"], json!(&id2));
+    assert_eq!(state["request"]["id"], json!(&id2));
+
+    let after_first =
+        answer_device_request(&service, &key, &id1, json!({ "decision": "deny" })).await;
+    let remaining = after_first["requests"]
+        .as_array()
+        .expect("remaining requests array");
+    assert_eq!(remaining.len(), 1, "{after_first}");
+    assert_eq!(remaining[0]["id"], json!(&id2));
+    assert_eq!(after_first["request"]["id"], json!(&id2));
+
+    let after_second =
+        answer_device_request(&service, &key, &id2, json!({ "decision": "once" })).await;
+    assert!(after_second.get("requests").is_none(), "{after_second}");
+    assert!(after_second["request"].is_null(), "{after_second}");
+
+    for run in [run1, run2] {
+        let _ = service
+            .post(&format!("/api/runs/{run}/cancel"))
+            .send()
+            .await;
+    }
+}

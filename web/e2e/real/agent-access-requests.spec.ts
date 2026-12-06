@@ -315,6 +315,7 @@ test.describe("H27 step 1: waiting agent-device request card and tab count in th
       expect(await fixture.service.api<AgentAccessState>("GET", ACCESS_PATH)).toEqual({
         enabled: true,
         request: { id: request.id, agent: TARGET_AGENT, device: TARGET_DEVICE, thread: fixture.threadId },
+        requests: [{ id: request.id, agent: TARGET_AGENT, device: TARGET_DEVICE, thread: fixture.threadId }],
         grant: null,
       });
 

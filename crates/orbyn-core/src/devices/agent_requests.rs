@@ -862,4 +862,83 @@ mod tests {
             "a grant stored before the facts were kept never matches"
         );
     }
+
+    #[tokio::test]
+    async fn agent_access_state_lists_pending_requests_oldest_first_and_keeps_request_newest() {
+        let f = fixture();
+        let first = f
+            .core
+            .gate
+            .open_device_request(
+                &f.scope,
+                &DeviceAsk {
+                    device_id: "android:Pixel_8".into(),
+                    agent: "Claude Code".into(),
+                },
+                Some(&DeviceFacts {
+                    platform: "android".into(),
+                    name: "Pixel_8".into(),
+                }),
+                false,
+            )
+            .await
+            .unwrap();
+        let second = f
+            .core
+            .gate
+            .open_device_request(
+                &f.scope,
+                &DeviceAsk {
+                    device_id: "ios:UDID-1".into(),
+                    agent: "Claude Code".into(),
+                },
+                Some(&DeviceFacts {
+                    platform: "ios".into(),
+                    name: "iPad Pro".into(),
+                }),
+                false,
+            )
+            .await
+            .unwrap();
+
+        let state = f
+            .core
+            .agent_access_state(Some(&f.scope.project_id))
+            .await
+            .unwrap();
+        let ids: Vec<&str> = state.requests.iter().map(|r| r.id.as_str()).collect();
+        assert_eq!(ids, vec![first.id.as_str(), second.id.as_str()]);
+        assert_eq!(
+            state.request.as_ref().map(|r| r.id.as_str()),
+            Some(second.id.as_str())
+        );
+
+        f.core
+            .gate
+            .decide_device(&first.id, DeviceDecision::Deny, None, "user")
+            .unwrap();
+        let after_first = f
+            .core
+            .agent_access_state(Some(&f.scope.project_id))
+            .await
+            .unwrap();
+        let ids: Vec<&str> = after_first.requests.iter().map(|r| r.id.as_str()).collect();
+        assert_eq!(ids, vec![second.id.as_str()]);
+        assert_eq!(
+            after_first.request.as_ref().map(|r| r.id.as_str()),
+            Some(second.id.as_str())
+        );
+
+        f.core
+            .gate
+            .decide_device(&second.id, DeviceDecision::Once, None, "user")
+            .unwrap();
+        let after_second = f
+            .core
+            .agent_access_state(Some(&f.scope.project_id))
+            .await
+            .unwrap();
+        assert!(after_second.requests.is_empty());
+        assert!(after_second.request.is_none());
+    }
 }

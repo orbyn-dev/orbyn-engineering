@@ -188,3 +188,20 @@ it("shows the service's own answer refusal in one alert", async () => {
   expect(await screen.findByRole("alert")).toHaveTextContent("Agent access is off.");
   expect(screen.getAllByRole("alert")).toHaveLength(1);
 });
+
+it("stacks multiple mirrored waiting requests oldest-first in device-agent-panel-waiting-several and resolves one at a time", async () => {
+  render(<DevicesToolsPreview frame="device-agent-panel-waiting-several" />);
+  await waitFor(() => expect(panel().getAllByRole("group", { name: "Device permission request" })).toHaveLength(2));
+  const cards = panel().getAllByRole("group", { name: "Device permission request" });
+  expect(cards[0]).toHaveTextContent("Let Claude Code use the iPhone 16 simulator?");
+  expect(cards[0]).toHaveTextContent("Same request · mirrored in thread");
+  expect(cards[1]).toHaveTextContent("Let Claude Code use the iPad Pro simulator?");
+  expect(cards[1]).toHaveTextContent("Same request · mirrored in thread");
+  expect(thread().queryByText("Same request · mirrored in thread")).toBeNull();
+
+  const user = userEvent.setup();
+  await user.click(within(cards[0]!).getByRole("button", { name: "Allow once" }));
+  await waitFor(() => expect(panel().getAllByRole("group", { name: "Device permission request" })).toHaveLength(1));
+  expect(panel().getByRole("group", { name: "Device permission request" })).toHaveTextContent("Let Claude Code use the iPad Pro simulator?");
+  expect((agentApi() as AgentDeviceApiMock).writes).toEqual([{ type: "answer", id: "req-1", decision: "once" }]);
+});

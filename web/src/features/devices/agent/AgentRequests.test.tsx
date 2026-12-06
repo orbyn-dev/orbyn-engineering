@@ -176,3 +176,42 @@ it("counts nothing, and reads nothing, while the tab is not shown", async () => 
   expect(result.current).toBe(0);
   expect(agent.reads).toBe(0);
 });
+
+// device-agent-panel-waiting-several
+it("stacks multiple waiting requests oldest-first with the mirrored sub-line, and answering one keeps the rest", async () => {
+  const first = { id: "req-1", agent: "Claude Code", device: "iPhone 16", thread: "t-1" };
+  const second = { id: "req-2", agent: "Claude Code", device: "iPad Pro", thread: "t-2" };
+  const agent = openPanel({ access: true, requests: [first, second] });
+  await waitFor(() => expect(screen.getAllByRole("group", { name: "Device permission request" })).toHaveLength(2));
+  const cards = screen.getAllByRole("group", { name: "Device permission request" });
+  expect(cards[0]).toHaveTextContent("Let Claude Code use the iPhone 16 simulator?");
+  expect(cards[1]).toHaveTextContent("Let Claude Code use the iPad Pro simulator?");
+  expect(cards[0]).toHaveTextContent("Same request · mirrored in thread");
+  expect(cards[1]).toHaveTextContent("Same request · mirrored in thread");
+  expect(cards[0]!.compareDocumentPosition(cards[1]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+  const user = userEvent.setup();
+  await user.click(within(cards[0]!).getByRole("button", { name: "Deny" }));
+  await waitFor(() => expect(screen.getAllByRole("group", { name: "Device permission request" })).toHaveLength(1));
+  expect(screen.getByRole("group", { name: "Device permission request" })).toHaveTextContent("Let Claude Code use the iPad Pro simulator?");
+  expect(agent.writes).toEqual([{ type: "answer", id: "req-1", decision: "deny" }]);
+});
+
+it("counts multiple waiting requests on the tab and decrements as each is answered", async () => {
+  const first = { id: "req-1", agent: "Claude Code", device: "iPhone 16", thread: "t-1" };
+  const second = { id: "req-2", agent: "Claude Code", device: "iPad Pro", thread: "t-2" };
+  const agent = createAgentDeviceApiMock({ access: true, requests: [first, second] });
+  setAgentApi(agent);
+  const { result } = renderHook(() => useAgentWaiting(true));
+  await waitFor(() => expect(result.current).toBe(2));
+
+  render(<DevicesAgentRequest deviceName={(id) => id} />);
+  const user = userEvent.setup();
+  const cards = await screen.findAllByRole("group", { name: "Device permission request" });
+  await user.click(within(cards[0]!).getByRole("button", { name: "Allow once" }));
+  await waitFor(() => expect(result.current).toBe(1));
+
+  const last = screen.getByRole("group", { name: "Device permission request" });
+  await user.click(within(last).getByRole("button", { name: "Allow once" }));
+  await waitFor(() => expect(result.current).toBe(0));
+});
