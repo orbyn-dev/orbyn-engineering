@@ -171,6 +171,7 @@ const DEFINITIONS: &[Definition] = defs![
     "crew_digest" Kind::Object, {"time": "17:00"}, false;
     "crew_turn_budget" Kind::Number, 0, false;
     "crew_min_free_gb" Kind::Number, 5, false;
+    "crew_backtest_settings" Kind::Object, {}, true;
     "claude_engine_path" Kind::OneOf(&["sdk", "cli"]), "sdk", false;
 ];
 
@@ -186,8 +187,11 @@ pub(crate) const CREW_TURN_BUDGET: &str = "crew_turn_budget";
 /// The whole free gigabytes (1 to 500) a Crew worker needs on the lead thread's volume.
 pub(crate) const CREW_MIN_FREE_GB: &str = "crew_min_free_gb";
 
+/// Catalog key `crew_backtest_settings` (lanes, per-engine token caps, history days).
+pub(crate) const CREW_BACKTEST_SETTINGS: &str = "crew_backtest_settings";
+
 /// Keys the service writes itself; a client edit names them only through their owner.
-const SERVICE_OWNED: &[&str] = &["default_theme_set_at"];
+const SERVICE_OWNED: &[&str] = &["default_theme_set_at", CREW_BACKTEST_SETTINGS];
 
 /// The minutes-apart settings whose field in Settings › General shows a minimum of 1.
 const BACKGROUND_INTERVALS: [&str; 2] = [
@@ -336,6 +340,9 @@ fn check(definition: &Definition, value: &Value) -> Result<()> {
         return Err(CoreError::Invalid(
             "A crew turn budget is a whole number of turns, or 0 for no budget.".into(),
         ));
+    }
+    if fits && definition.key == CREW_BACKTEST_SETTINGS {
+        crate::crew::backtest::validate_settings_value(value)?;
     }
     if definition.key == CREW_MIN_FREE_GB
         && value
@@ -605,6 +612,36 @@ impl Core {
         })?;
         drop(gate);
         self.apply_login_preference()
+    }
+
+    /// Owner-only write for `CREW_BACKTEST_SETTINGS` (`SERVICE_OWNED` keeps generic preference routes and MCP tools out).
+    pub(crate) fn set_crew_backtest_settings_internal(
+        &self,
+        project_id: &str,
+        value: Value,
+    ) -> Result<()> {
+        let definition = definition(CREW_BACKTEST_SETTINGS)?;
+        check(definition, &value)?;
+        self.store.project(project_id)?;
+        let audit = crate::crew::backtest::settings_audit_record(project_id, &value);
+        self.store.append_audit(&audit)?;
+        self.store.change_settings(|snapshot| {
+            if !snapshot
+                .projects
+                .iter()
+                .any(|project| project.id == project_id)
+            {
+                return Err(CoreError::NotFound("project".into()));
+            }
+            let mut writes = Vec::new();
+            scoped::prepare_write(
+                &mut writes,
+                CREW_BACKTEST_SETTINGS,
+                Some(project_id),
+                Some(&value),
+            );
+            Ok(((), writes))
+        })
     }
 
     /// Spawning has no store, so this preference is handed to it directly.

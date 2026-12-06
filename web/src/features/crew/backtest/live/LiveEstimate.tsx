@@ -1,16 +1,22 @@
 import { useState } from "react";
 import type { Project } from "../../../../api/types";
+import type { BacktestLaneInput } from "../../../../generated/BacktestLaneInput";
+import type { BacktestSettings } from "../../../../generated/BacktestSettings";
+import { toFailure } from "../../../../lib/useAsync";
 import { ErrorState, Loading } from "../../../../product/ui/states";
-import { Planned } from "../../capacity/Planned";
 import { ProjectChip } from "../../escape/live/parts";
 import { Dialog } from "../../../../ui/Dialog";
 import { Frame } from "../../shared/Frame";
 import { useCrewHref } from "../../shared/nav";
-import { Btn, Ic } from "../../shared/parts";
-import { count, WHY } from "./model";
-import { useBacktestEstimate } from "./useBacktest";
+import { Ic } from "../../shared/parts";
+import { OverBudgetDialog } from "./OverBudgetDialog";
+import { backtestApi } from "./api";
+import { budgetForEngine, count, tokens } from "./model";
+import { useBacktestEstimate, useBacktestStartView } from "./useBacktest";
+import "./backtest-live.css";
 
-/** The outcomes line of the estimate: measured from the escape log, or the honest Not measured when it cannot say. */
+const DAY_CHOICES = [30, 90, 180, 365] as const;
+
 function Outcomes({ measured }: { measured: boolean }) {
   return measured ? (
     <span><b>Outcomes: Measured from the escape log.</b> Each lane is scored against the escapes it could have caught.</span>
@@ -20,20 +26,108 @@ function Outcomes({ measured }: { measured: boolean }) {
 }
 
 /**
- * Crew Designs v23, frame `backtest-estimate`, on the real estimate route. The route says how many merged pull requests a
- * backtest may replay, the window, whether outcomes can be measured and which run is in progress; those are shown. The
- * per-lane estimate, the token estimate per engine and the start itself are Planned: no route serves the reviewer-backtest
- * lanes, their engines and models, each lane's review-or-check kind, or the per-engine token budgets, so a start body
- * could only be invented. Reads only: no load sends a write.
+ * Reviewer backtest estimate & start screen (`backtest-estimate` + `backtest-over-budget`):
+ * shows per-lane replays and deterministic token estimates vs configured per-engine budgets,
+ * opens `OverBudgetDialog` when an engine exceeds its cap, and wires `Start the backtest`
+ * (surfacing 422 Unsupported cleanly when no live `LaneRunner` is attached).
  */
 export function LiveEstimate({ project, projects, onPick }: { project: Project; projects: readonly Project[]; onPick(id: string): void }) {
   const href = useCrewHref();
-  const read = useBacktestEstimate(project.id);
-  const estimate = read.status === "ready" ? read.data : null;
+  const [historyDaysOverride, setHistoryDaysOverride] = useState<number | undefined>(undefined);
+  const [lanesOverride, setLanesOverride] = useState<BacktestLaneInput[] | undefined>(undefined);
   const [dialog, setDialog] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [startMessage, setStartMessage] = useState<string | null>(null);
+  const [startUnsupported, setStartUnsupported] = useState(false);
+
+  const startViewRead = useBacktestStartView(project.id);
+  const read = useBacktestEstimate(project.id, {
+    historyDays: historyDaysOverride,
+    lanes: lanesOverride,
+  });
+
+  const estimate = read.status === "ready" ? read.data : null;
+  const settings: BacktestSettings | null = startViewRead.status === "ready" ? startViewRead.data.settings : null;
+  const configured = Boolean(settings?.configured && settings.budgets.length > 0);
+  const effectiveDays = historyDaysOverride ?? settings?.history_days ?? estimate?.history_days ?? 180;
+  const dayChoices = DAY_CHOICES.includes(effectiveDays as (typeof DAY_CHOICES)[number])
+    ? [...DAY_CHOICES]
+    : [...DAY_CHOICES, effectiveDays].sort((a, b) => a - b);
+
+  const activeLanes: BacktestLaneInput[] =
+    lanesOverride ?? (settings?.configured ? settings.lanes : []);
+
   const openRunning = (id: string) => {
     window.location.hash = href({ page: "report", id });
   };
+
+  const handleUseDays = (days: number) => {
+    setStartMessage(null);
+    setStartUnsupported(false);
+    setHistoryDaysOverride(days);
+  };
+
+  const handleRaiseBudgets = () => {
+    if (!settings || !estimate || busy) return;
+    const overrunMap = new Map(estimate.over_budget.map((o) => [o.engine, o]));
+    const nextBudgets = settings.budgets.map((b) => {
+      const over = overrunMap.get(b.engine);
+      return over ? { engine: b.engine, tokens: Math.max(b.tokens, over.estimated_tokens) } : b;
+    });
+    setBusy(true);
+    setStartMessage(null);
+    setStartUnsupported(false);
+    void backtestApi
+      .saveSettings({
+        project: project.id,
+        history_days: estimate.history_days,
+        lanes: settings.lanes,
+        budgets: nextBudgets,
+      })
+      .then(() => {
+        setBusy(false);
+        void startViewRead.reload();
+        void read.reload();
+      })
+      .catch((error: unknown) => {
+        setBusy(false);
+        setStartMessage(toFailure(error).message);
+      });
+  };
+
+  const handleRunOneLane = (lane: BacktestLaneInput) => {
+    setStartMessage(null);
+    setStartUnsupported(false);
+    setLanesOverride([lane]);
+  };
+
+  const handleStart = () => {
+    if (!settings || !configured || activeLanes.length === 0 || busy) return;
+    const activeEngines = new Set(activeLanes.map((l) => l.engine));
+    const budgets = settings.budgets.filter((b) => activeEngines.has(b.engine));
+    setBusy(true);
+    setStartMessage(null);
+    setStartUnsupported(false);
+    void backtestApi
+      .start({
+        project: project.id,
+        lanes: activeLanes,
+        budgets,
+      })
+      .then((run) => {
+        setBusy(false);
+        openRunning(run.id);
+      })
+      .catch((error: unknown) => {
+        setBusy(false);
+        const failure = toFailure(error);
+        setStartUnsupported(failure.status === 422 || failure.code === "unsupported");
+        setStartMessage(failure.message);
+      });
+  };
+
+  const isOverBudget = Boolean(estimate && estimate.over_budget.length > 0 && settings);
+
   return (
     <Frame live height={760}>
       <div className="cx-cwpg">
@@ -48,6 +142,22 @@ export function LiveEstimate({ project, projects, onPick }: { project: Project; 
             <span className="cx-rtag cx-lo">This device only</span>
             <span className="cx-t10sp">
               <ProjectChip name={project.name} projects={projects} current={project.id} onPick={onPick} />
+              <select
+                aria-label="History window in days"
+                className="cx-t10sel"
+                style={{ border: "1px solid var(--color-borderStrong)" }}
+                value={effectiveDays}
+                onChange={(e) => {
+                  setHistoryDaysOverride(Number(e.target.value));
+                  setStartMessage(null);
+                }}
+              >
+                {dayChoices.map((d) => (
+                  <option key={d} value={d}>
+                    Last {d} days
+                  </option>
+                ))}
+              </select>
               <a className="cx-ghost" href={href({ page: "backtest" })}>Settings</a>
               <button
                 type="button"
@@ -55,7 +165,10 @@ export function LiveEstimate({ project, projects, onPick }: { project: Project; 
                 disabled={!estimate || estimate.eligible_prs === 0}
                 title={!estimate ? "Reading the estimate" : estimate.eligible_prs === 0 ? "No merged pull request is old enough to replay yet" : undefined}
                 aria-description={!estimate || estimate.eligible_prs === 0 ? "No merged pull request is old enough to replay yet" : undefined}
-                onClick={() => setDialog(true)}
+                onClick={() => {
+                  setStartMessage(null);
+                  setDialog(true);
+                }}
               >
                 Run a backtest
               </button>
@@ -75,6 +188,16 @@ export function LiveEstimate({ project, projects, onPick }: { project: Project; 
                     <button type="button" className="cx-ghost" onClick={() => openRunning(estimate.running ?? "")}>Open the running backtest</button>
                   </span>
                 </div>
+              ) : settings && !configured ? (
+                <div className="cx-cwbn" style={{ margin: "0" }}>
+                  <Ic n="info" sm />
+                  <span>
+                    <b>No run budget is set, so a backtest can’t start.</b> Nothing has run, and no figure is shown.
+                  </span>
+                  <span className="cx-acts">
+                    <a className="cx-ghost" href={href({ page: "backtest" })}>Set a run budget</a>
+                  </span>
+                </div>
               ) : dialog ? null : (
                 <div className="cx-cwbn" style={{ margin: "0" }}>
                   <Ic n="info" sm />
@@ -86,25 +209,85 @@ export function LiveEstimate({ project, projects, onPick }: { project: Project; 
                 <p>
                   <span>
                     {estimate.eligible_prs === 0
-                      ? "No merged pull requests are " + estimate.outcome_days + " days old or more yet."
+                      ? `No merged pull requests are ${estimate.outcome_days} days old or more yet.`
                       : `${count(estimate.eligible_prs)} merged pull requests are ${estimate.outcome_days} days old or more.`}
                   </span>{" "}
+                  {estimate.eligible_prs > 0 && estimate.eligible_prs < 5 ? (
+                    <span style={{ color: "var(--color-muted)" }}>
+                      Low history ({count(estimate.eligible_prs)} PRs): recall shows from 5 escapes and precision from 10 findings.{" "}
+                    </span>
+                  ) : null}
                   <Outcomes measured={estimate.outcomes_measured} />
                 </p>
               </div>
+              {estimate.lanes.length > 0 && settings ? (
+                <div className="cx-aptb cx-bt-estimate" style={{ gridTemplateColumns: "minmax(0,1.7fr) minmax(0,.8fr) minmax(0,1.1fr) minmax(0,1fr)" }}>
+                  <div className="cx-h">Lane</div>
+                  <div className="cx-h">Replays</div>
+                  <div className="cx-h">Estimate</div>
+                  <div className="cx-h">Your budget</div>
+                  {estimate.lanes.flatMap((lane, index) => {
+                    const cap = budgetForEngine(settings.budgets, lane.engine);
+                    const unit = activeLanes[index]?.kind === "check" ? "runs" : "reviews";
+                    const replaysText = `${count(lane.replays)} ${unit}`;
+                    const estText = lane.estimated_tokens > 0 ? `about ${tokens(lane.estimated_tokens)}` : "No tokens";
+                    const capText = cap === null ? "Not set" : tokens(cap);
+                    return [
+                      <div key={`${lane.lane}:${lane.engine}:${index}:l`}><b>{`${lane.lane} · ${lane.engine} · ${lane.model}`}</b></div>,
+                      <div key={`${lane.lane}:${lane.engine}:${index}:r`}>
+                        <b className="cx-bt-wide">{replaysText}</b>
+                        <small className="cx-bt-narrow">{`Replays: ${replaysText}`}</small>
+                      </div>,
+                      <div key={`${lane.lane}:${lane.engine}:${index}:e`}>
+                        <b className="cx-bt-wide">{estText}</b>
+                        <small className="cx-bt-narrow">{`Estimate: ${estText}`}</small>
+                      </div>,
+                      <div key={`${lane.lane}:${lane.engine}:${index}:b`}>
+                        <b className="cx-bt-wide">{capText}</b>
+                        <small className="cx-bt-narrow">{`Your budget: ${capText}`}</small>
+                      </div>,
+                    ];
+                  })}
+                </div>
+              ) : null}
             </>
           ) : null}
         </div>
-        {estimate && estimate.eligible_prs > 0 && dialog ? (
+        {estimate && estimate.eligible_prs > 0 && dialog && isOverBudget && settings ? (
+          <OverBudgetDialog
+            estimate={estimate}
+            settings={settings}
+            busy={busy}
+            error={startMessage}
+            onClose={() => setDialog(false)}
+            onUseDays={handleUseDays}
+            onRaiseBudgets={handleRaiseBudgets}
+            onRunOneLane={handleRunOneLane}
+          />
+        ) : null}
+        {estimate && estimate.eligible_prs > 0 && dialog && !isOverBudget ? (
           <Dialog
             title="Run a reviewer backtest"
-            className="cx-cwdlg"
+            className="cx-cwdlg cx-bt-dlg"
+            busy={busy}
             onClose={() => setDialog(false)}
             footer={
               <>
-                <Planned why={WHY.start} style={{ marginLeft: "0", marginRight: "auto" }} />
-                <button type="button" className="cx-ghost" data-dialog-focus onClick={() => setDialog(false)}>Cancel</button>
-                <Btn className="cx-btn" reason={`Planned: ${WHY.start}`}>Start the backtest</Btn>
+                {lanesOverride ? (
+                  <button type="button" className="cx-ghost" style={{ marginRight: "auto" }} disabled={busy} onClick={() => setLanesOverride(undefined)}>
+                    All lanes
+                  </button>
+                ) : null}
+                <button type="button" className="cx-ghost" data-dialog-focus disabled={busy} onClick={() => setDialog(false)}>Cancel</button>
+                <button
+                  type="button"
+                  className="cx-btn"
+                  disabled={busy || !configured || activeLanes.length === 0 || Boolean(estimate.running)}
+                  title={!configured ? "Set a run budget in Settings before starting" : undefined}
+                  onClick={handleStart}
+                >
+                  {busy ? "Starting…" : "Start the backtest"}
+                </button>
               </>
             }
           >
@@ -119,16 +302,41 @@ export function LiveEstimate({ project, projects, onPick }: { project: Project; 
                 <span>This project’s escape log can’t say, so the report will show finding counts only, never a zero.</span>
               </div>
             )}
-            <div className="cx-t14opt">
-              <Ic n="info" sm />
-              <span>
-                <b>Choosing the lanes and the per-engine budgets for a new backtest is not built yet.</b>
-                <small>
-                  {" The last backtest’s lanes and budgets are on the backtest page. No route sets a lane set or a budget before a first run, and no per-lane token estimate is served, so no estimate per lane is shown. "}
-                  <Planned why={`${WHY.firstLanes} and ${WHY.firstBudgets}`} />
-                </small>
-              </span>
-            </div>
+            {startMessage ? (
+              <div className={startUnsupported ? "cx-cwbn" : "cx-cwbn cx-red"} style={{ margin: "0" }} role={startUnsupported ? "status" : "alert"}>
+                <Ic n={startUnsupported ? "info" : "alert"} sm />
+                <span>{startMessage}</span>
+              </div>
+            ) : null}
+            {!configured ? (
+              <div className="cx-t14opt">
+                <Ic n="info" sm />
+                <span>
+                  <b>No run budget is set, so a backtest can’t start.</b>
+                  <small>
+                    {" Configure opt-in lanes and per-engine token budgets in "}
+                    <a href={href({ page: "backtest" })}>Settings › Crew › Reviewer backtest</a>
+                    {" before starting."}
+                  </small>
+                </span>
+              </div>
+            ) : estimate.lanes.length > 0 && settings ? (
+              <div className="cx-aptb" style={{ gridTemplateColumns: "minmax(0,1.7fr) minmax(0,.8fr) minmax(0,1.1fr) minmax(0,1fr)" }}>
+                <div className="cx-h">Lane</div>
+                <div className="cx-h">Replays</div>
+                <div className="cx-h">Estimate</div>
+                <div className="cx-h">Your budget</div>
+                {estimate.lanes.flatMap((lane, index) => {
+                  const cap = budgetForEngine(settings.budgets, lane.engine);
+                  return [
+                    <div key={`${lane.lane}:${lane.engine}:${index}:dl`}><b>{`${lane.lane} · ${lane.engine} · ${lane.model}`}</b></div>,
+                    <div key={`${lane.lane}:${lane.engine}:${index}:dr`}><b className="cx-bt-wide">{count(lane.replays)} reviews</b><small className="cx-bt-narrow">{`Replays: ${count(lane.replays)} reviews`}</small></div>,
+                    <div key={`${lane.lane}:${lane.engine}:${index}:de`}><b className="cx-bt-wide">{lane.estimated_tokens > 0 ? `about ${tokens(lane.estimated_tokens)}` : "No tokens"}</b><small className="cx-bt-narrow">{`Estimate: ${lane.estimated_tokens > 0 ? `about ${tokens(lane.estimated_tokens)}` : "No tokens"}`}</small></div>,
+                    <div key={`${lane.lane}:${lane.engine}:${index}:db`}><b className="cx-bt-wide">{cap === null ? "Not set" : tokens(cap)}</b><small className="cx-bt-wide">{cap === null ? "" : "within it"}</small><small className="cx-bt-narrow">{`Your budget: ${cap === null ? "Not set" : tokens(cap)}`}</small></div>,
+                  ];
+                })}
+              </div>
+            ) : null}
           </Dialog>
         ) : null}
       </div>
