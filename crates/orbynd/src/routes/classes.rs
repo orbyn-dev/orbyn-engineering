@@ -72,6 +72,8 @@ pub const ENFORCED: &[(&str, &str)] = &[
     ("POST", "/api/crew/backtest/{id}/stop"),
     ("POST", "/api/crew/capacity/settings"),
     ("POST", "/api/crew/capacity/tasks/{id}"),
+    ("POST", "/api/crew/oracle/settings"),
+    ("POST", "/api/crew/oracle/tasks/{id}/run"),
     ("POST", "/api/crew/approvals/second-engine/{id}/dismiss"),
     ("POST", "/api/crew/approvals/{id}/approve-once"),
     ("POST", "/api/crew/approvals/{id}/deny"),
@@ -541,6 +543,16 @@ pub const PERSON: &[(&str, &str, &str)] = &[
         "POST",
         "/api/crew/capacity/tasks/{id}",
         "Crew write behind local_only: a task's priority and whether Crew began it, which decides if a start can pause",
+    ),
+    (
+        "POST",
+        "/api/crew/oracle/settings",
+        "Crew write behind local_only: per-project independent oracle opt-in settings and merge gating",
+    ),
+    (
+        "POST",
+        "/api/crew/oracle/tasks/{id}/run",
+        "Crew write behind local_only: person-triggered read-only independent oracle run on a passed task",
     ),
     (
         "POST",

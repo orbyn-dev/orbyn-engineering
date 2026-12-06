@@ -90,6 +90,16 @@ pub const GUARDS: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/crew/oracle/settings",
+        "core crew_set_oracle_settings: Preview, per-project opt-in oracle settings (default Off), validated command/engine and rounds, audited in the same transaction; no agent tool; local only",
+    ),
+    (
+        "POST",
+        "/api/crew/oracle/tasks/{id}/run",
+        "core crew_run_oracle_for_task: Preview, read-only independent oracle run on a passed task's candidate commit in a scratch checkout, audited; no agent tool; local only",
+    ),
+    (
+        "POST",
         "/api/crew/review/{id}/consent",
         "core crew_review_consent: local only, person transport, exact pending request id with pinned head and round, once or wait, ten-minute expiry, atomic single consumption; no client actor or grant flag; no model tool",
     ),
@@ -518,6 +528,7 @@ pub fn routes(state: AppState) -> Router<AppState> {
         .merge(super::crew_capacity::writes())
         .merge(super::crew_escapes::writes())
         .merge(super::crew_lessons::writes())
+        .merge(super::crew_oracle::writes())
         .merge(super::crew_skill_proposals::writes())
         .merge(super::crew_tasks::writes())
         .route("/api/crew/tasks/{id}/rerun-checks", post(rerun_checks))
@@ -613,6 +624,7 @@ pub fn routes(state: AppState) -> Router<AppState> {
         .merge(super::crew_board::routes())
         .merge(super::crew_escapes::routes())
         .merge(super::crew_lessons::routes())
+        .merge(super::crew_oracle::reads())
         .merge(super::crew_skill_proposals::routes())
         .merge(super::crew_map::routes())
         .layer(from_fn_with_state(state, preview_gate))

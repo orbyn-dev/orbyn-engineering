@@ -307,7 +307,7 @@ impl Core {
             if self.store.crew_forge_merge(&entry.task_id)?.is_some() {
                 continue;
             }
-            if let Some(why) = self.merge_blocker(&entry, target)? {
+            if let Some(why) = self.merge_blocker(&entry, target, now)? {
                 if !self.merge_state(
                     &entry.task_id,
                     &["queued", "blocked"],

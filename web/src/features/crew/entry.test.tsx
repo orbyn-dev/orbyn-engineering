@@ -63,18 +63,17 @@ describe("Settings › Crew: the four entry rows (settings-crew, entry-crew-sett
     expect(window.location.hash).toBe("#/settings/crew/escapes");
   });
 
-  it("Independent oracle is Planned: its button is disabled and says why, and clicking sends nothing", async () => {
-    mock.reset("crew-escapes");
+  it("the Independent oracle row opens its live settings page and reads nothing on Settings › Crew", async () => {
+    mock.reset("crew-oracle");
     const user = userEvent.setup();
     render(<SettingsPage section="crew" onClose={() => undefined} />);
-    const row = await screen.findByRole("region", { name: /Independent oracle/ });
-    expect(within(row).getByText("Planned")).toBeInTheDocument();
+    const row = await screen.findByRole("region", { name: "Independent oracle" });
+    expect(within(row).queryByText("Planned")).toBeNull();
     const button = within(row).getByRole("button", { name: "Open Independent oracle" });
-    expect(button).toBeDisabled();
-    expect(button).toHaveAttribute("title", expect.stringContaining("Planned"));
-    expect(within(row).queryByText("Another engine · gate on")).toBeNull();
+    expect(button).toBeEnabled();
+    expect(reads("/api/crew/oracle")).toHaveLength(0);
     await user.click(button);
-    expect(window.location.hash).toBe("");
+    expect(window.location.hash).toBe("#/settings/crew/oracle");
   });
 
   it("Reviewer backtest says the live runner is not approved, draws no budget value, and opens its page", async () => {

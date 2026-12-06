@@ -27,6 +27,8 @@ const PAGES: [string, Scenario][] = [
   ["escapes/possible?repo=p-app", "crew-escapes"],
   ["escapes/settings", "crew-escapes"],
   ["escapes/detail?id=esc-1", "crew-escapes"],
+  ["oracle?repo=p-app", "crew-oracle"],
+  ["oracle/report?repo=p-app", "crew-oracle-report"],
   ["backtest", "crew-backtest"],
   ["backtest/estimate", "crew-backtest"],
   ["backtest/report?id=run-4n", "crew-backtest"],

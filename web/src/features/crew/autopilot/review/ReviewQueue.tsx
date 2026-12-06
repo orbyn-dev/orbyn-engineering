@@ -46,6 +46,7 @@ export function ReviewQueue({
   onOpen,
   onAnswer,
   onLooksGood,
+  onProposeCheck,
   answering,
   focusRequest,
 }: {
@@ -53,6 +54,7 @@ export function ReviewQueue({
   onOpen?(entry: QueueEntry, dialog?: OpenDialog): void;
   onAnswer?(entry: QueueEntry, dialog: OpenDialog): void;
   onLooksGood?(entry: QueueEntry): void | Promise<void>;
+  onProposeCheck?(entry: QueueEntry): void;
   answering?: boolean;
   focusRequest?: { id: string; seq: number } | null;
 }) {
@@ -100,7 +102,7 @@ export function ReviewQueue({
       <div className="crew-list" role="list" aria-label="Merges to review">
         {list.map((entry) => (
           <div role="listitem" key={entry.id}>
-            <ReviewCard entry={entry} onOpen={onOpen} onAnswer={onAnswer} onLooksGood={onLooksGood} answering={answering} />
+            <ReviewCard entry={entry} onOpen={onOpen} onAnswer={onAnswer} onLooksGood={onLooksGood} onProposeCheck={onProposeCheck} answering={answering} />
           </div>
         ))}
       </div>

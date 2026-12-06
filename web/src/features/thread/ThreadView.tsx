@@ -31,6 +31,7 @@ import { useUi } from "../../product/state/ui";
 import { engineById, useWorkspace } from "../../product/state/workspace";
 import { Button, IconButton, LinkButton } from "../../ui/controls";
 import { Empty, ErrorState, Loading, NarrowBack } from "../../product/ui/states";
+import { StarterPrompts } from "../../product/ui/StarterPrompts";
 import { openAttentionTerminal, PanelHost, TaskGateBar, TerminalAttention, TerminalBar, TerminalDrawerBody } from "../panels";
 import { threadRunState, useThreadBranch } from "../workspace";
 import { Composer } from "./composer/Composer";
@@ -293,12 +294,19 @@ function TerminalDrawer({
   );
 }
 
-function DraftHero({ project }: { project: Project | null }) {
+function DraftHero({
+  project,
+  onSuggestion,
+}: {
+  project: Project | null;
+  onSuggestion?: (text: string) => void;
+}) {
   return (
     <div className="hero">
       <h2 className="hero-title">
         What should we build in <strong>{project?.name ?? "this project"}</strong>?
       </h2>
+      {onSuggestion ? <StarterPrompts onSelect={onSuggestion} /> : null}
     </div>
   );
 }
@@ -351,6 +359,8 @@ export function ThreadView({ id }: { id: string }) {
   const maximized = useUi((state) => state.panelMaximized);
   const setMaximized = useUi((state) => state.setPanelMaximized);
   const [docked, setDocked] = useState(false);
+  const composerField = useRef<HTMLTextAreaElement>(null);
+  const hasDraft = useUi((state) => (state.drafts[id] ?? "").length > 0);
   const stream = useThreadLogs((state) => state.streams[id]?.status);
   const usage = useThreadLogs((state) => state.logs[id]?.usage);
   const hasContent = useThreadLogs(
@@ -451,6 +461,16 @@ export function ThreadView({ id }: { id: string }) {
     await composerSettled();
   };
 
+  const handleStarterPrompt = (text: string) => {
+    useUi.getState().setDraft(id, text);
+    composerField.current?.focus();
+  };
+  const showStarterPrompts =
+    hero &&
+    !hasDraft &&
+    thread.lifecycle?.relation !== "subagent" &&
+    !thread.lifecycle?.archived_at;
+
   return (
     <div className="thread-layout">
       <ProjectActionShortcuts threadId={id} />
@@ -512,7 +532,7 @@ export function ThreadView({ id }: { id: string }) {
           <div className="composer-lane">
             <div ref={mover} className="composer-group">
               <div className="composer-stack">
-                {hero ? <DraftHero project={project} /> : null}
+                {hero ? <DraftHero project={project} onSuggestion={showStarterPrompts ? handleStarterPrompt : undefined} /> : null}
                 <TerminalAttention threadId={id} onOpen={(target) => void openAttentionTerminal(target)} />
                 <div ref={anchor}>
                   {thread.lifecycle?.relation === "subagent" ? (
@@ -530,6 +550,7 @@ export function ThreadView({ id }: { id: string }) {
                       beforeSend={beforeSend}
                       onSendFailed={() => setDocked(false)}
                       showContext={hero}
+                      fieldRef={composerField}
                     />
                   )}
                 </div>

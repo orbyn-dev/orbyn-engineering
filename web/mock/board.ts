@@ -164,7 +164,35 @@ const fail = (status: number, code: string, message: string): MockResponse => ({
  * `crew-write-engine-cancelled` (502, the task is cancelled but its worker may still run), `crew-write-busy` (a re-run answers 409
  * task_busy); any other Crew scenario succeeds. A slow answer is made in a test, by holding the request.
  */
-function writeMock(scenario: string, path: string): MockResponse | null {
+function addedCheckBody(raw: unknown): Record<string, unknown> {
+  const input = raw !== null && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+  const kind = typeof input.kind === "string" ? input.kind : "command";
+  const proves = typeof input.proves === "string" && input.proves.trim() !== "" ? input.proves.trim() : "Saved check definition.";
+  const does_not_prove = typeof input.does_not_prove === "string" && input.does_not_prove.trim() !== "" ? input.does_not_prove.trim() : null;
+  const params = input.params !== null && typeof input.params === "object" && !Array.isArray(input.params) ? (input.params as Record<string, unknown>) : {};
+  const label =
+    typeof params.run === "string" && params.run.trim() !== ""
+      ? params.run.trim()
+      : typeof params.url === "string" && params.url.trim() !== ""
+        ? `${kind}: ${params.url.trim()}`
+        : typeof params.serve === "string" && params.serve.trim() !== ""
+          ? params.serve.trim()
+          : typeof params.name === "string" && params.name.trim() !== ""
+            ? `${kind}: ${params.name.trim()}`
+            : typeof input.kind === "string"
+              ? kind
+              : "pnpm test";
+  return {
+    id: "chk-mock-1",
+    kind,
+    proves,
+    does_not_prove,
+    label,
+    created_at: "2026-11-07T14:59:00Z",
+  };
+}
+
+function writeMock(scenario: string, path: string, body?: unknown): MockResponse | null {
   const found = WRITE.exec(path);
   if (!found) return null;
   const id = decodeURIComponent(found[1]!);
@@ -187,14 +215,7 @@ function writeMock(scenario: string, path: string): MockResponse | null {
   if (found[2] === "checks") {
     return {
       status: 200,
-      body: {
-        id: "chk-mock-1",
-        kind: "command",
-        proves: "Saved check definition.",
-        does_not_prove: null,
-        label: "pnpm test",
-        created_at: "2026-11-07T14:59:00Z",
-      },
+      body: addedCheckBody(body),
     };
   }
   if (found[2] === "prove-head") {
@@ -204,16 +225,8 @@ function writeMock(scenario: string, path: string): MockResponse | null {
   return { status: 200, body: { task: id, state: "passed", total: 4, ran: 3, passed: 2, refused: 1, skipped: 1, gate: "fail", refused_checks: ["check-2"] } };
 }
 
-/** The answer for a board read, or null when the route is not the board's (or Crew is off) and the other Crew mocks answer. */
-export function boardMock(scenario: string, method: string, path: string, query: URLSearchParams, dismissed: (id: string) => boolean = () => false): MockResponse | null {
-  if (!(scenario === "crew" || scenario.startsWith("crew-"))) return null;
-  if (method === "POST") return writeMock(scenario, path);
-  if (method !== "GET" || path !== "/api/crew/flow/board") return null;
-  const crew = query.get("crew");
-  if (!crew) return invalid("crew is required");
-  if (crew !== MOCK_CREW && crew !== MOCK_CREW_TWO) return { status: 404, body: { code: "not_found", message: "crew not found" } };
-  const all = scenario === "crew-board-empty" || crew === MOCK_CREW_TWO ? []
-    : scenario === "crew-board-many" ? many()
+function rowsForScenario(scenario: string): Row[] {
+  return scenario === "crew-board-many" ? many()
     : scenario === "crew-board-working" ? workingBoard()
     : scenario === "crew-board-needs-kinds" ? needsKinds()
     : scenario === "crew-board-stopped-reasons" ? stoppedReasons()
@@ -221,6 +234,23 @@ export function boardMock(scenario: string, method: string, path: string, query:
     : scenario.startsWith("crew-could-not-start") ? couldNotStart()
     : scenario.startsWith("crew-could-not-stop") ? couldNotStop()
     : sample();
+}
+
+/** Looks up one board card's run state in a Crew scenario, for Flow lane-add writes against board card ids. */
+export function boardCardState(scenario: string, id: string): string | null {
+  if (!(scenario === "crew" || scenario.startsWith("crew-")) || scenario === "crew-board-empty") return null;
+  return rowsForScenario(scenario).find((row) => row.id === id)?.state ?? null;
+}
+
+/** The answer for a board read, or null when the route is not the board's (or Crew is off) and the other Crew mocks answer. */
+export function boardMock(scenario: string, method: string, path: string, query: URLSearchParams, dismissed: (id: string) => boolean = () => false, requestBody?: unknown): MockResponse | null {
+  if (!(scenario === "crew" || scenario.startsWith("crew-"))) return null;
+  if (method === "POST") return writeMock(scenario, path, requestBody);
+  if (method !== "GET" || path !== "/api/crew/flow/board") return null;
+  const crew = query.get("crew");
+  if (!crew) return invalid("crew is required");
+  if (crew !== MOCK_CREW && crew !== MOCK_CREW_TWO) return { status: 404, body: { code: "not_found", message: "crew not found" } };
+  const all = scenario === "crew-board-empty" || crew === MOCK_CREW_TWO ? [] : rowsForScenario(scenario);
   // A dismissed could-not-start task leaves the Needs you column for the Stopped rail, still needing a person, as the service's board does.
   for (const row of all) if (row.column === "needs_you" && row.could_not_start && dismissed(row.id)) row.column = "stopped_cancelled";
   const engine = query.get("engine");

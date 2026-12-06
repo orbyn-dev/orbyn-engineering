@@ -1553,23 +1553,18 @@ shows a rate from 5 escapes and from 10 findings, and takes its outcomes from re
 The lane picker's backtest counts are information and never change what Auto picks. All values the design marks
 Proposed stay Proposed.
 
-**As built (slice 4m, the gate's rules, no store):** `crew/oracle/` is the independent oracle's pure part, and the only
-part built. A task gets a key when it changes code and has a check to write; a documentation-only task is skipped. The
-author is an engine the builder did not use: another vendor's where one is signed in, and otherwise another engine of
-the builder's own family (allowed, and the screen says so). A same-engine key, and a device with no second engine signed
-in, always waits for the person, never for a timer or an agent's answer. The author is given the brief and the contract
-facts; the code, the builder's notes and messages and its worktree are never given, and a strengthening round adds only
-the survivors and the lines each changed. The gate runs the project's own mutation tool (cargo-mutants for Rust,
-Stryker for TypeScript, mutmut for Python, nothing else yet), which Crew runs only where the project has it installed and
-never installs: no tool, a tool that is not installed, or a tool that made no mutant at all, is Not measured, never a
-pass and never a zero. A key that kills no mutant is not an oracle, so the task does not pass on it; a key that kills
-at least one can catch a break, which is all a passed gate claims, not that the change is right and not that the
-survivors are harmless. One mutant can be killed by several checks, so the per-check kills can pass the killed total,
-and a check that kills none is listed with 0. A tool that stops part-way has no result: what ran is never counted as a
-partial one. A failed gate goes back to its author with the survivors for two rounds (Proposed), then Crew asks the
-person and merges nothing; a new check is proved only by failing on a survivor and passing on the real code. Only a
-passed gate removes "Answer key not validated". Only a fake runs the gate (`ScriptedGate`): no mutation tool starts, no
-engine is called, and no store, route or screen reads any of this yet.
+**As built (slice 4m + #2745, migration 115, Preview):** `store/crew_oracle.rs`, `crew/oracle/api.rs`, `routes/crew_oracle.rs`,
+and `web/src/features/crew/oracle/live/` wire the opt-in per-project independent oracle layer end-to-end. Every project
+defaults to `Off` (`enabled = false`, `gate_enabled = false`). When opted in, a project selects either a distinct second engine
+(`second_engine`) or a mutation/property test runner (`mutation_runner`), and optionally enables merge gating (`gate_enabled`).
+The oracle runs read-only in a detached scratch checkout after author checks pass (`settle.rs`), recording surviving mutants,
+check kills, and verdicts in `crew_oracle_runs`. Missing tools or engines report neutral `"Oracle tool not installed"` with a
+setup hint (never an alarming error and never blocking silently). Merge gating (`oracle_merge_blocker` in `autopilot/merge/holds.rs`)
+blocks merge ONLY when the touched area's effective mode is `Full` or `On` with `gate_enabled` enabled and the latest run for the
+candidate commit failed, stopped, or has surviving mutants; areas on `Off` and report-only configurations never block merge.
+Settings › Crew's Independent oracle row opens `#/settings/crew/oracle` (`LiveOracleSettings`), with `#/settings/crew/oracle/report`
+(`LiveOracleReport`) showing surviving mutants and run verdicts. The three reads (`GET /api/crew/oracle`, `/report`, `/tasks/{id}`)
+are Local; the two writes (`POST /api/crew/oracle/settings`, `/tasks/{id}/run`) are Person-class behind `local_only` and `STATE_CHANGING`.
 
 **As built (slice 4l, store, migration 47):** `store/crew_capacity.rs` keeps a project's review-capacity settings
 (`crew_capacity_settings`: limit, default 8, and sampling, default off), a task's `priority` (default `medium`) and

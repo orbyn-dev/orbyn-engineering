@@ -339,7 +339,7 @@ impl Core {
         if let Some(why) = self.forge_review_precondition(entry, target).await? {
             return Ok(blocked(task, &why));
         }
-        if let Some(why) = self.merge_blocker(entry, target)? {
+        if let Some(why) = self.merge_blocker(entry, target, now)? {
             return Ok(blocked(task, &why));
         }
         let pinned = MergeTarget {
@@ -432,7 +432,7 @@ impl Core {
             ));
         }
         // Re-read holds and CI immediately before the final writer, after potentially long scratch checks.
-        if let Some(why) = self.merge_blocker(entry, target)? {
+        if let Some(why) = self.merge_blocker(entry, target, now)? {
             return Ok(blocked(task, &why));
         }
         if let Some(why) = self.merge_hold_now(entry, &pinned, now).await? {
