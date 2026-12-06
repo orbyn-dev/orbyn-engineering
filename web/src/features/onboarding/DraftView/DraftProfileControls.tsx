@@ -1,5 +1,5 @@
 import { Layers } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { EngineStatus, PermissionMode, Thread } from "../../../api/types";
 import { isUnmanaged } from "../../../product/engines/unmanaged";
 import { ConfirmDialog } from "../../../ui/Dialog";
@@ -66,14 +66,14 @@ export function useDraftProfile({
     ? draftOverride
     : { scope, modelEdited: false, accessEdited: false, profileId: undefined };
 
-  const isProfileStartable = (candidate: Profile | null): candidate is Profile => {
+  const isProfileStartable = useCallback((candidate: Profile | null): candidate is Profile => {
     if (!candidate || !usable(candidate)) return false;
     if (candidate.engine !== null) {
       const target = installed.find((entry) => entry.id === candidate.engine);
       return target !== undefined && !isUnmanaged(target);
     }
     return engine !== null && !unmanaged;
-  };
+  }, [installed, engine, unmanaged]);
   const defaultProfile = profileList?.default_profile_id
     ? (profileList.profiles.find((one) => one.id === profileList.default_profile_id) ?? null)
     : null;
@@ -97,16 +97,16 @@ export function useDraftProfile({
       setChoice({ engine: defaultProfile.engine, model: null, effort: null });
     }
   }, [
-    scope,
-    defaultProfile?.id,
-    defaultProfile?.engine,
-    defaultProfile?.permission_mode,
+    defaultProfile,
+    isProfileStartable,
+    chosenAccess,
+    setAccess,
+    setChoice,
     modelDefaults.loading,
     modelDefaults.error,
     modelDefaults.explicit,
     engine?.id,
     unmanaged,
-    installed.length,
     scoped.profileId,
     scoped.accessEdited,
     scoped.modelEdited,

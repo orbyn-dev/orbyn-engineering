@@ -184,7 +184,7 @@ export function useProfilePicker({
     } else if (local.synced || (serverApplication !== null && !sameApplication(serverApplication, local.baseline))) {
       applied.delete(thread.id);
     }
-  }, [thread.id, serverApplication?.profile_id, serverApplication?.applied_at, serverApplication?.revision]);
+  }, [thread.id, serverApplication]);
 
   const profiles = list?.profiles ?? [];
   const { application, edited } = resolveCurrent(thread);
