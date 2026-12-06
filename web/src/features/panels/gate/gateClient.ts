@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toFailure } from "../../../lib/useAsync";
-import type { ThreadGateApi, ThreadGateState } from "./gateTypes";
+import type { GateHistorySummary, ThreadGateApi, ThreadGateState } from "./gateTypes";
 
 /**
  * PROVISIONAL: there is no `/api/threads/{id}/gate` service route yet. The default client answers `null` and issues
@@ -8,6 +8,7 @@ import type { ThreadGateApi, ThreadGateState } from "./gateTypes";
  */
 const provisionalGateApi: ThreadGateApi = {
   read: async () => null,
+  readHistory: async () => null,
 };
 
 let current: ThreadGateApi = provisionalGateApi;
@@ -120,4 +121,36 @@ export function useThreadGate(threadId: string): {
     runAction,
     reload,
   };
+}
+
+/** Reads the standalone review gate history (`t-gate-log`); resets cleanly and aborts stale reads on unmount or changes. */
+export function useGateHistory(): {
+  history: GateHistorySummary | null;
+  reload(): void;
+} {
+  const seen = useGateVersion();
+  const [localTick, setLocalTick] = useState(0);
+  const [history, setHistory] = useState<GateHistorySummary | null>(null);
+
+  const reload = useCallback(() => setLocalTick((value) => value + 1), []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setHistory(null);
+    const readHistory = gateApi().readHistory;
+    if (!readHistory) {
+      return () => controller.abort();
+    }
+    void readHistory(controller.signal).then(
+      (next) => {
+        if (!controller.signal.aborted) setHistory(next);
+      },
+      () => {
+        if (!controller.signal.aborted) setHistory(null);
+      },
+    );
+    return () => controller.abort();
+  }, [seen, localTick]);
+
+  return { history, reload };
 }

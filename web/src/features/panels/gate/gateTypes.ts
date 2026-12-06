@@ -70,8 +70,39 @@ export type ThreadGateState =
       note?: string;
     };
 
+export type GateHistoryOutcome = "passed" | "blocked" | "overridden" | "error";
+
+export interface GateHistoryCounts {
+  reviews: number;
+  passed: number;
+  blocked: number;
+  overridden: number;
+}
+
+export interface GateHistoryEntry {
+  id: string;
+  title: string;
+  branch: string;
+  whenLabel: string;
+  outcome: GateHistoryOutcome;
+  exitCode?: number | null;
+  log?: string;
+  threadId?: string;
+}
+
+export interface GateHistorySummary {
+  periodLabel: string;
+  counts: GateHistoryCounts;
+  entries: readonly GateHistoryEntry[];
+  errorNotice?: {
+    message: string;
+    canOpenProviders?: boolean;
+  };
+}
+
 export interface ThreadGateApi {
   read(threadId: string, signal?: AbortSignal): Promise<ThreadGateState | null>;
+  readHistory?(signal?: AbortSignal): Promise<GateHistorySummary | null>;
   cancel?(threadId: string): Promise<void>;
   retry?(threadId: string): Promise<void>;
   commit?(threadId: string): Promise<void>;

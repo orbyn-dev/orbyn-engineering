@@ -267,3 +267,223 @@
   gap: 6px;
   margin-left: auto;
 }
+.gate-panel-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding-top: 4px;
+  border-top: 1px solid var(--color-divider);
+}
+
+/* Standalone Review gate history (Pass 551: t-gate-log). */
+.gate-hist-page {
+  width: 100%;
+  min-width: 0;
+  padding: calc(var(--titlebar-h) + 12px) 28px 40px;
+  container-type: inline-size;
+}
+.gate-hist-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.gate-hist-title {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.gate-hist-period {
+  color: var(--color-muted);
+  font-size: var(--text-meta);
+}
+.gate-hist-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border: 1px solid var(--color-dangerBorder);
+  border-radius: var(--radius-md);
+  background: var(--color-dangerSoft);
+  color: var(--color-danger);
+  font-size: var(--text-small);
+}
+.gate-hist-banner > svg {
+  flex: none;
+}
+.gate-hist-banner-msg {
+  flex: 1;
+  min-width: 0;
+  color: var(--color-text);
+}
+.gate-hist-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+.gate-hist-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-chip);
+}
+.gate-hist-stat-label {
+  color: var(--color-muted);
+  font-size: var(--text-meta);
+}
+.gate-hist-stat-value {
+  color: var(--color-text);
+  font-size: var(--text-heading);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.gate-hist-table {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-background);
+  overflow: hidden;
+}
+.gate-hist-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.8fr) minmax(0, 1.1fr) auto auto auto;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--color-divider);
+}
+.gate-hist-row:first-child {
+  border-top: 0;
+}
+.gate-hist-row-head {
+  background: var(--color-sunken);
+  color: var(--color-muted);
+  font-size: var(--text-meta);
+  font-weight: 500;
+}
+.gate-hist-cell {
+  min-width: 0;
+}
+.gate-hist-run {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.gate-hist-thread-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--hit);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-text);
+  font: inherit;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+.gate-hist-thread-link:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.gate-hist-entry-title {
+  color: var(--color-text);
+  font-weight: 500;
+}
+.gate-hist-branch {
+  display: inline-block;
+  max-width: 100%;
+  color: var(--color-textSoft);
+  font-family: var(--font-mono);
+  font-size: var(--text-meta);
+  overflow-wrap: anywhere;
+}
+.gate-hist-when {
+  color: var(--color-muted);
+  font-size: var(--text-meta);
+  white-space: nowrap;
+}
+.gate-hist-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-pill);
+  background: var(--color-chip);
+  color: var(--color-textSoft);
+  font-size: var(--text-meta);
+  font-weight: 500;
+  white-space: nowrap;
+}
+.gate-hist-pill[data-outcome="passed"] {
+  border-color: var(--color-border);
+  background: var(--color-greenSoft);
+  color: var(--color-green);
+}
+.gate-hist-pill[data-outcome="blocked"] {
+  border-color: var(--color-dangerBorder);
+  background: var(--color-dangerSoft);
+  color: var(--color-danger);
+}
+.gate-hist-pill[data-outcome="overridden"] {
+  border-color: var(--color-warnBorder);
+  background: var(--color-warnSoft);
+  color: var(--color-warnText);
+}
+.gate-hist-pill[data-outcome="error"] {
+  border-color: var(--color-dangerBorder);
+  background: var(--color-dangerSoft);
+  color: var(--color-danger);
+}
+.gate-hist-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+.gate-hist-log-panel {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.gate-hist-log-bar {
+  display: flex;
+  justify-content: flex-end;
+}
+@container (max-width: 640px) {
+  .gate-hist-banner {
+    flex-wrap: wrap;
+  }
+  .gate-hist-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .gate-hist-row-head {
+    display: none;
+  }
+  .gate-hist-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+    padding: 12px 14px;
+  }
+  .gate-hist-actions {
+    justify-content: flex-start;
+  }
+}
+@media (max-width: 640px) {
+  .gate-hist-page {
+    padding: calc(var(--titlebar-h) + 12px) 16px 36px;
+  }
+}
+@media (max-width: 599px) {
+  .gate-hist-page {
+    padding: 8px 16px 32px;
+  }
+}

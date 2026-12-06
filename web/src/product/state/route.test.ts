@@ -6,6 +6,8 @@ describe("routes", () => {
   it.each<Route>([
     { name: "home" },
     { name: "tasks" },
+    { name: "memory" },
+    { name: "gate" },
     { name: "welcome" },
     { name: "crew", tab: "flow", task: `sha256:${"a".repeat(64)}` },
     { name: "crew", tab: "flow", task: "task_1-a.b" },
@@ -229,6 +231,8 @@ describe("routes", () => {
   it("reads an address that names no screen as not found, and unknown sections as none", () => {
     expect(parseRoute("#/nowhere")).toEqual({ name: "not-found", path: "nowhere" });
     expect(parseRoute("#/settings/nope")).toEqual({ name: "settings", section: null, unknown: "nope" });
+    expect(routeHref({ name: "gate" })).toBe("#/gate");
+    expect(parseRoute("#/gate")).toEqual({ name: "gate" });
   });
 });
 
