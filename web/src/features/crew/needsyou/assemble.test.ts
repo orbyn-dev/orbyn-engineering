@@ -25,7 +25,7 @@ const wire = (over: Partial<AutopilotLogRow>): AutopilotLogRow => ({ id: 1, task
 
 const crew = { id: "bg", name: "Fix failing CI", reviews_waiting: 1 } as BackgroundCrew;
 const bgRun = (over: Partial<BackgroundRun> = {}): BackgroundRun => ({
-  id: "r1", crew_id: "bg", state: "needs_review", turns_spent: 1, minutes_spent: 1, budget: { turns: 1, minutes: 1 }, review_waiting: true, review_reason: "Budget reached", started_at: "2026-11-07T13:00:00Z", updated_at: "2026-11-07T14:00:00Z", ...over,
+  id: "r1", crew_id: "bg", state: "needs_review", turns_spent: 1, minutes_spent: 1, budget: { turns: 1, minutes: 1 }, review_waiting: true, daily_budget_reached: false, review_reason: "Budget reached", started_at: "2026-11-07T13:00:00Z", updated_at: "2026-11-07T14:00:00Z", ...over,
 });
 
 const limits = { inARow: 3, inARun: 20 };

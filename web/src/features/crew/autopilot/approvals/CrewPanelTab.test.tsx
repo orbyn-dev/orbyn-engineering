@@ -89,4 +89,17 @@ describe("the Crew tab body", () => {
     expect(window.location.hash).toBe("#/crew/background");
     expect(crewWrites()).toEqual([]);
   });
+
+  it("shows Daily budget reached as a muted chip with next window in the narrow panel without an error alert", async () => {
+    mock.reset("crew-background-daily-budget");
+    render(<CrewPanelTab />);
+    const list = await screen.findByRole("list", { name: "Background crews" });
+    const card = within(list).getByText("Nightly flaky scan").closest("button")!;
+    const chip = within(card).getByText("Daily budget reached", { selector: ".ap-chip" });
+    expect(chip).toHaveClass("ap-chip-dim");
+    expect(chip).not.toHaveClass("ap-chip-am");
+    expect(card).toHaveTextContent(/Next window \w{3} \d{1,2} \w{3}, \d\d:\d\d/);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(document.querySelector(".ap-error")).toBeNull();
+  });
 });

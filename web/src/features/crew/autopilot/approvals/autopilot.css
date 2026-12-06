@@ -99,10 +99,10 @@
 .ap-legend { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; color: var(--color-muted); }
 
 /* cards for the 320 px panel */
-.ap-cards { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
-.ap-card { display: flex; flex-direction: column; gap: 3px; width: 100%; padding: 9px 11px; border: 0; border-radius: 10px; background: var(--color-chip); font: inherit; color: var(--color-textSoft); text-align: left; cursor: pointer; }
-.ap-card b { font-weight: 500; color: var(--color-text); }
-.ap-card-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ap-cards { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.ap-card { display: flex; flex-direction: column; gap: 3px; width: 100%; min-width: 0; padding: 9px 11px; border: 0; border-radius: 10px; background: var(--color-chip); font: inherit; color: var(--color-textSoft); text-align: left; cursor: pointer; }
+.ap-card b { font-weight: 500; color: var(--color-text); min-width: 0; overflow-wrap: anywhere; }
+.ap-card-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; min-width: 0; }
 
 /* drawer */
 .ap-drawer { position: absolute; top: 0; right: 0; bottom: 0; width: 360px; z-index: 2; border-left: 1px solid var(--color-border); background: var(--color-background); box-shadow: -14px 0 32px var(--color-shadow); display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
@@ -394,4 +394,17 @@ h4.ap-sub { margin: 0; }
 .ap-watch-output pre { margin: 0; overflow-x: auto; font-family: var(--font-mono, ui-monospace, monospace); font-size: 12px; line-height: 1.5; color: var(--color-text); }
 .ap-watch-changes .ap-bg-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr) 60px minmax(0, 1.7fr); }
 .ap-watch-changes .ap-mono { font-family: var(--font-mono, ui-monospace, monospace); }
+
+@media (max-width: 639px) {
+  .ap-bg-row,
+  .ap-bg-crews .ap-bg-row,
+  .ap-bg-crews:not(.ap-bg-solo) .ap-bg-row,
+  .ap-trig .ap-bg-row,
+  .ap-pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ap-bg-row {
+    gap: 4px;
+  }
+}
 

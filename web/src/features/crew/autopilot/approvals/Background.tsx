@@ -18,6 +18,7 @@ import { MODE_COPY, TEMPLATES, TRIGGERS } from "./copy";
 import type { Mode, TemplateId, TriggerId } from "./model";
 import { Chip } from "./parts";
 import { useBackground } from "./useBackground";
+import { whenLong } from "./when";
 
 const templateName = (id: TemplateId) => TEMPLATES.find((one) => one.id === id)?.short ?? id;
 /** A crew's state as the design draws it: Needs review, Running, Idle, and a stopped crew with its reason. */
@@ -47,9 +48,22 @@ function CrewRows({ crews, onToggle, onOpenWatch, busy }: { crews: BackgroundCre
             )}
           </span>
           <span role="cell" className="ap-clip">{crew.startsWhen}</span>
-          <span role="cell" className="ap-clip">{crew.lastRun ?? "Never run"}</span>
+          <span role="cell" className="ap-clip">
+            {crew.lastRun ?? "Never run"}
+            {crew.dailyBudgetReached && crew.nextWindowAt && !crew.lastRun?.includes("next window") ? (
+              <small className="ap-muted">Next window {whenLong(crew.nextWindowAt)}</small>
+            ) : null}
+          </span>
           <span role="cell">
-            {crew.watch ? <Chip tone={crew.watch.chip.tone}>{crew.watch.chip.text}</Chip> : crew.status ? <Chip tone={statusTone(crew.status)}>{crew.status}</Chip> : null}
+            {crew.watch ? (
+              <span className="ap-chips">
+                <Chip tone={crew.watch.chip.tone}>{crew.watch.chip.text}</Chip>
+                {crew.watch.flaky ? <Chip tone="am">Flaky</Chip> : null}
+                {crew.dailyBudgetReached ? <Chip tone="dim">Daily budget reached</Chip> : null}
+              </span>
+            ) : crew.status ? (
+              <Chip tone={statusTone(crew.status)}>{crew.status}</Chip>
+            ) : null}
           </span>
           <span role="cell">
             {/* aria-disabled, not disabled: the switch keeps focus while its write is in flight. */}
@@ -71,8 +85,15 @@ export function BackgroundCards({ crews, onOpen }: { crews: BackgroundCrew[]; on
       {crews.map((crew) => (
         <li key={crew.id}>
           <button type="button" className="ap-card" onClick={() => onOpen?.(crew)}>
-            <span className="ap-card-top"><b>{crew.name}</b><Chip tone={crew.status ? statusTone(crew.status) : "plain"}>{crew.status ?? (crew.enabled ? "On" : "Off")}</Chip></span>
+            <span className="ap-card-top">
+              <b>{crew.name}</b>
+              <span className="ap-chips">
+                <Chip tone={crew.status ? statusTone(crew.status) : "plain"}>{crew.status ?? (crew.enabled ? "On" : "Off")}</Chip>
+                {crew.watch?.flaky ? <Chip tone="am">Flaky</Chip> : null}
+              </span>
+            </span>
             <small>{crew.startsWhen}</small>
+            {crew.dailyBudgetReached && crew.nextWindowAt ? <small>Next window {whenLong(crew.nextWindowAt)}</small> : null}
           </button>
         </li>
       ))}
@@ -303,6 +324,7 @@ function Background({ project, repo }: { project: string; repo: string }) {
           onToggle={toggle}
           onOpenNeeds={() => navigate({ name: "crew", tab: "inbox" })}
           onOpenRun={openRunId ? () => setOpenRun(openRunId) : undefined}
+          taskId={startedRun?.task_id ?? null}
         />
       </>
     );

@@ -1,6 +1,6 @@
 import { Banner } from "./Banner";
 import { CrewFrame } from "./CrewFrame";
-import { Act, Box, Mark, Status, type StatusTone } from "./Parts";
+import { Act, Box, Mark, Status, Tag, type StatusTone } from "./Parts";
 import type { CommitState, WatchData } from "./model";
 
 const COMMIT: Record<CommitState, { tone: StatusTone; label: string }> = {
@@ -21,6 +21,7 @@ export function WatchOnMain({ data }: { data: WatchData }) {
           {data.strip.heading && data.strip.text ? " " : null}
           {data.strip.text}
         </span>
+        {data.flaky ? <Tag tone="am">Flaky</Tag> : null}
         {data.strip.actions.length ? (
           <span className="crew-bn-acts">
             {data.strip.actions.map((action) => (
@@ -47,6 +48,7 @@ export function WatchOnMain({ data }: { data: WatchData }) {
                       <b>{row.title}</b>
                       <small>{row.merged}</small>
                     </div>
+                    {row.flaky ? <Tag tone="am">Flaky</Tag> : null}
                     <Status tone={state.tone} working={row.state === "testing"}>
                       {state.label}
                     </Status>

@@ -2,7 +2,7 @@
 //! cannot be hidden, hides only the wait it saw, and the flag off hides the read. The tests seed the stored shapes the rules
 //! read, so no test depends on a real engine.
 
-use orbyn_contracts::{NeedsYouItem, NeedsYouKind, NeedsYouRef};
+use orbyn_contracts::{BackgroundCrewCreate, NeedsYouItem, NeedsYouKind, NeedsYouRef};
 use serde_json::json;
 
 use super::harness::{Turn, World, brief, give_back_worker_run, key, take_worker_run, world};
@@ -1107,4 +1107,61 @@ async fn live_low_disk_pause_appears_with_structured_fields_and_clears_when_spac
     crate::host::disk::set_free_for_test(&repo, Some(20 * GIB));
     assert!(items(&w).iter().all(|one| one.id != item.id));
     crate::host::disk::set_free_for_test(&repo, None);
+}
+
+#[tokio::test]
+async fn oscillating_watch_checks_keep_at_most_one_needs_you_row() {
+    let w = crew(arc(|_, _| Turn::Hang)).await;
+    let project_id = w.core.store.thread(&w.lead).unwrap().project_id;
+    let body: BackgroundCrewCreate = serde_json::from_value(json!({
+        "project_id": project_id,
+        "name": "Oscillating watch",
+        "template": "fix_failing_ci",
+        "trigger": { "kind": "watch", "command": "git diff --exit-code", "every_hours": 1, "on_failing": "needs_you" },
+        "budget": { "turns": 10, "minutes": 30 },
+        "daily": { "runs": 100, "turns": 1000 },
+        "utc_offset_minutes": 600,
+    }))
+    .unwrap();
+    let created = w.core.background_create(&body).await.unwrap();
+    w.core.background_set_enabled(&created.id, true).unwrap();
+    let row = w.core.store.background_crew(&created.id).unwrap().unwrap();
+
+    let ran = |pass: bool| crate::crew::watch::WatchCheck {
+        found: crate::crew::watch::WatchFound::Ran {
+            pass,
+            exit_code: Some(if pass { 0 } else { 1 }),
+        },
+        tail: None,
+    };
+
+    // Baseline pass -> fail -> pass -> fail -> pass -> fail: never creates duplicate Needs you rows.
+    for (step, pass) in [true, false, true, false, true, false]
+        .into_iter()
+        .enumerate()
+    {
+        let at = 1_800_000_000 + i64::try_from(step).unwrap() * 3600;
+        w.core
+            .record_watch_check(&row, &format!("watch:{at}"), ran(pass), at)
+            .await
+            .unwrap();
+        let watch_items: Vec<_> = items(&w)
+            .into_iter()
+            .filter(|item| item.crew_id.as_deref() == Some(created.id.as_str()))
+            .collect();
+        if pass {
+            assert!(
+                watch_items.is_empty(),
+                "pass resolves the row: {watch_items:?}"
+            );
+        } else {
+            assert_eq!(
+                watch_items.len(),
+                1,
+                "at most one Needs you row per oscillating watch: {watch_items:?}"
+            );
+            assert_eq!(watch_items[0].kind, NeedsYouKind::WatchFailing);
+        }
+    }
+    assert!(w.core.background_watch(&created.id).unwrap().flaky);
 }

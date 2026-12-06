@@ -1,7 +1,9 @@
 import { ChevronLeft } from "lucide-react";
 import { useEffect } from "react";
 import { ApiFailure } from "../../../../api/client";
+import { isCrewTaskId, routeHref } from "../../../../product/state/route";
 import { ErrorState, Loading } from "../../../../product/ui/states";
+import { LinkButton } from "../../../../ui/controls";
 import { runDetailView } from "./backgroundModel";
 import { Chip, Facts } from "./parts";
 import { useBackgroundRun } from "./useBackground";
@@ -45,6 +47,8 @@ export function RunPanel({ runId, onBack }: RunPanelProps) {
   }
   const detail = read.data;
   const view = runDetailView(detail);
+  const taskId = detail.task_id ?? detail.run.task_id ?? null;
+  const flowHref = taskId && isCrewTaskId(taskId) ? routeHref({ name: "crew", tab: "flow", task: taskId }) : null;
   return (
     <section className="ap-page ap-watch" aria-label={detail.name + " run"}>
       <header className="ap-set-head ap-watch-head">
@@ -55,6 +59,7 @@ export function RunPanel({ runId, onBack }: RunPanelProps) {
         <b>{detail.name}</b>
         <Chip tone="plain">Preview</Chip>
         <span className="ap-spacer" />
+        {flowHref ? <LinkButton small href={flowHref}>Open in Flow</LinkButton> : null}
         <Chip tone={view.chip.tone}>{view.chip.text}</Chip>
       </header>
       <div className="ap-box ap-watch-facts">

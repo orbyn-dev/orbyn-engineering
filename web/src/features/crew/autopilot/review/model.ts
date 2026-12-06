@@ -55,6 +55,8 @@ export interface QueueEntry {
   footer: string;
   /** Present on an overdue item: the tag before the footer. */
   overdueTag?: string;
+  /** Whether the watch on main saw a non-reproducing (flaky) failure for this merge. */
+  flaky?: boolean;
   /** More than one Low merge reviewed together. */
   batchSize?: number;
   /** Present on a live reverted merge: what the service's read says about its revert. The frames' samples carry none. */
@@ -157,6 +159,7 @@ export interface CommitRow {
   title: string;
   merged: string;
   state: CommitState;
+  flaky?: boolean;
 }
 
 export interface WatchEvidence {
@@ -176,6 +179,7 @@ export interface WatchAction {
 
 export interface WatchData {
   health: string;
+  flaky?: boolean;
   strip: { tone: "bad" | "ok"; heading?: string; text: string; actions: WatchAction[] };
   ask?: { heading: string; text: string; actions: WatchAction[] };
   list?: { heading: string; summary: string; rows: CommitRow[] };

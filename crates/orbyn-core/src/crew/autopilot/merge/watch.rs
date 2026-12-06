@@ -391,14 +391,18 @@ impl Core {
                 culprit,
                 dependents,
                 failing_check,
+                flaky,
             } => {
                 if let Some(task) = &culprit {
                     self.store.set_merge_watch(task, "broken")?;
                     self.store.set_merge_needs_person(task, Some(&why))?;
-                    let body = with_failing_check(
+                    let mut body = with_failing_check(
                         json!({ "why": why, "dependents": dependents, "asks": true }),
                         failing_check.as_ref(),
                     );
+                    if flaky {
+                        body["flaky"] = json!(true);
+                    }
                     self.merge_event(task, "main_broken", &body);
                     self.merge_event(
                         task,
@@ -521,11 +525,13 @@ impl Core {
         let unsure = |why: &str,
                       culprit: Option<String>,
                       dependents: Vec<String>,
-                      failing_check: Option<FailedRun>| Found::Unsure {
+                      failing_check: Option<FailedRun>,
+                      flaky: bool| Found::Unsure {
             why: why.to_owned(),
             culprit,
             dependents,
             failing_check,
+            flaky,
         };
         bisect.begin("checking_boundary");
         if self
@@ -538,6 +544,7 @@ impl Core {
                 None,
                 Vec::new(),
                 tip_failed,
+                false,
             ));
         }
         let commits = gitops::first_parents(repo, boundary, tip).await?;
@@ -547,6 +554,7 @@ impl Core {
                 None,
                 Vec::new(),
                 tip_failed,
+                false,
             ));
         }
         bisect.steps_from(commits.len());
@@ -580,6 +588,7 @@ impl Core {
                     None,
                     Vec::new(),
                     tip_failed,
+                    false,
                 ));
             }
             Some(merge) => merge,
@@ -589,6 +598,7 @@ impl Core {
                     None,
                     Vec::new(),
                     tip_failed,
+                    false,
                 ));
             }
         };
@@ -624,6 +634,7 @@ impl Core {
                 Some(record.task_id.clone()),
                 later,
                 culprit_failed.or(tip_failed),
+                true,
             ));
         }
         Ok(Found::Certain {
@@ -654,6 +665,7 @@ pub(super) enum Found {
         culprit: Option<String>,
         dependents: Vec<String>,
         failing_check: Option<FailedRun>,
+        flaky: bool,
     },
     Certain {
         record: Box<MergeRecord>,

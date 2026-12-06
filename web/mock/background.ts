@@ -16,11 +16,11 @@ import type { MockResponse } from "./api.ts";
 
 const budget = { turns: 40, minutes: 60 };
 const daily = { runs: 2, turns: 80 };
-const crew = (id: string, name: string, template: BackgroundCrew["template"], trigger: BackgroundCrew["trigger"], enabled: boolean, state: BackgroundCrew["state"], reviews: number): BackgroundCrew => ({
-  id, project_id: "p-app", name, template, trigger, budget, daily, enabled, state, reviews_waiting: reviews, created_at: "2026-11-01T10:00:00Z", updated_at: "2026-11-07T14:00:00Z",
+const crew = (id: string, name: string, template: BackgroundCrew["template"], trigger: BackgroundCrew["trigger"], enabled: boolean, state: BackgroundCrew["state"], reviews: number, extra: Partial<BackgroundCrew> = {}): BackgroundCrew => ({
+  id, project_id: "p-app", name, template, trigger, budget, daily, enabled, state, reviews_waiting: reviews, daily_budget_reached: false, created_at: "2026-11-01T10:00:00Z", updated_at: "2026-11-07T14:00:00Z", ...extra,
 });
 const run = (id: string, crewId: string, state: BackgroundRun["state"], started: string, ended: string | null, extra: Partial<BackgroundRun> = {}): BackgroundRun => ({
-  id, crew_id: crewId, state, turns_spent: 12, minutes_spent: 6, budget, review_waiting: state === "needs_review", started_at: started, updated_at: ended ?? started, ended_at: ended, ...extra,
+  id, crew_id: crewId, state, turns_spent: 12, minutes_spent: 6, budget, review_waiting: state === "needs_review", daily_budget_reached: false, started_at: started, updated_at: ended ?? started, ended_at: ended, ...extra,
 });
 
 /** A watch crew: the trigger carries its command, its schedule and what a failing result does. */
@@ -29,7 +29,7 @@ const watch = (id: string, name: string, command: string, every: number, onFaili
 
 /** A watch's last check; the unread fields stay absent as the contract's optional ones do. */
 const status = (crew_id: string, state: BackgroundWatchStatus["state"], over: Partial<BackgroundWatchStatus> = {}): BackgroundWatchStatus => ({
-  crew_id, state, baseline_done: true, error_streak: 0, ...over,
+  crew_id, state, baseline_done: true, error_streak: 0, flaky: false, ...over,
 });
 /** A refused template start's fixed sentence, code by code, as core's `refusal_sentence` words it (docs/crew.md). */
 const REFUSAL_SENTENCE: Record<string, string> = {
@@ -281,17 +281,72 @@ function seedFor(scenario: string): Seed {
       },
     };
   }
+  if (scenario === "crew-background-daily-budget") {
+    const nextWindow = "2026-11-08T00:00:00+10:00";
+    return {
+      crews: [
+        crew("bg-sched", "Nightly flaky scan", "flaky_test", { kind: "schedule", every_hours: 1 }, true, "idle", 0, {
+          daily_budget_reached: true,
+          next_window_at: nextWindow,
+        }),
+        crew("bg-ci", "Fix failing CI", "fix_failing_ci", { kind: "ci_failure", branch: "main" }, true, "stopped", 1),
+      ],
+      runs: [
+        run("r-sched-daily", "bg-sched", "stopped", T + "16:00:00Z", T + "16:00:00Z", {
+          reason_code: "daily_budget",
+          review_reason: `daily budget spent: alpha. It resets at ${nextWindow}.`,
+          turns_spent: 0,
+          minutes_spent: 0,
+          review_waiting: false,
+          daily_budget_reached: true,
+          next_window_at: nextWindow,
+        }),
+        run("r-ci-budget", "bg-ci", "stopped", T + "15:00:00Z", T + "15:30:00Z", {
+          stop_reason: "budget",
+          turns_spent: 40,
+          minutes_spent: 30,
+          review_waiting: true,
+          daily_budget_reached: false,
+        }),
+      ],
+      watches: {},
+    };
+  }
+  if (scenario === "crew-background-watch-flaky") {
+    return {
+      crews: [watch("bg-watch-redirect", "Redirect tests", "npm test web/nav/redirect", 1, "needs_you", true)],
+      runs: [],
+      watches: {
+        "bg-watch-redirect": {
+          status: status("bg-watch-redirect", "failing", { last_checked_at: T + "14:02:00Z", last_exit_code: 1, tail: FAILING_TAIL, flaky: true }),
+          changes: [raisedAt1402, recoveredYesterday, raisedThursday, baseline],
+        },
+      },
+    };
+  }
   // The same watch whose newest change started a template run, but its runs read holds none: no "Open the run".
-  if (scenario === "crew-background-watch-template-no-run") return { ...seedFor("crew-background-watch-template"), runs: [] };
+  if (scenario === "crew-background-watch-template-no-run") {
+    const seed = seedFor("crew-background-watch-template");
+    return {
+      ...seed,
+      runs: [],
+      watches: {
+        "bg-watch-main": {
+          ...seed.watches["bg-watch-main"]!,
+          changes: seed.watches["bg-watch-main"]!.changes.map(({ run_id: _r, task_id: _t, ...rest }) => rest),
+        },
+      },
+    };
+  }
   if (scenario === "crew-background-watch-template") {
     return {
       crews: [watch("bg-watch-main", "Main build", "npm run build", 1, "template", true)],
-      runs: [run("r-main-1", "bg-watch-main", "running", T + "14:02:00Z", null, { turns_spent: 3, minutes_spent: 3 })],
+      runs: [run("r-main-1", "bg-watch-main", "running", T + "14:02:00Z", null, { turns_spent: 3, minutes_spent: 3, task_id: "task-main-1" })],
       watches: {
         "bg-watch-main": {
           status: status("bg-watch-main", "failing", { last_checked_at: T + "14:02:00Z", last_exit_code: 1 }),
           // The Fri 6 Nov needs_you row is the template start that could not run: watch-failing-template draws its sentence.
-          changes: [change(4, "failing", "started_template", T + "14:02:00Z", 1), recoveredYesterday, change(2, "failing", "needs_you", "2026-11-06T09:02:00Z", 1, null, "no_engine"), baseline],
+          changes: [{ ...change(4, "failing", "started_template", T + "14:02:00Z", 1), run_id: "r-main-1", task_id: "task-main-1" }, recoveredYesterday, change(2, "failing", "needs_you", "2026-11-06T09:02:00Z", 1, null, "no_engine"), baseline],
         },
       },
     };
@@ -365,7 +420,7 @@ function refusal(body: BackgroundCrewCreate, watches: number): MockResponse | nu
 }
 
 /** A watch that has never checked reads as `not_checked`: the state the service answers before the first baseline. */
-const blankWatch = (id: string): BackgroundWatchStatus => ({ crew_id: id, state: "not_checked", baseline_done: false, error_streak: 0 });
+const blankWatch = (id: string): BackgroundWatchStatus => ({ crew_id: id, state: "not_checked", baseline_done: false, error_streak: 0, flaky: false });
 
 export function createBackgroundMock() {
   let state = seedFor("crew-background-empty");

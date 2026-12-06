@@ -644,6 +644,8 @@ pub struct AutopilotWatchRow {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub reverted_reason: Option<String>,
+    #[serde(default)]
+    pub flaky: bool,
     #[ts(type = "number")]
     pub merged_unix: i64,
 }

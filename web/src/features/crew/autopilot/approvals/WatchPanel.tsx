@@ -1,5 +1,6 @@
 import { ChevronLeft } from "lucide-react";
-import { Button } from "../../../../ui/controls";
+import { isCrewTaskId, routeHref } from "../../../../product/state/route";
+import { Button, LinkButton } from "../../../../ui/controls";
 import type { BackgroundCrew as WireCrew } from "../../../../generated/BackgroundCrew";
 import type { WatchReadRow } from "./backgroundModel";
 import { Chip, Facts } from "./parts";
@@ -55,11 +56,15 @@ export interface WatchPanelProps {
   onOpenNeeds?(): void;
   /** Opens the run the newest started-template change row names, or the newest run the watch's own runs read holds for a row written before the id was kept. */
   onOpenRun?(): void;
+  /** Fallback Flow task id from the started run when the change row carries none. */
+  taskId?: string | null;
 }
 
-export function WatchPanel({ crew, watch, repo, busy, onBack, onToggle, onOpenNeeds, onOpenRun }: WatchPanelProps) {
+export function WatchPanel({ crew, watch, repo, busy, onBack, onToggle, onOpenNeeds, onOpenRun, taskId }: WatchPanelProps) {
   const view = watchView(crew, watch.status, watch.changes, new Date(), repo);
   const changed = view.chip.tone === "am" || view.chip.tone === "no";
+  const flowTaskId = view.banner.taskId ?? taskId ?? null;
+  const flowHref = flowTaskId && isCrewTaskId(flowTaskId) ? routeHref({ name: "crew", tab: "flow", task: flowTaskId }) : null;
   return (
     <section className="ap-page ap-watch" aria-label={crew.name + " watch"}>
       <header className="ap-set-head ap-watch-head">
@@ -71,6 +76,7 @@ export function WatchPanel({ crew, watch, repo, busy, onBack, onToggle, onOpenNe
         <Chip tone="plain">Watch</Chip>
         <Chip tone="plain">Preview</Chip>
         <Chip tone={view.chip.tone}>{view.chip.text}</Chip>
+        {view.flaky ? <Chip tone="am">Flaky</Chip> : null}
         <span className="ap-spacer" />
         <Chip tone={crew.enabled ? "ok" : "dim"}>{crew.enabled ? "On" : "Off"}</Chip>
         <Button small tone="quiet" disabled={!onToggle} busy={busy} aria-busy={busy || undefined} onClick={() => onToggle?.(crew, !crew.enabled)}>
@@ -82,7 +88,12 @@ export function WatchPanel({ crew, watch, repo, busy, onBack, onToggle, onOpenNe
         <p>{view.banner.text}</p>
         {view.banner.action === "needs_you" ? <Button small disabled={!onOpenNeeds} onClick={onOpenNeeds}>Open in Needs you</Button> : null}
         {/* Drawn only when the read holds the run it opens: a button with no run would say what it does not do (#1354). */}
-        {view.banner.action === "run" && onOpenRun ? <Button small onClick={onOpenRun}>Open the run</Button> : null}
+        {view.banner.action === "run" && (onOpenRun || flowHref) ? (
+          <div className="ap-acts">
+            {onOpenRun ? <Button small onClick={onOpenRun}>Open the run</Button> : null}
+            {flowHref ? <LinkButton small href={flowHref}>Open in Flow</LinkButton> : null}
+          </div>
+        ) : null}
       </div>
       <div className="ap-box ap-watch-facts">
         <Facts rows={view.facts} />

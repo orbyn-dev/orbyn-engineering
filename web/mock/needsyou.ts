@@ -125,7 +125,7 @@ const laterMerges = (scenario: string): AutopilotRevertCheck["later_merges"] =>
       : [];
 
 const watchRow = (id: string, sha: string, minutes: number, over: Partial<AutopilotWatch["rows"][number]> = {}): AutopilotWatch["rows"][number] => ({
-  task_id: id, merge_commit: `${sha}0ffee0123456789abcdef0123456789abcd`.slice(0, 40), risk: "medium", watch: "unknown", review_state: "waiting", merged_unix: NOW - minutes * 60, ...over,
+  task_id: id, merge_commit: `${sha}0ffee0123456789abcdef0123456789abcd`.slice(0, 40), risk: "medium", watch: "unknown", review_state: "waiting", flaky: false, merged_unix: NOW - minutes * 60, ...over,
 });
 const logRow = (kind: string, minutes: number, title: string | null): AutopilotWatch["recent"][number] => ({
   id: minutes, task_id: "task-x", crew_id: MOCK_CREW, kind, at: new Date((NOW - minutes * 60) * 1000).toISOString(), paths: [], needs_second_engine: false, body: {}, ...(title ? { title } : {}),
@@ -145,6 +145,11 @@ const watchBody = (scenario: string): AutopilotWatch => {
       return { rows: [watchRow("rename-helper", "9be4410", 120, { watch: "green", review_state: "reverted", reverted_commit: "c0ffee1" })], total: 1, broken: 0, unwatched: 0, recent: [logRow("reverted", 4, "Rename the legacy returnTo helper")] };
     case "crew-watch-asks":
       return { rows: three.map((row, at) => (at === 2 ? { ...row, watch: "broken", needs_person: "Main broke after this merge and the cause is not certain." } : row)), total: 3, broken: 1, unwatched: 0, recent: [logRow("main_broken", 5, null)] };
+    case "crew-watch-flaky":
+      return {
+        rows: three.map((row, at) => (at === 1 ? { ...row, watch: "broken", flaky: true, needs_person: "The failure does not reproduce the same way with and without that merge, so it may be flaky." } : row)),
+        total: 3, broken: 1, unwatched: 0, recent: [logRow("main_broken", 5, null)],
+      };
     default:
       return { rows: [], total: 0, broken: 0, unwatched: 2, recent: [] };
   }
@@ -161,6 +166,7 @@ const crew = (): BackgroundCrew => ({
   enabled: true,
   state: "needs_review",
   reviews_waiting: 1,
+  daily_budget_reached: false,
   created_at: "2026-11-01T10:00:00Z",
   updated_at: "2026-11-07T14:00:00Z",
 });
@@ -175,6 +181,7 @@ const run = (): BackgroundRun => ({
   budget: { turns: 40, minutes: 30 },
   review_waiting: true,
   review_reason: "It used its whole turn budget before the checks passed",
+  daily_budget_reached: false,
   started_at: "2026-11-07T13:40:00Z",
   updated_at: "2026-11-07T14:00:00Z",
   ended_at: "2026-11-07T14:00:00Z",
