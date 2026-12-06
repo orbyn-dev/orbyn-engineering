@@ -53,7 +53,7 @@ import { createLessonsMock } from "./lessons.ts";
 import { createSkillProposalsMock } from "./skillProposals.ts";
 import { boardMock } from "./board.ts";
 import { dashboardMock } from "./crewDashboard.ts";
-import { flowMock } from "./flow.ts";
+import { createFlowMock } from "./flow.ts";
 import { createReviewControlsMock } from "./reviewControls.ts";
 import { mapMock } from "./map.ts";
 import { createNeedsYouMock } from "./needsyou.ts";
@@ -292,6 +292,7 @@ export function createMockApi(options: MockOptions = {}) {
   const backtestMock = createBacktestMock();
   const backgroundMock = createBackgroundMock();
   const reviewControlsMock = createReviewControlsMock();
+  const flowStateMock = createFlowMock();
   const terminalsMock = createTerminalsMock();
   const questionsMock = createQuestionsMock();
   const foldersMock = createFoldersMock();
@@ -346,6 +347,7 @@ export function createMockApi(options: MockOptions = {}) {
     backgroundMock.reset(next);
     needsYouMock.reset();
     reviewControlsMock.reset(next);
+    flowStateMock.reset();
     secretsMock.reset();
     terminalsMock.reset();
     questionsMock.reset();
@@ -1798,7 +1800,7 @@ export function createMockApi(options: MockOptions = {}) {
       }
       if (parsed.pathname.startsWith("/api/account")) return accountMock.handle(method, parsed.pathname, body);
       if (parsed.pathname.startsWith("/api/settings/secrets")) return secretsMock.handle(method, parsed.pathname, body, parsed.searchParams);
-      if (parsed.pathname.startsWith("/api/crew")) return crewBriefMock.handle(method, parsed.pathname, body) ?? reviewControlsMock.handle(scenario, method, parsed.pathname, body) ?? mapMock(scenario, method, parsed.pathname, parsed.searchParams) ?? boardMock(scenario, method, parsed.pathname, parsed.searchParams, (id) => needsYouMock.isDismissed("could_not_start", id)) ?? dashboardMock.handle(scenario, method, parsed.pathname, parsed.searchParams) ?? flowMock(scenario, method, parsed.pathname, parsed.searchParams) ?? backgroundMock.handle(method, parsed.pathname, parsed.searchParams, body) ?? needsYouMock.handle(scenario, method, parsed.pathname, body) ?? escapesMock.handle(method, parsed.pathname, parsed.searchParams, body) ?? lessonsMock.handle(method, parsed.pathname, parsed.searchParams, body) ?? proposalsMock.handle(method, parsed.pathname, parsed.searchParams, body) ?? backtestMock.handle(method, parsed.pathname, parsed.searchParams, body) ?? capacityMock.handle(scenario, method, parsed.pathname, body) ?? crewMock.handle(method, parsed.pathname, body, parsed.searchParams, confirm);
+      if (parsed.pathname.startsWith("/api/crew")) return crewBriefMock.handle(method, parsed.pathname, body) ?? reviewControlsMock.handle(scenario, method, parsed.pathname, body) ?? mapMock(scenario, method, parsed.pathname, parsed.searchParams) ?? boardMock(scenario, method, parsed.pathname, parsed.searchParams, (id) => needsYouMock.isDismissed("could_not_start", id)) ?? dashboardMock.handle(scenario, method, parsed.pathname, parsed.searchParams) ?? flowStateMock.handle(scenario, method, parsed.pathname, parsed.searchParams, body) ?? backgroundMock.handle(method, parsed.pathname, parsed.searchParams, body) ?? needsYouMock.handle(scenario, method, parsed.pathname, body) ?? escapesMock.handle(method, parsed.pathname, parsed.searchParams, body) ?? lessonsMock.handle(method, parsed.pathname, parsed.searchParams, body) ?? proposalsMock.handle(method, parsed.pathname, parsed.searchParams, body) ?? backtestMock.handle(method, parsed.pathname, parsed.searchParams, body) ?? capacityMock.handle(scenario, method, parsed.pathname, body) ?? crewMock.handle(method, parsed.pathname, body, parsed.searchParams, confirm);
       return route(method, parsed.pathname, parsed.searchParams, body);
     },
     /** The thread terminals and their command blocks: seed what the service lists, read it back after a write. */

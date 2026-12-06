@@ -21,6 +21,10 @@ pub struct PreviewTab {
     pub url: String,
     /// `human` while a person holds the page, `none` otherwise.
     pub control: String,
+    /// `active` while an agent drives the page, `paused` while a person took over, `handed_back` right after returning control, or absent when idle.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub agent_control: Option<String>,
     pub recording: bool,
     /// A recording stopped on a quota or write failure; starting again clears it.
     #[serde(default, skip_serializing_if = "Option::is_none")]

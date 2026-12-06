@@ -9,6 +9,7 @@ import { LiveDashboard } from "../../dashboard/LiveDashboard";
 import { needsApi } from "../../needsyou/api";
 import { useRepo } from "../approvals/AutonomyAreas";
 import { CapacityBanner } from "./CapacityBanner";
+import { BackgroundReviewSection } from "./BackgroundReviewSection";
 import { DigestView } from "./DigestView";
 import { queueOf } from "./liveQueue";
 import { MergeQueueView } from "./MergeQueueView";
@@ -140,6 +141,8 @@ function ReviewQueueBody({
     ) : null;
   const notice = repo === "loading" || repo === null ? null : <CapacityNotice project={repo.id} />;
   const promoted = <PromotedAreaBanners promoted={read.data.promoted_areas} />;
+  const backgroundRuns = read.data.background_runs ?? [];
+  const background = <BackgroundReviewSection runs={backgroundRuns} total={read.data.background_total} />;
   if (!data || data.entries.length === 0) {
     return (
       <>
@@ -147,7 +150,10 @@ function ReviewQueueBody({
         {line}
         {notice}
         {promoted}
-        <EmptyState heading="Nothing to review" text="Every change that reached main has been looked at. When Crew merges the next one it appears here, ranked by risk, with its proof and what wasn’t verified." />
+        {background}
+        {backgroundRuns.length === 0 ? (
+          <EmptyState heading="Nothing to review" text="Every change that reached main has been looked at. When Crew merges the next one it appears here, ranked by risk, with its proof and what wasn’t verified." />
+        ) : null}
       </>
     );
   }
@@ -158,6 +164,7 @@ function ReviewQueueBody({
       {notice}
       {promoted}
       <ReviewQueue data={data} onAnswer={actions.onAnswer} onLooksGood={actions.onLooksGood} answering={actions.pending} />
+      {background}
     </>
   );
 }

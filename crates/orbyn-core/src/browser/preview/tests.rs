@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, watch};
 use tokio_util::sync::CancellationToken;
 
 use super::crash::{CRASH_WINDOW, Crashes};
@@ -96,6 +96,7 @@ fn browser_profile_rename_persists_the_selected_id_after_reopening_core() {
 fn fixture_tab(session: BrowserSession, control: &str) -> Arc<Tab> {
     let (frames, _) = broadcast::channel(8);
     let (pointers, _) = broadcast::channel(16);
+    let (agent_paused_tx, _) = watch::channel(AgentLeaseSignal::default());
     Arc::new(Tab {
         info: Mutex::new(
             serde_json::from_value(json!({
@@ -116,6 +117,8 @@ fn fixture_tab(session: BrowserSession, control: &str) -> Arc<Tab> {
         recording: Mutex::new(None),
         stop: CancellationToken::new(),
         stop_load: tokio::sync::Notify::new(),
+        agent_control: Mutex::new(AgentControl::Idle),
+        agent_paused_tx,
         // No real browser or profile exists in this protocol fixture.
         profile: PathBuf::new(),
         keep_profile: true,
@@ -1082,6 +1085,146 @@ async fn a_profile_that_stays_held_is_reported() {
         "the reported failure still must not claim the folder went: {error}"
     );
     drop(held);
+}
+
+#[tokio::test]
+async fn agent_takeover_pauses_agent_actions_and_handback_resumes_without_reloading() {
+    let (session, server) = fixture_session(true).await;
+    let tab = fixture_tab(session, "none");
+    let manager = Arc::new(PreviewManager::default());
+    lock(&manager.tabs).insert("tab".into(), tab.clone());
+
+    // An agent action marks the tab as actively driven by the agent.
+    manager.wait_agent_turn("thread", "tab").await.unwrap();
+    assert_eq!(
+        manager.list("thread")[0].agent_control.as_deref(),
+        Some("active")
+    );
+
+    // Taking over pauses the agent and gives control to the person without reloading.
+    let taken = manager.set_control("thread", "tab", true).unwrap();
+    assert_eq!(taken.control, "human");
+    assert_eq!(taken.agent_control.as_deref(), Some("paused"));
+
+    // The next agent turn waits until the person hands control back.
+    let waiter = {
+        let manager = manager.clone();
+        tokio::spawn(async move { manager.wait_agent_turn("thread", "tab").await })
+    };
+    tokio::time::sleep(Duration::from_millis(40)).await;
+    assert!(
+        !waiter.is_finished(),
+        "agent turn must stay paused while the person has control"
+    );
+
+    // Handing control back emits the handed_back confirmation and wakes the paused turn.
+    let handed = manager.set_control("thread", "tab", false).unwrap();
+    assert_eq!(handed.control, "none");
+    assert_eq!(handed.agent_control.as_deref(), Some("handed_back"));
+
+    tokio::time::timeout(Duration::from_secs(5), waiter)
+        .await
+        .expect("paused agent turn must wake on hand-back")
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        manager.list("thread")[0].agent_control.as_deref(),
+        Some("handed_back"),
+        "hand-back confirmation stays visible immediately after the paused turn resumes"
+    );
+
+    // Once the confirmation window expires, the tab reports agent-active again.
+    *lock(&tab.agent_control) = AgentControl::HandedBack(Instant::now() - HANDED_BACK_WINDOW);
+    assert_eq!(
+        manager.list("thread")[0].agent_control.as_deref(),
+        Some("active")
+    );
+
+    // Ending the agent run clears agent_control back to None.
+    manager.finish_agent_thread("thread");
+    assert_eq!(manager.list("thread")[0].agent_control, None);
+
+    drop(tab);
+    drop(manager);
+    let requests = tokio::time::timeout(Duration::from_secs(5), server)
+        .await
+        .expect("fixture CDP server must close once the tab drops")
+        .unwrap();
+    assert!(
+        !requests.iter().any(|req| matches!(
+            req["method"].as_str(),
+            Some("Page.reload" | "Page.navigate")
+        )),
+        "takeover and handback must not reload or navigate the page: {requests:?}"
+    );
+}
+
+#[tokio::test]
+async fn human_hold_without_agent_keeps_agent_control_absent() {
+    let (session, _server) = fixture_session(true).await;
+    let tab = fixture_tab(session, "none");
+    let manager = PreviewManager::default();
+    lock(&manager.tabs).insert("tab".into(), tab);
+
+    let held = manager.set_control("thread", "tab", true).unwrap();
+    assert_eq!(held.control, "human");
+    assert_eq!(held.agent_control, None);
+
+    let released = manager.set_control("thread", "tab", false).unwrap();
+    assert_eq!(released.control, "none");
+    assert_eq!(released.agent_control, None);
+}
+
+#[tokio::test]
+async fn closing_a_paused_tab_unblocks_the_waiting_agent_call() {
+    let (session, _server) = fixture_session(true).await;
+    let tab = fixture_tab(session, "none");
+    let manager = Arc::new(PreviewManager::default());
+    lock(&manager.tabs).insert("tab".into(), tab);
+
+    manager.wait_agent_turn("thread", "tab").await.unwrap();
+    manager.set_control("thread", "tab", true).unwrap();
+
+    let waiter = {
+        let manager = manager.clone();
+        tokio::spawn(async move { manager.wait_agent_turn("thread", "tab").await })
+    };
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    manager.close("thread", "tab").unwrap();
+
+    let result = tokio::time::timeout(Duration::from_secs(5), waiter)
+        .await
+        .expect("closing a paused tab must unblock the waiting agent call")
+        .unwrap();
+    assert!(matches!(result, Err(CoreError::NotFound(_))));
+}
+
+#[tokio::test]
+async fn finishing_an_agent_thread_unblocks_paused_wait_and_leaves_agent_control_idle() {
+    let (session, _server) = fixture_session(true).await;
+    let tab = fixture_tab(session, "none");
+    let manager = Arc::new(PreviewManager::default());
+    lock(&manager.tabs).insert("tab".into(), tab);
+
+    manager.wait_agent_turn("thread", "tab").await.unwrap();
+    let taken = manager.set_control("thread", "tab", true).unwrap();
+    assert_eq!(taken.control, "human");
+    assert_eq!(taken.agent_control.as_deref(), Some("paused"));
+
+    let waiter = {
+        let manager = manager.clone();
+        tokio::spawn(async move { manager.wait_agent_turn("thread", "tab").await })
+    };
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    manager.finish_agent_thread("thread");
+
+    let result = tokio::time::timeout(Duration::from_secs(5), waiter)
+        .await
+        .expect("finishing an agent thread must unblock the waiting agent call")
+        .unwrap();
+    assert!(matches!(result, Err(CoreError::RunClosed)));
+    assert_eq!(manager.list("thread")[0].agent_control, None);
+    assert_eq!(manager.list("thread")[0].control, "human");
 }
 
 /// Opens a file the way a running browser holds its profile: shared for reading and

@@ -15,6 +15,7 @@ await Promise.all([
   import("../features/settings"),
   import("../features/skills"),
   import("../features/usage"),
+  import("../features/memory"),
 ]);
 
 export {};

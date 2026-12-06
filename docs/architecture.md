@@ -3684,8 +3684,10 @@ Agents can read their thread's
 tabs with `orbyn_preview_snapshot` and `orbyn_preview_wait_for`, and drive them
 with `orbyn_preview_act` (click, append text, scroll) and `orbyn_preview_evaluate`
 (page JavaScript). The acting tools use the normal `tool` approval gate. Taking
-control guards a person's input against a watcher's stray input; it does not
-suspend approved agent actions.
+control guards a person's input against a watcher's stray input; when an agent is
+actively driving the page, taking over pauses subsequent agent browser actions on
+that tab without reloading it until the person hands control back, and the
+agent-active state clears when the run ends.
 
 Snapshots keep semantic elements separate from the page's text sample, include
 visible fixed controls, and name fields from `aria-labelledby`, `aria-label` or

@@ -215,7 +215,7 @@ pub struct Core {
     pub(crate) presence: crate::host::presence::PresenceBook,
     pub usage: Arc<UsageCenter>,
     pub clones: ClonePool,
-    pub previews: PreviewManager,
+    pub previews: Arc<PreviewManager>,
     /// Local AVDs and simulators, their actions and one writer per device (`devices`).
     pub devices: Arc<crate::devices::Devices>,
     /// For requests a person asked for, such as reading the ACP registry.
@@ -364,6 +364,7 @@ impl Core {
         ));
         let scm_reads: Arc<crate::source_control::scm::read_cache::ScmReads> = Arc::default();
         let explorer: Arc<crate::project::explorer::ExplorerReads> = Arc::default();
+        let previews = Arc::new(PreviewManager::default());
         let runs = Arc::new(RunManager::new(RunServices {
             store: store.clone(),
             gate: gate.clone(),
@@ -380,6 +381,7 @@ impl Core {
             renders_dir: crate::conversation::renders::renders_root(&config.data_dir),
             setups: setups.clone(),
             terminals: terminals.clone(),
+            previews: previews.clone(),
         }));
         clean_stale_run_dirs(&config.data_dir.join("runs"));
         let usage = Arc::new(UsageCenter::new(&config.data_dir)?);
@@ -426,7 +428,7 @@ impl Core {
             presence: crate::host::presence::PresenceBook::default(),
             usage,
             clones: ClonePool::default(),
-            previews: PreviewManager::default(),
+            previews,
             devices,
             http,
             recovery,

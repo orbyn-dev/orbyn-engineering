@@ -3,7 +3,9 @@
 use super::crash::watch_document;
 use super::favicon::{FAVICON, favicon_url};
 use super::pump::pump;
-use super::{DEFAULT_SIZE, MAX_TABS, OpenHow, Tab, ZOOMS, check_size, lock};
+use super::{
+    AgentControl, AgentLeaseSignal, DEFAULT_SIZE, MAX_TABS, OpenHow, Tab, ZOOMS, check_size, lock,
+};
 use crate::app::Core;
 use crate::browser::preview_bridge::{self, Bridge};
 use crate::error::{CoreError, Result};
@@ -17,7 +19,7 @@ use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, watch};
 use tokio_util::sync::CancellationToken;
 
 /// A `file:` address for an absolute path, with each part escaped.
@@ -160,12 +162,15 @@ impl Core {
         let asked = url.clone();
         let (frames, _) = broadcast::channel(8);
         let (pointers, _) = broadcast::channel(16);
+        let from_agent = actor.starts_with("engine:");
+        let (agent_paused_tx, _) = watch::channel(AgentLeaseSignal::default());
         let tab = Arc::new(Tab {
             info: Mutex::new(PreviewTab {
                 id: id.clone(),
                 thread_id: thread_id.to_owned(),
                 url,
                 control: "none".to_owned(),
+                agent_control: from_agent.then(|| "active".to_owned()),
                 recording: false,
                 recording_error: None,
                 viewers: 0,
@@ -180,7 +185,7 @@ impl Core {
                 mobile: false,
                 private: how.private,
                 profile: how.profile.clone(),
-                opened_by: if actor.starts_with("engine:") {
+                opened_by: if from_agent {
                     "agent".to_owned()
                 } else {
                     "person".to_owned()
@@ -200,6 +205,12 @@ impl Core {
             recording: Mutex::new(None),
             stop: CancellationToken::new(),
             stop_load: tokio::sync::Notify::new(),
+            agent_control: Mutex::new(if from_agent {
+                AgentControl::Active
+            } else {
+                AgentControl::Idle
+            }),
+            agent_paused_tx,
             profile,
             keep_profile: how.profile.is_some(),
             browser,

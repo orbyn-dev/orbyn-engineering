@@ -2,7 +2,9 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../../mock/api";
+import type { Project } from "../../../../generated/Project";
 import { useConnection } from "../../../../product/state/connection";
+import { useWorkspace } from "../../../../product/state/workspace";
 import { installMockFetch } from "../../../../test-support";
 import { SettingsPage } from "../../../settings/SettingsPage";
 import { AutopilotSettings } from "./AutopilotSettings";
@@ -12,11 +14,13 @@ import { FirstRunBanner } from "./FirstRunBanner";
 import { StoppedBudgetItem } from "./StoppedItem";
 import { TrustPageView, TrustTab } from "./Trust";
 import { crewApi } from "./api";
+import { useRunFocus } from "./runFocus";
 
 let mock: MockApi;
 beforeEach(() => {
   mock = installMockFetch();
   window.location.hash = "";
+  useRunFocus.getState().clear();
 });
 
 type Scenario = "crew" | `crew-${string}`;
@@ -363,8 +367,28 @@ describe("Background crews", () => {
     expect(item).toHaveTextContent("Checks 2 of 3 · Not verified: 3 · 40 of 40 turns · 31 of 60 min");
     expect(item).toHaveTextContent("Stopped · Budget");
     expect(item).not.toHaveTextContent("$");
+    expect(within(item).queryByText("Planned")).toBeNull();
     expect(within(item).queryByRole("button", { name: /Raise the budget/ })).toBeNull();
     screen.getByRole("button", { name: "Open what it finished" }).click();
     expect(open).toHaveBeenCalled();
+  });
+
+  it("switches CrewSurface from review to background when tab prop updates or useRunFocus asks while mounted", async () => {
+    on("crew-background-run-detail");
+    useWorkspace.setState({ projects: { data: [{ id: "p-app", name: "orbyn-engineering", trusted: true, is_git: true, path: "/fixture/app" } as Project], loading: false, error: null } });
+    const { rerender } = render(<CrewSurface tab="review" />);
+    const reviewTab = await screen.findByRole("tab", { name: "Review" });
+    expect(reviewTab).toHaveAttribute("aria-selected", "true");
+
+    rerender(<CrewSurface tab="background" />);
+    expect(screen.getByRole("tab", { name: "Background" })).toHaveAttribute("aria-selected", "true");
+
+    rerender(<CrewSurface tab="review" />);
+    expect(screen.getByRole("tab", { name: "Review" })).toHaveAttribute("aria-selected", "true");
+
+    useRunFocus.getState().ask("r-main-1", "p-app");
+    await waitFor(() => expect(screen.getByRole("tab", { name: "Background" })).toHaveAttribute("aria-selected", "true"));
+    expect(await screen.findByRole("region", { name: "Main build run" })).toBeVisible();
+    expect(useRunFocus.getState()).toMatchObject({ id: null, project: null });
   });
 });

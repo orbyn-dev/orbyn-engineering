@@ -302,6 +302,12 @@ pub const ENFORCED: &[(&str, &str)] = &[
     ("POST", "/api/projects/{id}/repo-threads"),
     ("POST", "/api/threads/{id}/repos"),
     ("DELETE", "/api/threads/{id}/repos/{repo_id}"),
+    // Persistent memory (pass 508): reads are Local, every mutation is a Person write.
+    ("POST", "/api/memory"),
+    ("PATCH", "/api/memory/{id}"),
+    ("POST", "/api/memory/{id}/approve"),
+    ("DELETE", "/api/memory/{id}"),
+    ("POST", "/api/memory/{id}/restore"),
 ];
 
 /// Routes that stay `Local` as a whole but check the key in their handler for part of the request body (docs/worker-token-isolation.md,
@@ -1528,6 +1534,31 @@ pub const PERSON: &[(&str, &str, &str)] = &[
         "POST",
         "/api/code-runs/{id}/cancel",
         "the person stops a live Code Mode run and denies the approval it waits on; no engine or worker stops another's work (docs/code-mode.md)",
+    ),
+    (
+        "POST",
+        "/api/memory",
+        "the person saves a new memory entry on this device",
+    ),
+    (
+        "PATCH",
+        "/api/memory/{id}",
+        "the person edits a saved memory entry",
+    ),
+    (
+        "POST",
+        "/api/memory/{id}/approve",
+        "the person approves a pending memory suggestion",
+    ),
+    (
+        "DELETE",
+        "/api/memory/{id}",
+        "the person forgets a memory or discards a pending suggestion",
+    ),
+    (
+        "POST",
+        "/api/memory/{id}/restore",
+        "the person restores a forgotten memory within its 10-second Undo window",
     ),
 ];
 

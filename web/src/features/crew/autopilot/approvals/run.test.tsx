@@ -6,12 +6,15 @@ import type { Project } from "../../../../generated/Project";
 import { useWorkspace } from "../../../../product/state/workspace";
 import { installMockFetch } from "../../../../test-support";
 import { BackgroundTab } from "./Background";
+import { useRunFocus } from "./runFocus";
 import { useWatchFocus } from "./watchFocus";
 
 let mock: MockApi;
 beforeEach(() => {
   mock = installMockFetch();
   window.location.hash = "";
+  useWatchFocus.getState().clear();
+  useRunFocus.getState().clear();
   useWorkspace.setState({ projects: { data: [{ id: "p-app", name: "orbyn-engineering", trusted: true, is_git: true, path: "/fixture/app" } as Project], loading: false, error: null } });
 });
 
@@ -158,5 +161,40 @@ describe("a refused template start's sentence on the change row", () => {
       "Raised in Needs you.",
       "Recorded. A first check never raises.",
     ]);
+  });
+});
+
+describe("one-shot run focus (useRunFocus)", () => {
+  it("opens RunPanel on the asked project and clears the focus state", async () => {
+    mock.reset("crew-background-run-detail");
+    const app = { id: "p-app", name: "orbyn-engineering", trusted: true, is_git: true, path: "/fixture/app" } as Project;
+    const other = { id: "p-two", name: "other-repo", trusted: true, is_git: true, path: "/fixture/two" } as Project;
+    useWorkspace.setState({ projects: { data: [app, other], loading: false, error: null } });
+
+    render(<BackgroundTab />);
+    await screen.findByRole("table", { name: "Background crews" });
+    expect(screen.getByText("orbyn-engineering")).toBeVisible();
+
+    act(() => {
+      expect(useRunFocus.getState().ask("r-main-1", "p-two")).toBe(true);
+    });
+
+    const run = await screen.findByRole("region", { name: "Main build run" });
+    expect(within(run).getByText("40 of 40 turns · 31 of 60 min")).toBeVisible();
+    expect(useRunFocus.getState()).toMatchObject({ id: null, project: null });
+
+    await userEvent.setup().click(within(run).getByRole("button", { name: "Recent runs" }));
+    await screen.findByRole("table", { name: "Background crews" });
+    expect(screen.getByText("other-repo")).toBeVisible();
+  });
+
+  it("clears useRunFocus and useWatchFocus when BackgroundTab has no git project", async () => {
+    useWorkspace.setState({ projects: { data: [], loading: false, error: null } });
+    useRunFocus.getState().ask("r-main-1", "p-missing");
+    useWatchFocus.getState().ask("bg-watch-1", "p-missing");
+    render(<BackgroundTab />);
+    expect(await screen.findByText("No git project")).toBeVisible();
+    await waitFor(() => expect(useRunFocus.getState()).toMatchObject({ id: null, project: null }));
+    expect(useWatchFocus.getState()).toMatchObject({ id: null, project: null });
   });
 });

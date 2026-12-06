@@ -7,7 +7,11 @@ export type PreviewTab = { id: string, thread_id: string, url: string,
 /**
  * `human` while a person holds the page, `none` otherwise.
  */
-control: string, recording: boolean, 
+control: string, 
+/**
+ * `active` while an agent drives the page, `paused` while a person took over, `handed_back` right after returning control, or absent when idle.
+ */
+agent_control?: string, recording: boolean, 
 /**
  * A recording stopped on a quota or write failure; starting again clears it.
  */
