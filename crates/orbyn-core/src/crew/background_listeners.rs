@@ -84,6 +84,27 @@ const LABEL_PAGES_MAX: usize = 10;
 /// The most minutes a schedule may be told apart, as hours: the same bound the stored crew already has.
 const HOURS_MAX: u32 = EVERY_HOURS_MAX;
 
+fn resolve_background_watch_interval(config: &crate::app::CoreConfig) -> Result<Option<Duration>> {
+    #[cfg(any(test, debug_assertions))]
+    if let Some(dev) = config.dev_background_watch_interval {
+        if !(Duration::from_millis(50)..=Duration::from_secs(86400)).contains(&dev) {
+            return Err(CoreError::Invalid(
+                "Dev background watch interval must be 50ms to 24 hours".into(),
+            ));
+        }
+        return Ok(Some(dev));
+    }
+    let Some(every) = config.crew_background_watch_interval else {
+        return Ok(None);
+    };
+    if !(Duration::from_secs(60)..=Duration::from_secs(86400)).contains(&every) {
+        return Err(CoreError::Invalid(
+            "Background watch interval must be 60 seconds to 24 hours".into(),
+        ));
+    }
+    Ok(Some(every))
+}
+
 impl Core {
     /// One owned future, with no spawned children or OS schedule: the schedule timer, the CI-failure watch and the
     /// issue-reader listeners together. The service opts in with an interval (the Crew Preview flag and an interval of
@@ -101,14 +122,9 @@ impl Core {
         if !self.crew_enabled() {
             return Ok(());
         }
-        let Some(every) = self.config.crew_background_watch_interval else {
+        let Some(every) = resolve_background_watch_interval(&self.config)? else {
             return Ok(());
         };
-        if !(Duration::from_secs(60)..=Duration::from_secs(86400)).contains(&every) {
-            return Err(CoreError::Invalid(
-                "Background watch interval must be 60 seconds to 24 hours".into(),
-            ));
-        }
         if stop.is_cancelled() {
             return Ok(());
         }
