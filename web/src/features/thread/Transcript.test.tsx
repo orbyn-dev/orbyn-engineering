@@ -379,7 +379,7 @@ describe("Find in thread", () => {
     fireEvent.change(screen.getByRole("textbox", { name: "Find in thread" }), { target: { value: text } });
   };
 
-  it("counts matches in rows that are not mounted and scrolls to each one", async () => {
+  it("find: counts matches in rows that are not mounted and scrolls to each one", async () => {
     const items = turns(500);
     items[2] = message("a1", "assistant", "Answer 1 mentions zebra", "r1");
     items[998] = message("a499", "assistant", "Answer 499 also zebra", "r499");
@@ -394,10 +394,51 @@ describe("Find in thread", () => {
     expect(screen.queryByText("Answer 1 mentions zebra")).not.toBeInTheDocument();
   });
 
-  it("reports no matches for text that is nowhere in the thread", async () => {
+  it("find: reports no matches for text that is nowhere in the thread", async () => {
     load("t-none", turns(50));
     await find("t-none", "walrus");
     expect(await screen.findByText("0/0")).toBeInTheDocument();
+  });
+
+  it("find: marks your messages, failures and pending decisions on the minimap, and steps or closes find from the keyboard", async () => {
+    const onClose = vi.fn();
+    const ask: ApprovalItem = {
+      kind: "approval",
+      key: "approval:ask1",
+      seq: 0,
+      ts: "2026-01-01T00:00:00Z",
+      runId: "r1",
+      approval: {
+        id: "ask1", thread_id: "t-find-map", run_id: "r1", kind: "tool", summary: "Run deploy?",
+        detail: {}, state: "pending", decided_by: null, decided_at: null, created_at: "",
+      } as Approval,
+    };
+    const items: ThreadItem[] = [
+      message("u0", "user", "Check redirect", "r0"),
+      message("a0", "assistant", "First redirect fix", "r0"),
+      { kind: "notice", key: "n-fail", seq: 0, ts: "2026-01-01T00:00:00Z", runId: "r0", tone: "error", text: "Tests failed", code: null },
+      message("u1", "user", "Check again", "r1"),
+      ask,
+      message("a1", "assistant", "Second redirect fix", "r1"),
+    ];
+    load("t-find-map", items);
+    render(
+      <>
+        <Transcript threadId="t-find-map" active={false} />
+        <ThreadFind threadId="t-find-map" onClose={onClose} />
+      </>,
+    );
+    const minimap = screen.getByRole("navigation", { name: "Prompts in this thread" });
+    expect(minimap.querySelectorAll("button")).toHaveLength(2);
+    expect(minimap.querySelector('.minimap-mark[data-kind="failed"]')).not.toBeNull();
+    expect(minimap.querySelector('.minimap-mark[data-kind="ask"]')).not.toBeNull();
+
+    const input = screen.getByRole("textbox", { name: "Find in thread" });
+    await userEvent.type(input, "redirect{Enter}");
+    expect(await screen.findByText("2/3")).toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
+    expect(onClose).toHaveBeenCalledTimes(1);
+    // Note: ⌘F (chat.find) opens ThreadFind in ThreadView; "Related threads" (threads touching the same files) from the find frame is not built yet.
   });
 });
 

@@ -85,7 +85,7 @@
   text-align: right;
 }
 .drow .dv small {
-  max-width: 190px;
+  max-width: min(190px, 100%);
   overflow: hidden;
   color: var(--color-muted);
   font-size: var(--text-caption);
@@ -104,6 +104,8 @@
   display: flex;
   align-items: center;
   gap: 8px;
+  min-width: 0;
+  max-width: 100%;
 }
 .drow.act {
   color: var(--color-text);
