@@ -63,7 +63,10 @@ export function DetailsPopover({ thread, onClose }: { thread: Thread; onClose():
     const element = root.current;
     const button = trigger();
     const host = element?.offsetParent;
-    if (!element || !button || !host || layout === "phone") return;
+    if (!element || !button || !host || layout === "phone") {
+      element?.style.removeProperty("right");
+      return;
+    }
     const at = button.getBoundingClientRect();
     const room = host.getBoundingClientRect();
     if (at.width > 0 && room.width > 0) element.style.right = `${Math.max(12, Math.round(room.right - at.right))}px`;

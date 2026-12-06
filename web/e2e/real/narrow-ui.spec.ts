@@ -488,6 +488,8 @@ test("english-narrow: plain-English prompt detection, chip, note, and undo bar w
   const modeGroup = wrapper.getByRole("group", { name: "Where Enter sends the line" });
   await modeGroup.getByRole("button", { name: "Engine", exact: true }).click();
   await expect(modeGroup.getByRole("button", { name: "Engine", exact: true })).toHaveAttribute("aria-pressed", "true");
+  // Empty lines intentionally route to Shell; enter text so Engine mode routes to the engine and shows the Sparkles prompt.
+  await field.fill("explain the login failure");
   await expect(wrapper.locator(".term-input-prompt svg")).toBeVisible();
   await expectWithinBox(wrapper.locator(".term-input-edit"), inputBox);
   await settled(service, thread.id);
