@@ -427,7 +427,7 @@ test("input-narrow: terminal input head, editor, hints, and history popup fit 64
   await expect(page.getByRole("heading", { name: "Terminal input narrow", exact: true })).toBeVisible({ timeout: 30_000 });
 
   await page.getByRole("button", { name: "Terminal", exact: true }).click();
-  const field = page.getByRole("textbox", { name: "Terminal input" });
+  const field = page.getByPlaceholder("Type a command, or ask a question");
   await expect(field).toBeVisible({ timeout: 30_000 });
   await noPageHorizontalOverflow(page);
 
@@ -464,7 +464,7 @@ test("english-narrow: plain-English prompt detection, chip, note, and undo bar w
   await expect(page.getByRole("heading", { name: "English narrow", exact: true })).toBeVisible({ timeout: 30_000 });
 
   await page.getByRole("button", { name: "Terminal", exact: true }).click();
-  const field = page.getByRole("textbox", { name: "Terminal input" });
+  const field = page.getByPlaceholder("Type a command, or ask a question");
   await expect(field).toBeVisible({ timeout: 30_000 });
 
   await field.fill("why does the login test fail?");
@@ -554,7 +554,7 @@ test("preview-more-narrow: browser toolbar wraps and Page actions menu clamps in
 
     const bar = panel.locator(".browser-bar");
     const barBox = await expectFitsInside(bar, 320);
-    await expectWithinBox(panel.getByRole("textbox", { name: "Search or enter URL" }), barBox);
+    await expectWithinBox(panel.getByRole("combobox", { name: "Search or enter URL" }), barBox);
     const moreBtn = panel.getByRole("button", { name: "More page actions" });
     await expectWithinBox(moreBtn, barBox);
 
