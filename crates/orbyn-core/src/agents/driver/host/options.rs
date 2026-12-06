@@ -102,9 +102,11 @@ pub fn muse(spec: &RunSpec) -> Value {
 }
 
 /// Pi: the person's own `pi` program, and the model (`provider/model`) and thinking level its session
-/// applies. Pi has no approval mode, so no mode is sent; the host injects no MCP extension, so no
-/// `mcp_url` is sent either (MCP injection is not built).
-pub fn pi(spec: &RunSpec, program: &str, args: &[String]) -> Value {
+/// applies. Pi has no approval mode, so no mode is sent. A run with an MCP endpoint also carries Orbyn's own
+/// extension (`pi_extension`): its path, the hash the host checks before every launch, and the path of the
+/// file that holds the endpoint. Failing to write them fails the run: Pi would otherwise lack the tools the
+/// run's prompt names.
+pub fn pi(spec: &RunSpec, program: &str, args: &[String]) -> Result<Value> {
     let mut options = Map::new();
     options.insert("piPath".into(), json!(program));
     // The host checks them (it refuses `--mode`, `--session` and the rest it owns) and adds them last.
@@ -117,7 +119,13 @@ pub fn pi(spec: &RunSpec, program: &str, args: &[String]) -> Value {
     if let Some(effort) = &spec.effort {
         options.insert("effort".into(), json!(effort));
     }
-    Value::Object(options)
+    if let Some(url) = &spec.mcp_url {
+        let extension = super::pi_extension::PiExtension::install(&spec.run_dir, url)?;
+        if let Value::Object(fields) = extension.fields() {
+            options.extend(fields);
+        }
+    }
+    Ok(Value::Object(options))
 }
 
 /// ACP: the agent the core resolved, the turn's model, effort and mode, and the run's MCP
