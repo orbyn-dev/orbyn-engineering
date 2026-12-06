@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -344,5 +346,16 @@ describe("the Start a crew dialog", () => {
     expect(screen.getByRole("button", { name: "Start crew" })).toBeDisabled();
     await act(async () => { await vi.advanceTimersByTimeAsync(1_100); });
     expect(screen.getByRole("button", { name: "Start crew" })).toBeEnabled();
+  });
+
+  it("styles the Profile trigger button like a dialog-field box", () => {
+    const css = readFileSync(join(process.cwd(), "src/features/crew/brief/brief.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    const rule = /button\.dialog-field\.start-crew-profile-trigger\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
+    expect(rule).toMatch(/(?:^|;|\s)height:\s*36px\s*;/);
+    expect(rule).toMatch(/(?:^|;|\s)border:\s*1px solid var\(--color-borderStrong\)\s*;/);
+    expect(rule).toMatch(/(?:^|;|\s)border-radius:\s*var\(--radius-10\)\s*;/);
+    expect(rule).toMatch(/(?:^|;|\s)background:\s*var\(--color-background\)\s*;/);
+    expect(css).toMatch(/\.start-crew-profile-trigger:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--color-focus\)/);
+    expect(css).toMatch(/\.start-crew-profile-trigger:disabled\s*\{[^}]*opacity:\s*0\.55/);
   });
 });
