@@ -15,6 +15,7 @@ import {
   deleteSecretPattern,
   readSecrets,
 } from "../api";
+import { RedactionLedger } from "../../panels";
 import { SettingGroup, SettingRow } from "../rows/SettingRow";
 import { SettingsBanner } from "../rows/SettingsBanner";
 import { PatternDialog } from "./PatternDialog";
@@ -156,6 +157,10 @@ export function SecretsSection() {
         <div className="secrets-add">
           <Button small icon={<Plus size={13} aria-hidden />} onClick={() => setEditing({ pattern: null })}>Add pattern</Button>
         </div>
+      </SettingGroup>
+
+      <SettingGroup title="Redaction ledger" description="Recent Crew ledger and settings redaction records. Values stay masked with no reveal control.">
+        <RedactionLedger showLockBadge={false} title={null} />
       </SettingGroup>
 
       <Presence>

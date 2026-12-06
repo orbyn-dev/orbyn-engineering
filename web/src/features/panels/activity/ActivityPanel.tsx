@@ -6,6 +6,7 @@ import type { ThreadLog, TimelineEntry, ToolItem } from "../../../product/timeli
 import { Empty } from "../../../product/ui/states";
 import { toolFailed } from "../../../product/timeline/toolTrace";
 import { FailedCall } from "./FailedCall";
+import { hasThreadLedger, RedactionLedgerView, useRedactionLedger } from "./RedactionLedger";
 import { ThisRun } from "./ThisRun";
 import { filterActivity, summarizeActivity, type ActivityFilter } from "./activityView";
 
@@ -42,6 +43,8 @@ const Row = memo(function Row({ entry, failed, threadId, format }: { entry: Time
 export function ActivityPanel({ threadId }: { threadId: string }) {
   const timeline = useThreadLogs((state) => state.logs[threadId]?.timeline ?? NO_TIMELINE);
   const items = useThreadLogs((state) => state.logs[threadId]?.items ?? NO_ITEMS);
+  const ledger = useRedactionLedger(threadId);
+  const showLedger = hasThreadLedger(ledger);
   const [filter, setFilter] = useState<ActivityFilter>("all");
   const [limit, setLimit] = useState(BATCH);
   const end = useRef<HTMLLIElement>(null);
@@ -57,30 +60,43 @@ export function ActivityPanel({ threadId }: { threadId: string }) {
     watch.observe(mark);
     return () => watch.disconnect();
   }, [more, limit]);
-  if (timeline.length === 0) return <Empty title="No activity yet" />;
+  if (timeline.length === 0 && !showLedger) return <Empty title="No activity yet" />;
   return (
     <>
       <ThisRun threadId={threadId} />
-      <div className="activity-head">
-        <div className="segment" role="radiogroup" aria-label="Activity filter">
-          {FILTERS.map(({ id, label }) => (
-            <button key={id} type="button" role="radio" aria-checked={filter === id} onClick={() => { setFilter(id); setLimit(BATCH); }}>
-              {label}
-            </button>
-          ))}
-        </div>
-        {summary ? <span className="activity-summary">{summary}</span> : null}
-      </div>
-      {newest.length === 0 ? (
-        <Empty title="Nothing matches this filter" />
-      ) : (
-        <ol className="timeline">
-          {newest.slice(0, limit).map((entry) => (
-            <Row key={`${entry.seq}-${entry.label}`} entry={entry} failed={entry.call ? failedCalls.get(entry.call) : undefined} threadId={threadId} format={timestampFormat} />
-          ))}
-          {more ? <li ref={end} aria-hidden /> : null}
-        </ol>
-      )}
+      {timeline.length > 0 ? (
+        <>
+          <div className="activity-head">
+            <div className="segment" role="radiogroup" aria-label="Activity filter">
+              {FILTERS.map(({ id, label }) => (
+                <button key={id} type="button" role="radio" aria-checked={filter === id} onClick={() => { setFilter(id); setLimit(BATCH); }}>
+                  {label}
+                </button>
+              ))}
+            </div>
+            {summary ? <span className="activity-summary">{summary}</span> : null}
+          </div>
+          {newest.length === 0 ? (
+            <Empty title="Nothing matches this filter" />
+          ) : (
+            <ol className="timeline">
+              {newest.slice(0, limit).map((entry) => (
+                <Row key={`${entry.seq}-${entry.label}`} entry={entry} failed={entry.call ? failedCalls.get(entry.call) : undefined} threadId={threadId} format={timestampFormat} />
+              ))}
+              {more ? <li ref={end} aria-hidden /> : null}
+            </ol>
+          )}
+        </>
+      ) : null}
+      {showLedger ? (
+        <RedactionLedgerView
+          state={ledger}
+          onRetry={() => void ledger.reloadNow()}
+          threadId={threadId}
+          title="Crew ledger"
+          hideWhenEmpty
+        />
+      ) : null}
     </>
   );
 }

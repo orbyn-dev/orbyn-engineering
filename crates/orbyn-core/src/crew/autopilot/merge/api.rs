@@ -480,6 +480,10 @@ fn certain_run_of(body: &Value) -> Option<wire::AutopilotCertainRun> {
 
 fn log_row(event: &AutopilotEvent, scrub: &Scrub) -> wire::AutopilotLogRow {
     // The row reads its fields from the values-masked body; only what is shown gets its keys masked.
+    let hidden_count = {
+        let count = crate::redaction::count_hidden_in_value(&event.body, &scrub.person);
+        (count > 0).then_some(count)
+    };
     let body = scrub.fields(&event.body);
     let action = body.get("action").cloned().unwrap_or(Value::Null);
     let second = body.get("second").and_then(|s| {
@@ -518,6 +522,7 @@ fn log_row(event: &AutopilotEvent, scrub: &Scrub) -> wire::AutopilotLogRow {
         second,
         needs_second_engine: body["needs_second_engine"].as_bool() == Some(true),
         failing_check: failing_check_of(&body),
+        hidden_count,
         body: scrub.mask_keys(body),
     }
 }

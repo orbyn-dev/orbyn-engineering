@@ -12,8 +12,9 @@ use orbyn_contracts::{
     RedactionFormatChange, RedactionPatternInput, RedactionPatternTestInput,
     RedactionProjectChange, RedactionSurfaceChange,
 };
+use orbyn_core::CoreError;
 
-use crate::http::{ApiFailure, ApiJson, ApiResult, AppState, LOCAL_USER};
+use crate::http::{ApiFailure, ApiJson, ApiResult, AppState, LOCAL_USER, QueryMap};
 
 pub fn routes(state: AppState) -> Router<AppState> {
     // Turning redaction off is the person's answer at this computer: a remote viewer reads the list and tries
@@ -31,6 +32,7 @@ pub fn routes(state: AppState) -> Router<AppState> {
         .route_layer(from_fn_with_state(state, local_only));
     Router::new()
         .route("/api/settings/secrets", get(read))
+        .route("/api/settings/secrets/ledger", get(ledger))
         .route("/api/settings/secrets/patterns/test", post(test_pattern))
         .merge(writes)
 }
@@ -58,6 +60,25 @@ async fn read_pattern(
 
 async fn read(State(state): State<AppState>) -> ApiResult<impl IntoResponse> {
     Ok(Json(state.core.redaction_settings()?))
+}
+
+fn number(query: &QueryMap, name: &str) -> Result<Option<u32>, CoreError> {
+    query
+        .0
+        .get(name)
+        .map(|text| {
+            text.parse::<u32>()
+                .map_err(|_| CoreError::Invalid(format!("{name} is a whole number")))
+        })
+        .transpose()
+}
+
+/// Read-only redaction ledger: Crew ledger rows and `redaction.*` settings changes, never raw secrets.
+async fn ledger(State(state): State<AppState>, query: QueryMap) -> ApiResult<impl IntoResponse> {
+    let thread_id = query.0.get("thread_id").map(String::as_str);
+    let limit = number(&query, "limit")?;
+    let offset = number(&query, "offset")?;
+    Ok(Json(state.core.redaction_ledger(thread_id, limit, offset)?))
 }
 
 async fn surfaces(

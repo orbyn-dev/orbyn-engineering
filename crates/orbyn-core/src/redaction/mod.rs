@@ -17,7 +17,7 @@ pub use custom::{
     MAX_SAMPLE_CHARS, Problem, compile,
 };
 pub use literal::LiteralMasker;
-pub use redactor::{Custom, Redactor, Span, cut_safely};
+pub use redactor::{Custom, Redactor, Span, count_hidden_in_value, cut_safely};
 pub use settings::{Stored, StoredPattern, Surface};
 
 #[cfg(test)]

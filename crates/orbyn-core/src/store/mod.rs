@@ -154,6 +154,7 @@ mod project_names;
 mod questions;
 mod queue;
 mod redaction;
+pub use redaction::StoredRedactionLedgerRow;
 mod runs;
 pub(crate) mod scoped_settings;
 #[cfg(feature = "engine-client")]

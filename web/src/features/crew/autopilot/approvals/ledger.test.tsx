@@ -92,3 +92,11 @@ describe("the trip-wire limits come from the server", () => {
     expect(box.textContent).not.toMatch(/\d/);
   });
 });
+
+describe("redact-ledger in approval log rows", () => {
+  it("shows muted hidden value counts with no reveal control when hidden_count is set", () => {
+    const d = drawer(log({ action_kind: "command", target: "npm run deploy [redacted]", hidden_count: 2 }));
+    expect(d).toHaveTextContent("2 values hidden");
+    expect(within(d).queryByText(/Reveal/i)).toBeNull();
+  });
+});
