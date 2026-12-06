@@ -28,6 +28,7 @@ export function taskArtifacts(over: Partial<FlowTaskArtifacts> = {}): FlowTaskAr
     diff_absent: null,
     author: "worker-01",
     branch: "crew/redirect-fix",
+    finished: false,
     truncated: false,
     ...over,
   };

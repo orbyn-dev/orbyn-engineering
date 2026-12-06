@@ -1,8 +1,10 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../mock/api";
-import { installMockFetch } from "../../../test-support";
+import { installMockFetch, setViewportWidth } from "../../../test-support";
 import { holdFetch, wire } from "../../../wire.test-support";
 import type { TerminalInfo } from "../../../api/types";
 import { useConnection } from "../../../product/state/connection";
@@ -638,5 +640,34 @@ describe("terminal split and vertical split", () => {
     expect(onToggleMaximize).toHaveBeenCalledTimes(1);
     await user.click(screen.getByRole("button", { name: "Collapse terminal" }));
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("x-term-split-narrow: keeps two horizontal panes with Split pane, Maximise and Collapse controls and equal-share CSS at 640 px", async () => {
+    const priorWidth = window.innerWidth;
+    setViewportWidth(640);
+    try {
+      serveSplits([shell(), shell({ id: "t3", title: "tests", direction: "horizontal" })]);
+      const user = await mountSplits();
+      expect(screen.getByRole("tab", { name: "dev (2)" })).toBeInTheDocument();
+      expect(document.querySelector(".terminal-splits")).toHaveAttribute("data-direction", "horizontal");
+      expect([...document.querySelectorAll(".term-view-title")].map((row) => row.textContent)).toEqual(["dev", "tests"]);
+      expect(screen.getByRole("button", { name: "Close pane dev" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Close pane tests" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Split pane" })).toBeEnabled();
+      expect(screen.getByRole("button", { name: "Maximise terminal" })).toBeEnabled();
+      expect(screen.getByRole("button", { name: "Collapse terminal" })).toBeEnabled();
+      await user.pointer({ keys: "[MouseRight]", target: screen.getByRole("tab", { name: "dev (2)" }) });
+      expect(screen.getByRole("menuitem", { name: "Split right" })).toBeEnabled();
+      expect(screen.getByRole("menuitem", { name: "Split down" })).toBeDisabled();
+      expect(screen.getByRole("menuitem", { name: "Watch only" })).toBeEnabled();
+      expect(screen.getByRole("menuitem", { name: "End process" })).toBeEnabled();
+
+      const panelTabsCss = readFileSync(join(process.cwd(), "src/styles/panelTabs.css"), "utf8");
+      const threadHomeCss = readFileSync(join(process.cwd(), "src/styles/thread-home.css"), "utf8");
+      expect(panelTabsCss).toMatch(/\.terminal-splits \.term-view\s*\{[^}]*flex:\s*1;[^}]*min-width:\s*0;/s);
+      expect(threadHomeCss).toMatch(/\.terminal-splits > \.terminal-panel\s*\{[^}]*flex:\s*1;[^}]*min-width:\s*0;/s);
+    } finally {
+      Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: priorWidth });
+    }
   });
 });

@@ -21,7 +21,7 @@ use super::{confinement, options};
 use crate::agents::driver::pipes::resolve_engine;
 use crate::agents::driver::{
     ApprovalSpec, EngineDescriptor, EngineDriver, EngineEvent, EngineProbe, ModelCatalog,
-    NativeSessionReplay, ProbeDir, RunHandle, RunSpec, UpdatePlan, WarmProcess,
+    NativeSessionReplay, ProbeDir, RunHandle, RunKind, RunSpec, UpdatePlan, WarmProcess,
 };
 use crate::error::{CoreError, Result};
 
@@ -71,6 +71,27 @@ pub struct HostDriver {
 }
 
 impl HostDriver {
+    /// Pi's host-wide `models`: the host starts a throwaway `pi` in a private folder with the person's program and
+    /// launch arguments and lists what it reports. A failed request is the caller's error; only a host that does
+    /// not offer the request leaves Pi without a catalog.
+    async fn pi_models(&self) -> Result<Option<ModelCatalog>> {
+        let connection = self
+            .pool
+            .acquire()
+            .await
+            .map_err(|unavailable| CoreError::EngineUnavailable(unavailable.0))?;
+        let probe = ProbeDir::new()?;
+        let mut fields = json!({ "cwd": probe.path(), "piPath": self.program });
+        if !self.args.is_empty() {
+            fields["args"] = json!(self.args);
+        }
+        match connection.request("models", fields).await {
+            Ok(reply) => Ok(Some(acp::catalog(&reply))),
+            Err(RequestError::Unsupported(_)) => Ok(None),
+            Err(error) => Err(refused(error)),
+        }
+    }
+
     /// True for the Claude family while the person's setting is the CLI path: the wrapped Rust driver runs, so it may warm.
     fn warms(&self) -> bool {
         self.pool.family == "claude" && (self.path)().is_ok_and(|path| path == EnginePath::Cli)
@@ -157,8 +178,9 @@ impl HostDriver {
 
     /// The turn's text. Orbyn's context goes in the system prompt (`options`) for the families that
     /// carry one; Pi's options have no such channel, so its message is the whole prompt.
+    /// `/compact` runs a compaction command rather than a prompt, so it goes as the user prompt alone.
     fn message<'a>(family: &str, spec: &'a RunSpec) -> &'a str {
-        if family == "pi" {
+        if family == "pi" && spec.kind != RunKind::Compact {
             &spec.prompt
         } else {
             &spec.user_prompt
@@ -246,13 +268,27 @@ async fn begin(
         open["confinement"] = confinement;
     }
     let opened = connection.request("open", open).await?;
+    let text = HostDriver::message(family, spec);
+    let message = if family == "pi" && !spec.attachments.is_empty() {
+        let attachments: Vec<String> = spec
+            .attachments
+            .iter()
+            .map(|path| path.to_string_lossy().into_owned())
+            .collect();
+        json!({
+            "text": text,
+            "attachments": attachments,
+        })
+    } else {
+        json!(text)
+    };
     let accepted = connection
         .request_accepting(
             send_id,
             "send",
             json!({
                 "sessionId": spec.run_id,
-                "message": HostDriver::message(family, spec),
+                "message": message,
                 "messageId": message_id,
                 "options": send_options,
             }),
@@ -539,8 +575,11 @@ impl EngineDriver for HostDriver {
     }
 
     async fn models(&self) -> Result<Option<ModelCatalog>> {
-        if matches!(self.pool.family.as_str(), "muse" | "pi") {
+        if self.pool.family == "muse" {
             return Ok(None);
+        }
+        if self.pool.family == "pi" {
+            return self.pi_models().await;
         }
         let Some(agent) = &self.acp else {
             return self.inner.models().await;

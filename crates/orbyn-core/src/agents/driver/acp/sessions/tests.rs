@@ -82,6 +82,7 @@ impl Fixture {
             confine: None,
             crew_task: None,
             result_schema: None,
+            attachments: Vec::new(),
         };
         let handle = self.driver.start_run(spec, tx).await.unwrap();
         let mut events = Vec::new();

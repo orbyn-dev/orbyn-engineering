@@ -272,6 +272,7 @@ impl RunManager {
             confine: None,
             crew_task: None,
             result_schema: None,
+            attachments: Vec::new(),
         };
         // No update may begin while this process starts and is parked: it would hold
         // the binary being replaced, which Windows refuses.
