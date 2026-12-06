@@ -179,7 +179,10 @@ mod tests {
 
     fn run(gesture: Gesture, inputs: &[(Input, u64)]) -> usize {
         let mut detector = Detector::new(gesture).unwrap();
-        inputs.iter().filter(|(input, at)| detector.feed(*input, *at)).count()
+        inputs
+            .iter()
+            .filter(|(input, at)| detector.feed(*input, *at))
+            .count()
     }
 
     fn pair(first: Modifier, second: Modifier) -> Gesture {
@@ -188,50 +191,146 @@ mod tests {
 
     #[test]
     fn both_shift_keys_fire_once_on_release() {
-        let inputs = [(Down(ShiftLeft), 0), (Down(ShiftRight), 50), (Up(ShiftLeft), 120), (Up(ShiftRight), 140)];
+        let inputs = [
+            (Down(ShiftLeft), 0),
+            (Down(ShiftRight), 50),
+            (Up(ShiftLeft), 120),
+            (Up(ShiftRight), 140),
+        ];
         assert_eq!(run(Gesture::BothShiftKeys, &inputs), 1);
         let mut detector = Detector::new(Gesture::BothShiftKeys).unwrap();
         assert!(!detector.feed(Down(ShiftLeft), 0));
         assert!(!detector.feed(Down(ShiftRight), 10));
-        assert!(detector.feed(Up(ShiftRight), 20), "fires on the first release, not while held");
+        assert!(
+            detector.feed(Up(ShiftRight), 20),
+            "fires on the first release, not while held"
+        );
     }
 
     #[test]
     fn one_shift_key_is_never_the_gesture() {
-        assert_eq!(run(Gesture::BothShiftKeys, &[(Down(ShiftLeft), 0), (Up(ShiftLeft), 50)]), 0);
-        assert_eq!(run(Gesture::BothShiftKeys, &[(Down(ShiftLeft), 0), (Down(ShiftLeft), 30), (Up(ShiftLeft), 50)]), 0);
+        assert_eq!(
+            run(
+                Gesture::BothShiftKeys,
+                &[(Down(ShiftLeft), 0), (Up(ShiftLeft), 50)]
+            ),
+            0
+        );
+        assert_eq!(
+            run(
+                Gesture::BothShiftKeys,
+                &[
+                    (Down(ShiftLeft), 0),
+                    (Down(ShiftLeft), 30),
+                    (Up(ShiftLeft), 50)
+                ]
+            ),
+            0
+        );
     }
 
     #[test]
     fn a_key_or_click_in_between_spoils_the_tap() {
-        let typed = [(Down(ShiftLeft), 0), (Down(ShiftRight), 10), (Other, 20), (Up(ShiftLeft), 60), (Up(ShiftRight), 70)];
+        let typed = [
+            (Down(ShiftLeft), 0),
+            (Down(ShiftRight), 10),
+            (Other, 20),
+            (Up(ShiftLeft), 60),
+            (Up(ShiftRight), 70),
+        ];
         assert_eq!(run(Gesture::BothShiftKeys, &typed), 0);
         let again = [
-            (Down(ShiftLeft), 0), (Other, 5), (Up(ShiftLeft), 10),
-            (Down(ShiftLeft), 100), (Down(ShiftRight), 110), (Up(ShiftRight), 150), (Up(ShiftLeft), 160),
+            (Down(ShiftLeft), 0),
+            (Other, 5),
+            (Up(ShiftLeft), 10),
+            (Down(ShiftLeft), 100),
+            (Down(ShiftRight), 110),
+            (Up(ShiftRight), 150),
+            (Up(ShiftLeft), 160),
         ];
-        assert_eq!(run(Gesture::BothShiftKeys, &again), 1, "the next clean tap still works");
+        assert_eq!(
+            run(Gesture::BothShiftKeys, &again),
+            1,
+            "the next clean tap still works"
+        );
     }
 
     #[test]
     fn a_long_hold_or_a_third_modifier_is_not_a_tap() {
-        let slow = [(Down(ShiftLeft), 0), (Down(ShiftRight), 100), (Up(ShiftRight), MAX_HOLD_MS + 1)];
+        let slow = [
+            (Down(ShiftLeft), 0),
+            (Down(ShiftRight), 100),
+            (Up(ShiftRight), MAX_HOLD_MS + 1),
+        ];
         assert_eq!(run(Gesture::BothShiftKeys, &slow), 0);
-        let on_time = [(Down(ShiftLeft), 0), (Down(ShiftRight), 100), (Up(ShiftRight), MAX_HOLD_MS)];
+        let on_time = [
+            (Down(ShiftLeft), 0),
+            (Down(ShiftRight), 100),
+            (Up(ShiftRight), MAX_HOLD_MS),
+        ];
         assert_eq!(run(Gesture::BothShiftKeys, &on_time), 1);
-        let third = [(Down(ShiftLeft), 0), (Down(CommandLeft), 5), (Down(ShiftRight), 10), (Up(ShiftRight), 40)];
+        let third = [
+            (Down(ShiftLeft), 0),
+            (Down(CommandLeft), 5),
+            (Down(ShiftRight), 10),
+            (Up(ShiftRight), 40),
+        ];
         assert_eq!(run(Gesture::BothShiftKeys, &third), 0);
     }
 
     #[test]
     fn a_modifier_pair_takes_either_side_and_either_order() {
         let gesture = pair(Modifier::Command, Modifier::Alt);
-        assert_eq!(run(gesture, &[(Down(AltRight), 0), (Down(CommandLeft), 30), (Up(CommandLeft), 90), (Up(AltRight), 95)]), 1);
-        assert_eq!(run(gesture, &[(Down(CommandRight), 0), (Down(AltLeft), 30), (Up(AltLeft), 90)]), 1);
-        assert_eq!(run(gesture, &[(Down(CommandLeft), 0), (Up(CommandLeft), 30)]), 0, "one modifier is not a pair");
-        assert_eq!(run(gesture, &[(Down(CommandLeft), 0), (Down(ControlLeft), 10), (Up(ControlLeft), 40)]), 0, "the wrong pair");
         assert_eq!(
-            run(gesture, &[(Down(CommandLeft), 0), (Down(AltLeft), 10), (Down(ShiftLeft), 20), (Up(ShiftLeft), 40)]),
+            run(
+                gesture,
+                &[
+                    (Down(AltRight), 0),
+                    (Down(CommandLeft), 30),
+                    (Up(CommandLeft), 90),
+                    (Up(AltRight), 95)
+                ]
+            ),
+            1
+        );
+        assert_eq!(
+            run(
+                gesture,
+                &[
+                    (Down(CommandRight), 0),
+                    (Down(AltLeft), 30),
+                    (Up(AltLeft), 90)
+                ]
+            ),
+            1
+        );
+        assert_eq!(
+            run(gesture, &[(Down(CommandLeft), 0), (Up(CommandLeft), 30)]),
+            0,
+            "one modifier is not a pair"
+        );
+        assert_eq!(
+            run(
+                gesture,
+                &[
+                    (Down(CommandLeft), 0),
+                    (Down(ControlLeft), 10),
+                    (Up(ControlLeft), 40)
+                ]
+            ),
+            0,
+            "the wrong pair"
+        );
+        assert_eq!(
+            run(
+                gesture,
+                &[
+                    (Down(CommandLeft), 0),
+                    (Down(AltLeft), 10),
+                    (Down(ShiftLeft), 20),
+                    (Up(ShiftLeft), 40)
+                ]
+            ),
             0,
             "a third modifier"
         );
@@ -241,8 +340,12 @@ mod tests {
     fn a_pair_with_both_sides_of_one_modifier_fires_once() {
         let gesture = pair(Modifier::Shift, Modifier::Control);
         let inputs = [
-            (Down(ShiftLeft), 0), (Down(ShiftRight), 5), (Down(ControlLeft), 10),
-            (Up(ShiftLeft), 60), (Up(ShiftRight), 65), (Up(ControlLeft), 70),
+            (Down(ShiftLeft), 0),
+            (Down(ShiftRight), 5),
+            (Down(ControlLeft), 10),
+            (Up(ShiftLeft), 60),
+            (Up(ShiftRight), 65),
+            (Up(ControlLeft), 70),
         ];
         assert_eq!(run(gesture, &inputs), 1);
     }
@@ -264,7 +367,10 @@ mod tests {
             pair(Modifier::Command, Modifier::Shift).normalized()
         );
         assert_eq!(Gesture::BothShiftKeys.text(), "Both Shift keys");
-        assert_eq!(pair(Modifier::Shift, Modifier::Control).text(), "Ctrl+Shift");
+        assert_eq!(
+            pair(Modifier::Shift, Modifier::Control).text(),
+            "Ctrl+Shift"
+        );
     }
 
     #[test]
