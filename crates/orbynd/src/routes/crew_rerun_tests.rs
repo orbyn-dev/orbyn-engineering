@@ -317,3 +317,56 @@ async fn a_second_request_while_one_runs_is_busy() {
         ["crew.task.rerun_checks", "crew.task.rerun_checks_done"]
     );
 }
+
+#[tokio::test]
+async fn an_untrusted_project_is_refused_before_anything_runs() {
+    let app = serve("untrusted", true, false).await;
+    let repo = app.checkout("repo");
+    let untrusted = app
+        .core
+        .store
+        .add_project(orbyn_core::store::NewProject {
+            path: &repo.to_string_lossy(),
+            name: "untrusted",
+            is_git: true,
+            managed: false,
+            scratch: false,
+        })
+        .unwrap();
+    assert!(!untrusted.trusted);
+    let thread = app
+        .core
+        .store
+        .create_thread(orbyn_core::store::NewThread {
+            project_id: untrusted.id,
+            title: "Lead".into(),
+            engine: "claude".into(),
+            model: None,
+            cwd: repo.to_string_lossy().into_owned(),
+            worktree: None,
+            skill_profile: None,
+            parent_thread_id: None,
+            relation: None,
+            scratch: false,
+        })
+        .unwrap();
+    let id = orbyn_core::crew::rerun::fixtures::task_for_lead(
+        &app.core,
+        &thread.id,
+        &repo,
+        &["touch ran"],
+        "passed",
+    )
+    .await;
+    let (status, body) = app.rerun(&id, None).await;
+    assert_eq!(
+        (status, body["code"].as_str()),
+        (403, Some("folder_untrusted")),
+        "{body}"
+    );
+    assert!(
+        !repo.join("ran").exists(),
+        "an untrusted project ran a command"
+    );
+    assert!(app.audit("crew.task").is_empty());
+}
