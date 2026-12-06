@@ -68,8 +68,8 @@ export function PullDetail({
   const fileList = useAsync(`pull-files:${projectId}${repoPart(repoId)}:${number}:${page}`, (signal) => (page ? api.files(projectId, number, signal) : Promise.resolve([])), { refreshOn: changed });
   const checkList = useAsync(`pull-checklist:${projectId}${repoPart(repoId)}:${number}:${page}`, (signal) => (page ? api.checks(projectId, number, signal) : Promise.resolve([])), { refreshOn: changed });
   const revision = detail.data?.pull.updated_at ?? null;
-  const extras = useAsync(`pull-extras:${projectId}:${number}:${page}:${detail.data ? "loaded" : "pending"}:${revision}`, (signal, how) =>
-    page && detail.data && !repoId ? pullsApi.details({ pulls: [{ project_id: projectId, number, updated_at: revision }], fresh: how.force }, signal) : Promise.resolve({ details: [], paused: [] }),
+  const extras = useAsync(`pull-extras:${projectId}${repoPart(repoId)}:${number}:${page}:${detail.data ? "loaded" : "pending"}:${revision}`, (signal, how) =>
+    page && detail.data ? api.details({ pulls: [{ project_id: projectId, number, updated_at: revision }], fresh: how.force }, signal) : Promise.resolve({ details: [], paused: [] }),
     { refreshOn: changed },
   );
   const forges = useAsync("pulls:forges", (signal) => pullsApi.forges(signal), { refreshOn: topics("forges") });
@@ -380,7 +380,7 @@ export function PullDetail({
 
   const offline = connection === "offline";
   const viewers = (forges.data ?? []).flatMap((one) => (one.signed_in && one.viewer ? [one.viewer] : []));
-  const mine = extras.data?.details.find((row) => row.project_id === projectId && row.number === number);
+  const mine = extras.data?.details.find((row) => row.project_id === projectId && row.number === number && (row.repo_id ?? undefined) === (repoId && repoId !== projectId ? repoId : undefined));
   const reviewAsked = reviewAskedOf(mine, viewers);
   const own = ownPull(pull, viewers);
   const state = pageState(pull, mergeable, reviewAsked);
