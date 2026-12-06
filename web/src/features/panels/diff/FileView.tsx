@@ -11,7 +11,7 @@ import { readThreadFile } from "../api";
 import { checkoutPath, openChanged } from "./openChanged";
 import { FilePreview, previewKind } from "../files/FilePreview";
 import { Patch, type PatchActions } from "./DiffPatch";
-import type { Hunk } from "./hunkModel";
+import { singleHunkPatch, type Hunk } from "./hunkModel";
 import { fileName } from "./ChangedFiles";
 import { MenuButton } from "./ChangesHeader";
 import { changeOf, isBinaryPatch, renameOf, type DiffLine } from "./diffModel";
@@ -51,7 +51,7 @@ function RenderToggle({ rendered }: { rendered: boolean }) {
 }
 
 /** One file of the change: its header, then its lines, or the one line that says why there are none. */
-export function FileView({ file, lines, threadId, origin, needle, current, full, split, onShowAll, canRender, bar, edits, narrow, repoName, repoId, fileRepoId, primaryRepoId }: {
+export function FileView({ file, lines, threadId, origin, needle, current, full, split, onShowAll, canRender, bar, edits, staged, narrow, repoName, repoId, fileRepoId, primaryRepoId }: {
   file: FileDiff;
   /** The repository the file is in, named before its path in a multi-repository thread. */
   repoName?: string;
@@ -69,6 +69,8 @@ export function FileView({ file, lines, threadId, origin, needle, current, full,
   bar?: ReactNode;
   /** The working tree can be changed from here: set for the Working tree scope, with whitespace shown. */
   edits?: { revert(path: string, hunk: Hunk, repoId?: string): Promise<void>; saveLine(path: string, number: number, was: string, next: string, repoId?: string): Promise<boolean> };
+  /** Set for the Staged scope: lists staged-only hunks with Unstage hunk and Copy hunk while disabling line edits. */
+  staged?: { unstage(path: string, patch: string, repoId?: string): Promise<void>; disabledTip?: string };
   /** The file's repository when it is not the thread's primary one: sent as `repo_id` on the read and the write of an edit. Absent for the primary. */
   repoId?: string;
   /** The file's repository when it is not the thread's primary one: a comment made here names it and stays on this
@@ -93,10 +95,18 @@ export function FileView({ file, lines, threadId, origin, needle, current, full,
   const open = async (as: "editor" | "tab") => {
     await openChanged(threadId, cwd, file.path, as, repoId, as === "tab" ? primaryRepoId : undefined);
   };
-  // A deleted or conflicted file has no lines to write back to.
-  const actions: PatchActions | undefined = edits && file.status !== "deleted" && !conflict
-    ? { revertible: file.status !== "added" && file.status !== "copied", revert: (hunk) => edits.revert(file.path, hunk, repoId), saveLine: (number, was, next) => edits.saveLine(file.path, number, was, next, repoId) }
-    : undefined;
+  // A deleted or conflicted file has no lines to write back to; in Staged scope, hunks can still be unstaged.
+  const actions: PatchActions | undefined = staged && !conflict
+    ? {
+        revertible: false,
+        stagedScope: true,
+        linesEditable: file.status !== "deleted",
+        unstage: staged.disabledTip ? undefined : (hunk) => staged.unstage(file.path, singleHunkPatch(file.patch, hunk), repoId),
+        unstageDisabledTip: staged.disabledTip,
+      }
+    : edits && file.status !== "deleted" && !conflict
+      ? { revertible: file.status !== "added" && file.status !== "copied", revert: (hunk) => edits.revert(file.path, hunk, repoId), saveLine: (number, was, next) => edits.saveLine(file.path, number, was, next, repoId) }
+      : undefined;
   return (
     <div className="x2file" data-diff-file={file.path}>
       <div className="fh2">

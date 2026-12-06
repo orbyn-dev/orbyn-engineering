@@ -31,7 +31,7 @@ const TEST_FILE = /(^|\/)(__tests__|tests?|e2e|spec)\/|\.(test|spec)\.[a-z]+$/i;
 /** The list draws this many rows; Show more files adds the rest. */
 const FILE_CAP = 50;
 /** Where an empty scope sends the person: the scope nearest to it that is likelier to have something. */
-const NEAREST: Record<DiffSource, DiffSource> = { worktree: "branch", turn: "worktree", thread: "worktree", branch: "worktree", commit: "branch" };
+const NEAREST: Record<DiffSource, DiffSource> = { worktree: "branch", staged: "worktree", turn: "worktree", thread: "worktree", branch: "worktree", commit: "branch" };
 /** The picker menus' widths in the design. */
 const PICKER_WIDTH = { turn: 330, commit: 380 } as const;
 const SKELETON = [60, 90, 75, 85, 50, 80, 70];
@@ -390,6 +390,7 @@ export function DiffPanel({ threadId }: { threadId: string }) {
       canRender={source === "worktree" || source === "thread"}
       bar={bar}
       edits={source === "worktree" && !ignoreSpace ? { revert: hunkActions.revert, saveLine: hunkActions.saveLine } : undefined}
+      staged={source === "staged" ? { unstage: hunkActions.unstage, disabledTip: ignoreSpace ? "Turn off Ignore whitespace to unstage" : undefined } : undefined}
       narrow={width > 0 && width < NARROW}
     />
   ) : null;
@@ -484,7 +485,7 @@ export function DiffPanel({ threadId }: { threadId: string }) {
         <div className="x2empty">
           <DiffIcon size={22} aria-hidden />
           <h4>No changes in {scopeLabel}.</h4>
-          {source === "worktree" ? <span>Everything is committed.</span> : null}
+          {source === "worktree" ? <span>Everything is committed.</span> : source === "staged" ? <span>Nothing is staged.</span> : null}
           <button type="button" className="linkish" onClick={() => setSource(NEAREST[source])}>
             Show {DIFF_SOURCES.find((entry) => entry.id === NEAREST[source])?.label} changes
           </button>
