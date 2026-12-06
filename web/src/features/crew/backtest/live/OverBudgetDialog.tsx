@@ -71,7 +71,7 @@ export function OverBudgetDialog({
           </span>
         </>
       }
-      className="cx-cwdlg cx-bt-dlg cx-bt-over-budget"
+      className="cx-cwdlg cx-bt-dlg"
       busy={busy}
       onClose={onClose}
       footer={
