@@ -100,11 +100,77 @@ wire! {
 pub struct AutopilotRateRow {
     pub name: String,
     pub rate: AutopilotRate,
+    /// Merges reworked (a person's post-merge comment or follow-up fix) in the window.
+    #[serde(default)]
+    #[ts(optional, as = "Option<u32>")]
+    pub reworked: u32,
+    /// Reworks per thousand merges.
+    #[serde(default)]
+    #[ts(optional, as = "Option<u32>")]
+    pub rework_permille: u32,
 }
 }
 
 wire! {
-/// The trust record the risk score reads: revert rates by area, by engine and by reviewer over the window, on this device.
+/// One reviewer lane's finding precision over the window: findings decided by `finding_check`,
+/// how many were confirmed real vs left unconfirmed, and whether `findings` reached `min_sample`.
+pub struct AutopilotReviewerPrecision {
+    pub name: String,
+    pub lane: String,
+    pub engine: String,
+    pub findings: u32,
+    pub confirmed: u32,
+    pub unconfirmed: u32,
+    /// Confirmed findings per thousand checked findings.
+    pub precision_permille: u32,
+    /// `findings` has reached `min_sample`, so a precision rate is shown.
+    pub counts: bool,
+}
+}
+
+wire! {
+/// Recorded summary for one side (Crew or Solo) in a task-class comparison.
+pub struct AutopilotSideSummary {
+    pub merges: u32,
+    pub reverts: u32,
+    pub reworked: u32,
+    #[serde(default)]
+    #[ts(type = "number | null", optional)]
+    pub median_cycle_secs: Option<i64>,
+    #[serde(default)]
+    #[ts(type = "number | null", optional)]
+    pub median_tokens: Option<u64>,
+    /// `merges` has reached `min_sample`.
+    pub counts: bool,
+}
+}
+
+wire! {
+/// One task-class comparison between Crew merges and recorded local non-crew merges.
+pub struct AutopilotCrewVsSoloRow {
+    pub task_class: String,
+    pub crew: AutopilotSideSummary,
+    pub solo: AutopilotSideSummary,
+    pub summary: String,
+}
+}
+
+wire! {
+/// Solo baseline status and comparison rows over the window (issue #2744).
+/// Reads only recorded local non-crew merges; requires `min_sample` (10) in the window.
+pub struct AutopilotSoloBaseline {
+    pub recorded_merges: u32,
+    pub min_sample: u32,
+    pub ready: bool,
+    pub solo_total: AutopilotSideSummary,
+    pub rows: Vec<AutopilotCrewVsSoloRow>,
+}
+}
+
+wire! {
+/// The trust record the risk score reads: revert and rework rates by area and by engine, reviewer numbers
+/// and finding precision, and the crew-versus-solo baseline from recorded local non-crew merges over the window,
+/// on this device.
 pub struct AutopilotTrust {
     pub window_days: u32,
     pub min_sample: u32,
@@ -113,11 +179,19 @@ pub struct AutopilotTrust {
     pub areas: Vec<AutopilotRateRow>,
     pub engines: Vec<AutopilotRateRow>,
     /// The reviewer numbers (slice 4g): for each engine whose review lanes read a merge, the merges it read and how many of them
-    /// were reverted. A reviewer's own precision (the findings it filed, and how many a finding check confirmed) needs a per-finding
-    /// read this one does not make, and a person's solo work is not recorded, so neither is here.
+    /// were reverted.
     #[serde(default)]
     #[ts(optional, as = "Option<Vec<AutopilotRateRow>>")]
     pub reviewers: Vec<AutopilotRateRow>,
+    /// Per-finding reviewer precision over the window (issue #2744): findings decided by `finding_check`,
+    /// confirmed vs unconfirmed, showing "too few for a rate" below `min_sample`.
+    #[serde(default)]
+    #[ts(optional, as = "Option<Vec<AutopilotReviewerPrecision>>")]
+    pub reviewer_precision: Vec<AutopilotReviewerPrecision>,
+    /// Crew-versus-solo baseline over the window (issue #2744), built only from recorded local non-crew merges.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub solo_baseline: Option<AutopilotSoloBaseline>,
     /// The circuit breaker lowers an area from Full to On, and the merge gate reads it (slice 4j). Earning a higher mode is not built.
     pub autonomy_by_area: bool,
     pub truncated: bool,

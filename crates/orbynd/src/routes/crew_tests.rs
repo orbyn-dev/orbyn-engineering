@@ -531,6 +531,11 @@ async fn the_area_reads_are_bounded_read_only_and_never_write() {
         .await;
     assert_eq!(status, 200);
     assert_eq!(trust["autonomy_by_area"], true);
+    assert_eq!(trust["solo_baseline"]["recorded_merges"], 0);
+    assert_eq!(trust["solo_baseline"]["min_sample"], 10);
+    assert_eq!(trust["solo_baseline"]["ready"], false);
+    assert_eq!(trust["solo_baseline"]["rows"], json!([]));
+    assert_eq!(trust["reviewer_precision"], json!([]));
     // All three are reads: the core's marker does not refuse them, and none of them is listed as a change.
     for path in [
         "/api/crew/autopilot/areas",

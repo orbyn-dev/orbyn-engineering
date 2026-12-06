@@ -71,6 +71,9 @@ mod crew_merge_forge;
 mod crew_skill_proposals;
 #[cfg(test)]
 mod crew_skill_proposals_tests;
+mod crew_solo_merges;
+#[cfg(test)]
+mod crew_solo_merges_tests;
 pub(crate) use crew_merge_corrections::ForgeCorrection;
 #[cfg(test)]
 mod code_run_waits_tests;
@@ -217,6 +220,7 @@ pub use crew_skill_proposals::{
     CrewSkillProposal, NewCrewSkillProposal, PROPOSAL_TEXT_MAX, ReadyLessonGroup,
     proposal_group_key,
 };
+pub use crew_solo_merges::{NewSoloMerge, SoloMergeRecord};
 
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};

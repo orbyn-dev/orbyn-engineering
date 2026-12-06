@@ -18,6 +18,7 @@ mod recover;
 mod revert_scope;
 mod review_queue;
 mod risk;
+mod solo;
 mod tool;
 mod watch;
 

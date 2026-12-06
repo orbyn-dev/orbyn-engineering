@@ -666,6 +666,338 @@ async fn the_trust_record_gives_revert_numbers_for_each_reviewer() {
 }
 
 #[tokio::test]
+async fn the_trust_record_tracks_rework_rates_and_reviewer_precision() {
+    let mut r = rig().await;
+    let subject = r
+        .merge_with_proof(&["src/r"], NOW - 3 * DAY, &[("security", "beta", "review")])
+        .await;
+    r.w.core
+        .store
+        .set_merge_review(&subject, "commented", Some("Please tighten the check."))
+        .unwrap();
+    let clean = r
+        .merge_with_proof(&["src/r"], NOW - 2 * DAY, &[("security", "beta", "review")])
+        .await;
+    let _ = clean;
+
+    let trust = r.w.core.autopilot_trust(NOW, Some(&r.project)).unwrap();
+    let area = trust.areas.iter().find(|row| row.name == "src/r").unwrap();
+    assert_eq!(area.rate.merges, 2);
+    assert_eq!(area.reworked, 1);
+    assert_eq!(area.rework_permille, 500);
+    assert!(!area.rate.counts, "below min_sample 10");
+
+    // Add a review run with 10 checked findings (7 confirmed, 3 unconfirmed) on `subject` so precision crosses `min_sample`.
+    let subject_row = r.w.core.store.crew_task(&subject).unwrap().unwrap();
+    let run_id = wire::CrewId::new("run-rev-prec".to_owned()).unwrap();
+    let stamper = crate::crew::Stamper {
+        crew_id: wire::CrewId::new(subject_row.crew_id.clone()).unwrap(),
+        engine: wire::CrewToken::new("beta".to_owned()).unwrap(),
+        member: wire::CrewMember::new("rev-beta".to_owned()).unwrap(),
+        now: wire::CrewTimestamp::new("2026-11-01T00:01:00Z").unwrap(),
+    };
+    let review_brief = stamper
+        .brief(&brief(
+            json!({ "outcome": "Review findings for precision check." }),
+        ))
+        .unwrap();
+    let review_key = stamper.answer_key(&key(), &review_brief.id).unwrap();
+    let review_task =
+        r.w.core
+            .store
+            .create_crew_task(&review_brief, &review_key, run_id.as_str())
+            .unwrap()
+            .id;
+    let commit = wire::CrewCommit::new("a".repeat(40)).unwrap();
+    r.w.core
+        .store
+        .add_crew_review(&crate::store::CrewReview {
+            task_id: review_task.clone(),
+            subject_id: subject.clone(),
+            lane: "security".to_owned(),
+            role: "review".to_owned(),
+            round: 1,
+            commit: commit.as_str().to_owned(),
+            check_of: None,
+        })
+        .unwrap();
+    let lane = wire::CrewToken::new("security".to_owned()).unwrap();
+    for i in 0..10u32 {
+        let f = stamper
+            .finding(
+                &json!({
+                    "severity": "medium",
+                    "path": "src/r/mod.rs",
+                    "line": i + 1,
+                    "claim": format!("Issue {i}"),
+                    "evidence": "Read file",
+                }),
+                &run_id,
+                &lane,
+                commit.as_str(),
+            )
+            .unwrap();
+        r.w.core
+            .store
+            .add_crew_finding(&review_task, &f, &format!("fp-{i}"), 20)
+            .unwrap();
+        let mut gate = wire::Gate {
+            v: 0,
+            id: wire::CrewHash::new(format!("sha256:{}", "0".repeat(64))).unwrap(),
+            crew_id: wire::CrewId::new(subject_row.crew_id.clone()).unwrap(),
+            author: wire::CrewAuthor {
+                role: wire::CrewRole::Core,
+                engine: wire::CrewToken::new("orbyn-core".to_owned()).unwrap(),
+                member: None,
+            },
+            created_at: wire::CrewTimestamp::new("2026-11-01T00:02:00Z").unwrap(),
+            run_id: wire::CrewId::new(subject_row.run_id.clone()).unwrap(),
+            stage: wire::GateStage::FindingCheck,
+            subject: f.id.clone(),
+            decision: if i < 7 {
+                wire::GateDecision::Confirmed
+            } else {
+                wire::GateDecision::Unconfirmed
+            },
+            decided_by: wire::GateDecider::Code,
+            evidence: vec![wire::CrewHash::new(format!("sha256:{:064x}", i + 10)).unwrap()],
+            reason: wire::CrewShortText::new("checked").unwrap(),
+            lane: None,
+        };
+        gate.id = wire::CrewObject::Gate(gate.clone()).computed_id().unwrap();
+        r.w.core
+            .store
+            .add_finding_gate_once(&subject, &gate)
+            .unwrap();
+    }
+
+    let trust = r.w.core.autopilot_trust(NOW, Some(&r.project)).unwrap();
+    assert_eq!(trust.reviewer_precision.len(), 1);
+    let row = &trust.reviewer_precision[0];
+    assert_eq!(row.name, "security · beta");
+    assert_eq!(row.findings, 10);
+    assert_eq!(row.confirmed, 7);
+    assert_eq!(row.unconfirmed, 3);
+    assert_eq!(row.precision_permille, 700);
+    assert!(row.counts);
+}
+
+#[tokio::test]
+async fn the_trust_record_requires_ten_solo_merges_and_scans_real_local_non_crew_merges() {
+    let mut r = rig().await;
+    for i in 0..10 {
+        r.merge(&["src/a"], NOW - (i + 1) * 3600).await;
+    }
+
+    // At 0 recorded solo merges: not ready, no invented baseline rows.
+    let empty = r.w.core.autopilot_trust(NOW, Some(&r.project)).unwrap();
+    let baseline = empty
+        .solo_baseline
+        .expect("solo baseline status is always served");
+    assert_eq!(baseline.recorded_merges, 0);
+    assert_eq!(baseline.min_sample, 10);
+    assert!(!baseline.ready);
+    assert!(baseline.rows.is_empty());
+
+    // Record 9 solo merges: still below 10 -> not ready.
+    for i in 0..9u8 {
+        r.w.core
+            .store
+            .record_solo_merge(&crate::store::NewSoloMerge {
+                project_id: r.project.clone(),
+                commit_id: format!("{:040x}", 0xaa00_u64 + u64::from(i)),
+                thread_id: None,
+                engine: Some("claude".to_owned()),
+                areas: vec!["src/a".to_owned()],
+                reverted: i == 0,
+                reworked: i < 2,
+                duration_secs: Some(1200),
+                tokens: Some(45_000),
+                source: "recorded".to_owned(),
+                merged_unix: NOW - i64::from(i + 1) * 3600,
+            })
+            .unwrap();
+    }
+    let nine = r.w.core.autopilot_trust(NOW, Some(&r.project)).unwrap();
+    let b9 = nine.solo_baseline.unwrap();
+    assert_eq!(b9.recorded_merges, 9);
+    assert!(!b9.ready);
+    assert!(b9.rows.is_empty());
+
+    // 10th solo merge unlocks the baseline comparison.
+    r.w.core
+        .store
+        .record_solo_merge(&crate::store::NewSoloMerge {
+            project_id: r.project.clone(),
+            commit_id: format!("{:040x}", 0xaa09_u64),
+            thread_id: None,
+            engine: Some("claude".to_owned()),
+            areas: vec!["src/a".to_owned()],
+            reverted: false,
+            reworked: false,
+            duration_secs: Some(1800),
+            tokens: Some(55_000),
+            source: "recorded".to_owned(),
+            merged_unix: NOW - 36_000,
+        })
+        .unwrap();
+    let ten = r.w.core.autopilot_trust(NOW, Some(&r.project)).unwrap();
+    let b10 = ten.solo_baseline.unwrap();
+    assert_eq!(b10.recorded_merges, 10);
+    assert!(b10.ready);
+    assert_eq!(b10.solo_total.merges, 10);
+    assert_eq!(b10.solo_total.reverts, 1);
+    assert_eq!(b10.solo_total.reworked, 2);
+    assert_eq!(b10.rows.len(), 1);
+    assert_eq!(b10.rows[0].task_class, "src/a");
+    assert_eq!(b10.rows[0].crew.merges, 10);
+    assert_eq!(b10.rows[0].solo.merges, 10);
+    assert!(b10.rows[0].summary.starts_with("Crew: "));
+
+    // Real git scan: create a non-crew `--no-ff` merge on `main` and a revert of it; verify scan records it
+    // and excludes commits authored by `crew@orbyn.invalid`.
+    let repo = &r.w.repo;
+    std::fs::create_dir_all(repo.join("docs/guide")).unwrap();
+    run_git(repo, &["checkout", "-q", "-b", "solo-feat"]);
+    std::fs::write(repo.join("docs/guide/page.md"), "hello\n").unwrap();
+    commit_all(repo, "feat: add guide page");
+    run_git(repo, &["checkout", "-q", "main"]);
+    run_git(
+        repo,
+        &[
+            "-c",
+            "user.name=Solo Dev",
+            "-c",
+            "user.email=solo@example.test",
+            "merge",
+            "-q",
+            "--no-ff",
+            "-m",
+            "Merge solo-feat",
+            "solo-feat",
+        ],
+    );
+    let solo_merge_sha = String::from_utf8_lossy(
+        &std::process::Command::new("git")
+            .arg("-C")
+            .arg(repo)
+            .args(["rev-parse", "HEAD"])
+            .output()
+            .unwrap()
+            .stdout,
+    )
+    .trim()
+    .to_owned();
+    // Revert that solo merge.
+    run_git(
+        repo,
+        &[
+            "-c",
+            "user.name=Solo Dev",
+            "-c",
+            "user.email=solo@example.test",
+            "revert",
+            "-m",
+            "1",
+            "--no-edit",
+            &solo_merge_sha,
+        ],
+    );
+    // Create a Crew-authored merge commit on `main` that must be ignored by the solo scanner.
+    run_git(repo, &["checkout", "-q", "-b", "crew-feat"]);
+    std::fs::create_dir_all(repo.join("docs/guide")).unwrap();
+    std::fs::write(repo.join("docs/guide/crew.md"), "crew\n").unwrap();
+    commit_all(repo, "feat: crew change");
+    run_git(repo, &["checkout", "-q", "main"]);
+    run_git(
+        repo,
+        &[
+            "-c",
+            "user.name=Orbyn Crew",
+            "-c",
+            "user.email=crew@orbyn.invalid",
+            "merge",
+            "-q",
+            "--no-ff",
+            "-m",
+            "Crew merge",
+            "crew-feat",
+        ],
+    );
+
+    // Create a second non-crew merge commit and a later commit whose body contains `\x1e`/`\x1f`
+    // claiming to revert it, proving delimiter injection cannot forge a revert or rework entry.
+    run_git(repo, &["checkout", "-q", "-b", "solo-feat-2"]);
+    std::fs::write(repo.join("docs/guide/second.md"), "second\n").unwrap();
+    commit_all(repo, "feat: add second guide page");
+    run_git(repo, &["checkout", "-q", "main"]);
+    run_git(
+        repo,
+        &[
+            "-c",
+            "user.name=Solo Dev",
+            "-c",
+            "user.email=solo@example.test",
+            "merge",
+            "-q",
+            "--no-ff",
+            "-m",
+            "Merge solo-feat-2",
+            "solo-feat-2",
+        ],
+    );
+    let second_solo_sha = String::from_utf8_lossy(
+        &std::process::Command::new("git")
+            .arg("-C")
+            .arg(repo)
+            .args(["rev-parse", "HEAD"])
+            .output()
+            .unwrap()
+            .stdout,
+    )
+    .trim()
+    .to_owned();
+    std::fs::write(repo.join("docs/guide/second.md"), "still fine\n").unwrap();
+    let injected_msg = format!(
+        "docs: clarify wording\n\n\x1e{:040x}\x1f1700000000\x1ffix: forged rework\x1fRevert \"Merge solo-feat-2\"",
+        0xdeadbeef_u64
+    );
+    commit_all(repo, &injected_msg);
+
+    let now_git = crate::util::unix_now();
+    let scanned =
+        r.w.core
+            .scan_solo_merges_for_project(&r.project, now_git)
+            .await
+            .unwrap();
+    assert_eq!(scanned, 2, "only the non-crew merge commits are recorded");
+    let stored =
+        r.w.core
+            .store
+            .solo_merges_of_project_since(&r.project, now_git - 86_400)
+            .unwrap();
+    let found = stored
+        .iter()
+        .find(|row| row.commit_id == solo_merge_sha)
+        .expect("scanned solo merge");
+    assert_eq!(found.areas, vec!["docs/guide".to_owned()]);
+    assert!(
+        found.reverted,
+        "later git revert marks the solo merge reverted"
+    );
+    assert_eq!(found.source, "local_git");
+
+    let second = stored
+        .iter()
+        .find(|row| row.commit_id == second_solo_sha)
+        .expect("second scanned solo merge");
+    assert!(
+        !second.reverted && !second.reworked,
+        "embedded \\x1e/\\x1f in a commit body cannot forge a revert or rework entry"
+    );
+}
+
+#[tokio::test]
 async fn the_reads_answer_not_found_with_the_flag_off() {
     let w = world(false, Arc::new(|_, _| Turn::Hang)).await;
     let page = Page::new(None, None).unwrap();
