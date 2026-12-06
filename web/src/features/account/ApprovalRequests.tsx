@@ -6,13 +6,13 @@ import { Button } from "../../ui/controls";
 import { Dialog } from "../../ui/Dialog";
 import { accountApi } from "./api";
 import { onAccountChange } from "./changes";
+import { appLabel } from "./deviceCopy";
 import { Failure } from "./Card";
 import { useCountdown, type Wait } from "./useCountdown";
 import { ConfirmItsYou } from "./ConfirmItsYou";
 import { NETWORK_TEXT, problemOf } from "./problem";
 
 const POLL_MS = 5000;
-const appName = (request: AccountApprovalRequest) => (request.app === "engineering" ? "Orbyn Engineering" : "Orbyn Planner");
 
 /** The new devices waiting for this one, read again every few seconds while the Devices page is open. */
 function useApprovals() {
@@ -70,7 +70,7 @@ export function ApprovalRequests() {
               <small>asks to sign in</small>
               <small>Waiting for approval{request.near ? ` · ${request.near}` : ""} · {relativeTime(request.asked_at)}</small>
             </div>
-            <span className="ac-tags"><span className="ac-tag">{appName(request)}</span></span>
+            <span className="ac-tags"><span className="ac-tag">{appLabel(request)}</span></span>
             <Button small disabled={busy !== null} onClick={() => void deny(request)}>Don’t allow</Button>
             <Button small tone="primary" disabled={busy !== null || request.allowed} onClick={() => setReviewing(request)}>Review</Button>
           </li>
@@ -136,7 +136,7 @@ function ApprovePrompt({ request, ended, onClose }: { request: AccountApprovalRe
       <p>Allow it only if you started this sign-in on that device.</p>
       <dl className="ac-facts">
         <dt>Device</dt>
-        <dd>{`${appName(request)} on ${request.device_name}`}</dd>
+        <dd>{`${appLabel(request)} on ${request.device_name}`}</dd>
         {request.near ? (
           <>
             <dt>Where</dt>

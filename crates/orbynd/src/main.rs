@@ -233,7 +233,7 @@ fn core_config(args: &ServeArgs, base_url: String) -> Result<CoreConfig, String>
     }
     config.browser_headless = env_flag("ORBYN_BROWSER_HEADLESS");
     config.browser_in_process_gpu = env_flag("ORBYN_BROWSER_IN_PROCESS_GPU");
-    development_account(&mut config);
+    development_account(&mut config)?;
     // Crew is Preview and has no screen yet: a developer turns its tools on here.
     config.crew_preview = env_flag("ORBYN_CREW_PREVIEW");
     // Debug builds only: the web real-service specs seed a skill proposal through this test seam. A release build
@@ -291,21 +291,61 @@ fn core_config(args: &ServeArgs, base_url: String) -> Result<CoreConfig, String>
     Ok(config)
 }
 
-/// Turns on the account's development stand-in, for debug builds only: the gate
-/// `LocalOnly` and an in-memory backend with throwaway accounts (see
-/// `orbyn_core::account::dev`). A release build has neither the stand-in nor this
-/// flag, so the account stays `Off` there. Real sign-in is `Off` until every condition
-/// in docs/account.md, "Sign-in gate", holds.
+/// Turns on a local account backend, for debug builds only: either the in-memory
+/// development stand-in or a loopback Engine (requiring `--features engine-client`).
+/// A release build has neither switch, so the account stays `Off` there. Real sign-in
+/// is `Off` until every condition in docs/account.md, "Sign-in gate", holds.
 #[cfg(debug_assertions)]
-fn development_account(config: &mut CoreConfig) {
-    if env_flag("ORBYN_ACCOUNT_DEV") {
-        config.account_gate = orbyn_core::account::AccountGate::LocalOnly;
-        config.account_backend = orbyn_core::account::AccountBackendKind::Development;
+fn development_account(config: &mut CoreConfig) -> Result<(), String> {
+    let dev = env_flag("ORBYN_ACCOUNT_DEV");
+    let engine_url = std::env::var("ORBYN_ENGINE_URL").ok();
+    apply_development_account(config, dev, engine_url.as_deref())
+}
+
+#[cfg(debug_assertions)]
+fn apply_development_account(
+    config: &mut CoreConfig,
+    dev: bool,
+    engine_url: Option<&str>,
+) -> Result<(), String> {
+    let engine_url = engine_url.map(str::trim).filter(|value| !value.is_empty());
+    match (dev, engine_url) {
+        (true, Some(_)) => Err(
+            "Both the development account stand-in and ORBYN_ENGINE_URL are set; choose one local account backend."
+                .to_owned(),
+        ),
+        (true, None) => {
+            config.account_gate = orbyn_core::account::AccountGate::LocalOnly;
+            config.account_backend = orbyn_core::account::AccountBackendKind::Development;
+            Ok(())
+        }
+        (false, Some(address)) => enable_local_engine(config, address),
+        (false, None) => Ok(()),
     }
 }
 
+#[cfg(all(debug_assertions, feature = "engine-client"))]
+fn enable_local_engine(config: &mut CoreConfig, address: &str) -> Result<(), String> {
+    orbyn_core::account::engine::validate_local_address(address).map_err(|_| {
+        "ORBYN_ENGINE_URL must be a loopback IP literal URL such as http://127.0.0.1:8080 (with no credentials)."
+            .to_owned()
+    })?;
+    config.account_gate = orbyn_core::account::AccountGate::LocalOnly;
+    config.account_backend = orbyn_core::account::AccountBackendKind::Engine {
+        address: address.to_owned(),
+    };
+    Ok(())
+}
+
+#[cfg(all(debug_assertions, not(feature = "engine-client")))]
+fn enable_local_engine(_config: &mut CoreConfig, _address: &str) -> Result<(), String> {
+    Err("ORBYN_ENGINE_URL requires building orbynd with `--features engine-client`.".to_owned())
+}
+
 #[cfg(not(debug_assertions))]
-fn development_account(_config: &mut CoreConfig) {}
+fn development_account(_config: &mut CoreConfig) -> Result<(), String> {
+    Ok(())
+}
 
 /// Returns the stored key digest, creating a key on first remote start. The key
 /// itself is shown once and never stored.

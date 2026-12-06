@@ -226,6 +226,17 @@ thread_local! {
     pub(crate) static CONNECTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+/// Validates that `address` is a loopback IP literal URL without userinfo, acceptable to the
+/// local Engine HTTP client.
+pub fn validate_local_address(address: &str) -> Result<(), DeviceError> {
+    if !dc::is_loopback_literal(address) {
+        return Err(DeviceError::Offline);
+    }
+    dc::HttpApi::new(address)
+        .map(|_| ())
+        .map_err(|_| DeviceError::Offline)
+}
+
 /// The real client over HTTP for a local Engine, with the keys in memory only (never the real
 /// keychain) and a snapshot kept in memory. Only a loopback IP literal is accepted: a name can
 /// be made to point anywhere. The device says it is Engineering, as a hint and no more.
