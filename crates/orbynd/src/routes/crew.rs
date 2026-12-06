@@ -275,6 +275,11 @@ pub const GUARDS: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/crew/backtest/settings",
+        "core crew_backtest_save_settings: Preview, a person's opt-in per-project settings in project_preferences (never synced); positive non-zero per-engine token caps (never summed), valid lane/engine/model triples, bounded history_days (1..=365), no money words, audit row crew.backtest.settings; local only",
+    ),
+    (
+        "POST",
         "/api/crew/backtest/start",
         "core crew_backtest_start: a person's choice only; a request with a lane, an engine and a model each, a token budget for every engine (tokens per engine, never summed) and no other field, a review or check lane and never a builder, no money field; one run at a time (a second start while one runs is refused, check and insert in one transaction); refused while no replay engine is connected; no scheduler or tool reaches it; local only",
     ),

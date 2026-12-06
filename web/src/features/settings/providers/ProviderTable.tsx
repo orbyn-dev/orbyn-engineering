@@ -192,10 +192,11 @@ export function ProviderTable({ engines, store, onOpen, onEdit, catalog = null }
   );
 }
 
-export function ProviderListActions({ onAdd, onRecheck, checking }: { onAdd(): void; onRecheck(): void; checking: boolean }) {
+export function ProviderListActions({ onAdd, onAddEngine, onRecheck, checking }: { onAdd(): void; onAddEngine?: () => void; onRecheck(): void; checking: boolean }) {
   return (
     <div className="set-tools">
       <Button small onClick={onAdd}><Plus size={13} aria-hidden />Add provider</Button>
+      {onAddEngine ? <Button small onClick={onAddEngine}><Plus size={13} aria-hidden />Add engine</Button> : null}
       <Button small busy={checking} onClick={onRecheck}><RefreshCw size={13} aria-hidden />Check again</Button>
     </div>
   );

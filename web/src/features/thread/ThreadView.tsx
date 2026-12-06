@@ -57,6 +57,7 @@ import { FavoriteEditorShortcut } from "./OpenInEditor";
 import { ProjectActionShortcuts } from "./ProjectActionShortcuts";
 import { RedactionOffChip } from "./RedactionOffChip";
 import { ThreadEngineMarks } from "./ThreadEngineMarks";
+import { CrewSummaryCard } from "../crew";
 
 export function TopBar({
   thread,
@@ -476,7 +477,9 @@ export function ThreadView({ id }: { id: string }) {
               <a href={routeHref({ name: "trust", projectId: project.id, threadId: id })}>Review folder</a>
             </p>
           ) : null}
-          {hero ? null : (
+          {hero ? (
+            <CrewSummaryCard key={thread.id} thread={thread} staged />
+          ) : (
             <Transcript
               activeRunId={thread.active_run?.id ?? null}
               threadId={id}
@@ -486,6 +489,7 @@ export function ThreadView({ id }: { id: string }) {
                 <>
                   <EarlierMessages threadId={id} imported={thread.imported_at !== undefined} />
                   <LedgerPin threadId={id} />
+                  <CrewSummaryCard key={thread.id} thread={thread} />
                 </>
               }
                 footer={

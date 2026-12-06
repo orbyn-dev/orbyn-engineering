@@ -1,37 +1,37 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import type { Project } from "../../../../api/types";
 import { NETWORK_ERROR, type ApiFailure } from "../../../../api/client";
 import type { BacktestEstimate } from "../../../../generated/BacktestEstimate";
+import type { BacktestSettings } from "../../../../generated/BacktestSettings";
 import type { BacktestStartView } from "../../../../generated/BacktestStartView";
 import { useWaited } from "../../../../lib/motion";
 import type { AsyncState } from "../../../../lib/useAsync";
 import { Loading } from "../../../../product/ui/states";
-import { Planned } from "../../capacity/Planned";
 import { useNarrow } from "../../board/useWidth";
 import { ProjectChip } from "../../escape/live/parts";
 import { Frame } from "../../shared/Frame";
 import { Ic } from "../../shared/parts";
 import { useCrewHref } from "../../shared/nav";
-import { count, startBudgetEntries, startLaneKindText, startLaneTitle, startStateText, tokens } from "./model";
+import { SettingsEditor } from "./SettingsEditor";
+import {
+  count,
+  settingsBudgetEntries,
+  startBudgetEntries,
+  startLaneKindText,
+  startLaneTitle,
+  startStateText,
+  tokens,
+} from "./model";
 import { useBacktestEstimate, useBacktestStartView } from "./useBacktest";
-
-/** Why choosing lanes or a budget before a first backtest is still Planned, in the words each pill gives. */
-const WHY_FIRST = {
-  lanes: "choosing lanes before a first backtest. The service stores a lane set only with a run, and no settings write for lanes is designed yet",
-  budgets: "setting a budget before a first backtest. The service stores budgets only with a run, and no route sets or edits one yet",
-} as const;
+import "./backtest-live.css";
 
 const NO_HISTORY = "No merged pull request is old enough to replay yet";
 
-/** One row: the title (with its Planned pill), what it says, and its value or button. */
-function Row({ title, planned, children, value }: { title: string; planned?: string; children: ReactNode; value: ReactNode }) {
+function Row({ title, children, value }: { title: string; children: ReactNode; value: ReactNode }) {
   return (
     <div className="cx-setrow">
       <div>
-        <b>
-          {title}
-          {planned ? <Planned why={planned} style={{ marginLeft: "6px" }} /> : null}
-        </b>
+        <b>{title}</b>
         <small>{children}</small>
       </div>
       {value}
@@ -41,7 +41,6 @@ function Row({ title, planned, children, value }: { title: string; planned?: str
 
 const Value = ({ children }: { children: ReactNode }) => <span className="cx-sv cx-ro">{children}</span>;
 
-/** A read-only list inside a row: the left side shortens, the right side keeps its word. */
 function LineList({ children }: { children: ReactNode }) {
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "3px", width: "320px", maxWidth: "100%", fontSize: "12px", color: "var(--color-textSoft)" }}>
@@ -59,7 +58,6 @@ function Line({ label, value, quiet }: { label: string; value: string; quiet?: b
   );
 }
 
-/** The quiet bars the design draws only after 400 ms; the status is read out at once. */
 function Bars({ widths }: { widths: readonly [string, string] }) {
   return (
     <div aria-hidden="true" style={{ display: "flex", flexDirection: "column", gap: "8px", padding: "4px 0", width: "320px", maxWidth: "100%" }}>
@@ -76,7 +74,7 @@ function ReadingRows({ after }: { after: ReactNode }) {
     <>
       <span className="sr-only" role="status" aria-label="Reading the lanes and budgets">Reading the lanes and budgets</span>
       <Row title="Which lanes" value={slow ? <Bars widths={["70%", "52%"]} /> : null}>
-        Reading the lanes of the last backtest.
+        Reading the configured lanes.
       </Row>
       <Row title="Run budget" value={slow ? <Bars widths={["46%", "60%"]} /> : null}>
         Reading the budget of each engine.
@@ -89,7 +87,6 @@ function ReadingRows({ after }: { after: ReactNode }) {
   );
 }
 
-/** The start input failed: the lanes, budgets and last backtest give way to one notice; the estimate rows stay. */
 function StartViewError({ failure, onRetry }: { failure: ApiFailure; onRetry: () => void }) {
   const detail = failure.code === NETWORK_ERROR ? failure.message : `${failure.code}: ${failure.message}`;
   const copy = () => {
@@ -104,7 +101,7 @@ function StartViewError({ failure, onRetry }: { failure: ApiFailure; onRetry: ()
       <div style={{ display: "flex", flexDirection: "column", gap: "6px", gridColumn: "1/-1" }}>
         <div className="cx-cwbn cx-red" style={{ margin: "0" }} role="alert">
           <Ic n="alert" sm />
-          <span>Can’t read the lanes and budgets. The last backtest’s lanes and budgets can’t be read, so none is shown and the last backtest can’t be named. Nothing was changed and no backtest was started.</span>
+          <span>Can’t read the lanes and budgets. The saved settings and last backtest can’t be read, so none is shown. Nothing was changed and no backtest was started.</span>
           <span className="cx-acts">
             <button type="button" className="cx-ghost" onClick={copy}>Copy the error</button>
             <button type="button" className="cx-btn" onClick={onRetry}>Try again</button>
@@ -116,8 +113,17 @@ function StartViewError({ failure, onRetry }: { failure: ApiFailure; onRetry: ()
   );
 }
 
-/** The lanes, budgets and last backtest read from start-view. `after` keeps the estimate row between them, as designed. */
-function StartViewRows({ read, onRetry, after }: { read: AsyncState<BacktestStartView>; onRetry: () => void; after: ReactNode }) {
+function StartViewRows({
+  read,
+  onRetry,
+  onEdit,
+  after,
+}: {
+  read: AsyncState<BacktestStartView>;
+  onRetry: () => void;
+  onEdit(): void;
+  after: ReactNode;
+}) {
   const href = useCrewHref();
   if (read.status === "loading") return <ReadingRows after={after} />;
   if (read.status === "error") {
@@ -128,71 +134,80 @@ function StartViewRows({ read, onRetry, after }: { read: AsyncState<BacktestStar
       </>
     );
   }
-  const run = read.data.run;
-  if (!run) {
-    return (
-      <>
-        <Row title="Which lanes" planned={WHY_FIRST.lanes} value={<Value>Not set</Value>}>
-          No backtest has run in this project, so no lane is stored, and the service doesn’t guess a set. Choosing lanes before a first backtest is not built.
-        </Row>
-        <Row title="Run budget" planned={WHY_FIRST.budgets} value={<Value>Not set</Value>}>
-          No backtest has run in this project, so no budget is stored. Each engine will have its own, in its own unit and never added up. Setting one before a first backtest is not built.
-        </Row>
-        {after}
-        <Row title="Last backtest" value={<Value>None yet</Value>}>
-          No backtest has run in this project yet.
-        </Row>
-      </>
-    );
-  }
-  const missingKind = run.lanes.some((lane) => lane.kind === null);
-  const budgets = startBudgetEntries(run);
+  const { run, settings } = read.data;
+  const hasSavedSettings = settings.configured && settings.budgets.length > 0;
+  const displayLanes = hasSavedSettings ? settings.lanes : (run?.lanes ?? []);
+  const displayBudgets = hasSavedSettings ? settingsBudgetEntries(settings) : run ? startBudgetEntries(run) : [];
+  const missingKind = !hasSavedSettings && (run?.lanes.some((lane) => lane.kind === null) ?? false);
+
   return (
     <>
       <Row
         title="Which lanes"
         value={
-          run.lanes.length === 0 ? (
+          displayLanes.length === 0 ? (
             <Value>Not set</Value>
           ) : (
             <LineList>
-              {run.lanes.map((lane, index) => (
-                <Line key={`${lane.lane}:${lane.engine}:${index}`} label={startLaneTitle(lane)} value={startLaneKindText(lane.kind)} quiet={lane.kind === null} />
+              {displayLanes.map((lane, index) => (
+                <Line
+                  key={`${lane.lane}:${lane.engine}:${index}`}
+                  label={startLaneTitle(lane)}
+                  value={startLaneKindText(lane.kind)}
+                  quiet={lane.kind === null}
+                />
               ))}
             </LineList>
           )
         }
       >
-        The lanes the last backtest ran, as it recorded them: lane, engine, model and kind. They are read here, not set: no route sets them yet. The engine and the model show by their ids, because no display name is served.
+        {hasSavedSettings
+          ? "Configured opt-in review lanes and checks for this project."
+          : run
+            ? "The lanes the last backtest ran, as it recorded them: lane, engine, model and kind."
+            : "No lanes are configured for this project yet."}
         {missingKind ? " A lane recorded before kinds were kept reads Kind not recorded, never Review." : ""}
       </Row>
       <Row
         title="Run budget"
         value={
-          budgets.length === 0 ? (
-            <Value>Not set</Value>
-          ) : (
-            <LineList>
-              {budgets.map((entry) => (
-                <Line key={entry.engine} label={`${entry.engine}: `} value={entry.tokens === null ? "Not set" : tokens(entry.tokens)} quiet={entry.tokens === null} />
-              ))}
-            </LineList>
-          )
+          <span style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap", justifyContent: "flex-end" }}>
+            {displayBudgets.length === 0 ? (
+              <Value>Not set</Value>
+            ) : (
+              <LineList>
+                {displayBudgets.map((entry) => (
+                  <Line key={entry.engine} label={`${entry.engine}: `} value={entry.tokens === null ? "Not set" : tokens(entry.tokens)} quiet={entry.tokens === null} />
+                ))}
+              </LineList>
+            )}
+            <button type="button" className="cx-ghost" onClick={onEdit}>
+              {hasSavedSettings ? "Edit" : "Set a run budget"}
+            </button>
+          </span>
         }
       >
-        The token budget each engine had in the last backtest, in its own unit and never added up. It is read here, not set: no route sets or edits a budget yet. An engine with no recorded budget reads Not set, never a number.
+        Each engine has its own token budget, in its own unit and never added up. Crew pauses cleanly at the cap.
       </Row>
       {after}
       <Row
         title="Last backtest"
         value={
-          <span style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
-            <span>{startStateText[run.state]}</span>
-            <a className="cx-ghost" href={href({ page: "report", id: run.id })}>{run.state === "stopped" ? "Open the partial report" : "Open the report"}</a>
-          </span>
+          run ? (
+            <span style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
+              <span>{startStateText[run.state]}</span>
+              <a className="cx-ghost" href={href({ page: "report", id: run.id })}>
+                {run.state === "stopped" ? "Open the partial report" : "Open the report"}
+              </a>
+            </span>
+          ) : (
+            <Value>None yet</Value>
+          )
         }
       >
-        The most recent backtest, in any state. Its date, the tokens it used and the lanes it scored are in its report.
+        {run
+          ? "The most recent backtest, in any state. Its date, the tokens it used and the lanes it scored are in its report."
+          : "No backtest has run in this project yet."}
       </Row>
     </>
   );
@@ -222,18 +237,30 @@ function EstimateError({ failure, onRetry }: { failure: ApiFailure; onRetry: () 
   );
 }
 
-function Rows({ estimate, startView, onStartViewRetry }: { estimate: BacktestEstimate; startView: AsyncState<BacktestStartView>; onStartViewRetry: () => void }) {
+function Rows({
+  estimate,
+  startView,
+  onStartViewRetry,
+  onEdit,
+}: {
+  estimate: BacktestEstimate;
+  startView: AsyncState<BacktestStartView>;
+  onStartViewRetry: () => void;
+  onEdit: () => void;
+}) {
   const href = useCrewHref();
   const none = estimate.eligible_prs === 0;
+  const settings = startView.status === "ready" ? startView.data.settings : null;
+  const historyDays = settings?.configured ? settings.history_days : estimate.history_days;
   return (
     <>
       <div>
         <Row title="What it replays" value={<Value>Reviews and checks</Value>}>
           The review lanes and the repo’s checks, on merged pull requests whose outcome is known. Never the builder: building isn’t repeatable, so a replay of it would measure nothing.
         </Row>
-        <Row title="Which pull requests" value={<Value>{none ? "None yet" : `${count(estimate.eligible_prs)} pull requests`}</Value>}>
+        <Row title="Which pull requests" value={<Value>{none ? "None yet" : `${count(estimate.eligible_prs)} pull requests · Last ${historyDays} days`}</Value>}>
           {none ? `No merged pull requests are ${estimate.outcome_days} days old or more yet. ` : ""}
-          Merged pull requests from the last {estimate.history_days} days that are {estimate.outcome_days} days old or more, so a revert or a fix has had time to happen. A pull request counts as escaped only when its escape is confirmed; a revert alone is a possible escape and is not counted.
+          Merged pull requests from the last {historyDays} days that are {estimate.outcome_days} days old or more, so a revert or a fix has had time to happen. A pull request counts as escaped only when its escape is confirmed; a revert alone is a possible escape and is not counted.
         </Row>
         <Row title="Outcomes" value={<Value>{estimate.outcomes_measured ? "Measured" : "Not measured"}</Value>}>
           {estimate.outcomes_measured
@@ -243,6 +270,7 @@ function Rows({ estimate, startView, onStartViewRetry }: { estimate: BacktestEst
         <StartViewRows
           read={startView}
           onRetry={onStartViewRetry}
+          onEdit={onEdit}
           after={
             <Row
               title="Estimate"
@@ -270,19 +298,29 @@ function Rows({ estimate, startView, onStartViewRetry }: { estimate: BacktestEst
 }
 
 /**
- * Settings › Crew › Reviewer backtest (Crew Designs v87, `entry-crew-backtest-page` and its states), on the estimate and
- * start-view reads. It says first that the live runner is not approved and a backtest can't start, then what a backtest
- * replays, which pull requests it may replay and whether outcomes can be measured, all from the estimate. The last run's
- * lanes with their kinds, its per-engine budgets and its state come from start-view; a project that never ran one reads
- * Not set with no invented lane, and a lane recorded before kinds were kept reads Kind not recorded, never Review. There
- * is no start and no stop here: opening the page, a retry and the links send nothing but reads.
+ * Settings › Crew › Reviewer backtest (`backtest-settings` and `backtest-settings-unset`):
+ * manages opt-in per-project token budgets, lanes and history window (`project_preferences`)
+ * without inventing defaults before a person sets them.
  */
 export function LivePage({ project, projects, onPick }: { project: Project; projects: readonly Project[]; onPick(id: string): void }) {
   const estimateRead = useBacktestEstimate(project.id);
   const startViewRead = useBacktestStartView(project.id);
   const href = useCrewHref();
   const [ref, narrow] = useNarrow();
+  const [editing, setEditing] = useState(false);
+
   const estimate = estimateRead.status === "ready" ? estimateRead.data : null;
+  const startView = startViewRead.status === "ready" ? startViewRead.data : null;
+  const settings: BacktestSettings | null = startView?.settings ?? null;
+  const configured = Boolean(settings?.configured && settings.budgets.length > 0);
+  const lastRun = startView?.run ?? null;
+
+  const onSaved = () => {
+    setEditing(false);
+    void startViewRead.reload();
+    void estimateRead.reload();
+  };
+
   return (
     <Frame sheet live>
       <div ref={ref} className={`cx-cwsheet${narrow ? " cx-narrow" : ""}`} style={{ maxWidth: "760px" }}>
@@ -306,17 +344,60 @@ export function LivePage({ project, projects, onPick }: { project: Project; proj
               <a className="cx-ghost" href={href({ page: "report", id: estimate.running })}>Open the running backtest</a>
             </span>
           </div>
-        ) : (
+        ) : !editing && startView && !configured ? (
+          <div className="cx-cwbn" style={{ margin: "0" }} role="status">
+            <Ic n="info" sm />
+            <span>
+              <b>No run budget is set, so a backtest can’t start.</b>{" Nothing has run, and no figure is shown."}
+            </span>
+            <span className="cx-acts">
+              <button type="button" className="cx-btn" onClick={() => setEditing(true)}>Set a run budget</button>
+            </span>
+          </div>
+        ) : !editing && configured ? (
           <div className="cx-cwbn" style={{ margin: "0" }}>
             <Ic n="info" sm />
             <span>
-              <b>The live runner is not approved.</b> A backtest can’t start: the service refuses a start until a live replay engine is connected. You can see what one would replay.
+              {lastRun
+                ? `Last backtest is ${startStateText[lastRun.state].toLowerCase()}. Opt-in per-engine token budgets are configured for ${project.name}.`
+                : `Opt-in per-engine token budgets are configured for ${project.name}.`}
+            </span>
+            <span className="cx-acts">
+              {lastRun ? (
+                <a className="cx-ghost" href={href({ page: "report", id: lastRun.id })}>
+                  {lastRun.state === "stopped" ? "Open the partial report" : "Open the report"}
+                </a>
+              ) : null}
+              {estimate && estimate.eligible_prs === 0 ? (
+                <button type="button" className="cx-btn" disabled title={NO_HISTORY} aria-description={NO_HISTORY}>Run a backtest</button>
+              ) : (
+                <a className="cx-btn" href={href({ page: "estimate" })}>Run a backtest</a>
+              )}
             </span>
           </div>
+        ) : null}
+        {editing && settings ? (
+          <SettingsEditor
+            project={project.id}
+            settings={settings}
+            run={lastRun}
+            onCancel={() => setEditing(false)}
+            onSaved={onSaved}
+          />
+        ) : (
+          <>
+            {estimateRead.status === "loading" ? <Loading label="Reading the backtest estimate" rows={3} /> : null}
+            {estimateRead.status === "error" ? <EstimateError failure={estimateRead.error} onRetry={() => void estimateRead.reload()} /> : null}
+            {estimate ? (
+              <Rows
+                estimate={estimate}
+                startView={startViewRead}
+                onStartViewRetry={() => void startViewRead.reload()}
+                onEdit={() => setEditing(true)}
+              />
+            ) : null}
+          </>
         )}
-        {estimateRead.status === "loading" ? <Loading label="Reading the backtest estimate" rows={3} /> : null}
-        {estimateRead.status === "error" ? <EstimateError failure={estimateRead.error} onRetry={() => void estimateRead.reload()} /> : null}
-        {estimate ? <Rows estimate={estimate} startView={startViewRead} onStartViewRetry={() => void startViewRead.reload()} /> : null}
       </div>
     </Frame>
   );

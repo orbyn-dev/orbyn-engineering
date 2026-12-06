@@ -13,6 +13,7 @@ import { ErrorState, Loading } from "../../../product/ui/states";
 import { AddProviderDialog, InstanceEditor, useProviderInstances } from "./ProviderInstances";
 import { ProviderDetail } from "./ProviderDetail";
 import { AcpRegistryView } from "./AcpRegistry";
+import { AddEngineView } from "./AddEngineView";
 import { HistoryImportView } from "./ProviderViews";
 import { ProviderListActions, ProviderTable, useProviderList } from "./ProviderTable";
 import { SettingsBanner } from "../rows/SettingsBanner";
@@ -31,7 +32,7 @@ function wantsUpdate(engine: EngineStatus) {
     && engine.latest !== null && engine.latest !== engine.version;
 }
 
-type View = { page: "list" } | { page: "detail"; id: string } | { page: "history" } | { page: "registry" };
+type View = { page: "list" } | { page: "detail"; id: string } | { page: "history" } | { page: "registry" } | { page: "add-engine" };
 
 /** How many conversations Claude and Codex keep on this computer, as the service counts them. Hidden until it answers, and when there are none. */
 function NativeSessionsRow({ engines, onReview }: { engines: EngineStatus[]; onReview(): void }) {
@@ -100,6 +101,7 @@ export function ProvidersSection() {
   if (updatingAll) return <UpdateAllView engines={updatingAll} onBack={() => setUpdatingAll(null)} />;
   if (view.page === "history") return <HistoryImportView onBack={list} />;
   if (view.page === "registry") return <AcpRegistryView onBack={list} />;
+  if (view.page === "add-engine") return <AddEngineView onBack={list} onOpen={(id) => setView({ page: "detail", id })} />;
   const detail = view.page === "detail" ? engines.data?.find((engine) => engine.id === view.id) : undefined;
   if (detail && hasProviderDetail(detail)) {
     return (
@@ -148,6 +150,7 @@ export function ProvidersSection() {
           <p>Add an agent installation to start threads.</p>
           <span className="set-tools">
             <Button tone="primary" small onClick={() => setAdding(true)}>Add provider</Button>
+            <Button small onClick={() => setView({ page: "add-engine" })}>Add engine</Button>
             <Button small onClick={() => setView({ page: "registry" })}>ACP registry</Button>
           </span>
         </div>
@@ -157,7 +160,7 @@ export function ProvidersSection() {
         </SettingsBanner>
         <NeedsAttentionGroup engines={base} onOpen={(id) => setView({ page: "detail", id })} />
         <ProviderTable engines={engines.data} catalog={catalog} store={store} onOpen={(id) => setView({ page: "detail", id })} onEdit={setEditing} />
-        <ProviderListActions onAdd={() => setAdding(true)} onRecheck={() => void recheck()} checking={refreshing} />
+        <ProviderListActions onAdd={() => setAdding(true)} onAddEngine={() => setView({ page: "add-engine" })} onRecheck={() => void recheck()} checking={refreshing} />
         <SettingRow title="Agent history import" description="Finds sessions your coding agents kept on this computer from before Orbyn and imports the ones you choose as threads. Nothing is changed in the agent’s own history.">
           <Button small onClick={() => setView({ page: "history" })}>Import…</Button>
         </SettingRow>

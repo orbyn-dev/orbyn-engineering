@@ -1,0 +1,291 @@
+/* Crew summary card in a crew-run thread (Engineer Designs: summary-crew-collapsed, summary-crew-expanded,
+   summary-crew-running, summary-crew-failed, summary-crew-stale, summary-crew-empty, summary-crew-narrow). */
+
+.crew-sum-stage {
+  width: min(var(--reading-w), calc(100% - 32px));
+  margin: 12px auto 0;
+  flex: none;
+}
+
+.crew-sum {
+  border: 1px solid var(--color-borderStrong);
+  border-radius: var(--radius-14);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: var(--color-surface);
+  min-width: 0;
+}
+
+.crew-sum-h {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.crew-sum-heading {
+  font-size: var(--text-small);
+  font-weight: 500;
+  color: var(--color-text);
+}
+
+.crew-sum-title {
+  flex: 1 1 160px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-meta);
+  color: var(--color-muted);
+}
+
+.crew-sum-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  flex: none;
+}
+
+.crew-sum-elapsed {
+  font-size: var(--text-meta);
+  color: var(--color-muted);
+  white-space: nowrap;
+}
+
+.crew-sum-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 9px;
+  border-radius: var(--radius-pill);
+  background: var(--color-chip);
+  color: var(--color-textSoft);
+  font-size: var(--text-label);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.crew-sum-pill.preview {
+  background: var(--color-selected);
+  color: var(--color-text);
+}
+
+.crew-sum-pill.ok {
+  background: var(--color-greenSoft);
+  color: var(--color-green);
+}
+
+.crew-sum-pill.info {
+  background: var(--color-infoSoft);
+  color: var(--color-info);
+}
+
+.crew-sum-pill.warn {
+  background: var(--color-warnSoft);
+  color: var(--color-warnText);
+}
+
+.crew-sum-pill.err {
+  background: var(--color-dangerSoft);
+  color: var(--color-danger);
+}
+
+.crew-sum-pill.neutral {
+  background: var(--color-chip);
+  color: var(--color-muted);
+}
+
+.crew-sum-toggle {
+  flex: none;
+}
+
+.crew-sum-note {
+  margin: 0;
+  font-size: var(--text-meta);
+  color: var(--color-muted);
+}
+
+.crew-sum-sentence {
+  margin: 0;
+  font-size: var(--text-small);
+  color: var(--color-text);
+  overflow-wrap: anywhere;
+}
+
+.crew-sum-fail {
+  color: var(--color-danger);
+}
+
+.crew-sum-stages {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-top: 2px;
+}
+
+.crew-sum-stage-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: var(--radius-sm);
+  font-size: var(--text-label);
+  background: var(--color-sunken);
+  color: var(--color-muted);
+}
+
+.crew-sum-stage-chip.ok {
+  background: var(--color-greenSoft);
+  color: var(--color-green);
+}
+
+.crew-sum-stage-chip.info {
+  background: var(--color-infoSoft);
+  color: var(--color-info);
+}
+
+.crew-sum-stage-chip.warn {
+  background: var(--color-warnSoft);
+  color: var(--color-warnText);
+}
+
+.crew-sum-stage-chip.err {
+  background: var(--color-dangerSoft);
+  color: var(--color-danger);
+}
+
+.crew-sum-workers {
+  display: flex;
+  flex-direction: column;
+}
+
+.crew-sum-w {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+  min-height: 30px;
+  padding: 4px 0;
+  border-top: 1px solid var(--color-border);
+}
+
+.crew-sum-w:first-child {
+  border-top: 0;
+}
+
+.crew-sum-w-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--color-muted);
+}
+
+.crew-sum-w-icon.err {
+  color: var(--color-danger);
+}
+
+.crew-sum-dot-amber {
+  width: 7px;
+  height: 7px;
+  border-radius: var(--radius-pill);
+  background: var(--color-amberSolid);
+  display: inline-block;
+}
+
+.crew-sum-w-name {
+  min-width: 0;
+  font-size: var(--text-small);
+  color: var(--color-text);
+  overflow-wrap: anywhere;
+}
+
+.crew-sum-w-engine {
+  font-weight: 500;
+  color: var(--color-text);
+}
+
+.crew-sum-muted {
+  color: var(--color-muted);
+}
+
+.crew-sum-w-state {
+  font-size: var(--text-meta);
+  color: var(--color-muted);
+  white-space: nowrap;
+}
+
+.crew-sum-section {
+  border-top: 1px solid var(--color-border);
+  padding-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.crew-sum-cap {
+  font-size: var(--text-caption);
+  color: var(--color-muted);
+}
+
+.crew-sum-lanes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.crew-sum-lane {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--color-border);
+  font-size: var(--text-label);
+  color: var(--color-textSoft);
+}
+
+.crew-sum-step {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: var(--text-meta);
+  color: var(--color-textSoft);
+  overflow-wrap: anywhere;
+}
+
+.crew-sum-step > svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--color-muted);
+}
+
+.crew-sum-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-top: 2px;
+}
+
+@container (max-width: 640px) {
+  .crew-sum-meta {
+    margin-left: 0;
+  }
+
+  .crew-sum-w {
+    grid-template-columns: 18px minmax(0, 1fr);
+    gap: 2px 10px;
+    padding: 6px 0;
+  }
+
+  .crew-sum-w-state {
+    grid-column: 2;
+    white-space: normal;
+  }
+}
