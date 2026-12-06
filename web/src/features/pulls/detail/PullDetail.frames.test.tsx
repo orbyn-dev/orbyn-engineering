@@ -394,6 +394,12 @@ describe("linked threads and change breakdown frames", () => {
 
   beforeEach(() => {
     window.location.hash = "";
+    vi.mocked(pullsApi.files).mockResolvedValue([
+      { path: "auth/redirect.ts", previous_path: null, status: "modified", additions: 10, deletions: 4, patch: null, viewed: false, viewed_synced: false },
+      { path: "auth/redirect.test.ts", previous_path: null, status: "modified", additions: 6, deletions: 2, patch: null, viewed: false, viewed_synced: false },
+      { path: "auth/returnTo.ts", previous_path: null, status: "added", additions: 5, deletions: 0, patch: null, viewed: false, viewed_synced: false },
+      { path: "auth/session.ts", previous_path: "auth/old-session.ts", status: "renamed", additions: 3, deletions: 3, patch: null, viewed: false, viewed_synced: false },
+    ]);
     useWorkspace.setState({
       engines: {
         status: "ready",
@@ -409,7 +415,7 @@ describe("linked threads and change breakdown frames", () => {
   it("t3gap-linked-pr-detail: shows Change breakdown and Linked threads on Summary with every kind, line counts and thread state, and clicking a row opens the thread", async () => {
     vi.mocked(pullsApi.breakdown).mockResolvedValue(stageBreakdown);
     vi.mocked(pullsApi.linkedThreads).mockResolvedValue(stageThreads());
-    await show(detail({ changed_files: 4 }));
+    await show(detail({}, "mergeable", { changed_files: 4 }));
     expect(screen.getByRole("heading", { name: "Return to the page people came from" })).toBeInTheDocument();
     expect(document.querySelector(".pull-sub")).toHaveTextContent("#142 · orbyn-engineering");
     expect(document.querySelector(".pull-sub")).toHaveTextContent("Open");
@@ -460,7 +466,7 @@ describe("linked threads and change breakdown frames", () => {
   it("t3gap-linked-pr-detail-none: says No thread is linked to this pull request when none is linked, while Change breakdown stays intact", async () => {
     vi.mocked(pullsApi.breakdown).mockResolvedValue(stageBreakdown);
     vi.mocked(pullsApi.linkedThreads).mockResolvedValue([]);
-    await show(detail({ changed_files: 4 }));
+    await show(detail({}, "mergeable", { changed_files: 4 }));
     const breakdown = document.querySelector(".pull-breakdown") as HTMLElement;
     expect(within(breakdown).getByText("Change breakdown")).toBeInTheDocument();
     expect(within(breakdown).getByText("4 files")).toBeInTheDocument();
@@ -475,7 +481,7 @@ describe("linked threads and change breakdown frames", () => {
   it("t3gap-linked-pr-detail-loading: keeps the Linked threads title and shows quiet static bars after 400 ms while loading", async () => {
     vi.mocked(pullsApi.breakdown).mockResolvedValue(stageBreakdown);
     vi.mocked(pullsApi.linkedThreads).mockReturnValue(new Promise(() => undefined));
-    await show(detail({ changed_files: 4 }));
+    await show(detail({}, "mergeable", { changed_files: 4 }));
     const breakdown = document.querySelector(".pull-breakdown") as HTMLElement;
     expect(within(breakdown).getByText("4 files")).toBeInTheDocument();
     expect(breakdown).toHaveTextContent("+24 −9 lines");
@@ -495,7 +501,7 @@ describe("linked threads and change breakdown frames", () => {
     vi.mocked(pullsApi.linkedThreads)
       .mockRejectedValueOnce(new ApiFailure("unexpected", "boom", 500))
       .mockResolvedValue(stageThreads());
-    await show(detail({ changed_files: 4 }));
+    await show(detail({}, "mergeable", { changed_files: 4 }));
 
     expect(screen.getByRole("heading", { name: "Return to the page people came from" })).toBeInTheDocument();
     expect(row("Status")).toHaveTextContent("Open");
@@ -526,7 +532,7 @@ describe("linked threads and change breakdown frames", () => {
     try {
       vi.mocked(pullsApi.breakdown).mockResolvedValue(stageBreakdown);
       vi.mocked(pullsApi.linkedThreads).mockResolvedValue(stageThreads());
-      await show(detail({ changed_files: 4 }));
+      await show(detail({}, "mergeable", { changed_files: 4 }));
       expect(screen.getByRole("heading", { name: "Return to the page people came from" })).toBeInTheDocument();
       expect(document.querySelector(".pull-sub")).toHaveTextContent("#142 · orbyn-engineering");
       const tabs = document.querySelector(".pull-page-tabs") as HTMLElement;
@@ -545,7 +551,7 @@ describe("linked threads and change breakdown frames", () => {
       cleanup();
       forgetKept();
       vi.mocked(pullsApi.linkedThreads).mockResolvedValue([]);
-      await show(detail({ changed_files: 4 }));
+      await show(detail({}, "mergeable", { changed_files: 4 }));
       const breakdownNone = document.querySelector(".pull-breakdown") as HTMLElement;
       const linkedNone = document.querySelector(".pull-linked") as HTMLElement;
       expect(within(breakdownNone).getByText("4 files")).toBeInTheDocument();
