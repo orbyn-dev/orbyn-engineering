@@ -275,16 +275,11 @@ impl Core {
         actor: &str,
     ) -> Result<()> {
         let (project, forge) = self.pull_site(project_id).await?;
-        let second = self.asks_second_repo(project_id);
-        if second && forge != forge::Forge::GitHub {
-            return Err(CoreError::Invalid(
-                "Viewed marks are not kept for a second repository on this host yet.".into(),
-            ));
-        }
+        let repo_id = self.pull_repo_id(project_id);
         if forge != forge::Forge::GitHub || paths.is_empty() {
             return self
                 .store
-                .set_files_viewed(project_id, number, paths, viewed);
+                .set_files_viewed(project_id, &repo_id, number, paths, viewed);
         }
         let cwd = Path::new(&project.path);
         self.scm_audit(actor, "git.pull_viewed", &number.to_string(), None)?;
@@ -302,22 +297,22 @@ impl Core {
                 Ok(()) => {
                     // GitHub has the mark now, so a copy this service kept is no longer needed,
                     // and the files read it kept already shows GitHub's new state.
-                    if !second {
-                        self.store.set_files_viewed(
-                            project_id,
-                            number,
-                            std::slice::from_ref(path),
-                            false,
-                        )?;
-                    }
+                    self.store.set_files_viewed(
+                        project_id,
+                        &repo_id,
+                        number,
+                        std::slice::from_ref(path),
+                        false,
+                    )?;
                     self.file_viewed_changed(project_id, number, path, viewed);
                 }
                 Err(error) => {
-                    if viewed && !second {
+                    if viewed {
                         // The person's mark is not lost: this service keeps it and the files read
                         // shows it, though GitHub does not have it.
                         self.store.set_files_viewed(
                             project_id,
+                            &repo_id,
                             number,
                             std::slice::from_ref(path),
                             true,

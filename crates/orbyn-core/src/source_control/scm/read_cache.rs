@@ -284,10 +284,11 @@ impl Core {
         Ok(project)
     }
 
-    /// Whether the call named a repository other than the project's own. The viewed-file marks a project keeps per
-    /// pull request number belong to the primary repository only.
-    pub(crate) fn asks_second_repo(&self, project_id: &str) -> bool {
-        crate::repos::asked_repo().is_some_and(|repo| repo != project_id)
+    /// The repository a pull request read or viewed mark belongs to: the named repository when one
+    /// was asked (after `repo_project` has validated it), else the project's own id for its primary
+    /// repository.
+    pub(crate) fn pull_repo_id(&self, project_id: &str) -> String {
+        crate::repos::asked_repo().unwrap_or_else(|| project_id.to_owned())
     }
 
     pub(super) async fn cached_detail(
@@ -385,6 +386,7 @@ impl Core {
         refresh: bool,
     ) -> Result<Vec<PullFile>> {
         let project = self.repo_project(project_id)?;
+        let repo_id = self.pull_repo_id(project_id);
         let disabled = self.disabled_source_control_hosts()?;
         let mut read = read_pull(
             &self.scm_reads.files,
@@ -395,14 +397,7 @@ impl Core {
             move |forge, cwd| async move { read_pull_files(forge, cwd, number).await },
         )
         .await?;
-        // The marks this service keeps are by project and number, so they belong to its primary repository only;
-        // another repository's files show GitHub's own state, and a forge with none shows none.
-        let second = self.asks_second_repo(project_id);
-        let kept = if second {
-            Default::default()
-        } else {
-            self.store.viewed_files(project_id, number)?
-        };
+        let kept = self.store.viewed_files(project_id, &repo_id, number)?;
         let mut reported = Vec::new();
         let PullFilesRead { files, viewed } = &mut read;
         for file in files {
@@ -423,9 +418,9 @@ impl Core {
                 }
             }
         }
-        if !reported.is_empty() && !second {
+        if !reported.is_empty() {
             self.store
-                .set_files_viewed(project_id, number, &reported, false)?;
+                .set_files_viewed(project_id, &repo_id, number, &reported, false)?;
         }
         Ok(read.files)
     }
