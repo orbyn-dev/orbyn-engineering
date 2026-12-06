@@ -170,6 +170,8 @@ export interface Prefs {
   taskRunNotifications: boolean;
   /** Tells you when a Crew item first needs you, once per wait (KC10). Client-only, like the row above. */
   crewNotifications: boolean;
+  /** Per-trigger switches under Device notifications (`crewNotifications`), all on by default (KC10). */
+  crewNotificationTriggers: CrewNotificationTriggers;
   confirmUnpin: boolean;
   confirmArchive: boolean;
   confirmDelete: boolean;
@@ -204,6 +206,14 @@ export interface Prefs {
 }
 
 export type EnvironmentIdentification = "artwork" | "pill" | "none";
+
+export interface CrewNotificationTriggers {
+  questions: boolean;
+  approvals: boolean;
+  blockedMerges: boolean;
+  failingWatch: boolean;
+  dailyDigest: boolean;
+}
 
 export interface Typography {
   uiFont: string;

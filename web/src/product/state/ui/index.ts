@@ -10,6 +10,7 @@ export {
   RIGHT_TAB_IDS,
   cleanTabs,
   type ContextTab,
+  type CrewNotificationTriggers,
   type EnvironmentIdentification,
   type LayoutChoice,
   type PaletteStart,

@@ -68,6 +68,13 @@ export const defaults: Prefs = {
   inAppNotifications: false,
   taskRunNotifications: true,
   crewNotifications: true,
+  crewNotificationTriggers: {
+    questions: true,
+    approvals: true,
+    blockedMerges: true,
+    failingWatch: true,
+    dailyDigest: true,
+  },
   confirmUnpin: false,
   confirmArchive: false,
   confirmDelete: true,
