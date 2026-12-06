@@ -1,7 +1,7 @@
 import { Archive, ArchiveRestore, CircleCheck, Clock, Copy, Download, Ellipsis, Pencil, Trash2 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { api } from "./api";
-import type { SnoozePreset } from "../../generated/SnoozePreset";
+import { useAsync } from "../../lib/useAsync";
 import type { Thread } from "../../api/types";
 import { useWorkspace } from "../../product/state/workspace";
 import { ConfirmDialog } from "../../ui/Dialog";
@@ -34,48 +34,48 @@ export function ThreadHeaderMenu({ thread }: { thread: Thread }) {
   const [deleting, setDeleting] = useState(false);
   const threads = useWorkspace((state) => state.threads);
   const button = useRef<HTMLDivElement>(null);
-  // The same presets as the sidebar row's Snooze, read from Settings > Threads when the header mounts, so the submenu
-  // is not empty the first time the menu opens.
-  const [presets, setPresets] = useState<readonly SnoozePreset[]>([]);
-  useEffect(() => {
-    const abort = new AbortController();
-    api.settings(abort.signal).then((settings) => setPresets(settings.snooze_presets ?? []), () => undefined);
-    return () => abort.abort();
-  }, []);
-  const archived = Boolean(thread.lifecycle?.archived_at);
-  const settled = Boolean(thread.lifecycle?.settled_at);
-  const snoozed = Boolean(thread.lifecycle?.snoozed_until);
+  // Only fetch snooze presets and construct menu items when the menu is open, so thread switches stay lightweight.
+  const settings = useAsync("server-settings", (signal) => api.settings(signal), {
+    keep: true,
+    enabled: menu !== null,
+  });
+  const presets = settings.data?.snooze_presets ?? [];
   const busy = familyOf(thread, threads).some((member) => member.active_run !== null);
-  const icon = (Glyph: typeof Pencil) => <Glyph size={14} aria-hidden />;
-  const items: MenuItem[] = [
-    settled
-      ? { label: "Un-settle", icon: icon(CircleCheck), onSelect: () => void unsettleThreads([thread]) }
-      : { label: "Settle", icon: icon(CircleCheck), onSelect: () => void settleThreads([thread]) },
-    snoozed
-      ? { label: "Wake", icon: icon(Clock), onSelect: () => void wakeThreads([thread]) }
-      : { label: "Snooze…", icon: icon(Clock), children: snoozeChildren([thread], presets) },
-    { label: "Rename", icon: icon(Pencil), separatorBefore: true, onSelect: () => setRenaming(true) },
-    { label: "Copy folder path", icon: icon(Copy), onSelect: () => void copyText(thread.cwd, "Folder path copied") },
-    { label: "Export transcript", icon: icon(Download), onSelect: () => startTranscriptExport(thread) },
-    archived
-      ? {
-          label: "Unarchive",
-          icon: icon(ArchiveRestore),
-          disabled: thread.project_removed === true,
-          title: thread.project_removed ? "Add the project folder back to unarchive this thread" : undefined,
-          onSelect: () => void unarchiveThread(thread),
-        }
-      : { label: "Archive", icon: icon(Archive), disabled: thread.active_run !== null, onSelect: () => void archiveThreads([thread]) },
-    {
-      label: "Delete thread",
-      icon: icon(Trash2),
-      destructive: true,
-      disabled: busy,
-      title: busy ? "Stop the running work in this thread, its side chats and its children first" : undefined,
-      separatorBefore: true,
-      onSelect: () => setDeleting(true),
-    },
-  ];
+  const buildItems = (): MenuItem[] => {
+    const archived = Boolean(thread.lifecycle?.archived_at);
+    const settled = Boolean(thread.lifecycle?.settled_at);
+    const snoozed = Boolean(thread.lifecycle?.snoozed_until);
+    const icon = (Glyph: typeof Pencil) => <Glyph size={14} aria-hidden />;
+    return [
+      settled
+        ? { label: "Un-settle", icon: icon(CircleCheck), onSelect: () => void unsettleThreads([thread]) }
+        : { label: "Settle", icon: icon(CircleCheck), onSelect: () => void settleThreads([thread]) },
+      snoozed
+        ? { label: "Wake", icon: icon(Clock), onSelect: () => void wakeThreads([thread]) }
+        : { label: "Snooze…", icon: icon(Clock), children: snoozeChildren([thread], presets) },
+      { label: "Rename", icon: icon(Pencil), separatorBefore: true, onSelect: () => setRenaming(true) },
+      { label: "Copy folder path", icon: icon(Copy), onSelect: () => void copyText(thread.cwd, "Folder path copied") },
+      { label: "Export transcript", icon: icon(Download), onSelect: () => startTranscriptExport(thread) },
+      archived
+        ? {
+            label: "Unarchive",
+            icon: icon(ArchiveRestore),
+            disabled: thread.project_removed === true,
+            title: thread.project_removed ? "Add the project folder back to unarchive this thread" : undefined,
+            onSelect: () => void unarchiveThread(thread),
+          }
+        : { label: "Archive", icon: icon(Archive), disabled: thread.active_run !== null, onSelect: () => void archiveThreads([thread]) },
+      {
+        label: "Delete thread",
+        icon: icon(Trash2),
+        destructive: true,
+        disabled: busy,
+        title: busy ? "Stop the running work in this thread, its side chats and its children first" : undefined,
+        separatorBefore: true,
+        onSelect: () => setDeleting(true),
+      },
+    ];
+  };
   return (
     <div ref={button} className="menu-anchor">
       <IconButton
@@ -92,7 +92,7 @@ export function ThreadHeaderMenu({ thread }: { thread: Thread }) {
       >
         <Ellipsis size={16} aria-hidden />
       </IconButton>
-      <Presence>{menu ? <Menu {...menu} label="Thread menu" items={items} onClose={() => setMenu(null)} /> : null}</Presence>
+      <Presence>{menu ? <Menu {...menu} label="Thread menu" items={buildItems()} onClose={() => setMenu(null)} /> : null}</Presence>
       {renaming ? <RenameThreadDialog thread={thread} onClose={() => setRenaming(false)} /> : null}
       {deleting ? (
         <ConfirmDialog

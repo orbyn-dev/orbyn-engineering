@@ -1,5 +1,5 @@
 import { AlarmClock, Check, CircleCheck, CircleDashed, Clock, GitBranch, Pin, PinOff, X } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { Project, Thread } from "../../../api/types";
 import { compactAge, elapsed } from "../../../lib/format";
@@ -176,7 +176,7 @@ export interface RowActions {
   onDismissWoke(thread: Thread): void;
 }
 
-export function ThreadRow({
+export const ThreadRow = memo(function ThreadRow({
   thread,
   section,
   selected,
@@ -520,4 +520,4 @@ export function ThreadRow({
       ) : null}
     </li>
   );
-}
+});

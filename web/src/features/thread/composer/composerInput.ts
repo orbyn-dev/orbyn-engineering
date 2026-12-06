@@ -10,8 +10,18 @@ export function localCommand(text: string): string | null {
   return match?.[1] && LOCAL.has(match[1]) ? match[1] : null;
 }
 
-export const promptHistory = (items: readonly ThreadItem[]): string[] =>
-  items.flatMap((item) => (item.kind === "message" && item.role === "user" ? [item.text] : []));
+const promptHistoryCache = new WeakMap<readonly ThreadItem[], string[]>();
+
+export const promptHistory = (items: readonly ThreadItem[]): string[] => {
+  const cached = promptHistoryCache.get(items);
+  if (cached) return cached;
+  const out: string[] = [];
+  for (const item of items) {
+    if (item.kind === "message" && item.role === "user") out.push(item.text);
+  }
+  promptHistoryCache.set(items, out);
+  return out;
+};
 
 export interface RecallPosition {
   index: number;

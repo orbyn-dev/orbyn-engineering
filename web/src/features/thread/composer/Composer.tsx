@@ -172,14 +172,11 @@ export function Composer({
   const queue = useAsync(`queue:${thread.id}`, (signal) => api.queue(thread.id, signal));
   const reloadQueue = queue.reload;
   const runId = thread.active_run?.id ?? null;
-  useEffect(() => void reloadQueue(), [runId, reloadQueue]);
-  useQueueReload(thread.id, reloadQueue);
+  useQueueReload(thread.id, runId, reloadQueue);
 
   const trigger = menuDismissed ? null : triggerAt(draft, caret);
   const lookupKey = trigger ? `${thread.id}:${trigger.char}:${trigger.query}` : `${thread.id}:idle`;
-  const lookup = useAsync<Suggestion[]>(lookupKey, (signal) =>
-    loadSuggestions(trigger, thread, skillsInSlash, signal),
-  );
+  const lookup = useAsync<Suggestion[]>(lookupKey, (signal) => loadSuggestions(trigger, thread, skillsInSlash, signal), { enabled: trigger !== null });
   const matches = useMemo(() => (trigger ? (lookup.data ?? []).slice(0, MENU_ROWS) : []), [trigger, lookup.data]);
   const menuOpen = matches.length > 0;
   const noSlashMatch = trigger?.char === "/" && trigger.query !== "" && lookup.status === "ready" && matches.length === 0 ? trigger.query : null; // x-chat-slash-none
@@ -188,9 +185,11 @@ export function Composer({
   useLayoutEffect(() => {
     const element = field.current;
     if (!element) return;
-    element.style.height = "auto";
-    const limit = window.innerHeight * MAX_HEIGHT_RATIO;
-    element.style.height = `${Math.min(element.scrollHeight + 2, limit)}px`;
+    if (draft) {
+      if (element.style.height) element.style.height = "auto";
+      const next = `${Math.min(element.scrollHeight + 2, window.innerHeight * MAX_HEIGHT_RATIO)}px`;
+      if (element.style.height !== next) element.style.height = next;
+    } else if (element.style.height) element.style.height = "";
     // Before the next paint, so a key pressed right after lands at the caret.
     if (caretAfterEdit.current !== null) {
       element.setSelectionRange(caretAfterEdit.current, selectionEndAfterEdit.current ?? caretAfterEdit.current);

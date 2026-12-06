@@ -105,10 +105,18 @@ function actionSentence(action: ToolAction, count: number): string {
   }
 }
 
-/** A changed-file count, since one call can touch several files. */
-const callWeight = (item: ToolItem): number => {
-  if (traceTool(item).action !== "edit") return 1;
-  return Math.max(paths(parsed(item.args)).length, 1);
+const traceActionAndWeight = (item: Pick<ToolItem, "name" | "args">): { action: ToolAction; weight: number } => {
+  const name = item.name;
+  if (COMMAND.test(name)) return { action: "command", weight: 1 };
+  if (EDIT.test(name)) {
+    const count = paths(parsed(item.args)).length;
+    return { action: "edit", weight: Math.max(count, 1) };
+  }
+  if (READ.test(name)) return { action: "read", weight: 1 };
+  if (CODE_SEARCH.test(name)) return { action: "code-search", weight: 1 };
+  if (WEB.test(name)) return { action: "web", weight: 1 };
+  if (BROWSER.test(name)) return { action: "browser", weight: 1 };
+  return { action: "other", weight: 1 };
 };
 
 export const toolFailed = (item: ToolItem) => item.outcome === "failure" || (item.exitCode !== null && item.exitCode !== 0);
@@ -145,21 +153,40 @@ export function summarizeWork(items: readonly (ToolItem | ReasoningItem)[]): Wor
     };
   }
   const groups = new Map<ToolAction, { calls: number; weight: number; order: number }>();
-  const failed = tools.filter((tool) => callOutcome(tool) === "failed").length;
-  const succeeded = tools.filter((tool) => callOutcome(tool) === "success");
-  const unknown = tools.filter((tool) => callOutcome(tool) === "unknown").length;
-  const pending = tools.length - failed - succeeded.length - unknown;
-  for (const tool of succeeded) {
-    const { action } = traceTool(tool);
-    const group = groups.get(action) ?? { calls: 0, weight: 0, order: groups.size };
-    groups.set(action, { ...group, calls: group.calls + 1, weight: group.weight + callWeight(tool) });
+  let failed = 0;
+  let succeeded = 0;
+  let unknown = 0;
+  let pending = 0;
+  for (const tool of tools) {
+    const outcome = callOutcome(tool);
+    if (outcome === "failed") {
+      failed += 1;
+      continue;
+    }
+    if (outcome === "unknown") {
+      unknown += 1;
+      continue;
+    }
+    if (outcome !== "success") {
+      pending += 1;
+      continue;
+    }
+    succeeded += 1;
+    const { action, weight } = traceActionAndWeight(tool);
+    const group = groups.get(action);
+    if (group) {
+      group.calls += 1;
+      group.weight += weight;
+    } else {
+      groups.set(action, { calls: 1, weight, order: groups.size });
+    }
   }
   const picked = [...groups]
     .sort(([a, x], [b, y]) => PRIORITY[a] - PRIORITY[b] || x.order - y.order)
     .slice(0, 2)
     .sort(([, x], [, y]) => x.order - y.order);
   const labels = picked.map(([action, group]) => actionSentence(action, group.weight));
-  const rest = succeeded.length - picked.reduce((sum, [, group]) => sum + group.calls, 0);
+  const rest = succeeded - picked.reduce((sum, [, group]) => sum + group.calls, 0);
   if (rest > 0) labels.push(`Performed ${rest} other ${plural(rest, "action", "actions")}`);
   const sentence = labels.map((label, at) => (at === 0 ? label : label.charAt(0).toLowerCase() + label.slice(1)));
   const work =

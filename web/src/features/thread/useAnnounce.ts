@@ -44,9 +44,10 @@ export function useAnnounce(items: readonly ThreadItem[], arrivedAt: string): Sp
     const fresh: string[] = [];
     for (const item of items) {
       if (item.kind === "message" && item.role !== "user" && !item.done) streaming.current.add(item.key);
+      if (item.ts <= arrivedAt && (streaming.current.size === 0 || !streaming.current.has(item.key))) continue;
       if (heard.current.has(item.key)) continue;
       const said = announcementFor(item);
-      if (said === null || (item.ts <= arrivedAt && !streaming.current.has(item.key))) continue;
+      if (said === null) continue;
       heard.current.add(item.key);
       streaming.current.delete(item.key);
       fresh.push(said);

@@ -11,7 +11,7 @@ import { TimelineThread } from "./timelineThread";
 import { Minimap, type MinimapItem } from "./Minimap";
 import type { MessageItem, ThreadItem } from "../../product/timeline/types";
 import { rowOfItems, rowWhere } from "./threadSearch";
-import { arrangeTimeline, entryForMessage, entryIndexOf, firstUnread, runningTools } from "../../product/timeline/timeline";
+import { arrangeTimeline, entryForMessage, entryIndexOf, firstUnread, runningTools, type TimelineEntry } from "../../product/timeline/timeline";
 import { registerTranscript } from "./transcriptRegistry";
 import { registerTimelineScroll, runIdOf } from "../codemode";
 import { OpenStateScope } from "../../ui/openState";
@@ -23,16 +23,56 @@ import { useRowWindow, type Anchor } from "./useRowWindow";
 const FAR_FROM_END = 2;
 const NEAR_BOTTOM = 80;
 const NO_RUNS = {};
+const NO_ITEMS: readonly ThreadItem[] = [];
+const NO_PROMPTS: readonly LocalPrompt[] = [];
+const NO_MARKS: readonly import("../../product/state/steerMarks").SteerMark[] = [];
 const REVEAL_MS = 2000;
 /** Where each thread was left scrolled up, as a row and its distance from the top of the view. */
 const scrollMemory = new Map<string, Anchor>();
 const Row = memo(TimelineRow);
+
+const turnPromptsCache = new WeakMap<readonly ThreadItem[], MinimapItem[]>();
+const indexByKeyCache = new WeakMap<readonly TimelineEntry[], Map<string, number>>();
+const entryKeysCache = new WeakMap<readonly TimelineEntry[], string[]>();
+
+function cachedTurnPrompts(items: readonly ThreadItem[]): MinimapItem[] {
+  const cached = turnPromptsCache.get(items);
+  if (cached) return cached;
+  const out: MinimapItem[] = [];
+  for (const item of items) {
+    if (item.kind === "message" && item.role === "user") out.push({ key: item.key, text: item.text, kind: "you" });
+    else if (item.kind === "notice" && item.tone === "error") out.push({ key: item.key, text: item.text, kind: "failed" });
+    else if (item.kind === "approval" && item.approval.state === "pending") {
+      out.push({ key: item.key, text: item.approval.summary, kind: "ask" });
+    }
+  }
+  turnPromptsCache.set(items, out);
+  return out;
+}
+
+function cachedIndexByKey(entries: readonly TimelineEntry[]): Map<string, number> {
+  const cached = indexByKeyCache.get(entries);
+  if (cached) return cached;
+  const map = new Map<string, number>();
+  for (let at = 0; at < entries.length; at++) map.set(entries[at]!.key, at);
+  indexByKeyCache.set(entries, map);
+  return map;
+}
+
+function cachedEntryKeys(entries: readonly TimelineEntry[]): string[] {
+  const cached = entryKeysCache.get(entries);
+  if (cached) return cached;
+  const keys = entries.map((entry) => entry.key);
+  entryKeysCache.set(entries, keys);
+  return keys;
+}
 
 /** Shows accepted prompts the log hasn't echoed, at the start of their run. */
 export function withLocalPrompts(
   items: readonly ThreadItem[],
   prompts: readonly LocalPrompt[],
 ): readonly ThreadItem[] {
+  if (prompts.length === 0) return items;
   let merged = items;
   for (const prompt of prompts) {
     const echoed = merged.some(
@@ -80,7 +120,7 @@ export function Transcript({
   const prompts = useThreadLogs((state) => state.prompts[threadId]);
   const steerMarks = useSteerMarks((state) => state.marks[threadId]);
   const items = useMemo(
-    () => withSteerMarks(withLocalPrompts(log?.items ?? [], prompts ?? []), steerMarks ?? []),
+    () => withSteerMarks(withLocalPrompts(log?.items ?? NO_ITEMS, prompts ?? NO_PROMPTS), steerMarks ?? NO_MARKS),
     [log, prompts, steerMarks],
   );
 
@@ -89,18 +129,7 @@ export function Transcript({
     [items, log?.runs, activeRunId],
   );
   const tools = useMemo(() => (active ? runningTools(items) : []), [items, active]);
-  const turnPrompts = useMemo(
-    () =>
-      items.flatMap((item): MinimapItem[] => {
-        if (item.kind === "message" && item.role === "user") return [{ key: item.key, text: item.text, kind: "you" }];
-        if (item.kind === "notice" && item.tone === "error") return [{ key: item.key, text: item.text, kind: "failed" }];
-        if (item.kind === "approval" && item.approval.state === "pending") {
-          return [{ key: item.key, text: item.approval.summary, kind: "ask" }];
-        }
-        return [];
-      }),
-    [items],
-  );
+  const turnPrompts = useMemo(() => cachedTurnPrompts(items), [items]);
 
   const [arrivedAt] = useState(() => new Date().toISOString());
   const spoken = useAnnounce(items, arrivedAt);
@@ -118,8 +147,8 @@ export function Transcript({
   }, []);
   const unpin = useCallback(() => setPinned(false), [setPinned]);
 
-  const indexByKey = useMemo(() => new Map(entries.map((entry, at) => [entry.key, at])), [entries]);
-  const entryKeys = useMemo(() => entries.map((entry) => entry.key), [entries]);
+  const indexByKey = useMemo(() => cachedIndexByKey(entries), [entries]);
+  const entryKeys = useMemo(() => cachedEntryKeys(entries), [entries]);
   const rowOfItem = useMemo(() => rowOfItems(entries), [entries]);
   const held = useHeldRows(scroller, indexByKey, entryKeys);
   const win = useRowWindow({ threadId, entries, scroller, pinned, following, indexByKey, held, restore, onUnpin: unpin });

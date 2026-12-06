@@ -77,9 +77,11 @@ export function Shell() {
   useCrewNotifications();
   useCrewDigestNotification();
   useTerminalAttention(route.name === "thread" ? route.id : null);
-  usePanelMotionRoot(routeKey);
+  // Thread-to-thread switches keep `.sidebar` mounted while `.drawer` and `.context` gate their own
+  // entrance via `data-moves`, so flipping `data-panel-motion` on <html> across thread switches is unnecessary.
+  usePanelMotionRoot(route.name === "thread" ? "thread" : routeKey);
   useClearSelectionOnLeave(routeKey);
-  useToastClearance(`${routeKey}:${threadReady}`);
+  useToastClearance("shell");
 
   useEffect(() => {
     void loadAll();

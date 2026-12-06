@@ -360,12 +360,36 @@ export function redirect(route: Route): void {
   window.dispatchEvent(new HashChangeEvent("hashchange"));
 }
 
-const subscribe = (notify: () => void) => {
-  window.addEventListener("hashchange", notify);
-  return () => window.removeEventListener("hashchange", notify);
+const routeListeners = new Set<() => void>();
+let routeListening = false;
+const notifyRoute = () => {
+  for (const listener of routeListeners) listener();
 };
+
+const subscribe = (notify: () => void) => {
+  if (!routeListening) {
+    window.addEventListener("hashchange", notifyRoute);
+    routeListening = true;
+  }
+  routeListeners.add(notify);
+  return () => {
+    routeListeners.delete(notify);
+    if (routeListeners.size === 0) {
+      window.removeEventListener("hashchange", notifyRoute);
+      routeListening = false;
+      lastHash = null;
+      lastRoute = null;
+    }
+  };
+};
+
+let lastHash: string | null = null;
+let lastRoute: Route | null = null;
 
 export function useRoute(): Route {
   const hash = useSyncExternalStore(subscribe, () => navigationSnapshot(window.location.hash));
-  return parseRoute(hash);
+  if (hash === lastHash && lastRoute !== null) return lastRoute;
+  lastHash = hash;
+  lastRoute = parseRoute(hash);
+  return lastRoute;
 }
