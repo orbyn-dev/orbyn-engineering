@@ -1,7 +1,7 @@
 import { RefreshCw, TriangleAlert } from "lucide-react";
 import { useState } from "react";
 import { pullsApi, pullsIn } from "../api";
-import { usePullRepo } from "./pullRepo";
+import { PullRepoScope, repoPart, usePullRepo } from "./pullRepo";
 import type { PullRequestDetail } from "../../../api/types";
 import { toFailure, useAsync } from "../../../lib/useAsync";
 import { Button, Field } from "../../../ui/controls";
@@ -168,12 +168,16 @@ export function MergeDialog({
 }
 
 /** The same dialog from a list row: it reads the pull request first, for its message, and the project's merge method. */
-export function RowMergeDialog({ projectId, number, onClose, onMerged, onStale }: { projectId: string; number: number; onClose(): void; onMerged(): void; onStale(): void }) {
-  const detail = useAsync(`pull-merge:${projectId}:${number}`, (signal) => pullsApi.detail(projectId, number, signal));
+export function RowMergeDialog({ projectId, repoId, number, onClose, onMerged, onStale }: { projectId: string; repoId?: string; number: number; onClose(): void; onMerged(): void; onStale(): void }) {
+  const detail = useAsync(`pull-merge:${projectId}${repoPart(repoId)}:${number}`, (signal) => pullsIn(repoId).detail(projectId, number, signal));
   const mergeSetting = useMergeMethodSetting(projectId);
   // The method is part of the form, so the dialog opens once it is known; a failed read leaves the fallback.
   if (detail.data && mergeSetting.status !== "loading") {
-    return <MergeDialog projectId={projectId} detail={detail.data} initialMethod={startMergeMethod(mergeSetting.data)} onClose={onClose} onMerged={onMerged} onStale={onStale} />;
+    return (
+      <PullRepoScope repoId={repoId}>
+        <MergeDialog projectId={projectId} detail={detail.data} initialMethod={startMergeMethod(mergeSetting.data)} onClose={onClose} onMerged={onMerged} onStale={onStale} />
+      </PullRepoScope>
+    );
   }
   return (
     <Dialog
