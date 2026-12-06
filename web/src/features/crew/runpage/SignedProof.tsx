@@ -1,12 +1,6 @@
-import { useEffect, useRef, useState } from "react";
-import { ApiFailure } from "../../../api/client";
-import type { FlowRunVerifyStatus } from "../../../generated/FlowRunVerifyStatus";
-import { toFailure } from "../../../lib/useAsync";
 import { Button } from "../../../ui/controls";
-import { flowApi } from "../flow/live/api";
 import { utc } from "./runExport";
-
-type VerifyView = { status: FlowRunVerifyStatus; signedAt: string | null };
+import { useRunVerify } from "./useRunVerify";
 
 /**
  * Signed proof section and `Verify` action (`POST /api/crew/flow/runs/{id}/verify`, frame `runpage-verify`).
@@ -20,57 +14,7 @@ export function SignedProof({
   taskId: string;
   disabledReason: string | null;
 }) {
-  const [verifying, setVerifying] = useState(false);
-  const [verifyView, setVerifyView] = useState<VerifyView | null>(null);
-  const [verifyError, setVerifyError] = useState<string | null>(null);
-  const controllerRef = useRef<AbortController | null>(null);
-  const requestSeqRef = useRef(0);
-
-  useEffect(() => {
-    requestSeqRef.current += 1;
-    controllerRef.current?.abort();
-    controllerRef.current = null;
-    setVerifying(false);
-    setVerifyView(null);
-    setVerifyError(null);
-    return () => {
-      requestSeqRef.current += 1;
-      controllerRef.current?.abort();
-      controllerRef.current = null;
-    };
-  }, [taskId]);
-
-  const disabled = verifying || disabledReason !== null;
-  const verify = async () => {
-    if (disabled) return;
-    controllerRef.current?.abort();
-    const controller = new AbortController();
-    controllerRef.current = controller;
-    const seq = ++requestSeqRef.current;
-    const isStale = () => seq !== requestSeqRef.current || controller.signal.aborted;
-    setVerifying(true);
-    setVerifyView(null);
-    setVerifyError(null);
-    try {
-      const res = await flowApi.verifyRun(taskId, controller.signal);
-      if (isStale()) return;
-      setVerifyView({ status: res.status, signedAt: res.signed_at ?? null });
-    } catch (error) {
-      if (isStale()) return;
-      if (error instanceof ApiFailure && error.status === 404) {
-        setVerifyView({ status: "unsigned", signedAt: null });
-      } else {
-        setVerifyError(toFailure(error).message);
-      }
-    } finally {
-      if (!isStale()) {
-        if (controllerRef.current === controller) {
-          controllerRef.current = null;
-        }
-        setVerifying(false);
-      }
-    }
-  };
+  const { verifying, verifyView, verifyError, disabled, verify } = useRunVerify(taskId, disabledReason);
 
   return (
     <div className="rp-sec">
