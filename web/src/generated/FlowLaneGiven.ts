@@ -22,4 +22,12 @@ diff?: FlowTaskDiff | null,
 /**
  * Why there is no diff: `no_commit`, `no_checkout`, `no_base` or `unreadable`. Absent when `diff` is there.
  */
-diff_absent?: string | null, };
+diff_absent?: string | null, 
+/**
+ * A reviewer lane always runs on a read-only checkout.
+ */
+read_only_checkout: boolean, 
+/**
+ * The author's transcript is never shared with a reviewer lane.
+ */
+author_transcript_shared: boolean, };

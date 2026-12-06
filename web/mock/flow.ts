@@ -21,6 +21,8 @@ import type { FlowCellState } from "../src/generated/FlowCellState.ts";
 import type { FlowCrewList } from "../src/generated/FlowCrewList.ts";
 import type { FlowCounts } from "../src/generated/FlowCounts.ts";
 import type { FlowFilter } from "../src/generated/FlowFilter.ts";
+import type { FlowLaneDetail } from "../src/generated/FlowLaneDetail.ts";
+import type { FlowLaneRule } from "../src/generated/FlowLaneRule.ts";
 import type { FlowRunLink } from "../src/generated/FlowRunLink.ts";
 import type { FlowRunPage } from "../src/generated/FlowRunPage.ts";
 import type { FlowStage } from "../src/generated/FlowStage.ts";
@@ -324,6 +326,57 @@ export function flowMock(scenario: string, method: string, path: string, query: 
     // One sample task published the first project's #142; every other pull request has no Crew task behind it.
     const linked = project === MOCK_LINK_PROJECT ? all.find((one) => one.run?.pull?.number === number) : undefined;
     return linked ? { status: 200, body: { task: linked.row.id } satisfies FlowRunLink } : missing("run link");
+  }
+  const laneMatch = /^\/api\/crew\/flow\/tasks\/([^/]+)\/lanes\/([^/]+)$/.exec(path);
+  if (laneMatch) {
+    const found = [...all, ...many()].find((one) => one.row.id === decodeURIComponent(laneMatch[1]!));
+    if (!found) return missing("task");
+    const laneName = decodeURIComponent(laneMatch[2]!);
+    const laneRow = found.detail.lanes.find((l) => l.lane === laneName);
+    if (!laneRow) return missing("lane");
+    const checksCell = found.row.cells.find((c) => c.stage === "checks");
+    const diff = found.artifacts?.diff ?? (laneRow.commit ? SAMPLE_DIFF : null);
+    const diff_absent = diff ? null : (found.artifacts?.diff_absent ?? (laneRow.commit ? "unreadable" : "no_commit"));
+    const rule: FlowLaneRule = laneName === "security"
+      ? {
+          by_rule: true,
+          locked: true,
+          when_paths: ["auth/**"],
+          rules: [{ title: "security", source_path: ".orbyn/crew.json", locked: true, when_paths: ["auth/**"] }],
+        }
+      : laneName === "Correctness"
+        ? {
+            by_rule: true,
+            locked: false,
+            when_paths: null,
+            rules: [{ title: "Correctness", source_path: ".orbyn/crew.json", locked: false, when_paths: null }],
+          }
+        : { by_rule: false, locked: false, when_paths: null, rules: [] };
+    const hostile = scenario === "crew-flow-hostile";
+    const laneOut = hostile ? { ...laneRow, thread: HOSTILE.thread, worktree: HOSTILE.worktree } : laneRow;
+    const findingsOut = found.detail.findings
+      .filter((f) => f.lane === laneName)
+      .map((f) => (hostile ? { ...f, body: HOSTILE.body, text: HOSTILE.text } : f));
+    const body: FlowLaneDetail = {
+      crew: MOCK_CREW,
+      task: found.row.id,
+      lane: laneOut,
+      given: {
+        purpose: found.detail.brief.purpose,
+        commit: laneRow.commit ?? null,
+        checks_passed: checksCell?.passed ?? null,
+        checks_of: checksCell?.of ?? null,
+        diff,
+        diff_absent,
+        read_only_checkout: true,
+        author_transcript_shared: false,
+      },
+      rule,
+      rule_absent: null,
+      findings: findingsOut,
+      truncated,
+    };
+    return { status: 200, body };
   }
   const artifactsId = /^\/api\/crew\/flow\/tasks\/([^/]+)\/artifacts$/.exec(path)?.[1];
   if (artifactsId) {

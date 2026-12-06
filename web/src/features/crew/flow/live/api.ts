@@ -63,7 +63,7 @@ export const readTaskArtifacts = (id: string, signal?: AbortSignal): Promise<Flo
  * findings. Both the task and the lane are encoded; the lane is the lane's own name, as the zoom shows it.
  */
 export const readLane = (id: string, lane: string, signal?: AbortSignal): Promise<FlowLaneDetail> =>
-  get<FlowLaneDetail>(`/api/crew/flow/tasks/${encodeURIComponent(id)}/lanes?lane=${encodeURIComponent(lane)}`, signal);
+  get<FlowLaneDetail>(`/api/crew/flow/tasks/${encodeURIComponent(id)}/lanes/${encodeURIComponent(lane)}`, signal);
 
 /** The most ledger pages one task read follows. */
 const LEDGER_PAGES = 5;

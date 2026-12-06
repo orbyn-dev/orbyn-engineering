@@ -525,6 +525,8 @@ impl Core {
                 checks_of,
                 diff,
                 diff_absent,
+                read_only_checkout: true,
+                author_transcript_shared: false,
             },
             lane: row,
             rule,
@@ -581,18 +583,27 @@ async fn lane_rule(
     let mut always = false;
     // A rule that names paths is a conditional rule: it may name none, and that is not the same as naming no paths.
     let mut conditional = false;
+    let mut rule_entries: Vec<wire::FlowLaneRuleEntry> = Vec::with_capacity(named.len());
     for rule in &named {
-        match rule.condition_paths() {
+        let condition_paths = rule.condition_paths().map(|condition| {
+            condition
+                .iter()
+                .map(|path| scrub.text(path.as_str(), RULE_PATH_MAX))
+                .collect::<Vec<_>>()
+        });
+        match &condition_paths {
             Some(condition) => {
                 conditional = true;
-                paths.extend(
-                    condition
-                        .iter()
-                        .map(|path| scrub.text(path.as_str(), RULE_PATH_MAX)),
-                );
+                paths.extend(condition.iter().cloned());
             }
             None => always = true,
         }
+        rule_entries.push(wire::FlowLaneRuleEntry {
+            title: scrub.text(rule.lane.as_str(), 60),
+            source_path: super::review::RULES_FILE.to_owned(),
+            locked: rule.locked,
+            when_paths: condition_paths,
+        });
     }
     (
         Some(wire::FlowLaneRule {
@@ -601,6 +612,7 @@ async fn lane_rule(
             // A rule that always asks for the lane answers no paths, and so does a lane no rule names; a rule that names
             // paths answers them, even when its condition names none.
             when_paths: (!always && conditional).then_some(paths),
+            rules: rule_entries,
         }),
         None,
     )

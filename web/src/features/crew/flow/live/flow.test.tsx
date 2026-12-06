@@ -176,7 +176,7 @@ describe("Flow on the real routes", () => {
     expect(stages).toHaveTextContent("Same engine as author");
     // Each reviewer lane offers its rule on its own row, and asks for no lane read until one is opened.
     expect(within(stages).getAllByRole("button", { name: "Rule" }).length).toBeGreaterThan(0);
-    expect(calls("/lanes?lane=")).toHaveLength(0);
+    expect(calls("/lanes/")).toHaveLength(0);
     expect(await screen.findByRole("region", { name: "Findings" })).toHaveTextContent("Unconfirmed");
     expect(document.body.textContent).not.toContain("Dropped");
   });
@@ -222,6 +222,22 @@ describe("Flow on the real routes", () => {
     expect(writes()).toHaveLength(0);
   });
 
+  it("opens a reviewer lane's detail view from the zoomed task on its own read, and back", async () => {
+    mock.reset("crew");
+    const user = userEvent.setup();
+    render(<FlowZoom id="task-redirect" onBack={() => undefined} />);
+    await user.click(await screen.findByRole("button", { name: /Correctness · codex · GPT-5\.5/ }));
+    const view = await screen.findByRole("region", { name: "Lane Correctness" });
+    expect(view).toHaveTextContent("read a41c9e2");
+    expect(view).toHaveTextContent("Author transcript not shared");
+    expect(view).toHaveTextContent("2 files · +18 −4");
+    expect(view).toHaveTextContent("2 of 3 checks passed");
+    expect(view).toHaveTextContent(".orbyn/crew.json");
+    await user.click(screen.getByRole("button", { name: "Task" }));
+    expect(await screen.findByRole("list", { name: "Stages" })).toBeVisible();
+    expect(writes()).toHaveLength(0);
+  });
+
   it("opens the artifacts view from the zoomed task on its own read, and back", async () => {
     mock.reset("crew");
     const user = userEvent.setup();
@@ -232,6 +248,22 @@ describe("Flow on the real routes", () => {
     expect(view).toHaveTextContent("test · check-1 · pass");
     expect(view).toHaveTextContent("2 files · +18 −4");
     expect(view).toHaveTextContent("0b1e5f0");
+    await user.click(screen.getByRole("button", { name: "Task" }));
+    expect(await screen.findByRole("list", { name: "Stages" })).toBeVisible();
+    expect(writes()).toHaveLength(0);
+  });
+
+  it("opens a reviewer lane's detail view from the zoomed task on its own read, and back", async () => {
+    mock.reset("crew");
+    const user = userEvent.setup();
+    render(<FlowZoom id="task-redirect" onBack={() => undefined} />);
+    await user.click(await screen.findByRole("button", { name: /Correctness · codex · GPT-5\.5/ }));
+    const view = await screen.findByRole("region", { name: "Lane Correctness" });
+    expect(view).toHaveTextContent("read a41c9e2");
+    expect(view).toHaveTextContent("Author transcript not shared");
+    expect(view).toHaveTextContent("2 files · +18 −4");
+    expect(view).toHaveTextContent("2 of 3 checks passed");
+    expect(view).toHaveTextContent(".orbyn/crew.json");
     await user.click(screen.getByRole("button", { name: "Task" }));
     expect(await screen.findByRole("list", { name: "Stages" })).toBeVisible();
     expect(writes()).toHaveLength(0);
@@ -260,6 +292,22 @@ describe("Flow on the real routes", () => {
     expect(view).toHaveTextContent("2 of 2 checks ran on the commit and passed");
     expect(view).toHaveTextContent("Merged by Crew <b>docs</b>");
     expect(view).toHaveTextContent("Docs");
+    await user.click(screen.getByRole("button", { name: "Task" }));
+    expect(await screen.findByRole("list", { name: "Stages" })).toBeVisible();
+    expect(writes()).toHaveLength(0);
+  });
+
+  it("opens a reviewer lane's detail view from the zoomed task on its own read, and back", async () => {
+    mock.reset("crew");
+    const user = userEvent.setup();
+    render(<FlowZoom id="task-redirect" onBack={() => undefined} />);
+    await user.click(await screen.findByRole("button", { name: /Correctness · codex · GPT-5\.5/ }));
+    const view = await screen.findByRole("region", { name: "Lane Correctness" });
+    expect(view).toHaveTextContent("read a41c9e2");
+    expect(view).toHaveTextContent("Author transcript not shared");
+    expect(view).toHaveTextContent("2 files · +18 −4");
+    expect(view).toHaveTextContent("2 of 3 checks passed");
+    expect(view).toHaveTextContent(".orbyn/crew.json");
     await user.click(screen.getByRole("button", { name: "Task" }));
     expect(await screen.findByRole("list", { name: "Stages" })).toBeVisible();
     expect(writes()).toHaveLength(0);

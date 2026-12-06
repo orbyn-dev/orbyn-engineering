@@ -361,11 +361,22 @@ async fn a_lane_read_serves_its_rule_and_the_change_it_read_alone() {
 
     // The security lane: a rule of the repository asks for it, locks it, and names the paths the change must touch.
     let security = w.core.crew_flow_lane(&subject, "security").await.unwrap();
+    assert!(security.given.read_only_checkout);
+    assert!(!security.given.author_transcript_shared);
     assert_eq!(security.rule_absent, None);
     let rule = security.rule.expect("the security lane's rule");
     assert!(rule.by_rule, "a rule of the repository asks for it");
     assert!(rule.locked, "the rule locks the lane");
     assert_eq!(rule.when_paths, Some(vec!["src/**".to_owned()]));
+    assert_eq!(
+        rule.rules,
+        vec![orbyn_contracts::FlowLaneRuleEntry {
+            title: "security".to_owned(),
+            source_path: ".orbyn/crew.json".to_owned(),
+            locked: true,
+            when_paths: Some(vec!["src/**".to_owned()]),
+        }]
+    );
     // The change it read: the builder's committed file, as counts and never a patch, from the commit the work started from.
     assert_eq!(security.given.diff_absent, None);
     let diff = security.given.diff.expect("the change the lane read");
@@ -401,10 +412,13 @@ async fn a_lane_read_serves_its_rule_and_the_change_it_read_alone() {
         .await
         .unwrap();
     assert_eq!(code.rule_absent, None);
+    assert!(code.given.read_only_checkout);
+    assert!(!code.given.author_transcript_shared);
     let code_rule = code.rule.expect("the code lane answers its rule");
     assert!(!code_rule.by_rule, "no rule of the repository names it");
     assert!(!code_rule.locked);
     assert_eq!(code_rule.when_paths, None, "no rule names it at all");
+    assert!(code_rule.rules.is_empty());
     assert_eq!(code.lane.lane, "correctness");
     assert!(code.findings.iter().all(|f| f.lane == "correctness"));
     assert!(security.findings.iter().all(|f| f.lane == "security"));
@@ -994,4 +1008,79 @@ async fn the_you_cell_reads_the_one_needs_you_field() {
             .all(|item| item.id != id)
     );
     assert_eq!(you_cell(&w, &crew_id, &id), State::Failed);
+}
+
+#[tokio::test]
+async fn a_lane_read_reports_read_only_checkout_rules_and_keeps_h1_withheld() {
+    let command = format!("echo {KEY_MARKER}");
+    let mut draft = finding("src/lib.txt", 1, "It wraps on a large value.");
+    draft["evidence"] = json!(format!("The command {command} triggered a failure."));
+    let w = crew(arc(move |n, root| match n {
+        0 => {
+            let turn = built(root);
+            commit_all(root, "the work");
+            turn
+        }
+        _ => reviewed(vec![draft.clone()]),
+    }))
+    .await;
+    super::review::commit_rules(
+        &w,
+        &json!({ "required": ["checks"], "lanes": [
+            { "lane": "correctness", "locked": false },
+            { "lane": "security", "when": { "paths": ["src/**", &format!("{command}/**")] }, "locked": true },
+        ] })
+        .to_string(),
+    );
+    let subject = w.built_work().await;
+    let lanes = w.review(&subject, &["correctness", "security"]).await;
+    for lane in &lanes {
+        w.until_state(lane, "passed").await;
+    }
+
+    let correctness = w
+        .core
+        .crew_flow_lane(&subject, "correctness")
+        .await
+        .unwrap();
+    assert!(correctness.given.read_only_checkout);
+    assert!(!correctness.given.author_transcript_shared);
+    let c_rule = correctness.rule.as_ref().expect("correctness rule");
+    assert_eq!(c_rule.rules.len(), 1);
+    assert_eq!(c_rule.rules[0].title, "correctness");
+    assert_eq!(c_rule.rules[0].source_path, ".orbyn/crew.json");
+    assert!(!c_rule.rules[0].locked);
+    assert_eq!(c_rule.rules[0].when_paths, None);
+
+    let security = w.core.crew_flow_lane(&subject, "security").await.unwrap();
+    assert!(security.given.read_only_checkout);
+    assert!(!security.given.author_transcript_shared);
+    let s_rule = security.rule.as_ref().expect("security rule");
+    assert_eq!(s_rule.rules.len(), 1);
+    assert_eq!(s_rule.rules[0].title, "security");
+    assert_eq!(s_rule.rules[0].source_path, ".orbyn/crew.json");
+    assert!(s_rule.rules[0].locked);
+    assert!(
+        s_rule.rules[0]
+            .when_paths
+            .as_ref()
+            .is_some_and(|paths| paths.iter().any(|p| p == "src/**"))
+    );
+
+    let key = w.core.store.crew_answer_key(&subject).unwrap().unwrap();
+    let run = w.core.store.crew_run(&subject).unwrap().unwrap();
+    let json = format!(
+        "{} {}",
+        serde_json::to_string(&correctness).unwrap(),
+        serde_json::to_string(&security).unwrap()
+    );
+    assert!(!json.contains(&command), "H1: key command leaked");
+    assert!(!json.contains(KEY_MARKER), "H1: key marker leaked");
+    assert!(!json.contains(key.id.as_str()), "H1: key id leaked");
+    if let Some(worktree) = run.worktree.as_deref() {
+        assert!(!json.contains(worktree), "H1: worktree leaked");
+    }
+    if let Some(thread) = run.worker_thread_id.as_deref() {
+        assert!(!json.contains(thread), "H1: thread id leaked");
+    }
 }
