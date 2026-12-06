@@ -49,9 +49,11 @@ const out = (value) => process.stdout.write(typeof value === "string" ? `${value
 // Without one, a number has a single fixture for every repository, as before.
 const callerPath = process.cwd().split("\\").join("/");
 const ownedBy = (entry) => `/${callerPath}`.replace(/\/+/g, "/").endsWith(`/${String(entry.repoDir).replace(/^\/+/, "")}`);
-const pull = (number) =>
+const findPull = (number) =>
   state.pulls.find((entry) => entry.number === Number(number) && entry.repoDir !== undefined && ownedBy(entry)) ??
-  state.pulls.find((entry) => entry.number === Number(number) && entry.repoDir === undefined) ?? fail(`GraphQL: Could not resolve to a PullRequest with the number of ${number}. (repository.pullRequest)`);
+  state.pulls.find((entry) => entry.number === Number(number) && entry.repoDir === undefined);
+const pull = (number) =>
+  findPull(number) ?? fail(`GraphQL: Could not resolve to a PullRequest with the number of ${number}. (repository.pullRequest)`);
 
 /** The fields only `gh pr view` shows, on top of a list row. */
 const view = (entry) => ({
@@ -211,7 +213,7 @@ function apiCall() {
       }));
       const repository = {};
       for (const { number, body } of aliases) {
-        const entry = state.pulls.find((candidate) => candidate.number === number);
+        const entry = findPull(number);
         if (!entry) continue;
         const { approvals, latest, requestedReviewers, ...answer } = detailsOf(entry);
         const requests = connection("reviewRequests", requestedReviewers, body);
@@ -226,6 +228,8 @@ function apiCall() {
     }
     // The Issues client's own reaction queries: the issue's node id, then one add or remove of a reaction on it. The
     // fixture keeps `reactionGroups` as gh prints them (content and the count of people), which the next view reads.
+    // The issue timeline the detail's Activity reads: the fixture holds the state-change nodes (`timelineNodes`) as GitHub prints them.
+    if (query.includes("OrbynIssueActivity")) return out({ data: { repository: { issue: { timelineItems: { nodes: issue(field("number")).timelineNodes ?? [] } } } } });
     if (query.includes("OrbynIssueNode")) return out({ data: { repository: { issue: { id: `I_${issue(field("number")).number}` } } } });
     if (query.includes("OrbynAddReaction") || query.includes("OrbynRemoveReaction")) {
       const entry = issue(String(field("subject")).replace("I_", ""));
