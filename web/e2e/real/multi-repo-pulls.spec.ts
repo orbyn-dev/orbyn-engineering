@@ -362,12 +362,33 @@ test("Create pull request in the second repository's Git menu opens one there wi
   await expect(dialog).toBeVisible();
   await dialog.getByRole("textbox", { name: "Title" }).fill("Second repository follow-up");
   const sent = page.waitForRequest((request) => request.method() === "POST" && new URL(request.url()).pathname === `/api/threads/${threadId}/git/action`);
+  const answered = page.waitForResponse((response) => response.request().method() === "POST" && new URL(response.url()).pathname === `/api/threads/${threadId}/git/action`);
+  const refreshed = page.waitForResponse((response) => response.request().method() === "GET" && new URL(response.url()).pathname === `/api/threads/${threadId}/repos`);
   await dialog.getByRole("button", { name: "Create pull request", exact: true }).click();
   const body = (await sent).postDataJSON() as Record<string, unknown>;
   expect(body.repo_id).toBe(secondRepoId);
   expect(JSON.stringify(body)).toContain("Second repository follow-up");
+  const response = await answered;
+  expect(response.status()).toBe(200);
+  const result = (await response.json()) as { phases: { name: string; ok: boolean }[] };
+  expect(result.phases.some((phase) => phase.name === "pull_request" && phase.ok)).toBe(true);
+  expect(result.phases.every((phase) => phase.ok)).toBe(true);
+  await expect(dialog).toHaveCount(0);
+  expect((await refreshed).status()).toBe(200);
   await expect.poll(() => service.ghCalls().filter((call) => call[0] === "pr" && call[1] === "create").length).toBe(before + 1);
   const created = service.ghCalls().filter((call) => call[0] === "pr" && call[1] === "create").at(-1) ?? [];
   expect(created).toContain("Second repository follow-up");
   expect(created[created.indexOf("--head") + 1]).toBe(threadBranch);
+
+  const repos = await service.api<ThreadRepoView[]>("GET", `/api/threads/${threadId}/repos`);
+  const createdPull = repos.find((repo) => repo.repo_id === secondRepoId)?.pull_request;
+  expect(createdPull).toMatchObject({ title: "Second repository follow-up", state: "open", head: threadBranch });
+  if (!createdPull) throw new Error("Expected a created pull request on the second repository.");
+  expect(createdPull.number).not.toBe(SECOND_PULL);
+  expect(repos.find((repo) => repo.repo_id === projectId)?.pull_request).toMatchObject({ number: PRIMARY_PULL, state: "merged" });
+
+  await group.getByRole("button", { name: `Git actions for ${secondName}`, exact: true }).click();
+  const updatedMenu = page.getByRole("menu", { name: `Git menu for ${secondName}`, exact: true });
+  await expect(updatedMenu.getByRole("menuitem", { name: new RegExp(`Pull request #${createdPull.number}`) })).toContainText("Open");
+  await expect(updatedMenu.getByRole("menuitem", { name: /^Create pull request/ })).toHaveCount(0);
 });
