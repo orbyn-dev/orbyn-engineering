@@ -166,6 +166,11 @@ pub struct BackgroundCrew {
     pub state: BackgroundState,
     /// Runs of this crew waiting for the person's review.
     pub reviews_waiting: u32,
+    #[serde(default)]
+    pub daily_budget_reached: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub next_window_at: Option<String>,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -213,6 +218,14 @@ pub struct BackgroundRun {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub review_reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub task_id: Option<String>,
+    #[serde(default)]
+    pub daily_budget_reached: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub next_window_at: Option<String>,
     pub started_at: String,
     pub updated_at: String,
     #[serde(default)]
@@ -241,6 +254,9 @@ pub struct BackgroundRunDetail {
     /// The crew's name, shown the way every crew read shows it.
     pub name: String,
     pub template: BackgroundTemplate,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub task_id: Option<String>,
 }
 }
 
@@ -282,6 +298,8 @@ pub struct BackgroundWatchStatus {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub tail: Option<String>,
+    #[serde(default)]
+    pub flaky: bool,
 }
 }
 
@@ -327,6 +345,9 @@ pub struct BackgroundWatchChange {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub run_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub task_id: Option<String>,
     /// When the change happened, as RFC 3339.
     pub at: String,
     #[serde(default)]

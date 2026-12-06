@@ -1514,10 +1514,23 @@ impl Core {
     pub fn autopilot_watch(&self, page: Page) -> Result<wire::AutopilotWatch> {
         self.crew_preview_only()?;
         let (records, total) = self.store.crew_merges_page(page.limit, page.offset)?;
+        let task_ids: Vec<String> = records.iter().map(|m| m.task_id.clone()).collect();
+        let breaks = self
+            .store
+            .crew_autopilot_events_of_tasks(&task_ids, &["main_broken"])?;
         let mut scrubs = Scrubs::new(self)?;
         let rows = records
             .iter()
-            .map(|m| watch_row(m, &scrubs.of(&m.task_id)))
+            .map(|m| {
+                let flaky = m.watch == "broken"
+                    && breaks
+                        .get(&m.task_id)
+                        .and_then(|events| events.last())
+                        .is_some_and(|event| {
+                            event.body.get("flaky").and_then(Value::as_bool) == Some(true)
+                        });
+                watch_row(m, flaky, &scrubs.of(&m.task_id))
+            })
             .collect();
         let counts = self.store.crew_watch_counts()?;
         let of = |watch: &str| {
@@ -1779,7 +1792,7 @@ fn queue_entry(entry: &MergeEntry, ahead: u32, scrub: &Scrub) -> wire::Autopilot
     }
 }
 
-fn watch_row(record: &MergeRecord, scrub: &Scrub) -> wire::AutopilotWatchRow {
+fn watch_row(record: &MergeRecord, flaky: bool, scrub: &Scrub) -> wire::AutopilotWatchRow {
     wire::AutopilotWatchRow {
         task_id: record.task_id.clone(),
         merge_commit: record.merge_commit.clone(),
@@ -1793,6 +1806,7 @@ fn watch_row(record: &MergeRecord, scrub: &Scrub) -> wire::AutopilotWatchRow {
         } else {
             None
         },
+        flaky,
         merged_unix: record.merged_unix,
     }
 }

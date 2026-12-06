@@ -11,6 +11,7 @@ import { useWorkspace } from "../../product/state/workspace";
 import { installMockFetch, setViewportWidth } from "../../test-support";
 import { BackgroundCreate } from "./autopilot/approvals/BackgroundCreate";
 import { CrewDiskFloor } from "./autopilot/approvals/CrewDiskFloor";
+import { CrewPanelTab } from "./autopilot/approvals/CrewPanelTab";
 import { DeviceNotifications } from "./notify/DeviceNotifications";
 
 /**
@@ -270,5 +271,30 @@ describe("kc10-notify-settings-denied-narrow", () => {
     expect(narrow).toMatch(/\.dn-status \.btn\s*\{\s*margin-left: 0;/);
     // The denied sentence wraps inside its own box rather than widening the row.
     expect(css).toMatch(/\.dn-status > span\s*\{[^}]*overflow-wrap: anywhere;/s);
+  });
+});
+
+describe("background-narrow-panel", () => {
+  it.each([320, 520, 640])("keeps background cards stacked single-column with daily budget status at %i px", async (width) => {
+    setViewportWidth(width);
+    mock.reset("crew-background-daily-budget");
+    const { container } = render(<CrewPanelTab />);
+    const list = await screen.findByRole("list", { name: "Background crews" });
+    expect(list).toHaveClass("ap-cards");
+    expect(within(list).getByText("Daily budget reached")).toHaveClass("ap-chip-dim");
+    expect(within(list).getByText(/Next window/)).toBeVisible();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expectNoInlineWidthPast(container, width);
+  });
+
+  it("declares wrapped card headers and single-column background grids below 640 px", () => {
+    const css = stylesheet("src/features/crew/autopilot/approvals/autopilot.css");
+    expect(css).toMatch(/\.ap-card-top\s*\{[^}]*flex-wrap:\s*wrap;[^}]*min-width:\s*0;/s);
+    const narrow = narrowBlock(css, "@media (max-width: 639px)", ".ap-bg-row");
+    expect(narrow).toContain(".ap-bg-row");
+    expect(narrow).toContain(".ap-bg-crews");
+    expect(narrow).toContain(".ap-trig");
+    expect(narrow).toContain(".ap-pair");
+    expect(narrow).toMatch(/grid-template-columns:\s*minmax\(0,\s*1fr\)/);
   });
 });

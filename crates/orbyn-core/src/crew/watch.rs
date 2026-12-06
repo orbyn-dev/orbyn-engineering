@@ -267,7 +267,31 @@ pub(crate) fn refusal_sentence(code: &str) -> &'static str {
     }
 }
 
-fn change_wire(row: WatchChangeRow) -> Result<wire::BackgroundWatchChange> {
+fn is_watch_flaky(recent: &[WatchChangeRow]) -> bool {
+    let mut transitions = 0usize;
+    let mut prev: Option<&str> = None;
+    for row in recent {
+        let kind = row.kind.as_str();
+        if kind != "passing" && kind != "failing" {
+            continue;
+        }
+        if let Some(last) = prev
+            && last != kind
+        {
+            transitions += 1;
+            if transitions >= 2 {
+                return true;
+            }
+        }
+        prev = Some(kind);
+    }
+    false
+}
+
+fn change_wire(
+    row: WatchChangeRow,
+    task_id: Option<String>,
+) -> Result<wire::BackgroundWatchChange> {
     Ok(wire::BackgroundWatchChange {
         id: row.id,
         kind: parse_wire(&row.kind)?,
@@ -278,6 +302,7 @@ fn change_wire(row: WatchChangeRow) -> Result<wire::BackgroundWatchChange> {
             .map(|code| refusal_sentence(code).to_owned()),
         reason_code: row.reason_code,
         run_id: row.run_id,
+        task_id,
         at: format_unix(row.at_unix),
         exit_code: row.exit_code.and_then(|code| i32::try_from(code).ok()),
         tail: row.tail,
@@ -299,7 +324,11 @@ fn blank_state(crew: &str) -> WatchStateRow {
     }
 }
 
-fn status_wire(crew: &str, state: Option<WatchStateRow>) -> Result<wire::BackgroundWatchStatus> {
+fn status_wire(
+    crew: &str,
+    state: Option<WatchStateRow>,
+    flaky: bool,
+) -> Result<wire::BackgroundWatchStatus> {
     let state = state.unwrap_or_else(|| blank_state(crew));
     Ok(wire::BackgroundWatchStatus {
         crew_id: state.background_id,
@@ -316,6 +345,7 @@ fn status_wire(crew: &str, state: Option<WatchStateRow>) -> Result<wire::Backgro
         baseline_done: state.baseline_done,
         error_streak: state.error_streak,
         tail: state.tail,
+        flaky,
     })
 }
 
@@ -419,7 +449,12 @@ impl Core {
                 "This background crew is not a watch.".into(),
             ));
         }
-        status_wire(&crew.id, self.store.watch_state(&crew.id)?)
+        let (recent, _) = self.store.watch_changes_page(&crew.id, 10, 0)?;
+        status_wire(
+            &crew.id,
+            self.store.watch_state(&crew.id)?,
+            is_watch_flaky(&recent),
+        )
     }
 
     /// One page of a watch's change history, newest first. Behind the Crew Preview flag.
@@ -439,8 +474,23 @@ impl Core {
         let (rows, total) = self
             .store
             .watch_changes_page(&crew.id, page.limit, page.offset)?;
+        let changes = rows
+            .into_iter()
+            .map(|row| {
+                let task_id = match row.run_id.as_deref() {
+                    Some(run_id) => self
+                        .store
+                        .crew_tasks_in_crew(run_id)?
+                        .into_iter()
+                        .next()
+                        .map(|(task, _)| task.id),
+                    None => None,
+                };
+                change_wire(row, task_id)
+            })
+            .collect::<Result<_>>()?;
         Ok(wire::BackgroundWatchChanges {
-            changes: rows.into_iter().map(change_wire).collect::<Result<_>>()?,
+            changes,
             total,
             next_offset: next_offset(page, total),
         })

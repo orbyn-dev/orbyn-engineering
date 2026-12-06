@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useCallback, useMemo, useState } from "react";
 import "../../shared/design.css";
 import "./review.css";
 import { routeHref, useRoute, type CrewReviewView } from "../../../../product/state/route";
@@ -14,6 +14,7 @@ import { queueOf } from "./liveQueue";
 import { MergeQueueView } from "./MergeQueueView";
 import { EmptyState } from "./Parts";
 import type { AutopilotReviewQueue } from "../../../../generated/AutopilotReviewQueue";
+import type { AutopilotWatch } from "../../../../generated/AutopilotWatch";
 import type { QueueData } from "./model";
 import { ReviewQueue } from "./ReviewQueue";
 import { useReviewActions } from "./useReviewActions";
@@ -85,7 +86,17 @@ function ReviewViews({ view, repo, days }: { view: CrewReviewView | undefined; r
  */
 function ReviewQueueView() {
   const read = useAsync("review-queue-live", (signal) => needsApi.reviewPage(signal), { keep: true });
-  const data = useMemo(() => (read.status === "ready" ? queueOf(read.data.items) : null), [read]);
+  const [flakyIds, setFlakyIds] = useState<ReadonlySet<string>>(new Set());
+  const onWatch = useCallback((watch: AutopilotWatch) => {
+    const next = new Set(watch.rows.filter((row) => row.flaky).map((row) => row.task_id));
+    setFlakyIds((prev) => (prev.size === next.size && [...prev].every((id) => next.has(id)) ? prev : next));
+  }, []);
+  const data = useMemo(() => {
+    if (read.status !== "ready") return null;
+    const base = queueOf(read.data.items);
+    if (flakyIds.size === 0) return base;
+    return { ...base, entries: base.entries.map((entry) => (flakyIds.has(entry.id) ? { ...entry, flaky: true } : entry)) };
+  }, [read, flakyIds]);
   const repo = useRepo();
   const actions = useReviewActions(() => read.reload());
   // The result line and the open dialog sit at fixed positions whatever the read says: a failed read and its retry never unmount the
@@ -93,7 +104,7 @@ function ReviewQueueView() {
   return (
     <>
       {actions.note}
-      <ReviewQueueBody read={read} data={data} repo={repo} actions={actions} />
+      <ReviewQueueBody read={read} data={data} repo={repo} actions={actions} onWatch={onWatch} />
       {actions.dialogs}
     </>
   );
@@ -104,18 +115,20 @@ function ReviewQueueBody({
   data,
   repo,
   actions,
+  onWatch,
 }: {
   read: ReturnType<typeof useAsync<AutopilotReviewQueue>>;
   data: QueueData | null;
   repo: ReturnType<typeof useRepo>;
   actions: ReturnType<typeof useReviewActions>;
+  onWatch: (watch: AutopilotWatch) => void;
 }) {
   if (read.status === "loading") return <Loading label="Reading the Review queue" rows={4} />;
   if (read.status === "error") return <ErrorState title="Can’t read the Review queue" failure={read.error} onRetry={() => void read.reload()} />;
   const elsewhere = read.data.waiting_elsewhere?.reduce((sum, row) => sum + (Number.isFinite(row.count) && row.count > 0 ? Math.floor(row.count) : 0), 0) ?? 0;
   const watch = (
     <>
-      <WatchSection refresh={actions.answers} />
+      <WatchSection refresh={actions.answers} onWatch={onWatch} />
     </>
   );
   const line =

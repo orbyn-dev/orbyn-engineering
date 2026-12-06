@@ -29,4 +29,4 @@ error_streak: number,
 /**
  * The last check's output, redacted, the last 20 lines and at most 2 KiB.
  */
-tail?: string | null, };
+tail?: string | null, flaky: boolean, };

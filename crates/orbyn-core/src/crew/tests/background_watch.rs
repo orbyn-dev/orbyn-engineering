@@ -696,6 +696,22 @@ async fn a_template_watch_starts_one_run_and_nothing_while_nothing_changes() {
     assert!(w.core.crew_needs_you().unwrap().items.is_empty());
     let tasks = w.core.store.crew_tasks_in_crew(&started.id).unwrap();
     assert_eq!(tasks.len(), 1, "one task per started run");
+    assert_eq!(
+        failing.task_id.as_deref(),
+        Some(tasks[0].0.id.as_str()),
+        "the watch change carries the started task id"
+    );
+    assert_eq!(
+        started.task_id.as_deref(),
+        Some(tasks[0].0.id.as_str()),
+        "the background run carries the started task id"
+    );
+    let detail = w.core.background_run_detail(&started.id).unwrap();
+    assert_eq!(
+        detail.task_id.as_deref(),
+        Some(tasks[0].0.id.as_str()),
+        "the run detail carries the started task id"
+    );
     // The run makes one task, so its crew's task list has that single row.
     let brief = w.core.store.crew_brief(&tasks[0].0.id).unwrap().unwrap();
     assert!(
@@ -854,4 +870,29 @@ async fn three_checks_that_could_not_run_raise_one_row_and_a_check_that_runs_res
         "the first check that ran is the baseline"
     );
     assert!(w.core.crew_needs_you().unwrap().items.is_empty());
+}
+
+#[tokio::test]
+async fn an_oscillating_watch_is_marked_flaky_without_marking_a_single_recovery() {
+    let w = world(true, hung()).await;
+    let id = watch(&w, "Flaky", "git diff --exit-code", "needs_you").await;
+
+    // Baseline pass, then fail, then pass: 1 transition, not flaky.
+    tick(&w, NOW).await;
+    make_dirty(&w);
+    tick(&w, NOW + BUCKET).await;
+    make_clean(&w);
+    tick(&w, NOW + 2 * BUCKET).await;
+    assert!(
+        !status(&w, &id).flaky,
+        "a single failure and recovery is not flaky"
+    );
+
+    // Failing again makes 2 transitions (failing -> passing -> failing): flaky.
+    make_dirty(&w);
+    tick(&w, NOW + 3 * BUCKET).await;
+    assert!(
+        status(&w, &id).flaky,
+        "oscillating pass/fail checks mark the watch flaky"
+    );
 }

@@ -17,6 +17,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use super::autopilot::Screened;
+use super::background_daily::local_day_and_reset;
 use super::{Page, redact, valid_id, wire_name};
 use crate::app::Core;
 use crate::error::{CoreError, Result};
@@ -234,7 +235,21 @@ fn daily_wire(runs: u32, turns: u32) -> wire::BackgroundDailyBudget {
     wire::BackgroundDailyBudget { runs, turns }
 }
 
-pub(super) fn run_wire(run: BackgroundRunRow) -> Result<wire::BackgroundRun> {
+pub(super) fn is_daily_budget_run(run: &BackgroundRunRow) -> bool {
+    run.reason_code.as_deref() == Some("daily_budget")
+        || (run.stop_reason.as_deref() == Some("budget")
+            && run
+                .review_reason
+                .as_deref()
+                .is_some_and(|why| why.contains("daily budget")))
+}
+
+fn run_wire(
+    run: BackgroundRunRow,
+    task_id: Option<String>,
+    daily_budget_reached: bool,
+    next_window_at: Option<String>,
+) -> Result<wire::BackgroundRun> {
     Ok(wire::BackgroundRun {
         state: parse_wire(&run.state)?,
         stop_reason: run.stop_reason.as_deref().map(parse_wire).transpose()?,
@@ -246,6 +261,9 @@ pub(super) fn run_wire(run: BackgroundRunRow) -> Result<wire::BackgroundRun> {
         minutes_spent: run.minutes_spent,
         review_waiting: run.review_waiting,
         review_reason: run.review_reason,
+        task_id,
+        daily_budget_reached,
+        next_window_at,
         started_at: run.started_at,
         updated_at: run.updated_at,
         ended_at: run.ended_at,
@@ -285,8 +303,52 @@ impl Core {
         Ok(())
     }
 
+    pub(super) fn background_run_wire(&self, run: BackgroundRunRow) -> Result<wire::BackgroundRun> {
+        let task_id = self
+            .store
+            .crew_tasks_in_crew(&run.id)?
+            .into_iter()
+            .next()
+            .map(|(task, _)| task.id);
+        let daily_budget_reached = is_daily_budget_run(&run);
+        let next_window_at = if daily_budget_reached {
+            self.store
+                .background_crew(&run.background_id)?
+                .and_then(|crew| {
+                    local_day_and_reset(crew.utc_offset_minutes, crate::util::unix_now())
+                })
+                .map(|(_, reset)| reset)
+        } else {
+            None
+        };
+        run_wire(run, task_id, daily_budget_reached, next_window_at)
+    }
+
     fn background_wire(&self, crew: BackgroundRow) -> Result<wire::BackgroundCrew> {
         let (newest, waiting) = self.store.background_standing(&crew.id)?;
+        let daily_info = (crew.daily_runs > 0 || crew.daily_turns > 0)
+            .then(|| local_day_and_reset(crew.utc_offset_minutes, crate::util::unix_now()))
+            .flatten();
+        let daily_budget_reached = if let Some((ref day, _)) = daily_info {
+            let live_capped = self.store.background_daily_cap_reached(
+                &crew.id,
+                day,
+                crew.daily_runs,
+                crew.daily_turns,
+            )?;
+            let newest_today_capped = newest.as_ref().is_some_and(|run| {
+                is_daily_budget_run(run)
+                    && crate::util::parse_time(run.ended_at.as_deref().unwrap_or(&run.started_at))
+                        .and_then(|at| local_day_and_reset(crew.utc_offset_minutes, at))
+                        .is_some_and(|(run_day, _)| run_day == *day)
+            });
+            live_capped || newest_today_capped
+        } else {
+            false
+        };
+        let next_window_at = daily_budget_reached
+            .then(|| daily_info.map(|(_, reset)| reset))
+            .flatten();
         // `idle`: nothing is running, nothing waits for the person, and the newest run did not stop for a reason that still needs them.
         // A run stopped by the person's own switch (`disabled`) needs nothing; a stop for the budget or a failure does. A run that
         // never started needs nothing either: the disk guard refused it, so it has a `reason_code` and no stop reason, the crew never
@@ -326,6 +388,8 @@ impl Core {
             enabled: crew.enabled,
             state,
             reviews_waiting: waiting,
+            daily_budget_reached,
+            next_window_at,
             created_at: crew.created_at,
             updated_at: crew.updated_at,
         })
@@ -510,7 +574,10 @@ impl Core {
             .store
             .background_runs_page(id, page.limit, page.offset)?;
         Ok(wire::BackgroundRunList {
-            runs: rows.into_iter().map(run_wire).collect::<Result<_>>()?,
+            runs: rows
+                .into_iter()
+                .map(|row| self.background_run_wire(row))
+                .collect::<Result<_>>()?,
             total,
             next_offset: next_offset(page, total),
         })
@@ -529,11 +596,14 @@ impl Core {
             .store
             .background_crew(&run.background_id)?
             .ok_or_else(|| CoreError::NotFound("background crew".into()))?;
+        let run = self.background_run_wire(run)?;
+        let task_id = run.task_id.clone();
         Ok(wire::BackgroundRunDetail {
             crew_id: crew.id,
             name: redact(&crew.name),
             template: parse_wire(&crew.template)?,
-            run: run_wire(run)?,
+            task_id,
+            run,
         })
     }
 
@@ -542,7 +612,7 @@ impl Core {
     pub fn crew_background_start_run(&self, id: &str) -> Result<wire::BackgroundRun> {
         self.crew_preview_only()?;
         self.background_row(id)?;
-        run_wire(self.store.start_background_run(id)?)
+        self.background_run_wire(self.store.start_background_run(id)?)
     }
 
     /// Adds what a run spent. Reaching its budget stops it with the reason `budget` and queues it for the person's review. One call
@@ -563,7 +633,7 @@ impl Core {
                 "that is more than a run may spend".into(),
             ));
         }
-        run_wire(self.store.add_background_spend(run_id, turns, minutes)?)
+        self.background_run_wire(self.store.add_background_spend(run_id, turns, minutes)?)
     }
 
     /// Ends a run that is running: stopped for a reason other than the budget (that is `crew_background_spend`'s), or finished with
@@ -585,7 +655,7 @@ impl Core {
                 RunEnd::NeedsReview("The run finished and has work to review.")
             }
         };
-        run_wire(self.store.end_background_run(run_id, end)?)
+        self.background_run_wire(self.store.end_background_run(run_id, end)?)
     }
 
     /// The person's acknowledgement of one background run's waiting review: the wait is cleared and the run is returned as it now
@@ -594,6 +664,6 @@ impl Core {
     pub fn background_acknowledge_review(&self, run_id: &str) -> Result<wire::BackgroundRun> {
         self.crew_preview_only()?;
         valid_id(run_id)?;
-        run_wire(self.store.acknowledge_background_review(run_id, "user")?)
+        self.background_run_wire(self.store.acknowledge_background_review(run_id, "user")?)
     }
 }

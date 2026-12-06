@@ -17,11 +17,12 @@ const crew = (over: Partial<BackgroundCrew> = {}): BackgroundCrew => ({
   enabled: true,
   state: "idle",
   reviews_waiting: 0,
+  daily_budget_reached: false,
   created_at: "2026-11-01T10:00:00Z",
   updated_at: "2026-11-07T14:00:00Z",
   ...over,
 });
-const status = (over: Partial<BackgroundWatchStatus> = {}): BackgroundWatchStatus => ({ crew_id: "bg-watch", state: "passing", baseline_done: true, error_streak: 0, ...over });
+const status = (over: Partial<BackgroundWatchStatus> = {}): BackgroundWatchStatus => ({ crew_id: "bg-watch", state: "passing", baseline_done: true, error_streak: 0, flaky: false, ...over });
 const change = (id: number, kind: BackgroundWatchChange["kind"], action: BackgroundWatchChange["action"], at: string, exit_code: number | null, tail: string | null = null): BackgroundWatchChange => ({ id, kind, action, at, exit_code, tail });
 const BASELINE = change(1, "baseline", "none", "2026-11-05T09:02:00Z", 0);
 const RAISED_1402 = change(4, "failing", "needs_you", "2026-11-07T14:02:00Z", 1);
@@ -211,5 +212,17 @@ describe("a watch's page", () => {
     expect(tail?.body).toBe("FAIL web/nav/redirect.test.ts");
     expect(watchTail(status({ state: "passing", last_checked_at: "2026-11-07T10:02:00Z", tail: "ok" }))).toBeNull();
     expect(watchTail(status({ state: "could_not_run", last_checked_at: "2026-11-07T12:02:00Z", reason: "timed out" }))).toBeNull();
+  });
+
+  it("carries flaky from status and task_id on started_template", () => {
+    const flakyRow = watchRow(crew(), status({ state: "failing", last_checked_at: "2026-11-07T14:02:00Z", last_exit_code: 1, flaky: true }), CHANGES, NOW);
+    expect(flakyRow.flaky).toBe(true);
+    expect(watchView(crew(), status({ state: "failing", last_checked_at: "2026-11-07T14:02:00Z", last_exit_code: 1, flaky: true }), CHANGES, NOW, "orbyn-engineering").flaky).toBe(true);
+    expect(watchRow(crew(), status({ state: "passing", last_checked_at: "2026-11-07T14:02:00Z", flaky: false }), CHANGES, NOW).flaky).toBe(false);
+
+    const started: BackgroundWatchChange = { ...change(4, "failing", "started_template", "2026-11-07T14:02:00Z", 1), run_id: "r-1", task_id: "task-1" };
+    const banner = watchBanner(crew({ template: "fix_failing_ci" }), status({ state: "failing", last_checked_at: "2026-11-07T14:02:00Z", last_exit_code: 1 }), [started], NOW);
+    expect(banner.action).toBe("run");
+    expect(banner.taskId).toBe("task-1");
   });
 });

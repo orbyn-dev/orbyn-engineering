@@ -32,7 +32,6 @@ use orbyn_contracts as wire;
 use orbyn_contracts::{CrewError, ErrorCode, ResultState, StopReason};
 use serde_json::json;
 
-use super::background::run_wire;
 use super::capacity::{PausedKind, PausedTrigger};
 use super::start::{Launch, Links};
 use super::{redact, wire_name};
@@ -53,6 +52,12 @@ const WHY_MAX: usize = 300;
 /// It is the wire spelling of `ErrorCode::DiskLow` (the `wire_enum` macro serializes `snake_case`); a literal because the enum derives
 /// no string accessor, and the contract test that reads `"disk_low"` pins the spelling.
 const DISK_LOW: &str = "disk_low";
+/// The `reason_code` of a scheduled/listener run refused because its engine spent the crew's daily budget.
+const DAILY_BUDGET: &str = "daily_budget";
+
+fn is_daily_budget_spent(error: &CrewError) -> bool {
+    error.code == ErrorCode::NotAuthorized && error.message.starts_with("daily budget spent:")
+}
 
 /// What a template asks for, in the words of the task. Code-owned: no repository text and no event text is part of it.
 fn outcome(template: &str, branch: Option<&str>) -> Result<String> {
@@ -311,9 +316,19 @@ impl Core {
                         .end_background_run_not_started(&thread.id, DISK_LOW, &why, "crew")?;
                     return Err(refusal(error));
                 }
+                if event != "manual" && is_daily_budget_spent(&error) {
+                    let why = redact(&error.message);
+                    self.store.end_background_run_not_started(
+                        &thread.id,
+                        DAILY_BUDGET,
+                        &why,
+                        "crew",
+                    )?;
+                    return Err(refusal(error));
+                }
                 self.unwind_background_start(&thread.id, refusal(error))
             }
-            (_, Some(run)) => run_wire(run),
+            (_, Some(run)) => self.background_run_wire(run),
             (Err(error), None) => Err(refusal(error)),
             (Ok(_), None) => Err(CoreError::Internal("a background run vanished".into())),
         }
@@ -415,7 +430,7 @@ impl Core {
             self.settle_held_background_task(task, &why);
         }
         match self.store.background_run(thread_id)? {
-            Some(run) => run_wire(run),
+            Some(run) => self.background_run_wire(run),
             None => Err(refusal),
         }
     }

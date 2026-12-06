@@ -1093,6 +1093,34 @@ impl Store {
         )?)
     }
 
+    /// Whether any engine has reached this crew's daily budget (`runs` or `turns`) on `day`.
+    pub fn background_daily_cap_reached(
+        &self,
+        crew: &str,
+        day: &str,
+        daily_runs: u32,
+        daily_turns: u32,
+    ) -> Result<bool> {
+        if daily_runs == 0 && daily_turns == 0 {
+            return Ok(false);
+        }
+        let conn = self.reader();
+        let mut statement = conn.prepare(
+            "SELECT COUNT(*), COALESCE(SUM(turns_spent), 0) FROM crew_background_daily
+             WHERE background_id = ?1 AND day = ?2 GROUP BY engine",
+        )?;
+        let rows = statement.query_map(params![crew, day], |row| {
+            Ok((row.get::<_, u32>(0)?, row.get::<_, u32>(1)?))
+        })?;
+        for row in rows {
+            let (runs, turns) = row?;
+            if (daily_runs > 0 && runs >= daily_runs) || (daily_turns > 0 && turns >= daily_turns) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// One engine turn of one run of the crew: the run's row for `(day, engine)` gains a turn, made when it does not exist yet.
     /// Audited in the same transaction. Returns what the engine has spent on the crew that day: `(runs, turns)`.
     pub fn add_background_daily_turn(

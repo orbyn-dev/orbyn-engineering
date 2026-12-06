@@ -685,9 +685,34 @@ describe("Background crew words", () => {
   });
 
   it("lists what each trigger is set to across the crews", () => {
-    const crew = (id: string, branch: string) => ({ id, project_id: "p", name: id, template: "fix_failing_ci" as const, trigger: { kind: "ci_failure" as const, workflow: "ci.yml", branch }, budget: { turns: 1, minutes: 1 }, daily: { runs: 2, turns: 80 }, enabled: true, state: "idle" as const, reviews_waiting: 0, created_at: "", updated_at: "" });
+    const crew = (id: string, branch: string) => ({ id, project_id: "p", name: id, template: "fix_failing_ci" as const, trigger: { kind: "ci_failure" as const, workflow: "ci.yml", branch }, budget: { turns: 1, minutes: 1 }, daily: { runs: 2, turns: 80 }, enabled: true, state: "idle" as const, reviews_waiting: 0, daily_budget_reached: false, created_at: "", updated_at: "" });
     const view = backgroundView({ crews: [crew("a", "main"), crew("b", "main"), crew("c", "dev")], total: 3, runs: {} }, new Date());
     expect(view.configured).toEqual({ ci_fails: "ci.yml on main, ci.yml on dev" });
+  });
+
+  it("shows Daily budget reached with a muted chip and next window timestamp while keeping Stopped · Budget for per-run caps", async () => {
+    mock.reset("crew-background-daily-budget");
+    render(<BackgroundTab />);
+    const crews = await screen.findByRole("table", { name: "Background crews" });
+    const schedRow = rowOf("Nightly flaky scan");
+    const schedChip = within(schedRow).getByText("Daily budget reached", { selector: ".ap-chip" });
+    expect(schedChip).toHaveClass("ap-chip-dim");
+    expect(schedChip).not.toHaveClass("ap-chip-am");
+    expect(schedRow).toHaveTextContent(/Daily budget reached · next window \w{3} \d{1,2} \w{3}, \d\d:\d\d/);
+    expect(within(crews).queryByRole("alert")).toBeNull();
+    expect(document.querySelector(".ap-error")).toBeNull();
+
+    const runs = screen.getByRole("table", { name: "Recent runs" });
+    const runRows = within(runs).getAllByRole("row").slice(1);
+    const dailyRun = runRows.find((one) => one.textContent?.includes("Nightly flaky scan"))!;
+    const dailyRunChip = within(dailyRun).getByText("Daily budget reached", { selector: ".ap-chip" });
+    expect(dailyRunChip).toHaveClass("ap-chip-dim");
+    expect(dailyRunChip).not.toHaveClass("ap-chip-am");
+    expect(dailyRun).toHaveTextContent(/Next window \w{3} \d{1,2} \w{3}, \d\d:\d\d/);
+
+    const perRun = runRows.find((one) => one.textContent?.includes("Fix failing CI"))!;
+    const perRunChip = within(perRun).getByText("Stopped · Budget", { selector: ".ap-chip" });
+    expect(perRunChip).toHaveClass("ap-chip-am");
   });
 
   it("says a dependency update trigger is configured as the bots' PRs, with the ecosystem when it has one", () => {

@@ -15,4 +15,4 @@ reason_code?: string | null, turns_spent: number, minutes_spent: number, budget:
 /**
  * The run is in the review queue, waiting for the person.
  */
-review_waiting: boolean, review_reason?: string | null, started_at: string, updated_at: string, ended_at?: string | null, };
+review_waiting: boolean, review_reason?: string | null, task_id?: string | null, daily_budget_reached: boolean, next_window_at?: string | null, started_at: string, updated_at: string, ended_at?: string | null, };
