@@ -4,7 +4,7 @@ import type { EngineStatus, ModelInfo, PermissionMode, Thread } from "../../../a
 import { isUnmanaged } from "../../../product/engines/unmanaged";
 import type { StashedPrompt } from "../../../product/state/ui";
 import { IconButton } from "../../../ui/controls";
-import { ProfilePicker } from "../../profiles";
+import { ProfilePicker, type ThreadProfilePicker } from "../../profiles";
 import { ContextMeter } from "./ComposerExtras";
 import { ACCESS, EffortTrigger, type AccessView, type useTraitsMenu } from "./ComposerTraits";
 import { ModelPickerTrigger } from "./ModelPicker";
@@ -32,6 +32,7 @@ export function ComposerBar({
   canSend,
   serviceDown,
   traits,
+  profiles,
   upload,
   setStashOpen,
   openOverflow,
@@ -61,6 +62,7 @@ export function ComposerBar({
   canSend: boolean;
   serviceDown: boolean;
   traits: Pick<ReturnType<typeof useTraitsMenu>, "openAt">;
+  profiles?: ThreadProfilePicker;
   upload(files: FileList | File[] | null): void;
   setStashOpen(open: boolean): void;
   openOverflow(element: HTMLElement): void;
@@ -108,7 +110,7 @@ export function ComposerBar({
         </IconButton>
       ) : null}
       <span className="composer-controls" data-folded={narrowBar || undefined}>
-      {unmanaged ? null : <ProfilePicker thread={thread} disabled={busy} onError={setError} />}
+      {unmanaged ? null : <ProfilePicker thread={thread} disabled={busy} onError={setError} picker={profiles} />}
       {engine ? (
         <ModelPickerTrigger
           engines={installed}

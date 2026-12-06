@@ -70,6 +70,7 @@ import { openFenceAt } from "./composerCodeBlock";
 import { ComposerChipShelf, copyChips } from "./ComposerChips";
 import { MAX_PROMPT_CHARS, charactersOver, promptWithChips } from "../../../product/composer/composerContext";
 import { SnapshotCapturingChip } from "../../snapshot";
+import { useProfilePicker } from "../../profiles";
 import { useComposerSnapshot } from "./useComposerSnapshot";
 
 /** Commands go to the thread's own composer; a side chat's stays out of their way. */
@@ -431,6 +432,7 @@ export function Composer({
     },
     onAccess: (mode) => void setAccess(mode),
   });
+  const profiles = useProfilePicker({ thread, enabled: !unmanaged, onError: setError });
 
   return (
     <form
@@ -552,6 +554,7 @@ export function Composer({
           canSend={canSend}
           serviceDown={serviceDown}
           traits={traits}
+          profiles={profiles}
           upload={upload}
           setStashOpen={setStashOpen}
           openOverflow={openOverflow}
@@ -573,24 +576,14 @@ export function Composer({
         traits={traits}
       />
       {traits.menu}
+      {profiles.confirmDialog}
       <Presence>{overflow ? (
         <Menu
           x={overflow.x}
           y={overflow.y}
           label="Composer controls"
           onClose={() => setOverflow(null)}
-          items={controlsMenuItems({
-            thread,
-            model,
-            engineName,
-            effortShown,
-            effortLevel,
-            busy,
-            unmanaged,
-            access,
-            accessView,
-            traits,
-          })}
+          items={controlsMenuItems({ thread, model, engineName, effortShown, effortLevel, busy, unmanaged, access, accessView, traits, profiles })}
         />
       ) : null}</Presence>
       </div>

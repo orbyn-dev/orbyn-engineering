@@ -101,9 +101,9 @@ export function useProfilesOffered(): boolean {
 }
 
 /** The profile list. `list` is `null` while loading and when the service reports no profiles feature. The read is latest-wins (`useAsync`). */
-export function useProfiles(): { list: ProfileList | null; error: ApiFailure | null; settled: boolean; reload(): void } {
+export function useProfiles(enabled = true): { list: ProfileList | null; error: ApiFailure | null; settled: boolean; reload(): void } {
   const seen = useApiVersion();
-  const read = useAsync(`profiles:${seen}`, (signal) => profilesApi().list(signal), { keep: true, staleMs: 60_000 });
+  const read = useAsync(`profiles:${seen}`, (signal) => profilesApi().list(signal), { enabled, keep: true, staleMs: 60_000 });
   return {
     list: read.status === "ready" ? read.data : null,
     error: read.status === "error" ? read.error : null,
