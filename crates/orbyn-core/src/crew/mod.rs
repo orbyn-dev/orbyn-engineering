@@ -84,10 +84,9 @@ mod tests;
 
 pub(crate) use workers::worker_refusal;
 
-pub(crate) use autopilot::GateReview;
 pub use artifact_retention::DEFAULT_ARTIFACT_RETENTION_DAYS;
+pub(crate) use autopilot::GateReview;
 pub use autopilot::{
-
     APPROVAL_LIFETIME_SECS, Answer, Answering, Approver, Approvers, Autopilot, COMMENT_MAX,
     DIGEST_HOURS_MAX, DiffFacts, Grants, HELD_LIFETIME_SECS, IN_A_ROW, IN_A_RUN, MERGE_TOOLS,
     MergeOperation, MergeOutcome, MergeRequest, MergeTarget, Mode, ModeScope, Need, OFFSET_MAX,

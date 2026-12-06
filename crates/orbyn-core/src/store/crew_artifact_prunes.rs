@@ -84,9 +84,14 @@ impl Store {
         let cutoff_dt = OffsetDateTime::parse(cutoff_iso, &Rfc3339).ok();
         Ok(candidates
             .into_iter()
-            .filter(|task| match (OffsetDateTime::parse(&task.updated_at, &Rfc3339).ok(), cutoff_dt) {
-                (Some(updated), Some(cutoff)) => updated <= cutoff,
-                _ => task.updated_at.as_str() <= cutoff_iso,
+            .filter(|task| {
+                match (
+                    OffsetDateTime::parse(&task.updated_at, &Rfc3339).ok(),
+                    cutoff_dt,
+                ) {
+                    (Some(updated), Some(cutoff)) => updated <= cutoff,
+                    _ => task.updated_at.as_str() <= cutoff_iso,
+                }
             })
             .collect())
     }

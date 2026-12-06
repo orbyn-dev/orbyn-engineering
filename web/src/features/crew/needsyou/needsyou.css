@@ -15,10 +15,10 @@
 .ny-cost { color: var(--color-textSoft); font-size: 12px; }
 .ny-reply { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; min-width: 0; }
 .ny-reply-row { display: flex; gap: 6px; align-items: center; min-width: 0; }
-.ny-reply-input { flex: 1; min-width: 0; height: 28px; padding: 0 9px; border-radius: 7px; border: 0; box-shadow: inset 0 0 0 1px var(--color-borderStrong); background: var(--color-background); color: var(--color-text); font: inherit; font-size: 12px; }
-.ny-reply-input::placeholder { color: var(--color-muted); }
-.ny-reply-input:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 1px; }
-.ny-reply-input:disabled { opacity: 0.6; cursor: not-allowed; }
+.ny-reply-field { flex: 1; min-width: 0; height: 28px; padding: 0 9px; border-radius: 7px; border: 0; box-shadow: inset 0 0 0 1px var(--color-borderStrong); background: var(--color-background); color: var(--color-text); font: inherit; font-size: 12px; }
+.ny-reply-field::placeholder { color: var(--color-muted); }
+.ny-reply-field:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 1px; }
+.ny-reply-field:disabled { opacity: 0.6; cursor: not-allowed; }
 .ny-reply-err { margin: 0; color: var(--color-warnText); font-size: 11.5px; }
 .ny-ac { display: flex; gap: 6px; align-items: center; white-space: nowrap; flex-wrap: wrap; justify-content: flex-end; }
 .ny-tag { display: inline-flex; align-items: center; gap: 4px; height: 18px; padding: 0 7px; border-radius: 9px; font-size: 11.5px; white-space: nowrap; background: var(--color-sunken); color: var(--color-textSoft); }
