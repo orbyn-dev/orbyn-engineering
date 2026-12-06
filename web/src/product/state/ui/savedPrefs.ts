@@ -1,6 +1,16 @@
 import { canonicalFileTab } from "./fileTab";
 import { readJson } from "../../../lib/storage";
-import { DEFAULT_SIDEBAR_WIDTH, LAYOUT_CHOICES, cleanTabs, isPanelTab, type DevicesPrefs, type LayoutChoice, type Prefs, type ThreadLayout } from "./types";
+import {
+  DEFAULT_SIDEBAR_WIDTH,
+  LAYOUT_CHOICES,
+  cleanTabs,
+  isPanelTab,
+  type CrewNotificationTriggers,
+  type DevicesPrefs,
+  type LayoutChoice,
+  type Prefs,
+  type ThreadLayout,
+} from "./types";
 import { PREFS_KEY, defaults } from "./defaults";
 
 const MIGRATED_KEY = "orbyn.prefs.migrated";
@@ -73,6 +83,7 @@ export const prefsOf = (state: Prefs & { desktopPanelOpen?: boolean | null }): P
   inAppNotifications: state.inAppNotifications,
   taskRunNotifications: state.taskRunNotifications,
   crewNotifications: state.crewNotifications,
+  crewNotificationTriggers: state.crewNotificationTriggers,
   confirmUnpin: state.confirmUnpin,
   confirmArchive: state.confirmArchive,
   confirmDelete: state.confirmDelete,
@@ -182,6 +193,24 @@ function cleanDevices(value: unknown): DevicesPrefs {
   return { open: open.slice(0, 12), active, names, float: floating };
 }
 
+const CREW_TRIGGER_KEYS: readonly (keyof CrewNotificationTriggers)[] = [
+  "questions",
+  "approvals",
+  "blockedMerges",
+  "failingWatch",
+  "dailyDigest",
+];
+
+/** Per-trigger Crew notification switches: any missing or non-boolean key falls back to true. */
+function cleanCrewNotificationTriggers(value: unknown): CrewNotificationTriggers {
+  const raw = isPlainObject(value) ? value : {};
+  const cleaned: CrewNotificationTriggers = { ...defaults.crewNotificationTriggers };
+  for (const key of CREW_TRIGGER_KEYS) {
+    if (typeof raw[key] === "boolean") cleaned[key] = raw[key];
+  }
+  return cleaned;
+}
+
 /** Saved preferences may predate a field or carry a removed value. */
 export function savedPrefs(): Partial<Prefs> {
   const stored = readJson<unknown>(PREFS_KEY);
@@ -212,7 +241,22 @@ export function savedPrefs(): Partial<Prefs> {
     Object.entries(isPlainObject(saved.explorerOpen) ? saved.explorerOpen : {}).filter(([, open]) => typeof open === "boolean"),
   );
   const workspaceLayout = LAYOUT_CHOICES.includes(saved.workspaceLayout as LayoutChoice) ? saved.workspaceLayout : defaults.workspaceLayout;
-  return { ...saved, ...cleanSnapshotPrefs(saved), panelOpen: saved.panelOpen === true, panelTab, panelTabOrder: tabs.order, panelTabsClosed: tabs.closed, devices: cleanDevices(saved.devices), layouts: cleanLayouts(saved.layouts),  projectGrouping, projectGroupingOverrides, workspaceLayout, leftBarView, explorerOpen };
+  return {
+    ...saved,
+    ...cleanSnapshotPrefs(saved),
+    panelOpen: saved.panelOpen === true,
+    panelTab,
+    panelTabOrder: tabs.order,
+    panelTabsClosed: tabs.closed,
+    devices: cleanDevices(saved.devices),
+    layouts: cleanLayouts(saved.layouts),
+    projectGrouping,
+    projectGroupingOverrides,
+    workspaceLayout,
+    leftBarView,
+    explorerOpen,
+    crewNotificationTriggers: cleanCrewNotificationTriggers(saved.crewNotificationTriggers),
+  };
 }
 
 /** Snap Shot settings from a save that may predate them or carry a damaged value (docs/snapshots.md limits). */

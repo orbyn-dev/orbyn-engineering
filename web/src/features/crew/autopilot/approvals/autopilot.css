@@ -371,10 +371,18 @@ h4.ap-sub { margin: 0; }
 .dn-note { grid-column: 1 / -1; margin: 0; color: var(--color-muted); font-size: 12px; line-height: 1.4; }
 .dn-status > span { min-width: 0; flex: 1 1 auto; overflow-wrap: anywhere; }
 .dn-status .btn { margin-left: auto; }
+.dn-triggers { grid-column: 1 / -1; list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; min-width: 0; border-radius: 12px; box-shadow: inset 0 0 0 1px var(--color-borderStrong); overflow: hidden; }
+.dn-trigger { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 16px; align-items: center; padding: 9px 12px; border-top: 1px solid var(--color-border); min-width: 0; }
+.dn-trigger:first-child { border-top: 0; }
+.dn-trigger b { font-weight: 500; color: var(--color-text); }
+.dn-trigger small { display: block; margin-top: 2px; color: var(--color-muted); font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; }
+.dn-triggers[data-disabled="true"] .dn-trigger { opacity: 0.6; }
+.dn-trigger .ap-switch:disabled { opacity: 0.65; }
 @media (max-width: 640px) {
   .dn-row { grid-template-columns: minmax(0, 1fr); }
   .dn-row .ap-switch { justify-self: start; white-space: nowrap; }
   .dn-status .btn { margin-left: 0; }
+  .dn-trigger { grid-template-columns: minmax(0, 1fr); gap: 6px; }
 }
 
 /* KC6 watches (watch-list and each watch's page): the name opens the watch, the page stacks its banner, facts, tail and
