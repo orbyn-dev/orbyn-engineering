@@ -222,8 +222,8 @@ test("Plain English Undo within 10 seconds stops a started run and removes a que
 
     const firstPrompt = "why does the build fail?";
     await field(page).fill(firstPrompt);
-    await expect(page.locator(".term-input-chip")).toHaveText("Prompt to Claude");
-    await expect(page.locator(".term-input-note")).toContainText("Reads like a question. Enter sends it as a prompt to Claude");
+    await expect(page.locator(".term-input-chip")).toHaveText("Prompt to Claude Code");
+    await expect(page.locator(".term-input-note")).toContainText("Reads like a question. Enter sends it as a prompt to Claude Code");
 
     const runStarted = page.waitForResponse(
       (response) => response.request().method() === "POST" && new URL(response.url()).pathname === `/api/threads/${thread.id}/runs`,
@@ -235,7 +235,7 @@ test("Plain English Undo within 10 seconds stops a started run and removes a que
     await expect(field(page)).toHaveValue("");
 
     const undoBar = page.locator(".term-input-undo");
-    await expect(undoBar).toContainText("Sent to Claude as a prompt. Undo stops the run that started.");
+    await expect(undoBar).toContainText("Sent to Claude Code as a prompt. Undo stops the run that started.");
     const cancelled = page.waitForResponse(
       (response) => response.request().method() === "POST" && /^\/api\/runs\/[^/]+\/cancel$/.test(new URL(response.url()).pathname),
     );
@@ -317,7 +317,7 @@ test("an unreachable engine shows Try again and sends only on retry once reachab
     await field(page).fill(offlinePrompt);
     const note = page.locator(".term-input-note");
     await expect(page.locator(".term-input-chip")).toHaveText("Not sent");
-    await expect(note).toContainText("Claude can't be reached, so this was not sent. It is not run in the shell either.");
+    await expect(note).toContainText("Claude Code can't be reached, so this was not sent. It is not run in the shell either.");
     const tryAgain = note.getByRole("button", { name: "Try again", exact: true });
     await expect(tryAgain).toBeVisible();
 
@@ -330,7 +330,7 @@ test("an unreachable engine shows Try again and sends only on retry once reachab
     );
     await tryAgain.click();
     expect((await stillDown).status()).toBe(200);
-    await expect(page.locator(".toasts .toast").filter({ hasText: "Claude still can't be reached." })).toBeVisible();
+    await expect(page.locator(".toasts .toast").filter({ hasText: "Claude Code still can't be reached." })).toBeVisible();
     await expect(field(page)).toHaveValue(offlinePrompt);
     expect((await edgeService.api<{ active_run: unknown }>("GET", `/api/threads/${claudeThread.id}`)).active_run).toBeNull();
 
@@ -350,7 +350,7 @@ test("an unreachable engine shows Try again and sends only on retry once reachab
     expect(runResponse.ok()).toBe(true);
     expect(runResponse.request().postDataJSON()).toEqual({ prompt: offlinePrompt, purpose: "terminal_proposal" });
     await expect(field(page)).toHaveValue("");
-    await expect(page.locator(".term-input-undo")).toContainText("Sent to Claude as a prompt.");
+    await expect(page.locator(".term-input-undo")).toContainText("Sent to Claude Code as a prompt.");
     await settled(edgeService, claudeThread.id);
 
     // Signed-out engine: codex reports Not logged in, blocks Enter, and Sign in copies `codex login`.

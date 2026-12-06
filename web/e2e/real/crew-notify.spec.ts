@@ -139,7 +139,13 @@ test("useCrewDigestNotification claims the digest in a real browser and clicking
   const digestScratch = realpathSync(mkdtempSync(join(tmpdir(), "orbyn-crew-digest-browser-")));
   try {
     await libraryReady(digestService);
-    await seedWaitingMerge(digestService, digestScratch);
+    const digestTask = await seedWaitingMerge(digestService, digestScratch);
+    // The digest counts items already announced via needs-you/notify; claiming here also keeps useCrewNotifications from racing the digest poll.
+    expect(
+      await digestService.api<NeedsYouNotified>("POST", "/api/crew/needs-you/notify", {
+        items: [{ kind: "merge_waiting", id: digestTask }],
+      }),
+    ).toEqual({ claimed: [{ kind: "merge_waiting", id: digestTask }] });
     await digestService.api("POST", "/api/crew/autopilot/digest/schedule/set", { time: "00:00", utc_offset_minutes: 0 });
 
     await page.addInitScript(() => {
