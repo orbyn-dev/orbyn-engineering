@@ -74,4 +74,16 @@ checks_undecided?: boolean | null,
  * (crew_runs.worker_thread_id) for a crew worker's open `AskUserQuestion`, where its card is answered. Absent for every
  * other kind and when the task has no such thread.
  */
-thread_id?: string | null, };
+thread_id?: string | null, 
+/**
+ * Structured refusal code (for example `disk_low`) when a `could_not_start` item carries one.
+ */
+code?: string | null, 
+/**
+ * Free bytes measured on the refused volume when `code` is `disk_low`.
+ */
+free_bytes?: number | null, 
+/**
+ * Configured free-space floor in GB when `code` is `disk_low`.
+ */
+floor_gb?: number | null, };

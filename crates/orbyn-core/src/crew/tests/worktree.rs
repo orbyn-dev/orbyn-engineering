@@ -880,3 +880,65 @@ async fn a_lead_checkout_change_does_not_fail_the_writers_file_scope() {
         "the lead's checkout holds a change outside the lease"
     );
 }
+
+#[tokio::test]
+async fn new_worktrees_are_paused_when_free_disk_falls_below_crew_min_free_gb() {
+    const GIB: u64 = 1024 * 1024 * 1024;
+    let world = setup().await;
+    let lead = lead_of(&world);
+    let repo = Path::new(&world.repo);
+    let root = worktree_root(repo);
+
+    // An existing worktree made while disk has room is kept and reused even if disk later drops.
+    let existing = world
+        .core
+        .crew_writer_worktree(&lead, &writing(), &member("worker-existing"), None)
+        .await
+        .expect("initial worktree with sufficient disk")
+        .expect("writing brief gets a worktree");
+    assert!(existing.created);
+
+    // Drop free space on the worktree root below the default 5 GB floor (640 MB).
+    crate::host::disk::set_free_for_test(&root, Some(640 * 1024 * 1024));
+    let refused = world
+        .core
+        .crew_writer_worktree(&lead, &writing(), &member("worker-new"), None)
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code, orbyn_contracts::ErrorCode::DiskLow);
+    assert_eq!(refused.free_bytes, Some(640 * 1024 * 1024));
+    assert_eq!(refused.floor_gb, Some(5));
+    assert_eq!(
+        refused.message,
+        "Not started: 640 MB free, Crew needs 5 GB. Free space and try again."
+    );
+    assert!(
+        !root.join("crew-worker-new").exists(),
+        "no new worktree folder was created when disk is low"
+    );
+    assert!(
+        !root.join(".orbyn/crew-worker-new").exists(),
+        "no worktree record was written when disk is low"
+    );
+
+    // Reusing the already-existing worktree does not create a new folder, so it still succeeds.
+    let reused = world
+        .core
+        .crew_writer_worktree(&lead, &writing(), &member("worker-existing"), None)
+        .await
+        .expect("existing worktree reuse is not blocked")
+        .expect("writing brief reuses existing worktree");
+    assert!(!reused.created);
+
+    // Once free space recovers above the floor, creating the new worktree succeeds.
+    crate::host::disk::set_free_for_test(&root, Some(20 * GIB));
+    let allowed = world
+        .core
+        .crew_writer_worktree(&lead, &writing(), &member("worker-new"), None)
+        .await
+        .expect("new worktree allowed once disk recovers")
+        .expect("writing brief gets a worktree");
+    assert!(allowed.created);
+    assert!(at(&allowed).is_dir());
+    crate::host::disk::set_free_for_test(&root, None);
+}

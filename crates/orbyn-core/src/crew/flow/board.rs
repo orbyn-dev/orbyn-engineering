@@ -180,6 +180,9 @@ impl Core {
                 .map(|(passed, of)| wire::FlowChecks { passed, of }),
                 needs_you: wait.map(|item| item.kind),
                 working: flow_working(working(&task.state, latest_fix)),
+                code: wait.and_then(|item| item.code.clone()),
+                free_bytes: wait.and_then(|item| item.free_bytes),
+                floor_gb: wait.and_then(|item| item.floor_gb),
             },
         ))
     }
@@ -360,6 +363,9 @@ mod tests {
             checks: None,
             needs_you: None,
             working: None,
+            code: None,
+            free_bytes: None,
+            floor_gb: None,
         }
     }
 

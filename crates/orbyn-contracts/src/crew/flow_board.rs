@@ -106,6 +106,18 @@ pub struct FlowCard {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub working: Option<FlowWorking>,
+    /// Structured refusal code (for example `disk_low`) when a could-not-start card carries one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub code: Option<String>,
+    /// Free bytes measured on the volume when `code` is `disk_low`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number | null")]
+    pub free_bytes: Option<u64>,
+    /// Configured free-space floor in GB when `code` is `disk_low`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number | null")]
+    pub floor_gb: Option<u64>,
 }
 }
 
