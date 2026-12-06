@@ -1414,6 +1414,7 @@ async fn details_core_cache_and_wire_keep_unknown_distinct_from_zero() {
                 .into_iter()
                 .map(|number| PullDetailsRef {
                     project_id: project.id.clone(),
+                    repo_id: None,
                     number,
                     updated_at: Some("unchanged".into()),
                 })

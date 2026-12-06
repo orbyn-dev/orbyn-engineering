@@ -365,15 +365,23 @@ mod tests {
                 (cmd.to_owned(), root.clone(), data.clone(), token.clone());
             async move { run(&cmd, &root, &data, false, limit, &token).await }
         };
-        let long = Duration::from_secs(30);
+        // A limit no loaded machine reaches: these two runs end by their own exit, never by this clock.
+        let long = Duration::from_secs(600);
         assert_eq!(go("git --version", long, &cancel).await, Some(true));
         assert_eq!(
             go("git grep --no-index -q zzz -- nothing", long, &cancel).await,
             Some(false)
         );
-        assert_eq!(go("git --version", Duration::ZERO, &cancel).await, None);
+        // A run that is still going when its limit is zero. `git --version` would not do: it can exit before the first poll of a
+        // descheduled test thread, and an exit that is already there is read as an exit, not a deadline.
+        #[cfg(unix)]
+        let blocker = "sleep 600";
+        #[cfg(windows)]
+        let blocker = "ping -n 600 127.0.0.1 >nul";
+        assert_eq!(go(blocker, Duration::ZERO, &cancel).await, None);
         let stop = CancellationToken::new();
         stop.cancel();
+        // Cancelled before it starts, so the cancel arm decides it ahead of any exit (`biased`), however fast `git` is.
         assert_eq!(go("git --version", long, &stop).await, None);
     }
 

@@ -233,6 +233,14 @@ fn core_config(args: &ServeArgs, base_url: String) -> Result<CoreConfig, String>
     {
         config.auto_cleanup_check = Duration::from_millis(millis);
     }
+    // Debug builds only: a real-service test shortens a watch's window. A release build ignores it.
+    #[cfg(debug_assertions)]
+    {
+        config.crew_watch_window_secs = std::env::var("ORBYN_CREW_WATCH_WINDOW_SECS")
+            .ok()
+            .and_then(|value| value.parse::<i64>().ok())
+            .filter(|secs| *secs > 0);
+    }
     config.code_mode = env_flag("ORBYN_CODE_MODE");
     config.issues = env_flag("ORBYN_ISSUES");
     config.multi_repo = env_flag("ORBYN_MULTI_REPO");

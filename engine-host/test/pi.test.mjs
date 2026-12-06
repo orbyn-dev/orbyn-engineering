@@ -1702,3 +1702,35 @@ test("fork cut: nothing is removed that is not provably this fork's copy: the so
   }
   assert.equal(readFileSync(precious, "utf8"), sessionLines("id-precious"));
 });
+
+const ENDPOINT_FILE = "/run/abc/pi-mcp-endpoint";
+
+test("extension environment: the endpoint file's path reaches Pi's environment, over a confined environment too, and never its arguments", async () => {
+  const ext = makeExtension();
+  for (const confinement of [undefined, { env: { PATH: "/bin", HOME: "/h" }, cwd: "/work" }]) {
+    const { h, started, open } = await extensionHost({ confinement });
+    const res = await open({ piPath: "/opt/pi", extensionPath: ext.path, extensionSha256: ext.sha256, extensionEnv: { ORBYN_PI_MCP_ENDPOINT_FILE: ENDPOINT_FILE } });
+    assert.equal(res.ok, true, JSON.stringify(res));
+    assert.equal(started[0].env.ORBYN_PI_MCP_ENDPOINT_FILE, ENDPOINT_FILE);
+    assert.ok(!JSON.stringify(started[0].args).includes(ENDPOINT_FILE));
+    if (confinement) assert.equal(started[0].env.HOME, "/h");
+    h.send({ id: 99, type: "closeSession", sessionId: "s" });
+  }
+});
+
+test("extension environment: any other name, a relative path, a non-object and one without an extension are refused and Pi is never started", async () => {
+  const ext = makeExtension();
+  const named = { extensionPath: ext.path, extensionSha256: ext.sha256 };
+  const cases = [
+    ["another variable", { ...named, extensionEnv: { PATH: "/evil" } }],
+    ["a relative path", { ...named, extensionEnv: { ORBYN_PI_MCP_ENDPOINT_FILE: "endpoint" } }],
+    ["a list", { ...named, extensionEnv: ["x"] }],
+    ["no extension", { extensionEnv: { ORBYN_PI_MCP_ENDPOINT_FILE: ENDPOINT_FILE } }],
+  ];
+  for (const [why, options] of cases) {
+    const { h, started, open } = await extensionHost();
+    assert.equal(refusal(await open({ piPath: "/opt/pi", ...options })), "PiExtensionRefused", why);
+    assert.equal(started.length, 0, why);
+    void h;
+  }
+});
