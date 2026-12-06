@@ -4,7 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MOTION } from "../../../lib/motion";
 import { useUi } from "../../../product/state/ui";
 import { HOSTILE, runPage, runningRunPage, taskDetail } from "./fixture";
-import { RunPage, RunTab } from "./RunPage";
+import { RunPage } from "./RunPage";
+import { RunTab } from "./RunTab";
 import { REVOKE_AFTER_MS } from "./download";
 import { SAVED_ON_DEVICE, WITHHELD } from "./runExport";
 
@@ -51,9 +52,9 @@ describe("the Run page", () => {
     expect(screen.getByRole("heading", { name: "Use next in the auth redirect" })).toBeInTheDocument();
     expect(screen.getByText("3 of 3 passed")).toBeInTheDocument();
     expect(screen.getByText("next accepts //host as a path")).toBeInTheDocument();
-    expect(screen.getAllByText(/Planned/).length).toBeGreaterThan(2);
+    expect(screen.getAllByText(/Planned/).length).toBe(2);
     expect(screen.queryByText(/7F3A|crew-result/)).toBeNull();
-    expect(screen.getByRole("button", { name: /Verify/ })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Verify" })).toBeEnabled();
   });
 
   it("puts untrusted text on the page as text", async () => {
@@ -131,13 +132,13 @@ describe("the Run page", () => {
     expect(screen.getByText("crew/task-redirect")).toBeInTheDocument();
     expect(screen.queryByTitle("The Flow read carries the brief's purpose only")).toBeNull();
     expect(screen.queryByTitle("The Flow read carries counts, never a check")).toBeNull();
-    // The read still lacks the pull request URL and head, the signed proof and the other device: those stay Planned. The plan is the worker's own, and none was reported.
+    // The read still lacks the pull request URL and head: that stays Planned. The plan is the worker's own, and none was reported.
     expect(screen.queryByTitle("Nothing stores a task's plan steps")).toBeNull();
     expect(screen.getByText("No plan was reported.")).toBeInTheDocument();
     expect(screen.getByTitle("The read has no pull request URL or head")).toBeInTheDocument();
-    expect(screen.getByTitle("Signing the result is not in the beta")).toBeInTheDocument();
-    expect(screen.getByTitle("The page is built from this device's records")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Verify/ })).toBeDisabled();
+    expect(screen.queryByTitle("Signing the result is not in the beta")).toBeNull();
+    expect(screen.queryByTitle("The page is built from this device's records")).toBeNull();
+    expect(screen.getByRole("button", { name: "Verify" })).toBeEnabled();
   });
 
   it("draws a skipped page check as the service wrote it, in the row and under Not verified", async () => {
@@ -233,6 +234,176 @@ describe("the Run page", () => {
     expect(write).toHaveBeenCalledTimes(2);
     expect(write.mock.calls[1]![0]).toContain(SAVED_ON_DEVICE);
     expect(write.mock.calls[1]![0]).not.toMatch(/[A-Za-z]:\\|\/Users\/|\/home\//);
+  });
+});
+
+describe("Verify signed proof (frame `runpage-verify`)", () => {
+  it("shows green Verified · signed at {time} when the service verifies the proof", async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      if (init?.method === "POST" && String(url).endsWith("/api/crew/flow/runs/task-redirect/verify")) {
+        return Promise.resolve(answer({ status: "verified", signed_at: "2026-11-07T14:58:00Z" }));
+      }
+      return Promise.resolve(answer(runPage()));
+    }));
+    await renderPage(<RunPage detail={taskDetail()} pull={142} />);
+    await user.click(screen.getByRole("button", { name: "Verify" }));
+    const status = await screen.findByText("Verified · signed at 2026-11-07 14:58 UTC");
+    expect(status).toHaveClass("rp-verify-ok");
+    expect(screen.getByText("Return people to the page they came from. Add tests.")).toBeInTheDocument();
+  });
+
+  it("shows red Proof does not match on mismatch without blocking reading", async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      if (init?.method === "POST" && String(url).endsWith("/verify")) {
+        return Promise.resolve(answer({ status: "mismatch", signed_at: null }));
+      }
+      return Promise.resolve(answer(runPage()));
+    }));
+    await renderPage(<RunPage detail={taskDetail()} pull={142} />);
+    await user.click(screen.getByRole("button", { name: "Verify" }));
+    const status = await screen.findByText("Proof does not match");
+    expect(status).toHaveClass("rp-verify-bad");
+    expect(screen.getByText("pnpm lint")).toBeInTheDocument();
+  });
+
+  it("shows muted Not signed on this device when unsigned or on 404", async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      if (init?.method === "POST" && String(url).endsWith("/verify")) {
+        return Promise.resolve(answer({ status: "unsigned", signed_at: null }));
+      }
+      return Promise.resolve(answer(runPage()));
+    }));
+    await renderPage(<RunPage detail={taskDetail()} pull={142} />);
+    await user.click(screen.getByRole("button", { name: "Verify" }));
+    const status = await screen.findByText("Not signed on this device");
+    expect(status).toHaveClass("rp-muted");
+
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      if (init?.method === "POST" && String(url).endsWith("/verify")) {
+        return Promise.resolve(answer({ code: "not_found", message: "No such route." }, 404));
+      }
+      return Promise.resolve(answer(runPage()));
+    }));
+    await user.click(screen.getByRole("button", { name: "Verify" }));
+    expect(await screen.findByText("Not signed on this device")).toHaveClass("rp-muted");
+  });
+
+  it("never blocks reading while verifying or when verify fails", async () => {
+    const user = userEvent.setup();
+    let resolveVerify: (value: Response) => void = () => {};
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      if (init?.method === "POST" && String(url).endsWith("/verify")) {
+        return new Promise<Response>((resolve) => { resolveVerify = resolve; });
+      }
+      return Promise.resolve(answer(runPage()));
+    }));
+    await renderPage(<RunPage detail={taskDetail()} pull={142} />);
+    await user.click(screen.getByRole("button", { name: "Verify" }));
+    expect(screen.getByRole("button", { name: "Verify" })).toBeDisabled();
+    expect(screen.getByText("pnpm lint")).toBeInTheDocument();
+    resolveVerify(answer({ code: "internal", message: "Verify check failed." }, 500));
+    expect(await screen.findByText("Verify check failed.")).toHaveClass("rp-verify-bad");
+    expect(screen.getByText("pnpm lint")).toBeInTheDocument();
+  });
+
+  it("clears previous verified status when a retry verify fails", async () => {
+    const user = userEvent.setup();
+    let shouldFail = false;
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      if (init?.method === "POST" && String(url).endsWith("/verify")) {
+        return shouldFail
+          ? Promise.resolve(answer({ code: "internal", message: "Verify retry failed." }, 500))
+          : Promise.resolve(answer({ status: "verified", signed_at: "2026-11-07T14:58:00Z" }));
+      }
+      return Promise.resolve(answer(runPage()));
+    }));
+    await renderPage(<RunPage detail={taskDetail()} pull={142} />);
+    await user.click(screen.getByRole("button", { name: "Verify" }));
+    expect(await screen.findByText("Verified · signed at 2026-11-07 14:58 UTC")).toHaveClass("rp-verify-ok");
+
+    shouldFail = true;
+    await user.click(screen.getByRole("button", { name: "Verify" }));
+    expect(await screen.findByText("Verify retry failed.")).toHaveClass("rp-verify-bad");
+    expect(screen.queryByText(/Verified/)).toBeNull();
+  });
+
+  it("aborts and ignores in-flight verify responses when switching tasks", async () => {
+    const user = userEvent.setup();
+    let resolveTaskA: (value: Response) => void = () => {};
+    let verifySignal: AbortSignal | undefined;
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      if (init?.method === "POST" && String(url).endsWith("/verify")) {
+        verifySignal = init.signal ?? undefined;
+        return new Promise<Response>((resolve) => { resolveTaskA = resolve; });
+      }
+      return Promise.resolve(answer(runPage()));
+    }));
+    const taskA = taskDetail({ row: { ...taskDetail().row, id: "task-a" } });
+    const taskB = taskDetail({ row: { ...taskDetail().row, id: "task-b" } });
+    const { rerender } = render(<RunPage detail={taskA} pull={142} />);
+    await screen.findByText("pnpm lint");
+
+    await user.click(screen.getByRole("button", { name: "Verify" }));
+    expect(verifySignal?.aborted).toBe(false);
+
+    rerender(<RunPage detail={taskB} pull={142} />);
+    expect(verifySignal?.aborted).toBe(true);
+    expect(await screen.findByRole("button", { name: "Verify" })).toBeEnabled();
+
+    await act(async () => {
+      resolveTaskA(answer({ status: "verified", signed_at: "2026-11-07T14:58:00Z" }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(screen.queryByText(/Verified/)).toBeNull();
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+});
+
+describe("opening a saved run page from another device (frame `runpage-other-device`)", () => {
+  it("renders read-only snapshot with muted banner and disabled live actions when task_id is absent", async () => {
+    const savedDetail = taskDetail({ row: { ...taskDetail().row, id: "" } });
+    const savedRun = runPage({
+      task: "",
+      pull: { number: 142, branch: "crew/task-redirect", commit: "a41c9e2", url: "https://forge.example/acme/app/pull/142", head: `a41c9e2${"0".repeat(33)}` },
+    });
+    render(
+      <RunPage
+        detail={savedDetail}
+        savedRun={savedRun}
+        fromSavedFile
+        pull={142}
+        currentHead={`e7d03bb${"1".repeat(33)}`}
+      />,
+    );
+    expect(screen.getByText("Opened from a saved file · live task not on this device")).toHaveClass("rp-other-device");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByText("Return people to the page they came from. Add tests.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Verify" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Verify" })).toHaveAttribute("title", "Live task not on this device");
+    expect(screen.getByRole("button", { name: "Run the checks again" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Run the checks again" })).toHaveAttribute("title", "Live task not on this device");
+    expect(screen.getByRole("button", { name: "Save as file" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Copy PR comment" })).toBeEnabled();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("shows the saved snapshot without an error alert when the live task is 404 on this device", async () => {
+    vi.stubGlobal("fetch", vi.fn(noRunRead));
+    render(
+      <RunTab
+        task="task-other-device"
+        pull={142}
+        saved={{ detail: taskDetail({ row: { ...taskDetail().row, id: "task-other-device" } }), run: runPage({ task: "task-other-device" }) }}
+      />,
+    );
+    expect(await screen.findByText("Opened from a saved file · live task not on this device")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByText("pnpm lint")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Verify" })).toBeDisabled();
   });
 });
 

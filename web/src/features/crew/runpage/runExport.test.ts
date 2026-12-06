@@ -57,7 +57,7 @@ describe("the model with a run read", () => {
     expect(model.planned).not.toContain("What was not verified");
     expect(model.planned).not.toContain("Plan");
     expect(model.planned.join(" ")).toMatch(/URL/);
-    expect(model.planned.join(" ")).toMatch(/Signed proof/);
+    expect(model.planned).not.toContain("Signed proof and verify");
   });
 
   it("keeps today's Planned marks when there is no run read", () => {
@@ -68,7 +68,7 @@ describe("the model with a run read", () => {
     expect(plain.notVerified).toBeNull();
     expect(plain.commit).toBeNull();
     expect(plain.pull).toBeNull();
-    expect(plain.planned).toEqual(["Prompt and plan", "Check commands, exit codes and durations", "What was not verified", "Signed proof and verify"]);
+    expect(plain.planned).toEqual(["Prompt and plan", "Check commands, exit codes and durations", "What was not verified"]);
   });
 
   it("says why a value was hidden or the brief was cut, the notes the frames use", () => {

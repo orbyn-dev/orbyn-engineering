@@ -14,16 +14,18 @@ import { shortHead, type Stale } from "./stale";
 export function useProof(
   row: { id: string; name: string; state: string },
   reload: () => void,
+  disabledReason?: string | null,
 ) {
   const write = useTaskWrite({
     id: row.id,
     name: row.name,
     allowCancel: false,
     allowRerun: false,
-    allowProve: row.state === "passed",
+    allowProve: row.state === "passed" && !disabledReason,
     onDone: reload,
   });
-  const can = write.can("prove");
+  const baseCan = write.can("prove");
+  const can = disabledReason ? { enabled: false, why: disabledReason } : baseCan;
   const button = (
     <Button
       small

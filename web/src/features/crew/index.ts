@@ -12,7 +12,7 @@ export { StartCrewDialog } from "./brief/StartCrewDialog";
 export { useCrewBrief, type CrewBrief } from "./brief/useCrewBrief";
 export { lineCountOf } from "./brief/model";
 export { startCrewFromBrief } from "./writes/api";
-export { RunTab } from "./runpage/RunPage";
+export { RunTab } from "./runpage/RunTab";
 export { runLinkClient, setRunLinkClient, type RunLink, type RunLinkClient } from "./runpage/link";
 export { crewStartDiskLow, crewStartOutcome, diskLowOf, diskSentence, floorText, freeText, isCrewStartTool, NO_WORKER_RAN, type DiskLow } from "./tool";
 export { CrewToolBlock } from "./thread/CrewToolBlock";

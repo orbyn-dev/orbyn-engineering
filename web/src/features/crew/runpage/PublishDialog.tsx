@@ -164,8 +164,8 @@ export function PublishDialog({ model, pull, saved, onSave, onCopy, onClose }: P
           <span><b>Secrets hidden</b><small>Locked on: anything that looks like a key or a token is hidden in everything saved or copied, and this cannot be turned off.</small></span>
           <span className="rp-sz">{sizes.hidden} {sizes.hidden === 1 ? "value" : "values"}</span>
         </li>
-        <li className="rp-opt rp-dis">
-          <input type="checkbox" aria-label="Share a link" checked={false} disabled />
+        <li className="rp-opt rp-dis" title="Requires a hosted share link">
+          <input type="checkbox" aria-label="Share a link" checked={false} disabled title="Requires a hosted share link" />
           <span><b>Share a link</b> <span className="rp-chip rp-planned">Planned</span><small>A hosted page anyone can open.</small></span>
           <span className="rp-sz" />
         </li>

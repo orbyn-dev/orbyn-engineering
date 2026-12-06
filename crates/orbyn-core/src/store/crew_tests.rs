@@ -458,6 +458,7 @@ fn a_database_without_crew_tables_gets_them_in_30_to_39() {
             "crew_review_samples",
             "crew_reviews",
             "crew_route_decisions",
+            "crew_run_signatures",
             "crew_runs",
             "crew_skill_proposals",
             "crew_tasks",

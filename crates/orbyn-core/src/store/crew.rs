@@ -346,6 +346,17 @@ impl Store {
             .optional()?)
     }
 
+    pub fn crew_task_by_run_id(&self, run_id: &str) -> Result<Option<CrewTask>> {
+        Ok(self
+            .reader()
+            .query_row(
+                "SELECT * FROM crew_tasks WHERE run_id = ?1",
+                [run_id],
+                task_row,
+            )
+            .optional()?)
+    }
+
     /// Every task a lead thread leads, oldest first, whatever its state: `crew_runs.lead_thread_id` is the only link, so a task
     /// another thread leads is never one. The caller decides which are live.
     pub fn crew_tasks_led_by(&self, lead_thread_id: &str) -> Result<Vec<CrewTask>> {

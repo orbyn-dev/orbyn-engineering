@@ -98,6 +98,7 @@ mod crew_review_controls;
 #[cfg(test)]
 mod crew_review_migration_tests;
 mod crew_review_publications;
+mod crew_run_signatures;
 mod crew_runs;
 mod crew_schema;
 mod crew_task_ledger;
@@ -208,6 +209,7 @@ pub(crate) use crew_resume::{Lane, lane};
 pub use crew_review::{CrewFix, CrewReview, FindingRepro, StoredFinding};
 pub(crate) use crew_review_controls::{ReviewConsent, ReviewControl};
 pub(crate) use crew_review_publications::{Publication, PublicationState};
+pub use crew_run_signatures::CrewRunSignature;
 pub use crew_runs::CrewRun;
 pub use crew_skill_proposals::{
     CrewSkillProposal, NewCrewSkillProposal, PROPOSAL_TEXT_MAX, ReadyLessonGroup,

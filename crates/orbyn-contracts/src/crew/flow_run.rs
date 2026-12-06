@@ -160,3 +160,23 @@ pub struct FlowRunPage {
     pub truncated: bool,
 }
 }
+
+wire_enum! {
+/// Whether a Crew run's stored proof matches this device's signature (`POST /api/crew/flow/runs/{id}/verify`).
+pub enum FlowRunVerifyStatus {
+    Verified,
+    Mismatch,
+    Unsigned,
+}
+}
+
+wire! {
+/// Result of verifying a Crew run's signed proof on this device (`POST /api/crew/flow/runs/{id}/verify`).
+pub struct FlowRunVerifyResult {
+    pub status: FlowRunVerifyStatus,
+    /// When the run proof was signed on this device, RFC 3339; present when `status` is `verified`.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub signed_at: Option<String>,
+}
+}

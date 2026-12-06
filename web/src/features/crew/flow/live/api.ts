@@ -7,6 +7,7 @@ import type { FlowCrewRow } from "../../../../generated/FlowCrewRow";
 import type { FlowFilter } from "../../../../generated/FlowFilter";
 import type { FlowRunLink } from "../../../../generated/FlowRunLink";
 import type { FlowRunPage } from "../../../../generated/FlowRunPage";
+import type { FlowRunVerifyResult } from "../../../../generated/FlowRunVerifyResult";
 import type { CrewTaskLedger } from "../../../../generated/CrewTaskLedger";
 import type { CrewTaskLedgerLine } from "../../../../generated/CrewTaskLedgerLine";
 import type { FlowLaneDetail } from "../../../../generated/FlowLaneDetail";
@@ -46,6 +47,12 @@ export function tasksPath(query: TaskQuery): string {
 /** One work task's Run page: the prompt, the checks, what was not verified, the commit and the pull request. */
 export const readRun = (id: string, signal?: AbortSignal): Promise<FlowRunPage> =>
   get<FlowRunPage>(`/api/crew/flow/tasks/${encodeURIComponent(id)}/run`, signal);
+
+/** Verifies this run's local Ed25519 proof signature on this device (read-only check; never blocks reading). */
+export const verifyRun = (id: string, signal?: AbortSignal): Promise<FlowRunVerifyResult> => {
+  if (!validTaskId(id)) throw new ApiFailure("invalid", "That task’s id is not valid.", 0);
+  return request<FlowRunVerifyResult>("POST", `/api/crew/flow/runs/${encodeURIComponent(id)}/verify`, undefined, signal);
+};
 
 /**
  * The Crew task whose run published one project's pull request: what the pull request page's Run tab reads. A `404` means
@@ -100,6 +107,7 @@ export const flowApi = {
   tasks: (query: TaskQuery, signal?: AbortSignal): Promise<FlowTaskList> => get<FlowTaskList>(tasksPath(query), signal),
   task: (id: string, signal?: AbortSignal): Promise<FlowTaskDetail> => get<FlowTaskDetail>(`/api/crew/flow/tasks/${encodeURIComponent(id)}`, signal),
   run: readRun,
+  verifyRun,
   runLink: readRunLink,
   artifacts: readTaskArtifacts,
   lane: readLane,

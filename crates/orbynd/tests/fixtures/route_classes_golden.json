@@ -357,6 +357,7 @@
     ["POST","/api/crew/escapes/{id}/confirm","person"],
     ["POST","/api/crew/escapes/{id}/dismiss","person"],
     ["POST","/api/crew/escapes/{id}/gap","person"],
+    ["POST","/api/crew/flow/runs/{id}/verify","local"],
     ["POST","/api/crew/guard/targets/add","person"],
     ["POST","/api/crew/guard/targets/{id}/remove","person"],
     ["POST","/api/crew/lead/{thread_id}/close","person"],
