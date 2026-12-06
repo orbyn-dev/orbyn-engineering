@@ -22,7 +22,13 @@ mkdir "$tmp/bin"
 cat > "$tmp/bin/cargo" <<'EOF'
 #!/bin/sh
 echo "cargo $*" >> "$STUB_LOG"
-[ -z "${STUB_FMT_FAIL:-}" ]
+[ -z "${STUB_FMT_FAIL:-}" ] || exit 1
+case "$*" in
+  "test -p orbyn-contracts")
+    [ -z "${STUB_CONTRACTS_FAIL:-}" ] || exit 1
+    [ -z "${STUB_STALE:-}" ] || echo "// stale" >> web/src/generated/Device.ts
+    ;;
+esac
 EOF
 cat > "$tmp/bin/npm" <<'EOF'
 #!/bin/sh
@@ -43,12 +49,12 @@ setup() {
   (
     cd "$tmp/work" || exit 1
     git config user.email t@example.com; git config user.name t
-    mkdir -p .githooks scripts crates/x web/src docs
+    mkdir -p .githooks scripts crates/x web/src/generated docs
     cp "$here/.githooks/pre-push" .githooks/pre-push
     for s in test_check_rust_arch check_rust_arch test_check_ci_required_names check_ci_required_names; do
       printf 'import os, sys\nsys.exit(int(os.environ.get("STUB_PY_FAIL") == "%s"))\n' "$s" > "scripts/$s.py"
     done
-    echo base > crates/x/lib.rs; echo base > web/src/a.ts; echo base > docs/a.md
+    echo base > crates/x/lib.rs; echo base > web/src/a.ts; echo base > web/src/generated/Device.ts; echo base > docs/a.md
     git add -A; git commit -q -m base
     git remote add origin "$tmp/origin.git"
     git push -q origin main 2>/dev/null
@@ -56,7 +62,7 @@ setup() {
     git checkout -q -b feat
   )
   : > "$STUB_LOG"
-  unset STUB_FMT_FAIL STUB_NPM_FAIL STUB_PY_FAIL
+  unset STUB_FMT_FAIL STUB_NPM_FAIL STUB_PY_FAIL STUB_CONTRACTS_FAIL STUB_STALE
 }
 
 # Commits a change to one file on the feature branch and runs the hook as git push would.
@@ -80,8 +86,19 @@ setup
 run_hook crates/x/lib.rs; code=$?
 assert "clean push passes" test "$code" -eq 0
 assert "clean push ran cargo fmt" has "cargo fmt --all --check" "$STUB_LOG"
-assert "never builds, tests or clippys" lacks "build\|test\|clippy" "$STUB_LOG"
+assert "clean push ran the contracts generation test" has "cargo test -p orbyn-contracts" "$STUB_LOG"
+assert "runs only the contracts test, no other test, build or clippy" test "$(grep -Ec '^cargo (build|clippy|test)' "$STUB_LOG")" -eq 1
 assert "required-names check ran" has "check_ci_required_names" "$tmp/out"
+
+setup
+STUB_CONTRACTS_FAIL=1 run_hook crates/x/lib.rs; code=$?
+assert "contracts generation failure blocks" test "$code" -ne 0
+assert "contracts generation failure is named" has "FAILED: cargo test -p orbyn-contracts" "$tmp/out"
+
+setup
+STUB_STALE=1 run_hook crates/x/lib.rs; code=$?
+assert "stale generated types block" test "$code" -ne 0
+assert "stale generated types are named" has "FAILED: web/src/generated is stale" "$tmp/out"
 
 setup
 STUB_PY_FAIL=check_ci_required_names run_hook scripts/x.py; code=$?
