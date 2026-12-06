@@ -96,6 +96,13 @@ function Models({ engine }: { engine: EngineStatus }) {
   );
 }
 
+/** True when an OpenCode version string reports a major version below the 2.0.0 minimum. */
+function isOpenCodeOneX(version: string | null): boolean {
+  if (!version) return false;
+  const match = /^v?(\d+)/i.exec(version.trim());
+  return match !== null && Number(match[1]) < 2;
+}
+
 /** One provider, opened from its row: version, login, location, models, feedback and removal. */
 export function ProviderDetail({ engine, store, onBack, onEdit }: {
   engine: EngineStatus;
@@ -110,11 +117,14 @@ export function ProviderDetail({ engine, store, onBack, onEdit }: {
   // Remove is refused while a thread runs on this engine; the row says which one and links to it.
   const running = useWorkspace((state) => Object.values(state.threads).find((thread) => thread.engine === engine.id && thread.active_run !== null));
   const instance = store.instances.find((entry) => entry.id === engine.id);
-  const opencode = (engine.instance_of ?? engine.id) === "opencode";
+  const family = engine.instance_of ?? engine.id;
+  const opencode = family === "opencode";
   const claudePath = engine.id === "claude";
-  // The Crew tier mapping, and the page that holds it, exist only while the service says Crew is on: the
+  // Crew tiers, and the page that holds them, exist only while the service says Crew is on: the
   // tier read answers 404 otherwise, so the row is left out rather than linking to a page this device lacks.
   const crewOn = useCrewFlag();
+  const showCrewTiers = crewOn && ["claude", "codex", "opencode"].includes(family);
+  const openCodeLimited = opencode && engine.installed && (isOpenCodeOneX(engine.version) || (engine.version !== null && engine.support === "below_minimum"));
   const removable = instance !== undefined || engine.tier !== "native";
   const hasNewer = engine.latest !== null && engine.latest !== engine.version;
   const recheck = async () => {
@@ -144,7 +154,20 @@ export function ProviderDetail({ engine, store, onBack, onEdit }: {
       {failed && install.shown ? <InstallLog command={install.shown.command ?? null} lines={install.shown.output} failed /> : null}
       {opencode && engine.compatibility ? <SettingsBanner icon={<Info size={16} aria-hidden />}>{engine.compatibility.message}</SettingsBanner> : null}
       <SettingGroup>
-        <SettingRow title="Version" description={engine.version === null ? "Unknown" : install.running && engine.latest ? `${engine.version} · updating to ${engine.latest}` : hasNewer ? `${engine.version} · ${engine.latest} is available` : engine.version}>
+        <SettingRow
+          title="Version"
+          tag={openCodeLimited ? <span className="set-pill warn">Limited support</span> : undefined}
+          description={
+            engine.version === null
+              ? (opencode ? <span className="t3">Version not reported</span> : "Unknown")
+              : install.running && engine.latest
+                ? `${engine.version} · updating to ${engine.latest}`
+                : hasNewer
+                  ? `${engine.version} · ${engine.latest} is available`
+                  : engine.version
+          }
+          note={openCodeLimited ? "OpenCode 1.x has limited support; upgrade to 2.0+ for full tool support" : undefined}
+        >
           {opencode ? <Button small busy={checking} onClick={() => void recheck()}>Check for update</Button> : <>
             <UpdateAction engine={engine} />
             {hasNewer || install.running ? null : <Button small busy={checking} onClick={() => void recheck()}>Check for update</Button>}
@@ -166,8 +189,8 @@ export function ProviderDetail({ engine, store, onBack, onEdit }: {
       {engine.installed ? (engine.auth === "logged_out"
         ? <><p className="set-grp">Models</p><div className="set-card"><span className="t3">Sign in to see the models this account can use.</span></div></>
         : <Models engine={engine} />) : null}
-      {opencode && crewOn ? <SettingGroup>
-        <SettingRow title="Crew tier mapping" description="Crew maps its tiers to OpenCode models in Settings › Crew.">
+      {showCrewTiers ? <SettingGroup>
+        <SettingRow title="Crew tiers" description="Crew tier mapping in Settings › Crew.">
           <Button small onClick={() => navigate({ name: "settings", section: "crew" })}>Open Settings › Crew</Button>
         </SettingRow>
       </SettingGroup> : null}
