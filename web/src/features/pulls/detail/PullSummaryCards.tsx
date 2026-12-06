@@ -1,15 +1,18 @@
 import { Check, CircleDashed, ExternalLink, Pencil, Plus, X } from "lucide-react";
 import { useState } from "react";
-import type { PullCheck, PullRequestDetail } from "../../../api/types";
+import type { PullCheck, PullRequest, PullRequestDetail } from "../../../api/types";
 import { topics } from "../../../lib/dataRefresh";
 import { pullChanged } from "../model/pullTopics";
 import { toFailure, useAsync } from "../../../lib/useAsync";
 import { useUi } from "../../../product/state/ui";
+import { useWorkspace } from "../../../product/state/workspace";
 import { Button, IconButton, Pill } from "../../../ui/controls";
+import { ConfirmDialog } from "../../../ui/Dialog";
 import { Menu, type MenuItem } from "../../../ui/Menu";
 import { Presence } from "../../../ui/Presence";
 import { Markdown } from "../../content";
-import { pullsIn } from "../api";
+import { pullsApi, pullsIn } from "../api";
+import { fixCheckInThread } from "./fixCheckThread";
 import { repoPart, usePullRepo } from "./pullRepo";
 
 const checkIcon = (check: PullCheck) =>
@@ -21,18 +24,28 @@ const checkIcon = (check: PullCheck) =>
     <CircleDashed size={14} className="tone-warn" role="img" aria-label="Pending" />
   );
 
-/** A fork's workflow waits for approval on a run named only by its link. */
-const waitingRun = (check: PullCheck): number | null => {
-  if (check.state !== "pending" || !/approv/i.test(check.description ?? "")) return null;
+/** The workflow run ID a GitHub Actions check's URL names, if any. */
+export const actionRunId = (check: PullCheck): number | null => {
   const run = /\/actions\/runs\/(\d+)/.exec(check.url ?? "");
   return run ? Number(run[1]) : null;
 };
 
-export function Checks({ projectId, number }: { projectId: string; number: number }) {
+/** A fork's workflow waits for approval on a run named only by its link. */
+const waitingRun = (check: PullCheck): number | null =>
+  check.state === "pending" && /approv/i.test(check.description ?? "") ? actionRunId(check) : null;
+
+export function Checks({ projectId, number, pull }: { projectId: string; number: number; pull?: PullRequest }) {
   const repoId = usePullRepo(), api = pullsIn(repoId);
   const checks = useAsync(`pull-checks:${projectId}${repoPart(repoId)}:${number}`, (signal) => api.checks(projectId, number, signal), { keep: true, refreshOn: pullChanged(projectId, number) });
+  const forges = useAsync("pulls:forges", (signal) => pullsApi.forges(signal), { refreshOn: topics("forges") });
   const pushToast = useUi((state) => state.pushToast);
+  const engines = useWorkspace((state) => state.engines.data);
+  const refreshAll = useWorkspace((state) => state.refreshAll);
+  const [rerunning, setRerunning] = useState<string | null>(null);
+  const [confirmRerun, setConfirmRerun] = useState<PullCheck | null>(null);
+  const [fixing, setFixing] = useState<string | null>(null);
   if (checks.status !== "ready" || checks.data.length === 0) return null;
+  const withoutForgeToken = forges.status === "ready" && !forges.data.some((one) => one.signed_in);
   const approve = (run: number) => {
     api.approveWorkflow(projectId, run).then(
       () => {
@@ -42,12 +55,33 @@ export function Checks({ projectId, number }: { projectId: string; number: numbe
       (failure: unknown) => pushToast(`Couldn't approve it. ${toFailure(failure).message}`),
     );
   };
+  const rerun = async (check: PullCheck) => {
+    setRerunning(check.name);
+    try {
+      await api.rerunCheck(projectId, number, check.name);
+      pushToast("Re-run started");
+      checks.reload();
+    } catch (failure) {
+      pushToast(`Couldn't re-run it. ${toFailure(failure).message}`);
+    } finally {
+      setRerunning(null);
+    }
+  };
+  const fix = async (check: PullCheck) => {
+    setFixing(check.name);
+    try {
+      await fixCheckInThread({ projectId, repoId, number, pullTitle: pull?.title, check, engines, refreshAll, pushToast });
+    } finally {
+      setFixing(null);
+    }
+  };
   return (
     <section className="pull-section pull-card">
       <h3>Checks</h3>
       <ul className="pull-checks">
         {checks.data.map((check) => {
           const run = waitingRun(check);
+          const canRerun = check.state === "fail" && actionRunId(check) !== null;
           return (
             <li key={`${check.workflow ?? ""}:${check.name}`}>
               {checkIcon(check)}
@@ -63,10 +97,36 @@ export function Checks({ projectId, number }: { projectId: string; number: numbe
                   Approve workflow
                 </Button>
               ) : null}
+              {canRerun ? (
+                <Button
+                  small
+                  disabled={withoutForgeToken || rerunning === check.name}
+                  title={withoutForgeToken ? "Sign in to the forge to re-run checks" : undefined}
+                  onClick={() => setConfirmRerun(check)}
+                >
+                  Re-run
+                </Button>
+              ) : null}
+              {check.state === "fail" ? (
+                <Button small disabled={fixing === check.name} onClick={() => void fix(check)}>
+                  Fix in a thread
+                </Button>
+              ) : null}
             </li>
           );
         })}
       </ul>
+      {confirmRerun ? (
+        <ConfirmDialog
+          title={`Re-run ${confirmRerun.name}?`}
+          confirmLabel="Re-run"
+          cancelFocus
+          onClose={() => setConfirmRerun(null)}
+          onConfirm={() => rerun(confirmRerun)}
+        >
+          <p>Re-run the failed jobs of {confirmRerun.name} on the forge?</p>
+        </ConfirmDialog>
+      ) : null}
     </section>
   );
 }

@@ -58,4 +58,17 @@ test("the Summary draws the change breakdown and the threads that linked the pul
   await expect(detail(page).locator(".pull-linked")).toContainText("Linked threads · 1", { timeout: 30_000 });
   await detail(page).locator(".pull-linked-row").filter({ hasText: "Works on the cards" }).click();
   await expect(page).toHaveURL(new RegExp(`#/threads/${thread.id}`));
+
+  // Returning to the pull request and archiving the linked thread removes it from the card and offers Undo.
+  await page.goto(`${service.page}#/pulls/${projectId}/1`);
+  await expect(detail(page).locator(".pull-linked")).toContainText("Linked threads · 1", { timeout: 30_000 });
+  await detail(page).locator(".pull-linked").getByRole("button", { name: "Archive thread" }).click();
+  await expect(detail(page).locator(".pull-linked")).toContainText("No thread is linked to this pull request.");
+  await expect(page.getByText("Thread archived")).toBeVisible();
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(detail(page).locator(".pull-linked")).toContainText("Linked threads · 1", { timeout: 30_000 });
+  await detail(page).locator(".pull-linked").getByRole("button", { name: "Archive thread" }).click();
+  await expect(detail(page).locator(".pull-linked")).toContainText("No thread is linked to this pull request.");
+  await page.reload();
+  await expect(detail(page).locator(".pull-linked")).toContainText("No thread is linked to this pull request.", { timeout: 30_000 });
 });

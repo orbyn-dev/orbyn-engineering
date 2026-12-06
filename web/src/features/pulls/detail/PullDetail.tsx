@@ -32,6 +32,7 @@ import { MergeDialog } from "./MergeDialog";
 import { rememberDeleteBranch, useMergeOptions } from "../model/mergeOptions";
 import { startMergeMethod, useMergeMethodSetting } from "../model/mergeMethod";
 import { ChangeBreakdownCard, LinkedThreadsCard } from "./PullLinkedCards";
+import { fixCheckInThread } from "./fixCheckThread";
 import { ChecksCard, FilesCard, MergeRow, OfflineLine, PullStateBanner, Row } from "./PullDetailBlocks";
 import { approvalWords, baseChangeAllowed, bodyOpensWith, changesNeedYou, conflictWords, mergeGate, ownPull, pageState, requestedByMeHint, reviewAskedOf, reviewWords } from "../model/pullModel";
 import { Checks, Description, People } from "./PullSummaryCards";
@@ -241,7 +242,7 @@ export function PullDetail({
     ) : tab === "timeline" ? (
       <Timeline projectId={projectId} number={number} />
     ) : (
-      <PullCode projectId={projectId} number={number} onReviewed={detail.reload} />
+      <PullCode projectId={projectId} number={number} headBranch={pull.head} onReviewed={detail.reload} />
     );
   const dialogs = (
     <>
@@ -330,7 +331,7 @@ export function PullDetail({
               {description}
               {reviewers}
               {labels}
-              <Checks projectId={projectId} number={number} />
+              <Checks projectId={projectId} number={number} pull={pull} />
               <PullConversation projectId={projectId} number={number} />
             </>
           ) : (
@@ -470,6 +471,7 @@ export function PullDetail({
             approve: () => void submitReview("approve"),
             requestChanges: () => setReviewing(true),
             deleteBranch: () => setConfirm("delete_branch"),
+            fix: (check) => void fixCheckInThread({ projectId, repoId, number, pullTitle: pull.title, check, engines, refreshAll, pushToast }),
           }}
         />
       )}
@@ -484,7 +486,7 @@ export function PullDetail({
               {tab === "guide" ? (
                 <PullGuide projectId={projectId} number={number} headSha={current.head_sha} />
               ) : tab === "code" ? (
-                <PullCode projectId={projectId} number={number} shared={fileList} onReviewed={detail.reload} />
+                <PullCode projectId={projectId} number={number} headBranch={pull.head} shared={fileList} onReviewed={detail.reload} />
               ) : tab === "timeline" ? (
                 <>
                   <PullConversation projectId={projectId} number={number} />
@@ -495,7 +497,7 @@ export function PullDetail({
               ) : tab === "run" ? (
                 <Loading label="Opening the run page" />
               ) : (
-                <Checks projectId={projectId} number={number} />
+                <Checks projectId={projectId} number={number} pull={pull} />
               )}
             </div>
             <div className="pull-side">{sideColumn()}</div>

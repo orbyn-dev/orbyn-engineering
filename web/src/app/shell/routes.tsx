@@ -74,7 +74,7 @@ export function RouteView({
       </Suspense>
     </ScreenBoundary>
   );
-  return route.name === "home" || route.name === "new" || route.name === "project" ? (
+  return route.name === "home" || route.name === "new" || route.name === "project" || route.name === "pulls" ? (
     <WithFilePanel>{page}</WithFilePanel>
   ) : (
     page

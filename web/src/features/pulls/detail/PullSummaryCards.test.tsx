@@ -1,10 +1,11 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ApiFailure } from "../../../api/client";
+import { api, ApiFailure } from "../../../api/client";
 import { pullsApi } from "../../../api/pulls";
-import type { PullCheck, PullRequestDetail } from "../../../api/types";
+import type { PullCheck, PullRequest, PullRequestDetail } from "../../../api/types";
 import { useUi } from "../../../product/state/ui";
+import { useWorkspace } from "../../../product/state/workspace";
 import { Checks, Description, People } from "./PullSummaryCards";
 
 const check = (over: Partial<PullCheck> = {}): PullCheck => ({
@@ -19,7 +20,10 @@ const check = (over: Partial<PullCheck> = {}): PullCheck => ({
 const flush = () => act(async () => void (await Promise.resolve()));
 
 beforeEach(() => {
-  useUi.setState({ toasts: [] });
+  useUi.setState({ toasts: [], drafts: {} });
+  vi.spyOn(pullsApi, "forges").mockResolvedValue([
+    { id: "github", name: "GitHub", program: "gh", installed: true, version: null, signed_in: true, enabled: true, accounts: ["me"], viewer: "me", problem: null },
+  ]);
 });
 afterEach(() => vi.restoreAllMocks());
 
@@ -93,6 +97,80 @@ describe("the checks card", () => {
     await user.click(await screen.findByRole("button", { name: "Approve workflow" }));
     expect(useUi.getState().toasts.map((toast) => toast.text)).toEqual(["Couldn't approve it. GitHub said no."]);
     expect(screen.getByRole("button", { name: "Approve workflow" })).toBeInTheDocument();
+  });
+
+  it("confirms once before re-running a failing workflow run, reloads checks, and handles errors", async () => {
+    const checks = vi.spyOn(pullsApi, "checks").mockResolvedValue([
+      check({ name: "e2e", state: "fail", url: "https://github.com/o/r/actions/runs/555" }),
+      check({ name: "external", state: "fail", url: "https://example.com/log" }),
+    ]);
+    const rerun = vi.spyOn(pullsApi, "rerunCheck").mockResolvedValue(undefined);
+    const user = userEvent.setup();
+    render(<Checks projectId="p" number={7} />);
+    expect(await screen.findByText("e2e")).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: "Re-run" })).toHaveLength(1);
+    await user.click(screen.getByRole("button", { name: "Re-run" }));
+    expect(rerun).not.toHaveBeenCalled();
+    const dialog = screen.getByRole("dialog", { hidden: true });
+    expect(within(dialog).getByText("Re-run e2e?")).toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "Re-run" }));
+    expect(rerun).toHaveBeenCalledWith("p", 7, "e2e");
+    expect(useUi.getState().toasts.map((toast) => toast.text)).toEqual(["Re-run started"]);
+    await waitFor(() => expect(checks).toHaveBeenCalledTimes(2));
+
+    rerun.mockRejectedValueOnce(new ApiFailure("forbidden", "Refused.", 403));
+    await user.click(screen.getByRole("button", { name: "Re-run" }));
+    await user.click(within(screen.getByRole("dialog", { hidden: true })).getByRole("button", { name: "Re-run" }));
+    expect(useUi.getState().toasts.map((toast) => toast.text)).toContain("Couldn't re-run it. Refused.");
+  });
+
+  it("disables Re-run with a tooltip when without a forge write token", async () => {
+    vi.mocked(pullsApi.forges).mockResolvedValue([
+      { id: "github", name: "GitHub", program: "gh", installed: true, version: null, signed_in: false, enabled: true, accounts: [], viewer: undefined, problem: null },
+    ]);
+    vi.spyOn(pullsApi, "checks").mockResolvedValue([
+      check({ name: "e2e", state: "fail", url: "https://github.com/o/r/actions/runs/555" }),
+    ]);
+    render(<Checks projectId="p" number={7} />);
+    const button = await screen.findByRole("button", { name: "Re-run" });
+    expect(button).toBeDisabled();
+    expect(button).toHaveAttribute("title", "Sign in to the forge to re-run checks");
+  });
+
+  it("opens a pre-seeded thread without auto-sending on Fix in a thread", async () => {
+    const refreshAll = vi.fn(() => Promise.resolve());
+    useWorkspace.setState({
+      engines: { status: "ready", data: [{ id: "codex", name: "Codex", installed: true }], error: null },
+      refreshAll,
+      threads: {},
+    } as never);
+    window.location.hash = "";
+    vi.spyOn(pullsApi, "checks").mockResolvedValue([
+      check({ name: "unit", state: "fail", description: "assert failed", url: "https://github.com/o/r/actions/runs/77" }),
+    ]);
+    const createThread = vi.spyOn(api, "createThread").mockResolvedValue({ id: "t-check", project_id: "p" } as never);
+    const startRun = vi.spyOn(api, "startRun").mockResolvedValue({ id: "r-check" } as never);
+    const user = userEvent.setup();
+    render(<Checks projectId="p" number={7} pull={{ title: "Fix login" } as PullRequest} />);
+    await user.click(await screen.findByRole("button", { name: "Fix in a thread" }));
+    expect(createThread).toHaveBeenCalledWith(expect.objectContaining({ project_id: "p", engine: "codex", title: "Fix unit on #7" }));
+    expect(startRun).not.toHaveBeenCalled();
+    expect(useUi.getState().drafts["t-check"]).toContain("Fix login");
+    expect(useUi.getState().drafts["t-check"]).toContain("Check: unit");
+    expect(useUi.getState().drafts["t-check"]).toContain("Failure summary: assert failed");
+    expect(useUi.getState().drafts["t-check"]).toContain("Log: https://github.com/o/r/actions/runs/77");
+    expect(window.location.hash).toBe("#/threads/t-check");
+  });
+
+  it("asks to install an engine before Fix in a thread when none is installed", async () => {
+    useWorkspace.setState({ engines: { status: "ready", data: [], error: null }, refreshAll: vi.fn() } as never);
+    vi.spyOn(pullsApi, "checks").mockResolvedValue([check({ name: "unit", state: "fail" })]);
+    const createThread = vi.spyOn(api, "createThread");
+    const user = userEvent.setup();
+    render(<Checks projectId="p" number={7} />);
+    await user.click(await screen.findByRole("button", { name: "Fix in a thread" }));
+    expect(createThread).not.toHaveBeenCalled();
+    expect(useUi.getState().toasts.map((toast) => toast.text)).toEqual(["Install an engine first."]);
   });
 });
 

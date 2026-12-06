@@ -445,6 +445,12 @@ pub struct SetFilesViewed {
 }
 
 wire! {
+pub struct RerunPullCheck {
+    pub check: String,
+}
+}
+
+wire! {
 pub struct PullListEntry {
     pub project_id: String,
     pub pull: PullRequest,

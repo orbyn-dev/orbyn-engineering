@@ -332,8 +332,9 @@ describe("the page's tabs and checks", () => {
       ["e2e (Linux)", "Passed"],
     ]);
     expect(merge()).toBeDisabled();
-    // Planned in the frame and not drawn: Re-run, Fix in a thread and the log pane.
-    for (const name of ["Re-run", "Fix in a thread"]) expect(screen.queryByRole("button", { name })).toBeNull();
+    // Fix in a thread is drawn on the failing check; Re-run requires a workflow run URL (not drawn for example.com/log) and the log pane stays unplanned.
+    expect(within(list).getByRole("button", { name: "Fix in a thread" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Re-run" })).toBeNull();
   });
 
   it("pr-phone-detail: a failed check leads and names only the check, then Review, Conflicts, Branch and the checks; a ready pull request ends in the merge row", async () => {
@@ -346,7 +347,7 @@ describe("the page's tabs and checks", () => {
     expect(row("Conflicts")).toHaveTextContent("None");
     expect(row("Branch")).toHaveTextContent("fix/login → main");
     expect(screen.getByText("Checks", { selector: ".pull-checks-card .pull-kv > span" }).nextElementSibling).toHaveTextContent("1 failed");
-    expect(screen.queryByRole("button", { name: "Fix in a thread" })).toBeNull();
+    expect(within(lead).getByRole("button", { name: "Fix in a thread" })).toBeInTheDocument();
     cleanup();
     vi.mocked(pullsApi.checks).mockResolvedValue(allPassed);
     details({ approval_count: 1 });

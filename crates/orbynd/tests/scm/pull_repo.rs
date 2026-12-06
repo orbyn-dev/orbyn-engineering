@@ -349,3 +349,39 @@ async fn work_on_this_opens_a_thread_on_a_second_repositorys_pull_request() {
     let (_, primary) = get(&f, &base).await;
     assert!(primary.as_array().unwrap().is_empty(), "{primary}");
 }
+
+#[tokio::test]
+async fn explorer_and_rerun_routes_scope_to_second_repo_when_repo_id_is_set() {
+    let f = fixture_with(vec![("ORBYN_MULTI_REPO".to_owned(), "1".to_owned())]).await;
+    f.hosted();
+    let project = f.project().await;
+    let second = add_second_repo(&f, &project).await;
+    let second_dir = f._dir.path().join("second-repo");
+    std::fs::write(second_dir.join("second-only.txt"), "from second\n").unwrap();
+
+    let (code, worktrees) = get(
+        &f,
+        &format!("/api/projects/{project}/worktrees?repo_id={second}"),
+    )
+    .await;
+    assert_eq!(code, 200, "{worktrees}");
+    let wt_id = worktrees["worktrees"][0]["id"].as_str().unwrap();
+    let (code, file) = get(
+        &f,
+        &format!(
+            "/api/projects/{project}/worktrees/{wt_id}/file?path=second-only.txt&repo_id={second}"
+        ),
+    )
+    .await;
+    assert_eq!(code, 200, "{file}");
+    assert_eq!(file["content"], "from second\n");
+
+    let (code, body) = f
+        .service
+        .send(
+            &format!("/api/projects/{project}/pulls/12/checks/rerun?repo_id={second}"),
+            json!({ "check": "e2e" }),
+        )
+        .await;
+    assert_eq!(code, 202, "{body}");
+}

@@ -67,7 +67,8 @@ case "$1 $2" in
     echo "https://github.com/o/r/pull/12" ;;
   "pr view") [ "$3" = 99999 ] && { echo "GraphQL: Could not resolve to a PullRequest with the number of 99999. (repository.pullRequest)" >&2; exit 1; }
     pull 12 "$(case "$PWD" in *second-repo*) echo Second;; *) echo T;; esac)" feature main ',"body":"Details","comments":[{"body":"hi"}],"reviews":[],"mergeable":"MERGEABLE","headRefOid":"abc","baseRefOid":"def","additions":3,"reviewRequests":[{"login":"sam"}]' ;;
-  "pr checks") echo '[{"name":"ci","state":"SUCCESS","link":"x","bucket":"pass"},{"name":"lint","state":"FAILURE","link":"y","bucket":"fail"}]'; exit 1 ;;
+  "pr checks") echo '[{"name":"ci","state":"SUCCESS","link":"x","bucket":"pass"},{"name":"lint","state":"FAILURE","link":"y","bucket":"fail"},{"name":"e2e","state":"FAILURE","link":"https://github.com/o/r/actions/runs/555","bucket":"fail"}]'; exit 1 ;;
+  "run rerun") ;;
   "pr list") case "$*" in
       *--head*) echo "[$(pull 12 T feature main)]" ;;
       *) echo "[$(pull 3 "Other$(case "$PWD" in *second-repo*) echo ' (second)';; esac)" h main),$(pull 4 Next i h)]" ;;
@@ -1231,6 +1232,25 @@ async fn change_breakdown_counts_the_files_by_change_kind() {
         .json(&format!("/api/projects/{project}/pulls/12/files"))
         .await;
     assert_eq!(files.as_array().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn rerun_pull_check_runs_failed_jobs_and_rejects_checks_without_a_run() {
+    let f = fixture().await;
+    f.hosted();
+    let project = f.project().await;
+    let rerun = format!("/api/projects/{project}/pulls/12/checks/rerun");
+    let (code, body) = f.service.send(&rerun, json!({ "check": "e2e" })).await;
+    assert_eq!(code, 202, "{body}");
+    let calls = std::fs::read_to_string(&f.gh_log).unwrap();
+    assert!(
+        calls.lines().any(|line| line == "run rerun 555 --failed"),
+        "expected gh run rerun 555 --failed in {calls}"
+    );
+    let (code, body) = f.service.send(&rerun, json!({ "check": "lint" })).await;
+    assert_eq!(code, 400, "{body}");
+    let (code, body) = f.service.send(&rerun, json!({ "check": "missing" })).await;
+    assert_eq!(code, 400, "{body}");
 }
 
 #[path = "scm/forges.rs"]

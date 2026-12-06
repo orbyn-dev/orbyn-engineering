@@ -96,8 +96,8 @@ function RepoFile({ threadId, tabId, path, repoId, repoName }: { threadId: strin
 
 /** A file of any worktree, read through the explorer and never written. */
 function ReadOnlyFile({ threadId, tabId, target, worktree }: { threadId: string | null; tabId: string; target: ExplorerTarget; worktree: ExplorerWorktree | undefined }) {
-  const read = useAsync(`explorer-file:${JSON.stringify([target.projectId, target.worktreeId, target.path])}`, (signal) =>
-    readExplorerFile(target.projectId, target.worktreeId, target.path, signal),
+  const read = useAsync(`explorer-file:${JSON.stringify([target.projectId, target.worktreeId, target.path, target.repoId ?? null])}`, (signal) =>
+    readExplorerFile(target.projectId, target.worktreeId, target.path, signal, target.repoId),
   );
   const file = read.status === "ready" ? read.data : null;
   // Only the drawn banner: this is not the worktree the thread runs in.
@@ -170,8 +170,9 @@ function ExplorerFile({ threadId, tabId, target }: { threadId: string | null; ta
   const kept = useExplorer((state) => state.worktrees[target.projectId]);
   const cwd = useWorkspace((state) => (threadId ? state.threads[threadId]?.cwd : undefined));
   useEffect(() => {
-    if (!kept) void useExplorer.getState().loadWorktrees(target.projectId, { thread: threadId });
-  }, [kept, target.projectId, threadId]);
+    if (target.repoId === undefined && !kept) void useExplorer.getState().loadWorktrees(target.projectId, { thread: threadId });
+  }, [kept, target.projectId, target.repoId, threadId]);
+  if (target.repoId !== undefined) return <ReadOnlyFile threadId={threadId} tabId={tabId} target={target} worktree={undefined} />;
   const worktree = kept?.data?.worktrees.find((one) => one.id === target.worktreeId);
   if (!kept || (kept.loading && !kept.data)) return <Loading label="Loading file" rows={6} />;
   // The thread's folder may be a subfolder of the worktree (the service roots a worktree at the Git root): the thread names

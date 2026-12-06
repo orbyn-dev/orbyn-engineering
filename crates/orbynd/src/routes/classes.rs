@@ -195,6 +195,7 @@ pub const ENFORCED: &[(&str, &str)] = &[
     ("POST", "/api/projects/{id}/pulls/close"),
     ("PATCH", "/api/projects/{id}/pulls/{number}"),
     ("POST", "/api/projects/{id}/pulls/{number}/action"),
+    ("POST", "/api/projects/{id}/pulls/{number}/checks/rerun"),
     ("POST", "/api/projects/{id}/pulls/{number}/comments"),
     (
         "PATCH",
@@ -974,6 +975,11 @@ pub const PERSON: &[(&str, &str, &str)] = &[
         "POST",
         "/api/projects/{id}/pulls/{number}/merge",
         "merges a pull request as the person",
+    ),
+    (
+        "POST",
+        "/api/projects/{id}/pulls/{number}/checks/rerun",
+        "re-runs failed jobs of a check on the forge as the person",
     ),
     (
         "POST",
