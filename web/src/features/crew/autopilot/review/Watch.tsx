@@ -48,10 +48,12 @@ export function WatchOnMain({ data }: { data: WatchData }) {
                       <b>{row.title}</b>
                       <small>{row.merged}</small>
                     </div>
-                    {row.flaky ? <Tag tone="am">Flaky</Tag> : null}
-                    <Status tone={state.tone} working={row.state === "testing"}>
-                      {state.label}
-                    </Status>
+                    <span className="crew-watch-tags">
+                      {row.flaky ? <Tag tone="am">Flaky</Tag> : null}
+                      <Status tone={state.tone} working={row.state === "testing"}>
+                        {state.label}
+                      </Status>
+                    </span>
                   </li>
                 );
               })}

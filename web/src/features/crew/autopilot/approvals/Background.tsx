@@ -90,6 +90,7 @@ export function BackgroundCards({ crews, onOpen }: { crews: BackgroundCrew[]; on
               <span className="ap-chips">
                 <Chip tone={crew.status ? statusTone(crew.status) : "plain"}>{crew.status ?? (crew.enabled ? "On" : "Off")}</Chip>
                 {crew.watch?.flaky ? <Chip tone="am">Flaky</Chip> : null}
+                {crew.watch && crew.dailyBudgetReached ? <Chip tone="dim">Daily budget reached</Chip> : null}
               </span>
             </span>
             <small>{crew.startsWhen}</small>

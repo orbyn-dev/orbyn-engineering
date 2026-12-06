@@ -1013,6 +1013,11 @@ button.crew-risk {
 .crew-mq-forecast {
   grid-template-columns: 28px minmax(0, 1fr) auto;
 }
+.crew-watch-tags {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
 .crew-mq b {
   display: block;
   overflow: hidden;

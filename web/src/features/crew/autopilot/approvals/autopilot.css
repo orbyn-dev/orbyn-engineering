@@ -400,6 +400,7 @@ h4.ap-sub { margin: 0; }
   .ap-bg-crews .ap-bg-row,
   .ap-bg-crews:not(.ap-bg-solo) .ap-bg-row,
   .ap-trig .ap-bg-row,
+  .ap-watch-changes .ap-bg-row,
   .ap-pair {
     grid-template-columns: minmax(0, 1fr);
   }
