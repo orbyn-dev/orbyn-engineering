@@ -4,8 +4,9 @@ import type { CheckOutcome } from "./CheckOutcome";
 import type { FlowArtifact } from "./FlowArtifact";
 
 /**
- * One check of a task's build as it ran: which check, how it went, on which commit, and the artifacts it named. Never the
- * command it ran, its output, what it proves, or any part of the answer key beyond the check's own id and kind.
+ * One check of a task's build as it ran: which check, how it went, on which commit, and the artifacts it named. While
+ * the task can still be answered (and for a lead repro check), `label` and `proves` are omitted; once closed, they carry
+ * the scrubbed command and what it proves. Never the check's output or an Evidence id.
  */
 export type FlowCheck = { 
 /**
@@ -29,6 +30,16 @@ outcome: CheckOutcome, exit_code?: number | null, duration_ms: number,
  * The commit the checks read: the checkout's head when the verification ran, not the change itself.
  */
 commit: string, 
+/**
+ * The check's command, scrubbed and capped, present only once the task is final (`passed`, `stopped`, or `cancelled`)
+ * and withheld for lead repro checks and non-final sibling keys.
+ */
+label?: string | null, 
+/**
+ * What the check proves, scrubbed and capped, present only once the task is final (`passed`, `stopped`, or `cancelled`)
+ * and withheld for lead repro checks and non-final sibling keys.
+ */
+proves?: string | null, 
 /**
  * The artifacts this row named. The store caps a row at 64.
  */
