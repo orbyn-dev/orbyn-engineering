@@ -384,7 +384,7 @@ async fn ack_grants_and_seen_revision_are_validated_at_the_http_boundary() {
     let (status, answer) = app.start(&valid).await;
     assert_eq!(
         (status, answer["code"].as_str()),
-        (503, Some("engine_unavailable")),
+        (502, Some("engine_unavailable")),
         "{answer}"
     );
     assert!(app.audit().is_empty());
