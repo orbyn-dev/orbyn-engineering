@@ -93,7 +93,7 @@ export function MemoryView({
     [projects],
   );
 
-  const entries = data?.entries ?? [];
+  const entries = useMemo(() => data?.entries ?? [], [data?.entries]);
   const pendingEntries = useMemo(
     () => entries.filter((entry) => entry.status === "pending"),
     [entries],
