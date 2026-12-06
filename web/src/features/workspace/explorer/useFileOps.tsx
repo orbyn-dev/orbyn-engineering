@@ -22,6 +22,7 @@ import {
   folderKeyOf,
   folderPlaceOf,
   levelKeyOf,
+  mutateRepoId,
   parentPlaceOf,
   renameTargets,
   rowFileTarget,
@@ -99,7 +100,7 @@ function folderDiskPath(row: Row, thread: Thread | null): string {
 
 /**
  * Create, rename and delete in the open thread's own checkout. Every control is offered only where the mutate route can
- * reach the row: the thread's own folder, and the primary repository's tree of a multi-repository thread. The service's
+ * reach the row: the thread's own folder, and a trusted repository's tree of a multi-repository thread. The service's
  * own refusal sentence stays under the field or dialog that failed.
  */
 export function useFileOps({
@@ -169,10 +170,14 @@ export function useFileOps({
     const { kind, place } = create;
     setCreate((held) => (held ? { ...held, busy: true, error: null } : held));
     try {
-      await rpcWritesApi.mutateFile(thread.id, {
-        action: kind === "file" ? "create_file" : "create_directory",
-        path: childOpPath(place, value),
-      });
+      await rpcWritesApi.mutateFile(
+        thread.id,
+        {
+          action: kind === "file" ? "create_file" : "create_directory",
+          path: childOpPath(place, value),
+        },
+        mutateRepoId(place),
+      );
     } catch (failure) {
       setCreate((held) => (held ? { ...held, busy: false, error: toFailure(failure).message } : held));
       return;
@@ -225,11 +230,15 @@ export function useFileOps({
     const move = renameMoveOf(value, folder, thread.cwd);
     setRename((held) => (held ? { ...held, busy: true, error: null } : held));
     try {
-      await rpcWritesApi.mutateFile(thread.id, {
-        action: "move",
-        path: childOpPath(folder, name),
-        destination: move.destination,
-      });
+      await rpcWritesApi.mutateFile(
+        thread.id,
+        {
+          action: "move",
+          path: childOpPath(folder, name),
+          destination: move.destination,
+        },
+        mutateRepoId(folder),
+      );
     } catch (failure) {
       setRename((held) => (held ? { ...held, busy: false, error: toFailure(failure).message } : held));
       return;
@@ -264,7 +273,7 @@ export function useFileOps({
         openLabel: openLabel(file, thread),
         onClose: () => setDeleting(null),
         onConfirm: async () => {
-          await rpcWritesApi.mutateFile(thread.id, { action: "delete", path: childOpPath(file.folder, file.name) });
+          await rpcWritesApi.mutateFile(thread.id, { action: "delete", path: childOpPath(file.folder, file.name) }, mutateRepoId(file.folder));
           const paths = [file.path];
           if (file.folder.worktree) {
             const relative = threadPathOf(file.folder.worktree.path, thread.cwd, file.path);
@@ -293,7 +302,7 @@ export function useFileOps({
         openLabel: null,
         onClose: () => setDeleting(null),
         onConfirm: async () => {
-          await rpcWritesApi.mutateFile(thread.id, { action: "delete", path: folder.opFolder });
+          await rpcWritesApi.mutateFile(thread.id, { action: "delete", path: folder.opFolder }, mutateRepoId(folder));
           await reloadLevel(parent);
           setDeleting(null);
           focusByKey(parent.parentKey);

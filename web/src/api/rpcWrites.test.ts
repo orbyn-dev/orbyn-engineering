@@ -39,9 +39,19 @@ describe("rpcWritesApi.mutateFile (Person)", () => {
       await expect(rpcWritesApi.mutateFile("t 1", action)).resolves.toBeUndefined();
       expect(sent.method()).toBe("POST");
       expect(sent.url()).toContain("/api/threads/t%201/files/mutate");
+      expect(sent.url()).not.toContain("repo_id");
       expect(sent.body()).toEqual(action);
       expect(sent.headers().get(PERSON_HEADER)).toBe("mock-person-key");
     }
+  });
+
+  it("appends repo_id only when chosen and keeps the person key", async () => {
+    const sent = stub(noContent);
+    await expect(rpcWritesApi.mutateFile("t1", { action: "create_file", path: "notes.md" }, "repo/2")).resolves.toBeUndefined();
+    expect(sent.method()).toBe("POST");
+    expect(sent.url()).toContain("/api/threads/t1/files/mutate?repo_id=repo%2F2");
+    expect(sent.body()).toEqual({ action: "create_file", path: "notes.md" });
+    expect(sent.headers().get(PERSON_HEADER)).toBe("mock-person-key");
   });
 
   it("maps a refusal to ApiFailure with the service's code and status", async () => {

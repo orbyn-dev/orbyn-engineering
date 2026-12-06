@@ -33,6 +33,8 @@ export interface ThreadCheckout {
   repoName: string;
   /** The thread's own branch in it, the same name in every repository of the thread. */
   branch: string;
+  /** Whether the chosen repository is trusted; an untrusted repository cannot be mutated. */
+  trusted?: boolean;
 }
 
 /**
