@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { Dialog } from "../../../ui/Dialog";
 import { Button } from "../../../ui/controls";
 import { CHOICES, DEFAULT_CHOICES, commentOf, kb, sizesOf, type Choice } from "./publishChoices";
-import type { Include, RunPageModel } from "./runExport";
+import { hasDiff, type Include, type RunPageModel } from "./runExport";
 
 interface Props {
   model: RunPageModel;
@@ -24,6 +24,12 @@ const WORDS: Record<Choice, { name: string; note: string; off: string; unavailab
   route: { name: "Route", note: "Which engine ran this task.", off: "Off." },
   checks: { name: "Checks", note: "Commands, exit codes and durations.", off: "Off." },
   findings: { name: "Findings", note: "Confirmed and dropped, with evidence.", off: "Off." },
+  diff: {
+    name: "Diff",
+    note: "Changed files and line counts from this checkout.",
+    off: "Off.",
+    unavailable: "No diff is available for this task.",
+  },
   prompt: {
     name: "Prompt",
     note: "Your words, quoted.",
@@ -32,6 +38,22 @@ const WORDS: Record<Choice, { name: string; note: string; off: string; unavailab
   },
 };
 
+const DIFF_ABSENT: Record<string, string> = {
+  no_checkout: "This task has no checkout, so there is no diff.",
+  no_base: "The commit this task started from is not recorded, so there is no diff.",
+  unreadable: "The checkout diff could not be read.",
+};
+
+function unavailableOf(model: RunPageModel, part: Choice): string | undefined {
+  if (part === "diff") {
+    if (model.diff && model.diff.filesTotal === 0 && model.diff.files.length === 0) {
+      return "No files changed in this checkout.";
+    }
+    if (model.diffAbsent && DIFF_ABSENT[model.diffAbsent]) return DIFF_ABSENT[model.diffAbsent];
+  }
+  return WORDS[part].unavailable;
+}
+
 /** The count a section is drawn with in the preview. */
 function countOf(model: RunPageModel, part: Choice): string {
   if (part === "plan" && model.plan && model.plan.length > 0) {
@@ -39,19 +61,24 @@ function countOf(model: RunPageModel, part: Choice): string {
   }
   if (part === "checks") return model.checkList ? `, ${model.checkList.length}` : "";
   if (part === "findings") return `, ${model.findings.length + model.findingsOmitted}`;
+  if (part === "diff" && hasDiff(model.diff)) {
+    const n = model.diff.filesTotal;
+    return `, ${n} ${n === 1 ? "file" : "files"}`;
+  }
   return "";
 }
 
 /**
  * Frames `runpage-publish-menu` and `runpage-publish-preview`: Save as file and Copy PR comment both open this panel, which
  * chooses what a reader will see and previews it section by section before anything is written or copied. Nothing is
- * uploaded. The result is always in and secrets are always hidden, so both are drawn locked with their reason; the diff is
- * not on this page, so it is named as Planned rather than offered. A shared link is Planned too.
+ * uploaded. The result is always in and secrets are always hidden, so both are drawn locked with their reason; a shared
+ * link is Planned rather than offered.
  */
 export function PublishDialog({ model, pull, saved, onSave, onCopy, onClose }: Props) {
   const [chosen, setChosen] = useState<Include>(DEFAULT_CHOICES);
   const [view, setView] = useState<"choose" | "preview">("choose");
   const hasPlan = model.plan != null && model.plan.length > 0;
+  const hasRunDiff = hasDiff(model.diff);
   const hasPrompt = model.prompt != null;
   const effective = useMemo<Include>(
     () => ({
@@ -59,11 +86,13 @@ export function PublishDialog({ model, pull, saved, onSave, onCopy, onClose }: P
       route: chosen.route,
       checks: chosen.checks,
       findings: chosen.findings,
+      diff: chosen.diff && hasRunDiff,
       prompt: chosen.prompt && hasPrompt,
     }),
-    [chosen, hasPlan, hasPrompt],
+    [chosen, hasPlan, hasRunDiff, hasPrompt],
   );
-  const available = (part: Choice): boolean => (part === "plan" ? hasPlan : part === "prompt" ? hasPrompt : true);
+  const available = (part: Choice): boolean =>
+    part === "plan" ? hasPlan : part === "diff" ? hasRunDiff : part === "prompt" ? hasPrompt : true;
   const sizes = useMemo(() => sizesOf(model, effective), [model, effective]);
   const actions = (save: string) => (
     <>
@@ -74,7 +103,7 @@ export function PublishDialog({ model, pull, saved, onSave, onCopy, onClose }: P
   );
 
   if (view === "preview") {
-    const left = [...CHOICES.filter((part) => !effective[part]).map((part) => WORDS[part].name), "Diff"];
+    const left = CHOICES.filter((part) => !effective[part]).map((part) => WORDS[part].name);
     return (
       <Dialog title="Preview: what is saved or copied" className="rp-dialog" onClose={onClose} footer={actions("Save as file…")}>
         <table className="rp-table">
@@ -84,7 +113,7 @@ export function PublishDialog({ model, pull, saved, onSave, onCopy, onClose }: P
             {CHOICES.filter((part) => effective[part]).map((part) => (
               <tr key={part}><td>{WORDS[part].name}{countOf(model, part)}</td><td>{kb(sizes[part])}</td></tr>
             ))}
-            <tr><td><b>Not included</b><small>{left.join(", ")}</small></td><td>—</td></tr>
+            {left.length > 0 ? <tr><td><b>Not included</b><small>{left.join(", ")}</small></td><td>—</td></tr> : null}
           </tbody>
         </table>
         <p className="rp-muted">
@@ -113,7 +142,7 @@ export function PublishDialog({ model, pull, saved, onSave, onCopy, onClose }: P
         />
         <span>
           <b>{WORDS[part].name}</b>
-          <small>{!isAvailable ? WORDS[part].unavailable : isChecked ? WORDS[part].note : WORDS[part].off}</small>
+          <small>{!isAvailable ? unavailableOf(model, part) : isChecked ? WORDS[part].note : WORDS[part].off}</small>
         </span>
         <span className="rp-sz">{isAvailable ? kb(sizes[part]) : ""}</span>
       </li>
@@ -129,13 +158,7 @@ export function PublishDialog({ model, pull, saved, onSave, onCopy, onClose }: P
           <span><b>Result</b><small>Included.</small></span>
           <span className="rp-sz">{kb(sizes.result)}</span>
         </li>
-        {CHOICES.filter((part) => part !== "prompt").map(choiceRow)}
-        <li className="rp-opt rp-dis">
-          <input type="checkbox" aria-label="Diff" checked={false} disabled />
-          <span><b>Diff</b> <span className="rp-chip rp-planned">Planned</span><small>Off. It is already in the pull request.</small></span>
-          <span className="rp-sz" />
-        </li>
-        {choiceRow("prompt")}
+        {CHOICES.map(choiceRow)}
         <li className="rp-opt">
           <input type="checkbox" aria-label="Secrets hidden" checked disabled />
           <span><b>Secrets hidden</b><small>Locked on: anything that looks like a key or a token is hidden in everything saved or copied, and this cannot be turned off.</small></span>

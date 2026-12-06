@@ -1,5 +1,6 @@
 import { describe, expect, it, vi, afterEach } from "vitest";
 import type { FlowRunCheck } from "../../../generated/FlowRunCheck";
+import { emptyTaskArtifacts, taskArtifacts } from "../flow/live/fixture";
 import { HOSTILE, runPage, runningRunPage, taskDetail } from "./fixture";
 import { DEFAULT_CHOICES, sizesOf } from "./publishChoices";
 import { INCLUDE_ALL, RUN_COMMENT_CAP, SAVED_ON_DEVICE, WITHHELD, cleanText, fileNameOf, runPageHtml, runPageMarkdown, runPageModel } from "./runExport";
@@ -407,5 +408,135 @@ describe("the plan in the saved page and the PR comment", () => {
     expect(sizesOf(noRun, DEFAULT_CHOICES).plan).toBe(0);
 
     expect(sizesOf(withPlan, DEFAULT_CHOICES).plan).toBeGreaterThan(0);
+  });
+});
+
+describe("the diff in the saved page and the PR comment", () => {
+  const withDiff = runPageModel(taskDetail(), NOW, runPage(), taskArtifacts());
+
+  it("includes sanitized diff summary, base commit, files and counts in the saved HTML and honors include.diff", () => {
+    const html = runPageHtml(withDiff);
+    expect(html).toContain("<h2>Diff</h2>");
+    expect(html).toContain("2 files · +18 −4");
+    expect(html).toContain("base <code>0b1e5f0</code>");
+    expect(html).toContain("<code>auth/redirect.ts</code>");
+    expect(html).toContain("modified");
+    expect(html).toContain("+12 −3");
+    expect(html).toContain("<code>auth/redirect.test.ts</code>");
+    expect(html).toContain("+6 −1");
+
+    const excluded = runPageHtml(withDiff, { ...INCLUDE_ALL, diff: false });
+    expect(excluded).not.toContain("<h2>Diff</h2>");
+    expect(excluded).not.toContain("2 files · +18 −4");
+  });
+
+  it("escapes hostile diff paths and base commit and hides machine paths or secrets in HTML", () => {
+    const hostile = runPageModel(
+      taskDetail(),
+      NOW,
+      runPage(),
+      taskArtifacts({
+        diff: {
+          base: `0b1e5f0${HOSTILE}`,
+          files: [
+            { path: `src/${HOSTILE}.ts`, status: "added", added: 5, removed: 0 },
+            { path: "/Users/anhdang/secret/token=sk-abcdefghijklmnopqrstuvwx", status: "deleted", added: 0, removed: 3 },
+          ],
+          files_total: 2,
+          added: 5,
+          removed: 3,
+          truncated: false,
+        },
+      }),
+    );
+    const html = runPageHtml(hostile);
+    expect(html).toContain("<h2>Diff</h2>");
+    expect(html).not.toMatch(/<script/i);
+    expect(html).not.toMatch(/<img/i);
+    expect(html).not.toMatch(/anhdang|sk-abcdefghijklmnopqrstuvwx/);
+    expect(html).toContain("&lt;script&gt;");
+    const tags = [...html.matchAll(/<\/?([a-z0-9]+)([^>]*)>/gi)];
+    const allowed = new Set(["html", "head", "meta", "title", "style", "body", "main", "h1", "h2", "p", "span", "dl", "dt", "dd", "ul", "ol", "li", "strong", "code", "br"]);
+    for (const [, name, attrs] of tags) {
+      expect(allowed.has(name!.toLowerCase())).toBe(true);
+      expect(attrs).not.toMatch(/\son\w+=|javascript:|src=|href=|url\(/i);
+    }
+  });
+
+  it("includes escaped diff lines in the PR comment, honors include.diff, and works even when run read is absent", () => {
+    const md = runPageMarkdown(withDiff, 142);
+    expect(md).toContain("Diff: 2 files · \\+18 −4 (base 0b1e5f0)");
+    expect(md).toContain("- auth/redirect.ts (modified, \\+12 −3)");
+    expect(md).toContain("- auth/redirect.test.ts (modified, \\+6 −1)");
+
+    const excluded = runPageMarkdown(withDiff, 142, false, { ...INCLUDE_ALL, diff: false });
+    expect(excluded).not.toContain("Diff:");
+    expect(excluded).not.toContain("\\+18 −4");
+
+    const noRunWithDiff = runPageModel(taskDetail(), NOW, undefined, taskArtifacts());
+    expect(runPageHtml(noRunWithDiff)).toContain("<h2>Diff</h2>");
+    expect(runPageMarkdown(noRunWithDiff, 142)).toContain("Diff: 2 files · \\+18 −4");
+  });
+
+  it("neutralises hostile Markdown inside diff paths and keeps the comment within RUN_COMMENT_CAP", () => {
+    const manyFiles = Array.from({ length: 60 }, (_unused, at) => ({
+      path: `src/dir-${at}/${HOSTILE}.ts`,
+      status: "modified",
+      added: 2,
+      removed: 1,
+    }));
+    const model = runPageModel(
+      taskDetail(),
+      NOW,
+      runPage({ prompt: { text: "x".repeat(2000), hidden: false, truncated: false } }),
+      taskArtifacts({
+        diff: {
+          base: "0b1e5f00c0ffee0123456789abcdef0123456789b",
+          files: manyFiles,
+          files_total: 65,
+          added: 130,
+          removed: 65,
+          truncated: true,
+        },
+      }),
+    );
+    expect(model.diff?.files).toHaveLength(50);
+    expect(model.diff?.truncated).toBe(true);
+    const html = runPageHtml(model);
+    expect(html).toContain("15 more files are not listed.");
+
+    const md = runPageMarkdown(model, 142, true);
+    expect(md.length).toBeLessThanOrEqual(RUN_COMMENT_CAP);
+    expect(md.endsWith(SAVED_ON_DEVICE)).toBe(true);
+    expect(md).not.toMatch(/(^|[^\\])</);
+    expect(md).not.toContain("](");
+    expect(md).not.toMatch(/@octocat|#123|https?:\/\/|www\./);
+  });
+
+  it("omits the Diff section when the diff is empty or unavailable and sizes it as 0", () => {
+    const emptyDiff = runPageModel(
+      taskDetail(),
+      NOW,
+      runPage(),
+      taskArtifacts({
+        diff: { base: "0b1e5f0", files: [], files_total: 0, added: 0, removed: 0, truncated: false },
+      }),
+    );
+    expect(runPageHtml(emptyDiff)).not.toContain("<h2>Diff</h2>");
+    expect(runPageMarkdown(emptyDiff, 142)).not.toContain("Diff:");
+    expect(sizesOf(emptyDiff, DEFAULT_CHOICES).diff).toBe(0);
+
+    const absentDiff = runPageModel(taskDetail(), NOW, runPage(), emptyTaskArtifacts());
+    expect(absentDiff.diff).toBeNull();
+    expect(absentDiff.diffAbsent).toBe("no_checkout");
+    expect(runPageHtml(absentDiff)).not.toContain("<h2>Diff</h2>");
+    expect(runPageMarkdown(absentDiff, 142)).not.toContain("Diff:");
+    expect(sizesOf(absentDiff, DEFAULT_CHOICES).diff).toBe(0);
+
+    const noArtifacts = runPageModel(taskDetail(), NOW, runPage());
+    expect(noArtifacts.diff).toBeNull();
+    expect(sizesOf(noArtifacts, DEFAULT_CHOICES).diff).toBe(0);
+
+    expect(sizesOf(withDiff, DEFAULT_CHOICES).diff).toBeGreaterThan(0);
   });
 });

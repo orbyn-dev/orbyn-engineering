@@ -77,9 +77,9 @@ describe("the Run page", () => {
     expect(URL.revokeObjectURL).not.toHaveBeenCalled();
     act(() => { vi.advanceTimersByTime(REVOKE_AFTER_MS); });
     expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:run-page");
-    // Saving is local: the only request is the read that drew the page, never a write.
+    // Saving is local: the only requests are the reads that drew the page, never a write.
     for (const [url, init] of vi.mocked(fetch).mock.calls) {
-      expect(String(url)).toMatch(/^\/api\/crew\/flow\/tasks\/[^/]+\/run$/);
+      expect(String(url)).toMatch(/^\/api\/crew\/flow\/tasks\/[^/]+\/(?:run|artifacts)$/);
       expect(init?.method ?? "GET").toBe("GET");
     }
   });
