@@ -3,6 +3,9 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { installMockFetch, setViewportWidth } from "../test-support";
 import { ApiFailure, api } from "../api/client";
+import type { EngineStatus } from "../api/types";
+import type { MockApi } from "../../mock/api";
+import { engines as fixtureEngines, engineTools } from "../../mock/fixtures";
 import { useWorkspace } from "../product/state/workspace";
 import { useUi } from "../product/state/ui";
 import { useThreadLogs } from "../product/state/threadLogs";
@@ -13,8 +16,9 @@ import { App } from "./App";
 import * as threadApi from "../features/thread/api";
 import { pullsApi } from "../api/pulls";
 
+let mock: MockApi;
 beforeEach(() => {
-  installMockFetch();
+  mock = installMockFetch();
   useUi.getState().setPrefs({ welcomeDone: true });
   useUi.setState({ panelOpen: false, terminalOpen: false, workspaceLayout: "console" });
   window.location.hash = "#/threads/t-done";
@@ -378,5 +382,96 @@ describe("the Details button and the Details popover", () => {
     });
     expect(await screen.findByText("This thread is archived and read-only.", {}, wait)).toBeInTheDocument();
     expect(screen.queryByRole("textbox", { name: /^Message / })).toBeNull();
+  });
+
+  it("acp-details-popover: shows the standard rows for an ACP agent thread with no protocol row and nothing in the thread header", async () => {
+    setViewportWidth(1400);
+    const user = userEvent.setup();
+    const goose: EngineStatus = {
+      ...fixtureEngines[0]!,
+      id: "goose",
+      name: "Goose",
+      tier: "acp",
+      version: "1.4.0",
+      latest: null,
+      auth: "not_applicable",
+      installer: "unknown",
+      update_command: null,
+      sign_in_command: null,
+      path: "/opt/homebrew/bin/goose",
+      account: undefined,
+    };
+    mock.setEngines([...fixtureEngines, goose]);
+    const created = await api.createThread({
+      project_id: "p-app",
+      engine: "goose",
+      model: null,
+      title: "Fix login redirect",
+      worktree: "fix/login",
+      skill_profile: null,
+    });
+    const readyTools = {
+      ...engineTools("goose"),
+      groups: engineTools("goose").groups.map((group) => ({
+        ...group,
+        items: group.items.map((item) => ({ ...item, state: "ready" as const, reason: undefined, sign_in_url: undefined })),
+      })),
+    };
+    const diff = vi.spyOn(api, "diff").mockResolvedValue([{ path: "a.ts", additions: 3, deletions: 1 }, { path: "b.ts", additions: 1, deletions: 2 }] as never);
+    const linked = vi.spyOn(pullsApi, "linked").mockResolvedValue([
+      {
+        number: 142, title: "Return to the page people came from", url: "https://github.com/acme/orbyn/pull/142", state: "open", head: "fix/login", base: "main",
+        author: "ada", draft: false, updated_at: null, labels: [], review_state: null, checks_state: "pass",
+        checks: { total: 4, passing: 4, failing: 0, running: 0, failing_names: [] },
+      },
+    ] as never);
+    const watches = vi.spyOn(pullsApi, "watches").mockResolvedValue([]);
+    const detail = vi.spyOn(pullsApi, "detail").mockResolvedValue({ mergeable: "mergeable" } as never);
+    const servers = vi.spyOn(threadApi, "listThreadServers").mockResolvedValue([{ port: 5173, pid: 1, process: "node", in_checkout: true }] as never);
+    const scripts = vi.spyOn(threadApi, "listThreadScripts").mockResolvedValue({
+      scripts: [
+        { name: "dev", command: "vite --port 5173" },
+        { name: "typecheck", command: "tsc --noEmit" },
+        { name: "lint", command: "eslint ." },
+        { name: "build", command: "vite build" },
+      ],
+    } as never);
+    const tools = vi.spyOn(api, "threadTools").mockResolvedValue(readyTools);
+    window.location.hash = `#/threads/${created.id}`;
+    try {
+      render(<App />);
+      expect(await screen.findByRole("heading", { level: 1, name: "Fix login redirect" }, wait)).toBeInTheDocument();
+      const header = document.querySelector<HTMLElement>(".topbar")!;
+      expect(within(header).getByText("fix/login")).toBeInTheDocument();
+      expect(within(header).queryByText(/Prefers ACP v2|falls back to v1|ACP v2|ACP v1|\bProtocol\b/i)).toBeNull();
+      await user.click(await details());
+      const dialog = card()!;
+      expect(within(dialog).getByText("Details")).toBeInTheDocument();
+      expect(within(dialog).getByText("Branch")).toBeInTheDocument();
+      expect(within(dialog).getByText("fix/login")).toBeInTheDocument();
+      expect(await within(dialog).findByText("· 2 files", { exact: false }, wait)).toBeInTheDocument();
+      expect(within(dialog).getByText("+4")).toBeInTheDocument();
+      expect(within(dialog).getByText("−3")).toBeInTheDocument();
+      expect(await within(dialog).findByText("#142", {}, wait)).toBeInTheDocument();
+      expect(within(dialog).getByText("Open")).toBeInTheDocument();
+      expect(within(dialog).getByText("Automations")).toBeInTheDocument();
+      expect(await within(dialog).findByText("10 ready", {}, wait)).toBeInTheDocument();
+      const toolsRow = within(dialog).getByRole("button", { name: "Tools" });
+      expect(within(toolsRow).getByText("Goose")).toBeInTheDocument();
+      expect(await within(dialog).findByText("localhost:5173", {}, wait)).toBeInTheDocument();
+      expect(within(dialog).getByText("Limits").closest(".drow")).toHaveTextContent("Not reported");
+      expect(await within(dialog).findByText("4 scripts", {}, wait)).toBeInTheDocument();
+      expect(within(dialog).getByText("dev · typecheck · lint · build")).toBeInTheDocument();
+      expect(await within(dialog).findByText("Open in an outside editor", {}, wait)).toBeInTheDocument();
+      expect(within(dialog).queryByText(/Prefers ACP v2|falls back to v1|ACP v2|ACP v1|\bProtocol\b/i)).toBeNull();
+    } finally {
+      diff.mockRestore();
+      linked.mockRestore();
+      watches.mockRestore();
+      detail.mockRestore();
+      servers.mockRestore();
+      scripts.mockRestore();
+      tools.mockRestore();
+    }
   });
 });
