@@ -12,7 +12,7 @@ pub fn offered(family: &str) -> Vec<PermissionMode> {
     match family {
         // OpenCode has no classifier of its own, so its Auto would be Supervised.
         "opencode" => vec![Supervised, AutoEdits, FullAccess],
-        "fx" => vec![Supervised, Auto],
+        "fx" => vec![Supervised, Auto, FullAccess],
         "muse" => vec![Supervised, FullAccess],
         "pi" => vec![Supervised, AutoEdits, FullAccess],
         _ => PermissionMode::ALL.to_vec(),
@@ -43,7 +43,7 @@ mod tests {
 
     #[test]
     fn the_matrix_matches_each_provider() {
-        assert_eq!(offered("fx"), [Supervised, Auto]);
+        assert_eq!(offered("fx"), [Supervised, Auto, FullAccess]);
         assert_eq!(offered("muse"), [Supervised, FullAccess]);
         assert_eq!(offered("pi"), [Supervised, AutoEdits, FullAccess]);
         assert_eq!(offered("opencode"), [Supervised, AutoEdits, FullAccess]);
@@ -58,7 +58,8 @@ mod tests {
         assert_eq!(effective(&offered("pi"), Auto), Supervised);
         assert_eq!(effective(&offered("opencode"), Auto), Supervised);
         assert_eq!(effective(&offered("muse"), AutoEdits), Supervised);
-        assert_eq!(effective(&offered("fx"), FullAccess), Supervised);
+        assert_eq!(effective(&offered("fx"), AutoEdits), Supervised);
+        assert_eq!(effective(&offered("fx"), FullAccess), FullAccess);
         assert_eq!(effective(&offered("pi"), FullAccess), FullAccess);
         assert_eq!(effective(&offered("claude"), Auto), Auto);
     }
