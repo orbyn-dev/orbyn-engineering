@@ -65,8 +65,10 @@ export function NewThreadDialog({ projectId, projectName, start, engineControl, 
   const putThread = useWorkspace((state) => state.putThread);
   const pushToast = useUi((state) => state.pushToast);
   const [edit, setEdit] = useState<{ ticked: string[]; branches: Record<string, string> } | null>(null);
+  const listLabelId = useId();
   const rows = view?.repositories ?? [];
   const limit = view?.max_per_thread ?? 8;
+  const joinable = rows.filter(canJoinThread);
   const ticked = useMemo(() => edit?.ticked ?? (view ? defaultTicks(view.repositories, limit) : []), [edit, view, limit]);
   const branches = edit?.branches ?? {};
   const baseOf = (row: RepoRow) => branches[row.id] ?? row.branch ?? row.branches[0] ?? "";
@@ -84,6 +86,7 @@ export function NewThreadDialog({ projectId, projectName, start, engineControl, 
   const refused = rows.filter((row) => !canJoinThread(row) && repoState(row) === "untrusted");
   // The service wants two to `limit` repositories; one repository uses the normal New thread. It still decides: this only keeps the button honest.
   const needsTwo = ticked.length < 2;
+  const allSelected = joinable.every((row) => ticked.includes(row.id)) || ticked.length >= limit;
   /** `409 repo_untrusted`: read the list again and offer the trust prompt for each chosen repository that is not trusted now. The message stays as the service wrote it. */
   const onRefused = async (failure: unknown): Promise<never> => {
     if (failure instanceof ApiFailure && failure.code === "repo_untrusted") {
@@ -94,6 +97,16 @@ export function NewThreadDialog({ projectId, projectName, start, engineControl, 
     throw failure;
   };
   const change = (next: Partial<{ ticked: string[]; branches: Record<string, string> }>) => setEdit({ ticked, branches, ...next });
+  const selectAll = () => {
+    const joinableIds = new Set(joinable.map((row) => row.id));
+    const picked = new Set(ticked.filter((id) => joinableIds.has(id)));
+    for (const row of joinable) {
+      if (picked.size >= limit) break;
+      picked.add(row.id);
+    }
+    change({ ticked: joinable.filter((row) => picked.has(row.id)).map((row) => row.id) });
+  };
+  const selectNone = () => change({ ticked: [] });
   return (
     <>
     <ActionDialog title={<>New thread in {plain(projectName)} <Pill tone="info">Beta</Pill></>} confirmLabel={startLabel(ticked.length)} disabled={needsTwo || ticked.length > limit || !view || branchBad}
@@ -112,13 +125,24 @@ export function NewThreadDialog({ projectId, projectName, start, engineControl, 
       }}>
       <p className="field-hint">Pick the repositories this thread works in. Each one gets its own branch for the thread.</p>
       {view ? (
-        <ul className="repos-picks" aria-label="Repositories">
-          {rows.map((row) => (
-            <Choice key={row.id} row={row} ticked={ticked.includes(row.id)} branch={baseOf(row)} disabled={false} limitReached={ticked.length >= limit}
-              onTick={(on) => change({ ticked: on ? [...ticked, row.id] : ticked.filter((entry) => entry !== row.id) })}
-              onBranch={(name) => change({ branches: { ...branches, [row.id]: name } })} />
-          ))}
-        </ul>
+        <>
+          {rows.length >= 2 ? (
+            <div className="repos-picks-head">
+              <span id={listLabelId} className="repos-start-label">Repositories</span>
+              <span className="repos-picks-actions" role="group" aria-label="Repository selection">
+                <Button small tone="quiet" disabled={allSelected} onClick={selectAll}>Select all</Button>
+                <Button small tone="quiet" disabled={ticked.length === 0} onClick={selectNone}>Select none</Button>
+              </span>
+            </div>
+          ) : null}
+          <ul className="repos-picks" aria-labelledby={rows.length >= 2 ? listLabelId : undefined} aria-label={rows.length >= 2 ? undefined : "Repositories"}>
+            {rows.map((row) => (
+              <Choice key={row.id} row={row} ticked={ticked.includes(row.id)} branch={baseOf(row)} disabled={false} limitReached={ticked.length >= limit}
+                onTick={(on) => change({ ticked: on ? [...ticked, row.id] : ticked.filter((entry) => entry !== row.id) })}
+                onBranch={(name) => change({ branches: { ...branches, [row.id]: name } })} />
+            ))}
+          </ul>
+        </>
       ) : <p className="field-hint">Loading repositories…</p>}
       {taskFolder ? (
         <Field label="Branch name" hint="Optional. One new branch with this name is made in every chosen repository. Leave it empty and Orbyn picks one name for all." error={branchError}>
