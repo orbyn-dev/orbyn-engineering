@@ -295,6 +295,34 @@ describe("surface tabs", () => {
     expect(useUi.getState().panelTabOrder.filter((id) => id === "crew")).toHaveLength(1);
   });
 
+  it("mounts CrewPanelTab with background cards when opened via Crew views -> Background", async () => {
+    mock.reset("crew-background");
+    useWorkspace.setState({ projects: { data: [{ id: "p-app", name: "orbyn-engineering", trusted: true, is_git: true, path: "/fixture/app" } as never], error: null, loading: false } });
+    useUi.setState({
+      panelTabOrder: ["diff", "browser", "activity", "side", "crew", "tools", "linked", "review", "devices", "library", "gate", FILE],
+      panelTabsClosed: ["crew", "tools", "linked", "review", "devices", "library", "gate"],
+      panelTab: null,
+    });
+    const user = userEvent.setup();
+    try {
+      panel();
+      await user.click(screen.getByRole("button", { name: "Open a tab" }));
+      const item = await screen.findByRole("menuitem", { name: "Crew views" });
+      await waitFor(() => expect(item).not.toBeDisabled());
+      await user.click(item);
+      await user.click(await screen.findByRole("menuitem", { name: "Background" }));
+      expect(useUi.getState().panelTab).toBe("crew");
+      expect(screen.getByRole("tab", { name: "Crew" })).toHaveAttribute("aria-selected", "true");
+      const region = await screen.findByRole("region", { name: "Crew" });
+      const cards = await within(region).findByRole("list", { name: "Background crews" });
+      expect(within(cards).getAllByRole("listitem")).toHaveLength(4);
+      expect(within(cards).getByText("Fix failing CI")).toBeVisible();
+      expect(within(cards).getByText("Dependency bump")).toBeVisible();
+    } finally {
+      useWorkspace.setState({ projects: { data: [], error: null, loading: false } });
+    }
+  });
+
   it("draws the entries shell 1a left out, in the launcher, with the Files tab the explorer replaced gone", async () => {
     const user = userEvent.setup();
     panel();

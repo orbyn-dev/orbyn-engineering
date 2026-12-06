@@ -13,6 +13,7 @@ import { ApprovalsTab } from "./ApprovalsTab";
 import { BackgroundTab } from "./Background";
 import { FirstRunBanner } from "./FirstRunBanner";
 import { Chip } from "./parts";
+import { useRunFocus } from "./runFocus";
 import { TrustTab } from "./Trust";
 import { useCrewPreview } from "./useCrew";
 
@@ -34,12 +35,21 @@ export function CrewSurface({ tab: opened, task }: { tab: CrewTab; task?: string
     window.history.replaceState(window.history.state, "", routeHref({ name: "crew", tab: next }));
   };
   const id = useId();
+  useEffect(() => {
+    setTab(opened);
+    setLocatedTask(task);
+  }, [opened, task]);
   // A map node asked for its Board card: the Board tab opens (a click on its own link, never a load).
   const wantsBoard = useBoardFocus((state) => state.task !== null);
   useEffect(() => {
     if (wantsBoard && task === undefined) select("board");
     // `select` is rebuilt every render and only sets this screen's own tab.
   }, [wantsBoard, task]);
+  // A Review queue item asked for its background run: switch to the Background tab even if CrewSurface stayed mounted.
+  const wantsRun = useRunFocus((state) => state.id !== null);
+  useEffect(() => {
+    if (wantsRun) select("background");
+  }, [wantsRun]);
   if (!on) return null;
   return (
     <div className="ap-surface">
