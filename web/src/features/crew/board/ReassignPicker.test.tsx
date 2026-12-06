@@ -114,4 +114,36 @@ describe("the writer picker", () => {
     expect(within(dialog).getByText(`Reviewer only. ${long}.`)).toBeVisible();
     expect(within(dialog).getByText("An engine with a very long display name")).toBeVisible();
   });
+
+  it("moves unstartable engines into Not offered with status pills and reasons, and keeps engines without cached status offered", () => {
+    useWorkspace.setState({
+      engines: {
+        data: [
+          row("claude", "Claude Code"),
+          row("codex", "Codex", { auth: "logged_out", sign_in_command: "codex login" }),
+          row("opencode", "OpenCode", { start_issue: { kind: "failed", message: "Timed out starting.", at: "2026-11-07T14:00:00Z" } }),
+          row("amp", "Amp", { compatibility: { status: "broken", message: "Version 0.1 is incompatible." } }),
+          row("missing", "Missing", { installed: false, problem: "Binary missing." }),
+        ],
+        error: null,
+        loading: false,
+      },
+    });
+    const { dialog } = open({ engines: ["claude", "uncached", "codex", "opencode", "amp", "missing"] });
+    const can = within(within(dialog).getByRole("list", { name: "Can take this brief" }));
+    expect(can.getAllByRole("radio").map((radio) => (radio as HTMLInputElement).value)).toEqual(["claude", "uncached"]);
+    expect(can.getByText("Ready")).toBeVisible();
+
+    const off = within(within(dialog).getByRole("list", { name: "Not offered" }));
+    expect(off.getAllByRole("radio").map((radio) => (radio as HTMLInputElement).value)).toEqual(["codex", "opencode", "amp", "missing"]);
+    for (const radio of off.getAllByRole("radio")) expect(radio).toBeDisabled();
+    expect(off.getByText("Needs sign-in")).toBeVisible();
+    expect(off.getByText("Not signed in. Run codex login, then try again.")).toBeVisible();
+    expect(off.getByText("Start failed")).toBeVisible();
+    expect(off.getByText("Timed out starting.")).toBeVisible();
+    expect(off.getByText("Can’t start")).toBeVisible();
+    expect(off.getByText("Version 0.1 is incompatible.")).toBeVisible();
+    expect(off.getByText("Not found")).toBeVisible();
+    expect(off.getByText("Binary missing.")).toBeVisible();
+  });
 });

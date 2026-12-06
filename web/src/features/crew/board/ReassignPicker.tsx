@@ -1,5 +1,6 @@
 import { Check } from "lucide-react";
 import { useId, useMemo, useState, type KeyboardEvent } from "react";
+import type { EngineStatus } from "../../../generated/EngineStatus";
 import { useWorkspace } from "../../../product/state/workspace";
 import { Button } from "../../../ui/controls";
 import { Dialog } from "../../../ui/Dialog";
@@ -11,16 +12,74 @@ const NOT_OFFERED = "Not offered: a brief that writes needs an engine Orbyn can 
 
 const sentence = (text: string) => (/[.!?]$/.test(text) ? text : `${text}.`);
 
+type PillTone = "ok" | "warn" | "plain";
+
 interface Row {
   id: string;
   name: string;
   offered: boolean;
-  /** The service's reason (`crew_role_reason`) for an engine limited to review, else Crew's own words. */
+  statusLabel: string | null;
+  statusTone: PillTone;
+  /** The service's reason (`crew_role_reason` or engine start/auth reason) for an engine not offered, else null. */
   why: string | null;
 }
 
+function statusInfo(status: EngineStatus | undefined): {
+  offered: boolean;
+  label: string | null;
+  tone: PillTone;
+  why: string | null;
+} {
+  if (!status) {
+    return { offered: true, label: null, tone: "plain", why: null };
+  }
+  if (!status.installed) {
+    return {
+      offered: false,
+      label: "Not found",
+      tone: "plain",
+      why: displayText(status.problem) ?? "Not installed on this computer.",
+    };
+  }
+  if (status.start_issue?.kind === "failed") {
+    return {
+      offered: false,
+      label: "Start failed",
+      tone: "warn",
+      why: displayText(status.start_issue.message) ?? "Last start failed.",
+    };
+  }
+  if (status.auth === "logged_out" || status.start_issue?.kind === "signed_out") {
+    const issue = status.start_issue?.kind === "signed_out" ? displayText(status.start_issue.message) : null;
+    const command = status.sign_in_command ? displayText(status.sign_in_command) : null;
+    return {
+      offered: false,
+      label: "Needs sign-in",
+      tone: "warn",
+      why: issue ?? (command ? `Not signed in. Run ${command}, then try again.` : "Not signed in. Sign in with its own app, then try again."),
+    };
+  }
+  if (status.compatibility?.status === "broken") {
+    return {
+      offered: false,
+      label: "Can’t start",
+      tone: "warn",
+      why: displayText(status.compatibility.message) ?? displayText(status.problem) ?? "This version cannot start.",
+    };
+  }
+  if (status.crew_role === "reviewer_only") {
+    return {
+      offered: false,
+      label: "Reviewer only",
+      tone: "plain",
+      why: `Reviewer only. ${sentence(displayText(status.crew_role_reason) ?? CREW_ROLE_TOOLTIP)}`,
+    };
+  }
+  return { offered: true, label: "Ready", tone: "ok", why: null };
+}
+
 /**
- * The writer picker (frames acp-status-crew-writer-picker, acp-status-crew-writer-picker-narrow): every installed engine, each as one that
+ * The writer picker (frames acp-status-crew-writer-picker, acp-status-crew-writer-picker-narrow): every listed engine, each as one that
  * can take the brief or one that is not offered, with the service's reason. Choosing offers nothing to the service itself: Reassign hands
  * the engine to the caller, which opens the existing confirm. The service still decides (409 for an engine that cannot be gated).
  */
@@ -33,8 +92,15 @@ export function ReassignPicker({ name, current, engines, onPick, onClose }: { na
     () =>
       engines.map((id) => {
         const status = statuses?.find((one) => one.id === id);
-        const limited = status?.crew_role === "reviewer_only";
-        return { id, name: status?.name || id, offered: !limited, why: limited ? displayText(status?.crew_role_reason) ?? CREW_ROLE_TOOLTIP : null };
+        const info = statusInfo(status);
+        return {
+          id,
+          name: status?.name || id,
+          offered: info.offered,
+          statusLabel: info.label,
+          statusTone: info.tone,
+          why: info.why,
+        };
       }),
     [engines, statuses],
   );
@@ -64,13 +130,22 @@ export function ReassignPicker({ name, current, engines, onPick, onClose }: { na
           aria-describedby={row.why ? `${group}-${row.id}` : undefined}
           onChange={() => setChosen(row.id)}
         />
-        <span className="rp-n">
-          <b>{row.name}</b>
-          <small>{row.id}</small>
-          {row.why ? (
-            <small className="rp-why" id={`${group}-${row.id}`}>
-              Reviewer only. {sentence(row.why)}
-            </small>
+        <span className="rv-main">
+          <span className="rp-n">
+            <b>{row.name}</b>
+            <small>{row.id}</small>
+            {row.why ? (
+              <small className="rp-why" id={`${group}-${row.id}`}>
+                {row.why}
+              </small>
+            ) : null}
+          </span>
+          {row.statusLabel ? (
+            <span className="rv-marks">
+              <span className="rv-state" data-tone={row.statusTone}>
+                {row.statusLabel}
+              </span>
+            </span>
           ) : null}
         </span>
         {chosen === row.id ? <Check size={14} aria-hidden /> : null}

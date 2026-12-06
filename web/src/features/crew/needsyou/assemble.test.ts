@@ -464,7 +464,7 @@ describe("no row title or line is a raw id", () => {
     return [
       ...couldNotStopItems(read), ...mergeGateItems(read), ...manualCheckItems(read), ...mergeWaitItems(read, []), ...workerStoppedTwiceItems(read), ...questionItems(read),
       ...tripwireItems(read, [], limits),
-      ...couldNotStartItems([{ id, name: over.name ?? "", kind: "implement", owner: "Lead", state: "needs_person", updated_at: "2026-11-07T14:00:00Z", could_not_start: true, can_cancel: true, can_rerun: false }]),
+      ...couldNotStartItems([{ id, name: over.name ?? "", kind: "implement", owner: "Lead", state: "needs_person", updated_at: "2026-11-07T14:00:00Z", could_not_start: true, can_cancel: true, can_rerun: false, can_reassign: true }]),
     ];
   };
 
