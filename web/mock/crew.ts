@@ -132,17 +132,66 @@ const GUARDS: AutopilotGuards = {
 };
 
 const rate = (merges: number, reverts: number) => ({ merges, reverts, revert_permille: merges ? Math.round((reverts * 1000) / merges) : 0, counts: merges >= 10 });
+const rateRow = (name: string, merges: number, reverts: number, reworked = 0) => ({
+  name,
+  rate: rate(merges, reverts),
+  reworked,
+  rework_permille: merges ? Math.round((reworked * 1000) / merges) : 0,
+});
 
 const trust = (young: boolean): AutopilotTrust =>
   young
-    ? { window_days: 60, min_sample: 10, high_revert_permille: 200, total: rate(5, 0), areas: [], engines: [{ name: "claude-code", rate: rate(3, 0) }, { name: "codex", rate: rate(2, 0) }], autonomy_by_area: false, truncated: false }
+    ? {
+        window_days: 60,
+        min_sample: 10,
+        high_revert_permille: 200,
+        total: rate(5, 0),
+        areas: [],
+        engines: [rateRow("claude-code", 3, 0, 1), rateRow("codex", 2, 0, 0)],
+        reviewer_precision: [
+          { name: "correctness · claude", lane: "correctness", engine: "claude", findings: 5, confirmed: 4, unconfirmed: 1, precision_permille: 800, counts: false },
+        ],
+        solo_baseline: {
+          recorded_merges: 3,
+          min_sample: 10,
+          ready: false,
+          solo_total: { merges: 3, reverts: 0, reworked: 0, median_cycle_secs: null, median_tokens: null, counts: false },
+          rows: [],
+        },
+        autonomy_by_area: false,
+        truncated: false,
+      }
     : {
         window_days: 60,
         min_sample: 10,
         high_revert_permille: 200,
         total: rate(53, 6),
-        engines: [{ name: "claude-code", rate: rate(31, 2) }, { name: "codex", rate: rate(18, 1) }, { name: "opencode", rate: rate(4, 0) }],
-        areas: [{ name: "docs/", rate: rate(31, 0) }, { name: "auth/", rate: rate(14, 2) }, { name: "keys/", rate: rate(11, 3) }],
+        engines: [rateRow("claude-code", 31, 2, 4), rateRow("codex", 18, 1, 2), rateRow("opencode", 4, 0, 1)],
+        areas: [rateRow("docs/", 31, 0, 2), rateRow("auth/", 14, 2, 3), rateRow("keys/", 11, 3, 2)],
+        reviewer_precision: [
+          { name: "security · codex", lane: "security", engine: "codex", findings: 12, confirmed: 9, unconfirmed: 3, precision_permille: 750, counts: true },
+          { name: "correctness · claude", lane: "correctness", engine: "claude", findings: 5, confirmed: 4, unconfirmed: 1, precision_permille: 800, counts: false },
+        ],
+        solo_baseline: {
+          recorded_merges: 12,
+          min_sample: 10,
+          ready: true,
+          solo_total: { merges: 12, reverts: 2, reworked: 3, median_cycle_secs: 1860, median_tokens: 60_000, counts: true },
+          rows: [
+            {
+              task_class: "docs/",
+              crew: { merges: 12, reverts: 0, reworked: 1, median_cycle_secs: 1320, median_tokens: 71_000, counts: true },
+              solo: { merges: 10, reverts: 1, reworked: 2, median_cycle_secs: 1860, median_tokens: 60_000, counts: true },
+              summary: "Crew: fewer reverts, less rework, 9 min faster, 11k tokens more",
+            },
+            {
+              task_class: "auth/",
+              crew: { merges: 14, reverts: 2, reworked: 3, median_cycle_secs: 2460, median_tokens: 143_000, counts: true },
+              solo: { merges: 2, reverts: 1, reworked: 1, median_cycle_secs: null, median_tokens: null, counts: false },
+              summary: "Not enough solo runs to say",
+            },
+          ],
+        },
         autonomy_by_area: false,
         truncated: false,
       };
