@@ -41,7 +41,12 @@ export function ReviewCard({
   const ask = onAnswer ?? onOpen;
   const batch = entry.batchSize ? entry.batchSize : 0;
   return (
-    <article className={classes.filter(Boolean).join(" ")} aria-label={`${entry.tier} risk: ${entry.title}`}>
+    <article
+      className={classes.filter(Boolean).join(" ")}
+      aria-label={`${entry.tier} risk: ${entry.title}`}
+      data-review-task={entry.id}
+      tabIndex={-1}
+    >
       <div className="crew-apq-rt">
         <RiskChip tier={entry.tier} />
       </div>

@@ -39,6 +39,8 @@ describe("routes", () => {
     { name: "settings", section: "crew", crewPage: "coverage" },
     { name: "settings", section: "crew", crewPage: "coverage", repo: "p/app" },
     { name: "settings", section: "crew", crewPage: "coverage", repo: "p/app", from: "capacity" },
+    { name: "settings", section: "crew", crewPage: "coverage", repo: "p/app", area: "web/auth" },
+    { name: "settings", section: "crew", crewPage: "coverage", repo: "p/app", from: "capacity", area: "web/auth" },
     { name: "settings", section: "crew", crewPage: "coverage", from: "escapes" },
     { name: "settings", section: "crew", crewPage: "capacity", repo: "p/app" },
     { name: "crew", tab: "review" },
@@ -130,6 +132,11 @@ describe("routes", () => {
     expect(parseRoute("#/settings/crew/capacity/coverage?from=elsewhere")).toEqual({ name: "settings", section: "crew", crewPage: "coverage" });
     expect(parseRoute("#/settings/crew/capacity/coverage?from=")).toEqual({ name: "settings", section: "crew", crewPage: "coverage" });
     expect(parseRoute("#/settings/crew/escapes?from=capacity")).toEqual({ name: "settings", section: "crew", crewPage: "escapes" });
+    // Area drill-down query param belongs to coverage only and ignores empty values.
+    expect(routeHref({ name: "settings", section: "crew", crewPage: "coverage", repo: "p-app", area: "web/auth" })).toBe("#/settings/crew/capacity/coverage?repo=p-app&area=web%2Fauth");
+    expect(parseRoute("#/settings/crew/capacity/coverage?repo=p-app&area=web%2Fauth")).toEqual({ name: "settings", section: "crew", crewPage: "coverage", repo: "p-app", area: "web/auth" });
+    expect(parseRoute("#/settings/crew/capacity/coverage?area=")).toEqual({ name: "settings", section: "crew", crewPage: "coverage" });
+    expect(parseRoute("#/settings/crew/escapes?area=web%2Fauth")).toEqual({ name: "settings", section: "crew", crewPage: "escapes" });
   });
 
   it("reads a row key from a Settings address, only a plain one, and never on Crew or over a sub-page", () => {

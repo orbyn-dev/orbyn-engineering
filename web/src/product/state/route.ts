@@ -86,6 +86,8 @@ export type Route =
       repo?: string;
       /** With the coverage page: the page whose link opened it, so it can offer the way back. */
       from?: CrewOrigin;
+      /** With the coverage page: one area selected for per-file drill-down (`?area=`). */
+      area?: string;
       /** The escape, backtest run or lesson an `escape`, `report` or `lesson` page names. */
       id?: string;
     }
@@ -125,6 +127,7 @@ const CREW_PAGE_PATH: Record<CrewSettingsPage, string> = {
 };
 const CREW_PAGES_WITH_REPO: readonly CrewSettingsPage[] = ["areas", "thresholds", "capacity", "coverage", "escapes", "possible", "escape-dashboard", "lessons", "lesson", "lesson-add", "skill-proposal"];
 const CREW_PAGES_WITH_ORIGIN: readonly CrewSettingsPage[] = ["coverage"];
+const CREW_PAGES_WITH_AREA: readonly CrewSettingsPage[] = ["coverage"];
 const CREW_PAGES_WITH_ID: readonly CrewSettingsPage[] = ["escape", "report", "lesson", "skill-proposal"];
 
 // Same grammar as Core Flow valid_id. A locator identifies a read, never an action.
@@ -186,6 +189,7 @@ export function routeHref(route: Route): string {
       if (route.selection?.kind === "checkout") params.set("checkout", route.selection.project_id);
       if (route.repo !== undefined && route.crewPage && CREW_PAGES_WITH_REPO.includes(route.crewPage)) params.set("repo", route.repo);
       if (route.from !== undefined && route.crewPage && CREW_PAGES_WITH_ORIGIN.includes(route.crewPage)) params.set("from", route.from);
+      if (route.area !== undefined && route.area !== "" && route.crewPage && CREW_PAGES_WITH_AREA.includes(route.crewPage)) params.set("area", route.area);
       if (route.id !== undefined && route.crewPage && CREW_PAGES_WITH_ID.includes(route.crewPage)) params.set("id", route.id);
       if (route.task !== undefined) params.set("task", route.task);
       if (route.task !== undefined && route.edit) params.set("edit", "1");
@@ -195,15 +199,18 @@ export function routeHref(route: Route): string {
 }
 
 /** The Settings › Crew page an address names, with the project or id it carries; an unknown page is the Crew page itself. */
-function crewPageOf(second: string | undefined, third: string | undefined, params: URLSearchParams): { crewPage?: CrewSettingsPage; repo?: string; from?: CrewOrigin; id?: string } {
+function crewPageOf(second: string | undefined, third: string | undefined, params: URLSearchParams): { crewPage?: CrewSettingsPage; repo?: string; from?: CrewOrigin; area?: string; id?: string } {
   const both = [second, third].filter(Boolean).join("/");
   // A longer address wins; an unknown sub-page is its parent (`areas/xyz` is Autopilot by area).
   const page = CREW_SETTINGS_PAGES.find((entry) => CREW_PAGE_PATH[entry] === both) ?? CREW_SETTINGS_PAGES.find((entry) => CREW_PAGE_PATH[entry] === second);
   if (!page) return {};
   const origin = CREW_ORIGINS.find((entry) => entry === params.get("from"));
+  const rawArea = params.get("area");
+  const area = rawArea !== null && rawArea !== "" ? rawArea : undefined;
   return {
     crewPage: page,
     ...(CREW_PAGES_WITH_ORIGIN.includes(page) && origin ? { from: origin } : {}),
+    ...(CREW_PAGES_WITH_AREA.includes(page) && area !== undefined ? { area } : {}),
     ...(CREW_PAGES_WITH_REPO.includes(page) && params.has("repo") ? { repo: params.get("repo") ?? "" } : {}),
     ...(CREW_PAGES_WITH_ID.includes(page) && params.has("id") ? { id: params.get("id") ?? "" } : {}),
   };

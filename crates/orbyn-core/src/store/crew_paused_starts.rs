@@ -95,12 +95,12 @@ impl Store {
         })
     }
 
-    /// A project's rows, the most recently seen first.
+    /// A project's rows, oldest first seen first (FIFO, deterministic by id).
     pub fn crew_paused_starts(&self, project_id: &str) -> Result<Vec<PausedStartRow>> {
         let reader = self.reader();
         let mut statement = reader.prepare(
             "SELECT id, kind, key, state, waiting, limit_n, first_seen_unix, last_seen_unix, started_unix
-             FROM crew_paused_starts WHERE project_id = ?1 ORDER BY last_seen_unix DESC, id",
+             FROM crew_paused_starts WHERE project_id = ?1 ORDER BY first_seen_unix ASC, id ASC",
         )?;
         let rows = statement.query_map([project_id], |row| {
             Ok((

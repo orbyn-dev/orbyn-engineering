@@ -17,7 +17,10 @@ mod sampling;
 
 pub use backpressure::{StartDecision, start_allowed, waiting_count};
 pub(crate) use batch::{BATCH_SIZE, close_batch, sample_after_merge};
-pub use coverage::{AreaCoverage, CoverageMap, EngineCoverage, MergeProvenance, coverage};
+pub use coverage::{
+    AREA_COVERAGE_FILES_MAX, AreaCoverage, AreaCoverageFiles, AreaFileCoverage, CoverageMap,
+    EngineCoverage, MergeProvenance, area_coverage_files, coverage,
+};
 pub(crate) use hooks::{FIX_WAITING, paused_by_capacity, record_provenance, retry_provenance};
 pub(crate) use provenance::attribute_by_blame;
 pub use provenance::{

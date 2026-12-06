@@ -6,15 +6,34 @@ use std::collections::BTreeMap;
 use orbyn_contracts as wire;
 
 use super::{
-    CapacitySettings, MergeProvenance, PausedKind, Priority, Sampling, StartDecision, coverage,
-    plan_size, start_allowed, waiting_count,
+    CapacitySettings, MergeProvenance, PausedKind, Priority, Sampling, StartDecision,
+    area_coverage_files, coverage, plan_size, start_allowed, waiting_count,
 };
 use crate::app::Core;
-use crate::error::Result;
+use crate::crew::autopilot::valid_id;
+use crate::error::{CoreError, Result};
 use crate::util::unix_now;
 
 /// Rows of the sampling plan shown to a person: batches of 1 to 4, 5 to 8, 9 to 12 and 13 to 16.
 const PLAN_ROWS: u32 = 4;
+const AREA_MAX: usize = 300;
+
+fn valid_area(area: &str) -> Result<()> {
+    let segments: Vec<&str> = area.split('/').collect();
+    let fine = !area.is_empty()
+        && area.len() <= AREA_MAX
+        && !area.chars().any(char::is_control)
+        && !area.contains('\\')
+        && segments.len() <= 2
+        && segments
+            .iter()
+            .all(|s| !s.is_empty() && *s != "." && *s != "..");
+    if fine {
+        Ok(())
+    } else {
+        Err(CoreError::Invalid("that area is not valid".into()))
+    }
+}
 
 fn sampling_wire(sampling: Sampling) -> wire::CapacitySampling {
     match sampling {
@@ -113,13 +132,14 @@ impl Core {
         })
     }
 
-    /// The project's review coverage since `since` (unix seconds, 0 for all). Merge-level review only.
-    pub fn crew_review_coverage(
+    fn load_merges_with_provenance(
         &self,
         project_id: &str,
-        since: i64,
-    ) -> Result<wire::ReviewCoverage> {
-        self.crew_preview_only()?;
+    ) -> Result<(
+        Vec<crate::store::MergeRecord>,
+        Vec<Vec<crate::store::StoredHunk>>,
+        BTreeMap<String, i64>,
+    )> {
         self.store.project(project_id)?;
         let merges = self.store.crew_merges_of_project(project_id)?;
         let mut hunks = Vec::with_capacity(merges.len());
@@ -132,6 +152,17 @@ impl Core {
                 began.insert(merge.repo.clone(), at);
             }
         }
+        Ok((merges, hunks, began))
+    }
+
+    /// The project's review coverage since `since` (unix seconds, 0 for all). Merge-level review only.
+    pub fn crew_review_coverage(
+        &self,
+        project_id: &str,
+        since: i64,
+    ) -> Result<wire::ReviewCoverage> {
+        self.crew_preview_only()?;
+        let (merges, hunks, began) = self.load_merges_with_provenance(project_id)?;
         let items: Vec<_> = merges
             .iter()
             .zip(&hunks)
@@ -169,6 +200,51 @@ impl Core {
                     reviewed_lines: e.reviewed_lines,
                 })
                 .collect(),
+        })
+    }
+
+    /// Per-file review coverage inside one `area` since `since` (unix seconds, 0 for all).
+    pub fn crew_capacity_coverage_area(
+        &self,
+        project_id: &str,
+        area: &str,
+        since: i64,
+    ) -> Result<wire::AreaCoverageDetail> {
+        self.crew_preview_only()?;
+        valid_id(project_id)?;
+        valid_area(area)?;
+        if since < 0 {
+            return Err(CoreError::Invalid("since is unix seconds".into()));
+        }
+        let (merges, hunks, began) = self.load_merges_with_provenance(project_id)?;
+        let items: Vec<_> = merges
+            .iter()
+            .zip(&hunks)
+            .map(|(merge, hunks)| MergeProvenance { merge, hunks })
+            .collect();
+        let detail = area_coverage_files(&items, &began, area, since);
+        Ok(wire::AreaCoverageDetail {
+            project_id: project_id.to_owned(),
+            area: area.to_owned(),
+            since_unix: since,
+            merges: detail.merges,
+            agent_lines: detail.agent_lines,
+            reviewed_lines: detail.reviewed_lines,
+            in_queue_lines: detail.in_queue_lines,
+            not_measured_merges: detail.not_measured_merges,
+            files: detail
+                .files
+                .into_iter()
+                .map(|f| wire::AreaFileCoverage {
+                    path: f.path,
+                    merges: f.merges,
+                    agent_lines: f.agent_lines,
+                    reviewed_lines: f.reviewed_lines,
+                    in_queue_lines: f.in_queue_lines,
+                    not_in_queue_lines: f.not_in_queue_lines,
+                })
+                .collect(),
+            truncated: detail.truncated,
         })
     }
 

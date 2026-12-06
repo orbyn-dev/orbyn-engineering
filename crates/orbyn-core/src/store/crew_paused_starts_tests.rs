@@ -53,7 +53,37 @@ fn a_repeat_of_one_trigger_updates_its_row_and_a_new_trigger_adds_one() {
         ),
         (12, 100, 200, false)
     );
-    assert_eq!(rows[0].kind, PausedKind::ReviewFix, "newest sighting first");
+    assert_eq!(
+        rows[0].kind,
+        PausedKind::ReviewFix,
+        "oldest first seen first"
+    );
+}
+
+#[test]
+fn rows_are_returned_in_deterministic_fifo_order() {
+    let (_dir, store, p) = open();
+    store
+        .record_paused_start(&p, PausedKind::CommentFix, "second", 9, 8, 200)
+        .unwrap();
+    store
+        .record_paused_start(&p, PausedKind::ReviewFix, "first", 9, 8, 100)
+        .unwrap();
+    store
+        .record_paused_start(&p, PausedKind::EscapeCheck, "third", 9, 8, 200)
+        .unwrap();
+    // Updating the oldest row's last_seen_unix keeps its earlier first_seen_unix and FIFO spot.
+    store
+        .record_paused_start(&p, PausedKind::ReviewFix, "first", 10, 8, 300)
+        .unwrap();
+    let rows = store.crew_paused_starts(&p).unwrap();
+    assert_eq!(rows[0].key, "first");
+    assert_eq!(rows[0].first_seen_unix, 100);
+    assert_eq!(rows[0].last_seen_unix, 300);
+    // Ties on first_seen_unix break deterministically by id ASC.
+    assert_eq!(rows[1].first_seen_unix, 200);
+    assert_eq!(rows[2].first_seen_unix, 200);
+    assert!(rows[1].id < rows[2].id);
 }
 
 #[test]

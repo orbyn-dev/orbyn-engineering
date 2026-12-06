@@ -3,12 +3,16 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../mock/api";
 import { MOCK_CREW, MOCK_CREW_TWO } from "../../../../mock/flow";
+import type { Project } from "../../../api/types";
 import { useConnection } from "../../../product/state/connection";
+import { useWorkspace } from "../../../product/state/workspace";
 import { installMockFetch } from "../../../test-support";
 import { useWrites } from "../writes/store";
 import { BoardView } from "./BoardView";
 import { useBoardFocus } from "./focus";
 import { useBoard } from "./useBoard";
+
+const project = { id: "p-app", name: "orbyn-engineering-app", path: "/fixture/app", trusted: true, is_git: true, managed: false, scratch: false, created_at: "2026-11-01T00:00:00Z" } as Project;
 
 let mock: MockApi;
 beforeEach(() => {
@@ -17,8 +21,10 @@ beforeEach(() => {
   vi.setSystemTime(new Date("2026-11-07T15:00:00Z"));
   mock = installMockFetch();
   useConnection.setState({ remote: false });
+  useWorkspace.setState({ projects: { data: null, loading: false, error: null } });
   useWrites.setState({ ops: {} });
   window.location.hash = "";
+  window.localStorage.clear();
 });
 
 afterEach(() => vi.useRealTimers());
@@ -245,6 +251,46 @@ describe("the Taskboard on the board route", () => {
     expect(within(menu).getByRole("menuitem", { name: /Answer a worker’s question/ })).toBeDisabled();
     expect(within(menu).getByRole("menuitem", { name: /Cancel/ })).toBeEnabled();
     expect(within(menu).queryByRole("menuitem", { name: /Re-run checks/ })).toBeNull();
+  });
+  it("surfaces the over banner and FIFO held items in Queued, and opens a read-only detail dialog", async () => {
+    useWorkspace.setState({ projects: { data: [project], loading: false, error: null } });
+    const user = await open("crew-capacity-over");
+    const banner = await screen.findByRole("status");
+    expect(banner).toHaveTextContent("New low-priority starts are paused: your review queue is over its limit.");
+    expect(within(banner).getByRole("button", { name: "Open the Review queue" })).toBeEnabled();
+
+    const queued = column(/^Queued/);
+    expect(queued).toHaveAttribute("aria-label", "Queued, 3");
+    const heldCards = [...queued.querySelectorAll<HTMLElement>("[data-held]")];
+    expect(heldCards).toHaveLength(2);
+    expect(heldCards[0]).toHaveTextContent("Waiting for capacity");
+    expect(heldCards[0]).toHaveTextContent("#1");
+    expect(heldCards[0]).toHaveTextContent("Comment fix");
+    expect(heldCards[0]).toHaveTextContent(/Paused since \d{2}:\d{2} · review queue over its limit/);
+    expect(heldCards[1]).toHaveTextContent("#2");
+    expect(heldCards[1]).toHaveTextContent("Escape check");
+    expect(within(heldCards[0]!).queryByRole("button", { name: /Start/i })).toBeNull();
+
+    await user.click(within(heldCards[0]!).getByRole("button", { name: "Open" }));
+    const dialog = await screen.findByRole("dialog", { name: "Waiting for capacity" });
+    expect(dialog).toHaveTextContent("Comment fix");
+    expect(dialog).toHaveTextContent("#1 (FIFO)");
+    expect(dialog).toHaveTextContent("9 waiting · limit 8");
+    expect(within(dialog).queryByRole("button", { name: /Start/i })).toBeNull();
+    expect(within(dialog).getByRole("button", { name: "Open the Review queue" })).toBeEnabled();
+    await user.click(within(dialog).getByRole("button", { name: "Change the limit" }));
+    expect(window.location.hash).toBe("#/settings/crew/capacity");
+    expect(writes()).toHaveLength(0);
+  });
+
+  it("mounts the resumed banner on the Board with Open the Review queue", async () => {
+    useWorkspace.setState({ projects: { data: [project], loading: false, error: null } });
+    const user = await open("crew-capacity-resumed");
+    const banner = await screen.findByRole("status");
+    expect(banner).toHaveTextContent("New low-priority starts have resumed.");
+    await user.click(within(banner).getByRole("button", { name: "Open the Review queue" }));
+    expect(window.location.hash).toBe("#/crew/review");
+    expect(writes()).toHaveLength(0);
   });
 });
 

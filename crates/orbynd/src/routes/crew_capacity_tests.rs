@@ -101,9 +101,10 @@ impl Served {
     }
 }
 
-const READS: [&str; 2] = [
+const READS: [&str; 3] = [
     "/api/crew/capacity?project=p",
     "/api/crew/capacity/coverage?project=p",
+    "/api/crew/capacity/coverage/area?project=p&area=a",
 ];
 
 #[tokio::test]
@@ -207,8 +208,16 @@ async fn the_state_read_lists_the_held_starts_and_stays_a_read() {
         (
             &held[0]["kind"],
             &held[0]["state"],
-            &held[0]["waiting"],
             &held[0]["started_unix"]
+        ),
+        (&json!("review_fix"), &json!("started"), &json!(150))
+    );
+    assert_eq!(
+        (
+            &held[1]["kind"],
+            &held[1]["state"],
+            &held[1]["waiting"],
+            &held[1]["started_unix"]
         ),
         (
             &json!("comment_fix"),
@@ -217,18 +226,37 @@ async fn the_state_read_lists_the_held_starts_and_stays_a_read() {
             &Value::Null
         )
     );
-    assert_eq!(
-        (
-            &held[1]["kind"],
-            &held[1]["state"],
-            &held[1]["started_unix"]
-        ),
-        (&json!("review_fix"), &json!("started"), &json!(150))
-    );
     assert!(
         held.iter()
             .all(|h| h.get("text").is_none() && h.get("prompt").is_none())
     );
+}
+
+#[tokio::test]
+async fn the_area_coverage_read_returns_files_and_validates_query() {
+    let app = serve("area-cover", true, false).await;
+    let project = fixtures::add_project(&app.core, app.dir.join("project").to_str().unwrap());
+    let (status, body) = app
+        .call(
+            "GET",
+            &format!("/api/crew/capacity/coverage/area?project={project}&area=web/auth"),
+            None,
+            true,
+        )
+        .await;
+    assert_eq!(
+        (status, &body["area"], &body["files"]),
+        (200, &json!("web/auth"), &json!([]))
+    );
+    let (bad_status, _) = app
+        .call(
+            "GET",
+            &format!("/api/crew/capacity/coverage/area?project={project}&area=../secret"),
+            None,
+            true,
+        )
+        .await;
+    assert_eq!(bad_status, 400);
 }
 
 /// The two capacity writes are `Person` routes: an engine holding only the service token is refused by the person layer,
@@ -241,6 +269,7 @@ async fn the_capacity_writes_need_the_person_key_and_store_nothing_without_it() 
     }
     assert!(!changes_crew_state("/api/crew/capacity"));
     assert!(!changes_crew_state("/api/crew/capacity/coverage"));
+    assert!(!changes_crew_state("/api/crew/capacity/coverage/area"));
 
     // No development override: this launch's person key is the only way in, as in the build a person uses.
     let app = serve_with(

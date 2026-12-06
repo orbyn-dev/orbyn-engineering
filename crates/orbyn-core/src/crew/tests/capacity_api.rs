@@ -225,6 +225,87 @@ async fn with_the_preview_flag_off_every_capacity_call_is_not_found() {
     let p = project(&w);
     assert!(w.core.crew_capacity_state(&p).is_err());
     assert!(w.core.crew_review_coverage(&p, 0).is_err());
+    assert!(w.core.crew_capacity_coverage_area(&p, "src/w0", 0).is_err());
+}
+
+#[tokio::test]
+async fn area_coverage_validates_inputs_and_returns_per_file_breakdown() {
+    use crate::crew::capacity::{Author, AuthoredHunk, Hunk};
+    let w = quiet().await;
+    let p = project(&w);
+    for bad_area in [
+        "",
+        "../escape",
+        "a\0b",
+        "a/b/c",
+        "/leading",
+        "trailing/",
+        "a\\b",
+    ] {
+        assert!(
+            w.core.crew_capacity_coverage_area(&p, bad_area, 0).is_err(),
+            "{bad_area:?}"
+        );
+    }
+    assert!(
+        w.core
+            .crew_capacity_coverage_area(&p, "src/w0", -1)
+            .is_err()
+    );
+    assert!(
+        w.core
+            .crew_capacity_coverage_area("missing", "src/w0", 0)
+            .is_err()
+    );
+
+    waiting(&w, 1).await;
+    let mut merge = w.core.store.crew_merges_of_project(&p).unwrap().remove(0);
+    merge.areas = vec!["src/w0".into()];
+    w.core
+        .store
+        .record_crew_hunks(
+            merge.id,
+            &merge.repo,
+            10,
+            &[
+                AuthoredHunk {
+                    hunk: Hunk {
+                        path: "src/w0/a.rs".into(),
+                        start: 1,
+                        len: 12,
+                    },
+                    author: Author::Agent {
+                        engine: "claude".into(),
+                        model: Some("sonnet".into()),
+                    },
+                },
+                AuthoredHunk {
+                    hunk: Hunk {
+                        path: "src/w0/b.rs".into(),
+                        start: 1,
+                        len: 4,
+                    },
+                    author: Author::Person,
+                },
+            ],
+        )
+        .unwrap();
+    w.core
+        .store
+        .set_crew_hunks_note_ref(merge.id, "refs/notes/orbyn-agent-trace")
+        .unwrap();
+
+    let detail = w.core.crew_capacity_coverage_area(&p, "src/w0", 0).unwrap();
+    assert_eq!(detail.project_id, p);
+    assert_eq!(detail.area, "src/w0");
+    assert_eq!(
+        (detail.merges, detail.agent_lines, detail.in_queue_lines),
+        (1, 12, 12)
+    );
+    assert_eq!(detail.files.len(), 1);
+    assert_eq!(detail.files[0].path, "src/w0/a.rs");
+    assert_eq!(detail.files[0].in_queue_lines, 12);
+    assert!(!detail.truncated);
 }
 
 #[tokio::test]

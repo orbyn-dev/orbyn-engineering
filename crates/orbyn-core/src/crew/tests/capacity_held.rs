@@ -392,3 +392,60 @@ async fn a_crew_started_launch_without_a_trigger_is_unknown_and_never_a_comment_
     let row = one(&rows, "refused start row");
     assert_eq!(row.kind, PausedKind::Unknown, "never a comment fix");
 }
+
+#[tokio::test]
+async fn held_starts_stay_fifo_and_resume_with_capacity_mark_started_once_waiting_is_at_limit() {
+    let w = quiet().await;
+    let p = project(&w);
+    waiting(&w, 3).await;
+    save(&w, 2, true);
+
+    // Pause two distinct triggers at explicit increasing timestamps; retrying the older trigger must keep FIFO position.
+    w.core
+        .store
+        .record_paused_start(&p, PausedKind::CommentFix, "old-1", 3, 2, 1_800_000_100)
+        .unwrap();
+    w.core
+        .store
+        .record_paused_start(&p, PausedKind::EscapeCheck, "new-2", 3, 2, 1_800_000_200)
+        .unwrap();
+    w.core
+        .store
+        .record_paused_start(&p, PausedKind::CommentFix, "old-1", 4, 2, 1_800_000_300)
+        .unwrap();
+
+    let over = w.core.crew_capacity_state(&p).unwrap();
+    assert!(over.paused.is_some());
+    let keys: Vec<_> = over.held.iter().map(|h| h.key.as_str()).collect();
+    assert_eq!(keys, ["old-1", "new-2"]);
+    assert!(
+        over.held
+            .iter()
+            .all(|h| h.state == wire::HeldStartState::Held)
+    );
+
+    // Once waiting <= limit, the held triggers start, mark their task Low+crew_started, and mark held -> started.
+    capacity_frees(&w);
+    let first = launch_at(
+        &w,
+        "src/clean/**",
+        true,
+        trig(PausedKind::CommentFix, "old-1"),
+        1_800_000_400,
+    )
+    .await
+    .unwrap();
+    let first_task = first["task"].as_str().unwrap();
+    assert_eq!(
+        w.core.store.crew_task_capacity(first_task).unwrap(),
+        (crate::crew::capacity::Priority::Low, true)
+    );
+
+    let resumed = w.core.crew_capacity_state(&p).unwrap();
+    assert_eq!(resumed.paused, None);
+    assert_eq!(resumed.held[0].key, "old-1");
+    assert_eq!(resumed.held[0].state, wire::HeldStartState::Started);
+    assert!(resumed.held[0].started_unix.is_some());
+    assert_eq!(resumed.held[1].key, "new-2");
+    assert_eq!(resumed.held[1].state, wire::HeldStartState::Held);
+}

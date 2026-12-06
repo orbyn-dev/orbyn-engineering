@@ -29,6 +29,7 @@ export function CrewSettingsSection() {
   const repo = route.name === "settings" ? route.repo : undefined;
   const id = route.name === "settings" ? route.id : undefined;
   const from = route.name === "settings" ? route.from : undefined;
+  const area = route.name === "settings" ? route.area : undefined;
   return (
     <>
       <div className="ap-stack">
@@ -39,7 +40,7 @@ export function CrewSettingsSection() {
         ) : page === "capacity" ? (
           <LiveCapacity view="settings" initial={repo} />
         ) : page === "coverage" ? (
-          <LiveCapacity view="coverage" initial={repo} from={from} />
+          <LiveCapacity view="coverage" initial={repo} from={from} area={area} />
         ) : page === "escapes" ? (
           <LiveEscapes view="log" initial={repo} />
         ) : page === "possible" ? (

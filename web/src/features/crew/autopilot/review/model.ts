@@ -42,6 +42,8 @@ export interface QueueEntry {
   mergeCommit?: string;
   tier: Tier;
   title: string;
+  /** When the merge landed (unix seconds). Present on live entries so the oldest waiting merge can be focused. */
+  mergedUnix?: number;
   /** Who merged it, when, with what, and where. Display text. */
   meta: string;
   /** Neutral marker when the merge came from a demoted or promoted area. */

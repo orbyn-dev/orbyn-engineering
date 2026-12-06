@@ -388,3 +388,56 @@ describe("the facts box in a narrow page", () => {
     expect(SHARED).toMatch(/\.cx-cwsheet\{[^}]*container-type:inline-size/);
   });
 });
+
+describe("capacity-coverage and capacity-coverage-area narrow layout", () => {
+  it.each([320, 520, 640])("keeps inline column labels on By-area and per-area file tables at %i px", async (width) => {
+    setViewportWidth(width);
+    mock.reset("crew-capacity");
+    const { container, unmount } = render(<LiveCapacity view="coverage" />);
+    expect(await screen.findByText("By area")).toBeVisible();
+    const byAreaTable = container.querySelector(".cx-cov-table")!;
+    const areaLabels = [...byAreaTable.querySelectorAll(".cx-cov-narrow")].map((el) => el.textContent);
+    expect(areaLabels).toContain("Agent or unconfirmed lines");
+    expect(areaLabels).toContain("Reviewed");
+    expect(areaLabels).toContain("In your queue");
+    expect(areaLabels).toContain("Not in a queue");
+    expect(areaLabels).toContain("No person has read");
+    expectNoInlineWidthPast(container, width);
+    unmount();
+
+    const files = render(<LiveCapacity view="coverage" area="web/auth" />);
+    expect(await screen.findByText("web/auth/redirect.ts")).toBeVisible();
+    const fileTable = files.container.querySelector(".cx-cov-table")!;
+    const fileLabels = [...fileTable.querySelectorAll(".cx-cov-narrow")].map((el) => el.textContent);
+    expect(fileLabels).toContain("Agent-written lines");
+    expect(fileLabels).toContain("Reviewed");
+    expect(fileLabels).toContain("In your queue");
+    expect(fileLabels).toContain("Not in a queue");
+    expectNoInlineWidthPast(files.container, width);
+  });
+
+  it("declares @container and @media (max-width: 639px) stacking rules in capacity-live.css", () => {
+    const css = stylesheet("src/features/crew/capacity/live/capacity-live.css");
+    const containerRule = narrowBlock(css, "@container (max-width: 639px)", ".cx-cov-table");
+    expect(containerRule).toMatch(/grid-template-columns:\s*minmax\(0,\s*1fr\)\s*!important/);
+    expect(containerRule).toMatch(/\.cx-cov-narrow\s*\{\s*display:\s*block;/);
+    const mediaRule = narrowBlock(css, "@media (max-width: 639px)", ".cx-cov-table");
+    expect(mediaRule).toMatch(/grid-template-columns:\s*minmax\(0,\s*1fr\)\s*!important/);
+    expect(mediaRule).toMatch(/\.cx-cov-narrow\s*\{\s*display:\s*block;/);
+    expect(css).toMatch(/\.cx-t14pg \.cx-flcr\s*\{[^}]*flex-wrap:\s*wrap;/s);
+    expect(css).toMatch(/\.cx-t14pg \.cx-flcr b\s*\{[^}]*min-width:\s*0;[^}]*overflow-wrap:\s*anywhere;/s);
+  });
+});
+
+describe("capacity-paused-board narrow layout", () => {
+  it.each([320, 520, 640])("keeps the capacity banner and held items readable at %i px", async (width) => {
+    measuredWidth(width);
+    setViewportWidth(width);
+    mock.reset("crew-capacity-over");
+    const { container } = render(<BoardView />);
+    expect(await screen.findByText("New low-priority starts are paused: your review queue is over its limit.")).toBeVisible();
+    expect(screen.getByRole("region", { name: "Queued, 3" })).toBeVisible();
+    expect(screen.getAllByText("Waiting for capacity")).toHaveLength(2);
+    expectNoInlineWidthPast(container, width);
+  });
+});
