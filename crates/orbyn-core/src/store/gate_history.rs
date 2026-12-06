@@ -19,11 +19,9 @@ use crate::util::parse_time;
 const WINDOW_SECS: i64 = 7 * 86_400;
 const EVIDENCE_CHUNK: usize = 500;
 
-/// One row of gate history paired with the Crew task identity needed for redaction and H1 withholding.
+/// One row of gate history paired with the Crew id needed for redaction and H1 withholding.
 pub(crate) struct StoredGateHistoryItem {
     pub crew_id: String,
-    pub task_id: String,
-    pub task_state: String,
     pub entry: GateHistoryEntry,
 }
 
@@ -39,7 +37,6 @@ struct RawGateRow {
     rowid: i64,
     task_id: String,
     crew_id: String,
-    task_state: String,
     gate_body: String,
     task_created_at: String,
     task_updated_at: String,
@@ -57,7 +54,6 @@ struct RawErrorTaskRow {
     rowid: i64,
     task_id: String,
     crew_id: String,
-    task_state: String,
     task_created_at: String,
     task_updated_at: String,
     brief_body: Option<String>,
@@ -72,9 +68,7 @@ struct RawErrorTaskRow {
 
 struct ParsedGate {
     rowid: i64,
-    task_id: String,
     crew_id: String,
-    task_state: String,
     gate: Gate,
     created_at_unix: i64,
     title: String,
@@ -86,7 +80,6 @@ struct ParsedErrorTask {
     rowid: i64,
     task_id: String,
     crew_id: String,
-    task_state: String,
     fallback_unix: Option<i64>,
     title: String,
     branch: String,
@@ -110,7 +103,7 @@ impl Store {
         })
     }
 
-    /// Review gate history with per-entry `(crew_id, task_id, task_state)` metadata for Core scrubbing.
+    /// Review gate history with per-entry `crew_id` metadata for Core scrubbing.
     pub(crate) fn gate_history_records(
         &self,
         now_unix: i64,
@@ -155,12 +148,10 @@ impl Store {
                 row.worker_thread_id.as_deref(),
                 row.lead_thread_id.as_deref(),
             );
-            task_ids.insert(row.task_id.clone());
+            task_ids.insert(row.task_id);
             parsed_gates.push(ParsedGate {
                 rowid: row.rowid,
-                task_id: row.task_id,
                 crew_id: row.crew_id,
-                task_state: row.task_state,
                 gate,
                 created_at_unix,
                 title,
@@ -194,7 +185,6 @@ impl Store {
                 rowid: row.rowid,
                 task_id: row.task_id,
                 crew_id: row.crew_id,
-                task_state: row.task_state,
                 fallback_unix,
                 title,
                 branch,
@@ -216,8 +206,6 @@ impl Store {
                 order: (gate.created_at_unix, 1, gate.rowid),
                 item: StoredGateHistoryItem {
                     crew_id: gate.crew_id,
-                    task_id: gate.task_id,
-                    task_state: gate.task_state,
                     entry: GateHistoryEntry {
                         id,
                         title: gate.title,
@@ -245,8 +233,6 @@ impl Store {
                 order: (created_at_unix, 0, err_task.rowid),
                 item: StoredGateHistoryItem {
                     crew_id: err_task.crew_id,
-                    task_id: err_task.task_id.clone(),
-                    task_state: err_task.task_state,
                     entry: GateHistoryEntry {
                         id: format!("error:{}", err_task.task_id),
                         title: err_task.title,
@@ -320,7 +306,6 @@ fn load_gate_rows(conn: &Connection) -> Result<Vec<RawGateRow>> {
             g.rowid,
             g.task_id,
             t.crew_id,
-            t.state,
             g.body,
             t.created_at,
             t.updated_at,
@@ -348,18 +333,17 @@ fn load_gate_rows(conn: &Connection) -> Result<Vec<RawGateRow>> {
                 rowid: row.get(0)?,
                 task_id: row.get(1)?,
                 crew_id: row.get(2)?,
-                task_state: row.get(3)?,
-                gate_body: row.get(4)?,
-                task_created_at: row.get(5)?,
-                task_updated_at: row.get(6)?,
-                brief_body: row.get(7)?,
-                worker_thread_id: row.get(8)?,
-                lead_thread_id: row.get(9)?,
-                wt_title: row.get(10)?,
-                wt_branch: row.get(11)?,
-                lt_title: row.get(12)?,
-                lt_branch: row.get(13)?,
-                mq_branch: row.get(14)?,
+                gate_body: row.get(3)?,
+                task_created_at: row.get(4)?,
+                task_updated_at: row.get(5)?,
+                brief_body: row.get(6)?,
+                worker_thread_id: row.get(7)?,
+                lead_thread_id: row.get(8)?,
+                wt_title: row.get(9)?,
+                wt_branch: row.get(10)?,
+                lt_title: row.get(11)?,
+                lt_branch: row.get(12)?,
+                mq_branch: row.get(13)?,
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -372,7 +356,6 @@ fn load_error_task_rows(conn: &Connection) -> Result<Vec<RawErrorTaskRow>> {
             t.rowid,
             t.id,
             t.crew_id,
-            t.state,
             t.created_at,
             t.updated_at,
             b.body,
@@ -408,17 +391,16 @@ fn load_error_task_rows(conn: &Connection) -> Result<Vec<RawErrorTaskRow>> {
                 rowid: row.get(0)?,
                 task_id: row.get(1)?,
                 crew_id: row.get(2)?,
-                task_state: row.get(3)?,
-                task_created_at: row.get(4)?,
-                task_updated_at: row.get(5)?,
-                brief_body: row.get(6)?,
-                worker_thread_id: row.get(7)?,
-                lead_thread_id: row.get(8)?,
-                wt_title: row.get(9)?,
-                wt_branch: row.get(10)?,
-                lt_title: row.get(11)?,
-                lt_branch: row.get(12)?,
-                mq_branch: row.get(13)?,
+                task_created_at: row.get(3)?,
+                task_updated_at: row.get(4)?,
+                brief_body: row.get(5)?,
+                worker_thread_id: row.get(6)?,
+                lead_thread_id: row.get(7)?,
+                wt_title: row.get(8)?,
+                wt_branch: row.get(9)?,
+                lt_title: row.get(10)?,
+                lt_branch: row.get(11)?,
+                mq_branch: row.get(12)?,
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -1014,8 +996,7 @@ mod tests {
 
         let records = store.gate_history_records(now_unix, 100).unwrap();
         assert_eq!(records.items[0].crew_id, "crew-01");
-        assert_eq!(records.items[0].task_id, t_blocked);
-        assert_eq!(records.items[0].task_state, "briefed");
+        assert_eq!(records.items[0].entry.id, g_blocked.id.as_str());
     }
 
     #[test]
