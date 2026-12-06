@@ -35,6 +35,10 @@ head?: string | null,
  */
 head_absent?: string | null, 
 /**
+ * Whether the task and its build are in a final state (`passed`, `stopped`, or `cancelled`); check text is only present once true.
+ */
+finished: boolean, 
+/**
  * A list was cut at its cap.
  */
 truncated: boolean, };

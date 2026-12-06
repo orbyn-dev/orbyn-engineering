@@ -63,6 +63,51 @@ it("asks before removing, and says why a removal is refused while a thread runs"
   expect(wireWrites()).toEqual([{ method: "DELETE", path: "/api/acp/registry/gemini" }]);
 });
 
+it("install-registry: lists binary, npx, and uvx registry agents, installs only the row's method, and refuses removal while a thread runs", async () => {
+  const user = userEvent.setup();
+  useUi.setState({ toasts: [] });
+  render(<AcpRegistryView onBack={() => undefined} />);
+  expect(screen.getByRole("button", { name: "Providers" })).toBeVisible();
+  expect(screen.getByRole("heading", { name: "ACP registry" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Refresh" })).toBeVisible();
+  expect(screen.getByRole("textbox", { name: "Search the registry" })).toHaveAttribute("placeholder", "Search the registry");
+
+  const table = await screen.findByRole("table", { name: "ACP registry" });
+  const rowOf = (name: string) => within(table).getByText(name, { selector: ".name" }).closest("[role=row]") as HTMLElement;
+
+  const kimi = rowOf("Kimi Code");
+  expect(within(kimi).getByText("K", { selector: ".set-mark" })).toBeVisible();
+  expect(within(kimi).getByText("Checksummed binary")).toBeVisible();
+  expect(within(kimi).getByText("Binary", { selector: ".set-pill" })).toBeVisible();
+  expect(within(kimi).getByRole("button", { name: "Install Kimi Code" })).toBeVisible();
+
+  const vibe = rowOf("Mistral Vibe");
+  expect(within(vibe).getByText("M", { selector: ".set-mark" })).toBeVisible();
+  expect(within(vibe).getByText("Runs with uvx · downloads when you start it")).toBeVisible();
+  expect(within(vibe).getByText("uvx", { selector: ".set-pill" })).toBeVisible();
+
+  const opencode = rowOf("OpenCode");
+  expect(within(opencode).getByText("Runs with npx · downloads when you start it")).toBeVisible();
+  expect(within(opencode).getByText("npx", { selector: ".set-pill" })).toBeVisible();
+  expect(within(opencode).getByRole("button", { name: "Install OpenCode" })).toBeVisible();
+
+  const gemini = rowOf("Gemini CLI");
+  expect(within(gemini).getByText("Installed · 0.9.2")).toBeVisible();
+  expect(within(gemini).getByText("Installed", { selector: ".set-pill" })).toBeVisible();
+  expect(within(gemini).getByRole("button", { name: "Remove Gemini CLI" })).toBeVisible();
+
+  await user.click(within(vibe).getByRole("button", { name: "Install Mistral Vibe" }));
+  await waitFor(() => expect(wireWrites()).toEqual([{ method: "POST", path: "/api/acp/registry/vibe", body: { distribution: "uvx" } }]));
+  await waitFor(() => expect(useUi.getState().toasts.map((toast) => toast.text)).toContain("Mistral Vibe installed"));
+
+  await user.click(await screen.findByRole("button", { name: "Remove Gemini CLI" }));
+  const dialog = await screen.findByRole("dialog", { name: "Remove Gemini CLI?" });
+  expect(within(dialog).getByText("It leaves Orbyn’s list. Its sign-in and sessions stay with the engine.")).toBeVisible();
+  mock.fail("/api/acp/registry/gemini", 1, 409, "engine_busy", "acp-gemini has an active run or update");
+  await user.click(within(dialog).getByRole("button", { name: "Remove" }));
+  expect(await within(dialog).findByRole("alert")).toHaveTextContent("A thread is running on Gemini CLI. Stop it, then remove it.");
+});
+
 it("s-x-history-import: imports exactly the sessions that are ticked", async () => {
   const user = userEvent.setup();
   // The mock service finds two importable sessions in one project and one in a folder Orbyn does not track.

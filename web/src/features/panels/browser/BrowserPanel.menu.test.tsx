@@ -131,3 +131,27 @@ it("accepts only bounded preview window routes", () => {
   expect(previewWindowRoute("#/preview/thread-1/tab_1")).toEqual({ threadId: "thread-1", tabId: "tab_1" });
   for (const hash of ["#/preview/a/../b", "#/preview/a/b?token=x", "#/preview/a/b/c", "#/preview/a/%2f", `#/preview/a/${"b".repeat(129)}`]) expect(previewWindowRoute(hash)).toBeNull();
 });
+
+it("preview-more-window: offers Open in separate window in the More menu and strip when a shell is attached, posts popout, and renders the tab in PreviewWindow with no Planned placeholder tab", async () => {
+  const { calls } = serve(true);
+  await readShellStatus();
+  const user = userEvent.setup();
+  const panelView = render(<BrowserPanel threadId="t" />);
+  const panel = screen.getByRole("region", { name: "Browser panel" });
+  await within(panel).findAllByRole("tab");
+  expect(within(panel).getByRole("button", { name: "Open in separate window" })).toBeEnabled();
+  await user.click(within(panel).getByRole("button", { name: "More page actions" }));
+  const item = await screen.findByRole("menuitem", { name: "Open in separate window" });
+  expect(item).toBeEnabled();
+  await user.click(item);
+  await waitFor(() => expect(calls).toContainEqual({ method: "POST", path: "/api/threads/t/previews/first/window" }));
+  expect(within(panel).queryByText("Open in a window")).toBeNull();
+  expect(within(panel).queryByRole("button", { name: "Bring back" })).toBeNull();
+  panelView.unmount();
+
+  render(<PreviewWindow threadId="t" tabId="first" />);
+  expect(await screen.findByRole("tab", { name: "first" })).toBeVisible();
+  expect(screen.getByRole("combobox", { name: "Search or enter URL" })).toHaveValue("https://example.com/first");
+  expect(screen.queryByRole("button", { name: "New tab" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Pick an element" })).toBeNull();
+});

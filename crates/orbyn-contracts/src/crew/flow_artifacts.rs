@@ -1,8 +1,9 @@
 //! One Flow task's artifacts, check results and diff over HTTP (Preview): the evidence rows of the build under way, the
 //! artifacts those rows name, the change the checks read, and the commit the checkout is on now, which an artifact pinned to
 //! an earlier commit is stale against. Every type is a view the core builds from what it already stores; none can hold an
-//! answer key or any part of a check: not its command, its output, what it proves or an Evidence id (H1). Free text is
-//! redacted and capped before it is put in one. Times are RFC 3339.
+//! answer key beyond what a closed task may reveal: while the task can still be answered, a check's command and what it
+//! proves are withheld (H1); once closed, those texts are scrubbed and capped. Never a check's output or an Evidence id. Free
+//! text is redacted and capped before it is put in one. Times are RFC 3339.
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -23,8 +24,9 @@ pub struct FlowArtifact {
 }
 
 wire! {
-/// One check of a task's build as it ran: which check, how it went, on which commit, and the artifacts it named. Never the
-/// command it ran, its output, what it proves, or any part of the answer key beyond the check's own id and kind.
+/// One check of a task's build as it ran: which check, how it went, on which commit, and the artifacts it named. While
+/// the task can still be answered (and for a lead repro check), `label` and `proves` are omitted; once closed, they carry
+/// the scrubbed command and what it proves. Never the check's output or an Evidence id.
 pub struct FlowCheck {
     /// The check's id, as the answer key gives it; never its text.
     pub id: String,
@@ -44,6 +46,16 @@ pub struct FlowCheck {
     pub duration_ms: u64,
     /// The commit the checks read: the checkout's head when the verification ran, not the change itself.
     pub commit: String,
+    /// The check's command, scrubbed and capped, present only once the task is final (`passed`, `stopped`, or `cancelled`)
+    /// and withheld for lead repro checks and non-final sibling keys.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub label: Option<String>,
+    /// What the check proves, scrubbed and capped, present only once the task is final (`passed`, `stopped`, or `cancelled`)
+    /// and withheld for lead repro checks and non-final sibling keys.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub proves: Option<String>,
     /// The artifacts this row named. The store caps a row at 64.
     pub artifacts: Vec<FlowArtifact>,
 }
@@ -114,6 +126,9 @@ pub struct FlowTaskArtifacts {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub head_absent: Option<String>,
+    /// Whether the task and its build are in a final state (`passed`, `stopped`, or `cancelled`); check text is only present once true.
+    #[serde(default)]
+    pub finished: bool,
     /// A list was cut at its cap.
     pub truncated: bool,
 }

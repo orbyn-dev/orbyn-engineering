@@ -860,3 +860,71 @@ async fn raw_of(
         .await
         .unwrap()
 }
+
+#[tokio::test]
+async fn multi_repo_ignored_and_mutate_scope_by_repo_id() {
+    let t = repo_thread().await;
+    std::fs::write(t.primary_root.join(".gitignore"), "p-ignored/\n").unwrap();
+    std::fs::create_dir_all(t.primary_root.join("p-ignored")).unwrap();
+    std::fs::write(t.primary_root.join("p-ignored/x.txt"), "p").unwrap();
+    std::fs::write(t.other_root.join(".gitignore"), "o-ignored/\n").unwrap();
+    std::fs::create_dir_all(t.other_root.join("o-ignored")).unwrap();
+    std::fs::write(t.other_root.join("o-ignored/y.txt"), "o").unwrap();
+
+    assert_eq!(
+        t.service
+            .json(&format!("/api/threads/{}/files/ignored", t.thread))
+            .await,
+        json!(["p-ignored/"])
+    );
+    assert_eq!(
+        t.service
+            .json(&format!(
+                "/api/threads/{}/files/ignored?repo_id={}",
+                t.thread, t.project
+            ))
+            .await,
+        json!(["p-ignored/"])
+    );
+    assert_eq!(
+        t.service
+            .json(&format!(
+                "/api/threads/{}/files/ignored?repo_id={}",
+                t.thread, t.other
+            ))
+            .await,
+        json!(["o-ignored/"])
+    );
+    let missing = t
+        .service
+        .get(&format!(
+            "/api/threads/{}/files/ignored?repo_id=no-such",
+            t.thread
+        ))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(missing.status().as_u16(), 404);
+
+    let (status, body) = t
+        .service
+        .send(
+            &format!("/api/threads/{}/files/mutate?repo_id={}", t.thread, t.other),
+            json!({"action": "create_file", "path": "other-only.txt"}),
+        )
+        .await;
+    assert_eq!(status, 204, "{body}");
+    assert!(t.other_root.join("other-only.txt").is_file());
+    assert!(!t.primary_root.join("other-only.txt").exists());
+
+    let (status, _) = t
+        .service
+        .send(
+            &format!("/api/threads/{}/files/mutate?repo_id=no-such", t.thread),
+            json!({"action": "create_file", "path": "nope.txt"}),
+        )
+        .await;
+    assert_eq!(status, 404);
+    assert!(!t.primary_root.join("nope.txt").exists());
+    assert!(!t.other_root.join("nope.txt").exists());
+}

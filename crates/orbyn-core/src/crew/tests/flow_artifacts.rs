@@ -1,6 +1,7 @@
 //! The Flow task's artifacts read (Crew Preview): the evidence rows of the build under way, the artifacts those rows name,
 //! the change the checks read and the commit the checkout is on now, which the checks bar marks a stale artifact against.
-//! The rows carry no command, output, `proves` text or Evidence id, and a task with no checkout still answers.
+//! While the task can still be answered, rows carry no command or `proves` text; once closed, they carry scrubbed `label`
+//! and `proves` lines, while never carrying output or an Evidence id, and a task with no checkout still answers.
 
 use orbyn_contracts::{CheckKind, CheckOutcome};
 use serde_json::{Value, json};
@@ -178,27 +179,140 @@ async fn a_checkout_git_cannot_read_answers_why_there_is_no_head() {
 }
 
 #[tokio::test]
-async fn the_rows_never_carry_the_command_the_proves_text_or_an_evidence_id() {
-    let (key, command, proves) = artifact_key();
-    let w = world(true, arc(|_, root| built(root))).await;
-    let subject = w.built_with(key).await;
+async fn an_open_task_withholds_check_text_and_shows_it_once_closed() {
+    let command = format!("echo artifact-open-{} && false", std::process::id());
+    let proves =
+        "The artifact read withholds check text while the task can still be answered.".to_owned();
+    let key = json!({
+        "checks": [{
+            "id": "chk-artifact",
+            "kind": "command",
+            "params": { "run": command.clone() },
+            "proves": proves.clone(),
+        }],
+        "protected_paths": []
+    });
+    let w = world(
+        true,
+        arc(|n, root| match n {
+            0 => built(root),
+            _ => Turn::Hang,
+        }),
+    )
+    .await;
+    let (answer, error) = w
+        .start(
+            super::harness::brief(json!({ "engine": { "id": "alpha", "assigned_by": "person" } })),
+            key,
+        )
+        .await;
+    assert!(!error, "{answer}");
+    let subject = answer["task"].as_str().unwrap().to_owned();
+    w.until("the failed round and its retry", |w| {
+        w.task(&subject).state == "running"
+            && !w.core.store.crew_evidence(&subject).unwrap().is_empty()
+    })
+    .await;
 
-    let view = w.core.crew_flow_task_artifacts(&subject).await.unwrap();
-    assert_eq!(view.checks.len(), 1);
-    assert_eq!(
-        view.checks[0].kind,
-        Some(orbyn_contracts::CheckKind::Command)
+    let open = w.core.crew_flow_task_artifacts(&subject).await.unwrap();
+    assert!(!open.finished);
+    assert_eq!(open.checks.len(), 1);
+    assert_eq!(open.checks[0].kind, Some(CheckKind::Command));
+    assert_eq!(open.checks[0].label, None);
+    assert_eq!(open.checks[0].proves, None);
+    let open_json = serde_json::to_string(&open).unwrap();
+    assert!(
+        !open_json.contains(&command),
+        "the command is part of the key"
     );
+    assert!(
+        !open_json.contains(&proves),
+        "what a check proves is the key's"
+    );
+    assert!(!open_json.contains("\"label\""));
+    assert!(!open_json.contains("\"proves\""));
+    assert!(!open_json.contains("excerpt"));
+    assert!(!open_json.contains("\"command\":"));
+    for row in w.core.store.crew_evidence(&subject).unwrap() {
+        assert!(
+            !open_json.contains(row.id.as_str()),
+            "no Evidence id leaves the core"
+        );
+    }
+
+    w.core
+        .crew_cancel_task(&subject, None, "test")
+        .await
+        .unwrap();
+    let closed = w.core.crew_flow_task_artifacts(&subject).await.unwrap();
+    assert!(closed.finished);
+    assert_eq!(closed.checks.len(), 1);
+    assert_eq!(closed.checks[0].label.as_deref(), Some(command.as_str()));
+    assert_eq!(closed.checks[0].proves.as_deref(), Some(proves.as_str()));
+    let closed_json = serde_json::to_string(&closed).unwrap();
+    assert!(!closed_json.contains("excerpt"));
+    assert!(!closed_json.contains("\"command\":"));
+    for row in w.core.store.crew_evidence(&subject).unwrap() {
+        assert!(
+            !closed_json.contains(row.id.as_str()),
+            "no Evidence id leaves the core"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_finished_task_carries_its_post_close_check_text_and_withholds_running_siblings_key() {
+    let (key, command, proves) = artifact_key();
+    let sibling_secret = format!("echo sibling-secret-{}", std::process::id());
+    let mut sibling_key = key.clone();
+    sibling_key["checks"][0]["params"]["run"] = json!(sibling_secret.clone());
+    let mut leak_key = key.clone();
+    leak_key["checks"][0]["proves"] =
+        json!(format!("Never reveal {sibling_secret} while running."));
+
+    let w = world(
+        true,
+        arc(|n, root| match n {
+            0 => built(root),
+            _ => Turn::Hang,
+        }),
+    )
+    .await;
+    let done = w.built_with(leak_key).await;
+    let (answer, error) = w
+        .start(
+            super::harness::brief(
+                json!({ "outcome": "Still running.", "engine": { "id": "alpha", "assigned_by": "person" } }),
+            ),
+            sibling_key,
+        )
+        .await;
+    assert!(!error, "{answer}");
+    let running = answer["task"].as_str().unwrap().to_owned();
+    w.until_state(&running, "running").await;
+
+    let view = w.core.crew_flow_task_artifacts(&done).await.unwrap();
+    assert!(view.finished);
+    assert_eq!(view.checks.len(), 1);
+    assert_eq!(view.checks[0].kind, Some(CheckKind::Command));
+    assert_eq!(view.checks[0].label.as_deref(), Some(command.as_str()));
+    assert!(
+        !view.checks[0]
+            .proves
+            .as_deref()
+            .unwrap_or_default()
+            .contains(&sibling_secret),
+        "a closed task still withholds a live sibling's key"
+    );
+    let _ = proves;
     let text = serde_json::to_string(&view).unwrap();
-    assert!(!text.contains(&command), "the command is part of the key");
-    assert!(!text.contains(&proves), "what a check proves is the key's");
-    assert!(!text.contains("\"proves\""));
+    assert!(!text.contains(&sibling_secret));
     assert!(!text.contains("excerpt"));
     assert!(
         !text.contains("\"command\":"),
-        "no row carries the command it ran; a kind may be named command"
+        "no row carries an unredacted command key; a kind may be named command"
     );
-    for row in w.core.store.crew_evidence(&subject).unwrap() {
+    for row in w.core.store.crew_evidence(&done).unwrap() {
         assert!(
             !text.contains(row.id.as_str()),
             "no Evidence id leaves the core"
