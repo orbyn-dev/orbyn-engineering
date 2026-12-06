@@ -205,7 +205,7 @@ export function Composer({
     caretAfterEdit.current = null;
     selectionEndAfterEdit.current = null;
     if (mirror.current) mirror.current.scrollTop = element.scrollTop;
-  }, [draft]);
+  }, [draft, field]);
 
   const pick = (suggestion: Suggestion) => {
     if (!trigger) return;
