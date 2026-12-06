@@ -420,6 +420,31 @@ describe("review-promoted on the live Review tab", () => {
     expect(second.querySelector(".crew-mk")).toBeNull();
   });
 
+  it("renders accurate consecutive-clean-merges copy when window reverts or escapes are nonzero", async () => {
+    const promotedAt = 1_793_440_800;
+    mock.reset("crew-review-queue");
+    servePromoted([
+      {
+        project_id: "p-app",
+        area: "web/app",
+        area_key: "web/app",
+        promoted_at: promotedAt,
+        record: { merges: 11, reverts: 1, escapes: 0, window_days: 30 },
+      },
+    ]);
+
+    render(<ReviewTab />);
+
+    const heading = `web/app earned Full on ${formatWhen(promotedAt)}.`;
+    const banner = await bannerOf(heading);
+    expect(banner).toHaveClass("crew-bn", "crew-bn-plain");
+    expect(banner).toHaveTextContent(
+      `${heading} 10 consecutive clean merges (11 merges, 1 revert in 30 days). A High risk change in web/app now merges by itself and goes to the top of this queue.`,
+    );
+    expect(banner).not.toHaveTextContent("with no revert and no escape");
+    expect(banner).not.toHaveTextContent("with none reverted");
+  });
+
   it("renders nothing when promoted_areas is empty", async () => {
     mock.reset("crew-review-queue");
     servePromoted([]);

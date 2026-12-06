@@ -1440,7 +1440,7 @@ async fn review_queue_lists_promoted_areas_and_clears_on_demotion_override_or_lo
             .unwrap();
     assert_eq!(restored_ceiling.promoted_areas.len(), 1);
 
-    // Subsequent demotion clears both banner and card marker.
+    // Subsequent demotion clears both banner and card marker, and a later `restored` keeps it suppressed.
     r.revert(&tenth, NOW - 2 * DAY);
     let after_demote =
         r.w.core
@@ -1453,8 +1453,24 @@ async fn review_queue_lists_promoted_areas_and_clears_on_demotion_override_or_lo
             .iter()
             .all(|item| item.promoted_areas.is_empty())
     );
+    for d in 1..=10 {
+        r.merge_recorded(&["src/earn"], NOW - DAY + d).await;
+    }
+    assert_eq!(r.mode("src/earn").unwrap().state, "follows");
+    assert_eq!(r.kinds("src/earn"), ["promoted", "demoted", "restored"]);
+    let after_restored =
+        r.w.core
+            .autopilot_review_queue(NOW, Page::new(None, None).unwrap())
+            .unwrap();
+    assert!(after_restored.promoted_areas.is_empty());
+    assert!(
+        after_restored
+            .items
+            .iter()
+            .all(|item| item.promoted_areas.is_empty())
+    );
 
-    // Manual `off` override suppresses both banner and card marker.
+    // Manual `off` override suppresses both banner and card marker; clearing it back to follow restores them.
     let mut manual = rig().await;
     let mut manual_tasks = Vec::new();
     for n in 1..=10 {
@@ -1503,6 +1519,36 @@ async fn review_queue_lists_promoted_areas_and_clears_on_demotion_override_or_lo
         .find(|item| item.task_id == manual_tenth)
         .expect("manual area merge in review queue");
     assert!(manual_item.promoted_areas.is_empty());
+
+    manual
+        .w
+        .core
+        .autopilot_area_follow(
+            &wire::AutopilotAreaFollowBody {
+                project: manual.project.clone(),
+                area: "src/manual".into(),
+                seen: None,
+            },
+            NOW - DAY / 2,
+        )
+        .await
+        .unwrap();
+    let after_follow = manual
+        .w
+        .core
+        .autopilot_review_queue(NOW, Page::new(None, None).unwrap())
+        .unwrap();
+    assert_eq!(after_follow.promoted_areas.len(), 1);
+    assert_eq!(after_follow.promoted_areas[0].area_key, "src/manual");
+    let manual_item_after = after_follow
+        .items
+        .iter()
+        .find(|item| item.task_id == manual_tenth)
+        .expect("manual area merge in review queue after follow");
+    assert_eq!(
+        manual_item_after.promoted_areas,
+        vec!["src/manual".to_owned()]
+    );
 }
 
 #[tokio::test]

@@ -3,14 +3,23 @@ import { routeHref } from "../../../../product/state/route";
 import { LinkButton } from "../../../../ui/controls";
 import { formatWhen } from "./liveQueue";
 
-const mergesOf = (merges: number) => `${merges} ${merges === 1 ? "merge" : "merges"}`;
+const countOf = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 function bodyOf(p: AutopilotPromotedArea): string {
-  const mergesLabel = mergesOf(p.record.merges);
-  const recordLine =
-    p.record.escapes != null
-      ? `${mergesLabel} in ${p.record.window_days} days with no revert and no escape.`
-      : `${mergesLabel} in ${p.record.window_days} days with none reverted.`;
+  const mergesLabel = countOf(p.record.merges, "merge", "merges");
+  const escapes = p.record.escapes ?? 0;
+  let recordLine: string;
+  if (p.record.reverts === 0 && escapes === 0) {
+    recordLine =
+      p.record.escapes != null
+        ? `${mergesLabel} in ${p.record.window_days} days with no revert and no escape.`
+        : `${mergesLabel} in ${p.record.window_days} days with none reverted.`;
+  } else {
+    const parts: string[] = [];
+    if (p.record.reverts > 0) parts.push(countOf(p.record.reverts, "revert", "reverts"));
+    if (escapes > 0) parts.push(countOf(escapes, "escape", "escapes"));
+    recordLine = `10 consecutive clean merges (${mergesLabel}, ${parts.join(", ")} in ${p.record.window_days} days).`;
+  }
   return `${recordLine} A High risk change in ${p.area} now merges by itself and goes to the top of this queue.`;
 }
 

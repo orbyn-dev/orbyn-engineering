@@ -1256,14 +1256,29 @@ impl Core {
             if ceiling != Mode::Full {
                 continue;
             }
-            let latest = match self.store.area_events(&event.project_id, &event.area, 1) {
+            let trail = match self
+                .store
+                .area_events(&event.project_id, &event.area, MODES_MAX)
+            {
                 Ok(rows) => rows,
                 Err(error) => {
-                    tracing::warn!(%error, project = %event.project_id, area = %event.area, "could not read latest area event for the Review queue");
+                    tracing::warn!(%error, project = %event.project_id, area = %event.area, "could not read area events for the Review queue");
                     continue;
                 }
             };
-            if latest.first().is_none_or(|e| e.kind != "promoted") {
+            if !trail
+                .first()
+                .is_some_and(|e| matches!(e.kind.as_str(), "promoted" | "override_cleared"))
+            {
+                continue;
+            }
+            let Some(promoted_pos) = trail.iter().position(|e| e.id == event.id) else {
+                continue;
+            };
+            if trail[..promoted_pos]
+                .iter()
+                .any(|e| matches!(e.kind.as_str(), "demoted" | "recovery_reset" | "restored"))
+            {
                 continue;
             }
             let mode = match self.store.area_mode(&event.project_id, &event.area) {
@@ -1273,9 +1288,7 @@ impl Core {
                     continue;
                 }
             };
-            if !mode.is_some_and(|m| {
-                m.state == "follows" && m.person_override.as_deref() != Some("off")
-            }) {
+            if !mode.is_some_and(|m| m.state == "follows" && m.person_override.is_none()) {
                 continue;
             }
             keys.insert(key);

@@ -687,13 +687,17 @@ button.crew-risk {
 .crew-mk {
   display: inline-flex;
   align-items: center;
-  height: 20px;
-  padding: 0 8px;
+  min-height: 20px;
+  height: auto;
+  max-width: 100%;
+  padding: 2px 8px;
   border-radius: var(--radius-7);
   background: var(--color-sunken);
   color: var(--color-text);
   font-size: var(--text-label);
-  white-space: nowrap;
+  line-height: 16px;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .crew-apq-pf {
   display: flex;
@@ -724,14 +728,6 @@ button.crew-risk {
   }
   .crew-bn-acts {
     margin-left: 0;
-  }
-  .crew-mk {
-    height: auto;
-    min-height: 20px;
-    padding-block: 2px;
-    white-space: normal;
-    max-width: 100%;
-    overflow-wrap: anywhere;
   }
   .crew-apq {
     grid-template-columns: 54px minmax(0, 1fr);
@@ -766,14 +762,6 @@ button.crew-risk {
   }
   .crew-bn-acts {
     margin-left: 0;
-  }
-  .crew-mk {
-    height: auto;
-    min-height: 20px;
-    padding-block: 2px;
-    white-space: normal;
-    max-width: 100%;
-    overflow-wrap: anywhere;
   }
 }
 
