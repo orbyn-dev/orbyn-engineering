@@ -1,5 +1,6 @@
 import type { ModelInfo, PermissionMode, Thread } from "../../../api/types";
 import type { MenuItem } from "../../../ui/Menu";
+import type { ThreadProfilePicker } from "../../profiles";
 import { ACCESS, type AccessView, type useTraitsMenu } from "./ComposerTraits";
 import { effortButton } from "./composerConstants";
 
@@ -15,6 +16,7 @@ export function controlsMenuItems({
   access,
   accessView,
   traits,
+  profiles,
 }: {
   thread: Thread;
   model: ModelInfo | null;
@@ -26,6 +28,7 @@ export function controlsMenuItems({
   access: PermissionMode;
   accessView?: AccessView;
   traits: Pick<ReturnType<typeof useTraitsMenu>, "openAt">;
+  profiles?: Pick<ThreadProfilePicker, "ready" | "busy" | "items">;
 }): MenuItem[] {
   return [
     {
@@ -55,5 +58,15 @@ export function controlsMenuItems({
             },
           },
         ]),
+    ...(!unmanaged && profiles?.ready
+      ? [
+          {
+            label: "Profile",
+            separatorBefore: true,
+            disabled: busy || profiles.busy,
+            children: profiles.items({ includeNoProfile: true }),
+          },
+        ]
+      : []),
   ];
 }

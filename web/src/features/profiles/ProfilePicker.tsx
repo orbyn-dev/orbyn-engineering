@@ -1,5 +1,5 @@
 import { Layers } from "lucide-react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ApiFailure } from "../../api/client";
 import type { Thread } from "../../api/types";
 import { useWorkspace } from "../../product/state/workspace";
@@ -13,10 +13,12 @@ import { availabilityText, grantsFromFailure, grantsOf, grantText, plain, profil
 import "./profiles.css";
 
 /** What a thread last got from a profile, kept for this session only: the contract has no read for it. */
-interface Application { name: string; model: string | undefined; mode: string | undefined; engine: string | undefined }
+interface Application { id?: string; name: string; model: string | undefined; mode: string | undefined; engine: string | undefined }
 const applied = new Map<string, Application>();
+const appliedListeners = new Set<() => void>();
+const notifyApplied = () => { for (const listener of appliedListeners) listener(); };
 /** For tests and a swapped client: the chip forgets what it last applied. */
-export const forgetApplications = (): void => applied.clear();
+export const forgetApplications = (): void => { applied.clear(); notifyApplied(); };
 
 const FAILURE_TEXT = new Map<string, string>([
   ["revision_conflict", "That profile changed. Open the menu again to see what it sets now."],
@@ -24,29 +26,98 @@ const FAILURE_TEXT = new Map<string, string>([
   ["not_found", "That profile or thread is gone."],
 ]);
 
-/**
- * The composer's profile picker (frame `profile-picker-composer`; docs/execution-profiles-and-library.md, "Where a profile can be
- * applied"). Hidden unless the service has the profiles route. Choosing a profile is one Person write that sets the thread's engine,
- * model and permission mode once; the picks beside it then show the result. A profile that grants full access or Autopilot Full asks
- * for one confirm that lists the grants, every time. A profile whose engine is not startable is disabled with its reason: Orbyn
- * never falls back to another engine. The chip reads "Name, edited" once the thread's model or permission mode differs from what
- * the profile set. Planned: the chip after a reload (no read gives the thread's profile), and the picker in the folded narrow bar.
- */
-export function ProfilePicker(props: { thread: Thread; disabled: boolean; onError(message: string | null): void }) {
-  // The list is read only once the service has answered the probe, so a service without the feature is asked once, not per composer.
-  return useProfilesOffered() ? <PickerBody {...props} /> : null;
+export interface ProfileMenuItemsOptions {
+  profiles: readonly Profile[];
+  activeId?: string;
+  activeName?: string;
+  engineName(id: string | null): string;
+  includeNoProfile?: boolean;
+  onClear?(): void;
+  onSelect(profile: Profile): void;
 }
 
-function PickerBody({ thread, disabled, onError }: { thread: Thread; disabled: boolean; onError(message: string | null): void }) {
-  const { list, reload } = useProfiles();
+/**
+ * Shared profile menu items for both the standalone composer picker and the folded narrow composer submenu.
+ * Includes availability disabled state + reason and optional leading `"No profile"` selection/clear entry.
+ */
+export function profileMenuItems({
+  profiles,
+  activeId,
+  activeName,
+  engineName,
+  includeNoProfile = false,
+  onClear,
+  onSelect,
+}: ProfileMenuItemsOptions): MenuItem[] {
+  const sorted = [...profiles].sort((a, b) => Number(b.builtin) - Number(a.builtin));
+  const profileItems: MenuItem[] = sorted.map((profile, index) => {
+    const state = availabilityText(profile.availability, engineName(profile.engine));
+    const ok = usable(profile);
+    const selected = activeId !== undefined ? activeId === profile.id : activeName === profile.name;
+    return {
+      label: plain(profile.name, 40),
+      selected,
+      leadCheck: true,
+      separatorBefore: includeNoProfile && index === 0,
+      disabled: !ok,
+      title: ok ? undefined : `${state?.text ?? "This engine can’t run now."} Edit the profile to pick another engine.`,
+      content: (
+        <span className="prf-pick">
+          <b>{plain(profile.name, 40)}</b>
+          <small>{profileLine(profile, engineName(profile.engine))}</small>
+          {!ok && state?.text ? <small>{state.text}</small> : null}
+        </span>
+      ),
+      onSelect: () => onSelect(profile),
+    };
+  });
+  if (!includeNoProfile) return profileItems;
+  return [
+    {
+      label: "No profile",
+      selected: activeId === undefined && activeName === undefined,
+      leadCheck: true,
+      onSelect: onClear,
+    },
+    ...profileItems,
+  ];
+}
+
+export interface ThreadProfilePicker {
+  ready: boolean;
+  chip: string;
+  busy: boolean;
+  items(options?: { includeNoProfile?: boolean }): MenuItem[];
+  confirmDialog: ReactNode;
+}
+
+/**
+ * Shared state and grant-confirmation flow for applying or clearing a profile on a thread, shared between
+ * the composer `ProfilePicker` chip and the folded narrow composer `Profile` submenu.
+ */
+export function useProfilePicker({
+  thread,
+  enabled = true,
+  onError,
+}: {
+  thread: Thread;
+  enabled?: boolean;
+  onError(message: string | null): void;
+}): ThreadProfilePicker {
+  // The list is read only once the service has answered the probe, so a service without the feature is asked once, not per composer.
+  const offered = useProfilesOffered() && enabled;
+  const { list, reload } = useProfiles(offered);
   const { name: engineName } = useEngineOptions();
   const refreshThread = useWorkspace((state) => state.refreshThread);
-  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const [confirm, setConfirm] = useState<{ profile: Profile; grants: ProfileGrant[] } | null>(null);
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
   const [, bump] = useState(0);
-  if (!list) return null;
+  useEffect(() => {
+    const listener = () => bump((n) => n + 1);
+    appliedListeners.add(listener);
+    return () => { appliedListeners.delete(listener); };
+  }, []);
 
   const mine = applied.get(thread.id);
   const edited = mine !== undefined && (thread.model !== mine.model || thread.lifecycle?.permission_mode !== mine.mode);
@@ -59,12 +130,12 @@ function PickerBody({ thread, disabled, onError }: { thread: Thread; disabled: b
     onError(null);
     try {
       const answer = await profilesApi().applyToThread(thread.id, { profile_id: profile.id, seen_revision: profile.revision, ...(ack.length > 0 ? { ack_grants: ack } : {}) });
-      applied.set(thread.id, { name: profile.name, model: answer.applied.model, mode: answer.applied.permission_mode, engine: answer.applied.engine });
+      applied.set(thread.id, { id: profile.id, name: profile.name, model: answer.applied.model, mode: answer.applied.permission_mode, engine: answer.applied.engine });
       await refreshThread(thread.id);
       // The thread now carries the values the service set; the chip compares against them.
       const fresh = useWorkspace.getState().threads[thread.id];
-      applied.set(thread.id, { name: profile.name, model: fresh?.model ?? answer.applied.model, mode: fresh?.lifecycle?.permission_mode ?? answer.applied.permission_mode, engine: answer.applied.engine });
-      bump((n) => n + 1);
+      applied.set(thread.id, { id: profile.id, name: profile.name, model: fresh?.model ?? answer.applied.model, mode: fresh?.lifecycle?.permission_mode ?? answer.applied.permission_mode, engine: answer.applied.engine });
+      notifyApplied();
     } catch (error) {
       if (error instanceof ApiFailure && error.code === "confirm_required" && ack.length === 0) {
         const named = grantsFromFailure(error.detail);
@@ -82,48 +153,104 @@ function PickerBody({ thread, disabled, onError }: { thread: Thread; disabled: b
     }
   };
 
+  const clear = async () => {
+    if (!mine || pending.current) return;
+    pending.current = true;
+    setBusy(true);
+    onError(null);
+    try {
+      await profilesApi().applyToThread(thread.id, { profile_id: null });
+      applied.delete(thread.id);
+      notifyApplied();
+    } catch (error) {
+      if (error instanceof ApiFailure) {
+        const known = FAILURE_TEXT.get(error.code);
+        onError(`Couldn’t clear the profile. ${known ?? plain(error.message, 200)}`);
+      } else {
+        onError("Couldn’t clear the profile. Something went wrong.");
+      }
+    } finally {
+      pending.current = false;
+      setBusy(false);
+    }
+  };
+
   const choose = (profile: Profile) => {
     const grants = grantsOf(profile);
     if (grants.length > 0) setConfirm({ profile, grants });
     else void apply(profile, []);
   };
 
-  const items: MenuItem[] = [...list.profiles].sort((a, b) => Number(b.builtin) - Number(a.builtin)).map((profile) => {
-    const state = availabilityText(profile.availability, engineName(profile.engine));
-    const ok = usable(profile);
-    return {
-      label: plain(profile.name, 40),
-      selected: mine?.name === profile.name,
-      disabled: !ok,
-      title: ok ? undefined : `${state?.text ?? "This engine can’t run now."} Edit the profile to pick another engine.`,
-      content: <span className="prf-pick"><b>{plain(profile.name, 40)}</b><small>{profileLine(profile, engineName(profile.engine))}</small></span>,
-      onSelect: () => choose(profile),
-    };
-  });
+  const confirmDialog = confirm ? (
+    <ConfirmDialog
+      title={`Apply ${plain(confirm.profile.name, 40)}?`}
+      confirmLabel="Apply"
+      tone="danger"
+      cancelFocus
+      onClose={() => setConfirm(null)}
+      onConfirm={async () => { const held = confirm; setConfirm(null); await apply(held.profile, held.grants); }}
+    >
+      <p>This profile grants:</p>
+      <ul className="prf-grants">{confirm.grants.map((code) => <li key={code}>{grantText(code)}</li>)}</ul>
+      <p className="field-hint">You are asked again the next time you apply it.</p>
+    </ConfirmDialog>
+  ) : null;
+
+  return {
+    ready: offered && list !== null,
+    chip,
+    busy,
+    items: (options) =>
+      list
+        ? profileMenuItems({
+            profiles: list.profiles,
+            activeId: mine?.id,
+            activeName: mine?.name,
+            engineName,
+            includeNoProfile: options?.includeNoProfile,
+            onClear: () => void clear(),
+            onSelect: choose,
+          })
+        : [],
+    confirmDialog,
+  };
+}
+
+/**
+ * The composer's profile picker (frame `profile-picker-composer`; docs/execution-profiles-and-library.md, "Where a profile can be
+ * applied"). Hidden unless the service has the profiles route. Choosing a profile is one Person write that sets the thread's engine,
+ * model and permission mode once; the picks beside it then show the result. A profile that grants full access or Autopilot Full asks
+ * for one confirm that lists the grants, every time. A profile whose engine is not startable is disabled with its reason: Orbyn
+ * never falls back to another engine. The chip reads "Name, edited" once the thread's model or permission mode differs from what
+ * the profile set. Planned: the chip after a reload (no read gives the thread's profile).
+ */
+export function ProfilePicker(props: { thread: Thread; disabled: boolean; onError(message: string | null): void; picker?: ThreadProfilePicker }) {
+  return props.picker ? <PickerButton picker={props.picker} disabled={props.disabled} /> : <StandalonePicker {...props} />;
+}
+
+function StandalonePicker({ thread, disabled, onError }: { thread: Thread; disabled: boolean; onError(message: string | null): void }) {
+  const picker = useProfilePicker({ thread, onError });
+  return (
+    <>
+      <PickerButton picker={picker} disabled={disabled} />
+      {picker.confirmDialog}
+    </>
+  );
+}
+
+function PickerButton({ picker, disabled }: { picker: ThreadProfilePicker; disabled: boolean }) {
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  if (!picker.ready) return null;
 
   return (
     <>
-      <button type="button" className="composer-control prf-chip" aria-haspopup="menu" aria-label={`Profile: ${chip}`} disabled={disabled || busy}
+      <button type="button" className="composer-control prf-chip" aria-haspopup="menu" aria-label={`Profile: ${picker.chip}`} disabled={disabled || picker.busy}
         onClick={(event) => { const box = event.currentTarget.getBoundingClientRect(); setMenu({ x: box.left, y: box.top - 4 }); }}>
-        <Layers size={14} aria-hidden /><span>{chip}</span>
+        <Layers size={14} aria-hidden /><span>{picker.chip}</span>
       </button>
       <Presence>
-        {menu ? <Menu x={menu.x} y={menu.y} origin="bottom left" label="Profiles" items={items} footer="Choosing a profile sets the engine, model and permission mode for this thread. You can still change each one." onClose={() => setMenu(null)} /> : null}
+        {menu ? <Menu x={menu.x} y={menu.y} origin="bottom left" label="Profiles" items={picker.items()} footer="Choosing a profile sets the engine, model and permission mode for this thread. You can still change each one." onClose={() => setMenu(null)} /> : null}
       </Presence>
-      {confirm ? (
-        <ConfirmDialog
-          title={`Apply ${plain(confirm.profile.name, 40)}?`}
-          confirmLabel="Apply"
-          tone="danger"
-          cancelFocus
-          onClose={() => setConfirm(null)}
-          onConfirm={async () => { const held = confirm; setConfirm(null); await apply(held.profile, held.grants); }}
-        >
-          <p>This profile grants:</p>
-          <ul className="prf-grants">{confirm.grants.map((code) => <li key={code}>{grantText(code)}</li>)}</ul>
-          <p className="field-hint">You are asked again the next time you apply it.</p>
-        </ConfirmDialog>
-      ) : null}
     </>
   );
 }
