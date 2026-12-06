@@ -3,6 +3,7 @@ import { useAsync } from "../../../lib/useAsync";
 import { runLinkClient, useCrewFlag } from "../../crew";
 import { RunMark } from "../list/RunMark";
 import type { Tab } from "./PullDetailParts";
+import { usePullRepo } from "./pullRepo";
 
 /**
  * The pull request's Crew run, as the service's own run link read names it (`docs/crew-run-page.md`): the Run tab and the
@@ -13,9 +14,12 @@ import type { Tab } from "./PullDetailParts";
  */
 export function useRunTab({ projectId, number, page, initialTab }: { projectId: string; number: number; page: boolean; initialTab?: Tab }) {
   const crewPreview = useCrewFlag();
+  const repoId = usePullRepo();
   const askedForRun = initialTab === "run";
   const [tab, setTab] = useState<Tab>(initialTab ?? "summary");
-  const read = useAsync(`pull-run:${projectId}:${number}:${page}:${crewPreview}`, (signal) => (page ? runLinkClient().forPull(projectId, number, signal) : Promise.resolve(null)));
+  const read = useAsync(`pull-run:${projectId}:${repoId ?? ""}:${number}:${page}:${crewPreview}`, (signal) =>
+    page && !repoId ? runLinkClient().forPull(projectId, number, signal) : Promise.resolve(null),
+  );
   const task = read.data?.task ?? null;
   // Only an answer that names no run, or a failed read, moves the page back to the Summary: while the read is on its way the
   // requested tab stays.
