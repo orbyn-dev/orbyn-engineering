@@ -30,17 +30,21 @@ fn one_shot_options(dir: &TempDir, reply: &str) -> (PathBuf, Options) {
     (record, options)
 }
 
+fn init_repo(repo: &Path) {
+    std::fs::create_dir_all(repo).unwrap();
+    std::fs::write(repo.join("README.md"), "fixture\n").unwrap();
+    run_git(repo, &["init", "-q", "-b", "main"]);
+    run_git(repo, &["config", "user.email", "t@example.com"]);
+    run_git(repo, &["config", "user.name", "T"]);
+    run_git(repo, &["add", "."]);
+    run_git(repo, &["commit", "-qm", "Initial"]);
+}
+
 /// A trusted real Git project, so the service makes real worktrees beside it.
 async fn project(dir: &TempDir, options: Options) -> (Service, String, PathBuf) {
     let service = Service::start(&dir.path().join("data"), options);
     let repo = dir.path().join("project");
-    std::fs::create_dir_all(&repo).unwrap();
-    std::fs::write(repo.join("README.md"), "fixture\n").unwrap();
-    run_git(&repo, &["init", "-q", "-b", "main"]);
-    run_git(&repo, &["config", "user.email", "t@example.com"]);
-    run_git(&repo, &["config", "user.name", "T"]);
-    run_git(&repo, &["add", "."]);
-    run_git(&repo, &["commit", "-qm", "Initial"]);
+    init_repo(&repo);
     let project = service.project(&repo, true).await;
     (service, project, repo)
 }
@@ -167,6 +171,97 @@ async fn create_thread_custom_naming_asks_the_engine_with_the_instructions() {
         .expect("the spending call is audited");
     assert_eq!(row["target"], ENGINE);
     assert_eq!(row["detail"]["model"], "fake-small");
+}
+
+#[tokio::test]
+async fn create_thread_custom_naming_uses_the_chosen_text_model() {
+    let dir = TempDir::new();
+    let (record, options) = one_shot_options(&dir, "release/rewrite-login");
+    let (service, project, repo) = project(&dir, options).await;
+    let args_path = record.with_extension("args");
+    set_preferences(
+        &service,
+        json!({
+            "branch_naming_mode": "custom",
+            "branch_name_instructions": "Use release/ and the issue number 42.",
+            "text_generation_models": { "codex": "fake-big", "claude": "fable" },
+        }),
+    )
+    .await;
+
+    let (status, thread) =
+        new_worktree_thread(&service, &project, "login-timeout", "Add the login timeout").await;
+    assert_eq!(status, 201, "{thread}");
+    assert_eq!(thread["worktree"]["branch"], "release/rewrite-login");
+    assert!(branch_exists(&repo, "release/rewrite-login"));
+    let args = std::fs::read_to_string(&args_path).unwrap();
+    assert!(args.contains("fake-big"), "the chosen text model: {args}");
+    assert!(!args.contains("fake-small"), "{args}");
+    assert!(!args.contains("fable"), "{args}");
+
+    let audit = service.json("/api/audit?limit=100").await;
+    let row = audit
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| {
+            row["action"] == "engine.one_shot"
+                && row["detail"]["purpose"] == "branch_name"
+                && row["detail"]["project_id"] == project
+        })
+        .expect("the global-chosen call is audited");
+    assert_eq!(row["target"], ENGINE);
+    assert_eq!(row["detail"]["model"], "fake-big");
+
+    // Project-scoped text_generation_models overrides the global entry for that engine.
+    set_preferences(
+        &service,
+        json!({ "text_generation_models": { "codex": "fake-small", "claude": "fable" } }),
+    )
+    .await;
+    let repo_two = dir.path().join("project-two");
+    init_repo(&repo_two);
+    let project_two = service.project(&repo_two, true).await;
+    let (status, body) = put(
+        &service,
+        &format!("/api/projects/{project_two}/preferences"),
+        json!({ "values": { "text_generation_models": { "codex": "fake-big" } } }),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+
+    std::fs::remove_file(&record).unwrap();
+    std::fs::remove_file(&args_path).unwrap();
+    let (status, thread_two) = new_worktree_thread(
+        &service,
+        &project_two,
+        "login-timeout-two",
+        "Add the login timeout",
+    )
+    .await;
+    assert_eq!(status, 201, "{thread_two}");
+    assert_eq!(thread_two["worktree"]["branch"], "release/rewrite-login");
+    assert!(branch_exists(&repo_two, "release/rewrite-login"));
+    let args = std::fs::read_to_string(&args_path).unwrap();
+    assert!(
+        args.contains("fake-big"),
+        "project override chooses fake-big over global fake-small: {args}"
+    );
+    assert!(!args.contains("fake-small"), "{args}");
+
+    let audit = service.json("/api/audit?limit=100").await;
+    let row = audit
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| {
+            row["action"] == "engine.one_shot"
+                && row["detail"]["purpose"] == "branch_name"
+                && row["detail"]["project_id"] == project_two
+        })
+        .expect("the project-chosen call is audited");
+    assert_eq!(row["target"], ENGINE);
+    assert_eq!(row["detail"]["model"], "fake-big");
 }
 
 #[tokio::test]
