@@ -217,11 +217,22 @@ impl Core {
             relation: None,
             scratch: false,
         })?;
-        // The profile is copied onto the new crew before the worker exists. A profile that raises permissions needs grant codes the
-        // start does not carry, so it is refused with `confirm_required` and the thread is taken back.
-        if let Some(profile) = body.profile.as_deref()
+        // The profile is copied onto the new crew before the worker exists. A stale `seen_revision`, unacknowledged grants, or an
+        // engine unavailable for this project refuses the start and takes the lead thread back. Empty or whitespace-only values
+        // are treated as no profile.
+        if let Some(profile) = body
+            .profile
+            .as_deref()
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
             && let Err(error) = self
-                .apply_crew_profile_at_start(&thread.id, profile.trim())
+                .apply_crew_profile_at_start(
+                    &thread.id,
+                    &project.id,
+                    profile,
+                    body.seen_revision,
+                    &body.ack_grants,
+                )
                 .await
         {
             let error = match error {
