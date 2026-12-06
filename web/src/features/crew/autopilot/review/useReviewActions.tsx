@@ -75,6 +75,7 @@ export function useReviewActions(reload: () => Promise<unknown>) {
     )
   ) : proposeEntry ? (
     <AddCheckDialog
+      key={proposeEntry.id}
       taskId={proposeEntry.id}
       title="Propose a check"
       onSaved={(check) => {

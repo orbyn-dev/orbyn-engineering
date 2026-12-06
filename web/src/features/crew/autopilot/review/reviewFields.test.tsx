@@ -269,6 +269,32 @@ describe("M31: the answers' own fields", () => {
     expect(await cardOf("crew/returnto-rename")).toBeVisible();
   });
 
+  it("M31: review-reverted: opening Propose a check on a second reverted card resets the dialog inputs cleanly", async () => {
+    mock.reset("crew-review-reverted");
+    const user = userEvent.setup();
+    render(<ReviewTab />);
+    await user.click(within(await cardOf("crew/returnto-rename")).getByRole("button", { name: "Propose a check" }));
+
+    const first = await screen.findByRole("dialog", { name: "Propose a check" });
+    await user.type(within(first).getByLabelText("What should it prove?"), "First check proof");
+    await user.selectOptions(within(first).getByLabelText("Check kind"), "test");
+    await user.type(within(first).getByLabelText("Command"), "pnpm test first");
+
+    await user.click(within(await cardOf("crew/legacy-link")).getByRole("button", { name: "Propose a check" }));
+    const second = await screen.findByRole("dialog", { name: "Propose a check" });
+    expect(within(second).getByLabelText("What should it prove?")).toHaveValue("");
+    expect(within(second).getByLabelText("Check kind")).toHaveValue("command");
+    expect(within(second).getByLabelText("Command")).toHaveValue("");
+
+    await user.type(within(second).getByLabelText("What should it prove?"), "Legacy login link stays working");
+    await user.type(within(second).getByLabelText("Command"), "pnpm test legacy-link");
+    await user.click(within(second).getByRole("button", { name: "Save check" }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Propose a check" })).toBeNull());
+    expect(sent("/api/crew/tasks/task-legacy/checks")).toHaveLength(1);
+    expect(sent("/api/crew/tasks/task-returnto/checks")).toEqual([]);
+  });
+
   it("M31: review-reverted: opening Propose a check replaces an open Comment or Revert dialog cleanly", async () => {
     mock.reset("crew-review-reverted");
     const user = userEvent.setup();
