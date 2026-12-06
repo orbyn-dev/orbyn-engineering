@@ -182,7 +182,8 @@ it("runpage-narrow: renders the single-column Run page with Save as file and Cop
     const css = readFileSync(join(process.cwd(), "src/features/crew/runpage/runpage.css"), "utf8");
     expect(css).toMatch(/\.rp\s*\{[^}]*flex-direction:\s*column;[^}]*min-width:\s*0;[^}]*overflow-wrap:\s*anywhere;/s);
     expect(css).toMatch(/\.rp-actions\s*\{[^}]*flex-wrap:\s*wrap;/s);
-    expect(css).toMatch(/@media\s*\(max-width:\s*480px\)\s*\{[^}]*\.rp-sec dl\s*\{\s*grid-template-columns:\s*1fr;\s*\}/s);
+    const narrowBlock = [...css.matchAll(/@media\s*\(max-width:\s*480px\)\s*\{(?:[^{}]|\{[^}]*\})*\}/g)].map((match) => match[0]).join("\n");
+    expect(narrowBlock).toMatch(/\.rp-sec dl\s*\{\s*grid-template-columns:\s*1fr;\s*\}/s);
   } finally {
     Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: priorWidth });
   }

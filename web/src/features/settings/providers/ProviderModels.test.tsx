@@ -169,7 +169,7 @@ it("install-remove-blocked: says which thread runs on the engine and offers it, 
 });
 
 it("install-remove: asks once, in the design's words, before removing an engine", async () => {
-  installMockFetch();
+  installMockFetch().reset("empty");
   useWorkspace.setState({ threads: {} });
   const onBack = vi.fn();
   const user = userEvent.setup();

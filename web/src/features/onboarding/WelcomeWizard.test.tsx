@@ -478,8 +478,9 @@ it("welcome-agents-narrow: renders Step 1 agents with Ready, Copy command and AC
     expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled();
 
     const css = readFileSync(join(process.cwd(), "src/features/onboarding/onboarding.css"), "utf8");
-    expect(css).toMatch(/@media\s*\(max-width:\s*640px\)\s*\{[^}]*\.welcome-agents li\s*\{[^}]*grid-template-columns:\s*28px minmax\(0, 1fr\) auto;/s);
-    expect(css).toMatch(/@media\s*\(max-width:\s*640px\)\s*\{[^}]*\.welcome-agent-next\s*\{[^}]*grid-column:\s*2 \/ -1;[^}]*grid-row:\s*2;/s);
+    const narrowBlock = [...css.matchAll(/@media\s*\(max-width:\s*640px\)\s*\{(?:[^{}]|\{[^}]*\})*\}/g)].map((match) => match[0]).join("\n");
+    expect(narrowBlock).toMatch(/\.welcome-agents li\s*\{[^}]*grid-template-columns:\s*28px minmax\(0, 1fr\) auto;/s);
+    expect(narrowBlock).toMatch(/\.welcome-agent-next\s*\{[^}]*grid-column:\s*2 \/ -1;[^}]*grid-row:\s*2;/s);
   } finally {
     Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: priorWidth });
   }

@@ -247,7 +247,7 @@ describe("terminal input", () => {
       await user.type(field, "why does the redirect test fail?");
       const modes = screen.getByRole("group", { name: "Where Enter sends the line" });
       expect(within(modes).getAllByRole("button").map((button) => button.textContent)).toEqual(["Suggest", "Shell", "Engine"]);
-      expect(document.querySelector(".term-input-chip")).toHaveTextContent("Prompt to Claude (Sonnet)");
+      expect(document.querySelector(".term-input-chip")).toHaveTextContent("Prompt to Claude");
       expect(screen.getByText(/Reads like a question\. Enter sends it as a prompt to Claude \(Sonnet\); Esc keeps it in the shell\./)).toBeTruthy();
       await user.keyboard("{Escape}");
       expect(document.querySelector(".term-input-chip")).toHaveTextContent("Shell");
