@@ -9,6 +9,17 @@ export interface ToolbarProject {
   count: number;
 }
 
+export interface ToolbarRepository {
+  id: string;
+  name: string;
+  /** A project/repo swatch colour name, as `project-color-*` knows it. */
+  color: string;
+  /** Open PR count when known; undefined while loading or unavailable. */
+  count?: number;
+  /** Non-empty when reading this repository failed ("Could not read" in menu). */
+  error?: string;
+}
+
 export interface ToolbarProps {
   openCount: number;
   draftCount: number;
@@ -28,6 +39,13 @@ export interface ToolbarProps {
   onSubmit(query: string): void;
   projects: ToolbarProject[];
   allCount: number;
+  /** Repositories of the chosen project, passed only when the project has more than one. */
+  repositories?: ToolbarRepository[];
+  /** Chosen repository id, or null/undefined for All repositories. */
+  selectedRepo?: string | null;
+  /** Total open count shown on All repositories. */
+  repoAllCount?: number;
+  onSelectRepo?(repoId: string | null): void;
   authors: string[];
   labels: { name: string; count: number }[];
   /** How many rows the current filters leave, for the phone sheet's button. */
