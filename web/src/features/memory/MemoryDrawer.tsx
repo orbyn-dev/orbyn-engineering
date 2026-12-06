@@ -1,10 +1,11 @@
 import { Brain, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
+import type { ApiFailure } from "../../api/client";
 import type { MemoryEntry } from "../../generated/MemoryEntry";
 import type { MemoryStatus } from "../../generated/MemoryStatus";
 import type { UpdateMemoryInput } from "../../generated/UpdateMemoryInput";
 import { relativeTime } from "../../lib/format";
-import { toFailure, type ApiFailure } from "../../lib/useAsync";
+import { toFailure } from "../../lib/useAsync";
 import { routeHref } from "../../product/state/route";
 import { Empty, ErrorState, Loading } from "../../product/ui/states";
 import { Button, Field, IconButton, Pill, type PillTone } from "../../ui/controls";
@@ -65,7 +66,7 @@ export function MemoryDrawer({
 
   useEscapeClose(true, () => {
     if (!busy) onClose();
-  });
+  }, () => null);
 
   const saveEdit = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -264,6 +265,7 @@ export function ThreadMemoryButton({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<ApiFailure | null>(null);
   const [selected, setSelected] = useState<MemoryEntry | null>(null);
+  const triggerId = useId();
 
   const load = () => {
     const abort = new AbortController();
@@ -292,11 +294,12 @@ export function ThreadMemoryButton({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, projectId]);
 
-  useEscapeClose(open && !selected, () => setOpen(false));
+  useEscapeClose(open && !selected, () => setOpen(false), () => document.getElementById(triggerId));
 
   return (
     <>
       <Button
+        id={triggerId}
         small
         tone="quiet"
         className="mem-thread-btn"
