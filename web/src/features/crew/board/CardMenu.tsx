@@ -45,19 +45,30 @@ export function cardItems(
   actions: { can(kind: "cancel" | "rerun"): Can; ask(kind: "cancel" | "rerun"): void; reassign(engine: string): void },
   engines: string[] = [],
   pick: () => void = () => {},
+  addReviewer?: () => void,
 ): MenuItem[] {
   return [
     ...(card.can_cancel ? [write("Cancel", actions.can("cancel"), () => actions.ask("cancel"))] : []),
     ...(card.can_rerun ? [write("Re-run checks", actions.can("rerun"), () => actions.ask("rerun"))] : []),
     ...reassignItems(card, pick, engines),
     inert("Message into a lane", AFTER),
-    inert("Add reviewer lane", AFTER),
+    addReviewer ? { label: "Add reviewer lane", onSelect: addReviewer } : inert("Add reviewer lane", AFTER),
     ...(card.state === "needs_person" ? [inert("Answer a worker’s question", AFTER)] : []),
     inert("Propose a check", AFTER),
   ];
 }
 
-export function CardMenu({ card, actions, engines }: { card: FlowCard; actions: Parameters<typeof cardItems>[1]; engines: string[] }) {
+export function CardMenu({
+  card,
+  actions,
+  engines,
+  onAddReviewer,
+}: {
+  card: FlowCard;
+  actions: Parameters<typeof cardItems>[1];
+  engines: string[];
+  onAddReviewer?: () => void;
+}) {
   const button = useRef<HTMLButtonElement>(null);
   const [at, setAt] = useState<{ x: number; y: number } | null>(null);
   const [picking, setPicking] = useState(false);
@@ -77,7 +88,7 @@ export function CardMenu({ card, actions, engines }: { card: FlowCard; actions: 
       >
         <Ellipsis size={14} aria-hidden />
       </button>
-      <Presence>{at ? <Menu x={at.x} y={at.y} label="Task actions" items={cardItems(card, actions, engines, () => setPicking(true))} onClose={() => setAt(null)} /> : null}</Presence>
+      <Presence>{at ? <Menu x={at.x} y={at.y} label="Task actions" items={cardItems(card, actions, engines, () => setPicking(true), onAddReviewer)} onClose={() => setAt(null)} /> : null}</Presence>
       {picking ? (
         <ReassignPicker
           name={card.name}
