@@ -15,6 +15,7 @@ import { PreviewScreen, previewScreenRoute } from "../features/platform";
 import { SnapshotPreview, SnapshotRuntime, snapshotPreviewRoute } from "../features/snapshot";
 import { DevicesPreview, devicesPreviewRoute } from "../features/devices";
 import { ConnectionsPreview, connectionsPreviewRoute } from "../features/settings";
+import { MemoryPreview, memoryPreviewRoute } from "../features/memory";
 
 /** The sign-in screen is a boot screen as well as a page: it is fetched when a service asks for a key. */
 const SignIn = lazy(() => import("../features/onboarding").then((module) => ({ default: module.SignIn })));
@@ -46,6 +47,7 @@ export function App() {
       </Suspense>
     );
   }
+  const memoryScreen = memoryPreviewRoute(hash);
   if (snapshotScreen && SnapshotPreview) {
     return (
       <Suspense fallback={null}>
@@ -64,6 +66,13 @@ export function App() {
     return (
       <Suspense fallback={null}>
         <DevicesPreview />
+      </Suspense>
+    );
+  }
+  if (memoryScreen && MemoryPreview) {
+    return (
+      <Suspense fallback={null}>
+        <MemoryPreview frame={memoryScreen} />
       </Suspense>
     );
   }

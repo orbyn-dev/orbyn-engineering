@@ -27,6 +27,7 @@ const ScheduledTasksPage = lazy(() => import("../../features/settings").then((mo
 const SkillsPage = lazy(() => import("../../features/skills").then((module) => ({ default: module.SkillsPage })));
 const ThreadView = lazy(() => import("../../features/thread").then((module) => ({ default: module.ThreadView })));
 const UsagePage = lazy(() => import("../../features/usage").then((module) => ({ default: module.UsagePage })));
+const MemoryPage = lazy(() => import("../../features/memory").then((module) => ({ default: module.MemoryPage })));
 
 function Home({ needsProject }: { needsProject: boolean }) {
   // The welcome steps take the whole page while they are open; with no project, the Welcome page is what they leave.
@@ -97,6 +98,8 @@ function PageScreen({ route, needsProject }: { route: PageRoute; needsProject: b
       return <SkillsPage skill={route.skill} />;
     case "tasks":
       return <ScheduledTasksPage />;
+    case "memory":
+      return <MemoryPage />;
     case "crew":
       return <CrewSurface key={`${route.tab}:${route.task ?? ""}`} tab={route.tab} task={route.task} />;
     case "thread":

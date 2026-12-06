@@ -76,6 +76,9 @@ describe("assert-no-previews", () => {
     ["the attention preview page", `.atp-thread{max-width:340px}`],
     ["the connections preview route", `location.hash="#/preview/connections/conn-defs"`],
     ["a connections preview frame id", `["conn-compare"]`],
+    ["the memory preview route", `location.hash.startsWith("#/preview/memory")`],
+    ["the memory preview route as a regex source", `const r=/^#\\/preview\\/memory\\/([a-z0-9-]+)$/;`],
+    ["the memory preview page", `.mem-preview-root{min-height:100vh}`],
   ])("fails a production bundle holding %s", (_name, text) => {
     const result = run({ "chunk.js": text });
     expect(result.status).toBe(1);
