@@ -279,6 +279,8 @@
 .gate-hist-page {
   width: 100%;
   min-width: 0;
+  padding: calc(var(--titlebar-h) + 12px) 28px 40px;
+  container-type: inline-size;
 }
 .gate-hist-head {
   display: flex;
@@ -456,10 +458,7 @@
   display: flex;
   justify-content: flex-end;
 }
-@media (max-width: 640px) {
-  .gate-hist-page {
-    padding: 16px 16px 36px;
-  }
+@container (max-width: 640px) {
   .gate-hist-banner {
     flex-wrap: wrap;
   }
@@ -476,5 +475,15 @@
   }
   .gate-hist-actions {
     justify-content: flex-start;
+  }
+}
+@media (max-width: 640px) {
+  .gate-hist-page {
+    padding: calc(var(--titlebar-h) + 12px) 16px 36px;
+  }
+}
+@media (max-width: 599px) {
+  .gate-hist-page {
+    padding: 8px 16px 32px;
   }
 }

@@ -134,6 +134,7 @@ describe("GateHistoryPage (Pass 551: t-gate-log)", () => {
     const logPre = within(blockedRow).getByLabelText("Fix redirect host check log");
     expect(logPre).toHaveTextContent("FAIL auth/redirect.test.ts");
     expect(logPre).toHaveAttribute("tabindex", "0");
+    expect(logPre.closest('[role="cell"]')).toHaveAttribute("aria-colspan", "5");
 
     await user.click(within(blockedRow).getByRole("button", { name: "Copy log" }));
     expect(writeText).toHaveBeenCalledTimes(1);

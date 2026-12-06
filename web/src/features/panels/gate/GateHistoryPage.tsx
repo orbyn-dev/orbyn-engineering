@@ -135,7 +135,7 @@ export function GateHistoryPage() {
                       ) : null}
                     </div>
                     {logOpen ? (
-                      <div className="gate-hist-log-panel" role="cell">
+                      <div className="gate-hist-log-panel" role="cell" aria-colspan={5}>
                         <div className="gate-hist-log-bar">
                           <Button small tone="quiet" onClick={() => void copyText(entry.log!, "Log copied")}>
                             Copy log
