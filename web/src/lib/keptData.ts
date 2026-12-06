@@ -53,6 +53,19 @@ export function readKept<T>(key: string): T | undefined {
   return entry.data as T;
 }
 
+/** True when `key` was kept less than `staleMs` milliseconds ago. */
+export function isKeptFresh(key: string, staleMs: number): boolean {
+  if (staleMs <= 0) return false;
+  const entry = kept.get(key);
+  if (!entry) return false;
+  const age = Date.now() - entry.at;
+  if (age > KEEP_MS) {
+    kept.delete(key);
+    return false;
+  }
+  return age < staleMs;
+}
+
 export function writeKept(key: string, data: unknown) {
   const now = Date.now();
   const size = approximateSize(data);

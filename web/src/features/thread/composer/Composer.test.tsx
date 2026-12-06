@@ -644,4 +644,15 @@ describe("Composer while the Orbyn service is away", () => {
     expect(box()).toHaveAttribute("placeholder", "Your draft is kept. Sending waits for the Orbyn service.");
     expect(screen.getByRole("button", { name: "Send, unavailable" })).toBeDisabled();
   });
+
+  it("reads the queue once on mount and reloads only when the active run changes", async () => {
+    const queue = vi.spyOn(api, "queue").mockResolvedValue([]);
+    const commands = vi.spyOn(api, "commands").mockResolvedValue([]);
+    const view = setup();
+    await waitFor(() => expect(queue).toHaveBeenCalledTimes(1));
+    expect(commands).not.toHaveBeenCalled();
+
+    view.rerender(<Composer thread={{ ...thread, active_run: run }} engine={null} showContext />);
+    await waitFor(() => expect(queue).toHaveBeenCalledTimes(2));
+  });
 });

@@ -93,12 +93,13 @@ describe("thread search", () => {
     expect(findMatches(entries, "walrus")).toEqual([]);
   });
 
-  it("maps every item, folded or not, to the row that holds it", () => {
+  it("maps every item, folded or not, to the row that holds it, and caches per entries array", () => {
     const rows = rowOfItems(entries);
     expect(rows.get("u1")).toBe(0);
     expect(rows.get("a1")).toBe(1);
     expect(rows.get("t1")).toBe(1);
     expect(rows.get("a2")).toBe(2);
+    expect(rowOfItems(entries)).toBe(rows);
   });
 
   it("locates the first row holding an item that matches a test", () => {

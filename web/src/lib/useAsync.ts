@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ApiFailure } from "../api/client";
-import { readKept, writeKept } from "./keptData";
+import { isKeptFresh, readKept, writeKept } from "./keptData";
 import { asBackground } from "../api/lanes";
 import { useRefreshOn } from "./dataRefresh";
 
@@ -27,7 +27,11 @@ const isAbort = (error: unknown) => error instanceof DOMException && error.name 
  * documents and anything that must be fresh before it is acted on never keep.
  */
 export interface AsyncOptions {
+  /** Set false to keep the hook idle without firing `load` until enabled becomes true. */
+  enabled?: boolean;
   keep?: boolean;
+  /** When `keep: true`, skip the initial mount reload if the kept value is younger than `staleMs`. */
+  staleMs?: number;
   /** No prior answer is safe without a new read (for example, unbound engine-account limits).
    * Clears data while any read runs and reports background errors too. Overrides `keep`. */
   fresh?: boolean;
@@ -46,23 +50,29 @@ export interface LoadContext {
   force: boolean;
 }
 
-const startState = <T,>(key: string, keep: boolean): AsyncState<T> => {
+const startState = <T,>(key: string, keep: boolean, staleMs = 0, enabled = true): AsyncState<T> => {
   const data = keep ? readKept<T>(key) : undefined;
   return data === undefined
-    ? { status: "loading", data: null, error: null, refreshing: true }
-    : { status: "ready", data, error: null, refreshing: true };
+    ? { status: "loading", data: null, error: null, refreshing: enabled }
+    : { status: "ready", data, error: null, refreshing: enabled && !isKeptFresh(key, staleMs) };
 };
 
 export function useAsync<T>(key: string, load: (signal: AbortSignal, context: LoadContext) => Promise<T>, options: AsyncOptions = {}) {
   const keep = options.keep === true && options.fresh !== true;
-  const [state, setState] = useState<AsyncState<T>>(() => startState<T>(key, keep));
+  const staleMs = options.staleMs ?? 0;
+  const enabled = options.enabled !== false;
+  const [state, setState] = useState<AsyncState<T>>(() => startState<T>(key, keep, staleMs, enabled));
   const keyRef = useRef(key);
   const keepRef = useRef(keep);
+  const staleMsRef = useRef(staleMs);
+  const enabledRef = useRef(enabled);
   const freshRef = useRef(options.fresh === true);
   const manualRef = useRef(options.keepOnManual === true);
   useLayoutEffect(() => {
     keyRef.current = key;
     keepRef.current = keep;
+    staleMsRef.current = staleMs;
+    enabledRef.current = enabled;
     freshRef.current = options.fresh === true;
     manualRef.current = options.keepOnManual === true;
   });
@@ -146,22 +156,27 @@ export function useAsync<T>(key: string, load: (signal: AbortSignal, context: Lo
   const reloadNow = useCallback(() => run({ background: false, force: true }), [run]);
   /** Reads again the way an event does: no loading state, never an error over data on screen, and behind a person's read. */
   const refreshQuietly = useCallback(() => run({ background: true, force: false }), [run]);
-  useRefreshOn(options.refreshOn, () => run({ background: true, force: false }));
+  useRefreshOn(enabled ? options.refreshOn : undefined, () => {
+    if (!enabledRef.current) return;
+    return run({ background: true, force: false });
+  });
 
   const firstKey = useRef(key);
   useEffect(() => {
     if (firstKey.current !== key) {
       firstKey.current = key;
-      setState(startState<T>(key, keepRef.current));
+      setState(startState<T>(key, keepRef.current, staleMsRef.current, enabled));
     }
-    reload();
+    if (!enabled) return;
+    const skip = keepRef.current && staleMsRef.current > 0 && isKeptFresh(key, staleMsRef.current);
+    if (!skip) reload();
     return () => {
       generation.current += 1;
       foreground.current = false;
       eventWaiting.current = false;
       controller.current?.abort();
     };
-  }, [key, reload]);
+  }, [key, reload, enabled]);
 
   // Bound to the key it was made for: a mutation that resolves after the screen moved to
   // another key must not put its answer under that key or on its screen.

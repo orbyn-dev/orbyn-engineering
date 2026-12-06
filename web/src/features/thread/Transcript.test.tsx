@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useUi } from "../../product/state/ui";
 import { Transcript } from "./Transcript";
+import { Minimap } from "./Minimap";
 import { ThreadFind } from "./ThreadFind";
 import type { Approval } from "../../api/types";
 import { forgetOpenState } from "../../ui/openState";
@@ -330,6 +331,28 @@ describe("Transcript windowing", () => {
       expect(gap).toBeEmptyDOMElement();
       expect(Number.parseFloat((gap as HTMLElement).style.height)).toBeGreaterThan(1000);
     }
+  });
+
+  it("skips re-measuring already cached rows when returning to a thread at the same width", () => {
+    load("t-revisit", turns(50));
+    const first = render(<Transcript threadId="t-revisit" active={false} />);
+    first.unmount();
+
+    const rects = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect");
+    const second = render(<Transcript threadId="t-revisit" active={false} />);
+    const rowReads = rects.mock.instances.filter((el) => el instanceof HTMLElement && el.classList.contains("item")).length;
+    expect(rowReads).toBeLessThanOrEqual(1);
+    rects.mockRestore();
+    second.unmount();
+  });
+
+  it("does not attach a scroll listener or locate prompts in Minimap when fewer than two prompts exist", () => {
+    const el = document.createElement("div");
+    const add = vi.spyOn(el, "addEventListener");
+    const locate = vi.fn(() => 0);
+    render(<Minimap items={[{ key: "u0", text: "One", kind: "you" }]} scroller={{ current: el }} locate={locate} goTo={vi.fn()} revision={0} />);
+    expect(add).not.toHaveBeenCalled();
+    expect(locate).not.toHaveBeenCalled();
   });
 
   it("lets the prompts strip reach a prompt that is not mounted", async () => {

@@ -1,13 +1,5 @@
 import { Plus, Search } from "lucide-react";
-import {
-  memo,
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Thread } from "../../../api/types";
 import type { ProjectGroupingMode } from "../../../generated/ProjectGroupingMode";
 import { useDraftStore } from "../../../product/state/draftStore";
@@ -58,7 +50,7 @@ import { SearchField } from "./ThreadSearchField";
 import { folderMenuItems } from "./folderMenu";
 import { handleTreeKey } from "./treeKeys";
 import { Explorer, LeftBarSwitch } from "../explorer";
-import { searchFields, useJumpHeld, useSelectionDismiss, useSidebarCatalog } from "./sidebarHooks";
+import { searchFields, useJumpHeld, useSelectionDismiss, useSidebarCatalog, useStableActions } from "./sidebarHooks";
 
 const SETTLED_PAGE = 10;
 
@@ -174,7 +166,7 @@ export const Sidebar = memo(function Sidebar({ route }: { route: Route }) {
   }, [drag]);
   useLayoutEffect(follow);
 
-  const actions: RowActions = {
+  const actions = useStableActions<RowActions>({
     onClick(event, thread) {
       const mod = /mac/i.test(navigator.platform) ? event.metaKey : event.ctrlKey;
       if (mod) {
@@ -324,7 +316,7 @@ export const Sidebar = memo(function Sidebar({ route }: { route: Route }) {
       useDraftStore.getState().drop(thread.id, files);
       navigate({ name: "thread", id: thread.id });
     },
-  };
+  });
 
   const onTreeKey = (event: React.KeyboardEvent) => handleTreeKey(event, { tree, threads, setRenaming, actions });
 

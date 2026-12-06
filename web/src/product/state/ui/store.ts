@@ -347,8 +347,9 @@ export const useUi = create<UiState>((set, get) => {
       const state = get();
       if (key === state.layoutKey) return;
       const layouts = withLayout(state.layouts, state.layoutKey, currentLayout(state));
-      set({ layouts, layoutKey: key, ...(layouts[key] ?? layoutDefaults) });
-      savePrefs();
+      const next = layouts[key] ?? layoutDefaults;
+      set({ layouts, layoutKey: key, ...next });
+      writeJson(PREFS_KEY, prefsOf({ ...get(), layouts }));
     },
     adoptDraftLayout(threadId) {
       const state = get();

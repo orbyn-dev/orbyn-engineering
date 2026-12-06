@@ -1,4 +1,4 @@
-import { useEffect, useState, type RefObject } from "react";
+import { memo, useEffect, useMemo, useState, type RefObject } from "react";
 
 export interface MinimapItem {
   key: string;
@@ -11,7 +11,7 @@ const SPACING = 8;
 const MIN_ITEMS = 2;
 
 /** One tick per prompt beside the conversation. Hover previews; a click goes there. */
-export function Minimap({
+export const Minimap = memo(function Minimap({
   items,
   scroller,
   locate,
@@ -29,7 +29,18 @@ export function Minimap({
 }) {
   const [active, setActive] = useState<string | null>(null);
   const [hover, setHover] = useState<MinimapItem | null>(null);
+  const shown = useMemo(() => {
+    let prompts = 0;
+    for (const item of items) {
+      if (item.kind !== "failed" && item.kind !== "ask") {
+        prompts += 1;
+        if (prompts >= MIN_ITEMS) return true;
+      }
+    }
+    return false;
+  }, [items]);
   useEffect(() => {
+    if (!shown) return;
     const element = scroller.current;
     if (!element) return;
     const update = () => {
@@ -45,8 +56,8 @@ export function Minimap({
     update();
     element.addEventListener("scroll", update, { passive: true });
     return () => element.removeEventListener("scroll", update);
-  }, [items, scroller, locate, revision]);
-  if (items.filter((item) => item.kind !== "failed" && item.kind !== "ask").length < MIN_ITEMS) return null;
+  }, [shown, items, scroller, locate, revision]);
+  if (!shown) return null;
   // Hidden until the pointer reaches the edge, so a short thread shows no stray ticks.
   return (
     <div className="minimap-zone" onWheel={(event) => scroller.current?.scrollBy(0, event.deltaY)}>
@@ -81,4 +92,4 @@ export function Minimap({
       </nav>
     </div>
   );
-}
+});
