@@ -7,11 +7,14 @@
 #   Rust scope  (crates/, Cargo.toml/lock, desktop/src-tauri/, scripts/, web/src/generated/,
 #                .github/workflows/, docs/crew/protocol/):
 #       cargo fmt --all --check
+#       cargo test -p orbyn-contracts, then a clean `web/src/generated`
 #       python3 scripts/test_check_rust_arch.py && python3 scripts/check_rust_arch.py
 #       python3 scripts/test_check_ci_required_names.py && python3 scripts/check_ci_required_names.py
 #   Web scope   (web/): npm run check, in web, only when web/node_modules exists
-# Never runs cargo build, test or clippy. It checks your working tree, not the pushed
-# commits: commit or stash first. A check it cannot run prints a SKIPPED line.
+# It runs no build, clippy or other test. `cargo test -p orbyn-contracts` is the one
+# exception: it regenerates the committed wire types, which is what CI compares.
+# It checks your working tree, not the pushed commits: commit or stash first. A check
+# it cannot run prints a SKIPPED line.
 
 root=$(git rev-parse --show-toplevel) || exit 1
 cd "$root" || exit 1
@@ -79,8 +82,15 @@ check() { # $1 = the command line, shown and run through sh
 if [ -n "$do_rust" ]; then
   if command -v cargo >/dev/null 2>&1; then
     check "cargo fmt --all --check"
+    check "cargo test -p orbyn-contracts"
+    echo "pre-push: git diff --exit-code --stat -- web/src/generated (and no untracked files)"
+    if ! git diff --exit-code --stat -- web/src/generated \
+      || [ -n "$(git ls-files --others --exclude-standard -- web/src/generated)" ]; then
+      echo "pre-push: FAILED: web/src/generated is stale; commit the files the contracts test wrote." >&2
+      status=1
+    fi
   else
-    echo "pre-push: SKIPPED cargo fmt --all --check: cargo is not installed."
+    echo "pre-push: SKIPPED cargo fmt --all --check and cargo test -p orbyn-contracts: cargo is not installed."
   fi
   check "python3 scripts/test_check_rust_arch.py && python3 scripts/check_rust_arch.py"
   check "python3 scripts/test_check_ci_required_names.py && python3 scripts/check_ci_required_names.py"
