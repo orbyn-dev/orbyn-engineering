@@ -1,0 +1,277 @@
+import { act, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createEngineHostMock } from "../../../../mock/engineHost";
+import { App } from "../../../app/App";
+import type { EngineStatus } from "../../../api/types";
+import type { EngineCapabilities } from "../../../generated/EngineCapabilities";
+import { parseRoute, SETTINGS_SECTIONS } from "../../../product/state/route";
+import { useConnection, watchConnection } from "../../../product/state/connection";
+import { useWorkspace } from "../../../product/state/workspace";
+import { installMockFetch } from "../../../test-support";
+import { auditA11y } from "../../crew/shared/a11yAudit.test-support";
+import { setEngineHostApi } from "../../enginehost";
+import { SettingsPage } from "../SettingsPage";
+import { searchSettings } from "../settingsSearch";
+import ConnectionsPreview from "./ConnectionsPreview";
+import { ConnectionsSection } from "./ConnectionsSection";
+import { connectionsPreviewRoute } from "./previews";
+
+const TEST_CAPABILITIES: EngineCapabilities = {
+  streaming: true,
+  approvals: true,
+  resume: true,
+  mcp: true,
+  sandbox: true,
+  managed: true,
+  skill_delivery: [],
+  goal_control: false,
+  decline_feedback: false,
+  permission_modes: ["supervised"],
+};
+
+const makeEngine = (patch: Partial<EngineStatus>): EngineStatus => ({
+  id: "claude",
+  name: "Claude Code",
+  tier: "native",
+  capabilities: TEST_CAPABILITIES,
+  installed: true,
+  path: "/opt/homebrew/bin/claude",
+  version: "2.1.318",
+  auth: "logged_in",
+  installer: "homebrew",
+  latest: null,
+  support: "tested",
+  update_command: null,
+  manual_hint: null,
+  sign_in_command: null,
+  updating: false,
+  problem: null,
+  ...patch,
+});
+
+beforeEach(() => {
+  installMockFetch();
+  window.location.hash = "";
+  useConnection.setState({ offline: false, serviceDown: false, restarting: false, remote: false });
+  useWorkspace.setState({ engines: { data: null, error: null, loading: false } });
+  setEngineHostApi(null);
+});
+
+afterEach(() => {
+  setEngineHostApi(null);
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  vi.stubGlobal("__ORBYN_PREVIEWS__", true);
+  useConnection.setState({ offline: false, serviceDown: false, restarting: false, remote: false });
+});
+
+describe("Settings › Connections routing and search", () => {
+  it("registers connections in SETTINGS_SECTIONS, parses #/settings/connections, and indexes search entries", () => {
+    expect(SETTINGS_SECTIONS).toContain("connections");
+    expect(parseRoute("#/settings/connections")).toEqual({ name: "settings", section: "connections" });
+    expect(searchSettings("device network", false).map((entry) => entry.section)).toEqual(["connections"]);
+    expect(searchSettings("connection states", false).map((entry) => entry.section)).toEqual(["connections"]);
+  });
+
+  it("renders Connections inside SettingsPage with a single h1 and passes structural a11y", async () => {
+    window.location.hash = "#/settings/connections";
+    const { container } = render(<SettingsPage section="connections" onClose={() => undefined} />);
+    expect(await screen.findByRole("link", { name: "Connections" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("heading", { level: 1, name: "Connections" })).toBeInTheDocument();
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(auditA11y(container)).toEqual([]);
+  });
+});
+
+describe("ConnectionsSection live status mapping", () => {
+  it("maps Device network and Orbyn service across Connected, service-down Unavailable, and offline Disconnected", async () => {
+    const user = userEvent.setup();
+    const probe = vi.fn().mockResolvedValue({});
+    const stopWatch = watchConnection(probe);
+
+    try {
+      const { rerender } = render(<ConnectionsSection />);
+      const deviceRow = screen.getByText("Device network").closest(".setting-line") as HTMLElement;
+      const serviceRow = screen.getByText("Orbyn service").closest(".setting-line") as HTMLElement;
+
+      expect(within(deviceRow).getByText("Connected")).toBeVisible();
+      expect(within(serviceRow).getByText("Connected")).toBeVisible();
+      expect(within(serviceRow).getByText("Reachable on this computer.")).toBeVisible();
+
+      act(() => {
+        useConnection.setState({ offline: false, serviceDown: true, restarting: false });
+      });
+      rerender(<ConnectionsSection />);
+      expect(within(deviceRow).getByText("Connected")).toBeVisible();
+      expect(within(serviceRow).getByText("Unavailable")).toBeVisible();
+      expect(within(serviceRow).getByText("Can’t reach the Orbyn service.")).toBeVisible();
+
+      await user.click(within(serviceRow).getByRole("button", { name: "Check again" }));
+      expect(probe).toHaveBeenCalledTimes(1);
+
+      act(() => {
+        useConnection.setState({ offline: true, serviceDown: false });
+      });
+      rerender(<ConnectionsSection />);
+      expect(within(deviceRow).getByText("Disconnected")).toBeVisible();
+      expect(within(deviceRow).getByText("Offline — messages queue and send when you’re back")).toBeVisible();
+      expect(within(serviceRow).getByText("Disconnected")).toBeVisible();
+    } finally {
+      stopWatch();
+    }
+  });
+
+  it("maps navigator.onLine === false to Disconnected even before store event fires", () => {
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    render(<ConnectionsSection />);
+    const deviceRow = screen.getByText("Device network").closest(".setting-line") as HTMLElement;
+    expect(within(deviceRow).getByText("Disconnected")).toBeVisible();
+    expect(within(deviceRow).getByText("Offline — messages queue and send when you’re back")).toBeVisible();
+  });
+
+  it("lists engine hosts and installed providers with Connected/Disconnected/Unavailable pills and zero credentials", async () => {
+    setEngineHostApi(createEngineHostMock());
+    useWorkspace.setState({
+      engines: {
+        data: [
+          makeEngine({
+            id: "claude",
+            name: "Claude Code",
+            tier: "native",
+            version: "2.1.318",
+            auth: "logged_in",
+            inherited_credentials: ["ANTHROPIC_API_KEY", "SECRET_TOKEN_XYZ"],
+            endpoint_origin: "https://internal.proxy.example",
+          }),
+          makeEngine({
+            id: "goose",
+            name: "Goose",
+            tier: "acp",
+            version: "1.4.0",
+            auth: "logged_out",
+          }),
+          makeEngine({
+            id: "codex",
+            name: "Codex",
+            tier: "native",
+            installed: false,
+            version: null,
+            auth: "unknown",
+            problem: "Program not found on this computer",
+          }),
+        ],
+        error: null,
+        loading: false,
+      },
+    });
+
+    const { container } = render(<ConnectionsSection />);
+
+    const hostsTable = await screen.findByRole("table", { name: "Engine hosts" });
+    const hostRow = (name: string) => within(hostsTable).getByText(name, { selector: ".conn-row-title" }).closest("[role=row]") as HTMLElement;
+    expect(within(hostRow("Claude Code · Personal")).getByText("Connected")).toBeVisible();
+    expect(within(hostRow("Claude Code · Work")).getByText("Disconnected")).toBeVisible();
+    expect(within(hostRow("Muse")).getByText("Disconnected")).toBeVisible();
+    expect(within(hostRow("Codex")).getByText("Unavailable")).toBeVisible();
+    expect(within(hostRow("ACP agents")).getByText("Unavailable")).toBeVisible();
+    expect(within(hostRow("Pi")).getByText("Unavailable")).toBeVisible();
+
+    const providersTable = screen.getByRole("table", { name: "Installed providers" });
+    const providerRow = (name: string) => within(providersTable).getByText(name, { selector: ".conn-row-title" }).closest("[role=row]") as HTMLElement;
+    expect(within(providerRow("Claude Code")).getByText("Connected")).toBeVisible();
+    expect(within(providerRow("Goose")).getByText("Disconnected")).toBeVisible();
+    expect(within(providerRow("Codex")).getByText("Unavailable")).toBeVisible();
+
+    expect(container.textContent).not.toContain("ANTHROPIC_API_KEY");
+    expect(container.textContent).not.toContain("SECRET_TOKEN_XYZ");
+    expect(container.textContent).not.toContain("internal.proxy.example");
+  });
+});
+
+describe("ConnectionsSection Compare view (conn-compare)", () => {
+  it("switches to Compare and renders the four connection definitions and capability matrix cleanly", async () => {
+    const user = userEvent.setup();
+    const { container } = render(<SettingsPage section="connections" onClose={() => undefined} />);
+
+    await user.click(await screen.findByRole("radio", { name: "Compare" }));
+    expect(screen.getByRole("heading", { level: 2, name: "Connection states" })).toBeVisible();
+
+    const card = (heading: string) => screen.getByRole("heading", { level: 3, name: heading }).closest("article") as HTMLElement;
+
+    const offlineCard = card("Offline");
+    expect(offlineCard).toHaveAttribute("data-tone", "neutral");
+    expect(offlineCard).toHaveTextContent("You’re offline. Messages queue and send when you’re back.");
+    expect(within(offlineCard).queryByRole("button")).toBeNull();
+
+    const serviceCard = card("Orbyn service unreachable");
+    expect(serviceCard).toHaveAttribute("data-tone", "danger");
+    expect(serviceCard).toHaveTextContent("Can’t reach the Orbyn service.");
+    expect(within(serviceCard).getByRole("button", { name: "Check again" })).toBeVisible();
+
+    const oneServiceCard = card("One service unreachable");
+    expect(oneServiceCard).toHaveAttribute("data-tone", "danger");
+    expect(oneServiceCard).toHaveTextContent("Can’t reach GitHub.");
+    expect(within(oneServiceCard).getByRole("button", { name: "Retry" })).toBeVisible();
+
+    const pairedCard = card("Paired machine");
+    expect(pairedCard).toHaveAttribute("data-tone", "neutral");
+    expect(pairedCard).toHaveTextContent("MacBook Pro is offline");
+    expect(within(pairedCard).queryByRole("button")).toBeNull();
+
+    const matrix = screen.getByRole("table", { name: "Local vs hosted engines" });
+    expect(within(matrix).getByRole("columnheader", { name: "Local engine" })).toBeVisible();
+    expect(within(matrix).getByRole("columnheader", { name: "Hosted engine" })).toBeVisible();
+
+    expect(auditA11y(container)).toEqual([]);
+  });
+});
+
+describe("Connections dev-only preview frames (conn-defs, conn-compare)", () => {
+  it("recognizes #/preview/connections/* and #/preview/settings/* only when __ORBYN_PREVIEWS__ is true", () => {
+    expect(connectionsPreviewRoute("#/preview/connections/conn-defs")).toBe("conn-defs");
+    expect(connectionsPreviewRoute("#/preview/connections/conn-compare")).toBe("conn-compare");
+    expect(connectionsPreviewRoute("#/preview/settings/conn-defs")).toBe("conn-defs");
+    expect(connectionsPreviewRoute("#/preview/settings/conn-compare")).toBe("conn-compare");
+    expect(connectionsPreviewRoute("#/preview/connections/other")).toBeNull();
+
+    vi.stubGlobal("__ORBYN_PREVIEWS__", false);
+    expect(connectionsPreviewRoute("#/preview/connections/conn-defs")).toBeNull();
+    expect(connectionsPreviewRoute("#/preview/connections/conn-compare")).toBeNull();
+  });
+
+  it.each(["conn-defs", "conn-compare"] as const)(
+    "renders %s preview frame on sample data without network fetches and passes a11y",
+    async (frame) => {
+      const fetchSpy = vi.fn();
+      vi.stubGlobal("fetch", fetchSpy);
+      const { container } = render(<ConnectionsPreview frame={frame} />);
+      expect(screen.getByRole("heading", { level: 1, name: "Connections" })).toBeVisible();
+      expect(screen.getByText("Sample data")).toBeVisible();
+      if (frame === "conn-defs") {
+        expect(screen.getAllByText("Connected").length).toBeGreaterThan(0);
+        expect(screen.getAllByText("Disconnected").length).toBeGreaterThan(0);
+        expect(screen.getAllByText("Unavailable").length).toBeGreaterThan(0);
+      } else {
+        expect(screen.getByText("You’re offline. Messages queue and send when you’re back.")).toBeVisible();
+        expect(screen.getByText("Can’t reach the Orbyn service.")).toBeVisible();
+        expect(screen.getByText("Can’t reach GitHub.")).toBeVisible();
+        expect(screen.getByText("MacBook Pro is offline")).toBeVisible();
+      }
+      expect(fetchSpy).not.toHaveBeenCalled();
+      expect(auditA11y(container)).toEqual([]);
+    },
+  );
+
+  it("mounts ConnectionsPreview through App at #/preview/connections/conn-defs without fetching", async () => {
+    const fetchSpy = vi.fn();
+    vi.stubGlobal("fetch", fetchSpy);
+    window.location.hash = "#/preview/connections/conn-defs";
+    const { container } = render(<App />);
+    expect(await screen.findByRole("heading", { level: 1, name: "Connections" })).toBeVisible();
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(auditA11y(container)).toEqual([]);
+  });
+});

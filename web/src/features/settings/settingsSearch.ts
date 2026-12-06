@@ -128,6 +128,11 @@ export const SETTINGS: readonly SettingSearchItem[] = [
   {"id": "general-accessibility", "title": "Accessibility", "section": "general", "desktopOnly": true, "availability": "accessibility"},
   {"id": "general-screen-recording", "title": "Screen Recording", "section": "general", "desktopOnly": true, "availability": "screen_recording"},
   { id: "appearance-panel-animations", title: "Panel animations", section: "appearance" },
+  { id: "connections-view", title: "Connection states", section: "connections" },
+  { id: "connections-device-network", title: "Device network", section: "connections" },
+  { id: "connections-orbyn-service", title: "Orbyn service", section: "connections" },
+  { id: "connections-engine-hosts", title: "Engine hosts", section: "connections" },
+  { id: "connections-installed-providers", title: "Installed providers", section: "connections" },
   ...THEME_TOKENS.map(([token, title]) => ({ id: `appearance-color-${token.replace(/^--/, "")}`, title, section: "appearance" as const })),
 ];
 
