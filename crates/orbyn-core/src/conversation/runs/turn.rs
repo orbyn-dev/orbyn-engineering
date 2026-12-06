@@ -276,6 +276,7 @@ impl RunManager {
             confine,
             crew_task,
             result_schema,
+            attachments: files,
         };
         let (sender, receiver) = mpsc::channel(EVENT_BUFFER);
         let mut warm = warm;

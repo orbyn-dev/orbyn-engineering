@@ -8,6 +8,7 @@ mod control;
 mod cursor;
 mod muse;
 mod pi;
+mod pi_attachments;
 mod pool;
 mod real;
 mod runs;
