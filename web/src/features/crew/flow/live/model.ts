@@ -114,8 +114,9 @@ export function laneWord(lane: FlowLane): string {
 }
 
 /** Who decided a gate, in the words of the design's legend. */
-export function decidedBy(gate: FlowGate): string {
-  return gate.decided_by === "code" ? "Code" : gate.decided_by === "confirmed_finding" ? "A confirmed finding" : gate.decided_by === "person" ? "You" : gate.decided_by.replaceAll("_", " ");
+export function decidedBy(gate: Pick<FlowGate, "decided_by"> | { decider: string }): string {
+  const who = "decider" in gate ? gate.decider : gate.decided_by;
+  return who === "code" ? "Code" : who === "finding" || who === "confirmed_finding" ? "A confirmed finding" : who === "person" ? "You" : who.replaceAll("_", " ");
 }
 
 /** A service word such as `needs_person` or `looks_good` as plain text. */

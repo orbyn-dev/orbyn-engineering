@@ -1,9 +1,11 @@
+import { useState } from "react";
 import type { FlowArtifact } from "../../../../generated/FlowArtifact";
 import type { FlowCheck } from "../../../../generated/FlowCheck";
 import type { FlowTaskArtifacts } from "../../../../generated/FlowTaskArtifacts";
 import { Empty, ErrorState, Loading } from "../../../../product/ui/states";
 import { Button } from "../../../../ui/controls";
 import { checkName, plain, shortCommit } from "./model";
+import { TaskArtifactDiff } from "./TaskArtifactDiff";
 import { useTaskArtifacts } from "./useFlow";
 import "./flow-live.css";
 
@@ -42,8 +44,12 @@ const StaleMark = ({ head }: { head: string }) => (
  * and a brief, findings or pull request is never filled in from another read. Read only: nothing is written.
  */
 export function TaskArtifacts({ id, name, onBack }: { id: string; name?: string; onBack(): void }) {
+  const [showDiff, setShowDiff] = useState(false);
   const read = useTaskArtifacts(id);
   const missing = read.error?.status === 404;
+  if (showDiff) {
+    return <TaskArtifactDiff id={id} name={name} onBack={() => setShowDiff(false)} />;
+  }
   return (
     <section className="fv-body fv-zoom" aria-label="Artifacts">
       <div className="fv-crumb">
@@ -62,13 +68,13 @@ export function TaskArtifacts({ id, name, onBack }: { id: string; name?: string;
           <ErrorState title="Can’t read this task’s artifacts" failure={read.error} onRetry={() => void read.reload()} />
         )
       ) : null}
-      {read.data ? <ArtifactsBody read={read.data} /> : null}
+      {read.data ? <ArtifactsBody read={read.data} onOpenDiff={() => setShowDiff(true)} /> : null}
     </section>
   );
 }
 
 /** The frame's five artifacts and its rules, as far as this read carries them. */
-function ArtifactsBody({ read }: { read: FlowTaskArtifacts }) {
+function ArtifactsBody({ read, onOpenDiff }: { read: FlowTaskArtifacts; onOpenDiff(): void }) {
   const head = read.head ?? null;
   return (
     <>
@@ -80,7 +86,7 @@ function ArtifactsBody({ read }: { read: FlowTaskArtifacts }) {
             The brief and the route are on the task view. <Planned why="The artifacts read carries the checks, the artifacts and the change, never the brief" />
           </p>
         </section>
-        <DiffCard read={read} />
+        <DiffCard read={read} onOpenDiff={onOpenDiff} />
         <ChecksCard checks={read.checks} head={head} finished={read.finished} />
         <section className="fv-box" aria-label="Findings">
           <h3>Findings · Code review → Security review</h3>
@@ -109,7 +115,7 @@ function ArtifactsBody({ read }: { read: FlowTaskArtifacts }) {
 }
 
 /** The change the checks read: the base commit it is pinned to and its counts. Its author and branch are served, as names; its lease is not, and no patch is. */
-function DiffCard({ read }: { read: FlowTaskArtifacts }) {
+function DiffCard({ read, onOpenDiff }: { read: FlowTaskArtifacts; onOpenDiff(): void }) {
   const diff = read.diff;
   return (
     <section className="fv-box" aria-label="Diff">
@@ -132,6 +138,9 @@ function DiffCard({ read }: { read: FlowTaskArtifacts }) {
         <dt>Lease</dt>
         <dd><Planned why="The artifacts read carries no file lease" /></dd>
       </dl>
+      <div className="fv-diff-actions">
+        <button type="button" className="fv-off" onClick={onOpenDiff}>Open the diff</button>
+      </div>
     </section>
   );
 }

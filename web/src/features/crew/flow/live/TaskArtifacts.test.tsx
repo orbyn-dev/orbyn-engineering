@@ -2,7 +2,7 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { HOSTILE } from "../../runpage/fixture";
-import { emptyTaskArtifacts, taskArtifacts } from "./fixture";
+import { emptyTaskArtifacts, taskArtifactDiff, taskArtifacts } from "./fixture";
 import { TaskArtifacts } from "./TaskArtifacts";
 
 const answer = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
@@ -184,5 +184,21 @@ describe("the artifacts view", () => {
     render(<TaskArtifacts id="task-redirect" onBack={onBack} />);
     await user.click(await screen.findByRole("button", { name: "Task" }));
     expect(onBack).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens the pinned unified diff view from Open the diff and returns to Artifacts", async () => {
+    const fetch = vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/artifacts/diff")) return Promise.resolve(answer(taskArtifactDiff()));
+      return Promise.resolve(answer(taskArtifacts()));
+    });
+    vi.stubGlobal("fetch", fetch);
+    const user = userEvent.setup();
+    render(<TaskArtifacts id="task-redirect" name="Use next in the auth redirect" onBack={() => undefined} />);
+    await user.click(await screen.findByRole("button", { name: "Open the diff" }));
+    const diffView = await screen.findByRole("region", { name: "Artifact diff" });
+    expect(diffView).toHaveTextContent("auth/redirect.ts");
+    await user.click(screen.getByRole("button", { name: "Artifacts" }));
+    expect(await screen.findByRole("region", { name: "Artifacts" })).toBeVisible();
   });
 });
