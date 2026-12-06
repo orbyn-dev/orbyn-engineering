@@ -47,11 +47,12 @@ async fn paused_crew_ask_renders_in_needs_you_and_wakes_live_when_answered() {
 
     let core = w.core.clone();
     let lead_id = w.lead.clone();
+    let task_id_for_answer = task_id.clone();
     let answerer = async move {
         let qid = tokio::time::timeout(super::harness::WAIT_LIMIT, async {
             loop {
                 let list = core.crew_needs_you().unwrap().items;
-                let found = bus_question_items(list, &task_id);
+                let found = bus_question_items(list, &task_id_for_answer);
                 if let Some(item) = found.first() {
                     break item.clone();
                 }
