@@ -13,11 +13,15 @@ export { AttentionPreview, attentionPreviewRoute } from "./terminal/attention/pr
 export { TerminalAttention } from "./terminal/attention/TerminalAttention";
 export { openAttentionTerminal, useTerminalAttention } from "./terminal/attention/useAttention";
 export { RedactionLedger } from "./activity/RedactionLedger";
-export { GatePanel, TaskGateBar, gateApi, notifyGateChanged, setGateApi, useGateOffered, useThreadGate } from "./gate";
+export { GateHistoryPage, GatePanel, TaskGateBar, gateApi, notifyGateChanged, setGateApi, useGateHistory, useGateOffered, useThreadGate } from "./gate";
 export type {
   GateDiffHunk,
   GateFinding,
   GateFindingSeverity,
+  GateHistoryCounts,
+  GateHistoryEntry,
+  GateHistoryOutcome,
+  GateHistorySummary,
   GatePassedCheck,
   GateStep,
   GateStepStatus,

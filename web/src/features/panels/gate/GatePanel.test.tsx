@@ -395,6 +395,36 @@ describe("GatePanel and TaskGateBar (Pass 508: t-gate & x-gate-*)", () => {
     view.unmount();
   });
 
+  it("opens #/gate from GatePanel and TaskGateBar history actions", async () => {
+    const user = userEvent.setup();
+
+    // Empty GatePanel offers Gate history navigation.
+    const emptyView = render(<GatePanel threadId={thread.id} />);
+    await user.click(screen.getByRole("button", { name: "Gate history" }));
+    expect(window.location.hash).toBe("#/gate");
+    emptyView.unmount();
+
+    // Active GatePanel and TaskGateBar both navigate to #/gate.
+    window.location.hash = "#/threads/thread-gate-1";
+    setGateApi({ read: async () => passedGate });
+    render(
+      <>
+        <TaskGateBar threadId={thread.id} />
+        <GatePanel threadId={thread.id} />
+      </>,
+    );
+
+    const panel = await screen.findByRole("region", { name: "Review gate" });
+    const bar = screen.getByRole("region", { name: "Task gate" });
+
+    await user.click(within(bar).getByRole("button", { name: "History" }));
+    expect(window.location.hash).toBe("#/gate");
+
+    window.location.hash = "#/threads/thread-gate-1";
+    await user.click(within(panel).getByRole("button", { name: "Gate history" }));
+    expect(window.location.hash).toBe("#/gate");
+  });
+
   it("keeps gate.css strictly on design tokens without literal colors or the faint step token", () => {
     const css = readFileSync(join(process.cwd(), "src/features/panels/gate/gate.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
     expect(css.match(/#[0-9a-f]{3,8}\b/gi)).toBeNull();

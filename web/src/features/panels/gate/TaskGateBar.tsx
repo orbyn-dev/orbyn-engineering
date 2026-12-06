@@ -37,6 +37,9 @@ export function TaskGateBar({ threadId }: { threadId: string }) {
                 Cancel review
               </Button>
             ) : null}
+            <Button small tone="quiet" onClick={() => navigate({ name: "gate" })}>
+              History
+            </Button>
             <Button small tone="quiet" onClick={openPanel}>
               Open gate
             </Button>
@@ -63,6 +66,9 @@ export function TaskGateBar({ threadId }: { threadId: string }) {
                 Commit
               </Button>
             ) : null}
+            <Button small tone="quiet" onClick={() => navigate({ name: "gate" })}>
+              History
+            </Button>
             <Button small tone="quiet" onClick={openPanel}>
               Open gate
             </Button>
@@ -91,6 +97,9 @@ export function TaskGateBar({ threadId }: { threadId: string }) {
                 {logOpen ? "Hide log" : "View log"}
               </Button>
             ) : null}
+            <Button small tone="quiet" onClick={() => navigate({ name: "gate" })}>
+              History
+            </Button>
             <Button small tone="quiet" onClick={openPanel}>
               Open gate
             </Button>
@@ -140,6 +149,9 @@ export function TaskGateBar({ threadId }: { threadId: string }) {
               Commit anyway
             </Button>
           ) : null}
+          <Button small tone="quiet" onClick={() => navigate({ name: "gate" })}>
+            History
+          </Button>
           <Button small tone="quiet" onClick={openPanel}>
             Open gate
           </Button>

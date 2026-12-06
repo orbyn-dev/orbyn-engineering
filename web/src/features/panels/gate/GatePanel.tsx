@@ -200,7 +200,15 @@ export function GatePanel({ threadId }: { threadId: string }) {
   const { gate, busyAction, actionError, runAction } = useThreadGate(threadId);
   const client = gateApi();
 
-  if (!gate) return <Empty title="No review gate running" />;
+  if (!gate) {
+    return (
+      <Empty title="No review gate running">
+        <Button small tone="quiet" onClick={() => navigate({ name: "gate" })}>
+          Gate history
+        </Button>
+      </Empty>
+    );
+  }
 
   return (
     <section className="gate-panel" aria-label="Review gate">
@@ -314,6 +322,12 @@ export function GatePanel({ threadId }: { threadId: string }) {
           <p className="gate-note">{gate.note ?? "Commit anyway is recorded in the gate history."}</p>
         </>
       ) : null}
+
+      <div className="gate-panel-foot">
+        <Button small tone="quiet" onClick={() => navigate({ name: "gate" })}>
+          Gate history
+        </Button>
+      </div>
     </section>
   );
 }
