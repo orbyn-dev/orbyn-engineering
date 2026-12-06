@@ -341,5 +341,6 @@ async fn put_settings(
     ApiJson(settings): ApiJson<ServerSettings>,
 ) -> ApiResult<impl IntoResponse> {
     state.core.store.save_settings(&settings, LOCAL_USER)?;
+    state.core.updates.invalidate_status();
     Ok(Json(settings))
 }

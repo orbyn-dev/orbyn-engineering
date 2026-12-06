@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use orbyn_contracts::{
-    CopySuggestion, EnvSetDraft, LibraryKind, Param, ParamKind, ProfileGrant, PromptDraft,
-    RenderValues, RunWorkflow, UpdateEnvSet, UpdateWorkflow, WorkflowDraft,
+    ApplyEnvSet, CopySuggestion, EnvSetDraft, LibraryKind, Param, ParamKind, ProfileGrant,
+    PromptDraft, RenderValues, RunWorkflow, UpdateEnvSet, UpdateWorkflow, WorkflowDraft,
 };
 use serde_json::{Value, json};
 
@@ -161,6 +161,7 @@ fn run_body(thread: &str, ack: Vec<ProfileGrant>) -> RunWorkflow {
         thread_id: Some(thread.into()),
         project_id: None,
         ack_grants: ack,
+        env_set_ids: None,
     }
 }
 

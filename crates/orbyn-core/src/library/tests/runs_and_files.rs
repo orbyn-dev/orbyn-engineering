@@ -185,6 +185,7 @@ async fn a_run_needs_one_of_thread_or_project_and_a_trusted_folder() {
         thread_id: None,
         project_id: None,
         ack_grants: vec![],
+        env_set_ids: None,
     };
     assert_eq!(
         code(&f.core.run_workflow(&w.id, &neither).await.unwrap_err()),
@@ -195,6 +196,7 @@ async fn a_run_needs_one_of_thread_or_project_and_a_trusted_folder() {
         thread_id: Some(f.thread.clone()),
         project_id: Some(f.project.clone()),
         ack_grants: vec![],
+        env_set_ids: None,
     };
     assert_eq!(
         code(&f.core.run_workflow(&w.id, &both).await.unwrap_err()),
@@ -751,5 +753,91 @@ async fn an_export_has_names_and_never_a_value_or_an_id() {
     assert_eq!(
         code(&f.core.export_library(Some("secrets")).await.unwrap_err()),
         (400, "invalid_input")
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_run_can_override_env_sets_without_modifying_the_saved_workflow() {
+    let f = fixture();
+    let set = env_set_with_value(&f, "Staging", "API_TOKEN");
+    let w = f
+        .core
+        .create_workflow(&wf("Show", "printenv API_TOKEN; echo done", vec![], vec![]))
+        .unwrap();
+    let override_body = RunWorkflow {
+        values: BTreeMap::new(),
+        thread_id: Some(f.thread.clone()),
+        project_id: None,
+        ack_grants: vec![],
+        env_set_ids: Some(vec![set.id.clone()]),
+    };
+    let error = f
+        .core
+        .run_workflow(&w.id, &override_body)
+        .await
+        .unwrap_err();
+    assert_eq!(code(&error), (409, "confirm_required"));
+    let CoreError::Refused { detail, .. } = &error else {
+        panic!()
+    };
+    assert_eq!(detail["grants"], json!(["env_values"]));
+    assert_eq!(
+        detail["env_sets"],
+        json!([{ "name": "Staging", "keys": ["API_TOKEN"] }])
+    );
+
+    let acked = RunWorkflow {
+        ack_grants: vec![ProfileGrant::EnvValues],
+        ..override_body
+    };
+    let ran = f.core.run_workflow(&w.id, &acked).await.unwrap();
+    let shown = finished_output(&f, &ran.terminal_id).await;
+    assert!(!shown.contains(SECRET), "{shown}");
+    assert!(shown.contains("[hidden: env API_TOKEN]"), "{shown}");
+    assert!(shown.contains("done"));
+    assert!(
+        f.core.get_workflow(&w.id).unwrap().env_set_ids.is_empty(),
+        "saved workflow must not be modified by a per-run override"
+    );
+}
+
+#[tokio::test]
+async fn applying_an_env_set_requires_values_and_trusted_folder_and_never_leaks_secrets() {
+    let f = fixture();
+    let empty_set = f
+        .core
+        .create_env_set(&EnvSetDraft {
+            name: "Empty".into(),
+            description: String::new(),
+            keys: vec!["API_TOKEN".into()],
+        })
+        .unwrap();
+    let body = ApplyEnvSet {
+        thread_id: Some(f.thread.clone()),
+        project_id: None,
+    };
+    assert_eq!(
+        code(
+            &f.core
+                .apply_env_set(&empty_set.id, &body)
+                .await
+                .unwrap_err()
+        ),
+        (400, "invalid_input")
+    );
+
+    let set = env_set_with_value(&f, "Staging", "API_TOKEN");
+    let applied = f.core.apply_env_set(&set.id, &body).await.unwrap();
+    assert!(!applied.terminal_id.is_empty());
+    let rows = audit(&f.core, "library.env_set.applied");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].detail["keys"], json!(["API_TOKEN"]));
+    assert!(!serde_json::to_string(&rows).unwrap().contains(SECRET));
+
+    f.core.store.untrust_project_for_test(&f.project);
+    assert_eq!(
+        code(&f.core.apply_env_set(&set.id, &body).await.unwrap_err()),
+        (403, "folder_untrusted")
     );
 }

@@ -290,6 +290,7 @@ pub const ENFORCED: &[(&str, &str)] = &[
     ("POST", "/api/library/env-sets"),
     ("PATCH", "/api/library/env-sets/{id}"),
     ("DELETE", "/api/library/env-sets/{id}"),
+    ("POST", "/api/library/env-sets/{id}/apply"),
     ("PUT", "/api/library/env-sets/{id}/keys/{key}"),
     ("DELETE", "/api/library/env-sets/{id}/keys/{key}"),
     ("POST", "/api/library/import"),
@@ -1423,6 +1424,11 @@ pub const PERSON: &[(&str, &str, &str)] = &[
         "DELETE",
         "/api/library/env-sets/{id}",
         "the person deletes an environment set and every keychain value in it",
+    ),
+    (
+        "POST",
+        "/api/library/env-sets/{id}/apply",
+        "starts a terminal in the person's shell with the saved values of an environment set",
     ),
     (
         "PUT",

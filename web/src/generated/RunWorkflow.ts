@@ -8,4 +8,8 @@ export type RunWorkflow = { values: { [key in string]: string }, thread_id?: str
 /**
  * The grant codes the person saw. They must match exactly what the run needs: `env_values` when sets are attached, else none.
  */
-ack_grants: Array<ProfileGrant>, };
+ack_grants: Array<ProfileGrant>, 
+/**
+ * Optional override of environment set ids for this run; absent uses the workflow's own `env_set_ids`.
+ */
+env_set_ids?: Array<string>, };

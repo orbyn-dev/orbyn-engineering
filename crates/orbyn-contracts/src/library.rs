@@ -296,6 +296,22 @@ pub struct RunWorkflow {
     /// The grant codes the person saw. They must match exactly what the run needs: `env_values` when sets are attached, else none.
     #[serde(default)]
     pub ack_grants: Vec<ProfileGrant>,
+    /// Optional override of environment set ids for this run; absent uses the workflow's own `env_set_ids`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub env_set_ids: Option<Vec<String>>,
+}
+}
+
+wire! {
+/// `POST /api/library/env-sets/{id}/apply`: one of `thread_id` and `project_id`.
+pub struct ApplyEnvSet {
+    #[serde(default)]
+    #[ts(optional)]
+    pub thread_id: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub project_id: Option<String>,
 }
 }
 
