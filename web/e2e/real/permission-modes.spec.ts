@@ -8,10 +8,11 @@ import { settled, startService, threadIdOf, type Service } from "./service";
 
 /**
  * I45, permission-mode matrix per provider against a real `orbynd` service and real Chromium:
- * - Per-provider offered modes in the composer permissions menu (`codex` offers all 4; `opencode` omits `Auto`).
+ * - Per-provider offered modes in the composer permissions menu (`codex` offers all 4; `opencode` omits `Auto`;
+ *   `fx` capabilities report `managed: true` and `["supervised", "auto", "full_access"]`).
  * - Fallback display (`opencode` saved as `auto` shows `Supervised`) and draft clamping on `#/new/{projectId}` when
  *   switching from `codex` (`Auto`) to `opencode` (`Supervised`).
- * - Notice-acknowledged `fx` (`capabilities.permission_modes: ["no_approvals"]`) saved as `supervised` refuses run
+ * - Notice-acknowledged `omp` (`capabilities.permission_modes: ["no_approvals"]`) saved as `supervised` refuses run
  *   start with `409 engine_mode_refused`, renders `ModeRefusedCard`, and sends one turn via
  *   `POST /api/threads/{id}/send-without-approvals` with the person key while keeping the saved mode `supervised`.
  * - Runtime fallback (`a_saved_mode_the_engine_lacks_runs_supervised`) via real HTTP: an `opencode` thread saved with
@@ -129,6 +130,7 @@ test.beforeAll(async () => {
   binDir = mkdtempSync(join(tmpdir(), "orbyn-permission-modes-"));
   linkEngine("opencode");
   linkEngine("fx");
+  linkEngine("omp");
   service = await startService({
     fakeEngines: true,
     discoverKnownEngines: true,
@@ -166,6 +168,10 @@ test("per-provider offered permission modes in the composer menu", async ({ page
     "auto_edits",
     "full_access",
   ]);
+  expect(engines.find((entry) => entry.id === "fx")?.capabilities).toMatchObject({
+    managed: true,
+    permission_modes: ["supervised", "auto", "full_access"],
+  });
 
   const codexThread = await createThread("codex", "Codex modes");
   const opencodeThread = await createThread("opencode", "OpenCode modes");
@@ -264,28 +270,28 @@ test("saved unsupported mode displays Supervised and switching draft engine from
   expect(persisted.lifecycle?.permission_mode).toBe("supervised");
 });
 
-test("notice-acknowledged fx thread saved as supervised refuses run start and sends one turn without changing saved mode", async ({ page }) => {
+test("notice-acknowledged omp thread saved as supervised refuses run start and sends one turn without changing saved mode", async ({ page }) => {
   test.setTimeout(60_000);
   const engines = await service.api<EngineRow[]>("GET", "/api/engines");
-  expect(engines.find((entry) => entry.id === "fx")?.capabilities).toMatchObject({
+  expect(engines.find((entry) => entry.id === "omp")?.capabilities).toMatchObject({
     managed: false,
     permission_modes: ["no_approvals"],
   });
 
-  await personApi("POST", `/api/projects/${projectId}/engines/fx/notice/acknowledge`, {});
-  const fxThread = await createThread("fx", "fx supervised");
-  expect(fxThread.lifecycle?.permission_mode).toBe("supervised");
+  await personApi("POST", `/api/projects/${projectId}/engines/omp/notice/acknowledge`, {});
+  const ompThread = await createThread("omp", "omp supervised");
+  expect(ompThread.lifecycle?.permission_mode).toBe("supervised");
 
   await desktopPerson(page, personKey);
-  await openThreadPage(page, fxThread.id);
+  await openThreadPage(page, ompThread.id);
 
   const box = page.getByRole("textbox", { name: /^Message/ });
-  await box.fill("hello fx once");
+  await box.fill("hello omp once");
 
   const refusedWait = page.waitForResponse(
     (response: Response) =>
       response.request().method() === "POST"
-      && new URL(response.url()).pathname === `/api/threads/${fxThread.id}/runs`,
+      && new URL(response.url()).pathname === `/api/threads/${ompThread.id}/runs`,
   );
   await page.getByRole("button", { name: "Send", exact: true }).click();
 
@@ -293,43 +299,43 @@ test("notice-acknowledged fx thread saved as supervised refuses run start and se
   expect(refused.status()).toBe(409);
   expect(await refused.json()).toMatchObject({
     code: "engine_mode_refused",
-    engine: "fx",
-    thread_id: fxThread.id,
+    engine: "omp",
+    thread_id: ompThread.id,
     mode: "supervised",
     allowed: ["no_approvals"],
   });
 
-  const card = page.getByRole("group", { name: "fx can’t start in Supervised mode" });
+  const card = page.getByRole("group", { name: "Oh My Pi can’t start in Supervised mode" });
   await expect(card).toBeVisible();
-  await expect(card).toContainText("Orbyn cannot ask before fx acts. It can’t run where approvals are required.");
+  await expect(card).toContainText("Orbyn cannot ask before Oh My Pi acts. It can’t run where approvals are required.");
   await expect(card).toContainText("Running without approvals applies to this thread only. Orbyn does not remember it.");
   await expect(page.getByRole("button", { name: "Send", exact: true })).toBeDisabled();
-  await expect(box).toHaveValue("hello fx once");
+  await expect(box).toHaveValue("hello omp once");
 
   const bypassReqWait = page.waitForRequest(
     (request: Request) =>
       request.method() === "POST"
-      && new URL(request.url()).pathname === `/api/threads/${fxThread.id}/send-without-approvals`,
+      && new URL(request.url()).pathname === `/api/threads/${ompThread.id}/send-without-approvals`,
   );
   const bypassResWait = page.waitForResponse(
     (response: Response) =>
       response.request().method() === "POST"
-      && new URL(response.url()).pathname === `/api/threads/${fxThread.id}/send-without-approvals`,
+      && new URL(response.url()).pathname === `/api/threads/${ompThread.id}/send-without-approvals`,
   );
   await card.getByRole("button", { name: "Run this thread without approvals" }).click();
 
   const bypassReq = await bypassReqWait;
   expect((await bypassReq.allHeaders())["x-orbyn-person"]).toBe(personKey);
-  expect(bypassReq.postDataJSON()).toEqual({ prompt: "hello fx once", attachment_ids: [] });
+  expect(bypassReq.postDataJSON()).toEqual({ prompt: "hello omp once", attachment_ids: [] });
   const bypassRes = await bypassResWait;
   expect(bypassRes.status()).toBe(202);
 
   await expect(card).toBeHidden();
   await expect(box).toHaveValue("");
   await expect(page.locator(".msg-assistant").first()).toContainText("hello from acp", { timeout: 15_000 });
-  await settled(service, fxThread.id);
+  await settled(service, ompThread.id);
 
-  const afterBypass = await service.api<ThreadRow>("GET", `/api/threads/${fxThread.id}`);
+  const afterBypass = await service.api<ThreadRow>("GET", `/api/threads/${ompThread.id}`);
   expect(afterBypass.lifecycle?.permission_mode).toBe("supervised");
 });
 
