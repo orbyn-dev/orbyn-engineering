@@ -10,7 +10,7 @@ const env = process.env;
 const family = env.STANDIN_FAMILY ?? "fake";
 const log = (value) => env.STANDIN_LOG && appendFileSync(env.STANDIN_LOG, `${JSON.stringify(value)}\n`);
 const write = (frame) => process.stdout.write(`${JSON.stringify(frame)}\n`);
-const capabilities = (env.STANDIN_CAPS ?? (family === "acp" ? "steer,models" : family === "pi" ? "steer,rollback" : "steer,stopTask,background")).split(",").filter(Boolean);
+const capabilities = (env.STANDIN_CAPS ?? (family === "acp" ? "steer,models" : family === "pi" ? "steer,fork,rollback" : "steer,stopTask,background")).split(",").filter(Boolean);
 
 const hello = () =>
   write({ type: "hello", protocol: Number(env.STANDIN_PROTOCOL ?? 1), host: "9.9.9", family, sdk: { name: "standin", version: "0" }, capabilities });
@@ -565,6 +565,29 @@ const handlers = {
     done(r.sendId, { reason: "cancelled", threadDisposition: "reusable" });
     return { cancelled: true };
   },
+  rollback: (r) => {
+    if (env.STANDIN_ROLLBACK_FAIL || r.beforeTurn === "unknown-turn") {
+      throw Object.assign(new Error("Pi does not know that turn."), { name: "UnknownTurn", kind: "invalid_request" });
+    }
+    if (env.STANDIN_ROLLBACK_CANCEL || r.beforeTurn === "cancel-turn") {
+      return { ok: false };
+    }
+    const current = piSessions.get(r.sessionId) ?? "/pi/sessions/default.jsonl";
+    const next = env.STANDIN_ROLLBACK_SESSION ?? `${current}.rolled-${r.beforeTurn ?? r.toTurn}`;
+    piSessions.set(r.sessionId, next);
+    return { ok: true, engineSessionId: next };
+  },
+  fork: (r) => {
+    if (r.atTurn === "unknown-turn") {
+      throw Object.assign(new Error("Pi does not know that turn."), { name: "UnknownTurn", kind: "invalid_request" });
+    }
+    if (env.STANDIN_FORK_FAIL) {
+      throw Object.assign(new Error("A Pi extension cancelled the session fork."), { name: "PiForkCancelled", kind: "engine" });
+    }
+    const current = piSessions.get(r.sessionId) ?? "/pi/sessions/default.jsonl";
+    const forked = env.STANDIN_FORK_SESSION ?? `${current}.forked${r.atTurn ? `-${r.atTurn}` : ""}`;
+    return { engineSessionId: forked };
+  },
   steer: (r) => ({ outcome: String(r.text).includes("reject") ? "rejected" : "accepted", messageId: r.messageId }),
   stopTask: () => ({ stopped: true }),
   closeSession: () => null,
@@ -595,8 +618,11 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     operation: request.operation,
     engineSessionId: request.engineSessionId,
     resumeAt: request.resumeAt,
+    beforeTurn: request.beforeTurn,
+    toTurn: request.toTurn,
+    atTurn: request.atTurn,
     confinement: Boolean(request.confinement),
-    ...((family === "acp" || family === "cursor") ? { options: request.options, sessionId: request.sessionId, agent: request.agent, cwd: request.cwd } : {}),
+    ...((family === "acp" || family === "cursor" || family === "pi") ? { options: request.options, sessionId: request.sessionId, agent: request.agent, cwd: request.cwd } : {}),
   });
   const handler = handlers[request.type];
   try {

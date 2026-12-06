@@ -549,17 +549,31 @@ pub trait EngineDriver: Send + Sync {
     /// Drops `before_turn` and every later turn from `session`'s own history, for a
     /// rewind that keeps the session. Files are not touched. For the Claude host,
     /// `before_turn` is the run's prompt message id: the host's own turn id is a counter
-    /// and never appears in the session file. The default says this engine has no native
+    /// and never appears in the session file. Returns `Ok(None)` when the session stayed
+    /// in place, or `Ok(Some(new_session))` when the engine moved to a new session id/file
+    /// (as Pi's fork-based rollback does). The default says this engine has no native
     /// rollback, and the rewind leaves a handoff instead.
     async fn revert_session(
         &self,
         _cwd: &std::path::Path,
         _session: &str,
         _before_turn: &str,
-    ) -> Result<()> {
+    ) -> Result<Option<String>> {
         Err(crate::error::CoreError::Unsupported(
             "This engine has no native rollback.".into(),
         ))
+    }
+
+    /// Forks `session` into a new native engine session up to `at_turn` (or the whole
+    /// session when `None`). `Ok(None)` means this engine has no native fork and the
+    /// thread falls back to a handoff.
+    async fn fork_session(
+        &self,
+        _cwd: &std::path::Path,
+        _session: &str,
+        _at_turn: Option<&str>,
+    ) -> Result<Option<String>> {
+        Ok(None)
     }
 
     /// Drops a rewind point this driver noted for `session`, when the rewind that noted

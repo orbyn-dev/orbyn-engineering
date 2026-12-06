@@ -1069,12 +1069,24 @@ export function piFamily({ spawn = defaultSpawn, startTimeoutMs = START_TIMEOUT_
               const session = sessionOf(request.sessionId);
               if (session.broken) throw hostError("PiServerLost", "Pi stopped. Open the session again.", "session_lost");
               if (session.run) throw hostError("RunInProgress", "Cannot roll back while a run is active.", "invalid_request");
-              const index = session.turns.indexOf(request.toTurn);
-              if (index < 0) throw hostError("UnknownTurn", "Pi does not know that turn.", "invalid_request");
-              if (index === session.turns.length - 1) return { ok: true, engineSessionId: session.engineSessionId };
+              let entryId;
+              let keptCount;
+              if (request.beforeTurn !== undefined) {
+                if (request.toTurn !== undefined) throw hostError("InvalidRollback", "Specify either toTurn or beforeTurn, not both.", "invalid_request");
+                const index = session.turns.indexOf(request.beforeTurn);
+                if (index < 0) throw hostError("UnknownTurn", "Pi does not know that turn.", "invalid_request");
+                entryId = request.beforeTurn;
+                keptCount = index;
+              } else {
+                const index = session.turns.indexOf(request.toTurn);
+                if (index < 0) throw hostError("UnknownTurn", "Pi does not know that turn.", "invalid_request");
+                if (index === session.turns.length - 1) return { ok: true, engineSessionId: session.engineSessionId };
+                entryId = session.turns[index + 1];
+                keptCount = index + 1;
+              }
               await verifyLaunch(session.options); // Pi may reload its extensions on a fork: the file is checked again first
-              // Pi's fork starts a new session just before the named user message, so the turn after `toTurn` is the one dropped.
-              const forked = await call(session, { type: "fork", entryId: session.turns[index + 1] }, 60_000);
+              // Pi's fork starts a new session just before the named user message.
+              const forked = await call(session, { type: "fork", entryId }, 60_000);
               if (forked?.cancelled === true) return { ok: false };
               const state = await call(session, { type: "get_state" });
               const file = str(state, "sessionFile");
@@ -1085,7 +1097,7 @@ export function piFamily({ spawn = defaultSpawn, startTimeoutMs = START_TIMEOUT_
               session.engineSessionId = file;
               const entries = await readEntries(session);
               session.leaf = str(entries, "leafId");
-              session.turns = branchTurns(entries).slice(0, index + 1);
+              session.turns = branchTurns(entries).slice(0, keptCount);
               return { ok: true, engineSessionId: file };
             }
             case "models": {
