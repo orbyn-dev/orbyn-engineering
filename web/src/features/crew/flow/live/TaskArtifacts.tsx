@@ -81,7 +81,7 @@ function ArtifactsBody({ read }: { read: FlowTaskArtifacts }) {
           </p>
         </section>
         <DiffCard read={read} />
-        <ChecksCard checks={read.checks} head={head} />
+        <ChecksCard checks={read.checks} head={head} finished={read.finished} />
         <section className="fv-box" aria-label="Findings">
           <h3>Findings · Code review → Security review</h3>
           <p className="fv-muted">
@@ -136,8 +136,8 @@ function DiffCard({ read }: { read: FlowTaskArtifacts }) {
   );
 }
 
-/** The checks bar: each row by its kind and id (never a check's own text) and the artifacts that row named. */
-function ChecksCard({ checks, head }: { checks: FlowCheck[]; head: string | null }) {
+/** The checks bar: each row by its kind and id, post-close command/proves once finished, and named artifacts. */
+function ChecksCard({ checks, head, finished }: { checks: FlowCheck[]; head: string | null; finished: boolean }) {
   const commits = [...new Set(checks.map((one) => one.commit).filter((one) => one !== ""))];
   const named = checks.some((one) => one.artifacts.length > 0);
   return (
@@ -156,6 +156,8 @@ function ChecksCard({ checks, head }: { checks: FlowCheck[]; head: string | null
               <li key={`${check.id}:${at}`}>
                 <span className="fv-check-n">Check {at + 1} of {checks.length}</span>
                 <span className="fv-check-run"><b>{checkName(check)}</b> · {check.outcome}{isStale(check.commit, head) ? <> <StaleMark head={head!} /></> : null}</span>
+                {finished && check.label ? <code className="fv-check-cmd">{check.label}</code> : null}
+                {finished && check.proves ? <span className="fv-check-proves">{check.proves}</span> : null}
                 {check.artifacts.length > 0 ? (
                   <ul className="fv-artifacts" aria-label="Artifacts this check named">
                     {check.artifacts.map((artifact, index) => (
