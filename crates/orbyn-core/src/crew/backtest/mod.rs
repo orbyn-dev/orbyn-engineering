@@ -39,4 +39,4 @@ pub use score::{
     LaneScore, Outcome, PRECISION_MIN_FINDINGS, PastFinding, RECALL_MIN_ESCAPES, Rate, from_counts,
     match_escape, rates, score_lanes,
 };
-pub(crate) use settings::{settings_audit_detail, validate_settings_value};
+pub(crate) use settings::{settings_audit_record, validate_settings_value};

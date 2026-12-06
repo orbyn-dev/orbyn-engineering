@@ -54,14 +54,20 @@ async fn estimate(State(state): State<AppState>, pairs: Pairs) -> ApiResult<impl
     )?))
 }
 
-/// The lanes of the query in order: each `lane` opens one, and the `engine` and `model` after it (once each) fill it.
+/// The lanes of the query in order: each `lane` opens one, and `engine`, `model`, and optional `kind` after it
+/// (once each) fill it. Omitted `kind` defaults to `review`.
 fn read_query(
     pairs: &[(String, String)],
 ) -> Result<(String, Vec<wire::BacktestLaneInput>, Option<u32>), CoreError> {
     let mut project = None;
     let mut history_days = None;
-    // (lane, engine, model) as far as the query has said.
-    let mut open: Vec<(String, Option<String>, Option<String>)> = Vec::new();
+    // (lane, engine, model, kind) as far as the query has said.
+    let mut open: Vec<(
+        String,
+        Option<String>,
+        Option<String>,
+        Option<wire::BacktestLaneKind>,
+    )> = Vec::new();
     for (name, value) in pairs {
         match name.as_str() {
             "project" if project.is_none() => project = Some(value.clone()),
@@ -73,7 +79,7 @@ fn read_query(
                 history_days = Some(parsed);
             }
             "history_days" => return Err(CoreError::Invalid("give history_days once".into())),
-            "lane" => open.push((value.clone(), None, None)),
+            "lane" => open.push((value.clone(), None, None, None)),
             "engine" | "model" => {
                 let Some(last) = open.last_mut() else {
                     return Err(CoreError::Invalid(format!("give a lane before its {name}")));
@@ -87,6 +93,19 @@ fn read_query(
                     return Err(CoreError::Invalid(format!("give {name} once for a lane")));
                 }
             }
+            "kind" => {
+                let Some(last) = open.last_mut() else {
+                    return Err(CoreError::Invalid("give a lane before its kind".into()));
+                };
+                let kind = match value.as_str() {
+                    "review" => wire::BacktestLaneKind::Review,
+                    "check" => wire::BacktestLaneKind::Check,
+                    _ => return Err(CoreError::Invalid("a lane kind is review or check".into())),
+                };
+                if last.3.replace(kind).is_some() {
+                    return Err(CoreError::Invalid("give kind once for a lane".into()));
+                }
+            }
             other => {
                 return Err(CoreError::Invalid(format!(
                     "{other} is not a backtest estimate field"
@@ -96,13 +115,13 @@ fn read_query(
     }
     let lanes = open
         .into_iter()
-        .map(|(lane, engine, model)| {
+        .map(|(lane, engine, model, kind)| {
             Ok(wire::BacktestLaneInput {
                 lane,
                 engine: engine
                     .ok_or_else(|| CoreError::Invalid("every lane has an engine".into()))?,
                 model: model.ok_or_else(|| CoreError::Invalid("every lane has a model".into()))?,
-                kind: wire::BacktestLaneKind::Review,
+                kind: kind.unwrap_or(wire::BacktestLaneKind::Review),
             })
         })
         .collect::<Result<Vec<_>, CoreError>>()?;

@@ -178,7 +178,7 @@ describe("the reviewer backtest on the real 4n + pass 505 routes", () => {
     await user.click(within(dlg2).getByRole("button", { name: /Run one lane/ }));
     await user.click(within(dlg2).getByRole("button", { name: /^Run one lane$/ }));
     expect(await screen.findByRole("dialog", { name: "Run a reviewer backtest" })).toBeVisible();
-    expect(calls.some(({ url }) => url.includes("/api/crew/backtest/estimate") && url.includes("lane=correctness"))).toBe(true);
+    expect(calls.some(({ url }) => url.includes("/api/crew/backtest/estimate") && url.includes("lane=correctness") && url.includes("kind=review"))).toBe(true);
   });
 
   it("raises budgets via POST /api/crew/backtest/settings from the over-budget dialog", async () => {
@@ -309,6 +309,7 @@ describe("the reviewer backtest on the real 4n + pass 505 routes", () => {
     expect(css).toContain("@media (max-width: 639px)");
     expect(css).toContain(".cx-cwsheet .cx-setrow");
     expect(css).toContain(".cx-cwdlg .cx-aptb");
+    expect(css).toContain(".cx-t14pg .cx-bt-estimate.cx-aptb");
   });
 
   it("keeps the replay count Planned, never a number", async () => {

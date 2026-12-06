@@ -33,6 +33,7 @@ function estimateQuery(project: string, options?: EstimateQuery): string {
     parts.push(`lane=${encodeURIComponent(lane.lane)}`);
     parts.push(`engine=${encodeURIComponent(lane.engine)}`);
     parts.push(`model=${encodeURIComponent(lane.model)}`);
+    parts.push(`kind=${encodeURIComponent(lane.kind)}`);
   }
   return parts.join("&");
 }

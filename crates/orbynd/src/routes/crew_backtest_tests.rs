@@ -482,4 +482,22 @@ async fn settings_routes_enforce_preview_local_only_and_audit() {
         .await;
     assert_eq!(status, 200, "{view}");
     assert_eq!(view["settings"]["configured"], json!(true));
+
+    // Estimate query supports optional per-lane `kind` (defaulting to review; invalid rejected).
+    let (status, check_est) = local
+        .get(&format!(
+            "/api/crew/backtest/estimate?project={}&lane=lint&engine=claude&model=sonnet-5-5&kind=check",
+            local.project
+        ))
+        .await;
+    assert_eq!(status, 200, "{check_est}");
+    assert_eq!(check_est["lanes"][0]["estimated_tokens"], json!(0));
+
+    let (status, _) = local
+        .get(&format!(
+            "/api/crew/backtest/estimate?project={}&lane=lint&engine=claude&model=sonnet-5-5&kind=builder",
+            local.project
+        ))
+        .await;
+    assert_eq!(status, 400);
 }

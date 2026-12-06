@@ -187,11 +187,11 @@ pub(crate) const CREW_TURN_BUDGET: &str = "crew_turn_budget";
 /// The whole free gigabytes (1 to 500) a Crew worker needs on the lead thread's volume.
 pub(crate) const CREW_MIN_FREE_GB: &str = "crew_min_free_gb";
 
-/// Per-project opt-in reviewer backtest settings (lanes, per-engine token caps, history days).
+/// Catalog key `crew_backtest_settings` (lanes, per-engine token caps, history days).
 pub(crate) const CREW_BACKTEST_SETTINGS: &str = "crew_backtest_settings";
 
 /// Keys the service writes itself; a client edit names them only through their owner.
-const SERVICE_OWNED: &[&str] = &["default_theme_set_at"];
+const SERVICE_OWNED: &[&str] = &["default_theme_set_at", CREW_BACKTEST_SETTINGS];
 
 /// The minutes-apart settings whose field in Settings › General shows a minimum of 1.
 const BACKGROUND_INTERVALS: [&str; 2] = [
@@ -559,11 +559,6 @@ impl Core {
             if project_id.is_some() && !definition.project {
                 return Err(CoreError::Invalid(format!("{key} is not set per project.")));
             }
-            if project_id.is_none() && key == CREW_BACKTEST_SETTINGS {
-                return Err(CoreError::Invalid(format!(
-                    "{key} must be set per project."
-                )));
-            }
             if key == CREW_MIN_FREE_GB && value.is_null() {
                 return Err(CoreError::Invalid("Enter a number from 1 to 500.".into()));
             }
@@ -592,18 +587,6 @@ impl Core {
                 detail: json!({"gb": floor}),
             })?;
         }
-        if let Some(settings) = values.get(CREW_BACKTEST_SETTINGS) {
-            self.store.append_audit(&AuditRecord {
-                actor: "user".into(),
-                action: "crew.backtest.settings".into(),
-                target: project_id.unwrap_or("global").into(),
-                decision: None,
-                source: "user".into(),
-                thread_id: None,
-                run_id: None,
-                detail: crate::crew::backtest::settings_audit_detail(settings),
-            })?;
-        }
         let _cleanup_policy =
             self.cleanup_policy_write(values.keys().map(String::as_str), project_id.is_none())?;
         let gate = values
@@ -629,6 +612,36 @@ impl Core {
         })?;
         drop(gate);
         self.apply_login_preference()
+    }
+
+    /// Owner-only write for `CREW_BACKTEST_SETTINGS` (`SERVICE_OWNED` keeps generic preference routes and MCP tools out).
+    pub(crate) fn set_crew_backtest_settings_internal(
+        &self,
+        project_id: &str,
+        value: Value,
+    ) -> Result<()> {
+        let definition = definition(CREW_BACKTEST_SETTINGS)?;
+        check(definition, &value)?;
+        self.store.project(project_id)?;
+        let audit = crate::crew::backtest::settings_audit_record(project_id, &value);
+        self.store.append_audit(&audit)?;
+        self.store.change_settings(|snapshot| {
+            if !snapshot
+                .projects
+                .iter()
+                .any(|project| project.id == project_id)
+            {
+                return Err(CoreError::NotFound("project".into()));
+            }
+            let mut writes = Vec::new();
+            scoped::prepare_write(
+                &mut writes,
+                CREW_BACKTEST_SETTINGS,
+                Some(project_id),
+                Some(&value),
+            );
+            Ok(((), writes))
+        })
     }
 
     /// Spawning has no store, so this preference is handed to it directly.

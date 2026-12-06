@@ -251,13 +251,7 @@ impl Core {
             budgets: body.budgets.clone(),
         };
         let value = serde_json::to_value(&stored)?;
-        self.set_preferences(
-            Some(&body.project),
-            &BTreeMap::from([(
-                crate::settings::preferences::CREW_BACKTEST_SETTINGS.to_owned(),
-                value,
-            )]),
-        )?;
+        self.set_crew_backtest_settings_internal(&body.project, value)?;
         self.crew_backtest_settings(&body.project)
     }
 

@@ -116,6 +116,7 @@ function queryLanes(params?: URLSearchParams): BacktestLaneInput[] {
     if (k === "lane") lanes.push({ lane: v, engine: "", model: "", kind: "review" });
     else if (k === "engine" && lanes.length > 0) lanes[lanes.length - 1]!.engine = v;
     else if (k === "model" && lanes.length > 0) lanes[lanes.length - 1]!.model = v;
+    else if (k === "kind" && lanes.length > 0) lanes[lanes.length - 1]!.kind = v === "check" ? "check" : "review";
   }
   return lanes.filter((l) => l.lane && l.engine && l.model);
 }

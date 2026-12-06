@@ -68,16 +68,14 @@ export function SettingsEditor({
   const uniqueEngines = [...new Set(lanes.map((l) => l.engine.trim()).filter(Boolean))];
 
   const updateLane = (index: number, patch: Partial<DraftLane>) => {
-    setLanes((prev) => {
-      const next = prev.map((row, i) => (i === index ? { ...row, ...patch } : row));
-      if (patch.engine !== undefined) {
-        const engine = patch.engine.trim();
-        if (engine && !(engine in budgets)) {
-          setBudgets((b) => ({ ...b, [engine]: String(DEFAULT_TOKENS) }));
-        }
+    const nextLanes = lanes.map((row, i) => (i === index ? { ...row, ...patch } : row));
+    setLanes(nextLanes);
+    if (patch.engine !== undefined) {
+      const engine = patch.engine.trim();
+      if (engine && !(engine in budgets)) {
+        setBudgets((prev) => ({ ...prev, [engine]: String(DEFAULT_TOKENS) }));
       }
-      return next;
-    });
+    }
     setFailure(null);
     setLocalError(null);
   };

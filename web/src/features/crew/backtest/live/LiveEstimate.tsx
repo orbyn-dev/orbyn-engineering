@@ -221,18 +221,31 @@ export function LiveEstimate({ project, projects, onPick }: { project: Project; 
                 </p>
               </div>
               {estimate.lanes.length > 0 && settings ? (
-                <div className="cx-aptb" style={{ gridTemplateColumns: "minmax(0,1.7fr) minmax(0,.8fr) minmax(0,1.1fr) minmax(0,1fr)" }}>
+                <div className="cx-aptb cx-bt-estimate" style={{ gridTemplateColumns: "minmax(0,1.7fr) minmax(0,.8fr) minmax(0,1.1fr) minmax(0,1fr)" }}>
                   <div className="cx-h">Lane</div>
                   <div className="cx-h">Replays</div>
                   <div className="cx-h">Estimate</div>
                   <div className="cx-h">Your budget</div>
                   {estimate.lanes.flatMap((lane, index) => {
                     const cap = budgetForEngine(settings.budgets, lane.engine);
+                    const unit = activeLanes[index]?.kind === "check" ? "runs" : "reviews";
+                    const replaysText = `${count(lane.replays)} ${unit}`;
+                    const estText = lane.estimated_tokens > 0 ? `about ${tokens(lane.estimated_tokens)}` : "No tokens";
+                    const capText = cap === null ? "Not set" : tokens(cap);
                     return [
                       <div key={`${lane.lane}:${lane.engine}:${index}:l`}><b>{`${lane.lane} · ${lane.engine} · ${lane.model}`}</b></div>,
-                      <div key={`${lane.lane}:${lane.engine}:${index}:r`}><b>{count(lane.replays)} reviews</b></div>,
-                      <div key={`${lane.lane}:${lane.engine}:${index}:e`}><b>{lane.estimated_tokens > 0 ? `about ${tokens(lane.estimated_tokens)}` : "No tokens"}</b></div>,
-                      <div key={`${lane.lane}:${lane.engine}:${index}:b`}><b>{cap === null ? "Not set" : tokens(cap)}</b></div>,
+                      <div key={`${lane.lane}:${lane.engine}:${index}:r`}>
+                        <b className="cx-bt-wide">{replaysText}</b>
+                        <small className="cx-bt-narrow">{`Replays: ${replaysText}`}</small>
+                      </div>,
+                      <div key={`${lane.lane}:${lane.engine}:${index}:e`}>
+                        <b className="cx-bt-wide">{estText}</b>
+                        <small className="cx-bt-narrow">{`Estimate: ${estText}`}</small>
+                      </div>,
+                      <div key={`${lane.lane}:${lane.engine}:${index}:b`}>
+                        <b className="cx-bt-wide">{capText}</b>
+                        <small className="cx-bt-narrow">{`Your budget: ${capText}`}</small>
+                      </div>,
                     ];
                   })}
                 </div>

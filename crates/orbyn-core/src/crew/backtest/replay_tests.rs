@@ -920,6 +920,7 @@ fn only_a_persons_start_can_reach_the_replay_there_is_no_timer_and_no_other_call
             let settings_catalog = name.ends_with("/settings/preferences.rs")
                 && (line.contains(&format!("crew_{word}_settings"))
                     || line.contains(&format!("CREW_{}_SETTINGS", word.to_uppercase()))
+                    || line.contains(&format!("crew.{word}.settings"))
                     || line.contains(&format!("crew::{word}::")));
             assert!(
                 declaration

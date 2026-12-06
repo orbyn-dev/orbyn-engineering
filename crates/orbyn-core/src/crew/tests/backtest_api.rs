@@ -775,6 +775,72 @@ async fn settings_persist_in_project_preferences_validate_strictly_and_feed_esti
     assert_eq!(shorter.lanes[0].estimated_tokens, 60_000);
 }
 
+#[tokio::test]
+async fn generic_preference_writes_and_agent_mcp_cannot_bypass_service_owned_backtest_settings() {
+    let rig = rig().await;
+    let core = &rig.w.core;
+    let payload = json!({
+        "history_days": 180,
+        "lanes": [{ "lane": "correctness", "engine": "claude", "model": "sonnet-5-5", "kind": "review" }],
+        "budgets": [{ "engine": "claude", "tokens": 100_000 }],
+    });
+
+    // Generic preference write (`set_preferences` / `PUT /api/projects/{id}/preferences`) is refused.
+    let err = core
+        .set_preferences(
+            Some(&rig.project),
+            &BTreeMap::from([("crew_backtest_settings".into(), payload.clone())]),
+        )
+        .unwrap_err();
+    assert!(matches!(err, CoreError::Invalid(ref msg) if msg.contains("set by the service")));
+
+    // Agent MCP tool `orbyn_environment_preferences_update` goes through `set_preferences` and is refused.
+    let (answer, is_error) = rig
+        .w
+        .call(
+            &rig.w.lead_token,
+            "orbyn_environment_preferences_update",
+            json!({ "values": { "crew_backtest_settings": payload.clone() } }),
+        )
+        .await;
+    assert!(is_error, "{answer}");
+
+    // Scoped preference write (`PUT /api/settings/preferences`) is also refused (`SERVICE_OWNED`).
+    let scoped = core
+        .scoped_preferences(&wire::ScopedPreferencesQuery {
+            scope: wire::ProjectSettingsScope::Project {
+                project_id: rig.project.clone(),
+            },
+            keys: vec!["crew_backtest_settings".into()],
+        })
+        .await
+        .unwrap();
+    let revision = scoped.rows[0].revision.clone();
+    let scoped_err = core
+        .change_scoped_preferences(&wire::ScopedPreferencesChange {
+            scope: wire::ProjectSettingsScope::Project {
+                project_id: rig.project.clone(),
+            },
+            membership_version: scoped.catalog.version,
+            if_match: BTreeMap::from([("crew_backtest_settings".into(), revision)]),
+            edits: BTreeMap::from([(
+                "crew_backtest_settings".into(),
+                wire::PreferenceEdit::Set { value: payload },
+            )]),
+        })
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(scoped_err, CoreError::Invalid(ref msg) if msg.contains("set by the service"))
+    );
+    assert!(
+        !core
+            .crew_backtest_settings(&rig.project)
+            .unwrap()
+            .configured
+    );
+}
+
 fn brief_json() -> serde_json::Value {
     super::harness::brief(json!({}))
 }

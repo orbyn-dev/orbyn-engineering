@@ -39,6 +39,22 @@
   .cx-bt-report .cx-aptb .cx-bt-narrow {
     display: block;
   }
+
+  .cx-t14pg .cx-bt-estimate.cx-aptb {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+
+  .cx-t14pg .cx-bt-estimate.cx-aptb > div.cx-h {
+    display: none;
+  }
+
+  .cx-t14pg .cx-bt-estimate.cx-aptb .cx-bt-wide {
+    display: none;
+  }
+
+  .cx-t14pg .cx-bt-estimate.cx-aptb .cx-bt-narrow {
+    display: block;
+  }
 }
 
 @container (max-width: 639px) {
@@ -66,6 +82,22 @@
   }
 
   .cx-cwdlg .cx-aptb .cx-bt-narrow {
+    display: block;
+  }
+
+  .cx-t14pg .cx-bt-estimate.cx-aptb {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+
+  .cx-t14pg .cx-bt-estimate.cx-aptb > div.cx-h {
+    display: none;
+  }
+
+  .cx-t14pg .cx-bt-estimate.cx-aptb .cx-bt-wide {
+    display: none;
+  }
+
+  .cx-t14pg .cx-bt-estimate.cx-aptb .cx-bt-narrow {
     display: block;
   }
 }
@@ -120,6 +152,22 @@
   }
 
   .cx-bt-report .cx-aptb .cx-bt-narrow {
+    display: block;
+  }
+
+  .cx-t14pg .cx-bt-estimate.cx-aptb {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+
+  .cx-t14pg .cx-bt-estimate.cx-aptb > div.cx-h {
+    display: none;
+  }
+
+  .cx-t14pg .cx-bt-estimate.cx-aptb .cx-bt-wide {
+    display: none;
+  }
+
+  .cx-t14pg .cx-bt-estimate.cx-aptb .cx-bt-narrow {
     display: block;
   }
 }

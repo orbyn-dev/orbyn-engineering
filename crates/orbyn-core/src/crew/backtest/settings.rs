@@ -138,6 +138,20 @@ pub(crate) fn settings_audit_detail(value: &Value) -> Value {
     json!({ "configured": false })
 }
 
+/// Audit record for saving `crew_backtest_settings` on `project_id`.
+pub(crate) fn settings_audit_record(project_id: &str, value: &Value) -> crate::store::AuditRecord {
+    crate::store::AuditRecord {
+        actor: "user".into(),
+        action: "crew.backtest.settings".into(),
+        target: project_id.into(),
+        decision: None,
+        source: "user".into(),
+        thread_id: None,
+        run_id: None,
+        detail: settings_audit_detail(value),
+    }
+}
+
 pub(crate) fn settings_view(project: &str, value: Value) -> Result<wire::BacktestSettings> {
     if value.as_object().is_some_and(|map| map.is_empty()) {
         return Ok(wire::BacktestSettings {
