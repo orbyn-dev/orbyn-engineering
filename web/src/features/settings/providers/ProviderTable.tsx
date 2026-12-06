@@ -132,10 +132,10 @@ export function ProviderTable({ engines, store, onOpen, onEdit, catalog = null }
           {openable
             ? <button type="button" className="set-row-open name" aria-label={accessibleName} onClick={(event) => { event.stopPropagation(); onOpen(engine.id); }}>{title}<ChevronRight size={12} aria-hidden /></button>
             : <span className="name">{title}</span>}
-          {note ? <><br /><span className="sub">{note}</span></> : null}
+          {note ? <span className="sub">{note}</span> : null}
           {variant && !isChosenPath ? (
-            <><br /><span className="sub"><button type="button" className="set-link" aria-label={`Choose in Claude path for ${accessibleName}`}
-              onClick={(event) => { event.stopPropagation(); onOpen(engine.id); }}>Choose in Claude path</button></span></>
+            <span className="sub"><button type="button" className="set-link" aria-label={`Choose in Claude path for ${accessibleName}`}
+              onClick={(event) => { event.stopPropagation(); onOpen(engine.id); }}>Choose in Claude path</button></span>
           ) : null}
         </span>
         <span role="cell" className="t3">{engine.version ?? ""}</span>
@@ -155,7 +155,7 @@ export function ProviderTable({ engines, store, onOpen, onEdit, catalog = null }
   const plainRow = (entry: ProviderEntry) => (
     <div key={entry.id} role="row" className="set-tr">
       <span role="cell"><span className="set-mark">{entry.name.charAt(0).toUpperCase()}</span></span>
-      <span role="cell"><span className="name">{entry.name}</span>{entry.note ? <><br /><span className="sub">{entry.note}</span></> : null}</span>
+      <span role="cell"><span className="name">{entry.name}</span>{entry.note ? <span className="sub">{entry.note}</span> : null}</span>
       <span role="cell" /><span role="cell" className="set-states"><Labels entry={entry} /></span><span role="cell" /><span role="cell" />
     </div>
   );

@@ -2,11 +2,13 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { MockApi } from "../../../mock/api";
+import { createEngineHostMock } from "../../../mock/engineHost";
 import type { AppUpdateStatus } from "../../generated/AppUpdateStatus";
 import { useWorkspace } from "../../product/state/workspace";
 import { installMockFetch, setViewportWidth } from "../../test-support";
+import { setEngineHostApi } from "../enginehost";
 import { TextGenerators } from "./pages/TextGenerators";
 import { SettingsScopeProvider } from "./rows/SettingsScopeContext";
 import { SettingsPage } from "./SettingsPage";
@@ -83,6 +85,10 @@ async function openModelMenu(row: HTMLElement) {
 beforeEach(() => {
   mock = installMockFetch();
   window.location.hash = "";
+});
+
+afterEach(() => {
+  setEngineHostApi(null);
 });
 
 describe("textgen-narrow", () => {
@@ -281,5 +287,80 @@ describe("redact-settings-narrow", () => {
     expect(secrets).toMatch(
       /\.settings-page \.setting-line-desc:has\(\+ \.setting-line-control input\[role="switch"\]\)\s*\{[^}]*overflow: hidden;\s*text-overflow: ellipsis;\s*white-space: nowrap;\s*max-width: 100%;/s,
     );
+  });
+});
+
+describe("providers-narrow", () => {
+  it.each([320, 520, 640])("keeps Providers table rows, EngineHost and KeyStorage reachable with zero horizontal overflow at %i px", async (width) => {
+    setViewportWidth(width);
+    setEngineHostApi(createEngineHostMock());
+    await useWorkspace.getState().refreshEngines();
+    const { container } = render(<SettingsPage section="providers" onClose={() => undefined} />);
+
+    const provTable = await screen.findByRole("table", { name: "Providers" });
+    expect(provTable).toHaveClass("set-tbl", "prov");
+    expect(await screen.findByRole("table", { name: "Engine host" })).toBeVisible();
+    expect(await screen.findByRole("table", { name: "API key storage" })).toBeVisible();
+
+    const claudeRow = within(provTable).getByText("Claude (SDK)", { selector: ".name" }).closest("[role=row]") as HTMLElement;
+    expect(within(claudeRow).getAllByRole("cell")).toHaveLength(6);
+    expect(within(claudeRow).getByRole("switch", { name: "Use Claude (SDK)" })).toBeVisible();
+
+    expectNoInlineWidthPast(container, width);
+    expect(provTable.scrollWidth).toBeLessThanOrEqual(provTable.clientWidth);
+  });
+
+  it("stacks the Providers table into cards below 560 px (including 528 px down to 320 px)", () => {
+    const css = stylesheet("src/features/settings/settingsDesign.css");
+    const cards = narrowBlock(css, "@container (max-width: 559px)", ".set-tbl.prov .set-tr");
+    expect(cards).toMatch(/\.set-tbl\.prov \.set-tr\s*\{[^}]*grid-template-columns: 28px minmax\(0, 1fr\) fit-content\(48%\);/s);
+    expect(cards).toMatch(/\.set-tbl\.prov \.set-tr\.h\s*\{\s*display: none;/);
+    expect(cards).toMatch(/\.set-tbl\.prov \.set-tr > :nth-child\(2\) > :first-child\s*\{[^}]*grid-column: 2;\s*grid-row: 1;/s);
+    expect(cards).toMatch(/\.set-tbl\.prov \.set-tr > :nth-child\(4\)\s*\{[^}]*grid-column: 3;\s*grid-row: 1;/s);
+    expect(cards).toMatch(/\.set-tbl\.prov \.set-tr > :nth-child\(3\)\s*\{[^}]*display: block;\s*grid-column: 1 \/ -1;[^}]*white-space: normal;\s*overflow-wrap: anywhere;/s);
+    expect(cards).toMatch(/\.set-tbl\.prov \.set-tr > :nth-child\(2\) > \.sub\s*\{[^}]*grid-column: 1 \/ -1;[^}]*white-space: normal;\s*overflow-wrap: anywhere;/s);
+    expect(cards).toMatch(/\.set-tbl\.prov \.set-tr > :nth-child\(5\)\s*\{[^}]*grid-column: 1 \/ 3;\s*order: 3;/s);
+    expect(cards).toMatch(/\.set-tbl\.prov \.set-tr > :nth-child\(6\)\s*\{[^}]*grid-column: 3;\s*order: 3;/s);
+  });
+});
+
+describe("enginehost-keychain-list-narrow", () => {
+  it.each([320, 520])("keeps EngineHost, KeyStorage and Source Control Hosts rows reachable without overflow at %i px", async (width) => {
+    setViewportWidth(width);
+    setEngineHostApi(createEngineHostMock());
+    await useWorkspace.getState().refreshEngines();
+    const providers = render(<SettingsPage section="providers" onClose={() => undefined} />);
+    const hostTable = await screen.findByRole("table", { name: "Engine host" });
+    const keyTable = await screen.findByRole("table", { name: "API key storage" });
+    expect(within(keyTable).getByText("Cursor", { selector: ".name" })).toBeVisible();
+    expect(within(keyTable).getByRole("button", { name: "Replace…" })).toBeVisible();
+    expect(within(hostTable).getByRole("button", { name: "Try again" })).toBeVisible();
+    expectNoInlineWidthPast(providers.container, width);
+    expect(hostTable.scrollWidth).toBeLessThanOrEqual(hostTable.clientWidth);
+    expect(keyTable.scrollWidth).toBeLessThanOrEqual(keyTable.clientWidth);
+    providers.unmount();
+
+    const sourceControl = render(<SettingsPage section="source-control" onClose={() => undefined} />);
+    const hostsTable = await screen.findByRole("table", { name: "Hosts" });
+    expect(within(hostsTable).getByText("GitHub", { selector: ".name" })).toBeVisible();
+    expectNoInlineWidthPast(sourceControl.container, width);
+    expect(hostsTable.scrollWidth).toBeLessThanOrEqual(hostsTable.clientWidth);
+  });
+
+  it("stacks EngineHost rows and .set-host rows below 420 px with minmax(0, 1fr) so names never squeeze", () => {
+    const engineHostCss = stylesheet("src/features/settings/engineHost/engineHost.css");
+    expect(engineHostCss).toMatch(/\.eh-table\s*\{\s*container-type: inline-size;/);
+    const ehNarrow = narrowBlock(engineHostCss, "@container (max-width: 419px)", ".eh-table .set-tr");
+    expect(ehNarrow).toMatch(/\.eh-table \.set-tr\s*\{[^}]*grid-template-columns: 28px minmax\(0, 1fr\);/s);
+    expect(ehNarrow).toMatch(/\.eh-table \.set-tr > :nth-child\(2\)\s*\{\s*min-width: 0;/);
+    expect(ehNarrow).toMatch(/\.eh-table \.set-tr > :nth-child\(3\)\s*\{[^}]*grid-column: 2;/s);
+    expect(ehNarrow).toMatch(/\.eh-table \.set-tr > :nth-child\(4\)\s*\{[^}]*grid-column: 2;/s);
+
+    const hostRowsCss = stylesheet("src/features/settings/sections/hostRows.css");
+    const hostNarrow = narrowBlock(hostRowsCss, "@media (max-width: 419px)", ".set-host");
+    expect(hostNarrow).toMatch(/\.set-host\s*\{[^}]*grid-template-columns: 28px minmax\(0, 1fr\);/s);
+    expect(hostNarrow).toMatch(/\.set-host > :nth-child\(2\)\s*\{\s*min-width: 0;/);
+    expect(hostNarrow).toMatch(/\.set-host > :nth-child\(3\)\s*\{[^}]*grid-column: 2;/s);
+    expect(hostNarrow).toMatch(/\.set-host > :nth-child\(4\)\s*\{[^}]*grid-column: 2;/s);
   });
 });

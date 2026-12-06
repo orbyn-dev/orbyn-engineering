@@ -170,6 +170,16 @@
 .set-tbl.prov .set-tr {
   grid-template-columns: var(--prov-columns);
 }
+.set-tbl.prov .set-tr > :nth-child(2) {
+  min-width: 0;
+}
+.set-tbl.prov .set-tr .name,
+.set-tbl.prov .set-tr .sub {
+  overflow-wrap: anywhere;
+}
+.set-tbl.prov .set-tr .sub {
+  display: block;
+}
 /* Budget at 528, 628, 852px: 28 mark + 60 Edit + 88 In use = 176px fixed (88 holds the 80px Not selected pill), four 12px
    gaps = 48px, and 8px row padding. Status keeps a shared 130px track and wraps rather than resizing each row. At 528px the name gets 166px; at 628px 266px;
    at 852px 490px. Both the name (min 120px) and Status keep at least 120px at 528px.
@@ -182,6 +192,73 @@
     --prov-columns: 28px minmax(120px, 1fr) 130px 60px 88px;
   }
   .set-tbl.prov .set-tr > :nth-child(3) {
+    display: none;
+  }
+}
+/* Below 560px (including 528px down to 320px), switch from the multi-column table to stacked cards:
+   row 1: engine name + status chip; row 2: wrapping version/detail; row 3: action buttons. */
+@container (max-width: 559px) {
+  .set-tbl.prov .set-tr {
+    grid-template-columns: 28px minmax(0, 1fr) fit-content(48%);
+    align-items: center;
+    gap: 6px 10px;
+    padding: 10px 4px;
+  }
+  .set-tbl.prov .set-tr.h {
+    display: none;
+  }
+  .set-tbl.prov .set-tr > :nth-child(1) {
+    grid-column: 1;
+    grid-row: 1;
+  }
+  .set-tbl.prov .set-tr > :nth-child(2) {
+    display: contents;
+  }
+  .set-tbl.prov .set-tr > :nth-child(2) > :first-child {
+    grid-column: 2;
+    grid-row: 1;
+    min-width: 0;
+    max-width: 100%;
+    justify-self: start;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .set-tbl.prov .set-tr > :nth-child(2) > .sub {
+    grid-column: 1 / -1;
+    order: 2;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .set-tbl.prov .set-tr > :nth-child(3) {
+    display: block;
+    grid-column: 1 / -1;
+    order: 1;
+    font-size: var(--text-meta);
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .set-tbl.prov .set-tr > :nth-child(3):empty {
+    display: none;
+  }
+  .set-tbl.prov .set-tr > :nth-child(4) {
+    grid-column: 3;
+    grid-row: 1;
+    justify-self: end;
+    justify-content: flex-end;
+    max-width: 100%;
+  }
+  .set-tbl.prov .set-tr > :nth-child(5) {
+    grid-column: 1 / 3;
+    order: 3;
+    justify-self: start;
+  }
+  .set-tbl.prov .set-tr > :nth-child(6) {
+    grid-column: 3;
+    order: 3;
+    justify-self: end;
+  }
+  .set-tbl.prov .set-tr > :nth-child(5):empty,
+  .set-tbl.prov .set-tr > :nth-child(6):empty {
     display: none;
   }
 }
@@ -260,6 +337,7 @@
 }
 .set-tools {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
   padding-top: 12px;
 }
