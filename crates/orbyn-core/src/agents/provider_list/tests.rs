@@ -100,16 +100,15 @@ fn muse_is_a_found_engine_only_tried_with_a_test_agent() {
 }
 
 #[test]
-fn fx_is_unmanaged_and_says_which_mode() {
-    let found = list(&[status("fx", "fx", "acp", false, None)], &[]);
+fn fx_asks_in_supervised_and_says_which_mode_does_not() {
+    let found = list(&[status("fx", "fx", "acp", true, None)], &[]);
     let fx = row(&found, "fx");
-    assert_eq!(
-        fx.labels,
-        [ProviderLabel::Unmanaged, ProviderLabel::NotVerified]
-    );
+    assert_eq!(fx.labels, [ProviderLabel::NotVerified]);
     assert_eq!(
         fx.note.as_deref(),
-        Some("Starts over ACP. Its Auto mode is described as writing without asking.")
+        Some(
+            "Starts over ACP. Supervised asks through its own ask mode; its Auto and Full access modes write without asking."
+        )
     );
 }
 
