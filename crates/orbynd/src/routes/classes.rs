@@ -128,6 +128,7 @@ pub const ENFORCED: &[(&str, &str)] = &[
     ("POST", "/api/crew/tasks/{id}/retry-elsewhere"),
     ("POST", "/api/crew/tasks/{id}/reassign"),
     ("POST", "/api/crew/lead/{thread_id}/close"),
+    ("POST", "/api/crew/needs-you/answer"),
     // Code Mode: stopping a live script run is the person's own stop button (docs/code-mode.md).
     ("POST", "/api/code-runs/{id}/cancel"),
     // Devices: every action is a Person write, and only the person's click installs agent-device
@@ -820,6 +821,11 @@ pub const PERSON: &[(&str, &str, &str)] = &[
         "POST",
         "/api/crew/tasks/{id}/reassign",
         "Crew write behind local_only: the person's drop of a task that could not start onto an engine chip, which starts it again on that engine",
+    ),
+    (
+        "POST",
+        "/api/crew/needs-you/answer",
+        "Crew write behind local_only: the person answers an open worker crew_ask question directly from Needs you",
     ),
     (
         "POST",

@@ -5,7 +5,8 @@
 use std::sync::Arc;
 
 use orbyn_contracts::{
-    CrewError, CrewId, CrewMessage, CrewObject, CrewRole, ErrorCode, MessageKind,
+    CrewError, CrewId, CrewMember, CrewMessage, CrewObject, CrewRole, CrewToken, ErrorCode,
+    MessageKind,
 };
 use serde_json::{Value, json};
 
@@ -16,9 +17,10 @@ use crate::app::Core;
 use crate::crew::guard::{refuse_leak, refuse_secret};
 use crate::crew::leases::internal;
 use crate::crew::stamp::Stamper;
-use crate::crew::tool::{invalid, stamp_now};
-use crate::error::CoreError;
-use crate::store::{CrewRun, CrewTask};
+use crate::crew::tool::{LEAD_MEMBER, invalid, stamp_now};
+use crate::crew::valid_id;
+use crate::error::{CoreError, Result as CoreResult};
+use crate::store::{AuditRecord, CrewRun, CrewTask};
 use crate::tools::mcp::McpBinding;
 
 /// Where a message is stored and who receives it.
@@ -334,5 +336,152 @@ impl Core {
                 .map(|(to, mode)| json!({ "to": to, "mode": mode }))
                 .collect::<Vec<_>>(),
         }))
+    }
+
+    /// A person's direct reply from the Needs you inbox to an open `crew_ask` (or bus) question waiting on the lead.
+    /// Stores the stamped `answer` message with an audit row under the bus lock, wakes any paused `crew_ask` waiter
+    /// so it receives `"live"` delivery directly, and otherwise delivers the message to the worker via `deliver_crew_message`.
+    pub async fn crew_answer_bus_question(
+        self: &Arc<Self>,
+        question_id: &str,
+        answer: &str,
+        actor: &str,
+    ) -> CoreResult<orbyn_contracts::NeedsYouAnswered> {
+        self.crew_preview_only()?;
+        valid_id(question_id)?;
+        let limit = self.crew_bus.limits().body_chars;
+        let trimmed = answer.trim();
+        let count = trimmed.chars().count();
+        if !(1..=limit).contains(&count) {
+            return Err(CoreError::Invalid(format!(
+                "answer must be 1 to {limit} characters"
+            )));
+        }
+        if refuse_secret(&json!({ "body": trimmed })).is_err() {
+            return Err(CoreError::Invalid(
+                "Your reply contains something that looks like a secret. Remove it and send again."
+                    .into(),
+            ));
+        }
+
+        let guard = self.crew_bus.lock.lock().await;
+        let record = self
+            .store
+            .crew_bus_question(question_id)?
+            .ok_or_else(|| CoreError::NotFound(format!("crew question {question_id}")))?;
+        if record.message.kind != MessageKind::Question
+            || !matches!(
+                record.message.author.role,
+                CrewRole::Worker | CrewRole::Reviewer
+            )
+            || !matches!(record.message.to.as_str(), "lead" | "all")
+        {
+            return Err(CoreError::Invalid(
+                "that message is not a worker question waiting on the lead".into(),
+            ));
+        }
+        if crate::crew::lifecycle::is_final(&record.task.state) {
+            return Err(CoreError::TaskEnded);
+        }
+        if record.answered {
+            return Err(CoreError::Conflict(
+                "This question has already been answered.".into(),
+            ));
+        }
+        let asker_member = record
+            .member
+            .as_deref()
+            .filter(|m| !m.is_empty())
+            .or_else(|| record.message.author.member.as_ref().map(|m| m.as_str()))
+            .ok_or_else(|| CoreError::Invalid("the asking worker has no member id".into()))?
+            .to_owned();
+        CrewMember::new(asker_member.clone()).map_err(CoreError::Invalid)?;
+
+        let stamper = Stamper {
+            crew_id: CrewId::new(record.task.crew_id.clone()).map_err(CoreError::Invalid)?,
+            engine: CrewToken::new("person").map_err(CoreError::Invalid)?,
+            member: CrewMember::new(LEAD_MEMBER).map_err(CoreError::Invalid)?,
+            now: stamp_now().map_err(|e| CoreError::Internal(e.message))?,
+        };
+        let run = CrewId::new(record.task.run_id.clone()).map_err(CoreError::Invalid)?;
+        let draft = json!({
+            "to": asker_member,
+            "kind": "answer",
+            "body": trimmed,
+            "in_reply_to": question_id,
+        });
+        let answer_msg = stamper
+            .message(&draft, &run, CrewRole::Lead)
+            .map_err(|e| CoreError::Invalid(e.message))?;
+
+        let object_val = CrewObject::Message(answer_msg.clone()).to_value();
+        if refuse_secret(&object_val).is_err() {
+            return Err(CoreError::Invalid(
+                "Your reply contains something that looks like a secret. Remove it and send again."
+                    .into(),
+            ));
+        }
+        let needles = self
+            .crew_key_needles(&record.task.crew_id)
+            .map_err(|e| CoreError::Internal(e.message))?;
+        if refuse_leak(&object_val, &needles).is_err() {
+            return Err(CoreError::Invalid(
+                "Your reply repeats protected check text and cannot be sent to a worker.".into(),
+            ));
+        }
+
+        let waiting = self
+            .crew_bus
+            .waiting
+            .lock()
+            .is_ok_and(|w| w.contains(question_id));
+        let audit = AuditRecord {
+            actor: actor.to_owned(),
+            action: "crew.needs_you.answer".to_owned(),
+            target: record.task.id.clone(),
+            decision: None,
+            source: if actor == "user" { "user" } else { "local" }.to_owned(),
+            thread_id: record.worker_thread_id.clone(),
+            run_id: Some(record.task.run_id.clone()),
+            detail: json!({
+                "question_id": question_id,
+                "message_id": answer_msg.id.as_str(),
+                "recipient": asker_member,
+                "waiting": waiting,
+            }),
+        };
+        self.store.record_crew_question_answer(
+            &record.task.id,
+            &CrewObject::Message(answer_msg.clone()),
+            &audit,
+        )?;
+        drop(guard);
+        self.crew_bus.wake.notify_waiters();
+
+        let delivery = if waiting {
+            let thread = record.worker_thread_id.clone().unwrap_or_default();
+            let _ = self.store.record_crew_delivery(
+                answer_msg.id.as_str(),
+                &asker_member,
+                &thread,
+                "live",
+                Some("returned to the crew_ask that is waiting for it"),
+            );
+            "live".to_owned()
+        } else {
+            let target = Target {
+                recipient: asker_member,
+                thread: record.worker_thread_id,
+                task: Some(record.task.id),
+                guard: true,
+            };
+            self.deliver_crew_message(&answer_msg, &target, &needles)
+                .to_owned()
+        };
+
+        Ok(orbyn_contracts::NeedsYouAnswered {
+            message_id: answer_msg.id.as_str().to_owned(),
+            delivery,
+        })
     }
 }

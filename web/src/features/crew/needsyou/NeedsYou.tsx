@@ -12,6 +12,62 @@ export interface NeedsActions {
   act?(item: NeedsItem, action: NeedsAction, anchor: HTMLElement): void;
   /** Why this action is off right now, or null when it is on. */
   off?(item: NeedsItem, action: NeedsAction): string | null;
+  /** Submits an inline reply to a `crew_ask` question (`item.questionId`). Resolves true on success. */
+  answer?(item: NeedsItem, reply: string): Promise<boolean>;
+  /** Busy, error and disabled state for an inline reply to a `crew_ask` question. */
+  replyState?(item: NeedsItem): { busy: boolean; error: string | null; disabled?: string | null };
+}
+
+function InlineQuestionReply({ item, handlers }: { item: NeedsItem; handlers: NeedsActions }) {
+  const [reply, setReply] = useState("");
+  if (item.kind !== "questions" || !item.questionId) return null;
+  const state = handlers.replyState?.(item);
+  const disabledReason = !handlers.answer ? UNAVAILABLE_REASON : state?.disabled ?? null;
+  const busy = state?.busy ?? false;
+  const blocked = disabledReason !== null || busy;
+  const trimmed = reply.trim();
+  const submitDisabled = blocked || trimmed.length === 0;
+  const who = item.workerRole ?? item.from;
+  return (
+    <form
+      className="ny-reply"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (submitDisabled || !handlers.answer) return;
+        void handlers.answer(item, trimmed).then((ok) => {
+          if (ok) setReply("");
+        });
+      }}
+    >
+      <div className="ny-reply-row">
+        <input
+          type="text"
+          className="ny-reply-input"
+          value={reply}
+          onChange={(event) => setReply(event.target.value)}
+          placeholder="Write a reply…"
+          aria-label={`Reply to ${who}`}
+          disabled={blocked}
+          {...(!handlers.answer ? unavailable : disabledReason ? { title: disabledReason, "aria-description": disabledReason } : {})}
+        />
+        <Button
+          type="submit"
+          small
+          tone="primary"
+          busy={busy}
+          disabled={submitDisabled}
+          {...(!handlers.answer ? unavailable : disabledReason ? { title: disabledReason, "aria-description": disabledReason } : {})}
+        >
+          Submit
+        </Button>
+      </div>
+      {state?.error ? (
+        <p className="ny-reply-err" role="alert">
+          {state.error}
+        </p>
+      ) : null}
+    </form>
+  );
 }
 
 function ActionButton({ item, action, handlers }: { item: NeedsItem; action: NeedsAction; handlers: NeedsActions }) {
@@ -45,6 +101,7 @@ export function NeedsRow({ item, rank, handlers }: { item: NeedsItem; rank: numb
         </div>
         {item.cost ? <div className="ny-cost">{item.cost}</div> : null}
         {item.hint ? <div className="ny-m">{item.hint}</div> : null}
+        <InlineQuestionReply item={item} handlers={handlers} />
       </div>
       {item.actions.length > 0 ? (
         <div className="ny-ac">
@@ -68,6 +125,7 @@ export function NeedsCard({ item, handlers }: { item: NeedsItem; handlers: Needs
       {item.kind === "could_not_start" ? null : <span className="ny-e">{item.engine ?? item.from}</span>}
       {item.cost ? <span className="ny-ln">{item.cost}</span> : null}
       {item.hint ? <span className="ny-k">{item.hint}</span> : null}
+      <InlineQuestionReply item={item} handlers={handlers} />
       {item.actions.length > 0 ? (
         <div className="ny-ca">
           {item.actions.map((action) => <ActionButton key={action.key} item={item} action={action} handlers={handlers} />)}

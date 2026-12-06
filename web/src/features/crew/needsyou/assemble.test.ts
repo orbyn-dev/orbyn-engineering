@@ -214,6 +214,52 @@ describe("each source becomes one inbox row", () => {
     expect(viewOf(items).filters).toEqual([{ kind: "questions", label: "Questions", count: 2 }]);
   });
 
+  it("a crew_ask question carries questionId, workerRole, distinct id per question, and full question text", () => {
+    const q1 = "sha256:1111111111111111111111111111111111111111111111111111111111111111";
+    const q2 = "sha256:2222222222222222222222222222222222222222222222222222222222222222";
+    const longQuestion = "Which redirect allow-list should we use? ".repeat(6).trim();
+    const items = questionItems({
+      items: [
+        questionItem({
+          id: "task-ask",
+          thread_id: "t-lead",
+          question_id: q1,
+          worker_role: "worker-3cda9f10",
+          question: longQuestion,
+          reason: longQuestion.slice(0, 160),
+        }),
+        questionItem({
+          id: "task-ask",
+          thread_id: null,
+          name: null,
+          question_id: q2,
+          worker_role: "reviewer-89ab1234",
+          question: "Second question?",
+          reason: "Second question?",
+        }),
+      ],
+    });
+    expect(items).toHaveLength(2);
+    expect(items[0]).toMatchObject({
+      id: `question:task-ask:${q1}`,
+      kind: "questions",
+      from: "worker-3cda9f10 · Pick the redirect target",
+      cost: longQuestion,
+      questionId: q1,
+      workerRole: "worker-3cda9f10",
+      actions: [{ key: "open-thread", label: "Open thread" }],
+    });
+    expect(items[0]?.actions[0]?.primary).toBeUndefined();
+    expect(items[1]).toMatchObject({
+      id: `question:task-ask:${q2}`,
+      from: "reviewer-89ab1234",
+      cost: "Second question?",
+      questionId: q2,
+      workerRole: "reviewer-89ab1234",
+      actions: [],
+    });
+  });
+
   it("a daily-cap stop shows the core's reason verbatim and says to wait for the reset; the lifetime stop keeps its words", () => {
     const why = "Engine alpha reached this crew's daily budget: 3 of its 2 turns today. The budget resets at 2026-11-20T00:00:00+11:00.";
     const unreadable = "The crew's daily budget could not be read, so the run stopped instead of going on.";

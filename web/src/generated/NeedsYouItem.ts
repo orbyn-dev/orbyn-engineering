@@ -74,4 +74,13 @@ checks_undecided?: boolean | null,
  * (crew_runs.worker_thread_id) for a crew worker's open `AskUserQuestion`, where its card is answered. Absent for every
  * other kind and when the task has no such thread.
  */
-thread_id?: string | null, };
+thread_id?: string | null, 
+/**
+ * The `crew_messages.id` of an open `crew_ask` question waiting on the lead/person (`task_needs_person`), so a window can
+ * answer it directly from the Inbox. Absent for `AskUserQuestion`, `checks_undecided` and every other kind.
+ */
+question_id?: string | null, 
+/**
+ * The asking worker's scrubbed role or member label, set for an open `crew_ask` question. Never an internal task or thread id.
+ */
+worker_role?: string | null, };

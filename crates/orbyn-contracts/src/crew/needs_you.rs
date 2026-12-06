@@ -99,6 +99,15 @@ pub struct NeedsYouItem {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub thread_id: Option<String>,
+    /// The `crew_messages.id` of an open `crew_ask` question waiting on the lead/person (`task_needs_person`), so a window can
+    /// answer it directly from the Inbox. Absent for `AskUserQuestion`, `checks_undecided` and every other kind.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub question_id: Option<String>,
+    /// The asking worker's scrubbed role or member label, set for an open `crew_ask` question. Never an internal task or thread id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub worker_role: Option<String>,
 }
 }
 
@@ -146,5 +155,26 @@ wire! {
 /// their current wait. Each is marked announced before the answer, so no other window is given the same item.
 pub struct NeedsYouNotified {
     pub claimed: Vec<NeedsYouRef>,
+}
+}
+
+wire! {
+/// A person's reply to an open `crew_ask` question from the Needs you inbox (`POST /api/crew/needs-you/answer`).
+#[serde(deny_unknown_fields)]
+pub struct NeedsYouAnswerBody {
+    /// The `crew_messages.id` of the open question being answered.
+    pub question_id: String,
+    /// The person's reply text: 1 to 4000 characters once trimmed.
+    pub answer: String,
+}
+}
+
+wire! {
+/// The answer to `POST /api/crew/needs-you/answer`: the stored answer message id and how it reached the worker.
+pub struct NeedsYouAnswered {
+    /// The `crew_messages.id` of the stored `answer` message.
+    pub message_id: String,
+    /// `live` when handed directly to the waiting `crew_ask` or running turn, else `held`.
+    pub delivery: String,
 }
 }

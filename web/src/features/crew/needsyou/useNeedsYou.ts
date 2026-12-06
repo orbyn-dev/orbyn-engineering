@@ -60,7 +60,7 @@ function writeDismissed(key: string, ids: ReadonlySet<string>): void {
 export type NeedsState =
   | { status: "loading" }
   | { status: "error"; failure: ApiFailure; retry(): void }
-  | { status: "ready"; items: NeedsItem[]; hold(id: string): HoldControl | null; partial: string[]; noticeFailure: ApiFailure | null; dismissFailure: ApiFailure | null; retry(): void; reloadAreas(): void; dismiss(id: string): void; areas: AutopilotAreaRow[] };
+  | { status: "ready"; items: NeedsItem[]; hold(id: string): HoldControl | null; partial: string[]; noticeFailure: ApiFailure | null; dismissFailure: ApiFailure | null; answering: Record<string, { busy: boolean; error: string | null }>; answer(questionId: string, reply: string): Promise<boolean>; retry(): void; reloadAreas(): void; dismiss(id: string): void; areas: AutopilotAreaRow[] };
 
 /**
  * The inbox from the routes that exist. Mount it only while Crew Preview is on (`NeedsYouInbox` does): it reads at once. One source failing does not hide the others: the ones that read are listed, and the ones
@@ -74,6 +74,7 @@ export function useNeedsYou(project: string | null): NeedsState {
   const [dismissedAutonomy, setDismissedAutonomy] = useState(() => readDismissed(DISMISSED_AUTONOMY_KEY));
   /** The service's answer to a shared-row dismissal that was neither a success nor a service without the route. */
   const [dismissFailure, setDismissFailure] = useState<ApiFailure | null>(null);
+  const [answering, setAnswering] = useState<Record<string, { busy: boolean; error: string | null }>>({});
   const held = useHeldCommands(() => undefined);
   const stops = useAsync("needs-stops", (signal) => crewApi.stops(signal));
   const review = useAsync("needs-review", (signal) => needsApi.reviewQueue(signal));
@@ -222,6 +223,24 @@ export function useNeedsYou(project: string | null): NeedsState {
     hideLocally(id);
   }, [dismissNotice, hideLocally, items, reloadShared, reloadRefused]);
 
+  const answer = useCallback(async (questionId: string, reply: string): Promise<boolean> => {
+    setAnswering((now) => ({ ...now, [questionId]: { busy: true, error: null } }));
+    try {
+      await needsApi.answerNeedsYou(questionId, reply);
+      await reloadShared();
+      setAnswering((now) => {
+        const next = { ...now };
+        delete next[questionId];
+        return next;
+      });
+      return true;
+    } catch (error: unknown) {
+      const message = toFailure(error).message;
+      setAnswering((now) => ({ ...now, [questionId]: { busy: false, error: message } }));
+      return false;
+    }
+  }, [reloadShared]);
+
   const hold = useCallback((id: string) => {
     const row = heldRows.find((one) => one.id === id);
     return row ? held.control(row) : null;
@@ -246,5 +265,5 @@ export function useNeedsYou(project: string | null): NeedsState {
   const pending = [stops, review, background, shared, refused, notices].some((read) => read.status === "loading") || (project !== null && areas.status === "loading");
   if (failed.length === reads.length) return { status: "error", failure: failed[0]!.error as ApiFailure, retry };
   if (pending && items.length === 0) return { status: "loading" };
-  return { status: "ready", items, hold, partial: failed.map((one) => one.name), noticeFailure: notices.failure, dismissFailure, retry, reloadAreas: quietAreas, dismiss, areas: areaRows ?? [] };
+  return { status: "ready", items, hold, partial: failed.map((one) => one.name), noticeFailure: notices.failure, dismissFailure, answering, answer, retry, reloadAreas: quietAreas, dismiss, areas: areaRows ?? [] };
 }

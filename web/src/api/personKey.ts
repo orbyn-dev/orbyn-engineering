@@ -104,6 +104,7 @@ export const PERSON_ROUTES: readonly (readonly [method: string, pattern: string]
   ["POST", "/api/crew/tasks/{id}/rerun-checks"],
   ["POST", "/api/crew/tasks/{id}/retry-elsewhere"],
   ["POST", "/api/crew/tasks/{id}/reassign"],
+  ["POST", "/api/crew/needs-you/answer"],
   // Engines, updates, workspace and the shell.
   ["POST", "/api/acp/registry/{id}"],
   ["DELETE", "/api/acp/registry/{id}"],
