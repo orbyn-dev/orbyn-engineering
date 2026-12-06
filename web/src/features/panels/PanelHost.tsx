@@ -4,7 +4,7 @@ import { flushSync } from "react-dom";
 import { captureFocusReturn } from "../../ui/focusReturn";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Thread } from "../../api/types";
-import { isFileTab, parseFileTab, useUi, type BuiltinTab, type RightTab } from "../../product/state/ui";
+import { isFileTab, parseFileTab, useUi, type RightTab } from "../../product/state/ui";
 import { Button, IconButton } from "../../ui/controls";
 import { PanelBody } from "./PanelBody";
 import { EditorTitleExtras } from "./editor/EditorTitleExtras";
@@ -21,7 +21,7 @@ import { PanelEmpty } from "./strip/PanelEmpty";
 import { crewViewsItem, deviceLauncherItem } from "./strip/launcher";
 import { moveIndex, slotShift, useTabDrag } from "./strip/tabDrag";
 import { repoLabel, useThreadRepos } from "../repos";
-import { RIGHT_TABS, SLOT_PITCH, orderChanged, tabOf, tabSlots, visibleTabs } from "./strip/tabs";
+import { LAUNCHER_COMMANDS, NEEDS_NETWORK, RIGHT_TABS, SLOT_PITCH, WAITING_LINE, orderChanged, tabOf, tabSlots, visibleTabs } from "./strip/tabs";
 import { clampPanelWidth, dragPanelWidth, PANEL_DEFAULT, snapPoints } from "./strip/panelWidth";
 import { useConnectionKind } from "../../product/state/connection";
 import { useLayoutWidth } from "../../lib/useLayout";
@@ -30,26 +30,11 @@ import { Presence } from "../../ui/Presence";
 import { useAgentWaiting, useDevicesEntry } from "../devices";
 import { useLibraryOffered } from "../library";
 import { useCrewPreview } from "../crew";
+import { useGateOffered } from "./gate";
 import { setPageResizing, type PanelDrag } from "./strip/panelDrag";
-/** The launcher entries that already have a shortcut, by the command it runs. The rest show none. */
-const LAUNCHER_COMMANDS: Partial<Record<BuiltinTab, string>> = { diff: "diff.toggle", browser: "preview.toggle" };
 /** The strip's side padding (8 px each side), and the width of the "..." menu. */
 const STRIP_PAD = 16;
 const MORE_MENU_WIDTH = 190;
-/** The one line under "Waiting for the Orbyn service", by tab. The Browser is not here: it stays usable. */
-const WAITING_LINE: Partial<Record<BuiltinTab, string>> = {
-  diff: "The diff comes back when the service does.",
-  activity: "Activity shows again as soon as it is back.",
-  side: "Your side chats open again as soon as it is back. Nothing is lost.",
-  crew: "Crew shows again as soon as it is back.",
-  linked: "Linked threads show again as soon as it is back.",
-  tools: "The tools list comes back when the service does.",
-  devices: "Devices show again as soon as it is back.",
-  library: "Your library shows again as soon as it is back.",
-  review: "Your comments are kept here and show again when it is back.",
-};
-/** Tabs that need this device's network. Diff, Files, Activity and the terminal keep working offline. */
-const NEEDS_NETWORK: readonly RightTab[] = ["browser", "side"];
 /**
  * The panel's left edge. Dragging it resizes the panel, snapping to 380, 520 or 720 px within 12 px
  * and staying between 320 px and 60% of the window; a pill shows the width and faint ticks mark the
@@ -198,8 +183,9 @@ export function PanelHost({
   const phone = useLayoutWidth() === "phone";
   const libraryOffered = useLibraryOffered();
   const crewPreview = useCrewPreview();
+  const gateOffered = useGateOffered(thread.id);
   const devicesShown = devices.state === "ready" && devices.enabled, waiting = useAgentWaiting(devicesShown);
-  const rowIds = order.filter((id) => isFileTab(id) || (!closedTabs.includes(id) && (id !== "devices" || devicesShown) && (id !== "library" || libraryOffered) && (id !== "crew" || crewPreview)));
+  const rowIds = order.filter((id) => isFileTab(id) || (!closedTabs.includes(id) && (id !== "devices" || devicesShown) && (id !== "library" || libraryOffered) && (id !== "crew" || crewPreview) && (id !== "gate" || gateOffered)));
   // With no surface chosen yet, or the chosen one closed, the panel shows the first in the row; with none open, it is empty.
   const chosen = useUi((state) => state.panelTab);
   const tab: RightTab | null = chosen && rowIds.includes(chosen) ? chosen : (rowIds[0] ?? null);
@@ -305,7 +291,7 @@ export function PanelHost({
     onSelect: () => reopenTab("devices"),
   }];
   const launcher: MenuItem[] = [
-    ...RIGHT_TABS.filter(({ id }) => id !== "devices" && id !== "crew" && (id !== "library" || libraryOffered)).map(({ id, label, icon: Icon }) => {
+    ...RIGHT_TABS.filter(({ id }) => id !== "devices" && id !== "crew" && (id !== "library" || libraryOffered) && (id !== "gate" || gateOffered)).map(({ id, label, icon: Icon }) => {
       const key = LAUNCHER_COMMANDS[id] ? commandShortcut(keymap.data?.rules, LAUNCHER_COMMANDS[id]!) : null;
       return { label, icon: <Icon size={14} aria-hidden />, shortcut: key ? formatShortcut(key) : undefined, disabled: gitless && id === "diff", onSelect: () => reopenTab(id) };
     }).flatMap((item) => item.label === "Review and comments" ? [item, ...devicesItem] : [item]),

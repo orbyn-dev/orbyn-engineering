@@ -31,7 +31,7 @@ import { useUi } from "../../product/state/ui";
 import { engineById, useWorkspace } from "../../product/state/workspace";
 import { Button, IconButton, LinkButton } from "../../ui/controls";
 import { Empty, ErrorState, Loading, NarrowBack } from "../../product/ui/states";
-import { openAttentionTerminal, PanelHost, TerminalAttention, TerminalBar, TerminalDrawerBody } from "../panels";
+import { openAttentionTerminal, PanelHost, TaskGateBar, TerminalAttention, TerminalBar, TerminalDrawerBody } from "../panels";
 import { threadRunState, useThreadBranch } from "../workspace";
 import { Composer } from "./composer/Composer";
 import { DetailsPopover } from "./details/DetailsPopover";
@@ -502,6 +502,7 @@ export function ThreadView({ id }: { id: string }) {
           <LimitBanner thread={thread} />
           {isContextNearlyFull(usage, thread.active_run !== null) ? <ContextFullBanner thread={thread} /> : null}
           <CompactingStep thread={thread} />
+          <TaskGateBar key={id} threadId={id} />
           <ServiceDownBanner />
           <div className="composer-lane">
             <div ref={mover} className="composer-group">

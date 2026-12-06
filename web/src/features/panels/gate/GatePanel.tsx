@@ -1,0 +1,319 @@
+import { AlertTriangle, Check, Info, Loader2, RotateCw, X } from "lucide-react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { navigate } from "../../../product/state/route";
+import { Empty } from "../../../product/ui/states";
+import { Button } from "../../../ui/controls";
+import { gateApi, notifyGateChanged, useThreadGate } from "./gateClient";
+import type { GateFinding, GateFindingSeverity, GateStep, ThreadGateState } from "./gateTypes";
+import "./gate.css";
+
+const SEVERITY_LABEL: Record<GateFindingSeverity, string> = {
+  high: "High",
+  medium: "Medium",
+  low: "Low",
+};
+
+function StepIcon({ status }: { status: GateStep["status"] }) {
+  if (status === "done") return <Check size={14} aria-hidden />;
+  if (status === "running") return <Loader2 size={14} className="spin" aria-hidden />;
+  return null;
+}
+
+function FindingCard({
+  finding,
+  selected,
+  busyAction,
+  onSelect,
+  onApplyFix,
+  onDismiss,
+  onKeyDown,
+  buttonRef,
+}: {
+  finding: GateFinding;
+  selected: boolean;
+  busyAction: string | null;
+  onSelect(): void;
+  onApplyFix?(): void;
+  onDismiss?(): void;
+  onKeyDown(event: KeyboardEvent<HTMLButtonElement>): void;
+  buttonRef(element: HTMLButtonElement | null): void;
+}) {
+  const Icon = finding.severity === "high" ? AlertTriangle : Info;
+  return (
+    <li className="gate-finding" data-selected={selected || undefined}>
+      <button
+        ref={buttonRef}
+        type="button"
+        className="gate-finding-select"
+        aria-pressed={selected}
+        onClick={onSelect}
+        onKeyDown={onKeyDown}
+      >
+        <span className="gate-sev" data-severity={finding.severity}>
+          <Icon size={13} aria-hidden />
+          {SEVERITY_LABEL[finding.severity]}
+        </span>
+        <span className="gate-finding-title">{finding.title}</span>
+        {finding.location ? <span className="gate-loc">{finding.location}</span> : null}
+        {finding.exitCode !== null && finding.exitCode !== undefined ? (
+          <span className="gate-exit">exit code {finding.exitCode}</span>
+        ) : null}
+      </button>
+      {selected && finding.hunk ? (
+        <div className="gate-hunk" role="group" aria-label={finding.hunk.header ?? "Suggested fix"}>
+          <div className="gate-hunk-head">{finding.hunk.header ?? "Suggested fix"}</div>
+          {finding.hunk.removed ? (
+            <div className="gate-hunk-del">
+              <span>{finding.hunk.removed.line}</span>
+              <span>−</span>
+              <span>{finding.hunk.removed.text}</span>
+            </div>
+          ) : null}
+          {finding.hunk.added ? (
+            <div className="gate-hunk-add">
+              <span>{finding.hunk.added.line}</span>
+              <span>+</span>
+              <span>{finding.hunk.added.text}</span>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+      {selected && finding.log !== undefined ? (
+        <pre className="gate-log" tabIndex={0} aria-label="Check log">
+          {finding.log}
+        </pre>
+      ) : null}
+      {selected && (onApplyFix || onDismiss) ? (
+        <div className="gate-actions">
+          {onApplyFix ? (
+            <Button small tone="primary" busy={busyAction === `apply:${finding.id}`} disabled={busyAction !== null} onClick={onApplyFix}>
+              Apply fix
+            </Button>
+          ) : null}
+          {onDismiss ? (
+            <Button small tone="quiet" busy={busyAction === `dismiss:${finding.id}`} disabled={busyAction !== null} onClick={onDismiss}>
+              Dismiss
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+    </li>
+  );
+}
+
+function SelectedFindings({
+  threadId,
+  gate,
+  busyAction,
+  runAction,
+}: {
+  threadId: string;
+  gate: Extract<ThreadGateState, { kind: "selected" }>;
+  busyAction: string | null;
+  runAction(name: string, fn: (() => Promise<void>) | undefined): Promise<void>;
+}) {
+  const [selectedId, setSelectedId] = useState<string | null>(gate.selectedId ?? gate.findings[0]?.id ?? null);
+  const refs = useRef(new Map<string, HTMLButtonElement | null>());
+  const selectSeq = useRef(0);
+  const activeThreadRef = useRef(threadId);
+  activeThreadRef.current = threadId;
+
+  useEffect(() => {
+    setSelectedId(gate.selectedId ?? gate.findings[0]?.id ?? null);
+  }, [gate.selectedId, gate.findings]);
+
+  const client = gateApi();
+  const choose = (id: string) => {
+    setSelectedId(id);
+    if (!client.selectFinding) return;
+    const seq = ++selectSeq.current;
+    const startedThread = threadId;
+    void client.selectFinding(threadId, id).then(
+      () => {
+        if (activeThreadRef.current === startedThread && selectSeq.current === seq) notifyGateChanged();
+      },
+      () => undefined,
+    );
+  };
+
+  const onKeyDown = (index: number, event: KeyboardEvent<HTMLButtonElement>) => {
+    const count = gate.findings.length;
+    if (count === 0) return;
+    const nextIndex =
+      event.key === "ArrowDown" ? (index + 1) % count
+      : event.key === "ArrowUp" ? (index - 1 + count) % count
+      : event.key === "Home" ? 0
+      : event.key === "End" ? count - 1
+      : -1;
+    if (nextIndex < 0) return;
+    event.preventDefault();
+    const target = gate.findings[nextIndex];
+    if (!target) return;
+    choose(target.id);
+    refs.current.get(target.id)?.focus();
+  };
+
+  return (
+    <>
+      <div className="gate-head" role="status">
+        <span className="pill">{gate.statusLabel}</span>
+        <span className="gate-count">{gate.countLabel}</span>
+      </div>
+      <ul className="gate-findings" aria-label="Gate findings">
+        {gate.findings.map((finding, index) => (
+          <FindingCard
+            key={finding.id}
+            finding={finding}
+            selected={finding.id === selectedId}
+            busyAction={busyAction}
+            onSelect={() => choose(finding.id)}
+            onApplyFix={client.applyFix ? () => void runAction(`apply:${finding.id}`, () => client.applyFix!(threadId, finding.id)) : undefined}
+            onDismiss={client.dismissFinding ? () => void runAction(`dismiss:${finding.id}`, () => client.dismissFinding!(threadId, finding.id)) : undefined}
+            onKeyDown={(event) => onKeyDown(index, event)}
+            buttonRef={(element) => {
+              if (element) refs.current.set(finding.id, element);
+              else refs.current.delete(finding.id);
+            }}
+          />
+        ))}
+      </ul>
+      {gate.canCommitAnyway || gate.canAskAgentFix ? (
+        <div className="gate-actions">
+          {gate.canCommitAnyway ? (
+            <Button tone="quiet" busy={busyAction === "commitAnyway"} disabled={busyAction !== null} onClick={() => void runAction("commitAnyway", () => client.commitAnyway?.(threadId) ?? Promise.resolve())}>
+              Commit anyway
+            </Button>
+          ) : null}
+          {gate.canAskAgentFix ? (
+            <Button tone="primary" busy={busyAction === "askAgentFix"} disabled={busyAction !== null} onClick={() => void runAction("askAgentFix", () => client.askAgentFix?.(threadId) ?? Promise.resolve())}>
+              Ask the agent to fix
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+    </>
+  );
+}
+
+/** Side panel tab body for the thread's review/task gate (`t-gate` and `x-gate-*`). */
+export function GatePanel({ threadId }: { threadId: string }) {
+  const { gate, busyAction, actionError, runAction } = useThreadGate(threadId);
+  const client = gateApi();
+
+  if (!gate) return <Empty title="No review gate running" />;
+
+  return (
+    <section className="gate-panel" aria-label="Review gate">
+      {actionError ? (
+        <p className="field-error" role="alert">
+          {actionError}
+        </p>
+      ) : null}
+
+      {gate.kind === "running" ? (
+        <>
+          <div className="gate-head" role="status">
+            <Loader2 size={14} className="spin" aria-hidden />
+            <strong>{gate.title}</strong>
+            {gate.elapsedLabel ? <span className="gate-elapsed">{gate.elapsedLabel}</span> : null}
+          </div>
+          <ul className="gate-steps" aria-label="Review steps">
+            {gate.steps.map((step) => (
+              <li key={step.id} className="gate-step" data-status={step.status}>
+                <StepIcon status={step.status} />
+                <span>{step.label}</span>
+              </li>
+            ))}
+          </ul>
+          <p className="gate-note">{gate.note ?? "The agent can’t commit until this passes or you choose Commit anyway."}</p>
+          {gate.canCancel !== false ? (
+            <div className="gate-actions">
+              <Button tone="quiet" busy={busyAction === "cancel"} disabled={busyAction !== null} onClick={() => void runAction("cancel", () => client.cancel?.(threadId) ?? Promise.resolve())}>
+                Cancel review
+              </Button>
+            </div>
+          ) : null}
+        </>
+      ) : null}
+
+      {gate.kind === "passed" ? (
+        <>
+          <div className="gate-head" role="status">
+            <Check size={14} aria-hidden />
+            <strong>{gate.title}</strong>
+            {gate.elapsedLabel ? <span className="gate-elapsed">{gate.elapsedLabel}</span> : null}
+          </div>
+          <p className="gate-summary">{gate.summary}</p>
+          {gate.checks.length > 0 ? (
+            <div className="gate-kv-card">
+              {gate.checks.map((check) => (
+                <div key={check.label} className="gate-kv">
+                  <span>{check.label}</span>
+                  <b>{check.result}</b>
+                </div>
+              ))}
+            </div>
+          ) : null}
+          <div className="gate-actions">
+            {gate.canCommit !== false ? (
+              <Button tone="primary" busy={busyAction === "commit"} disabled={busyAction !== null} onClick={() => void runAction("commit", () => client.commit?.(threadId) ?? Promise.resolve())}>
+                Commit
+              </Button>
+            ) : null}
+            {gate.canSeeFull !== false ? (
+              <Button tone="quiet" busy={busyAction === "seeFull"} disabled={busyAction !== null} onClick={() => void runAction("seeFull", () => client.seeFullReview?.(threadId) ?? Promise.resolve())}>
+                See full review
+              </Button>
+            ) : null}
+          </div>
+        </>
+      ) : null}
+
+      {gate.kind === "selected" ? (
+        <SelectedFindings threadId={threadId} gate={gate} busyAction={busyAction} runAction={runAction} />
+      ) : null}
+
+      {gate.kind === "error" ? (
+        <>
+          <div className="gate-error-head" role="alert">
+            <X size={14} aria-hidden />
+            <span>{gate.title}</span>
+            {gate.exitCode !== null && gate.exitCode !== undefined ? (
+              <span className="gate-exit">exit code {gate.exitCode}</span>
+            ) : null}
+          </div>
+          <p className="gate-error-msg">{gate.message}</p>
+          <div className="gate-actions">
+            {gate.canOpenProviders !== false ? (
+              <Button tone="primary" disabled={busyAction !== null} onClick={() => navigate({ name: "settings", section: "providers" })}>
+                Open Providers
+              </Button>
+            ) : null}
+            {gate.canRetry !== false ? (
+              <Button
+                tone="quiet"
+                icon={<RotateCw size={12} aria-hidden />}
+                busy={busyAction === "retry"}
+                disabled={busyAction !== null}
+                onClick={() => void runAction("retry", () => client.retry?.(threadId) ?? Promise.resolve())}
+              >
+                Retry
+              </Button>
+            ) : null}
+            {gate.canCommitAnyway !== false ? (
+              <Button
+                tone="quiet"
+                busy={busyAction === "commitAnyway"}
+                disabled={busyAction !== null}
+                onClick={() => void runAction("commitAnyway", () => client.commitAnyway?.(threadId) ?? Promise.resolve())}
+              >
+                Commit anyway
+              </Button>
+            ) : null}
+          </div>
+          <p className="gate-note">{gate.note ?? "Commit anyway is recorded in the gate history."}</p>
+        </>
+      ) : null}
+    </section>
+  );
+}

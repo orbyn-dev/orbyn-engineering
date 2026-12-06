@@ -354,3 +354,17 @@
   flex-wrap: wrap;
   margin-top: 2px;
 }
+/* Frame unmanaged-thread-first-action: neutral note once beneath the first tool row of an unmanaged engine. */
+.unmanaged-first-action {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+  color: var(--color-textSoft);
+  font-size: var(--text-small);
+}
+.unmanaged-first-action-pill {
+  gap: 6px;
+  font-weight: 500;
+}

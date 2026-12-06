@@ -566,7 +566,7 @@ export function Composer({
       </div>
       <ComposerContext
         thread={thread}
-        hidden={!showContext && !persistentContext}
+        hidden={!showContext && !persistentContext && (!unmanaged || side)}
         branch={branch}
         branchPending={branchPending}
         engine={engine}
