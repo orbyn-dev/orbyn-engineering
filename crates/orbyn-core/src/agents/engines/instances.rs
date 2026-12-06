@@ -106,6 +106,9 @@ pub fn check(
                 "{id} has too many arguments, or one too long."
             )));
         }
+        if instance.driver == "pi" {
+            super::pi_args::check(&instance.args)?;
+        }
     }
     Ok(())
 }
@@ -126,7 +129,7 @@ mod tests {
     fn tier(id: &str) -> Option<EngineTier> {
         match id {
             "claude" => Some(EngineTier::Native),
-            "kimi" => Some(EngineTier::Acp),
+            "kimi" | "pi" => Some(EngineTier::Acp),
             _ => None,
         }
     }
@@ -211,5 +214,46 @@ mod tests {
         assert!(!ok(
             json!([{ "id": "a", "driver": "kimi", "auto_compact_window": "300000" }])
         ));
+    }
+
+    #[test]
+    fn pi_instances_validate_launch_arguments() {
+        for args in [
+            json!([]),
+            json!([
+                "--provider",
+                "openrouter",
+                "--model",
+                "deepseek/v4",
+                "--thinking=high"
+            ]),
+            json!(["--account", "work", "--no-extensions", "--offline"]),
+        ] {
+            let parsed = list(json!([{ "id": "pi-work", "driver": "pi", "args": args }]));
+            assert!(check(&parsed, tier).is_ok(), "{args}");
+        }
+
+        for args in [
+            json!(["--mode", "json"]),
+            json!(["--session=/tmp/s.jsonl"]),
+            json!(["--api-key", "secret"]),
+            json!(["--approve"]),
+            json!(["--extension", "/tmp/ext.mjs"]),
+            json!(["-e", "/tmp/ext.mjs"]),
+            json!(["--extension=/tmp/ext.mjs"]),
+            json!(["--provider", "openrouter"]),
+            json!(["--", "prompt"]),
+            json!(["hello"]),
+            json!(["-z"]),
+        ] {
+            let parsed = list(json!([{ "id": "pi-work", "driver": "pi", "args": args }]));
+            assert!(check(&parsed, tier).is_err(), "{args}");
+        }
+
+        // Other ACP instances continue to pass their own arbitrary arguments.
+        let kimi = list(
+            json!([{ "id": "kimi-work", "driver": "kimi", "args": ["--mode", "json", "-e", "x"] }]),
+        );
+        assert!(check(&kimi, tier).is_ok());
     }
 }

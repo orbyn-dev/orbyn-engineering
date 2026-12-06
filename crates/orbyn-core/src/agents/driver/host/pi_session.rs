@@ -51,6 +51,7 @@ async fn open_resumed(
     cwd: &Path,
     session: &str,
 ) -> Result<(Arc<Connection>, String)> {
+    let options = options::pi_launch(program, args)?;
     let connection = pool
         .acquire()
         .await
@@ -61,7 +62,7 @@ async fn open_resumed(
         "sessionId": session_id,
         "engineSessionId": session,
         "cwd": cwd,
-        "options": options::pi_launch(program, args),
+        "options": options,
     });
     if let Err(error) = connection.request("open", open).await {
         close_session(&connection, &session_id).await;

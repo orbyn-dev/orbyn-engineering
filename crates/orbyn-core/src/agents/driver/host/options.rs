@@ -103,14 +103,15 @@ pub fn muse(spec: &RunSpec) -> Value {
 
 /// Base Pi `open` options without per-run selection or MCP extension fields, used when
 /// opening an ephemeral Pi session for idle control requests (`rollback`, `fork`).
-pub fn pi_launch(program: &str, args: &[String]) -> Value {
+pub fn pi_launch(program: &str, args: &[String]) -> Result<Value> {
     let mut options = Map::new();
     options.insert("piPath".into(), json!(program));
     // The host checks them (it refuses `--mode`, `--session` and the rest it owns) and adds them last.
     if !args.is_empty() {
+        crate::agents::engines::pi_args::check(args)?;
         options.insert("args".into(), json!(args));
     }
-    Value::Object(options)
+    Ok(Value::Object(options))
 }
 
 /// Pi: the person's own `pi` program, and the model (`provider/model`) and thinking level its session
@@ -119,7 +120,7 @@ pub fn pi_launch(program: &str, args: &[String]) -> Value {
 /// file that holds the endpoint. Failing to write them fails the run: Pi would otherwise lack the tools the
 /// run's prompt names.
 pub fn pi(spec: &RunSpec, program: &str, args: &[String]) -> Result<Value> {
-    let Value::Object(mut options) = pi_launch(program, args) else {
+    let Value::Object(mut options) = pi_launch(program, args)? else {
         unreachable!("pi_launch always returns an object");
     };
     if let Some(model) = &spec.model {

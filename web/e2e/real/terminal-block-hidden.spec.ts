@@ -1,10 +1,13 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { startProject, type Service } from "./service";
 
 /**
- * G17's hidden-value mark on terminal command blocks, against a real orbynd and a real PTY.
- * The fixture shell prints the OSC 633/133 marks an integrated shell would (as in
- * terminal-block-actions.spec.ts); a marked command prints fake keys, and the service's real
+ * G17's hidden-value mark on terminal command blocks and composer chips, against a real orbynd
+ * and a real PTY. The fixture shell prints the OSC 633/133 marks an integrated shell would (as
+ * in terminal-block-actions.spec.ts); a marked command prints fake keys, and the service's real
  * redactor hides them before storing the block and counts them in `hidden_count`. The fake keys
  * are assembled at runtime, so this file carries no complete secret literal.
  *
@@ -14,15 +17,18 @@ import { startProject, type Service } from "./service";
  * - two keys: hidden_count 2 and "2 values hidden"; collapsing the block leaves a header mark
  *   with aria-label "2 values hidden" and visible text "2 hidden".
  * - plain output: no hidden mark in the card and no hidden_count field on the service's block.
+ * - Send to agent chip (`redact-chip`): clicking Send to agent on a two-key block adds a
+ *   terminal chip with "2 hidden", aria-label "2 values hidden", and the hover sentence, and
+ *   neither the chip text/label nor the composer input contains the raw key text.
+ * - running block: while `ended_at` is still null, the running card header `.cb-hidden-meta`
+ *   shows "1 hidden" with aria-label "1 value hidden" and no key text, then settles to
+ *   "1 value hidden" under the output once the command finishes.
  *
  * Not covered here, honestly:
  * - No engine runs. This spec never sends a message, starts a crew or starts a run.
- * - No composer chip case: Send to agent is never clicked, so the terminal chip's "2 hidden"
- *   mark, its full aria-label and its hover sentence are only covered by
- *   CommandBlocks.hidden.test.tsx (jsdom).
- * - No running-block mark or live count update: every block below has already ended before its
- *   mark is read. Only the api_key and aws_access_key formats are exercised, not every rule and
- *   not the Settings › Secrets switches.
+ * - Live in-place count growth (1 -> 2) while a block stays running is only covered by
+ *   CommandBlocks.hidden.test.tsx (jsdom). Only the api_key and aws_access_key formats are
+ *   exercised, not every rule and not the Settings › Secrets switches.
  */
 
 test.describe.configure({ mode: "serial" });
@@ -89,6 +95,21 @@ async function readyShell(page: Page) {
     await expect(line).toBeVisible({ timeout: 4000 });
   }).toPass({ timeout: 25_000 });
 }
+
+const WINDOWS = process.platform === "win32";
+
+const startMark = (command: string) => WINDOWS
+  ? `$e=[char]27; $b=[char]7; [Console]::Write("$e]633;E;${command}$b$e]133;C$b")`
+  : `printf '\\033]633;E;${command}\\a\\033]133;C\\a'`;
+
+const endMark = (code: number) => WINDOWS
+  ? `[Console]::Write("$e]133;D;${code}$b")`
+  : `printf '\\033]133;D;${code}\\a'`;
+
+/** Blocks the shell until the test writes `gate` or removes `dir`, so a running block stops cleanly. */
+const waitForGate = (gate: string, dir: string) => WINDOWS
+  ? `while ((Test-Path '${dir}') -and -not (Test-Path '${gate}')) { Start-Sleep -Milliseconds 200 }`
+  : `while [ ! -e '${gate}' ] && [ -d '${dir}' ]; do sleep 0.2; done`;
 
 /**
  * The one line an integrated shell prints around a command: OSC 633 `E` names the command,
@@ -197,4 +218,100 @@ test("plain output: no count on the service block and no mark in the card", asyn
   await expect(card.locator(".cb-hidden")).toHaveCount(0);
   await expect(card.locator(".cb-hidden-meta")).toHaveCount(0);
   await expect(card.getByText(/\d+ values? hidden/)).toHaveCount(0);
+});
+
+test("Send to agent chip shows 2 hidden with full aria-label and hover sentence and no raw key text", async ({ page }) => {
+  test.setTimeout(90_000);
+  const title = "G17 hidden chip";
+  await openThread(page, title);
+  const command = "echo G17_CHIP_TWO";
+  const output = `G17_CHIP ${SK_KEY} ${AWS_KEY}`;
+  await runMarked(page, command, output, 0);
+
+  const { block, text } = await finishedBlock(command);
+  expect(block.hidden_count).toBe(2);
+  expect(text).not.toContain(SK_KEY);
+  expect(text).not.toContain(AWS_KEY);
+
+  const card = await blockCard(page, command);
+  await expect(card.locator(".cb-hidden")).toHaveText("2 values hidden", { timeout: 20_000 });
+  await card.getByRole("button", { name: "Send to agent", exact: true }).click();
+
+  const chip = page.getByRole("list", { name: "Context chips", exact: true }).locator("li[data-kind=terminal]");
+  await expect(chip).toHaveCount(1, { timeout: 20_000 });
+  await expect(chip).toContainText(command);
+
+  const mark = chip.locator(".context-chip-hidden");
+  await expect(mark).toHaveText("2 hidden");
+  await expect(mark).toHaveAttribute("aria-label", "2 values hidden");
+  await expect(mark).toHaveAttribute(
+    "title",
+    "They were hidden as dots in the block, so the agent reads the same dots.",
+  );
+
+  const chipText = await chip.innerText();
+  const labelTitle = (await chip.locator("span").first().getAttribute("title")) ?? "";
+  expect(chipText).not.toContain(SK_KEY);
+  expect(chipText).not.toContain(AWS_KEY);
+  expect(labelTitle).not.toContain(SK_KEY);
+  expect(labelTitle).not.toContain(AWS_KEY);
+
+  const composer = page.getByRole("textbox", { name: `Message ${title}`, exact: true });
+  await expect(composer).toBeVisible();
+  const draft = await composer.inputValue();
+  expect(draft).not.toContain(SK_KEY);
+  expect(draft).not.toContain(AWS_KEY);
+});
+
+test("running block shows 1 hidden in its header while ended_at is null and settles when finished", async ({ page }) => {
+  test.setTimeout(120_000);
+  await openThread(page, "G17 hidden running");
+  await readyShell(page);
+  const command = "G17_RUNNING_HIDDEN";
+  const dir = mkdtempSync(join(tmpdir(), "g17-hidden-gate-"));
+  const gate = join(dir, "release");
+  const emit = WINDOWS ? `Write-Output "G17_RUNNING_ONE ${SK_KEY}"` : `echo G17_RUNNING_ONE ${SK_KEY}`;
+  try {
+    const input = page.locator(".terminal-drawer-body .xterm-helper-textarea").first();
+    await input.focus();
+    await page.keyboard.type(`${startMark(command)}; ${emit}; ${waitForGate(gate, dir)}; ${endMark(0)}\n`);
+
+    await expect.poll(async () => {
+      const kept = (await listBlocks(service, threadId)).blocks.find((one) => one.command === command);
+      return kept ? { ended_at: kept.ended_at, hidden_count: kept.hidden_count } : null;
+    }, { timeout: 20_000 }).toEqual({ ended_at: null, hidden_count: 1 });
+
+    const runningBlock = (await listBlocks(service, threadId)).blocks.find((one) => one.command === command);
+    if (!runningBlock) throw new Error(`missing running block for ${command}`);
+    const liveText = await blockOutput(service, threadId, runningBlock.id);
+    expect(liveText).toContain("G17_RUNNING_ONE");
+    expect(liveText).not.toContain(SK_KEY);
+
+    const card = await blockCard(page, command);
+    await expect(card).toHaveAttribute("data-running", "true");
+    await expect(card.getByLabel("Running")).toBeAttached();
+    const mark = card.locator(".cb-hidden-meta");
+    await expect(mark).toHaveText("1 hidden", { timeout: 20_000 });
+    await expect(mark).toHaveAttribute("aria-label", "1 value hidden");
+    await expect(card.locator(".cb-hidden")).toHaveCount(0);
+    await expect(card.locator(".cb-out")).toContainText("G17_RUNNING_ONE", { timeout: 20_000 });
+    await expect(card).not.toContainText(SK_KEY);
+
+    const stillRunning = (await listBlocks(service, threadId)).blocks.find((one) => one.command === command);
+    expect(stillRunning?.ended_at).toBeNull();
+
+    writeFileSync(gate, "");
+    await expect(card.locator(".cb-meta")).toContainText("exit 0", { timeout: 40_000 });
+    await expect(card).not.toHaveAttribute("data-running", "true");
+    await expect(card.locator(".cb-hidden-meta")).toHaveCount(0);
+    await expect(card.locator(".cb-hidden")).toHaveText("1 value hidden", { timeout: 20_000 });
+    await expect(card).not.toContainText(SK_KEY);
+  } finally {
+    try {
+      writeFileSync(gate, "");
+    } catch {
+      // Directory already gone or gate unwritable during cleanup.
+    }
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
