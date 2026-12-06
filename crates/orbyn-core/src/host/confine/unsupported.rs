@@ -1,4 +1,4 @@
-//! Windows and Linux: no restriction is available, so the core refuses a crew worker.
+//! Windows and other unsupported platforms: no restriction is available, so the core refuses a crew worker.
 
 use super::{Confinement, ResolvedCommand, UNSUPPORTED_PLATFORM};
 use crate::error::{CoreError, Result};

@@ -6,7 +6,7 @@
 //!
 //! A worker needs the macOS restriction; elsewhere the core refuses one before it starts.
 
-#![cfg(target_os = "macos")]
+#![cfg(any(target_os = "macos", target_os = "linux"))]
 
 mod support;
 
@@ -23,12 +23,18 @@ const DIRECTIVE: &str = "[crew-worker:note.txt:the note is committed]";
 const AUDIT_NOT_RUN: &str = "An accessibility audit needs the desktop app's browser engine";
 
 fn options(checkout: &Path) -> Options {
+    let claude = checkout.parent().unwrap().join("claude");
+    std::fs::create_dir_all(&claude).unwrap();
     Options {
         env: vec![
             ("ORBYN_CREW_PREVIEW".to_owned(), "1".to_owned()),
             (
                 "ORBYN_FAKE_CHECKOUT".to_owned(),
                 checkout.to_string_lossy().into_owned(),
+            ),
+            (
+                "CLAUDE_CONFIG_DIR".to_owned(),
+                claude.to_string_lossy().into_owned(),
             ),
         ],
         ..Options::default()
@@ -72,6 +78,9 @@ async fn passed_task(service: &Service, task: &str) -> Value {
 
 #[tokio::test]
 async fn an_accessibility_audit_without_a_desktop_host_is_skipped_and_never_passed() {
+    if !orbyn_core::host::confine::supports_checkout_confinement() {
+        return;
+    }
     let dir = TempDir::new();
     let checkout = project(&dir);
     let (service, lead) = setup(&dir, options(&checkout), "codex").await;

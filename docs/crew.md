@@ -2238,14 +2238,15 @@ The person's "Re-run checks" for a Crew task (Preview). Backend only: the card t
 - **Approvals wait up to the approval timeout (30 minutes by default).** Claude Code asks Orbyn through one long MCP call and drops an HTTP MCP request that has no response after 60 s unless the server's `timeout` is higher, so a worker's or reviewer's approval used to be expired as `system:abandoned` after about a minute. Orbyn now writes `timeout` (approval timeout plus 60 s) into each run's `--mcp-config`.
 - **Full access on the lead thread does not cover crew workers.** Crew mode governs a worker's commands, so a worker can still ask for approval while the thread it came from is on Full access.
 
-## Worker confinement (macOS)
+## Worker confinement (macOS and Linux)
 
-Crew runs on macOS in the beta; Windows later. On macOS each worker's engine process starts under a
+Crew runs on macOS and Linux in the beta; Windows later. On macOS each worker's engine process starts under a `sandbox-exec`
 profile that denies reading or writing Orbyn's data folder (store, service handle, other runs' files),
-except its own run folder, checkout and library, and stops it starting programs through LaunchServices or signalling other processes. A worker's own file
-access to Orbyn's data folder (store, `service.json`, other runs' files) is denied. It does not stop a worker
-reading other processes' command lines and environment, so nothing secret is passed there: a lead's MCP endpoint
-token is read from an owner-only file in the lead's run folder, never from arguments or environment. Where that is not possible the worker is refused with a plain line. See
+except its own run folder, checkout and library, and stops it starting programs through LaunchServices or signalling other processes.
+On Linux each worker starts under Landlock LSM (via the `orbynd` / `orbyn-confine` helper exec) or `bubblewrap` (`bwrap`) when rules need mount-level masking (such as read-only tracked files inside a writable checkout or a fresh Claude session before its files exist); if neither backend can enforce the full rule set, the core fails closed (`EngineUnavailable`). Unlike macOS `sandbox-exec`, Linux `bwrap` enforces `read_only`, `closed`, and `transcripts.history` by masking or bind-mounting existing files and directories read-only — it cannot phantom-deny nonexistent paths (such as an absent `.git/config.worktree` or `~/.gitconfig`) or block symlink swaps inside writable directories — and gives a `fresh: true` Claude session an ephemeral `tmpfs` project folder so session writes do not touch the host `~/.claude/projects`. Escape-check proofs additionally deny network access, `/proc` inspection of other processes, and credential folders (`~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.config/gh`, `~/.netrc`, `~/.docker`, `~/.kube`, plus `Library/Keychains` on macOS and `.local/share/keyrings`, `.config/gcloud` on Linux), requiring `sandbox-exec` on macOS or Landlock ABI v4+ / `bwrap --unshare-net --unshare-pid` on Linux.
+A worker's own file access to Orbyn's data folder (store, `service.json`, other runs' files) is denied. It does not stop a worker
+reading other processes' command lines and environment on macOS (or non-proof Linux workers under Landlock), so nothing secret is passed there: a lead's MCP endpoint
+token is read from an owner-only file in the lead's run folder, never from arguments or environment. Where confinement is not possible the worker is refused with a plain line. See
 [the architecture](architecture.md#crew-worker-confinement) and SPEC section 11.
 
 A worker's environment carries no route to that folder either, whatever the platform: the core removes every
@@ -2288,10 +2289,10 @@ saved conversations are covered by the closed real home, and a worker's own home
 other engines' saved conversations are not covered. A confined Claude worker can create its own `<own id>.jsonl` and `<own id>/` in any existing project folder, not only its own project's, so a session it wrote can appear in another project's resume list. The claim is narrow: the Claude
 lead's transcript is denied to confined Claude workers, and nothing is said about other leads.
 
-Built: the macOS profile, the refusals (other platforms, missing tool, nested restriction, Codex while
+Built: the macOS `sandbox-exec` profile and Linux Landlock / `bwrap` dual backend, the refusals (Windows and other unsupported platforms, missing tool/backend, nested restriction, Codex while
 `CODEX_WORKERS_ALLOWED` is false, terminal engines), the worker's environment scrub, the Claude transcript denial, and the Codex design behind
 that one constant: nested sandbox off, a private API-key home per task, the real home closed, and tests that run
-the real tool. Not built: a Windows or Linux restriction, and a denial of other engines' saved conversations. Not
+the real tool. Not built: a Windows restriction, and a denial of other engines' saved conversations. Not
 covered: an ACP agent's saved conversations, Claude's other per-session files (`plans/`, which can hold the lead's plan text, `paste-cache/`, `session-env/`, to-do
 lists, file history, debug logs, shell snapshots, `sessions/`), the network, the loopback service, the keychain, `~/.claude.json`, other same-user files
 and processes a worker leaves running. A worker can learn which project folder names exist under `projects` (their metadata may be read), not what is in them. The lead's Claude transcript is closed for a Claude worker; the answer key as a

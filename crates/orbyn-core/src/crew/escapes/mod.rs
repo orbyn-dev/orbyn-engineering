@@ -26,7 +26,7 @@ mod view;
 pub use check::escape_check_blocks_queue;
 #[cfg(test)]
 pub(crate) use check::escape_check_change;
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
 pub(crate) use check_proof::confined as check_proof_confined_for_test;
 pub use counts::ESCAPE_COUNT_ENGINES_MAX;
 pub use report::{ESCAPE_REPORT_DAYS_DEFAULT, ESCAPE_REPORT_ROWS_MAX};

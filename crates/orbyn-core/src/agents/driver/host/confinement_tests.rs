@@ -89,7 +89,7 @@ fn an_unrestricted_run_has_no_confinement_frame() {
     assert_eq!(build(&run_spec(), "claude").unwrap(), None);
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 #[test]
 fn a_confined_run_gets_the_tool_prefix_the_environment_and_the_roots() {
     if let Some(reason) = crate::host::confine::unavailable() {
@@ -99,7 +99,10 @@ fn a_confined_run_gets_the_tool_prefix_the_environment_and_the_roots() {
     let (_dir, spec) = confined_spec();
     let frame = build(&spec, "claude").unwrap().unwrap();
     let prefix = frame["argvPrefix"].as_array().unwrap();
+    #[cfg(target_os = "macos")]
     assert_eq!(prefix[0], "/usr/bin/sandbox-exec");
+    #[cfg(target_os = "linux")]
+    assert!(!prefix.is_empty(), "{prefix:?}");
     assert!(
         prefix
             .iter()
@@ -116,7 +119,7 @@ fn a_confined_run_gets_the_tool_prefix_the_environment_and_the_roots() {
     );
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 #[test]
 fn where_nothing_can_restrict_a_confined_run_is_refused_not_started_bare() {
     let (_dir, spec) = confined_spec();

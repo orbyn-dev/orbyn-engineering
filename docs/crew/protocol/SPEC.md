@@ -436,10 +436,19 @@ These are named so nobody assumes them. They arrive in later versions of this pr
   operating-system user as the core can read the core's own store or call its CLI. An implementation
   that needs H1 to hold against such a member runs it in a sandbox that blocks those reads, and a
   process a member leaves running can outlive its turn.
-  - On macOS the reference core starts each worker under a profile that denies reading or writing the
+  - On macOS the reference core starts each worker under a `sandbox-exec` profile that denies reading or writing the
     core's data folder (the store, the service handle and other runs' files), except the worker's own
     run folder and the checkout and library it works in. It also stops a worker starting a program
-    through LaunchServices and signalling other processes.
+    through LaunchServices and signalling other processes. On Linux the reference core uses Landlock
+    (allowlist-only ruleset via the `orbynd` / `orbyn-confine` exec helper) or `bubblewrap` (`bwrap`)
+    when a rule requires mount-level isolation (such as read-only tracked files inside a writable
+    checkout or a fresh session before its transcript files exist), and fails closed if neither can
+    enforce every rule (including Landlock ABI v4+ or `bwrap --unshare-net --unshare-pid` for
+    escape-check proofs). Under `bwrap`, `read_only`, `closed`, and `transcripts.history` bind-mount
+    or mask existing files and directories (nonexistent paths such as absent `.git/config.worktree` or
+    `~/.gitconfig` and symlink swaps inside writable directories cannot be phantom-denied via mount
+    binds, and `fresh: true` Claude sessions run against an ephemeral `tmpfs` project folder so new
+    session writes stay off the host `~/.claude/projects`).
   - The same profile makes every tracked file of the checkout outside the brief's write files read-only to
     the worker's whole process, so a shell command (`sed -i`, a formatter, `git checkout`) cannot change,
     rename over, remove or link one, which the gate's lease check cannot see (H10). The brief's write

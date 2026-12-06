@@ -7,9 +7,9 @@
 //! budget it reports again on the core's retry and change-of-approach prompts until the loop
 //! guard stops it, which is what lets two tasks fail one check the same way (M25).
 //!
-//! A worker needs the macOS restriction; elsewhere the core refuses one before it starts.
+//! A worker needs macOS or Linux restriction; elsewhere the core refuses one before it starts.
 
-#![cfg(target_os = "macos")]
+#![cfg(any(target_os = "macos", target_os = "linux"))]
 
 mod support;
 
@@ -22,12 +22,18 @@ use support::{Options, Service, TempDir, run_git, setup, text_of};
 const DIRECTIVE: &str = "[crew-worker:note.txt:the note is committed]";
 
 fn options(checkout: &Path) -> Options {
+    let claude = checkout.parent().unwrap().join("claude");
+    std::fs::create_dir_all(&claude).unwrap();
     Options {
         env: vec![
             ("ORBYN_CREW_PREVIEW".to_owned(), "1".to_owned()),
             (
                 "ORBYN_FAKE_CHECKOUT".to_owned(),
                 checkout.to_string_lossy().into_owned(),
+            ),
+            (
+                "CLAUDE_CONFIG_DIR".to_owned(),
+                claude.to_string_lossy().into_owned(),
             ),
         ],
         ..Options::default()
@@ -145,6 +151,9 @@ async fn passing_task(service: &Service, lead: &str) -> (String, Value) {
 
 #[tokio::test]
 async fn a_crew_worker_writes_commits_reports_and_the_task_passes() {
+    if !orbyn_core::host::confine::supports_checkout_confinement() {
+        return;
+    }
     let dir = TempDir::new();
     let checkout = project(&dir);
     let (service, lead) = setup(&dir, options(&checkout), "codex").await;
@@ -171,6 +180,9 @@ async fn a_crew_worker_writes_commits_reports_and_the_task_passes() {
 /// written once, and a task nothing stored is `404 not_found`.
 #[tokio::test]
 async fn a_passed_crew_task_answers_its_one_recorded_outcome_and_an_unknown_task_is_not_found() {
+    if !orbyn_core::host::confine::supports_checkout_confinement() {
+        return;
+    }
     let dir = TempDir::new();
     let checkout = project(&dir);
     let (service, lead) = setup(&dir, options(&checkout), "codex").await;
@@ -216,6 +228,9 @@ async fn a_passed_crew_task_answers_its_one_recorded_outcome_and_an_unknown_task
 /// lesson text. A second task in a project with no lesson records none.
 #[tokio::test]
 async fn a_lesson_that_reaches_a_crew_brief_is_named_by_id_in_the_task_sample() {
+    if !orbyn_core::host::confine::supports_checkout_confinement() {
+        return;
+    }
     const TEXT: &str = "Keep the commit message to one short line.";
     let dir = TempDir::new();
     let checkout = project(&dir);
@@ -257,6 +272,9 @@ async fn a_lesson_that_reaches_a_crew_brief_is_named_by_id_in_the_task_sample() 
 /// stopped for its budget (`tripwire_stop`).
 #[tokio::test]
 async fn a_crew_worker_that_spends_its_turn_budget_is_stopped_for_it() {
+    if !orbyn_core::host::confine::supports_checkout_confinement() {
+        return;
+    }
     let dir = TempDir::new();
     let checkout = project(&dir);
     let (service, lead) = setup(&dir, options(&checkout), "codex").await;
@@ -371,6 +389,9 @@ fn first_worker_prompt(service: &Service, task: &str) -> String {
 /// its brief, route and leases read the same as a task started before the lesson existed.
 #[tokio::test]
 async fn a_failure_repeated_on_two_crew_tasks_writes_a_lesson_a_third_brief_carries_as_data() {
+    if !orbyn_core::host::confine::supports_checkout_confinement() {
+        return;
+    }
     let dir = TempDir::new();
     let checkout = project(&dir);
     let mut options = options(&checkout);

@@ -271,8 +271,8 @@ fn a_second_key_is_refused_when_its_only_other_vendor_is_refused() {
     ));
 }
 
-// The rest runs a real core with the restriction on, so it needs the macOS one to say yes to the other engine.
-#[cfg(target_os = "macos")]
+// The rest runs a real core with the restriction on, so it needs macOS or Linux confinement to say yes to the other engine.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 mod core {
     use std::sync::Arc;
 

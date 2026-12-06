@@ -124,12 +124,12 @@ pub(crate) fn real_codex_homes() -> Result<(PathBuf, Vec<PathBuf>)> {
     Ok((effective, others))
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn account_home() -> Option<PathBuf> {
-    super::macos::account_home()
+    crate::util::account_home()
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 fn account_home() -> Option<PathBuf> {
     crate::util::home_dir()
 }
