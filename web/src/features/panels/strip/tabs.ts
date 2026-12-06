@@ -1,4 +1,4 @@
-import { Activity, CircleDot, FileDiff, File as FileIcon, GitBranch, Globe, MessageSquareText, MessagesSquare, Library, Network, Plug, Smartphone, Workflow } from "lucide-react";
+import { Activity, CircleDot, FileDiff, File as FileIcon, GitBranch, Globe, MessageSquareText, MessagesSquare, Library, Network, Plug, ShieldCheck, Smartphone, Workflow } from "lucide-react";
 import { defaultOrder, fileName, issueTabLabel, parseFileTab, type BuiltinTab, type RightTab } from "../../../product/state/ui";
 
 /** The panel's six surfaces, in the launcher's order. `label` is the tab's name and what it reads. A file tab is named by its file. */
@@ -16,7 +16,27 @@ export const RIGHT_TABS: { id: BuiltinTab; label: string; icon: typeof FileDiff 
   { id: "devices", label: "Devices", icon: Smartphone },
   // Drawn only when the service reports a library (docs/execution-profiles-and-library.md, Part 2); the strip and the "+" leave it out otherwise.
   { id: "library", label: "Library", icon: Library },
+  // Drawn only when the thread reports a review gate (`t-gate` / `x-gate-*`).
+  { id: "gate", label: "Review gate", icon: ShieldCheck },
 ];
+
+/** The launcher entries that already have a shortcut, by the command it runs. The rest show none. */
+export const LAUNCHER_COMMANDS: Partial<Record<BuiltinTab, string>> = { diff: "diff.toggle", browser: "preview.toggle" };
+/** The one line under "Waiting for the Orbyn service", by tab. The Browser is not here: it stays usable. */
+export const WAITING_LINE: Partial<Record<BuiltinTab, string>> = {
+  diff: "The diff comes back when the service does.",
+  activity: "Activity shows again as soon as it is back.",
+  side: "Your side chats open again as soon as it is back. Nothing is lost.",
+  crew: "Crew shows again as soon as it is back.",
+  linked: "Linked threads show again as soon as it is back.",
+  tools: "The tools list comes back when the service does.",
+  devices: "Devices show again as soon as it is back.",
+  library: "Your library shows again as soon as it is back.",
+  review: "Your comments are kept here and show again when it is back.",
+  gate: "The review gate comes back when the service does.",
+};
+/** Tabs that need this device's network. Diff, Files, Activity and the terminal keep working offline. */
+export const NEEDS_NETWORK: readonly RightTab[] = ["browser", "side"];
 
 /** `repoName` names the repository of a file tab that has one, so two files of the same name in two repositories are told apart; without a name the tab is its file's name alone. */
 export function tabOf(id: RightTab, repoName?: (repoId: string) => string | undefined): { id: RightTab; label: string; icon: typeof FileDiff } {
