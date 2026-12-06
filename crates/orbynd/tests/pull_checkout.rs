@@ -22,7 +22,8 @@ echo "$@" >> "$GH_LOG"
 case "$1 $2" in
   "pr view") [ "$3" = 99999 ] && { echo "GraphQL: Could not resolve to a PullRequest with the number of 99999. (repository.pullRequest)" >&2; exit 1; }
     head=$(cat "$GH_HEAD" 2>/dev/null || echo abc)
-    echo "{\"number\":$3,\"title\":\"Feature work\",\"url\":\"https://github.com/o/r/pull/$3\",\"state\":\"OPEN\",\"headRefName\":\"feature\",\"baseRefName\":\"main\",\"author\":{\"login\":\"me\"},\"isDraft\":false,\"labels\":[],\"reviewDecision\":\"\",\"statusCheckRollup\":[],\"body\":\"\",\"comments\":[],\"reviews\":[],\"mergeable\":\"MERGEABLE\",\"headRefOid\":\"$head\",\"baseRefOid\":\"def\",\"additions\":1,\"reviewRequests\":[]}" ;;
+    title=$(case "$PWD" in *second-repo*) echo "Second feature";; *) echo "Feature work";; esac)
+    echo "{\"number\":$3,\"title\":\"$title\",\"url\":\"https://github.com/o/r/pull/$3\",\"state\":\"OPEN\",\"headRefName\":\"feature\",\"baseRefName\":\"main\",\"author\":{\"login\":\"me\"},\"isDraft\":false,\"labels\":[],\"reviewDecision\":\"\",\"statusCheckRollup\":[],\"body\":\"\",\"comments\":[],\"reviews\":[],\"mergeable\":\"MERGEABLE\",\"headRefOid\":\"$head\",\"baseRefOid\":\"def\",\"additions\":1,\"reviewRequests\":[]}" ;;
   "pr checks") echo '[]' ;;
   "auth status") echo "  Logged in to github.com account octo (keyring)" >&2 ;;
   "--version "*) echo "gh version 2.0" ;;
@@ -52,6 +53,10 @@ fn git_out(cwd: &Path, args: &[&str]) -> String {
 }
 
 async fn fixture() -> Fixture {
+    fixture_with(Vec::new()).await
+}
+
+async fn fixture_with(more_env: Vec<(String, String)>) -> Fixture {
     let dir = TempDir::new();
     let bin = dir.path().join("bin");
     std::fs::create_dir_all(&bin).unwrap();
@@ -60,7 +65,7 @@ async fn fixture() -> Fixture {
     std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
     let gh_log = dir.path().join("gh-log");
     let gh_head = dir.path().join("gh-head");
-    let env = vec![
+    let mut env = vec![
         (
             "PATH".to_owned(),
             format!("{}:{}", bin.display(), std::env::var("PATH").unwrap()),
@@ -68,6 +73,7 @@ async fn fixture() -> Fixture {
         ("GH_LOG".to_owned(), gh_log.to_string_lossy().into_owned()),
         ("GH_HEAD".to_owned(), gh_head.to_string_lossy().into_owned()),
     ];
+    env.extend(more_env);
     let (service, thread) = setup(
         &dir,
         Options {
@@ -143,6 +149,60 @@ impl Fixture {
                 json!({ "worktree": worktree }),
             )
             .await
+    }
+
+    /// A second repository of the project, like the first: a folder named `second-repo` with a commit, a local
+    /// bare remote serving its pull request 12 head, and a GitHub-shaped origin the fetch is rewritten from.
+    /// Added to the project and trusted. Returns its repository id and the commit the pull request's head is.
+    async fn add_second_repo(&self, project: &str) -> (String, String) {
+        let dir = self._dir.path();
+        let path = dir.join("second-repo");
+        std::fs::create_dir_all(&path).unwrap();
+        run_git(&path, &["init", "-q", "-b", "main"]);
+        run_git(&path, &["config", "user.email", "t@example.com"]);
+        run_git(&path, &["config", "user.name", "T"]);
+        std::fs::write(path.join("base.txt"), "second\n").unwrap();
+        run_git(&path, &["add", "."]);
+        run_git(&path, &["commit", "-q", "-m", "first"]);
+        let remote = dir.join("second-remote.git");
+        run_git(dir, &["init", "-q", "--bare", remote.to_str().unwrap()]);
+        run_git(
+            &path,
+            &["remote", "add", "origin", remote.to_str().unwrap()],
+        );
+        run_git(&path, &["switch", "-q", "-c", "feature"]);
+        std::fs::write(path.join("second-feature.txt"), "feature\n").unwrap();
+        run_git(&path, &["add", "."]);
+        run_git(&path, &["commit", "-q", "-m", "second feature work"]);
+        let sha = git_out(&path, &["rev-parse", "HEAD"]);
+        run_git(&path, &["push", "-q", "origin", "HEAD:refs/pull/12/head"]);
+        run_git(&path, &["switch", "-q", "main"]);
+        run_git(&path, &["branch", "-q", "-D", "feature"]);
+        run_git(
+            &path,
+            &["remote", "set-url", "origin", "https://github.com/o/s.git"],
+        );
+        let rewrite = format!("url.{}.insteadOf", remote.display());
+        run_git(&path, &["config", &rewrite, "https://github.com/o/s.git"]);
+        let path = support::canonical(&path);
+        let (code, added) = self
+            .service
+            .send(
+                &format!("/api/projects/{project}/repos/add-folder"),
+                json!({ "path": path.to_string_lossy() }),
+            )
+            .await;
+        assert_eq!(code, 200, "{added}");
+        let id = added["id"].as_str().unwrap().to_owned();
+        let (code, trusted) = self
+            .service
+            .send(
+                &format!("/api/projects/{project}/repos/{id}/trust"),
+                json!({}),
+            )
+            .await;
+        assert_eq!(code, 200, "{trusted}");
+        (id, sha)
     }
 
     fn branch_list(&self) -> String {
@@ -276,4 +336,42 @@ async fn working_on_a_pull_request_makes_a_linked_thread_in_its_worktree() {
     assert_eq!(ids, [thread["id"].as_str().unwrap()]);
     let log = std::fs::read_to_string(&f.gh_log).unwrap_or_default();
     assert!(log.contains("pr view 12"), "{log}");
+}
+
+#[tokio::test]
+async fn working_on_a_second_repositorys_pull_request_links_that_repository_only() {
+    let f = fixture_with(vec![("ORBYN_MULTI_REPO".to_owned(), "1".to_owned())]).await;
+    let project = f.project().await;
+    let (second, sha) = f.add_second_repo(&project).await;
+    std::fs::write(&f.gh_head, &sha).unwrap();
+    let (code, thread) = f
+        .service
+        .send(
+            &format!("/api/projects/{project}/pulls/12/work?repo_id={second}"),
+            json!({ "engine": "codex", "model": null }),
+        )
+        .await;
+    assert_eq!(code, 201, "{thread}");
+    assert_eq!(thread["title"], "Second feature");
+    assert_eq!(thread["project_id"], project.as_str());
+    let worktree = &thread["worktree"];
+    assert_eq!(worktree["branch"], "feature");
+    let path = PathBuf::from(worktree["path"].as_str().unwrap());
+    assert_eq!(path.file_name().unwrap(), "pr-12");
+    assert_eq!(git_out(&path, &["rev-parse", "HEAD"]), sha);
+    assert!(path.join("second-feature.txt").is_file());
+    assert!(!f.checkout.join("second-feature.txt").exists());
+
+    // The thread links pull request 12 of the second repository, and the project's own #12 has none.
+    let base = format!("/api/projects/{project}/pulls/12/linked-threads");
+    let other = f.service.json(&format!("{base}?repo_id={second}")).await;
+    let ids: Vec<&str> = other
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, [thread["id"].as_str().unwrap()]);
+    let primary = f.service.json(&base).await;
+    assert!(primary.as_array().unwrap().is_empty(), "{primary}");
 }
