@@ -92,6 +92,12 @@ function withSvgGeometry() {
   };
 }
 
+function expectChoice(card: HTMLElement, key: string, label: string) {
+  const button = within(card).getByRole("button", { name: label });
+  expect(button).toBeEnabled();
+  expect(button).toHaveAttribute("data-option", key);
+}
+
 it("question: draws The agent asks, numbered choices, Other answer, Attach a file, Dismiss and a Submit answers that waits for an answer", async () => {
   const user = userEvent.setup();
   mock.questions.ask(ask);
@@ -170,7 +176,9 @@ it("question-rich-markdown: renders headings, emphasis, lists, quotes, tables, c
     const target = within(card).getByRole("group", { name: "Which target should the redirect use?" });
     expect(within(target).getByRole("heading", { name: "Redirect rules" })).toBeVisible();
     expect(within(target).getByText(/Two ways to fix it:/)).toBeVisible();
-    expect(within(target).getByText((_, node) => node?.tagName === "STRONG" && node.textContent === "Use next")).toBeVisible();
+    const markdown = target.querySelector<HTMLElement>(".md");
+    expect(markdown).not.toBeNull();
+    expect(within(markdown!).getByText((_, node) => node?.tagName === "STRONG" && node.textContent === "Use next")).toBeVisible();
     expect(within(target).getByRole("list").children).toHaveLength(2);
     expect(target.querySelector("blockquote")).toHaveTextContent("Keep the redirect inside the origin.");
     expect(within(target).getByRole("table")).toHaveTextContent("Target");
@@ -265,7 +273,7 @@ it("question-rich-image: resolves checkout images, opens the lightbox with zoom,
   expect(within(card).getByText("Image unavailable · Broken")).toBeVisible();
   expect(within(card).queryByRole("img", { name: "Broken" })).toBeNull();
 
-  expect(within(card).getByRole("button", { name: /1\s*Use next/ })).toBeEnabled();
+  expectChoice(card, "1", "Use next");
   expect(within(card).getByRole("textbox")).toHaveAttribute("placeholder", "Other answer");
   expect(within(card).getByText("Attach a file")).toBeInTheDocument();
   expect(within(card).getByRole("button", { name: "Dismiss" })).toBeEnabled();
@@ -317,7 +325,7 @@ it("question-rich-remote: renders remote images as links (falling back to Image)
   expect(useUi.getState().panelOpen).toBe(true);
   expect(useUi.getState().panelTab).toBe("browser");
 
-  expect(within(card).getByRole("button", { name: /1\s*Use next/ })).toBeEnabled();
+  expectChoice(card, "1", "Use next");
   expect(within(card).getByRole("textbox")).toHaveAttribute("placeholder", "Other answer");
   expect(within(card).getByText("Attach a file")).toBeInTheDocument();
   expect(within(card).getByRole("button", { name: "Dismiss" })).toBeEnabled();
@@ -374,7 +382,7 @@ it("question-rich-inert: keeps raw HTML/SVG, outside/file paths, and no-thread p
   expect(within(card).getByText("Image unavailable · Traversal")).toBeVisible();
   expect(card.querySelector("img")).toBeNull();
 
-  expect(within(card).getByRole("button", { name: /1\s*Use next/ })).toBeEnabled();
+  expectChoice(card, "1", "Use next");
   expect(within(card).getByRole("textbox")).toHaveAttribute("placeholder", "Other answer");
   expect(within(card).getByText("Attach a file")).toBeInTheDocument();
   expect(within(card).getByRole("button", { name: "Dismiss" })).toBeEnabled();
@@ -437,7 +445,7 @@ it("question-rich-narrow: keeps the same rich card content at 640 px and pairs i
     "src",
     `/api/threads/${threadId}/files/raw?${new URLSearchParams({ path: "docs/login-redirect.png" })}`,
   );
-  expect(within(card).getByRole("button", { name: /1\s*Use next/ })).toBeEnabled();
+  expectChoice(card, "1", "Use next");
   expect(within(card).getByRole("textbox")).toHaveAttribute("placeholder", "Other answer");
   expect(within(card).getByText("Attach a file")).toBeInTheDocument();
   expect(within(card).getByRole("button", { name: "Dismiss" })).toBeEnabled();

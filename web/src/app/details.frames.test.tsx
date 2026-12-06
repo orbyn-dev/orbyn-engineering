@@ -3,10 +3,11 @@ import { join } from "node:path";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { MockApi } from "../../mock/api";
 import * as fixtures from "../../mock/fixtures";
 import { ApiFailure, api } from "../api/client";
 import { pullsApi } from "../api/pulls";
-import type { EngineTools, FileDiff, LocalServer, PullRequest, PullRequestDetail, ScheduledTask, Thread } from "../api/types";
+import type { EngineTools, FileDiff, LocalServer, PullRequest, PullRequestDetail, ScheduledTask } from "../api/types";
 import type { ProjectScript } from "../generated/ProjectScript";
 import { useThreadPulls } from "../features/pulls";
 import * as threadApi from "../features/thread/api";
@@ -109,8 +110,10 @@ const sampleScripts: ProjectScript[] = [
 
 const hasChevron = (element: Element | null) => Boolean(element?.querySelector("svg:last-child:not(:first-child)"));
 
+let mock: MockApi;
+
 beforeEach(() => {
-  installMockFetch();
+  mock = installMockFetch();
   useExplorer.getState().reset();
   useThreadPulls.setState({ byThread: {} });
   useUi.getState().setPrefs({ welcomeDone: true });
@@ -172,7 +175,7 @@ it("details-popover-loading: keeps labels while loading, waits 400 ms before sho
     expect(within(card).getByText("· 2 files", { exact: false })).toBeInTheDocument();
     expect(within(card).getByText("1 task")).toBeInTheDocument();
     expect(within(card).getByText("10 ready")).toBeInTheDocument();
-    expect(within(card).getByText("Claude Code")).toBeInTheDocument();
+    expect(within(within(card).getByRole("button", { name: "Tools" })).getByText("Claude Code")).toBeInTheDocument();
     expect(within(card).getByText("Not reported")).toBeInTheDocument();
     expect(within(card).getByText("4 scripts")).toBeInTheDocument();
     expect(within(card).getByText("dev · typecheck · lint · build")).toBeInTheDocument();
@@ -296,7 +299,7 @@ it("details-popover-error: keeps the card title and loaded rows when reads fail,
   expect(within(card).getByText("Open")).toBeInTheDocument();
   expect(await within(card).findByText("1 task", {}, wait)).toBeInTheDocument();
   expect(await within(card).findByText("10 ready", {}, wait)).toBeInTheDocument();
-  expect(within(card).getByText("Claude Code")).toBeInTheDocument();
+  expect(within(within(card).getByRole("button", { name: "Tools" })).getByText("Claude Code")).toBeInTheDocument();
   expect(within(card).getByText("Limits").closest(".drow")).toHaveTextContent("Not reported");
   expect(await within(card).findByText("Open in an outside editor", {}, wait)).toBeInTheDocument();
 
@@ -348,19 +351,23 @@ it("details-popover-many-servers: shows count, first three addresses and +N more
   const insideSub = await screen.findByRole("menu", { name: "localhost:3000" });
   expect(within(insideSub).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Open", "Copy", "Stop"]);
   await user.click(within(insideSub).getByRole("menuitem", { name: "Stop" }));
-  expect(stop).toHaveBeenCalledWith("t-done", 3000);
+  expect(stop).toHaveBeenCalledWith("t-done", 102);
 });
 
 it("details-popover-tools-not-reported: shows Not reported by OpenCode on the row and Tools tab without an error, Couldn’t read on a failed reporting engine, and Shown once this engine has run before a run", async () => {
   setViewportWidth(1400);
   useUi.setState({ workspaceLayout: "console" });
   const user = userEvent.setup();
-  const baseThreads = fixtures.threads();
-  const doneThread = baseThreads.find((thread) => thread.id === "t-done")!;
-  const openCodeThread: Thread = { ...doneThread, engine: "opencode", model: null };
-  vi.spyOn(api, "engines").mockResolvedValue([...fixtures.engines, { ...fixtures.engines[2]!, id: "opencode", name: "OpenCode" }]);
-  vi.spyOn(api, "threads").mockResolvedValue(baseThreads.map((thread) => (thread.id === "t-done" ? openCodeThread : thread)));
-  vi.spyOn(api, "thread").mockImplementation(async (id) => (id === "t-done" ? openCodeThread : baseThreads.find((thread) => thread.id === id) ?? openCodeThread));
+  mock.setEngines([...fixtures.engines, { ...fixtures.engines[2]!, id: "opencode", name: "OpenCode" }]);
+  const openCodeThread = await api.createThread({
+    project_id: "p-app",
+    engine: "opencode",
+    model: null,
+    title: "Fix login redirect",
+    worktree: null,
+    skill_profile: null,
+  });
+  window.location.hash = `#/threads/${openCodeThread.id}`;
   const toolsSpy = vi.spyOn(api, "threadTools").mockRejectedValue(new ApiFailure("unsupported", "This engine does not report its tools.", 422));
 
   const openCodeView = render(<App />);
@@ -405,12 +412,16 @@ it("details-popover-narrow: keeps a popover with Branch tooltip at 640 px, becom
   useUi.setState({ workspaceLayout: "console" });
   const user = userEvent.setup();
   const longBranch = "feature/very-long-branch-name-that-truncates-in-narrow-popover";
-  const longCwd = "/Users/dev/code/a-very-long-workspace-directory-path-for-narrow-popover";
-  const baseThreads = fixtures.threads();
-  const doneThread = baseThreads.find((thread) => thread.id === "t-done")!;
-  const narrowThread: Thread = { ...doneThread, cwd: longCwd, worktree: { path: longCwd, branch: longBranch, base: "main" } };
-  vi.spyOn(api, "threads").mockResolvedValue(baseThreads.map((thread) => (thread.id === "t-done" ? narrowThread : thread)));
-  vi.spyOn(api, "thread").mockImplementation(async (id) => (id === "t-done" ? narrowThread : baseThreads.find((thread) => thread.id === id) ?? narrowThread));
+  const narrowThread = await api.createThread({
+    project_id: "p-app",
+    engine: "claude",
+    model: null,
+    title: "Fix login redirect",
+    worktree: longBranch,
+    skill_profile: null,
+  });
+  const longCwd = narrowThread.cwd;
+  window.location.hash = `#/threads/${narrowThread.id}`;
   vi.spyOn(api, "branches").mockResolvedValue([{ name: longBranch, current: true, remote: false }]);
 
   const narrowView = render(<App />);
