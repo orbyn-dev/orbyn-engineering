@@ -168,9 +168,12 @@ it("details-popover: opens from the header Details button with the default rows 
   ]);
   expect(within(card).queryByText("Usage")).toBeNull();
   expect(within(card).getByText("Limits").closest(".drow")).toHaveTextContent("Not reported");
-  for (const name of [/^Changes/, /^Pull requests/, /^Automations/, /^Tools/, /^Local servers/]) {
+  expect(await within(card).findByText("+4", {}, wait)).toBeInTheDocument();
+  expect(await within(card).findByText("1 task", {}, wait)).toBeInTheDocument();
+  for (const name of [/^Changes/, /^Pull requests/, /^Automations/, /^Tools/, /^Scripts/]) {
     expect(hasChevron(within(card).getByRole("button", { name }))).toBe(true);
   }
+  expect(hasChevron(within(card).getByRole("button", { name: /^Local servers/ }))).toBe(false);
 
   await user.keyboard("{Escape}");
   await waitFor(() => expect(screen.queryByRole("dialog", { name: "Thread details" })).toBeNull());
