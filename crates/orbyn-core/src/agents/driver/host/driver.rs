@@ -271,12 +271,7 @@ impl EngineDriver for HostDriver {
             descriptor.capabilities.permission_modes =
                 vec![orbyn_contracts::PermissionMode::NoApprovals];
         }
-        // Pi's options carry no MCP server, so the ACP driver's MCP skill tools never reach it. It
-        // advertises none, so the run's prompt names the library skills to read instead.
-        if self.pool.family == "pi" {
-            descriptor.capabilities.mcp = false;
-            descriptor.capabilities.skill_delivery.clear();
-        }
+        // Pi reaches Orbyn's MCP tools (skill tools included) through Orbyn's own extension (`pi_extension`).
         descriptor
     }
 
@@ -432,7 +427,7 @@ impl EngineDriver for HostDriver {
             "claude" => options::claude(&spec, claude_path.as_deref()),
             "cursor" => options::cursor(&spec),
             "muse" => options::muse(&spec),
-            "pi" => options::pi(&spec, &self.program, &self.args),
+            "pi" => options::pi(&spec, &self.program, &self.args)?,
             "acp" => match self.acp.as_ref() {
                 Some(agent) => options::acp(&spec, agent)?,
                 None => {

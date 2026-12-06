@@ -45,6 +45,7 @@ import { composerSettled, useComposerDock } from "./heroTransition";
 import { runningTools } from "../../product/timeline/timeline";
 import { SideChatPanel } from "./SideChatPanel";
 import { openSideChat } from "./sideChat";
+import { QuestionCard } from "./QuestionCard";
 import { SubagentBar } from "./SubagentBar";
 import { ContextFullBanner, ImportedThreadMarker, ImportedThreadPill, LimitBanner, ThreadErrorBanner } from "./ThreadBanners";
 import { ConnectionStatus, ServiceDownBanner } from "./ConnectionStatus";
@@ -121,11 +122,10 @@ export function TopBar({
         <IconButton label="Terminal" pressed={terminalOpen} onClick={() => togglePanel("terminal")}>
           <SquareTerminal size={16} aria-hidden />
         </IconButton>
-        {narrow ? null : (
-          <IconButton label="Show side panel" data-panel-toggle pressed={panelShown} onClick={onTogglePanel}>
-            <PanelRight size={16} aria-hidden />
-          </IconButton>
-        )}
+        {/* A plain button on the phone: the sheet replaces the whole thread, header included, so it is never shown pressed. */}
+        <IconButton label="Show side panel" data-panel-toggle pressed={narrow ? undefined : panelShown} onClick={onTogglePanel}>
+          <PanelRight size={16} aria-hidden />
+        </IconButton>
         <ThreadHeaderMenu thread={thread} />
       </div>
     </header>
@@ -391,6 +391,13 @@ export function ThreadView({ id }: { id: string }) {
   useEffect(() => {
     if (panelOpen && (phone || maximized)) setDetailsPopover(false);
   }, [panelOpen, phone, maximized]);
+  // The phone's sheet hides the thread and its header; Back to thread and Close side panel return focus to the header button.
+  const focusToggleOnClose = useRef(false);
+  useEffect(() => {
+    if (panelOpen || !focusToggleOnClose.current) return;
+    focusToggleOnClose.current = false;
+    document.querySelector<HTMLElement>("[data-panel-toggle]")?.focus();
+  }, [panelOpen]);
   const panelPresent = useLingering(panelOpen, motion.exitMs);
   // A panel that is already open when the thread appears stays still; later opens and closes slide.
   const panelMoves = useSettledAfter(thread ? id : null);
@@ -489,7 +496,11 @@ export function ThreadView({ id }: { id: string }) {
                 <TerminalAttention threadId={id} onOpen={(target) => void openAttentionTerminal(target)} />
                 <div ref={anchor}>
                   {thread.lifecycle?.relation === "subagent" ? (
-                    <SubagentBar thread={thread} />
+                    <QuestionCard
+                      threadId={thread.id}
+                      waiting={thread.active_run?.state === "awaiting_approval"}
+                      worker={{ bar: <SubagentBar thread={thread} /> }}
+                    />
                   ) : thread.lifecycle?.archived_at ? (
                     <ArchivedBanner thread={thread} />
                   ) : (
@@ -520,6 +531,7 @@ export function ThreadView({ id }: { id: string }) {
           content={{ side: <SideChatPanel parent={thread} />, linked: <FamilyPanel thread={thread} onStart={() => void openSideChat(thread, null)} /> }}
           onToggleMaximize={() => setMaximized(!maximized)}
           onReturn={() => {
+            focusToggleOnClose.current = phone;
             setMaximized(false);
             closePanel();
           }}

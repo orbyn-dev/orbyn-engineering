@@ -7,6 +7,7 @@ import { Menu, type MenuItem } from "../../ui/Menu";
 import { Presence } from "../../ui/Presence";
 import { devicesApi, useApiVersion, useDevices } from "./api";
 import type { Device } from "./contract";
+import { DevicesAgentRequest } from "./agent/AgentRequests";
 import { DeviceTabs } from "./DeviceTabs";
 import { DeviceView } from "./DeviceView";
 import { plain, platformLabel, stateLabel } from "./model";
@@ -150,6 +151,7 @@ export function DevicesPanel({ threadId = "", initialTabMenu = false }: { thread
         </div>
       </div>
       {menu ? <Presence><Menu x={menu.x} y={menu.y} label="Devices menu" items={menuItems} onClose={() => setMenu(null)} /></Presence> : null}
+      <DevicesAgentRequest deviceName={(id) => devices.find((one) => one.id === id)?.name ?? id} />
 
       {view === "setup" ? (
         <SetupHub
