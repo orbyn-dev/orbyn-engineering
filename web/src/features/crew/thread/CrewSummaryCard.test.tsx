@@ -200,6 +200,7 @@ describe("CrewSummaryCard", () => {
       finished: true,
       checks: [],
       not_verified: ["“Login still works in the browser” has no check behind it"],
+      added_checks: [],
       truncated: false,
     };
     stubCrewRoutes({ tasks: [task], detail, run });
