@@ -329,14 +329,27 @@ const CSS = `:root{color-scheme:light dark;--bg:#fff;--fg:#1c1c1e;--mute:#5f6368
 body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 system-ui,sans-serif}
 main{max-width:760px;margin:0 auto;padding:24px 16px 48px}
 h1{font-size:22px;margin:0 0 4px;overflow-wrap:anywhere}h2{font-size:15px;margin:28px 0 8px;border-top:1px solid var(--line);padding-top:16px}
-p,li,dd{overflow-wrap:anywhere}.mute{color:var(--mute)}ul{padding-left:20px}dl{display:grid;grid-template-columns:max-content 1fr;gap:4px 16px}dt{color:var(--mute)}dd{margin:0}
+p,li,dd{overflow-wrap:anywhere}.mute{color:var(--mute)}ul,ol{padding-left:20px}dl{display:grid;grid-template-columns:max-content 1fr;gap:4px 16px}dt{color:var(--mute)}dd{margin:0}
 .chip{display:inline-block;padding:0 8px;border-radius:10px;background:var(--chip);font-size:12px}.ok{color:var(--ok)}.bad{color:var(--bad)}
 .banner{border:1px solid var(--bad);border-radius:8px;padding:8px 12px;margin:12px 0}code{font:13px ui-monospace,monospace}`;
 
-/** The optional sections a person chooses (frame `runpage-publish-menu`). The result is always in; the plan and the diff are
- * not on this page at all. Every one is on when a caller names no choice, so the page and the comment stay what they were. */
-export interface Include { route: boolean; checks: boolean; findings: boolean; prompt: boolean }
-export const INCLUDE_ALL: Include = { route: true, checks: true, findings: true, prompt: true };
+/** Human words for each plan step state, matching `PlanSteps` and the exports. */
+export const PLAN_STATUS_WORD: Record<RunPageStep["status"], string> = {
+  completed: "Done",
+  running: "Working",
+  pending: "Waiting",
+};
+
+/** Summary line for a non-empty plan (`14 steps · all done`, `3 steps · 1 done`). */
+export function planSummary(steps: RunPageStep[]): string {
+  const done = steps.filter((one) => one.status === "completed").length;
+  return `${steps.length} ${steps.length === 1 ? "step" : "steps"} · ${done === steps.length ? "all done" : `${done} done`}`;
+}
+
+/** The optional sections a person chooses (frame `runpage-publish-menu`). The result is always in; the diff is not on this
+ * page at all. Every one is on when a caller names no choice, so the page and the comment stay what they were. */
+export interface Include { plan: boolean; route: boolean; checks: boolean; findings: boolean; prompt: boolean }
+export const INCLUDE_ALL: Include = { plan: true, route: true, checks: true, findings: true, prompt: true };
 
 const li = (html: string) => `<li>${html}</li>`;
 
@@ -354,6 +367,9 @@ export function runPageHtml(model: RunPageModel, include: Include = INCLUDE_ALL)
   const prompt = !include.prompt ? "" : model.prompt
     ? `<h2>Prompt</h2><p>${e(model.prompt.text)}</p><p class="mute">${e(model.prompt.note)}</p>`
     : model.hasRun ? `<h2>Prompt</h2><p class="mute">No prompt was saved for this task.</p>` : "";
+  const plan = !include.plan || !model.plan || model.plan.length === 0
+    ? ""
+    : `<h2>Plan</h2><p class="mute">${e(planSummary(model.plan))}</p><ol>${model.plan.map((one) => li(`${e(one.text)}${one.engine ? ` <span class="mute">${e(one.engine)}</span>` : ""} <span class="chip">${e(PLAN_STATUS_WORD[one.status])}</span>`)).join("")}</ol>`;
   const summary = model.checks ? `<span class="${model.checksFailed ? "bad" : "ok"}">${e(model.checks)}</span>` : "No check result yet.";
   const checkItem = (one: RunPageCheck): string => {
     const facts = [one.exitCode != null ? `exit ${one.exitCode}` : null, one.duration].filter((part): part is string => part != null).map(e).join(" · ");
@@ -379,6 +395,7 @@ ${head}
 <h2>Brief</h2><p>${e(model.purpose)}</p>
 <dl><dt>Files</dt><dd>${model.files.length === 0 ? "None" : e(model.files.join(", "))}</dd><dt>Budget</dt><dd>${e(model.budget)}</dd>${include.route ? `<dt>Route</dt><dd>${model.route ? e(model.route) : "Not routed yet"}</dd>` : ""}</dl>
 ${prompt}
+${plan}
 ${checks}
 ${include.findings ? `<h2>Findings</h2>${findings}` : ""}
 ${model.gates.length > 0 ? `<h2>Gates</h2><ul>${model.gates.map((gate) => li(e(gate))).join("")}</ul>` : ""}
@@ -398,6 +415,13 @@ export function runPageMarkdown(model: RunPageModel, pull: number | null, savedO
     if (model.prompt && include.prompt) {
       runHead.push(`Prompt: ${m(model.prompt.text)}`);
       runHead.push(`_${m(model.prompt.note)}_`);
+    }
+    if (include.plan && model.plan && model.plan.length > 0) {
+      runHead.push(`Plan: ${m(planSummary(model.plan))}`);
+      for (const [at, one] of model.plan.entries()) {
+        const meta = [one.engine ? m(one.engine) : null, m(PLAN_STATUS_WORD[one.status])].filter(Boolean).join(" · ");
+        runHead.push(`${at + 1}. ${m(one.text)} (${meta})`);
+      }
     }
     if (include.checks) {
       runHead.push(model.checks ? `Checks: ${m(model.checks)}` : "Checks:");
