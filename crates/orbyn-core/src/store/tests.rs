@@ -905,3 +905,400 @@ fn deleting_an_active_thread_is_refused_and_audit_survives_deletion() {
     f.store.delete_thread(&f.thread, "a").unwrap();
     assert!(!f.store.list_audit(Some(&f.thread), 50).unwrap().is_empty());
 }
+
+#[test]
+fn migration_105_adds_runs_usage_and_keeps_terminal_usage_immutable() {
+    let dir = TempDir::new();
+    let path = dir.path().join("before-105.db");
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    conn.execute_batch(
+        "CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)",
+    )
+    .unwrap();
+    for (version, sql) in migrations::MIGRATIONS
+        .iter()
+        .filter(|(version, _)| *version < 105)
+    {
+        conn.execute_batch(sql).unwrap();
+        conn.execute(
+            "INSERT INTO schema_migrations VALUES (?1, 'fixture')",
+            [version],
+        )
+        .unwrap();
+    }
+    conn.execute(
+        "INSERT INTO projects (id, name, path, trusted, is_git, created_at) VALUES ('p1', 'p', '/p', 1, 1, 'now')",
+        [],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO threads (id, project_id, title, engine, cwd, created_at, updated_at) VALUES ('t1', 'p1', 't', 'claude', '/p', 'now', 'now')",
+        [],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO runs (id, thread_id, engine, state, owner_epoch, started_at, ended_at) VALUES ('r1', 't1', 'claude', 'completed', 'e', 'now', 'now')",
+        [],
+    )
+    .unwrap();
+    drop(conn);
+
+    let store = Store::open(&path, "epoch-b").unwrap();
+    let err = store
+        .writer()
+        .execute("UPDATE runs SET usage = '{}' WHERE id = 'r1'", [])
+        .unwrap_err();
+    assert!(
+        err.to_string().contains("terminal run is final"),
+        "expected terminal trigger error, got {err}"
+    );
+    // `runs.engine_session` move on terminal runs (migration 103) remains allowed.
+    store
+        .writer()
+        .execute(
+            "UPDATE runs SET engine_session = 'moved' WHERE id = 'r1'",
+            [],
+        )
+        .unwrap();
+}
+
+fn thread_with_engine(store: &Store, project: &str, engine: &str) -> String {
+    store
+        .create_thread(NewThread {
+            project_id: project.to_owned(),
+            title: engine.to_owned(),
+            engine: engine.to_owned(),
+            model: None,
+            cwd: "/repo".into(),
+            worktree: None,
+            skill_profile: None,
+            parent_thread_id: None,
+            relation: None,
+            scratch: false,
+        })
+        .unwrap()
+        .id
+}
+
+#[test]
+fn thread_cumulative_tokens_aggregates_per_engine_without_double_counting_codex() {
+    use orbyn_contracts::ThreadUsage;
+
+    let f = fixture();
+    let project = f.store.thread(&f.thread).unwrap().project_id;
+
+    // 1. Thread with no recorded usage returns None/None/None (never 0).
+    let empty_t = thread_with_engine(&f.store, &project, "claude");
+    let _empty_run = running(&f.store, &empty_t);
+    assert_eq!(
+        f.store.thread_cumulative_tokens(&empty_t).unwrap(),
+        CumulativeTokens::default()
+    );
+
+    // 2. Claude multi-run sum (includes cache_read_input_tokens and cache_creation_input_tokens).
+    let claude_t = thread_with_engine(&f.store, &project, "claude");
+    let c_r1 = running(&f.store, &claude_t);
+    f.store
+        .record_usage(
+            &c_r1,
+            &ThreadUsage {
+                total_tokens: Some(180),
+                context_window: None,
+                raw: json!({
+                    "input_tokens": 100,
+                    "cache_read_input_tokens": 40,
+                    "cache_creation_input_tokens": 10,
+                    "output_tokens": 30
+                }),
+            },
+        )
+        .unwrap();
+    f.store
+        .finish_run(&c_r1, RunState::Completed, None)
+        .unwrap();
+    let c_r2 = running(&f.store, &claude_t);
+    f.store
+        .record_usage(
+            &c_r2,
+            &ThreadUsage {
+                total_tokens: Some(70),
+                context_window: None,
+                raw: json!({ "input_tokens": 50, "output_tokens": 20 }),
+            },
+        )
+        .unwrap();
+    f.store
+        .finish_run(&c_r2, RunState::Completed, None)
+        .unwrap();
+    assert_eq!(
+        f.store.thread_cumulative_tokens(&claude_t).unwrap(),
+        CumulativeTokens {
+            tokens_in: Some(200),
+            tokens_out: Some(50),
+            tokens_cached: Some(50),
+            tokens_total: Some(250),
+        }
+    );
+
+    // 3. Codex: same engine_session keeps only latest rowid (anti-double-count), distinct sessions sum.
+    let codex_t = thread_with_engine(&f.store, &project, "codex");
+    let x_r1 = running(&f.store, &codex_t);
+    f.store.set_engine_session(&x_r1, "sess-1").unwrap();
+    f.store
+        .record_usage(
+            &x_r1,
+            &ThreadUsage {
+                total_tokens: Some(120),
+                context_window: Some(1000),
+                raw: json!({
+                    "total": { "inputTokens": 100, "cachedInputTokens": 40, "outputTokens": 20, "totalTokens": 120 },
+                    "last": { "inputTokens": 100, "cachedInputTokens": 40, "outputTokens": 20, "totalTokens": 120 }
+                }),
+            },
+        )
+        .unwrap();
+    f.store
+        .finish_run(&x_r1, RunState::Completed, None)
+        .unwrap();
+
+    // Second turn in the SAME session `sess-1`: cumulative total grew to 300, must NOT add 120 + 300.
+    let x_r2 = running(&f.store, &codex_t);
+    f.store.set_engine_session(&x_r2, "sess-1").unwrap();
+    f.store
+        .record_usage(
+            &x_r2,
+            &ThreadUsage {
+                total_tokens: Some(300),
+                context_window: Some(1000),
+                raw: json!({
+                    "total": { "inputTokens": 250, "cachedInputTokens": 80, "outputTokens": 50, "totalTokens": 300 },
+                    "last": { "inputTokens": 150, "cachedInputTokens": 40, "outputTokens": 30, "totalTokens": 180 }
+                }),
+            },
+        )
+        .unwrap();
+    f.store
+        .finish_run(&x_r2, RunState::Completed, None)
+        .unwrap();
+
+    // Third turn in a DIFFERENT session `sess-2`: adds to `sess-1`'s latest reading.
+    let x_r3 = running(&f.store, &codex_t);
+    f.store.set_engine_session(&x_r3, "sess-2").unwrap();
+    f.store
+        .record_usage(
+            &x_r3,
+            &ThreadUsage {
+                total_tokens: Some(90),
+                context_window: Some(1000),
+                raw: json!({
+                    "total": { "inputTokens": 70, "cachedInputTokens": 10, "outputTokens": 20, "totalTokens": 90 }
+                }),
+            },
+        )
+        .unwrap();
+    f.store
+        .finish_run(&x_r3, RunState::Completed, None)
+        .unwrap();
+
+    assert_eq!(
+        f.store.thread_cumulative_tokens(&codex_t).unwrap(),
+        CumulativeTokens {
+            tokens_in: Some(320),
+            tokens_out: Some(70),
+            tokens_cached: Some(90),
+            tokens_total: Some(390),
+        }
+    );
+
+    // 4. Codex sessionless with `/last` sums per turn; sessionless without `/last` keeps latest single reading.
+    let codex_no_sess_last = thread_with_engine(&f.store, &project, "codex");
+    for (in_t, out_t, tot) in [(10, 5, 15), (20, 10, 30)] {
+        let r = running(&f.store, &codex_no_sess_last);
+        f.store
+            .record_usage(
+                &r,
+                &ThreadUsage {
+                    total_tokens: Some(100 + tot),
+                    context_window: None,
+                    raw: json!({
+                        "total": { "inputTokens": 100, "outputTokens": out_t, "totalTokens": 100 + tot },
+                        "last": { "inputTokens": in_t, "outputTokens": out_t, "totalTokens": tot }
+                    }),
+                },
+            )
+            .unwrap();
+        f.store.finish_run(&r, RunState::Completed, None).unwrap();
+    }
+    assert_eq!(
+        f.store
+            .thread_cumulative_tokens(&codex_no_sess_last)
+            .unwrap(),
+        CumulativeTokens {
+            tokens_in: Some(30),
+            tokens_out: Some(15),
+            tokens_cached: None,
+            tokens_total: Some(45),
+        }
+    );
+
+    let codex_no_sess_total_only = thread_with_engine(&f.store, &project, "codex");
+    for (in_t, out_t, tot) in [(10, 5, 15), (40, 15, 55)] {
+        let r = running(&f.store, &codex_no_sess_total_only);
+        f.store
+            .record_usage(
+                &r,
+                &ThreadUsage {
+                    total_tokens: Some(tot),
+                    context_window: None,
+                    raw: json!({
+                        "total": { "inputTokens": in_t, "outputTokens": out_t, "totalTokens": tot }
+                    }),
+                },
+            )
+            .unwrap();
+        f.store.finish_run(&r, RunState::Completed, None).unwrap();
+    }
+    assert_eq!(
+        f.store
+            .thread_cumulative_tokens(&codex_no_sess_total_only)
+            .unwrap(),
+        CumulativeTokens {
+            tokens_in: Some(40),
+            tokens_out: Some(15),
+            tokens_cached: None,
+            tokens_total: Some(55),
+        }
+    );
+
+    // 5. Cursor/Pi/Muse camelCase + total-only fallback + unknown/ACP empty usage.
+    let cursor_t = thread_with_engine(&f.store, &project, "cursor");
+    let cu1 = running(&f.store, &cursor_t);
+    f.store
+        .record_usage(
+            &cu1,
+            &ThreadUsage {
+                total_tokens: Some(220),
+                context_window: None,
+                raw: json!({
+                    "inputTokens": 200,
+                    "outputTokens": 20,
+                    "cacheReadTokens": 180,
+                    "cacheWriteTokens": 0
+                }),
+            },
+        )
+        .unwrap();
+    f.store.finish_run(&cu1, RunState::Completed, None).unwrap();
+    let cu2 = running(&f.store, &cursor_t);
+    f.store
+        .record_usage(
+            &cu2,
+            &ThreadUsage {
+                total_tokens: Some(50),
+                context_window: None,
+                raw: json!({ "tokens": 50 }),
+            },
+        )
+        .unwrap();
+    f.store.finish_run(&cu2, RunState::Completed, None).unwrap();
+    assert_eq!(
+        f.store.thread_cumulative_tokens(&cursor_t).unwrap(),
+        CumulativeTokens {
+            tokens_in: Some(200),
+            tokens_out: Some(20),
+            tokens_cached: Some(180),
+            tokens_total: Some(270),
+        }
+    );
+
+    let total_only_t = thread_with_engine(&f.store, &project, "pi");
+    let to1 = running(&f.store, &total_only_t);
+    f.store
+        .record_usage(
+            &to1,
+            &ThreadUsage {
+                total_tokens: Some(88),
+                context_window: None,
+                raw: json!({ "tokens": 88 }),
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        f.store.thread_cumulative_tokens(&total_only_t).unwrap(),
+        CumulativeTokens {
+            tokens_in: None,
+            tokens_out: None,
+            tokens_cached: None,
+            tokens_total: Some(88),
+        }
+    );
+
+    let acp_t = thread_with_engine(&f.store, &project, "acp-unknown");
+    let acp1 = running(&f.store, &acp_t);
+    f.store
+        .record_usage(
+            &acp1,
+            &ThreadUsage {
+                total_tokens: None,
+                context_window: None,
+                raw: json!({}),
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        f.store.thread_cumulative_tokens(&acp_t).unwrap(),
+        CumulativeTokens::default()
+    );
+
+    // 6. Batch lookup matches individual lookups and omits/defaults empty threads.
+    let batch = f
+        .store
+        .threads_cumulative_tokens(&[
+            empty_t.clone(),
+            claude_t.clone(),
+            codex_t.clone(),
+            cursor_t.clone(),
+            total_only_t.clone(),
+        ])
+        .unwrap();
+    assert_eq!(
+        batch.get(&empty_t).copied().unwrap_or_default(),
+        CumulativeTokens::default()
+    );
+    assert_eq!(
+        batch.get(&claude_t),
+        Some(&CumulativeTokens {
+            tokens_in: Some(200),
+            tokens_out: Some(50),
+            tokens_cached: Some(50),
+            tokens_total: Some(250),
+        })
+    );
+    assert_eq!(
+        batch.get(&codex_t),
+        Some(&CumulativeTokens {
+            tokens_in: Some(320),
+            tokens_out: Some(70),
+            tokens_cached: Some(90),
+            tokens_total: Some(390),
+        })
+    );
+    assert_eq!(
+        batch.get(&cursor_t),
+        Some(&CumulativeTokens {
+            tokens_in: Some(200),
+            tokens_out: Some(20),
+            tokens_cached: Some(180),
+            tokens_total: Some(270),
+        })
+    );
+    assert_eq!(
+        batch.get(&total_only_t),
+        Some(&CumulativeTokens {
+            tokens_in: None,
+            tokens_out: None,
+            tokens_cached: None,
+            tokens_total: Some(88),
+        })
+    );
+}

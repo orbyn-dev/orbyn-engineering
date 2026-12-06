@@ -26,7 +26,7 @@ pub(crate) struct PiMapper {
     /// Open tool calls in start order, for a run that ends mid-tool.
     tools: Vec<String>,
     completed: BTreeSet<String>,
-    result_usage: Option<u64>,
+    result_usage: Option<(u64, u64)>,
 }
 
 fn field<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
@@ -86,7 +86,7 @@ impl PiMapper {
     pub(crate) fn note_result_usage(&mut self, usage: Option<&Value>) {
         if let Some(usage) = usage {
             let count = |key: &str| usage.get(key).and_then(Value::as_u64).unwrap_or(0);
-            self.result_usage = Some(count("inputTokens").saturating_add(count("outputTokens")));
+            self.result_usage = Some((count("inputTokens"), count("outputTokens")));
         }
     }
 
@@ -140,12 +140,19 @@ impl PiMapper {
                 .into(),
             );
         }
-        if let Some(total) = self.result_usage.take().filter(|total| *total > 0) {
-            events.push(EngineEvent::Usage(ThreadUsage {
-                total_tokens: Some(total),
-                context_window: None,
-                raw: json!({ "tokens": total }),
-            }));
+        if let Some((in_t, out_t)) = self.result_usage.take() {
+            let total = in_t.saturating_add(out_t);
+            if total > 0 {
+                events.push(EngineEvent::Usage(ThreadUsage {
+                    total_tokens: Some(total),
+                    context_window: None,
+                    raw: json!({
+                        "inputTokens": in_t,
+                        "outputTokens": out_t,
+                        "tokens": total,
+                    }),
+                }));
+            }
         }
         events
     }
@@ -499,7 +506,11 @@ mod tests {
         let events = mapper.finish();
         assert!(matches!(
             events.as_slice(),
-            [EngineEvent::Usage(usage)] if usage.total_tokens == Some(14)
+            [EngineEvent::Usage(usage)]
+                if usage.total_tokens == Some(14)
+                    && usage.raw["inputTokens"] == 10
+                    && usage.raw["outputTokens"] == 4
+                    && usage.raw["tokens"] == 14
         ));
     }
 

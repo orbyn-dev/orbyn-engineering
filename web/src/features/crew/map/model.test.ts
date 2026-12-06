@@ -2,6 +2,7 @@ import { describe, expectTypeOf, expect, it } from "vitest";
 import type { FlowFact } from "../../../generated/FlowFact";
 import type { FlowMessage } from "../../../generated/FlowMessage";
 import type { FlowNode } from "../../../generated/FlowNode";
+import type { FlowNodeTokens } from "../../../generated/FlowNodeTokens";
 import type { FlowEdge } from "../../../generated/FlowEdge";
 import { checkWord, clock, deliveryWord, elapsedWord, engineProblem, engineStatusWord, findingLifecycleBadge, findingStatusWord, kindLabel, laneFacts, leaseWord, modelWord, ordered, quietWord, stateWord, subagentsWord, swimLayout, treeLayout } from "./model";
 
@@ -73,7 +74,7 @@ describe("the message line", () => {
     expectTypeOf<FlowMessage>().not.toHaveProperty("text");
     expectTypeOf<FlowFact>().not.toHaveProperty("value");
     expectTypeOf<FlowNode>().not.toHaveProperty("thread");
-    expectTypeOf<FlowNode>().not.toHaveProperty("tokens");
+    expectTypeOf<FlowNode["tokens"]>().toEqualTypeOf<FlowNodeTokens | null | undefined>();
     expectTypeOf<FlowNode>().not.toHaveProperty("level");
   });
 });

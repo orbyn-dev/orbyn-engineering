@@ -55,6 +55,39 @@ pub enum FlowDeliveryMode {
 }
 
 wire! {
+/// Cumulative token usage reported across a worker's runs.
+pub struct FlowNodeTokens {
+    #[ts(type = "number")]
+    pub input: u64,
+    #[ts(type = "number")]
+    pub output: u64,
+    #[serde(default)]
+    #[ts(type = "number | null", optional)]
+    pub cached: Option<u64>,
+    /// Total tokens reported (covers total-only fallback engines without an input/output split).
+    #[serde(default)]
+    #[ts(type = "number | null", optional)]
+    pub total: Option<u64>,
+    /// Always `"tokens"`.
+    pub unit: String,
+}
+}
+
+wire! {
+/// One subagent thread spawned by a worker (depth one below the worker). Never holds a thread id.
+pub struct FlowSubagentRow {
+    pub title: String,
+    pub engine: String,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub state: Option<String>,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub tokens: Option<FlowNodeTokens>,
+}
+}
+
+wire! {
 pub struct FlowNode {
     pub member: String,
     pub role: FlowRole,
@@ -102,6 +135,14 @@ pub struct FlowNode {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub updated_at: Option<String>,
+    /// Cumulative token usage reported across the worker's runs; `null` when unknown or for the lead.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub tokens: Option<FlowNodeTokens>,
+    /// Subagent threads spawned by this worker, oldest first; omitted when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<FlowSubagentRow>>")]
+    pub subagent_rows: Vec<FlowSubagentRow>,
 }
 }
 

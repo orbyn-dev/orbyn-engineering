@@ -21,8 +21,8 @@ pub(crate) struct MuseMapper {
     tools: Vec<(String, String)>,
     completed: BTreeSet<String>,
     streamed_text: BTreeSet<String>,
-    usage: u64,
-    result_usage: Option<u64>,
+    usage: (u64, u64),
+    result_usage: Option<(u64, u64)>,
 }
 
 fn field<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
@@ -42,7 +42,7 @@ impl MuseMapper {
     pub(crate) fn note_result_usage(&mut self, usage: Option<&Value>) {
         if let Some(usage) = usage {
             let count = |key: &str| usage.get(key).and_then(Value::as_u64).unwrap_or(0);
-            self.result_usage = Some(count("inputTokens").saturating_add(count("outputTokens")));
+            self.result_usage = Some((count("inputTokens"), count("outputTokens")));
         }
     }
 
@@ -321,20 +321,26 @@ impl MuseMapper {
     fn note_usage(&mut self, params: &Value) {
         let usage = params.get("usage").unwrap_or(params);
         let count = |key: &str| usage.get(key).and_then(Value::as_u64).unwrap_or(0);
-        self.usage = self
-            .usage
-            .saturating_add(count("inputTokens").saturating_add(count("outputTokens")));
+        self.usage = (
+            self.usage.0.saturating_add(count("inputTokens")),
+            self.usage.1.saturating_add(count("outputTokens")),
+        );
     }
 
     fn usage_event(&mut self) -> Option<EngineEvent> {
-        let total = self
+        let (in_t, out_t) = self
             .result_usage
             .take()
-            .or_else(|| (self.usage > 0).then_some(self.usage))?;
+            .or_else(|| (self.usage.0.saturating_add(self.usage.1) > 0).then_some(self.usage))?;
+        let total = in_t.saturating_add(out_t);
         Some(EngineEvent::Usage(ThreadUsage {
             total_tokens: Some(total),
             context_window: None,
-            raw: json!({ "tokens": total }),
+            raw: json!({
+                "inputTokens": in_t,
+                "outputTokens": out_t,
+                "tokens": total,
+            }),
         }))
     }
 }
@@ -452,5 +458,42 @@ mod tests {
             mapper.finish().is_empty(),
             "the second finish has nothing left"
         );
+    }
+
+    #[test]
+    fn usage_preserves_input_and_output_tokens_in_raw() {
+        let mut mapper = MuseMapper::default();
+        mapper.map(&serde_json::json!({
+            "method": "session/tokenUsage",
+            "params": { "usage": { "inputTokens": 30, "outputTokens": 12 } }
+        }));
+        mapper.map(&serde_json::json!({
+            "method": "session/tokenUsage",
+            "params": { "usage": { "inputTokens": 20, "outputTokens": 8 } }
+        }));
+        let events = mapper.finish();
+        assert!(matches!(
+            events.as_slice(),
+            [EngineEvent::Usage(usage)]
+                if usage.total_tokens == Some(70)
+                    && usage.raw["inputTokens"] == 50
+                    && usage.raw["outputTokens"] == 20
+                    && usage.raw["tokens"] == 70
+        ));
+
+        let mut mapper = MuseMapper::default();
+        mapper.note_result_usage(Some(&serde_json::json!({
+            "inputTokens": 100,
+            "outputTokens": 25
+        })));
+        let events = mapper.finish();
+        assert!(matches!(
+            events.as_slice(),
+            [EngineEvent::Usage(usage)]
+                if usage.total_tokens == Some(125)
+                    && usage.raw["inputTokens"] == 100
+                    && usage.raw["outputTokens"] == 25
+                    && usage.raw["tokens"] == 125
+        ));
     }
 }

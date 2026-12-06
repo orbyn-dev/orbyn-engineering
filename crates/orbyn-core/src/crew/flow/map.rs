@@ -1,7 +1,7 @@
 //! The Crew Map read (Crew Preview): the lead and the workers of a crew as nodes, who has written to whom as edges, and what the
 //! engine registry says of each engine. It reads the store's read connection and the registry's cached statuses; it starts no
 //! process, reads no model list and writes nothing. A node shows the brief's outcome in place of a live step, and a worker's parent is
-//! the lead (depth one). It never returns a message's text, a thread id, a worktree path, a check or a count of tokens.
+//! the lead (depth one). It reports per-worker cumulative tokens when recorded, and never returns a message's text, a thread id, a worktree path, a check or raw usage objects.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -73,6 +73,28 @@ fn status_of(facts: &ProviderFacts) -> FlowEngineStatus {
         Some(Unavailable::SignInUnconfirmed) => FlowEngineStatus::SignInUnconfirmed,
         Some(Unavailable::Broken(_)) => FlowEngineStatus::Broken,
     }
+}
+
+fn flow_node_tokens(c: crate::store::CumulativeTokens) -> Option<wire::FlowNodeTokens> {
+    if c.tokens_in.is_none()
+        && c.tokens_out.is_none()
+        && c.tokens_cached.is_none()
+        && c.tokens_total.is_none()
+    {
+        return None;
+    }
+    let input = c.tokens_in.unwrap_or(0);
+    let output = c.tokens_out.unwrap_or(0);
+    let total = c.tokens_total.or_else(|| {
+        (c.tokens_in.is_some() || c.tokens_out.is_some()).then(|| input.saturating_add(output))
+    });
+    Some(wire::FlowNodeTokens {
+        input,
+        output,
+        cached: c.tokens_cached,
+        total,
+        unit: "tokens".to_owned(),
+    })
 }
 
 impl Core {
@@ -147,6 +169,14 @@ impl Core {
             .thread_last_events(&threads)?
             .into_iter()
             .collect();
+        let subagents_by_parent = self.store.thread_subagents(&threads)?;
+        let mut token_threads = threads.clone();
+        for sub_rows in subagents_by_parent.values() {
+            for sub in sub_rows {
+                token_threads.push(sub.thread_id.clone());
+            }
+        }
+        let tokens = self.store.threads_cumulative_tokens(&token_threads)?;
         let now = crate::util::unix_now();
 
         let lead = rows.iter().find_map(|(_, _, brief, _)| {
@@ -183,6 +213,8 @@ impl Core {
                 started_by: None,
                 created_at: None,
                 updated_at: None,
+                tokens: None,
+                subagent_rows: Vec::new(),
             });
         }
         for (task, run, brief, route) in rows {
@@ -201,6 +233,37 @@ impl Core {
                 Some(fix) => self.store.crew_task(&fix.fix_task_id)?.map(|t| t.state),
                 None => None,
             };
+            let node_tokens = run
+                .worker_thread_id
+                .as_deref()
+                .and_then(|t| tokens.get(t).copied())
+                .unwrap_or_default();
+            let subagents = if statuses.get(&engine).is_some_and(|(_, native)| *native) {
+                FlowSubagents::Reported
+            } else {
+                FlowSubagents::NotReported
+            };
+            let subagent_rows = if subagents == FlowSubagents::Reported {
+                run.worker_thread_id
+                    .as_deref()
+                    .and_then(|t| subagents_by_parent.get(t))
+                    .map(|sub_rows| {
+                        sub_rows
+                            .iter()
+                            .map(|sub| wire::FlowSubagentRow {
+                                title: scrub.text(&sub.title, 160),
+                                engine: scrub.text(&sub.engine, 60),
+                                state: sub.state.clone(),
+                                tokens: flow_node_tokens(
+                                    tokens.get(&sub.thread_id).copied().unwrap_or_default(),
+                                ),
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            } else {
+                Vec::new()
+            };
             nodes.push(wire::FlowNode {
                 member: scrub.text(&run.member, 60),
                 role: FlowRole::Worker,
@@ -212,11 +275,7 @@ impl Core {
                 branch: super::artifacts::published_branch(&self.store, &[&task.id], &scrub)?,
                 working: flow_working(working(&task.state, latest_fix.as_deref())),
                 engine_status: engine_status(&engine),
-                subagents: if statuses.get(&engine).is_some_and(|(_, native)| *native) {
-                    FlowSubagents::Reported
-                } else {
-                    FlowSubagents::NotReported
-                },
+                subagents,
                 outcome: brief
                     .as_ref()
                     .map_or_else(String::new, |b| scrub.text(&b.outcome, 160)),
@@ -235,6 +294,8 @@ impl Core {
                 started_by: lead_name.clone(),
                 created_at: Some(task.created_at.clone()),
                 updated_at: Some(task.updated_at.clone()),
+                tokens: flow_node_tokens(node_tokens),
+                subagent_rows,
                 engine: scrub.text(&engine, 60),
             });
         }

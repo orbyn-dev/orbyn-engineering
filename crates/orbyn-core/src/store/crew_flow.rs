@@ -20,6 +20,15 @@ pub struct LiveWorker {
     pub fix_state: Option<String>,
 }
 
+/// One child subagent thread of a worker thread, with its latest run's state.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SubagentThreadRow {
+    pub thread_id: String,
+    pub title: String,
+    pub engine: String,
+    pub state: Option<String>,
+}
+
 /// One crew's count of work tasks.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CrewTotals {
@@ -278,6 +287,53 @@ impl Store {
                 Err(error) => Some(Err(error)),
             })
             .collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Child subagent threads for a batch of worker thread ids, oldest first.
+    pub fn thread_subagents(
+        &self,
+        parent_thread_ids: &[String],
+    ) -> Result<std::collections::BTreeMap<String, Vec<SubagentThreadRow>>> {
+        if parent_thread_ids.is_empty() {
+            return Ok(std::collections::BTreeMap::new());
+        }
+        let mut unique: Vec<&str> = Vec::with_capacity(parent_thread_ids.len());
+        let mut seen = std::collections::BTreeSet::new();
+        for id in parent_thread_ids {
+            if seen.insert(id.as_str()) {
+                unique.push(id.as_str());
+            }
+        }
+        let conn = self.reader();
+        let mut by_parent: std::collections::BTreeMap<String, Vec<SubagentThreadRow>> =
+            std::collections::BTreeMap::new();
+        for chunk in unique.chunks(500) {
+            let marks = vec!["?"; chunk.len()].join(",");
+            let mut statement = conn.prepare(&format!(
+                "SELECT t.parent_thread_id, t.id, t.title, t.engine,
+                        (SELECT r.state FROM runs r
+                         WHERE r.thread_id = t.id
+                         ORDER BY r.started_at DESC, r.id DESC
+                         LIMIT 1)
+                 FROM threads t
+                 WHERE t.parent_thread_id IN ({marks}) AND t.relation = 'subagent'
+                 ORDER BY t.created_at ASC, t.rowid ASC"
+            ))?;
+            let mut rows = statement.query(rusqlite::params_from_iter(chunk.iter().copied()))?;
+            while let Some(row) = rows.next()? {
+                let parent_id: String = row.get(0)?;
+                by_parent
+                    .entry(parent_id)
+                    .or_default()
+                    .push(SubagentThreadRow {
+                        thread_id: row.get(1)?,
+                        title: row.get(2)?,
+                        engine: row.get(3)?,
+                        state: row.get(4)?,
+                    });
+            }
+        }
+        Ok(by_parent)
     }
 
     // The grouped reads below scale with the crew's bus traffic. They look at the crew's own newest rows (a window, bounded by the
