@@ -1,8 +1,10 @@
 import { vi } from "vitest";
 import type { Project } from "../../../../api/types";
 import type { BacktestEstimate } from "../../../../generated/BacktestEstimate";
+import type { BacktestLaneInput } from "../../../../generated/BacktestLaneInput";
 import type { BacktestLaneRun } from "../../../../generated/BacktestLaneRun";
 import type { BacktestRun } from "../../../../generated/BacktestRun";
+import type { BacktestSettings } from "../../../../generated/BacktestSettings";
 import type { BacktestStartLane } from "../../../../generated/BacktestStartLane";
 import type { BacktestStartRun } from "../../../../generated/BacktestStartRun";
 import type { BacktestStartView } from "../../../../generated/BacktestStartView";
@@ -21,6 +23,7 @@ export const estimate = (over: Partial<BacktestEstimate> = {}): BacktestEstimate
   lanes: [],
   outcomes_measured: true,
   running: null,
+  over_budget: [],
   ...over,
 });
 
@@ -66,6 +69,14 @@ export const startLane = (over: Partial<BacktestStartLane> = {}): BacktestStartL
   ...over,
 });
 
+export const laneInput = (over: Partial<BacktestLaneInput> = {}): BacktestLaneInput => ({
+  lane: "correctness",
+  engine: "claude",
+  model: "sonnet-5-5",
+  kind: "review",
+  ...over,
+});
+
 /** The run `start-view` reads back: the design's three review lanes and a budget for every engine. */
 export const startRun = (over: Partial<BacktestStartRun> = {}): BacktestStartRun => ({
   id: "run-4n",
@@ -79,7 +90,38 @@ export const startRun = (over: Partial<BacktestStartRun> = {}): BacktestStartRun
   ...over,
 });
 
-export const startView = (over: Partial<BacktestStartView> = {}): BacktestStartView => ({ project: "p-app", run: startRun(), ...over });
+export const backtestSettings = (over: Partial<BacktestSettings> = {}): BacktestSettings => ({
+  project: "p-app",
+  configured: true,
+  history_days: 180,
+  lanes: [
+    { lane: "correctness", engine: "claude", model: "sonnet-5-5", kind: "review" },
+    { lane: "correctness", engine: "codex", model: "gpt-5-5", kind: "review" },
+    { lane: "security", engine: "opencode", model: "deepseek-v4", kind: "review" },
+  ],
+  budgets: [
+    { engine: "claude", tokens: 1_500_000 },
+    { engine: "codex", tokens: 1_000_000 },
+    { engine: "opencode", tokens: 500_000 },
+  ],
+  ...over,
+});
+
+export const unsetSettings = (over: Partial<BacktestSettings> = {}): BacktestSettings => ({
+  project: "p-app",
+  configured: false,
+  history_days: 180,
+  lanes: [],
+  budgets: [],
+  ...over,
+});
+
+export const startView = (over: Partial<BacktestStartView> = {}): BacktestStartView => ({
+  project: "p-app",
+  run: startRun(),
+  settings: backtestSettings(),
+  ...over,
+});
 
 export type AnswerBody = { status: number; body?: unknown };
 export type Answer = AnswerBody | "never" | Promise<AnswerBody>;
@@ -98,11 +140,15 @@ export function stubFetch(
   answers: {
     preview: Answer;
     projects: Answer;
-    estimate?: Answer;
+    estimate?: Answer | ((url: string) => Answer);
+    settings?: Answer;
+    saveSettings?: Answer | ((body: unknown) => Answer);
     startView?: Answer;
     startViewById?: Record<string, Answer>;
     report?: Answer;
     reportById?: Record<string, Answer>;
+    start?: Answer | ((body: unknown) => Answer);
+    stop?: Answer;
   },
   calls: Call[],
 ) {
@@ -110,9 +156,31 @@ export function stubFetch(
     "fetch",
     vi.fn(async (input: string, init?: RequestInit) => {
       const url = String(input);
+      const method = (init?.method ?? "GET").toUpperCase();
       calls.push({ url, init });
       if (url.startsWith("/api/projects")) return json(answers.projects);
       if (url.includes("/api/crew/preview")) return json(answers.preview);
+      if (method === "GET" && url.includes("/api/crew/backtest/settings")) {
+        return json(answers.settings ?? { status: 200, body: backtestSettings() });
+      }
+      if (method === "POST" && url.includes("/api/crew/backtest/settings")) {
+        const parsed = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+        const reply = typeof answers.saveSettings === "function" ? answers.saveSettings(parsed) : answers.saveSettings;
+        return json(reply ?? { status: 200, body: backtestSettings() });
+      }
+      if (method === "POST" && url.includes("/api/crew/backtest/start")) {
+        const parsed = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+        const reply = typeof answers.start === "function" ? answers.start(parsed) : answers.start;
+        return json(
+          reply ?? {
+            status: 422,
+            body: { code: "unsupported", message: "A backtest cannot run yet: no replay engine is connected. The estimate and the report are available." },
+          },
+        );
+      }
+      if (method === "POST" && /\/api\/crew\/backtest\/[^/?]+\/stop/.test(url)) {
+        return json(answers.stop ?? { status: 200, body: run({ state: "stopped", stop_reason: "stopped by the person" }) });
+      }
       const view = /\/api\/crew\/backtest\/start-view\?project=([^&]+)/.exec(url);
       if (view) {
         const byProject = answers.startViewById?.[decodeURIComponent(view[1] ?? "")];
@@ -123,7 +191,10 @@ export function stubFetch(
         const byId = answers.reportById?.[decodeURIComponent(report[1] ?? "")];
         return json(byId ?? answers.report ?? { status: 404, body: { code: "not_found", message: "No such backtest." } });
       }
-      if (url.includes("/api/crew/backtest/estimate")) return json(answers.estimate ?? { status: 404, body: { code: "not_found", message: "No such route." } });
+      if (url.includes("/api/crew/backtest/estimate")) {
+        const reply = typeof answers.estimate === "function" ? answers.estimate(url) : answers.estimate;
+        return json(reply ?? { status: 404, body: { code: "not_found", message: "No such route." } });
+      }
       return json({ status: 404, body: { code: "not_found", message: "No such route." } });
     }),
   );

@@ -41,6 +41,7 @@ export const PERSON_ROUTES: readonly (readonly [method: string, pattern: string]
   ["POST", "/api/account/sync/pause"],
   ["POST", "/api/account/sync/resume"],
   // Crew person writes (behind local_only).
+  ["POST", "/api/crew/backtest/settings"],
   ["POST", "/api/crew/backtest/start"],
   ["POST", "/api/crew/backtest/{id}/stop"],
   ["POST", "/api/crew/capacity/settings"],

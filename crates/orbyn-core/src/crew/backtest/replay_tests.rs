@@ -917,6 +917,10 @@ fn only_a_persons_start_can_reach_the_replay_there_is_no_timer_and_no_other_call
             let route_classes = name.ends_with("/routes/classes.rs")
                 && (line.contains(&format!("/api/crew/{word}/"))
                     || line.contains(&format!("reviewer {word}")));
+            let settings_catalog = name.ends_with("/settings/preferences.rs")
+                && (line.contains(&format!("crew_{word}_settings"))
+                    || line.contains(&format!("CREW_{}_SETTINGS", word.to_uppercase()))
+                    || line.contains(&format!("crew::{word}::")));
             assert!(
                 declaration
                     || registration
@@ -925,7 +929,8 @@ fn only_a_persons_start_can_reach_the_replay_there_is_no_timer_and_no_other_call
                     || markers
                     || route_table
                     || route_file
-                    || route_classes,
+                    || route_classes
+                    || settings_catalog,
                 "{name} mentions the backtest: `{line}`; only a person's start (the routes) may reach it"
             );
         }

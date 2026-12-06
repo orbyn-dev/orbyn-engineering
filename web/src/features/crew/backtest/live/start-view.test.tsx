@@ -5,10 +5,32 @@ import type { Project } from "../../../../api/types";
 import { useWorkspace } from "../../../../product/state/workspace";
 import { LiveBacktest } from "./LiveBacktest";
 import { LivePage } from "./LivePage";
-import { estimate, posts, project, startLane, startRun, startView, stubFetch, type Answer, type AnswerBody, type Call } from "./support";
+import {
+  backtestSettings,
+  estimate,
+  laneInput,
+  posts,
+  project,
+  startLane,
+  startRun,
+  startView,
+  stubFetch,
+  unsetSettings,
+  type Answer,
+  type AnswerBody,
+  type Call,
+} from "./support";
 
 let calls: Call[] = [];
-let answers: { preview: Answer; projects: Answer; estimate: Answer; startView: Answer; startViewById: Record<string, Answer>; report: Answer };
+let answers: {
+  preview: Answer;
+  projects: Answer;
+  estimate: Answer;
+  startView: Answer;
+  startViewById: Record<string, Answer>;
+  report: Answer;
+  saveSettings?: Answer | ((body: unknown) => Answer);
+};
 
 beforeEach(() => {
   calls = [];
@@ -30,15 +52,14 @@ const page = () => render(<LiveBacktest view="page" />);
 const startViewCalls = () => calls.filter(({ url }) => url.includes("/api/crew/backtest/start-view")).map(({ url }) => url);
 const row = (title: string) => screen.getByText(title).closest(".cx-setrow") as HTMLElement;
 
-describe("the reviewer backtest page on the start-view read", () => {
-  it("reads the last run's lanes, kinds and per-engine budgets", async () => {
+describe("the reviewer backtest page on start-view + backtest-settings", () => {
+  it("reads the configured lanes, kinds and per-engine budgets without Planned pills", async () => {
     page();
     expect(await screen.findByText("correctness · claude · sonnet-5-5")).toBeVisible();
     expect(startViewCalls()).toEqual(["/api/crew/backtest/start-view?project=p-app"]);
     const lanes = row("Which lanes");
     expect(within(lanes).getAllByText("Review")).toHaveLength(3);
     expect(within(lanes).queryByText("Planned")).toBeNull();
-    expect(within(lanes).queryByText("Not shown")).toBeNull();
     const budgets = row("Run budget");
     expect(within(budgets).getByText(/^claude:$/)).toBeVisible();
     expect(within(budgets).getByText("1.5M tokens")).toBeVisible();
@@ -47,13 +68,15 @@ describe("the reviewer backtest page on the start-view read", () => {
     expect(within(budgets).getByText(/^opencode:$/)).toBeVisible();
     expect(within(budgets).getByText("500k tokens")).toBeVisible();
     expect(within(budgets).queryByText("Planned")).toBeNull();
-    expect(within(budgets).queryByText("Not shown")).toBeNull();
+    expect(screen.getByRole("link", { name: "Run a backtest" })).toBeVisible();
+    expect(screen.getAllByRole("link", { name: "Open the report" })).toHaveLength(2);
   });
 
-  it("shows Kind not recorded for a lane whose kind is null, never Review", async () => {
+  it("shows Kind not recorded for a legacy run whose kind is null, never Review", async () => {
     answers.startView = {
       status: 200,
       body: startView({
+        settings: unsetSettings(),
         run: startRun({
           lanes: [startLane(), startLane({ engine: "codex", model: "gpt-5-5" }), startLane({ lane: "security", engine: "opencode", model: "deepseek-v4", kind: null })],
         }),
@@ -69,7 +92,9 @@ describe("the reviewer backtest page on the start-view read", () => {
   it("draws a check lane as Check", async () => {
     answers.startView = {
       status: 200,
-      body: startView({ run: startRun({ lanes: [startLane({ lane: "checks", kind: "check" })] }) }),
+      body: startView({
+        settings: backtestSettings({ lanes: [laneInput({ lane: "checks", kind: "check" })], budgets: [{ engine: "claude", tokens: 1_500_000 }] }),
+      }),
     };
     page();
     expect(await screen.findByText("checks · claude · sonnet-5-5")).toBeVisible();
@@ -80,7 +105,9 @@ describe("the reviewer backtest page on the start-view read", () => {
     answers.startView = {
       status: 200,
       body: startView({
-        run: startRun({ budgets: [{ engine: "claude", tokens: 1_500_000 }, { engine: "codex", tokens: 1_000_000 }] }),
+        settings: backtestSettings({
+          budgets: [{ engine: "claude", tokens: 1_500_000 }, { engine: "codex", tokens: 1_000_000 }],
+        }),
       }),
     };
     page();
@@ -93,20 +120,39 @@ describe("the reviewer backtest page on the start-view read", () => {
     expect(screen.queryByText("3M tokens")).toBeNull();
   });
 
-  it("draws Not set and None yet without inventing a lane when the project never ran a backtest", async () => {
-    answers.startView = { status: 200, body: startView({ run: null }) };
+  it("draws the unset banner and Set a run budget CTA when unconfigured, without Planned pills", async () => {
+    answers.startView = { status: 200, body: startView({ run: null, settings: unsetSettings() }) };
     page();
-    expect(await screen.findByText("None yet")).toBeVisible();
-    const lanes = row("Which lanes");
-    expect(within(lanes).getByText("Not set")).toBeVisible();
-    expect(within(lanes).getByText("Planned")).toBeVisible();
-    const budgets = row("Run budget");
-    expect(within(budgets).getByText("Not set")).toBeVisible();
-    expect(within(budgets).getByText("Planned")).toBeVisible();
-    const last = row("Last backtest");
-    expect(within(last).queryByText("Planned")).toBeNull();
-    expect(screen.queryByText(/correctness · claude/)).toBeNull();
+    expect(await screen.findByText("No run budget is set, so a backtest can’t start.")).toBeVisible();
+    expect(screen.getByText(/Nothing has run, and no figure is shown\./)).toBeVisible();
+    expect(screen.getAllByRole("button", { name: "Set a run budget" }).length).toBeGreaterThan(0);
+    expect(screen.getByText("None yet")).toBeVisible();
+    expect(within(row("Which lanes")).getByText("Not set")).toBeVisible();
+    expect(screen.queryByText("Planned")).toBeNull();
+    expect(screen.queryByRole("link", { name: "Run a backtest" })).toBeNull();
     expect(screen.queryByRole("link", { name: /Open the report/ })).toBeNull();
+  });
+
+  it("opens the opt-in editor and saves via POST /api/crew/backtest/settings", async () => {
+    const user = userEvent.setup();
+    const savedBody = backtestSettings({ history_days: 90, lanes: [laneInput()], budgets: [{ engine: "claude", tokens: 900_000 }] });
+    answers.startView = { status: 200, body: startView({ run: null, settings: unsetSettings() }) };
+    answers.saveSettings = { status: 200, body: savedBody };
+    page();
+
+    const buttons = await screen.findAllByRole("button", { name: "Set a run budget" });
+    await user.click(buttons[0]!);
+    const daysInput = screen.getByLabelText("History window in days");
+    await user.clear(daysInput);
+    await user.type(daysInput, "90");
+    const budgetInput = screen.getByLabelText("Token budget for claude");
+    await user.clear(budgetInput);
+    await user.type(budgetInput, "900000");
+
+    answers.startView = { status: 200, body: startView({ run: null, settings: savedBody }) };
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(posts(calls).some(({ url }) => url === "/api/crew/backtest/settings")).toBe(true));
+    expect(await screen.findByText("900k tokens")).toBeVisible();
   });
 
   it("fails closed in one quiet notice, keeps the estimate rows, and Try again reads only the start view", async () => {
@@ -138,7 +184,7 @@ describe("the reviewer backtest page on the start-view read", () => {
     answers.startView = "never";
     const { container } = page();
     expect(await screen.findByRole("status", { name: "Reading the lanes and budgets" })).toBeInTheDocument();
-    expect(await screen.findByText("Reading the lanes of the last backtest.")).toBeVisible();
+    expect(await screen.findByText("Reading the configured lanes.")).toBeVisible();
     await waitFor(() => expect(container.querySelectorAll("[data-skeleton]")).toHaveLength(6), { timeout: 1500 });
   });
 
@@ -151,7 +197,17 @@ describe("the reviewer backtest page on the start-view read", () => {
     answers.projects = { status: 200, body: [project, second] };
     answers.startViewById = {
       [project.id]: held,
-      [second.id]: { status: 200, body: startView({ project: second.id, run: startRun({ lanes: [startLane({ lane: "second", engine: "codex", model: "gpt-5-5" })] }) }) },
+      [second.id]: {
+        status: 200,
+        body: startView({
+          project: second.id,
+          settings: backtestSettings({
+            project: second.id,
+            lanes: [laneInput({ lane: "second", engine: "codex", model: "gpt-5-5" })],
+            budgets: [{ engine: "codex", tokens: 1_000_000 }],
+          }),
+        }),
+      },
     };
     const view = render(<LivePage project={project} projects={[project, second]} onPick={() => undefined} />);
     await waitFor(() => expect(calls.some(({ url }) => url.includes("project=p-app"))).toBe(true));
@@ -162,20 +218,12 @@ describe("the reviewer backtest page on the start-view read", () => {
     expect(screen.getByText("second · codex · gpt-5-5")).toBeVisible();
   });
 
-  it("has no Start, Stop or run control on the page", async () => {
-    page();
-    await screen.findByText("correctness · claude · sonnet-5-5");
-    expect(screen.queryByRole("button", { name: /start|stop|run a backtest/i })).toBeNull();
-    expect(screen.queryByRole("link", { name: /stop/i })).toBeNull();
-  });
-
-  it("says a running backtest finishes by itself, without claiming a person stops it on its report", async () => {
+  it("says a running backtest finishes by itself", async () => {
     answers.estimate = { status: 200, body: estimate({ running: "run-live" }) };
     page();
     expect(await screen.findByText("A backtest is running.")).toBeVisible();
     expect(screen.getByText(/Only one runs at a time: it finishes by itself\./)).toBeVisible();
     expect(screen.queryByText(/stops it on its report/i)).toBeNull();
-    expect(screen.queryByText(/a person stops/i)).toBeNull();
   });
 
   it("marks the sheet narrow at 640 px and keeps each lane and budget on one line", async () => {

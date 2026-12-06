@@ -638,6 +638,143 @@ async fn a_finished_backtest_does_not_change_the_routers_choice() {
     assert_eq!(ask().await, before);
 }
 
+#[tokio::test]
+async fn settings_persist_in_project_preferences_validate_strictly_and_feed_estimate_overruns() {
+    let mut rig = rig().await;
+    seed(&mut rig, 3).await;
+    let core = &rig.w.core;
+
+    let initial = core.crew_backtest_settings(&rig.project).unwrap();
+    assert!(!initial.configured);
+    assert_eq!(initial.history_days, 180);
+    assert!(initial.lanes.is_empty());
+    assert!(initial.budgets.is_empty());
+
+    // Invalid saves are refused and leave settings unset.
+    for bad in [
+        wire::UpdateBacktestSettingsBody {
+            project: rig.project.clone(),
+            history_days: Some(0),
+            lanes: vec![lane("correctness", "claude")],
+            budgets: vec![wire::BacktestEngineBudget {
+                engine: "claude".into(),
+                tokens: 50_000,
+            }],
+        },
+        wire::UpdateBacktestSettingsBody {
+            project: rig.project.clone(),
+            history_days: Some(366),
+            lanes: vec![lane("correctness", "claude")],
+            budgets: vec![wire::BacktestEngineBudget {
+                engine: "claude".into(),
+                tokens: 50_000,
+            }],
+        },
+        wire::UpdateBacktestSettingsBody {
+            project: rig.project.clone(),
+            history_days: Some(180),
+            lanes: vec![lane("correctness", "claude")],
+            budgets: vec![wire::BacktestEngineBudget {
+                engine: "claude".into(),
+                tokens: 0,
+            }],
+        },
+        wire::UpdateBacktestSettingsBody {
+            project: rig.project.clone(),
+            history_days: Some(180),
+            lanes: vec![lane("cost", "claude")],
+            budgets: vec![wire::BacktestEngineBudget {
+                engine: "claude".into(),
+                tokens: 50_000,
+            }],
+        },
+        wire::UpdateBacktestSettingsBody {
+            project: rig.project.clone(),
+            history_days: Some(180),
+            lanes: vec![lane("correctness", "usd")],
+            budgets: vec![wire::BacktestEngineBudget {
+                engine: "usd".into(),
+                tokens: 50_000,
+            }],
+        },
+        wire::UpdateBacktestSettingsBody {
+            project: rig.project.clone(),
+            history_days: Some(180),
+            lanes: vec![lane("correctness", "claude")],
+            budgets: vec![
+                wire::BacktestEngineBudget {
+                    engine: "claude".into(),
+                    tokens: 50_000,
+                },
+                wire::BacktestEngineBudget {
+                    engine: "claude".into(),
+                    tokens: 60_000,
+                },
+            ],
+        },
+    ] {
+        assert!(core.crew_backtest_save_settings(&bad).is_err());
+    }
+    assert!(
+        !core
+            .crew_backtest_settings(&rig.project)
+            .unwrap()
+            .configured
+    );
+
+    // Save valid settings with a tight budget for claude so 3 eligible PRs (60,000 tokens) overrun it.
+    let saved = core
+        .crew_backtest_save_settings(&wire::UpdateBacktestSettingsBody {
+            project: rig.project.clone(),
+            history_days: Some(365),
+            lanes: vec![lane("correctness", "claude")],
+            budgets: vec![wire::BacktestEngineBudget {
+                engine: "claude".into(),
+                tokens: 50_000,
+            }],
+        })
+        .unwrap();
+    assert!(saved.configured);
+    assert_eq!(saved.history_days, 365);
+    assert_eq!(saved.lanes.len(), 1);
+    assert_eq!(saved.budgets[0].tokens, 50_000);
+
+    // Surfaced on start-view even before any run exists.
+    let start_view = core.crew_backtest_start_view(&rig.project).unwrap();
+    assert!(start_view.run.is_none());
+    assert!(start_view.settings.configured);
+    assert_eq!(start_view.settings.budgets[0].tokens, 50_000);
+
+    // Audit row was written.
+    let audits = core.store.list_audit(None, 20).unwrap();
+    assert!(
+        audits
+            .iter()
+            .any(|row| row.action == "crew.backtest.settings" && row.target == rig.project)
+    );
+
+    // Estimate at 365 days includes the 200-day-old merge (4 eligible PRs => 80,000 tokens -> over by 30,000).
+    let over = core
+        .crew_backtest_estimate_for_days(&rig.project, &[], None)
+        .unwrap();
+    assert_eq!(over.history_days, 365);
+    assert_eq!(over.eligible_prs, 4);
+    assert_eq!(over.lanes[0].estimated_tokens, 80_000);
+    assert_eq!(over.over_budget.len(), 1);
+    assert_eq!(over.over_budget[0].engine, "claude");
+    assert_eq!(over.over_budget[0].estimated_tokens, 80_000);
+    assert_eq!(over.over_budget[0].budget_tokens, 50_000);
+    assert_eq!(over.over_budget[0].over_by_tokens, 30_000);
+
+    // Narrowing history_days to 180 excludes the 200-day merge (3 eligible PRs => 60,000 tokens).
+    let shorter = core
+        .crew_backtest_estimate_for_days(&rig.project, &[], Some(180))
+        .unwrap();
+    assert_eq!(shorter.history_days, 180);
+    assert_eq!(shorter.eligible_prs, 3);
+    assert_eq!(shorter.lanes[0].estimated_tokens, 60_000);
+}
+
 fn brief_json() -> serde_json::Value {
     super::harness::brief(json!({}))
 }

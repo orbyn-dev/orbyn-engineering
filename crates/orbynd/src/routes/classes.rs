@@ -67,6 +67,7 @@ pub const ENFORCED: &[(&str, &str)] = &[
     ("POST", "/api/account/sync/pause"),
     ("POST", "/api/account/sync/resume"),
     // Crew person writes (behind local_only).
+    ("POST", "/api/crew/backtest/settings"),
     ("POST", "/api/crew/backtest/start"),
     ("POST", "/api/crew/backtest/{id}/stop"),
     ("POST", "/api/crew/capacity/settings"),
@@ -626,6 +627,11 @@ pub const PERSON: &[(&str, &str, &str)] = &[
         "POST",
         "/api/crew/background/{id}/update",
         "Crew write behind local_only: edits a background worker",
+    ),
+    (
+        "POST",
+        "/api/crew/backtest/settings",
+        "Crew write behind local_only: the person saves opt-in per-project reviewer backtest lanes, history window and per-engine token budgets",
     ),
     (
         "POST",

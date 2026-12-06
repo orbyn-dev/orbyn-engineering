@@ -67,12 +67,28 @@ pub struct BacktestStartInput {
 }
 
 wire! {
-/// How many replays one lane would make. Information only: it never changes which engine the router picks.
+/// How many replays one lane would make, and its deterministic token estimate. Information only: it never changes
+/// which engine the router picks.
 pub struct BacktestEstimateLane {
     pub lane: String,
     pub engine: String,
     pub model: String,
     pub replays: u32,
+    #[serde(default)]
+    #[ts(type = "number")]
+    pub estimated_tokens: u64,
+}
+}
+wire! {
+/// One engine whose estimated replay tokens exceed its saved per-engine run budget.
+pub struct BacktestBudgetOverrun {
+    pub engine: String,
+    #[ts(type = "number")]
+    pub estimated_tokens: u64,
+    #[ts(type = "number")]
+    pub budget_tokens: u64,
+    #[ts(type = "number")]
+    pub over_by_tokens: u64,
 }
 }
 wire! {
@@ -81,7 +97,7 @@ pub struct BacktestEstimate {
     pub project: String,
     pub history_days: u32,
     pub outcome_days: u32,
-    /// Merges the project recorded 30 to 180 days ago: the ones a replay may use.
+    /// Merges the project recorded within the history window (`30..=history_days` days ago): the ones a replay may use.
     pub eligible_prs: u32,
     pub lanes: Vec<BacktestEstimateLane>,
     /// False when the escape log cannot say: it holds no escape, cannot be read whole (damaged or over its cap) or is
@@ -89,6 +105,45 @@ pub struct BacktestEstimate {
     pub outcomes_measured: bool,
     /// The run in progress, when there is one: only one runs at a time.
     pub running: Option<String>,
+    /// Engines whose deterministic estimate exceeds their saved per-engine token budget.
+    #[serde(default)]
+    pub over_budget: Vec<BacktestBudgetOverrun>,
+}
+}
+
+wire! {
+/// Saved per-project opt-in reviewer backtest configuration stored in `project_preferences`. Budgets are tokens per
+/// engine and are never summed; `configured` is false until a person saves settings for the project.
+pub struct BacktestSettings {
+    pub project: String,
+    pub configured: bool,
+    pub history_days: u32,
+    pub lanes: Vec<BacktestLaneInput>,
+    pub budgets: Vec<BacktestEngineBudget>,
+}
+}
+
+impl Default for BacktestSettings {
+    fn default() -> Self {
+        Self {
+            project: String::new(),
+            configured: false,
+            history_days: 180,
+            lanes: Vec::new(),
+            budgets: Vec::new(),
+        }
+    }
+}
+
+wire! {
+/// A person's request to save per-project opt-in reviewer backtest settings. Any other field is refused.
+#[serde(deny_unknown_fields)]
+pub struct UpdateBacktestSettingsBody {
+    pub project: String,
+    #[serde(default)]
+    pub history_days: Option<u32>,
+    pub lanes: Vec<BacktestLaneInput>,
+    pub budgets: Vec<BacktestEngineBudget>,
 }
 }
 
@@ -149,13 +204,16 @@ pub struct BacktestStartRun {
 }
 }
 wire! {
-/// The input a start request needs, as far as the service can serve it: the lanes and the per-engine token budgets
-/// (see `BacktestStartInput`) of a run the project already had. Reads only, and nothing is defaulted: `run` is null
-/// when the project never ran a backtest, so no lane, engine or budget is invented for a first run, and a budget that
-/// was never set reads unset rather than as a number.
+/// The input a start request needs, as far as the service can serve it: the saved opt-in settings (`settings`), plus
+/// the lanes and per-engine token budgets of a run the project already had (`run`). Reads only, and nothing is invented:
+/// `run` is null when the project never ran a backtest, and `settings.configured` is false when no opt-in settings were
+/// saved yet.
 pub struct BacktestStartView {
     pub project: String,
     /// The project's most recent backtest, when there is one.
     pub run: Option<BacktestStartRun>,
+    /// The project's saved opt-in backtest settings (`configured: false` when unset).
+    #[serde(default)]
+    pub settings: BacktestSettings,
 }
 }
