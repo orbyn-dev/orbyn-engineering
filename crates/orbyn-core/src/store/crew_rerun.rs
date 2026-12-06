@@ -52,6 +52,33 @@ pub(super) fn busy(why: &str) -> CoreError {
     CoreError::CrewTaskBusy(why.to_owned())
 }
 
+/// Verifies that the project owning `owner_thread_id` (a user lead thread or a background crew run) still exists, is not removed,
+/// and is trusted. Fails closed with [`CoreError::FolderUntrusted`] when the project is missing, removed or untrusted.
+pub(super) fn require_trusted_task_project(
+    conn: &rusqlite::Connection,
+    owner_thread_id: &str,
+) -> Result<()> {
+    let trusted: Option<bool> = conn
+        .query_row(
+            "SELECT p.trusted FROM threads t
+             JOIN projects p ON p.id = t.project_id
+             WHERE t.id = ?1 AND p.removed_at IS NULL
+             UNION ALL
+             SELECT p.trusted FROM crew_background_runs r
+             JOIN crew_background b ON b.id = r.background_id
+             JOIN projects p ON p.id = b.project_id
+             WHERE r.id = ?1 AND p.removed_at IS NULL
+             LIMIT 1",
+            [owner_thread_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if trusted != Some(true) {
+        return Err(CoreError::FolderUntrusted);
+    }
+    Ok(())
+}
+
 /// What one claim writes, and how often it may be taken.
 pub(super) struct Claim<'a> {
     pub actor: &'a str,
@@ -115,8 +142,24 @@ pub(super) fn take_claim(
 }
 
 impl Store {
-    /// Checks the task, takes the claim and writes the intent row in one transaction. A task with no key or no checkout is
-    /// `Unsupported`; one that is not ended, is cancelled, is being verified or is being re-run already is `CrewTaskBusy`.
+    /// Verifies that the project owning `task_id` exists, is not removed and is trusted.
+    pub fn require_trusted_crew_task(&self, task_id: &str) -> Result<()> {
+        let conn = self.reader();
+        let owner: String = conn
+            .query_row(
+                "SELECT COALESCE((SELECT lead_thread_id FROM crew_runs WHERE task_id = ?1), crew_id)
+                 FROM crew_tasks WHERE id = ?1",
+                [task_id],
+                |row| row.get(0),
+            )
+            .optional()?
+            .ok_or_else(|| CoreError::NotFound(format!("crew task {task_id}")))?;
+        require_trusted_task_project(&conn, &owner)
+    }
+
+    /// Checks the task's project trust, the task state, takes the claim and writes the intent row in one transaction. A task with
+    /// an untrusted or missing project is `FolderUntrusted`; one with no key or no checkout is `Unsupported`; one that is not ended,
+    /// is cancelled, is being verified or is being re-run already is `CrewTaskBusy`.
     pub fn begin_crew_rerun(
         &self,
         task_id: &str,
@@ -126,8 +169,12 @@ impl Store {
     ) -> Result<(CrewTask, CrewRun)> {
         self.commit(|tx, _| {
             let task = find_task(tx, task_id)?;
-            let run = find_run(tx, task_id)
-                .map_err(|_| CoreError::Unsupported("The task has no checkout.".into()))?;
+            let run = find_run(tx, task_id);
+            let owner = run
+                .as_ref()
+                .map_or(task.crew_id.as_str(), |r| r.lead_thread_id.as_str());
+            require_trusted_task_project(tx, owner)?;
+            let run = run.map_err(|_| CoreError::Unsupported("The task has no checkout.".into()))?;
             let keyed: bool = tx.query_row(
                 "SELECT EXISTS(SELECT 1 FROM crew_answer_keys WHERE task_id = ?1)",
                 [task_id],
