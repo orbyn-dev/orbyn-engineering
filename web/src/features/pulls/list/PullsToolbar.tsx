@@ -5,17 +5,24 @@ import { ToolbarPopover } from "./ToolbarPopover";
 import "../pullsToolbar.css";
 import { activeChips, clearedFilters, pullData, takeLabels, sortName, type PullSort } from "../model/pullModel";
 import type { ToolbarProps } from "./toolbarTypes";
-import type { Kind } from "./toolbarParts";
+import { Matched, SearchBox, type Kind } from "./toolbarParts";
 import { FilterFields } from "./FilterFields";
 
 export function PullsToolbar(props: ToolbarProps) {
   const has = props.has ?? pullData;
   const { filters, onFilters, sort, onSort, text, onText, tokens, onTokens, onSubmit } = props;
   const [menu, setMenu] = useState<{ kind: Kind; anchor: HTMLElement; sheet: boolean } | null>(null);
+  const [repoFind, setRepoFind] = useState("");
   const field = useRef<HTMLInputElement>(null);
   const chips = useMemo(() => activeChips(filters), [filters]);
   const count = chips.length;
   const project = props.projects.find((entry) => entry.id === filters.project);
+  const repos = props.repositories ?? [];
+  const showRepoControl = project !== undefined && repos.length > 1;
+  const selectedRepo = props.selectedRepo ?? null;
+  const activeRepo = selectedRepo ? repos.find((entry) => entry.id === selectedRepo) : undefined;
+  const repoNeedle = repoFind.trim().toLowerCase();
+  const visibleRepos = repoNeedle ? repos.filter((entry) => entry.name.toLowerCase().includes(repoNeedle)) : repos;
 
   // "/" jumps to the search from anywhere that isn't already a text field.
   useEffect(() => {
@@ -46,6 +53,7 @@ export function PullsToolbar(props: ToolbarProps) {
   };
   const open = (kind: Kind) => (event: React.MouseEvent<HTMLElement>) => {
     const anchor = event.currentTarget;
+    if (menu?.kind !== kind && kind === "repository") setRepoFind("");
     setMenu(menu?.kind === kind ? null : { kind, anchor, sheet: props.phone && kind === "filters" });
   };
   const sheet = props.phone;
@@ -138,6 +146,19 @@ export function PullsToolbar(props: ToolbarProps) {
               {project ? project.name : "All projects"}
               <ChevronDown size={14} aria-hidden />
             </button>
+            {showRepoControl ? (
+              <button
+                type="button"
+                className="pulls-sel"
+                aria-haspopup="menu"
+                aria-expanded={menu?.kind === "repository"}
+                data-on={menu?.kind === "repository" || undefined}
+                onClick={open("repository")}
+              >
+                {activeRepo ? activeRepo.name : "All repositories"}
+                <ChevronDown size={14} aria-hidden />
+              </button>
+            ) : null}
             <button type="button" className="pulls-sel" aria-haspopup="dialog" aria-expanded={menu?.kind === "filters"} data-on={menu?.kind === "filters" || count > 0 || undefined} onClick={open("filters")}>
               <SlidersHorizontal size={14} aria-hidden />
               {count > 0 ? `Filters · ${count}` : "Filters"}
@@ -219,6 +240,70 @@ export function PullsToolbar(props: ToolbarProps) {
                   <span className="pulls-k">{entry.count}</span>
                 </button>
               ))}
+            </>
+          )}
+        </ToolbarPopover>
+      ) : null}
+      {menu?.kind === "repository" && showRepoControl ? (
+        <ToolbarPopover
+          anchor={menu.anchor}
+          label="Repository"
+          role="menu"
+          width={250}
+          onClose={() => {
+            setRepoFind("");
+            setMenu(null);
+          }}
+        >
+          {(dismiss) => (
+            <>
+              <div className="pulls-mh">Repository</div>
+              {repos.length >= 7 ? (
+                <div className="pulls-msub">
+                  <SearchBox label="Search repositories" placeholder="Search repositories" value={repoFind} onChange={setRepoFind} />
+                </div>
+              ) : null}
+              <button
+                type="button"
+                role="menuitemradio"
+                aria-checked={selectedRepo === null}
+                className="pulls-mi"
+                onClick={() => {
+                  props.onSelectRepo?.(null);
+                  dismiss();
+                }}
+              >
+                <span className="pulls-lead">{selectedRepo === null ? <Check size={14} aria-hidden /> : null}</span>
+                <i className="pulls-dot pulls-dot-hollow" aria-hidden />
+                All repositories
+                {props.repoAllCount !== undefined ? <span className="pulls-k">{props.repoAllCount}</span> : null}
+              </button>
+              <div className={repos.length >= 7 ? "pulls-repo-scroll" : undefined}>
+                {visibleRepos.map((entry) => (
+                  <button
+                    key={entry.id}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={selectedRepo === entry.id}
+                    className="pulls-mi"
+                    onClick={() => {
+                      props.onSelectRepo?.(entry.id);
+                      dismiss();
+                    }}
+                  >
+                    <span className="pulls-lead">{selectedRepo === entry.id ? <Check size={14} aria-hidden /> : null}</span>
+                    <i className={`pulls-dot project-color-${entry.color}`} aria-hidden />
+                    {repoNeedle ? <Matched name={entry.name} find={repoFind.trim()} /> : entry.name}
+                    {entry.error ? (
+                      <span className="pulls-k pulls-repo-err">Could not read</span>
+                    ) : entry.count !== undefined ? (
+                      <span className="pulls-k" data-zero={entry.count === 0 || undefined}>
+                        {entry.count}
+                      </span>
+                    ) : null}
+                  </button>
+                ))}
+              </div>
             </>
           )}
         </ToolbarPopover>
