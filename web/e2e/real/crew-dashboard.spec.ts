@@ -320,8 +320,10 @@ test.describe("populated dashboard via dev seed-merges", () => {
     await revertTile.getByRole("button", { name: "Open revert rate by week" }).click();
     await expect(page.getByText("Reverted merges by week", { exact: true })).toBeVisible();
     await expect(page.getByText("The revert", { exact: true })).toBeVisible();
-    await expect(page.getByText(`Dev seed merge ${revertedMergeSha}.`, { exact: true })).toBeVisible();
-    await expect(page.getByText("Reverted by you", { exact: true })).toBeVisible();
+    const revertList = page.locator(".cx-t10list");
+    await expect(revertList).toBeVisible();
+    await expect(revertList).toContainText(`Dev seed merge ${revertedMergeSha}.`);
+    await expect(revertList.getByText("Reverted by you", { exact: true })).toBeVisible();
     await page.getByRole("button", { name: "All metrics" }).click();
     await expect(page.locator("[data-tile]")).toHaveCount(6);
   });
