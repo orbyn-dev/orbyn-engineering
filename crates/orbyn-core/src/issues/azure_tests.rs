@@ -445,6 +445,20 @@ async fn a_cursor_carries_to_the_next_page_and_only_for_its_own_scope_and_filter
             "{scope} {text:?} {state:?}"
         );
     }
+    let sort_changed = azure
+        .list(
+            "org/proj",
+            &IssueQuery {
+                sort: crate::issues::query::IssueSort::Created,
+                ..with("org/proj", cursor.as_str(), StateFilter::Open)
+            },
+        )
+        .await
+        .map(|_| ());
+    assert!(
+        matches!(sort_changed, Err(CoreError::Invalid(_))),
+        "a cursor from Updated must be rejected when queried with Created"
+    );
     assert_eq!(
         server.seen().len(),
         before,
