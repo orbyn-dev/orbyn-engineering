@@ -62,14 +62,65 @@ describe("the Run page's save or copy panel", () => {
     expect(within(dialog).getByText(/this cannot be turned off/)).toBeInTheDocument();
   });
 
-  it("runpage-publish-menu: the plan, the diff and a shared link are named Planned and cannot be turned on", async () => {
+  it("runpage-publish-menu: the diff and a shared link are named Planned and cannot be turned on", async () => {
     const { dialog } = await open();
-    for (const name of ["Plan", "Diff", "Share a link"]) {
+    for (const name of ["Diff", "Share a link"]) {
       const box = within(dialog).getByRole("checkbox", { name });
       expect(box).toBeDisabled();
       expect(box).not.toBeChecked();
     }
-    expect(within(dialog).getAllByText("Planned")).toHaveLength(3);
+    expect(within(dialog).getAllByText("Planned")).toHaveLength(2);
+  });
+
+  it("runpage-publish-menu: with no plan reported the Plan row says so and cannot be turned on", async () => {
+    const { dialog } = await open();
+    const box = within(dialog).getByRole("checkbox", { name: "Plan" });
+    expect(box).toBeDisabled();
+    expect(box).not.toBeChecked();
+    expect(within(dialog).getByText("No plan was reported.")).toBeInTheDocument();
+  });
+
+  it("runpage-publish-menu: when the run read is absent (404) the Plan row says so and cannot be turned on", async () => {
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(answer({ code: "not_found", message: "task not found" }, 404))));
+    const { dialog } = await open();
+    const box = within(dialog).getByRole("checkbox", { name: "Plan" });
+    expect(box).toBeDisabled();
+    expect(box).not.toBeChecked();
+    expect(within(dialog).getByText("No plan was reported.")).toBeInTheDocument();
+  });
+
+  it("runpage-publish-menu: when the run has plan steps, Plan starts on and toggles inclusion in Save as file and Copy PR comment", async () => {
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(answer(runPage({
+      plan: [
+        { step: "Inspect auth/redirect.ts", engine: "claude", status: "completed" },
+        { step: "Add redirect unit tests", engine: "codex", status: "running" },
+      ],
+    })))));
+    const { dialog, user } = await open("Copy PR comment");
+    const box = within(dialog).getByRole("checkbox", { name: "Plan" });
+    expect(box).toBeEnabled();
+    expect(box).toBeChecked();
+    expect(within(dialog).getByText("The worker’s plan steps, with engine and state.")).toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "Copy PR comment" }));
+    expect(written[0]).toContain("Plan: 2 steps · 1 done");
+    expect(written[0]).toContain("Inspect auth/redirect.ts");
+    expect(written[0]).toContain("Add redirect unit tests");
+
+    await user.click(screen.getByRole("button", { name: "Save as file" }));
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Save as file" }));
+    expect(await created[0]!.text()).toContain("<h2>Plan</h2>");
+
+    await user.click(screen.getByRole("button", { name: "Copy PR comment" }));
+    const reopened = screen.getByRole("dialog");
+    await user.click(within(reopened).getByRole("checkbox", { name: "Plan" }));
+    expect(within(reopened).getByText("Off.")).toBeInTheDocument();
+    await user.click(within(reopened).getByRole("button", { name: "Copy PR comment" }));
+    expect(written[1]).not.toContain("Plan:");
+
+    await user.click(screen.getByRole("button", { name: "Save as file" }));
+    await user.click(within(screen.getByRole("dialog")).getByRole("checkbox", { name: "Plan" }));
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Save as file" }));
+    expect(await created[1]!.text()).not.toContain("<h2>Plan</h2>");
   });
 
   it("runpage-publish-menu: Copy PR comment copies only the chosen sections, and the Prompt switch adds the prompt", async () => {
@@ -176,11 +227,36 @@ describe("the Run page's save or copy panel", () => {
     await user.click(within(dialog).getByRole("button", { name: "Preview what is saved or copied" }));
     const view = screen.getByRole("dialog", { name: "Preview: what is saved or copied" });
     expect(within(view).queryByRole("cell", { name: /^Findings/ })).toBeNull();
-    expect(within(view).getByText("Not included").parentElement).toHaveTextContent("Findings, Prompt, Plan, Diff");
+    expect(within(view).getByText("Not included").parentElement).toHaveTextContent("Plan, Findings, Prompt, Diff");
     expect(within(view).getByLabelText("The comment, as Markdown").textContent).not.toContain("Findings:");
     await user.click(within(view).getByRole("button", { name: "Back" }));
     const back = screen.getByRole("dialog", { name: "Save or copy this run" });
     expect(within(back).getByRole("checkbox", { name: "Findings" })).not.toBeChecked();
+  });
+
+  it("runpage-publish-preview: when the run has a plan, Preview lists Plan with its step count and moves it to Not included when turned off", async () => {
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(answer(runPage({
+      plan: [
+        { step: "Inspect auth/redirect.ts", engine: "claude", status: "completed" },
+        { step: "Add redirect unit tests", engine: "codex", status: "pending" },
+      ],
+    })))));
+    const { dialog, user } = await open();
+    await user.click(within(dialog).getByRole("button", { name: "Preview what is saved or copied" }));
+    const view = screen.getByRole("dialog", { name: "Preview: what is saved or copied" });
+    const rows = within(view).getAllByRole("row").map((row) => row.textContent);
+    expect(rows.some((row) => /^Plan, 2 steps\d/.test(row ?? ""))).toBe(true);
+    expect(within(view).getByText("Not included").parentElement).toHaveTextContent("Prompt, Diff");
+    expect(within(view).getByLabelText("The comment, as Markdown")).toHaveTextContent("Plan: 2 steps · 1 done");
+
+    await user.click(within(view).getByRole("button", { name: "Back" }));
+    const back = screen.getByRole("dialog", { name: "Save or copy this run" });
+    await user.click(within(back).getByRole("checkbox", { name: "Plan" }));
+    await user.click(within(back).getByRole("button", { name: "Preview what is saved or copied" }));
+    const updated = screen.getByRole("dialog", { name: "Preview: what is saved or copied" });
+    expect(within(updated).queryByRole("cell", { name: /^Plan/ })).toBeNull();
+    expect(within(updated).getByText("Not included").parentElement).toHaveTextContent("Plan, Prompt, Diff");
+    expect(within(updated).getByLabelText("The comment, as Markdown").textContent).not.toContain("Plan:");
   });
 
   it("runpage-publish-preview: Copy PR comment and Save as file work from the preview", async () => {
