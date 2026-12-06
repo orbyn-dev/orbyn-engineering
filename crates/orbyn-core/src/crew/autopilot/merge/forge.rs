@@ -715,6 +715,13 @@ impl Core {
         {
             required.insert(rule.lane.as_str().to_owned());
         }
+        let added_lanes = self.store.crew_added_lanes(&entry.task_id)?;
+        for added in added_lanes
+            .iter()
+            .filter(|a| a.state != "cancelled" && (a.state == "launched" || a.when_mode == "now"))
+        {
+            required.insert(added.lane.clone());
+        }
         for lane in &required {
             let locked = rules.iter().any(|r| r.lane.as_str() == lane && r.locked);
             if !locked && self.review_lane_removed(&entry.task_id, lane)? {
@@ -736,7 +743,14 @@ impl Core {
             .store
             .crew_reviews_of(&entry.task_id)?
             .iter()
-            .filter(|r| r.role == "review" && r.lane == crate::crew::SECURITY_LANE)
+            .filter(|r| {
+                r.role == "review"
+                    && r.lane == crate::crew::SECURITY_LANE
+                    && !added_lanes.iter().any(|a| {
+                        a.state == "cancelled"
+                            && a.lane_task_id.as_deref() == Some(r.task_id.as_str())
+                    })
+            })
             .max_by_key(|r| r.round)
         {
             let routes = self.store.crew_route_decisions(&review.task_id)?;

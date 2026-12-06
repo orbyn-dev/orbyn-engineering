@@ -80,6 +80,16 @@ pub const GUARDS: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/crew/flow/tasks/{id}/lanes",
+        "core crew_add_review_lane: local only, person transport, Preview, valid role/lane and optional bounded instructions/engine/tier/when, secret/leak screened, standard tier refused on security or locked lanes, distinct-engine 409 conflict, 64-lane cap, removed/merged/stopped/cancelled 409 refused, audited in same transaction; no model tool",
+    ),
+    (
+        "POST",
+        "/api/crew/flow/tasks/{id}/lanes/cancel",
+        "core crew_cancel_added_lane: local only, person transport, Preview, cancels only a person-added lane (never waives repo-rule or default lanes), cancels non-final launched task via audited cancel, audited in same transaction; no model tool",
+    ),
+    (
+        "POST",
         "/api/crew/review/{id}/consent",
         "core crew_review_consent: local only, person transport, exact pending request id with pinned head and round, once or wait, ten-minute expiry, atomic single consumption; no client actor or grant flag; no model tool",
     ),
@@ -426,6 +436,11 @@ pub fn routes(state: AppState) -> Router<AppState> {
             "/api/crew/settings/engine-tiers/save",
             post(set_engine_tiers),
         )
+        .route("/api/crew/flow/tasks/{id}/lanes", post(add_review_lane))
+        .route(
+            "/api/crew/flow/tasks/{id}/lanes/cancel",
+            post(cancel_added_lane),
+        )
         .route("/api/crew/review/{task_id}/consent", post(review_consent))
         .route(
             "/api/crew/review/{task_id}/remove-lane",
@@ -762,6 +777,28 @@ async fn set_engine_tiers(
     ApiJson(body): ApiJson<serde_json::Value>,
 ) -> ApiResult<impl IntoResponse> {
     Ok(Json(state.core.crew_set_engine_tiers(&body).await?))
+}
+
+async fn add_review_lane(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    ApiJson(body): ApiJson<serde_json::Value>,
+) -> ApiResult<impl IntoResponse> {
+    let answer = state.core.crew_add_review_lane(&id, &body).await?;
+    let status = if answer["started"] == true || answer["state"] == "queued" {
+        StatusCode::CREATED
+    } else {
+        StatusCode::OK
+    };
+    Ok((status, Json(answer)))
+}
+
+async fn cancel_added_lane(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    ApiJson(body): ApiJson<serde_json::Value>,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(state.core.crew_cancel_added_lane(&id, &body).await?))
 }
 
 async fn review_consent(

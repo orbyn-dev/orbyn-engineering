@@ -83,18 +83,31 @@ impl Core {
     pub fn review_status(&self, subject: &str) -> Result<Value, CrewError> {
         let reviews = self.store.crew_reviews_of(subject).map_err(internal)?;
         let controls = self.store.crew_review_controls(subject).map_err(internal)?;
+        let added_lanes = self.store.crew_added_lanes(subject).map_err(internal)?;
+        let is_cancelled_added = |task_id: &str| {
+            added_lanes
+                .iter()
+                .any(|a| a.state == "cancelled" && a.lane_task_id.as_deref() == Some(task_id))
+        };
         // What an independent second review filed is evidence for a check, not a finding of the lane.
         let second_runs: Vec<&str> = reviews
             .iter()
             .filter(|r| r.role == "finding_check")
             .map(|r| r.task_id.as_str())
             .collect();
-        let findings: Vec<_> = self
-            .store
-            .crew_findings_of(subject)
-            .map_err(internal)?
+        let all_findings = self.store.crew_findings_of(subject).map_err(internal)?;
+        let cancelled_findings: std::collections::BTreeSet<String> = all_findings
+            .iter()
+            .filter(|f| {
+                !second_runs.contains(&f.task_id.as_str()) && is_cancelled_added(&f.task_id)
+            })
+            .map(|f| f.finding.id.as_str().to_owned())
+            .collect();
+        let findings: Vec<_> = all_findings
             .into_iter()
-            .filter(|f| !second_runs.contains(&f.task_id.as_str()))
+            .filter(|f| {
+                !second_runs.contains(&f.task_id.as_str()) && !is_cancelled_added(&f.task_id)
+            })
             .collect();
         let fixes = self.store.crew_fixes_of(subject).map_err(internal)?;
         let gates = self.store.crew_gates(subject).map_err(internal)?;
@@ -117,19 +130,28 @@ impl Core {
                 .map_err(internal)?
                 .map_or_else(|| "gone".to_owned(), |t| t.state);
             if review.role == "finding_check" {
+                if review
+                    .check_of
+                    .as_deref()
+                    .is_some_and(|id| cancelled_findings.contains(id))
+                {
+                    continue;
+                }
                 seconds.push(json!({
                     "finding": review.check_of, "lane": review.lane, "task": review.task_id, "state": state,
                 }));
                 continue;
             }
+            let cancelled_added = is_cancelled_added(&review.task_id);
             lanes.entry(review.lane.clone()).or_default().push(json!({
                 "round": review.round, "task": review.task_id, "state": state, "commit": review.commit,
+                "cancelled_added": cancelled_added,
                 "same_engine_as_author": self.store.crew_run(&review.task_id).map_err(internal)?
                     .is_some_and(|r| r.worker_thread_id.is_some())
                     && self.store.crew_route_decisions(&review.task_id).map_err(internal)?
                     .iter().any(|d| d.reasons.iter().any(|r| r.code.as_str() == "same_engine_as_author")),
             }));
-            if state == "passed" {
+            if state == "passed" && !cancelled_added {
                 let prints = findings
                     .iter()
                     .filter(|f| f.task_id == review.task_id)
@@ -273,7 +295,9 @@ impl Core {
             .map(|(lane, rounds)| {
                 let latest = reviews
                     .iter()
-                    .filter(|r| r.role == "review" && r.lane == lane)
+                    .filter(|r| {
+                        r.role == "review" && r.lane == lane && !is_cancelled_added(&r.task_id)
+                    })
                     .max_by_key(|r| r.round);
                 let gate = match latest {
                     Some(review) => self.lane_gate(review, &review.commit, &json!(shown))?,

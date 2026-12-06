@@ -32,10 +32,14 @@ pub(super) fn pending_controls(facts: &Facts) -> Vec<&Value> {
             .as_u64()
             .and_then(|r| u32::try_from(r).ok())
             .unwrap_or(0);
-        let newest_round = super::cells::latest_rounds(&facts.review)
-            .iter()
-            .filter(|(name, ..)| name == lane)
-            .map(|(_, round, ..)| *round)
+        let newest_round = facts.review["lanes"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|entry| entry["lane"].as_str() == Some(lane))
+            .flat_map(|entry| entry["rounds"].as_array().into_iter().flatten())
+            .filter_map(|r| r["round"].as_u64())
+            .filter_map(|r| u32::try_from(r).ok())
             .max()
             .unwrap_or(0);
         if round != newest_round + 1 {

@@ -215,6 +215,14 @@ pub struct FlowLane {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional = nullable)]
     pub level: Option<String>,
+    /// True when a person explicitly added this lane.
+    #[serde(default)]
+    #[ts(optional, as = "Option<bool>")]
+    pub added_by_person: bool,
+    /// True when a person added this lane after its review stage had already passed (`lane-after-pass`).
+    #[serde(default)]
+    #[ts(optional, as = "Option<bool>")]
+    pub added_after_pass: bool,
 }
 }
 
@@ -226,6 +234,24 @@ pub struct FlowFindingDismissal {
     pub reason: Option<String>,
     #[ts(type = "number")]
     pub at: i64,
+}
+}
+
+wire! {
+/// A reviewer lane a person queued to run on the next review round.
+pub struct FlowQueuedLane {
+    pub id: String,
+    pub lane: String,
+    /// `code` or `security`.
+    pub group: String,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub requested_engine: Option<String>,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub requested_tier: Option<String>,
+    #[ts(type = "number")]
+    pub created_at: i64,
 }
 }
 
@@ -323,6 +349,9 @@ pub struct FlowTaskDetail {
     #[ts(optional = nullable)]
     pub route: Option<FlowRoute>,
     pub lanes: Vec<FlowLane>,
+    #[serde(default)]
+    #[ts(optional, as = "Option<Vec<FlowQueuedLane>>")]
+    pub queued_lanes: Vec<FlowQueuedLane>,
     #[serde(default)]
     #[ts(optional, as = "Option<Vec<crate::FlowReviewConsent>>")]
     pub review_consents: Vec<crate::FlowReviewConsent>,
