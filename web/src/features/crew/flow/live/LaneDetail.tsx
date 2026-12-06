@@ -1,9 +1,10 @@
-import type { FlowFinding } from "../../../../generated/FlowFinding";
 import type { FlowLaneDetail } from "../../../../generated/FlowLaneDetail";
 import type { FlowLaneRule } from "../../../../generated/FlowLaneRule";
+import { navigate, routeHref } from "../../../../product/state/route";
 import { Empty, ErrorState, Loading } from "../../../../product/ui/states";
 import { Button } from "../../../../ui/controls";
-import { findingLifecycleBadge, findingStatusWord } from "../../map/model";
+import { RouteRejected } from "./FindingExtras";
+import { LaneFindingRow } from "./LaneFindingRow";
 import { laneWord, plain, shortCommit } from "./model";
 import { useFlowLane } from "./useFlow";
 import "./flow-live.css";
@@ -29,25 +30,36 @@ const RULE_ABSENT: Record<string, string> = {
 const ruleAbsent = (reason: string | null | undefined): string =>
   (reason ? RULE_ABSENT[reason] : undefined) ?? "There is no rule to read for this lane.";
 
-function lifecycleNote(finding: Pick<FlowFinding, "check" | "status" | "blocks">): string | null {
-  if (finding.status === "dismissed") return "Resolved";
-  if (finding.check === "confirmed") {
-    return finding.blocks ? "Blocks · loops back to Build" : "Blocks";
-  }
-  if (finding.check === "unconfirmed") return "Does not block";
-  return null;
-}
-
 /**
- * One reviewer lane in full (Crew Designs, frames `lane-anatomy`, `lane-rules`, `lane-finding-states`):
+ * One reviewer lane in full (Crew Designs, frames `lane-anatomy`, `lane-rules`, `lane-security`, `lane-finding`):
  * what the lane ran on, what it was given (read-only checkout, purpose, diff summary, check outcomes,
- * and no author transcript), the repository rules that asked for it, and the findings it filed with
- * their lifecycle state pills. Strictly read-only: no commit, dismiss, or add actions.
+ * and no author transcript), the repository rules that asked for it, its routing decision, and the
+ * findings it filed with commit copy and explicit person dismissal.
  */
-export function LaneDetail({ id, lane, name, onBack }: { id: string; lane: string; name?: string; onBack(): void }) {
+export function LaneDetail({
+  id,
+  lane,
+  name,
+  onBack,
+  onChanged,
+}: {
+  id: string;
+  lane: string;
+  name?: string;
+  onBack(): void;
+  onChanged?: () => Promise<void> | void;
+}) {
   const read = useFlowLane(id, lane);
   const missing = read.error?.status === 404;
   const mismatch = read.data && read.data.lane.lane !== lane;
+  const handleDismissed = async () => {
+    await read.reload();
+    try {
+      await onChanged?.();
+    } catch {
+      // LaneDetail already reloaded; parent task view will refresh on navigation or polling.
+    }
+  };
 
   return (
     <section className="fv-body fv-zoom" aria-label={`Lane ${lane}`}>
@@ -70,16 +82,41 @@ export function LaneDetail({ id, lane, name, onBack }: { id: string; lane: strin
       {mismatch ? (
         <Empty title="This lane isn’t available" />
       ) : read.data ? (
-        <LaneDetailBody detail={read.data} />
+        <LaneDetailBody detail={read.data} onDismissed={handleDismissed} />
       ) : null}
     </section>
   );
 }
 
-function LaneDetailBody({ detail }: { detail: FlowLaneDetail }) {
+function ThreadLink({ id, title, fallback }: { id: string; title?: string | null; fallback: string }) {
+  const label = title && title.trim() !== "" ? title : fallback;
+  return (
+    <a
+      className="fv-lane-link"
+      href={routeHref({ name: "thread", id })}
+      aria-label={title && title.trim() !== "" ? `${fallback}: ${title}` : fallback}
+      onClick={(event) => {
+        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+        event.preventDefault();
+        navigate({ name: "thread", id });
+      }}
+    >
+      {label}
+    </a>
+  );
+}
+
+function LaneDetailBody({ detail, onDismissed }: { detail: FlowLaneDetail; onDismissed(): Promise<void> }) {
   const { lane, given, rule, rule_absent: ruleMissing, findings, truncated } = detail;
   const commit = given.commit ?? lane.commit ?? null;
   const engineModel = [lane.engine, lane.model].filter(Boolean).join(" · ");
+  const isSecurity = lane.lane === "security";
+  const authorEngine =
+    lane.same_engine === true
+      ? (lane.engine ?? "Same engine as reviewer")
+      : lane.same_engine === false
+        ? "Different from reviewer"
+        : "Not recorded";
 
   return (
     <>
@@ -97,11 +134,7 @@ function LaneDetailBody({ detail }: { detail: FlowLaneDetail }) {
             <span className="fv-n">{laneWord(lane)}</span>
           </div>
           <div className="fv-lane-pills">
-            {given.read_only_checkout && commit ? (
-              <span className="fv-badge">read {shortCommit(commit)}</span>
-            ) : commit ? (
-              <span className="fv-badge">read {shortCommit(commit)}</span>
-            ) : null}
+            {commit ? <span className="fv-badge">read {shortCommit(commit)}</span> : null}
             {given.read_only_checkout ? (
               <span className="fv-badge">Read-only checkout</span>
             ) : null}
@@ -112,32 +145,155 @@ function LaneDetailBody({ detail }: { detail: FlowLaneDetail }) {
               <span className="fv-badge">Different engine from the author</span>
             ) : null}
           </div>
-          <dl>
-            {engineModel ? (
-              <>
-                <dt>Reviewer</dt>
-                <dd>{engineModel}</dd>
-              </>
-            ) : null}
-            {lane.tier ? (
-              <>
-                <dt>Tier</dt>
-                <dd>{lane.tier}</dd>
-              </>
-            ) : null}
-            <dt>Round</dt>
-            <dd>Round {lane.round}</dd>
-            {lane.same_engine_allowed_by ? (
-              <>
-                <dt>Same engine</dt>
-                <dd>
-                  {lane.same_engine_allowed_by === "autopilot_full"
-                    ? "Autopilot Full: no other vendor is signed in. Separate lead-tier run. High risk."
-                    : "Allowed by you, once. Separate read-only run."}
-                </dd>
-              </>
-            ) : null}
-          </dl>
+
+          {isSecurity ? (
+            <>
+              <dl>
+                <dt>Round</dt>
+                <dd>Round {lane.round}</dd>
+                {lane.same_engine_allowed_by ? (
+                  <>
+                    <dt>Same engine</dt>
+                    <dd>
+                      {lane.same_engine_allowed_by === "autopilot_full"
+                        ? "Autopilot Full: no other vendor is signed in. Separate lead-tier run. High risk."
+                        : "Allowed by you, once. Separate read-only run."}
+                    </dd>
+                  </>
+                ) : null}
+              </dl>
+              <div className="fv-sec-split">
+                <div className="fv-sec-run" aria-label="Author’s run">
+                  <h4>Author’s run</h4>
+                  <dl>
+                    <dt>Engine</dt>
+                    <dd>{authorEngine}</dd>
+                    {detail.worker_thread_id ? (
+                      <>
+                        <dt>Thread</dt>
+                        <dd>
+                          <ThreadLink
+                            id={detail.worker_thread_id}
+                            title={detail.worker_thread_title}
+                            fallback="Open worker's thread"
+                          />
+                        </dd>
+                      </>
+                    ) : null}
+                    {detail.worker_branch ? (
+                      <>
+                        <dt>Branch</dt>
+                        <dd>
+                          <code className="fv-path fv-branch-trunc" title={detail.worker_branch}>
+                            {detail.worker_branch}
+                          </code>
+                        </dd>
+                      </>
+                    ) : null}
+                  </dl>
+                </div>
+                <div className="fv-sec-run" aria-label="Security review run">
+                  <h4>Security review run</h4>
+                  <dl>
+                    {engineModel ? (
+                      <>
+                        <dt>Engine</dt>
+                        <dd>{engineModel}</dd>
+                      </>
+                    ) : null}
+                    {lane.tier ? (
+                      <>
+                        <dt>Tier</dt>
+                        <dd>{lane.tier}</dd>
+                      </>
+                    ) : null}
+                    {detail.lane_thread_id ? (
+                      <>
+                        <dt>Thread</dt>
+                        <dd>
+                          <ThreadLink
+                            id={detail.lane_thread_id}
+                            title={detail.lane_thread_title}
+                            fallback="Open lane's thread"
+                          />
+                        </dd>
+                      </>
+                    ) : null}
+                    {commit ? (
+                      <>
+                        <dt>Checkout</dt>
+                        <dd>
+                          {given.read_only_checkout ? "Read-only at " : "At "}
+                          <code className="fv-path">{shortCommit(commit)}</code>
+                        </dd>
+                      </>
+                    ) : null}
+                  </dl>
+                </div>
+              </div>
+            </>
+          ) : (
+            <dl>
+              {engineModel ? (
+                <>
+                  <dt>Reviewer</dt>
+                  <dd>{engineModel}</dd>
+                </>
+              ) : null}
+              {lane.tier ? (
+                <>
+                  <dt>Tier</dt>
+                  <dd>{lane.tier}</dd>
+                </>
+              ) : null}
+              <dt>Round</dt>
+              <dd>Round {lane.round}</dd>
+              {lane.same_engine_allowed_by ? (
+                <>
+                  <dt>Same engine</dt>
+                  <dd>
+                    {lane.same_engine_allowed_by === "autopilot_full"
+                      ? "Autopilot Full: no other vendor is signed in. Separate lead-tier run. High risk."
+                      : "Allowed by you, once. Separate read-only run."}
+                  </dd>
+                </>
+              ) : null}
+              {detail.lane_thread_id ? (
+                <>
+                  <dt>Lane thread</dt>
+                  <dd>
+                    <ThreadLink
+                      id={detail.lane_thread_id}
+                      title={detail.lane_thread_title}
+                      fallback="Open lane's thread"
+                    />
+                  </dd>
+                </>
+              ) : null}
+              {detail.worker_thread_id ? (
+                <>
+                  <dt>Worker thread</dt>
+                  <dd>
+                    <ThreadLink
+                      id={detail.worker_thread_id}
+                      title={detail.worker_thread_title}
+                      fallback="Open worker's thread"
+                    />
+                  </dd>
+                </>
+              ) : null}
+              {detail.worker_branch ? (
+                <>
+                  <dt>Worker branch</dt>
+                  <dd>
+                    <code className="fv-path fv-branch-trunc" title={detail.worker_branch}>
+                      {detail.worker_branch}
+                    </code>
+                  </dd>
+                </>
+              ) : null}
+            </dl>
+          )}
 
           <div className="fv-lane-given">
             <h4>What this lane was given</h4>
@@ -174,6 +330,21 @@ function LaneDetailBody({ detail }: { detail: FlowLaneDetail }) {
         </section>
       </div>
 
+      {detail.route ? (
+        <section className="fv-box" aria-label="Route">
+          <h3>Route</h3>
+          <dl>
+            <dt>Engine</dt>
+            <dd>{detail.route.engine}</dd>
+            <dt>Model</dt>
+            <dd>{detail.route.model}</dd>
+            <dt>Tier</dt>
+            <dd>{detail.route.tier}</dd>
+          </dl>
+          <RouteRejected rejected={detail.route.rejected} />
+        </section>
+      ) : null}
+
       <section className="fv-sec" aria-label="Lane findings">
         <h3>Findings</h3>
         {findings.length === 0 ? (
@@ -181,7 +352,7 @@ function LaneDetailBody({ detail }: { detail: FlowLaneDetail }) {
         ) : (
           <ul className="fv-finds">
             {findings.map((finding) => (
-              <LaneFindingRow key={finding.id} finding={finding} />
+              <LaneFindingRow key={finding.id} finding={finding} onDismissed={onDismissed} />
             ))}
           </ul>
         )}
@@ -244,28 +415,5 @@ function LaneRulesCard({ rule, ruleAbsentReason }: { rule: FlowLaneRule | null; 
     <p className="fv-muted">
       No repository rule in <code className="fv-path">{RULE_FILE}</code> names this lane; the review call asked for it.
     </p>
-  );
-}
-
-function LaneFindingRow({ finding }: { finding: FlowFinding }) {
-  const badge = findingLifecycleBadge(finding);
-  const note = lifecycleNote(finding);
-  return (
-    <li className="fv-find">
-      <div className="fv-find-top">
-        <span className="fv-badge">{finding.severity}</span>
-        <b>{finding.claim}</b>
-        <span className={badge.tone === "err" ? "fv-st fv-st-err" : "fv-st"}>{badge.text}</span>
-      </div>
-      <code className="fv-path">
-        {finding.path}
-        {finding.line > 0 ? `:${finding.line}` : ""}
-      </code>
-      {finding.evidence ? <p className="fv-find-evidence">{finding.evidence}</p> : null}
-      <small className="fv-muted">
-        round {finding.round} · {findingStatusWord(finding.status)}
-        {note ? ` · ${note}` : ""}
-      </small>
-    </li>
   );
 }

@@ -6,7 +6,7 @@ import type { FlowTaskDetail } from "../../../../generated/FlowTaskDetail";
 import { ErrorState, Empty, Loading } from "../../../../product/ui/states";
 import { Button } from "../../../../ui/controls";
 import { DownIcon, RightIcon, StageIcon } from "./glyphs";
-import { cellOf, decidedBy, resumedNote, wasResumed, laneWord, plain, roundView, STAGES, stageWord, taskFinal, when } from "./model";
+import { cellOf, decidedBy, resumedNote, wasResumed, laneWord, plain, roundView, shortCommit, STAGES, stageWord, taskFinal, when } from "./model";
 import { checkWord, findingStatusWord, laneFacts } from "../../map/model";
 import { useTaskWrite, WriteStatus } from "../../writes/TaskWrite";
 import { useFlowTask, useRefresh } from "./useFlow";
@@ -15,6 +15,7 @@ import { LaneRule } from "./LaneRule";
 import { RequiredLanes } from "./RemoveLane";
 import { flowApi } from "./api";
 import { RunPage } from "../../runpage/RunPage";
+import { FindingDismissalNote, RouteRejected } from "./FindingExtras";
 import { LaneDetail } from "./LaneDetail";
 import { TaskArtifacts } from "./TaskArtifacts";
 import { TaskGates } from "./TaskGates";
@@ -88,7 +89,15 @@ function Detail({ detail, back, onChanged }: { detail: FlowTaskDetail; back: Rea
     return <TaskGates id={row.id} name={row.name || "Untitled task"} onBack={() => setView({ kind: "task" })} />;
   }
   if (view.kind === "lane") {
-    return <LaneDetail id={row.id} lane={view.lane} name={row.name || "Untitled task"} onBack={() => setView({ kind: "task" })} />;
+    return (
+      <LaneDetail
+        id={row.id}
+        lane={view.lane}
+        name={row.name || "Untitled task"}
+        onBack={() => setView({ kind: "task" })}
+        onChanged={onChanged}
+      />
+    );
   }
   return (
     <div className="fv-body fv-zoom">
@@ -180,14 +189,17 @@ function Detail({ detail, back, onChanged }: { detail: FlowTaskDetail; back: Rea
         <section className="fv-box" aria-label="Route">
           <h3>Route</h3>
           {detail.route ? (
-            <dl>
-              <dt>Engine</dt>
-              <dd>{detail.route.engine}</dd>
-              <dt>Model</dt>
-              <dd>{detail.route.model}</dd>
-              <dt>Tier</dt>
-              <dd>{detail.route.tier}</dd>
-            </dl>
+            <>
+              <dl>
+                <dt>Engine</dt>
+                <dd>{detail.route.engine}</dd>
+                <dt>Model</dt>
+                <dd>{detail.route.model}</dd>
+                <dt>Tier</dt>
+                <dd>{detail.route.tier}</dd>
+              </dl>
+              <RouteRejected rejected={detail.route.rejected} />
+            </>
           ) : (
             <p className="fv-muted">Not routed yet.</p>
           )}
@@ -317,19 +329,28 @@ function LaneRow({ lane, task, onOpen }: { lane: FlowLane; task: string; onOpen(
 }
 
 function Finding({ finding }: { finding: FlowFinding }) {
+  const isDismissed = Boolean(finding.dismissed) || finding.status === "dismissed";
+  const statusWord = findingStatusWord(isDismissed ? "dismissed" : finding.status);
   return (
     <li className="fv-find">
       <div className="fv-find-top">
         <span className="fv-badge">{finding.severity}</span>
         <b>{finding.claim}</b>
-        <span className="fv-badge">{checkWord(finding.check)}</span>
+        <span className="fv-badge">{isDismissed ? "Dismissed" : checkWord(finding.check)}</span>
       </div>
       <code className="fv-path">
         {finding.path}
         {finding.line > 0 ? `:${finding.line}` : ""}
       </code>
+      <FindingDismissalNote dismissal={finding.dismissed} />
       <small className="fv-muted">
-        {finding.lane} · round {finding.round} · {findingStatusWord(finding.status)}
+        {finding.lane} · round {finding.round} · {statusWord}
+        {finding.commit ? (
+          <>
+            {" · "}
+            <code className="fv-path" title={finding.commit}>{shortCommit(finding.commit)}</code>
+          </>
+        ) : null}
         {finding.blocks ? " · blocks" : ""}
       </small>
     </li>
