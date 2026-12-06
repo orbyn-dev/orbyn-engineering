@@ -1326,3 +1326,118 @@
   display: flex;
   gap: 6px;
 }
+
+/* Inline check log pane on the Checks tab (pr-detail-checks) */
+.pull-check-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--color-divider);
+}
+.pull-check-pane-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--text-meta);
+}
+.pull-check-pane-title {
+  font-weight: 500;
+  color: var(--color-text);
+}
+.pull-check-pane-head > button {
+  margin-left: auto;
+}
+.pull-check-pane-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  background: var(--color-dangerSoft);
+  color: var(--color-danger);
+  font-size: var(--text-meta);
+}
+.pull-check-log {
+  max-height: 360px;
+  margin: 0;
+  padding: 10px 12px;
+  overflow: auto;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-background);
+  color: var(--color-text);
+  font-family: var(--font-mono);
+  font-size: var(--text-meta);
+  line-height: 1.5;
+  white-space: pre;
+  -webkit-user-select: text;
+  user-select: text;
+  cursor: text;
+}
+
+/* Split diff layout on the Files changed tab (pr-detail-files) */
+.pull-patch-split {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+.pull-split-hunk {
+  padding: 2px 8px;
+  background: var(--color-sunken);
+  border-block: 1px solid var(--color-divider);
+}
+.pull-split-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+.pull-split-cell {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  min-height: 18px;
+  overflow-x: auto;
+}
+.pull-split-cell:first-child {
+  border-right: 1px solid var(--color-divider);
+}
+.pull-split-cell[data-empty="true"] {
+  background: var(--color-rowHover);
+}
+.pull-split-cell[data-kind="add"] {
+  background: var(--color-diffAdd);
+}
+.pull-split-cell[data-kind="del"] {
+  background: var(--color-diffDel);
+}
+.pull-split-cell .icon-btn {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  opacity: 0;
+}
+.pull-split-cell:hover .icon-btn,
+.pull-split-cell:focus-within .icon-btn,
+.pull-split-cell .icon-btn:focus-visible {
+  opacity: 1;
+}
+.pull-split-num {
+  flex: none;
+  width: 4ch;
+  padding-inline: 6px 4px;
+  color: var(--color-muted);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+}
+.pull-split-prefix {
+  flex: none;
+  width: 1.5ch;
+  color: var(--color-muted);
+  text-align: center;
+  user-select: none;
+}
+.pull-split-cell code {
+  white-space: pre;
+}

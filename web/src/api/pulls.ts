@@ -7,6 +7,7 @@ import type {
   PullBulkResult,
   PullCandidate,
   PullCheck,
+  PullCheckLog,
   PullCheckout,
   PullConversation,
   PullDetailsRequest,
@@ -74,6 +75,8 @@ export const pullsApi = {
     request<PullRequestDetail>("GET", withQuery(base(projectId, number), repoId, ...(force ? ["refresh=1"] : [])), undefined, signal, options),
   checks: (projectId: string, number: number, signal?: AbortSignal, repoId?: string) =>
     request<PullCheck[]>("GET", withQuery(`${base(projectId, number)}/checks`, repoId), undefined, signal),
+  checkLog: (projectId: string, number: number, check: string, signal?: AbortSignal, repoId?: string) =>
+    request<PullCheckLog>("GET", withQuery(`${base(projectId, number)}/checks/log`, repoId, `check=${q(check)}`), undefined, signal),
   timeline: (projectId: string, number: number, signal?: AbortSignal, repoId?: string) =>
     request<PullTimelineEvent[]>("GET", withQuery(`${base(projectId, number)}/timeline`, repoId), undefined, signal),
   files: (projectId: string, number: number, signal?: AbortSignal, repoId?: string) =>
@@ -205,6 +208,7 @@ export const pullsIn = (repoId?: string): typeof pullsApi => {
     ...a,
     detail: (project, number, signal, options, force) => a.detail(project, number, signal, options, force, repoId),
     checks: (project, number, signal) => a.checks(project, number, signal, repoId),
+    checkLog: (project, number, check, signal) => a.checkLog(project, number, check, signal, repoId),
     timeline: (project, number, signal) => a.timeline(project, number, signal, repoId),
     files: (project, number, signal) => a.files(project, number, signal, repoId),
     breakdown: (project, number, signal) => a.breakdown(project, number, signal, repoId),

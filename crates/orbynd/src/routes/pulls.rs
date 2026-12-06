@@ -8,10 +8,11 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
 use orbyn_contracts::{
     AddPullComment, AskAboutStop, BranchAction, BulkClosePulls, CheckoutPull, EditPullComment,
-    GeneratePullGuide, MergePull, PullAction, PullDetailsRequest, ReactPullComment, RerunPullCheck,
-    ResolvePullThread, SetFilesViewed, SetPullPeople, StackAction, SubmitReview, UpdatePull,
-    WorkOnPull,
+    GeneratePullGuide, MergePull, PullAction, PullCheckLog, PullDetailsRequest, ReactPullComment,
+    RerunPullCheck, ResolvePullThread, SetFilesViewed, SetPullPeople, StackAction, SubmitReview,
+    UpdatePull, WorkOnPull,
 };
+use orbyn_core::CoreError;
 use orbyn_core::source_control::forge::PullFilter;
 
 use crate::http::{ApiJson, ApiResult, AppState, LOCAL_USER};
@@ -64,6 +65,10 @@ fn repo_scoped_routes() -> Router<AppState> {
             get(detail).patch(update),
         )
         .route("/api/projects/{id}/pulls/{number}/checks", get(checks))
+        .route(
+            "/api/projects/{id}/pulls/{number}/checks/log",
+            get(check_log),
+        )
         .route(
             "/api/projects/{id}/pulls/{number}/checks/rerun",
             post(rerun_check),
@@ -261,6 +266,33 @@ pub async fn checks(
             .pull_checks(&id, number, refresh_of(&query))
             .await?,
     ))
+}
+
+#[derive(serde::Deserialize)]
+pub struct CheckLogQuery {
+    #[serde(default)]
+    pub check: Option<String>,
+    #[serde(default)]
+    #[allow(dead_code)]
+    pub repo_id: Option<String>,
+}
+
+pub async fn check_log(
+    State(state): State<AppState>,
+    Path((id, number)): Path<(String, u64)>,
+    Query(query): Query<CheckLogQuery>,
+) -> ApiResult<impl IntoResponse> {
+    let check = query
+        .check
+        .as_deref()
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .ok_or_else(|| CoreError::Invalid("check name is required".into()))?;
+    let log = state.core.pull_check_log(&id, number, check).await?;
+    Ok(Json(PullCheckLog {
+        check: check.to_owned(),
+        log,
+    }))
 }
 
 pub async fn approve_workflow(

@@ -2,11 +2,13 @@ import { FileDiff, MessageSquarePlus, Search, SquarePen, X } from "lucide-react"
 import { useState } from "react";
 import type { PullFile, ReviewLineComment } from "../../../api/types";
 import { pullChanged } from "../model/pullTopics";
+import { numberRows, parsePatch, splitRows, type Row, type SplitPair } from "../../../lib/diffPatch";
 import { toFailure, useAsync } from "../../../lib/useAsync";
 import { parseRoute } from "../../../product/state/route";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { Button, IconButton } from "../../../ui/controls";
+import { Segmented } from "../../../ui/Segmented";
 import { ErrorState, Loading } from "../../../product/ui/states";
 import { pullsApi, pullsIn } from "../api";
 import { repoPart, usePullRepo } from "./pullRepo";
@@ -33,9 +35,27 @@ export function numberedPatch(patch: string): PatchLine[] {
   });
 }
 
+/** Pairs old and new lines for a split diff, preserving hunk headers across both columns. */
+function splitPatch(patch: string): SplitPair[] {
+  const parsed = parsePatch(patch);
+  if (parsed.length > 0) return splitRows(numberRows(parsed));
+  const lines = patch.split("\n");
+  if (lines.at(-1) === "") lines.pop();
+  let newNext = 0;
+  let oldNext = 0;
+  const rows: Row[] = lines.map((text, at) => {
+    if (text.startsWith("+")) return { line: { kind: "add", text }, oldNo: null, newNo: newNext++, at };
+    if (text.startsWith("-")) return { line: { kind: "del", text }, oldNo: oldNext++, newNo: null, at };
+    if (text.startsWith("\\")) return { line: { kind: "meta", text }, oldNo: null, newNo: null, at };
+    return { line: { kind: "ctx", text }, oldNo: oldNext++, newNo: newNext++, at };
+  });
+  return splitRows(rows);
+}
+
 function FileRow({
   file,
   open,
+  layout = "unified",
   drafts,
   readOnly = false,
   openDisabledReason,
@@ -45,6 +65,7 @@ function FileRow({
 }: {
   file: PullFile;
   open: boolean;
+  layout?: "unified" | "split";
   drafts: ReviewLineComment[];
   /** A single commit: comments and viewed marks belong to the whole pull request. */
   readOnly?: boolean;
@@ -55,6 +76,66 @@ function FileRow({
   onDraft(comment: ReviewLineComment | { path: string; line: number; body: null }): void;
 }) {
   const [writing, setWriting] = useState<{ line: number; text: string } | null>(null);
+  const renderDraftControls = (held: ReviewLineComment | undefined, targetLine: number | null) => (
+    <>
+      {held ? (
+        <div className="pull-draft">
+          <span>{held.body}</span>
+          <IconButton label={`Discard comment on line ${held.line}`} onClick={() => onDraft({ path: file.path, line: held.line, body: null })}>
+            <X size={12} aria-hidden />
+          </IconButton>
+        </div>
+      ) : null}
+      {writing && targetLine !== null && writing.line === targetLine ? (
+        <div className="pull-draft-form">
+          <textarea
+            aria-label={`Comment for line ${writing.line}`}
+            rows={2}
+            autoFocus
+            value={writing.text}
+            onChange={(event) => setWriting({ ...writing, text: event.target.value })}
+          />
+          <div className="pull-form-actions">
+            <Button small onClick={() => setWriting(null)}>
+              Cancel
+            </Button>
+            <Button
+              small
+              tone="primary"
+              disabled={!writing.text.trim()}
+              onClick={() => {
+                onDraft({ path: file.path, line: writing.line, body: writing.text });
+                setWriting(null);
+              }}
+            >
+              Add to review
+            </Button>
+          </div>
+        </div>
+      ) : null}
+    </>
+  );
+  const splitCell = (row: Row | null, side: "old" | "new") => {
+    if (!row) return <div className="pull-split-cell" data-empty="true" role="cell" aria-hidden="true" />;
+    const kind = row.line.kind === "add" ? "add" : row.line.kind === "del" ? "del" : "";
+    const lineNo = side === "old" ? row.oldNo : row.newNo;
+    const prefix = row.line.kind === "add" ? "+" : row.line.kind === "del" ? "-" : "";
+    const text = row.line.text.slice(1);
+    return (
+      <div className="pull-split-cell" role="cell" data-kind={kind || undefined}>
+        <span className="pull-split-num">{lineNo ?? ""}</span>
+        {side === "new" && row.newNo !== null && !readOnly ? (
+          <IconButton label={`Comment on line ${row.newNo} of ${file.path}`} onClick={() => setWriting({ line: row.newNo ?? 0, text: "" })}>
+            <MessageSquarePlus size={12} aria-hidden />
+          </IconButton>
+        ) : (
+          <span className="pull-patch-gap" />
+        )}
+        <span className="pull-split-prefix">{prefix}</span>
+        <code>{text || " "}</code>
+      </div>
+    );
+  };
   return (
     <details open={open && !file.viewed}>
       <summary>
@@ -82,61 +163,54 @@ function FileRow({
         )}
       </summary>
       {file.patch ? (
-        <div className="pull-patch" role="table" aria-label={`Changes in ${file.path}`}>
-          {numberedPatch(file.patch).map((row, at) => {
-            const kind = row.text.startsWith("+") ? "add" : row.text.startsWith("-") ? "del" : row.text.startsWith("@@") ? "hunk" : "";
-            const held = row.line === null ? undefined : drafts.find((draft) => draft.line === row.line);
-            return (
-              <div key={at}>
-                <div className="pull-patch-row" role="row" data-kind={kind || undefined}>
-                  {row.line !== null && !readOnly ? (
-                    <IconButton label={`Comment on line ${row.line} of ${file.path}`} onClick={() => setWriting({ line: row.line ?? 0, text: "" })}>
-                      <MessageSquarePlus size={12} aria-hidden />
-                    </IconButton>
-                  ) : (
-                    <span className="pull-patch-gap" />
-                  )}
-                  <code>{row.text}</code>
-                </div>
-                {held ? (
-                  <div className="pull-draft">
-                    <span>{held.body}</span>
-                    <IconButton label={`Discard comment on line ${held.line}`} onClick={() => onDraft({ path: file.path, line: held.line, body: null })}>
-                      <X size={12} aria-hidden />
-                    </IconButton>
-                  </div>
-                ) : null}
-                {writing && writing.line === row.line ? (
-                  <div className="pull-draft-form">
-                    <textarea
-                      aria-label={`Comment for line ${writing.line}`}
-                      rows={2}
-                      autoFocus
-                      value={writing.text}
-                      onChange={(event) => setWriting({ ...writing, text: event.target.value })}
-                    />
-                    <div className="pull-form-actions">
-                      <Button small onClick={() => setWriting(null)}>
-                        Cancel
-                      </Button>
-                      <Button
-                        small
-                        tone="primary"
-                        disabled={!writing.text.trim()}
-                        onClick={() => {
-                          onDraft({ path: file.path, line: writing.line, body: writing.text });
-                          setWriting(null);
-                        }}
-                      >
-                        Add to review
-                      </Button>
+        layout === "split" ? (
+          <div className="pull-patch pull-patch-split" role="table" aria-label={`Changes in ${file.path}`}>
+            {splitPatch(file.patch).map((pair, at) => {
+              if (pair.left && (pair.left.line.kind === "hunk" || pair.left.line.kind === "meta")) {
+                return (
+                  <div key={at}>
+                    <div className="pull-patch-row pull-split-hunk" role="row" data-kind={pair.left.line.kind}>
+                      <code>{pair.left.line.text}</code>
                     </div>
                   </div>
-                ) : null}
-              </div>
-            );
-          })}
-        </div>
+                );
+              }
+              const rightLine = pair.right?.newNo ?? null;
+              const held = rightLine === null ? undefined : drafts.find((draft) => draft.line === rightLine);
+              return (
+                <div key={at}>
+                  <div className="pull-split-row" role="row">
+                    {splitCell(pair.left, "old")}
+                    {splitCell(pair.right, "new")}
+                  </div>
+                  {renderDraftControls(held, rightLine)}
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="pull-patch" role="table" aria-label={`Changes in ${file.path}`}>
+            {numberedPatch(file.patch).map((row, at) => {
+              const kind = row.text.startsWith("+") ? "add" : row.text.startsWith("-") ? "del" : row.text.startsWith("@@") ? "hunk" : "";
+              const held = row.line === null ? undefined : drafts.find((draft) => draft.line === row.line);
+              return (
+                <div key={at}>
+                  <div className="pull-patch-row" role="row" data-kind={kind || undefined}>
+                    {row.line !== null && !readOnly ? (
+                      <IconButton label={`Comment on line ${row.line} of ${file.path}`} onClick={() => setWriting({ line: row.line ?? 0, text: "" })}>
+                        <MessageSquarePlus size={12} aria-hidden />
+                      </IconButton>
+                    ) : (
+                      <span className="pull-patch-gap" />
+                    )}
+                    <code>{row.text}</code>
+                  </div>
+                  {renderDraftControls(held, row.line)}
+                </div>
+              );
+            })}
+          </div>
+        )
       ) : (
         <p className="muted">No diff available</p>
       )}
@@ -172,6 +246,7 @@ export function PullCode({
   const [drafts, setDrafts] = useState<ReviewLineComment[]>([]);
   const [body, setBody] = useState("");
   const [find, setFind] = useState("");
+  const [layout, setLayout] = useState<"unified" | "split">("unified");
   const [busy, setBusy] = useState(false);
   const pushToast = useUi((state) => state.pushToast);
   const projects = useWorkspace((state) => state.projects.data);
@@ -262,6 +337,15 @@ export function PullCode({
           <Search size={14} aria-hidden />
           <input aria-label="Filter files" placeholder="Filter files" value={find} onChange={(event) => setFind(event.target.value)} />
         </label>
+        <Segmented<"unified" | "split">
+          label="Diff layout"
+          value={layout}
+          options={[
+            { value: "unified", label: "Unified" },
+            { value: "split", label: "Split" },
+          ]}
+          onChange={setLayout}
+        />
         {revision ? (
           <p className="pull-filter-count" role="status">
             {files.data.length === 1 ? "1 file in this commit" : `${files.data.length} files in this commit`}
@@ -290,6 +374,7 @@ export function PullCode({
             key={file.path}
             file={file}
             open={files.data.length <= 5}
+            layout={layout}
             drafts={drafts.filter((draft) => draft.path === file.path)}
             readOnly={revision !== ""}
             openDisabledReason={openDisabledReason}

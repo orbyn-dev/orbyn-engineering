@@ -383,3 +383,61 @@ describe("opening a file from the pull request", () => {
     expect(untrustedButton).toHaveAttribute("title", "Repository is untrusted");
   });
 });
+
+describe("the unified and split diff layout switch", () => {
+  it("pr-detail-files: switches between Unified and Split while preserving hunk headers, line numbers, Viewed and line comments", async () => {
+    const onReviewed = vi.fn();
+    const user = userEvent.setup();
+    render(
+      <Shared
+        load={async () => [
+          file({
+            patch: "@@ -10,4 +10,5 @@\n const a = 1\n-const b = 2\n+const b = 3\n+const c = 4\n return a",
+          }),
+        ]}
+        onReviewed={onReviewed}
+      />,
+    );
+    await screen.findByText("auth/login.ts");
+
+    const layoutGroup = screen.getByRole("radiogroup", { name: "Diff layout" });
+    const unified = within(layoutGroup).getByRole("radio", { name: "Unified" });
+    const split = within(layoutGroup).getByRole("radio", { name: "Split" });
+    expect(unified).toHaveAttribute("aria-checked", "true");
+    expect(split).toHaveAttribute("aria-checked", "false");
+    expect(document.querySelector(".pull-patch-split")).toBeNull();
+
+    await user.click(split);
+    expect(split).toHaveAttribute("aria-checked", "true");
+    expect(unified).toHaveAttribute("aria-checked", "false");
+
+    const splitTable = screen.getByRole("table", { name: "Changes in auth/login.ts" });
+    expect(splitTable).toHaveClass("pull-patch-split");
+    expect(splitTable.querySelector(".pull-split-hunk")).toHaveTextContent("@@ -10,4 +10,5 @@");
+    const splitRows = splitTable.querySelectorAll(".pull-split-row");
+    expect(splitRows).toHaveLength(4);
+    expect(splitRows[1]).toHaveTextContent("-const b = 2");
+    expect(splitRows[1]).toHaveTextContent("+const b = 3");
+    // The second added line pairs with an empty left placeholder cell.
+    expect(splitRows[2]?.querySelector('[data-empty="true"]')).not.toBeNull();
+    expect(splitRows[2]).toHaveTextContent("+const c = 4");
+    expect(screen.getByRole("checkbox", { name: "Viewed auth/login.ts" })).toBeInTheDocument();
+
+    // Inline line comments work on new-file lines in split mode.
+    await user.click(screen.getByRole("button", { name: "Comment on line 12 of auth/login.ts" }));
+    await user.type(screen.getByRole("textbox", { name: "Comment for line 12" }), "Explain c.");
+    await user.click(screen.getByRole("button", { name: "Add to review" }));
+    expect(within(splitTable).getByText("Explain c.")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Submit comments" }));
+    expect(pullsApi.review).toHaveBeenCalledWith("p", 7, "comment", "", [
+      { path: "auth/login.ts", line: 12, body: "Explain c." },
+    ]);
+    expect(onReviewed).toHaveBeenCalledTimes(1);
+
+    await user.click(unified);
+    expect(unified).toHaveAttribute("aria-checked", "true");
+    expect(document.querySelector(".pull-patch-split")).toBeNull();
+    expect(within(screen.getByRole("table", { name: "Changes in auth/login.ts" })).getByText("+const c = 4")).toBeInTheDocument();
+  });
+});

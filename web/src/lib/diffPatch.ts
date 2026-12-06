@@ -46,3 +46,32 @@ export function numberRows(lines: readonly DiffLine[]): Row[] {
 
 /** The number a row shows in a unified gutter: the old one for a removal, the new one for the rest. */
 export const gutterNumber = (row: Row) => (row.line.kind === "del" ? row.oldNo : row.newNo);
+
+export type SplitPair = { left: Row | null; right: Row | null };
+
+/** Pairs each run of removals with the additions after it, so a split view has an old and a new side. */
+export function splitRows(rows: readonly Row[]): SplitPair[] {
+  const out: SplitPair[] = [];
+  let removed: Row[] = [];
+  let added: Row[] = [];
+  const flush = () => {
+    for (let at = 0; at < Math.max(removed.length, added.length); at += 1) {
+      out.push({ left: removed[at] ?? null, right: added[at] ?? null });
+    }
+    removed = [];
+    added = [];
+  };
+  for (const row of rows) {
+    if (row.line.kind === "del") {
+      if (added.length > 0) flush();
+      removed.push(row);
+    } else if (row.line.kind === "add") {
+      added.push(row);
+    } else {
+      flush();
+      out.push({ left: row, right: row });
+    }
+  }
+  flush();
+  return out;
+}

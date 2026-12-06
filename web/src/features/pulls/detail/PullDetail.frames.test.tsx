@@ -5,6 +5,7 @@ import { pullsApi } from "../../../api/pulls";
 import type { PullCheck, PullRequestDetail, Thread } from "../../../api/types";
 import { forgetKept } from "../../../lib/keptData";
 import { useConnection } from "../../../product/state/connection";
+import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { setViewportWidth } from "../../../test-support";
 import { PullDetail } from "./PullDetail";
@@ -335,6 +336,52 @@ describe("the page's tabs and checks", () => {
     // Fix in a thread is drawn on the failing check; Re-run requires a workflow run URL (not drawn for example.com/log) and the log pane stays unplanned.
     expect(within(list).getByRole("button", { name: "Fix in a thread" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Re-run" })).toBeNull();
+  });
+
+  it("pr-detail-checks: opens inline check log pane for failed workflow runs, copies log, and toggles files between Unified and Split", async () => {
+    vi.mocked(pullsApi.checks).mockResolvedValue([
+      check("lint", "pass"),
+      { ...check("e2e (macOS)", "fail"), url: "https://github.com/o/r/actions/runs/555", description: "login ignores unsafe next values" },
+    ]);
+    vi.mocked(pullsApi.files).mockResolvedValue([
+      {
+        path: "auth/redirect.ts",
+        previous_path: null,
+        status: "modified",
+        additions: 1,
+        deletions: 1,
+        patch: "@@ -1,3 +1,3 @@\n const a = 1\n-old\n+new\n return a",
+        viewed: false,
+        viewed_synced: false,
+      },
+    ]);
+    const checkLog = vi.spyOn(pullsApi, "checkLog").mockResolvedValue({ check: "e2e (macOS)", log: "Assertion failed at line 12" });
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    useUi.setState({ toasts: [] });
+
+    await show(detail({ checks_state: "fail", checks: { total: 2, passing: 1, failing: 1, running: 0, failing_names: ["e2e (macOS)"] } }));
+    fireEvent.click(screen.getByRole("tab", { name: /^Checks/ }));
+    await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+    expect(checkLog).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "View log" }));
+    await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+    expect(checkLog).toHaveBeenCalledWith("p", 142, "e2e (macOS)", expect.any(AbortSignal));
+    expect(screen.getByLabelText("e2e (macOS) log")).toHaveTextContent("Assertion failed at line 12");
+
+    fireEvent.click(screen.getByRole("button", { name: "Copy log" }));
+    await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+    expect(writeText).toHaveBeenCalledWith("Assertion failed at line 12");
+    expect(useUi.getState().toasts.map((toast) => toast.text)).toContain("Log copied");
+
+    fireEvent.click(screen.getByRole("button", { name: "Hide log" }));
+    expect(screen.queryByLabelText("e2e (macOS) log")).toBeNull();
+
+    fireEvent.click(screen.getByRole("tab", { name: /^Files changed/ }));
+    await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+    fireEvent.click(screen.getByRole("radio", { name: "Split" }));
+    expect(screen.getByRole("table", { name: "Changes in auth/redirect.ts" })).toHaveClass("pull-patch-split");
   });
 
   it("pr-phone-detail: a failed check leads and names only the check, then Review, Conflicts, Branch and the checks; a ready pull request ends in the merge row", async () => {

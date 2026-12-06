@@ -451,6 +451,13 @@ pub struct RerunPullCheck {
 }
 
 wire! {
+pub struct PullCheckLog {
+    pub check: String,
+    pub log: String,
+}
+}
+
+wire! {
 pub struct PullListEntry {
     pub project_id: String,
     pub pull: PullRequest,
