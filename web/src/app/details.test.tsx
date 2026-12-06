@@ -555,7 +555,7 @@ describe("the Details button and the Details popover", () => {
       expect(labels).not.toContain("Permissions");
 
       const detailsCss = readFileSync(join(process.cwd(), "src/styles/detailsCard.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
-      expect(detailsCss).toMatch(/\.drow \.dv small\s*\{[^}]*max-width:\s*190px/);
+      expect(detailsCss).toMatch(/\.drow \.dv small\s*\{[^}]*max-width:\s*min\(190px,\s*100%\)/);
       expect(detailsCss).toMatch(/\.drow \.dv small\.wrap\s*\{[^}]*-webkit-line-clamp:\s*3;[^}]*white-space:\s*normal/);
     } finally {
       setCursorThreadApi(null);
