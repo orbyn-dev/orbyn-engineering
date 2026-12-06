@@ -14,7 +14,8 @@ function formatStamp(iso: string): string {
 
 function statusOf(item: AutopilotBackgroundReviewItem): string {
   if (item.state === "stopped") {
-    return `Stopped${item.stop_reason ? ` · ${STOP_REASON[item.stop_reason]}` : ""}`;
+    const reason = item.stop_reason ? (STOP_REASON[item.stop_reason] ?? item.stop_reason) : null;
+    return reason ? `Stopped · ${reason}` : "Stopped";
   }
   if (item.state === "needs_review") return "Needs review";
   return "Running";

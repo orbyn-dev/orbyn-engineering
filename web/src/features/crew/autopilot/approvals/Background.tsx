@@ -250,6 +250,14 @@ export function BackgroundTab() {
   const asked = askedRun ?? askedWatch;
   const [picked, setPicked] = useState<string | null>(asked);
   if (asked && asked !== picked) setPicked(asked);
+  // Without a git project, <Background /> never mounts to consume one-shot focuses; clear them once settled on null.
+  const hasRunAsk = useRunFocus((state) => state.id !== null || state.project !== null);
+  const hasWatchAsk = useWatchFocus((state) => state.id !== null || state.project !== null);
+  useEffect(() => {
+    if (repo !== null) return;
+    if (hasRunAsk) useRunFocus.getState().clear();
+    if (hasWatchAsk) useWatchFocus.getState().clear();
+  }, [repo, hasRunAsk, hasWatchAsk]);
   if (repo === "loading") return <Loading label="Reading background crews" rows={4} />;
   if (!repo) return <BackgroundPageView view={{ crews: [], runs: [] }} noRepo />;
   const chosen = picked ? visible?.find((one) => one.id === picked && one.is_git) : undefined;
@@ -268,6 +276,7 @@ function Background({ project, repo }: { project: string; repo: string }) {
   const asked = useWatchFocus((state) => state.id);
   useEffect(() => {
     if (!asked) return;
+    setCreating(null);
     setOpenWatch(asked);
     setOpenRun(null);
     useWatchFocus.getState().clear();
@@ -276,6 +285,7 @@ function Background({ project, repo }: { project: string; repo: string }) {
   const askedRun = useRunFocus((state) => state.id);
   useEffect(() => {
     if (!askedRun) return;
+    setCreating(null);
     setOpenRun(askedRun);
     setOpenWatch(null);
     useRunFocus.getState().clear();

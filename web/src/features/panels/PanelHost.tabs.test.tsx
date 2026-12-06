@@ -297,6 +297,7 @@ describe("surface tabs", () => {
 
   it("mounts CrewPanelTab with background cards when opened via Crew views -> Background", async () => {
     mock.reset("crew-background");
+    const prevProjects = useWorkspace.getState().projects;
     useWorkspace.setState({ projects: { data: [{ id: "p-app", name: "orbyn-engineering", trusted: true, is_git: true, path: "/fixture/app" } as never], error: null, loading: false } });
     useUi.setState({
       panelTabOrder: ["diff", "browser", "activity", "side", "crew", "tools", "linked", "review", "devices", "library", "gate", FILE],
@@ -319,7 +320,7 @@ describe("surface tabs", () => {
       expect(within(cards).getByText("Fix failing CI")).toBeVisible();
       expect(within(cards).getByText("Dependency bump")).toBeVisible();
     } finally {
-      useWorkspace.setState({ projects: { data: [], error: null, loading: false } });
+      useWorkspace.setState({ projects: prevProjects });
     }
   });
 

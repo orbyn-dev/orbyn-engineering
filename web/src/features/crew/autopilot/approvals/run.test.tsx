@@ -187,4 +187,14 @@ describe("one-shot run focus (useRunFocus)", () => {
     await screen.findByRole("table", { name: "Background crews" });
     expect(screen.getByText("other-repo")).toBeVisible();
   });
+
+  it("clears useRunFocus and useWatchFocus when BackgroundTab has no git project", async () => {
+    useWorkspace.setState({ projects: { data: [], loading: false, error: null } });
+    useRunFocus.getState().ask("r-main-1", "p-missing");
+    useWatchFocus.getState().ask("bg-watch-1", "p-missing");
+    render(<BackgroundTab />);
+    expect(await screen.findByText("No git project")).toBeVisible();
+    await waitFor(() => expect(useRunFocus.getState()).toMatchObject({ id: null, project: null }));
+    expect(useWatchFocus.getState()).toMatchObject({ id: null, project: null });
+  });
 });
