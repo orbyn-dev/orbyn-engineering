@@ -3,7 +3,7 @@
 //! The core writes the worker's prompt around the brief, so a JSON directive cannot reach
 //! it; this directive is plain text inside the brief's `outcome`. It runs only in that
 //! prompt, never in a lead's `[mcp-call:crew_start]` arguments that carry the same brief.
-//! The worker writes the file in `ORBYN_FAKE_CHECKOUT`, commits it with the trailer line
+//! The worker writes the file in its current checkout (or `ORBYN_FAKE_CHECKOUT`), commits it with the trailer line
 //! the prompt asks for, calls `crew_report` with the new commit, and answers with the
 //! tool's own reply. Without the directive every engine turn behaves as it did.
 //!
@@ -215,6 +215,11 @@ pub(crate) fn run(prompt: &str, mcp_url: Option<&str>) -> Option<String> {
 }
 
 fn checkout() -> String {
+    if let Ok(cwd) = std::env::current_dir()
+        && cwd.join(".git").exists()
+    {
+        return cwd.to_string_lossy().into_owned();
+    }
     std::env::var("ORBYN_FAKE_CHECKOUT").expect("a crew worker directive needs ORBYN_FAKE_CHECKOUT")
 }
 

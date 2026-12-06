@@ -348,3 +348,18 @@ async fn our_own_child_that_ignores_emu_kill_is_ended_by_its_pid() {
         assert!(devices.emulators.crash_of("Pixel_8").is_none());
     }
 }
+
+#[tokio::test]
+async fn shutdown_of_an_owned_emulator_marks_expected_stop_and_clears_crash() {
+    let fake = Fake::new();
+    fake.set("booted", 0);
+    fake.set("emulator_boots", 1);
+    let devices = devices_for(&fake);
+    devices.start("android:Pixel_8").await.unwrap();
+    wait_state(&devices, "android:Pixel_8", DeviceState::Booted).await;
+
+    let device = devices.shutdown("android:Pixel_8").await.unwrap();
+    assert_eq!(device.state, DeviceState::Shutdown);
+    assert!(fake.called("adb", "kill"));
+    assert!(devices.emulators.crash_of("Pixel_8").is_none());
+}

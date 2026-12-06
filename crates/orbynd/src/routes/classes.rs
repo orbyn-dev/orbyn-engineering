@@ -138,6 +138,7 @@ pub const ENFORCED: &[(&str, &str)] = &[
     ("POST", "/api/devices/{id}/actions"),
     ("POST", "/api/devices/{id}/push"),
     ("POST", "/api/devices/{id}/restart"),
+    ("POST", "/api/devices/{id}/shutdown"),
     ("POST", "/api/devices/{id}/start"),
     ("PUT", "/api/devices/agent-access"),
     ("PUT", "/api/devices/agent-access/grant/paused"),
@@ -1463,6 +1464,11 @@ pub const PERSON: &[(&str, &str, &str)] = &[
         "POST",
         "/api/devices/{id}/restart",
         "shuts a local simulator down and boots it again from the person's click; person-only and never reachable through the agent path (docs/devices.md)",
+    ),
+    (
+        "POST",
+        "/api/devices/{id}/shutdown",
+        "shuts a local device down from the person's click; person-only and never reachable through the agent path (docs/devices.md)",
     ),
     (
         "POST",
