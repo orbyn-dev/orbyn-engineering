@@ -10,7 +10,7 @@ const env = process.env;
 const family = env.STANDIN_FAMILY ?? "fake";
 const log = (value) => env.STANDIN_LOG && appendFileSync(env.STANDIN_LOG, `${JSON.stringify(value)}\n`);
 const write = (frame) => process.stdout.write(`${JSON.stringify(frame)}\n`);
-const capabilities = (env.STANDIN_CAPS ?? (family === "acp" ? "steer,models" : family === "pi" ? "steer,rollback" : "steer,stopTask,background")).split(",").filter(Boolean);
+const capabilities = (env.STANDIN_CAPS ?? (family === "acp" ? "steer,models" : family === "pi" ? "steer,rollback,models" : "steer,stopTask,background")).split(",").filter(Boolean);
 
 const hello = () =>
   write({ type: "hello", protocol: Number(env.STANDIN_PROTOCOL ?? 1), host: "9.9.9", family, sdk: { name: "standin", version: "0" }, capabilities });
@@ -127,6 +127,26 @@ const acpCatalog = {
       defaultEffort: "high",
     },
     { id: "beta", name: "Beta", isDefault: false, efforts: [] },
+  ],
+};
+
+// Pi's host-wide `models` answer: provider/model ids, thinking levels as efforts, a default only on the active model.
+const piCatalog = {
+  models: [
+    {
+      id: "anthropic/claude-sonnet-4",
+      name: "Claude Sonnet 4",
+      provider: "anthropic",
+      isDefault: true,
+      efforts: [
+        { id: "low", label: "Low" },
+        { id: "medium", label: "Medium", isDefault: true },
+        { id: "high", label: "High" },
+        { id: "xhigh", label: "Extra High" },
+      ],
+      defaultEffort: "medium",
+    },
+    { id: "openrouter/plain", name: "Plain", provider: "openrouter", isDefault: false, efforts: [] },
   ],
 };
 
@@ -552,6 +572,10 @@ const handlers = {
   },
   models: (r) => {
     if (family === "acp") return acpCatalog;
+    if (family === "pi") {
+      if (env.STANDIN_PI_MODELS_FAIL) throw Object.assign(new Error("Pi get_available_models failed: Invalid model inventory"), { name: "PiRpcError", kind: "engine" });
+      return piCatalog;
+    }
     throw Object.assign(new Error("unsupported models"), { name: "UnsupportedRequest", kind: "unsupported" });
   },
   cancel: (r) => {

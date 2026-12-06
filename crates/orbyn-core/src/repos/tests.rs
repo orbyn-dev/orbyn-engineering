@@ -702,6 +702,34 @@ async fn an_unknown_untrusted_or_flagged_off_repository_is_refused_at_every_entr
         .await,
         Err(CoreError::RepoUntrusted(_))
     ));
+    assert!(matches!(
+        crate::in_repo(Some(added.id.clone()), core.ignored_files(&thread)).await,
+        Err(CoreError::RepoUntrusted(_))
+    ));
+    assert!(matches!(
+        crate::in_repo(Some("no-such".into()), core.ignored_files(&thread)).await,
+        Err(CoreError::NotFound(_))
+    ));
+    let mutate_action = orbyn_contracts::ExplorerFileAction::CreateFile {
+        path: "blocked.txt".into(),
+    };
+    assert!(matches!(
+        crate::in_repo(
+            Some(added.id.clone()),
+            core.mutate_thread_files(&thread, &mutate_action, "user")
+        )
+        .await,
+        Err(CoreError::RepoUntrusted(_))
+    ));
+    assert!(!other.join("blocked.txt").exists());
+    assert!(matches!(
+        crate::in_repo(
+            Some("no-such".into()),
+            core.mutate_thread_files(&thread, &mutate_action, "user")
+        )
+        .await,
+        Err(CoreError::NotFound(_))
+    ));
     assert!(
         core.read_file(&thread, "a.txt").await.is_ok(),
         "the primary still works"
