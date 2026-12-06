@@ -39,17 +39,21 @@ it("draws nothing and asks only once when the service has no profiles route", as
   expect(fetching).toHaveBeenCalledTimes(1);
 });
 
-it("reads No profile on a thread that has none, and lists the profiles with their settings", async () => {
+// Planned / unbuilt in ProfilePicker.tsx vs profile-picker-composer frame: Manage profiles… menu item is not drawn,
+// post-reload chip persistence and narrow-bar placement are Planned, and the edited chip reads ", edited".
+it("profile-picker-composer: reads No profile on a thread that has none, and lists the profiles with their settings", async () => {
   setProfilesApi(createProfilesMock());
   const { user, trigger } = await open();
   expect(trigger).toHaveTextContent("No profile");
   await user.click(trigger);
   const menu = await screen.findByRole("menu", { name: "Profiles" });
   expect(within(menu).getAllByRole("menuitem")).toHaveLength(6);
+  expect(within(menu).getByText("Keep the thread’s engine · Builder · Supervised · Autopilot Off")).toBeVisible();
+  expect(within(menu).getByText("Keep the thread’s engine · Builder · Auto edits · Autopilot On")).toBeVisible();
   expect(within(menu).getByText(/Choosing a profile sets the engine, model and permission mode/)).toBeVisible();
 });
 
-it("applies a profile that grants nothing directly, with no ack_grants and no confirm, then reads the thread again", async () => {
+it("profile-picker-composer: applies a profile that grants nothing directly, with no ack_grants and no confirm, marks it current, and reads the thread again", async () => {
   const mock = createProfilesMock();
   setProfilesApi(mock);
   const { user, trigger } = await open();
@@ -57,10 +61,14 @@ it("applies a profile that grants nothing directly, with no ack_grants and no co
   await waitFor(() => expect(mock.writes).toEqual(["apply:thread:t1:builtin:careful:ack="]));
   expect(refreshed).toHaveBeenCalledWith("t1");
   expect(screen.queryByRole("dialog")).toBeNull();
-  await waitFor(() => expect(screen.getByRole("button", { name: /^Profile:/ })).toHaveTextContent("Careful"));
+  const updatedTrigger = screen.getByRole("button", { name: /^Profile:/ });
+  await waitFor(() => expect(updatedTrigger).toHaveTextContent("Careful"));
+  await user.click(updatedTrigger);
+  expect(await screen.findByRole("menuitem", { name: /^Careful/ })).toHaveAttribute("aria-current", "true");
+  expect(screen.getByRole("menuitem", { name: /^Fast/ })).not.toHaveAttribute("aria-current");
 });
 
-it("asks for one confirm listing the grants of a full-access profile, and sends them acknowledged", async () => {
+it("profile-picker-composer: asks for one confirm listing the grants of a full-access profile, and sends them acknowledged", async () => {
   const mock = createProfilesMock();
   setProfilesApi(mock);
   const { user, trigger } = await open();
@@ -98,7 +106,7 @@ it("shows the confirm on a server confirm_required for a profile the page though
   expect(within(dialog).queryByText(/Autopilot Full/)).toBeNull();
 });
 
-it("disables a profile whose engine is not startable, with its reason, and never applies it", async () => {
+it("profile-picker-composer: disables a profile whose engine is not startable, with its reason, and never applies it", async () => {
   const mock = createProfilesMock();
   setProfilesApi(mock);
   const { user, trigger } = await open();
@@ -130,13 +138,13 @@ it("explains a run in progress", async () => {
   await waitFor(() => expect(onError).toHaveBeenLastCalledWith(expect.stringMatching(/can.t change during a run/)));
 });
 
-it("is off while a turn runs", async () => {
+it("profile-picker-composer: is off while a turn runs", async () => {
   setProfilesApi(createProfilesMock());
   const { trigger } = await open(vi.fn(), true);
   expect(trigger).toBeDisabled();
 });
 
-it("reads Name, edited once the thread's model differs from what the profile set", async () => {
+it("profile-picker-composer: reads Name, edited once the thread's model differs from what the profile set", async () => {
   const mock = createProfilesMock();
   setProfilesApi(mock);
   const user = userEvent.setup();
