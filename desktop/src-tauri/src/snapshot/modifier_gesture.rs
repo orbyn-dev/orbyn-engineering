@@ -342,10 +342,10 @@ mod tests {
         let inputs = [
             (Down(ShiftLeft), 0),
             (Down(ShiftRight), 5),
-            (Down(ControlLeft), 10),
+            (Down(ControlRight), 10),
             (Up(ShiftLeft), 60),
             (Up(ShiftRight), 65),
-            (Up(ControlLeft), 70),
+            (Up(ControlRight), 70),
         ];
         assert_eq!(run(gesture, &inputs), 1);
     }

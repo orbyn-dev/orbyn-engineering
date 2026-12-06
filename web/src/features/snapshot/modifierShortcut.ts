@@ -35,24 +35,16 @@ export function readModifierShortcut(value: unknown): SnapShotModifierShortcut |
   return { kind: "modifier-pair", first: low, second: high };
 }
 
-const MODIFIER_LABELS: Record<SnapShotPlatform, Record<SnapShotModifier, { label: string; aria: string }>> = {
-  macos: {
-    command: { label: "⌘", aria: "Command" },
-    control: { label: "⌃", aria: "Control" },
-    alt: { label: "⌥", aria: "Option" },
-    shift: { label: "⇧", aria: "Shift" },
-  },
-  windows: {
-    command: { label: "Win", aria: "Windows" },
-    control: { label: "Ctrl", aria: "Control" },
-    alt: { label: "Alt", aria: "Alt" },
-    shift: { label: "Shift", aria: "Shift" },
-  },
-};
+const modifierLabels = (platform: SnapShotPlatform): Record<SnapShotModifier, { label: string; aria: string }> => ({
+  command: { label: platform === "macos" ? "⌘" : "Win", aria: platform === "macos" ? "Command" : "Windows" },
+  control: { label: platform === "macos" ? "⌃" : "Ctrl", aria: "Control" },
+  alt: { label: platform === "macos" ? "⌥" : "Alt", aria: platform === "macos" ? "Option" : "Alt" },
+  shift: { label: platform === "macos" ? "⇧" : "Shift", aria: "Shift" },
+});
 
 /** The keys as the person's keyboard names them, for the row's key caps. Both Shift keys is one cap per key. */
 export function modifierShortcutKeys(shortcut: SnapShotModifierShortcut, platform: SnapShotPlatform): { label: string; aria: string }[] {
-  const names = MODIFIER_LABELS[platform];
+  const names = modifierLabels(platform);
   if (shortcut.kind === "both-shift-keys") return [{ ...names.shift, aria: "Left Shift" }, { ...names.shift, aria: "Right Shift" }];
   return [names[shortcut.first], names[shortcut.second]];
 }
