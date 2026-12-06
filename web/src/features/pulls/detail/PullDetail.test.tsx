@@ -899,4 +899,16 @@ describe("one pull request of the project's second repository", () => {
       "Merge and Review act on orbyn-planner only; the other repositories’ pull requests in this thread are not touched.",
     );
   });
+
+  it("marks viewed files with that repository's repo_id", async () => {
+    vi.mocked(pullsApi.files).mockResolvedValue([
+      { path: "auth/redirect.ts", previous_path: null, status: "modified", additions: 2, deletions: 1, patch: null, viewed: false, viewed_synced: false },
+    ]);
+    const setViewed = vi.spyOn(pullsApi, "setViewed").mockResolvedValue(undefined);
+    await open();
+    fireEvent.click(screen.getByRole("tab", { name: /^Files changed/ }));
+    await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Viewed auth/redirect.ts" }));
+    expect(setViewed).toHaveBeenCalledWith("p", 142, ["auth/redirect.ts"], true, "r2");
+  });
 });

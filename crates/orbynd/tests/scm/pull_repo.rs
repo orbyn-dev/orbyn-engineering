@@ -4,10 +4,9 @@
 use super::forges::{prompt_of, put_json};
 use super::*;
 
-/// A second repository of the project: a folder named `second-repo` (the stand-in `gh` answers its pull request
-/// #12 as "Second"), with a GitHub-shaped origin so its forge is read through `gh`. Returns its repository id.
-async fn add_second_repo(f: &Fixture, project: &str) -> String {
-    let path = f._dir.path().join("second-repo");
+/// A second repository of the project with the given folder name and `origin` remote. Returns its repository id.
+async fn add_repo(f: &Fixture, project: &str, name: &str, remote: &str) -> String {
+    let path = f._dir.path().join(name);
     std::fs::create_dir_all(&path).unwrap();
     run_git(&path, &["init", "-q", "-b", "main"]);
     run_git(&path, &["config", "user.email", "t@example.com"]);
@@ -15,10 +14,7 @@ async fn add_second_repo(f: &Fixture, project: &str) -> String {
     std::fs::write(path.join("a.txt"), "a\n").unwrap();
     run_git(&path, &["add", "."]);
     run_git(&path, &["commit", "-q", "-m", "first"]);
-    run_git(
-        &path,
-        &["remote", "add", "origin", "https://github.com/o/s.git"],
-    );
+    run_git(&path, &["remote", "add", "origin", remote]);
     let path = support::canonical(&path);
     let (status, added) = f
         .service
@@ -38,6 +34,12 @@ async fn add_second_repo(f: &Fixture, project: &str) -> String {
         .await;
     assert_eq!(status, 200, "{trusted}");
     id
+}
+
+/// A second repository of the project: a folder named `second-repo` (the stand-in `gh` answers its pull request
+/// #12 as "Second"), with a GitHub-shaped origin so its forge is read through `gh`. Returns its repository id.
+async fn add_second_repo(f: &Fixture, project: &str) -> String {
+    add_repo(f, project, "second-repo", "https://github.com/o/s.git").await
 }
 
 async fn get(f: &Fixture, path: &str) -> (u16, Value) {
@@ -384,4 +386,99 @@ async fn explorer_and_rerun_routes_scope_to_second_repo_when_repo_id_is_set() {
         )
         .await;
     assert_eq!(code, 202, "{body}");
+}
+
+#[tokio::test]
+async fn non_github_viewed_marks_are_kept_per_repository() {
+    let f = fixture_with(vec![("ORBYN_MULTI_REPO".to_owned(), "1".to_owned())]).await;
+    let glab = f._dir.path().join("bin").join("glab");
+    std::fs::write(
+        &glab,
+        r#"#!/bin/sh
+printf '%s\n' "glab $*" >> "$GH_LOG"
+printf '%s\n' '[{"new_path":"a.rs","old_path":"a.rs","diff":"@@ -1 +1 @@\n-x\n+y"},{"new_path":"b.rs","old_path":"b.rs","diff":"@@ -1 +1 @@\n-a\n+b"}]'
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(&glab, std::fs::Permissions::from_mode(0o755)).unwrap();
+    run_git(
+        &f.checkout,
+        &["remote", "set-url", "origin", "https://gitlab.com/o/r.git"],
+    );
+    let project = f.project().await;
+    let second = add_repo(&f, &project, "second-gitlab", "https://gitlab.com/o/s.git").await;
+    let files_url = format!("/api/projects/{project}/pulls/12/files");
+    let viewed_url = format!("/api/projects/{project}/pulls/12/viewed");
+
+    // Marking in the second repository stores the mark for that repository only.
+    let (code, body) = f
+        .service
+        .send(
+            &format!("{viewed_url}?repo_id={second}"),
+            json!({ "paths": ["a.rs"], "viewed": true }),
+        )
+        .await;
+    assert_eq!(code, 204, "{body}");
+
+    let (code, second_files) = get(&f, &format!("{files_url}?repo_id={second}")).await;
+    assert_eq!(code, 200, "{second_files}");
+    assert_eq!(second_files[0]["viewed"], true);
+    assert_eq!(second_files[0]["viewed_synced"], false);
+    assert_eq!(second_files[1]["viewed"], false);
+
+    // Primary (omitted repo_id and explicit project id) remains unviewed.
+    let (code, primary_files) = get(&f, &files_url).await;
+    assert_eq!(code, 200, "{primary_files}");
+    assert_eq!(primary_files[0]["viewed"], false);
+    assert_eq!(primary_files[1]["viewed"], false);
+    let (code, named_primary) = get(&f, &format!("{files_url}?repo_id={project}")).await;
+    assert_eq!(code, 200, "{named_primary}");
+    assert_eq!(named_primary[0]["viewed"], false);
+
+    // Marking in the primary repository leaves the second repository's marks untouched.
+    let (code, body) = f
+        .service
+        .send(&viewed_url, json!({ "paths": ["b.rs"], "viewed": true }))
+        .await;
+    assert_eq!(code, 204, "{body}");
+    let (_, primary_after) = get(&f, &format!("{files_url}?repo_id={project}")).await;
+    assert_eq!(primary_after[0]["viewed"], false);
+    assert_eq!(primary_after[1]["viewed"], true);
+    let (_, second_after) = get(&f, &format!("{files_url}?repo_id={second}")).await;
+    assert_eq!(second_after[0]["viewed"], true);
+    assert_eq!(second_after[1]["viewed"], false);
+
+    // Unmarking in the second repository clears only its own mark.
+    let (code, _) = f
+        .service
+        .send(
+            &format!("{viewed_url}?repo_id={second}"),
+            json!({ "paths": ["a.rs"], "viewed": false }),
+        )
+        .await;
+    assert_eq!(code, 204);
+    let (_, second_cleared) = get(&f, &format!("{files_url}?repo_id={second}")).await;
+    assert_eq!(second_cleared[0]["viewed"], false);
+    let (_, primary_kept) = get(&f, &files_url).await;
+    assert_eq!(primary_kept[1]["viewed"], true);
+
+    // Unknown repo_id is 404 on viewed, and when multi_repo is off any foreign repo_id is 404.
+    let (code, _) = f
+        .service
+        .send(
+            &format!("{viewed_url}?repo_id=no-such-repo"),
+            json!({ "paths": ["a.rs"], "viewed": true }),
+        )
+        .await;
+    assert_eq!(code, 404);
+    let single = fixture().await;
+    let single_project = single.project().await;
+    let (code, _) = single
+        .service
+        .send(
+            &format!("/api/projects/{single_project}/pulls/12/viewed?repo_id=anything"),
+            json!({ "paths": ["a.rs"], "viewed": true }),
+        )
+        .await;
+    assert_eq!(code, 404);
 }

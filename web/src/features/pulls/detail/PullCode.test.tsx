@@ -288,6 +288,25 @@ describe("reading the files", () => {
     expect(screen.getByText("auth/login.ts")).toBeInTheDocument();
     await flush();
   });
+
+  it("scopes file reads and viewed marks to the repository in PullRepoScope", async () => {
+    const read = vi
+      .mocked(pullsApi.files)
+      .mockResolvedValueOnce([file({ viewed: false })])
+      .mockResolvedValueOnce([file({ viewed: true })]);
+    const user = userEvent.setup();
+    render(
+      <PullRepoScope repoId="r2">
+        <PullCode projectId="p" number={7} onReviewed={vi.fn()} />
+      </PullRepoScope>,
+    );
+    await screen.findByText("auth/login.ts");
+    expect(read).toHaveBeenCalledWith("p", 7, expect.anything(), "r2");
+    await user.click(screen.getByRole("checkbox", { name: "Viewed auth/login.ts" }));
+    expect(pullsApi.setViewed).toHaveBeenCalledWith("p", 7, ["auth/login.ts"], true, "r2");
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Viewed 1 of 1"));
+    expect(read).toHaveBeenLastCalledWith("p", 7, expect.anything(), "r2");
+  });
 });
 
 describe("opening a file from the pull request", () => {

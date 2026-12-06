@@ -524,6 +524,10 @@ navigation coordinates.
   repositories can both watch a #12; every watch made before it moved to the thread's own project, which is its primary repository.
   Unlinking a link drops that repository's watch. The watch pass refreshes the open links of each repository of a thread and reads each
   watch in its own repository's worktree.
+- **Viewed-file marks per repository (`#2885`).** Non-GitHub (and fallback) viewed-file marks are stored by `(project, repo_id, number, path)`
+  in `pull_files_viewed` (migration 107; pre-migration marks move to the project's own repository id). `GET /api/projects/{id}/pulls/{number}/files`
+  and `POST /api/projects/{id}/pulls/{number}/viewed` scope viewed marks by `?repo_id=` (omitted or the project's own id means the primary
+  repository), so two non-GitHub repositories with the same pull request number keep independent viewed marks.
 - **`ThreadRepo.pull_request`.** The repository's open pull request with the highest number, else the latest one it has; absent when none.
 - **`FileDiff.repo_id`.** Set on a thread diff of a multi-repository thread: the repository asked for, else the primary. Absent for an
   ordinary thread.

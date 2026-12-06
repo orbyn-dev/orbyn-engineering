@@ -638,17 +638,29 @@ impl Store {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
-    pub fn viewed_files(&self, project_id: &str, number: u64) -> Result<HashSet<String>> {
+    /// Viewed-file paths kept for one repository's pull request. `repo_id` is the project's own id
+    /// for its primary repository.
+    pub fn viewed_files(
+        &self,
+        project_id: &str,
+        repo_id: &str,
+        number: u64,
+    ) -> Result<HashSet<String>> {
         let conn = self.reader();
-        let mut statement = conn
-            .prepare("SELECT path FROM pull_files_viewed WHERE project_id = ?1 AND number = ?2")?;
-        let rows = statement.query_map(params![project_id, number as i64], |row| row.get(0))?;
+        let mut statement = conn.prepare(
+            "SELECT path FROM pull_files_viewed
+             WHERE project_id = ?1 AND repo_id = ?2 AND number = ?3",
+        )?;
+        let rows = statement.query_map(params![project_id, repo_id, number as i64], |row| {
+            row.get(0)
+        })?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
     pub fn set_files_viewed(
         &self,
         project_id: &str,
+        repo_id: &str,
         number: u64,
         paths: &[String],
         viewed: bool,
@@ -656,13 +668,13 @@ impl Store {
         self.commit(|tx, _| {
             for path in paths {
                 let sql = if viewed {
-                    "INSERT OR IGNORE INTO pull_files_viewed (project_id, number, path)
-                     VALUES (?1, ?2, ?3)"
+                    "INSERT OR IGNORE INTO pull_files_viewed (project_id, repo_id, number, path)
+                     VALUES (?1, ?2, ?3, ?4)"
                 } else {
                     "DELETE FROM pull_files_viewed
-                     WHERE project_id = ?1 AND number = ?2 AND path = ?3"
+                     WHERE project_id = ?1 AND repo_id = ?2 AND number = ?3 AND path = ?4"
                 };
-                tx.execute(sql, params![project_id, number as i64, path])?;
+                tx.execute(sql, params![project_id, repo_id, number as i64, path])?;
             }
             Ok(())
         })

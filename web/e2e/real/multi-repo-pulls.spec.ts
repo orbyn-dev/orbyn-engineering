@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { openPanelTab, startProject, type PullFixture, type Service } from "./service";
 
@@ -433,4 +433,149 @@ test("the Pull requests screen filters a multi-repository project by Repository 
   await expect(page.locator(".pull-merge-hint")).toContainText(
     `Merge and Review act on ${secondName} only; the other repositories\u2019 pull requests in this thread are not touched.`,
   );
+});
+
+function installStandInGlab(binDir: string): void {
+  const script = `#!/usr/bin/env node
+const args = process.argv.slice(2);
+const second = process.cwd().includes("lab-second");
+const title = second ? "Lab second PR" : "Lab primary PR";
+const mr = {
+  iid: 7,
+  title,
+  web_url: "https://gitlab.com/o/lab/-/merge_requests/7",
+  state: "opened",
+  source_branch: second ? "feat-lab-second" : "feat-lab-primary",
+  target_branch: "main",
+  author: { username: "ada" },
+  description: "GitLab merge request",
+  sha: "abc123",
+  diff_refs: { base_sha: "def456" },
+  changes_count: "2",
+  detailed_merge_status: "mergeable",
+};
+if (args[0] === "--version") {
+  console.log("glab version 1.40.0");
+} else if (args[0] === "auth" && args[1] === "status") {
+  console.error("Logged in to gitlab.com as ada");
+} else if (args[0] === "mr" && args[1] === "list") {
+  console.log(JSON.stringify([mr]));
+} else if (args[0] === "mr" && args[1] === "view") {
+  console.log(JSON.stringify(mr));
+} else if (args[0] === "label" && args[1] === "list") {
+  console.log("[]");
+} else if (args[0] === "api") {
+  const joined = args.join(" ");
+  if (joined === "api user") {
+    console.log(JSON.stringify({ username: "ada" }));
+  } else if (joined.includes("/diffs")) {
+    console.log(JSON.stringify([
+      { new_path: "src/shared.ts", old_path: "src/shared.ts", diff: "@@ -1 +1 @@\\n-old\\n+new" },
+      { new_path: "src/other.ts", old_path: "src/other.ts", diff: "@@ -1 +1 @@\\n-a\\n+b" },
+    ]));
+  } else {
+    console.log("[]");
+  }
+} else {
+  console.log("[]");
+}
+`;
+  const target = join(binDir, process.platform === "win32" ? "glab.mjs" : "glab");
+  writeFileSync(target, script, { mode: 0o755 });
+  if (process.platform !== "win32") chmodSync(target, 0o755);
+}
+
+function makeRemoteRepo(parent: string, name: string, remote: string): string {
+  const path = join(parent, name);
+  mkdirSync(path);
+  writeFileSync(join(path, "README.md"), `# ${name}\n`);
+  git(path, "init", "-q", "-b", "main");
+  git(path, "add", ".");
+  git(path, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "First");
+  git(path, "remote", "add", "origin", remote);
+  return path;
+}
+
+test("non-GitHub pull requests keep viewed marks per repository across reloads", async ({ page }) => {
+  await page.setViewportSize(WINDOW);
+  installStandInGlab(service.binDir);
+
+  const run = dirname(service.dataDir);
+  const labPrimaryPath = makeRemoteRepo(run, "lab-primary", "https://gitlab.com/o/lab-primary.git");
+  const labSecondPath = makeRemoteRepo(run, "lab-second", "https://gitlab.com/o/lab-second.git");
+  const labProject = await service.api<{ id: string }>("POST", "/api/projects/add", { path: labPrimaryPath });
+  await service.api("POST", `/api/projects/${labProject.id}/trust`);
+  const labSecond = await service.api<RepoRow>("POST", `/api/projects/${labProject.id}/repos/add-folder`, { path: labSecondPath });
+  await service.api("POST", `/api/projects/${labProject.id}/repos/${encodeURIComponent(labSecond.id)}/trust`);
+
+  // Second repository's #7: mark src/shared.ts viewed and confirm ?repo_id= is sent and persisted across reload.
+  await page.goto(`${service.page}#/pulls/${encodeURIComponent(labProject.id)}/7?repo=${encodeURIComponent(labSecond.id)}`);
+  const secondArticle = page.getByRole("article", { name: "Lab second PR" });
+  await expect(secondArticle).toBeVisible({ timeout: 30_000 });
+  await secondArticle.getByRole("tab", { name: /^Files changed/ }).click();
+  await expect(secondArticle.getByRole("status")).toHaveText("Viewed 0 of 2");
+
+  const markSecondReq = page.waitForRequest(
+    (request) => request.method() === "POST" && new URL(request.url()).pathname === `/api/projects/${labProject.id}/pulls/7/viewed`,
+  );
+  const markSecondRes = page.waitForResponse(
+    (response) => response.request().method() === "POST" && new URL(response.url()).pathname === `/api/projects/${labProject.id}/pulls/7/viewed`,
+  );
+  await secondArticle.getByRole("checkbox", { name: "Viewed src/shared.ts" }).click();
+  const secondReq = await markSecondReq;
+  expect(new URL(secondReq.url()).searchParams.get("repo_id")).toBe(labSecond.id);
+  expect(secondReq.postDataJSON()).toEqual({ paths: ["src/shared.ts"], viewed: true });
+  expect((await markSecondRes).status()).toBe(204);
+  await expect(secondArticle.getByRole("status")).toHaveText("Viewed 1 of 2");
+
+  await page.reload();
+  const reloadedSecond = page.getByRole("article", { name: "Lab second PR" });
+  await expect(reloadedSecond).toBeVisible({ timeout: 30_000 });
+  await reloadedSecond.getByRole("tab", { name: /^Files changed/ }).click();
+  await expect(reloadedSecond.getByRole("status")).toHaveText("Viewed 1 of 2");
+  await expect(reloadedSecond.getByRole("checkbox", { name: "Viewed src/shared.ts" })).toBeChecked();
+
+  // Primary repository's #7 has no viewed marks yet; marking src/other.ts omits repo_id and leaves the second repo alone.
+  await page.goto(`${service.page}#/pulls/${encodeURIComponent(labProject.id)}/7`);
+  const primaryArticle = page.getByRole("article", { name: "Lab primary PR" });
+  await expect(primaryArticle).toBeVisible({ timeout: 30_000 });
+  await primaryArticle.getByRole("tab", { name: /^Files changed/ }).click();
+  await expect(primaryArticle.getByRole("status")).toHaveText("Viewed 0 of 2");
+  await expect(primaryArticle.getByRole("checkbox", { name: "Viewed src/shared.ts" })).not.toBeChecked();
+
+  const markPrimaryReq = page.waitForRequest(
+    (request) => request.method() === "POST" && new URL(request.url()).pathname === `/api/projects/${labProject.id}/pulls/7/viewed`,
+  );
+  const markPrimaryRes = page.waitForResponse(
+    (response) => response.request().method() === "POST" && new URL(response.url()).pathname === `/api/projects/${labProject.id}/pulls/7/viewed`,
+  );
+  await primaryArticle.getByRole("checkbox", { name: "Viewed src/other.ts" }).click();
+  const primaryReq = await markPrimaryReq;
+  expect(new URL(primaryReq.url()).searchParams.get("repo_id")).toBeNull();
+  expect(primaryReq.postDataJSON()).toEqual({ paths: ["src/other.ts"], viewed: true });
+  expect((await markPrimaryRes).status()).toBe(204);
+  await expect(primaryArticle.getByRole("status")).toHaveText("Viewed 1 of 2");
+
+  // Reopening the second repository's #7 shows only its own mark and unmarking leaves the primary's mark intact.
+  await page.goto(`${service.page}#/pulls/${encodeURIComponent(labProject.id)}/7?repo=${encodeURIComponent(labSecond.id)}`);
+  const secondAgain = page.getByRole("article", { name: "Lab second PR" });
+  await expect(secondAgain).toBeVisible({ timeout: 30_000 });
+  await secondAgain.getByRole("tab", { name: /^Files changed/ }).click();
+  await expect(secondAgain.getByRole("status")).toHaveText("Viewed 1 of 2");
+  await expect(secondAgain.getByRole("checkbox", { name: "Viewed src/shared.ts" })).toBeChecked();
+  await expect(secondAgain.getByRole("checkbox", { name: "Viewed src/other.ts" })).not.toBeChecked();
+
+  const unmarkSecondRes = page.waitForResponse(
+    (response) => response.request().method() === "POST" && new URL(response.url()).pathname === `/api/projects/${labProject.id}/pulls/7/viewed`,
+  );
+  await secondAgain.getByRole("checkbox", { name: "Viewed src/shared.ts" }).click();
+  expect((await unmarkSecondRes).status()).toBe(204);
+  await expect(secondAgain.getByRole("status")).toHaveText("Viewed 0 of 2");
+
+  await page.goto(`${service.page}#/pulls/${encodeURIComponent(labProject.id)}/7`);
+  const primaryAgain = page.getByRole("article", { name: "Lab primary PR" });
+  await expect(primaryAgain).toBeVisible({ timeout: 30_000 });
+  await primaryAgain.getByRole("tab", { name: /^Files changed/ }).click();
+  await expect(primaryAgain.getByRole("status")).toHaveText("Viewed 1 of 2");
+  await expect(primaryAgain.getByRole("checkbox", { name: "Viewed src/other.ts" })).toBeChecked();
 });
