@@ -233,6 +233,11 @@ fn worktree_id(path: &std::path::Path) -> String {
     format!("wt-{}", &sha256_hex(text.as_bytes())[..16])
 }
 
+/// The explorer worktree id of `path` after canonicalising it the same way `Target::new` does.
+pub(crate) fn worktree_id_of(path: &std::path::Path) -> String {
+    worktree_id(&plain(path))
+}
+
 fn well_formed(id: &str) -> bool {
     id.strip_prefix("wt-")
         .is_some_and(|hex| hex.len() == 16 && hex.bytes().all(|b| b.is_ascii_hexdigit()))

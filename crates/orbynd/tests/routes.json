@@ -556,6 +556,7 @@
     ["POST","/api/threads/{id}/terminals/{terminal}/answer","person"],
     ["POST","/api/threads/{id}/title","local"],
     ["POST","/api/threads/{id}/transcripts","person"],
+    ["POST","/api/threads/{id}/vcs/refresh-branch","local"],
     ["POST","/api/threads/{id}/vcs/refresh-status","local"],
     ["POST","/api/threads/{id}/vcs/refs","person"],
     ["POST","/api/threads/{id}/vcs/refs/switch","person"],
