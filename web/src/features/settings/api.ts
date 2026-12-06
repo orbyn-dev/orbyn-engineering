@@ -1,6 +1,7 @@
 // The one door this feature uses to reach the API client. Named operations and
 // hooks live here; no file in the feature calls the transport directly.
 import { request } from "../../api/client";
+import { notifyRedactionChanged, readRedactionLedger, readSecrets } from "../../api/redaction";
 import type {
   AcpRegistryEntry,
   CleanupReport,
@@ -178,28 +179,31 @@ export { inDesktopApp, onShellChange } from "../../api/shell";
 export { SseParser } from "../../api/sse";
 
 // Settings › Secrets. Every write answers with the whole view.
-export function readSecrets(signal?: AbortSignal) {
-  return request<RedactionSettings>("GET", "/api/settings/secrets", undefined, signal);
-}
+export { readRedactionLedger, readSecrets };
+
+const notify = (settings: RedactionSettings) => {
+  notifyRedactionChanged(settings);
+  return settings;
+};
 
 export function changeSecretSurfaces(change: RedactionSurfaceChange) {
-  return request<RedactionSettings>("PUT", "/api/settings/secrets/surfaces", change);
+  return request<RedactionSettings>("PUT", "/api/settings/secrets/surfaces", change).then(notify);
 }
 
 export function changeSecretFormat(id: string, enabled: boolean) {
-  return request<RedactionSettings>("PUT", `/api/settings/secrets/formats/${q(id)}`, { enabled });
+  return request<RedactionSettings>("PUT", `/api/settings/secrets/formats/${q(id)}`, { enabled }).then(notify);
 }
 
 export function changeSecretProject(id: string, redaction: boolean) {
-  return request<RedactionSettings>("PUT", `/api/settings/secrets/projects/${q(id)}`, { redaction });
+  return request<RedactionSettings>("PUT", `/api/settings/secrets/projects/${q(id)}`, { redaction }).then(notify);
 }
 
 export function saveSecretPattern(id: string | null, input: RedactionPatternInput) {
-  return request<RedactionSettings>(id ? "PUT" : "POST", id ? `/api/settings/secrets/patterns/${q(id)}` : "/api/settings/secrets/patterns", input);
+  return request<RedactionSettings>(id ? "PUT" : "POST", id ? `/api/settings/secrets/patterns/${q(id)}` : "/api/settings/secrets/patterns", input).then(notify);
 }
 
 export function deleteSecretPattern(id: string) {
-  return request<RedactionSettings>("DELETE", `/api/settings/secrets/patterns/${q(id)}`);
+  return request<RedactionSettings>("DELETE", `/api/settings/secrets/patterns/${q(id)}`).then(notify);
 }
 
 export function trySecretPattern(input: RedactionPatternTestInput, signal?: AbortSignal) {

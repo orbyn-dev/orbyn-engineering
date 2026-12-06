@@ -54,6 +54,10 @@ needs_second_engine: boolean,
  */
 failing_check?: AutopilotFailingCheck | null, 
 /**
+ * How many secret values were hidden in this row when written or masked on read. Absent when none were hidden.
+ */
+hidden_count?: number, 
+/**
  * The row as stored, cleaned.
  */
 body: JsonValue, };

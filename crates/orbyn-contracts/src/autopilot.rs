@@ -732,6 +732,10 @@ pub struct AutopilotLogRow {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub failing_check: Option<AutopilotFailingCheck>,
+    /// How many secret values were hidden in this row when written or masked on read. Absent when none were hidden.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub hidden_count: Option<u32>,
     /// The row as stored, cleaned.
     pub body: Value,
 }

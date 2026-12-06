@@ -958,3 +958,90 @@ fn the_settings_are_not_in_the_account_sync_allowlist() {
         "and it is stored"
     );
 }
+
+#[test]
+fn redaction_ledger_exposes_crew_and_settings_entries_without_raw_secrets() {
+    let dir = TempDir::new();
+    let core = core(&dir);
+    let empty = core.redaction_ledger(None, None, None).unwrap();
+    assert!(empty.crew_locked);
+    assert_eq!(empty.total, 0);
+    assert!(empty.entries.is_empty());
+    assert_eq!(empty.next_offset, None);
+
+    let project_id = project(&core, "alpha");
+    core.change_redaction_project(ACTOR, &project_id, false)
+        .unwrap();
+
+    let task_id = format!("sha256:{}", "a".repeat(64));
+    core.store
+        .reader()
+        .execute(
+            "INSERT INTO crew_tasks (id, crew_id, run_id, created_at, updated_at)
+             VALUES (?1, 'crew-1', 'run-1', '2026-11-07T14:00:00Z', '2026-11-07T14:00:00Z')",
+            [&task_id],
+        )
+        .unwrap();
+    core.store
+        .add_crew_run(&task_id, "thread-lead-1", "worker-1")
+        .unwrap();
+
+    let raw_secret = sample("api_key");
+    let redacted_target = redact(&format!("npm run deploy {raw_secret}"));
+    core.store
+        .add_crew_autopilot_event(
+            &task_id,
+            "crew-1",
+            "denied",
+            &json!({
+                "rule": "N2",
+                "action": { "kind": "command", "target": redacted_target },
+            }),
+        )
+        .unwrap();
+
+    let full = core.redaction_ledger(None, None, None).unwrap();
+    assert!(full.crew_locked);
+    assert_eq!(full.total, 2);
+    assert_eq!(full.entries.len(), 2);
+    let serialized = serde_json::to_string(&full).unwrap();
+    assert!(!serialized.contains(&raw_secret), "{serialized}");
+
+    let crew_entry = full
+        .entries
+        .iter()
+        .find(|entry| entry.source == "crew")
+        .unwrap();
+    assert_eq!(crew_entry.hidden_count, 1);
+    assert_eq!(crew_entry.category.as_deref(), Some("N2"));
+    assert_eq!(crew_entry.thread_id.as_deref(), Some("thread-lead-1"));
+    assert_eq!(crew_entry.task_id.as_deref(), Some(task_id.as_str()));
+    assert!(crew_entry.summary.contains("••••••••"));
+
+    let settings_entry = full
+        .entries
+        .iter()
+        .find(|entry| entry.source == "settings")
+        .unwrap();
+    assert_eq!(settings_entry.hidden_count, 0);
+    assert_eq!(
+        settings_entry.category.as_deref(),
+        Some("redaction.project")
+    );
+    assert!(settings_entry.summary.contains("alpha"));
+
+    let by_thread = core
+        .redaction_ledger(Some("thread-lead-1"), None, None)
+        .unwrap();
+    assert_eq!(by_thread.total, 1);
+    assert_eq!(by_thread.entries[0].id, crew_entry.id);
+
+    let other_thread = core
+        .redaction_ledger(Some("thread-other"), None, None)
+        .unwrap();
+    assert_eq!(other_thread.total, 0);
+    assert!(other_thread.entries.is_empty());
+
+    assert!(core.redaction_ledger(None, Some(0), None).is_err());
+    assert!(core.redaction_ledger(Some("../bad"), None, None).is_err());
+}

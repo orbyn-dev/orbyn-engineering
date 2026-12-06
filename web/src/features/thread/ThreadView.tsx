@@ -55,6 +55,7 @@ import { Transcript } from "./Transcript";
 import { EarlierMessages } from "./earlier/EarlierMessages";
 import { FavoriteEditorShortcut } from "./OpenInEditor";
 import { ProjectActionShortcuts } from "./ProjectActionShortcuts";
+import { RedactionOffChip } from "./RedactionOffChip";
 import { ThreadEngineMarks } from "./ThreadEngineMarks";
 
 export function TopBar({
@@ -100,6 +101,7 @@ export function TopBar({
               {branch}
             </span>
           ) : null}
+          <RedactionOffChip projectId={thread.project_id} />
           <ThreadEngineMarks thread={thread} />
           {project ? (
             <span className="page-sub-item" title={project.path}>
