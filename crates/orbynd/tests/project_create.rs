@@ -2,19 +2,43 @@
 mod support;
 use serde_json::{Value, json};
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Output};
 use support::{Options, Service, TempDir};
 
-fn git(root: &Path, home: &Path, args: &[&str]) -> String {
-    let output = Command::new("git")
+fn git_output(root: &Path, home: &Path, args: &[&str]) -> Output {
+    Command::new("git")
         .args(args)
         .current_dir(root)
         .env("HOME", home)
         .env("GIT_CONFIG_GLOBAL", home.join("git-config"))
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .output()
-        .unwrap();
+        .unwrap()
+}
+
+fn git(root: &Path, home: &Path, args: &[&str]) -> String {
+    let output = git_output(root, home, args);
+    assert!(
+        output.status.success(),
+        "git {args:?} failed ({}): {}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr)
+    );
     String::from_utf8_lossy(&output.stdout).trim().to_owned()
+}
+
+fn has_head(root: &Path, home: &Path) -> bool {
+    let output = git_output(root, home, &["rev-parse", "--verify", "-q", "HEAD"]);
+    if output.status.success() {
+        return true;
+    }
+    assert!(
+        output.status.code() == Some(1) && output.stderr.is_empty(),
+        "git rev-parse --verify -q HEAD failed ({}): {}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr)
+    );
+    false
 }
 
 /// A service whose Git has the identity a first commit needs, or none at all.
@@ -83,7 +107,7 @@ async fn a_project_without_a_readme_is_an_empty_repository_with_no_commit() {
     assert!(path.join(".git").exists());
     assert!(!path.join("README.md").exists());
     assert_eq!(git(path, &home, &["branch", "--show-current"]), "main");
-    assert_eq!(git(path, &home, &["rev-parse", "--verify", "-q", "HEAD"]), "");
+    assert!(!has_head(path, &home));
     assert!(listed(&service, project["id"].as_str().unwrap()).await);
     service.stop().await;
 }
@@ -98,7 +122,7 @@ async fn a_failed_first_commit_is_not_returned_and_the_project_and_readme_stand(
     assert_eq!(status, 201, "{project}");
     let path = Path::new(project["path"].as_str().unwrap());
     assert_eq!(std::fs::read_to_string(path.join("README.md")).unwrap(), "# noident\n");
-    assert_eq!(git(path, &home, &["rev-parse", "--verify", "-q", "HEAD"]), "");
+    assert!(!has_head(path, &home));
     assert!(project.get("commit_error").is_none() && project.get("commitError").is_none());
     assert!(listed(&service, project["id"].as_str().unwrap()).await);
     service.stop().await;
