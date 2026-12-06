@@ -46,7 +46,9 @@ impl Key {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum Gesture {
-    BothShiftKeys,
+    // Struct variant rather than unit variant: serde's internally tagged enum ignores unknown
+    // fields on unit variants even when `deny_unknown_fields` is set.
+    BothShiftKeys {},
     ModifierPair { first: Modifier, second: Modifier },
 }
 
@@ -56,7 +58,7 @@ impl Gesture {
     /// A pair of two different modifiers, in one fixed order so `{a, b}` and `{b, a}` are the same gesture.
     pub fn normalized(self) -> Result<Self, &'static str> {
         match self {
-            Gesture::BothShiftKeys => Ok(self),
+            Gesture::BothShiftKeys {} => Ok(self),
             Gesture::ModifierPair { first, second } if first == second => Err(SAME_MODIFIER),
             Gesture::ModifierPair { first, second } => Ok(Gesture::ModifierPair {
                 first: first.min(second),
@@ -68,7 +70,7 @@ impl Gesture {
     /// The gesture as the person reads it, for a message such as "Another app uses ...".
     pub fn text(self) -> String {
         match self {
-            Gesture::BothShiftKeys => "Both Shift keys".to_owned(),
+            Gesture::BothShiftKeys {} => "Both Shift keys".to_owned(),
             Gesture::ModifierPair { first, second } => {
                 let (a, b) = (first.min(second), first.max(second));
                 format!("{}+{}", modifier_name(a), modifier_name(b))
@@ -78,7 +80,7 @@ impl Gesture {
 
     fn matches(self, held: &[Key]) -> bool {
         match self {
-            Gesture::BothShiftKeys => {
+            Gesture::BothShiftKeys {} => {
                 held.len() == 2 && held.contains(&Key::ShiftLeft) && held.contains(&Key::ShiftRight)
             }
             Gesture::ModifierPair { first, second } => {
@@ -197,8 +199,8 @@ mod tests {
             (Up(ShiftLeft), 120),
             (Up(ShiftRight), 140),
         ];
-        assert_eq!(run(Gesture::BothShiftKeys, &inputs), 1);
-        let mut detector = Detector::new(Gesture::BothShiftKeys).unwrap();
+        assert_eq!(run(Gesture::BothShiftKeys {}, &inputs), 1);
+        let mut detector = Detector::new(Gesture::BothShiftKeys {}).unwrap();
         assert!(!detector.feed(Down(ShiftLeft), 0));
         assert!(!detector.feed(Down(ShiftRight), 10));
         assert!(
@@ -211,14 +213,14 @@ mod tests {
     fn one_shift_key_is_never_the_gesture() {
         assert_eq!(
             run(
-                Gesture::BothShiftKeys,
+                Gesture::BothShiftKeys {},
                 &[(Down(ShiftLeft), 0), (Up(ShiftLeft), 50)]
             ),
             0
         );
         assert_eq!(
             run(
-                Gesture::BothShiftKeys,
+                Gesture::BothShiftKeys {},
                 &[
                     (Down(ShiftLeft), 0),
                     (Down(ShiftLeft), 30),
@@ -238,7 +240,7 @@ mod tests {
             (Up(ShiftLeft), 60),
             (Up(ShiftRight), 70),
         ];
-        assert_eq!(run(Gesture::BothShiftKeys, &typed), 0);
+        assert_eq!(run(Gesture::BothShiftKeys {}, &typed), 0);
         let again = [
             (Down(ShiftLeft), 0),
             (Other, 5),
@@ -249,7 +251,7 @@ mod tests {
             (Up(ShiftLeft), 160),
         ];
         assert_eq!(
-            run(Gesture::BothShiftKeys, &again),
+            run(Gesture::BothShiftKeys {}, &again),
             1,
             "the next clean tap still works"
         );
@@ -262,20 +264,20 @@ mod tests {
             (Down(ShiftRight), 100),
             (Up(ShiftRight), MAX_HOLD_MS + 1),
         ];
-        assert_eq!(run(Gesture::BothShiftKeys, &slow), 0);
+        assert_eq!(run(Gesture::BothShiftKeys {}, &slow), 0);
         let on_time = [
             (Down(ShiftLeft), 0),
             (Down(ShiftRight), 100),
             (Up(ShiftRight), MAX_HOLD_MS),
         ];
-        assert_eq!(run(Gesture::BothShiftKeys, &on_time), 1);
+        assert_eq!(run(Gesture::BothShiftKeys {}, &on_time), 1);
         let third = [
             (Down(ShiftLeft), 0),
             (Down(CommandLeft), 5),
             (Down(ShiftRight), 10),
             (Up(ShiftRight), 40),
         ];
-        assert_eq!(run(Gesture::BothShiftKeys, &third), 0);
+        assert_eq!(run(Gesture::BothShiftKeys {}, &third), 0);
     }
 
     #[test]
@@ -352,7 +354,7 @@ mod tests {
 
     #[test]
     fn reset_forgets_what_is_held() {
-        let mut detector = Detector::new(Gesture::BothShiftKeys).unwrap();
+        let mut detector = Detector::new(Gesture::BothShiftKeys {}).unwrap();
         detector.feed(Down(ShiftLeft), 0);
         detector.feed(Down(ShiftRight), 5);
         detector.reset();
@@ -366,7 +368,7 @@ mod tests {
             pair(Modifier::Shift, Modifier::Command).normalized(),
             pair(Modifier::Command, Modifier::Shift).normalized()
         );
-        assert_eq!(Gesture::BothShiftKeys.text(), "Both Shift keys");
+        assert_eq!(Gesture::BothShiftKeys {}.text(), "Both Shift keys");
         assert_eq!(
             pair(Modifier::Shift, Modifier::Control).text(),
             "Ctrl+Shift"
@@ -376,7 +378,11 @@ mod tests {
     #[test]
     fn the_wire_shape_is_the_contract_and_refuses_the_rest() {
         let both: Gesture = serde_json::from_str(r#"{"kind":"both-shift-keys"}"#).unwrap();
-        assert_eq!(both, Gesture::BothShiftKeys);
+        assert_eq!(both, Gesture::BothShiftKeys {});
+        assert_eq!(
+            serde_json::to_string(&both).unwrap(),
+            r#"{"kind":"both-shift-keys"}"#
+        );
         let pair_json = r#"{"kind":"modifier-pair","first":"command","second":"alt"}"#;
         let parsed: Gesture = serde_json::from_str(pair_json).unwrap();
         assert_eq!(parsed, pair(Modifier::Command, Modifier::Alt));
