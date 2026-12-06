@@ -226,6 +226,8 @@ function apiCall() {
     }
     // The Issues client's own reaction queries: the issue's node id, then one add or remove of a reaction on it. The
     // fixture keeps `reactionGroups` as gh prints them (content and the count of people), which the next view reads.
+    // The issue timeline the detail's Activity reads: the fixture holds the state-change nodes (`timelineNodes`) as GitHub prints them.
+    if (query.includes("OrbynIssueActivity")) return out({ data: { repository: { issue: { timelineItems: { nodes: issue(field("number")).timelineNodes ?? [] } } } } });
     if (query.includes("OrbynIssueNode")) return out({ data: { repository: { issue: { id: `I_${issue(field("number")).number}` } } } });
     if (query.includes("OrbynAddReaction") || query.includes("OrbynRemoveReaction")) {
       const entry = issue(String(field("subject")).replace("I_", ""));
