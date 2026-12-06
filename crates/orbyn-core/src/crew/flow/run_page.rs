@@ -203,6 +203,19 @@ impl Core {
         let (plan, plan_cut) = self.run_page_plan(&facts.task.id, &scrub)?;
         truncated |= plan_cut;
 
+        let mut added_checks = Vec::new();
+        if finished {
+            let saved_rows = self.store.crew_task_checks(&facts.task.id)?;
+            truncated |= saved_rows.len() > CHECKS_MAX;
+            for row in saved_rows.into_iter().take(CHECKS_MAX) {
+                if let Some(formatted) =
+                    crate::crew::task_checks::format_added_check(&row, &scrub, &mut truncated)
+                {
+                    added_checks.push(formatted);
+                }
+            }
+        }
+
         Ok(wire::FlowRunPage {
             task: facts.task.id.clone(),
             crew: facts.task.crew_id.clone(),
@@ -214,6 +227,7 @@ impl Core {
             commit,
             pull,
             plan,
+            added_checks,
             truncated,
         })
     }

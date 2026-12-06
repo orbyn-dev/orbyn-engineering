@@ -3,6 +3,8 @@
 // nothing is written to a route. Every piece of text is untrusted (a task name, a brief, a check's command, a finding's
 // claim): it is cleaned (control characters, key-shaped words and machine paths hidden, length capped) and then escaped for
 // the format it goes into.
+import type { CheckKind } from "../../../generated/CheckKind";
+import type { FlowRunAddedCheck } from "../../../generated/FlowRunAddedCheck";
 import type { FlowRunCheck } from "../../../generated/FlowRunCheck";
 import type { FlowRunPage } from "../../../generated/FlowRunPage";
 import type { FlowRunProof } from "../../../generated/FlowRunProof";
@@ -10,7 +12,10 @@ import type { FlowTaskArtifacts } from "../../../generated/FlowTaskArtifacts";
 import type { FlowTaskDetail } from "../../../generated/FlowTaskDetail";
 import { cellOf, decidedBy, plain } from "../flow/live/model";
 import { checkWord, findingStatusWord } from "../map/model";
+import { cleanText, escapeHtml, escapeMd, fileNameOf, utc } from "./sanitize";
 import { pageEvidence } from "./pageEvidence";
+
+export { cleanText, fileNameOf, utc };
 
 /** What a check whose command or proves line the service withheld says until the task is final. */
 export const WITHHELD = "Withheld until the run finishes.";
@@ -28,53 +33,6 @@ const PLAN_CAP = 30;
 const LIST_CAP = 50;
 /** The longest PR comment. The forge's own limit is far above it. */
 export const RUN_COMMENT_CAP = 4000;
-
-/** Control, zero-width, line-separator and bidi-override characters: each becomes a space. */
-const isInvisible = (code: number): boolean =>
-  code <= 0x1f || (code >= 0x7f && code <= 0x9f) || (code >= 0x200b && code <= 0x200f) || code === 0x2028 || code === 0x2029
-  || (code >= 0x202a && code <= 0x202e) || (code >= 0x2066 && code <= 0x2069) || code === 0xfeff;
-const plainChars = (text: string): string => Array.from(text, (char) => (isInvisible(char.codePointAt(0)!) ? " " : char)).join("");
-const KNOWN_KEY = /(?:\b(?:sk|pk|rk)-[A-Za-z0-9_-]{16,}|\bgh[pousr]_[A-Za-z0-9]{20,}|\bgithub_pat_\w{20,}|\bxox[abprs]-[\w-]{10,}|\bAKIA[0-9A-Z]{16}\b|\bAIza[\w-]{30,}|\beyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]{5,})/;
-const KEY_PAIR = /^([\w.-]*(?:key|token|secret|passw(?:or)?d|pwd|credential|authorization)[\w.-]*)[=:](.+)$/i;
-const MACHINE_PATH = /^(?:~|file:|[A-Za-z]:[\\/]|\\\\)|\/(?:Users|home|private|var|tmp|root|opt|mnt)\/|^\/[^/\s]+\/\S*/;
-
-const HIDDEN = "[hidden]";
-const PATH_HIDDEN = "[path hidden]";
-
-function hideWord(word: string): string {
-  const pair = KEY_PAIR.exec(word);
-  if (pair) return `${pair[1]}=${HIDDEN}`;
-  if (KNOWN_KEY.test(word)) return HIDDEN;
-  if (MACHINE_PATH.test(word)) return PATH_HIDDEN;
-  if (word.length >= 32 && /^[A-Za-z0-9+/_=-]+$/.test(word) && /\d/.test(word) && /[A-Za-z]/.test(word) && !/^[0-9a-f]+$/i.test(word) && !word.includes("/")) return HIDDEN;
-  return word;
-}
-
-/** Text as the page may show it: one line, no control characters, no key-shaped word, no path on this machine, at most `cap` long. */
-export function cleanText(text: string, cap: number): string {
-  const one = plainChars(text).replace(/\bBearer\s+\S+/gi, `Bearer ${HIDDEN}`).replace(/\s+/g, " ").trim();
-  const out = one.split(" ").map(hideWord).join(" ");
-  return out.length > cap ? `${out.slice(0, Math.max(0, cap - 1)).trimEnd()}…` : out;
-}
-
-const escapeHtml = (text: string): string =>
-  text.replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]!);
-
-/** Markdown text that renders as itself: no link, mention, issue reference, HTML, emphasis or math can start in it. */
-function escapeMd(text: string): string {
-  return text
-    .replace(/:\/\//g, ":\u200b//")
-    .replace(/www\./gi, "www\u200b.")
-    .replace(/#(?=\d)/g, "#\u200b")
-    .replace(/@/g, "@\u200b")
-    .replace(/[\\`*_{}[\]()<>#+!|~&$"'-]/g, "\\$&");
-}
-
-/** A file name from sanitized text: lower-case words joined by "-", never a path, at most 60 characters. */
-export function fileNameOf(title: string): string {
-  const slug = title.normalize("NFKD").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40).replace(/-+$/g, "");
-  return `${slug === "" ? "crew" : slug}-run.html`;
-}
 
 const STATES: Record<string, { word: string; tone: "ok" | "fail" | "run" | "stop" }> = {
   passed: { word: "Passed", tone: "ok" },
@@ -113,6 +71,15 @@ export interface RunPageCheck {
   withheld: boolean;
   /** What a page check observed, as plain lines; empty for every other check and for a run stored before the detail existed. */
   evidence: string[];
+}
+
+export interface RunPageAddedCheck {
+  id: string;
+  kind: CheckKind;
+  proves: string;
+  doesNotProve: string | null;
+  label: string;
+  createdAt: string;
 }
 
 /** The checks a person ran on a head of the pull request (frame `runpage-stale`), as the run read stored them under that head. */
@@ -166,6 +133,7 @@ export interface RunPageModel {
   title: string;
   stateWord: string;
   tone: "ok" | "fail" | "run" | "stop";
+  finished: boolean;
   crew: string;
   round: number;
   madeAt: string;
@@ -186,6 +154,8 @@ export interface RunPageModel {
   prompt: RunPagePrompt | null;
   /** The checks the run read carries; null when there is no run read, so the page keeps its count-only Planned mark. */
   checkList: RunPageCheck[] | null;
+  /** Persistent check definitions saved by a person from this closed task's report (`Saved · not run`). */
+  addedChecks: RunPageAddedCheck[];
   /** What no check covered; null when there is no run read. */
   notVerified: string[] | null;
   commit: string | null;
@@ -201,11 +171,6 @@ export interface RunPageModel {
   /** The sections this page cannot fill, named so the page never implies them. */
   planned: string[];
 }
-
-export const utc = (iso: string): string => {
-  const at = new Date(iso);
-  return Number.isNaN(at.getTime()) ? cleanText(iso, 40) : `${at.toISOString().slice(0, 16).replace("T", " ")} UTC`;
-};
 
 const textOrNull = (text: string | null | undefined, cap: number): string | null => {
   const cleaned = cleanText(typeof text === "string" ? text : "", cap);
@@ -317,13 +282,36 @@ export function proofOf(proof: FlowRunProof | null | undefined, finished: boolea
   };
 }
 
+const isFinalState = (state: string): boolean => state === "passed" || state === "stopped" || state === "cancelled";
+
+function addedCheckOf(check: FlowRunAddedCheck): RunPageAddedCheck | null {
+  const id = cleanText(check.id ?? "", CAP.short);
+  const label = cleanText(check.label ?? "", CAP.check);
+  const proves = cleanText(check.proves ?? "", CAP.check);
+  if (id === "" || label === "" || proves === "") return null;
+  return {
+    id,
+    kind: check.kind,
+    proves,
+    doesNotProve: textOrNull(check.does_not_prove, CAP.check),
+    label,
+    createdAt: cleanText(check.created_at ?? "", CAP.short),
+  };
+}
+
 /** What the page and the comment say, from one Flow task read and, when the service answers them, the run and artifacts reads. */
 export function runPageModel(detail: FlowTaskDetail, now: string, run?: FlowRunPage, artifacts?: FlowTaskArtifacts): RunPageModel {
   const { row } = detail;
   const state = STATES[row.state] ?? { word: "In progress", tone: "run" as const };
+  const finished = run ? run.finished === true : isFinalState(row.state);
   const checks = cellOf(row, "checks");
   const confirmed = detail.findings.filter((one) => one.check === "confirmed").length;
   const runChecks = run ? brokeFirst(run.checks.slice(0, LIST_CAP).map((check) => checkOf(check, run.finished))) : null;
+  const rawAddedChecks = run && run.finished === true && Array.isArray(run.added_checks) ? run.added_checks : [];
+  const addedChecks = rawAddedChecks
+    .slice(0, LIST_CAP)
+    .map(addedCheckOf)
+    .filter((one): one is RunPageAddedCheck => one !== null);
   const promptText = run?.prompt ? cleanText(run.prompt.text ?? "", CAP.prompt) : "";
   const pull = run?.pull
     ? {
@@ -339,6 +327,7 @@ export function runPageModel(detail: FlowTaskDetail, now: string, run?: FlowRunP
     title: cleanText(row.name || "Untitled task", CAP.title),
     stateWord: state.word,
     tone: state.tone,
+    finished,
     crew: cleanText(detail.crew, CAP.short),
     round: row.round,
     madeAt: utc(row.updated_at),
@@ -367,13 +356,14 @@ export function runPageModel(detail: FlowTaskDetail, now: string, run?: FlowRunP
       ? { text: promptText, hidden: run.prompt.hidden === true, truncated: run.prompt.truncated === true, note: promptNote(run.prompt.hidden === true, run.prompt.truncated === true) }
       : null,
     checkList: runChecks,
+    addedChecks,
     notVerified: run ? run.not_verified.slice(0, LIST_CAP).map((line) => cleanText(line, CAP.line)).filter((line) => line !== "") : null,
     commit: textOrNull(run?.commit, CAP.commit),
     pull,
     plan: run ? planOf(run) : null,
     diff: diffOf(artifacts),
     diffAbsent: textOrNull(artifacts?.diff_absent, 40),
-    runTruncated: run ? run.truncated === true || run.checks.length > LIST_CAP || run.not_verified.length > LIST_CAP : false,
+    runTruncated: run ? run.truncated === true || run.checks.length > LIST_CAP || run.not_verified.length > LIST_CAP || rawAddedChecks.length > LIST_CAP : false,
     planned: run
       ? (pull?.head || pull?.url ? [] : ["Pull request URL and head (stale proof)"])
       : ["Prompt and plan", "Check commands, exit codes and durations", "What was not verified"],
@@ -443,9 +433,12 @@ export function runPageHtml(model: RunPageModel, include: Include = INCLUDE_ALL)
     const facts = [one.exitCode != null ? `exit ${one.exitCode}` : null, one.duration].filter((part): part is string => part != null).map(e).join(" · ");
     return li(`<strong>${e(one.outcome)}</strong> <code>${e(one.command)}</code>${facts === "" ? "" : `<br><span class="mute">${facts}</span>`}<br><span class="mute">Proves: ${e(one.proves)}</span>${one.evidence.map((line) => `<br><span class="mute">${e(line)}</span>`).join("")}${one.commit ? `<br><span class="mute">commit ${e(one.commit)}</span>` : ""}`);
   };
+  const addedCheckItem = (one: RunPageAddedCheck): string =>
+    li(`<span class="chip">Saved · not run</span> <span class="mute">${e(one.kind)}</span> <code>${e(one.label)}</code><br><span class="mute">Proves: ${e(one.proves)}</span>${one.doesNotProve ? `<br><span class="mute">Does not prove: ${e(one.doesNotProve)}</span>` : ""}`);
+  const addedChecksHtml = model.addedChecks.length > 0 ? `<ul>${model.addedChecks.map(addedCheckItem).join("")}</ul>` : "";
   const checks = !include.checks ? "" : model.checkList
-    ? `<h2>Checks</h2><p>${summary}</p>${model.checkList.length === 0 ? `<p class="mute">No checks were recorded for this run.</p>` : `<ul>${model.checkList.map(checkItem).join("")}</ul>`}${model.runTruncated ? `<p class="mute">A list of this run was cut at its cap.</p>` : ""}`
-    : `<h2>Checks</h2><p>${summary} <span class="mute">Counts only; the commands are Planned.</span></p>`;
+    ? `<h2>Checks</h2><p>${summary}</p>${model.checkList.length === 0 ? `<p class="mute">No checks were recorded for this run.</p>` : `<ul>${model.checkList.map(checkItem).join("")}</ul>`}${addedChecksHtml}${model.runTruncated ? `<p class="mute">A list of this run was cut at its cap.</p>` : ""}`
+    : `<h2>Checks</h2><p>${summary} <span class="mute">Counts only; the commands are Planned.</span></p>${addedChecksHtml}`;
   const diffItem = (one: RunPageDiffFile): string =>
     li(`<code>${e(one.path)}</code> <span class="chip">${e(one.status)}</span> <span class="mute">+${one.added} −${one.removed}</span>`);
   const diffOmitted = hasDiff(model.diff) ? Math.max(0, model.diff.filesTotal - model.diff.files.length) : 0;
@@ -506,6 +499,9 @@ export function runPageMarkdown(model: RunPageModel, pull: number | null, savedO
       for (const one of model.checkList ?? []) {
         const facts = [one.outcome, one.exitCode != null ? `exit ${one.exitCode}` : null, one.duration].filter((part): part is string => part != null).map(m).join(" · ");
         runHead.push(`- ${facts}: ${m(one.command)}${one.proves ? ` — Proves: ${m(one.proves)}` : ""}${one.commit ? ` (commit ${m(one.commit)})` : ""}`);
+      }
+      for (const one of model.addedChecks) {
+        runHead.push(`- Saved · not run (${m(one.kind)}): ${m(one.label)} — Proves: ${m(one.proves)}`);
       }
       if (!model.checkList || model.checkList.length === 0) runHead.push("- No checks were recorded for this run.");
     }

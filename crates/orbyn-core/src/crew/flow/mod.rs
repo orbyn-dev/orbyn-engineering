@@ -31,7 +31,7 @@ mod messages;
 mod review_controls;
 mod run_page;
 mod run_verify;
-pub(super) mod scrub;
+pub(in crate::crew) mod scrub;
 
 use std::collections::BTreeMap;
 

@@ -45,7 +45,7 @@ impl Scrub {
 
     /// `of_crew`, plus what a Run page's checks must still withhold: the keys and repros of every task of the crew that is
     /// not final, except this page's own task. A finished task names its own checks; a running sibling's key stays secret.
-    pub(super) fn of_run(
+    pub(in crate::crew) fn of_run(
         core: &Core,
         person: &Arc<Redactor>,
         crew_id: &str,
@@ -84,7 +84,7 @@ impl Scrub {
     /// The text is redacted and the person's patterns still run. It is the one place Crew names a finished task's own key
     /// text, so it withholds every key and repro of a task that has not ended ([`Scrub::of_run`]); a text that still holds
     /// one is replaced, never shown. Nothing here reaches a worker before the task is final, and the page is a Local read.
-    pub(super) fn check_text(&self, text: &str, max: usize) -> (String, bool) {
+    pub(in crate::crew) fn check_text(&self, text: &str, max: usize) -> (String, bool) {
         let safe = withhold(&redact(text), &self.check_needles);
         let labelled = self.person.labelled(safe.trim());
         let truncated = labelled.chars().count() > max;

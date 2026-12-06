@@ -385,6 +385,7 @@
     ["POST","/api/crew/skill-proposals/{id}/dismiss","person"],
     ["POST","/api/crew/tasks","person"],
     ["POST","/api/crew/tasks/{id}/cancel","person"],
+    ["POST","/api/crew/tasks/{id}/checks","person"],
     ["POST","/api/crew/tasks/{id}/checks/{check}/decide","person"],
     ["POST","/api/crew/tasks/{id}/merge","person"],
     ["POST","/api/crew/tasks/{id}/prove-head","person"],

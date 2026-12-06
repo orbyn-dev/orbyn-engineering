@@ -429,6 +429,7 @@ fn a_database_without_crew_tables_gets_them_in_30_to_39() {
             "crew_eval_samples",
             "crew_evidence",
             "crew_facts",
+            "crew_finding_dismissals",
             "crew_finding_repros",
             "crew_findings",
             "crew_fixes",
@@ -462,6 +463,7 @@ fn a_database_without_crew_tables_gets_them_in_30_to_39() {
             "crew_runs",
             "crew_skill_proposals",
             "crew_solo_merges",
+            "crew_task_checks",
             "crew_tasks",
             "crew_watch_changes",
             "crew_watch_state"

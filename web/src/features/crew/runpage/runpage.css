@@ -82,6 +82,16 @@
 .rp-verify-bad { font-size: 12px; color: var(--color-danger); }
 .rp-other-device { border-color: var(--color-border); color: var(--color-muted); }
 
+/* Add check confirmation dialog (`orbyn-designs#894`). */
+.rp-add-check-form { display: flex; flex-direction: column; gap: 10px; }
+.rp-add-check-form .field { display: flex; flex-direction: column; gap: 4px; }
+.rp-add-check-form input[type="text"],
+.rp-add-check-form input[type="number"],
+.rp-add-check-form select { width: 100%; box-sizing: border-box; font: inherit; color: var(--color-text); background: var(--color-surface); border: 1px solid var(--color-border); border-radius: 6px; padding: 6px 8px; }
+.rp-add-check-inline { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--color-text); }
+.rp-add-check-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+@media (max-width: 480px) { .rp-add-check-row { grid-template-columns: 1fr; } }
+
 /* Crew Designs, `orbyn-designs#892` (`proof-pr`): Proof from Crew summary card on the PR Summary tab. */
 .rp-pr-card { display: flex; flex-direction: column; gap: 10px; min-width: 0; overflow-wrap: anywhere; border: 1px solid var(--color-border); }
 .rp-pr-card-bad { border-color: var(--color-dangerBorder); background: var(--color-dangerSoft); }

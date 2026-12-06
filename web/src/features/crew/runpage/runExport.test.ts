@@ -539,4 +539,48 @@ describe("the diff in the saved page and the PR comment", () => {
 
     expect(sizesOf(withDiff, DEFAULT_CHOICES).diff).toBeGreaterThan(0);
   });
+
+  it("withholds added_checks until finished and cleans hostile text when finished", () => {
+    const running = runPageModel(
+      taskDetail(),
+      NOW,
+      runningRunPage({
+        added_checks: [
+          {
+            id: "chk-1",
+            kind: "command",
+            proves: "Should stay withheld while running",
+            does_not_prove: null,
+            label: "npm test",
+            created_at: NOW,
+          },
+        ],
+      }),
+    );
+    expect(running.addedChecks).toEqual([]);
+
+    const finished = runPageModel(
+      taskDetail(),
+      NOW,
+      runPage({
+        added_checks: [
+          {
+            id: "chk-1",
+            kind: "test",
+            proves: `Covers ${HOSTILE}`,
+            does_not_prove: null,
+            label: "pnpm test redirect",
+            created_at: NOW,
+          },
+        ],
+      }),
+    );
+    expect(finished.addedChecks).toHaveLength(1);
+    expect(finished.addedChecks[0]!.label).toBe("pnpm test redirect");
+    const html = runPageHtml(finished);
+    expect(html).toContain("Saved · not run");
+    expect(html).not.toMatch(/<script|<img/i);
+    const md = runPageMarkdown(finished, 142);
+    expect(md).toContain("Saved · not run");
+  });
 });

@@ -265,6 +265,11 @@ pub const GUARDS: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/crew/tasks/{id}/checks",
+        "core crew_add_task_check: the person saves a new persistent check definition from a closed task's report after a single confirmation dialog; Preview only, task must be final (409 task_busy if active), validates kind, proves, optional does_not_prove and typed params, refuses secrets, screens any command with N1-N10 and the blast-radius guard, enforces at most 50 saved checks per task, writes crew.task.add_check audit row and crew_task_checks row in one transaction; never modifies crew_answer_keys, crew_evidence or crew_gates and never re-runs checks or starts a worker; no agent tool reaches it; local only",
+    ),
+    (
+        "POST",
         "/api/crew/tasks/{id}/checks/{check}/decide",
         "core crew_decide_manual_check: the person's answer to a `manual` check of a task that waits for it; the task must be needs_person and the id must be a manual check of its key that is still waiting, else invalid; the audit row first, then the check's row from awaiting to passed or failed (a repeat writes nothing, the opposite is refused), then the person's own checks-stage Gate; when no check of the task waits any more it goes back to verifying and the key runs again in its own checkout, so a pass ends the task and a denial is the worker's reason through the ordinary loop guard; the answer is the checks still waiting; no command, output or key text reaches the caller; no agent tool reaches it; local only",
     ),
@@ -491,6 +496,7 @@ pub fn routes(state: AppState) -> Router<AppState> {
         .merge(super::crew_skill_proposals::writes())
         .route("/api/crew/tasks/{id}/rerun-checks", post(rerun_checks))
         .route("/api/crew/tasks/{id}/prove-head", post(prove_head))
+        .route("/api/crew/tasks/{id}/checks", post(add_task_check))
         .route(
             "/api/crew/flow/runs/{id}/verify",
             post(super::crew_tasks::verify_run),
@@ -1423,6 +1429,23 @@ async fn prove_head(
         return Err(CoreError::NotFound("route".into()).into());
     }
     Ok(Json(state.core.crew_prove_head(&id, "user").await?))
+}
+
+/// Saves a persistent check definition from a closed task's report without re-running the task.
+async fn add_task_check(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    body: Bytes,
+) -> ApiResult<impl IntoResponse> {
+    // The flag first: with it off nothing here exists, and the body is not even read.
+    if !state.core.config.crew_preview {
+        return Err(CoreError::NotFound("route".into()).into());
+    }
+    let body: wire::AddTaskCheckBody = serde_json::from_slice(&body)
+        .map_err(|_| CoreError::Invalid("the body must be a valid check definition".into()))?;
+    Ok(Json(
+        state.core.crew_add_task_check(&id, body, "user").await?,
+    ))
 }
 
 /// A person's answer to one `manual` check of a task: `{ "decision": "pass" | "deny", "note": "..." }`, the note optional. The answer

@@ -105,6 +105,7 @@ mod crew_review_publications;
 mod crew_run_signatures;
 mod crew_runs;
 mod crew_schema;
+mod crew_task_checks;
 mod crew_task_ledger;
 #[cfg(test)]
 mod crew_tests;
@@ -224,6 +225,7 @@ pub use crew_skill_proposals::{
     proposal_group_key,
 };
 pub use crew_solo_merges::{NewSoloMerge, SoloMergeRecord};
+pub use crew_task_checks::{CrewTaskCheck, MAX_SAVED_CHECKS_PER_TASK, NewCrewTaskCheck};
 
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
