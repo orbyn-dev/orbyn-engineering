@@ -45,7 +45,7 @@ it("pre-selects a startable default_profile_id on new drafts and applies it on s
   setProfilesApi(profiles);
   render(<DraftView projectId="p-app" />);
   expect(await screen.findByRole("button", { name: "Profile: Fast" })).toBeVisible();
-  await waitFor(() => expect(screen.getByRole("button", { name: "Permissions: Auto edits" })).toBeVisible());
+  await waitFor(() => expect(screen.getByRole("button", { name: "Permissions: Auto-accept edits" })).toBeVisible());
 
   const user = userEvent.setup();
   const send = screen.getByRole("button", { name: "Send" });
