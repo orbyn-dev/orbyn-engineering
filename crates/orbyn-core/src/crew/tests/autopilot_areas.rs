@@ -1593,7 +1593,7 @@ async fn review_queue_scrubs_promoted_areas_and_degrades_on_store_error() {
     let item = queue
         .items
         .iter()
-        .find(|item| item.task_id == last)
+        .find(|item| item.task_id == *last)
         .expect("scrubbed merge in review queue");
     assert_eq!(item.promoted_areas.len(), 1);
     assert!(
