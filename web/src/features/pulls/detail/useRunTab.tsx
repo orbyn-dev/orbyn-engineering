@@ -28,5 +28,6 @@ export function useRunTab({ projectId, number, page, initialTab }: { projectId: 
   }, [tab, task, read.status]);
   const mark = task !== null ? <RunMark pull={number} onOpen={() => setTab("run")} /> : null;
   const runPending = askedForRun && read.status === "loading";
-  return { tab, setTab, runTask: task, mark, runPending };
+  const runResolved = page && !repoId && crewPreview && read.status === "ready";
+  return { tab, setTab, runTask: task, mark, runPending, runResolved };
 }
