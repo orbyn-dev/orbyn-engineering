@@ -20,7 +20,7 @@ const NO_TIMELINE: ThreadLog["timeline"] = [];
 const NO_ITEMS: ThreadLog["items"] = [];
 
 /** How many rows mount at first, and how many more each time the end of the list nears the view. */
-const BATCH = 150;
+const BATCH = 60;
 type TimestampFormat = Parameters<typeof clockTime>[1];
 
 const Row = memo(function Row({ entry, failed, threadId, format }: { entry: TimelineEntry; failed: ToolItem | undefined; threadId: string; format: TimestampFormat }) {
