@@ -537,6 +537,9 @@
   left: 8px;
   right: 8px;
   bottom: calc(100% + 6px);
+  max-height: 240px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 5px;
   border: 0;
   border-radius: var(--radius-lg);
@@ -550,6 +553,7 @@
   align-items: baseline;
   gap: 9px;
   width: 100%;
+  min-width: 0;
   min-height: 30px;
   padding: 4px 9px;
   border: 0;
@@ -568,6 +572,13 @@
   gap: 2px;
   padding: 8px 12px;
   font-size: var(--text-nav);
+  overflow-wrap: anywhere;
+}
+.mention-loading {
+  color: var(--color-muted);
+}
+.mention-error {
+  color: var(--color-danger);
 }
 .mention-none-head {
   color: var(--color-muted);
@@ -579,6 +590,10 @@
 }
 .mention-name {
   flex: none;
+  max-width: 70%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-family: var(--font-mono);
   font-size: var(--text-label);
 }

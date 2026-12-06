@@ -117,4 +117,30 @@ describe("plain English in the terminal input", () => {
     await waitFor(() => expect(field.value).toBe("list the files that changed since main?"));
     expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
   });
+
+  it("x-chat-suggest: offers one-click routing on the plain English suggestion chip vs Keep in shell, never auto-sending a shell command", async () => {
+    const { field, user } = setup();
+    await user.type(field, "git status");
+    expect(chip()?.tagName).toBe("SPAN");
+    expect(chip()).toHaveTextContent("Shell");
+    expect(screen.queryByRole("button", { name: "Keep in shell" })).toBeNull();
+
+    await user.clear(field);
+    await user.type(field, "why does the login test fail?");
+    const suggestChip = screen.getByRole("button", { name: "Prompt to Claude" });
+    expect(suggestChip).toHaveClass("term-input-chip");
+    expect(screen.getByRole("button", { name: "Keep in shell" })).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: "Keep in shell" }));
+    expect(chip()?.tagName).toBe("SPAN");
+    expect(chip()).toHaveTextContent("Shell");
+    expect(prompts()).toHaveLength(0);
+
+    await user.clear(field);
+    await user.type(field, "explain why login redirects home?");
+    await user.click(screen.getByRole("button", { name: "Prompt to Claude" }));
+    await waitFor(() => expect(prompts()).toHaveLength(1));
+    expect(prompts()[0]?.body).toEqual({ prompt: "explain why login redirects home?", purpose: "terminal_proposal" });
+    expect(write).not.toHaveBeenCalled();
+  });
 });

@@ -1,0 +1,171 @@
+/* Preview browser console drawer (x-browser-console). Kept modular from browser.css. */
+
+.browser-console-toggle {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 28px;
+  height: 28px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--color-textSoft);
+  font: inherit;
+  font-size: var(--text-label);
+  cursor: pointer;
+}
+.browser-console-toggle:hover:not(:disabled) {
+  background: var(--color-hover);
+  color: var(--color-text);
+}
+.browser-console-toggle[aria-pressed="true"] {
+  background: var(--color-selected);
+  color: var(--color-selectedText);
+}
+.browser-console-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: var(--radius-pill);
+  background: var(--color-dangerSoft);
+  color: var(--color-danger);
+  font-size: 11px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.browser-console {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  height: 176px;
+  min-height: 120px;
+  max-height: 45%;
+  border-top: 1px solid var(--color-divider);
+  background: var(--color-background);
+}
+.browser-console-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--color-divider);
+}
+.browser-console-filters {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--radius-md);
+  background: var(--color-sunken);
+}
+.browser-console-filters button {
+  height: 22px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-muted);
+  font: inherit;
+  font-size: var(--text-label);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.browser-console-filters button:hover {
+  color: var(--color-text);
+}
+.browser-console-filters button[aria-pressed="true"] {
+  background: var(--color-raised);
+  color: var(--color-text);
+  box-shadow: 0 0 0 1px var(--color-border);
+}
+.browser-console-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+}
+.browser-console-log {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 4px 10px;
+  font-family: var(--font-mono);
+  font-variant-ligatures: none;
+  font-size: var(--text-label);
+  line-height: 1.6;
+}
+.browser-console-log:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: -2px;
+}
+.browser-console-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.browser-console-row {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  padding: 2px 0;
+  color: var(--color-textSoft);
+}
+.browser-console-row + .browser-console-row {
+  border-top: 1px solid var(--color-divider);
+}
+.browser-console-row[data-level="error"] {
+  color: var(--color-danger);
+}
+.browser-console-row[data-level="warn"] {
+  color: var(--color-warnText);
+}
+.browser-console-time {
+  flex: none;
+  color: var(--color-muted);
+  font-variant-numeric: tabular-nums;
+}
+.browser-console-icon {
+  flex: none;
+  align-self: center;
+}
+.browser-console-text {
+  flex: 1;
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.browser-console-source {
+  flex: none;
+  max-width: 40%;
+  overflow: hidden;
+  color: var(--color-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.browser-console-empty {
+  margin: 0;
+  padding: 12px 2px;
+  color: var(--color-muted);
+  font-family: inherit;
+  font-size: var(--text-meta);
+}
+.browser-console-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-top: 1px solid var(--color-divider);
+}
