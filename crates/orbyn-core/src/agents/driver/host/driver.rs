@@ -21,7 +21,7 @@ use super::{confinement, options};
 use crate::agents::driver::pipes::resolve_engine;
 use crate::agents::driver::{
     ApprovalSpec, EngineDescriptor, EngineDriver, EngineEvent, EngineProbe, ModelCatalog,
-    NativeSessionReplay, ProbeDir, RunHandle, RunSpec, UpdatePlan, WarmProcess,
+    NativeSessionReplay, ProbeDir, RunHandle, RunKind, RunSpec, UpdatePlan, WarmProcess,
 };
 use crate::error::{CoreError, Result};
 
@@ -157,8 +157,9 @@ impl HostDriver {
 
     /// The turn's text. Orbyn's context goes in the system prompt (`options`) for the families that
     /// carry one; Pi's options have no such channel, so its message is the whole prompt.
+    /// `/compact` runs a compaction command rather than a prompt, so it goes as the user prompt alone.
     fn message<'a>(family: &str, spec: &'a RunSpec) -> &'a str {
-        if family == "pi" {
+        if family == "pi" && spec.kind != RunKind::Compact {
             &spec.prompt
         } else {
             &spec.user_prompt
@@ -246,13 +247,27 @@ async fn begin(
         open["confinement"] = confinement;
     }
     let opened = connection.request("open", open).await?;
+    let text = HostDriver::message(family, spec);
+    let message = if family == "pi" && !spec.attachments.is_empty() {
+        let attachments: Vec<String> = spec
+            .attachments
+            .iter()
+            .map(|path| path.to_string_lossy().into_owned())
+            .collect();
+        json!({
+            "text": text,
+            "attachments": attachments,
+        })
+    } else {
+        json!(text)
+    };
     let accepted = connection
         .request_accepting(
             send_id,
             "send",
             json!({
                 "sessionId": spec.run_id,
-                "message": HostDriver::message(family, spec),
+                "message": message,
                 "messageId": message_id,
                 "options": send_options,
             }),
