@@ -129,6 +129,9 @@ fn stored_lesson(id: &str, text: &str, state: &str, hidden: bool) -> CrewLesson 
         last_used_at: None,
         rev: 1,
         deleted_at: None,
+        seen_count: None,
+        window_days: None,
+        correction_subtype: None,
     }
 }
 
@@ -285,6 +288,9 @@ async fn preview_off_never_injects_a_lesson() {
             evidence: Vec::new(),
             edited_by_person: true,
             names_path: false,
+            seen_count: None,
+            window_days: None,
+            correction_subtype: None,
         })
         .unwrap()
         .unwrap();
@@ -350,6 +356,9 @@ async fn a_stored_secret_is_never_shown_and_is_not_counted_as_a_key_left_out() {
             evidence: Vec::new(),
             edited_by_person: true,
             names_path: false,
+            seen_count: None,
+            window_days: None,
+            correction_subtype: None,
         })
         .unwrap()
         .unwrap();

@@ -34,8 +34,29 @@ use super::verify::{Failed, Judgement};
 pub const TEXT_MAX: usize = 300;
 /// How many tasks of one repository must carry the same fingerprint before it becomes a lesson.
 pub const THRESHOLD: usize = 2;
+/// How many days back the repeated-failure window reaches.
+pub const WINDOW_DAYS: u32 = 60;
 /// How far back the second task of a repeated failure may be.
-pub const WINDOW_SECS: i64 = 60 * 24 * 60 * 60;
+pub const WINDOW_SECS: i64 = (WINDOW_DAYS as i64) * 24 * 60 * 60;
+
+/// What person action produced a `person` correction lesson.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PersonCorrectionSubtype {
+    Answer,
+    Override,
+    FindingEdit,
+}
+
+impl PersonCorrectionSubtype {
+    /// The wire/stored word for this subtype.
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Answer => "answer",
+            Self::Override => "override",
+            Self::FindingEdit => "finding_edit",
+        }
+    }
+}
 /// The refusal the secret scan gives, word for word (docs/crew-lessons.md).
 pub const SECRET_REFUSAL: &str =
     "Not saved: this looks like it holds a secret. Edit it and save again.";
@@ -105,6 +126,9 @@ struct LessonDraft {
     path_class: Option<String>,
     fingerprint: Option<String>,
     evidence: Vec<LessonEvidence>,
+    seen_count: Option<u32>,
+    window_days: Option<u32>,
+    correction_subtype: Option<String>,
 }
 
 impl Core {
@@ -137,6 +161,18 @@ impl Core {
         words: &str,
         evidence: Vec<LessonEvidence>,
     ) -> Result<CrewLesson> {
+        self.crew_lesson_from_person_correction_subtype(scope, words, evidence, None)
+    }
+
+    /// Records a lesson from a person's own typed words with an optional action subtype (`answer`, `override`,
+    /// `finding_edit`).
+    pub fn crew_lesson_from_person_correction_subtype(
+        &self,
+        scope: LessonScope,
+        words: &str,
+        evidence: Vec<LessonEvidence>,
+        subtype: Option<PersonCorrectionSubtype>,
+    ) -> Result<CrewLesson> {
         self.crew_preview_only()?;
         let text = person_text(words)?;
         let names_path = names_path(&text);
@@ -157,6 +193,9 @@ impl Core {
                 evidence,
                 edited_by_person: true,
                 names_path,
+                seen_count: None,
+                window_days: None,
+                correction_subtype: subtype.map(|kind| kind.word().to_owned()),
             })?
             .ok_or_else(|| {
                 CoreError::Internal("a lesson with no fingerprint was not written".into())
@@ -201,6 +240,7 @@ impl Core {
         if peers.len() + 1 < THRESHOLD {
             return;
         }
+        let seen_count = u32::try_from(peers.len() + 1).unwrap_or(u32::MAX);
         // Five ids in all: the peers, then the task this lesson was learned on.
         let mut evidence: Vec<LessonEvidence> = peers
             .iter()
@@ -215,17 +255,32 @@ impl Core {
             id: task.id.clone(),
         });
         let (check_kind, path_class) = failure_group(&judged.failures);
+        let fp_key = fingerprint_key(&project, fingerprint);
         let draft = LessonDraft {
             scope: LessonScope::Repo(project.clone()),
             source: "fingerprint",
             text,
             check_kind,
             path_class,
-            fingerprint: Some(fingerprint_key(&project, fingerprint)),
+            fingerprint: Some(fp_key.clone()),
             evidence,
+            seen_count: Some(seen_count),
+            window_days: Some(WINDOW_DAYS),
+            correction_subtype: None,
         };
-        if let Err(error) = self.write_lesson(draft) {
-            tracing::warn!(%error, "could not store a repeated-failure lesson");
+        match self.write_lesson(draft) {
+            Ok(Some(_)) => {}
+            Ok(None) => {
+                if let Err(error) =
+                    self.store
+                        .record_crew_lesson_seen(&fp_key, seen_count, WINDOW_DAYS)
+                {
+                    tracing::warn!(%error, "could not update a repeated-failure lesson's seen count");
+                }
+            }
+            Err(error) => {
+                tracing::warn!(%error, "could not store a repeated-failure lesson");
+            }
         }
     }
 
@@ -254,6 +309,9 @@ impl Core {
             path_class: escape_path_class(&escape.areas),
             fingerprint: Some(fingerprint),
             evidence: escape_evidence(&escape.id, &escape.merge_task_id),
+            seen_count: None,
+            window_days: None,
+            correction_subtype: None,
         };
         if let Err(error) = self.write_lesson(draft) {
             tracing::warn!(%error, "could not store a confirmed-escape lesson");
@@ -281,6 +339,9 @@ impl Core {
             path_class: escape_path_class(&escape.areas),
             fingerprint: Some(merge_key(merge_task)),
             evidence: escape_evidence(&escape.id, &escape.merge_task_id),
+            seen_count: None,
+            window_days: None,
+            correction_subtype: None,
         };
         if let Err(error) = self.write_lesson(draft) {
             tracing::warn!(%error, "could not store a person's-revert lesson");
@@ -311,6 +372,9 @@ impl Core {
             evidence: draft.evidence,
             edited_by_person: draft.source == "person",
             names_path,
+            seen_count: draft.seen_count,
+            window_days: draft.window_days,
+            correction_subtype: draft.correction_subtype,
         })?;
         // A proposal is made right after the lesson that may complete a group. It never fails the lesson: a proposal is
         // an offer, and losing it leaves the lessons exactly as they were.

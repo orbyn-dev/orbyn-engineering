@@ -10,7 +10,7 @@ use super::autopilot_areas::{DAY, rig};
 use super::autopilot_merge::{merging, passed};
 use super::autopilot_watch::NOW;
 use super::harness::{Turn, World, brief, key, report, world};
-use crate::crew::lessons::{LessonScope, TEXT_MAX};
+use crate::crew::lessons::{LessonScope, PersonCorrectionSubtype, TEXT_MAX};
 use crate::crew::{Answering, Mode, Page, Stamper};
 use crate::error::CoreError;
 use crate::store::{CrewLesson, LessonEvidence};
@@ -157,14 +157,21 @@ async fn two_tasks_of_one_repository_with_the_same_failure_write_one_lesson() {
         (0, false),
         "a learned lesson starts unused and visible"
     );
+    assert_eq!((lesson.seen_count, lesson.window_days), (Some(2), Some(60)));
+    assert_eq!(lesson.correction_subtype, None);
 
-    // A third task with the same failure rewrites nothing.
+    // A third task with the same failure updates seen_count without rewriting or duplicating the lesson.
     w.until_state(&second, "stopped").await;
     until_released(&w, &second).await;
     let third = started_doing(&w, "Third task.").await;
     w.until_state(&third, "stopped").await;
     until_released(&w, &third).await;
-    assert_eq!(lessons_of(&w, &project).len(), 1);
+    let after_third = lessons_of(&w, &project);
+    assert_eq!(after_third.len(), 1);
+    let updated = sourced(&after_third, "fingerprint");
+    assert_eq!(updated.seen_count, Some(3));
+    assert_eq!(updated.window_days, Some(60));
+    assert_eq!(updated.rev, 1);
 }
 
 #[tokio::test]
@@ -522,4 +529,42 @@ async fn the_task_sample_read_answers_the_recorded_row_and_the_one_outcome() {
         off.core.crew_task_samples(&off_task),
         Err(CoreError::NotFound(_))
     ));
+}
+
+#[tokio::test]
+async fn a_persons_correction_subtype_round_trips_for_answer_override_and_finding_edit() {
+    let w = person_world().await;
+    let project = project_of(&w);
+    let cases = [
+        (PersonCorrectionSubtype::Answer, "answer"),
+        (PersonCorrectionSubtype::Override, "override"),
+        (PersonCorrectionSubtype::FindingEdit, "finding_edit"),
+    ];
+    for (kind, expected) in cases {
+        let written = w
+            .core
+            .crew_lesson_from_person_correction_subtype(
+                LessonScope::Repo(project.clone()),
+                &format!("Correction for {expected}."),
+                vec![evidence("task", "sha256:one")],
+                Some(kind),
+            )
+            .unwrap();
+        assert_eq!(written.source, "person");
+        assert_eq!(written.correction_subtype.as_deref(), Some(expected));
+        assert_eq!(written.seen_count, None);
+        assert_eq!(written.window_days, None);
+        let read = w.core.store.crew_lesson(&written.id).unwrap().unwrap();
+        assert_eq!(read.correction_subtype.as_deref(), Some(expected));
+    }
+
+    let plain = w
+        .core
+        .crew_lesson_from_person_correction(
+            LessonScope::Repo(project),
+            "Added without subtype.",
+            Vec::new(),
+        )
+        .unwrap();
+    assert_eq!(plain.correction_subtype, None);
 }

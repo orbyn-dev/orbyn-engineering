@@ -48,6 +48,19 @@ pub struct Lesson {
     pub uses: u32,
     /// Briefs it was left out of because their answer-key check failed.
     pub left_out_of: u32,
+    /// How many tasks of the repository carried the same failure fingerprint within `window_days`;
+    /// null when not tracked or for other sources.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub seen_count: Option<u32>,
+    /// The window length in days for `seen_count` (60 for repeated-failure fingerprints); null when not set.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub window_days: Option<u32>,
+    /// Person correction subtype (`answer`, `override`, or `finding_edit`) for `person` lessons; null otherwise.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub correction_subtype: Option<String>,
     /// The skill this lesson is now, while that skill exists; null for an ordinary lesson.
     #[serde(default)]
     #[ts(optional = nullable)]

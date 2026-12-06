@@ -39,6 +39,19 @@ uses: number,
  */
 left_out_of: number, 
 /**
+ * How many tasks of the repository carried the same failure fingerprint within `window_days`;
+ * null when not tracked or for other sources.
+ */
+seen_count?: number | null, 
+/**
+ * The window length in days for `seen_count` (60 for repeated-failure fingerprints); null when not set.
+ */
+window_days?: number | null, 
+/**
+ * Person correction subtype (`answer`, `override`, or `finding_edit`) for `person` lessons; null otherwise.
+ */
+correction_subtype?: string | null, 
+/**
  * The skill this lesson is now, while that skill exists; null for an ordinary lesson.
  */
 skill?: string | null, 

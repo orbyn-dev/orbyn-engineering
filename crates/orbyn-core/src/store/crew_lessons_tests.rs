@@ -79,6 +79,9 @@ fn lesson(
         }],
         edited_by_person: source == "person",
         names_path: false,
+        seen_count: None,
+        window_days: None,
+        correction_subtype: None,
     }
 }
 
@@ -1227,4 +1230,68 @@ fn demoting_into_a_full_repository_hides_one_and_bumps_its_rev() {
         "a cap hide is a visible change and bumps rev"
     );
     assert_eq!(store.crew_lessons_counts("p1").unwrap(), (50, 0, 1));
+}
+
+#[test]
+fn migration_104_adds_seen_count_window_days_and_correction_subtype() {
+    let versions: Vec<i64> = migrations::MIGRATIONS.iter().map(|(v, _)| *v).collect();
+    assert!(versions.windows(2).all(|w| w[1] == w[0] + 1));
+    assert!(versions.contains(&104));
+
+    let (_dir, store) = open();
+    let fingerprint = "f".repeat(64);
+    let mut fp_lesson = lesson(
+        "repo",
+        Some("p1"),
+        "fingerprint",
+        "Checks failed twice.",
+        Some(&fingerprint),
+    );
+    fp_lesson.seen_count = Some(2);
+    fp_lesson.window_days = Some(60);
+    let written = store.write_crew_lesson(fp_lesson).unwrap().unwrap();
+    assert_eq!(written.seen_count, Some(2));
+    assert_eq!(written.window_days, Some(60));
+    assert_eq!(written.correction_subtype, None);
+
+    // Updating seen count updates the live row without bumping rev or adding an audit row.
+    store.record_crew_lesson_seen(&fingerprint, 4, 60).unwrap();
+    let updated = store.crew_lesson(&written.id).unwrap().unwrap();
+    assert_eq!(updated.seen_count, Some(4));
+    assert_eq!(updated.window_days, Some(60));
+    assert_eq!(updated.rev, 1);
+    assert_eq!(actions(&store), ["crew.lesson.learn"]);
+
+    for subtype in ["answer", "override", "finding_edit"] {
+        let mut person = lesson("repo", Some("p1"), "person", "Person note.", None);
+        person.correction_subtype = Some(subtype.to_owned());
+        let saved = store.write_crew_lesson(person).unwrap().unwrap();
+        assert_eq!(saved.correction_subtype.as_deref(), Some(subtype));
+        assert_eq!(saved.seen_count, None);
+        assert_eq!(saved.window_days, None);
+    }
+
+    // Table checks refuse invalid subtype or non-positive seen_count / window_days.
+    assert!(
+        store
+            .writer()
+            .execute(
+                "INSERT INTO crew_lessons
+                    (id, scope, project_id, source, text, evidence, correction_subtype, created_at, updated_at)
+                 VALUES ('bad-sub', 'repo', 'p1', 'person', 'Text.', '[]', 'other', 't', 't')",
+                [],
+            )
+            .is_err()
+    );
+    assert!(
+        store
+            .writer()
+            .execute(
+                "INSERT INTO crew_lessons
+                    (id, scope, project_id, source, text, evidence, seen_count, created_at, updated_at)
+                 VALUES ('bad-seen', 'repo', 'p1', 'fingerprint', 'Text.', '[]', 0, 't', 't')",
+                [],
+            )
+            .is_err()
+    );
 }
