@@ -1,10 +1,14 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HOSTILE_MARKERS } from "../../../../../mock/hostile";
 import type { FlowLaneDetail } from "../../../../generated/FlowLaneDetail";
+import { useConnection } from "../../../../product/state/connection";
 import { HOSTILE } from "../../runpage/fixture";
+import { flowApi } from "./api";
 import { LaneDetail } from "./LaneDetail";
+import { validateDismissReason } from "./LaneFindingRow";
+import { when } from "./model";
 
 const answer = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 
@@ -123,7 +127,16 @@ const laneDetail = (over: Partial<FlowLaneDetail> = {}): FlowLaneDetail => ({
   ...over,
 });
 
-afterEach(() => vi.unstubAllGlobals());
+beforeEach(() => {
+  useConnection.setState({ remote: false });
+  window.location.hash = "";
+  vi.stubGlobal("__ORBYN_PREVIEWS__", true);
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
 describe("LaneDetail", () => {
   it("asks for the lane path route and shows a loading state", async () => {
@@ -135,8 +148,9 @@ describe("LaneDetail", () => {
     expect(fetch.mock.calls[0]![0]).toBe("/api/crew/flow/tasks/task%2Fone%20two/lanes/security");
   });
 
-  it("renders lane-anatomy, read-only lane-rules, Author transcript not shared, and finding lifecycle pills without write controls", async () => {
-    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(answer(laneDetail()))));
+  it("renders lane-anatomy, lane-rules, Author transcript not shared, and finding lifecycle pills with zero mutation before confirmation", async () => {
+    const fetch = vi.fn((_input: RequestInfo | URL, _init?: RequestInit) => Promise.resolve(answer(laneDetail())));
+    vi.stubGlobal("fetch", fetch);
     const onBack = vi.fn();
     const user = userEvent.setup();
     render(<LaneDetail id="task-redirect" lane="security" name="Use next" onBack={onBack} />);
@@ -184,24 +198,28 @@ describe("LaneDetail", () => {
     const confirmedPill = within(items[1]!).getByText("Confirmed");
     expect(confirmedPill).toHaveClass("fv-st", "fv-st-err");
 
-    // Dismissed: muted pill, resolved
+    // Dismissed: muted pill, resolved, no dismiss trigger
     expect(items[2]).toHaveTextContent("Dismissed");
     expect(items[2]).toHaveTextContent("round 1 · Dismissed · Resolved");
     const dismissedPill = within(items[2]!).getByText("Dismissed", { selector: "span.fv-st" });
     expect(dismissedPill).toHaveClass("fv-st");
     expect(dismissedPill).not.toHaveClass("fv-st-err");
+    expect(within(items[2]!).queryByRole("button", { name: "Mark as not a problem" })).toBeNull();
 
     // Not checked yet: muted pill
     const uncheckedPill = within(items[3]!).getByText("Not checked yet");
     expect(uncheckedPill).toHaveClass("fv-st");
     expect(uncheckedPill).not.toHaveClass("fv-st-err");
 
-    // Strictly read-only: only the Task back button exists (no commit, dismiss, add, or edit buttons).
-    const buttons = within(view).getAllByRole("button");
-    expect(buttons).toHaveLength(1);
-    expect(buttons[0]).toHaveAccessibleName("Task");
-    expect(screen.queryByRole("button", { name: /dismiss|commit|add|remove|edit/i })).toBeNull();
-    await user.click(buttons[0]!);
+    // Clicking "Mark as not a problem" opens the confirmation dialog without sending any POST before confirm.
+    expect(within(findings).getAllByRole("button", { name: "Mark as not a problem" })).toHaveLength(3);
+    expect(screen.queryByRole("button", { name: /commit|add|remove|edit/i })).toBeNull();
+    await user.click(within(items[1]!).getByRole("button", { name: "Mark as not a problem" }));
+    expect(await screen.findByRole("heading", { name: "Mark as not a problem?" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(fetch).toHaveBeenCalledTimes(1);
+
+    await user.click(within(view).getByRole("button", { name: "Task" }));
     expect(onBack).toHaveBeenCalledTimes(1);
   });
 
@@ -277,11 +295,24 @@ describe("LaneDetail", () => {
           ...base.findings[0]!,
           claim: HOSTILE,
           evidence: HOSTILE,
+          dismissed: { reason: HOSTILE, at: 1794060600 },
+          status: "dismissed",
           body: HOSTILE_MARKERS[0],
           text: HOSTILE_MARKERS[1],
           value: HOSTILE_MARKERS[2],
         },
       ],
+      worker_branch: HOSTILE,
+      worker_thread_id: "thread-w",
+      worker_thread_title: HOSTILE,
+      lane_thread_id: "thread-l",
+      lane_thread_title: HOSTILE,
+      route: {
+        engine: "codex",
+        model: "GPT-5.5",
+        tier: "lead",
+        rejected: [{ engine: "claude", why: "same_engine_refused", reason: HOSTILE }],
+      },
     };
     vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(answer(hostilePayload))));
     const view = render(<LaneDetail id="task-redirect" lane="security" onBack={() => undefined} />);
@@ -291,5 +322,277 @@ describe("LaneDetail", () => {
     for (const marker of HOSTILE_MARKERS) {
       expect(document.body.innerHTML, marker).not.toContain(marker);
     }
+  });
+
+  it("renders security Author’s run vs Security review run split, branch truncation, thread navigation, and route rejections", async () => {
+    const longBranch = "crew/very-long-worker-branch-name-that-should-truncate-with-tooltip";
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() =>
+        Promise.resolve(
+          answer(
+            laneDetail({
+              worker_branch: longBranch,
+              worker_thread_id: "t-worker-1",
+              worker_thread_title: "Author implementation thread",
+              lane_thread_id: "t-lane-1",
+              lane_thread_title: "Security review thread",
+              route: {
+                engine: "codex",
+                model: "GPT-5.5",
+                tier: "lead",
+                rejected: [
+                  { engine: "claude", why: "same_engine_refused", reason: "Author used claude." },
+                  { engine: "opencode", why: "tier_below_lead", reason: "Model tier is worker." },
+                ],
+              },
+            }),
+          ),
+        ),
+      ),
+    );
+    const user = userEvent.setup();
+    render(<LaneDetail id="task-redirect" lane="security" name="Use next" onBack={() => undefined} />);
+
+    const anatomy = await screen.findByRole("region", { name: "Lane anatomy" });
+    const authorRun = within(anatomy).getByLabelText("Author’s run");
+    expect(authorRun).toHaveTextContent("Different from reviewer");
+    const branchEl = within(authorRun).getByText(longBranch);
+    expect(branchEl).toHaveAttribute("title", longBranch);
+    expect(branchEl).toHaveClass("fv-branch-trunc");
+
+    const workerLink = within(authorRun).getByRole("link", { name: /Author implementation thread/ });
+    expect(workerLink).toHaveAttribute("href", "#/threads/t-worker-1");
+
+    const secRun = within(anatomy).getByLabelText("Security review run");
+    expect(secRun).toHaveTextContent("codex · GPT-5.5");
+    expect(secRun).toHaveTextContent("Read-only at a41c9e2");
+    const laneLink = within(secRun).getByRole("link", { name: /Security review thread/ });
+    expect(laneLink).toHaveAttribute("href", "#/threads/t-lane-1");
+
+    const routeRegion = screen.getByRole("region", { name: "Route" });
+    expect(routeRegion).toHaveTextContent("codex");
+    expect(routeRegion).toHaveTextContent("GPT-5.5");
+    expect(routeRegion).toHaveTextContent("lead");
+    expect(routeRegion).toHaveTextContent("Rejected");
+    expect(routeRegion).toHaveTextContent("claude");
+    expect(routeRegion).toHaveTextContent("same engine refused");
+    expect(routeRegion).toHaveTextContent("Author used claude.");
+    expect(routeRegion).toHaveTextContent("opencode");
+    expect(routeRegion).toHaveTextContent("tier below lead");
+    expect(routeRegion).toHaveTextContent("Model tier is worker.");
+
+    await user.click(workerLink);
+    expect(window.location.hash).toBe("#/threads/t-worker-1");
+    await user.click(laneLink);
+    expect(window.location.hash).toBe("#/threads/t-lane-1");
+  });
+
+  it("falls back to Open worker’s thread and Open lane’s thread labels when thread titles are absent", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() =>
+        Promise.resolve(
+          answer(
+            laneDetail({
+              lane: { ...laneDetail().lane, lane: "Correctness", group: "code" },
+              worker_thread_id: "t-w-fallback",
+              worker_thread_title: null,
+              lane_thread_id: "t-l-fallback",
+              lane_thread_title: null,
+              worker_branch: "crew/fix-branch",
+            }),
+          ),
+        ),
+      ),
+    );
+    render(<LaneDetail id="task-redirect" lane="Correctness" onBack={() => undefined} />);
+    const anatomy = await screen.findByRole("region", { name: "Lane anatomy" });
+    expect(within(anatomy).getByRole("link", { name: "Open worker's thread" })).toHaveAttribute("href", "#/threads/t-w-fallback");
+    expect(within(anatomy).getByRole("link", { name: "Open lane's thread" })).toHaveAttribute("href", "#/threads/t-l-fallback");
+    expect(within(anatomy).getByText("crew/fix-branch")).toHaveAttribute("title", "crew/fix-branch");
+  });
+
+  it("copies full finding.commit SHA via clipboard and reports clipboard unavailability cleanly", async () => {
+    const user = userEvent.setup();
+    const writeText = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("denied"));
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() =>
+        Promise.resolve(
+          answer(
+            laneDetail({
+              findings: [{ ...laneDetail().findings[1]!, commit: COMMIT }],
+            }),
+          ),
+        ),
+      ),
+    );
+    render(<LaneDetail id="task-redirect" lane="security" onBack={() => undefined} />);
+    const copyBtn = await screen.findByRole("button", { name: "Copy commit a41c9e2" });
+    await user.click(copyBtn);
+    expect(writeText).toHaveBeenCalledWith(COMMIT);
+    expect(await screen.findByRole("button", { name: "Copied commit a41c9e2" })).toHaveTextContent("Copied");
+
+    await user.click(screen.getByRole("button", { name: "Copied commit a41c9e2" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn’t copy. The clipboard is unavailable.");
+  });
+
+  it("displays dismissal badge, reason, and formatted timestamp on already-dismissed findings", async () => {
+    const dismissedAt = 1794060600;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() =>
+        Promise.resolve(
+          answer(
+            laneDetail({
+              findings: [
+                {
+                  ...laneDetail().findings[2]!,
+                  dismissed: { reason: "False positive in test fixture.", at: dismissedAt },
+                },
+              ],
+            }),
+          ),
+        ),
+      ),
+    );
+    render(<LaneDetail id="task-redirect" lane="security" onBack={() => undefined} />);
+    const findings = await screen.findByRole("region", { name: "Lane findings" });
+    expect(findings).toHaveTextContent("Dismissed");
+    expect(findings).toHaveTextContent(`Dismissed ${when(new Date(dismissedAt * 1000).toISOString())}`);
+    expect(findings).toHaveTextContent("False positive in test fixture.");
+    expect(within(findings).queryByRole("button", { name: "Mark as not a problem" })).toBeNull();
+  });
+
+  it("disables Mark as not a problem for remote viewers, browser tabs without desktop shell, and finding_check findings", async () => {
+    useConnection.setState({ remote: true });
+    const base = laneDetail({
+      findings: [
+        { ...laneDetail().findings[1]!, id: "f-normal" },
+        { ...laneDetail().findings[1]!, id: "f-check", lane: "finding_check", check: "finding_check" },
+      ],
+    });
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(answer(base))));
+    const view = render(<LaneDetail id="task-redirect" lane="security" onBack={() => undefined} />);
+    const btnsRemote = await screen.findAllByRole("button", { name: "Mark as not a problem" });
+    expect(btnsRemote[0]).toBeDisabled();
+    expect(btnsRemote[0]).toHaveAttribute("title", "Not available from another computer");
+
+    useConnection.setState({ remote: false });
+    vi.stubGlobal("__ORBYN_PREVIEWS__", false);
+    view.rerender(<LaneDetail id="task-redirect" lane="security" name="trigger" onBack={() => undefined} />);
+    const btnsNoDesktop = screen.getAllByRole("button", { name: "Mark as not a problem" });
+    expect(btnsNoDesktop[0]).toBeDisabled();
+    expect(btnsNoDesktop[0]).toHaveAttribute("title", "Desktop required");
+
+    vi.stubGlobal("__ORBYN_PREVIEWS__", true);
+    view.rerender(<LaneDetail id="task-redirect" lane="security" name="local" onBack={() => undefined} />);
+    const btnsLocal = screen.getAllByRole("button", { name: "Mark as not a problem" });
+    expect(btnsLocal[0]).toBeEnabled();
+    expect(btnsLocal[1]).toBeDisabled();
+    expect(btnsLocal[1]).toHaveAttribute("title", "Finding check findings cannot be dismissed.");
+  });
+
+  it("confirms finding dismissal with optional single-line reason, guards double-submit, preserves reason on error, and reloads on success", async () => {
+    const initial = laneDetail({
+      findings: [{ ...laneDetail().findings[1]!, id: "sha256:" + "a".repeat(64) }],
+    });
+    const dismissedAt = 1794060600;
+    const afterDismiss = laneDetail({
+      findings: [
+        {
+          ...initial.findings[0]!,
+          status: "dismissed",
+          check: "unchecked",
+          blocks: false,
+          dismissed: { reason: "Safe after middleware guard.", at: dismissedAt },
+        },
+      ],
+    });
+    let releasePost!: () => void;
+    const postGate = new Promise<void>((resolve) => {
+      releasePost = resolve;
+    });
+    const fetch = vi
+      .fn<() => Promise<Response>>()
+      .mockResolvedValueOnce(answer(initial))
+      .mockResolvedValueOnce(answer({ code: "invalid", message: "Could not save dismissal." }, 500))
+      .mockImplementationOnce(async () => {
+        await postGate;
+        return answer({
+          task: "task-redirect",
+          finding: initial.findings[0]!.id,
+          lane: "security",
+          dismissal: { reason: "Safe after middleware guard.", at: dismissedAt },
+        });
+      })
+      .mockResolvedValueOnce(answer(afterDismiss));
+    vi.stubGlobal("fetch", fetch);
+
+    const onChanged = vi.fn().mockResolvedValue(undefined);
+    const user = userEvent.setup();
+    render(<LaneDetail id="task-redirect" lane="security" onBack={() => undefined} onChanged={onChanged} />);
+
+    await user.click(await screen.findByRole("button", { name: "Mark as not a problem" }));
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByRole("heading", { name: "Mark as not a problem?" })).toBeVisible();
+    expect(dialog).toHaveTextContent(
+      "“Mark as not a problem” is yours to use; it takes the finding off the gate and records that you did.",
+    );
+
+    const input = within(dialog).getByRole("textbox", { name: "Reason (optional)" });
+    expect(input).toHaveAttribute("maxlength", "200");
+
+    // Rejects over-limit input client-side without sending a request or clearing input
+    const overLimit = "x".repeat(201);
+    fireEvent.change(input, { target: { value: overLimit } });
+    await user.click(within(dialog).getByRole("button", { name: "Mark as not a problem" }));
+    expect(within(dialog).getByRole("alert")).toHaveTextContent("Keep the reason to 200 characters or fewer.");
+    expect(input).toHaveValue(overLimit);
+    expect(fetch).toHaveBeenCalledTimes(1);
+
+    // API failure keeps typed reason intact and shows inline alert
+    await user.clear(input);
+    await user.type(input, "Safe after middleware guard.");
+    await user.click(within(dialog).getByRole("button", { name: "Mark as not a problem" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("Could not save dismissal.");
+    expect(input).toHaveValue("Safe after middleware guard.");
+    expect(onChanged).not.toHaveBeenCalled();
+
+    // Double-click while in flight sends only one POST, then reloads and notifies parent
+    await user.dblClick(within(dialog).getByRole("button", { name: "Mark as not a problem" }));
+    releasePost();
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(onChanged).toHaveBeenCalledTimes(1);
+    expect(await screen.findByText("Safe after middleware guard.", { exact: false })).toBeVisible();
+    expect(fetch).toHaveBeenCalledTimes(4);
+    const [postUrl, postInit] = fetch.mock.calls[2]! as unknown as [string, RequestInit];
+    expect(postUrl).toBe(`/api/crew/flow/findings/${encodeURIComponent(initial.findings[0]!.id)}/dismiss`);
+    expect(JSON.parse(String(postInit.body))).toEqual({ reason: "Safe after middleware guard." });
+  });
+
+  it("validates dismiss reason single-line and 200-codepoint rules", () => {
+    expect(validateDismissReason("")).toBeNull();
+    expect(validateDismissReason("Safe after guard")).toBeNull();
+    expect(validateDismissReason("line 1\nline 2")).toBe("Reason must be a single line.");
+    expect(validateDismissReason("line 1\rline 2")).toBe("Reason must be a single line.");
+    expect(validateDismissReason("x".repeat(200))).toBeNull();
+    expect(validateDismissReason("x".repeat(201))).toBe("Keep the reason to 200 characters or fewer.");
+  });
+
+  it("validates findingId before sending dismissFinding requests", async () => {
+    const fetch = vi.fn(() => Promise.resolve(answer({ task: "t", finding: "f-confirmed", lane: "security", dismissal: { reason: null, at: 1 } })));
+    vi.stubGlobal("fetch", fetch);
+    for (const bad of ["", "../etc", "a/b", "a..b"]) {
+      expect(() => flowApi.dismissFinding(bad)).toThrow();
+    }
+    expect(fetch).not.toHaveBeenCalled();
+    await flowApi.dismissFinding("f-confirmed", "   ");
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect((fetch.mock.calls[0]! as unknown as [string, RequestInit])[0]).toBe("/api/crew/flow/findings/f-confirmed/dismiss");
+    expect(JSON.parse(String((fetch.mock.calls[0]! as unknown as [string, RequestInit])[1].body))).toEqual({});
   });
 });
