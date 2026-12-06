@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use super::Store;
 use super::crew::{CrewTask, find_task};
 use super::crew_merge_forge::ForgeMerge;
-use super::crew_rerun::{Claim, audit, busy, take_claim};
+use super::crew_rerun::{Claim, audit, busy, require_trusted_task_project, take_claim};
 use super::crew_runs::{CrewRun, find_run};
 use crate::error::{CoreError, Result};
 
@@ -58,24 +58,28 @@ pub struct HeadProof {
 }
 
 impl Store {
-    /// Checks the task, takes the claim and writes the intent row in one transaction. The task must be `passed`, have a key, and have
-    /// a forge intent the forge numbered (`Unsupported` otherwise, with nothing written); one that is being verified, re-run or
-    /// proved is `CrewTaskBusy`. Answers the task, its run and the forge intent the proof reads.
+    /// Checks the task's project trust, the task state, takes the claim and writes the intent row in one transaction. A task with an
+    /// untrusted or missing project is `FolderUntrusted`; one that is not `passed`, has no key, or has no forge intent the forge
+    /// numbered is `Unsupported` or `CrewTaskBusy`, with nothing written. Answers the task, its run and the forge intent the proof reads.
     pub fn begin_crew_head_proof(
         &self,
         task_id: &str,
         actor: &str,
         min_gap_secs: i64,
     ) -> Result<(CrewTask, CrewRun, ForgeMerge)> {
-        let intent = self
-            .crew_forge_merge(task_id)?
-            .filter(|intent| intent.pull.is_some())
-            .ok_or_else(|| CoreError::Unsupported("The task has no pull request.".into()))?;
-        let pull = intent.pull;
         self.commit(|tx, _| {
             let task = find_task(tx, task_id)?;
-            let run = find_run(tx, task_id)
-                .map_err(|_| CoreError::Unsupported("The task has no run.".into()))?;
+            let run = find_run(tx, task_id);
+            let owner = run
+                .as_ref()
+                .map_or(task.crew_id.as_str(), |r| r.lead_thread_id.as_str());
+            require_trusted_task_project(tx, owner)?;
+            let run = run.map_err(|_| CoreError::Unsupported("The task has no run.".into()))?;
+            let intent = self
+                .crew_forge_merge(task_id)?
+                .filter(|intent| intent.pull.is_some())
+                .ok_or_else(|| CoreError::Unsupported("The task has no pull request.".into()))?;
+            let pull = intent.pull;
             let keyed: bool = tx.query_row(
                 "SELECT EXISTS(SELECT 1 FROM crew_answer_keys WHERE task_id = ?1)",
                 [task_id],

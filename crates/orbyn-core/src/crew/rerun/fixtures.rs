@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 
 use crate::app::Core;
 use crate::crew::Stamper;
+use crate::store::{NewProject, NewThread};
 
 static COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
@@ -94,16 +95,51 @@ fn live_evidence(core: &Core, id: &str) -> Vec<String> {
     vec![evidence.id.as_str().to_owned()]
 }
 
-/// Stores a task whose key runs `commands` in `checkout` (a git repository) and brings it to `state`: `running`, `verifying`,
-/// `needs_person`, `cancelled`, `passed`, or `stopped` (stopped for `repeated_failure` after a live verification). `stopped:never`
-/// is a stop with no live verification, and `stopped:<reason>` one with that reason, after a live verification. A live verification
-/// is one Evidence, stored without running a command. The worker thread is named but not stored, so no run of it is open.
-/// Returns the task's id.
-pub async fn task_in(core: &Core, checkout: &Path, commands: &[&str], state: &str) -> String {
+/// Ensures a trusted project at `path` and creates a lead thread under it so `crew_runs.lead_thread_id` resolves to a trusted project.
+fn trusted_lead_thread(core: &Core, path: &Path) -> String {
+    let path_str = path.to_string_lossy();
+    let project = core
+        .store
+        .add_project(NewProject {
+            path: &path_str,
+            name: "fixture",
+            is_git: true,
+            managed: false,
+            scratch: false,
+        })
+        .unwrap();
+    if !project.trusted {
+        core.store.trust_project(&project.id, "user").unwrap();
+    }
+    core.store
+        .create_thread(NewThread {
+            project_id: project.id,
+            title: "Lead".into(),
+            engine: "claude".into(),
+            model: None,
+            cwd: path_str.into_owned(),
+            worktree: None,
+            skill_profile: None,
+            parent_thread_id: None,
+            relation: None,
+            scratch: false,
+        })
+        .unwrap()
+        .id
+}
+
+/// Stores a task for `lead_thread_id` whose key runs `commands` in `checkout` and brings it to `state`.
+pub async fn task_for_lead(
+    core: &Core,
+    lead_thread_id: &str,
+    checkout: &Path,
+    commands: &[&str],
+    state: &str,
+) -> String {
     let (brief, key, run) = parts(commands);
     let id = core.store.create_crew_task(&brief, &key, &run).unwrap().id;
     core.store
-        .add_crew_run(&id, "lead-thread", "member-01")
+        .add_crew_run(&id, lead_thread_id, "member-01")
         .unwrap();
     core.store
         .set_crew_worker(
@@ -164,13 +200,22 @@ pub async fn task_in(core: &Core, checkout: &Path, commands: &[&str], state: &st
     id
 }
 
+/// Stores a task whose key runs `commands` in `checkout` (a git repository) and brings it to `state`: `running`, `verifying`,
+/// `needs_person`, `cancelled`, `passed`, or `stopped` (stopped for `repeated_failure` after a live verification). `stopped:never`
+/// is a stop with no live verification, and `stopped:<reason>` one with that reason, after a live verification. A live verification
+/// is one Evidence, stored without running a command. The worker thread is named but not stored, so no run of it is open.
+/// Returns the task's id.
+pub async fn task_in(core: &Core, checkout: &Path, commands: &[&str], state: &str) -> String {
+    let lead = trusted_lead_thread(core, checkout);
+    task_for_lead(core, &lead, checkout, commands, state).await
+}
+
 /// A stopped task whose run never recorded a checkout.
 pub fn task_without_checkout(core: &Core) -> String {
     let (brief, key, run) = parts(&["exit 0"]);
+    let lead = trusted_lead_thread(core, &core.config.data_dir.join("fixture-no-checkout"));
     let id = core.store.create_crew_task(&brief, &key, &run).unwrap().id;
-    core.store
-        .add_crew_run(&id, "lead-thread", "member-01")
-        .unwrap();
+    core.store.add_crew_run(&id, &lead, "member-01").unwrap();
     for to in ["routed", "running"] {
         core.store.move_crew_task(&id, to, None).unwrap();
     }

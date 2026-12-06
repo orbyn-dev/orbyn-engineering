@@ -543,3 +543,31 @@ async fn runpage_stale_an_agents_request_to_the_route_is_refused_by_n1() {
         crate::crew::changes::STATE_CHANGING.contains(&("POST", "/api/crew/tasks/{id}/prove-head"))
     );
 }
+
+#[tokio::test]
+async fn runpage_stale_an_untrusted_project_is_refused_before_anything_runs() {
+    let (s, _state, fixture) = published().await;
+    let core = &s.w.core;
+    let project_id = core.store.thread(&s.w.lead).unwrap().project_id;
+    core.store.untrust_project_for_test(&project_id);
+    let error = with_crew_fixture(fixture, core.crew_prove_head(&s.task, "user"))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        (error.code(), error.status()),
+        ("folder_untrusted", 403),
+        "{error}"
+    );
+    assert!(proofs_audit(&s).is_empty(), "a refused request wrote a row");
+    assert!(
+        core.store
+            .crew_run(&s.task)
+            .unwrap()
+            .unwrap()
+            .verifying_since
+            .is_none(),
+        "a refused request took a claim"
+    );
+    assert!(core.store.crew_head_proof(&s.task).unwrap().is_none());
+    assert_eq!(scratch_left(&s), 0);
+}
