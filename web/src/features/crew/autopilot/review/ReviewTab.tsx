@@ -49,8 +49,8 @@ const VIEWS: { view: CrewReviewView | undefined; label: string }[] = [
   { view: "dashboard", label: "Dashboard" },
 ];
 
-/** `repo` is the project the address names; the Dashboard link keeps it, so choosing the view already open does not drop it. */
-function ReviewViews({ view, repo }: { view: CrewReviewView | undefined; repo: string | undefined }) {
+/** `repo` and `days` are what the address names; the Dashboard link keeps them, so choosing the view already open does not drop them. */
+function ReviewViews({ view, repo, days }: { view: CrewReviewView | undefined; repo: string | undefined; days: 30 | 60 | 90 | undefined }) {
   return (
     <div style={{ display: "flex" }}>
       <nav className="cx-cwseg" aria-label="Review views">
@@ -61,7 +61,13 @@ function ReviewViews({ view, repo }: { view: CrewReviewView | undefined; repo: s
               key={entry.label}
               aria-current={current ? "page" : undefined}
               className={current ? "cx-on" : ""}
-              href={routeHref({ name: "crew", tab: "review", ...(entry.view === undefined ? {} : { view: entry.view }), ...(entry.view === "dashboard" && repo !== undefined ? { repo } : {}) })}
+              href={routeHref({
+                name: "crew",
+                tab: "review",
+                ...(entry.view === undefined ? {} : { view: entry.view }),
+                ...(entry.view === "dashboard" && repo !== undefined ? { repo } : {}),
+                ...(entry.view === "dashboard" && days !== undefined ? { days } : {}),
+              })}
             >
               {entry.label}
             </a>
@@ -149,17 +155,18 @@ export function ReviewTab() {
   const route = useRoute();
   const view = route.name === "crew" ? route.view : undefined;
   const repo = route.name === "crew" ? route.repo : undefined;
+  const days = route.name === "crew" ? route.days : undefined;
   return (
     <>
-      <ReviewViews view={view} repo={repo} />
-      <ReviewView view={view} repo={repo} />
+      <ReviewViews view={view} repo={repo} days={days} />
+      <ReviewView view={view} repo={repo} days={days} />
     </>
   );
 }
 
-function ReviewView({ view, repo }: { view: CrewReviewView | undefined; repo: string | undefined }) {
+function ReviewView({ view, repo, days }: { view: CrewReviewView | undefined; repo: string | undefined; days: 30 | 60 | 90 | undefined }) {
   if (view === "merge-queue") return <MergeQueueView />;
   if (view === "digest") return <DigestView />;
-  if (view === "dashboard") return <LiveDashboard wanted={repo} />;
+  if (view === "dashboard") return <LiveDashboard wanted={repo} wantedDays={days} />;
   return <ReviewQueueView />;
 }

@@ -1,8 +1,10 @@
 import { useEffect, type ReactNode } from "react";
 import { Empty, ErrorState, Loading } from "../../../product/ui/states";
+import { redirect } from "../../../product/state/route";
 import { useVisibleProjects, useWorkspace } from "../../../product/state/workspace";
 import { useCrewPreview } from "../autopilot/approvals/useCrew";
 import { Frame } from "../shared/Frame";
+import type { Period } from "./contract";
 import { Dashboard } from "./Dashboard";
 
 const Card = ({ children }: { children: ReactNode }) => <Frame sheet live>{children}</Frame>;
@@ -13,7 +15,7 @@ const Card = ({ children }: { children: ReactNode }) => <Frame sheet live>{child
  * read here when the shell has not loaded it. `wanted` is the project the address named; it falls back to the one a person chose last, then the first listed.
  * Every control here is a read: choosing a project or a period reads again and sends nothing else.
  */
-export function LiveDashboard({ wanted }: { wanted?: string }) {
+export function LiveDashboard({ wanted, wantedDays }: { wanted?: string; wantedDays?: Period }) {
   const on = useCrewPreview();
   const projects = useVisibleProjects();
   const failure = useWorkspace((state) => state.projects.error);
@@ -27,9 +29,14 @@ export function LiveDashboard({ wanted }: { wanted?: string }) {
   if (repos.length === 0) return <Card><Empty title="No project to show" /></Card>;
   return (
     <Card>
-      {/* `Dashboard` reads `wanted` once, in its selection's initializer, so the key carries it: a change to the address's
-          project remounts the page and its selection follows the address instead of staying on the project it opened with. */}
-      <Dashboard key={`${wanted ?? ""}:${repos.map((entry) => entry.id).join(",")}`} projects={repos} wanted={wanted} />
+      {/* `Dashboard` syncs `wanted` and `wantedDays` without remounting, so choosing from the UI updates the address without losing focus or looping. */}
+      <Dashboard
+        key={repos.map((entry) => entry.id).join(",")}
+        projects={repos}
+        wanted={wanted}
+        wantedDays={wantedDays}
+        onChoice={(next, period) => redirect({ name: "crew", tab: "review", view: "dashboard", repo: next, days: period })}
+      />
     </Card>
   );
 }

@@ -207,7 +207,16 @@ const holds = (): AutopilotHeld[] => [
 /** The sample's clock, in the machine's own zone, so the dates the screens print do not move with the time zone. */
 const at = (day: number, hour: number, minute: number) => Math.floor(new Date(2026, 10, day, hour, minute).getTime() / 1000);
 
-const THRESHOLDS: AutopilotThresholds = { window_days: 14, min_merges: 5, trip_reverts: 2, recovery_days: 14, recovery_merges: 5, proposed: true };
+const THRESHOLDS: AutopilotThresholds = {
+  window_days: 30,
+  min_merges: 10,
+  trip_reverts: 1,
+  recovery_days: 30,
+  recovery_merges: 10,
+  promote_window_days: 30,
+  promote_merges: 10,
+  proposed: true,
+};
 
 const areaRow = (area: string, merges: number, reverts: number, over: Partial<AutopilotAreaRow> = {}): AutopilotAreaRow => ({
   area,
@@ -236,6 +245,17 @@ function areaScenario(scenario: string): { ceiling: AutopilotAreas["ceiling"]; a
   const full = "full" as const;
   const web = (row: AutopilotAreaRow) => [row, ...rest];
   const restored: AutopilotAreaEvent = { id: 3, kind: "restored", from_mode: "on", to_mode: "full", decided_by: "breaker", cause: `restore:${at(7, 15, 34)}`, record: { merges: 6, reverts: 0, window_days: 14 }, at: at(21, 16, 10) };
+  const promoted: AutopilotAreaEvent = {
+    id: 4,
+    kind: "promoted",
+    from_mode: "on",
+    to_mode: "full",
+    decided_by: "breaker",
+    cause: "promote:10",
+    record: { merges: 10, reverts: 0, escapes: 0, window_days: 30 },
+    reason: "10 clean merges in 30 days",
+    at: at(21, 16, 10),
+  };
   switch (scenario) {
     case "crew-areas-tripped":
       return { ceiling: full, asOf: at(7, 15, 36), rows: web(lowered("demoted", {})), trail: [] };
@@ -254,6 +274,30 @@ function areaScenario(scenario: string): { ceiling: AutopilotAreas["ceiling"]; a
       return { ceiling: full, asOf: at(21, 15, 40), rows: web(lowered("criteria_met", { record: { merges: 6, reverts: 0, window_days: 14 }, recovery: { clean_days: 14, days_needed: 14, merges: 6, merges_needed: 5 } })), trail: [] };
     case "crew-areas-restored":
       return { ceiling: full, asOf: at(21, 16, 10), rows: web(areaRow("web/auth", 6, 0)), trail: [restored] };
+    case "crew-areas-promoted":
+      return { ceiling: full, asOf: at(21, 16, 10), rows: web(areaRow("web/auth", 10, 0, { record: { merges: 10, reverts: 0, escapes: 0, window_days: 30 } })), trail: [promoted] };
+    case "crew-areas-earning":
+      return {
+        ceiling: full,
+        asOf: at(21, 16, 10),
+        rows: [
+          areaRow("web/auth", 6, 0, {
+            now: "on",
+            state: "earning",
+            line: "Earning Full: 6 of 10 clean merges in 30 days.",
+            record: { merges: 6, reverts: 0, escapes: 1, window_days: 30 },
+            promotion: { clean_merges: 6, merges_needed: 10, window_days: 30, total_merges: 6 },
+          }),
+          areaRow("web/new", 0, 0, {
+            now: "on",
+            state: "earning",
+            line: "Started on On · no record yet",
+            record: { merges: 0, reverts: 0, escapes: 0, window_days: 30 },
+            promotion: { clean_merges: 0, merges_needed: 10, window_days: 30, total_merges: 0 },
+          }),
+        ],
+        trail: [],
+      };
     case "crew-areas-lowdata":
       return { ceiling: full, asOf: at(2, 9, 0), rows: [areaRow("web/auth", 3, 0), areaRow("crates/orbyn-core", 4, 0), areaRow("web/app", 2, 0), areaRow(".github/workflows", 3, 0)], trail: [] };
     case "crew-areas-empty":

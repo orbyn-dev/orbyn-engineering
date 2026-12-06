@@ -18,7 +18,7 @@ const AREAS_MAX: u32 = 5000;
 pub struct AreaMode {
     pub project_id: String,
     pub area: String,
-    /// `follows` its ceiling or `demoted`.
+    /// `earning`, `follows` its ceiling, or `demoted`.
     pub state: String,
     pub tripped_at: Option<i64>,
     pub trip_reason: Option<Value>,
@@ -48,6 +48,8 @@ pub struct AreaEvent {
 /// What a breaker write does to the area's mode row, after its event is stored.
 #[derive(Clone, Debug, PartialEq)]
 pub enum AreaChange {
+    /// The area earned `Full`: sets `state = 'follows'`, clears trip/recovery fields and `keep_ceiling` override, preserves `'off'`.
+    Promote,
     /// The area is lowered; the recovery clock starts at `recovery_since`.
     Demote {
         trip_reason: Value,
@@ -204,6 +206,21 @@ impl Store {
                 return Ok(false);
             }
             match &write.change {
+                AreaChange::Promote => {
+                    tx.execute(
+                        "INSERT INTO crew_area_modes (project_id, area, state, tripped_at, trip_reason, recovery_since, override, override_at, updated_at)
+                         VALUES (?1, ?2, 'follows', NULL, NULL, NULL, NULL, NULL, ?3)
+                         ON CONFLICT(project_id, area) DO UPDATE SET
+                             state = 'follows',
+                             tripped_at = NULL,
+                             trip_reason = NULL,
+                             recovery_since = NULL,
+                             override = CASE WHEN override = 'keep_ceiling' THEN NULL ELSE override END,
+                             override_at = CASE WHEN override = 'keep_ceiling' THEN NULL ELSE override_at END,
+                             updated_at = ?3",
+                        params![write.project_id, write.area, write.at],
+                    )?;
+                }
                 AreaChange::Demote { recovery_since, .. } => {
                     tx.execute(
                         "INSERT INTO crew_area_modes (project_id, area, state, tripped_at, trip_reason, recovery_since, updated_at)

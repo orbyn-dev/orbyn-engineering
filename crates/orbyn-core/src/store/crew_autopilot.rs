@@ -23,7 +23,7 @@ pub struct AutopilotEvent {
 }
 
 /// The kinds a row may have.
-pub const EVENT_KINDS: [&str; 29] = [
+pub const EVENT_KINDS: [&str; 30] = [
     "approval_started",
     "approval_usage",
     "approval_ended",
@@ -49,6 +49,7 @@ pub const EVENT_KINDS: [&str; 29] = [
     "hold_ended",
     "command_exit",
     "route_class",
+    "area_promoted",
     "area_demoted",
     "area_read_failed",
     "area_breaker_failed",
