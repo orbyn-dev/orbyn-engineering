@@ -9,6 +9,7 @@ import { useRepo } from "./AutonomyAreas";
 import { BackgroundCreate } from "./BackgroundCreate";
 import { backgroundView, type BackgroundCrew, type BackgroundRun, type BackgroundView } from "./backgroundModel";
 import { RunPanel } from "./RunPanel";
+import { useRunFocus } from "./runFocus";
 import { useWatchFocus } from "./watchFocus";
 import { WatchPanel } from "./WatchPanel";
 
@@ -243,10 +244,20 @@ export function BackgroundPageView({ view, onToggle, busy, repo, noRepo, notice,
 export function BackgroundTab() {
   const repo = useRepo();
   const visible = useVisibleProjects();
-  // A watch asked for from another project (a Needs you row) opens on that project; the pick outlives the one-shot ask.
-  const asked = useWatchFocus((state) => state.project);
+  // A watch or run asked for from another screen opens on that project; the pick outlives the one-shot ask.
+  const askedWatch = useWatchFocus((state) => state.project);
+  const askedRun = useRunFocus((state) => state.project);
+  const asked = askedRun ?? askedWatch;
   const [picked, setPicked] = useState<string | null>(asked);
   if (asked && asked !== picked) setPicked(asked);
+  // Without a git project, <Background /> never mounts to consume one-shot focuses; clear them once settled on null.
+  const hasRunAsk = useRunFocus((state) => state.id !== null || state.project !== null);
+  const hasWatchAsk = useWatchFocus((state) => state.id !== null || state.project !== null);
+  useEffect(() => {
+    if (repo !== null) return;
+    if (hasRunAsk) useRunFocus.getState().clear();
+    if (hasWatchAsk) useWatchFocus.getState().clear();
+  }, [repo, hasRunAsk, hasWatchAsk]);
   if (repo === "loading") return <Loading label="Reading background crews" rows={4} />;
   if (!repo) return <BackgroundPageView view={{ crews: [], runs: [] }} noRepo />;
   const chosen = picked ? visible?.find((one) => one.id === picked && one.is_git) : undefined;
@@ -265,9 +276,20 @@ function Background({ project, repo }: { project: string; repo: string }) {
   const asked = useWatchFocus((state) => state.id);
   useEffect(() => {
     if (!asked) return;
+    setCreating(null);
     setOpenWatch(asked);
+    setOpenRun(null);
     useWatchFocus.getState().clear();
   }, [asked]);
+  // A Review queue row asked for one background run: open its run page once ready, then clear the ask.
+  const askedRun = useRunFocus((state) => state.id);
+  useEffect(() => {
+    if (!askedRun) return;
+    setCreating(null);
+    setOpenRun(askedRun);
+    setOpenWatch(null);
+    useRunFocus.getState().clear();
+  }, [askedRun]);
   if (read.status === "loading") return <Loading label="Reading background crews" rows={4} />;
   if (!read.data) return <ErrorState title="Can’t read background crews" failure={read.error!} onRetry={() => void read.reload()} />;
   const view = backgroundView(read.data, new Date());
@@ -303,6 +325,7 @@ function Background({ project, repo }: { project: string; repo: string }) {
       <>
         {shared}
         <RunPanel
+          key={openRun}
           runId={openRun}
           onBack={() => {
             setOpenRun(null);

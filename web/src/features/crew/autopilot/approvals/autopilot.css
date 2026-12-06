@@ -43,9 +43,9 @@
 .ap-default { display: inline-flex; align-items: center; height: 18px; padding: 0 7px; border-radius: 9px; font-size: 11.5px; font-weight: 400; background: var(--color-selected); color: var(--color-text); }
 
 /* boxes and banners */
-.ap-box { border-radius: 10px; background: var(--color-chip); padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-.ap-box h3, .ap-box h4 { margin: 0; font-size: 12px; font-weight: 500; color: var(--color-text); }
-.ap-box p { margin: 0; line-height: 1.45; color: var(--color-muted); }
+.ap-box { border-radius: 10px; background: var(--color-chip); padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; min-width: 0; overflow-wrap: anywhere; }
+.ap-box h3, .ap-box h4 { margin: 0; font-size: 12px; font-weight: 500; color: var(--color-text); min-width: 0; overflow-wrap: anywhere; }
+.ap-box p { margin: 0; line-height: 1.45; color: var(--color-muted); min-width: 0; overflow-wrap: anywhere; }
 .ap-box-am { background: var(--color-warnSoft); box-shadow: inset 0 0 0 1px var(--color-warnBorder); }
 .ap-box-plain { background: transparent; box-shadow: inset 0 0 0 1px var(--color-borderStrong); }
 .ap-list { margin: 0; padding-left: 18px; list-style: disc; display: flex; flex-direction: column; gap: 3px; color: var(--color-textSoft); line-height: 1.4; }
