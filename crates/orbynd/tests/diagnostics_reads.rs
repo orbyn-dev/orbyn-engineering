@@ -80,6 +80,18 @@ async fn the_service_reports_itself_its_processes_and_a_database_with_bytes() {
     service.stop().await;
 }
 
+async fn assert_refused_otlp_url(service: &Service, url: &str) {
+    let (_, bad) = service
+        .send("/api/diagnostics/otlp", json!({ "url": url }))
+        .await;
+    assert_eq!(bad["ok"], false, "{url}");
+    assert!(bad["status"].is_null(), "{url}: nothing was sent");
+    assert!(
+        bad["message"].as_str().unwrap().contains("absolute http"),
+        "{url}: {bad}"
+    );
+}
+
 #[tokio::test]
 async fn the_otlp_check_posts_to_a_live_collector_and_reports_its_status() {
     let dir = TempDir::new();
@@ -107,26 +119,21 @@ async fn the_otlp_check_posts_to_a_live_collector_and_reports_its_status() {
     assert_eq!(refused["ok"], false);
     assert_eq!(refused["status"], 503, "reachable, and said so: {refused}");
 
+    assert_refused_otlp_url(&service, "ftp://127.0.0.1/v1/traces").await;
+
+    let authority = base.strip_prefix("http://").unwrap();
     for url in [
-        "ftp://127.0.0.1/v1/traces",
-        "http://user:secret@127.0.0.1:9/v1/traces",
-        "http://127.0.0.1:9/v1/traces#frag",
+        format!("http://user:secret@{authority}/v1/traces"),
+        format!("{base}/v1/traces#frag"),
     ] {
-        let (_, bad) = service
-            .send("/api/diagnostics/otlp", json!({ "url": url }))
-            .await;
-        assert_eq!(bad["ok"], false, "{url}");
-        assert!(bad["status"].is_null(), "{url}: nothing was sent");
-        assert!(
-            bad["message"].as_str().unwrap().contains("absolute http"),
-            "{url}: {bad}"
+        let before = seen.lock().unwrap().len();
+        assert_refused_otlp_url(&service, &url).await;
+        assert_eq!(
+            seen.lock().unwrap().len(),
+            before,
+            "a refused URL reaches no collector: {url}"
         );
     }
-    assert_eq!(
-        seen.lock().unwrap().len(),
-        1,
-        "a refused URL reaches no collector"
-    );
     service.stop().await;
 }
 
