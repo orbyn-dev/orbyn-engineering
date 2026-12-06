@@ -98,6 +98,7 @@ impl Core {
         &self,
         entry: &MergeEntry,
         target: &MergeTarget,
+        now: i64,
     ) -> Result<Option<String>> {
         let task_id = entry.task_id.as_str();
         // A task written for an escape check merges only while that check is proven for it (the shared, fail-closed guard).
@@ -153,6 +154,11 @@ impl Core {
         // The lanes owed must have run and passed, unless a person released it.
         if entry.released {
             return Ok(None);
+        }
+        if let Some(why) =
+            self.oracle_merge_blocker(task_id, &entry.areas, &entry.candidate, now)?
+        {
+            return Ok(Some(why));
         }
         let owed = target.owed.clone().unwrap_or_else(|| owed_lanes(risk));
         for lane in &owed {

@@ -325,6 +325,10 @@ impl Core {
                 // A review lane, a second review or a fix that passed has more to do (see `review`).
                 let (core, id) = (self.clone(), task_id.to_owned());
                 tokio::spawn(async move { core.review_task_passed(&id).await });
+                let (core_oracle, oracle_id) = (self.clone(), task_id.to_owned());
+                tokio::spawn(
+                    async move { core_oracle.crew_run_oracle_after_pass(&oracle_id).await },
+                );
             }
         } else if judged.undecided() {
             self.crew_needs_person(task_id, UNDECIDED_CHECKS, true);

@@ -282,6 +282,8 @@ pub struct Core {
     pub(crate) crew_bisect: std::sync::Mutex<Option<orbyn_contracts::AutopilotBisect>>,
     /// Crew Preview: the reviewer replay's runner and its run in progress.
     pub(crate) crew_backtest: crate::crew::backtest::Slot,
+    /// Crew Preview: optional test hook for independent oracle probing and execution.
+    pub(crate) crew_oracle: crate::crew::oracle::Slot,
     /// Engine API keys, kept in the OS keychain only (`credentials`).
     pub(crate) credentials: crate::credentials::Credentials,
     /// Personal-library environment-set values, kept in the OS keychain only, in their own service (`credentials::env_sets`).
@@ -486,6 +488,7 @@ impl Core {
             crew_merges: tokio::sync::Mutex::new(()),
             crew_bisect: std::sync::Mutex::new(None),
             crew_backtest: Default::default(),
+            crew_oracle: Default::default(),
             credentials: Self::system_credentials(),
             env_sets: Self::issue_env_sets(),
             _lock: lock,

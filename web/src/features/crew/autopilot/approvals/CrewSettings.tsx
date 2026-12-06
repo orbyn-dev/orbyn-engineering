@@ -9,7 +9,9 @@ import { AutonomyThresholds } from "./AutonomyThresholds";
 import { AutopilotSettings } from "./AutopilotSettings";
 import { DeviceNotifications } from "../../notify/DeviceNotifications";
 import { DigestTime } from "./DigestTime";
-import { BacktestEntry, EscapesEntry, OracleEntry } from "./CrewEntries";
+import { BacktestEntry, EscapesEntry } from "./CrewEntries";
+import { LiveOracle } from "../../oracle/live/LiveOracle";
+import { OracleEntry } from "../../oracle/live/OracleEntry";
 import { PathClasses } from "./PathClasses";
 import { ProductionTargets } from "./ProductionTargets";
 import { ProfilesSettings } from "../../../profiles";
@@ -51,6 +53,10 @@ export function CrewSettingsSection() {
           <LiveEscapeSettings />
         ) : page === "escape" ? (
           <LiveEscapes view="detail" id={id} />
+        ) : page === "oracle" ? (
+          <LiveOracle view="settings" initial={repo} />
+        ) : page === "oracle-report" ? (
+          <LiveOracle view="report" initial={repo} />
         ) : page === "backtest" ? (
           <LiveBacktest view="page" />
         ) : page === "estimate" ? (
