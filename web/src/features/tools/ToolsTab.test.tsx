@@ -100,29 +100,40 @@ it("Check again asks the engine itself, not a kept answer", async () => {
   await waitFor(() => expect(read).toHaveBeenLastCalledWith("t", true));
 });
 
-it("says why and keeps what was read last, dimmed with its time, when the check came back with an error", async () => {
-  vi.spyOn(api, "threadTools").mockResolvedValue({ ...engineTools("codex"), error: "Codex didn’t answer in 10 seconds." });
+it("tools-error: says why and keeps what was read last, dimmed with its time, when the check came back with an error", async () => {
+  const user = userEvent.setup();
+  const read = vi.spyOn(api, "threadTools").mockResolvedValueOnce({ ...engineTools("codex"), error: "Codex didn’t answer in 10 seconds." });
   render(<ToolsTab threadId="t" engine="codex" />);
   const alert = await screen.findByRole("alert");
   expect(within(alert).getByText("Couldn’t read the tools.")).toBeInTheDocument();
   expect(within(alert).getByText("Codex didn’t answer in 10 seconds.")).toBeInTheDocument();
+  expect(within(alert).getByRole("button", { name: "Try again" })).toBeEnabled();
+  expect(screen.queryByText(/Not reported by/)).toBeNull();
   const last = screen.getByLabelText("Last read");
-  expect(last).toHaveTextContent("Last read");
+  expect(last).toHaveTextContent(/^Last read \d{2}:\d{2}/);
   expect(within(last).getByText("Orbyn tools")).toBeInTheDocument();
+  expect(within(last).getByText("5 ready")).toBeInTheDocument();
   expect(within(last).getByText("MCP servers")).toBeInTheDocument();
+  expect(within(last).getByText("Connectors")).toBeInTheDocument();
+  expect(within(last).getByText("Plugins")).toBeInTheDocument();
+  expect(within(last).getAllByText("1 ready")).toHaveLength(3);
   // The list itself is not shown beside the error.
   expect(screen.queryByRole("region", { name: "Connectors" })).toBeNull();
+  read.mockResolvedValue(engineTools("codex"));
+  await user.click(within(alert).getByRole("button", { name: "Try again" }));
+  await waitFor(() => expect(screen.getByRole("region", { name: "Connectors" })).toBeInTheDocument());
 });
 
-it("says Not reported by the engine, in plain words with no error, for one that lists no tools", async () => {
+it("tools-not-reported: says Not reported by the engine, in plain words with no error, for one that lists no tools", async () => {
   vi.spyOn(api, "threadTools").mockRejectedValue(new ApiFailure("unsupported", "This engine does not report its tools.", 422));
   vi.spyOn(api, "skills").mockResolvedValue({ skills: new Array(39).fill({}) } as never);
   render(<ToolsTab threadId="t" engine="opencode" />);
   expect(await screen.findByRole("heading", { name: "Not reported by OpenCode" })).toBeInTheDocument();
-  expect(screen.getByText(/doesn’t list its tools to Orbyn, so there is nothing to show here\. Orbyn’s own skills are still available\./)).toBeInTheDocument();
+  expect(screen.getByText("OpenCode doesn’t list its tools to Orbyn, so there is nothing to show here. Orbyn’s own skills are still available.")).toBeInTheDocument();
   expect(screen.queryByRole("alert")).toBeNull();
   expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
-  expect(await screen.findByText("39")).toBeInTheDocument();
+  expect(await screen.findByText("Skills")).toBeInTheDocument();
+  expect(screen.getByText("39")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Open Skills" })).toBeInTheDocument();
 });
 
