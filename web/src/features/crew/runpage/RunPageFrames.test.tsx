@@ -1,11 +1,14 @@
 // Engineer Designs frames of the Run page, one test per screen the stage draws, titled by its frame id. Strings are the app's own;
 // where the stage words a line differently, the app's line is asserted. Written against the page as it is on main (the page
 // draws once both of its reads answered, frame `runpage-loading`), so each test waits for a record from the run read.
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { FlowRunCheck } from "../../../generated/FlowRunCheck";
 import { useUi } from "../../../product/state/ui";
+import { setViewportWidth } from "../../../test-support";
 import { runPage, taskDetail } from "./fixture";
 import { RunPage } from "./RunPage";
 import { runPageHtml, runPageModel } from "./runExport";
@@ -154,4 +157,34 @@ it("runpage-static: the saved page is one static page that says it is a snapshot
   // The proof is Planned and made up nowhere: the page names it, with no key, statement or example value.
   expect(text).toContain("Still Planned, so not on this page: Pull request URL and head (stale proof); Signed proof and verify. Only confirmed findings block; model reviews are advisory.");
   expect(text).not.toMatch(/7F3A|crew-result|orbyn verify/);
+});
+
+it("runpage-narrow: renders the single-column Run page with Save as file and Copy PR comment, Checks, Signed proof and Findings at 640 px, and declares column stacking in CSS", async () => {
+  const priorWidth = window.innerWidth;
+  setViewportWidth(640);
+  try {
+    readRun(runPage({ checks: THREE }));
+    const { container } = render(<RunPage detail={taskDetail()} pull={142} />);
+    await screen.findByText("pnpm lint");
+    expect(screen.getByRole("heading", { name: "Use next in the auth redirect" })).toBeVisible();
+    expect(screen.getByText("Passed", { selector: ".rp-chip" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Save as file" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Copy PR comment" })).toBeEnabled();
+    expect(screen.getByText("Workers run as you, with your machine’s permissions.")).toBeVisible();
+    expect(screen.getByText("Return people to the page they came from. Add tests.")).toBeVisible();
+    expect(screen.getByText("3 of 3 passed")).toBeVisible();
+    expect(screen.getByText("Signing the result and verifying it are not in the beta. This page is a snapshot of this device’s records.")).toBeVisible();
+    expect(screen.getByText("next accepts //host as a path")).toBeVisible();
+    expect(screen.getByText("Only confirmed findings block. Model reviews are advisory.")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "More sections" })).toBeNull();
+    expect(container.querySelector(".rp")).not.toBeNull();
+
+    const css = readFileSync(join(process.cwd(), "src/features/crew/runpage/runpage.css"), "utf8");
+    expect(css).toMatch(/\.rp\s*\{[^}]*flex-direction:\s*column;[^}]*min-width:\s*0;[^}]*overflow-wrap:\s*anywhere;/s);
+    expect(css).toMatch(/\.rp-actions\s*\{[^}]*flex-wrap:\s*wrap;/s);
+    const narrowBlock = [...css.matchAll(/@media\s*\(max-width:\s*480px\)\s*\{(?:[^{}]|\{[^}]*\})*\}/g)].map((match) => match[0]).join("\n");
+    expect(narrowBlock).toMatch(/\.rp-sec dl\s*\{\s*grid-template-columns:\s*1fr;\s*\}/s);
+  } finally {
+    Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: priorWidth });
+  }
 });

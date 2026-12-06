@@ -48,6 +48,13 @@ struct ReadQuery {
     full: bool,
 }
 
+#[derive(Deserialize)]
+struct RepoQuery {
+    /// A multi-repository thread's repository; absent is the primary one.
+    #[serde(default)]
+    repo_id: Option<String>,
+}
+
 async fn file_tree(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -77,8 +84,11 @@ async fn resolve_thread_path(
 async fn ignored_files(
     State(state): State<AppState>,
     Path(id): Path<String>,
+    Query(query): Query<RepoQuery>,
 ) -> ApiResult<impl IntoResponse> {
-    Ok(Json(state.core.ignored_files(&id).await?))
+    Ok(Json(
+        orbyn_core::in_repo(query.repo_id, state.core.ignored_files(&id)).await?,
+    ))
 }
 
 async fn read_file(
@@ -135,12 +145,14 @@ async fn write_file(
 async fn mutate_file(
     State(state): State<AppState>,
     Path(id): Path<String>,
+    Query(query): Query<RepoQuery>,
     ApiJson(action): ApiJson<ExplorerFileAction>,
 ) -> ApiResult<StatusCode> {
-    state
-        .core
-        .mutate_thread_files(&id, &action, LOCAL_USER)
-        .await?;
+    orbyn_core::in_repo(
+        query.repo_id,
+        state.core.mutate_thread_files(&id, &action, LOCAL_USER),
+    )
+    .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
