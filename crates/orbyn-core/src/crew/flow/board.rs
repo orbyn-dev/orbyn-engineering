@@ -137,6 +137,12 @@ impl Core {
         let checkout = facts.run.as_ref().is_some_and(|r| r.worktree.is_some());
         // KC3: the one working function answers, and the latest fix is the only work that outlives the task's state.
         let latest_fix = facts.fixes.last().map(|(_, state)| state.as_str());
+        let could_not_start = facts.could_not_start();
+        let can_reassign = facts
+            .run
+            .as_ref()
+            .is_some_and(|r| !self.crew_background_lead(&r.lead_thread_id))
+            && (could_not_start || !crate::crew::lifecycle::is_final(&task.state));
         Ok((
             overdue || high,
             wire::FlowCard {
@@ -164,7 +170,7 @@ impl Core {
                 stop_detail: stop_detail(task.stop_detail.as_deref()),
                 updated_at: task.updated_at.clone(),
                 reason,
-                could_not_start: facts.could_not_start(),
+                could_not_start,
                 can_cancel: can_cancel(&task.state),
                 can_rerun: can_rerun(
                     &task.state,
@@ -172,6 +178,7 @@ impl Core {
                     checkout,
                     !facts.evidence.is_empty(),
                 ),
+                can_reassign,
                 checks: check_counts(
                     build_state(facts),
                     &facts.build_evidence,
@@ -360,6 +367,7 @@ mod tests {
             could_not_start: false,
             can_cancel: true,
             can_rerun: false,
+            can_reassign: true,
             checks: None,
             needs_you: None,
             working: None,

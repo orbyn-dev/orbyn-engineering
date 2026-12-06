@@ -178,6 +178,7 @@ export type { TaskRun } from "../generated/TaskRun";
 export type { WebhookFilter } from "../generated/WebhookFilter";
 export type { KeybindingsView } from "../generated/KeybindingsView";
 export type { CommitInfo } from "../generated/CommitInfo";
+export type { PreviewConsoleEntry } from "../generated/PreviewConsoleEntry";
 export type { PreviewTab } from "../generated/PreviewTab";
 export type { LocalServer } from "../generated/LocalServer";
 export type { KeybindingRule } from "../generated/KeybindingRule";

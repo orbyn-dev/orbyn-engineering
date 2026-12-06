@@ -61,6 +61,13 @@ impl PreviewManager {
         Ok(tab.view())
     }
 
+    /// Clears captured console entries for one tab.
+    pub fn clear_console(&self, thread_id: &str, id: &str) -> Result<()> {
+        let tab = self.tab(thread_id, id)?;
+        lock(&tab.bridge).clear_console();
+        Ok(())
+    }
+
     /// Goes to the address and waits for the page. A load the network refuses leaves the tab
     /// `failed` with its reason and still returns the tab; callers that must not report success
     /// read `load`. A person's Stop (see `stop`) ends the wait and leaves the tab idle.

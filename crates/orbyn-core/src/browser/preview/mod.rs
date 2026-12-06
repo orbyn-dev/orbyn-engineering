@@ -5,6 +5,7 @@
 //! rest of the API, and nothing here reaches another machine.
 
 pub mod bridge;
+mod console;
 mod crash;
 mod expressions;
 mod favicon;
@@ -132,6 +133,7 @@ impl Tab {
         let bridge = lock(&self.bridge);
         info.file_chooser = bridge.chooser();
         info.downloads = bridge.downloads();
+        info.console = bridge.console();
         info
     }
 

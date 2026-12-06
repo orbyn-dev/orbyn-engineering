@@ -418,3 +418,86 @@ async fn the_start_view_reads_the_projects_last_run_and_defaults_nothing() {
         assert!(!text.contains(word), "the view holds {word}");
     }
 }
+
+#[tokio::test]
+async fn settings_routes_enforce_preview_local_only_and_audit() {
+    assert!(READS.contains(&("GET", "/api/crew/backtest/settings")));
+    assert!(STATE_CHANGING.contains(&("POST", "/api/crew/backtest/settings")));
+    assert!(changes_crew_state("/api/crew/backtest/settings"));
+
+    let remote = serve("settings-remote", true, true).await;
+    let (status, body) = remote
+        .get(&format!(
+            "/api/crew/backtest/settings?project={}",
+            remote.project
+        ))
+        .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["configured"], json!(false));
+
+    let payload = json!({
+        "project": remote.project,
+        "history_days": 180,
+        "lanes": [{ "lane": "correctness", "engine": "claude", "model": "sonnet-5-5", "kind": "review" }],
+        "budgets": [{ "engine": "claude", "tokens": 1_500_000 }],
+    });
+    let (status, body) = remote.post("/api/crew/backtest/settings", payload).await;
+    assert_eq!((status, &body["code"]), (403, &json!("local_only")));
+
+    let local = serve("settings-local", true, false).await;
+    let (status, saved) = local
+        .post(
+            "/api/crew/backtest/settings",
+            json!({
+                "project": local.project,
+                "history_days": 180,
+                "lanes": [{ "lane": "correctness", "engine": "claude", "model": "sonnet-5-5", "kind": "review" }],
+                "budgets": [{ "engine": "claude", "tokens": 1_500_000 }],
+            }),
+        )
+        .await;
+    assert_eq!(status, 200, "{saved}");
+    assert_eq!(saved["configured"], json!(true));
+    assert_eq!(saved["history_days"], json!(180));
+
+    let (status, bad) = local
+        .post(
+            "/api/crew/backtest/settings",
+            json!({
+                "project": local.project,
+                "history_days": 180,
+                "lanes": [{ "lane": "correctness", "engine": "claude", "model": "sonnet-5-5", "kind": "review" }],
+                "budgets": [{ "engine": "claude", "tokens": 1_500_000 }],
+                "cost_usd": 5,
+            }),
+        )
+        .await;
+    assert_eq!(status, 400, "{bad}");
+
+    let (status, view) = local
+        .get(&format!(
+            "/api/crew/backtest/start-view?project={}",
+            local.project
+        ))
+        .await;
+    assert_eq!(status, 200, "{view}");
+    assert_eq!(view["settings"]["configured"], json!(true));
+
+    // Estimate query supports optional per-lane `kind` (defaulting to review; invalid rejected).
+    let (status, check_est) = local
+        .get(&format!(
+            "/api/crew/backtest/estimate?project={}&lane=lint&engine=claude&model=sonnet-5-5&kind=check",
+            local.project
+        ))
+        .await;
+    assert_eq!(status, 200, "{check_est}");
+    assert_eq!(check_est["lanes"][0]["estimated_tokens"], json!(0));
+
+    let (status, _) = local
+        .get(&format!(
+            "/api/crew/backtest/estimate?project={}&lane=lint&engine=claude&model=sonnet-5-5&kind=builder",
+            local.project
+        ))
+        .await;
+    assert_eq!(status, 400);
+}

@@ -638,6 +638,221 @@ async fn a_finished_backtest_does_not_change_the_routers_choice() {
     assert_eq!(ask().await, before);
 }
 
+#[tokio::test]
+async fn settings_persist_in_project_preferences_validate_strictly_and_feed_estimate_overruns() {
+    let mut rig = rig().await;
+    seed(&mut rig, 3).await;
+    let core = &rig.w.core;
+
+    let initial = core.crew_backtest_settings(&rig.project).unwrap();
+    assert!(!initial.configured);
+    assert_eq!(initial.history_days, 180);
+    assert!(initial.lanes.is_empty());
+    assert!(initial.budgets.is_empty());
+
+    // Invalid saves are refused and leave settings unset.
+    for bad in [
+        wire::UpdateBacktestSettingsBody {
+            project: rig.project.clone(),
+            history_days: Some(0),
+            lanes: vec![lane("correctness", "claude")],
+            budgets: vec![wire::BacktestEngineBudget {
+                engine: "claude".into(),
+                tokens: 50_000,
+            }],
+        },
+        wire::UpdateBacktestSettingsBody {
+            project: rig.project.clone(),
+            history_days: Some(366),
+            lanes: vec![lane("correctness", "claude")],
+            budgets: vec![wire::BacktestEngineBudget {
+                engine: "claude".into(),
+                tokens: 50_000,
+            }],
+        },
+        wire::UpdateBacktestSettingsBody {
+            project: rig.project.clone(),
+            history_days: Some(180),
+            lanes: vec![lane("correctness", "claude")],
+            budgets: vec![wire::BacktestEngineBudget {
+                engine: "claude".into(),
+                tokens: 0,
+            }],
+        },
+        wire::UpdateBacktestSettingsBody {
+            project: rig.project.clone(),
+            history_days: Some(180),
+            lanes: vec![lane("cost", "claude")],
+            budgets: vec![wire::BacktestEngineBudget {
+                engine: "claude".into(),
+                tokens: 50_000,
+            }],
+        },
+        wire::UpdateBacktestSettingsBody {
+            project: rig.project.clone(),
+            history_days: Some(180),
+            lanes: vec![lane("correctness", "usd")],
+            budgets: vec![wire::BacktestEngineBudget {
+                engine: "usd".into(),
+                tokens: 50_000,
+            }],
+        },
+        wire::UpdateBacktestSettingsBody {
+            project: rig.project.clone(),
+            history_days: Some(180),
+            lanes: vec![lane("correctness", "claude")],
+            budgets: vec![
+                wire::BacktestEngineBudget {
+                    engine: "claude".into(),
+                    tokens: 50_000,
+                },
+                wire::BacktestEngineBudget {
+                    engine: "claude".into(),
+                    tokens: 60_000,
+                },
+            ],
+        },
+    ] {
+        assert!(core.crew_backtest_save_settings(&bad).is_err());
+    }
+    assert!(
+        !core
+            .crew_backtest_settings(&rig.project)
+            .unwrap()
+            .configured
+    );
+
+    // Save valid settings with a tight budget for claude so 3 eligible PRs (60,000 tokens) overrun it.
+    let saved = core
+        .crew_backtest_save_settings(&wire::UpdateBacktestSettingsBody {
+            project: rig.project.clone(),
+            history_days: Some(365),
+            lanes: vec![lane("correctness", "claude")],
+            budgets: vec![wire::BacktestEngineBudget {
+                engine: "claude".into(),
+                tokens: 50_000,
+            }],
+        })
+        .unwrap();
+    assert!(saved.configured);
+    assert_eq!(saved.history_days, 365);
+    assert_eq!(saved.lanes.len(), 1);
+    assert_eq!(saved.budgets[0].tokens, 50_000);
+
+    // Surfaced on start-view even before any run exists.
+    let start_view = core.crew_backtest_start_view(&rig.project).unwrap();
+    assert!(start_view.run.is_none());
+    assert!(start_view.settings.configured);
+    assert_eq!(start_view.settings.budgets[0].tokens, 50_000);
+
+    // Audit row was written.
+    let audits = core.store.list_audit(None, 20).unwrap();
+    assert!(
+        audits
+            .iter()
+            .any(|row| row.action == "crew.backtest.settings" && row.target == rig.project)
+    );
+
+    // Estimate at 365 days includes the 200-day-old merge (4 eligible PRs => 80,000 tokens -> over by 30,000).
+    let over = core
+        .crew_backtest_estimate_for_days(&rig.project, &[], None)
+        .unwrap();
+    assert_eq!(over.history_days, 365);
+    assert_eq!(over.eligible_prs, 4);
+    assert_eq!(over.lanes[0].estimated_tokens, 80_000);
+    assert_eq!(over.over_budget.len(), 1);
+    assert_eq!(over.over_budget[0].engine, "claude");
+    assert_eq!(over.over_budget[0].estimated_tokens, 80_000);
+    assert_eq!(over.over_budget[0].budget_tokens, 50_000);
+    assert_eq!(over.over_budget[0].over_by_tokens, 30_000);
+
+    // Narrowing history_days to 180 excludes the 200-day merge (3 eligible PRs => 60,000 tokens).
+    let shorter = core
+        .crew_backtest_estimate_for_days(&rig.project, &[], Some(180))
+        .unwrap();
+    assert_eq!(shorter.history_days, 180);
+    assert_eq!(shorter.eligible_prs, 3);
+    assert_eq!(shorter.lanes[0].estimated_tokens, 60_000);
+}
+
+#[tokio::test]
+async fn generic_preference_writes_and_agent_mcp_cannot_bypass_service_owned_backtest_settings() {
+    let rig = rig().await;
+    let core = &rig.w.core;
+    let payload = json!({
+        "history_days": 180,
+        "lanes": [{ "lane": "correctness", "engine": "claude", "model": "sonnet-5-5", "kind": "review" }],
+        "budgets": [{ "engine": "claude", "tokens": 100_000 }],
+    });
+
+    // Generic preference write (`set_preferences` / `PUT /api/projects/{id}/preferences`) is refused.
+    let err = core
+        .set_preferences(
+            Some(&rig.project),
+            &BTreeMap::from([("crew_backtest_settings".into(), payload.clone())]),
+        )
+        .unwrap_err();
+    assert!(matches!(err, CoreError::Invalid(ref msg) if msg.contains("set by the service")));
+
+    // Agent MCP tool `orbyn_environment_preferences_update` (even with FullAccess) goes through `set_preferences` and is refused.
+    let full_access = crate::tools::mcp::McpBinding {
+        scope: crate::governance::approvals::RunScope {
+            run_id: "run-backtest-guard".into(),
+            thread_id: rig.w.lead.clone(),
+            project_id: rig.project.clone(),
+            engine: "alpha".into(),
+            family: "alpha".into(),
+            write_scope: None,
+            mode: wire::PermissionMode::FullAccess,
+        },
+        permission_prompt: false,
+        skills: Vec::new(),
+    };
+    let mcp_err = core
+        .call_orbyn_tool(
+            &full_access,
+            "orbyn_environment_preferences_update",
+            &json!({ "values": { "crew_backtest_settings": payload.clone() } }),
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        mcp_err,
+        CoreError::Invalid(ref msg) if msg.contains("set by the service")
+    ));
+
+    // Scoped preference write (`PUT /api/settings/preferences`) is also refused (`SERVICE_OWNED`).
+    let scoped = core
+        .scoped_preferences(&wire::ScopedPreferencesQuery {
+            scope: wire::ProjectScopesQuery::default(),
+            keys: vec!["crew_backtest_settings".into()],
+        })
+        .await
+        .unwrap();
+    let revision = scoped.rows[0].revision.clone();
+    let scoped_err = core
+        .change_scoped_preferences(&wire::ScopedPreferencesChange {
+            scope: wire::ProjectScopesQuery::default(),
+            membership_version: scoped.catalog.version,
+            if_match: BTreeMap::from([("crew_backtest_settings".into(), revision)]),
+            edits: BTreeMap::from([(
+                "crew_backtest_settings".into(),
+                wire::PreferenceEdit::Set { value: payload },
+            )]),
+        })
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(scoped_err, CoreError::Invalid(ref msg) if msg.contains("set by the service"))
+    );
+    assert!(
+        !core
+            .crew_backtest_settings(&rig.project)
+            .unwrap()
+            .configured
+    );
+}
+
 fn brief_json() -> serde_json::Value {
     super::harness::brief(json!({}))
 }

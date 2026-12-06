@@ -21,7 +21,7 @@ const goal = "Fix npm test, which exited 1";
 const brief = "npm test exited with code 1 in Orbyn. Find the cause, fix it, and show that the command passes.";
 const card: FlowCard = {
   id: "task-card-1", name: "Fix npm test", kind: "implement", owner: "Lead", state: "briefed",
-  updated_at: "2026-11-22T00:00:00Z", could_not_start: false, can_cancel: true, can_rerun: false,
+  updated_at: "2026-11-22T00:00:00Z", could_not_start: false, can_cancel: true, can_rerun: false, can_reassign: true,
 };
 
 let mock: MockApi;

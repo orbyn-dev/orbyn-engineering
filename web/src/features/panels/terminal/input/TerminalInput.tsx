@@ -275,6 +275,8 @@ export function TerminalInput({ threadId, keyOf }: { threadId: string; keyOf: st
     }
   };
 
+  const plainEnglishChip = mode === "suggest" && route.target === "engine" && !route.confirm && held === null;
+
   return (
     <div className="term-input" data-target={route.target}>
       {sent ? (
@@ -296,9 +298,21 @@ export function TerminalInput({ threadId, keyOf }: { threadId: string; keyOf: st
             </button>
           ))}
         </div>
-        <span className="term-input-chip" data-target={route.target}>
-          {route.target === "engine" ? `Prompt to ${engine.name}` : route.target === "blocked" ? "Not sent" : "Shell"}
-        </span>
+        {plainEnglishChip ? (
+          <button
+            type="button"
+            className="term-input-chip term-input-chip-action"
+            data-target={route.target}
+            aria-label={`Prompt to ${engine.name}`}
+            onClick={submit}
+          >
+            {`Prompt to ${engine.name}`}
+          </button>
+        ) : (
+          <span className="term-input-chip" data-target={route.target}>
+            {route.target === "engine" ? `Prompt to ${engine.name}` : route.target === "blocked" ? "Not sent" : "Shell"}
+          </span>
+        )}
         <button type="button" className="text-action term-input-history" onClick={() => setSearching("shell")}>
           <History size={14} aria-hidden /> History
         </button>
@@ -384,6 +398,18 @@ export function TerminalInput({ threadId, keyOf }: { threadId: string; keyOf: st
       ) : null}
       <p className="term-input-note" role="status" aria-live="polite">
         {route.note}
+        {plainEnglishChip ? (
+          <button
+            type="button"
+            className="text-action"
+            onClick={() => {
+              setKeepInShell(true);
+              field.current?.focus();
+            }}
+          >
+            Keep in shell
+          </button>
+        ) : null}
         {route.target === "blocked" && route.why === "offline" ? (
           <button type="button" className="text-action" onClick={() => void tryAgain()}>
             Try again

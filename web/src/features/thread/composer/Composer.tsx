@@ -1,7 +1,7 @@
 import { useCompacting } from "../ThreadStates";
 import { steerWithMark } from "../../../product/state/steerMarks";
 import { composerMarkup } from "./composerMarkup";
-import { MentionMenu, NoSlashMatch, type Suggestion } from "./MentionMenu";
+import { SuggestionPopover, type Suggestion } from "./MentionMenu";
 import { AttachmentStrip } from "./AttachmentStrip";
 import { useComposerDrop } from "./useComposerDrop";
 import { CodeBar } from "./CodeBar";
@@ -36,6 +36,7 @@ import { useStash } from "./useStash";
 import { recordUserPrompt } from "../../workspace";
 import {
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -176,12 +177,14 @@ export function Composer({
   useQueueReload(thread.id, runId, reloadQueue);
 
   const trigger = menuDismissed ? null : triggerAt(draft, caret);
+  const suggestId = useId();
   const lookupKey = trigger ? `${thread.id}:${trigger.char}:${trigger.query}` : `${thread.id}:idle`;
   const lookup = useAsync<Suggestion[]>(lookupKey, (signal) => loadSuggestions(trigger, thread, skillsInSlash, signal), { enabled: trigger !== null });
   const matches = useMemo(() => (trigger ? (lookup.data ?? []).slice(0, MENU_ROWS) : []), [trigger, lookup.data]);
   const menuOpen = matches.length > 0;
-  const noSlashMatch = trigger?.char === "/" && trigger.query !== "" && lookup.status === "ready" && matches.length === 0 ? trigger.query : null; // x-chat-slash-none
+  const suggestOpen = trigger !== null && (menuOpen || lookup.status === "loading" || lookup.status === "ready" || lookup.status === "error");
   const active = Math.min(highlight, Math.max(matches.length - 1, 0));
+  const activeOptionId = menuOpen && matches[active] ? `${suggestId}-opt-${active}` : undefined;
 
   useLayoutEffect(() => {
     const element = field.current;
@@ -316,6 +319,7 @@ export function Composer({
       thread,
       draft,
       menuOpen,
+      suggestOpen,
       matches,
       active,
       history,
@@ -471,18 +475,15 @@ export function Composer({
         className="composer-box"
         {...boxProps}
       >
-        <Presence>
-          {menuOpen ? (
-            <MentionMenu
-              matches={matches}
-              active={active}
-              marker={trigger?.char ?? ""}
-              mark={trigger?.char === "@" ? trigger.query : undefined}
-              onPick={pick}
-            />
-          ) : null}
-        </Presence>
-        {noSlashMatch !== null ? <NoSlashMatch name={noSlashMatch} /> : null}
+        <SuggestionPopover
+          listboxId={suggestId}
+          trigger={trigger}
+          status={lookup.status}
+          matches={matches}
+          active={active}
+          onHighlight={setHighlight}
+          onPick={pick}
+        />
         <ComposerChipShelf
           threadId={thread.id}
           chips={chips}
@@ -522,6 +523,9 @@ export function Composer({
           compacting={compacting}
           serviceDown={serviceDown}
           pendingHere={pendingHere}
+          suggestOpen={suggestOpen}
+          listboxId={suggestId}
+          activeOptionId={activeOptionId}
           setDraft={setDraft}
           setCaret={setCaret}
           setHighlight={setHighlight}

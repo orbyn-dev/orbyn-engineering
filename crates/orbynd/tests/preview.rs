@@ -1497,3 +1497,24 @@ async fn a_browser_profile_rename_is_person_only_and_updates_the_stored_name() {
     );
     service.stop().await;
 }
+
+#[tokio::test]
+async fn preview_console_clear_returns_not_found_for_missing_tab_and_requires_auth() {
+    let dir = TempDir::new();
+    let (service, thread) = setup(&dir, Options::default(), "codex").await;
+    let url = format!(
+        "{}/api/threads/{thread}/previews/missing/console",
+        service.url
+    );
+    let unauth = service.client.delete(&url).send().await.unwrap();
+    assert_eq!(unauth.status().as_u16(), 401);
+    let missing = service
+        .client
+        .delete(&url)
+        .bearer_auth(&service.token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(missing.status().as_u16(), 404);
+    service.stop().await;
+}

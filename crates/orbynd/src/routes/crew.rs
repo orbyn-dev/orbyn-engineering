@@ -226,7 +226,7 @@ pub const GUARDS: &[(&str, &str, &str)] = &[
     (
         "POST",
         "/api/crew/tasks/{id}/reassign",
-        "core crew_reassign: as retry-elsewhere (a task whose worker never ran, no other window acting, the person's cancel with its audit rows, a message to the lead) but with the engine the card was dropped on named in the body; that engine must be on, signed in and allowed to run crew workers and not the one that refused (409 task_busy otherwise); no agent tool reaches it; local only",
+        "core crew_reassign: reassigns a task that could not start or an active non-final task (not a final task or background run) to the engine named in the body; that engine must be on, signed in, not reviewer_only, allowed to run crew workers, and not the current/refusing engine (409 task_busy otherwise); preserves task history via the person's cancel and notifies the lead; no agent tool reaches it; local only",
     ),
     (
         "POST",
@@ -272,6 +272,11 @@ pub const GUARDS: &[(&str, &str, &str)] = &[
         "POST",
         "/api/crew/tasks/{id}/checks/{check}/decide",
         "core crew_decide_manual_check: the person's answer to a `manual` check of a task that waits for it; the task must be needs_person and the id must be a manual check of its key that is still waiting, else invalid; the audit row first, then the check's row from awaiting to passed or failed (a repeat writes nothing, the opposite is refused), then the person's own checks-stage Gate; when no check of the task waits any more it goes back to verifying and the key runs again in its own checkout, so a pass ends the task and a denial is the worker's reason through the ordinary loop guard; the answer is the checks still waiting; no command, output or key text reaches the caller; no agent tool reaches it; local only",
+    ),
+    (
+        "POST",
+        "/api/crew/backtest/settings",
+        "core crew_backtest_save_settings: Preview, a person's opt-in per-project settings in project_preferences (never synced); positive non-zero per-engine token caps (never summed), valid lane/engine/model triples, bounded history_days (1..=365), no money words, audit row crew.backtest.settings; local only",
     ),
     (
         "POST",
@@ -1332,7 +1337,7 @@ async fn retry_elsewhere(
     Ok(Json(state.core.crew_retry_elsewhere(&id, "user").await?))
 }
 
-/// The person drops a card that could not start on an engine chip: cancels it and asks its lead to start it again on that engine.
+/// Reassigns a task (either one that could not start, or an active non-final task) to the named engine: cancels it preserving history and asks its lead to start it again on that engine.
 async fn reassign(
     State(state): State<AppState>,
     Path(id): Path<String>,

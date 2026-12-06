@@ -205,4 +205,79 @@ async fn a_reassign_needs_the_engine_in_its_body_and_refuses_an_unknown_task_and
     let off = serve("reassign-off", false, false).await;
     let (status, body) = off.reassign("task-1", json!({ "engine": "beta" })).await;
     assert_eq!((status, body["code"].as_str()), (404, Some("not_found")));
+
+    let running = app.task("running");
+    app.core
+        .store
+        .add_crew_run(&running, "lead-running", "lead-01")
+        .unwrap();
+    app.core
+        .store
+        .move_crew_task(&running, "routed", None)
+        .unwrap();
+    app.core
+        .store
+        .move_crew_task(&running, "running", None)
+        .unwrap();
+    let (status, body) = app.reassign(&running, json!({ "engine": "beta" })).await;
+    assert_eq!((status, body["code"].as_str()), (409, Some("task_busy")));
+    assert_eq!(
+        app.core.store.crew_task(&running).unwrap().unwrap().state,
+        "running"
+    );
+    assert_eq!(app.audit("crew.task.cancel"), 0);
+
+    let done = app.task("done");
+    app.core
+        .store
+        .move_crew_task(&done, "cancelled", None)
+        .unwrap();
+    let (status, body) = app.reassign(&done, json!({ "engine": "claude" })).await;
+    assert_eq!((status, body["code"].as_str()), (409, Some("task_busy")));
+
+    let stopped = app.task("stopped");
+    app.core
+        .store
+        .move_crew_task(&stopped, "needs_person", None)
+        .unwrap();
+    app.core
+        .store
+        .move_crew_task(&stopped, "stopped", Some("lead_stopped"))
+        .unwrap();
+    let (status, body) = app.reassign(&stopped, json!({ "engine": "claude" })).await;
+    assert_eq!((status, body["code"].as_str()), (409, Some("task_busy")));
+
+    let passed = app.task("passed");
+    let task = app.core.store.crew_task(&passed).unwrap().unwrap();
+    app.core
+        .store
+        .add_crew_run(&passed, "lead-passed", "lead-01")
+        .unwrap();
+    app.core
+        .store
+        .move_crew_task(&passed, "needs_person", None)
+        .unwrap();
+    app.core
+        .store
+        .move_crew_task(&passed, "verifying", None)
+        .unwrap();
+    let mut value: Value = serde_json::from_str(include_str!(
+        "../../../../docs/crew/protocol/schemas/examples/evidence.valid.test-pass.json"
+    ))
+    .unwrap();
+    value["crew_id"] = json!(task.crew_id);
+    value["run_id"] = json!(task.run_id);
+    let mut evidence: wire::CrewObject = serde_json::from_value(value).unwrap();
+    let evidence_id = evidence.computed_id().unwrap();
+    let wire::CrewObject::Evidence(ref mut inner) = evidence else {
+        unreachable!();
+    };
+    inner.id = evidence_id.clone();
+    app.core.store.add_crew_object(&passed, &evidence).unwrap();
+    app.core
+        .store
+        .pass_crew_task(&passed, &[evidence_id.as_str().to_owned()])
+        .unwrap();
+    let (status, body) = app.reassign(&passed, json!({ "engine": "claude" })).await;
+    assert_eq!((status, body["code"].as_str()), (409, Some("task_busy")));
 }

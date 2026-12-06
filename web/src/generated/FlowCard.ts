@@ -51,6 +51,10 @@ can_cancel: boolean,
  */
 can_rerun: boolean, 
 /**
+ * The task may be reassigned to another engine: it could not start, or it has not ended and is not a background run.
+ */
+can_reassign: boolean, 
+/**
  * Checks passed out of run in the final verification; present only on a passed task. A task still verifying, failed or stopped
  * has none: the core keeps no record per verification attempt to count from.
  */
