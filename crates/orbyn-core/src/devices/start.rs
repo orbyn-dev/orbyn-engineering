@@ -10,8 +10,9 @@ use std::time::{Duration, Instant};
 use orbyn_contracts::{Device, DevicePlatform, DeviceState};
 
 use super::{
-    DeviceRef, Devices, ListedDevice, STDOUT_CAP, action_error, device_not_found, log_action,
-    refusal, tool_failed, tool_missing, tool_timeout, tools, unavailable_error,
+    DeviceRef, Devices, ListedDevice, STDOUT_CAP, action_error, device_not_booted,
+    device_not_found, log_action, refusal, tool_failed, tool_missing, tool_timeout, tools,
+    unavailable_error,
 };
 use crate::error::Result;
 
@@ -102,6 +103,58 @@ impl Devices {
         self.bring_up(id, Kind::Restart).await
     }
 
+    /// Shuts a booted device down and answers its row after the call.
+    pub async fn shutdown(&self, id: &str) -> Result<Device> {
+        let started = Instant::now();
+        let reference = DeviceRef::parse(id).ok_or_else(device_not_found)?;
+        let listed = self.listed().await;
+        if let Some(error) = unavailable_error(&listed.platforms, reference.platform) {
+            return Err(error);
+        }
+        let ListedDevice { device, tool_id } = listed
+            .devices
+            .into_iter()
+            .find(|listed| listed.device.id == reference.id)
+            .ok_or_else(device_not_found)?;
+        if device.state != DeviceState::Booted {
+            return Err(device_not_booted());
+        }
+        let busy = self.try_busy(&tool_id)?;
+        let mut exit = None;
+        let result = self.shutdown_listed(&device, &tool_id, &mut exit).await;
+        log_action("shutdown", &reference.id, exit, started.elapsed());
+        drop(busy);
+        result?;
+        self.read_back(&reference, &device, true).await
+    }
+
+    pub(super) async fn shutdown_listed(
+        &self,
+        device: &Device,
+        tool_id: &str,
+        exit: &mut Option<i32>,
+    ) -> Result<()> {
+        if device.platform == DevicePlatform::Android {
+            let adb = self
+                .tools
+                .adb
+                .get()
+                .ok_or_else(|| tool_missing(DevicePlatform::Android))?;
+            self.stop_android(
+                &adb,
+                device,
+                tool_id,
+                &device.name,
+                Instant::now() + self.timeouts.action,
+                exit,
+            )
+            .await
+        } else {
+            self.run_simctl_steps(&[tools::simulator_shutdown_command(tool_id)], exit)
+                .await
+        }
+    }
+
     async fn bring_up(&self, id: &str, kind: Kind) -> Result<Device> {
         self.bring_up_with(id, kind, false).await
     }
@@ -151,24 +204,28 @@ impl Devices {
     }
 
     async fn boot_ios(&self, kind: Kind, udid: &str, exit: &mut Option<i32>) -> Result<()> {
+        let mut steps = Vec::new();
+        if kind == Kind::Restart {
+            steps.push(tools::simulator_shutdown_command(udid));
+        }
+        steps.push(tools::simulator_boot_command(udid));
+        self.run_simctl_steps(&steps, exit).await
+    }
+
+    async fn run_simctl_steps(&self, steps: &[Vec<String>], exit: &mut Option<i32>) -> Result<()> {
         let tool = self
             .tools
             .xcrun
             .get()
             .ok_or_else(|| tool_missing(DevicePlatform::Ios))?;
         let deadline = Instant::now() + self.timeouts.action;
-        let mut steps = Vec::new();
-        if kind == Kind::Restart {
-            steps.push(tools::simulator_shutdown_command(udid));
-        }
-        steps.push(tools::simulator_boot_command(udid));
         for argv in steps {
             let remaining = deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
                 return Err(tool_timeout());
             }
             let output = self
-                .run_tool(&tool, &argv, remaining, STDOUT_CAP)
+                .run_tool(&tool, argv, remaining, STDOUT_CAP)
                 .await
                 .map_err(|error| action_error(error, DevicePlatform::Ios))?;
             *exit = output.status.code();
