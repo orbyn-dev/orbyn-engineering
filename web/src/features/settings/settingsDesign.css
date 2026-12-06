@@ -535,8 +535,9 @@
 }
 .set-back {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
+  gap: 8px 12px;
   padding: 4px 0 8px;
 }
 .set-back-title {

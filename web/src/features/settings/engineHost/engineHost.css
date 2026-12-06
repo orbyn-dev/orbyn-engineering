@@ -16,19 +16,35 @@
 }
 .eh-table .set-tr {
   grid-template-columns: 28px minmax(0, 1fr) auto auto;
+  padding-block: 8px;
 }
 .eh-table .name,
 .eh-table .sub {
   overflow-wrap: anywhere;
 }
-.eh-table .set-tr > :nth-child(2) {
+.eh-table .set-tr > :nth-child(2),
+.eh-table .set-tr > :nth-child(3),
+.eh-table .set-tr > :nth-child(4) {
   min-width: 0;
+  max-width: 100%;
 }
 .eh-chips {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
   justify-content: flex-end;
+  min-width: 0;
+  max-width: 100%;
+}
+.eh-table .row-actions {
+  justify-content: flex-end;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+}
+.eh-table .row-actions button {
+  flex: none;
+  white-space: nowrap;
 }
 .eh-sub {
   overflow-wrap: anywhere;
@@ -71,6 +87,12 @@
     justify-content: flex-start;
     max-width: 100%;
     overflow-wrap: anywhere;
+  }
+  .eh-table .set-tr .row-actions button {
+    max-width: 100%;
+    height: auto;
+    min-height: var(--button-h-sm);
+    white-space: normal;
   }
 }
 .eh-caption {

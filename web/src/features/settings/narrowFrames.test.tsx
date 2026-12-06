@@ -401,3 +401,66 @@ describe("enginehost-keychain-list-narrow", () => {
     expect(hostNarrow).toMatch(/\.set-hosts \.set-host > :nth-child\(4\)\s*\{[^}]*grid-column: 2;/s);
   });
 });
+
+describe("engine-new-list-narrow", () => {
+  it.each([560, 320])("renders Detected engines, ACP registry, and Not built yet cleanly without overflow at %i px", async (width) => {
+    const user = userEvent.setup();
+    setViewportWidth(width);
+    await useWorkspace.getState().refreshEngines();
+    const { container } = render(<SettingsPage section="providers" onClose={() => undefined} />);
+
+    await user.click(await screen.findByRole("button", { name: "Add engine" }));
+    expect(await screen.findByRole("heading", { name: "Add engine" })).toBeVisible();
+
+    const table = await screen.findByRole("table", { name: "Add engine" });
+    expect(table).toHaveClass("set-tbl", "eh-table");
+    const detected = await within(table).findByRole("rowgroup", { name: "Detected engines" });
+    const registry = await within(table).findByRole("rowgroup", { name: "ACP registry" });
+    const planned = await within(table).findByRole("rowgroup", { name: "Not built yet" });
+
+    const claudeRow = within(detected).getByText("Claude Code", { selector: ".name" }).closest("[role=row]") as HTMLElement;
+    expect(within(claudeRow).getByText("Found", { selector: ".set-pill" })).toBeVisible();
+    expect(within(claudeRow).getByRole("button", { name: "Open" })).toBeVisible();
+
+    const gooseRow = within(registry).getByText("Goose", { selector: ".name" }).closest("[role=row]") as HTMLElement;
+    expect(within(gooseRow).getByText("Not found", { selector: ".set-pill" })).toBeVisible();
+    expect(within(gooseRow).getByText("Binary", { selector: ".set-pill" })).toBeVisible();
+    expect(within(gooseRow).getByRole("button", { name: "Install Goose" })).toBeVisible();
+
+    const legacyRow = within(registry).getByText("Legacy Agent", { selector: ".name" }).closest("[role=row]") as HTMLElement;
+    expect(within(legacyRow).getByText("Not available", { selector: ".set-pill" })).toBeVisible();
+    expect(within(legacyRow).getByText("Can’t be installed here")).toBeVisible();
+
+    for (const name of ["Pi", "Muse Code"]) {
+      const row = within(planned).getByText(name, { selector: ".name" }).closest("[role=row]") as HTMLElement;
+      expect(within(row).getByText("Planned", { selector: ".set-pill" })).toBeVisible();
+      expect(within(row).queryByRole("button")).toBeNull();
+    }
+
+    for (const row of within(table).getAllByRole("row")) {
+      expect(row.style.gridTemplateColumns).toBe("");
+    }
+    expectNoInlineWidthPast(container, width);
+    expect(table.scrollWidth).toBeLessThanOrEqual(table.clientWidth);
+  });
+
+  it("preserves single-row alignment above 419 px (560 px viewport) and stacks rows at <= 419 px", () => {
+    setViewportWidth(560);
+    expect(window.matchMedia("(max-width: 599px)").matches).toBe(true);
+
+    const engineHostCss = stylesheet("src/features/settings/engineHost/engineHost.css");
+    expect(engineHostCss).toMatch(/\.eh-table\s*\{\s*container-type: inline-size;/);
+    expect(engineHostCss).toMatch(/\.eh-table \.set-tr\s*\{[^}]*grid-template-columns: 28px minmax\(0, 1fr\) auto auto;/s);
+    expect(engineHostCss).toMatch(/\.eh-table \.name,\s*\.eh-table \.sub\s*\{\s*overflow-wrap: anywhere;/s);
+    expect(engineHostCss).toMatch(/\.eh-chips\s*\{[^}]*flex-wrap:\s*wrap;[^}]*min-width:\s*0;[^}]*max-width:\s*100%;/s);
+    expect(engineHostCss).toMatch(/\.eh-table \.row-actions\s*\{[^}]*min-width:\s*0;[^}]*max-width:\s*100%;/s);
+    expect(engineHostCss).toMatch(/\.eh-table \.row-actions button\s*\{[^}]*flex:\s*none;[^}]*white-space:\s*nowrap;/s);
+
+    const ehNarrow = narrowBlock(engineHostCss, "@container (max-width: 419px)", ".eh-table .set-tr");
+    expect(ehNarrow).toMatch(/\.eh-table \.set-tr\s*\{[^}]*grid-template-columns: 28px minmax\(0, 1fr\);/s);
+    expect(ehNarrow).toMatch(/\.eh-table \.set-tr > :nth-child\(3\)\s*\{[^}]*grid-column: 2;/s);
+    expect(ehNarrow).toMatch(/\.eh-table \.set-tr > :nth-child\(4\)\s*\{[^}]*grid-column: 2;/s);
+    expect(ehNarrow).toMatch(/\.eh-table \.set-tr > :nth-child\(4\):empty\s*\{\s*display: none;/s);
+    expect(ehNarrow).toMatch(/\.eh-table \.set-tr \.row-actions button\s*\{[^}]*max-width: 100%;[^}]*white-space: normal;/s);
+  });
+});

@@ -235,7 +235,9 @@ function ClaudeComposerHostLine({ line }: { line: HostLine }) {
     <div className={`eh-line${waiting ? " info" : ""}`} role="alert" data-send="on">
       <Icon size={16} aria-hidden />
       <span>{sentence}{error ? ` ${error}` : ""}</span>
-      <ClaudeHostActions host={line.host} onError={setError} />
+      <div className="eh-line-actions">
+        <ClaudeHostActions host={line.host} onError={setError} />
+      </div>
     </div>
   );
 }
