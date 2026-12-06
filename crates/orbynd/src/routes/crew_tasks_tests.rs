@@ -521,6 +521,8 @@ async fn a_remote_viewer_may_read_them() {
         "/api/crew/flow/crews".to_owned(),
         "/api/crew/flow/tasks?crew=crew-1".to_owned(),
         format!("/api/crew/flow/tasks/{task}/artifacts"),
+        format!("/api/crew/flow/tasks/{task}/artifacts/diff"),
+        format!("/api/crew/flow/tasks/{task}/gates"),
         format!("/api/crew/tasks/{task}/samples"),
         format!("/api/crew/tasks/{task}/ledger"),
     ] {
@@ -539,6 +541,8 @@ async fn with_the_flag_off_they_are_not_there() {
         "/api/crew/flow/run-link?project=p&number=1",
         "/api/crew/flow/tasks/sha256:abc",
         "/api/crew/flow/tasks/sha256:abc/artifacts",
+        "/api/crew/flow/tasks/sha256:abc/artifacts/diff",
+        "/api/crew/flow/tasks/sha256:abc/gates",
         "/api/crew/flow/tasks/sha256:abc/lanes/correctness",
         "/api/crew/flow/tasks/sha256:abc/run",
         "/api/crew/tasks/sha256:abc/samples",
@@ -740,4 +744,39 @@ async fn the_run_read_names_the_pull_requests_address_and_published_head() {
     assert_eq!(run["pull"]["number"], 7);
     assert_eq!(run["pull"]["url"], "https://example.invalid/repo/pull/7");
     assert_eq!(run["pull"]["head"], "a".repeat(40));
+}
+
+#[tokio::test]
+async fn the_artifacts_diff_and_gates_routes_answer_valid_requests_and_withhold_keys() {
+    let app = serve("artifacts-diff-gates", true, false).await;
+    let (task, key_text) = seed_task(&app.core, "diff-gates");
+    let key_id = app.core.store.crew_answer_key(&task).unwrap().unwrap().id;
+
+    for suffix in ["artifacts/diff", "gates"] {
+        let (status, body) = app
+            .get(&format!("/api/crew/flow/tasks/{task}/{suffix}"))
+            .await;
+        assert_eq!(status, 200, "{suffix}: {body}");
+        assert_eq!(body["task"], task.as_str());
+        assert_eq!(body["crew"], "crew-1");
+        let text = body.to_string();
+        assert!(!text.contains(&key_text), "{suffix} leaked key check");
+        assert!(!text.contains(key_id.as_str()), "{suffix} leaked key id");
+        assert!(!text.contains("worktree"), "{suffix} leaked worktree field");
+        assert!(
+            !text.contains("thread_id"),
+            "{suffix} leaked thread_id field"
+        );
+
+        let (bad_status, bad_body) = app
+            .get(&format!("/api/crew/flow/tasks/..%2F..%2Fetc/{suffix}"))
+            .await;
+        assert_eq!(bad_status, 400, "{suffix}");
+        assert_eq!(bad_body["code"], "invalid_input", "{suffix}");
+
+        let (missing_status, _) = app
+            .get(&format!("/api/crew/flow/tasks/sha256:abc/{suffix}"))
+            .await;
+        assert_eq!(missing_status, 404, "{suffix}");
+    }
 }

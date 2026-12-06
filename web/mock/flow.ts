@@ -27,7 +27,9 @@ import type { FlowRunLink } from "../src/generated/FlowRunLink.ts";
 import type { FlowRunPage } from "../src/generated/FlowRunPage.ts";
 import type { FlowStage } from "../src/generated/FlowStage.ts";
 import type { FlowTaskArtifacts } from "../src/generated/FlowTaskArtifacts.ts";
+import type { FlowTaskArtifactDiff } from "../src/generated/FlowTaskArtifactDiff.ts";
 import type { FlowTaskDetail } from "../src/generated/FlowTaskDetail.ts";
+import type { FlowTaskGates } from "../src/generated/FlowTaskGates.ts";
 import type { FlowTaskList } from "../src/generated/FlowTaskList.ts";
 import type { FlowTaskRow } from "../src/generated/FlowTaskRow.ts";
 import type { MockResponse } from "./api.ts";
@@ -56,10 +58,50 @@ interface Sample {
   run?: FlowRunPage;
   /** The checks, artifacts and diff read answers for this task. A sample without one keeps the older service's 404. */
   artifacts?: FlowTaskArtifacts;
+  /** The pinned read-only unified diff read. A sample without one keeps the older service's 404. */
+  artifactDiff?: FlowTaskArtifactDiff;
+  /** The read-only gate provenance read. */
+  gates?: FlowTaskGates;
 }
 
 const RUN_COMMIT = "a41c9e2c0ffee0123456789abcdef0123456789a";
 const BASE_COMMIT = "0b1e5f00c0ffee0123456789abcdef0123456789b";
+
+const SAMPLE_PATCH_FILES: FlowTaskArtifactDiff["files"] = [
+  {
+    path: "auth/redirect.ts",
+    status: "modified",
+    added: 2,
+    removed: 1,
+    binary: false,
+    patch: [
+      "diff --git a/auth/redirect.ts b/auth/redirect.ts",
+      "--- a/auth/redirect.ts",
+      "+++ b/auth/redirect.ts",
+      "@@ -10,3 +10,4 @@ export function safeNext(next: string | null) {",
+      "-  return next ?? \"/\";",
+      "+  if (!next || !next.startsWith(\"/\") || next.startsWith(\"//\")) return \"/\";",
+      "+  return next;",
+      " }",
+    ].join("\n"),
+  },
+  {
+    path: "auth/redirect.test.ts",
+    status: "modified",
+    added: 1,
+    removed: 0,
+    binary: false,
+    patch: [
+      "diff --git a/auth/redirect.test.ts b/auth/redirect.test.ts",
+      "--- a/auth/redirect.test.ts",
+      "+++ b/auth/redirect.test.ts",
+      "@@ -5,2 +5,3 @@ describe(\"safeNext\", () => {",
+      "   expect(safeNext(\"/home\")).toBe(\"/home\");",
+      "+  expect(safeNext(\"//evil.com\")).toBe(\"/\");",
+      " });",
+    ].join("\n"),
+  },
+];
 
 /** The change the checks read in the samples: two files, +18 −4, as the frame draws it. */
 const SAMPLE_DIFF: FlowTaskArtifacts["diff"] = {
@@ -130,6 +172,15 @@ function samples(): Sample[] {
         ],
         diff: SAMPLE_DIFF, diff_absent: null, head: RUN_COMMIT, head_absent: null, finished: false, truncated: false,
       },
+      artifactDiff: {
+        crew: MOCK_CREW, task: "task-redirect", base: BASE_COMMIT, checked_commit: RUN_COMMIT, head: RUN_COMMIT,
+        head_absent: null, diff_absent: null, author: "worker-01", branch: "crew/redirect-fix", lease: ["auth/**"],
+        files_total: 2, added: 3, removed: 1, files: SAMPLE_PATCH_FILES, truncated: false,
+      },
+      gates: {
+        crew: MOCK_CREW, task: "task-redirect", finished: false, truncated: false,
+        gates: [{ stage: "checks", rule: "Checks", decider: "code", outcome: "pass", commit: RUN_COMMIT, lane: null, reason: null, at: "2026-11-07T14:10:00Z" }],
+      },
     },
     {
       row: row("task-needs", "Project icon picker", "implement", "codex", "needs_person", 1, line({ brief: "done", route: "done", build: "needs_you" }), "13:40"),
@@ -199,6 +250,20 @@ function samples(): Sample[] {
           { id: "check-2", kind: "test", task: "task-merged", outcome: "pass", exit_code: 0, duration_ms: 22000, commit: RUN_COMMIT, label: "pnpm test docs", proves: "The example shows the redirect.", artifacts: [] },
         ],
         diff: null, diff_absent: "no_checkout", head: null, head_absent: "no_checkout", finished: true, truncated: false,
+      },
+      artifactDiff: {
+        crew: MOCK_CREW, task: "task-merged", base: BASE_COMMIT, checked_commit: RUN_COMMIT, head: null,
+        head_absent: "no_checkout", diff_absent: "no_checkout", author: "worker-02", branch: "crew/login-docs", lease: ["docs/login.md"],
+        files_total: 0, added: 0, removed: 0, files: [], truncated: false,
+      },
+      gates: {
+        crew: MOCK_CREW, task: "task-merged", finished: true, truncated: false,
+        gates: [
+          { stage: "checks", rule: "Checks", decider: "code", outcome: "pass", commit: RUN_COMMIT, lane: null, reason: "2 of 2 checks ran on the commit and passed", at: "2026-11-07T12:40:00Z" },
+          { stage: "checks", rule: "Checks", decider: "person", outcome: "pass", commit: null, lane: null, reason: "A person checked this, and it holds.", at: "2026-11-07T12:42:00Z" },
+          { stage: "review", rule: "Review · Docs (repo rule)", decider: "code", outcome: "pass", commit: RUN_COMMIT, lane: "Docs", reason: "The latest read-only run completed at this commit and no unresolved finding holds the lane.", at: "2026-11-07T12:45:00Z" },
+          { stage: "merge", rule: "Merge queue", decider: "code", outcome: "pass", commit: RUN_COMMIT, lane: null, reason: "Merged by Crew <b>docs</b>", at: "2026-11-07T12:50:00Z" },
+        ],
       },
     },
     {
@@ -378,11 +443,43 @@ export function flowMock(scenario: string, method: string, path: string, query: 
     };
     return { status: 200, body };
   }
+  const artifactDiffId = /^\/api\/crew\/flow\/tasks\/([^/]+)\/artifacts\/diff$/.exec(path)?.[1];
+  if (artifactDiffId) {
+    const found = [...all, ...many()].find((one) => one.row.id === decodeURIComponent(artifactDiffId));
+    if (!found) return missing("task");
+    return found.artifactDiff ? { status: 200, body: found.artifactDiff } : missing("artifact diff");
+  }
   const artifactsId = /^\/api\/crew\/flow\/tasks\/([^/]+)\/artifacts$/.exec(path)?.[1];
   if (artifactsId) {
     const found = [...all, ...many()].find((one) => one.row.id === decodeURIComponent(artifactsId));
     if (!found) return missing("task");
     return found.artifacts ? { status: 200, body: found.artifacts } : missing("artifacts");
+  }
+  const gatesId = /^\/api\/crew\/flow\/tasks\/([^/]+)\/gates$/.exec(path)?.[1];
+  if (gatesId) {
+    const found = [...all, ...many()].find((one) => one.row.id === decodeURIComponent(gatesId));
+    if (!found) return missing("task");
+    const finished = ["passed", "stopped", "cancelled"].includes(found.row.state);
+    const baseGates: FlowTaskGates = found.gates ?? {
+      crew: MOCK_CREW,
+      task: found.row.id,
+      finished,
+      truncated: false,
+      gates: found.detail.gates.map((gate) => ({
+        stage: gate.stage,
+        rule: gate.stage === "checks" ? "Checks" : gate.stage === "finding_check" ? "Finding check" : gate.stage === "merge" ? "Merge queue" : gate.lane ? `Review · ${gate.lane}` : "Review",
+        decider: gate.decided_by === "confirmed_finding" ? "finding" : gate.decided_by,
+        outcome: gate.decision,
+        commit: gate.decided_by === "person" ? null : RUN_COMMIT,
+        lane: gate.lane ?? null,
+        reason: finished ? gate.reason ?? null : null,
+        at: gate.at,
+      })),
+    };
+    const body: FlowTaskGates = scenario === "crew-flow-leak"
+      ? { ...baseGates, gates: baseGates.gates.map((gate) => ({ ...gate, reason: "A reason for a task that is not over" })) }
+      : baseGates;
+    return { status: 200, body };
   }
   const runId = /^\/api\/crew\/flow\/tasks\/([^/]+)\/run$/.exec(path)?.[1];
   if (runId) {

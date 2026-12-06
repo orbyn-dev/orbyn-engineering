@@ -406,3 +406,37 @@ pub struct FlowLaneDetail {
     pub truncated: bool,
 }
 }
+
+wire! {
+/// One gate provenance row (`GET /api/crew/flow/tasks/{id}/gates`).
+/// `decider` is strictly `"code"`, `"finding"`, or `"person"`. `reason` is withheld until `finished == true` (H1).
+pub struct FlowGateProvenanceRow {
+    pub stage: String,
+    pub rule: String,
+    /// `"code"`, `"finding"`, or `"person"`.
+    pub decider: String,
+    pub outcome: String,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub commit: Option<String>,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub lane: Option<String>,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub reason: Option<String>,
+    pub at: String,
+}
+}
+
+wire! {
+/// One task's read-only gate provenance (`GET /api/crew/flow/tasks/{id}/gates`).
+pub struct FlowTaskGates {
+    pub crew: String,
+    pub task: String,
+    #[serde(default)]
+    pub finished: bool,
+    pub gates: Vec<FlowGateProvenanceRow>,
+    pub truncated: bool,
+}
+}
