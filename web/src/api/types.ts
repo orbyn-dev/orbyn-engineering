@@ -184,3 +184,8 @@ export type { PreviewTab } from "../generated/PreviewTab";
 export type { LocalServer } from "../generated/LocalServer";
 export type { KeybindingRule } from "../generated/KeybindingRule";
 export type { PreferenceView } from "../generated/PreferenceView";
+export type { GateHistoryOutcome } from "../generated/GateHistoryOutcome";
+export type { GateHistoryCounts } from "../generated/GateHistoryCounts";
+export type { GateHistoryEntry as GateHistoryEntryWire } from "../generated/GateHistoryEntry";
+export type { GateHistoryErrorNotice } from "../generated/GateHistoryErrorNotice";
+export type { GateHistorySummary as GateHistorySummaryWire } from "../generated/GateHistorySummary";

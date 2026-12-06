@@ -64,6 +64,7 @@ beforeEach(() => {
 
 afterEach(() => {
   setGateApi(null);
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
@@ -175,17 +176,22 @@ describe("GateHistoryPage (Pass 551: t-gate-log)", () => {
     expect(screen.getByText("No review gate runs yet")).toBeVisible();
   });
 
-  it("renders honest empty state with zero network requests when readHistory is absent or returns null", async () => {
-    const fetchSpy = vi.spyOn(globalThis, "fetch");
-    const view = render(<GateHistoryPage />);
+  it("issues zero requests when readHistory is absent, and fetches live /api/gate/history empty, populated, and retry states by default", async () => {
+    const user = userEvent.setup();
+    const fetchMock = vi.fn<typeof fetch>();
+    vi.stubGlobal("fetch", fetchMock);
 
+    // 1. Omitting readHistory issues zero network requests and shows honest empty state.
+    setGateApi({ read: async () => null });
+    const view = render(<GateHistoryPage />);
     await act(async () => {
       await Promise.resolve();
     });
     expect(screen.getByText("No review gate runs yet")).toBeVisible();
     expect(screen.queryByRole("table", { name: "Review gate history" })).toBeNull();
-    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
 
+    // 2. Explicit readHistory returning null also shows empty state with zero fetch calls.
     act(() => {
       setGateApi({
         read: async () => null,
@@ -196,20 +202,96 @@ describe("GateHistoryPage (Pass 551: t-gate-log)", () => {
       await Promise.resolve();
     });
     expect(screen.getByText("No review gate runs yet")).toBeVisible();
+    expect(fetchMock).not.toHaveBeenCalled();
 
-    act(() => {
-      setGateApi({
-        read: async () => null,
-        readHistory: async () => ({
-          periodLabel: "Last 7 days",
+    // 3. Default client fetches GET /api/gate/history: empty response.
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          period_label: "Last 7 days",
           counts: { reviews: 0, passed: 0, blocked: 0, overridden: 0 },
           entries: [],
         }),
-      });
+        { status: 200 },
+      ),
+    );
+    act(() => {
+      setGateApi(null);
     });
     await waitFor(() => expect(screen.getByText("Last 7 days")).toBeVisible());
     expect(screen.getByText("No review gate runs yet")).toBeVisible();
-    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(String(fetchMock.mock.calls[0]?.[0])).toBe("/api/gate/history");
+
+    // 4. Default client fetches GET /api/gate/history: populated wire payload.
+    const twelveMinAgo = Math.floor(Date.now() / 1000) - 12 * 60;
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          period_label: "Last 7 days",
+          counts: { reviews: 1, passed: 0, blocked: 1, overridden: 0 },
+          entries: [
+            {
+              id: "sha256:abc",
+              title: "Fix redirect host check",
+              branch: "fix/redirect-allowlist",
+              created_at_unix: twelveMinAgo,
+              outcome: "blocked",
+              exit_code: 1,
+              log: "FAIL auth/redirect.test.ts",
+              thread_id: "thread-redirect-1",
+            },
+          ],
+          error_notice: {
+            message: "One review couldn’t run.",
+            can_open_providers: true,
+          },
+        }),
+        { status: 200 },
+      ),
+    );
+    act(() => {
+      notifyGateChanged();
+    });
+    const row = await waitFor(() => within(screen.getByRole("table", { name: "Review gate history" })).getAllByRole("row")[1]!);
+    expect(row).toHaveTextContent("Fix redirect host check");
+    expect(row).toHaveTextContent("fix/redirect-allowlist");
+    expect(row).toHaveTextContent("12m ago");
+    expect(row).toHaveTextContent("Blocked");
+    expect(row).toHaveTextContent("exit code 1");
+    expect(screen.getByRole("alert")).toHaveTextContent("One review couldn’t run.");
+
+    // 5. Failed /api/gate/history shows ErrorState and Retry recovers.
+    fetchMock.mockResolvedValueOnce(
+      new Response(JSON.stringify({ code: "internal", message: "Store unavailable." }), { status: 500 }),
+    );
+    act(() => {
+      notifyGateChanged();
+    });
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Couldn’t load review gate history");
+    expect(alert).toHaveTextContent("Store unavailable.");
+
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          period_label: "Last 7 days",
+          counts: { reviews: 1, passed: 1, blocked: 0, overridden: 0 },
+          entries: [
+            {
+              id: "sha256:def",
+              title: "Retry succeeded",
+              branch: "feat/retry-ok",
+              created_at_unix: twelveMinAgo,
+              outcome: "passed",
+            },
+          ],
+        }),
+        { status: 200 },
+      ),
+    );
+    await user.click(within(alert).getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("Retry succeeded")).toBeVisible();
     view.unmount();
   });
 
@@ -256,7 +338,20 @@ describe("GateHistoryPage (Pass 551: t-gate-log)", () => {
     expect(screen.queryByText("Fix redirect host check")).toBeNull();
     expect(screen.getByText("Tighten session token redaction")).toBeVisible();
 
-    // Switching back to provisional client resets cleanly.
+    // Switching back to default client resets cleanly via /api/gate/history.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        new Response(
+          JSON.stringify({
+            period_label: "Last 7 days",
+            counts: { reviews: 0, passed: 0, blocked: 0, overridden: 0 },
+            entries: [],
+          }),
+          { status: 200 },
+        ),
+      ),
+    );
     act(() => {
       setGateApi(null);
     });

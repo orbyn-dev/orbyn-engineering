@@ -797,6 +797,16 @@ export function createMockApi(options: MockOptions = {}) {
     if (method === "GET" && path === "/api/devices/tools") {
       return { status: 200, body: deviceToolsMock.list() };
     }
+    if (method === "GET" && path === "/api/gate/history") {
+      return {
+        status: 200,
+        body: {
+          period_label: "Last 7 days",
+          counts: { reviews: 0, passed: 0, blocked: 0, overridden: 0 },
+          entries: [],
+        },
+      };
+    }
     if (method === "POST" && path === "/api/devices/tools/agent-device/install") {
       try {
         return { status: 200, body: deviceToolsMock.installResult() };

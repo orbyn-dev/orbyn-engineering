@@ -142,6 +142,7 @@
     ["GET","/api/explorer/events","local"],
     ["GET","/api/forges","local"],
     ["GET","/api/fs/browse","local"],
+    ["GET","/api/gate/history","local"],
     ["GET","/api/health/dependencies","local"],
     ["GET","/api/history/sessions","local"],
     ["GET","/api/info","local"],
