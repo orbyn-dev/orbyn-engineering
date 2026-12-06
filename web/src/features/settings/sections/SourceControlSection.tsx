@@ -52,7 +52,7 @@ export function SourceControlSection() {
         <Empty title="No Git hosts found"><p>Add a project with a remote and they appear here.</p>
           <Button small disabled={offline} icon={<RefreshCw size={13} aria-hidden />} onClick={forges.reload}>Rescan</Button></Empty>
       ) : (
-        <div className="set-tbl" role="table" aria-label="Hosts">
+        <div className="set-tbl set-hosts" role="table" aria-label="Hosts">
           {forges.data.map((forge) => (
             <HostRow
               key={forge.id}

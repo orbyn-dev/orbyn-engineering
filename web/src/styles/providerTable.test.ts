@@ -88,3 +88,21 @@ it("lets the Status cell wrap and never squeezes it below its minimum", () => {
   expect(budget?.[1]).toMatch(/628[^;]*266/);
   expect(budget?.[1]).toMatch(/852[^;]*490/);
 });
+
+it("switches the Providers table to stacked cards below 560px (528px down to 320px) with wrapping version/detail and hidden header", () => {
+  const cards = container(559);
+  expect(cards).not.toBe("");
+  expect(cards).toMatch(/\.set-tbl\.prov \.set-tr\s*\{[^}]*grid-template-columns:\s*28px minmax\(0, 1fr\) fit-content\(48%\);/s);
+  expect(cards).toMatch(/\.set-tbl\.prov \.set-tr\.h\s*\{\s*display:\s*none;/);
+  // Row 1: mark + engine name + status chip.
+  expect(cards).toMatch(/\.set-tbl\.prov \.set-tr > :nth-child\(2\)\s*\{\s*display:\s*contents;/);
+  expect(cards).toMatch(/\.set-tbl\.prov \.set-tr > :nth-child\(2\) > :first-child\s*\{[^}]*grid-column:\s*2;[^}]*grid-row:\s*1;[^}]*min-width:\s*0;[^}]*white-space:\s*normal;[^}]*overflow-wrap:\s*anywhere;/s);
+  expect(cards).toMatch(/\.set-tbl\.prov \.set-tr > :nth-child\(4\)\s*\{[^}]*grid-column:\s*3;[^}]*grid-row:\s*1;/s);
+  // Row 2: wrapping version and detail.
+  expect(cards).toMatch(/\.set-tbl\.prov \.set-tr > :nth-child\(3\)\s*\{[^}]*display:\s*block;[^}]*grid-column:\s*1 \/ -1;[^}]*white-space:\s*normal;[^}]*overflow-wrap:\s*anywhere;/s);
+  expect(cards).toMatch(/\.set-tbl\.prov \.set-tr > :nth-child\(2\) > \.sub\s*\{[^}]*grid-column:\s*1 \/ -1;[^}]*white-space:\s*normal;[^}]*overflow-wrap:\s*anywhere;/s);
+  // Row 3: action buttons (Edit and In use / Not selected), omitting empty cells.
+  expect(cards).toMatch(/\.set-tbl\.prov \.set-tr > :nth-child\(5\)\s*\{[^}]*grid-column:\s*1 \/ 3;[^}]*order:\s*3;/s);
+  expect(cards).toMatch(/\.set-tbl\.prov \.set-tr > :nth-child\(6\)\s*\{[^}]*grid-column:\s*3;[^}]*order:\s*3;/s);
+  expect(cards).toMatch(/\.set-tbl\.prov \.set-tr > :nth-child\(5\):empty,\s*\.set-tbl\.prov \.set-tr > :nth-child\(6\):empty\s*\{\s*display:\s*none;/);
+});
