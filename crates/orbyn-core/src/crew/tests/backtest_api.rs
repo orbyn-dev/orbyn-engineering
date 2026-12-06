@@ -808,9 +808,7 @@ async fn generic_preference_writes_and_agent_mcp_cannot_bypass_service_owned_bac
     // Scoped preference write (`PUT /api/settings/preferences`) is also refused (`SERVICE_OWNED`).
     let scoped = core
         .scoped_preferences(&wire::ScopedPreferencesQuery {
-            scope: wire::ProjectSettingsScope::Project {
-                project_id: rig.project.clone(),
-            },
+            scope: wire::ProjectScopesQuery::default(),
             keys: vec!["crew_backtest_settings".into()],
         })
         .await
@@ -818,9 +816,7 @@ async fn generic_preference_writes_and_agent_mcp_cannot_bypass_service_owned_bac
     let revision = scoped.rows[0].revision.clone();
     let scoped_err = core
         .change_scoped_preferences(&wire::ScopedPreferencesChange {
-            scope: wire::ProjectSettingsScope::Project {
-                project_id: rig.project.clone(),
-            },
+            scope: wire::ProjectScopesQuery::default(),
             membership_version: scoped.catalog.version,
             if_match: BTreeMap::from([("crew_backtest_settings".into(), revision)]),
             edits: BTreeMap::from([(
