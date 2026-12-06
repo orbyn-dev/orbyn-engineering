@@ -110,14 +110,17 @@ it("never offers an untrusted repository: it cannot be ticked and is not sent", 
 it("shows the branch name only when two or more repositories are ticked", async () => {
   const { dialog } = await open();
   const user = userEvent.setup();
-  expect(within(dialog).getByRole("textbox", { name: "Branch name" })).toBeVisible();
+  const input = within(dialog).getByRole("textbox", { name: "Branch name (optional)" });
+  expect(input).toBeVisible();
+  expect(input).toHaveAttribute("placeholder", "Leave blank to generate one name");
+  expect(within(dialog).getByText("Same branch name is cut across every chosen repository")).toBeVisible();
   await user.click(within(dialog).getByRole("checkbox", { name: /orbyn-planner/ }));
-  expect(within(dialog).queryByRole("textbox", { name: "Branch name" })).toBeNull();
+  expect(within(dialog).queryByRole("textbox", { name: /Branch name/ })).toBeNull();
 });
 
 it("sends one validated branch name for every repository, and none when it is left empty", async () => {
   const first = await open();
-  await userEvent.type(within(first.dialog).getByRole("textbox", { name: "Branch name" }), " feat/login-fix ");
+  await userEvent.type(within(first.dialog).getByRole("textbox", { name: "Branch name (optional)" }), " feat/login-fix ");
   await userEvent.click(within(first.dialog).getByRole("button", { name: "Start in 2 repositories" }));
   await waitFor(() => expect(first.mock.branchNames).toEqual(["feat/login-fix"]));
 });
@@ -144,12 +147,24 @@ it("starts without a first message when the field is left empty", async () => {
   expect(mock.starts).toEqual([{ engine: "claude", model: "opus", permission_mode: "auto_edits" }]);
 });
 
-it("refuses a branch name Git would refuse, in words, and does not start", async () => {
+it("refuses a branch name Git would refuse, inline inside the Branch name field, and clears when edited", async () => {
   const { mock, dialog } = await open();
-  await userEvent.type(within(dialog).getByRole("textbox", { name: "Branch name" }), "bad name");
-  expect(within(dialog).getByText(/cannot hold spaces/)).toBeVisible();
+  const user = userEvent.setup();
+  const input = within(dialog).getByRole("textbox", { name: "Branch name (optional)" });
+  await user.type(input, "bad name");
+  expect(input).toHaveAttribute("aria-invalid", "true");
+  const field = input.closest(".field") as HTMLElement;
+  expect(field).not.toBeNull();
+  expect(within(field).getByRole("alert")).toHaveTextContent(/cannot hold spaces/);
+  expect(within(dialog).getAllByRole("alert")).toHaveLength(1);
   expect(within(dialog).getByRole("button", { name: "Start in 2 repositories" })).toBeDisabled();
   expect(mock.writes).toEqual([]);
+
+  await user.clear(input);
+  await user.type(input, "feat/good-name");
+  expect(input).not.toHaveAttribute("aria-invalid");
+  expect(within(dialog).queryByRole("alert")).toBeNull();
+  expect(within(dialog).getByRole("button", { name: "Start in 2 repositories" })).toBeEnabled();
 });
 
 it.each([
@@ -220,7 +235,7 @@ it("Select none clears all repositories including primary, disables submit and h
   expect(within(dialog).getByRole("checkbox", { name: /orbyn-notes/ })).not.toBeChecked();
   expect(selectNone).toBeDisabled();
   expect(selectAll).toBeEnabled();
-  expect(within(dialog).queryByRole("textbox", { name: "Branch name" })).toBeNull();
+  expect(within(dialog).queryByRole("textbox", { name: /Branch name/ })).toBeNull();
   expect(within(dialog).getByText(/Choose two or more repositories/)).toBeVisible();
   const zeroBtn = within(dialog).getByRole("button", { name: "Start in 0 repositories" });
   expect(zeroBtn).toBeDisabled();
@@ -236,7 +251,7 @@ it("Select none clears all repositories including primary, disables submit and h
   expect(within(dialog).getByRole("checkbox", { name: /orbyn-notes/ })).toBeDisabled();
   expect(selectAll).toBeDisabled();
   expect(selectNone).toBeEnabled();
-  expect(within(dialog).getByRole("textbox", { name: "Branch name" })).toBeVisible();
+  expect(within(dialog).getByRole("textbox", { name: "Branch name (optional)" })).toBeVisible();
   expect(within(dialog).getByRole("button", { name: "Start in 2 repositories" })).toBeEnabled();
 });
 
@@ -290,4 +305,62 @@ it("disables both Select all and Select none when multiple repositories exist bu
   expect(within(dialog).getByRole("button", { name: "Select all" })).toBeDisabled();
   expect(within(dialog).getByRole("button", { name: "Select none" })).toBeDisabled();
   expect(within(dialog).getByRole("button", { name: "Start in 0 repositories" })).toBeDisabled();
+});
+
+it("shows server 400 branch-already-used error inline in the Branch name field, keeps inputs and base branches, and clears on edit", async () => {
+  const mock = createReposMock({ takenBranches: { "orbyn-planner": ["feat/login-fix"] } });
+  const { dialog } = await open(mock);
+  const user = userEvent.setup();
+  const baseSelect = within(dialog).getByRole("combobox", { name: "Branch in orbyn-engineering" });
+  const branchInput = within(dialog).getByRole("textbox", { name: "Branch name (optional)" });
+  const messageInput = within(dialog).getByRole("textbox", { name: "First message" });
+
+  await user.selectOptions(baseSelect, "develop");
+  await user.type(branchInput, "feat/login-fix");
+  await user.type(messageInput, "Fix redirect");
+  await user.click(within(dialog).getByRole("button", { name: "Start in 2 repositories" }));
+
+  const field = branchInput.closest(".field") as HTMLElement;
+  const alert = await within(field).findByRole("alert");
+  expect(alert).toHaveTextContent("orbyn-planner already has a branch named feat/login-fix.");
+  expect(within(dialog).getAllByRole("alert")).toHaveLength(1);
+  expect(branchInput).toHaveAttribute("aria-invalid", "true");
+  expect(baseSelect).toHaveValue("develop");
+  expect(branchInput).toHaveValue("feat/login-fix");
+  expect(messageInput).toHaveValue("Fix redirect");
+  expect(window.location.hash).not.toMatch(/^#\/threads\//);
+  expect(within(dialog).getByRole("button", { name: "Start in 2 repositories" })).toBeEnabled();
+
+  await user.type(branchInput, "-v2");
+  expect(branchInput).not.toHaveAttribute("aria-invalid");
+  expect(within(dialog).queryByRole("alert")).toBeNull();
+});
+
+it("clears the inline server branch error when repository selection changes", async () => {
+  const mock = createReposMock({ repositories: three(), takenBranches: { b: ["feat/login-fix"] } });
+  const { dialog } = await open(mock);
+  const user = userEvent.setup();
+  const branchInput = within(dialog).getByRole("textbox", { name: "Branch name (optional)" });
+
+  await user.type(branchInput, "feat/login-fix");
+  await user.click(within(dialog).getByRole("button", { name: "Start in 3 repositories" }));
+  expect(await within(branchInput.closest(".field") as HTMLElement).findByRole("alert")).toHaveTextContent("b already has a branch named feat/login-fix.");
+  expect(branchInput).toHaveAttribute("aria-invalid", "true");
+
+  await user.click(within(dialog).getByRole("checkbox", { name: /^b/ }));
+  expect(branchInput).not.toHaveAttribute("aria-invalid");
+  expect(within(dialog).queryByRole("alert")).toBeNull();
+});
+
+it("keeps non-branch 400 errors in the dialog error slot rather than on the Branch name input", async () => {
+  const mock = createReposMock();
+  const { dialog } = await open(mock);
+  mock.rejectNext("start", new ApiFailure("invalid", "main is not a branch of orbyn-planner.", 400));
+  await userEvent.click(within(dialog).getByRole("button", { name: "Start in 2 repositories" }));
+
+  const alert = await within(dialog).findByRole("alert");
+  expect(alert).toHaveTextContent("main is not a branch of orbyn-planner.");
+  const branchInput = within(dialog).getByRole("textbox", { name: "Branch name (optional)" });
+  expect(branchInput).not.toHaveAttribute("aria-invalid");
+  expect(within(branchInput.closest(".field") as HTMLElement).queryByRole("alert")).toBeNull();
 });

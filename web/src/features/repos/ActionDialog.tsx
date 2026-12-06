@@ -8,7 +8,7 @@ import { Dialog } from "../../ui/Dialog";
  * renders, `busy` blocks Escape, Cancel and the button while it runs, and a failure keeps the dialog open and says why.
  * Nothing runs on open, and nothing runs unless the person presses the confirm button.
  */
-export function ActionDialog({ title, confirmLabel, cancelLabel = "Cancel", tone = "primary", disabled, cancelFocus, confirmHidden, onConfirm, onClose, children }: {
+export function ActionDialog({ title, confirmLabel, cancelLabel = "Cancel", tone = "primary", disabled, cancelFocus, confirmHidden, className, onFailure, onConfirm, onClose, children }: {
   title: ReactNode;
   confirmLabel: string;
   cancelLabel?: string;
@@ -17,6 +17,9 @@ export function ActionDialog({ title, confirmLabel, cancelLabel = "Cancel", tone
   cancelFocus?: boolean;
   /** The write is not this page's to make (a `Person` route with no person key): the dialog says why and offers only the way out. */
   confirmHidden?: boolean;
+  className?: string;
+  /** Returns `true` when the caller shows the failure beside a specific field instead of the dialog's footer error line. */
+  onFailure?(failure: unknown): boolean;
   onConfirm(): Promise<void>;
   onClose(): void;
   children: ReactNode;
@@ -33,7 +36,7 @@ export function ActionDialog({ title, confirmLabel, cancelLabel = "Cancel", tone
       await onConfirm();
       onClose();
     } catch (failure) {
-      setError(toFailure(failure).message);
+      if (!onFailure?.(failure)) setError(toFailure(failure).message);
       running.current = false;
       setBusy(false);
     }
@@ -43,7 +46,7 @@ export function ActionDialog({ title, confirmLabel, cancelLabel = "Cancel", tone
       title={title}
       busy={busy}
       onClose={onClose}
-      className="repos-dialog"
+      className={["repos-dialog", className ?? ""].filter(Boolean).join(" ")}
       footer={<>
         <Button onClick={onClose} disabled={busy} data-dialog-focus={cancelFocus || undefined}>{cancelLabel}</Button>
         {confirmHidden ? null : <Button tone={tone} busy={busy} disabled={disabled} onClick={() => void confirm()}>{confirmLabel}</Button>}
