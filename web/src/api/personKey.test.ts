@@ -337,6 +337,8 @@ describe("the device actions of docs/devices.md", () => {
   it("send the key for every action type through one route, and not for the reads", async () => {
     expect(sendsPersonKey("POST", "/api/devices/android%3APixel_Fold/actions")).toBe(true);
     expect(sendsPersonKey("POST", "/api/devices/ios%3AUDID/actions")).toBe(true);
+    expect(sendsPersonKey("POST", "/api/devices/android%3Aa/shutdown")).toBe(true);
+    expect(sendsPersonKey("POST", "/api/devices/ios%3Au1/shutdown")).toBe(true);
     expect(sendsPersonKey("POST", "/api/devices/tools/agent-device/install")).toBe(true);
     expect(sendsPersonKey("PUT", "/api/devices/android%3Aa/tools")).toBe(true);
     expect(sendsPersonKey("POST", "/api/devices/ios%3Au1/push")).toBe(true);
