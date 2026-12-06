@@ -4,10 +4,10 @@ import { Button, Field } from "../../ui/controls";
 import { ConfirmDialog, Dialog } from "../../ui/Dialog";
 import { Segmented } from "../../ui/Segmented";
 import { libraryApi, type LibraryData } from "./api";
-import { LIMITS, type EnvSet, type Kind, type Param, type ParamKind, type Prompt, type Workflow } from "./contract";
-import { checkItem, checkKeyName, plain } from "./model";
+import { LIMITS, type EnvSet, type Kind, type Param, type ParamKind, type Prompt, type WorkflowEntry } from "./contract";
+import { checkItem, checkKeyName, plain, workflowReadOnlyState } from "./model";
 
-type Existing = Workflow | Prompt | EnvSet;
+type Existing = WorkflowEntry | Prompt | EnvSet;
 interface Row { name: string; label: string; kind: ParamKind; default: string; required: boolean; choices: string }
 
 const rowOf = (param: Param): Row => ({ name: param.name, label: param.label, kind: param.kind, default: param.default ?? "", required: param.required, choices: (param.choices ?? []).join(", ") });
@@ -73,7 +73,8 @@ export function ItemForm({ kind: fixed, item, library, onSaved, onReload, onClos
     return null;
   })();
   const nameError = base.name ?? (taken === name ? "That name is already used in Personal. Choose another name." : undefined);
-  const invalid = Boolean(nameError || base.description || (kind !== "env_set" && (base.body || base.params)) || keyProblem || (kind === "workflow" && setIds.length > LIMITS.envSetsPerWorkflow));
+  const readOnlyState = item && "command" in item ? workflowReadOnlyState(item, false) : { readOnly: false, reason: null };
+  const invalid = Boolean(readOnlyState.readOnly || nameError || base.description || (kind !== "env_set" && (base.body || base.params)) || keyProblem || (kind === "workflow" && setIds.length > LIMITS.envSetsPerWorkflow));
 
   const send = async (seen: number | null) => {
     if (pending.current) return;
@@ -119,6 +120,11 @@ export function ItemForm({ kind: fixed, item, library, onSaved, onReload, onClos
       </>}
     >
       <form className="lib-form" onSubmit={(event) => { event.preventDefault(); if (!invalid && !conflict) void send(null); }}>
+        {readOnlyState.readOnly && readOnlyState.reason ? (
+          <div className="lib-banner" role="alert">
+            <span>{readOnlyState.reason}</span>
+          </div>
+        ) : null}
         {conflict ? (
           <div className="lib-banner" role="alert">
             <span>This item changed since you opened it, for example in another Orbyn window. Your edits are kept here.</span>
@@ -169,12 +175,19 @@ export function ItemForm({ kind: fixed, item, library, onSaved, onReload, onClos
         {kind === "workflow" && library.envSets.length > 0 ? (
           <fieldset className="lib-sets">
             <legend className="lib-label">Environment sets (up to {LIMITS.envSetsPerWorkflow}), applied when it runs</legend>
-            {library.envSets.map((set) => (
-              <label className="lib-check" key={set.id}>
-                <input type="checkbox" checked={setIds.includes(set.id)} onChange={(event) => setSetIds((held) => event.target.checked ? [...held, set.id] : held.filter((id) => id !== set.id))} />
-                {plain(set.name, 40)}
-              </label>
-            ))}
+            {library.envSets.map((set) => {
+              const keysText = set.keys.map((entry) => plain(entry.name, 40)).join(", ");
+              return (
+                <label className="lib-check" key={set.id}>
+                  <input type="checkbox" checked={setIds.includes(set.id)} onChange={(event) => setSetIds((held) => event.target.checked ? [...held, set.id] : held.filter((id) => id !== set.id))} />
+                  <span>
+                    {plain(set.name, 40)}
+                    {keysText ? <>{" "}<span className="field-hint">({keysText})</span></> : null}
+                    {set.status === "planned" ? <span className="field-hint"> · Planned</span> : null}
+                  </span>
+                </label>
+              );
+            })}
             {setIds.length > LIMITS.envSetsPerWorkflow ? <p className="field-error" role="alert">Choose at most {LIMITS.envSetsPerWorkflow}.</p> : null}
           </fieldset>
         ) : null}

@@ -1,11 +1,12 @@
-import { Copy, Pencil, Trash2 } from "lucide-react";
+import { Copy, Lock, Pencil, Terminal, Trash2 } from "lucide-react";
 import { useRef, useState } from "react";
 import { ApiFailure } from "../../api/client";
 import { Button, Pill } from "../../ui/controls";
 import { ConfirmDialog } from "../../ui/Dialog";
 import { libraryApi, type LibraryData } from "./api";
-import type { EnvSet, Param, Prompt, RepoEnvSet, RepoPrompt, RepoWorkflow, SuggestionFile, Workflow } from "./contract";
-import { capped, keychainNote, kindLabel, plain, sourceLabel } from "./model";
+import { ApplyEnvSetDialog } from "./ApplyEnvSetDialog";
+import type { EnvSet, Param, Prompt, RepoEnvSet, RepoPrompt, RepoWorkflow, SuggestionFile, WorkflowEntry } from "./contract";
+import { capped, describeAppliedSets, keychainNote, kindLabel, plain, sourceLabel, workflowReadOnlyState } from "./model";
 import { ValueForm } from "./ValueForm";
 
 export const MASK = "••••••••";
@@ -33,9 +34,9 @@ const Source = ({ repo }: { repo: boolean }) => (
   <p className="lib-source">{repo ? <>From this repository’s <code>.orbyn/</code> <Pill>Read-only</Pill> Orbyn reads it and does not write it.</> : "Only on this computer. Not in the repository."}</p>
 );
 
-/** Frame `workflow-detail`: the command (as text, with `{{name}}` marked), the parameter table, where it comes from and the actions. */
-export function WorkflowPage({ workflow, repo, sets, hasThread, onUse, onEdit, onDelete, onCopy, busyCopy }: {
-  workflow: Workflow | RepoWorkflow;
+/** Frame `workflow-detail` & `workflow-readonly`: the command (as text, with `{{name}}` marked), parameter table, env sets and actions. */
+export function WorkflowPage({ workflow, repo, sets, hasThread, onUse, onEdit, onDelete, onCopy, onDuplicate, busyCopy, busyDuplicate, readOnly, readOnlyReason }: {
+  workflow: WorkflowEntry | RepoWorkflow;
   repo: boolean;
   sets: readonly EnvSet[];
   hasThread: boolean;
@@ -43,19 +44,55 @@ export function WorkflowPage({ workflow, repo, sets, hasThread, onUse, onEdit, o
   onEdit(): void;
   onDelete(): void;
   onCopy(): void;
+  onDuplicate?: () => void;
   busyCopy: boolean;
+  busyDuplicate?: boolean;
+  readOnly?: boolean;
+  readOnlyReason?: string;
 }) {
   const shown = capped(workflow.command, 4200);
   // A saved workflow lists sets by id; a repository entry names them (`env_set_names`).
-  const attached = "env_set_ids" in workflow ? workflow.env_set_ids.map((id) => sets.find((set) => set.id === id)?.name ?? "a set that is gone") : workflow.env_set_names;
+  const isPersonal = "env_set_ids" in workflow;
+  const attached = isPersonal ? workflow.env_set_ids.map((id) => sets.find((set) => set.id === id)?.name ?? "a set that is gone") : workflow.env_set_names;
+  const resolvedSets = isPersonal
+    ? describeAppliedSets(sets, workflow.env_set_ids).sets
+    : workflow.env_set_names.flatMap((name) => {
+        const match = sets.find((set) => set.name.trim().toLowerCase() === name.trim().toLowerCase());
+        return match ? [match] : [];
+      });
   const from = "source" in workflow ? sourceLabel(workflow.source) : null;
+  const detected = workflowReadOnlyState(workflow, repo);
+  const locked = !repo && (readOnly ?? detected.readOnly);
+  const lockReason = readOnlyReason ?? detected.reason ?? "This workflow is read-only. Duplicate to Personal to edit it.";
   return (
     <div className="lib-page">
-      <h3 className="lib-h">{plain(workflow.name, 60)}{from ? <Pill>{from}</Pill> : null}</h3>
+      <h3 className="lib-h">{plain(workflow.name, 60)}{from ? <Pill>{from}</Pill> : null}{locked ? <Pill>Read-only</Pill> : null}</h3>
+      {locked ? (
+        <div className="lib-readonly-note" role="note">
+          <Lock size={14} aria-hidden />
+          <span>{lockReason}</span>
+        </div>
+      ) : null}
       {workflow.description ? <p className="field-hint">{plain(workflow.description, 200)}</p> : null}
       <div className="field"><span className="lib-label">Command</span><pre className="lib-pre" data-testid="command">{shown.text}{shown.cut ? "…" : ""}</pre></div>
       <div className="field"><span className="lib-label">Parameters</span><ParamTable params={workflow.params} /></div>
-      {attached.length > 0 ? <p className="field-hint">Environment: {attached.map((name) => plain(name, 40)).join(", ")}. Applied by the run; values are masked in the output when they match exactly.</p> : null}
+      {attached.length > 0 ? (
+        <div className="field">
+          <p className="field-hint">Environment: {attached.map((name) => plain(name, 40)).join(", ")}. Applied by the run; values are masked in the output when they match exactly.</p>
+          {resolvedSets.some((set) => set.keys.length > 0) ? (
+            <ul className="lib-env-preview" aria-label="Applied environment sets">
+              {resolvedSets.map((set) => (
+                <li key={set.id}>
+                  <strong>{plain(set.name, 40)}</strong>
+                  {set.keys.length > 0 ? (
+                    <span>: {set.keys.map((key) => `${plain(key.name, 60)}${set.status === "stored" && key.present ? "" : " (not set)"}`).join(", ")}</span>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          ) : null}
+        </div>
+      ) : null}
       <Source repo={repo} />
       {"needs_ack" in workflow && workflow.needs_ack ? <p className="field-hint" role="note">This command came from outside this device. Its next run asks you to confirm first.</p> : null}
       <div className="lib-actions">
@@ -65,8 +102,9 @@ export function WorkflowPage({ workflow, repo, sets, hasThread, onUse, onEdit, o
             <Button disabled={!hasThread} onClick={() => onUse("terminal")}>Insert into the terminal line</Button>
             <Button onClick={() => onUse("composer")}>Insert into the composer</Button>
             <Button icon={<Copy size={14} aria-hidden />} onClick={() => onUse("copy")}>Copy the command</Button>
-            <Button tone="quiet" icon={<Pencil size={14} aria-hidden />} onClick={onEdit}>Edit</Button>
-            <Button tone="quiet" icon={<Trash2 size={14} aria-hidden />} onClick={onDelete}>Delete</Button>
+            {locked && onDuplicate ? <Button busy={busyDuplicate} onClick={onDuplicate}>Duplicate to edit</Button> : null}
+            <Button tone="quiet" icon={<Pencil size={14} aria-hidden />} disabled={locked} title={locked ? lockReason : undefined} onClick={locked ? undefined : onEdit}>Edit</Button>
+            <Button tone="quiet" icon={<Trash2 size={14} aria-hidden />} disabled={locked} title={locked ? lockReason : undefined} onClick={locked ? undefined : onDelete}>Delete</Button>
           </>
         )}
       </div>
@@ -114,9 +152,11 @@ export function PromptPage({ prompt, repo, onUse, onEdit, onDelete, onCopy, busy
  * masked to its length: `present` draws the same fixed mask. Add value opens the one-field form of `ValueForm`; Remove value deletes
  * the keychain item and keeps the name. Not drawn (the contract has no route): plain values from the repo, Apply to a terminal. Reveal here is rejected: a keychain secret is never shown again.
  */
-export function EnvSetPage({ set, repo, onChanged, onEdit, onDelete, onCopy, busyCopy }: {
+export function EnvSetPage({ set, repo, threadId, hasThread, onChanged, onEdit, onDelete, onCopy, busyCopy }: {
   set: EnvSet | RepoEnvSet;
   repo: boolean;
+  threadId?: string;
+  hasThread?: boolean;
   onChanged(): void;
   onEdit(): void;
   onDelete(): void;
@@ -125,6 +165,7 @@ export function EnvSetPage({ set, repo, onChanged, onEdit, onDelete, onCopy, bus
 }) {
   const [adding, setAdding] = useState<string | null>(null);
   const [removing, setRemoving] = useState<string | null>(null);
+  const [applying, setApplying] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   // The service’s own words when a value save answered `keychain_unavailable`: a Planned state, not an error.
   const [plannedNote, setPlannedNote] = useState<string | null>(null);
@@ -132,6 +173,13 @@ export function EnvSetPage({ set, repo, onChanged, onEdit, onDelete, onCopy, bus
   const stored = "status" in set;
   const names = stored ? set.keys.map((key) => ({ name: key.name, present: key.present })) : set.keys.map((name) => ({ name, present: false }));
   const note = stored ? keychainNote(set) : null;
+  const hasSavedValues = stored && set.status === "stored" && names.some((key) => key.present);
+  const canOpenApply = Boolean(threadId && (hasThread ?? true) && hasSavedValues);
+  const applyReason = !hasSavedValues
+    ? (stored && set.status === "planned" ? "Values are not stored on this computer yet." : "Add at least one value before applying to a terminal.")
+    : !(hasThread ?? true)
+      ? "Open a thread to apply this environment set to a terminal."
+      : undefined;
 
   const remove = async (key: string) => {
     if (pending.current || !stored) return;
@@ -178,11 +226,15 @@ export function EnvSetPage({ set, repo, onChanged, onEdit, onDelete, onCopy, bus
       <div className="lib-actions">
         {repo ? <Button tone="primary" busy={busyCopy} onClick={onCopy}>Copy to Personal</Button> : (
           <>
+            {stored && set.status === "stored" && threadId ? (
+              <Button tone="primary" icon={<Terminal size={14} aria-hidden />} disabled={!canOpenApply} title={applyReason} onClick={() => setApplying(true)}>Apply to a terminal…</Button>
+            ) : null}
             <Button tone="quiet" icon={<Pencil size={14} aria-hidden />} onClick={onEdit}>Edit names</Button>
             <Button tone="quiet" icon={<Trash2 size={14} aria-hidden />} onClick={onDelete}>Delete</Button>
           </>
         )}
       </div>
+      {applying && stored && threadId ? <ApplyEnvSetDialog set={set} threadId={threadId} onClose={() => setApplying(false)} /> : null}
     </div>
   );
 }

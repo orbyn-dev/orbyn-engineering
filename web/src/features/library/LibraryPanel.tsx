@@ -9,7 +9,7 @@ import { libraryApi, useLibrary, useSuggestions, type LibraryData } from "./api"
 import type { EnvSet, Kind, Prompt, RepoEnvSet, RepoPrompt, RepoWorkflow, Suggestions, SuggestionFile, Workflow } from "./contract";
 import { ImportLibraryDialog } from "./ImportLibraryDialog";
 import { ItemForm } from "./ItemForm";
-import { exportFileName, importNotice, plain, sourceLabel } from "./model";
+import { duplicateWorkflowName, exportFileName, importNotice, plain, sourceLabel, workflowReadOnlyState } from "./model";
 import { DeleteItem, EnvSetPage, PromptPage, WorkflowPage } from "./Pages";
 import { UseDialog, type UseMode } from "./UseDialog";
 import "./library.css";
@@ -87,6 +87,8 @@ function LibraryBody({ threadId, projectId, data, reload, typeIntoTerminal, tab,
   const suggestions: Suggestions = repoRead.data ?? { workflows: [], prompts: [], env_sets: [], problems: [] };
   const copying = useRef(false);
   const [busyCopy, setBusyCopy] = useState(false);
+  const duplicating = useRef(false);
+  const [busyDuplicate, setBusyDuplicate] = useState(false);
   // One hidden picker for the one Import action; the file is read and dry-run in the sheet, never here.
   const picker = useRef<HTMLInputElement>(null);
   const picks = useRef(0);
@@ -120,6 +122,33 @@ function LibraryBody({ threadId, projectId, data, reload, typeIntoTerminal, tab,
     } finally {
       copying.current = false;
       setBusyCopy(false);
+    }
+  };
+
+  const duplicateOne = async (workflow: Workflow) => {
+    if (duplicating.current) return;
+    duplicating.current = true;
+    setBusyDuplicate(true);
+    setNotice("");
+    try {
+      const nextName = duplicateWorkflowName(workflow.name, data.workflows);
+      const created = await libraryApi().createWorkflow({
+        name: nextName,
+        description: workflow.description,
+        command: workflow.command,
+        params: workflow.params,
+        env_set_ids: workflow.env_set_ids,
+      });
+      setTab("personal");
+      setPick({ origin: "personal", kind: "workflow", key: created.id });
+      setNotice(`Duplicated ${plain(created.name, 40)} to Personal. You can edit it now.`);
+      reload();
+    } catch (failure) {
+      const known = failure instanceof ApiFailure ? new Map([["name_taken", "Personal already has an item with that name. Rename or delete it first."], ["library_limit", "The library is full for workflows. Delete one to add another."]]).get(failure.code) : undefined;
+      setNotice(known ?? `Couldn’t duplicate it. ${failure instanceof ApiFailure ? plain(failure.message, 160) : "Something went wrong."}`);
+    } finally {
+      duplicating.current = false;
+      setBusyDuplicate(false);
     }
   };
 
@@ -182,8 +211,12 @@ function LibraryBody({ threadId, projectId, data, reload, typeIntoTerminal, tab,
     const copy = () => { if (repoItem) void copyOne(selected as RepoWorkflow | RepoPrompt | RepoEnvSet); };
     if (pick.kind === "workflow") {
       const one = selected as Workflow | RepoWorkflow;
-      return <WorkflowPage workflow={one} repo={repoItem} sets={data.envSets} hasThread busyCopy={busyCopy} onCopy={copy}
-        onUse={(mode) => setOpen({ what: "use", mode, kind: "workflow", item: one as Workflow })} onEdit={() => setOpen({ what: "form", kind: "workflow", item: one as Workflow })} onDelete={() => setOpen({ what: "delete", kind: "workflow", id: (one as Workflow).id, name: one.name })} />;
+      const locked = workflowReadOnlyState(one, repoItem).readOnly;
+      return <WorkflowPage workflow={one} repo={repoItem} sets={data.envSets} hasThread={Boolean(threadId)} busyCopy={busyCopy} busyDuplicate={busyDuplicate} onCopy={copy}
+        onDuplicate={repoItem ? undefined : () => void duplicateOne(one as Workflow)}
+        onUse={(mode) => setOpen({ what: "use", mode, kind: "workflow", item: one as Workflow })}
+        onEdit={() => { if (!locked) setOpen({ what: "form", kind: "workflow", item: one as Workflow }); }}
+        onDelete={() => { if (!locked) setOpen({ what: "delete", kind: "workflow", id: (one as Workflow).id, name: one.name }); }} />;
     }
     if (pick.kind === "prompt") {
       const one = selected as Prompt | RepoPrompt;
@@ -191,7 +224,7 @@ function LibraryBody({ threadId, projectId, data, reload, typeIntoTerminal, tab,
         onUse={(mode) => setOpen({ what: "use", mode, kind: "prompt", item: one as Prompt })} onEdit={() => setOpen({ what: "form", kind: "prompt", item: one as Prompt })} onDelete={() => setOpen({ what: "delete", kind: "prompt", id: (one as Prompt).id, name: one.name })} />;
     }
     const one = selected as EnvSet | RepoEnvSet;
-    return <EnvSetPage set={one} repo={repoItem} busyCopy={busyCopy} onCopy={copy} onChanged={reload}
+    return <EnvSetPage set={one} repo={repoItem} threadId={threadId} hasThread={Boolean(threadId)} busyCopy={busyCopy} onCopy={copy} onChanged={reload}
       onEdit={() => setOpen({ what: "form", kind: "env_set", item: one as EnvSet })} onDelete={() => setOpen({ what: "delete", kind: "env_set", id: (one as EnvSet).id, name: one.name })} />;
   })() : null;
 
@@ -252,7 +285,7 @@ function LibraryBody({ threadId, projectId, data, reload, typeIntoTerminal, tab,
           onClose={() => setOpen(null)} />
       ) : null}
       {open?.what === "use" ? (
-        <UseDialog item={open.item} kind={open.kind} mode={open.mode} where={{ thread_id: threadId }}
+        <UseDialog item={open.item} kind={open.kind} mode={open.mode} where={{ thread_id: threadId }} sets={data.envSets}
           onRun={() => undefined}
           onInsert={(mode, text) => place(threadId, mode, text, typeIntoTerminal)}
           onClose={() => setOpen(null)} />

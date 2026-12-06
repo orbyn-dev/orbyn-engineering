@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use ts_rs::TS;
 
-use crate::{ProjectScopeCatalog, ProjectScopesQuery, ProjectScript};
+use crate::{ProjectScopeCatalog, ProjectScopesQuery, ProjectScript, UpdateTrack};
 
 wire_enum! {
 pub enum AutoSettleChoice {
@@ -49,6 +49,10 @@ pub struct ServerSettings {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(optional, as = "Option<Vec<ModelAlias>>")]
     pub model_aliases: Vec<ModelAlias>,
+    /// Preferred update track (`stable`, `beta`, `nightly`). Absent means `stable`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub update_track: Option<UpdateTrack>,
 }
 }
 

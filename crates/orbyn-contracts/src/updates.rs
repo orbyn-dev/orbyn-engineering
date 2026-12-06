@@ -78,6 +78,14 @@ pub struct AppUpdateStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub total: Option<u64>,
+    /// Selected update track (`stable`, `beta`, `nightly`). Absent means `stable`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub track: Option<UpdateTrack>,
+    /// Tracks this build's update feed offers. Absent or `["stable"]` leaves other tracks Planned.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub available_tracks: Option<Vec<UpdateTrack>>,
 }
 }
 
@@ -125,5 +133,13 @@ pub enum ReleaseChannel {
     Stable,
     Nightly,
     Dev,
+}
+}
+
+wire_enum! {
+pub enum UpdateTrack {
+    Stable,
+    Beta,
+    Nightly,
 }
 }

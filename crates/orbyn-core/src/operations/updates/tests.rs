@@ -688,3 +688,18 @@ async fn a_library_change_or_a_run_is_a_new_status_key_and_wakes_the_stream() {
             .unwrap()
     );
 }
+
+#[tokio::test]
+async fn update_track_in_settings_reflects_in_app_status_after_invalidation() {
+    let f = fixture("exit 0").await;
+    assert_eq!(f.core.updates.cached_status(false).await.app.track, None);
+    let mut settings = f.core.store.settings().unwrap();
+    settings.update_track = Some(orbyn_contracts::UpdateTrack::Nightly);
+    f.core.store.save_settings(&settings, "t").unwrap();
+    f.core.updates.invalidate_status();
+    let status = f.core.updates.cached_status(false).await;
+    assert_eq!(
+        status.app.track,
+        Some(orbyn_contracts::UpdateTrack::Nightly)
+    );
+}
