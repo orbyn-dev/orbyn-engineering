@@ -180,6 +180,19 @@ pub(crate) async fn git_hardened_capped(cwd: &Path, args: &[&str], cap: usize) -
     Ok(bytes)
 }
 
+/// [`git_byte_exact`] with the byte cap of [`git_hardened_capped`].
+pub(crate) async fn git_byte_exact_capped(
+    cwd: &Path,
+    args: &[&str],
+    cap: usize,
+) -> Result<Vec<u8>> {
+    let (status, bytes) = hardened_output_capped(cwd, CREW_BYTE_EXACT, args, cap).await?;
+    if !status.success() {
+        return Err(CoreError::Git("git failed".into()));
+    }
+    Ok(bytes)
+}
+
 /// `git_hardened_capped`, with the exit status kept for a caller that reads a non-zero one as an answer rather than a failure:
 /// a merge dry run reports a conflict as status 1. The output is still capped and stderr still drained.
 pub(crate) async fn git_hardened_output_capped(
@@ -187,8 +200,17 @@ pub(crate) async fn git_hardened_output_capped(
     args: &[&str],
     cap: usize,
 ) -> Result<(std::process::ExitStatus, Vec<u8>)> {
+    hardened_output_capped(cwd, &[], args, cap).await
+}
+
+async fn hardened_output_capped(
+    cwd: &Path,
+    extra: &[&str],
+    args: &[&str],
+    cap: usize,
+) -> Result<(std::process::ExitStatus, Vec<u8>)> {
     use tokio::io::AsyncReadExt;
-    let command = hardened_command(cwd, &[], args).await?;
+    let command = hardened_command(cwd, extra, args).await?;
     let mut child = crate::host::process::ManagedChild::spawn(command)
         .map_err(|error| CoreError::Git(format!("Could not run git: {error}")))?;
     let mut stdout = child.child_mut().stdout.take();
@@ -977,6 +999,25 @@ async fn tracked_diff(cwd: &Path, range: &[&str]) -> Result<Vec<FileDiff>> {
     Ok(files)
 }
 
+pub(crate) async fn per_file_patch_byte_exact(
+    cwd: &Path,
+    range: &[&str],
+    path: &str,
+) -> Result<Vec<u8>> {
+    let mut patch_args = vec![
+        "diff",
+        "--no-renames",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--src-prefix=a/",
+        "--dst-prefix=b/",
+    ];
+    patch_args.extend(range);
+    let literal = format!(":(top,literal){path}");
+    patch_args.extend(["--", &literal]);
+    git_byte_exact(cwd, &patch_args).await
+}
+
 /// One file's patch, the call the batched read replaces: a rename or copy keeps it, and so does
 /// any read whose combined patch could not be lined up with the status entries.
 async fn per_file_patch(cwd: &Path, range: &[&str], path: &str) -> Result<String> {
@@ -989,7 +1030,7 @@ async fn per_file_patch(cwd: &Path, range: &[&str], path: &str) -> Result<String
 
 /// A combined patch cut back into one chunk per file, each keeping its own diff --git header.
 /// Every hunk line starts with a space, '+', '-' or '\', so only a header starts a line this way.
-fn split_git_patch(patch: &[u8]) -> Vec<&[u8]> {
+pub(crate) fn split_git_patch(patch: &[u8]) -> Vec<&[u8]> {
     let mut chunks = Vec::new();
     let mut start = None;
     let mut at = 0;
@@ -1017,7 +1058,7 @@ fn split_git_patch(patch: &[u8]) -> Vec<&[u8]> {
 /// compared, so the trailing " b/x" of a header for "folder b/x" cannot stand in for "x"; a header
 /// that reads two ways is left to the per-file fallback. Renames and copies never reach here, so
 /// both sides of the header name the same path.
-fn patch_chunk_is_for(chunk: &[u8], path: &str) -> bool {
+pub(crate) fn patch_chunk_is_for(chunk: &[u8], path: &str) -> bool {
     let Some(header) = chunk.split(|byte| *byte == b'\n').next() else {
         return false;
     };

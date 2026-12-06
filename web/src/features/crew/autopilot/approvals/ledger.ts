@@ -4,6 +4,7 @@
 // the guard, so those stay empty here and the screens leave them out.
 import type { AutopilotLogRow } from "../../../../generated/AutopilotLogRow";
 import type { AutopilotRule } from "../../../../generated/AutopilotRule";
+import { hiddenValues, hiddenValuesWords } from "../../../../product/composer/hiddenValues";
 import { HARD_DENIED } from "./copy";
 import { titleOfCommand } from "./held";
 import type { ApprovalRow, EngineRef, GuardFacts, HardKind, LeadAnswer, ResultKind, SecondAnswer, TripwireStop } from "./model";
@@ -160,6 +161,7 @@ export function rowOf(row: AutopilotLogRow, rules: AutopilotRule[], roots: strin
   if (guard) hard = row.decided_by === "person" ? "guard" : "guard_two_keys";
   const person = guard !== null && result === "approved_you";
   const title = guard && row.target ? titleOfCommand(row.target) : titleOf(row, roots);
+  const hidden = hiddenValues(row.hidden_count);
   return {
     id: String(row.id),
     time: clock(row.at),
@@ -169,7 +171,7 @@ export function rowOf(row: AutopilotLogRow, rules: AutopilotRule[], roots: strin
     taskId: row.task_id,
     branch: null,
     risk: tier === "low" ? "low" : tier === "medium" ? "medium" : null,
-    notes: [],
+    notes: hidden ? [hiddenValuesWords(hidden)] : [],
     facts: guard ? [] : [
       ...(row.action_kind ? [{ label: "Action", text: row.action_kind.replace(/_/g, " ") }] : []),
       ...(row.target ? [{ label: "Target", text: relative(row.target, roots) }] : []),

@@ -390,6 +390,7 @@ describe("browser profile renames", () => {
 describe("the profile writes of docs/execution-profiles-and-library.md", () => {
   it("send the key on every write, and on the reads and the check", () => {
     expect(sendsPersonKey("POST", "/api/profiles")).toBe(true);
+    expect(sendsPersonKey("PUT", "/api/profiles/default")).toBe(true);
     expect(sendsPersonKey("PATCH", "/api/profiles/01j0")).toBe(true);
     expect(sendsPersonKey("DELETE", "/api/profiles/01j0")).toBe(true);
     expect(sendsPersonKey("PUT", "/api/threads/t1/profile")).toBe(true);

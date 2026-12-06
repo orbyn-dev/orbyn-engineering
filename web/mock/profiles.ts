@@ -10,7 +10,7 @@ import { PROFILE_LIMIT, type ApplyProfileAnswer, type ApplyBody, type ProfileAva
 const NOW = "2026-11-22T00:00:00Z";
 const built = (slug: string, name: string, draft: Partial<Profile>): Profile => ({
   id: `builtin:${slug}`, name, description: "", engine: null, model_tier: "builder", permission_mode: "supervised", autopilot_mode: "off",
-  builtin: true, revision: 1, created_at: NOW, updated_at: NOW, availability: { engine: "none" }, ...draft,
+  builtin: true, revision: 1, created_at: NOW, updated_at: NOW, availability: { engine: "none" }, active_threads: 0, ...draft,
 });
 
 export function profileFixtures(): Profile[] {
@@ -18,9 +18,9 @@ export function profileFixtures(): Profile[] {
     built("careful", "Careful", {}),
     built("fast", "Fast", { permission_mode: "auto_edits", autopilot_mode: "on" }),
     built("cheap", "Cheap", { model_tier: "scout" }),
-    { id: "01j0000000000000000000a001", name: "Night shift", description: "Runs long work on Claude.", engine: "claude", model_tier: "lead", permission_mode: "auto", autopilot_mode: "on", builtin: false, revision: 3, created_at: NOW, updated_at: NOW, availability: { engine: "ok" } },
-    { id: "01j0000000000000000000a002", name: "Codex builder", description: "", engine: "codex", model_tier: "builder", permission_mode: "auto", autopilot_mode: "on", builtin: false, revision: 1, created_at: NOW, updated_at: NOW, availability: { engine: "not_found", reason: "Codex is not installed." } },
-    { id: "01j0000000000000000000a003", name: "Hands off", description: "", engine: null, model_tier: "builder", permission_mode: "full_access", autopilot_mode: "full", builtin: false, revision: 1, created_at: NOW, updated_at: NOW, availability: { engine: "none" } },
+    { id: "01j0000000000000000000a001", name: "Night shift", description: "Runs long work on Claude.", engine: "claude", model_tier: "lead", permission_mode: "auto", autopilot_mode: "on", builtin: false, revision: 3, created_at: NOW, updated_at: NOW, availability: { engine: "ok" }, active_threads: 0 },
+    { id: "01j0000000000000000000a002", name: "Codex builder", description: "", engine: "codex", model_tier: "builder", permission_mode: "auto", autopilot_mode: "on", builtin: false, revision: 1, created_at: NOW, updated_at: NOW, availability: { engine: "not_found", reason: "Codex is not installed." }, active_threads: 0 },
+    { id: "01j0000000000000000000a003", name: "Hands off", description: "", engine: null, model_tier: "builder", permission_mode: "full_access", autopilot_mode: "full", builtin: false, revision: 1, created_at: NOW, updated_at: NOW, availability: { engine: "none" }, active_threads: 0 },
   ];
 }
 
@@ -48,11 +48,12 @@ const STATUS: Record<string, [number, string]> = {
   invalid_input: [400, "Check the highlighted field."],
 };
 
-export function createProfilesMock(init: { profiles?: Profile[] | null; delayMs?: number; limit?: number } = {}): ProfilesMock {
+export function createProfilesMock(init: { profiles?: Profile[] | null; delayMs?: number; limit?: number; defaultProfileId?: string | null } = {}): ProfilesMock {
   const missing = init.profiles === null;
   const store = new Map((init.profiles ?? profileFixtures()).map((profile) => [profile.id, profile] as const));
   const writes: string[] = [];
   const limit = init.limit ?? PROFILE_LIMIT;
+  let defaultProfileId: string | undefined = init.defaultProfileId ?? undefined;
   let fail: string | null = null;
   let seq = 0;
   const wait = () => new Promise<void>((resolve) => setTimeout(resolve, init.delayMs ?? 0));
@@ -73,7 +74,10 @@ export function createProfilesMock(init: { profiles?: Profile[] | null; delayMs?
   const grants = (profile: Profile): ProfileGrant[] => [...(profile.permission_mode === "full_access" ? (["full_access"] as const) : []), ...(profile.autopilot_mode === "full" ? (["autopilot_full"] as const) : [])];
   const apply = (scope: "thread" | "crew", id: string, body: ApplyBody): ApplyProfileAnswer => {
     preflight();
-    if (body.profile_id === null) return { applied: {}, ignored: [], application: null };
+    if (body.profile_id === null) {
+      writes.push(`apply:${scope}:${id}:null`);
+      return { applied: {}, ignored: [], application: null };
+    }
     const profile = find(body.profile_id);
     if (body.seen_revision !== undefined && body.seen_revision !== profile.revision) refuse("revision_conflict");
     const seen = body.ack_grants ?? [];
@@ -99,7 +103,11 @@ export function createProfilesMock(init: { profiles?: Profile[] | null; delayMs?
     async list(): Promise<ProfileList | null> {
       await wait();
       if (missing) return null;
-      return { profiles: [...store.values()].map((one) => ({ ...one })), limit };
+      return {
+        profiles: [...store.values()].map((one) => ({ ...one })),
+        limit,
+        ...(defaultProfileId ? { default_profile_id: defaultProfileId } : {}),
+      };
     },
     async check(draft): Promise<ProfileCheck> {
       await wait();
@@ -112,7 +120,7 @@ export function createProfilesMock(init: { profiles?: Profile[] | null; delayMs?
       if (clash(draft.name, null)) refuse("name_taken");
       if ([...store.values()].filter((one) => !one.builtin).length >= limit) refuse("profile_limit");
       seq += 1;
-      const profile: Profile = { ...draft, name: draft.name.trim(), id: `01jnew${String(seq).padStart(20, "0")}`, builtin: false, revision: 1, created_at: NOW, updated_at: NOW, availability: availabilityOf(draft.engine) };
+      const profile: Profile = { ...draft, name: draft.name.trim(), id: `01jnew${String(seq).padStart(20, "0")}`, builtin: false, revision: 1, created_at: NOW, updated_at: NOW, availability: availabilityOf(draft.engine), active_threads: 0 };
       store.set(profile.id, profile);
       writes.push(`create:${profile.name}`);
       return profile;
@@ -135,7 +143,25 @@ export function createProfilesMock(init: { profiles?: Profile[] | null; delayMs?
       preflight();
       if (find(id).builtin) refuse("builtin_profile");
       store.delete(id);
+      if (defaultProfileId === id) defaultProfileId = undefined;
       writes.push(`remove:${id}`);
+    },
+    async setDefault(profileId) {
+      await wait();
+      preflight();
+      const trimmed = profileId?.trim() ?? "";
+      if (trimmed) {
+        find(trimmed);
+        defaultProfileId = trimmed;
+      } else {
+        defaultProfileId = undefined;
+      }
+      writes.push(`default:${defaultProfileId ?? ""}`);
+      return {
+        profiles: [...store.values()].map((one) => ({ ...one })),
+        limit,
+        ...(defaultProfileId ? { default_profile_id: defaultProfileId } : {}),
+      };
     },
     async applyToThread(threadId, body) { await wait(); return apply("thread", threadId, body); },
     async applyToCrew(crewId, body) { await wait(); return apply("crew", crewId, body); },

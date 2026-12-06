@@ -369,7 +369,7 @@ fn the_profile_closes_the_real_home_and_opens_the_private_one() {
     );
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 mod sandbox {
     use std::path::Path;
     use std::process::Output;

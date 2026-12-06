@@ -10,17 +10,21 @@ const isObject = (value: unknown): value is Record<string, unknown> => typeof va
 const isProfileLike = (value: unknown): value is Record<string, unknown> => isObject(value) && typeof value.id === "string";
 
 /**
- * The real client for the routes of docs/execution-profiles-and-library.md, Part 1. `GET /api/profiles` answers a bare array of
- * profiles (the limit of 50 is a constant, not in the answer); `404` is "this service has no profiles" and is answered as `null`
+ * The real client for the routes of docs/execution-profiles-and-library.md, Part 1. `GET /api/profiles` answers a `ProfileList`
+ * (`profiles`, `limit`, and optional `default_profile_id`); `404` is "this service has no profiles" and is answered as `null`
  * with no error, so nothing draws. Every write is Person-class (`personKey.ts`): `request` adds the key. A profile id in a path is encoded and
  * only ever one the list gave. Crew routes answer 404 with Crew Preview off: the Settings page is hidden then too.
  */
 const http: ProfilesApi = {
   async list(signal) {
     try {
-      const list = await request<unknown>("GET", "/api/profiles", undefined, signal);
-      if (!Array.isArray(list)) return null;
-      return { profiles: list.filter(isProfileLike) as unknown as Profile[], limit: PROFILE_LIMIT };
+      const raw = await request<unknown>("GET", "/api/profiles", undefined, signal);
+      if (!isObject(raw) || !Array.isArray(raw.profiles)) return null;
+      return {
+        profiles: raw.profiles.filter(isProfileLike) as unknown as Profile[],
+        limit: typeof raw.limit === "number" ? raw.limit : PROFILE_LIMIT,
+        ...(typeof raw.default_profile_id === "string" ? { default_profile_id: raw.default_profile_id } : {}),
+      };
     } catch (error) {
       if (isMissing(error)) return null;
       throw error;
@@ -44,6 +48,13 @@ const http: ProfilesApi = {
   async remove(id) {
     try {
       await request<unknown>("DELETE", `/api/profiles/${q(id)}`);
+    } finally {
+      forgetKept("profiles:");
+    }
+  },
+  setDefault: async (profileId) => {
+    try {
+      return await request<ProfileList>("PUT", "/api/profiles/default", { profile_id: profileId });
     } finally {
       forgetKept("profiles:");
     }

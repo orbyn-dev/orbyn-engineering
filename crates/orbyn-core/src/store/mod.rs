@@ -71,6 +71,9 @@ mod crew_merge_forge;
 mod crew_skill_proposals;
 #[cfg(test)]
 mod crew_skill_proposals_tests;
+mod crew_solo_merges;
+#[cfg(test)]
+mod crew_solo_merges_tests;
 pub(crate) use crew_merge_corrections::ForgeCorrection;
 #[cfg(test)]
 mod code_run_waits_tests;
@@ -152,6 +155,7 @@ mod project_names;
 mod questions;
 mod queue;
 mod redaction;
+pub use redaction::StoredRedactionLedgerRow;
 mod runs;
 pub(crate) mod scoped_settings;
 #[cfg(feature = "engine-client")]
@@ -218,6 +222,7 @@ pub use crew_skill_proposals::{
     CrewSkillProposal, NewCrewSkillProposal, PROPOSAL_TEXT_MAX, ReadyLessonGroup,
     proposal_group_key,
 };
+pub use crew_solo_merges::{NewSoloMerge, SoloMergeRecord};
 pub use crew_task_checks::{CrewTaskCheck, MAX_SAVED_CHECKS_PER_TASK, NewCrewTaskCheck};
 
 use std::path::Path;
@@ -1055,6 +1060,7 @@ fn with_run_state(conn: &Connection, mut thread: Thread) -> Result<Thread> {
             |row| row.get(0),
         )?;
     }
+    thread.profile_application = profiles::read_application(conn, "thread", &thread.id)?;
     Ok(thread)
 }
 
@@ -1232,6 +1238,7 @@ fn thread_row(row: &Row<'_>) -> rusqlite::Result<Thread> {
         removed_project_name: row.get("removed_project_name")?,
         source: row.get("source")?,
         imported_at: row.get("imported_at")?,
+        profile_application: None,
         cwd: row.get("cwd")?,
         worktree,
         skill_profile: row.get("skill_profile")?,

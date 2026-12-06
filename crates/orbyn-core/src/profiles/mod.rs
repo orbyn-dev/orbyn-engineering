@@ -10,7 +10,7 @@ mod tests;
 
 use orbyn_contracts::{
     ApplyProfileAnswer, AutopilotMode, PermissionMode, Profile, ProfileCheck, ProfileDraft,
-    ProfileGrant, ProfileTier, ProfileWarning, UpdateProfile,
+    ProfileGrant, ProfileList, ProfileTier, ProfileWarning, SetDefaultProfile, UpdateProfile,
 };
 
 use crate::app::Core;
@@ -205,6 +205,7 @@ impl Core {
     fn profile_wire(
         row: &ProfileRow,
         machine: &Machine,
+        active_threads: u32,
         warnings: Option<Vec<ProfileWarning>>,
     ) -> Profile {
         Profile {
@@ -220,6 +221,7 @@ impl Core {
             created_at: row.created_at.clone(),
             updated_at: row.updated_at.clone(),
             availability: machine.availability(row.settings.engine.as_deref()).wire(),
+            active_threads,
             warnings,
         }
     }
@@ -234,29 +236,66 @@ impl Core {
         self.store.execution_profile(id)
     }
 
-    /// `GET /api/profiles`: built-ins first, then the saved ones, each with its availability.
-    pub async fn list_profiles(&self) -> Result<Vec<Profile>> {
+    /// `GET /api/profiles`: built-ins first, then the saved ones, each with its availability and active thread count.
+    pub async fn list_profiles(&self) -> Result<ProfileList> {
         let saved = self.store.execution_profiles()?;
+        let counts = self.store.active_thread_counts_by_profile()?;
+        let default_raw = self.store.default_execution_profile_id()?;
         let engines: Vec<String> = saved
             .iter()
             .filter_map(|row| row.settings.engine.clone())
             .collect();
         let machine = self.profile_machine(&engines, false).await?;
-        Ok(builtins()
+        let profiles: Vec<Profile> = builtins()
             .iter()
             .chain(saved.iter())
-            .map(|row| Self::profile_wire(row, &machine, None))
-            .collect())
+            .map(|row| {
+                let active_threads = counts.get(&row.id).copied().unwrap_or(0);
+                Self::profile_wire(row, &machine, active_threads, None)
+            })
+            .collect();
+        let default_profile_id = default_raw.filter(|id| profiles.iter().any(|p| p.id == *id));
+        Ok(ProfileList {
+            profiles,
+            limit: u32::try_from(crate::store::PROFILE_LIMIT).unwrap_or(u32::MAX),
+            default_profile_id,
+        })
+    }
+
+    /// `PUT /api/profiles/default` (Person). Sets or clears the default profile and returns the updated list.
+    pub async fn set_default_profile(&self, body: &SetDefaultProfile) -> Result<ProfileList> {
+        let next = body
+            .profile_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|id| !id.is_empty());
+        if let Some(id) = next {
+            let builtin = is_builtin(id);
+            if builtin && !builtins().iter().any(|one| one.id == id) {
+                return Err(CoreError::NotFound("profile".into()));
+            }
+            self.store
+                .set_default_execution_profile(Some(id), builtin)?;
+        } else {
+            self.store.set_default_execution_profile(None, false)?;
+        }
+        self.list_profiles().await
     }
 
     /// `GET /api/profiles/{id}`: one profile with its warnings.
     pub async fn get_profile(&self, id: &str) -> Result<Profile> {
         let row = self.profile_row(id)?;
+        let active_threads = self.store.active_thread_count_for_profile(id)?;
         let machine = self
             .profile_machine(row.settings.engine.as_slice(), true)
             .await?;
         let warnings = Self::profile_warnings(&row.settings, &machine);
-        Ok(Self::profile_wire(&row, &machine, Some(warnings)))
+        Ok(Self::profile_wire(
+            &row,
+            &machine,
+            active_threads,
+            Some(warnings),
+        ))
     }
 
     /// `POST /api/profiles/check`: what saving this draft would warn about. Saves nothing.
@@ -275,7 +314,7 @@ impl Core {
         let settings = self.profile_settings(Settings::of(draft), &machine)?;
         let row = self.store.create_execution_profile(&settings)?;
         let warnings = Self::profile_warnings(&row.settings, &machine);
-        Ok(Self::profile_wire(&row, &machine, Some(warnings)))
+        Ok(Self::profile_wire(&row, &machine, 0, Some(warnings)))
     }
 
     /// `PATCH /api/profiles/{id}` (Person). A stale `seen_revision` changes nothing.
@@ -310,8 +349,14 @@ impl Core {
         let row = self
             .store
             .update_execution_profile(id, patch.seen_revision, &settings)?;
+        let active_threads = self.store.active_thread_count_for_profile(id)?;
         let warnings = Self::profile_warnings(&row.settings, &machine);
-        Ok(Self::profile_wire(&row, &machine, Some(warnings)))
+        Ok(Self::profile_wire(
+            &row,
+            &machine,
+            active_threads,
+            Some(warnings),
+        ))
     }
 
     /// `DELETE /api/profiles/{id}` (Person). Threads and crews that used it keep what they were given.

@@ -16,8 +16,8 @@
 //!   port, Apple events, LaunchServices or signals to others), and in addition no network, no launchd job, no writing of any app's
 //!   preferences, no clipboard, no reading of the person's credential folders (`~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.config/gh`, `~/.netrc`,
 //!   `~/.docker`, `~/.kube`, `Library/Keychains`), and file writes only inside the proof's own folder and `/dev/null`: not the shared
-//!   temporary folders. This is the broad macOS sandbox (everything not named stays allowed), so it is a mitigation, not a boundary: other
-//!   system services than those named stay reachable.
+//!   temporary folders. On Linux the command runs under Landlock ABI v4+ or `bwrap` (`--unshare-net --unshare-pid` and `--ro-bind / /`)
+//!   with the same data, transcript, `/proc`, network, write, and Linux credential denials.
 //!   Anywhere else no such restriction exists, so [`confined`] is false and the core does not run the proof until a person has approved
 //!   the exact change (its commit and a hash over its paths and bytes).
 
@@ -35,11 +35,11 @@ const TREE_MAX: u64 = 1024 * 1024 * 1024;
 /// Whether this machine can confine the proof (the same restriction a crew worker needs, plus no network). The first call starts a
 /// harmless process, so call it off the async threads.
 pub fn confined() -> bool {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     {
         crate::host::confine::proof_unavailable().is_none()
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     {
         false
     }
@@ -520,18 +520,16 @@ mod tests {
         }
     }
 
-    /// On a Mac that can restrict: everything the worker's profile denies, and in addition no network, no other process's environment,
-    /// no launchd job, no preference write, no clipboard, unreadable credential folders, and file writes only in its own scratch folder (and `/dev/null`). Where an unrestricted run has the
-    /// ability, the same command is run unrestricted first, so the test proves the restriction and not a broken command.
-    ///
-    /// A Mac that cannot restrict fails here instead of returning: a green line must mean these rules ran, and this is the strongest
-    /// sandbox proof in the suite. The library's own macOS availability test fails the same way.
-    #[cfg(target_os = "macos")]
+    /// On macOS or Linux that can restrict: everything the worker's profile denies, and in addition no network, no other process's
+    /// command line or environment, unreadable credential folders, and file writes only in its own scratch folder (and `/dev/null`).
+    /// Where an unrestricted run has the ability, the same command is run unrestricted first, so the test proves the restriction
+    /// and not a broken command.
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     #[tokio::test]
     async fn a_confined_run_has_every_worker_rule_and_the_proofs_own() {
         assert!(
             confined(),
-            "this Mac cannot confine a proof ({}), so its sandbox rules were not proven",
+            "this host cannot confine a proof ({}), so its sandbox rules were not proven",
             crate::host::confine::proof_unavailable().unwrap_or_default()
         );
         let dir = TempDir::new();
@@ -548,22 +546,30 @@ mod tests {
             async move { run(&cmd, &root, &data, confined, limit, &cancel).await }
         };
         // No network.
+        #[cfg(target_os = "macos")]
         let connect = format!("/usr/bin/nc -z 127.0.0.1 {port}");
+        #[cfg(target_os = "linux")]
+        let connect = format!("bash -c 'exec 3<>/dev/tcp/127.0.0.1/{port}'");
         assert_eq!(go(connect.clone(), false).await, Some(true));
         assert_eq!(go(connect, true).await, Some(false));
         // The data folder is unreadable.
-        let read = format!("/bin/cat {}", data.join("secret.txt").display());
+        let read = format!("cat {}", data.join("secret.txt").display());
         assert_eq!(go(read.clone(), false).await, Some(true));
         assert_eq!(go(read, true).await, Some(false));
-        // Another process's command line and environment are unreadable. (`ps eww` shows no environment even unrestricted on a
-        // current macOS, so the positive control is the command line, which the same rule covers.)
+        // Another process's command line and environment are unreadable.
         let other = std::process::Command::new("/bin/sh")
             .args(["-c", "sleep 60; true", "orbyn-proof-probe-hunter2"])
             .env("ORBYN_PROOF_PROBE", "hunter2")
             .spawn()
             .unwrap();
+        #[cfg(target_os = "macos")]
         let spy = format!(
             "/bin/ps -o command= -p {} | /usr/bin/grep -q hunter2",
+            other.id()
+        );
+        #[cfg(target_os = "linux")]
+        let spy = format!(
+            "cat /proc/{0}/cmdline /proc/{0}/environ | tr '\\0' '\\n' | grep -q hunter2",
             other.id()
         );
         assert_eq!(
@@ -572,68 +578,83 @@ mod tests {
             "the probe works unrestricted"
         );
         assert_eq!(go(spy, true).await, Some(false));
-        let spy_env = format!("/bin/ps eww -p {} | /usr/bin/grep -q hunter2", other.id());
-        assert_eq!(go(spy_env, true).await, Some(false));
+        #[cfg(target_os = "macos")]
+        {
+            let spy_env = format!("/bin/ps eww -p {} | /usr/bin/grep -q hunter2", other.id());
+            assert_eq!(go(spy_env, true).await, Some(false));
+        }
         let mut other = other;
         let _ = other.kill();
         let _ = other.wait();
         // Writes: not the shared temporary folder, not the data folder, not the person's home; yes its own folders and /dev/null.
+        #[cfg(target_os = "macos")]
         let shared = std::path::PathBuf::from(format!(
             "/private/tmp/orbyn-proof-{}",
             crate::util::new_id()
         ));
+        #[cfg(target_os = "linux")]
+        let shared =
+            std::path::PathBuf::from(format!("/tmp/orbyn-proof-{}", crate::util::new_id()));
         assert_eq!(
-            go(format!("/usr/bin/touch {}", shared.display()), true).await,
+            go(format!("touch {}", shared.display()), true).await,
             Some(false)
         );
-        assert!(!shared.exists(), "a write to /private/tmp landed");
+        assert!(!shared.exists(), "a write to shared tmp landed");
         let elsewhere = data.join("other.txt");
         assert_eq!(
-            go(format!("/usr/bin/touch {}", elsewhere.display()), true).await,
+            go(format!("touch {}", elsewhere.display()), true).await,
             Some(false)
         );
         assert!(!elsewhere.exists());
-        assert_eq!(go("/usr/bin/touch own.txt".into(), true).await, Some(true));
+        assert_eq!(go("touch own.txt".into(), true).await, Some(true));
         assert!(root.join("tree/own.txt").exists());
         assert_eq!(
-            go("/usr/bin/touch \"$TMPDIR/own.txt\"".into(), true).await,
+            go("touch \"$TMPDIR/own.txt\"".into(), true).await,
             Some(true)
         );
         assert!(root.join("tmp/own.txt").exists());
         assert_eq!(go("echo x > /dev/null".into(), true).await, Some(true));
-        // No launchd job: it would run a program from launchd, outside this profile.
-        let marker = data.join("launched.txt");
-        let label = format!("orbyn.proof.{}", crate::util::new_id());
-        let submit = format!(
-            "/bin/launchctl submit -l {label} -- /usr/bin/touch {}",
-            marker.display()
-        );
-        assert_eq!(go(submit, true).await, Some(false));
-        let _ = std::process::Command::new("/bin/launchctl")
-            .args(["remove", &label])
-            .output();
-        assert!(!marker.exists(), "a launchd job ran");
-        // No writing of an application's preferences (`defaults write` goes through cfprefsd; a changed setting of another app can later
-        // start a program outside the sandbox). The unrestricted run is the positive control; it removes what it wrote.
-        let domain = format!("dev.orbyn.proofprobe{}", crate::util::new_id());
-        let write = format!("/usr/bin/defaults write {domain} probe -int 1");
-        assert_eq!(go(write.clone(), true).await, Some(false));
-        assert_eq!(
-            go(format!("/usr/bin/defaults read {domain}"), false).await,
-            Some(false),
-            "nothing was written"
-        );
-        assert_eq!(
-            go(write, false).await,
-            Some(true),
-            "the probe works unrestricted"
-        );
-        let _ = std::process::Command::new("/usr/bin/defaults")
-            .args(["delete", &domain])
-            .output();
+        #[cfg(target_os = "macos")]
+        {
+            // No launchd job: it would run a program from launchd, outside this profile.
+            let marker = data.join("launched.txt");
+            let label = format!("orbyn.proof.{}", crate::util::new_id());
+            let submit = format!(
+                "/bin/launchctl submit -l {label} -- /usr/bin/touch {}",
+                marker.display()
+            );
+            assert_eq!(go(submit, true).await, Some(false));
+            let _ = std::process::Command::new("/bin/launchctl")
+                .args(["remove", &label])
+                .output();
+            assert!(!marker.exists(), "a launchd job ran");
+            // No writing of an application's preferences.
+            let domain = format!("dev.orbyn.proofprobe{}", crate::util::new_id());
+            let write = format!("/usr/bin/defaults write {domain} probe -int 1");
+            assert_eq!(go(write.clone(), true).await, Some(false));
+            assert_eq!(
+                go(format!("/usr/bin/defaults read {domain}"), false).await,
+                Some(false),
+                "nothing was written"
+            );
+            assert_eq!(
+                go(write, false).await,
+                Some(true),
+                "the probe works unrestricted"
+            );
+            let _ = std::process::Command::new("/usr/bin/defaults")
+                .args(["delete", &domain])
+                .output();
+            // No clipboard.
+            assert_eq!(
+                go("echo orbyn | /usr/bin/pbcopy".into(), true).await,
+                Some(false)
+            );
+        }
         // The person's credential folders are unreadable; the toolchain folders are not.
         if let Some(home) = std::env::var_os("HOME").map(std::path::PathBuf::from) {
-            for secret in [
+            #[cfg(target_os = "macos")]
+            let secrets = [
                 ".ssh",
                 ".aws",
                 ".gnupg",
@@ -642,17 +663,34 @@ mod tests {
                 ".docker",
                 ".kube",
                 "Library/Keychains",
-            ] {
+            ];
+            #[cfg(target_os = "linux")]
+            let secrets = [
+                ".ssh",
+                ".aws",
+                ".gnupg",
+                ".config/gh",
+                ".netrc",
+                ".docker",
+                ".kube",
+                ".local/share/keyrings",
+                ".config/gcloud",
+            ];
+            for secret in secrets {
                 let path = home.join(secret);
                 if path.exists() {
-                    let list = format!("/bin/ls {}", path.display());
+                    let probe = if path.is_dir() {
+                        format!("ls {}", path.display())
+                    } else {
+                        format!("cat {}", path.display())
+                    };
                     assert_eq!(
-                        go(list.clone(), false).await,
+                        go(probe.clone(), false).await,
                         Some(true),
                         "{secret}: the probe works unrestricted"
                     );
                     assert_eq!(
-                        go(list, true).await,
+                        go(probe, true).await,
                         Some(false),
                         "{secret} must be unreadable"
                     );
@@ -662,25 +700,20 @@ mod tests {
                 let path = home.join(toolchain);
                 if path.exists() {
                     assert_eq!(
-                        go(format!("/bin/ls {}", path.display()), true).await,
+                        go(format!("ls {}", path.display()), true).await,
                         Some(true),
                         "{toolchain} stays readable"
                     );
                 }
             }
         }
-        // No clipboard.
-        assert_eq!(
-            go("echo orbyn | /usr/bin/pbcopy".into(), true).await,
-            Some(false)
-        );
         // Claude's saved conversations are closed, as for a worker.
         if let Some(projects) =
             crate::agents::usage::history_root(crate::agents::usage::Engine::Claude)
             && projects.exists()
         {
             assert_eq!(
-                go(format!("/bin/ls {}", projects.display()), true).await,
+                go(format!("ls {}", projects.display()), true).await,
                 Some(false)
             );
         }

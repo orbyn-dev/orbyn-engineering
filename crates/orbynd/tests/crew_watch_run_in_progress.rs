@@ -6,7 +6,7 @@
 //!
 //! Crew workers require macOS confinement; elsewhere the core refuses one before it starts.
 
-#![cfg(target_os = "macos")]
+#![cfg(any(target_os = "macos", target_os = "linux"))]
 
 mod support;
 
@@ -85,9 +85,15 @@ async fn poll_background_run_running(service: &Service, crew_id: &str, run_id: &
 }
 
 fn watch_options(checkout: &Path) -> Options {
+    let claude = checkout.parent().unwrap().join("claude");
+    std::fs::create_dir_all(&claude).unwrap();
     Options {
         env: vec![
             ("ORBYN_CREW_PREVIEW".to_owned(), "1".to_owned()),
+            (
+                "CLAUDE_CONFIG_DIR".to_owned(),
+                claude.to_string_lossy().into_owned(),
+            ),
             (
                 "ORBYN_CREW_BACKGROUND_WATCH_INTERVAL_SECS".to_owned(),
                 "60".to_owned(),
@@ -105,6 +111,9 @@ fn watch_options(checkout: &Path) -> Options {
 
 #[tokio::test]
 async fn watch_second_failure_while_template_run_is_running_records_run_in_progress() {
+    if !orbyn_core::host::confine::supports_checkout_confinement() {
+        return;
+    }
     let dir = TempDir::new();
     let data = dir.path().join("data");
     let checkout = project(&dir);

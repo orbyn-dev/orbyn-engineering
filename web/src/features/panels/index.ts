@@ -12,3 +12,4 @@ export { CommandBlocksPreview, commandBlocksPreviewRoute } from "./terminal/bloc
 export { AttentionPreview, attentionPreviewRoute } from "./terminal/attention/previews";
 export { TerminalAttention } from "./terminal/attention/TerminalAttention";
 export { openAttentionTerminal, useTerminalAttention } from "./terminal/attention/useAttention";
+export { RedactionLedger } from "./activity/RedactionLedger";

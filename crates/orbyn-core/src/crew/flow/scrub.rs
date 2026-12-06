@@ -94,6 +94,19 @@ impl Scrub {
         }
         (cut, truncated)
     }
+
+    /// A unified diff patch: redacted and with crew answer keys withheld, preserving diff line indentation.
+    /// Returns `(scrubbed, truncated)`.
+    pub(super) fn patch(&self, text: &str, max: usize) -> (String, bool) {
+        let safe = withhold(&redact(text), &self.needles);
+        let hidden = self.person.labelled(&safe);
+        let truncated = hidden.chars().count() > max;
+        let cut = cut_safely(&hidden, max);
+        if refuse_leak(&json!(cut), &self.needles).is_err() {
+            return ("Withheld.".to_owned(), truncated);
+        }
+        (cut, truncated)
+    }
 }
 
 /// The answer keys and repros of a crew's tasks that have not ended, except `task_id`'s own: what a finished task's Run

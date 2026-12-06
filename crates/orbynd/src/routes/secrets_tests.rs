@@ -120,7 +120,9 @@ async fn a_remote_viewer_cannot_change_or_read_a_pattern_s_text() {
                 (403, Some("local_only")),
                 "{method} {path}"
             ),
-            ("GET", "/api/settings/secrets") | ("POST", "/api/settings/secrets/patterns/test") => {
+            ("GET", "/api/settings/secrets")
+            | ("GET", "/api/settings/secrets/ledger")
+            | ("POST", "/api/settings/secrets/patterns/test") => {
                 assert_eq!(status, 200, "{method} {path}")
             }
             _ => panic!("a READS entry has no expected remote answer: {method} {path}"),
@@ -153,4 +155,52 @@ async fn the_routes_and_the_core_marker_list_the_same_routes() {
     for (_, path) in STATE_CHANGING {
         assert!(changes_redaction_state(&concrete(path)), "{path}");
     }
+}
+
+#[tokio::test]
+async fn ledger_route_returns_redacted_entries_and_rejects_bad_queries() {
+    let dir = std::env::temp_dir().join(format!("orbynd-secrets-ledger-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let core =
+        Arc::new(Core::open(CoreConfig::new(dir.clone(), "http://127.0.0.1:1".into())).unwrap());
+    core.change_redaction_format("local", "jwt", false).unwrap();
+    let app = router(AppState {
+        core,
+        access: Arc::new(Access::new("token", vec![], None).with_dev_person_override(true)),
+        remote: false,
+        ui_dir: None,
+        images: Arc::new(orbyn_core::browser::remote_images::ImageProxy::default()),
+    });
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    let client = reqwest::Client::new();
+    let get = |path: &str| {
+        client
+            .get(format!("http://127.0.0.1:{port}{path}"))
+            .bearer_auth("token")
+            .send()
+    };
+
+    let ok = get("/api/settings/secrets/ledger").await.unwrap();
+    assert_eq!(ok.status().as_u16(), 200);
+    let body: Value = ok.json().await.unwrap();
+    assert_eq!(body["crew_locked"], true);
+    assert_eq!(body["total"], 1);
+    assert_eq!(body["entries"][0]["source"], "settings");
+    assert_eq!(body["entries"][0]["category"], "redaction.format");
+
+    let filtered = get("/api/settings/secrets/ledger?thread_id=thread-none&limit=10&offset=0")
+        .await
+        .unwrap();
+    assert_eq!(filtered.status().as_u16(), 200);
+    let filtered_body: Value = filtered.json().await.unwrap();
+    assert_eq!(filtered_body["total"], 0);
+    assert!(filtered_body["entries"].as_array().unwrap().is_empty());
+
+    let bad = get("/api/settings/secrets/ledger?limit=0").await.unwrap();
+    assert_eq!(bad.status().as_u16(), 400);
+
+    let _ = std::fs::remove_dir_all(&dir);
 }

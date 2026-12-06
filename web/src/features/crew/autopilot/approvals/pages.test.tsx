@@ -10,7 +10,7 @@ import { BackgroundCards, BackgroundPageView, type BackgroundCrew, type Backgrou
 import { CrewSurface } from "./CrewSurface";
 import { FirstRunBanner } from "./FirstRunBanner";
 import { StoppedBudgetItem } from "./StoppedItem";
-import { TrustTab } from "./Trust";
+import { TrustPageView, TrustTab } from "./Trust";
 import { crewApi } from "./api";
 
 let mock: MockApi;
@@ -178,31 +178,89 @@ describe("Settings › Crew › Autopilot", () => {
 });
 
 describe("Trust", () => {
-  it("shows the revert rate per engine and area with the sample, and a rate only once the sample counts", async () => {
+  it("shows revert and rework rates, reviewer precision, and crew-vs-solo once the sample counts", async () => {
     on("crew");
     render(<TrustTab />);
     const engines = await screen.findByRole("table", { name: "By engine" });
-    expect(within(engines).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Engine", "Reverted", "Sample"]);
-    expect(engines).toHaveTextContent("claude-code2 of 31reverted · 7%31 merges");
-    expect(engines).toHaveTextContent("codex1 of 18reverted · 6%18 merges");
-    expect(engines).toHaveTextContent("opencode0 of 4too few for a rate4 merges");
-    expect(screen.getByRole("table", { name: "By area" })).toHaveTextContent("keys/3 of 11reverted · 27%11 merges");
+    expect(within(engines).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Engine", "Reverted", "Reworked", "Sample"]);
+    expect(engines).toHaveTextContent("claude-code2 of 31reverted · 7%4 of 31reworked · 13%31 merges");
+    expect(engines).toHaveTextContent("codex1 of 18reverted · 6%2 of 18reworked · 11%18 merges");
+    expect(engines).toHaveTextContent("opencode0 of 4too few for a rate1 of 4too few for a rate4 merges");
+    expect(screen.getByRole("table", { name: "By area" })).toHaveTextContent("keys/3 of 11reverted · 27%2 of 11reworked · 18%11 merges");
     expect(screen.getByText(/It is per repo, on this device, over the last 60 days\./)).toBeVisible();
-    // Rework, reviewers and the solo comparison are not served, so they are not drawn.
-    expect(screen.queryByText("Reworked")).toBeNull();
-    expect(screen.queryByRole("table", { name: "Reviewers" })).toBeNull();
-    expect(screen.queryByRole("table", { name: "Crew vs solo" })).toBeNull();
+
+    const reviewers = screen.getByRole("table", { name: "Reviewers" });
+    expect(within(reviewers).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Reviewer", "Confirmed", "Unconfirmed", "Sample"]);
+    expect(reviewers).toHaveTextContent("security · codex9 of 12confirmed findings were real · 75%3 of 12left unconfirmed by the Finding check12 findings");
+    expect(reviewers).toHaveTextContent("correctness · claude4 of 5confirmed were real · too few for a rate1 of 5unconfirmed5 findings");
+
+    const solo = screen.getByRole("table", { name: "Crew vs solo" });
+    expect(within(solo).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Task class", "Crew", "Solo, one engine", "What it shows"]);
+    expect(solo).toHaveTextContent("docs/12 merges0 reverted · 1 reworked · median 22 min · 71k tokens10 merges1 reverted · 2 reworked · median 31 min · 60k tokensCrew: fewer reverts, less rework, 9 min faster, 11k tokens more");
+    expect(solo).toHaveTextContent("auth/14 merges2 reverted · 3 reworked · median 41 min · 143k tokens2 merges1 reverted · 1 reworked · too few for a rateNot enough solo runs to say");
   });
 
-  it("with few merges says the router uses defaults, and shows no percentage", async () => {
+  it("with few merges and below 10 solo merges shows no rate percentages and renders Not enough solo history yet (N of 10)", async () => {
     on("crew-young");
     render(<TrustTab />);
     const banner = await screen.findByText(/This repo has 5 merges/);
     expect(banner).toHaveTextContent("A rate shows from 10 merges, over the last 60 days, per repo on this device; until then Crew shows the individual results and the router uses defaults.");
     const table = screen.getByRole("table", { name: "By engine" });
-    expect(table).toHaveTextContent("claude-code0 of 3too few for a rate3 merges");
+    expect(table).toHaveTextContent("claude-code0 of 3too few for a rate1 of 3too few for a rate3 merges");
     expect(table).not.toHaveTextContent("%");
     expect(screen.queryByRole("table", { name: "By area" })).toBeNull();
+    const reviewers = screen.getByRole("table", { name: "Reviewers" });
+    expect(reviewers).toHaveTextContent("correctness · claude4 of 5confirmed were real · too few for a rate1 of 5unconfirmed5 findings");
+    expect(reviewers).not.toHaveTextContent("%");
+    expect(screen.getByText("Not enough solo history yet (3 of 10)")).toBeVisible();
+    expect(screen.queryByRole("table", { name: "Crew vs solo" })).toBeNull();
+  });
+
+  it("never invents a solo baseline at 0 or 9 recorded solo merges", () => {
+    const base = {
+      window_days: 60,
+      min_sample: 10,
+      high_revert_permille: 200,
+      total: { merges: 12, reverts: 0, revert_permille: 0, counts: true },
+      areas: [],
+      engines: [{ name: "claude", rate: { merges: 12, reverts: 0, revert_permille: 0, counts: true }, reworked: 0, rework_permille: 0 }],
+      reviewer_precision: [],
+      autonomy_by_area: true,
+      truncated: false,
+    };
+    const { rerender } = render(
+      <TrustPageView
+        view={{
+          ...base,
+          solo_baseline: {
+            recorded_merges: 0,
+            min_sample: 10,
+            ready: false,
+            solo_total: { merges: 0, reverts: 0, reworked: 0, median_cycle_secs: null, median_tokens: null, counts: false },
+            rows: [],
+          },
+        }}
+      />,
+    );
+    expect(screen.getByText("Not enough solo history yet (0 of 10)")).toBeVisible();
+    expect(screen.queryByRole("table", { name: "Crew vs solo" })).toBeNull();
+
+    rerender(
+      <TrustPageView
+        view={{
+          ...base,
+          solo_baseline: {
+            recorded_merges: 9,
+            min_sample: 10,
+            ready: false,
+            solo_total: { merges: 9, reverts: 1, reworked: 1, median_cycle_secs: null, median_tokens: null, counts: false },
+            rows: [],
+          },
+        }}
+      />,
+    );
+    expect(screen.getByText("Not enough solo history yet (9 of 10)")).toBeVisible();
+    expect(screen.queryByRole("table", { name: "Crew vs solo" })).toBeNull();
   });
 });
 

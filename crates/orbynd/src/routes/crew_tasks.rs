@@ -26,6 +26,11 @@ pub fn routes() -> Router<AppState> {
         .route("/api/crew/flow/tasks", get(tasks))
         .route("/api/crew/flow/tasks/{id}", get(task))
         .route("/api/crew/flow/tasks/{id}/artifacts", get(task_artifacts))
+        .route(
+            "/api/crew/flow/tasks/{id}/artifacts/diff",
+            get(task_artifacts_diff),
+        )
+        .route("/api/crew/flow/tasks/{id}/gates", get(task_gates))
         .route("/api/crew/flow/tasks/{id}/lanes", get(lanes))
         .route("/api/crew/flow/tasks/{id}/lanes/{lane_id}", get(lane_by_id))
         .route("/api/crew/flow/tasks/{id}/run", get(run))
@@ -79,6 +84,22 @@ async fn task_artifacts(
     Path(id): Path<String>,
 ) -> ApiResult<impl IntoResponse> {
     Ok(Json(state.core.crew_flow_task_artifacts(&id).await?))
+}
+
+/// The task's pinned read-only unified diff (`base..checked_commit`) and checkout head.
+async fn task_artifacts_diff(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(state.core.crew_flow_task_artifacts_diff(&id).await?))
+}
+
+/// The task's read-only gate provenance rows with H1-gated reasons.
+async fn task_gates(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(state.core.crew_flow_task_gates(&id).await?))
 }
 
 /// `lane` (required): the lane's own name, as the task zoom shows it.

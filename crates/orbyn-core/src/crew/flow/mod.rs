@@ -24,6 +24,7 @@ mod artifacts;
 mod board;
 mod cells;
 pub(super) mod facts;
+mod gates;
 mod map;
 mod messages;
 mod review_controls;
@@ -548,7 +549,7 @@ const RULE_PATH_MAX: usize = 400;
 /// The commit one lane's round read, as stored: the review's own row for the task that ran the lane.
 ///
 /// The lane row a response shows carries the scrubbed commit, while a Git read needs this stored revision.
-fn lane_commit<'a>(review: &'a Value, task: &str) -> Option<&'a str> {
+pub(super) fn lane_commit<'a>(review: &'a Value, task: &str) -> Option<&'a str> {
     review["lanes"]
         .as_array()?
         .iter()

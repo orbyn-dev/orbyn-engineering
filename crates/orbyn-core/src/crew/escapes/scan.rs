@@ -681,6 +681,11 @@ impl Core {
                         _ = stop.cancelled() => return Ok(()),
                         () = self.crew_escape_check_reconcile() => {}
                     }
+                    tokio::select! {
+                        biased;
+                        _ = stop.cancelled() => return Ok(()),
+                        () = self.crew_solo_merge_scan(crate::util::unix_now()) => {}
+                    }
                 }
             }
             let Some(timer) = timer.as_mut() else {

@@ -37,7 +37,9 @@ use crate::error::{CoreError, Result};
 
 mod codex;
 pub(crate) mod read_only;
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+mod secrets;
+#[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
 pub(crate) use codex::home_path;
 pub(crate) use codex::{remove_codex_home, sweep_codex_homes};
 #[cfg(target_os = "macos")]
@@ -45,9 +47,14 @@ mod macos;
 #[cfg(target_os = "macos")]
 use macos as platform;
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
+pub mod linux;
+#[cfg(target_os = "linux")]
+use linux as platform;
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 mod unsupported;
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 use unsupported as platform;
 
 /// Whether a Codex engine may run a crew worker. While false, both the router and the run
@@ -64,7 +71,7 @@ fn read_only_refusal(why: String) -> CoreError {
 }
 
 /// The one line a person sees when a worker is refused because no restriction can be applied.
-pub const UNSUPPORTED_PLATFORM: &str = "Crew runs on macOS in the beta; Windows later.";
+pub const UNSUPPORTED_PLATFORM: &str = "Crew runs on macOS and Linux in the beta; Windows later.";
 pub(crate) const CODEX_REFUSED: &str = "Crew workers on Codex are not available yet.";
 const TERMINAL_REFUSED: &str =
     "A terminal engine cannot take a crew task, because Orbyn cannot restrict it.";
@@ -750,16 +757,34 @@ pub fn unavailable() -> Option<String> {
     platform::unavailable()
 }
 
-/// Why the escape-check proof cannot be confined here, or `None` when it can: [`unavailable`], and on macOS also a `HOME` that
-/// resolves, since the proof's credential-folder denials are built from it and must never be dropped.
+/// Why the escape-check proof cannot be confined here, or `None` when it can: [`unavailable`], and on macOS/Linux also a `HOME` that
+/// resolves and a backend with network isolation, since the proof's credential-folder denials are built from it and must never be dropped.
 pub fn proof_unavailable() -> Option<String> {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     {
         unavailable().or_else(platform::proof_unavailable)
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     {
         unavailable()
+    }
+}
+
+/// Whether this machine can confine full checkout workers (read-only files inside writable
+/// checkouts and fresh transcripts): macOS `sandbox-exec`, or Linux `bwrap` (Landlock alone
+/// cannot isolate individual tracked files inside a writable directory).
+pub fn supports_checkout_confinement() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        unavailable().is_none()
+    }
+    #[cfg(target_os = "linux")]
+    {
+        linux::bwrap_available()
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        false
     }
 }
 
@@ -818,7 +843,11 @@ pub fn worker_refusal(tier: EngineTier, family: &str) -> Option<WorkerRefusal> {
 mod codex_tests;
 #[cfg(test)]
 mod env_tests;
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(all(test, target_os = "linux"))]
+mod linux_tests;
+#[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
+mod read_only_submodules_tests;
+#[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
 mod read_only_tests;
 #[cfg(test)]
 mod tests;

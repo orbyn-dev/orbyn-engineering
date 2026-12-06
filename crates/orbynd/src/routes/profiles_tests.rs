@@ -148,11 +148,16 @@ async fn a_service_token_alone_is_refused_on_every_write_and_nothing_changes() {
         .await;
     assert_eq!(status, 201, "{made}");
     let id = made["id"].as_str().unwrap().to_owned();
-    let writes: [(&str, String, Value); 5] = [
+    let writes: [(&str, String, Value); 6] = [
         (
             "POST",
             "/api/profiles".into(),
             draft("Other", "supervised", "off"),
+        ),
+        (
+            "PUT",
+            "/api/profiles/default".into(),
+            json!({ "profile_id": id }),
         ),
         (
             "PATCH",
@@ -182,7 +187,7 @@ async fn a_service_token_alone_is_refused_on_every_write_and_nothing_changes() {
     }
     // Nothing was created, renamed, deleted or applied.
     let (_, list) = s.call("GET", "/api/profiles", None, false).await;
-    let names: Vec<&str> = list
+    let names: Vec<&str> = list["profiles"]
         .as_array()
         .unwrap()
         .iter()
@@ -194,11 +199,13 @@ async fn a_service_token_alone_is_refused_on_every_write_and_nothing_changes() {
 }
 
 #[tokio::test]
-async fn the_list_is_a_bare_array_with_the_built_ins_first_and_reads_need_no_key() {
+async fn the_list_has_built_ins_first_limit_and_reads_need_no_key() {
     let s = serve("list").await;
     let (status, list) = s.call("GET", "/api/profiles", None, false).await;
     assert_eq!(status, 200);
-    let list = list.as_array().expect("a bare array, no wrapper");
+    assert_eq!(list["limit"], 50);
+    assert!(list.get("default_profile_id").is_none());
+    let list = list["profiles"].as_array().expect("profiles array");
     let ids: Vec<&str> = list.iter().map(|p| p["id"].as_str().unwrap()).collect();
     assert_eq!(ids, ["builtin:careful", "builtin:fast", "builtin:cheap"]);
     assert!(
@@ -229,7 +236,7 @@ async fn the_list_is_a_bare_array_with_the_built_ins_first_and_reads_need_no_key
         .await;
     assert_eq!((status, check["warnings"].clone()), (200, json!([])));
     let (_, after) = s.call("GET", "/api/profiles", None, false).await;
-    assert_eq!(after.as_array().unwrap().len(), 3);
+    assert_eq!(after["profiles"].as_array().unwrap().len(), 3);
 }
 
 #[tokio::test]
@@ -373,4 +380,72 @@ async fn a_full_access_or_autopilot_full_profile_applies_nothing_without_the_ack
         )
         .await;
     assert_ne!(body["code"].as_str(), Some("confirm_required"));
+}
+
+#[tokio::test]
+async fn default_profile_route_sets_clears_validates_and_resets_on_delete() {
+    let s = serve("default").await;
+    // Built-in default.
+    let (status, body) = s
+        .call(
+            "PUT",
+            "/api/profiles/default",
+            Some(json!({ "profile_id": "builtin:fast" })),
+            true,
+        )
+        .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["default_profile_id"], "builtin:fast");
+
+    // Missing id -> 404.
+    let (status, body) = s
+        .call(
+            "PUT",
+            "/api/profiles/default",
+            Some(json!({ "profile_id": "nope" })),
+            true,
+        )
+        .await;
+    assert_eq!((status, body["code"].as_str()), (404, Some("not_found")));
+
+    // Clear with null -> default_profile_id omitted.
+    let (status, body) = s
+        .call(
+            "PUT",
+            "/api/profiles/default",
+            Some(json!({ "profile_id": null })),
+            true,
+        )
+        .await;
+    assert_eq!(status, 200, "{body}");
+    assert!(body.get("default_profile_id").is_none(), "{body}");
+
+    // Set to saved profile, then delete it -> default resets to None.
+    let (status, made) = s
+        .call(
+            "POST",
+            "/api/profiles",
+            Some(draft("Defaultable", "auto", "off")),
+            true,
+        )
+        .await;
+    assert_eq!(status, 201, "{made}");
+    let id = made["id"].as_str().unwrap().to_owned();
+    let (status, body) = s
+        .call(
+            "PUT",
+            "/api/profiles/default",
+            Some(json!({ "profile_id": id })),
+            true,
+        )
+        .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["default_profile_id"], id);
+
+    let (status, _) = s
+        .call("DELETE", &format!("/api/profiles/{id}"), None, true)
+        .await;
+    assert_eq!(status, 204);
+    let (_, list) = s.call("GET", "/api/profiles", None, false).await;
+    assert!(list.get("default_profile_id").is_none(), "{list}");
 }

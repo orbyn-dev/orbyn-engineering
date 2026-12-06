@@ -1,4 +1,4 @@
-//! Persistent check definitions saved by a person from a closed Crew task's report (migration 108).
+//! Persistent check definitions saved by a person from a closed Crew task's report (migration 109).
 //!
 //! Stored in `crew_task_checks` completely apart from `crew_answer_keys`, `crew_evidence`, and `crew_gates`:
 //! adding a check here never modifies the task's answer key, never writes verification evidence or gates,

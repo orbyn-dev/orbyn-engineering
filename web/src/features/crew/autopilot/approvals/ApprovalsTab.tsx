@@ -1,3 +1,4 @@
+import { Lock } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { navigate } from "../../../../product/state/route";
 import { useWorkspace } from "../../../../product/state/workspace";
@@ -228,6 +229,7 @@ export function ApprovalsTab() {
           <div className="ap-main">
             <div className="ap-title">
               <h2>Approval log</h2>
+              <span className="ap-chip ap-chip-dim" aria-label="Crew ledger redaction on, locked"><Lock size={12} aria-hidden />On, locked</span>
               {dayLine(rows[0]?.at ?? undefined) ? <span>{dayLine(rows[0]?.at ?? undefined)}</span> : null}
               {guarded ? <span>Guard · production-linked targets</span> : null}
             </div>

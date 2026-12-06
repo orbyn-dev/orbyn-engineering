@@ -133,3 +133,58 @@ pub struct FlowTaskArtifacts {
     pub truncated: bool,
 }
 }
+
+wire! {
+/// One file of a task's pinned read-only unified diff (`GET /api/crew/flow/tasks/{id}/artifacts/diff`).
+pub struct FlowDiffPatchFile {
+    /// The path inside the repository; never a path on this machine.
+    pub path: String,
+    /// `added`, `deleted` or `modified`.
+    pub status: String,
+    pub added: u32,
+    pub removed: u32,
+    /// Read-only unified patch (`diff --git ...`), empty when `binary` is true or omitted.
+    #[serde(default)]
+    pub patch: String,
+    #[serde(default)]
+    pub binary: bool,
+}
+}
+
+wire! {
+/// One task's pinned read-only unified diff (`GET /api/crew/flow/tasks/{id}/artifacts/diff`), pinned to
+/// `base..checked_commit`. `head` is the checkout's current commit (if readable) so the UI can mark the diff
+/// stale whenever `head != checked_commit`. Never holds a `worktree` path or `thread_id`.
+pub struct FlowTaskArtifactDiff {
+    pub crew: String,
+    pub task: String,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub base: Option<String>,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub checked_commit: Option<String>,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub head: Option<String>,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub head_absent: Option<String>,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub diff_absent: Option<String>,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub author: Option<String>,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub branch: Option<String>,
+    #[serde(default)]
+    pub lease: Vec<String>,
+    pub files_total: u32,
+    pub added: u32,
+    pub removed: u32,
+    pub files: Vec<FlowDiffPatchFile>,
+    pub truncated: bool,
+}
+}

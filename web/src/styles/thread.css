@@ -777,6 +777,37 @@
   min-width: 240px;
 }
 
+/* A thread whose project turned off "What agents read" redaction: neutral muted chip beside the branch. */
+.redact-off-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 20px;
+  max-width: none;
+  padding: 0 7px;
+  border-radius: var(--radius-pill);
+  background: var(--color-selected);
+  color: var(--color-text);
+  font-size: var(--text-meta);
+  font-weight: 500;
+  text-decoration: none;
+  flex: none;
+}
+.redact-off-chip:hover {
+  background: var(--color-rowHover);
+}
+.redact-off-chip:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+.redact-off-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--color-muted);
+  flex: none;
+}
+
 /* A thread made from a transcript file: the header pill and the line after its imported history. */
 .transcript-imported-pill {
   min-height: 20px;

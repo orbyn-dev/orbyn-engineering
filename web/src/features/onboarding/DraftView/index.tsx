@@ -1,7 +1,7 @@
 import { recordUserPrompt } from "../../workspace";
 import { useDraftModelDefaults } from "../useDraftModelDefaults";
 import { useDraftCheckout } from "../useDraftCheckout";
-import { ArrowUp, Bot, ChevronDown, Folder, GitBranch, Paperclip, ShieldOff, X } from "lucide-react";
+import { ArrowUp, Bot, Folder, GitBranch, Paperclip, ShieldOff, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api } from "../api";
 import { useCommand } from "../../../product/shell/shortcuts";
@@ -12,12 +12,12 @@ import { navigate } from "../../../product/state/route";
 import { useThreadLogs } from "../../../product/state/threadLogs";
 import { useUi } from "../../../product/state/ui";
 import { useVisibleProjects, useWorkspace } from "../../../product/state/workspace";
-import { SkillsNotice } from "../SkillsNotice";
 import "../onboarding.css";
 import { NoProjects } from "../NoProjects";
 import { IconButton } from "../../../ui/controls";
 import { Menu } from "../../../ui/Menu";
 import { Presence } from "../../../ui/Presence";
+import type { Profile, ProfileGrant } from "../../profiles";
 import { Loading, NarrowBack } from "../../../product/ui/states";
 import { ACCESS, shownAccess } from "../../../product/composer/access";
 import { UnmanagedLabel } from "../../../product/engines/UnmanagedLabel";
@@ -25,12 +25,13 @@ import { isUnmanaged } from "../../../product/engines/unmanaged";
 import { ModelPickerTrigger } from "../../thread";
 import { DraftProjectPicker } from "../DraftProjectPicker";
 import { DRAFT_KEY, SCRATCH, useDraftStore } from "../../../product/state/draftStore";
+import { DraftHero } from "./DraftHero";
 import { DraftModelControls } from "./DraftModelControls";
+import { applyDraftProfileToThread, useDraftProfile } from "./DraftProfileControls";
 import { SnapshotCapturingChip, SnapshotDraftChip, isSnapShotSource, sourceBodyToSend, useSnapshot, useSnapshotDraftFlow, withoutAccessibleText, type SnapShotSource } from "../../snapshot";
 import { RepoStart } from "./RepoStart";
 import { NamingBranch, useNamingWait } from "./NamingBranch";
 import { branchNameSeed, recentWorktreePurposes, uniquePurpose, useThreadList, type ModelChoice, type OpenMenu } from "./draftHelpers";
-import { SUGGESTIONS } from "./suggestions";
 
 export { SCRATCH } from "../../../product/state/draftStore";
 
@@ -118,6 +119,8 @@ export function DraftView({ projectId }: { projectId: string | null }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const naming = useNamingWait(project?.id ?? null, busy && worktree !== null && worktree !== reused);
+  const unmanaged = isUnmanaged(engine);
+  const draftProfile = useDraftProfile({ scope: project?.id ?? null, unmanaged, modelDefaults, chosenAccess, setAccess });
 
   // The frame is mounted before projects and engines arrive, so the composer takes focus once it shows. Only when nothing else
   // holds it: a person who put focus on a sidebar row meanwhile (and is about to press F2 there) keeps it.
@@ -131,7 +134,6 @@ export function DraftView({ projectId }: { projectId: string | null }) {
     setPrefs({ draftProject: chosenProject });
   }, [chosenProject, setPrefs]);
 
-  const unmanaged = isUnmanaged(engine);
   // A mode the chosen engine does not offer would run Supervised, so it starts that way.
   const access = shownAccess(engine, chosenAccess);
 
@@ -156,7 +158,7 @@ export function DraftView({ projectId }: { projectId: string | null }) {
   };
 
   /** Creates and starts one thread, leaving the draft and the route alone. */
-  const launch = async (choice: ModelChoice, purpose: string | null, text: string) => {
+  const launch = async (choice: ModelChoice, purpose: string | null, text: string, applyProfile: Profile | null, ackGrants: ProfileGrant[]) => {
     const newWorktree = purpose !== null && purpose !== reused;
     const thread = await api.createThread({
       ...(project ? { project_id: project.id } : {}),
@@ -169,6 +171,9 @@ export function DraftView({ projectId }: { projectId: string | null }) {
       skill_profile: null,
     });
     putThread(thread);
+    const appliedAnswer = applyProfile
+      ? await applyDraftProfileToThread(thread, applyProfile, ackGrants, putThread)
+      : null;
     const attached = await Promise.all(files.map((file) => api.uploadAttachment(thread.id, file)));
     const shots = await Promise.all(snapShots.map(async (shot) => {
       try {
@@ -187,7 +192,7 @@ export function DraftView({ projectId }: { projectId: string | null }) {
       {
         ...(pickedEffort ? { effort: pickedEffort } : {}),
         ...(Object.keys(extras).length > 0 ? { options: extras } : {}),
-        ...(access === "supervised" ? {} : { permission_mode: access }),
+        ...(unmanaged || appliedAnswer || access === "supervised" ? {} : { permission_mode: access }),
       },
     );
     addPrompt(thread.id, { runId: run.id, text });
@@ -198,58 +203,59 @@ export function DraftView({ projectId }: { projectId: string | null }) {
   const pickModel = (next: ModelChoice) => {
     const picked = { ...next, effort: engine && next.engine === engine.id && next.model === pickedModel ? pickedEffort : null };
     setExtras({});
+    draftProfile.markModelEdited();
     setChoice(picked);
     setPrefs({ lastModel: picked });
   };
 
-  const send = async () => {
-    const text = prompt.trim();
-    if (!text || busy || checkoutLoading || checkoutError || modelDefaults.loading || modelDefaults.error || !engine || untrusted()) return;
-    setBusy(true);
-    setError(null);
-    try {
-      const purpose = worktree === null ? null : worktree === reused ? worktree : slugify(worktree) || uniquePurpose(text);
-      const thread = await launch({ engine: engine.id, model: pickedModel }, purpose, text);
-      recordUserPrompt();
-      setPrefs({ lastModel: { engine: engine.id, model: pickedModel, effort: pickedEffort } });
-      adoptLayout(thread.id);
-      setPrompt("");
-      setFiles([]);
-      setSnapShots([]);
-      setReused(null);
-      navigate({ name: "thread", id: thread.id });
-    } catch (failure) {
-      setError(toFailure(failure).message);
-      setBusy(false);
-    }
+  const pickAccess = (mode: PermissionMode) => {
+    draftProfile.markAccessEdited();
+    setAccess(mode);
   };
 
-  /** Starts without leaving: the next draft keeps its checkout choice, each send its own worktree. */
-  const startInBackground = async () => {
+  /** Starts a thread in the foreground or background; background sends keep the draft open and use unique worktrees. */
+  const submitDraft = async (background: boolean, ackGrants: ProfileGrant[] = []) => {
     const text = prompt.trim();
     if (!text || busy || checkoutLoading || checkoutError || modelDefaults.loading || modelDefaults.error || !engine || untrusted()) return;
+    const check = draftProfile.prepareForSend(ackGrants, background);
+    if (!check.proceed) return;
     setBusy(true);
     setError(null);
     try {
-      const purpose =
-        worktree === null ? null : worktree === reused ? worktree : uniquePurpose(worktree);
-      const thread = await launch({ engine: engine.id, model: pickedModel }, purpose, text);
+      const purpose = worktree === null
+        ? null
+        : worktree === reused
+          ? worktree
+          : background
+            ? uniquePurpose(worktree)
+            : slugify(worktree) || uniquePurpose(text);
+      const thread = await launch({ engine: engine.id, model: pickedModel }, purpose, text, check.profile, ackGrants);
       setPrompt("");
       setFiles([]);
       setSnapShots([]);
-      useUi.getState().pushToast(`Started ${thread.title}`);
       recordUserPrompt();
+      if (background) {
+        useUi.getState().pushToast(`Started ${thread.title}`);
+      } else {
+        setPrefs({ lastModel: { engine: engine.id, model: pickedModel, effort: pickedEffort } });
+        adoptLayout(thread.id);
+        setReused(null);
+        navigate({ name: "thread", id: thread.id });
+      }
     } catch (failure) {
       setError(toFailure(failure).message);
+      if (!background) setBusy(false);
     } finally {
-      setBusy(false);
-      field.current?.focus();
+      if (background) {
+        setBusy(false);
+        field.current?.focus();
+      }
     }
   };
 
   sendBackground.current = () => {
     if (!prompt.trim() || busy || checkoutLoading || checkoutError || modelDefaults.loading || modelDefaults.error || !engine) return false;
-    void startInBackground();
+    void submitDraft(true);
     return true;
   };
 
@@ -276,70 +282,25 @@ export function DraftView({ projectId }: { projectId: string | null }) {
       <div className="composer-lane">
         <div className="composer-group">
           <div className="composer-stack">
-            <div className="hero">
-              <h1 className="hero-title" tabIndex={-1} data-page-title>
-                {project ? (
-                  <>
-                    What should we build in{" "}
-                    <button
-                      type="button"
-                      className="hero-project"
-                      aria-haspopup="listbox"
-                      aria-expanded={picker !== null}
-                      onClick={(event) => setPicker(event.currentTarget.getBoundingClientRect())}
-                    >
-                      {project.name}
-                      <ChevronDown size={14} aria-hidden />
-                    </button>
-                    ?
-                  </>
-                ) : (
-                  "What should we work on?"
-                )}
-              </h1>
-              <p className="hero-sub">
-                {project ? (
-                  <button type="button" className="hero-link" onClick={() => setChosenProject(SCRATCH)}>
-                    or start without a project
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    className="hero-project"
-                    aria-haspopup="listbox"
-                    aria-expanded={picker !== null}
-                    onClick={(event) => setPicker(event.currentTarget.getBoundingClientRect())}
-                  >
-                    No project
-                    <ChevronDown size={14} aria-hidden />
-                  </button>
-                )}
-              </p>
-              <SkillsNotice />
-              {(project || pending) && !prompt && !naming ? (
-                <div className="draft-suggestions" role="group" aria-label="Suggestions">
-                  {SUGGESTIONS.map(({ icon: Icon, label, text }) => (
-                    <button
-                      key={label}
-                      type="button"
-                      onClick={() => {
-                        setPrompt(text);
-                        field.current?.focus();
-                      }}
-                    >
-                      <Icon size={14} aria-hidden />
-                      {label}
-                    </button>
-                  ))}
-                </div>
-              ) : null}
-            </div>
+            <DraftHero
+              project={project}
+              pending={pending}
+              pickerOpen={picker !== null}
+              prompt={prompt}
+              naming={naming}
+              onOpenPicker={setPicker}
+              onScratch={() => setChosenProject(SCRATCH)}
+              onSuggestion={(text) => {
+                setPrompt(text);
+                field.current?.focus();
+              }}
+            />
             <form
               className="composer"
               aria-busy={naming || undefined}
               onSubmit={(event) => {
                 event.preventDefault();
-                void send();
+                void submitDraft(false);
               }}
             >
               <div className="composer-inner">
@@ -393,7 +354,7 @@ export function DraftView({ projectId }: { projectId: string | null }) {
                       if (enterSends ? mod : !mod) return;
                       event.preventDefault();
                       event.stopPropagation();
-                      void send();
+                      void submitDraft(false);
                     }}
                   />
                   <div className="composer-bar">
@@ -414,6 +375,7 @@ export function DraftView({ projectId }: { projectId: string | null }) {
                       </IconButton>
                       {snapshot.button}
                     </span>
+                    {draftProfile.chip}
                     {engine ? (
                       <DraftModelControls
                         engines={installed}
@@ -426,16 +388,18 @@ export function DraftView({ projectId }: { projectId: string | null }) {
                         onModel={pickModel}
                         onEffort={(value) => {
                           const picked = { engine: engine.id, model: pickedModel, effort: value };
+                          draftProfile.markModelEdited();
                           setChoice(picked);
                           setPrefs({ lastModel: picked });
                         }}
                         onOption={(option, value) => setExtras({ ...extras, [option]: value })}
-                        onAccess={setAccess}
+                        onAccess={pickAccess}
                       />
                     ) : installed.length > 0 ? (
                       <ModelPickerTrigger engines={installed} selected={{ engine: installed[0]!.id, model: null }}
                         onPick={(next) => {
                           const picked = { ...next, effort: null };
+                          draftProfile.markModelEdited();
                           setChoice(picked); setPrefs({ lastModel: picked });
                         }} />
                     ) : (
@@ -520,7 +484,7 @@ export function DraftView({ projectId }: { projectId: string | null }) {
                         </dd>
                       </div>
                     ) : null}
-                    {engine ? <RepoStart project={project} engines={installed} engine={engine} model={pickedModel} access={access} onModel={pickModel} onAccess={setAccess} /> : null}
+                    {engine ? <RepoStart project={project} engines={installed} engine={engine} model={pickedModel} access={access} onModel={pickModel} onAccess={pickAccess} /> : null}
                   </dl>
                   ) : (
                     <span />
@@ -575,6 +539,7 @@ export function DraftView({ projectId }: { projectId: string | null }) {
           ]}
         />
       ) : null}</Presence>
+      {draftProfile.renderOverlays((grants, background) => submitDraft(background, grants))}
       {picker ? (
         <DraftProjectPicker
           projects={projects ?? []}

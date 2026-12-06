@@ -253,11 +253,14 @@ async fn the_list_is_the_built_ins_then_the_saved_ones() {
     let f = fixture(false);
     saved(&f, "Mine", PermissionMode::Auto, AutopilotMode::Off).await;
     let list = f.core.list_profiles().await.unwrap();
-    let names: Vec<_> = list.iter().map(|p| p.name.as_str()).collect();
+    let names: Vec<_> = list.profiles.iter().map(|p| p.name.as_str()).collect();
     assert_eq!(names, ["Careful", "Fast", "Cheap", "Mine"]);
-    assert!(list[..3].iter().all(|p| p.builtin) && !list[3].builtin);
+    assert_eq!(list.limit, 50);
+    assert_eq!(list.default_profile_id, None);
+    assert!(list.profiles[..3].iter().all(|p| p.builtin) && !list.profiles[3].builtin);
     assert!(
-        list.iter()
+        list.profiles
+            .iter()
             .all(|p| p.availability.engine == orbyn_contracts::ProfileEngineState::NoEngine)
     );
 }
@@ -878,4 +881,190 @@ async fn a_crew_apply_needs_preview_a_real_crew_and_the_acknowledgement() {
         on.core.store.crew_autopilot_mode_of("crew:c1").unwrap(),
         None
     );
+}
+
+#[tokio::test]
+async fn default_profile_can_be_set_cleared_validated_and_resets_when_deleted() {
+    let f = fixture(false);
+    let saved_one = saved(&f, "Mine", PermissionMode::Auto, AutopilotMode::Off).await;
+
+    // Built-in default.
+    let list = f
+        .core
+        .set_default_profile(&orbyn_contracts::SetDefaultProfile {
+            profile_id: Some("builtin:fast".into()),
+        })
+        .await
+        .unwrap();
+    assert_eq!(list.default_profile_id.as_deref(), Some("builtin:fast"));
+
+    // Invalid id (missing saved or unknown built-in) is 404.
+    for bad in ["missing-id", "builtin:nope"] {
+        let err = f
+            .core
+            .set_default_profile(&orbyn_contracts::SetDefaultProfile {
+                profile_id: Some(bad.into()),
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(code(&err), (404, "not_found"), "{bad}");
+    }
+    // Unchanged after invalid attempts.
+    assert_eq!(
+        f.core
+            .list_profiles()
+            .await
+            .unwrap()
+            .default_profile_id
+            .as_deref(),
+        Some("builtin:fast")
+    );
+
+    // Clear with whitespace or None.
+    let cleared = f
+        .core
+        .set_default_profile(&orbyn_contracts::SetDefaultProfile {
+            profile_id: Some("   ".into()),
+        })
+        .await
+        .unwrap();
+    assert_eq!(cleared.default_profile_id, None);
+
+    // Saved profile default resets to None when deleted.
+    let list = f
+        .core
+        .set_default_profile(&orbyn_contracts::SetDefaultProfile {
+            profile_id: Some(saved_one.id.clone()),
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        list.default_profile_id.as_deref(),
+        Some(saved_one.id.as_str())
+    );
+
+    f.core.delete_profile(&saved_one.id).unwrap();
+    assert_eq!(
+        f.core.list_profiles().await.unwrap().default_profile_id,
+        None
+    );
+}
+
+#[tokio::test]
+async fn active_threads_counts_unarchived_applications_and_hydrates_thread_profile_application() {
+    let f = fixture(false);
+    let mine = saved(&f, "Mine", PermissionMode::AutoEdits, AutopilotMode::Off).await;
+    let project_id = f.core.store.thread(&f.thread).unwrap().project_id;
+    let second = f
+        .core
+        .store
+        .create_thread(NewThread {
+            project_id,
+            title: "t2".into(),
+            engine: "claude".into(),
+            model: None,
+            cwd: "/tmp".into(),
+            worktree: None,
+            skill_profile: None,
+            parent_thread_id: None,
+            relation: None,
+            scratch: false,
+        })
+        .unwrap();
+
+    // Initially no profile_application on threads and active_threads == 0.
+    assert!(
+        f.core
+            .store
+            .thread(&f.thread)
+            .unwrap()
+            .profile_application
+            .is_none()
+    );
+    assert_eq!(
+        f.core.get_profile(&mine.id).await.unwrap().active_threads,
+        0
+    );
+
+    // Apply to both threads.
+    let m = machine();
+    apply(&f, &mine, &m).unwrap();
+    let row = f.core.profile_row(&mine.id).unwrap();
+    let t2 = f.core.store.thread(&second.id).unwrap();
+    f.core.apply_thread_with(&t2, &row, Vec::new(), &m).unwrap();
+
+    let listed = f.core.list_profiles().await.unwrap();
+    assert_eq!(
+        listed
+            .profiles
+            .iter()
+            .find(|p| p.id == mine.id)
+            .unwrap()
+            .active_threads,
+        2
+    );
+    assert_eq!(
+        f.core.get_profile(&mine.id).await.unwrap().active_threads,
+        2
+    );
+
+    // Hydrated on Thread and list_threads.
+    let hydrated = f.core.store.thread(&f.thread).unwrap();
+    let app = hydrated.profile_application.unwrap();
+    assert_eq!(app.profile_id, mine.id);
+    assert_eq!(app.name, "Mine");
+    assert!(!app.customized);
+    let listed_threads = f.core.store.list_threads(None, false).unwrap();
+    assert_eq!(
+        listed_threads
+            .iter()
+            .find(|t| t.id == f.thread)
+            .unwrap()
+            .profile_application
+            .as_ref()
+            .map(|a| a.profile_id.as_str()),
+        Some(mine.id.as_str())
+    );
+
+    // Archive second thread -> active_threads drops to 1.
+    f.core
+        .update_thread(
+            &second.id,
+            &orbyn_contracts::UpdateThread {
+                archived: Some(true),
+                ..Default::default()
+            },
+            "user",
+        )
+        .unwrap();
+    assert_eq!(
+        f.core.get_profile(&mine.id).await.unwrap().active_threads,
+        1
+    );
+
+    // Editing thread's mode marks profile_application.customized = true.
+    f.core
+        .update_thread(
+            &f.thread,
+            &orbyn_contracts::UpdateThread {
+                permission_mode: Some(PermissionMode::Auto),
+                ..Default::default()
+            },
+            "user",
+        )
+        .unwrap();
+    assert!(
+        f.core
+            .store
+            .thread(&f.thread)
+            .unwrap()
+            .profile_application
+            .unwrap()
+            .customized
+    );
+
+    // Delete succeeds unconditionally while active_threads == 1 and leaves thread intact.
+    f.core.delete_profile(&mine.id).unwrap();
+    let after_delete = f.core.store.thread(&f.thread).unwrap();
+    assert_eq!(after_delete.profile_application.unwrap().name, "Mine");
 }
