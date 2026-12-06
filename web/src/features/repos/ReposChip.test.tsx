@@ -119,3 +119,44 @@ it("keeps the thread as it was and says why when the service refuses an add", as
   await waitFor(() => expect(mock.writes).toEqual(["thread-add:t:orbyn-planner"]));
   expect(await screen.findByRole("button", { name: "Repos 2" })).toBeVisible();
 });
+
+it("t3gap-repos-thread-popover-narrow: keeps a popover at 640 px with full-text tooltips and a flex task-branch container", async () => {
+  setViewportWidth(640);
+  const longRoot = "~/Library/Application Support/Orbyn/threads/th_8f21/worktrees/platform-core";
+  const longBranch = "fix/login-redirect-preserve-query-params";
+  const primaryName = "orbyn-engineering-platform-services-core";
+  const secondaryName = "orbyn-planner-calendar-sync";
+  const threadRepos = [
+    { repo_id: "p1", name: primaryName, branch: longBranch, added: 4, deleted: 3, trusted: true },
+    { repo_id: "r2", name: secondaryName, branch: longBranch, added: 3, deleted: 0, trusted: true },
+  ];
+  const mock = createReposMock({ threads: { t: threadRepos } });
+  mock.taskFolder = async () => ({
+    root: longRoot,
+    branch: longBranch,
+    max_per_thread: 8,
+    repos: threadRepos,
+  });
+  setReposApi(mock);
+  render(<ReposChip thread={thread("t")} />);
+  await userEvent.click(await screen.findByRole("button", { name: "Repos 2" }));
+
+  const popover = await screen.findByRole("dialog", { name: "Repositories" });
+  expect(popover).toHaveClass("pulls-pop");
+  expect(popover).not.toHaveClass("pulls-sheet");
+  expect(within(popover).queryByRole("button", { name: "Close" })).toBeNull();
+
+  const taskLine = await within(popover).findByLabelText("Task folder");
+  expect(taskLine.querySelector(".repos-path")).toHaveAttribute("title", longRoot);
+  const taskBranchWrap = taskLine.querySelector(".repos-task-branch");
+  expect(taskBranchWrap).not.toBeNull();
+  expect(taskBranchWrap?.querySelector(".repos-task-branch-label")).toHaveTextContent("One branch for every repository:");
+  expect(taskBranchWrap?.querySelector(".repos-branch")).toHaveAttribute("title", longBranch);
+
+  const rows = popover.querySelectorAll(".repos-pop-row");
+  expect(rows).toHaveLength(2);
+  expect(rows[0]?.querySelector(".repos-name")).toHaveAttribute("title", primaryName);
+  expect(rows[0]?.querySelector(".repos-branch")).toHaveAttribute("title", longBranch);
+  expect(rows[1]?.querySelector(".repos-name")).toHaveAttribute("title", secondaryName);
+  expect(rows[1]?.querySelector(".repos-branch")).toHaveAttribute("title", longBranch);
+});

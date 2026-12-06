@@ -33,14 +33,14 @@
 /* The Repos chip and its popover. */
 .repos-chip { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 9px; border: 1px solid var(--color-divider); border-radius: 6px; background: none; color: inherit; font: inherit; font-size: var(--text-meta); cursor: pointer; }
 .repos-chip[aria-expanded="true"] { background: var(--color-rowHover); }
-.repos-pop { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; }
+.repos-pop { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; min-width: 0; }
 .repos-pop-head { color: var(--color-muted); font-size: var(--text-meta); }
 .repos-pop ul { list-style: none; margin: 0; padding: 0; }
 .repos-pop-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 2px 10px; align-items: center; padding: 6px 0; border-top: 1px solid var(--color-border); }
 .repos-pop-row .repos-branch, .repos-pop-row .pill { grid-row: 2; justify-self: start; }
 /* The remove button sits on the first line, after the counts, as the shipped-repos frames draw it. */
 .repos-pop-row > button { grid-row: 1; grid-column: 3; }
-.repos-counts { color: var(--color-muted); font-size: var(--text-meta); font-variant-numeric: tabular-nums; }
+.repos-counts { color: var(--color-muted); font-size: var(--text-meta); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .repos-pop-add { display: inline-flex; align-items: center; gap: 6px; padding: 6px 0; border: 0; background: none; color: var(--color-accent); font: inherit; cursor: pointer; text-align: left; }
 .repos-pop-add:disabled { color: var(--color-muted); cursor: default; }
 
@@ -70,6 +70,8 @@
 .repos-task { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 4px 8px; align-items: center; padding: 6px 0 8px; }
 .repos-task .field-hint { grid-column: 1 / -1; margin: 0; }
 .repos-task-label { color: var(--color-muted); font-size: var(--text-meta); }
+.repos-task-branch { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.repos-task-branch-label { flex: none; }
 .repos-scan.repos-dialog { max-width: min(640px, calc(100vw - 24px)); }
 .repos-scan-why { font-size: var(--text-meta); color: var(--color-muted); }
 .repos-scan-row[data-refused] { opacity: 0.8; }
@@ -78,3 +80,27 @@
 }
 .branch-repo, .repos-scope { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; }
 .repos-scope { margin: 6px 12px 0; }
+
+/* Narrow window (600–640 px): clamp the Repos popover to 320 px and keep names, paths and branches on one truncated line. */
+@media (max-width: 640px) {
+  .pulls-pop:not(.pulls-sheet):has(> .repos-pop) {
+    width: min(320px, calc(100vw - 24px)) !important;
+    max-width: 320px;
+  }
+  .repos-pop {
+    min-width: 0;
+    max-width: 100%;
+  }
+  .repos-pop .repos-name,
+  .repos-pop .repos-path,
+  .repos-pop .repos-branch {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
+    max-width: 100%;
+  }
+  .repos-pop .repos-branch {
+    display: block;
+  }
+}

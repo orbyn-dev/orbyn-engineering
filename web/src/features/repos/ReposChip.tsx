@@ -32,7 +32,10 @@ function TaskFolderLine({ root, branch, count, max }: { root: string; branch: st
       <span className="repos-task-label">Task folder</span>
       <code className="repos-path" title={plain(root)}>{plain(root)}</code>
       <IconButton label={copied ? "Copied" : "Copy task folder path"} onClick={() => void copy()}>{copied ? <Check size={14} aria-hidden /> : <Copy size={14} aria-hidden />}</IconButton>
-      <span className="field-hint">One branch for every repository: <code className="repos-branch">{plain(branch)}</code></span>
+      <span className="field-hint repos-task-branch">
+        <span className="repos-task-branch-label">One branch for every repository:</span>
+        <code className="repos-branch" title={plain(branch)}>{plain(branch)}</code>
+      </span>
       <span className="field-hint">{count} of {max} repositories</span>
     </div>
   );
@@ -71,9 +74,9 @@ function List({ thread, repos, reload }: { thread: Thread; repos: ThreadRepo[]; 
       <ul>
         {repos.map((entry) => (
           <li key={entry.repo_id} className="repos-pop-row">
-            <span className="repos-name">{plain(entry.name)}</span>
+            <span className="repos-name" title={plain(entry.name)}>{plain(entry.name)}</span>
             <span className="repos-counts"><span aria-label={`${entry.added} added`}>+{entry.added}</span> <span aria-label={`${entry.deleted} deleted`}>−{entry.deleted}</span></span>
-            <code className="repos-branch">{plain(entry.branch)}</code>
+            <code className="repos-branch" title={plain(entry.branch)}>{plain(entry.branch)}</code>
             <Pill tone={entry.trusted ? "accent" : "warn"}>{entry.trusted ? "Trusted" : "Not trusted"}</Pill>
             {entry.repo_id === primaryId ? null : (
               <IconButton label={`Remove ${plain(entry.name)} from this thread`} onClick={() => setLeaving(entry)}><X size={14} aria-hidden /></IconButton>
