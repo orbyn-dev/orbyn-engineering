@@ -18,7 +18,8 @@ struct Known {
     at: Instant,
 }
 
-/// Details by project and pull request number. They are reused while the pull request's
+/// Details by repository folder and pull request number: a number belongs to one repository, so
+/// the scope names the folder (see `scope`), not only the project. They are reused while the pull request's
 /// `updated_at` is the same, which moves whenever a comment, review or request is added.
 #[derive(Default)]
 pub struct DetailCache {
@@ -48,6 +49,11 @@ impl DetailCache {
         self.paused_until = Some(now + span);
     }
 
+    /// The cache scope of one repository of a project: its id and the folder read.
+    pub fn scope(project_id: &str, folder: &str) -> String {
+        format!("{project_id}\u{1f}{folder}")
+    }
+
     pub fn lookup(
         &self,
         project: &str,
@@ -61,8 +67,14 @@ impl DetailCache {
             .then(|| known.details.clone())
     }
 
-    pub fn store(&mut self, details: PullDetails, updated_at: Option<&str>, now: Instant) {
-        let known = self.projects.entry(details.project_id.clone()).or_default();
+    pub fn store(
+        &mut self,
+        scope: &str,
+        details: PullDetails,
+        updated_at: Option<&str>,
+        now: Instant,
+    ) {
+        let known = self.projects.entry(scope.to_owned()).or_default();
         if known.len() >= MAX_PER_PROJECT {
             known.clear();
         }
@@ -84,6 +96,7 @@ mod tests {
     fn details(number: u64) -> PullDetails {
         PullDetails {
             project_id: "p".into(),
+            repo_id: None,
             number,
             created_at: None,
             requested_reviewers: None,
@@ -111,7 +124,7 @@ mod tests {
     fn details_hold_until_the_pull_request_changes_or_ages() {
         let mut cache = DetailCache::default();
         let start = Instant::now();
-        cache.store(details(7), Some("t1"), start);
+        cache.store("p", details(7), Some("t1"), start);
         assert_eq!(cache.lookup("p", 7, Some("t1"), start), Some(details(7)));
         assert_eq!(cache.lookup("p", 7, Some("t2"), start), None);
         assert_eq!(cache.lookup("q", 7, Some("t1"), start), None);

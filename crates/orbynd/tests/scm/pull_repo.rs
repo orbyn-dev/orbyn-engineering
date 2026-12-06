@@ -1,6 +1,7 @@
 //! A pull request number belongs to one repository: `?repo_id=` on a project's pull request reads names which
 //! repository of the project they are about, and absent is the project's own (issue 2684).
 
+use super::forges::{prompt_of, put_json};
 use super::*;
 
 /// A second repository of the project: a folder named `second-repo` (the stand-in `gh` answers its pull request
@@ -140,4 +141,198 @@ async fn the_list_of_one_repository_is_addressable_and_an_unknown_one_is_a_404()
     assert_eq!(other[0]["title"], "Other (second)");
     let (code, body) = get(&f, &format!("{base}&repo_id=no-such-repo")).await;
     assert_eq!(code, 404, "{body}");
+}
+
+#[tokio::test]
+async fn details_read_the_repository_each_entry_names_and_keep_their_cache_apart() {
+    let f = fixture_with(vec![("ORBYN_MULTI_REPO".to_owned(), "1".to_owned())]).await;
+    f.hosted();
+    let project = f.project().await;
+    let second = add_second_repo(&f, &project).await;
+    let asked = |log: &str| {
+        log.lines()
+            .filter(|line| line.contains("reviewRequests"))
+            .count()
+    };
+    let both = json!({ "pulls": [
+        { "project_id": project, "number": 3, "updated_at": "t1" },
+        { "project_id": project, "repo_id": second, "number": 3, "updated_at": "t1" },
+    ] });
+    let (code, response) = f.service.send("/api/pulls/details", both.clone()).await;
+    assert_eq!(code, 200, "{response}");
+    let rows = response["details"].as_array().unwrap();
+    assert_eq!(
+        rows.len(),
+        2,
+        "the same number in two repositories is two rows: {response}"
+    );
+    let own = rows.iter().find(|r| r.get("repo_id").is_none()).unwrap();
+    let other = rows
+        .iter()
+        .find(|r| r["repo_id"] == second.as_str())
+        .unwrap();
+    assert_eq!(own["created_at"], "2026-01-02T03:04:05Z");
+    assert_eq!(
+        other["created_at"], "2027-01-02T03:04:05Z",
+        "read in the second folder"
+    );
+    assert_eq!(asked(&f.log()), 2, "one read per repository");
+    // Each repository's known row is reused on its own, never the other's.
+    f.service.send("/api/pulls/details", both).await;
+    assert_eq!(asked(&f.log()), 2);
+    // Naming the project's own id is the primary repository, the same row and cache.
+    let named = json!({ "pulls": [{ "project_id": project, "repo_id": project, "number": 3, "updated_at": "t1" }] });
+    let (_, response) = f.service.send("/api/pulls/details", named).await;
+    assert_eq!(response["details"][0]["created_at"], "2026-01-02T03:04:05Z");
+    assert!(response["details"][0].get("repo_id").is_none());
+    assert_eq!(asked(&f.log()), 2);
+    // A repository that is not the project's leaves its rows out whole.
+    let unknown =
+        json!({ "pulls": [{ "project_id": project, "repo_id": "no-such-repo", "number": 3 }] });
+    let (code, response) = f.service.send("/api/pulls/details", unknown).await;
+    assert_eq!(code, 200, "{response}");
+    assert_eq!(response["details"].as_array().unwrap().len(), 0);
+}
+
+/// A second repository whose pull request #12 can be checked out: its origin is the GitHub-shaped URL the forge
+/// is read from, rewritten to a local bare remote that has the pull request's branch `feature`.
+fn serve_second_repo_branch(f: &Fixture) {
+    let path = support::canonical(f._dir.path().join("second-repo"));
+    let bare = f._dir.path().join("second-remote.git");
+    run_git(
+        f._dir.path(),
+        &["init", "-q", "--bare", bare.to_str().unwrap()],
+    );
+    run_git(&path, &["branch", "feature"]);
+    run_git(&path, &["push", "-q", bare.to_str().unwrap(), "feature"]);
+    run_git(
+        &path,
+        &[
+            "config",
+            &format!("url.{}.insteadOf", bare.display()),
+            "https://github.com/o/s.git",
+        ],
+    );
+}
+
+#[tokio::test]
+async fn a_second_repositorys_pull_request_has_a_review_guide_of_its_own() {
+    let f = fixture_with(vec![("ORBYN_MULTI_REPO".to_owned(), "1".to_owned())]).await;
+    f.hosted();
+    let project = f.project().await;
+    let second = add_second_repo(&f, &project).await;
+    let preferences = format!("/api/projects/{project}/preferences");
+    let on = json!({ "values": { "review_guides_enabled": true } });
+    assert_eq!(put_json(&f.service, &preferences, on).await, 200);
+    let guide = format!("/api/projects/{project}/pulls/12/guide");
+    let other = format!("{guide}?repo_id={second}");
+
+    // The state is read for the second repository, not refused as off.
+    let (code, state) = get(&f, &other).await;
+    assert_eq!(code, 200, "{state}");
+    assert_eq!(state, json!({ "enabled": true, "guide": null }));
+
+    // Its guide thread links the second repository's pull request and tells the agent where to read it.
+    let (code, thread) = f.service.send(&other, json!({ "engine": "codex" })).await;
+    assert_eq!(code, 201, "{thread}");
+    let id = thread["id"].as_str().unwrap().to_owned();
+    let (_, primary_links) = get(&f, &format!("/api/threads/{id}/pulls")).await;
+    assert!(
+        primary_links.as_array().unwrap().is_empty(),
+        "{primary_links}"
+    );
+    let (_, second_links) = get(&f, &format!("/api/threads/{id}/pulls?repo_id={second}")).await;
+    assert_eq!(second_links[0]["title"], "Second", "{second_links}");
+    let prompt = prompt_of(&f.service, &id).await;
+    assert!(prompt.contains("second-repo"), "{prompt}");
+
+    // The agent writes it by number; it lands on the repository its thread linked.
+    f.service
+        .patch(&id, json!({ "permission_mode": "full_access" }))
+        .await;
+    f.service.finished(&id).await;
+    let run = f
+        .service
+        .admit(
+            &id,
+            r#"[mcp-call:orbyn_pull_guide_write]{"number":12,"head_sha":"abcdef1","stops":[{"title":"Second's stop","summary":"Why."}]}[/mcp-call]"#,
+        )
+        .await;
+    let events = f
+        .service
+        .events_until(&id, None, |event| {
+            event["event"]["type"] == "RUN_FINISHED" && event["event"]["runId"] == run
+        })
+        .await;
+    let text = support::text_of(&events);
+    assert!(text.contains("tool error=false"), "{text}");
+    let (_, written) = get(&f, &other).await;
+    assert_eq!(
+        written["guide"]["stops"][0]["title"], "Second's stop",
+        "{written}"
+    );
+    let (_, primary) = get(&f, &guide).await;
+    assert_eq!(
+        primary["guide"],
+        Value::Null,
+        "the primary's #12 has no guide"
+    );
+
+    // A question about a stop opens a thread with the stop as its draft.
+    let (code, asked) = f
+        .service
+        .send(
+            &format!("{guide}/ask?repo_id={second}"),
+            json!({ "engine": "codex", "stop": 0 }),
+        )
+        .await;
+    assert_eq!(code, 201, "{asked}");
+    assert!(
+        asked["draft"].as_str().unwrap().contains("Second's stop"),
+        "{asked}"
+    );
+    let (code, none) = f
+        .service
+        .send(
+            &format!("{guide}/ask"),
+            json!({ "engine": "codex", "stop": 0 }),
+        )
+        .await;
+    assert_eq!(code, 404, "the primary has no stop to ask about: {none}");
+}
+
+#[tokio::test]
+async fn work_on_this_opens_a_thread_on_a_second_repositorys_pull_request() {
+    let f = fixture_with(vec![("ORBYN_MULTI_REPO".to_owned(), "1".to_owned())]).await;
+    f.hosted();
+    let project = f.project().await;
+    let second = add_second_repo(&f, &project).await;
+    serve_second_repo_branch(&f);
+    let (code, thread) = f
+        .service
+        .send(
+            &format!("/api/projects/{project}/pulls/12/work?repo_id={second}"),
+            json!({ "engine": "codex" }),
+        )
+        .await;
+    assert_eq!(code, 201, "{thread}");
+    let id = thread["id"].as_str().unwrap();
+    assert_eq!(thread["title"], "Second");
+    assert!(
+        thread["cwd"].as_str().unwrap().contains("second-repo"),
+        "the thread works in the second repository: {thread}"
+    );
+    let (_, second_links) = get(&f, &format!("/api/threads/{id}/pulls?repo_id={second}")).await;
+    assert_eq!(second_links[0]["title"], "Second", "{second_links}");
+    let (_, primary_links) = get(&f, &format!("/api/threads/{id}/pulls")).await;
+    assert!(
+        primary_links.as_array().unwrap().is_empty(),
+        "{primary_links}"
+    );
+    // The second repository's page finds it; the primary's #12 does not.
+    let base = format!("/api/projects/{project}/pulls/12/linked-threads");
+    let (_, found) = get(&f, &format!("{base}?repo_id={second}")).await;
+    assert_eq!(found.as_array().unwrap().len(), 1, "{found}");
+    let (_, primary) = get(&f, &base).await;
+    assert!(primary.as_array().unwrap().is_empty(), "{primary}");
 }

@@ -29,6 +29,17 @@ impl Drop for Waiting<'_> {
 /// The longest `crew_ask` waits, and how long it waits when it is not told.
 const LONGEST_WAIT: u32 = 40;
 
+/// How long one `wait_seconds` second lasts. A test build makes it a minute so a loaded machine cannot end an ask's wait before the
+/// test's own answerer posts; the tests end their asks by an answer or the run ending, not by this clock. A compile-time pin keeps
+/// production at one real second.
+#[cfg(not(test))]
+const ASK_SECOND: Duration = Duration::from_secs(1);
+#[cfg(test)]
+const ASK_SECOND: Duration = Duration::from_secs(60);
+
+#[cfg(not(test))]
+const _: () = assert!(ASK_SECOND.as_secs() == 1 && ASK_SECOND.subsec_nanos() == 0);
+
 impl Core {
     /// `crew_ask`.
     pub async fn crew_ask_tool(
@@ -51,7 +62,7 @@ impl Core {
             .wait_seconds
             .unwrap_or(LONGEST_WAIT)
             .min(LONGEST_WAIT);
-        let deadline = Instant::now() + Duration::from_secs(wait.into());
+        let deadline = Instant::now() + ASK_SECOND * wait;
         let crew = asker.crew_id.as_str().to_owned();
         let outcome = loop {
             let notified = self.crew_bus.wake.notified();

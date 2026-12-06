@@ -6,11 +6,18 @@ use std::sync::Arc;
 
 use orbyn_contracts::{AgUiEvent, CustomEngine, EngineTier, PermissionMode};
 
-use super::{fast, spec, standin_family, start};
+use super::{fast, standin_family, start};
 use crate::agents::driver::acp::AcpDriver;
 use crate::agents::driver::host::delta::DeltaMapper;
 use crate::agents::driver::host::{HostConfig, HostDriver, HostHub};
 use crate::agents::driver::{EngineDriver, EngineEvent, EngineOutcome};
+
+/// A Pi run with no MCP endpoint: nothing is written for the extension (its own tests below give the run a folder).
+fn spec(prompt: &str) -> crate::agents::driver::RunSpec {
+    let mut run = super::spec(prompt);
+    run.mcp_url = None;
+    run
+}
 
 fn inner() -> Arc<dyn EngineDriver> {
     let known = crate::agents::engines::known::known_engine("pi").expect("pi is a known engine");
@@ -174,8 +181,9 @@ async fn the_options_name_the_persons_own_pi_program_and_its_model_and_thinking_
     assert_eq!(open["options"]["effort"], "high");
     assert!(
         open["options"].get("mcpServers").is_none(),
-        "MCP injection is not built"
+        "Pi gets Orbyn's tools through its extension, not an mcpServers option"
     );
+    assert!(open["options"].get("extensionPath").is_none());
     rig.pool.shutdown().await;
 }
 
@@ -374,18 +382,56 @@ async fn pi_is_sent_the_workspace_context_with_the_prompt_and_a_resume_keeps_its
 }
 
 #[tokio::test]
-async fn pi_advertises_no_mcp_skill_tools_because_its_options_carry_no_server() {
-    use orbyn_contracts::SkillDelivery;
+async fn pi_advertises_orbyns_mcp_tools_because_its_extension_carries_them() {
     let Some(rig) = standin_family("pi", &[], fast()) else {
         return;
     };
     let driver = HostDriver::new(inner(), rig.pool.clone(), "pi".into());
     let capabilities = driver.descriptor().capabilities;
-    assert!(!capabilities.mcp, "no MCP endpoint is minted for Pi");
+    assert!(capabilities.mcp, "an MCP endpoint is minted for Pi");
+    assert_eq!(
+        capabilities.skill_delivery,
+        inner().descriptor().capabilities.skill_delivery,
+        "the skill tools Pi's engine offers come with the endpoint"
+    );
+    rig.pool.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_pi_run_with_an_mcp_endpoint_opens_with_the_hash_checked_extension_and_no_token_in_the_frame()
+ {
+    let Some(rig) = standin_family("pi", &[], fast()) else {
+        return;
+    };
+    let folder = crate::testing::TempDir::new();
+    let driver = HostDriver::new(inner(), rig.pool.clone(), "pi".into());
+    let mut run = super::spec("tools");
+    run.run_dir = folder.path().to_path_buf();
+    run.mcp_url = Some("http://127.0.0.1:7/mcp/never-in-a-frame".into());
+    start(&driver, run).await.unwrap().outcome().await;
+    let raw = rig.raw();
     assert!(
-        !capabilities
-            .skill_delivery
-            .contains(&SkillDelivery::McpSkillServer)
+        !raw.contains("never-in-a-frame"),
+        "the token reaches no frame"
+    );
+    let open = raw
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .find(|request| request["type"] == "open")
+        .unwrap();
+    let path = std::path::PathBuf::from(open["options"]["extensionPath"].as_str().unwrap());
+    assert_eq!(path, folder.path().join("orbyn-mcp.mjs"));
+    assert_eq!(
+        open["options"]["extensionSha256"],
+        crate::util::sha256_hex(&std::fs::read(&path).unwrap())
+    );
+    assert_eq!(
+        open["options"]["extensionEnv"]["ORBYN_PI_MCP_ENDPOINT_FILE"],
+        folder
+            .path()
+            .join("acp-mcp-endpoint")
+            .to_string_lossy()
+            .as_ref()
     );
     rig.pool.shutdown().await;
 }

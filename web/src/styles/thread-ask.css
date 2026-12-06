@@ -12,6 +12,26 @@
   width: 6px;
   height: 6px;
 }
+.ask-label .ask-more {
+  color: var(--color-muted);
+  font-weight: 400;
+}
+/* A masked answer: the lock sits inside the field the question card draws. */
+.question .question-secret {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+  padding-left: var(--control-pad-x);
+  border-radius: var(--radius-sm);
+  background: var(--color-background);
+  color: var(--color-muted);
+}
+.question .question-secret input {
+  margin-top: 0;
+  padding-left: 0;
+  background: transparent;
+}
 .approval[data-pending] {
   gap: 6px;
   padding: 12px 14px;
