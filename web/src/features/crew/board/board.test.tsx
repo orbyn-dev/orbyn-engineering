@@ -226,7 +226,7 @@ describe("the Taskboard on the board route", () => {
     expect(writes()).toHaveLength(0);
   });
 
-  it("draws the card menu with Cancel as a choice for a running task and the rest Planned and inert", async () => {
+  it("draws the card menu with Cancel and Add reviewer lane as choices for a running task and the rest Planned or disabled", async () => {
     const user = await open("crew");
     await user.click(within(column(/^Running/)).getByRole("button", { name: /^Actions for Use next/ }));
     const menu = await screen.findByRole("menu", { name: "Task actions" });
@@ -235,11 +235,14 @@ describe("the Taskboard on the board route", () => {
       "Cancel",
       "Reassign engine No other engine is listed",
       "Message into a lane Planned",
-      "Add reviewer lane Planned",
+      "Add reviewer lane",
       "Propose a check Planned",
     ]);
     expect(items[0]).toBeEnabled();
-    for (const item of items.slice(1)) expect(item).toBeDisabled();
+    expect(items[1]).toBeDisabled();
+    expect(items[2]).toBeDisabled();
+    expect(items[3]).toBeEnabled();
+    expect(items[4]).toBeDisabled();
     // Opening the menu sends nothing.
     expect(writes()).toHaveLength(0);
   });

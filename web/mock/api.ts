@@ -51,7 +51,7 @@ import { createEscapesMock } from "./escapes.ts";
 import { createKeybindingsMock } from "./keybindings.ts";
 import { createLessonsMock } from "./lessons.ts";
 import { createSkillProposalsMock } from "./skillProposals.ts";
-import { boardMock } from "./board.ts";
+import { boardCardState, boardMock } from "./board.ts";
 import { dashboardMock } from "./crewDashboard.ts";
 import { createFlowMock } from "./flow.ts";
 import { createReviewControlsMock } from "./reviewControls.ts";
@@ -292,7 +292,7 @@ export function createMockApi(options: MockOptions = {}) {
   const backtestMock = createBacktestMock();
   const backgroundMock = createBackgroundMock();
   const reviewControlsMock = createReviewControlsMock();
-  const flowStateMock = createFlowMock();
+  const flowStateMock = createFlowMock((sc, id) => boardCardState(sc, id));
   const terminalsMock = createTerminalsMock();
   const questionsMock = createQuestionsMock();
   const foldersMock = createFoldersMock();

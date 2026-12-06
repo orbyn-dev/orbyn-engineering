@@ -55,6 +55,25 @@ function reassignItems(
   return [{ label: "Reassign engine", onSelect: pick }];
 }
 
+function addReviewerItems(
+  card: Pick<FlowCard, "state" | "could_not_start">,
+  actions: { can(kind: "cancel" | "rerun"): Can },
+  addReviewer: (() => void) | undefined,
+  remote: boolean,
+): MenuItem[] {
+  if (!addReviewer) return [inert("Add reviewer lane", AFTER)];
+  if (remote || actions.can("cancel").why === "Not available from another computer") {
+    return [inert("Add reviewer lane", "Not available from another computer")];
+  }
+  if (card.could_not_start || card.state === "stopped" || card.state === "cancelled") {
+    return [inert("Add reviewer lane", "Task has already ended")];
+  }
+  if (actions.can("cancel").why === "Waiting for the answer") {
+    return [inert("Add reviewer lane", "Waiting for the answer")];
+  }
+  return [{ label: "Add reviewer lane", onSelect: addReviewer }];
+}
+
 export function cardItems(
   card: Pick<FlowCard, "can_cancel" | "can_rerun" | "state" | "could_not_start" | "engine"> & { can_reassign?: boolean },
   actions: { can(kind: "cancel" | "rerun"): Can; ask(kind: "cancel" | "rerun"): void; reassign(engine: string, active?: boolean): void },
@@ -68,7 +87,7 @@ export function cardItems(
     ...(card.can_rerun ? [write("Re-run checks", actions.can("rerun"), () => actions.ask("rerun"))] : []),
     ...reassignItems(card, actions, pick, engines, remote),
     inert("Message into a lane", AFTER),
-    addReviewer ? { label: "Add reviewer lane", onSelect: addReviewer } : inert("Add reviewer lane", AFTER),
+    ...addReviewerItems(card, actions, addReviewer, remote),
     ...(card.state === "needs_person" ? [inert("Answer a worker’s question", AFTER)] : []),
     inert("Propose a check", AFTER),
   ];

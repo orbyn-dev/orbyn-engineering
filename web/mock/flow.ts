@@ -342,9 +342,81 @@ function parseDismissReason(body: unknown): { ok: true; reason: string | null } 
   return { ok: true, reason: trimmed };
 }
 
-/** Stateful Flow mock factory so each `createMockApi()` instance owns isolated finding dismissals across `reset()`. */
-export function createFlowMock() {
+const LANE_TOKEN_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+const ADD_LANE_KEYS = new Set(["role", "lane", "engine", "tier", "instructions", "when"]);
+const badInput = (message: string): MockResponse => ({ status: 400, body: { code: "invalid", message } });
+
+function parseAddLaneBody(body: unknown):
+  | { ok: true; lane: string; when: "now" | "next_round"; engine?: string; tier?: "standard" | "lead"; instructions?: string }
+  | { ok: false; response: MockResponse } {
+  if (typeof body !== "object" || body === null || Array.isArray(body)) {
+    return { ok: false, response: badInput("an object is required") };
+  }
+  const fields = body as Record<string, unknown>;
+  const extra = Object.keys(fields).find((k) => !ADD_LANE_KEYS.has(k));
+  if (extra) return { ok: false, response: badInput(`${extra}: not accepted`) };
+
+  const role = fields.role === undefined || fields.role === null ? null : typeof fields.role === "string" ? fields.role : null;
+  if (fields.role !== undefined && fields.role !== null && typeof fields.role !== "string") {
+    return { ok: false, response: badInput("role must be a string") };
+  }
+  const laneField = fields.lane === undefined || fields.lane === null ? null : typeof fields.lane === "string" ? fields.lane : null;
+  if (fields.lane !== undefined && fields.lane !== null && typeof fields.lane !== "string") {
+    return { ok: false, response: badInput("lane must be a string") };
+  }
+  if (role !== null && laneField !== null && role !== laneField) {
+    return { ok: false, response: badInput("role and lane must match when both are provided") };
+  }
+  const lane = role ?? laneField ?? "";
+  if (!LANE_TOKEN_RE.test(lane)) {
+    return { ok: false, response: badInput("lane must be a valid crew token") };
+  }
+
+  let instructions: string | undefined;
+  if (fields.instructions !== undefined && fields.instructions !== null) {
+    if (typeof fields.instructions !== "string") return { ok: false, response: badInput("instructions must be a string") };
+    const trimmed = fields.instructions.trim();
+    if (!trimmed || [...trimmed].length > 1000) {
+      return { ok: false, response: badInput("instructions must be 1 to 1000 characters") };
+    }
+    instructions = trimmed;
+  }
+
+  let engine: string | undefined;
+  if (fields.engine !== undefined && fields.engine !== null) {
+    if (typeof fields.engine !== "string") return { ok: false, response: badInput("engine must be a string") };
+    const trimmed = fields.engine.trim();
+    if (!LANE_TOKEN_RE.test(trimmed)) return { ok: false, response: badInput("engine must be a valid crew token") };
+    engine = trimmed;
+  }
+
+  let tier: "standard" | "lead" | undefined;
+  if (fields.tier !== undefined && fields.tier !== null) {
+    if (fields.tier !== "standard" && fields.tier !== "lead") {
+      return { ok: false, response: badInput("tier must be standard or lead") };
+    }
+    tier = fields.tier;
+  }
+  if (tier === "standard" && lane === "security") {
+    return { ok: false, response: badInput("security and locked lanes require the lead tier") };
+  }
+
+  let when: "now" | "next_round" = "now";
+  if (fields.when !== undefined && fields.when !== null) {
+    if (fields.when !== "now" && fields.when !== "next_round") {
+      return { ok: false, response: badInput("when must be now or next_round") };
+    }
+    when = fields.when;
+  }
+
+  return { ok: true, lane, when, engine, tier, instructions };
+}
+
+/** Stateful Flow mock factory so each `createMockApi()` instance owns isolated finding dismissals and queued lanes across `reset()`. */
+export function createFlowMock(lookupTaskState?: (scenario: string, id: string) => string | null) {
   const dismissals = new Map<string, FlowFindingDismissal>();
+  const queuedLanes = new Map<string, Set<string>>();
+  let laneSeq = 1;
 
   const withDismissals = (sample: Sample): Sample => {
     if (dismissals.size === 0) return sample;
@@ -370,11 +442,77 @@ export function createFlowMock() {
   return {
     reset() {
       dismissals.clear();
+      queuedLanes.clear();
+      laneSeq = 1;
     },
     handle(scenario: string, method: string, path: string, query: URLSearchParams, body?: unknown): MockResponse | null {
       if (!path.startsWith("/api/crew/flow/") || !(scenario === "crew" || scenario.startsWith("crew-"))) return null;
       const baseAll = scenario === "crew-flow-many" ? many() : scenario === "crew-flow-empty" ? [] : samples();
       if (method === "POST") {
+        const addLaneId = /^\/api\/crew\/flow\/tasks\/([^/]+)\/lanes$/.exec(path)?.[1];
+        if (addLaneId) {
+          const taskId = decodeURIComponent(addLaneId);
+          if (!taskId || taskId.includes("..") || taskId.includes("/")) {
+            return badInput("invalid task id");
+          }
+          const parsed = parseAddLaneBody(body);
+          if (!parsed.ok) return parsed.response;
+          const flowSample = [...baseAll, ...many()].find((one) => one.row.id === taskId);
+          const taskState = flowSample
+            ? (scenario.startsWith("crew-review-") && flowSample.row.id === "task-redirect" ? "passed" : flowSample.row.state)
+            : lookupTaskState?.(scenario, taskId) ?? null;
+          if (!taskState) return missing("task");
+          if (taskState === "stopped" || taskState === "cancelled") {
+            return {
+              status: 409,
+              body: { code: "task_ended", message: `Cannot add a review lane to a ${taskState} task.` },
+            };
+          }
+          if (parsed.when === "now" && taskState !== "passed") {
+            return {
+              status: 409,
+              body: { code: "task_not_passed", message: `Task is ${taskState}; wait until it passes or queue with when: next_round.` },
+            };
+          }
+          if (parsed.when === "next_round") {
+            const set = queuedLanes.get(taskId) ?? new Set<string>();
+            if (set.has(parsed.lane)) {
+              return {
+                status: 409,
+                body: { code: "lane_already_queued", message: `Lane ${parsed.lane} is already queued for the next round.` },
+              };
+            }
+            set.add(parsed.lane);
+            queuedLanes.set(taskId, set);
+            return {
+              status: 201,
+              body: {
+                task: taskId,
+                id: `lane-${laneSeq++}`,
+                lane: parsed.lane,
+                when: "next_round",
+                state: "queued",
+                after_pass: taskState === "passed",
+                added_by: "person",
+                started: false,
+              },
+            };
+          }
+          return {
+            status: 201,
+            body: {
+              task: taskId,
+              id: `lane-${laneSeq++}`,
+              lane: parsed.lane,
+              when: "now",
+              after_pass: true,
+              added_by: "person",
+              started: true,
+              lane_task_id: `${taskId}-lane-${parsed.lane}`,
+              routed: true,
+            },
+          };
+        }
         const dismissId = /^\/api\/crew\/flow\/findings\/([^/]+)\/dismiss$/.exec(path)?.[1];
         if (dismissId) {
           const findingId = decodeURIComponent(dismissId);

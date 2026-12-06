@@ -204,6 +204,23 @@ function writeMock(scenario: string, path: string): MockResponse | null {
   return { status: 200, body: { task: id, state: "passed", total: 4, ran: 3, passed: 2, refused: 1, skipped: 1, gate: "fail", refused_checks: ["check-2"] } };
 }
 
+function rowsForScenario(scenario: string): Row[] {
+  return scenario === "crew-board-many" ? many()
+    : scenario === "crew-board-working" ? workingBoard()
+    : scenario === "crew-board-needs-kinds" ? needsKinds()
+    : scenario === "crew-board-stopped-reasons" ? stoppedReasons()
+    : scenario === "crew-could-not-start-disk" ? couldNotStartDisk()
+    : scenario.startsWith("crew-could-not-start") ? couldNotStart()
+    : scenario.startsWith("crew-could-not-stop") ? couldNotStop()
+    : sample();
+}
+
+/** Looks up one board card's run state in a Crew scenario, for Flow lane-add writes against board card ids. */
+export function boardCardState(scenario: string, id: string): string | null {
+  if (!(scenario === "crew" || scenario.startsWith("crew-")) || scenario === "crew-board-empty") return null;
+  return rowsForScenario(scenario).find((row) => row.id === id)?.state ?? null;
+}
+
 /** The answer for a board read, or null when the route is not the board's (or Crew is off) and the other Crew mocks answer. */
 export function boardMock(scenario: string, method: string, path: string, query: URLSearchParams, dismissed: (id: string) => boolean = () => false): MockResponse | null {
   if (!(scenario === "crew" || scenario.startsWith("crew-"))) return null;
@@ -212,15 +229,7 @@ export function boardMock(scenario: string, method: string, path: string, query:
   const crew = query.get("crew");
   if (!crew) return invalid("crew is required");
   if (crew !== MOCK_CREW && crew !== MOCK_CREW_TWO) return { status: 404, body: { code: "not_found", message: "crew not found" } };
-  const all = scenario === "crew-board-empty" || crew === MOCK_CREW_TWO ? []
-    : scenario === "crew-board-many" ? many()
-    : scenario === "crew-board-working" ? workingBoard()
-    : scenario === "crew-board-needs-kinds" ? needsKinds()
-    : scenario === "crew-board-stopped-reasons" ? stoppedReasons()
-    : scenario === "crew-could-not-start-disk" ? couldNotStartDisk()
-    : scenario.startsWith("crew-could-not-start") ? couldNotStart()
-    : scenario.startsWith("crew-could-not-stop") ? couldNotStop()
-    : sample();
+  const all = scenario === "crew-board-empty" || crew === MOCK_CREW_TWO ? [] : rowsForScenario(scenario);
   // A dismissed could-not-start task leaves the Needs you column for the Stopped rail, still needing a person, as the service's board does.
   for (const row of all) if (row.column === "needs_you" && row.could_not_start && dismissed(row.id)) row.column = "stopped_cancelled";
   const engine = query.get("engine");
