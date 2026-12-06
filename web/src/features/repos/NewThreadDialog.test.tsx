@@ -186,3 +186,108 @@ it("offers the trust dialog for a repository the service says is not trusted, an
   expect(window.location.hash).not.toMatch(/^#\/threads\//);
   expect(within(dialog).queryByRole("button", { name: "Trust orbyn-planner…" })).toBeNull();
 });
+
+it("does not offer Select all or Select none when only one repository is listed", async () => {
+  const [single] = repoFixtures();
+  const { dialog } = await open(createReposMock({ repositories: [single!] }));
+  expect(within(dialog).getAllByRole("checkbox")).toHaveLength(1);
+  expect(within(dialog).queryByRole("button", { name: "Select all" })).toBeNull();
+  expect(within(dialog).queryByRole("button", { name: "Select none" })).toBeNull();
+});
+
+it("offers Select all and Select none as type=button in the Repositories header, with Select all disabled when all joinable repositories are selected", async () => {
+  const { dialog } = await open();
+  const group = within(dialog).getByRole("group", { name: "Repository selection" });
+  const selectAll = within(group).getByRole("button", { name: "Select all" });
+  const selectNone = within(group).getByRole("button", { name: "Select none" });
+  expect(selectAll).toHaveAttribute("type", "button");
+  expect(selectNone).toHaveAttribute("type", "button");
+  expect(selectAll).toBeDisabled();
+  expect(selectNone).toBeEnabled();
+  expect(within(dialog).getByRole("list", { name: "Repositories" })).toBeVisible();
+});
+
+it("Select none clears all repositories including primary, disables submit and hides Branch name; Select all restores joinable repositories only", async () => {
+  const { mock, dialog } = await open();
+  const user = userEvent.setup();
+  const selectAll = within(dialog).getByRole("button", { name: "Select all" });
+  const selectNone = within(dialog).getByRole("button", { name: "Select none" });
+
+  await user.click(selectNone);
+  expect(within(dialog).getByRole("checkbox", { name: /orbyn-engineering/ })).not.toBeChecked();
+  expect(within(dialog).getByRole("checkbox", { name: /orbyn-planner/ })).not.toBeChecked();
+  expect(within(dialog).getByRole("checkbox", { name: /orbyn-engine\b/ })).not.toBeChecked();
+  expect(within(dialog).getByRole("checkbox", { name: /orbyn-notes/ })).not.toBeChecked();
+  expect(selectNone).toBeDisabled();
+  expect(selectAll).toBeEnabled();
+  expect(within(dialog).queryByRole("textbox", { name: "Branch name" })).toBeNull();
+  expect(within(dialog).getByText(/Choose two or more repositories/)).toBeVisible();
+  const zeroBtn = within(dialog).getByRole("button", { name: "Start in 0 repositories" });
+  expect(zeroBtn).toBeDisabled();
+  await user.click(zeroBtn);
+  expect(mock.writes).toEqual([]);
+
+  await user.click(selectAll);
+  expect(within(dialog).getByRole("checkbox", { name: /orbyn-engineering/ })).toBeChecked();
+  expect(within(dialog).getByRole("checkbox", { name: /orbyn-planner/ })).toBeChecked();
+  expect(within(dialog).getByRole("checkbox", { name: /orbyn-engine\b/ })).not.toBeChecked();
+  expect(within(dialog).getByRole("checkbox", { name: /orbyn-engine\b/ })).toBeDisabled();
+  expect(within(dialog).getByRole("checkbox", { name: /orbyn-notes/ })).not.toBeChecked();
+  expect(within(dialog).getByRole("checkbox", { name: /orbyn-notes/ })).toBeDisabled();
+  expect(selectAll).toBeDisabled();
+  expect(selectNone).toBeEnabled();
+  expect(within(dialog).getByRole("textbox", { name: "Branch name" })).toBeVisible();
+  expect(within(dialog).getByRole("button", { name: "Start in 2 repositories" })).toBeEnabled();
+});
+
+it("Select all checks unchecked repositories from a partial selection, keeps chosen branches, and submits all joinable repositories", async () => {
+  const { mock, dialog } = await open(createReposMock({ repositories: three() }));
+  const user = userEvent.setup();
+  const selectAll = within(dialog).getByRole("button", { name: "Select all" });
+  const selectNone = within(dialog).getByRole("button", { name: "Select none" });
+
+  await user.selectOptions(within(dialog).getByRole("combobox", { name: "Branch in a" }), "develop");
+  await user.click(within(dialog).getByRole("checkbox", { name: /^c/ }));
+  expect(selectAll).toBeEnabled();
+  expect(selectNone).toBeEnabled();
+  expect(within(dialog).getByRole("button", { name: "Start in 2 repositories" })).toBeEnabled();
+
+  await user.click(selectAll);
+  expect(within(dialog).getByRole("checkbox", { name: /^a/ })).toBeChecked();
+  expect(within(dialog).getByRole("checkbox", { name: /^b/ })).toBeChecked();
+  expect(within(dialog).getByRole("checkbox", { name: /^c/ })).toBeChecked();
+  expect(selectAll).toBeDisabled();
+
+  await user.click(within(dialog).getByRole("button", { name: "Start in 3 repositories" }));
+  await waitFor(() => expect(mock.writes).toEqual(["start:a@develop,b@main,c@main"]));
+});
+
+it("Select all respects maxPerThread after Select none clears selections", async () => {
+  const many = ["a", "b", "c"].map((id) => ({ ...repoFixtures()[0]!, id, name: id }));
+  const { dialog } = await open(createReposMock({ repositories: many, maxPerThread: 2 }));
+  const user = userEvent.setup();
+  const selectAll = within(dialog).getByRole("button", { name: "Select all" });
+  const selectNone = within(dialog).getByRole("button", { name: "Select none" });
+
+  expect(selectAll).toBeDisabled();
+  await user.click(selectNone);
+  expect(selectAll).toBeEnabled();
+  expect(selectNone).toBeDisabled();
+  expect(within(dialog).getByRole("checkbox", { name: /^c/ })).toBeEnabled();
+
+  await user.click(selectAll);
+  expect(within(dialog).getByRole("checkbox", { name: /^a/ })).toBeChecked();
+  expect(within(dialog).getByRole("checkbox", { name: /^b/ })).toBeChecked();
+  expect(within(dialog).getByRole("checkbox", { name: /^c/ })).not.toBeChecked();
+  expect(within(dialog).getByRole("checkbox", { name: /^c/ })).toBeDisabled();
+  expect(selectAll).toBeDisabled();
+  expect(within(dialog).getByRole("button", { name: "Start in 2 repositories" })).toBeEnabled();
+});
+
+it("disables both Select all and Select none when multiple repositories exist but none can join", async () => {
+  const blocked = repoFixtures().slice(2);
+  const { dialog } = await open(createReposMock({ repositories: blocked }));
+  expect(within(dialog).getByRole("button", { name: "Select all" })).toBeDisabled();
+  expect(within(dialog).getByRole("button", { name: "Select none" })).toBeDisabled();
+  expect(within(dialog).getByRole("button", { name: "Start in 0 repositories" })).toBeDisabled();
+});
