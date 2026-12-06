@@ -132,6 +132,7 @@ mod scoring;
 mod stamp;
 mod start_from_brief;
 mod starts;
+mod task_checks;
 mod tier_settings;
 mod triggers;
 mod turn_counters;

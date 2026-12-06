@@ -120,7 +120,7 @@ function samples(): Sample[] {
           { label: "", outcome: "pass", exit_code: 0, duration_ms: 4000, proves: "", commit: RUN_COMMIT },
           { label: "", outcome: "fail", exit_code: 1, duration_ms: 22000, proves: "", commit: RUN_COMMIT },
         ],
-        not_verified: [], commit: RUN_COMMIT, pull: null, truncated: false,
+        not_verified: [], commit: RUN_COMMIT, pull: null, added_checks: [], truncated: false,
       },
       // The build under way: two checks, none of them naming an artifact yet, and the change they read.
       artifacts: {
@@ -148,7 +148,7 @@ function samples(): Sample[] {
           { label: "pnpm test auth", outcome: "fail", exit_code: 1, duration_ms: 22000, proves: "The old name still resolves.", commit: RUN_COMMIT },
           { label: "pnpm test:types", outcome: "skipped", exit_code: null, duration_ms: 0, proves: "Every caller uses the new name.", commit: RUN_COMMIT },
         ],
-        not_verified: ["The mobile app's callers: no check covers them."], commit: RUN_COMMIT, pull: null, truncated: false,
+        not_verified: ["The mobile app's callers: no check covers them."], commit: RUN_COMMIT, pull: null, added_checks: [], truncated: false,
       },
       // Three rows, one of them a lead's repro check the task's key does not name. No check producer stores an artifact yet,
       // so no row names one.
@@ -189,7 +189,7 @@ function samples(): Sample[] {
           { label: "pnpm test docs", outcome: "pass", exit_code: 0, duration_ms: 22000, proves: "The example shows the redirect.", commit: RUN_COMMIT },
         ],
         not_verified: ["The mobile app's redirect: no check covers it."], commit: RUN_COMMIT,
-        pull: { number: 142, branch: "crew/login-docs", commit: RUN_COMMIT }, truncated: false,
+        pull: { number: 142, branch: "crew/login-docs", commit: RUN_COMMIT }, added_checks: [], truncated: false,
       },
       // A passed task whose checkout is gone: the checks are there and the read names why there is no diff. No check
       // producer stores an artifact yet, so no row names one.

@@ -3,10 +3,12 @@ import { ApiFailure } from "../../../api/client";
 import type { FlowRunPage } from "../../../generated/FlowRunPage";
 import type { FlowTaskArtifacts } from "../../../generated/FlowTaskArtifacts";
 import type { FlowTaskDetail } from "../../../generated/FlowTaskDetail";
+import { useConnection } from "../../../product/state/connection";
 import { useUi } from "../../../product/state/ui";
 import { ErrorState } from "../../../product/ui/states";
 import { Button } from "../../../ui/controls";
 import { useFlowTask, useRunPage, useTaskArtifacts } from "../flow/live/useFlow";
+import { AddCheckDialog } from "./AddCheckDialog";
 import { hasDesktopSave, revealSaved, savePage, type SaveFailure } from "./hostSave";
 import { PlanSteps } from "./PlanSteps";
 import { PublishDialog } from "./PublishDialog";
@@ -69,6 +71,7 @@ export function RunPage({
   liveTaskAbsent?: boolean;
 }) {
   const pushToast = useUi((state) => state.pushToast);
+  const remote = useConnection((state) => state.remote);
   const taskId = detail.row.id.trim();
   const probeLive = fromSavedFile && taskId !== "" && !liveTaskAbsentProp;
   const taskProbe = useFlowTask(taskId, probeLive);
@@ -118,6 +121,7 @@ export function RunPage({
     text: string;
   } | null>(null);
   const [lastChosen, setLastChosen] = useState<Include | null>(null);
+  const [addCheckOpen, setAddCheckOpen] = useState(false);
   const save = async (chosen: Include) => {
     setPanel(false);
     setLastChosen(chosen);
@@ -333,6 +337,29 @@ export function RunPage({
 
       <div className="rp-sec">
         <h3>Checks</h3>
+        {!liveTaskAbsent && model.finished ? (
+          <div className="rp-actions">
+            <Button
+              small
+              disabled={remote}
+              title={remote ? "Not available from another computer" : undefined}
+              onClick={() => setAddCheckOpen(true)}
+            >
+              Add check
+            </Button>
+          </div>
+        ) : null}
+        {addCheckOpen ? (
+          <AddCheckDialog
+            taskId={taskId}
+            onSaved={() => {
+              setAddCheckOpen(false);
+              pushToast("Check saved without re-running the task.");
+              void runRead.reload();
+            }}
+            onClose={() => setAddCheckOpen(false)}
+          />
+        ) : null}
         <p
           className={
             (proved ? !proved.passed : model.checksFailed)
@@ -404,6 +431,24 @@ export function RunPage({
             <Planned why="The Flow read carries counts, never a check" />
           </p>
         )}
+        {model.addedChecks.length > 0 ? (
+          <ul aria-label="Added checks">
+            {model.addedChecks.map((one) => (
+              <li key={one.id}>
+                <span className="rp-chip rp-planned">Saved · not run</span>{" "}
+                <span className="rp-muted">{one.kind}</span> <code>{one.label}</code>
+                <div className="rp-muted">
+                  Proves: <span>{one.proves}</span>
+                </div>
+                {one.doesNotProve ? (
+                  <div className="rp-muted">
+                    Does not prove: <span>{one.doesNotProve}</span>
+                  </div>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        ) : null}
         {model.runTruncated ? (
           <p className="rp-muted">A list of this run was cut at its cap.</p>
         ) : null}

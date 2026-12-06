@@ -10,7 +10,10 @@
 //! Times are RFC 3339 and a length is counted in characters.
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use ts_rs::TS;
+
+use super::CheckKind;
 
 wire! {
 /// The person's brief as the Run page quotes it: redacted, cut at the page's length, and flagged when a value was hidden.
@@ -156,8 +159,39 @@ pub struct FlowRunPage {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub plan: Option<Vec<FlowRunStep>>,
+    /// Persistent check definitions saved by a person from this closed task's report. Empty until the task is final.
+    #[serde(default)]
+    pub added_checks: Vec<FlowRunAddedCheck>,
     /// A list or a check's text was cut at its cap.
     pub truncated: bool,
+}
+}
+
+wire! {
+/// Body of `POST /api/crew/tasks/{id}/checks`: a person's saved persistent check definition for a closed task.
+#[serde(deny_unknown_fields)]
+pub struct AddTaskCheckBody {
+    pub kind: CheckKind,
+    pub proves: String,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub does_not_prove: Option<String>,
+    pub params: Value,
+}
+}
+
+wire! {
+/// One persistent check definition saved by a person from a closed task's report (`POST /api/crew/tasks/{id}/checks`).
+/// Stored apart from `crew_answer_keys`, `crew_evidence` and `crew_gates`; never re-runs the closed task automatically.
+pub struct FlowRunAddedCheck {
+    pub id: String,
+    pub kind: CheckKind,
+    pub proves: String,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub does_not_prove: Option<String>,
+    pub label: String,
+    pub created_at: String,
 }
 }
 

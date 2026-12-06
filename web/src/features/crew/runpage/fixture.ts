@@ -47,6 +47,7 @@ export function runPage(over: Partial<FlowRunPage> = {}): FlowRunPage {
     not_verified: ["The mobile app’s redirect: no check covers it."],
     commit: "a41c9e2",
     pull: { number: 142, branch: "crew/task-redirect", commit: "a41c9e2" },
+    added_checks: [],
     truncated: false,
     ...over,
   };

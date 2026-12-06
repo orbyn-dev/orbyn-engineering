@@ -2,9 +2,11 @@
 // of its Run page and of its checks, artifacts and diff, and one reviewer lane in full. Review consent is an explicit
 // local-person write; every Crew route is hidden with Preview off.
 import { ApiFailure, request } from "../../../../api/client";
+import type { AddTaskCheckBody } from "../../../../generated/AddTaskCheckBody";
 import type { FlowCrewList } from "../../../../generated/FlowCrewList";
 import type { FlowCrewRow } from "../../../../generated/FlowCrewRow";
 import type { FlowFilter } from "../../../../generated/FlowFilter";
+import type { FlowRunAddedCheck } from "../../../../generated/FlowRunAddedCheck";
 import type { FlowRunLink } from "../../../../generated/FlowRunLink";
 import type { FlowRunPage } from "../../../../generated/FlowRunPage";
 import type { FlowRunVerifyResult } from "../../../../generated/FlowRunVerifyResult";
@@ -92,6 +94,10 @@ export const flowApi = {
   consent: (task: string, input: CrewReviewConsentInput): Promise<CrewReviewConsentAnswer> => {
     if (!validTaskId(task)) throw new ApiFailure("invalid", "That task’s id is not valid.", 0);
     return request<CrewReviewConsentAnswer>("POST", `/api/crew/review/${encodeURIComponent(task)}/consent`, input);
+  },
+  addTaskCheck: (task: string, body: AddTaskCheckBody): Promise<FlowRunAddedCheck> => {
+    if (!validTaskId(task)) throw new ApiFailure("invalid", "That task’s id is not valid.", 0);
+    return request<FlowRunAddedCheck>("POST", `/api/crew/tasks/${encodeURIComponent(task)}/checks`, body);
   },
   /** The crews that have work, newest first, following `next_offset` for a few pages. */
   async crews(signal?: AbortSignal): Promise<FlowCrewRow[]> {

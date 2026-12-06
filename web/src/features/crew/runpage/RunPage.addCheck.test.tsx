@@ -1,0 +1,182 @@
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { useConnection } from "../../../product/state/connection";
+import { useUi } from "../../../product/state/ui";
+import { runPage, runningRunPage, taskDetail } from "./fixture";
+import { RunPage } from "./RunPage";
+
+const answer = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+
+beforeEach(() => {
+  useConnection.setState({ remote: false, crewPreview: true });
+  useUi.setState({ toasts: [] });
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+describe("Add check on closed task report (orbyn-designs#894)", () => {
+  it("shows Add check on a finished live task, opens one confirmation dialog, saves without re-running, and renders Saved · not run", async () => {
+    const user = userEvent.setup();
+    let runState = runPage();
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === "POST" && String(url) === "/api/crew/tasks/task-redirect/checks") {
+        const body = JSON.parse(String(init.body));
+        const created = {
+          id: "chk-saved-1",
+          kind: body.kind,
+          proves: body.proves,
+          does_not_prove: body.does_not_prove ?? null,
+          label: body.params.run,
+          created_at: "2026-11-07T15:00:00Z",
+        };
+        runState = runPage({ added_checks: [created] });
+        return answer(created, 200);
+      }
+      if (String(url).endsWith("/run")) return answer(runState);
+      return answer({ code: "not_found", message: "not found" }, 404);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<RunPage detail={taskDetail()} pull={142} />);
+    const addBtn = await screen.findByRole("button", { name: "Add check" });
+    expect(addBtn).toBeEnabled();
+
+    await user.click(addBtn);
+    const dialog = screen.getByRole("dialog", { name: "Add check" });
+    expect(
+      within(dialog).getByText("Saves this persistent check definition without re-running the closed task."),
+    ).toBeInTheDocument();
+
+    await user.type(within(dialog).getByLabelText("What should it prove?"), "Redirect rejects protocol-relative host");
+    await user.selectOptions(within(dialog).getByLabelText("Check kind"), "test");
+    await user.type(within(dialog).getByLabelText("Command"), "pnpm test redirect-regression");
+    await user.type(within(dialog).getByLabelText("What does it not prove? (optional)"), "External SSO providers");
+
+    await user.click(within(dialog).getByRole("button", { name: "Save check" }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Add check" })).toBeNull());
+    expect(await screen.findByText("Saved · not run")).toBeInTheDocument();
+    expect(screen.getByText("pnpm test redirect-regression")).toBeInTheDocument();
+    expect(screen.getByText("Redirect rejects protocol-relative host")).toBeInTheDocument();
+    expect(screen.getByText("External SSO providers")).toBeInTheDocument();
+
+    const posts = fetchMock.mock.calls.filter(([, init]) => init?.method === "POST");
+    expect(posts).toHaveLength(1);
+    expect(String(posts[0]![0])).toBe("/api/crew/tasks/task-redirect/checks");
+    expect(JSON.parse(String(posts[0]![1]!.body))).toEqual({
+      kind: "test",
+      proves: "Redirect rejects protocol-relative host",
+      does_not_prove: "External SSO providers",
+      params: { run: "pnpm test redirect-regression" },
+    });
+    for (const [url] of fetchMock.mock.calls) {
+      expect(String(url)).not.toMatch(/rerun-checks|prove-head/);
+    }
+  });
+
+  it("supports kind-specific params such as http_probe and secret_scan", async () => {
+    const user = userEvent.setup();
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === "POST" && String(url).endsWith("/checks")) {
+        const body = JSON.parse(String(init.body));
+        return answer({
+          id: "chk-probe-1",
+          kind: body.kind,
+          proves: body.proves,
+          does_not_prove: null,
+          label: `http_probe: ${body.params.url} (${body.params.expect_status})`,
+          created_at: "2026-11-07T15:00:00Z",
+        });
+      }
+      return answer(runPage());
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<RunPage detail={taskDetail()} pull={142} />);
+    await user.click(await screen.findByRole("button", { name: "Add check" }));
+    const dialog = screen.getByRole("dialog", { name: "Add check" });
+
+    await user.type(within(dialog).getByLabelText("What should it prove?"), "Health endpoint answers 200");
+    await user.selectOptions(within(dialog).getByLabelText("Check kind"), "http_probe");
+    const urlInput = within(dialog).getByLabelText("Loopback URL");
+    await user.clear(urlInput);
+    await user.type(urlInput, "http://127.0.0.1:4100/health");
+    await user.click(within(dialog).getByRole("button", { name: "Save check" }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Add check" })).toBeNull());
+    const post = fetchMock.mock.calls.find(([, init]) => init?.method === "POST")!;
+    expect(JSON.parse(String(post[1]!.body))).toEqual({
+      kind: "http_probe",
+      proves: "Health endpoint answers 200",
+      does_not_prove: null,
+      params: { url: "http://127.0.0.1:4100/health", expect_status: 200 },
+    });
+  });
+
+  it("hides Add check on active tasks and saved-file snapshots, and disables it on remote", async () => {
+    // Active task: hidden
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(answer(runningRunPage()))));
+    const active = render(
+      <RunPage detail={taskDetail({ row: { ...taskDetail().row, state: "verifying" } })} pull={null} />,
+    );
+    await screen.findByText("pass");
+    expect(screen.queryByRole("button", { name: "Add check" })).toBeNull();
+    active.unmount();
+
+    // Opened from saved file: hidden
+    const saved = render(
+      <RunPage
+        detail={taskDetail({ row: { ...taskDetail().row, id: "" } })}
+        savedRun={runPage({ task: "" })}
+        fromSavedFile
+        pull={142}
+      />,
+    );
+    expect(screen.getByText("Opened from a saved file · live task not on this device")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Add check" })).toBeNull();
+    saved.unmount();
+
+    // Remote window on finished live task: disabled with reason
+    useConnection.setState({ remote: true });
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(answer(runPage()))));
+    render(<RunPage detail={taskDetail()} pull={142} />);
+    const remoteBtn = await screen.findByRole("button", { name: "Add check" });
+    expect(remoteBtn).toBeDisabled();
+    expect(remoteBtn).toHaveAttribute("title", "Not available from another computer");
+  });
+
+  it("guards against double clicks while saving and surfaces server errors", async () => {
+    const user = userEvent.setup();
+    let resolvePost: (res: Response) => void = () => {};
+    const fetchMock = vi.fn((url: string, init?: RequestInit) => {
+      if (init?.method === "POST" && String(url).endsWith("/checks")) {
+        return new Promise<Response>((resolve) => {
+          resolvePost = resolve;
+        });
+      }
+      return Promise.resolve(answer(runPage()));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<RunPage detail={taskDetail()} pull={142} />);
+    await user.click(await screen.findByRole("button", { name: "Add check" }));
+    const dialog = screen.getByRole("dialog", { name: "Add check" });
+    await user.type(within(dialog).getByLabelText("What should it prove?"), "Guard holds");
+    await user.type(within(dialog).getByLabelText("Command"), "npm test");
+
+    const saveBtn = within(dialog).getByRole("button", { name: "Save check" });
+    await user.click(saveBtn);
+    await user.click(saveBtn);
+
+    expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
+    expect(saveBtn).toBeDisabled();
+
+    resolvePost(answer({ code: "invalid_input", message: "Check command refused by rule N1." }, 400));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("Check command refused by rule N1.");
+    expect(saveBtn).toBeEnabled();
+  });
+});

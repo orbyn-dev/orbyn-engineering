@@ -461,6 +461,7 @@ fn a_database_without_crew_tables_gets_them_in_30_to_39() {
             "crew_run_signatures",
             "crew_runs",
             "crew_skill_proposals",
+            "crew_task_checks",
             "crew_tasks",
             "crew_watch_changes",
             "crew_watch_state"
