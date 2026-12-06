@@ -1,4 +1,6 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { api } from "../../../api/client";
@@ -6,9 +8,19 @@ import type { EngineModels, EngineStatus, Run, Thread } from "../../../api/types
 import { useModelStore } from "../../../product/state/modelStore";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
+import { setViewportWidth } from "../../../test-support";
 import { createEngineHostMock } from "../../../../mock/engineHost";
 import { setEngineHostApi, type HostRow } from "../../enginehost";
 import { Composer } from "./Composer";
+
+class NarrowResizeObserver {
+  constructor(private readonly cb: ResizeObserverCallback) {}
+  observe(target: Element) {
+    this.cb([{ target, contentRect: { width: 420 } } as ResizeObserverEntry], this as unknown as ResizeObserver);
+  }
+  unobserve() {}
+  disconnect() {}
+}
 
 const engineOf = (id: string, name: string) => ({ id, name, installed: true, capabilities: { managed: true, permission_modes: ["supervised"], approvals: true, skill_delivery: [] } }) as unknown as EngineStatus;
 const threadOf = (engine: string): Thread => ({ id: "t1", project_id: "p", title: "Thread", engine, model: "m", cwd: "/r", worktree: null, skill_profile: null,
@@ -106,4 +118,73 @@ it("enginehost-thread-send-disabled: keeps Restart engine host on the thread com
   await userEvent.click(button);
   await waitFor(() => expect(posts).toEqual(["/api/engine-host/acp/restart"]));
   vi.unstubAllGlobals();
+});
+
+it("enginehost-thread-send-disabled-narrow: declares wrapping .eh-line text and non-squishing buttons with tokens only", () => {
+  const css = readFileSync(join(process.cwd(), "src/features/enginehost/enginehost.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  expect(css).not.toMatch(/#[0-9a-f]{3,8}\b/i);
+  expect(css).toMatch(/\.eh-line\s*\{[^}]*container-type:\s*inline-size;[^}]*display:\s*flex;[^}]*flex-wrap:\s*wrap;/s);
+  expect(css).toMatch(/\.eh-line > svg\s*\{\s*flex:\s*none;/s);
+  expect(css).toMatch(/\.eh-line > span\s*\{[^}]*flex:\s*1;[^}]*min-width:\s*0;[^}]*overflow-wrap:\s*anywhere;/s);
+  expect(css).toMatch(/\.eh-line > button\s*\{[^}]*flex:\s*none;[^}]*white-space:\s*nowrap;/s);
+  expect(css).toMatch(/\.eh-line-actions\s*\{[^}]*display:\s*flex;[^}]*flex:\s*none;[^}]*flex-wrap:\s*wrap;/s);
+  expect(css).toMatch(/\.eh-line-actions > button\s*\{[^}]*flex:\s*none;[^}]*white-space:\s*nowrap;/s);
+  expect(css).toMatch(/@container \(max-width: 359px\)\s*\{[\s\S]*\.eh-line > span\s*\{[^}]*flex:\s*1 1 calc\(100% - 26px\);[^}]*min-width:\s*0;/s);
+});
+
+it("enginehost-thread-send-disabled-narrow: wraps long reason text at 800 px with Restart engine host enabled and Send disabled", async () => {
+  setViewportWidth(800);
+  vi.stubGlobal("ResizeObserver", NarrowResizeObserver);
+  const posts: string[] = [];
+  const longCrash = "the engine host closed its output unexpectedly while reading the startup handshake from the worker process";
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (url === "/api/engine-host/acp/restart" && (init?.method ?? "GET") === "POST") {
+      posts.push(url);
+      return new Response(JSON.stringify({ family: "acp", state: "starting", restart_count: 0 }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    if (url === "/api/engine-host" && (init?.method ?? "GET") === "GET") {
+      return new Response(JSON.stringify([{
+        family: "acp",
+        state: "cant_start",
+        restart_count: 5,
+        stops_in_window: 5,
+        last_crash: { at: "2026-11-21T09:41:00Z", error_kind: "closed_output", message: longCrash, stderr_tail: "" },
+      }]), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    return new Response("{}", { status: 404, headers: { "content-type": "application/json" } });
+  }));
+  useModelStore.setState({ byEngine: { acp: catalog("acp") }, loading: {}, errors: {} });
+  const { container } = setup("acp", "ACP");
+
+  expect(container.querySelector(".composer-controls[data-folded]")).not.toBeNull();
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveClass("eh-line");
+  expect(alert).toHaveAttribute("data-send", "off");
+  expect(alert).toHaveTextContent(longCrash);
+  expect(alert.scrollWidth).toBeLessThanOrEqual(alert.clientWidth);
+
+  const restart = within(alert).getByRole("button", { name: "Restart engine host" });
+  expect(restart).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+  expect(screen.getByRole("textbox")).toHaveValue("Run the tests.");
+
+  await userEvent.click(restart);
+  await waitFor(() => expect(posts).toEqual(["/api/engine-host/acp/restart"]));
+});
+
+it("enginehost-thread-send-disabled-narrow: keeps Claude multiple host actions inside .eh-line-actions in a narrow composer", async () => {
+  setViewportWidth(800);
+  vi.stubGlobal("ResizeObserver", NarrowResizeObserver);
+  const reason = "The engine host is unavailable after repeated failures: the engine host closed its output";
+  setEngineHostApi(createEngineHostMock({ hosts: [stuck("claude", { has_driver: true, detail: reason })] }));
+  setup("claude", "Claude Code");
+
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveClass("eh-line");
+  expect(alert).toHaveAttribute("data-send", "on");
+  const actions = alert.querySelector(".eh-line-actions") as HTMLElement | null;
+  expect(actions).not.toBeNull();
+  expect(within(actions!).getByRole("button", { name: "Use Claude (CLI)" })).toBeEnabled();
+  expect(within(actions!).getByRole("button", { name: "Try again" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Send" })).toBeEnabled();
 });
