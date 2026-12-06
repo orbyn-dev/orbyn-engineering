@@ -3,7 +3,7 @@ use std::path::Path;
 use orbyn_contracts::HunkStaging::{self, None as Unstaged, Partial, Staged};
 
 use super::classify;
-use crate::source_control::git::{diff, git};
+use crate::source_control::git::{diff, git, staged_diff, unstage_hunk};
 use crate::testing::TempDir;
 
 const HEADER: &str = "diff --git a/f b/f\n--- a/f\n+++ b/f\n";
@@ -215,4 +215,106 @@ async fn diff_mnemonic_prefix_leaves_a_staged_hunk_staged() {
         staged_hunk_under(&[("diff.mnemonicPrefix", "true")]).await,
         [Staged]
     );
+}
+
+#[tokio::test]
+async fn staged_diff_lists_only_staged_hunks_and_unstage_hunk_unstages_one() {
+    let dir = TempDir::new();
+    repo(dir.path()).await;
+    let base = std::fs::read_to_string(dir.path().join("a.txt")).unwrap();
+    let edited = base
+        .replace("line 3\n", "THREE\n")
+        .replace("line 38\n", "THIRTY-EIGHT\n");
+    std::fs::write(dir.path().join("a.txt"), &edited).unwrap();
+    git(dir.path(), &["add", "a.txt"]).await.unwrap();
+    // Add an unstaged edit on a separate file so staged_diff must ignore unstaged-only files.
+    std::fs::write(dir.path().join("b.txt"), "b2\n").unwrap();
+
+    let staged = staged_diff(dir.path()).await.unwrap();
+    assert_eq!(staged.len(), 1);
+    assert_eq!(staged[0].path, "a.txt");
+    assert_eq!(staged[0].hunk_staging, [Staged, Staged]);
+
+    // Unstage only the first hunk from a.txt.
+    let mut lines = staged[0].patch.split('\n');
+    let mut header = Vec::new();
+    let mut first_hunk = Vec::new();
+    let mut in_first = false;
+    for line in lines.by_ref() {
+        if line.starts_with("@@ ") {
+            if in_first {
+                break;
+            }
+            in_first = true;
+            first_hunk.push(line);
+        } else if in_first {
+            first_hunk.push(line);
+        } else {
+            header.push(line);
+        }
+    }
+    let single = format!("{}\n{}\n", header.join("\n"), first_hunk.join("\n"));
+    unstage_hunk(dir.path(), "a.txt", &single).await.unwrap();
+
+    let after = staged_diff(dir.path()).await.unwrap();
+    assert_eq!(after.len(), 1);
+    assert!(!after[0].patch.contains("THREE"));
+    assert!(after[0].patch.contains("THIRTY-EIGHT"));
+    assert_eq!(after[0].hunk_staging, [Staged]);
+    // Working tree file keeps both edits.
+    let disk = std::fs::read_to_string(dir.path().join("a.txt")).unwrap();
+    assert!(disk.contains("THREE") && disk.contains("THIRTY-EIGHT"));
+}
+
+#[tokio::test]
+async fn unstage_hunk_rejects_path_traversal_and_mismatched_patch() {
+    let dir = TempDir::new();
+    repo(dir.path()).await;
+    assert!(
+        unstage_hunk(
+            dir.path(),
+            "../secret.txt",
+            &format!("{HEADER}@@ -1 +1 @@\n-a\n+b\n")
+        )
+        .await
+        .is_err()
+    );
+    assert!(
+        unstage_hunk(
+            dir.path(),
+            "a.txt",
+            &format!("{HEADER}@@ -1 +1 @@\n-a\n+b\n")
+        )
+        .await
+        .is_err()
+    );
+    // A two-file unified diff with only one `diff --git` header must be rejected.
+    let two_file_bypass = "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-line 1\n+LINE 1\n--- a/b.txt\n+++ b/b.txt\n@@ -1 +1 @@\n-b\n+B\n";
+    assert!(
+        unstage_hunk(dir.path(), "a.txt", two_file_bypass)
+            .await
+            .is_err()
+    );
+    // Binary patches and trailing non-hunk lines must be rejected too.
+    let binary_patch = "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\nGIT binary patch\n@@ -1 +1 @@\n-a\n+b\n";
+    assert!(
+        unstage_hunk(dir.path(), "a.txt", binary_patch)
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn staged_diff_and_unstage_hunk_support_non_ascii_paths_and_no_newline() {
+    let dir = TempDir::new();
+    repo(dir.path()).await;
+    let non_ascii = "café.txt";
+    std::fs::write(dir.path().join(non_ascii), "hello").unwrap();
+    git(dir.path(), &["add", non_ascii]).await.unwrap();
+    let staged = staged_diff(dir.path()).await.unwrap();
+    let file = staged.iter().find(|entry| entry.path == non_ascii).unwrap();
+    unstage_hunk(dir.path(), non_ascii, &file.patch)
+        .await
+        .unwrap();
+    assert!(staged_diff(dir.path()).await.unwrap().is_empty());
 }

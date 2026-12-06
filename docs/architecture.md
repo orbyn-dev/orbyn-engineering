@@ -4354,7 +4354,8 @@ every method, path and which routes need a credential.
 | `POST /api/threads/:id/workflows/:call/stop` | `WorkflowStop` (`202`): ask the running engine to stop that workflow; `400` once it has ended |
 | `GET /api/threads/:id/events` | SSE `ThreadEvent`, resumes from `Last-Event-ID` |
 | `GET /api/approvals?state=pending`, `POST /api/approvals/:id/decide` | Approvals |
-| `GET /api/threads/:id/diff?scope=` | `FileDiff[]`: `worktree`, `turn&run=`, `thread`, `branch&base=`, `commit&sha=` |
+| `GET /api/threads/:id/diff?scope=` | `FileDiff[]`: `worktree`, `staged`, `turn&run=`, `thread`, `branch&base=`, `commit&sha=` |
+| `POST /api/threads/:id/diff/unstage` (`Person`) | Unstages one hunk or single-file patch from the checkout index (`204`); refuses non-Git checkouts, running threads and mismatched paths |
 | `GET /api/threads/:id/jj` | `JjStatus` of a non-colocated Jujutsu checkout, or `null`; `422` without `jj` |
 | `GET /api/threads/:id/setup` | `ThreadSetup`, or `null` when the checkout ran no setup |
 | `POST /api/threads/:id/setup/cancel` | Stops a preparing or running setup; returns `ThreadSetup` |

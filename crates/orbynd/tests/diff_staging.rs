@@ -51,6 +51,36 @@ async fn the_diff_route_says_which_hunks_are_staged() {
         .unwrap();
     assert_eq!(file["hunk_staging"], json!(["staged", "none"]), "{file}");
 
+    // Staged scope returns only staged hunks; unstaging one hunk removes it from staged scope without touching the working file.
+    let staged_files = service
+        .json(&format!("/api/threads/{thread}/diff?scope=staged"))
+        .await;
+    let staged_array = staged_files.as_array().unwrap();
+    assert_eq!(staged_array.len(), 1, "{staged_files}");
+    let staged_a = &staged_array[0];
+    assert_eq!(staged_a["path"], "a.txt");
+    assert_eq!(staged_a["hunk_staging"], json!(["staged"]), "{staged_a}");
+    assert!(staged_a["patch"].as_str().unwrap().contains("THREE"));
+    assert!(!staged_a["patch"].as_str().unwrap().contains("THIRTY-EIGHT"));
+
+    let (unstage_code, _) = service
+        .send(
+            &format!("/api/threads/{thread}/diff/unstage"),
+            json!({ "path": "a.txt", "patch": staged_a["patch"] }),
+        )
+        .await;
+    assert_eq!(unstage_code, 204);
+
+    let after_unstage = service
+        .json(&format!("/api/threads/{thread}/diff?scope=staged"))
+        .await;
+    assert_eq!(after_unstage, json!([]));
+    assert!(
+        std::fs::read_to_string(repo.join("a.txt"))
+            .unwrap()
+            .contains("THREE")
+    );
+
     // Other scopes read no index, so they say nothing rather than "nothing staged".
     let thread_scope: Value = service
         .json(&format!("/api/threads/{thread}/diff?scope=thread"))

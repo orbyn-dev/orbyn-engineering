@@ -163,3 +163,78 @@ test("E17: staged and partly staged hunks disable hunk edits with tooltips while
   expect(readFileSync(twoHunksPath, "utf8")).toBe(twoHunksDisk);
   expect(readFileSync(partialPath, "utf8")).toBe(partialDisk);
 });
+
+test("Pass 504 changes-staged: Staged scope shows staged-only hunks with Unstage hunk and Copy hunk while disabling line edits with Unstage to edit", async ({ page }) => {
+  const stagedFile = join(service.repo, "c-staged-scope.txt");
+  const unstagedFile = join(service.repo, "d-unstaged-only.txt");
+  const baseLines = Array.from({ length: 40 }, (_, index) => `row ${index + 1}`);
+  writeFileSync(stagedFile, `${baseLines.join("\n")}\n`);
+  writeFileSync(unstagedFile, "one\n");
+  commit("Staged scope base");
+
+  // Stage top hunk of c-staged-scope.txt, leave bottom hunk unstaged, and edit d-unstaged-only.txt unstaged only.
+  const withTop = `${baseLines.join("\n")}\n`.replace("row 3\n", "ROW_THREE\n");
+  writeFileSync(stagedFile, withTop);
+  git("add", "c-staged-scope.txt");
+  const diskContent = withTop.replace("row 38\n", "ROW_THIRTY_EIGHT\n");
+  writeFileSync(stagedFile, diskContent);
+  writeFileSync(unstagedFile, "two\n");
+
+  const { id } = await thread("Staged scope");
+  const stagedApi = await service.api<{ path: string; hunk_staging?: string[]; patch: string }[]>("GET", `/api/threads/${id}/diff?scope=staged`);
+  expect(stagedApi.map((entry) => entry.path)).toEqual(["c-staged-scope.txt"]);
+  expect(stagedApi[0]?.hunk_staging).toEqual(["staged"]);
+  expect(stagedApi[0]?.patch).toContain("ROW_THREE");
+  expect(stagedApi[0]?.patch).not.toContain("ROW_THIRTY_EIGHT");
+
+  const putRequests: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "PUT" && request.url().includes(`/api/threads/${id}/files/content`)) {
+      putRequests.push(request.url());
+    }
+  });
+
+  await page.setViewportSize({ width: 1500, height: 900 });
+  await page.goto(`${service.page}#/threads/${id}`);
+  await (await openDetails(page)).getByRole("button", { name: /^Changes/ }).click();
+
+  await page.getByRole("button", { name: "Scope: Working tree" }).click();
+  await page.getByRole("menuitem", { name: "Staged", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Scope: Staged" })).toBeVisible();
+
+  await expect(page.locator("[data-diff-row='c-staged-scope.txt']")).toBeVisible();
+  await expect(page.locator("[data-diff-row='d-unstaged-only.txt']")).toHaveCount(0);
+
+  const file = page.locator("[data-diff-file='c-staged-scope.txt']");
+  await expect(file).toBeVisible();
+  await expect(file.locator(".pd-hh")).toHaveCount(1);
+  await expect(file).toContainText("ROW_THREE");
+  await expect(file).not.toContainText("ROW_THIRTY_EIGHT");
+
+  const header = file.locator(".pd-hh").first();
+  await header.scrollIntoViewIfNeeded();
+  await header.hover();
+  const unstageButton = header.getByRole("button", { name: "Unstage hunk", exact: true });
+  const editLineHeader = header.getByRole("button", { name: "Edit a line", exact: true });
+  const copyButton = header.getByRole("button", { name: "Copy hunk", exact: true });
+  await expect(unstageButton).toBeEnabled();
+  await expect(copyButton).toBeEnabled();
+  await expect(editLineHeader).toBeDisabled();
+  await expect(editLineHeader).toHaveAttribute("title", "Unstage to edit");
+  await expect(editLineHeader).toHaveAttribute("aria-description", "Unstage to edit");
+
+  const linePens = file.getByRole("button", { name: "Edit this line", exact: true });
+  await expect(linePens.first()).toBeDisabled();
+  await expect(linePens.first()).toHaveAttribute("title", "Unstage to edit");
+  await expect(linePens.first()).toHaveAttribute("aria-description", "Unstage to edit");
+
+  await file.locator(".l.add code", { hasText: "ROW_THREE" }).dblclick();
+  await expect(file.getByRole("textbox", { name: /^Edit line/ })).toHaveCount(0);
+  expect(putRequests).toEqual([]);
+
+  // Unstage the hunk via UI; Staged scope becomes empty while disk keeps both edits.
+  await unstageButton.click();
+  await expect(page.getByText("No changes in Staged.")).toBeVisible();
+  expect(git("diff", "--cached", "--name-only").toString().trim()).toBe("");
+  expect(readFileSync(stagedFile, "utf8")).toBe(diskContent);
+});

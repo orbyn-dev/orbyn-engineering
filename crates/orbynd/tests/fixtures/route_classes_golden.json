@@ -510,6 +510,7 @@
     ["POST","/api/threads/{id}/computer","person"],
     ["POST","/api/threads/{id}/console","person"],
     ["POST","/api/threads/{id}/delegate","local"],
+    ["POST","/api/threads/{id}/diff/unstage","person"],
     ["POST","/api/threads/{id}/files/mutate","person"],
     ["POST","/api/threads/{id}/files/open","local"],
     ["POST","/api/threads/{id}/force-stop","local"],

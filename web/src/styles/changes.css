@@ -607,10 +607,18 @@
   right: 6px;
   opacity: 0;
 }
+.pd-hb.pd-pen:disabled {
+  opacity: 0;
+}
 .d2 .l:hover .pd-pen,
 .d2 .l.hov .pd-pen,
 .pd-pen:focus-visible {
   opacity: 1;
+}
+.d2 .l:hover .pd-pen:disabled,
+.d2 .l.hov .pd-pen:disabled,
+.pd-pen:disabled:focus-visible {
+  opacity: 0.5;
 }
 .pd-ledit {
   position: relative;

@@ -238,6 +238,7 @@ pub const ENFORCED: &[(&str, &str)] = &[
     ("POST", "/api/threads/{id}/computer"),
     ("POST", "/api/threads/{id}/console"),
     ("POST", "/api/threads/{id}/terminals/{terminal}/answer"),
+    ("POST", "/api/threads/{id}/diff/unstage"),
     ("PUT", "/api/threads/{id}/files/content"),
     ("POST", "/api/threads/{id}/files/mutate"),
     ("POST", "/api/threads/{id}/pulls/{number}/merge"),
@@ -1146,6 +1147,11 @@ pub const PERSON: &[(&str, &str, &str)] = &[
         "POST",
         "/api/threads/{id}/terminals/{terminal}/answer",
         "types an answer into a terminal as the person",
+    ),
+    (
+        "POST",
+        "/api/threads/{id}/diff/unstage",
+        "unstages a hunk in the person's checkout index",
     ),
     (
         "POST",

@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toFailure } from "../../../lib/useAsync";
 import { useThreadLogs } from "../../../product/state/threadLogs";
-import { readThreadFile, saveThreadFile } from "../api";
+import { useUi } from "../../../product/state/ui";
+import { readThreadFile, saveThreadFile, unstageThreadHunk } from "../api";
 import { checkoutPath } from "./openChanged";
 import { editedContent, revertedContent, type Hunk } from "./hunkModel";
 
@@ -141,6 +142,26 @@ export function useHunkActions(threadId: string, cwd: string) {
     }
   };
 
+  const unstage = async (path: string, patch: string, repoId?: string) => {
+    if (busy.current) return;
+    busy.current = true;
+    setNotice(null);
+    try {
+      await unstageThreadHunk(threadId, { path, patch, ...(repoId === undefined ? {} : { repo_id: repoId }) });
+      useUi.getState().pushToast("Hunk unstaged");
+      changed();
+    } catch (failure) {
+      setNotice({
+        title: "Couldn’t unstage the hunk.",
+        detail: `${why(failure)} Nothing was changed.`,
+        action: "Refresh diff",
+        ...refusedFor(failure, repoId),
+      });
+    } finally {
+      busy.current = false;
+    }
+  };
+
   /** Puts the lines back as they were, in the thread the revert was made in, if the file is still as the revert left it. */
   const undo = async () => {
     const entry = open.at(-1);
@@ -160,5 +181,5 @@ export function useHunkActions(threadId: string, cwd: string) {
     }
   };
 
-  return { notice, reverted, revert, saveLine, undo, clearNotice: () => setNotice(null), dismissReverted: () => setOpen((list) => list.slice(0, -1)) };
+  return { notice, reverted, revert, unstage, saveLine, undo, clearNotice: () => setNotice(null), dismissReverted: () => setOpen((list) => list.slice(0, -1)) };
 }

@@ -114,6 +114,11 @@ export function saveThreadFile(threadId: string, body: { path: string; content: 
   return request<FileContent>("PUT", `${thread(threadId)}/files/content`, body);
 }
 
+/** Unstages one hunk (single-file unified patch) from the repository index without touching the working tree. */
+export function unstageThreadHunk(threadId: string, body: { path: string; patch: string; repo_id?: string }) {
+  return request<void>("POST", `${thread(threadId)}/diff/unstage`, body);
+}
+
 /** `repoId` resolves `path` in that repository's worktree, including the primary repository. Without it, browser preview resolves `path` in the thread's task folder (docs/multi-repo.md). */
 export function openThreadFileInBrowser(threadId: string, path: string, repoId?: string) {
   return request("POST", `${thread(threadId)}/previews/file`, { path, ...(repoId === undefined ? {} : { repo_id: repoId }) });

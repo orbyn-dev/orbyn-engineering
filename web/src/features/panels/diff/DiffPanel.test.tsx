@@ -95,13 +95,13 @@ it("the arrow keys move between rows of the file list", async () => {
 });
 
 // scope menu, turn and commit pickers, jj
-it("changes-scope-menu: the scope menu names the five scopes and a pick reads that scope", async () => {
+it("changes-scope-menu: the scope menu names the six scopes and a pick reads that scope", async () => {
   const user = userEvent.setup();
   setup();
   await open();
   await user.click(screen.getByRole("button", { name: "Scope: Working tree" }));
   const menu = await screen.findByRole("menu", { name: "Scope" });
-  expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Working tree", "Turn", "Thread", "Branch", "Commit"]);
+  expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Working tree", "Staged", "Turn", "Thread", "Branch", "Commit"]);
   await user.click(within(menu).getByRole("menuitem", { name: "Branch" }));
   expect(screen.getByRole("button", { name: "Scope: Branch" })).toBeInTheDocument();
   expect(screen.queryByRole("menu", { name: "Turn" })).toBeNull();

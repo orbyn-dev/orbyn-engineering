@@ -27,3 +27,45 @@ test("a watched command that ends opens its capped output at the first line, not
   await page.getByRole("button", { name: "Stop", exact: true }).click();
   await settled(service, threadIdOf(page));
 });
+
+test("Pass 504 tc-phone-sheet: below 600 px tapping a tool-call row opens a bottom sheet with Copy, Close, and no horizontal overflow", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`${service.page}#/new/${projectId}`);
+  await send(page, "[scene:tool-rows]");
+  await expect(page).toHaveURL(/#\/threads\//);
+  await settled(service, threadIdOf(page));
+
+  const fold = page.locator("button.work-summary").first();
+  await expect(fold).toBeVisible();
+  await fold.click();
+
+  const group = page.locator(".steps.tc").getByRole("button", { name: /^Ran 4 commands · 1 failed/ });
+  await expect(group).toBeVisible();
+  await group.click();
+
+  const lint = page.getByRole("button", { name: "npm run lint Failed · exit code 1" });
+  await expect(lint).toBeVisible();
+  await lint.click();
+
+  const sheet = page.getByRole("dialog");
+  await expect(sheet).toBeVisible();
+  await expect(sheet).toHaveAttribute("aria-modal", "true");
+  await expect(sheet.locator(".pulls-grab")).toBeVisible();
+  await expect(sheet.getByRole("button", { name: "Copy", exact: true })).toBeVisible();
+  await expect(sheet.getByRole("button", { name: "Close" })).toBeVisible();
+  await expect(sheet).toContainText("2 problems (1 error)");
+
+  // No horizontal page or sheet overflow at 390px viewport.
+  const overflow = await page.evaluate(() => {
+    const dialog = document.querySelector<HTMLElement>("[role='dialog']");
+    return {
+      docOverflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+      sheetOverflow: dialog ? dialog.scrollWidth > dialog.clientWidth : true,
+    };
+  });
+  expect(overflow).toEqual({ docOverflow: false, sheetOverflow: false });
+
+  await page.keyboard.press("Escape");
+  await expect(sheet).toHaveCount(0);
+  await expect(lint).toBeFocused();
+});
