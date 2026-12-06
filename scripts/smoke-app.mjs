@@ -14,6 +14,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { startupDiagnostics } from "./smoke-app-diagnostics.mjs";
 import { smokeAppEnvironment } from "./smoke-app-environment.mjs";
+import { resolveMacosAppExecutable, resolveWindowsAppExecutable } from "./smoke-app-install.mjs";
 import { checkProviders } from "./smoke-app-providers.mjs";
 import { checkUsage, plantHistory } from "./smoke-app-usage.mjs";
 
@@ -61,21 +62,18 @@ function install() {
     if (!setup) throw new Error("No NSIS installer was built.");
     // NSIS wants /D last and unquoted, so the line goes through as one string.
     execFileSync(`"${setup}" /S /D=${installed}`, { shell: true, stdio: "inherit", env: environment });
-    const apps = find(installed, (name) => /\.exe$/i.test(name) && !/^(uninstall|orbynd|orbyn)\.exe$/i.test(name));
-    if (apps.length !== 1) throw new Error(`Expected one app, found: ${apps.join(", ")}`);
+    const appExe = resolveWindowsAppExecutable(installed);
     for (const exe of find(installed, (name) => /^(orbynd?|orbyn-engineering)\.exe$/i.test(name))) {
       if (readFileSync(exe).includes("VCRUNTIME140")) throw new Error(`${exe} needs the C runtime installed.`);
     }
-    return apps[0];
+    return appExe;
   }
   const [bundle] = find(join(bundles, "macos"), (name) => name.endsWith(".app"));
   if (!bundle) throw new Error("No app bundle was built.");
   mkdirSync(installed);
   const app = join(installed, "Orbyn Engineering.app");
   cpSync(bundle, app, { recursive: true, verbatimSymlinks: true });
-  const [exe] = find(join(app, "Contents/MacOS"), (name) => !/^orbynd?$/.test(name));
-  if (!exe) throw new Error("The bundle has no app executable.");
-  return exe;
+  return resolveMacosAppExecutable(app);
 }
 
 async function until(limit, what, check) {
