@@ -237,6 +237,8 @@ jobs:
         name: Generated wire types are committed
         shell: bash
         run: |
+          # The sharded suite may run a contract export test in the other shard, so regenerate every type here.
+          cargo test -p orbyn-contracts
           git add --intent-to-add web/src/generated
           git diff --exit-code --stat -- web/src/generated
 
@@ -320,6 +322,7 @@ jobs:
       - name: Generated wire types are committed
         shell: bash
         run: |
+          cargo test -p orbyn-contracts
           git add --intent-to-add web/src/generated
           git diff --exit-code --stat -- web/src/generated
 

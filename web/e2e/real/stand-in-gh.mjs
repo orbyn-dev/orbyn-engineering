@@ -226,6 +226,8 @@ function apiCall() {
     }
     // The Issues client's own reaction queries: the issue's node id, then one add or remove of a reaction on it. The
     // fixture keeps `reactionGroups` as gh prints them (content and the count of people), which the next view reads.
+    // The issue timeline the detail's Activity reads: the fixture holds the state-change nodes (`timelineNodes`) as GitHub prints them.
+    if (query.includes("OrbynIssueActivity")) return out({ data: { repository: { issue: { timelineItems: { nodes: issue(field("number")).timelineNodes ?? [] } } } } });
     if (query.includes("OrbynIssueNode")) return out({ data: { repository: { issue: { id: `I_${issue(field("number")).number}` } } } });
     if (query.includes("OrbynAddReaction") || query.includes("OrbynRemoveReaction")) {
       const entry = issue(String(field("subject")).replace("I_", ""));
@@ -256,17 +258,33 @@ function apiCall() {
   // The repository's issue events feed (`repos/o/r/issues/events`, one page, newest first, as GitHub answers it) and its open
   // Dependabot alerts, both read from the fixture (`issueEvents`, `dependabotAlerts`) so a spec can grow them between passes of a
   // background listener. `issueEventsError` and `dependabotError` fail the call as real gh does (no access, alerts disabled).
-  // Real GitHub rejects the alerts' `page` parameter with HTTP 400 (cursor pagination); this stand-in still pages by it, as the
-  // service asks, until orbyn-dev/orbyn-engineering#2657 is fixed.
+  // The alerts answer as real GitHub does: cursor pages (`after`), each with a `Link: <...>; rel="next"` header when more follow
+  // (printed by `gh api -i`, which the service asks for), and the `page` parameter rejected with HTTP 400.
   if (namedRoute === "issues/events" && method === "GET") {
     if (state.issueEventsError) fail(state.issueEventsError);
     return out(state.issueEvents ?? []);
   }
   if (namedRoute === "dependabot/alerts" && method === "GET") {
     if (state.dependabotError) fail(state.dependabotError);
+    // Real GitHub refuses the page parameter on this feed; gh prints the headers and the message, and exits non-zero.
+    if (field("page") !== undefined) {
+      process.stdout.write('HTTP/2.0 400 Bad Request\r\nContent-Type: application/json\r\n\r\n{"message":"Pagination using the `page` parameter is not supported.","status":"400"}\n');
+      return fail("gh: Pagination using the `page` parameter is not supported. (HTTP 400)");
+    }
     const size = Number(field("per_page") ?? 30);
-    const page = Number(field("page") ?? 1);
-    return out((state.dependabotAlerts ?? []).slice((page - 1) * size, page * size));
+    // The cursor is opaque to the service; this stand-in numbers its pages (`CUR=<offset>`, percent-encoded in the link as GitHub does).
+    const cursor = field("after");
+    const start = cursor === undefined ? 0 : Number(/^CUR=(\d+)$/.exec(cursor)?.[1] ?? Number.NaN);
+    if (!Number.isFinite(start)) {
+      process.stdout.write('HTTP/2.0 400 Bad Request\r\nContent-Type: application/json\r\n\r\n{"message":"Invalid cursor","status":"400"}\n');
+      return fail("gh: Invalid cursor (HTTP 400)");
+    }
+    const all = state.dependabotAlerts ?? [];
+    const page = all.slice(start, start + size);
+    const end = start + page.length;
+    if (!args.includes("-i")) return out(page);
+    const link = end < all.length ? `Link: <https://api.github.com/repositories/1/dependabot/alerts?per_page=${size}&state=open&after=CUR%3D${end}>; rel="next"\r\n` : "";
+    return process.stdout.write(`HTTP/2.0 200 OK\r\nContent-Type: application/json\r\n${link}\r\n${JSON.stringify(page)}\n`);
   }
   // A create: one REST POST of the person's text as a JSON body. The new issue is stored as `gh issue view` reads it back and
   // answered with the REST shape the service parses.

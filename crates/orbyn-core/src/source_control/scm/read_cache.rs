@@ -254,13 +254,49 @@ impl Core {
         }
     }
 
+    /// The project a pull request read is about: a trusted project whose folder is the repository the call
+    /// named (`in_repo`), else the project's own folder, its primary repository. A repository id that is not
+    /// one of this project's is `NotFound`, and an untrusted one is refused, as for a thread's repository.
+    pub(crate) fn repo_project(&self, project_id: &str) -> Result<Project> {
+        let mut project = self.trusted_project(project_id)?;
+        let Some(repo_id) = crate::repos::asked_repo() else {
+            return Ok(project);
+        };
+        if repo_id == project.id {
+            return Ok(project);
+        }
+        if !self.config.multi_repo {
+            return Err(CoreError::NotFound("repository".into()));
+        }
+        let record = self
+            .store
+            .repo(&project.id, &repo_id)?
+            .ok_or_else(|| CoreError::NotFound("repository".into()))?;
+        if !record.trusted {
+            return Err(CoreError::RepoUntrusted(
+                "Trust this repository before reading its pull requests.".into(),
+            ));
+        }
+        if !record.is_git {
+            return Err(CoreError::NotFound("repository".into()));
+        }
+        project.path = record.path;
+        Ok(project)
+    }
+
+    /// Whether the call named a repository other than the project's own. The viewed-file marks a project keeps per
+    /// pull request number belong to the primary repository only.
+    pub(crate) fn asks_second_repo(&self, project_id: &str) -> bool {
+        crate::repos::asked_repo().is_some_and(|repo| repo != project_id)
+    }
+
     pub(super) async fn cached_detail(
         &self,
         project_id: &str,
         number: u64,
         refresh: bool,
     ) -> Result<PullRequestDetail> {
-        let project = self.trusted_project(project_id)?;
+        let project = self.repo_project(project_id)?;
         let disabled = self.disabled_source_control_hosts()?;
         read_pull(
             &self.scm_reads.detail,
@@ -281,7 +317,7 @@ impl Core {
         number: u64,
         refresh: bool,
     ) -> Result<Vec<PullCheck>> {
-        let project = self.trusted_project(project_id)?;
+        let project = self.repo_project(project_id)?;
         let disabled = self.disabled_source_control_hosts()?;
         read_pull(
             &self.scm_reads.checks,
@@ -302,7 +338,7 @@ impl Core {
         number: u64,
         refresh: bool,
     ) -> Result<PullConversation> {
-        let project = self.trusted_project(project_id)?;
+        let project = self.repo_project(project_id)?;
         let disabled = self.disabled_source_control_hosts()?;
         read_pull(
             &self.scm_reads.conversation,
@@ -323,7 +359,7 @@ impl Core {
         number: u64,
         refresh: bool,
     ) -> Result<Vec<PullTimelineEvent>> {
-        let project = self.trusted_project(project_id)?;
+        let project = self.repo_project(project_id)?;
         let disabled = self.disabled_source_control_hosts()?;
         read_pull(
             &self.scm_reads.timeline,
@@ -348,7 +384,7 @@ impl Core {
         number: u64,
         refresh: bool,
     ) -> Result<Vec<PullFile>> {
-        let project = self.trusted_project(project_id)?;
+        let project = self.repo_project(project_id)?;
         let disabled = self.disabled_source_control_hosts()?;
         let mut read = read_pull(
             &self.scm_reads.files,
@@ -359,7 +395,14 @@ impl Core {
             move |forge, cwd| async move { read_pull_files(forge, cwd, number).await },
         )
         .await?;
-        let kept = self.store.viewed_files(project_id, number)?;
+        // The marks this service keeps are by project and number, so they belong to its primary repository only;
+        // another repository's files show GitHub's own state, and a forge with none shows none.
+        let second = self.asks_second_repo(project_id);
+        let kept = if second {
+            Default::default()
+        } else {
+            self.store.viewed_files(project_id, number)?
+        };
         let mut reported = Vec::new();
         let PullFilesRead { files, viewed } = &mut read;
         for file in files {
@@ -380,7 +423,7 @@ impl Core {
                 }
             }
         }
-        if !reported.is_empty() {
+        if !reported.is_empty() && !second {
             self.store
                 .set_files_viewed(project_id, number, &reported, false)?;
         }
@@ -389,7 +432,7 @@ impl Core {
 
     /// The pull request's node id from a kept files read, for a mark mutation that needs it.
     pub(super) fn kept_pull_id(&self, project_id: &str, number: u64) -> Option<String> {
-        let project = self.store.project(project_id).ok()?;
+        let project = self.repo_project(project_id).ok()?;
         match self
             .scm_reads
             .files
@@ -410,7 +453,7 @@ impl Core {
         path: &str,
         viewed: bool,
     ) {
-        let Ok(project) = self.store.project(project_id) else {
+        let Ok(project) = self.repo_project(project_id) else {
             return;
         };
         let key = pull_key(&project, number);
@@ -430,7 +473,7 @@ impl Core {
         number: u64,
         refresh: bool,
     ) -> Result<Vec<PullRevision>> {
-        let project = self.trusted_project(project_id)?;
+        let project = self.repo_project(project_id)?;
         let disabled = self.disabled_source_control_hosts()?;
         read_pull(
             &self.scm_reads.revisions,
@@ -451,7 +494,7 @@ impl Core {
         number: u64,
         refresh: bool,
     ) -> Result<PullStack> {
-        let project = self.trusted_project(project_id)?;
+        let project = self.repo_project(project_id)?;
         let disabled = self.disabled_source_control_hosts()?;
         read_pull(
             &self.scm_reads.stack,
@@ -478,7 +521,7 @@ impl Core {
         labels: bool,
         refresh: bool,
     ) -> Result<Vec<PullCandidate>> {
-        let project = self.trusted_project(project_id)?;
+        let project = self.repo_project(project_id)?;
         let cache = if labels {
             &self.scm_reads.labels
         } else {

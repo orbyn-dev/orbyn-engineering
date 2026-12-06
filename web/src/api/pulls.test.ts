@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { pullsApi } from "./pulls";
+import { pullsApi, pullsIn } from "./pulls";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -13,6 +13,19 @@ describe("pullsApi.details", () => {
     expect(url).toContain("/api/pulls/details");
     expect(init.method).toBe("POST");
     expect(JSON.parse(init.body as string)).toEqual(body);
+  });
+});
+
+describe("pullsIn(...).details", () => {
+  it("names the repository on each entry, and sends exactly what it did for the project's own", async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ details: [], paused: [] }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const body = { pulls: [{ project_id: "p", number: 3, updated_at: "t" }], fresh: false };
+    await pullsIn("r2").details(body);
+    await pullsIn().details(body);
+    const sent = (fetchMock.mock.calls as unknown as [string, RequestInit][]).map(([, init]) => JSON.parse(init.body as string));
+    expect(sent[0].pulls).toEqual([{ project_id: "p", repo_id: "r2", number: 3, updated_at: "t" }]);
+    expect(sent[1].pulls).toEqual([{ project_id: "p", number: 3, updated_at: "t" }]);
   });
 });
 
@@ -34,6 +47,44 @@ describe("a refresh the person pressed", () => {
     expect(plain).not.toContain("refresh");
     expect(detail).toContain("/pulls/3?refresh=1");
     expect(forges).toContain("/api/forges?rescan=true");
+  });
+});
+
+describe("a pull request of a project's other repository", () => {
+  const urls = () => {
+    const fetchMock = vi.fn(async () => new Response("{}", { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    return () => (fetchMock.mock.calls as unknown as [string][]).map(([url]) => url);
+  };
+
+  it("names the repository on every read and write of the pull request, and sends nothing for the project's own", async () => {
+    const seen = urls();
+    await pullsApi.detail("p", 7, undefined, undefined, false, "r2");
+    await pullsApi.detail("p", 7, undefined, undefined, true, "r2");
+    await pullsApi.checks("p", 7, undefined, "r2");
+    await pullsApi.files("p", 7, undefined, "r2");
+    await pullsApi.breakdown("p", 7, undefined, "r2");
+    await pullsApi.linkedThreads("p", 7, undefined, "r2");
+    await pullsApi.conversation("p", 7, undefined, "r 2");
+    await pullsApi.merge("p", 7, { method: "merge", auto: false, delete_branch: false, strip_credits: false }, "r2");
+    await pullsApi.projectPulls("p", "", undefined, "r2");
+    await pullsApi.detail("p", 7);
+    await pullsApi.detail("p", 7, undefined, undefined, true);
+    await pullsApi.checks("p", 7);
+    expect(seen().map((url) => url.replace(/^.*\/api/, "/api"))).toEqual([
+      "/api/projects/p/pulls/7?repo_id=r2",
+      "/api/projects/p/pulls/7?refresh=1&repo_id=r2",
+      "/api/projects/p/pulls/7/checks?repo_id=r2",
+      "/api/projects/p/pulls/7/files?repo_id=r2",
+      "/api/projects/p/pulls/7/breakdown?repo_id=r2",
+      "/api/projects/p/pulls/7/linked-threads?repo_id=r2",
+      "/api/projects/p/pulls/7/comments?repo_id=r%202",
+      "/api/projects/p/pulls/7/merge?repo_id=r2",
+      "/api/projects/p/pulls?state=open&q=&repo_id=r2",
+      "/api/projects/p/pulls/7",
+      "/api/projects/p/pulls/7?refresh=1",
+      "/api/projects/p/pulls/7/checks",
+    ]);
   });
 });
 

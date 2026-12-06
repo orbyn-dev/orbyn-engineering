@@ -161,7 +161,7 @@ describe("kc8-resumed-inbox-narrow", () => {
     const list = await screen.findByRole("list", { name: "Needs you" });
     const item = within(list).getAllByRole("listitem")[0]!;
     expect(item).toHaveTextContent("Stopped: its worker stopped twice");
-    expect(item).toHaveTextContent("Task 7a3e91c");
+    expect(item).toHaveTextContent("Migrate the session store");
     expect(item).toHaveTextContent("The worker’s engine stopped with an error. It had already resumed once, so it did not resume again.");
     expect(item).toHaveTextContent("Dismiss hides this stop on this device.");
     expect(within(item).getByRole("button", { name: "Dismiss: Stopped: its worker stopped twice" })).toBeEnabled();
@@ -177,7 +177,7 @@ describe("kc8-resumed-inbox-narrow", () => {
       expect(item.querySelector(".ny-rk")).toBeNull();
       expect(item.querySelector(".ny-k")).toHaveTextContent("Stopped");
       expect(item.querySelector(".ny-t")).toHaveTextContent("Stopped: its worker stopped twice");
-      expect(item.querySelector(".ny-e")).toHaveTextContent("Task 7a3e91c");
+      expect(item.querySelector(".ny-e")).toHaveTextContent("Migrate the session store");
     } else {
       expect(list).toHaveClass("ny-list");
       expect(item).toHaveClass("ny-item");

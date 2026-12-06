@@ -10,6 +10,7 @@ import { useUi } from "../../../product/state/ui";
 import { setRunLinkClient } from "../../crew";
 import { resetMergeOptions } from "../model/mergeOptions";
 import { PullDetail } from "./PullDetail";
+import { PullRepoScope } from "./pullRepo";
 
 const pull = (over: Record<string, unknown> = {}): PullRequestDetail["pull"] =>
   ({
@@ -835,5 +836,33 @@ describe("the Run tab", () => {
     useConnection.setState({ crewPreview: true });
     await show(detail());
     expect(screen.queryByText("Crew run")).toBeNull();
+  });
+});
+
+describe("one pull request of the project's second repository", () => {
+  const open = async () => {
+    vi.mocked(pullsApi.detail).mockImplementation(() => Promise.resolve(detail()));
+    render(
+      <PullRepoScope repoId="r2">
+        <PullDetail layout="page" projectId="p" number={142} />
+      </PullRepoScope>,
+    );
+    await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+    await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+  };
+
+  it("reads its detail, files, checks, breakdown and linked threads from that repository", async () => {
+    await open();
+    expect(vi.mocked(pullsApi.detail).mock.calls[0]?.[5]).toBe("r2");
+    expect(vi.mocked(pullsApi.files).mock.calls[0]?.[3]).toBe("r2");
+    expect(vi.mocked(pullsApi.checks).mock.calls[0]?.[3]).toBe("r2");
+    expect(vi.mocked(pullsApi.breakdown).mock.calls[0]?.[3]).toBe("r2");
+    expect(vi.mocked(pullsApi.linkedThreads).mock.calls[0]?.[3]).toBe("r2");
+  });
+
+  it("asks the batched details for that repository, not the project's own", async () => {
+    await open();
+    const [body] = vi.mocked(pullsApi.details).mock.calls[0]!;
+    expect(body.pulls).toEqual([expect.objectContaining({ project_id: "p", repo_id: "r2", number: 142 })]);
   });
 });

@@ -30,13 +30,14 @@ pub const INVALID_RULE: &str = "crew.json invalid";
 pub const UNREADABLE_RULE: &str = "default branch unreadable";
 
 /// Keys other slices read. Anything else is reported and ignored.
-const KNOWN_KEYS: [&str; 6] = [
+const KNOWN_KEYS: [&str; 7] = [
     "required",
     "lanes",
     "checks",
     "allowed_hosts",
     "classes",
     "bus",
+    "licences",
 ];
 
 /// One rule: which paths, which engines may take them and why.

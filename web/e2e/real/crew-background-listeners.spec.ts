@@ -21,8 +21,8 @@ import { startProject, type Service } from "./service";
  *
  * What is not observed, and is said so: a run that really starts (that needs a macOS worker); a real tracker. The feed shapes
  * below are copied from the private scratch repository kinqsradio/orbyn-m27-listener-test (read with the real `gh`, never by
- * this spec: the box has no `gh`). The real Dependabot alerts feed there rejects the `page` parameter the service sends
- * (HTTP 400): orbyn-dev/orbyn-engineering#2657, so the stand-in's paging answer is what the service is shown here.
+ * this spec: the box has no `gh`). The stand-in's alerts route answers as real GitHub does: cursor pages with a `Link: rel="next"`
+ * header (read with `gh api -i`) and HTTP 400 for the `page` parameter, which the service no longer sends (#2687).
  */
 
 const PASS_MS = 60_000;
@@ -72,6 +72,18 @@ async function refusals(): Promise<Record<string, { listener: string; reason: st
   return by;
 }
 
+/**
+ * Waits until the refusal audit holds exactly `want` rows per crew. A firing's start (engine probes, git) takes the service a moment
+ * per crew, a fixed second or two on an idle machine and seconds on a loaded one, and the crews fire one after another in a pass, so
+ * a read a fixed time after the pass's last `gh` call can see only the first crew's row. Rows are written by the pass itself, so a
+ * count that stays under `want` for 30 seconds is a real miss and fails with what it saw.
+ */
+async function refusalsReach(want: Record<string, number>): Promise<Record<string, { listener: string; reason: string }[]>> {
+  const counts = async () => Object.fromEntries(Object.entries(await refusals()).map(([crew, rows]) => [crew, rows.length]));
+  await expect.poll(counts, { timeout: 30_000, intervals: [500, 1000] }).toEqual(want);
+  return refusals();
+}
+
 async function makeCrew(name: string, trigger: Record<string, unknown>): Promise<BackgroundCrew> {
   const crew = await service.api<BackgroundCrew>("POST", "/api/crew/background/create", {
     project_id: projectId,
@@ -118,7 +130,7 @@ test("issue-label and dependency-update crews baseline, claim, start once per pa
     dependabotAlerts: [alert(1, "npm"), alert(2, "rust"), alert(3, "npm"), alert(4, "rust")],
   });
   await afterPass(2);
-  let rows = await refusals();
+  let rows = await refusalsReach({ [labelCrew.id]: 1, [allDeps.id]: 1, [npmDeps.id]: 1 });
   // Host confinement refuses the worker start; the audit row carries the fixed word `not_allowed`, never the refusal's own text, and no run is kept.
   expect(Object.values(rows).flat().every((row) => row.reason === "not_allowed")).toBe(true);
   expect(await runs()).toEqual([0, 0, 0]);
@@ -132,7 +144,7 @@ test("issue-label and dependency-update crews baseline, claim, start once per pa
   // Pass 3: nothing new in the feeds. The event and alert the crews did not reach yet fire (one per crew); what was claimed in pass 2
   // does not fire again (first write wins, nothing is retried); the npm-only crew has nothing left in its ecosystem.
   await afterPass(3);
-  rows = await refusals();
+  rows = await refusalsReach({ [labelCrew.id]: 2, [allDeps.id]: 2, [npmDeps.id]: 1 });
   expect(rows[labelCrew.id]).toHaveLength(2);
   expect(rows[allDeps.id]).toHaveLength(2);
   expect(rows[npmDeps.id]).toHaveLength(1);
