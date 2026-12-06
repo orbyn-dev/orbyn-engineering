@@ -149,6 +149,34 @@ describe("the artifacts view", () => {
     expect(container).toHaveTextContent(HOSTILE);
   });
 
+  it("hides check text while open and displays scrubbed command and proves once closed, escaping hostile text", async () => {
+    const leaked = taskArtifacts({
+      finished: false,
+      checks: [
+        { id: "check-1", kind: "test", task: "task-redirect", outcome: "pass", exit_code: 0, duration_ms: 4000, commit: "a41c9e2c0ffee0123456789abcdef0123456789a", label: "pnpm test hidden", proves: "Hidden proves line.", artifacts: [] },
+      ],
+    });
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(answer(leaked))));
+    const open = render(<TaskArtifacts id="task-redirect" onBack={() => undefined} />);
+    await screen.findByText("Check 1 of 1");
+    expect(open.container).not.toHaveTextContent("pnpm test hidden");
+    expect(open.container).not.toHaveTextContent("Hidden proves line.");
+    open.unmount();
+
+    const closed = taskArtifacts({
+      finished: true,
+      checks: [
+        { id: "check-1", kind: "test", task: "task-redirect", outcome: "pass", exit_code: 0, duration_ms: 4000, commit: "a41c9e2c0ffee0123456789abcdef0123456789a", label: HOSTILE, proves: "The auth redirect rejects external hosts.", artifacts: [] },
+      ],
+    });
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(answer(closed))));
+    const done = render(<TaskArtifacts id="task-redirect" onBack={() => undefined} />);
+    await screen.findByText("The auth redirect rejects external hosts.");
+    expect(done.container.querySelector("img, script")).toBeNull();
+    expect(done.container.innerHTML).not.toContain("<img src=x");
+    expect(done.container).toHaveTextContent(HOSTILE);
+  });
+
   it("goes back to the task", async () => {
     vi.stubGlobal("fetch", vi.fn(read));
     const onBack = vi.fn();
