@@ -192,15 +192,15 @@ impl Store {
             });
         }
 
-        let (evidence_by_id, evidence_by_task) = load_evidence_for_tasks(&conn, &task_ids)?;
+        let evidence = load_evidence_for_tasks(&conn, &task_ids)?;
 
         let mut items = Vec::with_capacity(parsed_gates.len() + parsed_errors.len());
 
         for gate in parsed_gates {
-            let Some(outcome) = resolve_gate_outcome(&gate.gate, &evidence_by_id) else {
+            let Some(outcome) = resolve_gate_outcome(&gate.gate, &evidence.by_id) else {
                 continue;
             };
-            let (exit_code, log) = resolve_gate_evidence(&gate.gate, outcome, &evidence_by_id);
+            let (exit_code, log) = resolve_gate_evidence(&gate.gate, outcome, &evidence.by_id);
             let id = gate.gate.id.as_str().to_owned();
             items.push(SortableEntry {
                 order: (gate.created_at_unix, 1, gate.rowid),
@@ -222,7 +222,7 @@ impl Store {
 
         for err_task in parsed_errors {
             let (ev_unix, exit_code, log) =
-                resolve_error_evidence(&err_task.task_id, &evidence_by_task);
+                resolve_error_evidence(&err_task.task_id, &evidence.by_task);
             let Some(created_at_unix) = ev_unix.or(err_task.fallback_unix) else {
                 continue;
             };
@@ -247,7 +247,7 @@ impl Store {
             });
         }
 
-        items.sort_by(|a, b| b.order.cmp(&a.order));
+        items.sort_by_key(|a| std::cmp::Reverse(a.order));
 
         let mut passed = 0u32;
         let mut blocked = 0u32;
@@ -407,14 +407,19 @@ fn load_error_task_rows(conn: &Connection) -> Result<Vec<RawErrorTaskRow>> {
     Ok(rows)
 }
 
+struct EvidenceIndex {
+    by_id: HashMap<String, Evidence>,
+    by_task: HashMap<String, Vec<Evidence>>,
+}
+
 fn load_evidence_for_tasks(
     conn: &Connection,
     task_ids: &BTreeSet<String>,
-) -> Result<(HashMap<String, Evidence>, HashMap<String, Vec<Evidence>>)> {
+) -> Result<EvidenceIndex> {
     let mut by_id = HashMap::new();
     let mut by_task: HashMap<String, Vec<Evidence>> = HashMap::new();
     if task_ids.is_empty() {
-        return Ok((by_id, by_task));
+        return Ok(EvidenceIndex { by_id, by_task });
     }
     let ids: Vec<&String> = task_ids.iter().collect();
     for chunk in ids.chunks(EVIDENCE_CHUNK) {
@@ -433,7 +438,7 @@ fn load_evidence_for_tasks(
             by_task.entry(task_id).or_default().push(evidence);
         }
     }
-    Ok((by_id, by_task))
+    Ok(EvidenceIndex { by_id, by_task })
 }
 
 fn read_gate(text: &str) -> Result<Gate> {
