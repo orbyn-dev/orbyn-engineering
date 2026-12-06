@@ -137,6 +137,7 @@ export type PullDetailsResponse = Wired<PullDetailsResponseWire>;
 export type PullList = Wired<PullListWire>;
 export type PullListEntry = Wired<PullListEntryWire>;
 export type PullCheck = Wired<PullCheckWire>;
+export type { PullCheckLog } from "../generated/PullCheckLog";
 export type PullConversation = Wired<PullConversationWire>;
 export type PullFile = Wired<PullFileWire>;
 export type PullComment = Wired<PullCommentWire>;

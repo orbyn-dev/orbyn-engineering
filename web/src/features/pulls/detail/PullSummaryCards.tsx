@@ -1,11 +1,13 @@
 import { Check, CircleDashed, ExternalLink, Pencil, Plus, X } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { PullCheck, PullRequest, PullRequestDetail } from "../../../api/types";
 import { topics } from "../../../lib/dataRefresh";
 import { pullChanged } from "../model/pullTopics";
 import { toFailure, useAsync } from "../../../lib/useAsync";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
+import { copyText } from "../../../product/ui/copyText";
+import { Loading } from "../../../product/ui/states";
 import { Button, IconButton, Pill } from "../../../ui/controls";
 import { ConfirmDialog } from "../../../ui/Dialog";
 import { Menu, type MenuItem } from "../../../ui/Menu";
@@ -44,7 +46,55 @@ export function Checks({ projectId, number, pull }: { projectId: string; number:
   const [rerunning, setRerunning] = useState<string | null>(null);
   const [confirmRerun, setConfirmRerun] = useState<PullCheck | null>(null);
   const [fixing, setFixing] = useState<string | null>(null);
+  const [openCheck, setOpenCheck] = useState<string | null>(null);
+  const [logState, setLogState] = useState<
+    | { key: string; status: "loading" }
+    | { key: string; status: "ready"; log: string }
+    | { key: string; status: "error"; message: string }
+    | null
+  >(null);
+  const logAbortRef = useRef<AbortController | null>(null);
+  const logSeqRef = useRef(0);
+  useEffect(() => {
+    logAbortRef.current?.abort();
+    logAbortRef.current = null;
+    logSeqRef.current += 1;
+    setOpenCheck(null);
+    setLogState(null);
+  }, [projectId, number, repoId]);
+  useEffect(() => () => logAbortRef.current?.abort(), []);
   if (checks.status !== "ready" || checks.data.length === 0) return null;
+  const checkKey = (check: PullCheck) => `${check.workflow ?? ""}:${check.name}`;
+  const loadLog = async (check: PullCheck, key: string) => {
+    logAbortRef.current?.abort();
+    const controller = new AbortController();
+    logAbortRef.current = controller;
+    const seq = ++logSeqRef.current;
+    setOpenCheck(key);
+    setLogState({ key, status: "loading" });
+    try {
+      const result = await api.checkLog(projectId, number, check.name, controller.signal);
+      if (controller.signal.aborted || logSeqRef.current !== seq) return;
+      setLogState({ key, status: "ready", log: result.log });
+    } catch (failure) {
+      if (controller.signal.aborted || logSeqRef.current !== seq) return;
+      setLogState({ key, status: "error", message: toFailure(failure).message });
+    }
+  };
+  const toggleLog = (check: PullCheck, key: string) => {
+    if (openCheck === key) {
+      logAbortRef.current?.abort();
+      logAbortRef.current = null;
+      logSeqRef.current += 1;
+      setOpenCheck(null);
+      setLogState(null);
+      return;
+    }
+    void loadLog(check, key);
+  };
+  const openLogCheck = openCheck
+    ? checks.data.find((check) => checkKey(check) === openCheck && check.state === "fail" && actionRunId(check) !== null) ?? null
+    : null;
   const withoutForgeToken = forges.status === "ready" && !forges.data.some((one) => one.signed_in);
   const approve = (run: number) => {
     api.approveWorkflow(projectId, run).then(
@@ -80,10 +130,12 @@ export function Checks({ projectId, number, pull }: { projectId: string; number:
       <h3>Checks</h3>
       <ul className="pull-checks">
         {checks.data.map((check) => {
+          const key = checkKey(check);
           const run = waitingRun(check);
           const canRerun = check.state === "fail" && actionRunId(check) !== null;
+          const isLogOpen = openCheck === key;
           return (
-            <li key={`${check.workflow ?? ""}:${check.name}`}>
+            <li key={key}>
               {checkIcon(check)}
               <span>{check.name}</span>
               {check.description ? <small className="muted">{check.description}</small> : null}
@@ -95,6 +147,11 @@ export function Checks({ projectId, number, pull }: { projectId: string; number:
               {run !== null ? (
                 <Button small onClick={() => approve(run)}>
                   Approve workflow
+                </Button>
+              ) : null}
+              {canRerun ? (
+                <Button small aria-expanded={isLogOpen} onClick={() => toggleLog(check, key)}>
+                  {isLogOpen ? "Hide log" : "View log"}
                 </Button>
               ) : null}
               {canRerun ? (
@@ -116,6 +173,33 @@ export function Checks({ projectId, number, pull }: { projectId: string; number:
           );
         })}
       </ul>
+      {openLogCheck && logState && logState.key === openCheck ? (
+        <div className="pull-check-pane">
+          <div className="pull-check-pane-head">
+            <span className="pull-check-pane-title">{openLogCheck.name}</span>
+            <span className="tone-danger">Failed</span>
+            {logState.status === "ready" ? (
+              <Button small onClick={() => void copyText(logState.log, "Log copied")}>
+                Copy log
+              </Button>
+            ) : null}
+          </div>
+          {logState.status === "loading" ? (
+            <Loading label={`Loading ${openLogCheck.name} log`} rows={2} />
+          ) : logState.status === "error" ? (
+            <div className="pull-check-pane-error" role="alert">
+              <span>{logState.message}</span>
+              <Button small onClick={() => void loadLog(openLogCheck, openCheck!)}>
+                Try again
+              </Button>
+            </div>
+          ) : (
+            <pre className="pull-check-log" tabIndex={0} aria-label={`${openLogCheck.name} log`}>
+              {logState.log || "No failed log output."}
+            </pre>
+          )}
+        </div>
+      ) : null}
       {confirmRerun ? (
         <ConfirmDialog
           title={`Re-run ${confirmRerun.name}?`}

@@ -68,6 +68,7 @@ case "$1 $2" in
   "pr view") [ "$3" = 99999 ] && { echo "GraphQL: Could not resolve to a PullRequest with the number of 99999. (repository.pullRequest)" >&2; exit 1; }
     pull 12 "$(case "$PWD" in *second-repo*) echo Second;; *) echo T;; esac)" feature main ',"body":"Details","comments":[{"body":"hi"}],"reviews":[],"mergeable":"MERGEABLE","headRefOid":"abc","baseRefOid":"def","additions":3,"reviewRequests":[{"login":"sam"}]' ;;
   "pr checks") echo '[{"name":"ci","state":"SUCCESS","link":"x","bucket":"pass"},{"name":"lint","state":"FAILURE","link":"y","bucket":"fail"},{"name":"e2e","state":"FAILURE","link":"https://github.com/o/r/actions/runs/555","bucket":"fail"}]'; exit 1 ;;
+  "run view") echo "step failed: assertion error" ;;
   "run rerun") ;;
   "pr list") case "$*" in
       *--head*) echo "[$(pull 12 T feature main)]" ;;
@@ -1251,6 +1252,55 @@ async fn rerun_pull_check_runs_failed_jobs_and_rejects_checks_without_a_run() {
     assert_eq!(code, 400, "{body}");
     let (code, body) = f.service.send(&rerun, json!({ "check": "missing" })).await;
     assert_eq!(code, 400, "{body}");
+}
+
+#[tokio::test]
+async fn pull_check_log_reads_failed_run_log_and_validates_check_name() {
+    let f = fixture().await;
+    f.hosted();
+    let project = f.project().await;
+    let base = format!("/api/projects/{project}/pulls/12/checks/log");
+
+    for bad_url in [
+        base.clone(),
+        format!("{base}?check="),
+        format!("{base}?check=%20%20"),
+    ] {
+        let response = f.service.get(&bad_url).send().await.unwrap();
+        let status = response.status().as_u16();
+        let body: Value = response.json().await.unwrap();
+        assert_eq!(status, 400, "{bad_url}: {body}");
+        assert_eq!(body["code"], "invalid_input", "{bad_url}: {body}");
+    }
+
+    let response = f
+        .service
+        .get(&format!("{base}?check=e2e"))
+        .send()
+        .await
+        .unwrap();
+    let status = response.status().as_u16();
+    let body: Value = response.json().await.unwrap();
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["check"], "e2e");
+    assert_eq!(body["log"], "step failed: assertion error\n");
+    let calls = std::fs::read_to_string(&f.gh_log).unwrap();
+    assert!(
+        calls
+            .lines()
+            .any(|line| line == "run view 555 --log-failed"),
+        "expected gh run view 555 --log-failed in {calls}"
+    );
+
+    for invalid_check in ["lint", "missing"] {
+        let response = f
+            .service
+            .get(&format!("{base}?check={invalid_check}"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status().as_u16(), 400, "{invalid_check}");
+    }
 }
 
 #[path = "scm/forges.rs"]

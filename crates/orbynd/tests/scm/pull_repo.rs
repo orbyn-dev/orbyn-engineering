@@ -386,6 +386,14 @@ async fn explorer_and_rerun_routes_scope_to_second_repo_when_repo_id_is_set() {
         )
         .await;
     assert_eq!(code, 202, "{body}");
+
+    let (code, log_body) = get(
+        &f,
+        &format!("/api/projects/{project}/pulls/12/checks/log?check=e2e&repo_id={second}"),
+    )
+    .await;
+    assert_eq!(code, 200, "{log_body}");
+    assert_eq!(log_body["check"], "e2e");
 }
 
 #[tokio::test]

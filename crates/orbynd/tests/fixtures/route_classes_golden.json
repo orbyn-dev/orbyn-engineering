@@ -185,6 +185,7 @@
     ["GET","/api/projects/{id}/pulls/{number}","local"],
     ["GET","/api/projects/{id}/pulls/{number}/breakdown","local"],
     ["GET","/api/projects/{id}/pulls/{number}/checks","local"],
+    ["GET","/api/projects/{id}/pulls/{number}/checks/log","local"],
     ["GET","/api/projects/{id}/pulls/{number}/comments","local"],
     ["GET","/api/projects/{id}/pulls/{number}/files","local"],
     ["GET","/api/projects/{id}/pulls/{number}/guide","local"],

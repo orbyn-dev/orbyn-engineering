@@ -7,6 +7,7 @@ import type { PullCheck, PullRequest, PullRequestDetail } from "../../../api/typ
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { Checks, Description, People } from "./PullSummaryCards";
+import { PullRepoScope } from "./pullRepo";
 
 const check = (over: Partial<PullCheck> = {}): PullCheck => ({
   name: "lint",
@@ -171,6 +172,90 @@ describe("the checks card", () => {
     await user.click(await screen.findByRole("button", { name: "Fix in a thread" }));
     expect(createThread).not.toHaveBeenCalled();
     expect(useUi.getState().toasts.map((toast) => toast.text)).toEqual(["Install an engine first."]);
+  });
+
+  it("loads a failing workflow check log on demand, copies it, handles errors and toggles closed", async () => {
+    vi.spyOn(pullsApi, "checks").mockResolvedValue([
+      check({ name: "lint", state: "pass" }),
+      check({ name: "e2e", state: "fail", url: "https://github.com/o/r/actions/runs/555" }),
+      check({ name: "external", state: "fail", url: "https://example.com/log" }),
+    ]);
+    let resolveLog: (value: { check: string; log: string }) => void = () => undefined;
+    const checkLog = vi
+      .spyOn(pullsApi, "checkLog")
+      .mockReturnValueOnce(new Promise((resolve) => { resolveLog = resolve; }))
+      .mockRejectedValueOnce(new ApiFailure("bad_gateway", "Could not read log.", 502))
+      .mockResolvedValueOnce({ check: "e2e", log: "" });
+
+    const user = userEvent.setup();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+
+    render(<Checks projectId="p" number={7} />);
+    const viewButtons = await screen.findAllByRole("button", { name: "View log" });
+    expect(viewButtons).toHaveLength(1);
+    expect(viewButtons[0]).toHaveAttribute("aria-expanded", "false");
+    expect(checkLog).not.toHaveBeenCalled();
+
+    await user.click(viewButtons[0]!);
+    expect(checkLog).toHaveBeenCalledWith("p", 7, "e2e", expect.any(AbortSignal));
+    const hideButton = screen.getByRole("button", { name: "Hide log" });
+    expect(hideButton).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("status")).toHaveTextContent("Loading e2e log");
+
+    await act(async () => resolveLog({ check: "e2e", log: "FAIL src/login.test.ts\nAssertionError" }));
+    const pre = await screen.findByLabelText("e2e log");
+    expect(pre).toHaveTextContent("FAIL src/login.test.ts");
+    expect(pre).toHaveAttribute("tabindex", "0");
+
+    await user.click(screen.getByRole("button", { name: "Copy log" }));
+    expect(writeText).toHaveBeenCalledWith("FAIL src/login.test.ts\nAssertionError");
+    await waitFor(() =>
+      expect(useUi.getState().toasts.map((toast) => toast.text)).toContain("Log copied"),
+    );
+
+    await user.click(hideButton);
+    expect(screen.queryByLabelText("e2e log")).toBeNull();
+    expect(screen.getByRole("button", { name: "View log" })).toHaveAttribute("aria-expanded", "false");
+
+    // Load failure shows the error and Try again; retrying with an empty log shows the fallback message.
+    await user.click(screen.getByRole("button", { name: "View log" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Could not read log.");
+    await user.click(within(alert).getByRole("button", { name: "Try again" }));
+    expect(await screen.findByLabelText("e2e log")).toHaveTextContent("No failed log output.");
+  });
+
+  it("ignores stale log responses when hiding or switching checks and preserves repo_id", async () => {
+    vi.spyOn(pullsApi, "checks").mockResolvedValue([
+      check({ name: "unit", state: "fail", url: "https://github.com/o/r/actions/runs/111" }),
+      check({ name: "e2e", state: "fail", url: "https://github.com/o/r/actions/runs/222" }),
+    ]);
+    let resolveUnit: (value: { check: string; log: string }) => void = () => undefined;
+    let resolveE2e: (value: { check: string; log: string }) => void = () => undefined;
+    const checkLog = vi
+      .spyOn(pullsApi, "checkLog")
+      .mockReturnValueOnce(new Promise((resolve) => { resolveUnit = resolve; }))
+      .mockReturnValueOnce(new Promise((resolve) => { resolveE2e = resolve; }));
+
+    const user = userEvent.setup();
+    render(
+      <PullRepoScope repoId="r2">
+        <Checks projectId="p" number={7} />
+      </PullRepoScope>,
+    );
+    const buttons = await screen.findAllByRole("button", { name: "View log" });
+    await user.click(buttons[0]!);
+    expect(checkLog).toHaveBeenNthCalledWith(1, "p", 7, "unit", expect.any(AbortSignal), "r2");
+
+    await user.click(buttons[1]!);
+    expect(checkLog).toHaveBeenNthCalledWith(2, "p", 7, "e2e", expect.any(AbortSignal), "r2");
+
+    await act(async () => resolveUnit({ check: "unit", log: "stale unit log" }));
+    expect(screen.queryByText("stale unit log")).toBeNull();
+
+    await act(async () => resolveE2e({ check: "e2e", log: "fresh e2e log" }));
+    expect(await screen.findByLabelText("e2e log")).toHaveTextContent("fresh e2e log");
   });
 });
 
