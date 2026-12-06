@@ -19,7 +19,7 @@ import { RunTab } from "../../crew";
 import { PullCode } from "./PullCode";
 import { PullConversation } from "./PullConversation";
 import { PullGuide } from "./PullGuide";
-import { repoPart, usePullRepo } from "./pullRepo";
+import { repoPart, usePullRepo, usePullRepoName, withRepoMergeHint } from "./pullRepo";
 import { pullsApi, pullsIn } from "../api";
 import { checkConnectionNow, useConnectionKind } from "../../../product/state/connection";
 import { forgeName, numberLabel } from "../../../product/pulls/labels";
@@ -37,7 +37,7 @@ import { approvalWords, baseChangeAllowed, bodyOpensWith, changesNeedYou, confli
 import { Checks, Description, People } from "./PullSummaryCards";
 import { Timeline, TimelineList, type TimelineRead, useTimelineEvents } from "./PullTimeline";
 import { Stack } from "./PullStack";
-import { PAGE_LABELS, pullDetailError, pullDetailLoading, PullPageHead, TAB_LABELS, TitleForm, pullMenuItems, type Tab } from "./PullDetailParts";
+import { BaseBranch, PAGE_LABELS, pullDetailError, pullDetailLoading, PullPageHead, TAB_LABELS, TitleForm, pullMenuItems, type Tab } from "./PullDetailParts";
 
 
 /** One pull request: Summary, Guide, Timeline and Code, with merge and review. */
@@ -73,6 +73,7 @@ export function PullDetail({
     { refreshOn: changed },
   );
   const forges = useAsync("pulls:forges", (signal) => pullsApi.forges(signal), { refreshOn: topics("forges") });
+  const repoName = usePullRepoName(projectId, repoId, page);
   const connection = useConnectionKind();
   const projects = useVisibleProjects();
   /** The review card is open, and what was sent once it was. */
@@ -121,10 +122,11 @@ export function PullDetail({
 
   const forge = forgeName(detail.data?.pull.url);
   const projectName = projects?.find((project) => project.id === projectId)?.name ?? "";
+  const subTitle = repoName ?? projectName;
   const signedOut = forges.status === "ready" && forges.data.some((one) => one.installed) && !forges.data.some((one) => one.signed_in);
   const forgeLabel = forge === "The host" ? (forges.data?.find((one) => one.signed_in || one.installed)?.name ?? "GitHub") : forge;
   const pageHead = (title: ReactNode, pill?: ReactNode) => (
-    <PullPageHead title={title} mark={runMark} sub={<>{`#${number}`} {"\u00b7"} {projectName}{pill}</>} />
+    <PullPageHead title={title} mark={runMark} sub={<>{`#${number}`} {"\u00b7"} {subTitle}{pill}</>} />
   );
   if (detail.status === "loading") return pullDetailLoading({ page, number, pageHead });
   if (detail.status === "error" && !detail.data) return pullDetailError({ page, number, pageHead, signedOut, forgeLabel, failure: detail.error, onRetry: () => {
@@ -179,27 +181,14 @@ export function PullDetail({
   const titleForm = <TitleForm editing={editing} setEditing={setEditing} update={update} />;
   // Plain text, as the frames draw it (pull-detail, pr-detail-cards). The field appears only after Change base branch,
   // which is offered only when the service says the base can be changed; it reports no such permission yet.
-  const baseBranch =
-    changingBase && open && baseChangeAllowed(current) ? (
-      <input
-        className="pull-base"
-        aria-label="Base branch"
-        defaultValue={pull.base}
-        key={pull.base}
-        autoFocus
-        onKeyDown={(event) => {
-          if (event.key === "Enter") event.currentTarget.blur();
-          if (event.key === "Escape") setChangingBase(false);
-        }}
-        onBlur={(event) => {
-          const base = event.target.value.trim();
-          setChangingBase(false);
-          if (base && base !== pull.base) void update({ base }, "Base branch changed");
-        }}
-      />
-    ) : (
-      pull.base
-    );
+  const baseBranch = (
+    <BaseBranch
+      editing={changingBase && open && baseChangeAllowed(current)}
+      base={pull.base}
+      onCancel={() => setChangingBase(false)}
+      onSave={(base) => void update({ base }, "Base branch changed")}
+    />
+  );
   const moreActions = (
     <IconButton
       label="More actions"
@@ -448,7 +437,7 @@ export function PullDetail({
         mark={runMark}
         sub={
           <>
-            {numberLabel(pull)} {"\u00b7"} {projectName}
+            {numberLabel(pull)} {"\u00b7"} {subTitle}
             <Pill tone={pillTone}>{statusWord}</Pill>
             {requested !== null ? <span className="pull-changes-label">Changes requested</span> : null}
           </>
@@ -535,6 +524,7 @@ export function PullDetail({
     return (
       <>
         <div className="pull-card pull-status">
+          {repoName ? <Row name="Repository">{repoName}</Row> : null}
           <Row name="Status">{statusWord}</Row>
           <Row name="Branch">
             <span className="pull-mono">
@@ -559,7 +549,10 @@ export function PullDetail({
             setDeleteAfter(on);
             rememberDeleteBranch(projectId, on);
           }}
-          gate={current.auto_merge ? { ...gate, hint: "Merges when checks pass" } : { ...gate, hint: askedHint }}
+          gate={withRepoMergeHint(
+            current.auto_merge ? { ...gate, hint: "Merges when checks pass" } : { ...gate, hint: askedHint },
+            repoName,
+          )}
           menu={mergeMenu}
           onMenu={setMergeMenu}
           onMerge={openMerge}
