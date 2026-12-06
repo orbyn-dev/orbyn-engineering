@@ -5,14 +5,17 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../../mock/api";
 import type { Project } from "../../../../api/types";
+import type { AutopilotBackgroundReviewItem } from "../../../../generated/AutopilotBackgroundReviewItem";
+import type { AutopilotPromotedArea } from "../../../../generated/AutopilotPromotedArea";
+import type { AutopilotReviewItem } from "../../../../generated/AutopilotReviewItem";
+import type { AutopilotReviewQueue } from "../../../../generated/AutopilotReviewQueue";
 import type { CapacityState } from "../../../../generated/CapacityState";
 import type { HeldStart } from "../../../../generated/HeldStart";
 import { useWorkspace } from "../../../../product/state/workspace";
 import { installMockFetch, setViewportWidth } from "../../../../test-support";
-import { RESUMED_DISMISSED_KEY } from "./capacityBannerModel";
 import { useRunFocus } from "../approvals/runFocus";
-import type { AutopilotBackgroundReviewItem } from "../../../../generated/AutopilotBackgroundReviewItem";
-import type { AutopilotReviewQueue } from "../../../../generated/AutopilotReviewQueue";
+import { RESUMED_DISMISSED_KEY } from "./capacityBannerModel";
+import { entryOf, formatWhen } from "./liveQueue";
 import { ReviewTab } from "./ReviewTab";
 
 let mock: MockApi;
@@ -343,6 +346,174 @@ describe("the capacity banners on the live Review tab", () => {
     expect(await screen.findByRole("list", { name: "Merges to review" })).toBeVisible();
     expect(screen.queryByText(/New low-priority starts/)).toBeNull();
     expect(writes()).toEqual([]);
+  });
+});
+
+function servePromoted(
+  promotedAreas: AutopilotPromotedArea[],
+  itemPromoted?: Record<string, string[]>,
+) {
+  const real = vi.mocked(fetch).getMockImplementation()!;
+  vi.mocked(fetch).mockImplementation(async (input, init) => {
+    const response = await real(input, init);
+    if (!String(input).includes("/api/crew/autopilot/review")) return response;
+    const body = (await response.json()) as AutopilotReviewQueue;
+    body.promoted_areas = promotedAreas;
+    if (itemPromoted) {
+      body.items = body.items.map((item) =>
+        itemPromoted[item.task_id] ? { ...item, promoted_areas: itemPromoted[item.task_id] } : item,
+      );
+    }
+    return new Response(JSON.stringify(body), { status: response.status });
+  });
+}
+
+describe("review-promoted on the live Review tab", () => {
+  it("renders plain-tone promoted banners with escapes: 0 and escapes: null, links to areas, has no Planned pill, and marks matching cards", async () => {
+    const promotedAt = 1_793_440_800;
+    const earlierAt = 1_793_354_400;
+    mock.reset("crew-review-queue");
+    servePromoted(
+      [
+        {
+          project_id: "p-app",
+          area: "web/app",
+          area_key: "web/app",
+          promoted_at: promotedAt,
+          record: { merges: 22, reverts: 0, escapes: 0, window_days: 30 },
+        },
+        {
+          project_id: "p-api",
+          area: "api/auth",
+          area_key: "api/auth",
+          promoted_at: earlierAt,
+          record: { merges: 1, reverts: 0, escapes: null, window_days: 30 },
+        },
+      ],
+      { "task-keys": ["web/app"] },
+    );
+
+    render(<ReviewTab />);
+
+    const webHeading = `web/app earned Full on ${formatWhen(promotedAt)}.`;
+    const webBanner = await bannerOf(webHeading);
+    expect(webBanner).toHaveClass("crew-bn", "crew-bn-plain");
+    expect(webBanner).toHaveAttribute("role", "status");
+    expect(webBanner).toHaveTextContent(
+      `${webHeading} 22 merges in 30 days with no revert and no escape. A High risk change in web/app now merges by itself and goes to the top of this queue.`,
+    );
+    expect(within(webBanner).queryByText("Planned")).toBeNull();
+    expect(within(webBanner).getByRole("link", { name: "Open the area" })).toHaveAttribute(
+      "href",
+      "#/settings/crew/areas?repo=p-app",
+    );
+
+    const apiHeading = `api/auth earned Full on ${formatWhen(earlierAt)}.`;
+    const apiBanner = await bannerOf(apiHeading);
+    expect(apiBanner).toHaveClass("crew-bn", "crew-bn-plain");
+    expect(apiBanner).toHaveTextContent(
+      `${apiHeading} 1 merge in 30 days with none reverted. A High risk change in api/auth now merges by itself and goes to the top of this queue.`,
+    );
+    expect(within(apiBanner).queryByText("Planned")).toBeNull();
+    expect(within(apiBanner).getByRole("link", { name: "Open the area" })).toHaveAttribute(
+      "href",
+      "#/settings/crew/areas?repo=p-api",
+    );
+
+    const list = await screen.findByRole("list", { name: "Merges to review" });
+    const [top, second] = within(list).getAllByRole("listitem") as [HTMLElement, HTMLElement];
+    expect(top.querySelector(".crew-mk")).toHaveTextContent("Promoted: web/app is on Full");
+    expect(second.querySelector(".crew-mk")).toBeNull();
+  });
+
+  it("renders accurate consecutive-clean-merges copy when window reverts or escapes are nonzero", async () => {
+    const promotedAt = 1_793_440_800;
+    mock.reset("crew-review-queue");
+    servePromoted([
+      {
+        project_id: "p-app",
+        area: "web/app",
+        area_key: "web/app",
+        promoted_at: promotedAt,
+        record: { merges: 11, reverts: 1, escapes: 0, window_days: 30 },
+      },
+    ]);
+
+    render(<ReviewTab />);
+
+    const heading = `web/app earned Full on ${formatWhen(promotedAt)}.`;
+    const banner = await bannerOf(heading);
+    expect(banner).toHaveClass("crew-bn", "crew-bn-plain");
+    expect(banner).toHaveTextContent(
+      `${heading} 10 consecutive clean merges (11 merges, 1 revert in 30 days). A High risk change in web/app now merges by itself and goes to the top of this queue.`,
+    );
+    expect(banner).not.toHaveTextContent("with no revert and no escape");
+    expect(banner).not.toHaveTextContent("with none reverted");
+  });
+
+  it("renders nothing when promoted_areas is empty", async () => {
+    mock.reset("crew-review-queue");
+    servePromoted([]);
+    const { container } = render(<ReviewTab />);
+    await screen.findByRole("list", { name: "Merges to review" });
+    expect(container.querySelectorAll(".crew-bn")).toHaveLength(0);
+    expect(container.querySelectorAll(".crew-mk")).toHaveLength(0);
+  });
+
+  it("keeps the promoted banner visible when the merge queue is empty", async () => {
+    const promotedAt = 1_793_440_800;
+    mock.reset("crew-empty");
+    servePromoted([
+      {
+        project_id: "p-app",
+        area: "web/app",
+        area_key: "web/app",
+        promoted_at: promotedAt,
+        record: { merges: 10, reverts: 0, escapes: 0, window_days: 30 },
+      },
+    ]);
+    render(<ReviewTab />);
+    expect(await screen.findByText("Nothing to review")).toBeVisible();
+    const banner = await bannerOf(`web/app earned Full on ${formatWhen(promotedAt)}.`);
+    expect(banner).toBeVisible();
+    expect(within(banner).getByRole("link", { name: "Open the area" })).toHaveAttribute(
+      "href",
+      "#/settings/crew/areas?repo=p-app",
+    );
+  });
+
+  it("formats entryOf markers for one area, multiple areas, and respects lowered area_modes precedence", () => {
+    const base: AutopilotReviewItem = {
+      task_id: "task-1",
+      risk: "high",
+      reasons: [],
+      merge_commit: "9be4410c0ffee0123456789abcdef0123456789a",
+      before_commit: "1111111c0ffee0123456789abcdef0123456789a",
+      candidate: "crew/web-session",
+      files: 2,
+      lines: 20,
+      merged_unix: 1_793_440_800,
+      due_unix: null,
+      overdue: false,
+      proof: {},
+      not_verified: [],
+      cost: {},
+      watch: "green",
+      needs_person: null,
+      area_modes: [],
+      promoted_areas: ["web/app"],
+      review_state: "pending",
+    };
+    expect(entryOf(base).marker).toBe("Promoted: web/app is on Full");
+    expect(entryOf({ ...base, promoted_areas: ["web/app", "api/auth"] }).marker).toBe(
+      "Promoted: web/app, api/auth are on Full",
+    );
+    expect(
+      entryOf({
+        ...base,
+        area_modes: [{ area: "src/db", mode: "on", line: "Area src/db is on On: 1 revert in 30 days · 5 merges" }],
+      }).marker,
+    ).toBeUndefined();
   });
 });
 

@@ -14,6 +14,7 @@ import { DigestView } from "./DigestView";
 import { queueOf } from "./liveQueue";
 import { MergeQueueView } from "./MergeQueueView";
 import { EmptyState } from "./Parts";
+import { PromotedAreaBanners } from "./PromotedAreaBanners";
 import type { AutopilotReviewQueue } from "../../../../generated/AutopilotReviewQueue";
 import type { AutopilotWatch } from "../../../../generated/AutopilotWatch";
 import type { QueueData } from "./model";
@@ -139,6 +140,7 @@ function ReviewQueueBody({
       </p>
     ) : null;
   const notice = repo === "loading" || repo === null ? null : <CapacityNotice project={repo.id} />;
+  const promoted = <PromotedAreaBanners promoted={read.data.promoted_areas} />;
   const backgroundRuns = read.data.background_runs ?? [];
   const background = <BackgroundReviewSection runs={backgroundRuns} total={read.data.background_total} />;
   if (!data || data.entries.length === 0) {
@@ -147,6 +149,7 @@ function ReviewQueueBody({
         {watch}
         {line}
         {notice}
+        {promoted}
         {background}
         {backgroundRuns.length === 0 ? (
           <EmptyState heading="Nothing to review" text="Every change that reached main has been looked at. When Crew merges the next one it appears here, ranked by risk, with its proof and what wasn’t verified." />
@@ -159,6 +162,7 @@ function ReviewQueueBody({
       {watch}
       {line}
       {notice}
+      {promoted}
       <ReviewQueue data={data} onAnswer={actions.onAnswer} onLooksGood={actions.onLooksGood} answering={actions.pending} />
       {background}
     </>

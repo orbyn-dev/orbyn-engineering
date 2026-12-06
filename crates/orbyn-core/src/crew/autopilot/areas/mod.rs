@@ -20,6 +20,7 @@ mod retry;
 mod view;
 
 pub(crate) use effective::AreaCache;
+pub(crate) use view::event_record;
 
 /// The window the breaker reads, in days. Proposed.
 pub const WINDOW_DAYS: i64 = 30;

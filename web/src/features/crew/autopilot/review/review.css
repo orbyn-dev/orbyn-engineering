@@ -328,12 +328,17 @@ button.crew-risk {
   display: flex;
   align-items: center;
   gap: 10px;
+  min-width: 0;
   margin: 10px 20px 0;
   padding: 9px 12px;
   border-radius: var(--radius-10);
   background: var(--color-sunken);
   color: var(--color-text);
   font-size: var(--text-nav);
+  overflow-wrap: anywhere;
+}
+.crew-bn > span:not(.crew-bn-acts) {
+  min-width: 0;
 }
 .crew-bn-plain {
   background: var(--color-sunken);
@@ -683,13 +688,17 @@ button.crew-risk {
 .crew-mk {
   display: inline-flex;
   align-items: center;
-  height: 20px;
-  padding: 0 8px;
+  min-height: 20px;
+  height: auto;
+  max-width: 100%;
+  padding: 2px 8px;
   border-radius: var(--radius-7);
   background: var(--color-sunken);
   color: var(--color-text);
   font-size: var(--text-label);
-  white-space: nowrap;
+  line-height: 16px;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .crew-apq-pf {
   display: flex;
@@ -713,6 +722,14 @@ button.crew-risk {
   font-size: var(--text-label);
 }
 @container (max-width: 640px) {
+  .crew-bn,
+  .crew-main {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .crew-bn-acts {
+    margin-left: 0;
+  }
   .crew-apq {
     grid-template-columns: 54px minmax(0, 1fr);
   }
@@ -736,6 +753,16 @@ button.crew-risk {
   }
   .crew-end {
     display: none;
+  }
+}
+@media (max-width: 640px) {
+  .crew-bn,
+  .crew-main {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .crew-bn-acts {
+    margin-left: 0;
   }
 }
 
