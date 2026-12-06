@@ -205,12 +205,31 @@ pub fn lower_area(core: &crate::Core, project: &str, area: &str, at: i64) {
             to_mode: Some("on"),
             decided_by: "breaker",
             cause: "fixture",
-            record: &json!({ "merges": 5, "reverts": 2, "window_days": 14, "escapes": null }),
+            record: &json!({ "merges": 10, "reverts": 1, "window_days": 30, "escapes": 0 }),
             at,
             change: AreaChange::Demote {
-                trip_reason: json!({ "merges": 5, "reverts": 2 }),
+                trip_reason: json!({ "merges": 10, "reverts": 1 }),
                 recovery_since: at,
             },
+        })
+        .unwrap();
+}
+
+/// The breaker's record that `area` of `project` earned Full (`follows`), as `record_area_change` writes it.
+pub fn promote_area(core: &crate::Core, project: &str, area: &str, at: i64) {
+    use crate::store::{AreaChange, AreaWrite};
+    core.store
+        .record_area_change(&AreaWrite {
+            project_id: project,
+            area,
+            kind: "promoted",
+            from_mode: Some("on"),
+            to_mode: Some("full"),
+            decided_by: "breaker",
+            cause: "fixture:promote",
+            record: &json!({ "merges": 10, "reverts": 0, "window_days": 30, "escapes": 0 }),
+            at,
+            change: AreaChange::Promote,
         })
         .unwrap();
 }

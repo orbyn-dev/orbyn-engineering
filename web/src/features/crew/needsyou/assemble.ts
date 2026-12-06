@@ -6,15 +6,16 @@ import type { AutopilotSecondEngineNotice } from "../../../generated/AutopilotSe
 import type { AutopilotReviewItem } from "../../../generated/AutopilotReviewItem";
 import type { BackgroundCrew } from "../../../generated/BackgroundCrew";
 import type { BackgroundRun } from "../../../generated/BackgroundRun";
-import type { FlowCard } from "../../../generated/FlowCard";
 import { modeName, plural } from "../autopilot/approvals/areas";
 import { stopOf } from "../autopilot/approvals/ledger";
 import type { ApprovalRow, Risk } from "../autopilot/approvals/model";
 import type { NeedsYouItem } from "../../../generated/NeedsYouItem";
 import { SECRET_WHY, type TerminalWait } from "../../../product/state/terminalWaits";
 import { whenLong } from "../autopilot/approvals/when";
-import { diskLowOf, diskSentence, NO_WORKER_RAN } from "../tool";
+import { couldNotStartItems, lowDiskNeedsItems, NEVER_RAN, type CouldNotStartCard } from "./lowDisk";
 import { KIND_FILTER, NEEDS_KINDS, NO_CHIP, type NeedsItem, type NeedsKind, type NeedsView } from "./model";
+
+export { couldNotStartItems, lowDiskNeedsItems, NEVER_RAN, type CouldNotStartCard };
 
 const time = (text: string | null | undefined) => {
   const at = text ? Date.parse(text) : Number.NaN;
@@ -77,54 +78,6 @@ export function heldItems(rows: ApprovalRow[], now: number): NeedsItem[] {
   });
 }
 
-/** What the card says when the service gave no reason. */
-export const NEVER_RAN = "The worker never ran.";
-
-/**
- * A could-not-start card with the refusal's structured fields, when the service sends them: the
- * `CrewError`'s code and the two numbers (never a path). A card without them is an older answer and
- * keeps the reason it carries.
- */
-export type CouldNotStartCard = FlowCard & {
-  code?: string | null;
-  free_bytes?: number | null;
-  floor_gb?: number | null;
-};
-
-/**
- * Tasks refused at their start, from the Needs you column of each crew's board. Not an approval: nothing is asked of the person but
- * to retry the task on another engine or dismiss it, so the item has no Approve or Deny. The reason is the service's own redacted
- * text, drawn as text. A `disk_low` refusal is read from its code and numbers, never from that sentence: it writes the disk
- * sentence, says what did not happen, and offers Dismiss only (another engine writes to the same disk).
- */
-export function couldNotStartItems(cards: CouldNotStartCard[]): NeedsItem[] {
-  return cards
-    .filter((card) => card.could_not_start)
-    .map((card) => {
-      const lowDisk = diskLowOf(card);
-      return {
-        id: `task:${card.id}`,
-        kind: "could_not_start" as const,
-        // The task's name: the narrow card's title (its kind label says "Could not start"). The wide row keeps the drawn frame's "Could not start" in bold (NeedsRow).
-        title: nameOf(card) ?? A_TASK,
-        risk: null,
-        undo: null,
-        from: `${nameOf(card) ?? A_TASK}${card.engine ? ` · ${card.engine}` : ""}`,
-        cost: lowDisk ? diskSentence(lowDisk.free_bytes, lowDisk.floor_gb) : (card.reason?.trim() || NEVER_RAN),
-        hint: lowDisk ? NO_WORKER_RAN : undefined,
-        since: time(card.updated_at),
-        engine: card.engine ?? undefined,
-        actions: lowDisk
-          ? [{ key: "dismiss" as const, label: "Dismiss" }]
-          : [{ key: "retry" as const, label: "Retry on another engine", primary: true }, { key: "dismiss" as const, label: "Dismiss" }],
-        ref: card.id,
-        // The field's own item for this task has the task's id; its Dismiss asks the service.
-        serviceKind: "could_not_start" as const,
-        serviceId: card.id,
-        dismissible: true,
-      };
-    });
-}
 
 /** The sentence of the design when the service's item carries no line of its own. */
 export const WORKER_MAY_RUN = "Its worker may still be running. Stop it again.";

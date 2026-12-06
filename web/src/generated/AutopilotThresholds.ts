@@ -19,4 +19,12 @@ recovery_days: number,
 /**
  * Merges since the lowering, none reverted, before it can return.
  */
-recovery_merges: number, proposed: boolean, };
+recovery_merges: number, 
+/**
+ * Rolling window for earning Full from On.
+ */
+promote_window_days: number, 
+/**
+ * Consecutive clean merges in the promote window needed to earn Full.
+ */
+promote_merges: number, proposed: boolean, };

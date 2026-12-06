@@ -95,7 +95,7 @@ export type Route =
   | { name: "skills"; skill?: string }
   | { name: "tasks" }
   /** Crew Preview: drawn only while the service says Crew is on. `view` is a sub-view of the tab it sits in, and `repo` the project a sub-view that picks its own opens for. */
-  | { name: "crew"; tab: CrewTab; task?: string; view?: CrewReviewView; repo?: string }
+  | { name: "crew"; tab: CrewTab; task?: string; view?: CrewReviewView; repo?: string; days?: 30 | 60 | 90 }
   /** The list, or one pull request of one project, or a branch that has no pull request yet (the `pr-detail-none` page of issue 506, read through `GET /api/projects/{id}/branches/detail`). `number` and `branch` are mutually exclusive. `run` names the tab the way in asked for (`?run=1`): the list's Crew run marker opens the pull request on its Run page. */
   /** A pull request is a project's and a number's; `repo` names which of the project's repositories it is in, absent for the project's own. */
   | { name: "pulls"; project?: string; number?: number; branch?: string; run?: boolean; repo?: string }
@@ -156,6 +156,13 @@ export function routeHref(route: Route): string {
     case "crew": {
       if (route.task !== undefined) return route.tab === "flow" && isCrewTaskId(route.task) ? `#/crew/flow/task/${enc(route.task)}` : "#/";
       const base = route.view !== undefined ? `#/crew/${route.tab}/${route.view}` : `#/crew/${route.tab}`;
+      if (route.tab === "review" && route.view === "dashboard") {
+        const query = [
+          ...(route.repo !== undefined ? [`repo=${enc(route.repo)}`] : []),
+          ...(route.days !== undefined ? [`days=${route.days}`] : []),
+        ].join("&");
+        return query ? `${base}?${query}` : base;
+      }
       return route.repo !== undefined && route.view !== undefined ? `${base}?repo=${enc(route.repo)}` : base;
     }
     case "pulls":
@@ -211,6 +218,9 @@ function segmentOf(part: string): string {
   }
 }
 
+const parseDays = (raw: string | null): 30 | 60 | 90 | undefined =>
+  raw === "30" ? 30 : raw === "60" ? 60 : raw === "90" ? 90 : undefined;
+
 export function parseRoute(hash: string): Route {
   const separator = hash.indexOf("?");
   const path = separator < 0 ? hash : hash.slice(0, separator);
@@ -229,7 +239,14 @@ export function parseRoute(hash: string): Route {
   // while an extra nonempty segment names nothing and falls through to Settings.
   const legacy = address.split("/").filter(Boolean).map(segmentOf);
   if (legacy.length === 3 && legacy[0] === "settings" && legacy[1] === "crew" && legacy[2] === "dashboard") {
-    return { name: "crew", tab: "review", view: "dashboard", ...(params.has("repo") ? { repo: params.get("repo") ?? "" } : {}) };
+    const days = parseDays(params.get("days"));
+    return {
+      name: "crew",
+      tab: "review",
+      view: "dashboard",
+      ...(params.has("repo") ? { repo: params.get("repo") ?? "" } : {}),
+      ...(days !== undefined ? { days } : {}),
+    };
   }
   const parts = address
     .split("/")
@@ -258,7 +275,14 @@ export function parseRoute(hash: string): Route {
       // A sub-view names a view of the tab it belongs to; a second segment under any other tab names nothing.
       const view = tab === "review" ? CREW_REVIEW_VIEWS.find((entry) => entry === second) : undefined;
       if (view === undefined) return { name: "crew", tab };
-      return { name: "crew", tab, view, ...(params.has("repo") ? { repo: params.get("repo") ?? "" } : {}) };
+      const days = view === "dashboard" ? parseDays(params.get("days")) : undefined;
+      return {
+        name: "crew",
+        tab,
+        view,
+        ...(params.has("repo") ? { repo: params.get("repo") ?? "" } : {}),
+        ...(days !== undefined ? { days } : {}),
+      };
     }
     case "pulls": {
       const number = Number(second);

@@ -13,7 +13,7 @@ import type { AutopilotAreas } from "../../../../generated/AutopilotAreas";
 import type { AutopilotThresholds } from "../../../../generated/AutopilotThresholds";
 import { Button } from "../../../../ui/controls";
 import { crewApi } from "./api";
-import { asOf, clock, frameOf, isLowered, modeName, plural, quiet, recentRestore, rowView, type RowView } from "./areas";
+import { asOf, clock, frameOf, isLowered, modeName, plural, quiet, recentPromotion, recentRestore, rowView, type RowView } from "./areas";
 import { useAreaOverride } from "./areaOverride";
 import { GUARD_WORKERS } from "./copy";
 import { Chip, Facts } from "./parts";
@@ -50,7 +50,11 @@ function AreaRow({ row, view, open }: { row: AutopilotAreaRow; view: RowView; op
         {row.state === "overridden" ? <OverrideButton onOpen={(anchor) => open(row, anchor)} /> : null}
       </span>
       <span role="cell" className="ar-rev">{view.measured ? null : <span className="ar-n">Reverted: </span>}<b>{view.reverted}</b>{view.measured ? <span className="ar-n"> reverted</span> : null}</span>
-      <span role="cell" className="ar-esc"><span className="ar-n">Escaped: </span><b>Not measured</b></span>
+      <span role="cell" className="ar-esc">
+        <span className="ar-n">Escaped: </span>
+        <b>{row.record.escapes !== null && row.record.escapes !== undefined ? row.record.escapes : "Not measured"}</b>
+        {row.record.escapes !== null && row.record.escapes !== undefined ? <span className="ar-n"> escaped</span> : null}
+      </span>
       <span role="cell" className="ar-win">{view.days}<small>{view.merges}</small></span>
     </div>
   );
@@ -70,9 +74,9 @@ function OverrideButton({ onOpen }: { onOpen(anchor: HTMLElement): void }) {
   return <Button small onClick={(event) => onOpen(event.currentTarget)}>Override…</Button>;
 }
 
-type Panels = { row: AutopilotAreaRow; restored: AutopilotAreaEvent | null; t: AutopilotThresholds; open(row: AutopilotAreaRow, anchor: HTMLElement): void };
+type Panels = { row: AutopilotAreaRow; restored: AutopilotAreaEvent | null; promoted: AutopilotAreaEvent | null; t: AutopilotThresholds; open(row: AutopilotAreaRow, anchor: HTMLElement): void };
 
-function AreaPanel({ row, restored, t, open }: Panels) {
+function AreaPanel({ row, restored, promoted, t, open }: Panels) {
   const record = row.record;
   const recovery = row.recovery;
   const ceilingWins = isLowered(row) && row.ceiling === "off";
@@ -141,6 +145,16 @@ function AreaPanel({ row, restored, t, open }: Panels) {
       </Panel>
     );
   }
+  if (promoted && row.state === "follows") {
+    return (
+      <Panel title={`${row.area} earned ${modeName(row.now)}`}>
+        <p>
+          {row.area} earned {modeName(row.now)} at {clock(promoted.at)} after {t.promote_merges || 10} consecutive clean merges in {t.promote_window_days || 30} days. A revert, confirmed escape, or requested change drops it back to On.
+        </p>
+        <div className="ar-acts"><OverrideButton onOpen={(anchor) => open(row, anchor)} /></div>
+      </Panel>
+    );
+  }
   return null;
 }
 
@@ -162,14 +176,16 @@ function AreasView({ project, areas, t, reload }: { project: { id: string; name:
   const rows = areas.rows;
   const allThin = rows.length > 0 && rows.every((row) => row.state === "not_enough_data");
   const footerTarget = rows.find(isLowered);
+  const hasRestored = rows.some((row) => recentRestore(trail[row.area_key], areas.as_of, t.window_days) !== null && row.state === "follows");
+  const hasPromoted = rows.some((row) => recentPromotion(trail[row.area_key], areas.as_of, t.window_days) !== null && row.state === "follows");
   return (
-    <section className="ap-set ar" aria-labelledby="ar-title" data-frame={override.frame ?? frameOf(rows, rows.some((row) => recentRestore(trail[row.area_key], areas.as_of, t.window_days) !== null && row.state === "follows"))}>
+    <section className="ap-set ar" aria-labelledby="ar-title" data-frame={override.frame ?? frameOf(rows, hasRestored, hasPromoted)}>
       <header className="ap-set-head">
         <h2 id="ar-title">Crew › Autopilot by area</h2>
         <Chip tone="plain">Preview</Chip>
       </header>
       <p className="ap-lead">
-        Your Autopilot mode is the ceiling: no area goes higher. An area is the first two folders of a path, such as web/app. For each area Crew counts merges and reverts over a rolling window. If an area whose ceiling is Full has at least {t.min_merges} merges in the window and at least {t.trip_reverts} of them reverted, it drops to On and says why; it returns when its record recovers. Below {t.min_merges} merges the row says “Not enough data” and nothing changes. Escapes are not measured. {t.proposed ? "These thresholds are Proposed." : ""}
+        Your Autopilot mode is the ceiling: no area goes higher. An area is the first two folders of a path, such as web/app. Under a Full ceiling, each area starts on On and earns Full after {t.promote_merges || 10} consecutive clean merges in {t.promote_window_days || 30} days. Any revert, confirmed escape, or requested change drops it to On and says why; it returns when its record recovers. {t.proposed ? "These thresholds are Proposed." : ""}
       </p>
       <div className="ar-chips">
         {project.several ? (
@@ -191,14 +207,23 @@ function AreasView({ project, areas, t, reload }: { project: { id: string; name:
         <div className="ar-row ap-head" role="row">
           {["Area", "Now", "Reverted", "Escaped", "Window"].map((name) => <span key={name} role="columnheader">{name}</span>)}
         </div>
-        {rows.map((row) => <AreaRow key={row.area_key} row={row} open={override.open} view={rowView(row, recentRestore(trail[row.area_key], areas.as_of, t.window_days), t, areas.ceiling)} />)}
+        {rows.map((row) => <AreaRow key={row.area_key} row={row} open={override.open} view={rowView(row, recentRestore(trail[row.area_key], areas.as_of, t.window_days) ?? recentPromotion(trail[row.area_key], areas.as_of, t.window_days), t, areas.ceiling)} />)}
       </div>
       {allThin ? (
         <Panel title={`Not enough data: each area has fewer than ${t.min_merges} merges`}>
           <p>A trip needs at least {t.min_merges} merges in the window. Below that Crew shows the merges themselves and changes nothing: no area is demoted on a handful of merges, and an area that was never measured says “Not measured”.</p>
         </Panel>
       ) : null}
-      {rows.map((row) => <AreaPanel key={row.area_key} row={row} restored={recentRestore(trail[row.area_key], areas.as_of, t.window_days)} t={t} open={override.open} />)}
+      {rows.map((row) => (
+        <AreaPanel
+          key={row.area_key}
+          row={row}
+          restored={recentRestore(trail[row.area_key], areas.as_of, t.window_days)}
+          promoted={recentPromotion(trail[row.area_key], areas.as_of, t.window_days)}
+          t={t}
+          open={override.open}
+        />
+      ))}
       <div className="ar-acts">
         <Button small onClick={() => navigate({ name: "settings", section: "crew", crewPage: "thresholds", repo: project.id })}>Open the thresholds</Button>
         <span className="ar-wide"><Button small onClick={() => navigate({ name: "crew", tab: "approvals" })}>Open the ledger</Button></span>

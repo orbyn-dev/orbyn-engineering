@@ -1,5 +1,4 @@
 // Settings › Crew › Autopilot by area › Thresholds (Crew Designs v39, frame `autonomy-thresholds`): the breaker's constants, read-only, each Proposed.
-// "Earn upward" is drawn in the design as Planned; earning a higher mode is not built, so the row is left out until it is.
 import { ChevronLeft, Info } from "lucide-react";
 import { useAsync } from "../../../../lib/useAsync";
 import { navigate, useRoute } from "../../../../product/state/route";
@@ -18,14 +17,25 @@ export function AutonomyThresholds() {
   const repo = route.name === "settings" ? route.repo : undefined;
   const t = read.data;
   const mark = t.proposed ? " · Proposed" : "";
+  const promoteDays = t.promote_window_days || t.window_days;
+  const promoteMerges = t.promote_merges || t.recovery_merges;
   const rows: { title: string; text: string; value: string }[] = [
-    { title: "Window", text: "How far back Crew counts merges and reverts for an area.", value: `${plural(t.window_days, "day")}${mark}` },
+    { title: "Window", text: "How far back Crew counts merges, reverts, and confirmed escapes for an area.", value: `${plural(t.window_days, "day")}${mark}` },
+    {
+      title: "Earn Full",
+      text: `An area starts on On under a Full ceiling and earns Full once it has ${plural(promoteMerges, "clean merge")} in a row over ${plural(promoteDays, "day")}.`,
+      value: `${plural(promoteMerges, "clean merge")}, ${plural(promoteDays, "day")}${mark}`,
+    },
     { title: "Merges needed", text: "Below this many merges in the window an area says “Not enough data” and nothing changes.", value: `${t.min_merges}${mark}` },
-    { title: "Demote when", text: "An area whose ceiling is Full drops to On. A ceiling of On or Off is never changed.", value: `${plural(t.min_merges, "merge")}, ${t.trip_reverts} reverted${mark}` },
+    {
+      title: "Demote when",
+      text: "An area on Full drops to On on any revert, confirmed escape, or requested change in the window. A ceiling of On or Off is never changed.",
+      value: `${t.trip_reverts} reverted, escape, or requested change${mark}`,
+    },
     {
       title: "Return when",
-      text: `A demoted area goes back to Full once ${t.recovery_days} days have passed since its last revert and ${t.recovery_merges} merges since then were none reverted. Checked at a merge; counts only.`,
-      value: `${t.recovery_days} days, ${t.recovery_merges} merges${mark}`,
+      text: `A demoted area goes back to Full once it reaches ${plural(t.recovery_merges, "clean merge")} in a row within ${plural(t.recovery_days, "day")} since the lowering, with zero reverts, escapes, or requested changes.`,
+      value: `${plural(t.recovery_merges, "clean merge")}, ${plural(t.recovery_days, "day")}${mark}`,
     },
   ];
   return (
@@ -57,7 +67,7 @@ export function AutonomyThresholds() {
           rows={[
             { label: "An area", text: "The first two folders of a path, such as web/app or crates/orbyn-core" },
             { label: "A revert", text: "A merge that Crew or you reverted, counted against the area it touched most" },
-            { label: "An escape", text: "Not measured" },
+            { label: "An escape", text: "A confirmed escape in the window; resets the clean streak and drops Full to On" },
             { label: "Effect", text: "While an area is on On, a High risk diff in it waits for you at the merge gate. The risk tier itself is unchanged." },
           ]}
         />

@@ -100,9 +100,9 @@ impl Core {
         let snapshot = self.area_snapshot(&body.project)?;
         let ceiling = self.area_ceiling(&body.project, &snapshot, &body.area);
         let row = self.store.area_mode(&body.project, &body.area)?;
-        if choice == "keep_ceiling" && !row.as_ref().is_some_and(|r| r.state == "demoted") {
+        if choice == "keep_ceiling" && row.as_ref().is_some_and(|r| r.state == "follows") {
             return Err(CoreError::Invalid(
-                "This area is not lowered, so there is nothing to keep.".into(),
+                "This area already follows its ceiling, so there is nothing to keep.".into(),
             ));
         }
         let (from, _) = area_mode(row.as_ref(), ceiling, false);

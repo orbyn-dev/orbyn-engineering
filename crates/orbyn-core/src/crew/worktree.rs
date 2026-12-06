@@ -115,6 +115,8 @@ impl Core {
                 created: false,
             }));
         }
+        // Pause creating any new worktree folder when free space falls below crew_min_free_gb.
+        self.refuse_low_disk_at(&root, Some(&repo)).await?;
         // A folder git no longer lists is cleared only when Orbyn's own record says it made one here.
         // Without that record the folder can hold a person's work, so it is kept and the start says
         // what is in the way instead of deleting it.

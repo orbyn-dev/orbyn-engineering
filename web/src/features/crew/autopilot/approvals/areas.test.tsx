@@ -47,14 +47,12 @@ describe("autonomy-table", () => {
     expect(screen.getByText(`As of ${stamp(at(6, 17, 0)).replace(/^(\w+ \d+ \w+),/, `$1 2026,`)}`)).toBeVisible();
     expect(screen.getByText("Repo: orbyn-engineering")).toBeVisible();
     expect(screen.getByText("Repo ceiling: Full · change it in Settings › Crew")).toBeVisible();
-    expect(screen.getByText("Window: 14 days")).toBeVisible();
-    expect(screen.getByText(/at least 5 merges in the window and at least 2 of them reverted/)).toBeVisible();
+    expect(screen.getByText("Window: 30 days")).toBeVisible();
+    expect(screen.getByText(/earns Full after 10 consecutive clean merges in 30 days/)).toBeVisible();
     expect(screen.getByText(/These thresholds are Proposed\./)).toBeVisible();
     expect(screen.getByText("Workers run as you, with your machine’s permissions.")).toBeVisible();
     // Nothing is a sample here: the data is the service's.
     expect(screen.queryByText("Sample data")).toBeNull();
-    // Earning a higher mode is not built, so nothing offers it.
-    expect(screen.queryByText(/earned|Earn upward/i)).toBeNull();
   });
 
   it("is not drawn while Crew has no repository to read", async () => {
@@ -103,9 +101,9 @@ describe("autonomy-tripped", () => {
     const row = rowOf("web/auth");
     expect(cells(row)).toEqual(["web/auth", `OnDemoted ${stamp(at(7, 15, 36))}: 2 reverts in 14 days`, "2 of 9 reverted", "Escaped: Not measured", "14 days9 merges"]);
     const panel = screen.getByRole("region", { name: "Why web/auth moved from Full to On" });
-    expect(panel).toHaveTextContent("2 reverts in 14 days, in 9 merges (a trip needs 5 merges and 2 reverted)");
+    expect(panel).toHaveTextContent("2 reverts in 14 days, in 9 merges (a trip needs 10 merges and 1 reverted)");
     expect(panel).toHaveTextContent("A High risk diff in web/auth waits for you at the merge gate. Low and Medium still merge by themselves. The risk tier itself is unchanged.");
-    expect(panel).toHaveTextContent("14 days have passed since the last revert with none, and 5 merges since then with none reverted (Proposed)");
+    expect(panel).toHaveTextContent("30 days have passed since the last revert with none, and 10 merges since then with none reverted (Proposed)");
     expect(panel).toHaveTextContent("Full: the circuit breaker only demotes an area whose ceiling is Full, to On, and it never goes above the ceiling");
     expect(within(panel).getByRole("button", { name: "Override…" })).toBeVisible();
     // Every other area keeps its mode.
@@ -180,8 +178,37 @@ describe("autonomy-lowdata", () => {
       expect(cells(rowOf(area))[1]).toBe("FullNo change until there is data");
       expect(rowOf(area)).toHaveTextContent("Reverted: Not measured");
     }
-    const panel = screen.getByRole("region", { name: "Not enough data: each area has fewer than 5 merges" });
-    expect(panel).toHaveTextContent("A trip needs at least 5 merges in the window. Below that Crew shows the merges themselves and changes nothing");
+    const panel = screen.getByRole("region", { name: "Not enough data: each area has fewer than 10 merges" });
+    expect(panel).toHaveTextContent("A trip needs at least 10 merges in the window. Below that Crew shows the merges themselves and changes nothing");
+  });
+});
+
+describe("autonomy-promoted and earning", () => {
+  it("shows earning progress and 0-merge start state with measured escapes", async () => {
+    await open("crew-areas-earning");
+    expect(cells(rowOf("web/auth"))).toEqual([
+      "web/auth",
+      "OnEarning Full: 6 of 10 clean merges in 30 days",
+      "0 of 6 reverted",
+      "Escaped: 1 escaped",
+      "30 days6 merges",
+    ]);
+    expect(cells(rowOf("web/new"))).toEqual([
+      "web/new",
+      "OnStarted on On · no record yet",
+      "Reverted: Not measured",
+      "Escaped: 0 escaped",
+      "30 days0 merges",
+    ]);
+  });
+
+  it("shows autonomy-promoted frame and panel from the trail", async () => {
+    await open("crew-areas-promoted");
+    await waitFor(() => expect(frame()).toBe("autonomy-promoted"));
+    expect(cells(rowOf("web/auth"))[1]).toBe(`FullEarned Full ${stamp(at(21, 16, 10))} after 10 clean merges`);
+    const panel = screen.getByRole("region", { name: "web/auth earned Full" });
+    expect(panel).toHaveTextContent("web/auth earned Full at 16:10 after 10 consecutive clean merges in 30 days");
+    expect(rowOf("web/auth")).toHaveTextContent("Escaped: 0 escaped");
   });
 });
 
@@ -195,7 +222,7 @@ describe("autonomy-empty", () => {
     expect(screen.queryByText(/No merges in the window yet/)).toBeNull();
     expect(screen.getByText("Repo: orbyn-engineering")).toBeVisible();
     expect(screen.getByText("Repo ceiling: Full · change it in Settings › Crew")).toBeVisible();
-    expect(screen.getByText("Window: 14 days")).toBeVisible();
+    expect(screen.getByText("Window: 30 days")).toBeVisible();
     expect(screen.getByText(/^As of /)).toBeVisible();
     expect(screen.getByRole("button", { name: "Open the thresholds" })).toBeVisible();
     expect(screen.getByText("Workers run as you, with your machine’s permissions.")).toBeVisible();
@@ -405,14 +432,15 @@ describe("autonomy-thresholds", () => {
     expect(frame()).toBe("autonomy-thresholds");
     const list = screen.getByRole("list", { name: "Thresholds" });
     expect(within(list).getAllByRole("listitem").map((item) => item.textContent)).toEqual([
-      "WindowHow far back Crew counts merges and reverts for an area.14 days · Proposed",
-      "Merges neededBelow this many merges in the window an area says “Not enough data” and nothing changes.5 · Proposed",
-      "Demote whenAn area whose ceiling is Full drops to On. A ceiling of On or Off is never changed.5 merges, 2 reverted · Proposed",
-      "Return whenA demoted area goes back to Full once 14 days have passed since its last revert and 5 merges since then were none reverted. Checked at a merge; counts only.14 days, 5 merges · Proposed",
+      "WindowHow far back Crew counts merges, reverts, and confirmed escapes for an area.30 days · Proposed",
+      "Earn FullAn area starts on On under a Full ceiling and earns Full once it has 10 clean merges in a row over 30 days.10 clean merges, 30 days · Proposed",
+      "Merges neededBelow this many merges in the window an area says “Not enough data” and nothing changes.10 · Proposed",
+      "Demote whenAn area on Full drops to On on any revert, confirmed escape, or requested change in the window. A ceiling of On or Off is never changed.1 reverted, escape, or requested change · Proposed",
+      "Return whenA demoted area goes back to Full once it reaches 10 clean merges in a row within 30 days since the lowering, with zero reverts, escapes, or requested changes.10 clean merges, 30 days · Proposed",
     ]);
     expect(screen.getByText("Proposed: Engineering sets the real values")).toBeVisible();
-    expect(screen.getByRole("region", { name: "What counts" })).toHaveTextContent("An escapeNot measured");
-    expect(screen.queryByText("Earn upward")).toBeNull();
+    expect(screen.getByRole("region", { name: "What counts" })).toHaveTextContent("An escapeA confirmed escape in the window; resets the clean streak and drops Full to On");
+    expect(screen.getByText("Earn Full")).toBeVisible();
     // Read-only besides the way back to Autopilot by area; the design's Planned chip marked the missing link and is gone now it works.
     expect(within(screen.getByRole("list", { name: "Thresholds" })).queryByRole("button")).toBeNull();
     expect(screen.getByRole("button", { name: "Autopilot by area" })).toBeVisible();

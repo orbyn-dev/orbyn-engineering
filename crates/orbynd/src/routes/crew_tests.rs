@@ -470,8 +470,8 @@ async fn the_area_reads_are_bounded_read_only_and_never_write() {
         .await;
     assert_eq!(status, 200);
     assert_eq!(thresholds["proposed"], true);
-    assert_eq!(thresholds["window_days"], 14);
-    assert_eq!(thresholds["min_merges"], 5);
+    assert_eq!(thresholds["window_days"], 30);
+    assert_eq!(thresholds["min_merges"], 10);
     for path in [
         "/api/crew/autopilot/areas",
         "/api/crew/autopilot/areas?project=..%2Fx",

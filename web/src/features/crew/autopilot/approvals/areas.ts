@@ -49,15 +49,21 @@ export type RowView = {
   merges: string;
 };
 
-export function rowView(row: AutopilotAreaRow, restored: AutopilotAreaEvent | null, t: AutopilotThresholds, repoCeiling: AutopilotMode): RowView {
+export function rowView(row: AutopilotAreaRow, trailEvent: AutopilotAreaEvent | null, t: AutopilotThresholds, repoCeiling: AutopilotMode): RowView {
   const record = row.record;
   const days = `${record.window_days} days`;
   const sample = plural(record.merges, "merge");
   let why: string;
   switch (row.state) {
+    case "earning": {
+      const p = row.promotion;
+      why = p?.total_merges === 0
+        ? "Started on On · no record yet"
+        : `Earning Full: ${p?.clean_merges ?? 0} of ${p?.merges_needed ?? (t.promote_merges || 10)} clean merges in ${p?.window_days ?? (t.promote_window_days || 30)} days`;
+      break;
+    }
     case "follows":
-      // A window that already trips but is not recorded yet has no row in the design.
-      why = record.merges >= t.min_merges && record.reverts >= t.trip_reverts
+      why = record.reverts >= t.trip_reverts || (record.escapes ?? 0) > 0
         ? `${record.reverts} of ${record.merges} merges reverted in ${record.window_days} days; evaluated at the next merge or revert`
         : "Follows your ceiling";
       break;
@@ -84,8 +90,14 @@ export function rowView(row: AutopilotAreaRow, restored: AutopilotAreaEvent | nu
   }
   // An area's own ceiling, when it is not the repository's, is said in its row.
   if (row.ceiling !== repoCeiling && row.state !== "ceiling_lower" && !(isLowered(row) && row.ceiling !== "full")) why += `. Ceiling for this area: ${modeName(row.ceiling)}`;
-  if (restored && row.state === "follows") why = `Restored ${stamp(restored.at)} at a merge`;
-  if (row.state === "not_enough_data") return { why, reverted: "Not measured", measured: false, days, merges: sample };
+  if (trailEvent && row.state === "follows") {
+    why = trailEvent.kind === "promoted"
+      ? `Earned Full ${stamp(trailEvent.at)} after ${t.promote_merges || 10} clean merges`
+      : `Restored ${stamp(trailEvent.at)} at a merge`;
+  }
+  if (row.state === "not_enough_data" || (row.state === "earning" && record.merges === 0)) {
+    return { why, reverted: "Not measured", measured: false, days, merges: sample };
+  }
   // A lowered area counts its way back: the days since the last revert and the merges since, none reverted.
   if ((row.state === "recovering" || row.state === "criteria_met") && row.recovery) {
     return { why, reverted: `0 of ${row.recovery.merges}`, measured: true, days: `${row.recovery.clean_days} days`, merges: plural(row.recovery.merges, "merge") };
@@ -99,19 +111,26 @@ export function recentRestore(events: AutopilotAreaEvent[] | undefined, now: num
   return newest && newest.kind === "restored" && now - newest.at <= windowDays * 86_400 ? newest : null;
 }
 
+/** The newest event of an area's trail, when it is an earned promotion still inside the window the table shows. */
+export function recentPromotion(events: AutopilotAreaEvent[] | undefined, now: number, windowDays: number): AutopilotAreaEvent | null {
+  const newest = events?.[0];
+  return newest && newest.kind === "promoted" && now - newest.at <= windowDays * 86_400 ? newest : null;
+}
+
 export const trips = (t: AutopilotThresholds) => `${plural(t.min_merges, "merge")} and ${t.trip_reverts} reverted`;
 
 /**
  * The frame of Crew Designs v39 the table's data is in, for `data-frame`: no area at all, the first state that has a panel of its own, else the table.
  * The override menu and the warning are drawn over the table, so the page names them while they are open.
  */
-export function frameOf(rows: AutopilotAreaRow[], restored: boolean): string {
+export function frameOf(rows: AutopilotAreaRow[], restored: boolean, promoted = false): string {
   if (rows.length === 0) return "autonomy-empty";
   if (rows.some((row) => isLowered(row) && row.ceiling === "off")) return "autonomy-demoted-ceiling-lowered";
   if (rows.some((row) => row.state === "demoted" && row.ceiling === "full")) return "autonomy-tripped";
   if (rows.some((row) => row.state === "recovering" && row.ceiling === "full")) return "autonomy-recovering";
   if (rows.some((row) => row.state === "criteria_met" && row.ceiling === "full")) return "autonomy-criteria-met";
   if (restored) return "autonomy-restored";
+  if (promoted) return "autonomy-promoted";
   if (rows.length > 0 && rows.every((row) => row.state === "not_enough_data")) return "autonomy-lowdata";
   return "autonomy-table";
 }

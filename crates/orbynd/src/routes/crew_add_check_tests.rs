@@ -3,7 +3,8 @@
 //! without touching `crew_evidence` or `crew_gates`.
 
 use orbyn_core::crew::fixtures::git;
-use orbyn_core::crew::rerun::fixtures::task_in;
+use orbyn_core::crew::rerun::fixtures::{task_for_lead, task_in};
+use orbyn_core::store::{NewProject, NewThread};
 use serde_json::{Value, json};
 
 use super::crew_tasks_tests::{serve, serve_with};
@@ -116,18 +117,50 @@ async fn add_check_route_enforces_gates_auth_person_key_and_persists_without_evi
     assert_eq!(run["added_checks"][0], added);
 
     // Untrusted project -> 403 folder_untrusted.
-    let lead_thread_id = app
+    let untrusted_repo = app.core.config.data_dir.join("untrusted-repo");
+    git(&untrusted_repo, &["init", "-q"]);
+    std::fs::write(untrusted_repo.join("a.txt"), "a\n").unwrap();
+    git(&untrusted_repo, &["add", "."]);
+    git(&untrusted_repo, &["commit", "-q", "-m", "base"]);
+    let untrusted = app
         .core
         .store
-        .crew_run(&task)
-        .unwrap()
-        .unwrap()
-        .lead_thread_id;
-    let project_id = app.core.store.thread(&lead_thread_id).unwrap().project_id;
-    app.core.store.untrust_project_for_test(&project_id);
+        .add_project(NewProject {
+            path: &untrusted_repo.to_string_lossy(),
+            name: "untrusted",
+            is_git: true,
+            managed: false,
+            scratch: false,
+        })
+        .unwrap();
+    assert!(!untrusted.trusted);
+    let untrusted_thread = app
+        .core
+        .store
+        .create_thread(NewThread {
+            project_id: untrusted.id,
+            title: "Lead".into(),
+            engine: "claude".into(),
+            model: None,
+            cwd: untrusted_repo.to_string_lossy().into_owned(),
+            worktree: None,
+            skill_profile: None,
+            parent_thread_id: None,
+            relation: None,
+            scratch: false,
+        })
+        .unwrap();
+    let untrusted_task = task_for_lead(
+        &app.core,
+        &untrusted_thread.id,
+        &untrusted_repo,
+        &["echo ok"],
+        "passed",
+    )
+    .await;
     let (status, body) = post_check(
         app.port,
-        &task,
+        &untrusted_task,
         Some("token"),
         Some("person-secret"),
         &sample_body,

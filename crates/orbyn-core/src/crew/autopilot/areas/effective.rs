@@ -20,7 +20,7 @@ use crate::app::Core;
 use crate::crew::autopilot::{Mode, Risk};
 use crate::crew::redact;
 use crate::error::{CoreError, Result};
-use crate::store::{AreaMode, MergeRecord};
+use crate::store::{AreaMode, EscapeRecord, MergeRecord};
 
 fn rank(mode: Mode) -> u8 {
     match mode {
@@ -38,6 +38,7 @@ pub(crate) fn lower(a: Mode, b: Mode) -> Mode {
 /// Why an area is on the mode it is on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Why {
+    Earning,
     Follows,
     /// The breaker lowered it (stored, or its window trips and the next merge will record it).
     Lowered,
@@ -56,11 +57,16 @@ pub(crate) fn area_mode(row: Option<&AreaMode>, ceiling: Mode, trips_now: bool) 
         Some("keep_ceiling") => return (ceiling, Why::Kept),
         _ => {}
     }
-    let lowered = row.is_some_and(|r| r.state == "demoted") || trips_now;
-    if lowered && ceiling == Mode::Full {
-        (Mode::On, Why::Lowered)
-    } else {
-        (ceiling, Why::Follows)
+    if ceiling != Mode::Full {
+        return (ceiling, Why::Follows);
+    }
+    match stored_of(row) {
+        crate::crew::autopilot::areas::decide::Stored::Earning => (Mode::On, Why::Earning),
+        crate::crew::autopilot::areas::decide::Stored::Demoted { .. } => (Mode::On, Why::Lowered),
+        crate::crew::autopilot::areas::decide::Stored::Follows if trips_now => {
+            (Mode::On, Why::Lowered)
+        }
+        crate::crew::autopilot::areas::decide::Stored::Follows => (Mode::Full, Why::Follows),
     }
 }
 
@@ -78,9 +84,12 @@ pub(crate) struct AreaLine {
 }
 
 impl AreaLine {
-    /// The breaker's lowering or a person's `Off` stands for this area: it is marked in the Review queue.
+    /// The breaker's lowering, earning hold, or a person's `Off` stands for this area: it is marked in the Review queue.
     pub(crate) fn marked(&self) -> bool {
-        matches!(self.why, Why::Lowered | Why::SetOff | Why::Unreadable)
+        matches!(
+            self.why,
+            Why::Earning | Why::Lowered | Why::SetOff | Why::Unreadable
+        )
     }
 }
 
@@ -93,6 +102,7 @@ fn sentence(area: &str, mode: Mode, why: Why, merges: u32, reverts: u32) -> Stri
     let area = redact(area);
     let on = word(mode);
     match why {
+        Why::Earning => format!("Area {area} is on {on}: earning Full · {record}"),
         Why::Follows | Why::Lowered => format!("Area {area} is on {on}: {record}"),
         Why::Kept => format!(
             "Area {area} is on {on}: a person kept the ceiling over the lowering · {record}"
@@ -148,8 +158,14 @@ impl Effect {
             (Mode::On, Risk::High) if holding.is_empty() => {
                 Some("A high-risk diff waits for a person under On.".to_owned())
             }
+            (Mode::On, Risk::High) if holding.iter().any(|l| l.why == Why::Lowered) => {
+                Some(format!(
+                    "A high-risk diff waits for a person: an area is lowered. {}.",
+                    areas()
+                ))
+            }
             (Mode::On, Risk::High) => Some(format!(
-                "A high-risk diff waits for a person: an area is lowered. {}.",
+                "A high-risk diff waits for a person: an area is earning Full. {}.",
                 areas()
             )),
             _ => None,
@@ -157,10 +173,11 @@ impl Effect {
     }
 }
 
-/// What the area modes of one project are computed from, read once: its merges and its stored area rows.
+/// What the area modes of one project are computed from, read once: its merges, stored area rows, and escapes.
 pub(crate) struct AreaSnapshot {
     merges: Vec<MergeRecord>,
     rows: Vec<AreaMode>,
+    escapes: Vec<EscapeRecord>,
 }
 
 impl AreaSnapshot {
@@ -171,7 +188,7 @@ impl AreaSnapshot {
             .map(|area| {
                 let row = self.rows.iter().find(|r| &r.area == area);
                 let stored = stored_of(row);
-                let facts = facts_of(&self.merges, area, stored, now);
+                let facts = facts_of(&self.merges, &self.escapes, area, stored, now);
                 let trips_now = decide(&facts, stored, ceiling, now) == Change::Demote;
                 let (mode, why) = area_mode(row, ceiling, trips_now);
                 AreaLine {
@@ -196,11 +213,12 @@ impl AreaSnapshot {
 }
 
 impl Core {
-    /// The merges and area rows of `project`, read once. An error means the state could not be read.
+    /// The merges, area rows, and escapes of `project`, read once. An error means the state could not be read.
     pub(crate) fn area_snapshot(&self, project: &str) -> Result<AreaSnapshot> {
         Ok(AreaSnapshot {
             merges: self.store.crew_merges_of_project(project)?,
             rows: self.store.area_modes(project)?,
+            escapes: self.store.crew_escapes_of_project(project, 0)?,
         })
     }
 

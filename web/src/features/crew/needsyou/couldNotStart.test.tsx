@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -7,9 +9,10 @@ import { useConnection } from "../../../product/state/connection";
 import { installMockFetch } from "../../../test-support";
 import { useWrites } from "../writes/store";
 import { NO_WORKER_RAN } from "../tool";
-import { couldNotStartItems, NEVER_RAN, type CouldNotStartCard } from "./assemble";
+import type { NeedsYouItem } from "../../../generated/NeedsYouItem";
+import { couldNotStartItems, lowDiskNeedsItems, NEVER_RAN, type CouldNotStartCard } from "./assemble";
 import { NeedsYouInbox } from "./NeedsYouInbox";
-import { NeedsCard } from "./NeedsYou";
+import { NeedsCard, NeedsRow } from "./NeedsYou";
 
 let mock: MockApi;
 beforeAll(async () => {
@@ -89,13 +92,55 @@ describe("a task refused for low disk", () => {
     expect(one!.actions.map((action) => action.label)).toEqual(["Retry on another engine", "Dismiss"]);
   });
 
-  it("draws Dismiss only on the narrow card, and no engine line", () => {
+  it("draws Dismiss only and Clean up link on the narrow card, amber-styled, with no engine line", () => {
     const [one] = couldNotStartItems([diskCard({ name: "Rename returnTo to next", engine: "codex" })]);
     const { container } = render(<ul><NeedsCard item={one!} handlers={{ act: () => undefined }} /></ul>);
+    const cardEl = container.querySelector("li")!;
+    expect(cardEl).toHaveAttribute("data-tone", "amber");
+    expect(cardEl).toHaveAttribute("data-low-disk", "true");
     expect(container).toHaveTextContent("Not started: 3.1 GB free, Crew needs 5 GB. Free space and try again.");
     expect(container).toHaveTextContent(NO_WORKER_RAN);
+    expect(screen.getByRole("link", { name: "Clean up" })).toHaveAttribute("href", "#/settings/maintenance");
     expect(screen.getByRole("button", { name: "Dismiss: Rename returnTo to next" })).toBeVisible();
     expect(screen.queryByRole("button", { name: /Retry/ })).toBeNull();
+  });
+
+  it("maps live NeedsYouItem low-disk pauses in GB and MB with amber tone and Clean up link", () => {
+    const liveItem = (over: Partial<NeedsYouItem> = {}): NeedsYouItem => ({
+      id: "disk-low:p-app",
+      kind: "could_not_start",
+      project_id: "p-app",
+      name: "orbyn-engineering",
+      since: "2026-11-07T14:03:00Z",
+      dismissible: false,
+      question_hidden: false,
+      code: "disk_low",
+      free_bytes: 640 * 1024 * 1024,
+      floor_gb: 5,
+      reason: "Not started: 640 MB free, Crew needs 5 GB. Free space and try again.",
+      ...over,
+    });
+    const [mb] = lowDiskNeedsItems({ items: [liveItem()] });
+    expect(mb).toMatchObject({
+      id: "disk-low:p-app",
+      kind: "could_not_start",
+      title: "orbyn-engineering",
+      cost: "Not started: 640 MB free, Crew needs 5 GB. Free space and try again.",
+      hint: NO_WORKER_RAN,
+      lowDisk: true,
+      cleanupHref: "#/settings/maintenance",
+      dismissible: false,
+      actions: [],
+    });
+    const { container } = render(<ul><NeedsRow item={mb!} rank={1} handlers={{ act: () => undefined }} /></ul>);
+    const rowEl = container.querySelector("li")!;
+    expect(rowEl).toHaveAttribute("data-tone", "amber");
+    expect(rowEl).toHaveAttribute("data-low-disk", "true");
+    expect(screen.getByRole("link", { name: "Clean up" })).toHaveAttribute("href", "#/settings/maintenance");
+    expect(screen.queryByRole("button")).toBeNull();
+
+    const [gb] = lowDiskNeedsItems({ items: [liveItem({ free_bytes: 3_400_000_000 })] });
+    expect(gb!.cost).toBe("Not started: 3.1 GB free, Crew needs 5 GB. Free space and try again.");
   });
 });
 
@@ -184,15 +229,67 @@ describe("a task that could not start in the Needs you inbox", () => {
     expect(within(list).queryAllByRole("listitem").filter((row) => row.getAttribute("data-kind") === "could_not_start")).toHaveLength(0);
   });
 
-  it("writes the disk sentence for a disk_low row in the inbox, with the muted line and Dismiss only", async () => {
+  it("writes the disk sentence for a disk_low row in the inbox, amber-styled with Clean up link, Dismiss only, and deduped", async () => {
     const { list } = await open("crew-could-not-start-disk");
     const rows = within(list).getAllByRole("listitem").filter((row) => row.getAttribute("data-kind") === "could_not_start");
     expect(rows).toHaveLength(2);
     for (const row of rows) {
+      expect(row).toHaveAttribute("data-tone", "amber");
+      expect(row).toHaveAttribute("data-low-disk", "true");
       expect(row).toHaveTextContent("Not started: 3.1 GB free, Crew needs 5 GB. Free space and try again.");
       expect(row).toHaveTextContent(NO_WORKER_RAN);
+      expect(within(row).getByRole("link", { name: "Clean up" })).toHaveAttribute("href", "#/settings/maintenance");
       expect(within(row).getByRole("button", { name: /^Dismiss/ })).toBeEnabled();
       expect(within(row).queryByRole("button", { name: /Retry/ })).toBeNull();
+    }
+  });
+
+  it("shows live NeedsYouItem low-disk MB pause in the inbox as an amber row with Clean up link and no Dismiss", async () => {
+    const { list } = await open("crew-low-disk-live");
+    const rows = within(list).getAllByRole("listitem").filter((row) => row.getAttribute("data-kind") === "could_not_start");
+    expect(rows).toHaveLength(1);
+    const row = rows[0]!;
+    expect(row).toHaveAttribute("data-tone", "amber");
+    expect(row).toHaveAttribute("data-low-disk", "true");
+    expect(row).toHaveTextContent("Not started: 640 MB free, Crew needs 5 GB. Free space and try again.");
+    expect(row).toHaveTextContent(NO_WORKER_RAN);
+    expect(within(row).getByRole("link", { name: "Clean up" })).toHaveAttribute("href", "#/settings/maintenance");
+    expect(within(row).queryByRole("button")).toBeNull();
+  });
+
+  it("stacks the amber low-disk row below 640 px and switches to compact card below 480 px", async () => {
+    const css = readFileSync(join(process.cwd(), "src/features/crew/needsyou/needsyou.css"), "utf8");
+    expect(css).toMatch(/\.ny-item\[data-tone="amber"\]\s*\{[^}]*--color-warnSoft[^}]*--color-warnBorder/);
+    expect(css).toMatch(/\.ny-card\[data-tone="amber"\]\s*\{[^}]*--color-warnSoft[^}]*--color-warnBorder/);
+    expect(css).toMatch(/@media\s*\(max-width:\s*639px\)\s*\{[^}]*\.ny-item\s*\{[^}]*grid-template-columns:\s*28px minmax\(0,\s*1fr\);[^}]*\}[^}]*\.ny-ac\s*\{[^}]*grid-column:\s*2;/);
+
+    for (const width of [320, 520, 640]) {
+      vi.stubGlobal(
+        "ResizeObserver",
+        class {
+          constructor(private readonly send: ResizeObserverCallback) {}
+          observe(target: Element) {
+            this.send([{ target, contentRect: { width } } as unknown as ResizeObserverEntry], this as unknown as ResizeObserver);
+          }
+          unobserve() {}
+          disconnect() {}
+        },
+      );
+      mock.reset("crew-low-disk-live");
+      const { unmount } = render(<NeedsYouInbox />);
+      const list = await screen.findByRole("list", { name: "Needs you" });
+      const item = within(list).getAllByRole("listitem").find((row) => row.getAttribute("data-kind") === "could_not_start")!;
+      expect(item).toHaveAttribute("data-tone", "amber");
+      expect(item).toHaveAttribute("data-low-disk", "true");
+      expect(within(item).getByRole("link", { name: "Clean up" })).toHaveAttribute("href", "#/settings/maintenance");
+      if (width < 480) {
+        expect(list).toHaveClass("ny-cards");
+        expect(item).toHaveClass("ny-card");
+      } else {
+        expect(list).toHaveClass("ny-list");
+        expect(item).toHaveClass("ny-item");
+      }
+      unmount();
     }
   });
 
