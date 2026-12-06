@@ -50,6 +50,7 @@ export function PageView({
   const area = useRef<HTMLDivElement>(null);
   const pushToast = useUi((state) => state.pushToast);
   const human = tab.control === "human";
+  const agentActive = tab.agent_control === "active" && !human;
   const boxed = resize !== null;
   const page = resize?.live ?? { width: tab.width, height: tab.height };
   const box = pageBox(page, stageSize);
@@ -168,6 +169,7 @@ export function PageView({
       className="browser-frame"
       data-preview
       data-human={human || undefined}
+      data-agent-active={agentActive || undefined}
       tabIndex={0}
       alt={`Page at ${tab.url}`}
       src={`data:image/jpeg;base64,${frame}`}
@@ -178,7 +180,7 @@ export function PageView({
     />
   ) : null;
   return (
-    <div ref={area} className="browser-stage" data-picking={picking || undefined}>
+    <div ref={area} className="browser-stage" data-picking={picking || undefined} data-agent-control={tab.agent_control || undefined}>
       {picture && resize ? (
         <div className="browser-box" style={{ width: box.width, height: box.height }}>
           {picture}

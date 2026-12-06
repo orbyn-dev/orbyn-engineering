@@ -198,6 +198,7 @@ impl RunManager {
             tracing::warn!(run = %active.id, "closing a run that did not stop");
             let _ = self.close_run(&active.id, RunState::Cancelled, None, None);
             self.mcp.revoke_run(&active.id);
+            self.previews.finish_agent_thread(thread_id);
             if let Err(error) = self
                 .questions
                 .expire_run(thread_id, &active.id, "system:cancel")

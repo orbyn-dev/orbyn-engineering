@@ -51,6 +51,10 @@
   outline: 2px solid var(--color-primary);
   outline-offset: -2px;
 }
+.browser-frame[data-agent-active] {
+  outline: 2px solid var(--color-blueSolid);
+  outline-offset: -2px;
+}
 /* The page's own box, centred in the stage, which the frame fills exactly. */
 .browser-box {
   position: absolute;
@@ -897,4 +901,45 @@ div.browser-bridge-row {
   margin: 0 0 8px;
   max-width: 36ch;
   color: var(--color-muted);
+}
+
+/* Agent-active, Take over, and Hand back banner (parity H16, Pass 504). */
+.browser-agent-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  margin: 0 10px 6px;
+  padding: 6px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-sunken);
+  color: var(--color-text);
+  font-size: var(--text-meta);
+}
+.browser-agent-banner[data-agent-state="agent-active"],
+.browser-agent-banner[data-agent-state="handed-back"] {
+  border-color: color-mix(in srgb, var(--color-blueSolid) 30%, transparent);
+  background: var(--color-blueSoft);
+}
+.browser-agent-banner[data-agent-state="paused"] {
+  border-color: var(--color-warnBorder);
+  background: var(--color-warnSoft);
+}
+.browser-agent-banner > svg {
+  flex: none;
+  color: var(--color-blue);
+}
+.browser-agent-banner[data-agent-state="paused"] > svg {
+  color: var(--color-warnText);
+}
+.browser-agent-banner-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.browser-agent-banner .btn {
+  flex: none;
 }

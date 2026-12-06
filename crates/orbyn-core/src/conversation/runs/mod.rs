@@ -254,6 +254,7 @@ pub(crate) struct RunServices {
     pub renders_dir: PathBuf,
     pub setups: Arc<crate::project::project_setup::SetupManager>,
     pub terminals: Arc<crate::host::terminal::TerminalManager>,
+    pub previews: Arc<crate::browser::preview::PreviewManager>,
 }
 
 pub struct RunManager {
@@ -273,6 +274,7 @@ pub struct RunManager {
     setups: Arc<crate::project::project_setup::SetupManager>,
     /// A live engine console owns its thread's session, so no run is admitted.
     terminals: Arc<crate::host::terminal::TerminalManager>,
+    previews: Arc<crate::browser::preview::PreviewManager>,
     active: Mutex<HashMap<String, ActiveRun>>,
     /// Runs stopped because their parent was. Reporting back would start the parent
     /// again, undoing the Stop.
@@ -374,6 +376,7 @@ impl RunManager {
             renders_dir,
             setups,
             terminals,
+            previews,
         } = services;
         Self {
             store,
@@ -391,6 +394,7 @@ impl RunManager {
             renders_dir,
             setups,
             terminals,
+            previews,
             active: Mutex::new(HashMap::new()),
             stopped_with_parent: Mutex::new(HashSet::new()),
             limit_signals: Mutex::new(HashMap::new()),
