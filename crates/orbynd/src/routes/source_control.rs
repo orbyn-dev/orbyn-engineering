@@ -23,6 +23,10 @@ pub fn routes() -> Router<AppState> {
         )
         .route("/api/threads/{id}/branches/switch", post(switch_branch))
         .route(
+            "/api/threads/{id}/vcs/refresh-branch",
+            post(refresh_vcs_branch),
+        )
+        .route(
             "/api/threads/{id}/vcs/refresh-status",
             post(refresh_vcs_status),
         )
@@ -106,6 +110,15 @@ async fn switch_branch(
     let repo = body.repo_id.clone();
     orbyn_core::in_repo(repo, state.core.switch_branch(&id, &body.name, LOCAL_USER)).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// The explicit VCS `refreshBranch`: the checkout's branch, HEAD, tracking ref and
+/// ahead/behind counts, read now rather than from a kept answer.
+async fn refresh_vcs_branch(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(state.core.refresh_vcs_branch(&id).await?))
 }
 
 /// The explicit VCS `refreshStatus`: the checkout's branch, HEAD, tracking ref and

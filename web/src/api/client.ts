@@ -334,7 +334,7 @@ export const api = {
   commits: (threadId: string, signal?: AbortSignal, repoId?: string) =>
     request<CommitInfo[]>("GET", `/api/threads/${q(threadId)}/commits${repoId === undefined ? "" : `?repo_id=${q(repoId)}`}`, undefined, signal),
   keybindings: (signal?: AbortSignal) =>
-    request<KeybindingsView>("GET", "/api/keybindings", undefined, signal),
+    request<KeybindingsView>("GET", "/api/keybindings", undefined, signal, { share: true }),
   threadItem: (threadId: string, itemId: string, signal?: AbortSignal) =>
     request<unknown>("GET", `/api/threads/${q(threadId)}/items/${q(itemId)}`, undefined, signal),
   /** The engine consoles waiting for the person in one thread now (docs/cli-agent-attention.md). Local, read-only. */
@@ -365,7 +365,7 @@ export const api = {
   threadUsage: (threadId: string, signal?: AbortSignal) =>
     request<JsonValue | null>("GET", `/api/threads/${q(threadId)}/usage`, undefined, signal),
   commands: (threadId: string, signal?: AbortSignal) =>
-    request<SlashCommand[]>("GET", `/api/threads/${q(threadId)}/commands`, undefined, signal),
+    request<SlashCommand[]>("GET", `/api/threads/${q(threadId)}/commands`, undefined, signal, { share: true }),
   uploadAttachment: async (threadId: string, file: File): Promise<AttachmentWithSource> => {
     let response: Response;
     try {
@@ -455,7 +455,7 @@ export const api = {
 
   threads: (projectId: string, signal?: AbortSignal) =>
     request<Thread[]>("GET", `/api/threads?project_id=${q(projectId)}`, undefined, signal, { share: true }),
-  editors: (signal?: AbortSignal) => request<EditorInfo[]>("GET", "/api/editors", undefined, signal),
+  editors: (signal?: AbortSignal) => request<EditorInfo[]>("GET", "/api/editors", undefined, signal, { share: true }),
   openInEditor: (threadId: string, body: { path: string; editor: string; line?: number; column?: number; repo_id?: string }) =>
     request<void>("POST", `/api/threads/${q(threadId)}/files/open`, body),
   /** `repoId` names one repository of a multi-repository thread; left out, the primary one (docs/multi-repo.md). */

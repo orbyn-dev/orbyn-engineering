@@ -54,6 +54,7 @@ enum Topic {
     Thread(String),
     Explorer(String),
     VcsBranch(String),
+    VcsStatus(String),
     Setup(String),
 }
 
@@ -76,6 +77,9 @@ impl Topic {
                 }
                 Some(("vcs-branch", pairs)) if !pairs.is_empty() => {
                     Ok(Self::VcsBranch(pairs.to_owned()))
+                }
+                Some(("vcs-status", pairs)) if !pairs.is_empty() => {
+                    Ok(Self::VcsStatus(pairs.to_owned()))
                 }
                 Some(("setup", id)) if !id.is_empty() && id.len() <= 128 => {
                     Ok(Self::Setup(id.to_owned()))
@@ -339,27 +343,54 @@ async fn start(
         Topic::VcsBranch(pairs) => {
             // The explorer's lease keeps the watch alive and answers the explorer's refusals; the first read adds the Git one.
             let (_, watches) = explorer_lease(&core, &pairs).await?;
-            let mut follow = core.vcs_branch_follow(&watch_pairs(&pairs)?).await?;
-            tokio::spawn(async move {
-                let ended = futures_util::future::select_all(
-                    watches.iter().map(|watch| Box::pin(watch.stopped())),
-                );
-                tokio::pin!(ended);
-                loop {
-                    tokio::select! {
-                        next = follow.next() => {
-                            let Some(next) = next else { break };
-                            let Some(out) = event(&key, None, &next) else { continue };
-                            if !put(&hub, &id, &tx, out).await {
-                                return;
-                            }
-                        }
-                        _ = &mut ended => break,
+            let follow = core.vcs_branch_follow(&watch_pairs(&pairs)?).await?;
+            let frames = stream::unfold(follow, |mut follow| async move {
+                follow.next().await.map(|item| (item, follow))
+            });
+            spawn_worktree_follow(hub, id, tx, key, watches, frames)
+        }
+        Topic::VcsStatus(pairs) => {
+            // The explorer's lease keeps the watch alive and answers the explorer's refusals; the first read adds the Git one.
+            let (_, watches) = explorer_lease(&core, &pairs).await?;
+            let follow = core.vcs_status_follow(&watch_pairs(&pairs)?).await?;
+            let frames = stream::unfold(follow, |mut follow| async move {
+                follow.next().await.map(|item| (item, follow))
+            });
+            spawn_worktree_follow(hub, id, tx, key, watches, frames)
+        }
+    })
+}
+
+fn spawn_worktree_follow<T, S>(
+    hub: Arc<Hub>,
+    id: String,
+    tx: mpsc::Sender<Out>,
+    key: String,
+    watches: Vec<Arc<orbyn_core::project::explorer::ExplorerWatch>>,
+    frames: S,
+) -> JoinHandle<()>
+where
+    T: serde::Serialize + Send + 'static,
+    S: Stream<Item = T> + Send + 'static,
+{
+    tokio::spawn(async move {
+        tokio::pin!(frames);
+        let ended =
+            futures_util::future::select_all(watches.iter().map(|watch| Box::pin(watch.stopped())));
+        tokio::pin!(ended);
+        loop {
+            tokio::select! {
+                next = frames.next() => {
+                    let Some(next) = next else { break };
+                    let Some(out) = event(&key, None, &next) else { continue };
+                    if !put(&hub, &id, &tx, out).await {
+                        return;
                     }
                 }
-                put(&hub, &id, &tx, control(&key, "closed", Some("gone"))).await;
-            })
+                _ = &mut ended => break,
+            }
         }
+        put(&hub, &id, &tx, control(&key, "closed", Some("gone"))).await;
     })
 }
 

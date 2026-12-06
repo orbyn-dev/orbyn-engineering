@@ -9,6 +9,7 @@ mod cursor;
 mod muse;
 mod pi;
 mod pi_attachments;
+mod pi_rollback;
 mod pool;
 mod real;
 mod runs;

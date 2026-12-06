@@ -39,9 +39,19 @@ describe("rpcWritesApi.mutateFile (Person)", () => {
       await expect(rpcWritesApi.mutateFile("t 1", action)).resolves.toBeUndefined();
       expect(sent.method()).toBe("POST");
       expect(sent.url()).toContain("/api/threads/t%201/files/mutate");
+      expect(sent.url()).not.toContain("repo_id");
       expect(sent.body()).toEqual(action);
       expect(sent.headers().get(PERSON_HEADER)).toBe("mock-person-key");
     }
+  });
+
+  it("appends repo_id only when chosen and keeps the person key", async () => {
+    const sent = stub(noContent);
+    await expect(rpcWritesApi.mutateFile("t1", { action: "create_file", path: "notes.md" }, "repo/2")).resolves.toBeUndefined();
+    expect(sent.method()).toBe("POST");
+    expect(sent.url()).toContain("/api/threads/t1/files/mutate?repo_id=repo%2F2");
+    expect(sent.body()).toEqual({ action: "create_file", path: "notes.md" });
+    expect(sent.headers().get(PERSON_HEADER)).toBe("mock-person-key");
   });
 
   it("maps a refusal to ApiFailure with the service's code and status", async () => {
@@ -97,6 +107,35 @@ describe("rpcWritesApi.removeWorktree (Person)", () => {
       stub(refused(status, code));
       await expect(rpcWritesApi.removeWorktree("p", "wt-0000000000000000")).rejects.toMatchObject({ code, status });
     }
+  });
+});
+
+describe("rpcWritesApi.refreshVcsBranch (Local)", () => {
+  const branch = {
+    project_id: "p1",
+    worktree_id: "wt-0123456789abcdef",
+    branch: "main",
+    detached: false,
+    head: "abc1234",
+    upstream: "origin/main",
+    ahead: 1,
+    behind: 0,
+  };
+
+  it("posts with no body and no person key, and returns the VcsBranch", async () => {
+    const sent = stub(() => new Response(JSON.stringify(branch), { status: 200 }));
+    await expect(rpcWritesApi.refreshVcsBranch("t1")).resolves.toEqual(branch);
+    expect(sent.method()).toBe("POST");
+    expect(sent.url()).toContain("/api/threads/t1/vcs/refresh-branch");
+    expect((sent.fetchMock.mock.calls[0] as unknown as Call)[1].body).toBeUndefined();
+    expect(sent.headers().get(PERSON_HEADER)).toBeNull();
+  });
+
+  it("maps a folder outside Git or untrusted folder to ApiFailure", async () => {
+    stub(refused(400, "invalid_input"));
+    await expect(rpcWritesApi.refreshVcsBranch("t1")).rejects.toMatchObject({ code: "invalid_input", status: 400 });
+    stub(refused(403, "folder_untrusted"));
+    await expect(rpcWritesApi.refreshVcsBranch("t1")).rejects.toMatchObject({ code: "folder_untrusted", status: 403 });
   });
 });
 

@@ -1,4 +1,5 @@
 import { readMcpAppMarker } from "./mcpAppBridge";
+import { readPiNotify } from "./piNotify";
 import type { DiffSummaryItem, PlanStep, RunSpan, SentAttachment, SubagentActivity, ThreadItem, ThreadLog, TimelineEntry, WorkflowState } from "./types";
 import type {
   ActionKind,
@@ -399,6 +400,12 @@ function applyEvent(fold: Fold, wire: WireThreadEvent, engineName: string | null
       } else if (event.name === "engine.retrying") {
         const message = record(event.value)?.message;
         log("Engine retrying", typeof message === "string" ? message : null, "attention");
+      } else if (event.name === "pi.notify") {
+        const notice = readPiNotify(event.value);
+        if (notice) {
+          put(fold, { ...base, key: `notice:${wire.seq}`, kind: "notice", tone: "neutral", text: notice.text, code: null });
+          log(notice.label, notice.text, notice.tone);
+        }
       } else if (event.name === "tool.output") {
         const body = record(event.value);
         const delta = body?.delta;

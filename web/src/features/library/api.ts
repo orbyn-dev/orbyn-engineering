@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { ApiFailure, request } from "../../api/client";
+import { forgetKept } from "../../lib/keptData";
 import { useAsync } from "../../lib/useAsync";
 import { EXPORT_KINDS } from "./contract";
 import type { Copied, EnvSet, LibraryApi, LibraryDocument, LibrarySummary, Prompt, RunWorkflowAnswer, Suggestions, Workflow } from "./contract";
@@ -57,7 +58,13 @@ const http: LibraryApi = {
   },
   copySuggestion: (projectId, file, index) => request<Copied>("POST", `/api/projects/${q(projectId)}/library/suggestions/copy`, { file, index }),
   // The document is the body (the service reads bytes and refuses over `import_bytes`); `dry_run` is a top-level field beside `format`.
-  importLibrary: (document, dryRun) => request("POST", "/api/library/import", { ...(isObject(document) ? document : {}), dry_run: dryRun }),
+  importLibrary: async (document, dryRun) => {
+    try {
+      return await request("POST", "/api/library/import", { ...(isObject(document) ? document : {}), dry_run: dryRun });
+    } finally {
+      if (!dryRun) forgetKept("profiles:");
+    }
+  },
   // Every kind is asked for explicitly, so the file a person saves holds all four even if the service's default ever narrows.
   async exportLibrary(kinds = EXPORT_KINDS, signal) {
     const query = kinds.length > 0 ? `?kinds=${q(kinds.join(","))}` : "";

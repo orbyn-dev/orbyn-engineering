@@ -139,12 +139,19 @@ function arrangeTurn(items: readonly ThreadItem[], runId: string, span: RunSpan 
   ];
 }
 
+const arrangedCache = new WeakMap<
+  readonly ThreadItem[],
+  { runs: Readonly<Record<string, RunSpan>>; activeRunId: string | null; entries: TimelineEntry[] }
+>();
+
 /** Turns the log into rows: each finished turn folds, the running one stays open. */
 export function arrangeTimeline(
   items: readonly ThreadItem[],
   runs: Readonly<Record<string, RunSpan>>,
   activeRunId: string | null,
 ): TimelineEntry[] {
+  const cached = arrangedCache.get(items);
+  if (cached && cached.runs === runs && cached.activeRunId === activeRunId) return cached.entries;
   const entries: TimelineEntry[] = [];
   let turn: ThreadItem[] = [];
   let current: string | null = null;
@@ -167,6 +174,7 @@ export function arrangeTimeline(
     turn.push(item);
   }
   close();
+  arrangedCache.set(items, { runs, activeRunId, entries });
   return entries;
 }
 
@@ -192,13 +200,32 @@ export function entryIndexOf(entries: readonly TimelineEntry[], key: string): nu
   return entries.findIndex(holds);
 }
 
+const maxAssistantTsCache = new WeakMap<readonly ThreadItem[], string>();
+
+function maxAssistantTsOf(items: readonly ThreadItem[]): string {
+  const cached = maxAssistantTsCache.get(items);
+  if (cached !== undefined) return cached;
+  let max = "";
+  for (const item of items) {
+    if (item.kind === "message" && item.role === "assistant" && item.ts > max) max = item.ts;
+  }
+  maxAssistantTsCache.set(items, max);
+  return max;
+}
+
 /**
  * The first reply between your last visit and this one, unless the whole conversation
  * is new. Anything after `arrivedAt` you watched arrive, so it never moves the line.
  */
 export function firstUnread(items: readonly ThreadItem[], readUpTo: string | null, arrivedAt: string): string | null {
   if (!readUpTo) return null;
-  const replies = items.filter((item) => item.kind === "message" && item.role === "assistant");
-  const first = replies.find((item) => item.ts > readUpTo && item.ts < arrivedAt);
-  return first && first !== replies[0] ? first.key : null;
+  if (maxAssistantTsOf(items) <= readUpTo) return null;
+  let sawFirstReply = false;
+  for (const item of items) {
+    if (item.kind !== "message" || item.role !== "assistant") continue;
+    const isFirst = !sawFirstReply;
+    sawFirstReply = true;
+    if (item.ts > readUpTo && item.ts < arrivedAt) return isFirst ? null : item.key;
+  }
+  return null;
 }

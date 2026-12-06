@@ -93,7 +93,7 @@ export function Explorer({ route }: { route: Route }) {
     // Every file of the chosen repository opens as its repository's tab, named with it: the primary one's tab still reads
     // and writes as the thread's own, another repository's carries its id. A message that names another repository's file
     // names the repository's real name, which is its worktree's folder in the task folder.
-    return { threadId: currentThreadId, readRepoId: repoChoice.repoId, repoId: picked.repo_id, primary: repoChoice.primary?.repo_id === picked.repo_id, name: repoLabel(picked.name), repoName: picked.name, branch: picked.branch };
+    return { threadId: currentThreadId, readRepoId: repoChoice.repoId, repoId: picked.repo_id, primary: repoChoice.primary?.repo_id === picked.repo_id, name: repoLabel(picked.name), repoName: picked.name, branch: picked.branch, trusted: picked.trusted };
   }, [currentThreadId, repoChoice.multi, repoChoice.repoId, repoChoice.primary, repoChoice.selected]);
 
   const now = useNow(true, 30_000);

@@ -38,6 +38,14 @@ fn repository_checkpoint_row(row: &Row<'_>) -> rusqlite::Result<RepositoryCheckp
     })
 }
 
+/// What a native rollback updated when the engine moved the thread to a new session
+/// id/file (for example, Pi's fork-based rollback).
+pub struct NativeSessionMove<'a> {
+    pub before_run_id: &'a str,
+    pub old_session: &'a str,
+    pub new_session: &'a str,
+}
+
 impl Store {
     pub fn add_checkpoint(&self, thread_id: &str, run_id: &str, sha: &str) -> Result<()> {
         self.commit(|tx, _| {
@@ -295,6 +303,7 @@ impl Store {
         thread_id: &str,
         through: i64,
         handoff: Option<&str>,
+        session_move: Option<NativeSessionMove<'_>>,
         audit: &AuditRecord,
         native: bool,
     ) -> Result<()> {
@@ -304,6 +313,22 @@ impl Store {
                 tx.execute(
                     "UPDATE threads SET handoff = ?2, engine_session = NULL WHERE id = ?1",
                     params![thread_id, handoff],
+                )?;
+            } else if let Some(moved) = session_move {
+                tx.execute(
+                    "UPDATE threads SET engine_session = ?2 WHERE id = ?1",
+                    params![thread_id, moved.new_session],
+                )?;
+                tx.execute(
+                    "UPDATE runs SET engine_session = ?3
+                     WHERE thread_id = ?1 AND engine_session = ?2
+                       AND rowid < (SELECT rowid FROM runs WHERE id = ?4)",
+                    params![
+                        thread_id,
+                        moved.old_session,
+                        moved.new_session,
+                        moved.before_run_id,
+                    ],
                 )?;
             }
             tx.execute(
@@ -416,17 +441,23 @@ impl Store {
         })
     }
 
-    /// Creates a child thread holding the parent's log up to `through`.
+    /// Creates a child thread holding the parent's log up to `through`, either resuming
+    /// a native forked `engine_session` (with no handoff) or carrying a budgeted handoff.
     pub fn fork_thread(
         &self,
         parent: &Thread,
         through: i64,
         title: &str,
         relation: &str,
+        engine_session: Option<&str>,
     ) -> Result<Thread> {
         let id = new_id();
         let stamp = now();
-        let handoff = self.handoff_text(&parent.id, through)?;
+        let handoff = if engine_session.is_some() {
+            None
+        } else {
+            Some(self.handoff_text(&parent.id, through)?)
+        };
         let options = serde_json::to_string(&parent.options)?;
         let new = NewThread {
             project_id: parent.project_id.clone(),
@@ -445,10 +476,10 @@ impl Store {
             tx.execute(
                 "INSERT INTO threads (id, project_id, title, engine, model, cwd, worktree_path,
                     worktree_branch, worktree_base, skill_profile, created_at, updated_at, position,
-                    parent_thread_id, relation, next_seq, handoff, scratch, effort, options)
+                    parent_thread_id, relation, next_seq, engine_session, handoff, scratch, effort, options)
                  SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11,
                     (SELECT COALESCE(MIN(position), 0) - 1 FROM threads), ?12, ?13, ?14 + 1, ?15,
-                    ?16, ?17, ?18",
+                    ?16, ?17, ?18, ?19",
                 params![
                     id,
                     new.project_id,
@@ -464,6 +495,7 @@ impl Store {
                     new.parent_thread_id,
                     new.relation,
                     through,
+                    engine_session,
                     handoff,
                     new.scratch,
                     parent.effort,

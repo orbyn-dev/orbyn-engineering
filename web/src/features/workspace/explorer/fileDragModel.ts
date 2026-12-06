@@ -88,11 +88,28 @@ export function moveTargetOf(row: Row, thread: Thread | null, rows: readonly Row
   return null;
 }
 
+/** True when two folder places belong to the same writable checkout (same worktree or same thread repository). */
+function sameCheckout(a: FolderPlace, b: FolderPlace): boolean {
+  if (a.kind !== b.kind || a.projectId !== b.projectId) return false;
+  if (a.kind === "checkout") {
+    return (
+      a.checkout !== undefined &&
+      b.checkout !== undefined &&
+      a.checkout.threadId === b.checkout.threadId &&
+      a.checkout.repoId === b.checkout.repoId &&
+      a.checkout.readRepoId === b.checkout.readRepoId
+    );
+  }
+  return a.worktree !== undefined && b.worktree !== undefined && a.worktree.id === b.worktree.id;
+}
+
 /**
- * The move one valid drop sends, or null when there is nothing to do: the folder that already holds the item, and a
- * folder over itself, send no request. A folder over one of its own subfolders is sent, and the service decides.
+ * The move one valid drop sends, or null when there is nothing to do: a cross-checkout or cross-repository drop, the
+ * folder that already holds the item, and a folder over itself send no request. A folder over one of its own subfolders
+ * is sent, and the service decides.
  */
 export function planMove(source: MoveSource, target: MoveTarget): MovePlan | null {
+  if (!sameCheckout(source.folder, target.folder)) return null;
   const targetOp = opFolderOf(target.folder);
   if (targetOp === opFolderOf(source.folder)) return null;
   if (source.isFolder && targetOp === source.opPath) return null;
@@ -129,11 +146,9 @@ export function renameMoveOf(value: string, place: FolderPlace, cwd: string): Re
     };
   }
   // The field's path is rooted at the checkout the tree shows. A thread in a worktree subfolder names its own folder,
-  // so the explorer path keeps that prefix; a repository's tree is its own.
+  // so the explorer path keeps that prefix; a repository's tree is already rooted at that repository's worktree.
   let nextPath = value;
-  if (place.checkout) {
-    if (value.startsWith(`${place.checkout.repoName}/`)) nextPath = value.slice(place.checkout.repoName.length + 1);
-  } else if (place.worktree) {
+  if (!place.checkout && place.worktree) {
     const base = insidePath(place.worktree.path, cwd);
     if (base !== null && base !== "") nextPath = joinPath(base, value);
   }

@@ -47,7 +47,7 @@ import { SideChatPanel } from "./SideChatPanel";
 import { openSideChat } from "./sideChat";
 import { QuestionCard } from "./QuestionCard";
 import { SubagentBar } from "./SubagentBar";
-import { ContextFullBanner, ImportedThreadMarker, ImportedThreadPill, LimitBanner, ThreadErrorBanner } from "./ThreadBanners";
+import { ContextFullBanner, ImportedThreadMarker, ImportedThreadPill, LimitBanner, ThreadErrorBanner, isContextNearlyFull } from "./ThreadBanners";
 import { ConnectionStatus, ServiceDownBanner } from "./ConnectionStatus";
 import { WorktreeSetupCard } from "./WorktreeSetupCard";
 import { ThreadFind } from "./ThreadFind";
@@ -231,11 +231,22 @@ const PROACTIVE_LINES = 50;
 
 /** Runs that already had their chance, so closing the panel or coming back never reopens it. */
 const proactiveHandled = new Set<string>();
+const lastDiffCache = new WeakMap<readonly import("../../product/timeline/types").ThreadItem[], import("../../product/timeline/types").DiffSummaryItem | undefined>();
+
+function lastDiffItem(items: readonly import("../../product/timeline/types").ThreadItem[] | undefined) {
+  if (!items) return undefined;
+  if (lastDiffCache.has(items)) return lastDiffCache.get(items);
+  const found = items.findLast((item) => item.kind === "diff");
+  const diff = found?.kind === "diff" ? found : undefined;
+  lastDiffCache.set(items, diff);
+  return diff;
+}
 
 /** Opens Changes after a turn that touched a lot, unless the setting is off or a panel is up. */
 function useProactivePanels(threadId: string, runId: string | null) {
   const live = useRef(new Set<string>());
-  const changed = useThreadLogs((state) => state.logs[threadId]?.items.findLast((item) => item.kind === "diff"));
+  const items = useThreadLogs((state) => state.logs[threadId]?.items);
+  const changed = useMemo(() => lastDiffItem(items), [items]);
   useEffect(() => {
     if (runId) live.current.add(runId);
   }, [runId]);
@@ -292,7 +303,7 @@ const VISIT_MARK_MS = 500;
 
 /** What you had read when you came here, kept while you stay. The service hears both ends. */
 function useVisit(id: string, visitedAt: string | null, updatedAt: string | undefined) {
-  const [seen, setSeen] = useState<string | null | undefined>(undefined);
+  const [seen, setSeen] = useState<string | null | undefined>(() => (updatedAt !== undefined ? visitedAt : undefined));
   if (updatedAt !== undefined && seen === undefined) setSeen(visitedAt);
   const shown = useRef(false);
   shown.current = updatedAt !== undefined;
@@ -337,6 +348,7 @@ export function ThreadView({ id }: { id: string }) {
   const setMaximized = useUi((state) => state.setPanelMaximized);
   const [docked, setDocked] = useState(false);
   const stream = useThreadLogs((state) => state.streams[id]?.status);
+  const usage = useThreadLogs((state) => state.logs[id]?.usage);
   const hasContent = useThreadLogs(
     (state) => (state.logs[id]?.items.length ?? 0) > 0 || (state.prompts[id]?.length ?? 0) > 0,
   );
@@ -483,10 +495,10 @@ export function ThreadView({ id }: { id: string }) {
             />
           )}
           <ImportedThreadMarker thread={thread} />
-          <WorktreeSetupCard thread={thread} />
+          {thread.worktree ? <WorktreeSetupCard thread={thread} /> : null}
           <ThreadErrorBanner thread={thread} />
           <LimitBanner thread={thread} />
-          <ContextFullBanner thread={thread} />
+          {isContextNearlyFull(usage, thread.active_run !== null) ? <ContextFullBanner thread={thread} /> : null}
           <CompactingStep thread={thread} />
           <ServiceDownBanner />
           <div className="composer-lane">

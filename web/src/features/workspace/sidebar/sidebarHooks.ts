@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { api, queryProjectScopes } from "../api";
 import type { Project, ServerSettings, Thread } from "../../../api/types";
 import type { ProjectGroupingMode } from "../../../generated/ProjectGroupingMode";
@@ -103,4 +103,17 @@ export function useSelectionDismiss(selection: ReadonlySet<string>, setSelection
       document.removeEventListener("keydown", key);
     };
   }, [selection, setSelection]);
+}
+
+/** Keeps one stable callback-bag identity across renders so memoized rows do not re-render when only handlers close over fresh state. */
+export function useStableActions<T extends { [K in keyof T]: (...args: never[]) => unknown }>(latest: T): T {
+  const ref = useRef(latest);
+  ref.current = latest;
+  return useMemo(() => {
+    const out = {} as T;
+    for (const key of Object.keys(ref.current) as (keyof T)[]) {
+      out[key] = ((...args: never[]) => ref.current[key](...args)) as T[keyof T];
+    }
+    return out;
+  }, []);
 }

@@ -666,7 +666,7 @@ pub async fn world_own_turns(preview: bool, script: Script) -> World {
 }
 
 /// `world`, with the crew writer worktrees flag on (#436), as a start reads it from its config.
-/// It ships off, so only a test that asks for it exercises a writing worker's own checkout.
+/// The test world turns it off by default (like confinement) unless a test asks for it.
 pub async fn world_writer_worktrees(script: Script) -> World {
     world_full(
         true,

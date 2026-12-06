@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { sendsPersonKey } from "../../api/personKey";
+import { readKept, writeKept } from "../../lib/keptData";
 import { PINNED_LIMITS } from "../../../mock/library";
 import { libraryApi, setLibraryApi } from "./api";
 
@@ -158,4 +159,16 @@ it("reads suggestions whose workflows name their sets", async () => {
   vi.stubGlobal("fetch", answer(200, { workflows: [{ file: "workflows.json", index: 2, name: "W", description: "", command: "x", params: [], env_set_names: ["Staging"] }], prompts: [], env_sets: [], problems: [] }));
   const found = await libraryApi().suggestions("p1");
   expect(found.workflows[0]!.env_set_names).toEqual(["Staging"]);
+});
+
+it("invalidates kept profiles cache only on a real import, not a dry run", async () => {
+  const report = { dry_run: true, problems: [], created: 1, renamed: 0, refused: 0, lines: [] };
+  writeKept("profiles:0", { profiles: [], limit: 50 });
+  vi.stubGlobal("fetch", answer(200, report));
+  await libraryApi().importLibrary({ format: "orbyn-library", version: 1, profiles: [] }, true);
+  expect(readKept("profiles:0")).toEqual({ profiles: [], limit: 50 });
+
+  vi.stubGlobal("fetch", answer(200, { ...report, dry_run: false }));
+  await libraryApi().importLibrary({ format: "orbyn-library", version: 1, profiles: [] }, false);
+  expect(readKept("profiles:0")).toBeUndefined();
 });

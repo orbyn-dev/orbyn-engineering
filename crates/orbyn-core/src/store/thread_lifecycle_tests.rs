@@ -674,3 +674,152 @@ fn a_project_issue_tracker_binding_is_one_row_with_cascade() {
     assert!(f.store.project_issue_tracker(&bare.id).unwrap().is_none());
     assert_eq!(f.store.tracker_connections().unwrap().len(), 1);
 }
+
+#[test]
+fn record_rewind_session_move_updates_kept_runs_and_preserves_terminal_trigger() {
+    let f = fixture();
+    let r1 = running(&f.store, &f.thread);
+    f.store.set_engine_session(&r1, "s1").unwrap();
+    f.store.set_engine_turn(&r1, "t1").unwrap();
+    f.store.finish_run(&r1, RunState::Completed, None).unwrap();
+
+    let r2 = running(&f.store, &f.thread);
+    f.store.set_engine_session(&r2, "s1").unwrap();
+    f.store.set_engine_turn(&r2, "t2").unwrap();
+    f.store.finish_run(&r2, RunState::Completed, None).unwrap();
+
+    let r3 = running(&f.store, &f.thread);
+    f.store.set_engine_session(&r3, "s1").unwrap();
+    f.store.set_engine_turn(&r3, "t3").unwrap();
+    f.store.finish_run(&r3, RunState::Completed, None).unwrap();
+
+    let through = f.store.seq_before_run(&f.thread, &r3).unwrap();
+    let audit = AuditRecord {
+        actor: "tester".into(),
+        action: "thread.rewind".into(),
+        target: f.thread.clone(),
+        decision: None,
+        source: "user".into(),
+        thread_id: Some(f.thread.clone()),
+        run_id: None,
+        detail: json!({ "through": through, "native": true }),
+    };
+    f.store
+        .record_rewind(
+            &f.thread,
+            through,
+            None,
+            Some(NativeSessionMove {
+                before_run_id: &r3,
+                old_session: "s1",
+                new_session: "s2",
+            }),
+            &audit,
+            true,
+        )
+        .unwrap();
+
+    assert_eq!(
+        f.store.engine_session(&f.thread).unwrap().as_deref(),
+        Some("s2")
+    );
+    assert_eq!(
+        f.store.native_revert_point(&f.thread, &r2).unwrap(),
+        Some(("s2".to_owned(), "t2".to_owned()))
+    );
+    let session_of = |run_id: &str| -> Option<String> {
+        f.store
+            .reader()
+            .query_row(
+                "SELECT engine_session FROM runs WHERE id = ?1",
+                [run_id],
+                |row| row.get(0),
+            )
+            .unwrap()
+    };
+    assert_eq!(session_of(&r1).as_deref(), Some("s2"));
+    assert_eq!(session_of(&r2).as_deref(), Some("s2"));
+    assert_eq!(session_of(&r3).as_deref(), Some("s1"));
+
+    // Terminal state trigger still prevents modifying terminal fields like state or error.
+    assert!(
+        f.store
+            .writer()
+            .execute("UPDATE runs SET state = 'running' WHERE id = ?1", [&r1])
+            .is_err()
+    );
+    assert!(
+        f.store
+            .writer()
+            .execute("UPDATE runs SET error = 'changed' WHERE id = ?1", [&r1])
+            .is_err()
+    );
+}
+
+#[test]
+fn native_fork_point_and_store_fork_thread_handle_session_and_handoff() {
+    let f = fixture();
+    let r1 = running(&f.store, &f.thread);
+    f.store.set_engine_session(&r1, "s1").unwrap();
+    f.store.set_engine_turn(&r1, "t1").unwrap();
+    f.store.finish_run(&r1, RunState::Completed, None).unwrap();
+
+    let r2 = running(&f.store, &f.thread);
+    f.store.set_engine_session(&r2, "s1").unwrap();
+    f.store.set_engine_turn(&r2, "t2").unwrap();
+    f.store.finish_run(&r2, RunState::Completed, None).unwrap();
+
+    assert_eq!(
+        f.store.native_fork_point(&f.thread, None, false).unwrap(),
+        Some(("s1".to_owned(), None))
+    );
+    assert_eq!(
+        f.store
+            .native_fork_point(&f.thread, Some(&r1), false)
+            .unwrap(),
+        Some(("s1".to_owned(), Some("t1".to_owned())))
+    );
+    assert_eq!(
+        f.store
+            .native_fork_point(&f.thread, Some(&r2), true)
+            .unwrap(),
+        Some(("s1".to_owned(), Some("t1".to_owned())))
+    );
+    assert_eq!(
+        f.store
+            .native_fork_point(&f.thread, Some(&r1), true)
+            .unwrap(),
+        None
+    );
+
+    let parent = f.store.thread(&f.thread).unwrap();
+    let through = f.store.latest_seq(&f.thread).unwrap();
+    let native_child = f
+        .store
+        .fork_thread(&parent, through, "Native fork", "fork", Some("s1-fork"))
+        .unwrap();
+    assert_eq!(
+        f.store.engine_session(&native_child.id).unwrap().as_deref(),
+        Some("s1-fork")
+    );
+    assert!(f.store.pending_handoff(&native_child.id).unwrap().is_none());
+
+    let handoff_child = f
+        .store
+        .fork_thread(&parent, through, "Handoff fork", "fork", None)
+        .unwrap();
+    assert!(f.store.engine_session(&handoff_child.id).unwrap().is_none());
+    assert!(
+        f.store
+            .pending_handoff(&handoff_child.id)
+            .unwrap()
+            .is_some()
+    );
+
+    // Once a handoff is waiting on the parent, native_fork_point returns None.
+    f.store.set_handoff(&f.thread, "pending handoff").unwrap();
+    assert_eq!(
+        f.store.native_fork_point(&f.thread, None, false).unwrap(),
+        None
+    );
+}

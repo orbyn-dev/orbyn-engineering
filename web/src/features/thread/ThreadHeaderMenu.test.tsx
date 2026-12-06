@@ -72,6 +72,17 @@ describe("the thread header menu", () => {
     vi.mocked(actions.wakeThreads).mockClear();
   });
 
+  it("does not read server settings while the menu stays closed", async () => {
+    render(<ThreadHeaderMenu thread={base} />);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(api.settings).not.toHaveBeenCalled();
+
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Thread menu" }));
+    await screen.findByRole("menu", { name: "Thread menu" });
+    await waitFor(() => expect(api.settings).toHaveBeenCalledOnce());
+  });
+
   it("thread-header-menu: starts with Settle and Snooze…, then a divider, then the existing items, and no other actions", async () => {
     const { menu } = await open(base);
     const names = within(menu).getAllByRole("menuitem").map((item) => item.textContent?.trim());

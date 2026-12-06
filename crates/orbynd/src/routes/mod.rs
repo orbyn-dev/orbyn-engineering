@@ -63,8 +63,6 @@ mod workspace;
 #[cfg(test)]
 mod account_approval_tests;
 #[cfg(test)]
-mod usage_cursor_tests;
-#[cfg(test)]
 mod account_canary_tests;
 #[cfg(test)]
 mod account_logging_tests;
@@ -150,6 +148,8 @@ mod snapshot_tests;
 mod tests;
 #[cfg(test)]
 mod transcripts_tests;
+#[cfg(test)]
+mod usage_cursor_tests;
 
 use axum::Router;
 use axum::extract::DefaultBodyLimit;

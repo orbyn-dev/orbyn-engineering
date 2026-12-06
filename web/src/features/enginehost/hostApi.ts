@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { forgetKept } from "../../lib/keptData";
 import { useAsync } from "../../lib/useAsync";
 import { createCredentialsApi } from "./credentialsApi";
 import { createHostControl } from "./hostControl";
@@ -16,8 +17,20 @@ const real: EngineHostApi = {
   writable: true,
   hosts: (signal) => hostRows(signal),
   crashes: (signal) => hostCrashes(signal),
-  retry: (id, options) => control.restart(id, options),
-  stop: (id, options) => control.stop(id, options),
+  retry: async (id, options) => {
+    try {
+      return await control.restart(id, options);
+    } finally {
+      forgetKept("engine-hosts:");
+    }
+  },
+  stop: async (id, options) => {
+    try {
+      return await control.stop(id, options);
+    } finally {
+      forgetKept("engine-hosts:");
+    }
+  },
   storage: (signal) => credentials.storage(signal),
   decline: (id) => credentials.decline(id),
   saveKey: (id, key) => credentials.saveKey(id, key),
@@ -40,6 +53,7 @@ export const engineHostApi = (): EngineHostApi => current;
 
 /** Tests and the dev-only preview install the mock here; `null` puts the real client back. */
 export function setEngineHostApi(next: EngineHostApi | null): void {
+  forgetKept("engine-hosts:");
   current = next ?? real;
   version += 1;
   for (const listener of listeners) listener();
@@ -62,7 +76,7 @@ const POLL_MS = 1500;
 /** The hosts the service reports, read again every 1.5 s while one is starting or waiting to restart. `null` when none are reported. */
 export function useEngineHosts(): { hosts: HostRow[] | null; reload(): void } {
   const seen = useApiVersion();
-  const read = useAsync(`engine-hosts:${seen}`, (signal) => engineHostApi().hosts(signal));
+  const read = useAsync(`engine-hosts:${seen}`, (signal) => engineHostApi().hosts(signal), { keep: true, staleMs: 30_000 });
   const hosts = read.status === "ready" ? read.data : null;
   const moving = hosts?.some((row) => TRANSITIONAL.has(row.state)) ?? false;
   const { reload, refreshQuietly } = read;

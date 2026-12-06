@@ -7,7 +7,7 @@ import type { AgUiEvent, JsonValue, Run, Thread, WireThreadEvent } from "../../a
 import { useThreadLogs } from "../../product/state/threadLogs";
 import { useWorkspace } from "../../product/state/workspace";
 import { applyEvents, emptyLog } from "../../product/timeline/projection";
-import { ContextFullBanner, LimitBanner, ThreadErrorBanner } from "./ThreadBanners";
+import { ContextFullBanner, isContextNearlyFull, LimitBanner, ThreadErrorBanner } from "./ThreadBanners";
 
 const wire = (seq: number, event: AgUiEvent): WireThreadEvent => ({
   seq,
@@ -267,5 +267,12 @@ describe("ContextFullBanner (frame banners)", () => {
     const running: Thread = { ...idle, active_run: { id: "r", thread_id: "t", state: "running" } as never };
     const second = render(<ContextFullBanner thread={running} />);
     expect(second.container).toBeEmptyDOMElement();
+  });
+
+  it("gates ContextFullBanner mounting via isContextNearlyFull", () => {
+    expect(isContextNearlyFull(undefined, false)).toBe(false);
+    expect(isContextNearlyFull({ total_tokens: 8900, context_window: 10000 }, false)).toBe(false);
+    expect(isContextNearlyFull({ total_tokens: 9000, context_window: 10000 }, true)).toBe(false);
+    expect(isContextNearlyFull({ total_tokens: 9000, context_window: 10000 }, false)).toBe(true);
   });
 });

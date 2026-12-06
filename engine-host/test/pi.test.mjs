@@ -769,6 +769,73 @@ test("rebuilt turns follow the active branch only: a user message on an abandone
   assert.deepEqual(pi.writes.filter((f) => f.type === "fork").map(({ id, ...f }) => f), [{ type: "fork", entryId: "u2" }]);
 });
 
+test("rollback with beforeTurn verifies the turn, forks before it, updates engineSessionId/leaf/turns, and rejects unknown or conflicting turns", async () => {
+  const initialEntries = { entries: [user("u1", null), user("u2", "u1"), user("u3", "u2")], leafId: "u3" };
+  const rolledEntries = { entries: [user("u1", null), user("u2", "u1")], leafId: "u2" };
+  let step = 0;
+  const { pi, h } = await synth(
+    (frame, p) => {
+      if (frame.type === "fork") {
+        step += 1;
+        p.ok(frame, { cancelled: false });
+      }
+    },
+    {
+      state: () => idleState({ sessionFile: step === 0 ? "/s/1.jsonl" : "/s/2.jsonl" }),
+      entries: initialEntries,
+    },
+  );
+  // Swap get_entries behavior after fork so the rebuilt branch has only u1, u2.
+  const origWrite = pi.write.bind(pi);
+  pi.write = (text) => {
+    for (const line of text.split("\n")) {
+      if (!line.trim()) continue;
+      const frame = JSON.parse(line);
+      if (frame.type === "get_entries" && step > 0) {
+        pi.writes.push(frame);
+        pi.ok(frame, rolledEntries);
+        return true;
+      }
+    }
+    return origWrite(text);
+  };
+  const unknown = await h.request({ type: "rollback", sessionId: "s", beforeTurn: "missing" });
+  assert.equal(unknown.ok, false);
+  assert.equal(unknown.error.cause.kind, "invalid_request");
+  const both = await h.request({ type: "rollback", sessionId: "s", toTurn: "u1", beforeTurn: "u2" });
+  assert.equal(both.ok, false);
+  assert.equal(both.error.cause.kind, "invalid_request");
+
+  const rolled = await h.request({ type: "rollback", sessionId: "s", beforeTurn: "u3" });
+  assert.equal(rolled.ok, true, JSON.stringify(rolled));
+  assert.deepEqual(rolled.result, { ok: true, engineSessionId: "/s/2.jsonl" });
+  assert.deepEqual(pi.writes.filter((f) => f.type === "fork").map(({ id, ...f }) => f), [{ type: "fork", entryId: "u3" }]);
+
+  // u3 was dropped from session.turns so rolling back before u3 again fails UnknownTurn, while u2 is still known.
+  const dropped = await h.request({ type: "rollback", sessionId: "s", beforeTurn: "u3" });
+  assert.equal(dropped.ok, false);
+  assert.equal(dropped.error.cause.name, "UnknownTurn");
+  const again = await h.request({ type: "rollback", sessionId: "s", beforeTurn: "u2" });
+  assert.equal(again.ok, true, JSON.stringify(again));
+  assert.deepEqual(pi.writes.filter((f) => f.type === "fork").map(({ id, ...f }) => f), [{ type: "fork", entryId: "u3" }, { type: "fork", entryId: "u2" }]);
+});
+
+test("thread_rollback with beforeTurn: rolling back before the second turn matches rolling back to the first", async () => {
+  const ctx = await ready("thread_rollback");
+  const original = await open(ctx);
+  const [p1, p2, p3] = ctx.replay.promptTexts();
+  await run(ctx, p1);
+  const b = await run(ctx, p2);
+  const rolled = await ctx.h.request({ type: "rollback", sessionId: "s", beforeTurn: b.turnId });
+  assert.equal(rolled.ok, true, JSON.stringify(rolled));
+  assert.notEqual(rolled.result.engineSessionId, original);
+  assert.equal(rolled.result.engineSessionId, "/pi-sessions/session-2.jsonl");
+  assert.deepEqual(ctx.replay.commands("fork").map(({ id, ...f }) => f), [{ type: "fork", entryId: b.turnId }]);
+  const c = await run(ctx, p3);
+  assert.equal(c.done.result.reason, "completed");
+  expectClean(ctx.replay);
+});
+
 test("resume fails with session_lost when Pi opens another file; fork and unknown requests are unsupported", async () => {
   const pi = piFor(() => {}, { state: idleState({ sessionFile: "/s/other.jsonl" }) });
   const h = boot({ spawn: () => pi });

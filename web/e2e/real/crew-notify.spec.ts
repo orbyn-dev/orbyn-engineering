@@ -11,21 +11,25 @@ import { libraryReady, startService, type Service } from "./service";
 
 /**
  * Crew device notifications (M30, KC10) against the real service: the once-per-wait claim and the daily digest claim, the two
- * routes the web hooks `useCrewNotifications` and `useCrewDigestNotification` call before they raise a notification.
+ * routes the web hooks `useCrewNotifications` and `useCrewDigestNotification` call before they raise a notification, plus the
+ * real-browser digest poll and notification click opening Crew home.
  *
  * THE WAITING ITEM IS SEEDED. Crew workers run on macOS only and a watch's second window can be an hour away, so this Linux run
  * has no route that makes a needs-you item. One merge row is stored through the debug-only seam `POST /api/crew/dev/seed-merges`
  * (`ORBYN_DEV_SEED_MERGES=1`) with `needs_person`, which makes it a `merge_waiting` item of `GET /api/crew/needs-you`. The merge
  * is a real commit of a throwaway git repository, but no passed crew task made it.
  *
- * Covered, over HTTP against the real routes (no browser, no notification): the item is listed; the claim gives it to the first
- * ask and nothing to the second; an item the service does not know is never given; the digest read counts it as one thing that
- * waited and still waits; no digest is claimed before a send time is saved; once it is, the first claim of the local day gets
- * the digest and later ones nothing; the merge is the digest's one merge; a Looks good answer takes the item off the list and
- * the digest read says nothing still waits while the thing that waited stays counted.
+ * Covered, over HTTP against the real routes: the item is listed; the claim gives it to the first ask and nothing to the second;
+ * an item the service does not know is never given; the digest read counts it as one thing that waited and still waits; no digest
+ * is claimed before a send time is saved; once it is, the first claim of the local day gets the digest and later ones nothing;
+ * the merge is the digest's one merge; a Looks good answer takes the item off the list and the digest read says nothing still
+ * waits while the thing that waited stays counted. Covered in a real browser: `useCrewDigestNotification` posts
+ * `/api/crew/autopilot/digest/claim`, raises the `"Crew digest"` notification with its waited/open counts, and clicking the card
+ * opens Crew home (`#/crew/approvals`).
  *
- * Not covered: the notification itself (the web hooks and the desktop shell are jsdom-tested only; a packaged app was not
- * run), a later wait of the same item being announced again (its claim is in the core tests), and a worker-made merge.
+ * Not covered: the OS notification card itself in the packaged desktop app (the browser's `window.Notification` global is
+ * observed in headless Chromium with `document.hidden` set to true), a later wait of the same item being announced again (its
+ * claim is in the core tests), and a worker-made merge.
  */
 
 test.describe.configure({ mode: "serial" });
@@ -37,19 +41,16 @@ let task: string;
 const git = (folder: string, ...args: string[]) =>
   execFileSync("git", args, { cwd: folder, encoding: "utf8" }).trim();
 
-test.beforeAll(async () => {
-  service = await startService({ crewPreview: true, seedMerges: true });
-  await libraryReady(service);
-  const info = await service.api<{ crew_preview?: boolean }>("GET", "/api/info");
+async function seedWaitingMerge(target: Service, scratchDir: string): Promise<string> {
+  const info = await target.api<{ crew_preview?: boolean }>("GET", "/api/info");
   expect(info.crew_preview, "the service reports Crew Preview on").toBe(true);
-  scratch = realpathSync(mkdtempSync(join(tmpdir(), "orbyn-crew-notify-")));
-  const folder = join(scratch, "project");
+  const folder = join(scratchDir, "project");
   mkdirSync(folder, { recursive: true });
   git(folder, "init", "-q", "-b", "main");
   git(folder, "config", "user.email", "spec@example.test");
   git(folder, "config", "user.name", "Spec");
   git(folder, "config", "commit.gpgsign", "false");
-  git(folder, "config", "core.hooksPath", join(scratch, "no-hooks"));
+  git(folder, "config", "core.hooksPath", join(scratchDir, "no-hooks"));
   writeFileSync(join(folder, "x.txt"), "one\n");
   git(folder, "add", ".");
   git(folder, "commit", "-q", "-m", "base");
@@ -63,16 +64,23 @@ test.beforeAll(async () => {
   git(folder, "merge", "-q", "--no-ff", "-m", "a", "a");
   const merge = git(folder, "rev-parse", "HEAD");
   git(folder, "checkout", "-q", "main");
-  const project = await service.api<{ id: string }>("POST", "/api/projects/add", { path: folder });
-  await service.api("POST", `/api/projects/${project.id}/trust`);
-  const lead = await service.api<{ id: string }>("POST", "/api/threads", { project_id: project.id, engine: "codex", title: "Crew lead" });
-  const seeded = await service.api<{ tasks: string[] }>("POST", "/api/crew/dev/seed-merges", {
+  const project = await target.api<{ id: string }>("POST", "/api/projects/add", { path: folder });
+  await target.api("POST", `/api/projects/${project.id}/trust`);
+  const lead = await target.api<{ id: string }>("POST", "/api/threads", { project_id: project.id, engine: "codex", title: "Crew lead" });
+  const seeded = await target.api<{ tasks: string[] }>("POST", "/api/crew/dev/seed-merges", {
     repo: project.id,
     lead: lead.id,
     merges: [{ branch: "crew-main", before_commit: before, merge_commit: merge, candidate, risk: "high", needs_person: "A person must look at this merge." }],
   });
   expect(seeded.tasks).toHaveLength(1);
-  task = seeded.tasks[0]!;
+  return seeded.tasks[0]!;
+}
+
+test.beforeAll(async () => {
+  service = await startService({ crewPreview: true, seedMerges: true });
+  await libraryReady(service);
+  scratch = realpathSync(mkdtempSync(join(tmpdir(), "orbyn-crew-notify-")));
+  task = await seedWaitingMerge(service, scratch);
 });
 
 test.afterAll(async () => {
@@ -122,4 +130,86 @@ test("Looks good takes the item off the list while the thing that waited stays c
   await service.api("POST", `/api/crew/autopilot/review/${task}/looks-good`, { merge_commit: merge.merge_commit });
   expect((await service.api<NeedsYouList>("GET", "/api/crew/needs-you")).items).toEqual([]);
   expect(await notify([{ kind: "merge_waiting", id: task }])).toEqual({ claimed: [] });
+});
+
+test("useCrewDigestNotification claims the digest in a real browser and clicking the card opens Crew home", async ({ page, context }) => {
+  test.setTimeout(90_000);
+  await context.grantPermissions(["notifications"]);
+  const digestService = await startService({ crewPreview: true, seedMerges: true });
+  const digestScratch = realpathSync(mkdtempSync(join(tmpdir(), "orbyn-crew-digest-browser-")));
+  try {
+    await libraryReady(digestService);
+    const digestTask = await seedWaitingMerge(digestService, digestScratch);
+    // The digest counts items already announced via needs-you/notify; claiming here also keeps useCrewNotifications from racing the digest poll.
+    expect(
+      await digestService.api<NeedsYouNotified>("POST", "/api/crew/needs-you/notify", {
+        items: [{ kind: "merge_waiting", id: digestTask }],
+      }),
+    ).toEqual({ claimed: [{ kind: "merge_waiting", id: digestTask }] });
+    await digestService.api("POST", "/api/crew/autopilot/digest/schedule/set", { time: "00:00", utc_offset_minutes: 0 });
+
+    await page.addInitScript(() => {
+      localStorage.setItem("orbyn.prefs.v1", JSON.stringify({ threadNotifications: true, crewNotifications: true }));
+      const notes: Array<{ title: string; body: string; tag: string; closed: boolean; triggerClick: () => void }> = [];
+      Object.assign(window, { __digestNotes: notes });
+      window.Notification = class {
+        static permission = "granted";
+        static requestPermission = () => Promise.resolve("granted");
+        onclick: (() => void) | null = null;
+        private readonly entry: { title: string; body: string; tag: string; closed: boolean; triggerClick: () => void };
+        constructor(title: string, options?: { body?: string; tag?: string }) {
+          this.entry = {
+            title,
+            body: options?.body ?? "",
+            tag: options?.tag ?? "",
+            closed: false,
+            triggerClick: () => this.onclick?.(),
+          };
+          notes.push(this.entry);
+        }
+        close() {
+          this.entry.closed = true;
+        }
+      } as unknown as typeof Notification;
+      Object.defineProperty(document, "hidden", { get: () => true });
+    });
+
+    const claimed = page.waitForResponse(
+      (response) => response.request().method() === "POST" && new URL(response.url()).pathname === "/api/crew/autopilot/digest/claim",
+      { timeout: 30_000 },
+    );
+    await page.goto(digestService.page);
+    const claimResponse = await claimed;
+    expect(claimResponse.status()).toBe(200);
+    expect(await claimResponse.json()).toMatchObject({
+      claimed: true,
+      digest: { quiet: false, merged_count: 1, waited: 1, still_open: 1 },
+    });
+
+    type RecordedNote = { title: string; body: string; tag: string; closed: boolean };
+    const digestNote = () =>
+      page.evaluate(
+        () => (window as unknown as { __digestNotes: RecordedNote[] }).__digestNotes.find((note) => note.tag === "crew-digest") ?? null,
+      );
+
+    await expect.poll(digestNote, { timeout: 15_000 }).toEqual({
+      title: "Crew digest",
+      body: "1 thing waited, 1 is still open",
+      tag: "crew-digest",
+      closed: false,
+    });
+
+    await page.evaluate(() => {
+      const notes = (window as unknown as { __digestNotes: Array<{ tag: string; triggerClick: () => void }> }).__digestNotes;
+      notes.find((note) => note.tag === "crew-digest")?.triggerClick();
+    });
+
+    await expect(page).toHaveURL(/#\/crew\/approvals$/);
+    await expect(page.getByRole("heading", { name: "Crew", exact: true })).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole("tab", { name: "Approvals", exact: true })).toHaveAttribute("aria-selected", "true");
+    expect((await digestNote())?.closed).toBe(true);
+  } finally {
+    await digestService.stop();
+    rmSync(digestScratch, { recursive: true, force: true });
+  }
 });

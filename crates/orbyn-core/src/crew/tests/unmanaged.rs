@@ -29,14 +29,13 @@ fn real_view(id: &str) -> crate::crew::EngineView {
     view
 }
 
-const UNMANAGED: [&str; 8] = [
+const UNMANAGED: [&str; 7] = [
     "kiro",
     "droid",
     "glm",
     "mistral-vibe",
     "omp",
     "deepseek",
-    "fx",
     "pi",
 ];
 

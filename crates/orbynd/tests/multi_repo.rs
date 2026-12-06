@@ -715,7 +715,11 @@ async fn file_metadata_names_the_repository_it_reads() {
         .await;
     // The same path with a different size in each repository, and a file only the second one has.
     std::fs::write(worktree_of(&task, &project).join("same.txt"), "12345\n").unwrap();
-    std::fs::write(worktree_of(&task, &other_id).join("same.txt"), "123456789\n").unwrap();
+    std::fs::write(
+        worktree_of(&task, &other_id).join("same.txt"),
+        "123456789\n",
+    )
+    .unwrap();
     std::fs::write(worktree_of(&task, &other_id).join("only-second.txt"), "x\n").unwrap();
 
     let meta = |query: &str, path: &str| {
