@@ -29,6 +29,7 @@ describe("which requests carry the person key", () => {
     expect(sendsPersonKey("PUT", "/api/threads/t1/files/content")).toBe(true);
     expect(sendsPersonKey("POST", "/api/threads/t1/files/mutate")).toBe(true);
     expect(sendsPersonKey("DELETE", "/api/projects/p/worktrees/w")).toBe(true);
+    expect(sendsPersonKey("POST", "/api/threads/t1/vcs/refresh-branch")).toBe(false);
     expect(sendsPersonKey("POST", "/api/threads/t1/vcs/refresh-status")).toBe(false);
     expect(sendsPersonKey("POST", "/api/account/sign-in/digits")).toBe(true);
     expect(sendsPersonKey("POST", "/api/crew/tasks/t1/merge")).toBe(true);

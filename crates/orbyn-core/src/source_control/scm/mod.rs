@@ -17,7 +17,7 @@ use std::time::Duration;
 
 use orbyn_contracts::{
     BranchInfo, CreateBranch, GitAction, GitActionResult, GitPhase, PullRequest, PullRequestDraft,
-    Thread, VcsStatus,
+    Thread, VcsBranch, VcsStatus,
 };
 use serde_json::{Value, json};
 
@@ -374,6 +374,27 @@ impl Core {
             changed: dirty.changed,
             untracked: dirty.untracked,
             conflicted: dirty.conflicted,
+        })
+    }
+
+    /// The checked-out branch state of the thread's checkout, read now rather than from
+    /// a kept answer. The explorer's kept worktree list and letters for the project are
+    /// dropped, so the next explorer read is Git's too.
+    pub async fn refresh_vcs_branch(&self, id: &str) -> Result<VcsBranch> {
+        let thread = self.scm_git_thread(id)?;
+        let project = self.store.project(&thread.project_id)?;
+        self.explorer.forget(&project.id);
+        let cwd = Path::new(&thread.cwd);
+        let position = checkout_position(cwd).await?;
+        Ok(VcsBranch {
+            project_id: project.id,
+            worktree_id: crate::project::explorer::worktree_id_of(cwd),
+            branch: position.branch,
+            detached: position.detached,
+            head: position.head,
+            upstream: position.upstream,
+            ahead: position.ahead,
+            behind: position.behind,
         })
     }
 
