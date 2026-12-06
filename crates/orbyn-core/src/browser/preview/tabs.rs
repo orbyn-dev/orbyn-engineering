@@ -1,7 +1,9 @@
 //! Tab control: who holds it, where it goes, how it looks, input, recordings and closing.
 
 use super::load;
-use super::{PreviewManager, RECORDING_SAFE_FOCUS, ZOOMS, check_size};
+use super::{
+    AgentControl, AgentLeaseSignal, PreviewManager, RECORDING_SAFE_FOCUS, ZOOMS, check_size,
+};
 use super::{Tab, lock};
 use crate::app::Core;
 use crate::browser::preview_recording::Recording;
@@ -16,6 +18,7 @@ use serde_json::json;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::time::Instant;
 use tokio::sync::broadcast;
 
 /// Stops the pump, which holds the last handle and clears up after the browser.
@@ -23,6 +26,11 @@ pub(super) fn forget(tab: &Tab) {
     if let Some(recording) = lock(&tab.recording).as_ref() {
         recording.cancel();
     }
+    let epoch = tab.agent_paused_tx.borrow().epoch;
+    let _ = tab.agent_paused_tx.send(AgentLeaseSignal {
+        paused: false,
+        epoch,
+    });
     tab.stop.cancel();
 }
 
@@ -53,11 +61,33 @@ impl PreviewManager {
         Ok(self.tab(thread_id, id)?.pointers.subscribe())
     }
 
-    /// Takes the page or hands it back.
+    /// Takes the page or hands it back. When an agent is driving the tab, taking control
+    /// pauses agent browser actions without reloading the page, and handing back resumes them.
     pub fn set_control(&self, thread_id: &str, id: &str, human: bool) -> Result<PreviewTab> {
         let tab = self.tab(thread_id, id)?;
         let word = if human { "human" } else { "none" };
         word.clone_into(&mut lock(&tab.info).control);
+        {
+            let mut agent = lock(&tab.agent_control);
+            let epoch = tab.agent_paused_tx.borrow().epoch;
+            if human {
+                if matches!(*agent, AgentControl::Active | AgentControl::HandedBack(_)) {
+                    *agent = AgentControl::Paused;
+                    let _ = tab.agent_paused_tx.send(AgentLeaseSignal {
+                        paused: true,
+                        epoch,
+                    });
+                    drop(agent);
+                    tab.clear_pointer();
+                }
+            } else if matches!(*agent, AgentControl::Paused) {
+                *agent = AgentControl::HandedBack(Instant::now());
+                let _ = tab.agent_paused_tx.send(AgentLeaseSignal {
+                    paused: false,
+                    epoch,
+                });
+            }
+        }
         Ok(tab.view())
     }
 
@@ -66,6 +96,31 @@ impl PreviewManager {
         let tab = self.tab(thread_id, id)?;
         lock(&tab.bridge).clear_console();
         Ok(())
+    }
+
+    /// Pauses an agent's browser call while a person holds control after taking over,
+    /// then marks the agent active on that tab.
+    pub async fn wait_agent_turn(&self, thread_id: &str, id: &str) -> Result<()> {
+        let tab = self.tab(thread_id, id)?;
+        tab.wait_agent_turn().await
+    }
+
+    /// Clears active agent-driving state on every tab of a thread once its agent run ends.
+    pub fn finish_agent_thread(&self, thread_id: &str) {
+        let matching: Vec<Arc<Tab>> = lock(&self.tabs)
+            .values()
+            .filter(|tab| lock(&tab.info).thread_id == thread_id)
+            .cloned()
+            .collect();
+        for tab in matching {
+            let mut agent = lock(&tab.agent_control);
+            *agent = AgentControl::Idle;
+            let next_epoch = tab.agent_paused_tx.borrow().epoch.wrapping_add(1);
+            let _ = tab.agent_paused_tx.send(AgentLeaseSignal {
+                paused: false,
+                epoch: next_epoch,
+            });
+        }
     }
 
     /// Goes to the address and waits for the page. A load the network refuses leaves the tab

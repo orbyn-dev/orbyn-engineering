@@ -12,6 +12,7 @@ import { Button, IconButton } from "../../../ui/controls";
 import { Menu, type MenuItem } from "../../../ui/Menu";
 import { Presence } from "../../../ui/Presence";
 import { SiteIcon } from "./SiteIcon";
+import { AgentControlBanner } from "./AgentControlBanner";
 import { BrowserRecording } from "./BrowserRecording";
 import { PreviewRecordings } from "./previewRecording";
 import { PageBridge } from "./PageBridge";
@@ -71,6 +72,7 @@ export function BrowserView({ threadId, onlyTabId, excludedTabId, onMove, detach
   const [address, setAddress] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [handBusy, setHandBusy] = useState(false);
   const [recordings] = useState(() => new PreviewRecordings());
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const [picking, setPicking] = useState(false);
@@ -98,6 +100,10 @@ export function BrowserView({ threadId, onlyTabId, excludedTabId, onMove, detach
   const setPrefs = useUi((state) => state.setPrefs);
   const pushToast = useUi((state) => state.pushToast);
   const reload = tabs.reload;
+  const tabsRef = useRef(tabs.data);
+  useEffect(() => {
+    tabsRef.current = tabs.data;
+  });
   useCommand("preview.focusUrl", () => {
     chrome.current?.querySelector<HTMLInputElement>("[data-preview-address]")?.focus();
   }, ownsFocus);
@@ -132,10 +138,17 @@ export function BrowserView({ threadId, onlyTabId, excludedTabId, onMove, detach
   const handOver = async (tabId: string, human: boolean) => {
     if (handing.current) return;
     handing.current = true;
+    setHandBusy(true);
     try {
-      await act(() => setPreviewControl(threadId, tabId, human), human ? "Couldn’t take control." : "Couldn’t give control back.");
+      await act(async () => {
+        const updated = await setPreviewControl(threadId, tabId, human);
+        if (updated && typeof updated === "object" && "id" in updated && "control" in updated && tabsRef.current) {
+          tabs.setData(tabsRef.current.map((entry) => (entry.id === tabId ? updated : entry)));
+        }
+      }, human ? "Couldn’t take control." : "Couldn’t give control back.");
     } finally {
       handing.current = false;
+      setHandBusy(false);
     }
   };
   const go = (raw: string) => {
@@ -417,6 +430,7 @@ export function BrowserView({ threadId, onlyTabId, excludedTabId, onMove, detach
             <IconButton
               label={human ? "Give control back" : "Take control"}
               pressed={human}
+              disabled={handBusy}
               onClick={() => void handOver(active.id, !human)}
             >
               <Hand size={14} aria-hidden />
@@ -487,6 +501,15 @@ export function BrowserView({ threadId, onlyTabId, excludedTabId, onMove, detach
         </p>
       ) : null}
       {confirming && list.some((one) => one.id === confirming.tabId) ? <ClearPreviewDialog kind={confirming.kind} busy={clearing} onCancel={() => setConfirming(null)} onConfirm={() => void clear(confirming.kind, confirming.tabId)} /> : null}
+      {active ? (
+        <AgentControlBanner
+          tab={active}
+          busy={handBusy}
+          disabled={busy && !handBusy}
+          onTakeOver={() => void handOver(active.id, true)}
+          onHandBack={() => void handOver(active.id, false)}
+        />
+      ) : null}
       {active ? <PageBridge threadId={threadId} tab={active} onChanged={reload} /> : null}
       {active ? <LoadingBar tab={active} onStop={stopLoad} /> : null}
       {active?.load === "failed" && active.load_error ? (
