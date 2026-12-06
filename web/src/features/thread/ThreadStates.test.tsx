@@ -116,7 +116,7 @@ it("says in the header when a thread is archived, compacting or waiting out a li
   expect(render(<Chip value={thread} />).container).toBeEmptyDOMElement();
 });
 
-it("labels a stopped Claude or Codex subagent Subagent, a shell Shell and anything else Background task", () => {
+it("thread-background-stopped: labels a stopped Claude or Codex subagent Subagent, a shell Shell and anything else Background task", () => {
   const item: ThreadItem = { kind: "stopped", key: "stopped:r1", seq: 3, runId: "r1", ts: "", tasks: [
     { taskId: "a", taskType: "local_agent", description: "Review callers" },
     { taskId: "c", taskType: "codex_subagent", description: "Reviewer" },
@@ -124,8 +124,10 @@ it("labels a stopped Claude or Codex subagent Subagent, a shell Shell and anythi
     { taskId: "m", taskType: "monitor", description: null },
   ] };
   const { container } = render(<TimelineRow entry={item} live={false} tools={[]} />);
+  expect(screen.getByText("Stopped when the run ended")).toBeVisible();
   const kinds = [...container.querySelectorAll(".stopped-kind")].map((el) => el.textContent);
   expect(kinds).toEqual(["Subagent", "Subagent", "Shell", "Background task"]);
+  expect(within(screen.getByRole("region", { name: "Stopped when the run ended" })).queryAllByRole("button")).toHaveLength(0);
 });
 
 const stoppedItem = (tasks: StoppedItem["tasks"]): StoppedItem => ({

@@ -1,10 +1,14 @@
-import { act, cleanup, render, screen, within } from "@testing-library/react";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import type { CSSProperties } from "react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Project, Thread } from "../../../api/types";
-import { useUi } from "../../../product/state/ui";
+import { DEFAULT_SIDEBAR_WIDTH, useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { installMockFetch } from "../../../test-support";
 import { Sidebar } from "./Sidebar";
+import { SidebarRail } from "./SidebarChrome";
 
 const project = (id: string, name: string): Project => ({
   id, name, path: `/code/${name}`, trusted: true, is_git: true, created_at: "2026-01-01T00:00:00Z", managed: false, scratch: false,
@@ -29,7 +33,7 @@ beforeEach(() => {
     threads: Object.fromEntries(threads.map((entry) => [entry.id, entry])),
     approvals: { data: [], error: null, loading: false },
   });
-  useUi.setState({ workspaceLayout: "console", leftBarView: "threads", groups: {}, projectFilter: [], projectFolders: true });
+  useUi.setState({ workspaceLayout: "console", leftBarView: "threads", groups: {}, projectFilter: [], projectFolders: true, sidebarWidth: DEFAULT_SIDEBAR_WIDTH });
 });
 afterEach(cleanup);
 
@@ -63,4 +67,43 @@ it("shell-project-controls: Projects get search, filter and add buttons, a chose
   expect(screen.getByRole("separator", { name: "Resize sidebar" })).toHaveAttribute("aria-valuenow", "224");
   expect(screen.getByRole("separator", { name: "Resize sidebar" })).toHaveAttribute("aria-valuemin", "180");
   expect(screen.getByRole("separator", { name: "Resize sidebar" })).toHaveAttribute("aria-valuemax", "420");
+});
+
+it("shell-sidebar-dragging: drags the rail with live preview clamped to 180–420 px, commits on pointer release, double-clicks back to 224 px, and checks shell.css rail rules", () => {
+  const { container } = render(
+    <div className="shell" style={{ "--sidebar-w": `${DEFAULT_SIDEBAR_WIDTH}px` } as CSSProperties}>
+      <SidebarRail />
+    </div>,
+  );
+  const shell = container.querySelector<HTMLElement>(".shell")!;
+  const rail = screen.getByRole("separator", { name: "Resize sidebar" });
+  rail.setPointerCapture = vi.fn();
+
+  expect(rail).not.toHaveAttribute("data-dragging");
+  fireEvent.pointerDown(rail, { pointerId: 1, clientX: 224 });
+  expect(rail.setPointerCapture).toHaveBeenCalledExactlyOnceWith(1);
+  expect(rail).toHaveAttribute("data-dragging", "true");
+
+  fireEvent.pointerMove(rail, { pointerId: 1, clientX: 90 });
+  expect(shell.style.getPropertyValue("--sidebar-w")).toBe("180px");
+  fireEvent.pointerMove(rail, { pointerId: 1, clientX: 600 });
+  expect(shell.style.getPropertyValue("--sidebar-w")).toBe("420px");
+  fireEvent.pointerMove(rail, { pointerId: 1, clientX: 272 });
+  expect(shell.style.getPropertyValue("--sidebar-w")).toBe("272px");
+  // Note: the live width pill (.sbpill) drawn in the shell-sidebar-dragging frame is not built yet.
+  expect(container.querySelector(".sbpill")).toBeNull();
+
+  fireEvent.lostPointerCapture(rail, { pointerId: 1 });
+  expect(rail).not.toHaveAttribute("data-dragging");
+  expect(useUi.getState().sidebarWidth).toBe(272);
+  expect(rail).toHaveAttribute("aria-valuenow", "272");
+
+  fireEvent.dblClick(rail);
+  expect(useUi.getState().sidebarWidth).toBe(224);
+  expect(rail).toHaveAttribute("aria-valuenow", "224");
+
+  const shellCss = readFileSync(join(process.cwd(), "src/styles/shell.css"), "utf8");
+  expect(shellCss).toMatch(/\.shell\s*\{[^}]*grid-template-columns:\s*var\(--sidebar-w\)\s+minmax\(0,\s*1fr\);/s);
+  expect(shellCss).toMatch(/\.sidebar-rail::after\s*\{[^}]*opacity:\s*0;/s);
+  expect(shellCss).toMatch(/\.sidebar-rail\[data-dragging\]::after\s*\{[^}]*opacity:\s*0\.6;/s);
 });
