@@ -264,7 +264,11 @@ pub(super) fn next_offset(page: Page, total: u32) -> Option<u32> {
 /// comparable: it grows smaller as the interval grows, so the old interval's claim would sit above every later number the new
 /// interval could name and the crew would never fire again.
 pub fn window_start(now: i64, hours: u32) -> i64 {
-    let window = i64::from(hours) * 3600;
+    window_start_secs(now, i64::from(hours) * 3600)
+}
+
+/// [`window_start`] for a window of `window` seconds: the one place a window start is computed.
+pub fn window_start_secs(now: i64, window: i64) -> i64 {
     now.div_euclid(window) * window
 }
 

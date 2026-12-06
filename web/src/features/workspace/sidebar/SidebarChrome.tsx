@@ -7,6 +7,7 @@ import { DEFAULT_SIDEBAR_WIDTH, useUi } from "../../../product/state/ui";
 import { UpdatePill } from "../app-chrome/Updates";
 import { CrewNavRow } from "../../crew";
 import { IssuesNav } from "../../issues";
+import { PullsCount } from "../../pulls";
 import { SkillsNav } from "../../skills";
 import { undoLabel, undoLatest, useUndoNotice } from "./threadUndo";
 
@@ -115,6 +116,7 @@ function NavRow({
     <a className="nav-row" href={routeHref(route)} aria-current={current ? "page" : undefined}>
       {icon}
       <span className="nav-row-label">{label}</span>
+      {label === "Pull requests" ? <PullsCount /> : null}
     </a>
   );
 }

@@ -847,6 +847,16 @@ impl Core {
         }
     }
 
+    /// The start of the window `now` falls in for a watch of `hours`. A debug build started with
+    /// `ORBYN_CREW_WATCH_WINDOW_SECS` uses that many seconds instead; a release build always uses `hours`.
+    pub(crate) fn watch_window_start(&self, now: i64, hours: u32) -> i64 {
+        #[cfg(debug_assertions)]
+        if let Some(secs) = self.config.crew_watch_window_secs {
+            return super::background::window_start_secs(now, secs);
+        }
+        window_start(now, hours)
+    }
+
     /// The watch timer: each enabled `watch` crew's stored command runs once per `every_hours` bucket, in the project's
     /// checkout, for at most five minutes (`crew::watch`). The bucket is claimed before the command runs, so a repeat of the
     /// same bucket checks nothing again and a crash mid-check does not repeat it; a bucket at or before the newest claimed one
@@ -915,7 +925,7 @@ impl Core {
                     continue;
                 }
             };
-            let bucket = window_start(now, hours);
+            let bucket = self.watch_window_start(now, hours);
             match self.store.latest_watch_bucket(&crew.id) {
                 Ok(Some(newest)) if bucket <= newest => continue,
                 Ok(_) => {}
