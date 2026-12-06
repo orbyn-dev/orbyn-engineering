@@ -1,11 +1,15 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { installMockFetch, setViewportWidth } from "../test-support";
 import { ApiFailure, api } from "../api/client";
 import type { EngineStatus } from "../api/types";
 import type { MockApi } from "../../mock/api";
+import { createCursorThreadMock } from "../../mock/cursorThread";
 import { engines as fixtureEngines, engineTools } from "../../mock/fixtures";
+import { setCursorThreadApi } from "../features/cursorthread";
 import { useWorkspace } from "../product/state/workspace";
 import { useUi } from "../product/state/ui";
 import { useThreadLogs } from "../product/state/threadLogs";
@@ -469,6 +473,95 @@ describe("the Details button and the Details popover", () => {
       linked.mockRestore();
       watches.mockRestore();
       detail.mockRestore();
+      servers.mockRestore();
+      scripts.mockRestore();
+      tools.mockRestore();
+    }
+  });
+
+  it("unmanaged-thread-details: shows the Engine row with the acknowledged Orbyn sentence before Open in an outside editor, and no approvals row", async () => {
+    setViewportWidth(1400);
+    const user = userEvent.setup();
+    const kiro: EngineStatus = {
+      ...fixtureEngines[0]!,
+      id: "kiro",
+      name: "Kiro",
+      tier: "acp",
+      capabilities: {
+        ...fixtureEngines[0]!.capabilities,
+        managed: false,
+        approvals: false,
+        permission_modes: ["no_approvals"],
+      },
+      auth: "unknown",
+      installer: "unknown",
+      latest: null,
+      support: "unknown",
+      update_command: null,
+      sign_in_command: "kiro-cli login",
+      path: "/usr/local/bin/kiro-cli",
+      account: undefined,
+    };
+    mock.setEngines([...fixtureEngines, kiro]);
+    setCursorThreadApi(createCursorThreadMock({ acknowledged: true, engines: ["kiro"] }));
+    const created = await api.createThread({
+      project_id: "p-app",
+      engine: "kiro",
+      model: null,
+      title: "Fix login redirect",
+      worktree: "fix/login",
+      skill_profile: null,
+    });
+    const diff = vi.spyOn(api, "diff").mockResolvedValue([{ path: "a.ts", additions: 3, deletions: 1 }, { path: "b.ts", additions: 1, deletions: 2 }] as never);
+    const linked = vi.spyOn(pullsApi, "linked").mockResolvedValue([]);
+    const watches = vi.spyOn(pullsApi, "watches").mockResolvedValue([]);
+    const servers = vi.spyOn(threadApi, "listThreadServers").mockResolvedValue([]);
+    const scripts = vi.spyOn(threadApi, "listThreadScripts").mockResolvedValue({ scripts: [] } as never);
+    const tools = vi.spyOn(api, "threadTools").mockResolvedValue({
+      engine: "kiro",
+      source: "check",
+      checked_at: "2026-11-08T14:02:00Z",
+      reported: false,
+      incomplete: false,
+      not_reported: [],
+      groups: [],
+    });
+    window.location.hash = `#/threads/${created.id}`;
+    try {
+      render(<App />);
+      expect(await screen.findByRole("heading", { level: 1, name: "Fix login redirect" }, wait)).toBeInTheDocument();
+      const context = document.querySelector(".composer-context");
+      expect(context).toHaveTextContent("Unmanaged");
+      expect(context).toHaveTextContent("Orbyn cannot ask before Kiro acts.");
+      expect(screen.queryByRole("button", { name: /^Permissions:/ })).toBeNull();
+
+      await user.click(await details());
+      const dialog = card()!;
+      const engineRow = within(dialog).getByText("Engine").closest(".drow") as HTMLElement;
+      expect(engineRow).toHaveTextContent("Kiro");
+      const note = await within(engineRow).findByText("Orbyn cannot ask before Kiro acts.", {}, wait);
+      expect(note).toHaveClass("wrap");
+      expect(note).toHaveAttribute("title", "Orbyn cannot ask before Kiro acts.");
+      expect(note).not.toHaveTextContent(/sandbox/i);
+      expect(within(engineRow).queryByRole("button")).toBeNull();
+
+      const openRow = (await within(dialog).findByText("Open in an outside editor", {}, wait)).closest(".drow") as HTMLElement;
+      expect(engineRow.compareDocumentPosition(openRow) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+      const labels = [...dialog.querySelectorAll(".dl")].map((el) => el.textContent ?? "");
+      expect(labels).not.toContain("Approvals");
+      expect(labels).not.toContain("Mode");
+      expect(labels).not.toContain("Access");
+      expect(labels).not.toContain("Permissions");
+
+      const detailsCss = readFileSync(join(process.cwd(), "src/styles/detailsCard.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+      expect(detailsCss).toMatch(/\.drow \.dv small\s*\{[^}]*max-width:\s*190px/);
+      expect(detailsCss).toMatch(/\.drow \.dv small\.wrap\s*\{[^}]*-webkit-line-clamp:\s*3;[^}]*white-space:\s*normal/);
+    } finally {
+      setCursorThreadApi(null);
+      diff.mockRestore();
+      linked.mockRestore();
+      watches.mockRestore();
       servers.mockRestore();
       scripts.mockRestore();
       tools.mockRestore();
