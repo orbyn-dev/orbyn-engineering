@@ -125,7 +125,9 @@
   border: 1px solid var(--color-borderStrong);
   border-radius: var(--radius-xl);
   background: var(--color-background);
-  transition: border-color var(--m-base);
+  transition:
+    border-color var(--m-fast) var(--m-io),
+    box-shadow var(--m-fast) var(--m-io);
 }
 .composer-box:hover {
   border-color: var(--color-borderHover);
@@ -255,10 +257,16 @@
   background: var(--color-primary);
   color: var(--color-onAccent);
   cursor: pointer;
-  transition: transform var(--m-base) var(--m-io);
+  transition:
+    background-color var(--m-fast) var(--m-io),
+    color var(--m-fast) var(--m-io),
+    transform var(--m-fast) var(--m-out);
 }
 .send-btn:hover:not(:disabled) {
   transform: scale(1.05);
+}
+.send-btn:active:not(:disabled) {
+  transform: scale(0.97);
 }
 .stop-btn {
   background: var(--color-primary);
@@ -316,6 +324,27 @@
   background: var(--color-chip);
   color: var(--color-textSoft);
   font-size: var(--text-meta);
+  transition:
+    opacity var(--m-fast) var(--m-out),
+    translate var(--m-fast) var(--m-out);
+}
+@starting-style {
+  .subagent-chip {
+    opacity: 0;
+    translate: 0 8px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .send-btn:hover:not(:disabled),
+  .send-btn:active:not(:disabled) {
+    transform: none;
+  }
+  @starting-style {
+    .subagent-chip {
+      opacity: 0;
+      translate: none;
+    }
+  }
 }
 .subagent-chip svg {
   flex: none;

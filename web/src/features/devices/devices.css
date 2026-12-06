@@ -90,10 +90,10 @@
 .dev-access { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 10px 0; border-top: 1px solid var(--color-border); }
 .dev-access p { margin-top: 2px; }
 .dev-access-summary { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; padding: 8px 0; border-top: 1px solid var(--color-border); }
-.dev-switch { position: relative; flex: none; width: 36px; height: 20px; padding: 0; border: 0; border-radius: var(--radius-pill); background: var(--color-borderStrong); cursor: pointer; transition: background var(--m-fast) var(--ease-out); }
+.dev-switch { position: relative; flex: none; width: 36px; height: 20px; padding: 0; border: 0; border-radius: var(--radius-pill); background: var(--color-borderStrong); cursor: pointer; transition: background-color var(--m-fast) var(--m-out); }
 .dev-switch[aria-checked="true"] { background: var(--color-text); }
 .dev-switch:disabled { cursor: default; opacity: 0.6; }
-.dev-switch-knob { position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: var(--radius-pill); background: var(--color-surface); transition: transform var(--m-fast) var(--ease-out); }
+.dev-switch-knob { position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: var(--radius-pill); background: var(--color-surface); transition: transform var(--m-fast) var(--m-out); }
 .dev-switch[aria-checked="true"] .dev-switch-knob { transform: translateX(16px); }
 .dev-versions { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 

@@ -31,6 +31,10 @@
   box-shadow:
     0 10px 30px var(--color-shadow),
     0 0 0 1px var(--color-borderStrong);
+  transition:
+    opacity var(--m-base) var(--m-out),
+    translate var(--m-base) var(--m-out),
+    scale var(--m-base) var(--m-out);
 }
 .details-popover .dcard {
   border: 0;
@@ -63,6 +67,31 @@
   width: auto;
   max-height: 80vh;
   border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+  transition:
+    opacity var(--m-slow) var(--m-out),
+    translate var(--m-slow) var(--m-out);
+}
+@starting-style {
+  .details-popover {
+    opacity: 0;
+    translate: 0 -4px;
+    scale: 0.98;
+  }
+  .details-popover[data-sheet] {
+    opacity: 0;
+    translate: 0 100%;
+    scale: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  @starting-style {
+    .details-popover,
+    .details-popover[data-sheet] {
+      opacity: 0;
+      translate: none;
+      scale: none;
+    }
+  }
 }
 .details-popover[data-sheet] .details-grab {
   display: block;
@@ -282,6 +311,9 @@
   background: var(--color-sunken);
   color: var(--color-textSoft);
   font-size: var(--text-meta);
+  transition:
+    background-color var(--m-fast) var(--m-io),
+    color var(--m-fast) var(--m-io);
 }
 .chip {
   overflow: hidden;

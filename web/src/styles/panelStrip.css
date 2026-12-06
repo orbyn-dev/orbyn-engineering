@@ -33,6 +33,9 @@
   cursor: pointer;
   /* A touch or pen drag must not become a pan before the 4px threshold. */
   touch-action: none;
+  transition:
+    background-color var(--m-fast) var(--m-io),
+    color var(--m-fast) var(--m-io);
 }
 .ctx-slot:hover:not([data-selected]) {
   background: var(--color-hover);
