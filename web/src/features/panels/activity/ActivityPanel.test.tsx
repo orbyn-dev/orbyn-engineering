@@ -110,9 +110,21 @@ describe("activity-long-thread", () => {
     load(many(2000));
     render(<ActivityPanel threadId="t" />);
     const shown = labels();
-    expect(shown.length).toBeLessThan(300);
+    expect(shown.length).toBeLessThanOrEqual(60);
     expect(shown[0]).toBe("Tool: Read 2000");
     expect(document.querySelector(".activity-summary")).toHaveTextContent("2000 calls");
+  });
+
+  it("activity-long-thread: summarizes and mounts only the newest batch for a 10,000-row thread", () => {
+    const entries = Array.from({ length: 10_000 }, (_, i) =>
+      at(i + 1, `Tool: Read ${i + 1}`, i === 0 ? "2026-01-01T00:00:00Z" : "2026-01-01T00:05:00Z"),
+    );
+    load(entries);
+    render(<ActivityPanel threadId="t" />);
+    const shown = labels();
+    expect(shown.length).toBeLessThanOrEqual(60);
+    expect(shown[0]).toBe("Tool: Read 10000");
+    expect(document.querySelector(".activity-summary")).toHaveTextContent("10000 calls · 5m");
   });
 
   it("activity-long-thread: mounts the next rows when the end of the list nears the view", () => {
