@@ -9,6 +9,8 @@ export interface KeyContext {
   thread: Thread;
   draft: string;
   menuOpen: boolean;
+  /** True while any suggestion popover (matches, loading, empty, error) is visible. */
+  suggestOpen?: boolean;
   matches: Suggestion[];
   active: number;
   history: string[];
@@ -33,6 +35,7 @@ export function handleComposerKey(
     thread,
     draft,
     menuOpen,
+    suggestOpen = menuOpen,
     matches,
     active,
     history,
@@ -57,6 +60,11 @@ export function handleComposerKey(
       setHighlight((active + step + matches.length) % matches.length);
       return;
     }
+    if ((event.key === "Home" || event.key === "End") && !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey) {
+      event.preventDefault();
+      setHighlight(event.key === "Home" ? 0 : Math.max(matches.length - 1, 0));
+      return;
+    }
     if ((event.key === "Enter" && !event.shiftKey) || event.key === "Tab") {
       event.preventDefault();
       const suggestion = matches[active];
@@ -69,6 +77,11 @@ export function handleComposerKey(
       setMenuDismissed(true);
       return;
     }
+  } else if (suggestOpen && event.key === "Escape") {
+    event.preventDefault();
+    event.stopPropagation();
+    setMenuDismissed(true);
+    return;
   }
   if (event.nativeEvent.isComposing) return;
   shiftPaste.current = event.shiftKey && event.key.toLowerCase() === "v";

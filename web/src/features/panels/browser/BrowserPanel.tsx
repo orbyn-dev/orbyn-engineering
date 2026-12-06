@@ -1,6 +1,6 @@
 import { AppWindow, ArrowLeft, ArrowRight, Clock, CloudOff, Crosshair, EyeOff, Hand, Lock, LockOpen, MoreHorizontal, Plus, RotateCw, X } from "lucide-react";
 import { useEffect, useRef, useState, type MouseEvent } from "react";
-import { changePreviewView, clearPreview, closePreview, listPreviewTabs, navigatePreview, openPreview, popOutPreview, previewRecordingEndpoint, reloadPreview, resizePreview, setPreviewControl, stepPreviewHistory, stopPreview } from "../api";
+import { changePreviewView, clearPreview, clearPreviewConsole, closePreview, listPreviewTabs, navigatePreview, openPreview, popOutPreview, previewRecordingEndpoint, reloadPreview, resizePreview, setPreviewControl, stepPreviewHistory, stopPreview } from "../api";
 import type { PickedElement, PreviewTab } from "../../../api/types";
 import { useCommand } from "../../../product/shell/shortcuts";
 import { toFailure, useAsync } from "../../../lib/useAsync";
@@ -24,6 +24,7 @@ import { ClearPreviewDialog, clearedName, type ClearKind } from "./ClearPreviewD
 import { StartView } from "./StartView";
 import { deviceChoice, lockedPage, pageSize, type PageSize } from "./viewportResize";
 import { DeviceSizeFields } from "./DeviceSizeFields";
+import { BrowserConsole, ConsoleToggle, visibleConsoleEntries } from "./BrowserConsole";
 
 /** The Browser tab's body when the device has no network and the page needs one. */
 function OfflineNotice({ onRetry }: { onRetry(): void }) {
@@ -83,6 +84,8 @@ export function BrowserView({ threadId, onlyTabId, excludedTabId, onMove, detach
   /** The size at the moment the aspect ratio was locked. Not remembered: the toolbar closing puts it off. */
   const [lock, setLock] = useState<PageSize | null>(null);
   const [sizeProblem, setSizeProblem] = useState<string | null>(null);
+  const [consoleOpen, setConsoleOpen] = useState(false);
+  const [clearedConsoleIds, setClearedConsoleIds] = useState<Record<string, number>>({});
   /** What is being confirmed, with the tab the menu was opened for: a tab list change must not move it to another tab. */
   const [confirming, setConfirming] = useState<{ kind: ClearKind; tabId: string } | null>(null);
   const [clearing, setClearing] = useState(false);
@@ -100,6 +103,14 @@ export function BrowserView({ threadId, onlyTabId, excludedTabId, onMove, detach
   }, ownsFocus);
   const list = (tabs.data ?? []).filter((tab) => tab.id !== excludedTabId && (!onlyTabId || tab.id === onlyTabId));
   const active = draftTab ? null : (list.find((tab) => tab.id === activeId) ?? list[0] ?? null);
+  const consoleEntries = active ? visibleConsoleEntries(active.console, clearedConsoleIds[active.id] ?? 0) : [];
+  const consoleErrorCount = consoleEntries.filter((entry) => entry.level === "error").length;
+  const clearConsoleForActive = () => {
+    if (!active) return;
+    const latestId = consoleEntries.at(-1)?.id ?? 0;
+    if (latestId > 0) setClearedConsoleIds((all) => ({ ...all, [active.id]: latestId }));
+    void clearPreviewConsole(threadId, active.id).then(reload, () => undefined);
+  };
 
   const remember = (url: string) => {
     setPrefs({ recentUrls: addRecent(useUi.getState().recentUrls, url) });
@@ -410,6 +421,11 @@ export function BrowserView({ threadId, onlyTabId, excludedTabId, onMove, detach
             >
               <Hand size={14} aria-hidden />
             </IconButton>
+            <ConsoleToggle
+              open={consoleOpen}
+              errorCount={consoleErrorCount}
+              onToggle={() => setConsoleOpen((open) => !open)}
+            />
             <IconButton
               label="More page actions"
               onClick={(event: MouseEvent<HTMLButtonElement>) => {
@@ -497,6 +513,15 @@ export function BrowserView({ threadId, onlyTabId, excludedTabId, onMove, detach
         <button type="button" className="browser-size-pill" onClick={() => setToolbar(true)}>
           {`${size.width} by ${size.height}`}<span> · Show device toolbar</span>
         </button>
+      ) : null}
+      {active && consoleOpen ? (
+        <BrowserConsole
+          threadId={threadId}
+          tab={active}
+          entries={consoleEntries}
+          onClear={clearConsoleForActive}
+          onClose={() => setConsoleOpen(false)}
+        />
       ) : null}
       </>}
     </div>

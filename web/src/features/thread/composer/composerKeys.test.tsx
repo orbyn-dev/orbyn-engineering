@@ -152,6 +152,59 @@ describe("composer keys: the suggestion menu", () => {
     expect(screen.getByLabelText("Sent")).toBeEmptyDOMElement();
     expect(field()).toHaveValue("plain");
   });
+
+  it("jumps to the first and last suggestion with Home and End", () => {
+    render(<Harness menuOpen matches={suggestions("alpha", "beta", "gamma")} active={1} />);
+    press("End");
+    expect(screen.getByLabelText("Highlight")).toHaveTextContent("2");
+    press("Home");
+    expect(screen.getByLabelText("Highlight")).toHaveTextContent("0");
+  });
+
+  it("dismisses a loading or no-match suggestion popover on Escape", () => {
+    const fieldEl = (() => {
+      function EmptyPopover() {
+        const [dismissed, setDismissed] = useState(false);
+        return (
+          <>
+            <textarea
+              aria-label="Draft"
+              value="@none"
+              onChange={() => undefined}
+              onKeyDown={(event) =>
+                handleComposerKey(event, {
+                  thread,
+                  draft: "@none",
+                  menuOpen: false,
+                  suggestOpen: !dismissed,
+                  matches: [],
+                  active: 0,
+                  history: [],
+                  recall: null,
+                  busy: false,
+                  sendShortcut: "enter",
+                  shiftPaste: { current: false },
+                  caretAfterEdit: { current: null },
+                  selectionEndAfterEdit: { current: null },
+                  setHighlight: () => undefined,
+                  setMenuDismissed: setDismissed,
+                  setRecall: () => undefined,
+                  setDraft: () => undefined,
+                  pick: () => undefined,
+                  send: async () => true,
+                })
+              }
+            />
+            {dismissed ? <p>Empty dismissed</p> : null}
+          </>
+        );
+      }
+      render(<EmptyPopover />);
+      return screen.getByRole("textbox", { name: "Draft" });
+    })();
+    fireEvent.keyDown(fieldEl, { key: "Escape" });
+    expect(screen.getByText("Empty dismissed")).toBeVisible();
+  });
 });
 
 describe("composer keys: history", () => {
