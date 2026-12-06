@@ -1,5 +1,5 @@
 import { Plus, Search, WifiOff } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import type { CreateMemoryInput } from "../../generated/CreateMemoryInput";
 import type { MemoryEntry } from "../../generated/MemoryEntry";
 import type { MemoryList } from "../../generated/MemoryList";
@@ -87,6 +87,8 @@ export function MemoryView({
 }: MemoryViewProps) {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const savedHeadingId = useId();
+  const mcpHeadingId = useId();
 
   const projectNames = useMemo(
     () => new Map(projects.map((project) => [project.id, project.name])),
@@ -171,7 +173,6 @@ export function MemoryView({
             <Search size={14} aria-hidden />
             <input
               type="search"
-              className="mem-search-input"
               aria-label="Search memory"
               placeholder="Search memory"
               value={search}
@@ -239,9 +240,9 @@ export function MemoryView({
               </section>
             ) : null}
 
-            <section className="mem-section" aria-labelledby="mem-saved-heading">
+            <section className="mem-section" aria-labelledby={savedHeadingId}>
               <div className="mem-section-head">
-                <h2 id="mem-saved-heading">Saved memories</h2>
+                <h2 id={savedHeadingId}>Saved memories</h2>
               </div>
               {entries.length === 0 ? (
                 totalCount === 0 ? (
@@ -305,10 +306,10 @@ export function MemoryView({
               )}
             </section>
 
-            <section className="mem-mcp" aria-labelledby="mem-mcp-heading">
+            <section className="mem-mcp" aria-labelledby={mcpHeadingId}>
               <div className="mem-mcp-row">
                 <div className="mem-mcp-info">
-                  <h2 id="mem-mcp-heading">MCP server</h2>
+                  <h2 id={mcpHeadingId}>MCP server</h2>
                   <p className="mem-row-meta">
                     <code>orbyn-memory</code>
                     {" · "}
