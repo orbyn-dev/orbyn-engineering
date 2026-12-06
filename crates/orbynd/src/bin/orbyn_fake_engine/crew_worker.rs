@@ -48,6 +48,8 @@ const TOKEN_MARK: &str = "{ghp-token}";
 const FAKE_TOKEN: &str = "ghp_a1B2c3D4e5a1B2c3D4e5a1B2c3D4e5a1B2c3D4e5";
 const APPROVAL_SEPARATOR: &str = ";;";
 const WORKER_PROMPT: &str = "<crew-brief trust=\"data\">";
+const CONTEXT_OPEN: &str = "<orbyn_context>";
+const CONTEXT_CLOSE: &str = "</orbyn_context>";
 const TRAILER: &str = "Orbyn-Task: ";
 const AUTHOR_NAME: &str = "Orbyn Fake Worker";
 const AUTHOR_EMAIL: &str = "fake-worker@example.invalid";
@@ -72,22 +74,20 @@ struct Turn {
     round: u32,
 }
 
-/// Strips the core's leading `<orbyn_context>...</orbyn_context>` wrapper so retry matching sees
-/// the follow-up prompt itself.
+/// Strips the core's leading `<orbyn_context>...</orbyn_context>` block when present.
 fn strip_context(prompt: &str) -> &str {
     let trimmed = prompt.trim_start();
-    if trimmed.starts_with("<orbyn_context>")
-        && let Some((_, rest)) = trimmed.split_once("</orbyn_context>")
-    {
-        return rest;
-    }
-    trimmed
+    let Some(rest) = trimmed.strip_prefix(CONTEXT_OPEN) else {
+        return trimmed;
+    };
+    rest.split_once(CONTEXT_CLOSE)
+        .map_or(trimmed, |(_, body)| body.trim_start())
 }
 
 /// Whether `prompt` is one of the core's follow-up prompts to a worker after a failed check.
 fn is_retry(prompt: &str) -> bool {
-    let prompt = strip_context(prompt).trim_start();
-    RETRY_PROMPTS.iter().any(|words| prompt.starts_with(words))
+    let body = strip_context(prompt);
+    RETRY_PROMPTS.iter().any(|words| body.starts_with(words))
 }
 
 /// Whether `prompt` is a turn this worker takes: a first prompt with a directive, a tool-call or
@@ -466,7 +466,7 @@ mod tests {
         for words in RETRY_PROMPTS {
             assert!(is_retry(&format!("{words}\n\nwhy it failed")));
             assert!(is_retry(&format!(
-                "<orbyn_context>\nCheckout: /tmp/wt\n</orbyn_context>\n\n{words}\n\nwhy it failed"
+                "{CONTEXT_OPEN}\nCheckout: /tmp/repo.\n{CONTEXT_CLOSE}\n\n{words}\n\nwhy it failed"
             )));
         }
         let lead = format!(
@@ -475,7 +475,7 @@ mod tests {
         );
         assert!(!is_retry(&lead));
         assert!(!is_retry(&format!(
-            "<orbyn_context>\nCheckout: /tmp/repo\n</orbyn_context>\n\n{lead}"
+            "{CONTEXT_OPEN}\nCheckout: /tmp/repo.\n{CONTEXT_CLOSE}\n\n{lead}"
         )));
     }
 
