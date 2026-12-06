@@ -1146,9 +1146,10 @@
   .settings-page [data-anchored="true"]:focus-visible { outline: 2px solid CanvasText; outline-offset: -2px; }
 }
 
-/* Theme editor: the element inspector (parity K15). Settings is hidden while picking so the app behind it can be pointed at. */
+/* Theme editor: the element inspector (parity K15). Settings is hidden while picking so the app behind it can be pointed at.
+   `!important` is required to beat base.css's `[hidden] { display: none !important; }`, and `contents` preserves shell.css's `.main-view` layout. */
 html[data-inspecting] .settings-page { display: none; }
-html[data-inspecting] .main-view[hidden] { display: block; }
+html[data-inspecting] .main-view[hidden] { display: contents !important; }
 .inspector-layer { position: fixed; inset: 0; z-index: 2000; pointer-events: none; }
 .inspector-dim { position: absolute; inset: 0; background: color-mix(in srgb, var(--color-text) 18%, transparent); }
 .inspector-outline { position: fixed; outline: 2px solid var(--color-blue); outline-offset: -1px; background: color-mix(in srgb, var(--color-blue) 10%, transparent); }
