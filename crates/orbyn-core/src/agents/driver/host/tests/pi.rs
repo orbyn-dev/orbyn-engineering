@@ -556,3 +556,423 @@ async fn a_host_without_the_models_capability_leaves_pi_with_no_catalog() {
     assert!(pi_driver(&rig).models().await.unwrap().is_none());
     rig.pool.shutdown().await;
 }
+
+#[test]
+fn pi_keeps_turn_overrides_while_acp_does_not() {
+    use crate::agents::driver::host::{HostAcpAgent, HostSpec, Pool, acp};
+    use crate::agents::selection;
+    use orbyn_contracts::ModelSelection;
+
+    let dummy_spec = |family: &str| HostSpec {
+        program: "node".into(),
+        args: Vec::new(),
+        env: Vec::new(),
+        instance: format!("test-{family}"),
+    };
+    let pi_pool = Pool::new("pi", dummy_spec("pi"), fast(), None);
+    let acp_pool = Pool::new("acp", dummy_spec("acp"), fast(), None);
+    let rust_pi = inner();
+    assert!(!rust_pi.keeps_turn_overrides());
+
+    let pi_host = HostDriver::new(rust_pi.clone(), pi_pool, "pi".into());
+    assert!(pi_host.keeps_turn_overrides());
+
+    let acp_host = HostDriver::for_acp(
+        rust_pi,
+        acp_pool,
+        HostAcpAgent::new("default", "agent", Vec::new(), Vec::new(), None),
+    );
+    assert!(!acp_host.keeps_turn_overrides());
+
+    // Non-active reasoning models in Pi's catalog carry efforts without defaultEffort so
+    // `set_model` resets thinking inside Pi instead of forcing an old default.
+    let catalog = acp::catalog(&serde_json::json!({
+        "models": [
+            {
+                "id": "anthropic/claude-sonnet-4",
+                "name": "Claude Sonnet 4",
+                "isDefault": true,
+                "efforts": [
+                    { "id": "low", "label": "Low" },
+                    { "id": "medium", "label": "Medium", "isDefault": true },
+                    { "id": "high", "label": "High" }
+                ],
+                "defaultEffort": "medium"
+            },
+            {
+                "id": "openai/o3",
+                "name": "o3",
+                "isDefault": false,
+                "efforts": [
+                    { "id": "low", "label": "Low" },
+                    { "id": "high", "label": "High" }
+                ]
+            }
+        ]
+    }))
+    .models;
+    let engine_models = orbyn_contracts::EngineModels {
+        engine: "pi".into(),
+        source: "engine".into(),
+        models: catalog,
+        error: None,
+        checked_at: String::new(),
+        fallback: false,
+        options: Vec::new(),
+        agents: Vec::new(),
+        output_styles: Vec::new(),
+        output_style: None,
+        remembered: None,
+    };
+
+    let empty = selection::with_defaults(&engine_models, &ModelSelection::default());
+    assert_eq!(empty.model.as_deref(), Some("anthropic/claude-sonnet-4"));
+    assert_eq!(empty.effort.as_deref(), Some("medium"));
+
+    let active_no_effort = selection::with_defaults(
+        &engine_models,
+        &ModelSelection {
+            model: Some("anthropic/claude-sonnet-4".into()),
+            effort: None,
+            options: Default::default(),
+        },
+    );
+    assert_eq!(active_no_effort.effort.as_deref(), Some("medium"));
+
+    let non_active_no_default_effort = selection::with_defaults(
+        &engine_models,
+        &ModelSelection {
+            model: Some("openai/o3".into()),
+            effort: None,
+            options: Default::default(),
+        },
+    );
+    assert_eq!(
+        non_active_no_default_effort.model.as_deref(),
+        Some("openai/o3")
+    );
+    assert_eq!(non_active_no_default_effort.effort, None);
+}
+
+async fn open_pi_core(rig: &super::Rig) -> (crate::Core, String, crate::testing::TempDir) {
+    use crate::Core;
+    use crate::app::CoreConfig;
+    use crate::testing::TempDir;
+
+    let dir = TempDir::new();
+    let root = crate::testing::library(&dir.path().join("library"));
+    let mut config = CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
+    config.engines.lookup_latest = false;
+    let core = Core::open(config).unwrap();
+    core.engines.register(Arc::new(HostDriver::new(
+        inner(),
+        rig.pool.clone(),
+        "pi".into(),
+    )));
+    core.workspace
+        .setup(orbyn_contracts::WorkspaceSetup {
+            url: None,
+            adopt_path: Some(root.to_string_lossy().into_owned()),
+        })
+        .await
+        .unwrap();
+    let project = core.new_project("project", false, None).await.unwrap();
+    core.store.trust_project(&project.id, "t").unwrap();
+    core.engines
+        .acknowledge_notice(&project.id, "pi", "person")
+        .unwrap();
+    (core, project.id, dir)
+}
+
+async fn run_pi_turn(core: &crate::Core, thread: &str, prompt: &str) -> orbyn_contracts::RunState {
+    let run = core.runs.admit(thread, prompt, "t").unwrap();
+    for _ in 0..4000 {
+        let state = core.store.run(&run.id).unwrap().state;
+        if state.is_terminal() {
+            return state;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    panic!("Pi run {} never ended", run.id);
+}
+
+fn raw_requests(rig: &super::Rig) -> Vec<serde_json::Value> {
+    rig.raw()
+        .lines()
+        .filter_map(|line| serde_json::from_str(line).ok())
+        .collect()
+}
+
+fn thread_custom_events(core: &crate::Core, thread: &str, name: &str) -> Vec<serde_json::Value> {
+    core.store
+        .events_after(thread, 0, 200)
+        .unwrap()
+        .into_iter()
+        .filter_map(|event| match event.event {
+            AgUiEvent::Custom {
+                name: event_name,
+                value,
+            } if event_name == name => Some(value),
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn pi_default_model_and_thinking_defaults_are_sent_and_non_active_models_leave_effort_unset()
+{
+    use orbyn_contracts::{CreateThread, RunState, UpdateThread};
+
+    let Some(rig) = standin_family("pi", &[], fast()) else {
+        return;
+    };
+    let (core, project_id, _dir) = open_pi_core(&rig).await;
+    let thread = core
+        .create_thread(CreateThread {
+            project_id: Some(project_id),
+            engine: "pi".into(),
+            model: None,
+            title: None,
+            worktree: None,
+            skill_profile: None,
+            base_branch: None,
+            effort: None,
+            options: std::collections::BTreeMap::new(),
+            branch_name_seed: None,
+        })
+        .await
+        .unwrap()
+        .id;
+    core.store
+        .update_thread(
+            &thread,
+            &UpdateThread {
+                permission_mode: Some(PermissionMode::NoApprovals),
+                ..Default::default()
+            },
+            "t",
+        )
+        .unwrap();
+
+    // Turn 1: no model or effort chosen -> fills Pi catalog's isDefault model and defaultEffort.
+    assert_eq!(
+        run_pi_turn(&core, &thread, "[pi] default").await,
+        RunState::Completed
+    );
+    let selections = thread_custom_events(&core, &thread, "engine.selection");
+    assert_eq!(
+        selections.last().unwrap(),
+        &serde_json::json!({
+            "model": "anthropic/claude-sonnet-4",
+            "effort": "medium"
+        })
+    );
+    let requests = raw_requests(&rig);
+    let opens: Vec<_> = requests.iter().filter(|r| r["type"] == "open").collect();
+    let sends: Vec<_> = requests.iter().filter(|r| r["type"] == "send").collect();
+    assert_eq!(opens[0]["options"]["model"], "anthropic/claude-sonnet-4");
+    assert_eq!(opens[0]["options"]["effort"], "medium");
+    assert_eq!(sends[0]["options"]["model"], "anthropic/claude-sonnet-4");
+    assert_eq!(sends[0]["options"]["effort"], "medium");
+
+    // Turn 2: explicit thinking level overrides defaultEffort.
+    core.store
+        .update_thread(
+            &thread,
+            &UpdateThread {
+                model: Some("anthropic/claude-sonnet-4".into()),
+                effort: Some("high".into()),
+                ..Default::default()
+            },
+            "t",
+        )
+        .unwrap();
+    assert_eq!(
+        run_pi_turn(&core, &thread, "[pi] high").await,
+        RunState::Completed
+    );
+    let selections = thread_custom_events(&core, &thread, "engine.selection");
+    assert_eq!(
+        selections.last().unwrap(),
+        &serde_json::json!({
+            "model": "anthropic/claude-sonnet-4",
+            "effort": "high"
+        })
+    );
+    let requests = raw_requests(&rig);
+    let sends: Vec<_> = requests.iter().filter(|r| r["type"] == "send").collect();
+    assert_eq!(sends[1]["options"]["effort"], "high");
+
+    // Turn 3: non-active model with no defaultEffort leaves effort unset so Pi resets thinking on set_model.
+    core.store
+        .update_thread(
+            &thread,
+            &UpdateThread {
+                model: Some("openrouter/plain".into()),
+                effort: Some(String::new()),
+                ..Default::default()
+            },
+            "t",
+        )
+        .unwrap();
+    assert_eq!(
+        run_pi_turn(&core, &thread, "[pi] plain").await,
+        RunState::Completed
+    );
+    let selections = thread_custom_events(&core, &thread, "engine.selection");
+    assert_eq!(
+        selections.last().unwrap(),
+        &serde_json::json!({
+            "model": "openrouter/plain"
+        })
+    );
+    let requests = raw_requests(&rig);
+    let opens: Vec<_> = requests.iter().filter(|r| r["type"] == "open").collect();
+    let sends: Vec<_> = requests.iter().filter(|r| r["type"] == "send").collect();
+    assert_eq!(opens[2]["options"]["model"], "openrouter/plain");
+    assert!(opens[2]["options"].get("effort").is_none());
+    assert_eq!(sends[2]["options"]["model"], "openrouter/plain");
+    assert!(sends[2]["options"].get("effort").is_none());
+
+    // Turn 4: clearing back to default fills isDefault model and defaultEffort again.
+    core.store
+        .update_thread(
+            &thread,
+            &UpdateThread {
+                model: Some(String::new()),
+                effort: Some(String::new()),
+                ..Default::default()
+            },
+            "t",
+        )
+        .unwrap();
+    assert_eq!(
+        run_pi_turn(&core, &thread, "[pi] reset").await,
+        RunState::Completed
+    );
+    let selections = thread_custom_events(&core, &thread, "engine.selection");
+    assert_eq!(
+        selections.last().unwrap(),
+        &serde_json::json!({
+            "model": "anthropic/claude-sonnet-4",
+            "effort": "medium"
+        })
+    );
+    rig.pool.shutdown().await;
+}
+
+#[tokio::test]
+async fn pi_fallback_model_runs_when_selected_model_is_gone_and_keeps_unconfigured_contract() {
+    use orbyn_contracts::{CreateThread, RunState, UpdateThread};
+
+    let Some(rig) = standin_family("pi", &[], fast()) else {
+        return;
+    };
+    let (core, project_id, _dir) = open_pi_core(&rig).await;
+    let thread = core
+        .create_thread(CreateThread {
+            project_id: Some(project_id.clone()),
+            engine: "pi".into(),
+            model: Some("retired/model".into()),
+            title: None,
+            worktree: None,
+            skill_profile: None,
+            base_branch: None,
+            effort: Some("high".into()),
+            options: std::collections::BTreeMap::new(),
+            branch_name_seed: None,
+        })
+        .await
+        .unwrap()
+        .id;
+    core.store
+        .update_thread(
+            &thread,
+            &UpdateThread {
+                permission_mode: Some(PermissionMode::NoApprovals),
+                ..Default::default()
+            },
+            "t",
+        )
+        .unwrap();
+
+    // Without fallback_model set, an unlisted model is left untouched (no silent override).
+    assert_eq!(
+        run_pi_turn(&core, &thread, "[pi] no-fallback").await,
+        RunState::Completed
+    );
+    assert!(thread_custom_events(&core, &thread, "engine.warning").is_empty());
+    assert_eq!(
+        thread_custom_events(&core, &thread, "engine.selection")
+            .last()
+            .unwrap(),
+        &serde_json::json!({
+            "model": "retired/model",
+            "effort": "high"
+        })
+    );
+
+    // With fallback_model set to Pi's default reasoning model, the turn runs on it with its defaultEffort.
+    core.set_preferences(
+        Some(&project_id),
+        &std::collections::BTreeMap::from([(
+            "fallback_model".into(),
+            serde_json::json!("anthropic/claude-sonnet-4"),
+        )]),
+    )
+    .unwrap();
+    assert_eq!(
+        run_pi_turn(&core, &thread, "[pi] fallback-default").await,
+        RunState::Completed
+    );
+    let warnings = thread_custom_events(&core, &thread, "engine.warning");
+    assert_eq!(warnings.len(), 1);
+    let warning = warnings[0]["message"].as_str().unwrap();
+    assert!(
+        warning.contains("retired/model") && warning.contains("anthropic/claude-sonnet-4"),
+        "{warning}"
+    );
+    assert_eq!(
+        thread_custom_events(&core, &thread, "engine.selection")
+            .last()
+            .unwrap(),
+        &serde_json::json!({
+            "model": "anthropic/claude-sonnet-4",
+            "effort": "medium"
+        })
+    );
+    let requests = raw_requests(&rig);
+    let sends: Vec<_> = requests.iter().filter(|r| r["type"] == "send").collect();
+    assert_eq!(sends[1]["options"]["model"], "anthropic/claude-sonnet-4");
+    assert_eq!(sends[1]["options"]["effort"], "medium");
+    let kept = core.store.thread(&thread).unwrap();
+    assert_eq!(kept.model.as_deref(), Some("retired/model"));
+    assert_eq!(kept.effort.as_deref(), Some("high"));
+
+    // With fallback_model set to a model with no defaultEffort, old effort is dropped and effort stays unset.
+    core.set_preferences(
+        Some(&project_id),
+        &std::collections::BTreeMap::from([(
+            "fallback_model".into(),
+            serde_json::json!("openrouter/plain"),
+        )]),
+    )
+    .unwrap();
+    assert_eq!(
+        run_pi_turn(&core, &thread, "[pi] fallback-plain").await,
+        RunState::Completed
+    );
+    assert_eq!(
+        thread_custom_events(&core, &thread, "engine.selection")
+            .last()
+            .unwrap(),
+        &serde_json::json!({
+            "model": "openrouter/plain"
+        })
+    );
+    let requests = raw_requests(&rig);
+    let sends: Vec<_> = requests.iter().filter(|r| r["type"] == "send").collect();
+    assert_eq!(sends[2]["options"]["model"], "openrouter/plain");
+    assert!(sends[2]["options"].get("effort").is_none());
+    rig.pool.shutdown().await;
+}

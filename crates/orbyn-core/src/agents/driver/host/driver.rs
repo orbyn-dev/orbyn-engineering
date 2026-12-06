@@ -686,7 +686,7 @@ impl EngineDriver for HostDriver {
     }
 
     fn keeps_turn_overrides(&self) -> bool {
-        self.inner.keeps_turn_overrides()
+        self.pool.family == "pi" || self.inner.keeps_turn_overrides()
     }
 
     // A warm process is a CLI process. It exists only while the person's setting is the CLI path (read each time, as a run reads
