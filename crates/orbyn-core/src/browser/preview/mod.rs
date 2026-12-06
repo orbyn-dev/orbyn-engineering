@@ -5,6 +5,7 @@
 //! rest of the API, and nothing here reaches another machine.
 
 pub mod bridge;
+mod console;
 mod crash;
 mod expressions;
 mod favicon;
@@ -22,10 +23,10 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use orbyn_contracts::{PreviewPointer, PreviewTab};
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, watch};
 use tokio_util::sync::CancellationToken;
 
 use crate::browser::preview_bridge::Bridge;
@@ -61,6 +62,25 @@ const SIZES: std::ops::RangeInclusive<u32> = 100..=4096;
 /// clicked in the page changes it with nobody telling this side.
 const HISTORY_TICKS: u32 = 5;
 const ZOOMS: std::ops::RangeInclusive<f64> = 0.25..=3.0;
+pub(super) const HANDED_BACK_WINDOW: Duration = Duration::from_secs(4);
+
+/// Whether an agent is actively driving the tab, paused because the person took over,
+/// or in the brief confirmation window right after hand-back.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum AgentControl {
+    #[default]
+    Idle,
+    Active,
+    Paused,
+    HandedBack(Instant),
+}
+
+/// Signal emitted when agent pause state or run epoch changes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct AgentLeaseSignal {
+    pub(crate) paused: bool,
+    pub(crate) epoch: u64,
+}
 
 pub(crate) struct Tab {
     pub(crate) info: Mutex<PreviewTab>,
@@ -73,6 +93,8 @@ pub(crate) struct Tab {
     stop: CancellationToken,
     /// Woken by a person's Stop: it ends the navigation that is waiting on the page.
     stop_load: tokio::sync::Notify,
+    pub(crate) agent_control: Mutex<AgentControl>,
+    pub(crate) agent_paused_tx: watch::Sender<AgentLeaseSignal>,
     profile: PathBuf,
     /// A named profile stays when the tab ends.
     keep_profile: bool,
@@ -129,10 +151,88 @@ impl Tab {
             .as_ref()
             .is_some_and(|recording| recording.active());
         info.recording_error = recording.as_ref().and_then(|recording| recording.error());
+        drop(recording);
         let bridge = lock(&self.bridge);
         info.file_chooser = bridge.chooser();
         info.downloads = bridge.downloads();
+        info.console = bridge.console();
+        drop(bridge);
+        info.agent_control = {
+            let mut agent = lock(&self.agent_control);
+            match *agent {
+                AgentControl::Idle => None,
+                AgentControl::Active => Some("active".to_owned()),
+                AgentControl::Paused => Some("paused".to_owned()),
+                AgentControl::HandedBack(at) => {
+                    if at.elapsed() < HANDED_BACK_WINDOW {
+                        Some("handed_back".to_owned())
+                    } else {
+                        *agent = AgentControl::Active;
+                        Some("active".to_owned())
+                    }
+                }
+            }
+        };
         info
+    }
+
+    /// Waits while the person holds control after taking over from the agent, then marks
+    /// the agent active on this tab again (preserving an active hand-back confirmation window).
+    pub(crate) async fn wait_agent_turn(&self) -> Result<()> {
+        let mut rx = self.agent_paused_tx.subscribe();
+        let start_epoch = rx.borrow_and_update().epoch;
+        loop {
+            let paused = {
+                let mut agent = lock(&self.agent_control);
+                if rx.borrow().epoch != start_epoch {
+                    return Err(CoreError::RunClosed);
+                }
+                match *agent {
+                    AgentControl::Paused => true,
+                    AgentControl::HandedBack(at) if at.elapsed() < HANDED_BACK_WINDOW => {
+                        if lock(&self.info).control == "human" {
+                            *agent = AgentControl::Paused;
+                            let _ = self.agent_paused_tx.send(AgentLeaseSignal {
+                                paused: true,
+                                epoch: start_epoch,
+                            });
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    AgentControl::Idle | AgentControl::Active | AgentControl::HandedBack(_) => {
+                        if lock(&self.info).control == "human" {
+                            *agent = AgentControl::Paused;
+                            let _ = self.agent_paused_tx.send(AgentLeaseSignal {
+                                paused: true,
+                                epoch: start_epoch,
+                            });
+                            true
+                        } else {
+                            *agent = AgentControl::Active;
+                            false
+                        }
+                    }
+                }
+            };
+            if !paused {
+                return Ok(());
+            }
+            tokio::select! {
+                () = self.stop.cancelled() => {
+                    return Err(CoreError::NotFound("preview".into()));
+                }
+                changed = rx.wait_for(|signal| !signal.paused || signal.epoch != start_epoch) => {
+                    let Ok(signal) = changed else {
+                        return Err(CoreError::NotFound("preview".into()));
+                    };
+                    if signal.epoch != start_epoch {
+                        return Err(CoreError::RunClosed);
+                    }
+                }
+            }
+        }
     }
 
     fn note_history(&self, history: &HistoryState) {

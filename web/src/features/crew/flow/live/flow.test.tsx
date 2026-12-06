@@ -496,6 +496,37 @@ describe("Flow on the real routes", () => {
     expect(await table()).toBeVisible();
     expect(writes()).toHaveLength(0);
   });
+
+  it("shows route.rejected and finding.commit on the task zoom, and propagates LaneDetail finding dismissal back to FlowZoom", async () => {
+    mock.reset("crew");
+    const user = userEvent.setup();
+    render(<FlowZoom id="task-redirect" onBack={() => undefined} />);
+
+    const routeRegion = await screen.findByRole("region", { name: "Route" });
+    expect(routeRegion).toHaveTextContent("Rejected");
+    expect(routeRegion).toHaveTextContent("opencode");
+    expect(routeRegion).toHaveTextContent("not signed in");
+    expect(routeRegion).toHaveTextContent("Not signed in on this device.");
+
+    const taskFindings = screen.getByRole("region", { name: "Findings" });
+    expect(taskFindings).toHaveTextContent("a41c9e2");
+    expect(taskFindings).toHaveTextContent("Unconfirmed");
+
+    await user.click(screen.getByRole("button", { name: /Docs · opencode · DeepSeek V4/ }));
+    const laneView = await screen.findByRole("region", { name: "Lane Docs" });
+    await user.click(within(laneView).getByRole("button", { name: "Mark as not a problem" }));
+    const dialog = screen.getByRole("dialog");
+    await user.type(within(dialog).getByRole("textbox", { name: "Reason (optional)" }), "Doc example is intentional.");
+    await user.click(within(dialog).getByRole("button", { name: "Mark as not a problem" }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(await within(laneView).findByText(/Doc example is intentional\./)).toBeVisible();
+
+    await user.click(within(laneView).getByRole("button", { name: "Task" }));
+    const refreshedFindings = await screen.findByRole("region", { name: "Findings" });
+    expect(refreshedFindings).toHaveTextContent("Dismissed");
+    expect(refreshedFindings).toHaveTextContent("Doc example is intentional.");
+  });
 });
 
 describe("the Crew row of the left bar", () => {

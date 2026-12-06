@@ -246,6 +246,9 @@ impl PreviewManager {
                 }
             };
             for _ in 0..WAIT_ROUNDS {
+                if tab.agent_paused_tx.borrow().paused {
+                    tab.wait_agent_turn().await?;
+                }
                 let found = tab.session.lock().await.read(&expression).await;
                 if found.as_ref().is_ok_and(|value| value == &json!(true)) {
                     return Ok(json!({ "found": true, "waited_ms": waited() }));

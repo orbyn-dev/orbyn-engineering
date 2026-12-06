@@ -53,6 +53,14 @@
   background: var(--color-selected);
   color: var(--color-selectedText);
 }
+.term-input-chip-action {
+  border: 0;
+  font: inherit;
+  cursor: pointer;
+}
+.term-input-chip-action:hover {
+  background: var(--color-hover);
+}
 .term-input-chip[data-target="blocked"] {
   background: var(--color-warnSoft);
   color: var(--color-warn);

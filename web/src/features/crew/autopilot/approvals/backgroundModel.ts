@@ -10,6 +10,8 @@ import type { BackgroundTriggerKind } from "../../../../generated/BackgroundTrig
 import type { BackgroundBudget } from "../../../../generated/BackgroundBudget";
 import type { BackgroundDailyBudget } from "../../../../generated/BackgroundDailyBudget";
 import { TEMPLATE_ID_OF, templateNameOf } from "./copy";
+
+export { templateNameOf };
 import type { Mode, TemplateId, TriggerId } from "./model";
 import type { ChipTone } from "./parts";
 import { whenLong, whenShort } from "./when";
@@ -126,7 +128,7 @@ export function configuredAs(trigger: BackgroundTrigger): string | null {
   }
 }
 
-const STOP_REASON: Record<NonNullable<WireRun["stop_reason"]>, string> = {
+export const STOP_REASON: Record<NonNullable<WireRun["stop_reason"]>, string> = {
   budget: "Budget",
   repeated_failure: "Repeated failure",
   engine_error: "Engine error",

@@ -14,7 +14,7 @@ import { WORKER_MAY_RUN } from "../needsyou/assemble";
 import { useCrewPreview } from "../autopilot/approvals/useCrew";
 import { useFlowCrews } from "../flow/live/useFlow";
 import { useTaskWrite, WriteStatus } from "../writes/TaskWrite";
-import { runWrite } from "../writes/store";
+import { runWrite, useWrites } from "../writes/store";
 import { CapacityPausedDialog, heldKindLabel, pausedClock } from "./CapacityPausedDialog";
 import { CardMenu } from "./CardMenu";
 import { useBoardFocus } from "./focus";
@@ -91,6 +91,34 @@ function CrewBoard({ crew }: { crew: string }) {
   const [openedHeld, setOpenedHeld] = useState<{ item: HeldStart; rank: number } | null>(null);
   const asked = useBoardFocus((state) => (state.crew === crew ? state.task : null));
   const [missing, setMissing] = useState(false);
+  const [movedIds, setMovedIds] = useState<Record<string, boolean>>({});
+  const moveTimers = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+
+  useEffect(() => {
+    const timers = moveTimers.current;
+    return () => {
+      for (const timer of timers.values()) clearTimeout(timer);
+      timers.clear();
+    };
+  }, []);
+
+  const handleChanged = (taskId: string) => {
+    void first.reload();
+    const op = useWrites.getState().ops[taskId];
+    if (op?.phase === "done" && op.kind === "reassign") {
+      const prior = moveTimers.current.get(taskId);
+      if (prior) clearTimeout(prior);
+      setMovedIds((now) => ({ ...now, [taskId]: true }));
+      const timer = setTimeout(() => {
+        moveTimers.current.delete(taskId);
+        setMovedIds((now) => {
+          const { [taskId]: _gone, ...rest } = now;
+          return rest;
+        });
+      }, 2000);
+      moveTimers.current.set(taskId, timer);
+    }
+  };
 
   // A card asked for by a map node: open its column, scroll to it and focus it; if it is not on the page read, say so.
   useEffect(() => {
@@ -177,7 +205,7 @@ function CrewBoard({ crew }: { crew: string }) {
                   <>
                     <ul className="bd-cards">
                       {cards.map((card) => (
-                        <Card key={card.id} card={card} engines={usable} onChanged={() => void first.reload()} />
+                        <Card key={card.id} card={card} engines={usable} moved={Boolean(movedIds[card.id])} onChanged={() => handleChanged(card.id)} />
                       ))}
                       {spec.id === "queued"
                         ? heldItems.map((item, idx) => (
@@ -231,8 +259,15 @@ function HeldCapacityCard({ item, rank, onOpen }: { item: HeldStart; rank: numbe
   );
 }
 
-function Card({ card, engines, onChanged }: { card: FlowCard; engines: string[]; onChanged(): void }) {
-  const write = useTaskWrite({ id: card.id, name: card.name, allowCancel: card.can_cancel, allowRerun: card.can_rerun, onDone: onChanged });
+function Card({ card, engines, moved = false, onChanged }: { card: FlowCard; engines: string[]; moved?: boolean; onChanged(): void }) {
+  const write = useTaskWrite({
+    id: card.id,
+    name: card.name,
+    allowCancel: card.can_cancel,
+    allowRerun: card.can_rerun,
+    allowReassign: card.could_not_start || card.can_reassign,
+    onDone: onChanged,
+  });
   const remote = useConnection((state) => state.remote);
   // A task refused at its start waits for no decision: it says so, and is not drawn as one that does.
   // A task whose worker could not be stopped is cancelled and final: it says so instead of carrying a question's amber line, and
@@ -246,8 +281,18 @@ function Card({ card, engines, onChanged }: { card: FlowCard; engines: string[];
   const checks = checksLine(card);
   const model = modelLine(card);
   const stopOff = remote ? "Not available from another computer" : write.op?.phase === "busy" ? "Waiting for the answer" : null;
+  const reassigningOp = write.op?.phase === "busy" && write.op.kind === "reassign" ? write.op : null;
+  const reassigning = reassigningOp !== null;
+  const reassigningTo = reassigningOp?.engine ?? null;
   return (
-    <li className="bd-card" data-needs={needs || stuck || undefined} data-task={card.id} tabIndex={-1}>
+    <li
+      className={moved ? "bd-card bd-card-moved" : "bd-card"}
+      data-needs={needs || stuck || undefined}
+      data-moved={moved ? "true" : undefined}
+      data-optimistic={reassigning ? "true" : undefined}
+      data-task={card.id}
+      tabIndex={-1}
+    >
       <div className="bd-k">
         <b>{card.kind || "task"}</b>
         <span>updated {ago(card.updated_at)}</span>
@@ -288,7 +333,12 @@ function Card({ card, engines, onChanged }: { card: FlowCard; engines: string[];
           {waiting.text}
         </div>
       ) : null}
-      <WriteStatus id={card.id} op={write.op} />
+      {reassigning ? (
+        <div className="bd-ln bd-optimistic" role="status">
+          {reassigningTo ? `Reassigning to ${reassigningTo}…` : "Reassigning…"}
+        </div>
+      ) : null}
+      <WriteStatus id={card.id} op={reassigning ? undefined : write.op} />
       {write.dialog}
     </li>
   );

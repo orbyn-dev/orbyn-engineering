@@ -1,6 +1,6 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../mock/api";
 import { engines as fixtureEngines } from "../../../../mock/fixtures";
 import { useWorkspace } from "../../../product/state/workspace";
@@ -9,7 +9,7 @@ import { installMockFetch } from "../../../test-support";
 import { useWrites } from "../writes/store";
 import { BoardView } from "./BoardView";
 
-/** Reassign engine on a card that could not start: the menu's way to the drop on an engine chip, by keyboard or pointer. */
+/** Reassign engine on a card (could not start, or active non-final task): the menu's way to reassign, by keyboard or pointer. */
 let mock: MockApi;
 const engineRow = (id: string, installed = true) => ({ ...fixtureEngines[0]!, id, name: id, installed });
 const listEngines = (...rows: ReturnType<typeof engineRow>[]) => useWorkspace.setState({ engines: { data: rows, error: null, loading: false } });
@@ -22,12 +22,16 @@ beforeEach(() => {
   window.location.hash = "";
 });
 
+afterEach(() => {
+  vi.useRealTimers();
+});
+
 const posts = () => vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === "POST");
 
-async function openMenu(user: ReturnType<typeof userEvent.setup>, name: RegExp) {
+async function openMenu(user: ReturnType<typeof userEvent.setup>, name: RegExp, region: RegExp = /^Needs you/) {
   render(<BoardView />);
-  const needs = await screen.findByRole("region", { name: /^Needs you/ });
-  await user.click(await within(needs).findByRole("button", { name }));
+  const col = await screen.findByRole("region", { name: region });
+  await user.click(await within(col).findByRole("button", { name }));
 }
 
 /** The one menu item opens the picker; a row is chosen by its radio and Reassign hands it to the confirm. */
@@ -82,21 +86,101 @@ describe("Reassign engine", () => {
     expect(await screen.findByText(/Cancelled\. Its lead is asked to start it again\./)).toBeVisible();
   });
 
-  it("shows the service's refusal and keeps the task", async () => {
+  it("shows an optimistic busy row while reassigning and reverts via WriteStatus alert on refusal", async () => {
     mock.reset("crew-could-not-start-no-engine");
+    const real = vi.mocked(fetch).getMockImplementation()!;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      if (init?.method === "POST") await gate;
+      return real(input, init);
+    });
     const user = userEvent.setup();
     await openMenu(user, /^Actions for Rename returnTo/);
     await pickEngine(user, "opencode");
     await user.click(await screen.findByRole("button", { name: "Reassign" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("That engine is not allowed to run crew workers.");
+
+    const card = document.querySelector<HTMLElement>('[data-task="b-refused1"]')!;
+    expect(await within(card).findByText("Reassigning to opencode…")).toBeVisible();
+    expect(card).toHaveAttribute("data-optimistic", "true");
+    expect(card).not.toHaveAttribute("data-moved");
+
+    release();
+    expect(await within(card).findByRole("alert")).toHaveTextContent("That engine is not allowed to run crew workers.");
+    expect(within(card).queryByText("Reassigning to opencode…")).toBeNull();
+    expect(card).not.toHaveAttribute("data-optimistic");
+    expect(card).not.toHaveAttribute("data-moved");
+    expect(card).not.toHaveClass("bd-card-moved");
   });
 
-  it("is off, with its reason, on a task that did start", async () => {
-    mock.reset("crew-could-not-start");
+  it("is enabled on an active started task with stop-and-reassign confirm copy, and highlights moved for 2s", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    mock.reset("crew");
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    await openMenu(user, /^Actions for Use next/, /^Running/);
+    const item = await screen.findByRole("menuitem", { name: "Reassign engine" });
+    expect(item).toBeEnabled();
+    await pickEngine(user, "opencode");
+
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveTextContent("Stop and reassign this task?");
+    expect(dialog).toHaveTextContent("Stops the active run without losing task history, and asks its lead to start it again on the chosen engine.");
+    expect(posts()).toHaveLength(0);
+
+    await user.click(within(dialog).getByRole("button", { name: "Reassign" }));
+    await waitFor(() => expect(posts()).toHaveLength(1));
+    expect(String(posts()[0]![0])).toBe("/api/crew/tasks/b-running/reassign");
+    expect(JSON.parse(String(posts()[0]![1]?.body))).toEqual({ engine: "opencode" });
+
+    const card = document.querySelector<HTMLElement>('[data-task="b-running"]')!;
+    await waitFor(() => expect(card).toHaveAttribute("data-moved", "true"));
+    expect(card).toHaveClass("bd-card-moved");
+
+    act(() => {
+      vi.advanceTimersByTime(1500);
+    });
+    expect(card).toHaveAttribute("data-moved", "true");
+
+    act(() => {
+      vi.advanceTimersByTime(600);
+    });
+    expect(card).not.toHaveAttribute("data-moved");
+    expect(card).not.toHaveClass("bd-card-moved");
+  });
+
+  it("clears the 2s moved timer cleanly on unmount", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    mock.reset("crew");
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const { unmount } = render(<BoardView />);
+    const running = await screen.findByRole("region", { name: /^Running/ });
+    await user.click(await within(running).findByRole("button", { name: /^Actions for Use next/ }));
+    await pickEngine(user, "opencode");
+    await user.click(await screen.findByRole("button", { name: "Reassign" }));
+    await waitFor(() => expect(document.querySelector('[data-task="b-running"]')).toHaveAttribute("data-moved", "true"));
+    unmount();
+    act(() => {
+      vi.advanceTimersByTime(2500);
+    });
+  });
+
+  it("is off with its reason on a finished task and on a remote computer", async () => {
+    mock.reset("crew");
     const user = userEvent.setup();
-    await openMenu(user, /^Actions for Which target/);
-    const item = await screen.findByRole("menuitem", { name: /Reassign engine/ });
-    expect(item).toBeDisabled();
-    expect(item).toHaveTextContent("Only a task that could not start");
+    render(<BoardView />);
+    const passed = await screen.findByRole("region", { name: /^Passed/ });
+    await user.click(within(passed).getByRole("button", { name: /Passed/ }));
+    await user.click(await within(passed).findByRole("button", { name: /^Actions for Fix the typo/ }));
+    const finished = await screen.findByRole("menuitem", { name: /Reassign engine/ });
+    expect(finished).toBeDisabled();
+    expect(finished).toHaveTextContent("Task has already finished");
+
+    await user.keyboard("{Escape}");
+    useConnection.setState({ remote: true });
+    const running = screen.getByRole("region", { name: /^Running/ });
+    await user.click(within(running).getByRole("button", { name: /^Actions for Use next/ }));
+    const remote = await screen.findByRole("menuitem", { name: /Reassign engine/ });
+    expect(remote).toBeDisabled();
+    expect(remote).toHaveTextContent("Not available from another computer");
   });
 });

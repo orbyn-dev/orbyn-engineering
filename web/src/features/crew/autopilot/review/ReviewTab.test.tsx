@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -6,13 +8,18 @@ import type { Project } from "../../../../api/types";
 import type { CapacityState } from "../../../../generated/CapacityState";
 import type { HeldStart } from "../../../../generated/HeldStart";
 import { useWorkspace } from "../../../../product/state/workspace";
-import { installMockFetch } from "../../../../test-support";
+import { installMockFetch, setViewportWidth } from "../../../../test-support";
 import { RESUMED_DISMISSED_KEY } from "./capacityBannerModel";
+import { useRunFocus } from "../approvals/runFocus";
+import type { AutopilotBackgroundReviewItem } from "../../../../generated/AutopilotBackgroundReviewItem";
+import type { AutopilotReviewQueue } from "../../../../generated/AutopilotReviewQueue";
 import { ReviewTab } from "./ReviewTab";
 
 let mock: MockApi;
 beforeEach(() => {
   mock = installMockFetch();
+  window.location.hash = "";
+  useRunFocus.getState().clear();
 });
 afterEach(() => vi.restoreAllMocks());
 
@@ -360,6 +367,151 @@ describe("the capacity banners on the live Review tab", () => {
     expect(await screen.findByRole("list", { name: "Merges to review" })).toBeVisible();
     expect(screen.queryByText(/New low-priority starts/)).toBeNull();
     expect(writes()).toEqual([]);
+  });
+});
+
+function serveReviewQueue(patch: Partial<AutopilotReviewQueue>) {
+  const real = vi.mocked(fetch).getMockImplementation()!;
+  vi.mocked(fetch).mockImplementation(async (input, init) => {
+    const response = await real(input, init);
+    if ((init?.method ?? "GET") !== "GET" || !String(input).includes("/api/crew/autopilot/review")) return response;
+    const body = (await response.json()) as AutopilotReviewQueue;
+    return new Response(JSON.stringify({ ...body, ...patch }), { status: response.status });
+  });
+}
+
+const budgetStoppedRun = (over: Partial<AutopilotBackgroundReviewItem> = {}): AutopilotBackgroundReviewItem => ({
+  run_id: "r-bg-budget-1",
+  crew_id: "bg-ci",
+  project_id: "p-app",
+  crew_name: "Main build",
+  template: "fix_failing_ci",
+  state: "stopped",
+  stop_reason: "budget",
+  review_reason: null,
+  turns_spent: 40,
+  minutes_spent: 31,
+  budget: { turns: 40, minutes: 60 },
+  started_at: "2026-11-06T14:00:00Z",
+  ended_at: "2026-11-06T14:31:00Z",
+  ...over,
+});
+
+describe("background runs waiting in the live Review queue (background-budget-stopped)", () => {
+  it("renders a budget-stopped run with real spend, no Planned pill, no $, no Raise the budget, and no fabricated risk/checks/notVerified", async () => {
+    mock.reset("crew-review-queue");
+    serveReviewQueue({ background_runs: [budgetStoppedRun()], background_total: 1 });
+    const user = userEvent.setup();
+    render(<ReviewTab />);
+
+    const section = await screen.findByRole("region", { name: "Background runs waiting for review" });
+    const card = within(section).getByRole("article", { name: "Main build · Stopped · Budget" });
+    expect(card).toHaveClass("ap-box-am");
+    expect(card).toHaveTextContent("Main build · Stopped · Budget");
+    expect(card).toHaveTextContent("Fix failing CI");
+    expect(card).toHaveTextContent("40 of 40 turns · 31 of 60 min");
+    expect(card).toHaveTextContent("It reached its budget. What it finished is merged or ready; the rest is listed.");
+    expect(card).not.toHaveTextContent("Planned");
+    expect(card).not.toHaveTextContent("$");
+    expect(card).not.toHaveTextContent(/Checks|Not verified:|Low|Medium|High/);
+    expect(within(card).queryByRole("button", { name: /Raise the budget/ })).toBeNull();
+    expect(within(section).queryByRole("status")).toBeNull();
+
+    await user.click(within(card).getByRole("button", { name: "Open what it finished" }));
+    expect(useRunFocus.getState()).toMatchObject({ id: "r-bg-budget-1", project: "p-app" });
+    expect(window.location.hash).toBe("#/crew/background");
+  });
+
+  it("renders background_runs even when the merge queue is empty, and shows Showing X of Y when truncated", async () => {
+    mock.reset("crew-empty");
+    serveReviewQueue({
+      items: [],
+      total: 0,
+      background_runs: [budgetStoppedRun()],
+      background_total: 3,
+    });
+    render(<ReviewTab />);
+
+    const section = await screen.findByRole("region", { name: "Background runs waiting for review" });
+    expect(within(section).getByRole("article", { name: "Main build · Stopped · Budget" })).toBeVisible();
+    expect(within(section).getByRole("status")).toHaveTextContent("Showing 1 of 3 background runs waiting for review.");
+    expect(screen.queryByText("Nothing to review")).toBeNull();
+  });
+
+  it("renders non-budget waiting runs with their real state/stop_reason, no fabricated fields, and Open the run", async () => {
+    mock.reset("crew-empty");
+    serveReviewQueue({
+      items: [],
+      total: 0,
+      background_runs: [
+        budgetStoppedRun({
+          run_id: "r-bg-err-1",
+          crew_name: "Nightly flaky scan",
+          template: "flaky_test",
+          state: "stopped",
+          stop_reason: "engine_error",
+          review_reason: "The engine exited unexpectedly.",
+          turns_spent: 5,
+          minutes_spent: 4,
+          budget: { turns: 20, minutes: 30 },
+        }),
+        budgetStoppedRun({
+          run_id: "r-bg-rev-1",
+          crew_name: "Dependency bump",
+          template: "dependency_bump",
+          state: "needs_review",
+          stop_reason: null,
+          review_reason: null,
+          turns_spent: 12,
+          minutes_spent: 9,
+          budget: { turns: 40, minutes: 60 },
+        }),
+      ],
+      background_total: 2,
+    });
+    const user = userEvent.setup();
+    render(<ReviewTab />);
+
+    const section = await screen.findByRole("region", { name: "Background runs waiting for review" });
+    const errCard = within(section).getByRole("article", { name: "Nightly flaky scan · Stopped · Engine error" });
+    expect(errCard).toHaveClass("ap-box-am");
+    expect(errCard).toHaveTextContent("Flaky test");
+    expect(errCard).toHaveTextContent("5 of 20 turns · 4 of 30 min");
+    expect(errCard).toHaveTextContent("The engine exited unexpectedly.");
+    expect(errCard).not.toHaveTextContent(/It reached its budget|Planned|Checks|Not verified:|Low|Medium|High|\$/);
+
+    const revCard = within(section).getByRole("article", { name: "Dependency bump · Needs review" });
+    expect(revCard).toHaveClass("ap-box-plain");
+    expect(revCard).toHaveTextContent("Dependency bump");
+    expect(revCard).toHaveTextContent("12 of 40 turns · 9 of 60 min");
+    expect(revCard).not.toHaveTextContent(/It reached its budget|Planned|Checks|Not verified:|Low|Medium|High|\$/);
+
+    await user.click(within(errCard).getByRole("button", { name: "Open the run" }));
+    expect(useRunFocus.getState()).toMatchObject({ id: "r-bg-err-1", project: "p-app" });
+    expect(window.location.hash).toBe("#/crew/background");
+  });
+
+  it("wraps long card text cleanly at <= 640px via .ap-box overflow-wrap", async () => {
+    setViewportWidth(320);
+    mock.reset("crew-empty");
+    serveReviewQueue({
+      items: [],
+      total: 0,
+      background_runs: [
+        budgetStoppedRun({
+          crew_name: "crew-with-an-unbroken-identifier-that-must-wrap-cleanly-at-320px",
+          review_reason: "Stopped because https://example.com/very/long/unbroken/path/exceeded/budget",
+        }),
+      ],
+      background_total: 1,
+    });
+    render(<ReviewTab />);
+    const card = await screen.findByRole("article", { name: /crew-with-an-unbroken-identifier/ });
+    expect(card).toHaveClass("ap-box");
+    const css = readFileSync(join(process.cwd(), "src/features/crew/autopilot/approvals/autopilot.css"), "utf8");
+    expect(css).toMatch(/\.ap-box\s*\{[^}]*min-width:\s*0;[^}]*overflow-wrap:\s*anywhere;/);
+    expect(css).toMatch(/\.ap-box h3,\s*\.ap-box h4\s*\{[^}]*min-width:\s*0;[^}]*overflow-wrap:\s*anywhere;/);
+    expect(css).toMatch(/\.ap-box p\s*\{[^}]*min-width:\s*0;[^}]*overflow-wrap:\s*anywhere;/);
   });
 });
 

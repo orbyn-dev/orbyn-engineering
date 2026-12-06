@@ -11,6 +11,7 @@ import {
 export type ButtonTone = "primary" | "secondary" | "quiet" | "danger";
 
 interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+  ref?: Ref<HTMLButtonElement>;
   tone?: ButtonTone;
   small?: boolean;
   busy?: boolean;

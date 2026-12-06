@@ -6,6 +6,7 @@ import type { AddTaskCheckBody } from "../../../../generated/AddTaskCheckBody";
 import type { FlowCrewList } from "../../../../generated/FlowCrewList";
 import type { FlowCrewRow } from "../../../../generated/FlowCrewRow";
 import type { FlowFilter } from "../../../../generated/FlowFilter";
+import type { FlowFindingDismissal } from "../../../../generated/FlowFindingDismissal";
 import type { FlowRunAddedCheck } from "../../../../generated/FlowRunAddedCheck";
 import type { FlowRunLink } from "../../../../generated/FlowRunLink";
 import type { FlowRunPage } from "../../../../generated/FlowRunPage";
@@ -100,10 +101,35 @@ export async function readTaskLedger(id: string, signal?: AbortSignal): Promise<
   return all;
 }
 
+export interface CrewFindingDismissed {
+  task: string;
+  finding: string;
+  lane: string;
+  dismissal: FlowFindingDismissal;
+}
+
+/** Finding ids may be `sha256:<hex>` or short test ids; path separators and `..` traversal are rejected before sending. */
+export const validFindingId = (id: string): boolean =>
+  id.length > 0 &&
+  id.length <= 128 &&
+  !id.includes("..") &&
+  !id.includes("/") &&
+  !id.includes("\\") &&
+  /^[A-Za-z0-9:_-][A-Za-z0-9:_.-]*$/.test(id);
+
 export const flowApi = {
   consent: (task: string, input: CrewReviewConsentInput): Promise<CrewReviewConsentAnswer> => {
     if (!validTaskId(task)) throw new ApiFailure("invalid", "That task’s id is not valid.", 0);
     return request<CrewReviewConsentAnswer>("POST", `/api/crew/review/${encodeURIComponent(task)}/consent`, input);
+  },
+  dismissFinding: (findingId: string, reason?: string): Promise<CrewFindingDismissed> => {
+    if (!validFindingId(findingId)) throw new ApiFailure("invalid", "That finding’s id is not valid.", 0);
+    const trimmed = reason?.trim() ?? "";
+    return request<CrewFindingDismissed>(
+      "POST",
+      `/api/crew/flow/findings/${encodeURIComponent(findingId)}/dismiss`,
+      trimmed === "" ? {} : { reason: trimmed },
+    );
   },
   addTaskCheck: (task: string, body: AddTaskCheckBody): Promise<FlowRunAddedCheck> => {
     if (!validTaskId(task)) throw new ApiFailure("invalid", "That task’s id is not valid.", 0);

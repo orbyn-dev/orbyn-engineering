@@ -14,6 +14,9 @@ export function ComposerField({
   compacting,
   serviceDown,
   pendingHere,
+  suggestOpen = false,
+  listboxId,
+  activeOptionId,
   setDraft,
   setCaret,
   setHighlight,
@@ -31,6 +34,9 @@ export function ComposerField({
   compacting: boolean;
   serviceDown: boolean;
   pendingHere: readonly unknown[];
+  suggestOpen?: boolean;
+  listboxId?: string;
+  activeOptionId?: string;
   setDraft(threadId: string, text: string): void;
   setCaret(caret: number): void;
   setHighlight(index: number): void;
@@ -70,6 +76,10 @@ export function ComposerField({
       dir="auto"
       aria-label={`Message ${thread.title}`}
       aria-describedby="composer-help"
+      aria-autocomplete="list"
+      aria-expanded={suggestOpen}
+      aria-controls={suggestOpen ? listboxId : undefined}
+      aria-activedescendant={activeOptionId}
       placeholder={
         compacting
           ? "Waiting for compact to finish"

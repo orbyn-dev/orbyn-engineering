@@ -21,6 +21,10 @@ pub struct PreviewTab {
     pub url: String,
     /// `human` while a person holds the page, `none` otherwise.
     pub control: String,
+    /// `active` while an agent drives the page, `paused` while a person took over, `handed_back` right after returning control, or absent when idle.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub agent_control: Option<String>,
     pub recording: bool,
     /// A recording stopped on a quota or write failure; starting again clears it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -58,6 +62,10 @@ pub struct PreviewTab {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(as = "Option<Vec<PreviewDownload>>", optional)]
     pub downloads: Vec<PreviewDownload>,
+    /// Console messages and uncaught errors captured from the page while the tab lives, oldest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<PreviewConsoleEntry>>", optional)]
+    pub console: Vec<PreviewConsoleEntry>,
     /// `idle`, `loading` or `failed`. Only a load the network refused is `failed`; an HTTP error page is a page.
     pub load: String,
     /// Why the page did not load, while `load` is `failed`.
@@ -87,6 +95,26 @@ pub struct PreviewDownload {
     pub bytes: u64,
     /// `downloading`, `done` or `stopped`.
     pub state: String,
+}
+}
+
+wire! {
+/// One console message or uncaught exception captured from the preview page.
+pub struct PreviewConsoleEntry {
+    /// Monotonic entry id within the tab.
+    #[ts(type = "number")]
+    pub id: u64,
+    /// `error`, `warn`, `info` or `log`.
+    pub level: String,
+    /// Formatted message text, bounded.
+    pub text: String,
+    /// Unix timestamp in milliseconds when the entry was captured.
+    #[ts(type = "number")]
+    pub ts_ms: u64,
+    /// Optional source location (`file:line`), when the browser supplied one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub source: Option<String>,
 }
 }
 

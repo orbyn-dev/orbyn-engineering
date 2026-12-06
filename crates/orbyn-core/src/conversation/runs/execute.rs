@@ -99,6 +99,7 @@ impl RunManager {
         if let Some(token) = token {
             self.mcp.revoke(&token);
         }
+        self.previews.finish_agent_thread(&thread.id);
         let end = self.checkpoint_end(&scope, &thread, &run_dir);
         tokio::select! {
             () = end => {}

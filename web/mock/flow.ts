@@ -21,8 +21,11 @@ import type { FlowCellState } from "../src/generated/FlowCellState.ts";
 import type { FlowCrewList } from "../src/generated/FlowCrewList.ts";
 import type { FlowCounts } from "../src/generated/FlowCounts.ts";
 import type { FlowFilter } from "../src/generated/FlowFilter.ts";
+import type { FlowFinding } from "../src/generated/FlowFinding.ts";
+import type { FlowFindingDismissal } from "../src/generated/FlowFindingDismissal.ts";
 import type { FlowLaneDetail } from "../src/generated/FlowLaneDetail.ts";
 import type { FlowLaneRule } from "../src/generated/FlowLaneRule.ts";
+import type { FlowRoute } from "../src/generated/FlowRoute.ts";
 import type { FlowRunLink } from "../src/generated/FlowRunLink.ts";
 import type { FlowRunPage } from "../src/generated/FlowRunPage.ts";
 import type { FlowRunVerifyResult } from "../src/generated/FlowRunVerifyResult.ts";
@@ -140,14 +143,19 @@ function samples(): Sample[] {
       row: row("task-redirect", "Use next in the auth redirect", "implement", "claude", "verifying", 1, line({ brief: "done", route: "done", build: "done", checks: ["running", { passed: 2, of: 3 }], code: ["running", { lanes: 3 }], security: ["running", { lanes: 1 }] }), "14:02"),
       detail: {
         brief,
-        route: { engine: "claude", model: "Sonnet 5.5", tier: "builder" },
+        route: {
+          engine: "claude",
+          model: "Sonnet 5.5",
+          tier: "builder",
+          rejected: [{ engine: "opencode", why: "not_signed_in", reason: "Not signed in on this device." }],
+        },
         lanes: [
           { lane: "Correctness", group: "code", task: "task-redirect-r1", round: 1, state: "passed", engine: "codex", model: "GPT-5.5", findings: 0, confirmed: 0, unconfirmed: 0, tier: "lead", commit: "a41c9e2c0ffee0123456789abcdef0123456789a", same_engine: false },
           { lane: "Performance", group: "code", task: "task-redirect-r2", round: 1, state: "running", engine: "opencode", model: "DeepSeek V4", findings: 0, confirmed: 0, unconfirmed: 0 },
           { lane: "Docs", group: "code", task: "task-redirect-r3", round: 1, state: "passed", engine: "opencode", model: "DeepSeek V4", findings: 1, confirmed: 0, unconfirmed: 1, same_engine: true },
           { lane: "security", group: "security", task: "task-redirect-r4", round: 1, state: "running", engine: "codex", model: "GPT-5.5", findings: 0, confirmed: 0, unconfirmed: 0 },
         ],
-        findings: [{ id: "f-1", lane: "Docs", round: 1, severity: "low", path: "docs/login.md", line: 12, claim: "The example uses //evil.com", evidence: "12  next: \"//evil.com\" // a browser reads this as another site", check: "unconfirmed", status: "open", blocks: false, fix_task: null }],
+        findings: [{ id: "f-1", lane: "Docs", round: 1, severity: "low", path: "docs/login.md", line: 12, claim: "The example uses //evil.com", evidence: "12  next: \"//evil.com\" // a browser reads this as another site", check: "unconfirmed", status: "open", blocks: false, fix_task: null, commit: RUN_COMMIT }],
         gates: [{ stage: "checks", decision: "pass", decided_by: "code", lane: null, reason: null, at: "2026-11-07T14:10:00Z" }],
         rounds: [{ n: 1, task: "task-redirect", state: "verifying" }],
         merge: null,
@@ -277,7 +285,7 @@ function samples(): Sample[] {
         brief: { ...brief, purpose: "Add a rate limit", files: ["auth/login.ts"] },
         route: { engine: "codex", model: "Sol", tier: "lead" },
         lanes: [{ lane: "security", group: "security", task: "task-stopped-r1", round: 2, state: "passed", engine: "claude", model: "Opus 5.5", findings: 2, confirmed: 2, unconfirmed: 0 }],
-        findings: [{ id: "f-2", lane: "security", round: 2, severity: "high", path: "auth/login.ts", line: 41, claim: "The limit resets on every request", evidence: "41  limit = attempts.length; // rebuilt from this request alone", check: "confirmed", status: "open", blocks: true, fix_task: "task-stopped-fix" }],
+        findings: [{ id: "f-2", lane: "security", round: 2, severity: "high", path: "auth/login.ts", line: 41, claim: "The limit resets on every request", evidence: "41  limit = attempts.length; // rebuilt from this request alone", check: "confirmed", status: "open", blocks: true, fix_task: "task-stopped-fix", commit: RUN_COMMIT }],
         gates: [{ stage: "finding_check", decision: "confirmed", decided_by: "confirmed_finding", lane: null, reason: "A confirmed finding still blocks", at: "2026-11-07T11:50:00Z" }],
         rounds: [{ n: 1, task: "task-stopped", state: "failed" }, { n: 2, task: "task-stopped-fix", state: "stopped" }],
         merge: null,
@@ -315,202 +323,312 @@ const inFilter = (task: FlowTaskRow, filter: FlowFilter): boolean => {
 const missing = (what: string): MockResponse => ({ status: 404, body: { code: "not_found", message: `${what} not found` } });
 const invalid = (message: string): MockResponse => ({ status: 422, body: { code: "invalid", message } });
 
-/** The answer for a Flow read, or null when the route is not one of these (or Crew is off) and the other Crew mocks answer. */
-export function flowMock(scenario: string, method: string, path: string, query: URLSearchParams): MockResponse | null {
-  if (!path.startsWith("/api/crew/flow/") || !(scenario === "crew" || scenario.startsWith("crew-"))) return null;
-  if (method === "POST") {
-    const verifyId = /^\/api\/crew\/flow\/runs\/([^/]+)\/verify$/.exec(path)?.[1];
-    if (!verifyId) return null;
-    const all = scenario === "crew-flow-many" ? many() : scenario === "crew-flow-empty" ? [] : samples();
-    const found = [...all, ...many()].find((one) => one.row.id === decodeURIComponent(verifyId));
-    if (!found) return missing("task");
-    const body: FlowRunVerifyResult = found.run?.finished
-      ? { status: "verified", signed_at: found.row.updated_at }
-      : { status: "unsigned", signed_at: null };
-    return { status: 200, body };
+function parseDismissReason(body: unknown): { ok: true; reason: string | null } | { ok: false; response: MockResponse } {
+  if (body === undefined) return { ok: true, reason: null };
+  if (typeof body !== "object" || body === null || Array.isArray(body)) {
+    return { ok: false, response: invalid("an object is required") };
   }
-  if (method !== "GET") return null;
-  const truncated = scenario === "crew-flow-truncated";
-  const all = scenario === "crew-flow-many" ? many() : scenario === "crew-flow-empty" ? [] : samples();
-  if (scenario.startsWith("crew-review-")) {
-    const sample = all.find((s) => s.row.id === "task-redirect");
-    if (sample) {
-      sample.row.state = "passed";
-      if (scenario === "crew-review-remove") sample.row.name = "Review dependency licences";
-      sample.row.cells = line({ brief:"done",route:"done",build:"done",checks:["done",{passed:3,of:3}],code:"done",security:scenario === "crew-review-consent" ? "needs_you" : "running" });
-      // The sample row ends here, so its Run page read is final and carries the texts the service withholds while it runs.
-      if (sample.run) {
-        sample.run = {
-          ...sample.run,
-          state: sample.row.state,
-          finished: true,
-          checks: sample.run.checks.map((check, at) => ({
-            ...check,
-            label: at === 0 ? "pnpm lint" : "pnpm test auth",
-            proves: at === 0 ? "The changed files follow the style rules." : "next=//evil.com is rejected.",
+  const fields = body as Record<string, unknown>;
+  if (Object.keys(fields).some((k) => k !== "reason")) {
+    return { ok: false, response: invalid("only reason is accepted") };
+  }
+  const raw = fields.reason;
+  if (raw === undefined || raw === null) return { ok: true, reason: null };
+  if (typeof raw !== "string") return { ok: false, response: invalid("reason must be a string") };
+  if (/[\r\n]/.test(raw)) return { ok: false, response: invalid("reason must be a single line") };
+  const trimmed = raw.trim();
+  if (trimmed === "") return { ok: true, reason: null };
+  if ([...trimmed].length > 200) return { ok: false, response: invalid("reason is at most 200 characters") };
+  return { ok: true, reason: trimmed };
+}
+
+/** Stateful Flow mock factory so each `createMockApi()` instance owns isolated finding dismissals across `reset()`. */
+export function createFlowMock() {
+  const dismissals = new Map<string, FlowFindingDismissal>();
+
+  const withDismissals = (sample: Sample): Sample => {
+    if (dismissals.size === 0) return sample;
+    let changed = false;
+    const findings: FlowFinding[] = sample.detail.findings.map((finding) => {
+      const dismissal = dismissals.get(finding.id);
+      if (!dismissal) return finding;
+      changed = true;
+      return { ...finding, status: "dismissed", check: "unchecked", blocks: false, dismissed: dismissal };
+    });
+    if (!changed) return sample;
+    const lanes = sample.detail.lanes.map((lane) => {
+      const ofLane = findings.filter((f) => f.lane === lane.lane && f.status !== "dismissed");
+      return {
+        ...lane,
+        confirmed: ofLane.filter((f) => f.check === "confirmed").length,
+        unconfirmed: ofLane.filter((f) => f.check === "unconfirmed").length,
+      };
+    });
+    return { ...sample, detail: { ...sample.detail, findings, lanes } };
+  };
+
+  return {
+    reset() {
+      dismissals.clear();
+    },
+    handle(scenario: string, method: string, path: string, query: URLSearchParams, body?: unknown): MockResponse | null {
+      if (!path.startsWith("/api/crew/flow/") || !(scenario === "crew" || scenario.startsWith("crew-"))) return null;
+      const baseAll = scenario === "crew-flow-many" ? many() : scenario === "crew-flow-empty" ? [] : samples();
+      if (method === "POST") {
+        const dismissId = /^\/api\/crew\/flow\/findings\/([^/]+)\/dismiss$/.exec(path)?.[1];
+        if (dismissId) {
+          const findingId = decodeURIComponent(dismissId);
+          if (!findingId || findingId.includes("..") || findingId.includes("/")) {
+            return invalid("invalid finding id");
+          }
+          const parsedReason = parseDismissReason(body);
+          if (!parsedReason.ok) return parsedReason.response;
+          const all = baseAll.map(withDismissals);
+          for (const one of [...all, ...many()]) {
+            const finding = one.detail.findings.find((f) => f.id === findingId);
+            if (!finding) continue;
+            if (finding.lane === "finding_check" || finding.check === "finding_check") {
+              return missing("finding");
+            }
+            let dismissal = dismissals.get(findingId);
+            if (!dismissal) {
+              dismissal = { reason: parsedReason.reason, at: Math.floor(Date.now() / 1000) };
+              dismissals.set(findingId, dismissal);
+            }
+            return {
+              status: 200,
+              body: {
+                task: one.row.id,
+                finding: findingId,
+                lane: finding.lane,
+                dismissal,
+              },
+            };
+          }
+          return missing("finding");
+        }
+        const verifyId = /^\/api\/crew\/flow\/runs\/([^/]+)\/verify$/.exec(path)?.[1];
+        if (!verifyId) return null;
+        const found = [...baseAll, ...many()].find((one) => one.row.id === decodeURIComponent(verifyId));
+        if (!found) return missing("task");
+        const verifyBody: FlowRunVerifyResult = found.run?.finished
+          ? { status: "verified", signed_at: found.row.updated_at }
+          : { status: "unsigned", signed_at: null };
+        return { status: 200, body: verifyBody };
+      }
+      if (method !== "GET") return null;
+      const truncated = scenario === "crew-flow-truncated";
+      const all = baseAll.map(withDismissals);
+      if (scenario.startsWith("crew-review-")) {
+        const sample = all.find((s) => s.row.id === "task-redirect");
+        if (sample) {
+          sample.row.state = "passed";
+          if (scenario === "crew-review-remove") sample.row.name = "Review dependency licences";
+          sample.row.cells = line({ brief:"done",route:"done",build:"done",checks:["done",{passed:3,of:3}],code:"done",security:scenario === "crew-review-consent" ? "needs_you" : "running" });
+          // The sample row ends here, so its Run page read is final and carries the texts the service withholds while it runs.
+          if (sample.run) {
+            sample.run = {
+              ...sample.run,
+              state: sample.row.state,
+              finished: true,
+              checks: sample.run.checks.map((check, at) => ({
+                ...check,
+                label: at === 0 ? "pnpm lint" : "pnpm test auth",
+                proves: at === 0 ? "The changed files follow the style rules." : "next=//evil.com is rejected.",
+              })),
+            };
+          }
+          sample.detail.lanes = sample.detail.lanes.filter((l) => l.group !== "security");
+          if (scenario === "crew-review-consent") {
+            sample.detail.review_consents = [{ id:"consent-preview",task:sample.row.id,lane:"security",commit:"a41c9e2c0ffee0123456789abcdef0123456789a",round:1,engine:"claude",model:"Opus 5.5",state:"waiting",expires_unix:4102444800,can_answer:true }];
+          } else if (scenario !== "crew-review-remove") {
+            sample.detail.lanes.push({ lane:"security",group:"security",task:"task-same-engine",round:1,state:"running",engine:"claude",model:"Opus 5.5",tier:"lead",findings:0,confirmed:0,unconfirmed:0,same_engine:true,same_engine_allowed_by:scenario === "crew-review-full" ? "autopilot_full" : "person_once" });
+            sample.detail.same_engine_security_high = true;
+          }
+        }
+      }
+      if (path === "/api/crew/flow/crews") {
+        if (scenario === "crew-empty") return { status: 200, body: { crews: [], total: 0, next_offset: null } satisfies FlowCrewList };
+        const crews = [
+          { id: MOCK_CREW, label: MOCK_CREW.slice(0, 12), tasks: all.length, finished: all.filter((one) => one.row.state === "passed").length, updated_at: "2026-11-07T14:02:30Z" },
+          ...(scenario === "crew" ? [{ id: MOCK_CREW_TWO, label: MOCK_CREW_TWO.slice(0, 12), tasks: 1, finished: 0, updated_at: "2026-11-06T09:00:00Z" }] : []),
+        ];
+        return { status: 200, body: { crews, total: crews.length, next_offset: null } satisfies FlowCrewList };
+      }
+      if (path === "/api/crew/flow/tasks") {
+        const crew = query.get("crew");
+        if (!crew) return invalid("crew is required");
+        const filter = (query.get("filter") ?? "all") as FlowFilter;
+        if (!["all", "needs_you", "reviewing", "failed", "passed"].includes(filter)) return invalid("that filter is not one of the list");
+        const mine = crew === MOCK_CREW ? all : crew === MOCK_CREW_TWO ? [samples()[4]!] : null;
+        if (!mine) return missing("crew");
+        const counts: FlowCounts = { all: mine.length, needs_you: 0, reviewing: 0, failed: 0, passed: 0 };
+        for (const one of mine) {
+          counts.needs_you += Number(inFilter(one.row, "needs_you"));
+          counts.reviewing += Number(inFilter(one.row, "reviewing"));
+          counts.failed += Number(inFilter(one.row, "failed"));
+          counts.passed += Number(inFilter(one.row, "passed"));
+        }
+        const needle = (query.get("q") ?? "").trim().toLowerCase();
+        const engine = query.get("engine");
+        const matched = mine
+          .map((one) => one.row)
+          .filter((one) => inFilter(one, filter) && (!engine || one.engine === engine) && (!needle || `${one.name} ${one.kind} ${one.engine ?? ""}`.toLowerCase().includes(needle)));
+        // A row that needs the person rises to the top; the order inside each group stays as listed.
+        matched.sort((a, b) => Number(inFilter(b, "needs_you")) - Number(inFilter(a, "needs_you")));
+        const limit = Number(query.get("limit") ?? 50);
+        const offset = Number(query.get("offset") ?? 0);
+        const end = Math.min(offset + limit, matched.length);
+        const bodyOut: FlowTaskList = { crew, counts, tasks: matched.slice(offset, end), total: matched.length, next_offset: end < matched.length ? end : null, truncated };
+        return { status: 200, body: bodyOut };
+      }
+      if (path === "/api/crew/flow/run-link") {
+        const project = query.get("project");
+        if (!project) return invalid("project is required");
+        const raw = query.get("number");
+        if (raw === null || !/^\d+$/.test(raw)) return invalid("number is required");
+        const number = Number(raw);
+        // One sample task published the first project's #142; every other pull request has no Crew task behind it.
+        const linked = project === MOCK_LINK_PROJECT ? all.find((one) => one.run?.pull?.number === number) : undefined;
+        return linked ? { status: 200, body: { task: linked.row.id } satisfies FlowRunLink } : missing("run link");
+      }
+      const laneMatch = /^\/api\/crew\/flow\/tasks\/([^/]+)\/lanes\/([^/]+)$/.exec(path);
+      if (laneMatch) {
+        const found = [...all, ...many()].find((one) => one.row.id === decodeURIComponent(laneMatch[1]!));
+        if (!found) return missing("task");
+        const laneName = decodeURIComponent(laneMatch[2]!);
+        const laneRow = found.detail.lanes.find((l) => l.lane === laneName);
+        if (!laneRow) return missing("lane");
+        const checksCell = found.row.cells.find((c) => c.stage === "checks");
+        const diff = found.artifacts?.diff ?? (laneRow.commit ? SAMPLE_DIFF : null);
+        const diff_absent = diff ? null : (found.artifacts?.diff_absent ?? (laneRow.commit ? "unreadable" : "no_commit"));
+        const rule: FlowLaneRule = laneName === "security"
+          ? {
+              by_rule: true,
+              locked: true,
+              when_paths: ["auth/**"],
+              rules: [{ title: "security", source_path: ".orbyn/crew.json", locked: true, when_paths: ["auth/**"] }],
+            }
+          : laneName === "Correctness"
+            ? {
+                by_rule: true,
+                locked: false,
+                when_paths: null,
+                rules: [{ title: "Correctness", source_path: ".orbyn/crew.json", locked: false, when_paths: null }],
+              }
+            : { by_rule: false, locked: false, when_paths: null, rules: [] };
+        const hostile = scenario === "crew-flow-hostile";
+        const laneOut = hostile ? { ...laneRow, thread: HOSTILE.thread, worktree: HOSTILE.worktree } : laneRow;
+        const findingsOut = found.detail.findings
+          .filter((f) => f.lane === laneName)
+          .map((f) => (hostile ? { ...f, body: HOSTILE.body, text: HOSTILE.text } : f));
+        const laneRoute: FlowRoute | null = laneRow.engine
+          ? {
+              engine: laneRow.engine,
+              model: laneRow.model ?? "",
+              tier: laneRow.tier ?? "lead",
+              rejected:
+                laneName === "security" || laneName === "Correctness"
+                  ? [{ engine: "claude", why: "same_engine_refused", reason: "Refused because the author ran on claude." }]
+                  : [],
+            }
+          : null;
+        const workerBranch =
+          found.artifactDiff?.branch ??
+          (found.row.id === "task-redirect" ? "crew/redirect-fix" : found.row.id === "task-stopped" ? "crew/login-rate-limit" : null);
+        const workerThreadId =
+          found.row.id === "task-redirect" ? "thread-worker-redirect" : found.row.id === "task-stopped" ? "thread-worker-stopped" : null;
+        const laneBody: FlowLaneDetail = {
+          crew: MOCK_CREW,
+          task: found.row.id,
+          lane: laneOut,
+          given: {
+            purpose: found.detail.brief.purpose,
+            commit: laneRow.commit ?? null,
+            checks_passed: checksCell?.passed ?? null,
+            checks_of: checksCell?.of ?? null,
+            diff,
+            diff_absent,
+            read_only_checkout: true,
+            author_transcript_shared: false,
+          },
+          rule,
+          rule_absent: null,
+          findings: findingsOut,
+          worker_branch: workerBranch,
+          worker_thread_id: workerThreadId,
+          worker_thread_title: workerThreadId ? found.row.name : null,
+          lane_thread_id: laneRow.task ? `thread-${laneRow.task}` : null,
+          lane_thread_title: laneRow.task ? `${laneRow.lane} review: ${found.row.name}` : null,
+          route: laneRoute,
+          truncated,
+        };
+        return { status: 200, body: laneBody };
+      }
+      const artifactDiffId = /^\/api\/crew\/flow\/tasks\/([^/]+)\/artifacts\/diff$/.exec(path)?.[1];
+      if (artifactDiffId) {
+        const found = [...all, ...many()].find((one) => one.row.id === decodeURIComponent(artifactDiffId));
+        if (!found) return missing("task");
+        return found.artifactDiff ? { status: 200, body: found.artifactDiff } : missing("artifact diff");
+      }
+      const artifactsId = /^\/api\/crew\/flow\/tasks\/([^/]+)\/artifacts$/.exec(path)?.[1];
+      if (artifactsId) {
+        const found = [...all, ...many()].find((one) => one.row.id === decodeURIComponent(artifactsId));
+        if (!found) return missing("task");
+        return found.artifacts ? { status: 200, body: found.artifacts } : missing("artifacts");
+      }
+      const gatesId = /^\/api\/crew\/flow\/tasks\/([^/]+)\/gates$/.exec(path)?.[1];
+      if (gatesId) {
+        const found = [...all, ...many()].find((one) => one.row.id === decodeURIComponent(gatesId));
+        if (!found) return missing("task");
+        const finished = ["passed", "stopped", "cancelled"].includes(found.row.state);
+        const baseGates: FlowTaskGates = found.gates ?? {
+          crew: MOCK_CREW,
+          task: found.row.id,
+          finished,
+          truncated: false,
+          gates: found.detail.gates.map((gate) => ({
+            stage: gate.stage,
+            rule: gate.stage === "checks" ? "Checks" : gate.stage === "finding_check" ? "Finding check" : gate.stage === "merge" ? "Merge queue" : gate.lane ? `Review · ${gate.lane}` : "Review",
+            decider: gate.decided_by === "confirmed_finding" ? "finding" : gate.decided_by,
+            outcome: gate.decision,
+            commit: gate.decided_by === "person" ? null : RUN_COMMIT,
+            lane: gate.lane ?? null,
+            reason: finished ? gate.reason ?? null : null,
+            at: gate.at,
           })),
         };
+        const gatesBody: FlowTaskGates = scenario === "crew-flow-leak"
+          ? { ...baseGates, gates: baseGates.gates.map((gate) => ({ ...gate, reason: "A reason for a task that is not over" })) }
+          : baseGates;
+        return { status: 200, body: gatesBody };
       }
-      sample.detail.lanes = sample.detail.lanes.filter((l) => l.group !== "security");
-      if (scenario === "crew-review-consent") {
-        sample.detail.review_consents = [{ id:"consent-preview",task:sample.row.id,lane:"security",commit:"a41c9e2c0ffee0123456789abcdef0123456789a",round:1,engine:"claude",model:"Opus 5.5",state:"waiting",expires_unix:4102444800,can_answer:true }];
-      } else if (scenario !== "crew-review-remove") {
-        sample.detail.lanes.push({ lane:"security",group:"security",task:"task-same-engine",round:1,state:"running",engine:"claude",model:"Opus 5.5",tier:"lead",findings:0,confirmed:0,unconfirmed:0,same_engine:true,same_engine_allowed_by:scenario === "crew-review-full" ? "autopilot_full" : "person_once" });
-        sample.detail.same_engine_security_high = true;
+      const runId = /^\/api\/crew\/flow\/tasks\/([^/]+)\/run$/.exec(path)?.[1];
+      if (runId) {
+        const found = [...all, ...many()].find((one) => one.row.id === decodeURIComponent(runId));
+        if (!found) return missing("task");
+        return found.run ? { status: 200, body: found.run } : missing("run");
       }
-    }
-  }
-  if (path === "/api/crew/flow/crews") {
-    if (scenario === "crew-empty") return { status: 200, body: { crews: [], total: 0, next_offset: null } satisfies FlowCrewList };
-    const crews = [
-      { id: MOCK_CREW, label: MOCK_CREW.slice(0, 12), tasks: all.length, finished: all.filter((one) => one.row.state === "passed").length, updated_at: "2026-11-07T14:02:30Z" },
-      ...(scenario === "crew" ? [{ id: MOCK_CREW_TWO, label: MOCK_CREW_TWO.slice(0, 12), tasks: 1, finished: 0, updated_at: "2026-11-06T09:00:00Z" }] : []),
-    ];
-    return { status: 200, body: { crews, total: crews.length, next_offset: null } satisfies FlowCrewList };
-  }
-  if (path === "/api/crew/flow/tasks") {
-    const crew = query.get("crew");
-    if (!crew) return invalid("crew is required");
-    const filter = (query.get("filter") ?? "all") as FlowFilter;
-    if (!["all", "needs_you", "reviewing", "failed", "passed"].includes(filter)) return invalid("that filter is not one of the list");
-    const mine = crew === MOCK_CREW ? all : crew === MOCK_CREW_TWO ? [samples()[4]!] : null;
-    if (!mine) return missing("crew");
-    const counts: FlowCounts = { all: mine.length, needs_you: 0, reviewing: 0, failed: 0, passed: 0 };
-    for (const one of mine) {
-      counts.needs_you += Number(inFilter(one.row, "needs_you"));
-      counts.reviewing += Number(inFilter(one.row, "reviewing"));
-      counts.failed += Number(inFilter(one.row, "failed"));
-      counts.passed += Number(inFilter(one.row, "passed"));
-    }
-    const needle = (query.get("q") ?? "").trim().toLowerCase();
-    const engine = query.get("engine");
-    const matched = mine
-      .map((one) => one.row)
-      .filter((one) => inFilter(one, filter) && (!engine || one.engine === engine) && (!needle || `${one.name} ${one.kind} ${one.engine ?? ""}`.toLowerCase().includes(needle)));
-    // A row that needs the person rises to the top; the order inside each group stays as listed.
-    matched.sort((a, b) => Number(inFilter(b, "needs_you")) - Number(inFilter(a, "needs_you")));
-    const limit = Number(query.get("limit") ?? 50);
-    const offset = Number(query.get("offset") ?? 0);
-    const end = Math.min(offset + limit, matched.length);
-    const body: FlowTaskList = { crew, counts, tasks: matched.slice(offset, end), total: matched.length, next_offset: end < matched.length ? end : null, truncated };
-    return { status: 200, body };
-  }
-  if (path === "/api/crew/flow/run-link") {
-    const project = query.get("project");
-    if (!project) return invalid("project is required");
-    const raw = query.get("number");
-    if (raw === null || !/^\d+$/.test(raw)) return invalid("number is required");
-    const number = Number(raw);
-    // One sample task published the first project's #142; every other pull request has no Crew task behind it.
-    const linked = project === MOCK_LINK_PROJECT ? all.find((one) => one.run?.pull?.number === number) : undefined;
-    return linked ? { status: 200, body: { task: linked.row.id } satisfies FlowRunLink } : missing("run link");
-  }
-  const laneMatch = /^\/api\/crew\/flow\/tasks\/([^/]+)\/lanes\/([^/]+)$/.exec(path);
-  if (laneMatch) {
-    const found = [...all, ...many()].find((one) => one.row.id === decodeURIComponent(laneMatch[1]!));
-    if (!found) return missing("task");
-    const laneName = decodeURIComponent(laneMatch[2]!);
-    const laneRow = found.detail.lanes.find((l) => l.lane === laneName);
-    if (!laneRow) return missing("lane");
-    const checksCell = found.row.cells.find((c) => c.stage === "checks");
-    const diff = found.artifacts?.diff ?? (laneRow.commit ? SAMPLE_DIFF : null);
-    const diff_absent = diff ? null : (found.artifacts?.diff_absent ?? (laneRow.commit ? "unreadable" : "no_commit"));
-    const rule: FlowLaneRule = laneName === "security"
-      ? {
-          by_rule: true,
-          locked: true,
-          when_paths: ["auth/**"],
-          rules: [{ title: "security", source_path: ".orbyn/crew.json", locked: true, when_paths: ["auth/**"] }],
-        }
-      : laneName === "Correctness"
-        ? {
-            by_rule: true,
-            locked: false,
-            when_paths: null,
-            rules: [{ title: "Correctness", source_path: ".orbyn/crew.json", locked: false, when_paths: null }],
-          }
-        : { by_rule: false, locked: false, when_paths: null, rules: [] };
-    const hostile = scenario === "crew-flow-hostile";
-    const laneOut = hostile ? { ...laneRow, thread: HOSTILE.thread, worktree: HOSTILE.worktree } : laneRow;
-    const findingsOut = found.detail.findings
-      .filter((f) => f.lane === laneName)
-      .map((f) => (hostile ? { ...f, body: HOSTILE.body, text: HOSTILE.text } : f));
-    const body: FlowLaneDetail = {
-      crew: MOCK_CREW,
-      task: found.row.id,
-      lane: laneOut,
-      given: {
-        purpose: found.detail.brief.purpose,
-        commit: laneRow.commit ?? null,
-        checks_passed: checksCell?.passed ?? null,
-        checks_of: checksCell?.of ?? null,
-        diff,
-        diff_absent,
-        read_only_checkout: true,
-        author_transcript_shared: false,
-      },
-      rule,
-      rule_absent: null,
-      findings: findingsOut,
-      truncated,
-    };
-    return { status: 200, body };
-  }
-  const artifactDiffId = /^\/api\/crew\/flow\/tasks\/([^/]+)\/artifacts\/diff$/.exec(path)?.[1];
-  if (artifactDiffId) {
-    const found = [...all, ...many()].find((one) => one.row.id === decodeURIComponent(artifactDiffId));
-    if (!found) return missing("task");
-    return found.artifactDiff ? { status: 200, body: found.artifactDiff } : missing("artifact diff");
-  }
-  const artifactsId = /^\/api\/crew\/flow\/tasks\/([^/]+)\/artifacts$/.exec(path)?.[1];
-  if (artifactsId) {
-    const found = [...all, ...many()].find((one) => one.row.id === decodeURIComponent(artifactsId));
-    if (!found) return missing("task");
-    return found.artifacts ? { status: 200, body: found.artifacts } : missing("artifacts");
-  }
-  const gatesId = /^\/api\/crew\/flow\/tasks\/([^/]+)\/gates$/.exec(path)?.[1];
-  if (gatesId) {
-    const found = [...all, ...many()].find((one) => one.row.id === decodeURIComponent(gatesId));
-    if (!found) return missing("task");
-    const finished = ["passed", "stopped", "cancelled"].includes(found.row.state);
-    const baseGates: FlowTaskGates = found.gates ?? {
-      crew: MOCK_CREW,
-      task: found.row.id,
-      finished,
-      truncated: false,
-      gates: found.detail.gates.map((gate) => ({
-        stage: gate.stage,
-        rule: gate.stage === "checks" ? "Checks" : gate.stage === "finding_check" ? "Finding check" : gate.stage === "merge" ? "Merge queue" : gate.lane ? `Review · ${gate.lane}` : "Review",
-        decider: gate.decided_by === "confirmed_finding" ? "finding" : gate.decided_by,
-        outcome: gate.decision,
-        commit: gate.decided_by === "person" ? null : RUN_COMMIT,
-        lane: gate.lane ?? null,
-        reason: finished ? gate.reason ?? null : null,
-        at: gate.at,
-      })),
-    };
-    const body: FlowTaskGates = scenario === "crew-flow-leak"
-      ? { ...baseGates, gates: baseGates.gates.map((gate) => ({ ...gate, reason: "A reason for a task that is not over" })) }
-      : baseGates;
-    return { status: 200, body };
-  }
-  const runId = /^\/api\/crew\/flow\/tasks\/([^/]+)\/run$/.exec(path)?.[1];
-  if (runId) {
-    const found = [...all, ...many()].find((one) => one.row.id === decodeURIComponent(runId));
-    if (!found) return missing("task");
-    return found.run ? { status: 200, body: found.run } : missing("run");
-  }
-  const id = /^\/api\/crew\/flow\/tasks\/([^/]+)$/.exec(path)?.[1];
-  if (id) {
-    const found = [...all, ...many()].find((one) => one.row.id === decodeURIComponent(id));
-    if (!found) return missing("task");
-    const leaked = scenario === "crew-flow-leak" ? found.detail.gates.map((gate) => ({ ...gate, reason: "A reason for a task that is not over" })) : found.detail.gates;
-    const hostile = scenario === "crew-flow-hostile";
-    const detail = hostile
-      ? { ...found.detail, lanes: found.detail.lanes.map((lane) => ({ ...lane, thread: HOSTILE.thread, worktree: HOSTILE.worktree })), findings: found.detail.findings.map((finding) => ({ ...finding, body: HOSTILE.body, text: HOSTILE.text })) }
-      : found.detail;
-    const body: FlowTaskDetail = { crew: MOCK_CREW, row: found.row, ...detail, gates: leaked, truncated: false };
-    return { status: 200, body };
-  }
-  return null;
+      const id = /^\/api\/crew\/flow\/tasks\/([^/]+)$/.exec(path)?.[1];
+      if (id) {
+        const found = [...all, ...many()].find((one) => one.row.id === decodeURIComponent(id));
+        if (!found) return missing("task");
+        const leaked = scenario === "crew-flow-leak" ? found.detail.gates.map((gate) => ({ ...gate, reason: "A reason for a task that is not over" })) : found.detail.gates;
+        const hostile = scenario === "crew-flow-hostile";
+        const detail = hostile
+          ? { ...found.detail, lanes: found.detail.lanes.map((lane) => ({ ...lane, thread: HOSTILE.thread, worktree: HOSTILE.worktree })), findings: found.detail.findings.map((finding) => ({ ...finding, body: HOSTILE.body, text: HOSTILE.text })) }
+          : found.detail;
+        const taskBody: FlowTaskDetail = { crew: MOCK_CREW, row: found.row, ...detail, gates: leaked, truncated: false };
+        return { status: 200, body: taskBody };
+      }
+      return null;
+    },
+  };
+}
+
+const defaultFlowMock = createFlowMock();
+
+/** The answer for a Flow read or dismiss write, or null when the route is not one of these (or Crew is off). */
+export function flowMock(scenario: string, method: string, path: string, query: URLSearchParams, body?: unknown): MockResponse | null {
+  return defaultFlowMock.handle(scenario, method, path, query, body);
 }

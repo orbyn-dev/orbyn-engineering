@@ -174,7 +174,8 @@ select {
     .x2find,
     .fv-search,
     .iss-search,
-    .cb-in
+    .cb-in,
+    .mem-search-wrap
   )
   input:not([type="checkbox"], [type="radio"]):not([type="hidden"]),
 .pulls-fld .pulls-inp input:not([type="checkbox"], [type="radio"]) {

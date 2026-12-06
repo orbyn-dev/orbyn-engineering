@@ -65,8 +65,12 @@ export function closePreview(threadId: string, tabId: string) {
   return request("DELETE", preview(threadId, tabId));
 }
 
+export function clearPreviewConsole(threadId: string, tabId: string) {
+  return request("DELETE", `${preview(threadId, tabId)}/console`);
+}
+
 export function setPreviewControl(threadId: string, tabId: string, human: boolean) {
-  return request("POST", `${preview(threadId, tabId)}/control`, { human });
+  return request<PreviewTab>("POST", `${preview(threadId, tabId)}/control`, { human });
 }
 
 export function sendPreviewInput(threadId: string, tabId: string, body: PreviewInput) {
