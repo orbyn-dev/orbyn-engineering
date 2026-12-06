@@ -23,6 +23,7 @@ mod crew_dev;
 mod crew_escapes;
 mod crew_lessons;
 mod crew_map;
+mod crew_oracle;
 mod crew_skill_proposals;
 mod crew_tasks;
 mod devices;
@@ -107,6 +108,8 @@ mod crew_map_tests;
 mod crew_needs_you_tests;
 #[cfg(test)]
 mod crew_notify_tests;
+#[cfg(test)]
+mod crew_oracle_tests;
 #[cfg(test)]
 mod crew_prove_head_tests;
 #[cfg(all(test, unix))]

@@ -7,6 +7,68 @@
 /// Rounds a failing key goes back to its author for, before Crew asks the person. Proposed.
 pub const ROUNDS: u8 = 2;
 
+/// Maximum rounds a project setting can configure.
+pub const MAX_ROUNDS: u8 = 5;
+
+/// How the independent oracle verifies a task's changes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RunnerKind {
+    /// A distinct second engine writes an independent answer key blind to the builder's code.
+    SecondEngine,
+    /// A mutation or property test runner checks whether the answer key catches breaks in changed code.
+    #[default]
+    MutationRunner,
+}
+
+impl RunnerKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::SecondEngine => "second_engine",
+            Self::MutationRunner => "mutation_runner",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "second_engine" => Some(Self::SecondEngine),
+            "mutation_runner" => Some(Self::MutationRunner),
+            _ => None,
+        }
+    }
+}
+
+/// Per-project persisted settings for the independent oracle layer.
+///
+/// Opt-in: `enabled` defaults to `false` (`Off`), and `gate_enabled` defaults to `false`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProjectOracleSettings {
+    /// Opt-in switch for the project. Default `false` (`Off`).
+    pub enabled: bool,
+    /// Which independent oracle mechanism to run: second distinct engine or mutation/property runner.
+    pub runner_kind: RunnerKind,
+    /// Optional explicit engine id when `runner_kind == RunnerKind::SecondEngine` (`None` = auto-pick).
+    pub engine_id: Option<String>,
+    /// Optional explicit mutation/property runner command when `runner_kind == RunnerKind::MutationRunner`.
+    pub tool_command: Option<String>,
+    /// Whether surviving mutants or failures block merge (only applies when area mode is `Full` or `On`).
+    pub gate_enabled: bool,
+    /// Number of strengthening rounds before asking a person.
+    pub rounds: u8,
+}
+
+impl Default for ProjectOracleSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            runner_kind: RunnerKind::MutationRunner,
+            engine_id: None,
+            tool_command: None,
+            gate_enabled: false,
+            rounds: ROUNDS,
+        }
+    }
+}
+
 /// The oracle's settings: whether the gate runs, and how many rounds a failing key gets. Proposed in full.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Settings {

@@ -46,6 +46,8 @@ export const PERSON_ROUTES: readonly (readonly [method: string, pattern: string]
   ["POST", "/api/crew/backtest/{id}/stop"],
   ["POST", "/api/crew/capacity/settings"],
   ["POST", "/api/crew/capacity/tasks/{id}"],
+  ["POST", "/api/crew/oracle/settings"],
+  ["POST", "/api/crew/oracle/tasks/{id}/run"],
   ["POST", "/api/crew/approvals/second-engine/{id}/dismiss"],
   ["POST", "/api/crew/approvals/{id}/approve-once"],
   ["POST", "/api/crew/approvals/{id}/deny"],
