@@ -711,7 +711,7 @@ it("a lock file of 200 lines or fewer and an ordinary long file are shown as any
   expect(screen.queryByText(/Large diff/)).toBeNull();
 });
 
-it("a comment reads Sent with your next message until the message is sent, then Sent to the agent", async () => {
+it("comment-pending: a comment reads Sent with your next message until the message is sent, then Sent to the agent", async () => {
   const user = userEvent.setup();
   setup();
   await open();
@@ -719,7 +719,9 @@ it("a comment reads Sent with your next message until the message is sent, then 
   await user.type(screen.getByRole("textbox", { name: /Review comment on/ }), "Check this");
   await user.click(screen.getByRole("button", { name: "Comment" }));
   const note = screen.getByRole("note", { name: "Review comment auth/redirect.ts:16" });
-  expect(note).toHaveTextContent("Sent with your next message");
+  expect(note).toHaveTextContent("You · Check this Sent with your next message");
+  expect(note.previousElementSibling).toHaveTextContent("inside(next)");
+  expect(within(note).getAllByRole("button").map((button) => button.textContent)).toEqual(["Remove comment"]);
   act(() => useComposerChips.getState().consume("t", useComposerChips.getState().chips.t!));
   const after = screen.getByRole("note", { name: "Review comment auth/redirect.ts:16" });
   expect(after).toHaveTextContent("Sent to the agent");

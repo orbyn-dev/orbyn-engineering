@@ -357,10 +357,10 @@ Thread repositories and `repo_id` on Git and file calls, real against the first 
   again on the current head, 30 Nov 2026: 27 passed (7m18s) @ app 56806c22a + spec f66c44f7d (multi-repo 3, repositories 7,
   scan 2, git 4, changes 4 — the two tests above included — file-read 3, foreign-actions 4). That run adds the turn totals
   and the 200-file cap above, and the Changes list's Open in editor opening another repository's file tab with its
-  `files/content?repo_id=` read, so that item leaves the unrun list. Still not run against a live service: per-repository
-  push and pull requests. Neither waits on a service field: `GitAction.repo_id` on the write and `?repo_id=` on the thread
-  pull request routes carry a repository, and `thread_pull_requests` has been keyed by one since migration 70; what the run
-  lacked was a real forge to raise a pull request against.
+  `files/content?repo_id=` read, so that item leaves the unrun list. Per-repository push and pull requests run against a
+  real `orbynd` with `ORBYN_MULTI_REPO=1` and the stand-in `gh` across `web/e2e/real/multi-repo-pulls.spec.ts` (including
+  the `#2735` Pull requests screen test), `web/e2e/real/multi-repo-pr-chip.spec.ts`, and
+  `web/e2e/real/multi-repo-same-number.spec.ts`.
 
 ### As built: web UI (repo threads)
 
@@ -534,7 +534,7 @@ navigation coordinates.
   rule (`400` with "Commit or discard its changes first" when it holds something), no run in flight, never the primary repository.
   Its pull request links go with it; the branch is kept. `404` for an unknown repository.
 
-Web side of pull requests and removal (mock-tested, not run against a live `orbynd`):
+Web side of pull requests and removal (verified in unit tests and against live `orbynd` + `stand-in-gh` in `web/e2e/real/multi-repo-pulls.spec.ts`, `web/e2e/real/multi-repo-pr-chip.spec.ts`, and `web/e2e/real/multi-repo-same-number.spec.ts`):
 
 - **Repository menu.** Shows the repository's own pull request from `ThreadRepo.pull_request`. While it is open the menu offers Review and Merge
   (`threadReview`, `threadMerge`, `?repo_id=` left out for the primary) in place of Create pull request; a merged or closed one is named and
@@ -542,8 +542,15 @@ Web side of pull requests and removal (mock-tested, not run against a live `orby
 - **Remove from thread.** A button on each non-primary row of the Repos popover, behind a confirm dialog; the service's `400` message is shown as written.
 - **Diff.** The service answers one repository per read, so the Changes panel still reads once per trusted repository; `FileDiff.repo_id` is not needed to group.
 - **Merge dialog.** The "Remove agent credits" switch is the person's choice for that merge and is sent as `remove_agent_credits` (the account setting when untouched).
-- **Not done.** A pull request screen per repository (the pulls page is keyed by project, not repository).
-- **Built, mock-tested (not run against a live `orbynd`).** The header PR chip, its list and its Watch switch read every repository of the
+- **Pull requests screen per repository (`#2735`).** Picking a multi-repository project on `#/pulls` reads `pullsApi.projectRepos`
+  and reveals the `Repository` toolbar selector (`All repositories` plus each repository with its open count, searchable from 7
+  repositories on). Each repository reads `GET /api/projects/{id}/pulls` independently (`?repo_id=` for non-primary repositories,
+  omitted for the primary), so arrived rows render while slower repositories still show skeletons and failures isolate to a
+  per-repository banner with `Retry`. `All repositories` labels rows with their repository name; picking one repository scopes the
+  list, updates `Open`/`Drafts` counts, omits the repository name from row sublines, and shows a repository-named empty state when
+  empty. `usePullDetails` keys rows by `(project_id, repo_id, number)` and sends `repo_id` in `/api/pulls/details`, `RowMergeDialog`
+  wraps `MergeDialog` in `PullRepoScope`, and opening a pull request enters `PullDetail` scoped via `PullRepoScope`, showing `#<number> · <repo>`, `Repository` in the status card, and the `Merge and Review act on <repo> only; the other repositories’ pull requests in this thread are not touched.` note under Merge.
+- **Header PR chip and Watch switch.** The header PR chip, its list and its Watch switch read every repository of the
   thread: the primary with no `repo_id`, and one `?repo_id=` read per other repository (up to 8). The chip counts what they answered.
   The popover is one combined list, each row named by its repository (`orbyn-planner #31`), with a watch kept per (repository, number);
   Watch and Unlink send that row's `repo_id` (none for the primary). A failed repository read names itself in one muted line with Retry,
