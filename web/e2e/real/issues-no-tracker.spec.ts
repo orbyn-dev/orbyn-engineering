@@ -58,11 +58,17 @@ test("with the flag on and no tracker connected the page offers the five tracker
   const { service } = await startProject({ issues: true });
   try {
     await page.setViewportSize(WINDOW);
+    const READ_ONLY_POSTS = new Set(["/api/settings/preferences/query", "/api/settings/project-scopes"]);
     const writes: string[] = [];
     page.on("request", (request) => {
       const url = new URL(request.url());
-      // The page's own event stream subscribes with POSTs; they are not a write of anything.
-      if (url.pathname.startsWith("/api/") && !url.pathname.startsWith("/api/stream/") && request.method() !== "GET") writes.push(`${request.method()} ${url.pathname}`);
+      // Event-stream subscribes and scoped settings queries use POST without writing.
+      if (
+        url.pathname.startsWith("/api/") &&
+        !url.pathname.startsWith("/api/stream/") &&
+        !READ_ONLY_POSTS.has(url.pathname) &&
+        request.method() !== "GET"
+      ) writes.push(`${request.method()} ${url.pathname}`);
     });
     await page.goto(`${service.page}#/issues`);
     await expect(page.getByRole("heading", { name: "Issues", exact: true })).toBeVisible({ timeout: 30_000 });

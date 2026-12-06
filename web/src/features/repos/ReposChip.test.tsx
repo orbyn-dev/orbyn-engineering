@@ -151,6 +151,7 @@ it("t3gap-repos-thread-popover-narrow: keeps a popover at 640 px with full-text 
   const taskBranchWrap = taskLine.querySelector(".repos-task-branch");
   expect(taskBranchWrap).not.toBeNull();
   expect(taskBranchWrap?.querySelector(".repos-task-branch-label")).toHaveTextContent("One branch for every repository:");
+  expect(taskBranchWrap?.textContent).toBe(`One branch for every repository: ${longBranch}`);
   expect(taskBranchWrap?.querySelector(".repos-branch")).toHaveAttribute("title", longBranch);
 
   const rows = popover.querySelectorAll(".repos-pop-row");

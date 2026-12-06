@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { startProject, type Service } from "./service";
 
 /**
- * K55: Settings navigation against the real service, in a real browser: the sidebar lists the pages in four groups (18 here:
+ * K55: Settings navigation against the real service, in a real browser: the sidebar lists the pages in four groups (19 here:
  * Account and Crew stay out while their gate is off), each page has its own address that opens it, a sub-page shows the
  * breadcrumb Settings › Page › Sub-page, an unknown page opens General with its own note, a page that is off opens General with
  * the "off on this device" note, and an address that names a row scrolls it to the middle, focuses it and rings it.
@@ -16,14 +16,15 @@ test.beforeEach(({ page }) => page.setViewportSize({ width: 1400, height: 900 })
 const settings = (page: Page) => page.getByRole("region", { name: "Settings" });
 const nav = (page: Page) => settings(page).getByRole("navigation", { name: "Settings sections" });
 
-test("the sidebar lists the 18 pages and every address opens its page", async ({ page }) => {
+test("the sidebar lists the 19 pages and every address opens its page", async ({ page }) => {
   test.setTimeout(150_000);
   await page.goto(`${service.page}#/settings/general`);
   await expect(nav(page)).toBeVisible({ timeout: 30_000 });
   const links = nav(page).getByRole("link");
-  await expect(links).toHaveCount(18);
+  await expect(links).toHaveCount(19);
   const hrefs = await links.evaluateAll((els) => els.map((el) => (el as HTMLAnchorElement).getAttribute("href") ?? ""));
-  // Four groups: the first holds General first, and Account and Crew are not offered.
+  // Four groups: the first holds General first, Connections is ungated, and Account and Crew are not offered.
+  expect(hrefs.some((href) => href.endsWith("/connections"))).toBe(true);
   expect(hrefs.some((href) => href.endsWith("/account") || href.endsWith("/crew"))).toBe(false);
   for (const href of hrefs) {
     await page.goto(`${service.page}${href.startsWith("#") ? "" : "/"}${href}`);
