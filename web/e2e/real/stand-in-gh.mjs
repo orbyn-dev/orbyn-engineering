@@ -49,9 +49,11 @@ const out = (value) => process.stdout.write(typeof value === "string" ? `${value
 // Without one, a number has a single fixture for every repository, as before.
 const callerPath = process.cwd().split("\\").join("/");
 const ownedBy = (entry) => `/${callerPath}`.replace(/\/+/g, "/").endsWith(`/${String(entry.repoDir).replace(/^\/+/, "")}`);
-const pull = (number) =>
+const findPull = (number) =>
   state.pulls.find((entry) => entry.number === Number(number) && entry.repoDir !== undefined && ownedBy(entry)) ??
-  state.pulls.find((entry) => entry.number === Number(number) && entry.repoDir === undefined) ?? fail(`GraphQL: Could not resolve to a PullRequest with the number of ${number}. (repository.pullRequest)`);
+  state.pulls.find((entry) => entry.number === Number(number) && entry.repoDir === undefined);
+const pull = (number) =>
+  findPull(number) ?? fail(`GraphQL: Could not resolve to a PullRequest with the number of ${number}. (repository.pullRequest)`);
 
 /** The fields only `gh pr view` shows, on top of a list row. */
 const view = (entry) => ({
@@ -211,7 +213,7 @@ function apiCall() {
       }));
       const repository = {};
       for (const { number, body } of aliases) {
-        const entry = state.pulls.find((candidate) => candidate.number === number);
+        const entry = findPull(number);
         if (!entry) continue;
         const { approvals, latest, requestedReviewers, ...answer } = detailsOf(entry);
         const requests = connection("reviewRequests", requestedReviewers, body);
