@@ -1,6 +1,7 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
+import { routeHref } from "../../../product/state/route";
 import { useWorkspace } from "../../../product/state/workspace";
 import { LessonCardPage } from "./LessonCardPage";
 import { moment } from "./model";
@@ -226,6 +227,10 @@ describe("a lesson's card on the real route", () => {
     await loaded();
     expect(screen.getByText("On, not in the next brief: it is now a skill.")).toBeInTheDocument();
     expect(screen.queryByText("On: goes into briefs")).toBeNull();
+    const pill = screen.getByText("Added as skill", { selector: ".cx-apchip" });
+    expect(pill).not.toHaveClass("cx-skill");
+    const link = screen.getByRole("link", { name: "Fixture first" });
+    expect(link).toHaveAttribute("href", routeHref({ name: "skills", skill: "Fixture first" }));
   });
 
   it("says a lesson over the five-lesson limit is not in the next brief", async () => {
