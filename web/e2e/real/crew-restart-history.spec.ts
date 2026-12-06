@@ -14,6 +14,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { expect, test } from "@playwright/test";
+import type { AutopilotReviewQueue } from "../../src/generated/AutopilotReviewQueue";
+import type { CrewDashboard } from "../../src/generated/CrewDashboard";
 import type { CrewTaskLedger } from "../../src/generated/CrewTaskLedger";
 import type { CrewTaskLedgerLine } from "../../src/generated/CrewTaskLedgerLine";
 import type { FlowTaskDetail } from "../../src/generated/FlowTaskDetail";
@@ -580,6 +582,50 @@ test("real worker resumes once, stops on second restart, renders Restart history
   ]);
   expectTitled(item, OUTCOME);
 
+  // Verify Board Needs you column (not on Stopped rail), Review waiting_elsewhere, and Dashboard before Inbox dismissal.
+  await page.goto(`${activeDaemon.page}#/crew/board`);
+  const needsColumn = page.getByRole("region", { name: /^Needs you, 1/ });
+  const boardCard = needsColumn.locator(`[data-task="${taskId}"]`);
+  await expect(boardCard).toBeVisible({ timeout: PAGE_READY });
+  await expect(boardCard).toContainText("The worker stopped twice.");
+  await expect(
+    page
+      .getByRole("region", { name: /^Stopped · Cancelled/ })
+      .locator(`[data-task="${taskId}"]`),
+  ).toHaveCount(0);
+
+  const reviewBefore = await activeDaemon.api<AutopilotReviewQueue>(
+    "GET",
+    "/api/crew/autopilot/review?limit=50&offset=0",
+  );
+  expect(reviewBefore.waiting_elsewhere).toEqual([
+    { kind: "worker_stopped_twice", count: 1 },
+  ]);
+  await page.goto(`${activeDaemon.page}#/crew/review`);
+  await expect(page.getByTestId("waiting-elsewhere")).toHaveText(
+    /^1 more waits for you in the Inbox/,
+    { timeout: PAGE_READY },
+  );
+
+  const utcOffset = await page.evaluate(() => -new Date().getTimezoneOffset());
+  const dashBefore = await activeDaemon.api<CrewDashboard>(
+    "GET",
+    `/api/crew/dashboard?project=${encodeURIComponent(added.id)}&days=60&utc_offset_minutes=${utcOffset}`,
+  );
+  expect(dashBefore.live.needs_you).toEqual([
+    { kind: "worker_stopped_twice", count: 1 },
+  ]);
+  await page.goto(
+    `${activeDaemon.page}#/crew/review/dashboard?repo=${encodeURIComponent(added.id)}`,
+  );
+  const tileBefore = page
+    .getByRole("group", { name: "Right now" })
+    .locator('[data-tile="Needs you"]');
+  await expect(tileBefore).toContainText("A worker that stopped twice", {
+    timeout: PAGE_READY,
+  });
+  await expect(tileBefore).not.toContainText("Nothing waits for you.");
+
   await page.goto(`${activeDaemon.page}#/crew/inbox`);
   const filterBar = page.getByRole("group", { name: "Filter the inbox" });
   const stopsChip = filterBar.getByRole("button", { name: "Stops 1" });
@@ -604,6 +650,10 @@ test("real worker resumes once, stops on second restart, renders Restart history
       "A task that resumed after a restart is not listed: it is running again. Its card on the Board says so.",
     ),
   ).toBeVisible();
+  await expect(page.locator(".fv-nav-count")).toHaveAttribute(
+    "aria-label",
+    "1 thing waits for you",
+  );
 
   // Click Dismiss -> POST /api/crew/needs-you/dismiss { kind: "worker_stopped_twice", id } and verify persistence across reload.
   const dismissRequestPromise = page.waitForRequest(
@@ -630,12 +680,18 @@ test("real worker resumes once, stops on second restart, renders Restart history
 
   await expect(
     page.getByText("Nothing needs you", { exact: true }),
-  ).toBeVisible();
+  ).toBeVisible({ timeout: PAGE_READY });
   await expect(
     page.getByText("Stopped: its worker stopped twice"),
   ).toHaveCount(0);
+  await expect(page.locator(".fv-nav-count")).toHaveCount(0);
+  expect(
+    await page.evaluate(() =>
+      window.localStorage.getItem("orbyn.needsyou.dismissedStops"),
+    ),
+  ).toBeNull();
 
-  // Confirm it stays dismissed across reload.
+  // Confirm it stays dismissed across reload, and Review, Dashboard, and Board clear together.
   await page.reload();
   await expect(
     page.getByText("Nothing needs you", { exact: true }),
@@ -643,7 +699,52 @@ test("real worker resumes once, stops on second restart, renders Restart history
   await expect(
     page.getByText("Stopped: its worker stopped twice"),
   ).toHaveCount(0);
+  await expect(page.locator(".fv-nav-count")).toHaveCount(0);
+  expect(
+    await page.evaluate(() =>
+      window.localStorage.getItem("orbyn.needsyou.dismissedStops"),
+    ),
+  ).toBeNull();
   expect(
     (await activeDaemon.api<NeedsYouList>("GET", "/api/crew/needs-you")).items,
   ).toEqual([]);
+
+  const reviewAfter = await activeDaemon.api<AutopilotReviewQueue>(
+    "GET",
+    "/api/crew/autopilot/review?limit=50&offset=0",
+  );
+  expect(reviewAfter.waiting_elsewhere ?? []).toEqual([]);
+  await page.goto(`${activeDaemon.page}#/crew/review`);
+  await expect(page.getByText("Nothing to review")).toBeVisible({
+    timeout: PAGE_READY,
+  });
+  await expect(page.getByTestId("waiting-elsewhere")).toHaveCount(0);
+
+  const dashAfter = await activeDaemon.api<CrewDashboard>(
+    "GET",
+    `/api/crew/dashboard?project=${encodeURIComponent(added.id)}&days=60&utc_offset_minutes=${utcOffset}`,
+  );
+  expect(dashAfter.live.needs_you).toEqual([]);
+  await page.goto(
+    `${activeDaemon.page}#/crew/review/dashboard?repo=${encodeURIComponent(added.id)}`,
+  );
+  await expect(
+    page
+      .getByRole("group", { name: "Right now" })
+      .locator('[data-tile="Needs you"]'),
+  ).toContainText("Nothing waits for you.", { timeout: PAGE_READY });
+
+  await page.goto(`${activeDaemon.page}#/crew/board`);
+  await expect(
+    page.getByText(
+      "Nothing waits for you. The Inbox, the Review queue and the sidebar say the same.",
+    ),
+  ).toBeVisible({ timeout: PAGE_READY });
+  const rail = page.getByRole("region", { name: /^Stopped · Cancelled/ });
+  await rail.getByRole("button", { name: /^Stopped · Cancelled/ }).click();
+  const stopped = rail.locator(`[data-task="${taskId}"]`);
+  await expect(stopped).toBeVisible();
+  await expect(stopped).toContainText(
+    "The worker’s engine stopped with an error. It had already resumed once, so it did not resume again.",
+  );
 });
