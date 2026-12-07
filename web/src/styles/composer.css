@@ -61,6 +61,8 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  min-width: 0;
+  max-width: 100%;
   padding: 0;
   border: 0;
   border-radius: var(--radius-md);
@@ -99,6 +101,7 @@
 .composer-context {
   display: flex;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 12px;
   padding: 8px 16px;
   color: var(--color-muted);
@@ -106,6 +109,7 @@
 }
 .composer-context dl {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 12px;
   min-width: 0;
@@ -114,6 +118,10 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 .composer-inner {
@@ -138,6 +146,10 @@
 }
 .composer-box:focus-within {
   border-color: var(--color-borderHover);
+}
+.composer-box:has(textarea:focus-visible) {
+  border-color: var(--color-focus);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-focus) 18%, transparent);
 }
 .composer textarea {
   display: block;
@@ -214,8 +226,8 @@
   display: flex;
   align-items: center;
   gap: 4px;
-  height: 42px;
-  padding: 0 10px 8px 8px;
+  min-height: 42px;
+  padding: 4px 10px 8px 8px;
 }
 .composer-controls {
   display: contents;

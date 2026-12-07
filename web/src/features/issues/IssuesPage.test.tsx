@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -446,4 +448,18 @@ it("a page the service answers with the tracker in failed keeps the rows, says w
   expect(screen.queryByText(/can’t be reached/)).toBeNull();
   expect(sent).toHaveLength(2);
   expect(sent[1]).toEqual(sent[0]);
+});
+
+it("groups toolbar controls in .iss-ctls so Views does not orphan alone at 768 px, and renders a focus-within ring on .iss-search", async () => {
+  setIssuesApi(createIssuesMock());
+  setViewportWidth(768);
+  render(<IssuesPage />);
+  await screen.findByRole("button", { name: "Login sends people back to /home" });
+  const ctls = document.querySelector<HTMLElement>(".iss-toolbar > .iss-ctls");
+  expect(ctls).not.toBeNull();
+  const labels = [...ctls!.querySelectorAll("button.iss-ctl")].map((button) => button.textContent?.trim());
+  expect(labels).toEqual(["AllAll trackers", "Filters", "Sort: Updated", "Views"]);
+  const css = readFileSync(join(process.cwd(), "src/features/issues/issues.css"), "utf8");
+  expect(css).toMatch(/\.iss-ctls\s*\{[^}]*display:\s*flex;[^}]*flex-wrap:\s*wrap;/s);
+  expect(css).toMatch(/\.iss-search:focus-within\s*\{[^}]*outline:\s*2px solid var\(--color-focus\);/s);
 });

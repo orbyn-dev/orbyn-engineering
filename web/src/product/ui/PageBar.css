@@ -2,6 +2,19 @@
   align-self: center;
 }
 
+/* Under 641 px (and on coarse pointers) --hit grows to 44 px, which fills --topbar-h without vertical padding.
+   Detail headers that wrap a sub-line keep their 7 px breathing room. */
+@media (max-width: 640px), (pointer: coarse) {
+  .topbar.page-bar {
+    padding-top: 0;
+    padding-bottom: 0;
+  }
+  .topbar.page-bar:has(.page-sub, .pull-sub) {
+    padding-top: 7px;
+    padding-bottom: 7px;
+  }
+}
+
 /* Under about 900 px the sub line (#188 · GitHub · owner/repo, then a state pill) wraps under the title instead of being cut
    off at the right edge: the meta on its own line in full, the pill under it, left aligned. Every page bar with a sub line. */
 @media (max-width: 899px) {

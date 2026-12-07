@@ -43,7 +43,7 @@ function PhotoChip({
         {phase === "converting" ? (
           <i className="spin photo-spin" aria-label="Working" />
         ) : file.preview ? (
-          <img src={file.preview} alt="" className="attachment-thumb" />
+          <img src={file.preview} alt="" className="attachment-thumb" width={28} height={28} />
         ) : (
           <ImageIcon size={14} aria-hidden />
         )}
@@ -121,7 +121,7 @@ export function AttachmentStrip({
           />
         ) : (
           <li key={file.key} data-failed={file.failure !== null || undefined} data-photo={file.preview ? "" : undefined}>
-            {file.preview ? <img src={file.preview} alt="" className="attachment-thumb" /> : null}
+            {file.preview ? <img src={file.preview} alt="" className="attachment-thumb" width={28} height={28} /> : null}
             <span title={file.failure ?? undefined}>{file.name}</span>
             {file.failure ? (
               <>

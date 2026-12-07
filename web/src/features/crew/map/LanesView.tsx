@@ -27,11 +27,9 @@ import "./map.css";
  */
 export function LanesView() {
   return useCrewPreview() ? (
-    <section className="mp-root" aria-label="Conversation lanes">
-      <CrewPick label="lanes" id="ln-crew-pick">
-        {(crew) => <CrewLanes key={crew} crew={crew} />}
-      </CrewPick>
-    </section>
+    <CrewPick label="lanes" id="ln-crew-pick" sectionLabel="Conversation lanes">
+      {(crew) => <CrewLanes key={crew} crew={crew} />}
+    </CrewPick>
   ) : null;
 }
 

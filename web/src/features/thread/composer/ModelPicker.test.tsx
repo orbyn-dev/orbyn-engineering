@@ -195,7 +195,7 @@ it("keeps its list scrollable to the end: the rows scroll, with room under the l
 it("takes every colour from the theme tokens, so Light, Dark and Dim all follow", () => {
   const css = readFileSync(join(process.cwd(), "src/styles/model-picker.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
   const start = css.indexOf(".model-picker {");
-  const block = css.slice(start, css.indexOf(".traits-menu {\n  width: 304px"));
+  const block = css.slice(start, css.indexOf(".traits-menu {", start));
   expect(block.match(/#[0-9a-fA-F]{3,8}\b|rgba?\(/g) ?? []).toEqual([]);
 });
 

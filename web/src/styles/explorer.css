@@ -7,7 +7,7 @@
 }
 .lbsw {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   width: 100%;
   height: 26px;
   padding: 2px;
@@ -247,7 +247,7 @@
   flex-direction: column;
   align-items: flex-start;
   gap: 4px;
-  margin: 2px 8px 4px calc(8px + var(--d) * 13px + 15px);
+  margin: 2px 8px 4px min(calc(8px + var(--d) * 13px + 15px), 44px);
   padding: 6px 8px 7px;
   border-radius: var(--radius-md);
   background: color-mix(in srgb, var(--color-danger) 4%, transparent);
