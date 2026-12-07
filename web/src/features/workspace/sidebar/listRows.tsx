@@ -21,17 +21,23 @@ export function EmptyProjectRow({ project }: { project: Project }) {
       <a
         className="thread-row"
         href={routeHref(target)}
+        data-untrusted={!project.trusted || undefined}
         aria-label={project.trusted ? `Open ${project.name}` : `Review trust for ${project.name}`}
       >
         <ProjectBadge name={project.name} project={project} />
-        <span className="thread-row-title">{project.name}</span>
-        {/* One status at a time: trust comes first, and the row has room for one. */}
+        {/* One status at a time: trust comes first; untrusted rows stack the warning below the name so it never crushes it. */}
         {project.trusted ? (
-          <span className="thread-row-empty">No threads yet</span>
+          <>
+            <span className="thread-row-title">{project.name}</span>
+            <span className="group-count" aria-label="0 threads">0</span>
+          </>
         ) : (
-          <span className="row-status tone-warn" title="Folder not trusted">
-            <ShieldAlert size={14} aria-hidden />
-            Not trusted
+          <span className="empty-project-text">
+            <span className="thread-row-title">{project.name}</span>
+            <span className="row-status tone-warn" title="Folder not trusted">
+              <ShieldAlert size={12} aria-hidden />
+              Not trusted
+            </span>
           </span>
         )}
       </a>
@@ -187,7 +193,7 @@ export function FolderHeader({
             <span className="sr-only">{needs} waiting on you</span>
           </span>
         ) : null}
-        {count > 0 ? <span className="group-count">{count}</span> : null}
+        <span className="group-count">{count}</span>
       </button>
       <a
         className="icon-btn folder-new"

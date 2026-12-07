@@ -63,7 +63,8 @@
   max-width: 100%;
   height: var(--topbar-h);
   min-height: var(--topbar-h);
-  padding: 0 12px 0 20px;
+  /* Balance the 1px bottom border so controls share the .titlebar's 22px centre line. */
+  padding: 1px 12px 0 20px;
   border-bottom: 1px solid var(--color-border);
   flex-wrap: nowrap;
   gap: 10px;
@@ -74,6 +75,17 @@
 }
 .thread-main > .topbar .crumbs {
   align-items: center;
+  gap: 8px;
+  overflow: hidden;
+}
+.thread-main > .topbar .crumbs :is(.fam-chip, .pr-chip, .repos-chip, .iss-chip-btn) {
+  flex: none;
+  height: 22px;
+  margin: 0;
+  padding: 0 7px;
+  border-radius: var(--radius-sm);
+  font-size: var(--text-caption);
+  white-space: nowrap;
 }
 .thread-main > .topbar .crumbs h1 {
   min-width: 4ch;
@@ -121,6 +133,7 @@
   color: var(--color-text);
 }
 .topbar-branch {
+  flex: 0 0 auto;
   height: 22px;
   max-width: 16ch;
   min-width: 0;

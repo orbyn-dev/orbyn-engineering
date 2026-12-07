@@ -80,7 +80,7 @@ it("shell-reading: folds the sidebar away, keeps its toggle in the title bar bes
   await waitFor(() => expect(useUi.getState().panelOpen).toBe(false));
 });
 
-it("shell-ledger: lists the threads by what they need under Needs you, Failed, Running and Done today, keeps the nav below them, and has no side panel", async () => {
+it("shell-ledger: lists the threads by what they need under Needs you, Failed, Running and Done today, keeps the nav above them and Settings at the foot, and has no side panel", async () => {
   useUi.setState({ workspaceLayout: "ledger" });
   window.location.hash = "#/threads/t-approval";
   render(<App />);
@@ -88,9 +88,14 @@ it("shell-ledger: lists the threads by what they need under Needs you, Failed, R
   const side = sidebar()!;
   const heads = [...side.querySelectorAll(".ledger-head")].map((head) => head.textContent?.replace(/\d+$/, ""));
   expect(heads.slice(0, 4)).toEqual(["Needs you", "Failed", "Running", "Done today"]);
-  const pulls = within(side).getByRole("link", { name: "Pull requests" });
+  const nav = side.querySelector(".sidebar-nav") as HTMLElement;
+  const foot = side.querySelector(".sidebar-foot") as HTMLElement;
+  const first = side.querySelectorAll(".ledger-head")[0]!;
   const last = side.querySelectorAll(".ledger-head")[heads.length - 1]!;
-  expect(last.compareDocumentPosition(pulls) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  const pulls = within(nav).getByRole("link", { name: "Pull requests" });
+  const settings = within(foot).getByRole("link", { name: "Settings" });
+  expect(pulls.compareDocumentPosition(first) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(last.compareDocumentPosition(settings) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(await screen.findByText(/waiting on you/, {}, wait)).toBeVisible();
   expect(screen.queryByRole("complementary", { name: "Thread context" })).toBeNull();
 });

@@ -65,7 +65,17 @@ it("shell-project-controls: Projects get filter and add buttons, a chosen-icon o
   const first = screen.getByRole("button", { name: /orbyn-engineering/ }).closest("li")!;
   expect(first.querySelector(".project-swatch")).not.toBeNull();
   expect(within(first).getByRole("link", { name: "New thread in orbyn-engineering" })).toHaveAttribute("title", "New thread in orbyn-engineering");
-  expect(screen.getByRole("link", { name: "Open orbyn-planner" })).toHaveTextContent("No threads yet");
+  const plannerToggle = screen.getByRole("button", { name: /orbyn-planner/ });
+  expect(plannerToggle).toHaveAttribute("aria-expanded", "false");
+  expect(plannerToggle.querySelector(".group-count")).toHaveTextContent("0");
+  expect(screen.queryByText("No threads yet")).toBeNull();
+  const plannerHead = plannerToggle.closest("li")!;
+  expect(within(plannerHead).getByRole("link", { name: "New thread in orbyn-planner" })).toHaveAttribute("title", "New thread in orbyn-planner");
+  fireEvent.click(plannerToggle);
+  expect(plannerToggle).toHaveAttribute("aria-expanded", "true");
+  const emptyItem = plannerHead.nextElementSibling as HTMLElement;
+  expect(emptyItem).toHaveClass("folder-empty");
+  expect(emptyItem).toHaveTextContent("No threads");
   expect(screen.getByRole("separator", { name: "Resize sidebar" })).toHaveAttribute("aria-valuenow", "224");
   expect(screen.getByRole("separator", { name: "Resize sidebar" })).toHaveAttribute("aria-valuemin", "180");
   expect(screen.getByRole("separator", { name: "Resize sidebar" })).toHaveAttribute("aria-valuemax", "420");
@@ -118,4 +128,26 @@ it("keeps sidebar rows contained at narrow widths and prevents hidden folder-new
   expect(shellCss).toMatch(/\.folder-toggle\s*\{[^}]*padding:\s*0 28px 0 18px;/s);
   expect(shellCss).toMatch(/\.folder-head > \.folder-new\s*\{[^}]*opacity:\s*0;[^}]*pointer-events:\s*none;/s);
   expect(shellCss).toMatch(/@media \(hover: none\)\s*\{\s*\.folder-head > \.folder-new\s*\{\s*opacity:\s*1;\s*pointer-events:\s*auto;/);
+  expect(shellCss).toMatch(/\.update-pill\s*\{[^}]*height:\s*28px;[^}]*white-space:\s*nowrap;/s);
+  expect(shellCss).toMatch(/\.update-pill > span\s*\{[^}]*overflow:\s*hidden;[^}]*text-overflow:\s*ellipsis;[^}]*white-space:\s*nowrap;/s);
+  expect(shellCss).toMatch(/\.thread-row\[data-untrusted\]\s*\{[^}]*height:\s*auto;[^}]*min-height:\s*40px;/s);
+  expect(shellCss).toMatch(/\.empty-project-text\s*\{[^}]*flex-direction:\s*column;/s);
+  expect(shellCss).toMatch(/\.empty-project-text \.row-status\s*\{[^}]*font-size:\s*var\(--text-label\);/s);
+});
+
+it("stacks untrusted empty project status cleanly below the project name in the sidebar", async () => {
+  useWorkspace.setState({
+    projects: { data: [{ ...project("frame-sb-u1", "orbyn-core"), trusted: false }], error: null, loading: false },
+    threadIds: { "frame-sb-u1": { data: [], error: null, loading: false } },
+    threads: {},
+  });
+  render(<Sidebar route={{ name: "home" }} />);
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+  const link = screen.getByRole("link", { name: "Review trust for orbyn-core" });
+  expect(link).toHaveAttribute("data-untrusted", "true");
+  const stack = link.querySelector<HTMLElement>(".empty-project-text");
+  expect(stack).not.toBeNull();
+  expect(within(stack!).getByText("orbyn-core")).toHaveClass("thread-row-title");
+  expect(within(stack!).getByText("Not trusted")).toBeVisible();
+  expect(link.querySelector(".row-status.tone-warn")).not.toBeNull();
 });

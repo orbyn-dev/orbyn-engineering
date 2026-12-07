@@ -3,7 +3,7 @@
    They change arrangement and density only, never colour or behaviour. */
 
 /* Ledger: threads that need you sort first (groups.ts); rows are denser. */
-:root[data-workspace="ledger"] .thread-row {
+:root[data-workspace="ledger"] .thread-row:not([data-untrusted]) {
   min-height: 26px;
 }
 
@@ -71,6 +71,10 @@
   border-top: 0;
   border-left: 0;
   border-top-left-radius: 0;
+}
+/* Views lacking .topbar clear the floating 44px titlebar when the sidebar is hidden (Reading or collapsed mode). */
+.shell:has(> .titlebar[data-nav="hidden"][data-bar="float"]) :is(.welcome-page, .welcome-wizard:not([data-step="0"]), .page, .draft-pending, .skills-page > .skills-content:first-child) {
+  padding-top: calc(var(--titlebar-h) + 12px);
 }
 /* On a wide window the side panel floats over the thread as a drawer instead of
    taking a column; on smaller windows it already floats over the thread, or replaces it on the phone. */

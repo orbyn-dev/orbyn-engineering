@@ -222,6 +222,49 @@ describe("the phone's panel button", () => {
     expect(panel()).not.toBeInTheDocument();
   });
 
+  it("keeps .layout-toggles to Show side panel and Thread menu even on linked and multi-repo threads, placing chips in .crumbs", async () => {
+    const real = globalThis.fetch;
+    vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
+      if (String(input) === "/api/threads/t-done/family") {
+        const res = await real("/api/threads/t-done");
+        const root = (await res.json()) as { id: string; title: string; lifecycle?: Record<string, unknown> };
+        const fork = { ...root, id: "t-fork", title: "Forked thread", lifecycle: { ...root.lifecycle, parent_thread_id: "t-done", relation: "fork" } };
+        return new Response(JSON.stringify({ thread_id: "t-done", root_thread_id: "t-done", threads: [root, fork] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return real(input, init);
+    });
+    setViewportWidth(1280);
+    useUi.setState({ layoutKey: "t-done", panelOpen: false });
+    const linked = render(<App />);
+    const toggle = await showPanel();
+    const topbar = toggle.closest(".topbar") as HTMLElement;
+    const linkedChip = await within(topbar).findByRole("button", { name: "Linked threads" }, { timeout: 8000 });
+    expect(topbar.querySelector(".crumbs")).toContainElement(linkedChip);
+    const toggles = topbar.querySelector<HTMLElement>(".layout-toggles")!;
+    expect(within(toggles).getAllByRole("button").map((one) => one.getAttribute("aria-label") ?? one.textContent)).toEqual([
+      "Show side panel",
+      "Thread menu",
+    ]);
+    linked.unmount();
+
+    setViewportWidth(390);
+    window.location.hash = "#/threads/t-multi-repo";
+    useUi.setState({ layoutKey: "t-multi-repo", panelOpen: false });
+    render(<App />);
+    const phoneToggle = await showPanel();
+    const phoneTopbar = phoneToggle.closest(".topbar") as HTMLElement;
+    const reposChip = await within(phoneTopbar).findByRole("button", { name: /^Repos / }, { timeout: 8000 });
+    expect(phoneTopbar.querySelector(".crumbs")).toContainElement(reposChip);
+    const phoneToggles = phoneTopbar.querySelector<HTMLElement>(".layout-toggles")!;
+    expect(within(phoneToggles).getAllByRole("button").map((one) => one.getAttribute("aria-label") ?? one.textContent)).toEqual([
+      "Show side panel",
+      "Thread menu",
+    ]);
+  });
+
   it("keeps the topbar single-row and the hero composer in-flow without position: absolute overlap", () => {
     const threadCss = readFileSync(join(process.cwd(), "src/styles/thread.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
     const threadPanelsCss = readFileSync(join(process.cwd(), "src/styles/thread-panels.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
@@ -293,6 +336,12 @@ describe("the phone's panel button", () => {
     expect(threadMobile).toMatch(/\.thread-main > \.topbar:has\(\.fam-line,\s*\.fam-chip,\s*\.pr-chip,\s*\.iss-chip,\s*\.repos-chip\) \.crumbs\s*\{[^}]*flex-wrap:\s*wrap;/s);
     expect(threadMobile).toMatch(/\.thread-main > \.topbar:has\(\.fam-line,\s*\.fam-chip,\s*\.pr-chip,\s*\.iss-chip,\s*\.repos-chip\) \.crumbs \.page-sub\s*\{[^}]*flex:\s*1\s+0\s+100%;[^}]*flex-wrap:\s*wrap;/s);
     expect(threadMobile).toMatch(/\.thread-main > \.topbar \.fam-line\s*\{[^}]*max-width:\s*100%;/s);
+    const chipNorm = /\.thread-main > \.topbar \.crumbs :is\(\.fam-chip,\s*\.pr-chip,\s*\.repos-chip,\s*\.iss-chip-btn\)\s*\{([^}]*)\}/.exec(threadCss)?.[1] ?? "";
+    expect(chipNorm).toMatch(/height:\s*22px;/);
+    expect(chipNorm).toMatch(/margin:\s*0;/);
+    expect(chipNorm).toMatch(/padding:\s*0 7px;/);
+    expect(chipNorm).toMatch(/border-radius:\s*var\(--radius-sm\);/);
+    expect(chipNorm).toMatch(/font-size:\s*var\(--text-caption\);/);
   });
 
   it("gives CommandPalette a backdrop scrim, visible search focus ring, and ellipsized input", () => {
