@@ -176,7 +176,11 @@
   --color-blue: #1d4ed8;
   --color-blueSoft: rgb(59 130 246 / 9%);
   /* The Orbyn Engineering mark: the dot, and the tile behind the full mark. */
-  --logo-accent: #3b82f6;
+  --c1: #3b82f6;
+  --c2: #16a34a;
+  --c3: #a855f7;
+  --c4: #f97316;
+  --logo-accent: var(--c1);
   --logo-tile-bg: #f4f3ee;
   --logo-tile-ink: #1a1a1a;
   --color-amberSolid: #f59e0b;
@@ -290,9 +294,17 @@
   --color-greenSoft: rgb(16 185 129 / 12%);
   --color-blue: #60a5fa;
   --color-blueSoft: rgb(59 130 246 / 13%);
-  --logo-accent: #60a5fa;
+  --c1: #60a5fa;
+  --c2: #4ade80;
+  --c3: #c084fc;
+  --c4: #fb923c;
+  --logo-accent: var(--c1);
   --logo-tile-bg: #101010;
   --logo-tile-ink: #f4f3ee;
+  --color-amberSolid: #fbbf24;
+  --color-greenSolid: #34d399;
+  --color-blueSolid: #60a5fa;
+  --color-redSolid: #f05252;
   /* Filled red buttons, white text (Orbyn Components v4). Red text stays on --color-danger. */
   --color-dangerFill: #dc2626;
   --color-dangerFillHover: #c81e1e;
@@ -355,9 +367,17 @@
   --color-greenSoft: rgb(16 185 129 / 12%);
   --color-blue: #93c5fd;
   --color-blueSoft: rgb(59 130 246 / 13%);
-  --logo-accent: #60a5fa;
+  --c1: #60a5fa;
+  --c2: #4ade80;
+  --c3: #c084fc;
+  --c4: #fb923c;
+  --logo-accent: var(--c1);
   --logo-tile-bg: #101010;
   --logo-tile-ink: #f4f3ee;
+  --color-amberSolid: hsl(40 78% 63%);
+  --color-greenSolid: #6ee7b7;
+  --color-blueSolid: #93c5fd;
+  --color-redSolid: hsl(4 82% 67%);
   /* Filled red buttons, white text (Orbyn Components v4). Red text stays on --color-danger. */
   --color-dangerFill: #c93a33;
   --color-dangerFillHover: #b8322b;

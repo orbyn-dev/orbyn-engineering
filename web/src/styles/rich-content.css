@@ -116,7 +116,7 @@
 .lightbox-stage img {
   max-width: 90%;
   max-height: 90%;
-  transition: transform var(--m-fast) ease;
+  transition: transform var(--m-fast) var(--m-out);
 }
 .lightbox-stage video {
   max-width: 90%;

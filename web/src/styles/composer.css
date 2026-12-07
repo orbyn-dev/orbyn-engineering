@@ -265,7 +265,7 @@
     transform var(--m-fast) var(--m-out);
 }
 .send-btn:hover:not(:disabled) {
-  transform: scale(1.05);
+  background: var(--color-primaryHover);
 }
 .send-btn:active:not(:disabled) {
   transform: scale(0.97);
@@ -337,7 +337,6 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .send-btn:hover:not(:disabled),
   .send-btn:active:not(:disabled) {
     transform: none;
   }

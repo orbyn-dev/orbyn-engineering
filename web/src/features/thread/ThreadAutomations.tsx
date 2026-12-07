@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { listScheduledTasks, runScheduledTask, setScheduledTaskEnabled } from "./api";
 import type { ScheduledTask } from "../../api/types";
 import { toFailure, useAsync } from "../../lib/useAsync";
+import { useWaited } from "../../lib/motion";
 import { useNow } from "../../lib/useNow";
 import { scheduleLabel, taskTone } from "../../product/tasks/taskSchedule";
 import { DRow } from "../../product/ui/DetailRows";
@@ -60,8 +61,9 @@ export function ThreadAutomations({ threadId }: { threadId: string }) {
 
   const [expanded, setExpanded] = useState(false);
   const timestampFormat = useUi((state) => state.timestampFormat);
+  const waited = useWaited(tasks.status === "loading");
   const icon = <CalendarClock size={16} aria-hidden />;
-  if (tasks.status === "loading") return <DRow icon={icon} label="Automations" loading />;
+  if (tasks.status === "loading") return <DRow icon={icon} label="Automations" loading waited={waited} />;
   if (tasks.status === "error" && bound.length === 0) {
     return (
       <DRow

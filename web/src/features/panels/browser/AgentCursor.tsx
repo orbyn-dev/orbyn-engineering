@@ -68,7 +68,7 @@ export function AgentCursor({ threadId, tabId, image }: {
   }, [threadId, tabId, lifeMs]);
   if (!event) return null;
   const point = cursorPoint(event, size.width, size.height);
-  return <span className="browser-agent-cursor" data-agent-browser-cursor aria-hidden style={point}>
+  return <span className="browser-agent-cursor" data-agent-browser-cursor aria-hidden style={{ transform: `translate3d(${point.left}px, ${point.top}px, 0)` }}>
     {event.phase === "click" ? <span key={event.sequence} className="browser-agent-click" /> : null}
     <MousePointer2 size={20} />
   </span>;

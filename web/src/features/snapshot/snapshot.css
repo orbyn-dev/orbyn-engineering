@@ -38,7 +38,7 @@
   background: #fff;
   opacity: 0.35;
   pointer-events: none;
-  animation: snapshot-flash 120ms ease-out both;
+  animation: snapshot-flash var(--m-fast) var(--m-out) both;
 }
 
 @keyframes snapshot-flash {
@@ -47,7 +47,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .snapshot-flash { animation: none; opacity: 0.2; }
+  .snapshot-flash { animation: none; opacity: 0; }
 }
 
 .snapshot-chip {

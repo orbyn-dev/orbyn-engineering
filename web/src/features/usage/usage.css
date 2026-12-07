@@ -495,7 +495,7 @@
   }
 }
 .usage-bar {
-  transition: opacity var(--m-fast);
+  transition: opacity var(--m-fast) var(--m-io);
 }
 
 /* First visit: the history is being read for the first time. */

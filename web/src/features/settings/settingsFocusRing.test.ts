@@ -59,7 +59,7 @@ describe("the row an address names (pb-k55-row-anchor)", () => {
     const anchored = rule(settings, '.settings-page [data-anchored="true"]');
     expect(anchored).toMatch(/box-shadow:\s*inset 0 0 0 2px var\(--color-blueSolid\)/);
     expect(anchored).toMatch(/background:\s*var\(--color-selected\)/);
-    expect(anchored).toMatch(/animation:\s*set-anchor-halo 500ms ease-out/);
+    expect(anchored).toMatch(/animation:\s*set-anchor-halo var\(--m-hover\) var\(--m-out\)/);
     expect(settings).toMatch(
       /@keyframes set-anchor-halo\s*\{\s*from\s*\{\s*box-shadow:\s*inset 0 0 0 2px var\(--color-blueSolid\),\s*0 0 0 3px color-mix\(in srgb, var\(--color-blueSolid\) 30%, transparent\);\s*\}\s*to\s*\{\s*box-shadow:\s*inset 0 0 0 2px var\(--color-blueSolid\),\s*0 0 0 3px transparent;\s*\}\s*\}/,
     );
