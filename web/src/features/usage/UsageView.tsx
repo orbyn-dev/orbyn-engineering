@@ -1,28 +1,45 @@
 import { useMemo, useState } from "react";
 import type { UsageReport } from "../../api/types";
+import { Button } from "../../ui/controls";
 import { UsageChart } from "./UsageChart";
-import { formatPercent, formatUsd, modelTrend, TIER_LABELS, usageTotals, type UsageDays } from "./usageModel";
+import { UsageDevices } from "./UsageDevices";
+import {
+  CANONICAL_USAGE_PROVIDERS,
+  TIER_LABELS,
+  USAGE_CHART_COLORS,
+  formatPercent,
+  formatUsd,
+  modelTrend,
+  usageTotals,
+  type UsageDays,
+} from "./usageModel";
 import { formatTokens } from "../../lib/format";
 import { Segment, ShareBar, Sparkline, Stat, hitText, perMillion } from "./UsageParts";
 import { ModelPriceDialog } from "./ModelPriceDialog";
-
-const CHART_COLORS = ["var(--color-text)", "var(--color-textSoft)", "var(--color-muted)", "var(--color-faint)"];
 
 export function UsageView({
   report,
   metric,
   days,
   only,
+  selectedDevice,
+  now,
   nameOf,
   onSaved,
+  onSelectDevice,
+  onSelectProvider,
 }: {
   report: UsageReport;
   metric: "cost" | "tokens";
   days: UsageDays;
   only: string | null;
+  selectedDevice?: string;
+  now?: number;
   nameOf(engine: string): string;
   /** A price or alias changed, so the report does too. */
   onSaved(): void;
+  onSelectDevice?(device: string): void;
+  onSelectProvider?(engine: string | null): void;
 }) {
   const totals = useMemo(
     () => usageTotals(report.engines.filter((engine) => !only || engine.engine === only), days, new Date()),
@@ -32,12 +49,55 @@ export function UsageView({
   const [pricing, setPricing] = useState<string | null>(null);
   const colorOf = (engine: string) => {
     const at = report.engines.findIndex((entry) => entry.engine === engine);
-    return CHART_COLORS[at % CHART_COLORS.length] ?? "var(--color-text)";
+    return USAGE_CHART_COLORS[(at >= 0 ? at : 0) % USAGE_CHART_COLORS.length] ?? "var(--color-text)";
   };
+  const activeSet = useMemo(() => new Set(totals.engines.map((e) => e.engine)), [totals.engines]);
+  const inactiveIds = useMemo(() => {
+    const seen = new Set<string>();
+    const ids: string[] = [];
+    for (const provider of CANONICAL_USAGE_PROVIDERS) {
+      if (!activeSet.has(provider.id) && !seen.has(provider.id)) {
+        seen.add(provider.id);
+        ids.push(provider.id);
+      }
+    }
+    for (const entry of report.engines) {
+      if (!activeSet.has(entry.engine) && !seen.has(entry.engine)) {
+        seen.add(entry.engine);
+        ids.push(entry.engine);
+      }
+    }
+    return ids;
+  }, [report.engines, activeSet]);
+  const devicesPanel =
+    report.devices && report.devices.length > 0 && onSelectDevice ? (
+      <UsageDevices
+        devices={report.devices}
+        selectedDevice={selectedDevice ?? "all"}
+        metric={metric}
+        now={now ?? Date.now()}
+        nameOf={nameOf}
+        onSelectDevice={onSelectDevice}
+      />
+    ) : null;
   if (totals.engines.length === 0) {
     return (
       <div className="usage-body">
-        <p className="usage-note">No usage in this period.</p>
+        <p className="usage-note">
+          {only !== null ? (
+            <>
+              No usage for {nameOf(only)} in this period.{" "}
+              {onSelectProvider ? (
+                <Button small onClick={() => onSelectProvider(null)}>
+                  Show all providers
+                </Button>
+              ) : null}
+            </>
+          ) : (
+            "No usage in this period."
+          )}
+        </p>
+        {devicesPanel}
       </div>
     );
   }
@@ -99,8 +159,27 @@ export function UsageView({
               </div>
             );
           })}
+          {!only && inactiveIds.length > 0 ? (
+            <div className="usage-zero-providers">
+              <p className="usage-note">Other supported providers with no usage in this period</p>
+              <div className="usage-provider-chips">
+                {inactiveIds.map((id) => (
+                  <button
+                    key={id}
+                    type="button"
+                    className="usage-provider-chip"
+                    onClick={() => onSelectProvider?.(id)}
+                  >
+                    <span>{nameOf(id)}</span>
+                    <span>0</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : null}
         </div>
       </section>
+      {devicesPanel}
       {metric === "cost" ? (
         <section className="usage-section" aria-label="Cost split">
           <h2>Cost by token type</h2>

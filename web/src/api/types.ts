@@ -116,7 +116,18 @@ export type Wired<T> = T extends bigint
       ? { [K in keyof T]: Wired<T[K]> }
       : T;
 
-export type UsageReport = Wired<UsageReportWire>;
+export type DeviceUsageSummary = {
+  device_id: string;
+  device_name: string;
+  os: string;
+  is_self: boolean;
+  scanned_at: string;
+  total_tokens: number;
+  total_cost: number | null;
+  engines: string[];
+};
+
+export type UsageReport = Wired<UsageReportWire> & { devices?: DeviceUsageSummary[]; selected_device?: string };
 export type UsageScanProgress = Wired<UsageScanProgressWire>;
 export type EngineUsage = Wired<EngineUsageWire>;
 export type ModelUsage = Wired<ModelUsageWire>;

@@ -1412,13 +1412,18 @@ export function createMockApi(options: MockOptions = {}) {
         clones = [...clones, job];
         return { status: 202, body: job };
       }
-      case "GET /api/usage":
-        return {
-          status: 200,
-          body: { host_id: "mock", scanned_at: now(), engines: fixtures.usageEngines() },
-        };
-      case "GET /api/usage/scan":
-        return { status: 200, body: { running: false, engines: [] } };
+      case "GET /api/usage": {
+        if (seg[2] === "scan") return { status: 200, body: { running: false, engines: [] } };
+        const deviceParam = query.get("device") ?? "all";
+        const report = fixtures.usageReportForDevice(deviceParam, now());
+        return report ? { status: 200, body: report } : err(404, "not_found", "Computer not found.");
+      }
+      case "POST /api/usage": {
+        if (seg[2] !== "refresh") break;
+        const deviceParam = query.get("device") ?? "all";
+        const report = fixtures.usageReportForDevice(deviceParam, now());
+        return report ? { status: 200, body: report } : err(404, "not_found", "Computer not found.");
+      }
       case "GET /api/limits": {
                 if (!scenario.startsWith("limits")) return { status: 200, body: { pooled: [], engines: [], unavailable: [] } };
         return { status: 200, body: fixtures.limits(scenario, now()) };

@@ -306,7 +306,9 @@ test("usage-env-narrow: environment filter, scan line, details list, and menu fi
   const envMenu = page.getByRole("menu", { name: "Environment" });
   await expect(envMenu).toBeVisible();
   await expect(envMenu.getByRole("menuitem", { name: "This computer" })).toBeVisible();
-  await expect(envMenu.getByRole("menuitem", { name: "Other computers" })).toBeDisabled();
+  const noPeers = envMenu.getByRole("menuitem", { name: /No other computers synced/ });
+  await expect(noPeers).toBeDisabled();
+  await expect(noPeers).toContainText("Relay ready");
   await expectFitsInside(envMenu, 640);
   await page.keyboard.press("Escape");
 });

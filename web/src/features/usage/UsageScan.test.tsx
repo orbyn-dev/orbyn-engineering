@@ -95,9 +95,9 @@ it("usage-scan: Details names the folder each engine's history is read from, and
   render(<UsagePage />);
   await userEvent.click(await screen.findByRole("button", { name: "Details" }));
   const details = screen.getByRole("list", { name: "Scan details" });
-  expect(details).toHaveTextContent("claude: 3 files could not be read. Read from ~/.claude/projects.");
-  expect(details).toHaveTextContent("codex: no history on this computer.");
-  expect(details).not.toHaveTextContent("codex: no history on this computer. Read from");
+  expect(details).toHaveTextContent("Claude: 3 files could not be read. Read from ~/.claude/projects.");
+  expect(details).toHaveTextContent("Codex: no history on this computer.");
+  expect(details).not.toHaveTextContent("Codex: no history on this computer. Read from");
 });
 
 it("usage-env-scanning: dims figures only after the 400 ms wait while keeping old figures, and ignores replies for an older period", async () => {

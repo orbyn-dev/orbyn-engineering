@@ -1,7 +1,8 @@
 import { RefreshCw } from "lucide-react";
 import { useState } from "react";
-import type { UsageReport } from "../../api/types";
+import type { DeviceUsageSummary, UsageReport } from "../../api/types";
 import { Button } from "../../ui/controls";
+import { formatSyncAge } from "./usageModel";
 import type { ScanProgress } from "./useUsageScan";
 
 /** A scan older than this is shown dimmed and says how old it is (usage-env-stale). */
@@ -46,6 +47,8 @@ export function ScanLine({
   now,
   pending,
   progress,
+  selectedDevice,
+  devices,
   nameOf,
   onScan,
 }: {
@@ -55,6 +58,8 @@ export function ScanLine({
   pending: boolean;
   /** How far a running scan has got; null when none is running or it is not counted yet. */
   progress?: ScanProgress | null;
+  selectedDevice?: string;
+  devices?: readonly DeviceUsageSummary[];
   nameOf(engine: string): string;
   onScan(): void;
 }) {
@@ -63,6 +68,10 @@ export function ScanLine({
   const unreadable = report.engines.reduce((sum, engine) => sum + engine.files_skipped, 0);
   const at = new Date(report.scanned_at);
   const when = Number.isNaN(at.getTime()) ? report.scanned_at : at.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+  const peer =
+    selectedDevice && selectedDevice !== "all" && selectedDevice !== "local"
+      ? devices?.find((d) => d.device_id === selectedDevice)
+      : undefined;
   return (
     <div className="usage-scan" role="group" aria-label="Scan status">
       <div className="usage-scan-line">
@@ -73,7 +82,16 @@ export function ScanLine({
             </>
           ) : stale ? (
             <>
-              Showing the last scan: <b>{scanAge(report.scanned_at, now)}</b> · <b>{files(read)} read</b>
+              {peer ? <>Showing last scan for <b>{peer.device_name}</b></> : "Showing the last scan"}: <b>{scanAge(report.scanned_at, now)}</b> · <b>{files(read)} read</b>
+            </>
+          ) : devices && devices.length > 1 && (!selectedDevice || selectedDevice === "all") ? (
+            <>
+              All <b>{devices.length} computers</b> · Scanned this computer at {when} · <b>{files(read)} read</b>
+            </>
+          ) : selectedDevice && selectedDevice !== "all" && selectedDevice !== "local" ? (
+            <>
+              Synced from <b>{peer?.device_name ?? selectedDevice}</b>
+              {peer ? ` (${formatSyncAge(peer.scanned_at, now)})` : ""} · <b>{files(read)} read</b>
             </>
           ) : (
             <>
@@ -82,7 +100,7 @@ export function ScanLine({
           )}
           {unreadable > 0 && !(pending && progress) ? ` · ${unreadable} unreadable` : ""}
         </span>
-        <button type="button" className="text-action" aria-expanded={open} aria-controls="usage-scan-details" onClick={() => setOpen(!open)}>
+        <button type="button" className="text-action" aria-expanded={open} aria-controls={open ? "usage-scan-details" : undefined} onClick={() => setOpen(!open)}>
           Details
         </button>
         <Button small disabled={pending} onClick={onScan}>
