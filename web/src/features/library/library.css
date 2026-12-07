@@ -21,6 +21,7 @@
 .lib-h { margin: 0; font-size: var(--text-body); font-weight: 500; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; overflow-wrap: anywhere; }
 .lib-label { display: block; font-size: var(--text-meta); color: var(--color-muted); }
 .lib-pre { margin: 0; padding: 8px; max-height: 240px; overflow: auto; border: 1px solid var(--color-border); border-radius: 6px; font-family: var(--font-mono); font-size: var(--text-meta); white-space: pre-wrap; overflow-wrap: anywhere; }
+.lib-pre::-webkit-scrollbar-track { margin-block: 6px; margin-inline: 6px; }
 .lib-prose { font-family: inherit; }
 .lib-table-wrap { overflow-x: auto; max-width: 100%; }
 .lib-table { width: 100%; border-collapse: collapse; font-size: var(--text-meta); }

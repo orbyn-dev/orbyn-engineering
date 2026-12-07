@@ -192,10 +192,10 @@
 /* Budget at 528, 628, 852px: 28 mark + 60 Edit + 88 In use = 176px fixed (88 holds the 80px Not selected pill), four 12px
    gaps = 48px, and 8px row padding. Status keeps a shared 130px track and wraps rather than resizing each row. At 528px the name gets 166px; at 628px 266px;
    at 852px 490px. Both the name (min 120px) and Status keep at least 120px at 528px.
-   Version's 90px shows from 800px up: the settings body is at most 904px wide (960px minus 28px
-   padding each side), so the table is never wider, and the 800px threshold keeps Version on every
-   wide window. With Version the fixed tracks are 28 + 90 + 60 + 88 = 266px, Status 130px, five
-   12px gaps = 60px and 8px padding = 464px, which leaves the name 336px at 800px. */
+   Version's 90px shows from 800px up: the settings body fills the pane fluidly with 32px padding each side, so the
+   800px container threshold shows Version on every wide window while dropping it below 800px. With Version the fixed
+   tracks are 28 + 90 + 60 + 88 = 266px, Status 130px, five 12px gaps = 60px and 8px padding = 464px, which leaves
+   the name 336px at 800px. */
 @container (max-width: 799px) {
   .set-tbl.prov .set-tr {
     --prov-columns: 28px minmax(120px, 1fr) 130px 60px 88px;
@@ -669,12 +669,16 @@
   overflow: auto;
   border-radius: var(--radius-9);
   background: var(--color-sunken);
+  background-clip: padding-box;
   color: var(--color-text);
   font-family: var(--font-mono);
   font-size: var(--text-label);
   line-height: 1.5;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+.set-notice pre::-webkit-scrollbar-track {
+  margin-block: 8px;
 }
 .set-notice-doc + .set-notice-doc {
   margin-top: 10px;
@@ -1242,9 +1246,9 @@
 .settings-crumbs {
   flex: none;
   width: 100%;
-  max-width: 960px;
-  margin-inline: auto;
-  padding: 18px 28px 0;
+  max-width: none;
+  margin-inline: 0;
+  padding: 18px 32px 0;
   color: var(--color-muted);
   font-size: var(--text-meta);
 }
@@ -1284,8 +1288,8 @@
 }
 .settings-crumbs-back {
   width: 100%;
-  max-width: 960px;
-  margin-inline: auto;
+  max-width: none;
+  margin-inline: 0;
   padding: 18px 16px 0;
 }
 .settings-crumbs-back a {
@@ -1302,7 +1306,7 @@
 }
 @media (min-width: 900px) {
   .shell:has(> .titlebar[data-bar="float"]) .settings-page .settings-crumbs {
-    padding-right: max(28px, calc(var(--bar-end-w, 0px) + 26px));
+    padding-right: max(32px, calc(var(--bar-end-w, 0px) + 26px));
   }
 }
 @media (min-width: 641px) and (max-width: 899px) {

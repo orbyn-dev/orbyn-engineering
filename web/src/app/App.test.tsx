@@ -1085,7 +1085,8 @@ describe("App against the mock API", () => {
     expect(window.history.length).toBe(length + 1);
     expect(window.history.state).toMatchObject({ orbynSettings: true });
 
-    await user.click(screen.getByRole("button", { name: "Close settings" }));
+    expect(screen.queryByRole("button", { name: "Close settings" })).toBeNull();
+    fireEvent.keyDown(document, { key: "Escape" });
     await waitFor(() => expect(window.location.hash).toBe("#/threads/t-done"));
     expect(screen.queryByRole("region", { name: "Settings" })).toBeNull();
     // Closing added nothing: one entry for the visit and no second one to back out of.

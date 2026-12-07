@@ -433,7 +433,7 @@ test("a large turn opens Changes when asked to, and another thread's finish is a
   await page.setViewportSize({ width: 1000, height: 800 });
   await page.goto(`${service.page}#/settings/chat`);
   await page.getByRole("switch", { name: "Open Changes after large turns" }).check();
-  await page.getByRole("button", { name: "Close settings" }).click();
+  await page.keyboard.press("Escape");
   await page.goto(`${service.page}#/new/${projectId}`);
   await send(page, "[scene:large]");
   await expect(page).toHaveURL(/#\/threads\//);

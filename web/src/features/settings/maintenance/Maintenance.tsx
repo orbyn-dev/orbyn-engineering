@@ -395,7 +395,7 @@ export function MaintenanceSection() {
       <DiagnosticsGroup />
       <CleanupGroup />
       <TelemetryGroup />
-      {library?.native_skills === false ? <FallbackNotice /> : null}
+      {library?.native_skills === false && !library.problem ? <FallbackNotice /> : null}
       {library ? <Library library={library} /> : null}
       <LibraryChoice />
       <SettingGroup title="App updates">

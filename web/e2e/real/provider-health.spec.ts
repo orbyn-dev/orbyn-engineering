@@ -27,7 +27,7 @@ test("the composer follows provider health reports and recovery", async ({ page 
     const check = page.getByRole("button", { name: "Check again", exact: true });
     await check.click();
     await expect(check).toBeEnabled();
-    await page.getByRole("button", { name: "Close settings", exact: true }).click();
+    await page.keyboard.press("Escape");
     await expect(page.getByRole("region", { name: "Settings", exact: true })).toBeHidden();
   };
   const banner = page.locator(".composer-banner");
