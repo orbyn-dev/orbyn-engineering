@@ -22,7 +22,7 @@ it("thread-empty: shows the 48 px mark, the headline and one New thread button f
   load([project()], []);
   const { container } = render(<EmptyProject projectId="p1" />);
   expect(screen.getByRole("heading", { name: "No threads yet" })).toBeVisible();
-  expect(screen.getByText("Start one in orbyn-engineering.")).toBeVisible();
+  expect(screen.getByText("orbyn-engineering")).toBeVisible();
   expect(container.querySelector("svg.logo")).toHaveAttribute("data-logo", "48");
   expect(screen.getAllByRole("button")).toHaveLength(1);
 });

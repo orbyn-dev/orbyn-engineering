@@ -148,7 +148,7 @@ function BranchDialog({ thread, onClose }: { thread: Thread; onClose(): void }) 
         ) : null}
       </ul>
       <p className="branch-hint">
-        {creating ? "No branch matches. Enter creates it from the current branch and switches to it." : "Choosing a branch switches to it."}
+        {creating ? "Press Enter to create and switch." : "Pick a branch to switch."}
       </p>
       {error ? (
         <p className="field-error" role="alert">

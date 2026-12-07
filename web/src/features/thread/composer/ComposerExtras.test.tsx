@@ -148,7 +148,7 @@ describe("CompactOffer", () => {
     expect(screen.queryByRole("status")).toBeNull();
     await act(async () => read.resolve(null));
     const status = await screen.findByRole("status");
-    expect(status).toHaveTextContent("This thread's prompt cache has expired. Compact it before the next turn?");
+    expect(status).toHaveTextContent("Prompt cache expired. Compact before next turn?");
     await userEvent.click(within(status).getByRole("button", { name: "Dismiss compact offer" }));
     expect(screen.queryByRole("status")).toBeNull();
   });
@@ -224,7 +224,7 @@ describe("StopNotice", () => {
     act(() => vi.advanceTimersByTime(FORCE_STOP_AFTER_MS - 1));
     expect(screen.queryByRole("status")).toBeNull();
     act(() => vi.advanceTimersByTime(1));
-    expect(screen.getByRole("status")).toHaveTextContent("Agent not responding to Stop. Force stop kills its processes.");
+    expect(screen.getByRole("status")).toHaveTextContent("Not responding. Force stop kills processes.");
   });
 
   it("reports a failed force stop and leaves Force stop enabled", async () => {
