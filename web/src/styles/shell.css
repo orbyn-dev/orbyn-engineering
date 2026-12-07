@@ -1486,7 +1486,13 @@ li[data-file-over] .thread-row {
     transition-timing-function: linear !important;
   }
 }
-/* A field's focus ring sits outside its box, so the dialog body must not clip it. */
+/* Keep a field's focus ring inside the padded box while tall dialogs scroll vertically. */
 .dialog-body:has(.dialog-field) {
-  overflow: visible;
+  min-height: 0;
+  padding: 12px 22px 4px;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+.dialog-body:has(.dialog-field):last-child {
+  padding-bottom: 20px;
 }

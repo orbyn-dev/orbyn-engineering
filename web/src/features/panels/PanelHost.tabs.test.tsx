@@ -674,14 +674,14 @@ describe("surface tabs", () => {
 });
 
 describe("reordering by drag", () => {
-  /** Lays the tabs out on the 80px Pass 582 pitch inside `.ctx-tabs`, so the pointer has somewhere to land. */
+  /** Lays the tabs out on the 92px pitch inside `.ctx-tabs`, so the pointer has somewhere to land. */
   function layout() {
     return vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
       if (this.classList.contains("ctx-tabs")) {
-        return { left: 0, right: 480, width: 480, top: 0, bottom: 30, height: 30, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+        return { left: 0, right: 640, width: 640, top: 0, bottom: 30, height: 30, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
       }
       const at = this.dataset.tab ? [...(this.parentElement?.querySelectorAll("[data-tab]") ?? [])].indexOf(this) : 0;
-      return { left: at * 80, right: at * 80 + 78, width: 78, top: 0, bottom: 30, height: 30, x: at * 80, y: 0, toJSON: () => ({}) } as DOMRect;
+      return { left: at * 92, right: at * 92 + 90, width: 90, top: 0, bottom: 30, height: 30, x: at * 92, y: 0, toJSON: () => ({}) } as DOMRect;
     });
   }
   const press = (name: string, x: number) => fireEvent.pointerDown(screen.getByRole("tab", { name }), { button: 0, pointerId: 1, clientX: x, clientY: 16 });
@@ -693,8 +693,8 @@ describe("reordering by drag", () => {
     const rects = layout();
     try {
       panel();
-      press("Side chat", 16 + 3 * 80);
-      move(16 + 3 * 80 - 40);
+      press("Side chat", 16 + 3 * 92);
+      move(16 + 3 * 92 - 40);
       expect(screen.getByRole("tab", { name: "Side chat" }).closest(".ctx-tab")).toHaveAttribute("data-dragging");
       move(10);
       expect(document.querySelector(".ctx-ins")).not.toBeNull();
@@ -719,15 +719,15 @@ describe("reordering by drag", () => {
     try {
       useUi.setState({ panelTab: "diff" });
       panel();
-      press("Activity", 16 + 2 * 80);
+      press("Activity", 16 + 2 * 92);
       move(20);
       fireEvent.keyDown(document.body, { key: "Escape" });
       release(20);
       expect(names()).toEqual(["Changes", "Browser", "Activity", "Side chat", "notes.md"]);
       expect(document.querySelector(".ctx-ins")).toBeNull();
-      press("Activity", 16 + 2 * 80);
-      move(16 + 2 * 80 + 6);
-      release(16 + 2 * 80 + 6);
+      press("Activity", 16 + 2 * 92);
+      move(16 + 2 * 92 + 6);
+      release(16 + 2 * 92 + 6);
       expect(names()).toEqual(["Changes", "Browser", "Activity", "Side chat", "notes.md"]);
       expect(useUi.getState().panelTab).toBe("diff");
     } finally {
@@ -740,10 +740,10 @@ describe("a drag that cannot finish", () => {
   const rects = () =>
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
       if (this.classList.contains("ctx-tabs")) {
-        return { left: 0, right: 480, width: 480, top: 0, bottom: 30, height: 30, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+        return { left: 0, right: 640, width: 640, top: 0, bottom: 30, height: 30, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
       }
       const at = this.dataset.tab ? [...(this.parentElement?.querySelectorAll("[data-tab]") ?? [])].indexOf(this) : 0;
-      return { left: at * 80, right: at * 80 + 78, width: 78, top: 0, bottom: 30, height: 30, x: at * 80, y: 0, toJSON: () => ({}) } as DOMRect;
+      return { left: at * 92, right: at * 92 + 90, width: 90, top: 0, bottom: 30, height: 30, x: at * 92, y: 0, toJSON: () => ({}) } as DOMRect;
     });
   const press = (name: string, x: number) => fireEvent.pointerDown(screen.getByRole("tab", { name }), { button: 0, pointerId: 1, clientX: x, clientY: 16 });
   const move = (x: number) => fireEvent.pointerMove(window, { pointerId: 1, clientX: x, clientY: 16 });
@@ -753,14 +753,14 @@ describe("a drag that cannot finish", () => {
     const spy = rects();
     try {
       panel();
-      press("Activity", 16 + 2 * 80);
+      press("Activity", 16 + 2 * 92);
       move(20);
       expect(dragging()).not.toBeNull();
       fireEvent.blur(window);
       expect(dragging()).toBeNull();
       move(30);
       expect(dragging()).toBeNull();
-      press("Activity", 16 + 2 * 80);
+      press("Activity", 16 + 2 * 92);
       move(20);
       fireEvent(window, Object.assign(new Event("lostpointercapture", { bubbles: true }), { pointerId: 1 }));
       expect(dragging()).toBeNull();
@@ -774,7 +774,7 @@ describe("a drag that cannot finish", () => {
     const spy = rects();
     try {
       panel();
-      press("Activity", 16 + 2 * 80);
+      press("Activity", 16 + 2 * 92);
       move(20);
       expect(dragging()).not.toBeNull();
       act(() => useUi.getState().reopenPanelTab("tools"));
@@ -849,7 +849,7 @@ describe("connection states in the panel", () => {
 });
 
 describe("tabs that do not fit", () => {
-  /** A strip of this width: the end buttons take 58px and strip padding takes 16px, so 370px leaves 296px for 3 × 80px tabs, "..." and "+". */
+  /** A strip of this width: the end buttons take 58px and strip padding takes 16px, so 460px leaves 386px for 3 × 92px tabs, "..." and "+". */
   function narrow(width: number) {
     const offset = vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockImplementation(function (this: HTMLElement) {
       return this.classList.contains("ctx-end") ? 58 : 0;
@@ -868,7 +868,7 @@ describe("tabs that do not fit", () => {
 
   it("panel-tabs-overflow: folds the last tabs into a ... menu that names them, and keeps the open tab visible", async () => {
     const user = userEvent.setup();
-    restore = narrow(370);
+    restore = narrow(460);
     useUi.setState({ panelTab: "side" });
     panel();
     expect(ids()).toEqual(["diff", "browser", "side"]);
@@ -878,7 +878,7 @@ describe("tabs that do not fit", () => {
 
   it("x-panel-tabs-more: keeps the open Side chat visible, and the More tabs menu lists only the hidden tabs by name, with no heading and no Reset tab order", async () => {
     const user = userEvent.setup();
-    restore = narrow(370);
+    restore = narrow(460);
     useUi.setState({ panelTab: "side" });
     panel();
     const strip = screen.getByRole("tablist", { name: "Panel tabs" });
@@ -894,7 +894,7 @@ describe("tabs that do not fit", () => {
 
   it("puts a tab chosen from the menu in the last visible slot, and leaves the other slots where they were", async () => {
     const user = userEvent.setup();
-    restore = narrow(370);
+    restore = narrow(460);
     panel();
     expect(ids()).toEqual(["diff", "browser", "activity"]);
     await user.click(screen.getByRole("button", { name: "More tabs" }));
@@ -910,7 +910,7 @@ describe("tabs that do not fit", () => {
 
   it("opens and promotes overflowed Memory and Terminal tabs from the More tabs menu", async () => {
     const user = userEvent.setup();
-    restore = narrow(320);
+    restore = narrow(380);
     useUi.setState({ panelTabsClosed: ["details", "review", "tools", "linked", "devices", "library", "gate"] });
     panel();
     expect(ids()).toEqual(["diff", "memory"]);
@@ -923,7 +923,7 @@ describe("tabs that do not fit", () => {
 
   it("closes the menu with Escape and returns focus to the ... button", async () => {
     const user = userEvent.setup();
-    restore = narrow(370);
+    restore = narrow(460);
     panel();
     await user.click(screen.getByRole("button", { name: "More tabs" }));
     await user.keyboard("{Escape}");
@@ -933,7 +933,7 @@ describe("tabs that do not fit", () => {
 
   it("keeps the open tab visible when it is the last slot and a tab was picked from the menu earlier", async () => {
     const user = userEvent.setup();
-    restore = narrow(370);
+    restore = narrow(460);
     panel();
     await user.click(screen.getByRole("button", { name: "More tabs" }));
     await user.click(screen.getByRole("menuitem", { name: "Side chat" }));
@@ -944,7 +944,7 @@ describe("tabs that do not fit", () => {
 
   it("focuses the tab that opens in the last slot when the next tab is folded away", async () => {
     const user = userEvent.setup();
-    restore = narrow(320);
+    restore = narrow(380);
     useUi.setState({ panelTab: "browser" });
     panel();
     await user.click(screen.getByRole("button", { name: "Tab menu" }));
@@ -955,8 +955,8 @@ describe("tabs that do not fit", () => {
     expect(screen.getByText("No activity yet")).toBeInTheDocument();
   });
 
-  it("panel-tabs-narrow: folds at 320px under Pass 582 80px labelled slot math and fits six tabs at 584px", () => {
-    restore = narrow(319);
+  it("panel-tabs-narrow: folds at 380px under 92px labelled slot math and fits six tabs at 750px", () => {
+    restore = narrow(380);
     useUi.setState({ panelTabsClosed: ["memory", "details", "terminal", "review", "linked", "devices", "library", "gate"] });
     const first = panel();
     expect(ids()).toEqual(["diff", "browser"]);
@@ -964,7 +964,7 @@ describe("tabs that do not fit", () => {
     first.unmount();
 
     restore();
-    restore = narrow(584);
+    restore = narrow(750);
     panel();
     expect(ids()).toEqual(["diff", "browser", "activity", "side", "tools", FILE]);
     expect(screen.queryByRole("button", { name: "More tabs" })).not.toBeInTheDocument();
@@ -972,7 +972,7 @@ describe("tabs that do not fit", () => {
 
   it("walks the arrow keys over the visible tabs only", async () => {
     const user = userEvent.setup();
-    restore = narrow(370);
+    restore = narrow(460);
     panel();
     screen.getByRole("tab", { name: "Changes" }).focus();
     await user.keyboard("{End}");
@@ -982,7 +982,7 @@ describe("tabs that do not fit", () => {
   });
 
   it("draws no ... button when everything fits", () => {
-    restore = narrow(520);
+    restore = narrow(650);
     panel();
     expect(ids()).toHaveLength(5);
     expect(screen.queryByRole("button", { name: "More tabs" })).not.toBeInTheDocument();

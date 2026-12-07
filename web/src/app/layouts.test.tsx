@@ -284,7 +284,7 @@ describe("the phone's panel button", () => {
     expect(/\.composer-context dl\s*\{([^}]*)\}/.exec(composerCss)?.[1] ?? "").toMatch(/flex-wrap:\s*wrap;/);
 
     const reposChip = /\.repos-chip\s*\{([^}]*)\}/.exec(reposCss)?.[1] ?? "";
-    expect(reposChip).toMatch(/max-width:\s*140px;/);
+    expect(reposChip).toMatch(/max-width:\s*min\(140px,\s*100%\);/);
     expect(reposChip).toMatch(/text-overflow:\s*ellipsis;/);
     expect(reposChip).toMatch(/overflow:\s*hidden;/);
 

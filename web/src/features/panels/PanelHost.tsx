@@ -428,15 +428,17 @@ export function PanelHost({
     }
   };
   return (
-    <aside
-      className="context"
-      aria-label="Thread context"
-      data-closing={closing || undefined}
-      data-moves={moves || undefined}
-      data-maximized={maximized || undefined}
-      data-mode={mode}
-      style={mode !== "sheet" && !maximized ? { width: width ?? (readingDrawer ? undefined : PANEL_DEFAULT) } : undefined}
-    >
+    <>
+      {mode === "overlay" && !maximized ? <button type="button" className="context-scrim" tabIndex={-1} aria-label="Dismiss side panel" data-closing={closing || undefined} onClick={onReturn} /> : null}
+      <aside
+        className="context"
+        aria-label="Thread context"
+        data-closing={closing || undefined}
+        data-moves={moves || undefined}
+        data-maximized={maximized || undefined}
+        data-mode={mode}
+        style={mode !== "sheet" && !maximized && !readingDrawer ? { width: width ?? PANEL_DEFAULT } : undefined}
+      >
       {mode === "sheet" || maximized ? null : <PanelResizer drawer={readingDrawer} />}
       {mode === "sheet" ? (
         <header className="drawer-head">
@@ -587,5 +589,6 @@ export function PanelHost({
         />
       ) : null}
     </aside>
+    </>
   );
 }

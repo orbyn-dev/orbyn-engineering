@@ -19,26 +19,27 @@ it("exposes Pass 582 primary tabs and metadata for memory, details, terminal, an
   });
 });
 
-it("counts slots from the room using 80px labelled tabs and 28px controls", () => {
-  expect(TAB_MIN_PITCH).toBe(80);
+it("counts slots from the room using 92px labelled tabs and 28px controls", () => {
+  expect(TAB_MIN_PITCH).toBe(92);
   expect(CTRL_PITCH).toBe(28);
-  expect(SLOT_PITCH).toBe(80);
-  // Three tabs + "+" need 3 * 80 + 28 = 268px of room; 267px overflows one into "...".
-  expect(tabSlots(268, 3)).toBe(3);
-  expect(tabSlots(267, 3)).toBe(2);
+  expect(SLOT_PITCH).toBe(92);
+  // Three tabs + "+" need 3 * 92 + 28 = 304px of room; 303px overflows one into "...".
+  expect(tabSlots(304, 3)).toBe(3);
+  expect(tabSlots(303, 3)).toBe(2);
   expect(tabSlots(0, 5)).toBe(1);
 });
 
-it("matches Pass 582 slot math across 320, 380, and 460px widths: room is width less 2px border, 16px padding and 58px of end buttons", () => {
+it("matches slot math across 320, 380, and 536px widths: room is width less 2px border, 16px padding and 58px of end buttons", () => {
   const room = (width: number) => width - 2 - 16 - 58;
-  // 380px fits 3 labelled tabs without overflow; 460px fits 4 labelled tabs without overflow.
-  expect(tabSlots(room(380), 3)).toBe(3);
-  expect(tabSlots(room(460), 4)).toBe(4);
+  // 380px fits 2 labelled tabs without overflow (4+ fold into "..."); 536px fits 4 labelled tabs without overflow.
+  expect(tabSlots(room(380), 2)).toBe(2);
+  expect(tabSlots(room(380), 4)).toBe(2);
+  expect(tabSlots(room(536), 4)).toBe(4);
   // 320px with 5 tabs overflows into "...": 244 - 56 = 188 -> 2 tab slots.
   expect(tabSlots(room(320), 5)).toBe(2);
-  // Six tabs + "+" need 6 * 80 + 28 = 508px of room (+ 76px = 584px panel width).
-  expect(tabSlots(room(583), 6)).toBe(5);
-  expect(tabSlots(room(584), 6)).toBe(6);
+  // Six tabs + "+" need 6 * 92 + 28 = 580px of room (+ 76px = 656px panel width).
+  expect(tabSlots(room(655), 6)).toBe(5);
+  expect(tabSlots(room(656), 6)).toBe(6);
 });
 
 it("shows the first tabs that fit, and the open one in the last slot when it is hidden", () => {

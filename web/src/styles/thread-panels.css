@@ -4,7 +4,7 @@
   background: transparent;
 }
 .details-panel .drow .dv .mono,
-.details-panel .drow .dv small {
+.details-panel .drow .dv small:not(.wrap) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -143,14 +143,47 @@
   max-width: none;
   border-left: 0;
 }
-/* Beside the thread or over it, the panel is 320px at the narrowest and 60% of the window at the widest. */
-.context[data-mode="docked"]:not([data-maximized]),
+.context[data-mode="sheet"] {
+  padding-right: env(safe-area-inset-right, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  padding-left: env(safe-area-inset-left, 0px);
+}
+/* Beside the thread or over it, the panel is 320px at the narrowest and 60% of the window at the widest,
+   never squeezing the docked thread below 360px or overflowing an overlay container. */
+.context[data-mode="docked"]:not([data-maximized]) {
+  min-width: min(var(--panel-min-w), 100%);
+  max-width: min(60vw, calc(100% - 360px));
+}
 .context[data-mode="overlay"]:not([data-maximized]) {
-  min-width: var(--panel-min-w);
-  max-width: 60vw;
+  min-width: min(var(--panel-min-w), 60vw, 100%);
+  max-width: min(60vw, 100%);
+}
+.context-scrim {
+  position: absolute;
+  inset: var(--panel-overlay-top) 0 0 0;
+  z-index: 9;
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  background: var(--color-backdrop);
+  cursor: default;
+  transition: opacity var(--m-slow) var(--m-out);
+}
+[data-panel-motion="on"] .context-scrim[data-closing] {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--m-slow-out) var(--m-io);
+}
+@starting-style {
+  .context-scrim {
+    opacity: 0;
+  }
 }
 /* Medium and small windows: it floats over the right of the thread, under the header so the header
-   buttons stay in reach. Nothing behind it moves, and nothing behind it is blocked. */
+   buttons stay in reach. A scrim dims the thread beneath it and closes the panel on click. */
 .context[data-mode="overlay"]:not([data-maximized]) {
   position: absolute;
   z-index: 10;

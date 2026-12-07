@@ -87,8 +87,8 @@ export function tabOf(id: RightTab, repoName?: (repoId: string) => string | unde
 /** True when the row is not in its default order: "Reset tab order" shows only then. */
 export const orderChanged = (order: readonly RightTab[]) => defaultOrder(order).some((id, at) => id !== order[at]);
 
-/** Minimum width of a browser-style labelled tab (78 px) and its 2 px gap. */
-export const TAB_MIN_PITCH = 80;
+/** Minimum width of a browser-style labelled tab (90 px) and its 2 px gap. */
+export const TAB_MIN_PITCH = 92;
 /** Width of a strip control button (+ or ...) (26 px) and its 2 px gap. */
 export const CTRL_PITCH = 28;
 /** Default slot pitch used by tab strip drag/layout calculations. */
@@ -96,7 +96,7 @@ export const SLOT_PITCH = TAB_MIN_PITCH;
 
 /**
  * How many tab slots the strip has. `room` is the strip's width less its padding and the end buttons;
- * each labelled tab takes at least 80 px (78 and a 2 px gap), and each control (+ or ...) takes 28 px
+ * each labelled tab takes at least 92 px (90 and a 2 px gap), and each control (+ or ...) takes 28 px
  * (26 and a 2 px gap). With room for every tab and "+", all show; otherwise "..." reserves one more control.
  */
 export function tabSlots(room: number, count: number): number {

@@ -285,6 +285,18 @@ it("changes-error: a failed read keeps the header, shows one error row with the 
   expect(diff.mock.calls.length).toBeGreaterThanOrEqual(3);
 });
 
+it("shows a quiet Untrusted folder state without a red error banner or Try again when diff fails with folder_untrusted", async () => {
+  setup(async () => {
+    throw new ApiFailure("folder_untrusted", "Trust this folder before running an engine in it.", 403);
+  });
+  await open();
+  expect(await screen.findByText("Untrusted folder")).toBeInTheDocument();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(document.querySelector(".x2banner.err")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  expect(screen.queryByText(/Couldn[’']t read the changes/)).toBeNull();
+});
+
 // changes-loading
 it("changes-loading: the header is usable at once and placeholder rows come only after 400 ms", async () => {
   setup(() => new Promise<FileDiff[]>(() => undefined));
@@ -911,4 +923,23 @@ it("draws no repository label in the file header for a thread in one repository"
   setup();
   await open();
   expect(document.querySelector(".fh2 .repo-pill")).toBeNull();
+});
+
+it("clamps the commit picker width to fit inside a 390px viewport", async () => {
+  const priorWidth = window.innerWidth;
+  Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 390 });
+  try {
+    const user = userEvent.setup();
+    setup(undefined, { width: 390 });
+    vi.spyOn(api, "commits").mockResolvedValue([
+      { sha: "a3f9c21".padEnd(40, "0"), author: "Jo Smith", date: new Date().toISOString(), subject: "Use next for the redirect" },
+    ]);
+    await open();
+    await user.click(screen.getByRole("button", { name: "Scope: Working tree" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Commit" }));
+    const picker = await screen.findByRole("menu", { name: "Commit" });
+    expect(picker.style.minWidth).toBe("374px");
+  } finally {
+    Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: priorWidth });
+  }
 });

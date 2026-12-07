@@ -45,8 +45,8 @@ describe("where a dragged tab lands", () => {
   });
 
   it("slides only the slots between the old place and the new one, one pitch toward the gap", () => {
-    expect([0, 1, 2, 3].map((at) => slotShift(at, 0, 2))).toEqual([0, -80, -80, 0]);
-    expect([0, 1, 2, 3].map((at) => slotShift(at, 3, 1))).toEqual([0, 80, 80, 0]);
+    expect([0, 1, 2, 3].map((at) => slotShift(at, 0, 2))).toEqual([0, -92, -92, 0]);
+    expect([0, 1, 2, 3].map((at) => slotShift(at, 3, 1))).toEqual([0, 92, 92, 0]);
     expect([0, 1, 2, 3].map((at) => slotShift(at, 2, 2))).toEqual([0, 0, 0, 0]);
   });
 

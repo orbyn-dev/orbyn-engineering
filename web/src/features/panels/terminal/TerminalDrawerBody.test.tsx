@@ -275,6 +275,65 @@ describe("terminal drawer", () => {
     expect(within(tablist).getByRole("tab", { name: "Terminal" })).toBeInTheDocument();
     expect(within(tablist).getByRole("tab", { name: "zsh 1" })).toBeInTheDocument();
   });
+
+  it("opens the Scripts menu downward inside the viewport when embedded near the top edge or lacking room above", async () => {
+    serve([]);
+    mock.terminals.setScripts("th", [
+      { name: "test", icon: "test", command: "npm test" },
+      { name: "dev", icon: "dev", command: "npm run dev" },
+      { name: "lint", icon: "lint", command: "npm run lint" },
+    ]);
+    const user = userEvent.setup();
+    const rectSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this.classList.contains("popup-menu")) {
+        const left = Number.parseFloat(this.style.left) || 0;
+        const top = Number.parseFloat(this.style.top) || 0;
+        return { left, top, right: left + 160, bottom: top + 98, width: 160, height: 98, x: left, y: top, toJSON: () => ({}) } as DOMRect;
+      }
+      return { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+    });
+    try {
+      const { unmount } = render(<TerminalDrawerBody threadId="th" embedded onClose={() => undefined} />);
+      const scriptBtn = await screen.findByRole("button", { name: "Run a script" });
+      vi.spyOn(scriptBtn, "getBoundingClientRect").mockReturnValue({
+        left: 200,
+        right: 224,
+        top: 48,
+        bottom: 74,
+        width: 24,
+        height: 26,
+        x: 200,
+        y: 48,
+        toJSON: () => ({}),
+      } as DOMRect);
+
+      await user.click(scriptBtn);
+      const embeddedMenu = await screen.findByRole("menu", { name: "Scripts" });
+      expect(embeddedMenu.style.top).toBe("78px");
+      expect(parseFloat(embeddedMenu.style.top)).toBeGreaterThanOrEqual(8);
+      unmount();
+
+      render(<TerminalDrawerBody threadId="th" onClose={() => undefined} />);
+      const drawerBtn = await screen.findByRole("button", { name: "Run a script" });
+      vi.spyOn(drawerBtn, "getBoundingClientRect").mockReturnValue({
+        left: 200,
+        right: 224,
+        top: 500,
+        bottom: 526,
+        width: 24,
+        height: 26,
+        x: 200,
+        y: 500,
+        toJSON: () => ({}),
+      } as DOMRect);
+
+      await user.click(drawerBtn);
+      const drawerMenu = await screen.findByRole("menu", { name: "Scripts" });
+      expect(drawerMenu.style.top).toBe("402px");
+    } finally {
+      rectSpy.mockRestore();
+    }
+  });
 });
 
 describe("terminal focus, search keys and the hidden main shell", () => {

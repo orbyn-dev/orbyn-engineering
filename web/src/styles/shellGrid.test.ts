@@ -50,3 +50,27 @@ describe("the pull request list's optional columns", () => {
     for (const template of templates.filter((one) => /36px/.test(one))) expect(template, template).toMatch(/var\(--c-yours-n\)/);
   });
 });
+
+describe("the right panel overlay, bounds, and reading drawer", () => {
+  it("aligns the overlay panel top with --topbar-h and styles .context-scrim with @starting-style", () => {
+    const tokens = readFileSync(join(process.cwd(), "src/styles/tokens.css"), "utf8");
+    const panels = stripped(readFileSync(join(process.cwd(), "src/styles/thread-panels.css"), "utf8"));
+    expect(tokens).toContain("--panel-overlay-top: var(--topbar-h);");
+    expect(panels).toMatch(/\.context-scrim\s*\{[^}]*position:\s*absolute;[^}]*inset:\s*var\(--panel-overlay-top\)\s+0\s+0\s+0;[^}]*background:\s*var\(--color-backdrop\);/);
+    expect(panels).toMatch(/@starting-style\s*\{\s*\.context-scrim\s*\{\s*opacity:\s*0;/);
+  });
+
+  it("pads phone sheets for safe areas and clamps overlay and docked widths", () => {
+    const panels = stripped(readFileSync(join(process.cwd(), "src/styles/thread-panels.css"), "utf8"));
+    expect(panels).toMatch(/\.context\[data-mode="sheet"\]\s*\{[^}]*padding-bottom:\s*env\(safe-area-inset-bottom,\s*0px\)/);
+    expect(panels).toMatch(/\.context\[data-mode="overlay"\]:not\(\[data-maximized\]\)\s*\{[^}]*min-width:\s*min\(var\(--panel-min-w\),\s*60vw,\s*100%\);[^}]*max-width:\s*min\(60vw,\s*100%\);/);
+    expect(panels).toMatch(/\.context\[data-mode="docked"\]:not\(\[data-maximized\]\)\s*\{[^}]*max-width:\s*min\(60vw,\s*calc\(100%\s*-\s*360px\)\);/);
+  });
+
+  it("keeps the reading-mode drawer at --drawer-w and below the title bar", () => {
+    const layouts = stripped(readFileSync(join(process.cwd(), "src/styles/layouts.css"), "utf8"));
+    const drawer = layouts.match(/:root\[data-workspace="reading"\] \.shell:is\(\[data-layout="wide"\], \[data-layout="xwide"\]\) \.context:not\(\[data-maximized\]\)\s*\{([^}]*)\}/)?.[1] ?? "";
+    expect(drawer).toMatch(/top:\s*calc\(var\(--titlebar-h\)\s*\+\s*8px\);/);
+    expect(drawer).toMatch(/width:\s*var\(--drawer-w\)\s*!important;/);
+  });
+});

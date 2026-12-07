@@ -249,7 +249,7 @@ test("the side panel slides in over 300 ms ease-out and out over 210 ms ease-in-
   await expect(panel).toBeHidden();
 });
 
-test("disclosures animate height over 200 ms", async ({ page }) => {
+test("disclosures animate grid-template-rows and opacity over 200 ms", async ({ page }) => {
   await page.goto("/#/threads/t-done");
   const panel = page.locator(".work .collapsible-panel").first();
   await page.locator(".work-summary[aria-expanded]").first().click();
@@ -257,7 +257,7 @@ test("disclosures animate height over 200 ms", async ({ page }) => {
     const style = getComputedStyle(element);
     return { property: style.transitionProperty, duration: style.transitionDuration };
   });
-  expect(transition).toEqual({ property: "height", duration: "0.2s" });
+  expect(transition).toEqual({ property: "grid-template-rows, opacity", duration: "0.2s, 0.2s" });
   await expect(page.locator(".work button.tcr").first()).toBeVisible();
 });
 

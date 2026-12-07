@@ -79,10 +79,13 @@
 }
 :root[data-workspace="reading"] .shell:is([data-layout="wide"], [data-layout="xwide"]) .context:not([data-maximized]) {
   position: absolute;
-  top: 14px;
+  top: calc(var(--titlebar-h) + 8px);
   right: 14px;
   bottom: 14px;
   z-index: 15;
+  width: var(--drawer-w) !important;
+  min-width: min(var(--panel-min-w), calc(100% - 28px));
+  max-width: calc(100% - 28px);
   border: 1px solid var(--color-borderStrong);
   border-radius: var(--radius-xl);
   box-shadow: 0 16px 48px var(--color-shadow);
@@ -94,9 +97,6 @@
 :root[data-workspace="reading"] .topbar,
 :root[data-workspace="reading"] .composer-lane {
   box-sizing: border-box;
-}
-:root[data-workspace="reading"] .shell:is([data-layout="wide"], [data-layout="xwide"]) .context:not([data-maximized]) {
-  width: var(--drawer-w);
 }
 /* Reading keeps the one 44px bar of every layout (the shell-reading frame, v60): its header is the same single
    row, title and chips left, actions right. Only the text column below it is narrower, with larger type. The

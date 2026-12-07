@@ -785,6 +785,19 @@ export function createMockApi(options: MockOptions = {}) {
     return err(failure.status, failure.code, failure.message, failure.detail);
   }
 
+  /** Pull request list entries for the active scenario and requested state. */
+  function pullEntries(state: string | null) {
+    if (scenario === "pulls-none" || scenario === "pulls-unreachable") return [];
+    if (scenario.startsWith("pulls") && state === "closed") {
+      // A second list with its own numbers, so the details of the first do not cover it.
+      return fixtures.pullList().map((entry) => ({ ...entry, pull: { ...entry.pull, number: entry.pull.number + 1000, state: "closed" } }));
+    }
+    if (scenario === "pulls-ready") {
+      return fixtures.pullList().map((one) => (one.pull.number === 137 ? { ...one, pull: { ...one.pull, review_state: "approved" } } : one));
+    }
+    return scenario.startsWith("pulls") ? fixtures.pullList() : fixtures.pulls();
+  }
+
   function route(method: string, path: string, query: URLSearchParams, body: unknown): MockResponse {
     const seg = path.split("/").filter(Boolean).map(decodeURIComponent);
     const key = `${method} /${seg.slice(0, 2).join("/")}`;
@@ -1293,6 +1306,31 @@ export function createMockApi(options: MockOptions = {}) {
           const project = projects.find((entry) => entry.id === seg[2]);
           return project ? { status: 200, body: projectReposView(project) } : err(404, "not_found", "Project not found.");
         }
+        // One project's pull requests (`PullRequest[]`), optionally filtered by repository (`repo_id`), state, and search `q`.
+        if (seg[3] === "pulls" && !seg[4]) {
+          const project = projects.find((entry) => entry.id === seg[2]);
+          if (!project) return err(404, "not_found", "Project not found.");
+          if (scenario === "pulls-unreachable") return err(502, "forge_unreachable", "GitHub did not answer.");
+          const repoId = query.get("repo_id");
+          const state = query.get("state");
+          const needle = (query.get("q") ?? "").trim().toLowerCase();
+          const list = pullEntries(state)
+            .filter((entry) => entry.project_id === project.id || entry.project_id === project.name)
+            .filter((entry) => {
+              const entryRepo = (entry as { repo_id?: string }).repo_id ?? null;
+              return repoId ? entryRepo === repoId : entryRepo === null;
+            })
+            .map((entry) => entry.pull)
+            .filter((pull) => !state || pull.state === state)
+            .filter((pull) =>
+              !needle ||
+              pull.title.toLowerCase().includes(needle) ||
+              pull.head.toLowerCase().includes(needle) ||
+              pull.author.toLowerCase().includes(needle) ||
+              String(pull.number).includes(needle),
+            );
+          return { status: 200, body: list };
+        }
         return { status: 200, body: projects };
       }
       case "POST /api/projects": {
@@ -1315,18 +1353,8 @@ export function createMockApi(options: MockOptions = {}) {
       case "GET /api/editors":
         return { status: 200, body: [{ id: "code", name: "VS Code", launch_style: "goto", file_manager: false }] };
       case "GET /api/pulls":
-        if (scenario === "pulls-none") return { status: 200, body: { pulls: [], failed: [] } };
         if (scenario === "pulls-unreachable") return { status: 200, body: { pulls: [], failed: [{ project_id: "orbyn-engineering-app", message: "GitHub did not answer." }] } };
-        if (scenario.startsWith("pulls") && query.get("state") === "closed") {
-          // A second list with its own numbers, so the details of the first do not cover it.
-          const closed = fixtures.pullList().map((entry) => ({ ...entry, pull: { ...entry.pull, number: entry.pull.number + 1000, state: "closed" } }));
-          return { status: 200, body: { pulls: closed, failed: [] } };
-        }
-        if (scenario === "pulls-ready") {
-          const ready = fixtures.pullList().map((one) => (one.pull.number === 137 ? { ...one, pull: { ...one.pull, review_state: "approved" } } : one));
-          return { status: 200, body: { pulls: ready, failed: [] } };
-        }
-        return { status: 200, body: { pulls: scenario.startsWith("pulls") ? fixtures.pullList() : fixtures.pulls(), failed: [] } };
+        return { status: 200, body: { pulls: pullEntries(query.get("state")), failed: [] } };
       case "POST /api/pulls": {
         if (seg[2] !== "details") break;
         if (scenario === "pulls-details-failed") return err(502, "forge_unreachable", "GitHub did not answer.");

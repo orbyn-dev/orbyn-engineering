@@ -3,8 +3,9 @@
 .term-head {
   display: flex;
   flex: none;
+  flex-wrap: wrap;
   align-items: flex-end;
-  gap: 0;
+  gap: 4px 0;
   min-width: 0;
   padding: 6px 6px 0;
   background: var(--color-sidebar);
@@ -212,10 +213,12 @@
 .term-dock {
   display: flex;
   flex: none;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-  height: 38px;
-  padding: 0 12px;
+  gap: 6px 8px;
+  min-width: 0;
+  min-height: 38px;
+  padding: 6px 12px;
   border-top: 1px solid var(--color-border);
   color: var(--color-muted);
   font-size: var(--text-meta);
@@ -225,11 +228,17 @@
   color: var(--color-text);
 }
 .term-dock-title {
+  min-width: 0;
+  overflow: hidden;
   color: var(--color-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .term-dock-acts {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
+  max-width: 100%;
   margin-left: auto;
 }
 .term-dock-acts .btn {
@@ -246,10 +255,12 @@
 .term-bar {
   display: flex;
   flex: none;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-  height: 38px;
-  padding: 0 12px;
+  gap: 6px 8px;
+  min-width: 0;
+  min-height: 38px;
+  padding: 6px 12px;
   border-top: 1px solid var(--color-border);
   color: var(--color-muted);
   font-size: var(--text-meta);
@@ -333,4 +344,49 @@
 .term-view-title .term-view-close {
   margin-left: auto;
   margin-right: -8px;
+}
+.panel-bar {
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  min-width: 0;
+  max-width: 100%;
+  padding-block: 4px;
+}
+.panel-bar > code {
+  flex: 1 1 120px;
+  min-width: 0;
+}
+.file-frame {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+}
+@media (max-width: 640px), (pointer: coarse) {
+  .term-head {
+    gap: 6px 8px;
+  }
+  .term-search {
+    gap: 8px;
+  }
+  .padd.icon-btn::after,
+  .term-head .icon-btn::after,
+  .term-search .icon-btn::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 32px;
+    height: 32px;
+    transform: translate(-50%, -50%);
+  }
+  .panel-bar,
+  .term-dock,
+  .term-dock-acts {
+    gap: 8px;
+  }
+  .panel-bar .btn,
+  .term-dock-acts .btn {
+    min-height: var(--hit);
+  }
 }

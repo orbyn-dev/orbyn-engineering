@@ -585,6 +585,20 @@ export async function projectSettingsUrl(service: Service, projectId: string, se
 }
 
 /**
+ * Waits for any slide animation on `.context[data-moves]` or `.drawer[data-moves]` to finish so callers measuring
+ * bounds right after opening do not read mid-transition coordinates.
+ */
+async function waitForContextSettled(page: Page) {
+  await page.evaluate(async () => {
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    const targets = document.querySelectorAll<HTMLElement>(".context[data-moves], .drawer[data-moves]");
+    await Promise.all(
+      [...targets].flatMap((el) => el.getAnimations({ subtree: false }).map((a) => a.finished.catch(() => undefined))),
+    );
+  });
+}
+
+/**
  * Opens the thread's Details tab in the right panel and returns its Thread details group.
  */
 export async function openDetails(page: Page) {
@@ -597,6 +611,7 @@ export async function openDetails(page: Page) {
     await page.getByRole("menuitem", { name: "Details", exact: true }).click();
   }
   await expect(card).toBeVisible();
+  await waitForContextSettled(page);
   return card;
 }
 
@@ -609,6 +624,7 @@ export async function toggleTerminal(page: Page) {
   await expect(menu).toBeVisible({ timeout: 30_000 });
   await menu.click();
   await page.getByRole("menuitem", { name: "Terminal", exact: true }).click();
+  await waitForContextSettled(page);
 }
 
 /**
@@ -637,6 +653,7 @@ export async function openPanelTab(page: Page, name?: string) {
   if ((await toggle.getAttribute("aria-pressed")) !== "true") await toggle.click();
   const panel = page.getByRole("complementary", { name: "Thread context" });
   await expect(panel).toBeVisible();
+  await waitForContextSettled(page);
   if (name === undefined) return panel;
   // The panel starts with no tab: a tab that is not in the strip opens from the + launcher. The Diff tab is named Changes.
   const label = name === "Diff" ? "Changes" : name;
