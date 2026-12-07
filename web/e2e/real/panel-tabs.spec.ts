@@ -35,17 +35,17 @@ test("the + launcher lists every surface and opens each one as a selected tab", 
   const menu = page.getByRole("menu", { name: "Open a tab" });
   await expect(menu).toBeVisible();
   const names = await menu.getByRole("menuitem").allInnerTexts();
-  for (const label of ["Changes", "Browser", "Activity", "Side chat", "Tools", "Linked threads", "Review and comments", "Open file"]) {
+  for (const label of ["Changes", "Memory", "Details", "Terminal", "Browser", "Review", "Activity", "Side chat", "Tools", "Linked threads", "Open file"]) {
     expect(names.some((name) => name.startsWith(label)), `${label} is in the launcher: ${names.join(" | ")}`).toBe(true);
   }
   await page.keyboard.press("Escape");
   await expect(menu).toBeHidden();
   await expect(side.getByRole("button", { name: "Open a tab", exact: true })).toBeFocused();
 
-  for (const label of ["Changes", "Browser", "Activity", "Side chat", "Tools", "Linked threads", "Review and comments"]) {
+  for (const label of ["Changes", "Memory", "Details", "Terminal", "Browser", "Review", "Activity", "Side chat", "Tools", "Linked threads"]) {
     await side.getByRole("button", { name: "Open a tab", exact: true }).click();
     await page.getByRole("menuitem", { name: label, exact: false }).first().click();
-    await expect(side.getByRole("tab", { name: label, exact: true })).toHaveAttribute("aria-selected", "true");
+    await expect(side.getByRole("tablist", { name: "Panel tabs" }).getByRole("tab", { name: label, exact: true })).toHaveAttribute("aria-selected", "true");
     await expect(side.getByRole("tabpanel")).toBeVisible();
   }
   // Choosing one that is already open shows it again; it never adds a second tab.

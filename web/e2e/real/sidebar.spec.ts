@@ -267,11 +267,15 @@ test("the terminal drawer opens tabs, and files and diff sources read the checko
   const id = ids.Bravo ?? "";
   await page.goto(`${service.page}#/threads/${id}`);
   await toggleTerminal(page);
-  const drawer = page.getByRole("region", { name: "Terminal" });
+  const drawer = page.locator(".terminal-drawer-body");
   await expect(drawer.getByText("Connected")).toBeVisible({ timeout: 10_000 });
   await drawer.getByRole("button", { name: "New terminal" }).click();
   await expect(drawer.getByRole("tab")).toHaveCount(2);
   await drawer.getByRole("button", { name: /^Close Terminal|^Close [^t]/ }).first().click();
+  const endDialog = page.getByRole("dialog", { name: "End this terminal?" });
+  await expect(endDialog).toBeVisible();
+  await endDialog.getByRole("button", { name: "End", exact: true }).click();
+  await expect(endDialog).toBeHidden();
 
   // This thread is in the skills library, which is no project of the explorer's; files open from a thread's links and the
   // palette, covered by the file specs.

@@ -20,7 +20,7 @@ let projectId = "";
 
 
 const box = (page: Page) => page.getByRole("textbox", { name: /^Message/ });
-const details = (page: Page) => page.getByRole("dialog", { name: "Thread details" });
+const details = (page: Page) => page.getByRole("group", { name: "Thread details" });
 const row = (page: Page, id: string) => page.locator(`li[data-thread-item="${id}"]`);
 const panel = (page: Page) => page.getByRole("complementary", { name: "Thread context" });
 const linkedTab = (page: Page) => panel(page).getByRole("tab", { name: "Linked threads", exact: true });

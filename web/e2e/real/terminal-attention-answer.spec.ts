@@ -36,9 +36,9 @@ async function waitingConsole(service: Service, page: Page, threadId: string, li
   await settled(service, threadId);
   // The Thread menu's Terminal item is a toggle, so open the drawer only when it is closed.
   await expect(page.getByRole("button", { name: "Thread menu", exact: true })).toBeVisible({ timeout: 30_000 });
-  if (!(await page.getByRole("region", { name: "Terminal" }).isVisible())) await toggleTerminal(page);
-  await page.getByRole("button", { name: "Open engine console", exact: true }).click();
   const drawer = page.locator(".terminal-drawer-body");
+  if (!(await drawer.isVisible())) await toggleTerminal(page);
+  await page.getByRole("button", { name: "Open engine console", exact: true }).click();
   await expect(page.getByRole("tab", { name: "Claude console" })).toHaveAttribute("aria-selected", "true");
   await expect(drawer.locator(".xterm-rows > div").filter({ hasText: "fake console on" }).first()).toBeVisible({ timeout: 20_000 });
   await drawer.locator(".xterm-helper-textarea").first().focus();

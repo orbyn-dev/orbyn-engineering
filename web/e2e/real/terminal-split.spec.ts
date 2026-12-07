@@ -75,7 +75,7 @@ test("a terminal tab splits, both shells run, and the tab closes", async ({ page
 
     // The main shell's identity survives the tab close: put a marker in it now, then prove the marker is
     // still there afterwards (the drawer remounts a main pane and the service reopens one if it was ended).
-    await page.getByRole("tab", { name: "Terminal", exact: true }).click();
+    await page.getByRole("tablist", { name: "Terminals" }).getByRole("tab", { name: "Terminal", exact: true }).click();
     await runInPane(page, service, thread.id, "main", page.locator(".terminal-splits .xterm-helper-textarea"), "echo MAIN_ALIVE_READY", "MAIN_ALIVE_READY");
     await page.getByRole("tab", { name: /^Split fixture/ }).click();
 

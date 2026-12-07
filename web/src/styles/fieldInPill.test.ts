@@ -26,7 +26,7 @@ function bareInputWrappers(): string[] {
   for (const file of sheets) {
     for (const match of stripped(readFileSync(file, "utf8")).matchAll(/([^{}]+)\{([^}]*)\}/g)) {
       const selector = (match[1] ?? "").trim().replace(/\s+/g, " ");
-      if (!/\binput$/.test(selector) || /:|\[/.test(selector.replace(/\binput$/, "")) || !/border:\s*(0|none)\b/.test(match[2] ?? "")) continue;
+      if (!/(?:^|[\s>])input$/.test(selector) || /:|\[/.test(selector.replace(/\binput$/, "")) || !/border:\s*(0|none)\b/.test(match[2] ?? "")) continue;
       const wrapper = selector.replace(/ ?>? ?input$/, "").split(" ").pop() ?? "";
       if (/^\.[\w-]+$/.test(wrapper)) found.add(wrapper);
     }

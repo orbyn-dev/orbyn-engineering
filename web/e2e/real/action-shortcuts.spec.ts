@@ -168,7 +168,7 @@ test("terminal input and pending action shortcuts share keyboard ownership", asy
     await expect.poll(() => pendingReads).toBe(0);
     await page.unroute(catalogRoute);
     await expect(page.getByRole("tab", { name: "Pending action", exact: true })).toHaveAttribute("aria-selected", "true");
-    await page.getByRole("tab", { name: "Terminal", exact: true }).click();
+    await page.getByRole("tablist", { name: "Terminals" }).getByRole("tab", { name: "Terminal", exact: true }).click();
     await input.focus();
     await page.keyboard.type("echo shortcut-input-kept\n");
     await expect.poll(mainOutput).toContain("shortcut-input-kept");

@@ -44,7 +44,7 @@ test("review-comments-narrow: at 320 px the actions wrap under the text, the pat
   await openTab(page, /^Changes/);
   await comment(page, 84, "First sent comment");
   await comment(page, 86, "Second sent comment");
-  await openTab(page, /^Review and comments/);
+  await openTab(page, /^Review$/);
   await page.getByRole("button", { name: "Send all to engine" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Send 2 comments" }).click();
   await expect(page.locator('section[aria-label="Open"] .review-item')).toHaveCount(2);
@@ -52,15 +52,15 @@ test("review-comments-narrow: at 320 px the actions wrap under the text, the pat
   await openTab(page, /^Changes/);
   await page.locator(`[data-diff-row="${LONG}"]`).click();
   await comment(page, 1, "Does inside() reject //evil.com?");
-  await openTab(page, /^Review and comments/);
+  await openTab(page, /^Review$/);
 
   await page.setViewportSize({ width: 320, height: 640 });
   // The phone layout puts the panel away on the resize; the Details row for the changed files brings it back, then the tab is chosen again.
   await expect(page.locator(".review-panel")).toBeHidden();
   await page.getByRole("button", { name: "Thread menu", exact: true }).click();
   await page.getByRole("menuitem", { name: "Details", exact: true }).click();
-  await page.getByRole("dialog", { name: "Thread details" }).getByRole("button", { name: /Changes|file/ }).first().click();
-  await openTab(page, /^Review and comments/);
+  await page.getByRole("group", { name: "Thread details" }).getByRole("button", { name: /Changes|file/ }).first().click();
+  await openTab(page, /^Review$/);
   const panel = page.locator(".review-panel");
   await expect(panel).toBeVisible();
 

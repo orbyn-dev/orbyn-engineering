@@ -123,7 +123,7 @@ test("the details card and terminal keep the wheel to themselves", async ({ page
   await expectChatUntouched(page, await openDetails(page));
 
   await page.keyboard.press("ControlOrMeta+j");
-  const terminal = page.getByRole("region", { name: "Terminal" });
+  const terminal = page.locator(".terminal-drawer-body");
   await expect(terminal).toBeVisible();
   await page.waitForTimeout(300);
   const before = await chatTop(page);

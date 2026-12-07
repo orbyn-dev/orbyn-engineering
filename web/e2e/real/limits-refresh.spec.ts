@@ -142,7 +142,7 @@ test("a card reopened inside five minutes reads nothing more until a person refr
 
   await page.getByRole("button", { name: "Thread menu", exact: true }).click();
   await page.getByRole("menuitem", { name: "Details", exact: true }).click();
-  await expect(page.getByRole("dialog", { name: "Thread details" })).toBeHidden();
+  await expect(page.getByRole("group", { name: "Thread details" })).toBeHidden();
   await openDetails(page);
   await expect(row.getByText("5 hours 88% left")).toBeVisible();
   await expect(row.getByText("Checked just now")).toBeVisible();

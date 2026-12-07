@@ -112,4 +112,5 @@
 }
 .mp-neutral { color: var(--color-textSoft); }
 .mp-ok { background: var(--color-greenSoft); color: var(--color-green); box-shadow: none; }
+.mp-info { background: var(--color-blueSoft); color: var(--color-blue); box-shadow: none; }
 .mp-idle { font-weight: 500; color: var(--color-text); }
