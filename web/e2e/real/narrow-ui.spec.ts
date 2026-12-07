@@ -170,7 +170,7 @@ test.afterAll(async () => {
   if (failure) throw failure;
 });
 
-test("welcome-agents-narrow: at 640 px agents and recent projects fit without horizontal overflow and hide status and thread counts", async ({ page }) => {
+test("welcome-agents-narrow: at 640 px agents keep status visible on row 2 without overflow and recent projects hide thread counts", async ({ page }) => {
   test.setTimeout(60_000);
   await createThread("Welcome narrow thread");
   await page.setViewportSize({ width: 640, height: 900 });
@@ -182,11 +182,12 @@ test("welcome-agents-narrow: at 640 px agents and recent projects fit without ho
   await noPageHorizontalOverflow(page);
 
   for (const row of await agents.getByRole("listitem").all()) {
-    await expect(row.locator(".welcome-agent-status")).toBeHidden();
+    await expect(row.locator(".welcome-agent-status")).toBeVisible();
     const cols = await row.evaluate((el) => getComputedStyle(el).gridTemplateColumns.split(" ").length);
     expect(cols).toBe(3);
     const rowBox = await expectFitsInside(row, 640);
     await expectWithinBox(row.locator(".welcome-agent-act"), rowBox);
+    await expectWithinBox(row.locator(".welcome-agent-status"), rowBox);
     const detail = row.locator(".welcome-agent-name small");
     expect(await detail.evaluate((el) => getComputedStyle(el).whiteSpace)).toBe("nowrap");
     expect(await detail.evaluate((el) => getComputedStyle(el).textOverflow)).toBe("ellipsis");
