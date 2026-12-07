@@ -496,7 +496,7 @@ input.welcome-radio:checked {
 .draft-stage.thread-stage[data-hero] .composer-lane {
   position: static;
   display: flex;
-  height: 100%;
+  min-height: 100%;
   align-items: stretch;
   pointer-events: auto;
 }
@@ -521,7 +521,12 @@ input.welcome-radio:checked {
 }
 .draft-stage.thread-stage[data-hero] .composer {
   flex: none;
-  padding-bottom: 0;
+  padding-bottom: max(8px, env(safe-area-inset-bottom));
+}
+.draft-stage .composer-bar {
+  flex-wrap: wrap;
+  height: auto;
+  min-height: 42px;
 }
 .draft-stage.thread-stage[data-hero] .composer-context {
   position: static;

@@ -42,6 +42,7 @@ function setup(projects: readonly Project[] = [alpha, beta], current = "p1") {
 describe("DraftProjectPicker", () => {
   beforeEach(() => {
     Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 1024 });
+    Object.defineProperty(window, "innerHeight", { configurable: true, writable: true, value: 768 });
   });
 
   it("lists every project, marks the current one, and puts the popup under its anchor", () => {
@@ -64,6 +65,21 @@ describe("DraftProjectPicker", () => {
       <DraftProjectPicker projects={[alpha]} current="p1" anchor={anchor(900, 100, 40)} onPick={() => undefined} onAdd={() => undefined} onClose={() => undefined} />,
     );
     expect(view.container.querySelector<HTMLElement>(".hero-picker")?.style.left).toBe("8px");
+  });
+
+  it("clamps popup top on short viewports", () => {
+    Object.defineProperty(window, "innerHeight", { configurable: true, writable: true, value: 360 });
+    const first = render(
+      <DraftProjectPicker projects={[alpha]} current="p1" anchor={anchor(400, 120, 320)} onPick={() => undefined} onAdd={() => undefined} onClose={() => undefined} />,
+    );
+    expect(first.container.querySelector<HTMLElement>(".hero-picker")?.style.top).toBe("32px");
+    first.unmount();
+
+    Object.defineProperty(window, "innerHeight", { configurable: true, writable: true, value: 260 });
+    const second = render(
+      <DraftProjectPicker projects={[alpha]} current="p1" anchor={anchor(400, 120, 220)} onPick={() => undefined} onAdd={() => undefined} onClose={() => undefined} />,
+    );
+    expect(second.container.querySelector<HTMLElement>(".hero-picker")?.style.top).toBe("8px");
   });
 
   it("filters case-insensitively and keeps Add project last, saying when nothing matches", () => {

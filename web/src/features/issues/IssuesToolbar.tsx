@@ -142,57 +142,59 @@ export function IssuesToolbar(props: ToolbarProps) {
         <input ref={input} type="search" aria-label="Search issues" placeholder="Search, or label:bug" value={text} onChange={(event) => setText(event.target.value)} />
         {phone ? null : <kbd aria-hidden>/</kbd>}
       </form>
-      {phone ? null : (
-        <button type="button" className="iss-ctl" aria-haspopup="dialog" aria-expanded={menu?.kind === "tracker"} aria-label={`Tracker: ${trackerLabel}`} onClick={(event) => toggle("tracker", event.currentTarget)}>
-          <span className="iss-badge" aria-hidden>{badge(query.tracker)}</span>{trackerLabel}<ChevronDown size={12} aria-hidden />
-        </button>
-      )}
-      <button type="button" className="iss-ctl" aria-haspopup="dialog" aria-expanded={menu?.kind === "filters"} onClick={(event) => toggle("filters", event.currentTarget)}>
-        <ListFilter size={14} aria-hidden />{filterCount > 0 ? `Filters · ${filterCount}` : "Filters"}
-      </button>
-      {phone ? null : sortLive ? (
-        // Live only once the service has said it offers the writes and the sort (`useSortOffered`); the choice is the query's `sort`.
-        <>
-          <button
-            type="button"
-            className="iss-ctl"
-            aria-haspopup="menu"
-            aria-expanded={sortMenu !== null}
-            aria-label={`Sort: ${sortWord(query.sort)}`}
-            onClick={(event) => {
-              const rect = event.currentTarget.getBoundingClientRect();
-              setSortMenu(sortMenu ? null : { x: rect.left, y: rect.bottom + 4 });
-            }}
-          >
-            Sort: {sortWord(query.sort)}<ChevronDown size={12} aria-hidden />
+      <div className="iss-ctls">
+        {phone ? null : (
+          <button type="button" className="iss-ctl" aria-haspopup="dialog" aria-expanded={menu?.kind === "tracker"} aria-label={`Tracker: ${trackerLabel}`} onClick={(event) => toggle("tracker", event.currentTarget)}>
+            <span className="iss-badge" aria-hidden>{badge(query.tracker)}</span>{trackerLabel}<ChevronDown size={12} aria-hidden />
           </button>
-          <Presence>
-            {sortMenu ? (
-              <Menu
-                x={sortMenu.x}
-                y={sortMenu.y}
-                label="Sort issues"
-                minWidth={160}
-                onClose={() => setSortMenu(null)}
-                items={(["updated", "created"] as const).map((id) => ({
-                  label: sortWord(id),
-                  selected: (query.sort ?? "updated") === id,
-                  leadCheck: true,
-                  onSelect: () => { if ((query.sort ?? "updated") !== id) onQuery({ ...query, sort: id }); },
-                }))}
-              />
-            ) : null}
-          </Presence>
-        </>
-      ) : (
-        // Planned until the service offers it: the list is newest update first and nothing else is on offer yet.
-        <PlannedControl label="Sort: Updated" what="Sorting" className="iss-ctl">Sort: Updated<ChevronDown size={12} aria-hidden /></PlannedControl>
-      )}
-      {phone ? null : (
-        <button type="button" className="iss-ctl" aria-haspopup="dialog" aria-expanded={menu?.kind === "views"} aria-label={current ? `Views: ${shownView.name}${shownView.edited ? ", edited" : ""}` : "Views"} onClick={(event) => toggle("views", event.currentTarget)}>
-          <span className="iss-view-name">{shownView.name}</span>{shownView.edited ? <span className="iss-view-edited">· edited</span> : null}<ChevronDown size={12} aria-hidden />
+        )}
+        <button type="button" className="iss-ctl" aria-haspopup="dialog" aria-expanded={menu?.kind === "filters"} onClick={(event) => toggle("filters", event.currentTarget)}>
+          <ListFilter size={14} aria-hidden />{filterCount > 0 ? `Filters · ${filterCount}` : "Filters"}
         </button>
-      )}
+        {phone ? null : sortLive ? (
+          // Live only once the service has said it offers the writes and the sort (`useSortOffered`); the choice is the query's `sort`.
+          <>
+            <button
+              type="button"
+              className="iss-ctl"
+              aria-haspopup="menu"
+              aria-expanded={sortMenu !== null}
+              aria-label={`Sort: ${sortWord(query.sort)}`}
+              onClick={(event) => {
+                const rect = event.currentTarget.getBoundingClientRect();
+                setSortMenu(sortMenu ? null : { x: rect.left, y: rect.bottom + 4 });
+              }}
+            >
+              Sort: {sortWord(query.sort)}<ChevronDown size={12} aria-hidden />
+            </button>
+            <Presence>
+              {sortMenu ? (
+                <Menu
+                  x={sortMenu.x}
+                  y={sortMenu.y}
+                  label="Sort issues"
+                  minWidth={160}
+                  onClose={() => setSortMenu(null)}
+                  items={(["updated", "created"] as const).map((id) => ({
+                    label: sortWord(id),
+                    selected: (query.sort ?? "updated") === id,
+                    leadCheck: true,
+                    onSelect: () => { if ((query.sort ?? "updated") !== id) onQuery({ ...query, sort: id }); },
+                  }))}
+                />
+              ) : null}
+            </Presence>
+          </>
+        ) : (
+          // Planned until the service offers it: the list is newest update first and nothing else is on offer yet.
+          <PlannedControl label="Sort: Updated" what="Sorting" className="iss-ctl">Sort: Updated<ChevronDown size={12} aria-hidden /></PlannedControl>
+        )}
+        {phone ? null : (
+          <button type="button" className="iss-ctl" aria-haspopup="dialog" aria-expanded={menu?.kind === "views"} aria-label={current ? `Views: ${shownView.name}${shownView.edited ? ", edited" : ""}` : "Views"} onClick={(event) => toggle("views", event.currentTarget)}>
+            <span className="iss-view-name">{shownView.name}</span>{shownView.edited ? <span className="iss-view-edited">· edited</span> : null}<ChevronDown size={12} aria-hidden />
+          </button>
+        )}
+      </div>
       {chips.length > 0 ? (
         <div className="iss-chips">
           {chips.map((chip) => (

@@ -391,7 +391,7 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
           aria-expanded
           aria-controls="palette-list"
           aria-label="Search"
-          placeholder={searchTitle[start] ?? "Search threads, pull requests and commands"}
+          placeholder={searchTitle[start] ?? "Search or jump…"}
           value={query}
           onChange={(event) => {
             setQuery(event.target.value);

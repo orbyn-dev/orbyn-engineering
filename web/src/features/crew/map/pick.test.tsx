@@ -1,10 +1,13 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../mock/api";
 import { MOCK_CREW, MOCK_CREW_TWO } from "../../../../mock/flow";
 import { useConnection } from "../../../product/state/connection";
 import { installMockFetch } from "../../../test-support";
+import { BoardView } from "../board/BoardView";
+import { FlowView } from "../flow/live/FlowView";
+import { LanesView } from "./LanesView";
 import { MapView } from "./MapView";
 import { CrewPick } from "./CrewPick";
 
@@ -116,5 +119,23 @@ describe("the Crew map's picker", () => {
     expect(maps(MOCK_CREW)).toHaveLength(2);
     expect(maps(MOCK_CREW_TWO)).toHaveLength(1);
     expect(writes()).toHaveLength(0);
+  });
+
+  it("aligns the No crews running empty state across Flow, Board, Map and Lanes without extra .mp-root padding", async () => {
+    mock.reset("crew-empty");
+    for (const [name, view] of [
+      ["Flow", <FlowView />],
+      ["Board", <BoardView />],
+      ["Map", <MapView />],
+      ["Lanes", <LanesView />],
+    ] as const) {
+      const { container } = render(view);
+      const heading = await screen.findByText("No crews running");
+      const empty = heading.closest(".empty");
+      expect(empty, name).not.toBeNull();
+      expect(empty!.parentElement, `${name} should render .empty at the root of the tab panel`).toBe(container);
+      expect(container.querySelector(".mp-root"), `${name} should not wrap empty state in .mp-root`).toBeNull();
+      cleanup();
+    }
   });
 });
