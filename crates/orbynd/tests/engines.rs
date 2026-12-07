@@ -1051,6 +1051,21 @@ async fn install_route_rejects_unsupported_engines_and_metadata_exposes_install_
             .any(|entry| entry["id"] == id && entry["installed"] == true)
     };
 
+    for id in ["antigravity", "kiro", "fx", "opencode"] {
+        let expected = (!is_installed(id))
+            .then(|| orbyn_core::agents::engines::install::install_command(id))
+            .flatten();
+        assert_eq!(
+            providers["install_commands"][id].as_str(),
+            expected.as_deref(),
+            "{id}: {providers}"
+        );
+    }
+    assert!(
+        providers["install_commands"].get("codex").is_none(),
+        "installed codex must not appear in install_commands: {providers}"
+    );
+
     for (id, expected_domain) in [
         ("opencode", "opencode.ai"),
         ("antigravity", "antigravity.google"),

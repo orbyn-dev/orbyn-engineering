@@ -70,7 +70,7 @@ export type { EngineFeedbackRequest } from "../generated/EngineFeedbackRequest";
 export type { EngineModels } from "../generated/EngineModels";
 export type EngineStatus = EngineStatusWire & { install_command?: string | null };
 export type ProviderEntry = ProviderEntryWire & { install_command?: string | null };
-export type ProviderList = { providers: Array<ProviderEntry> };
+export type ProviderList = { providers: Array<ProviderEntry>; install_commands?: Record<string, string> };
 export type EngineInstalls = EngineInstallsWire & { install_command?: string | null };
 export type { EngineTier } from "../generated/EngineTier";
 export type { FileDiff } from "../generated/FileDiff";

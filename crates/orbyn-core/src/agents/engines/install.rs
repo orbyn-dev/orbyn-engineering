@@ -1,5 +1,17 @@
 //! Official non-interactive install commands for missing engines.
 
+/// Engine ids that have an official automated install plan on at least one platform.
+pub const INSTALLABLE_IDS: &[&str] = &[
+    "claude",
+    "codex",
+    "antigravity",
+    "opencode",
+    "kiro",
+    "pi",
+    "fx",
+    "cursor",
+];
+
 /// A non-interactive command to install a missing engine on this platform.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InstallPlan {

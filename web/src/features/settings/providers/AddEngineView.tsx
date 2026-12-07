@@ -293,7 +293,9 @@ export function AddProviderView({
               {detectedEngines.map((engine) => {
                 const entry = catalogById.get(engine.id);
                 const state = detectedState(engine, entry);
-                const installCommand = !engine.installed ? (engine.install_command ?? entry?.install_command ?? null) : null;
+                const installCommand = !engine.installed
+                  ? (engine.install_command ?? entry?.install_command ?? catalog?.install_commands?.[engine.id] ?? null)
+                  : null;
                 const installError = installErrors[`provider:${engine.id}`];
                 const openable = hasProviderDetail(engine) && (entry?.openable ?? true);
                 const canAddInstance = Boolean(onAddInstance) && engine.installed && (engine.tier === "native" || engine.tier === "acp");
@@ -379,7 +381,7 @@ export function AddProviderView({
                   note={note}
                   isCantStart={catalogEntry?.labels.includes("cant_start") ?? false}
                   emptyLabel="Not installed"
-                  installCommand={catalogEntry?.install_command ?? null}
+                  installCommand={catalogEntry?.install_command ?? catalog?.install_commands?.[family.id] ?? null}
                   installError={installErrors[`provider:${family.id}`]}
                   installingIds={installingIds}
                   offline={offline}
@@ -415,7 +417,7 @@ export function AddProviderView({
                   note={entry.note ?? null}
                   isCantStart={entry.labels.includes("cant_start")}
                   emptyLabel={LABEL_TEXT.not_found}
-                  installCommand={entry.install_command ?? null}
+                  installCommand={entry.install_command ?? catalog?.install_commands?.[entry.id] ?? null}
                   installError={installErrors[`provider:${entry.id}`]}
                   installingIds={installingIds}
                   offline={offline}
