@@ -137,7 +137,7 @@ export function LiveRevertDialog({ entry, onClose, onSent }: { entry: QueueEntry
     >
       {depending > 0 ? (
         <p>
-          {held[0]!.toUpperCase() + held.slice(1)}. Reverting them together also undoes {depending === 1 ? "that merge" : "those merges"}, which you may not have looked at. Crew makes each revert in a scratch checkout and runs the checks on the result.
+          {held[0]!.toUpperCase() + held.slice(1)}. Reverting together also undoes {depending === 1 ? "that merge" : "those merges"}. Crew creates each revert in a scratch checkout and runs checks.
         </p>
       ) : (
         <p>Crew opens a revert task, verifies it, and merges it through the queue. Main isn’t changed until the revert passes its checks on the combined state.</p>

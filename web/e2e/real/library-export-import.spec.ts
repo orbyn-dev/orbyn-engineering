@@ -9,7 +9,7 @@ import { openPanelTab, startProject, type Service } from "./service";
  * The unit tests answer with the mock; this run reads the real export and import routes.
  */
 
-const EXPORT_NOTICE = "Exported the library to a JSON file. It holds every kind; an env set goes by key name only, never a value.";
+const EXPORT_NOTICE = "Exported library to JSON (env sets include key names only, never values).";
 const DRY_RUN_NOTE = "Checked by the service. Nothing is written until you choose Import.";
 const NO_EXPORT = "This service has no library export. Update Orbyn, then try again.";
 const NO_IMPORT = "This version of the Orbyn service has no library import.";

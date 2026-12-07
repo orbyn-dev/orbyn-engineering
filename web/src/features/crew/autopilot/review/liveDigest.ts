@@ -78,8 +78,8 @@ function revertedGroup(read: AutopilotDigest): DigestGroup {
 export function areaChangeLine(change: AutopilotAreaChanged): string {
   const from = change.from_mode ?? "its mode";
   const to = change.to_mode ?? "its mode";
-  if (change.kind === "override_set") return `${change.area}: a person set ${to}`;
-  if (change.kind === "override_cleared") return `${change.area}: a person’s override cleared, ${to}`;
+  if (change.kind === "override_set") return `${change.area}: you set ${to}`;
+  if (change.kind === "override_cleared") return `${change.area}: your override cleared, ${to}`;
   if (change.kind === "restored") return `${change.area}: ${from} → ${to}, restored after its record recovered`;
   return `${change.area}: ${from} → ${to}, lowered by the circuit breaker`;
 }
@@ -87,7 +87,7 @@ export function areaChangeLine(change: AutopilotAreaChanged): string {
 /** What else the window held, one fact per line, and no fact the read does not state. */
 function alsoOf(read: AutopilotDigest): DigestData["also"] {
   const rows: string[] = (read.areas_changed ?? []).slice(0, ROWS).map(areaChangeLine);
-  if (count(read.denied) > 0) rows.push(`${plural(count(read.denied), "request", "requests")} that needed a person ${read.denied === 1 ? "was" : "were"} denied`);
+  if (count(read.denied) > 0) rows.push(`${plural(count(read.denied), "request", "requests")} that needed you ${read.denied === 1 ? "was" : "were"} denied`);
   if (count(read.tripwires) > 0) rows.push(`${plural(count(read.tripwires), "trip wire", "trip wires")} fired`);
   if (count(read.still_open) > 0) rows.push(`${plural(count(read.still_open), "thing", "things")} ${read.still_open === 1 ? "still waits" : "still wait"} for you`);
   return rows.length > 0 ? { heading: "Also today", rows } : undefined;

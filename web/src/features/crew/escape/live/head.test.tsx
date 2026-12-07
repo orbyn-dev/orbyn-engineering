@@ -159,7 +159,7 @@ describe("the possible list when nothing waits", () => {
     answers.log = { status: 200, body: log({ possible: 0 }) };
     render(<LiveEscapes view="possible" />);
     expect(await screen.findByText("Nothing waits for you")).toBeInTheDocument();
-    expect(screen.getByText(/No escape is waiting for a decision in the last 60 days\. A revert appears here at once as a possible escape; so can a later fix or a failed check Crew notices\. Each stays here until you confirm or dismiss it\./)).toBeInTheDocument();
+    expect(screen.getByText("60-day window.")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.queryByRole("button", { name: "Confirm" })).toBeNull();
     expect(screen.queryByText(/Confirmed escapes/)).toBeNull();
@@ -170,7 +170,8 @@ describe("the possible list when nothing waits", () => {
     answers.possible = { status: 200, body: { project: "p-app", as_of: 1, total: 0, rows: [] } };
     answers.log = { status: 500, body: { code: "unreadable", message: "x" } };
     render(<LiveEscapes view="possible" />);
-    expect(await screen.findByText(/^No escape is waiting for a decision\. A revert appears here/)).toBeInTheDocument();
+    expect(await screen.findByText("Nothing waits for you")).toBeInTheDocument();
+    expect(screen.queryByText(/day window/)).toBeNull();
   });
 
   it("a decision reads the count again, so the tab never keeps a number that was acted on", async () => {

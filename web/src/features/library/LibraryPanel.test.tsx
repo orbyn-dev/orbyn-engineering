@@ -209,7 +209,7 @@ it("refuses to type a command of more than one line into the terminal, and offer
   await pickItem(user, "Test one package");
   await user.click(screen.getByRole("button", { name: "Insert into the terminal line" }));
   const dialog = await screen.findByRole("dialog");
-  expect(await within(dialog).findByText(/more than one line/)).toBeVisible();
+  expect(await within(dialog).findByText(/Multi-line commands can’t be typed/)).toBeVisible();
   expect(within(dialog).getByRole("button", { name: "Insert into the terminal line" })).toBeDisabled();
   expect(typed.calls).toEqual([]);
 });
@@ -244,7 +244,7 @@ it("never offers to run a prompt, and says a prompt is text", async () => {
   await personal(user);
   await pickItem(user, "Standup summary");
   expect(screen.queryByRole("button", { name: /^Run/ })).toBeNull();
-  expect(screen.getByText(/A prompt is text\. Orbyn does not run it as a command/)).toBeVisible();
+  expect(screen.getByText(/A prompt is plain text sent to the engine, not run as a command/)).toBeVisible();
 });
 
 it("shows an env set with fixed masks and never a value, a length or a character of one", async () => {
@@ -538,7 +538,7 @@ it("exports every kind as one JSON file from the toolbar, saving it with no writ
   expect(document.workflows).toHaveLength(2);
   // A set goes by name and key names only, so the file never carries a value.
   expect(document.env_sets[0]).toEqual({ name: "work-laptop", description: "", keys: ["API_BASE", "API_TOKEN"] });
-  expect(await screen.findByText("Exported the library to a JSON file. It holds every kind; an env set goes by key name only, never a value.")).toBeVisible();
+  expect(await screen.findByText("Exported library to JSON (env sets include key names only, never values).")).toBeVisible();
 });
 
 it("exports once for a double click on the button", async () => {

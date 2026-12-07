@@ -59,9 +59,9 @@ describe("the Route card's escape counts on the real read", () => {
     const { container } = open("escape-route-counts");
     await screen.findByText("codex");
     const text = container.textContent ?? "";
-    expect(text).toContain("the Router does not read them in v1");
-    expect(text).toContain("In v1 escape counts decide nothing: confirmed escapes do not feed the Router");
-    expect(text).not.toContain("Escape counts are Not measured in v1");
+    expect(text).toContain("Escape counts aren’t read by the Router yet");
+    expect(text).toContain("Escape counts do not feed the Router yet.");
+    expect(text).not.toContain("Escape counts are Not measured yet");
   });
 
   it("escape-route-counts: says so when the list is cut", async () => {
@@ -128,7 +128,7 @@ describe("the Route card's escape counts on the real read", () => {
     const text = container.textContent ?? "";
     expect(text).toContain("Both engines suit the task equally.");
     expect(text).toContain("A tie-break between equal engines is Planned.");
-    expect(text).toContain("The Router does not read escape counts in v1, so they did not decide between them");
+    expect(text).toContain("The Router does not read escape counts yet, so they did not decide between them");
     expect(text).not.toContain("The escape counts route is Planned");
   });
 
@@ -158,7 +158,7 @@ describe("the Route card's escape counts on the real read", () => {
     expect(text).not.toContain("Both engines suit the task equally.");
     expect(text).not.toContain("not shown as equal");
     expect(text).not.toMatch(/at least \d+ merges in this area/);
-    expect(text).toContain("The Router does not read escape counts in v1, so they did not decide, and you can pin either engine.");
+    expect(text).toContain("The Router does not read escape counts yet, so they did not decide, and you can pin either engine.");
   });
 
   it("escape-route-shifted: says nothing of equal engines or of merges when the counts can't be read", async () => {
@@ -168,7 +168,7 @@ describe("the Route card's escape counts on the real read", () => {
     const text = container.textContent ?? "";
     expect(text).not.toContain("Both engines suit the task equally.");
     expect(text).not.toContain("at least 10 merges in this area");
-    expect(text).toContain("The Router does not read escape counts in v1, so they did not decide, and you can pin either engine.");
+    expect(text).toContain("The Router does not read escape counts yet, so they did not decide, and you can pin either engine.");
   });
 
   it("escape-route-shifted: while the counts load it says nothing of equal engines or of merges", async () => {
@@ -185,7 +185,7 @@ describe("the Route card's escape counts on the real read", () => {
     const text = container.textContent ?? "";
     expect(text).not.toContain("Both engines suit the task equally.");
     expect(text).not.toContain("at least 10 merges in this area");
-    expect(text).toContain("The Router does not read escape counts in v1, so they did not decide, and you can pin either engine.");
+    expect(text).toContain("The Router does not read escape counts yet, so they did not decide, and you can pin either engine.");
   });
 
   it("escape-route-shifted: removing the project after an equal read drops the equal claim", async () => {

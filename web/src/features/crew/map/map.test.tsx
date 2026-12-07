@@ -121,7 +121,6 @@ describe("the Crew map on the map route", () => {
     mock.reset("crew-map-empty");
     render(<MapView />);
     expect(await screen.findByText("No workers yet")).toBeVisible();
-    expect(screen.getByText(/The lead hands tasks to other engines/)).toBeVisible();
   });
 
   it("draws a failed worker red, a quiet one in quiet ink and one that may be stuck amber", async () => {
@@ -263,8 +262,8 @@ describe("the wide Map tree from the map route", () => {
     const legend = document.querySelector(".mp-legend")!;
     expect(legend).toHaveTextContent("started by");
     expect(legend).toHaveTextContent("talking to");
-    expect(legend).toHaveTextContent("“live” means handed to a turn in progress or to a waiting crew_ask call");
-    expect(legend).toHaveTextContent("“next turn” means queued, or sent with the next prompt");
+    expect(legend).toHaveTextContent("“live” means handed to an active turn or waiting worker call");
+    expect(legend).toHaveTextContent("“next turn” means queued for the next prompt");
     expect(legend).not.toHaveTextContent("can’t be steered mid-turn");
   });
 
@@ -326,10 +325,10 @@ describe("the conversation lanes' swim lanes", () => {
     for (const one of labels) expect(one).not.toContain("undefined");
   });
 
-  it("draws the live legend with the waiting crew_ask call", async () => {
+  it("draws the live legend with the waiting worker call", async () => {
     await openLanes();
     const legend = document.querySelector(".mp-legend")!;
-    expect(legend).toHaveTextContent("“live” means handed to a turn in progress or to a waiting crew_ask call");
+    expect(legend).toHaveTextContent("“live”: active turn or waiting worker call");
     expect(legend).not.toHaveTextContent("can’t be steered mid-turn");
   });
 
@@ -394,7 +393,6 @@ describe("the conversation lanes on the message and fact routes", () => {
   it("says nothing has been said yet, with the lanes still listed", async () => {
     await openLanes("crew-map-no-messages");
     expect(await screen.findByText("No messages yet")).toBeVisible();
-    expect(screen.getByText(/Workers talk to each other and to the lead through Crew/)).toBeVisible();
     expect(swim().getAllByRole("listitem").length).toBeGreaterThan(1);
   });
 

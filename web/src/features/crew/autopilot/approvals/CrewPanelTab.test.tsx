@@ -35,11 +35,11 @@ describe("the Crew tab body", () => {
     expect(screen.getByText("Reading background crews")).toBeInTheDocument();
   });
 
-  it("shows Preview and Open in Crew in the body header, without a second visible Crew heading", () => {
+  it("shows Open in Crew in the body header, without Preview or a second visible Crew heading", () => {
     mock.reset("crew-background");
     render(<CrewPanelTab />);
     const body = screen.getByRole("region", { name: "Crew" });
-    expect(within(body).getByText("Preview")).toBeVisible();
+    expect(within(body).queryByText("Preview")).toBeNull();
     expect(within(body).getByRole("button", { name: "Open in Crew" })).toBeVisible();
     expect(within(body).queryByText("Crew")).toBeNull();
     expect(body.querySelector(".cx-phd2 b")).toBeNull();

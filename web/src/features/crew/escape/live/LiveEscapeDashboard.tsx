@@ -125,7 +125,7 @@ function Figures({ report, narrow, project }: { report: EscapeReport; narrow: bo
         <div className="cx-fbx">
           <h6>Why merges and rate read Not measured</h6>
           <p>
-            A merge records an engine and its areas. It records no model and no lane, so there is nothing to divide an escape count by. A model and a lane are counted from the escapes alone, as they were copied onto each escape when it was logged. An escape with no model is in its engine row only; an escape with no lane is counted under Unknown.
+            Merges record engine and area only, not model or lane, so rates are Not measured. Escapes without a model stay under engine; those without a lane appear under Unknown.
           </p>
         </div>
       ) : (

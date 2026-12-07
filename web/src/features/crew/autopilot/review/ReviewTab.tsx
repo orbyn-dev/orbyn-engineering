@@ -171,7 +171,7 @@ function ReviewQueueBody({
         {promoted}
         {background}
         {backgroundRuns.length === 0 ? (
-          <EmptyState heading="Nothing to review" text="Every change that reached main has been looked at. When Crew merges the next one it appears here, ranked by risk, with its proof and what wasn’t verified." />
+          <EmptyState heading="Nothing to review" />
         ) : null}
       </>
     );

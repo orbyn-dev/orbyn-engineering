@@ -296,10 +296,11 @@ export function SkillsPage({ skill }: { skill?: string }) {
               }}>
               <strong>{entry.name}</strong>
               <span className="skills-description">{entry.description}</span>
-              <span className="skills-foot">
-                <span className="skills-status">Built in</span>
-                {entry.category.trim() ? <span className="skills-category">{entry.category.trim()}</span> : null}
-              </span>
+              {entry.category.trim() ? (
+                <span className="skills-foot">
+                  <span className="skills-category">{entry.category.trim()}</span>
+                </span>
+              ) : null}
             </button>
           ))}
         </div>

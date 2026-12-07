@@ -35,7 +35,7 @@ async function open(page: import("@playwright/test").Page, width: number) {
   await page.goto(`${service.page}#/settings/crew`);
   const row = page.getByRole("region", { name: "Device notifications" });
   await expect(row).toBeVisible({ timeout: 30_000 });
-  await expect(row.getByRole("status")).toContainText("Your computer is blocking notifications from Orbyn.");
+  await expect(row.getByRole("status")).toContainText("Notifications are blocked by your computer.");
   return row;
 }
 

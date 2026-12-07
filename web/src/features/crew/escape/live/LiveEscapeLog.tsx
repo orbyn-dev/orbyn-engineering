@@ -143,7 +143,7 @@ function WindowTiles({ log }: { log: EscapeLog }) {
         <span className="cx-t10l">Rate</span>
         <span className="cx-t10b">Not measured</span>
         <span className="cx-t10s">
-          None in v1 <Planned why={WHY.report} />
+          Not shown yet <Planned why={WHY.report} />
         </span>
         <span className="cx-t10f">Last {log.window_days} days</span>
       </div>
@@ -201,9 +201,7 @@ function LimitBanner() {
     <div className="cx-cwbn cx-amber" role="status">
       <Ic n="alert" sm />
       <span>
-        This project holds {count(ESCAPES_LIMIT)} escapes, the limit. To make room for a new escape, the oldest dismissed
-        escapes, then the oldest possible ones, are removed. Confirmed escapes and escapes with a check are kept. If every
-        escape is kept, a new one is refused. How many are kept now: Not measured.
+        This project holds {count(ESCAPES_LIMIT)} escapes, the limit. Oldest dismissed, then possible, escapes are removed to make room; confirmed escapes and those with checks stay. Kept count: Not measured.
       </span>
       <span className="cx-acts">
         <Planned why={WHY.retention} />
@@ -240,14 +238,14 @@ function WhatCounts({ log }: { log: EscapeLog }) {
         </b>
         <span>A confirmed escape</span>
         <b>
-          You confirmed a possible escape, or you marked the merge. It is final: there is no undo in v1{" "}
+          You confirmed a possible escape, or you marked the merge. Final; cannot be undone{" "}
           <Planned why={WHY.undo} />
         </b>
         <span>Dismissed</span>
-        <b>You said it is not an escape. It is not counted and not offered again. It is final too</b>
+        <b>You said it is not an escape. It is not counted and not offered again. Final; cannot be undone</b>
         <span>A rate</span>
         <b>
-          None in v1: the log counts. A rate comes with the report <Planned why={WHY.report} /> , from{" "}
+          Not shown yet: the log counts. A rate comes with the report <Planned why={WHY.report} /> , from{" "}
           {log.min_merges} merges, and counts confirmed escapes only; possible ones stay apart
         </b>
         <span>What it feeds</span>
@@ -313,7 +311,7 @@ export function LiveEscapeLog({
                 <div className="cx-cwbn">
                   <Ic n="info" sm />
                   <span>
-                    Fewer than {count(log.min_merges)} merges in the last {log.window_days} days ({count(log.merges)}). The log counts what is there; a rate would mostly say luck, and none is shown in v1 anyway <Planned why={WHY.report} />.
+                    Fewer than {count(log.min_merges)} merges in the last {log.window_days} days ({count(log.merges)}). The log counts what is there; a rate would mostly say luck, and none is shown yet anyway <Planned why={WHY.report} />.
                   </span>
                 </div>
               ) : null}

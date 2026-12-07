@@ -25,7 +25,7 @@ import { ClassesReadOnly } from "./ClassesReadOnly";
 import { Chip } from "./parts";
 
 const INTRO =
-  "Path classes sort files by sensitivity and list the engines allowed for each. They are blocking rules: Crew applies them before it scores any engine, and every routing decision is in the ledger. A task that touches two classes can use the engines both classes allow. They are stored in .orbyn/crew.json in this repo, and that file is the authority. Orbyn reads it and does not write it: a change is made in the file’s editor and is a normal reviewed change to the repo, with no separate owner role. Agents can never edit the file (it is on the always-denied list).";
+  "Blocking rules in .orbyn/crew.json filter allowed engines by path before scoring. Edit and review changes in the repo; agents can never edit it.";
 
 /** The most paths one test takes (the service refuses more). */
 export const TEST_PATHS = 10;
@@ -45,8 +45,8 @@ const usePinWrites = create<{ writes: Record<string, PinWrite>; put(scope: strin
 }));
 
 const blockedNote = (view: CrewClassesView) => view.notes.find((note) => note.startsWith(BLOCKED_PREFIX));
-const BLOCKED_TAIL = "Every engine is blocked until a person confirms or resets the remembered default branch.";
-const PERSON_ONLY = "Only a person on this computer can confirm or forget the remembered default branch.";
+const BLOCKED_TAIL = "Every engine is blocked until you confirm or reset the remembered default branch.";
+const PERSON_ONLY = "Only you on this computer can confirm or forget the remembered default branch.";
 
 async function readClasses(project: string, signal?: AbortSignal): Promise<PinSnapshot> {
   const classes = await crewApi.classes(project, signal);
@@ -119,7 +119,7 @@ function Detail({ rule, at, onClose, pinBlocked }: { rule: CrewClassRule; at: nu
           <div><dt>Allowed engines</dt><dd>{engines}</dd></div>
           <div><dt>Reason</dt><dd>{rule.reason}</dd></div>
         </dl>
-        <p className="ap-muted">Orbyn reads this file and does not write it. To change the class, open the file in the editor: the change is a normal reviewed change to the repo, and Orbyn reads it again when it is saved.</p>
+        <p className="ap-muted">Edit this class in .orbyn/crew.json; Orbyn reloads it on save.</p>
       </div>
       <footer className="ap-drawer-foot"><Button small tone="quiet" onClick={onClose}>Close</Button></footer>
     </aside>
@@ -137,7 +137,7 @@ function Problems({ problems, onCheck }: { problems: string[]; onCheck(): void }
         <div className="ap-destroy-row ap-head" role="row"><span role="columnheader">What is wrong</span></div>
         {problems.map((problem, at) => <div key={`${at}-${problem}`} className="ap-class-problem" role="row"><span role="cell">{problem}</span></div>)}
       </div>
-      <p className="ap-muted">Orbyn reads the file and does not write it. Fix the rules in the editor, then Check again; nothing is changed until the file is valid, and a mistake is shown, not turned silently into a rule.</p>
+      <p className="ap-muted">Fix the rules in your editor, then Check again. Mistakes are shown, never applied.</p>
     </>
   );
 }

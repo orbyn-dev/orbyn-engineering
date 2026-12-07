@@ -63,11 +63,11 @@ export function ProductionTargets() {
       </header>
       <section className="ap-box">
         <h3>On in every mode</h3>
-        <p>A destructive command against a production-linked target needs two keys from models under Full: the lead’s and one from a different vendor. Under On and Off it is held for you. You can approve a command yourself, once, as one deliberate action that names the exact command and the target; that makes you the final authority, not a second key, and it is logged. This is a hard rule, checked by Orbyn’s code before any model sees the request. Read-only: it can’t be switched off here, and nothing the lead decides can either.</p>
+        <p>Under Full, destructive commands on production-linked targets need two model keys (lead plus another vendor). Under On and Off they wait for you. Approving once makes you final authority and is logged. Hard rule, read-only here.</p>
       </section>
       <section className="ap-box">
         <h3>What is production-linked · this device’s lists</h3>
-        <p>Remote targets are guarded unless listed as safe. A remote database, a cloud account or project, a Kubernetes context, a Terraform workspace or a bucket is guarded, and an unknown remote is guarded. Local targets are not. Orbyn checks the command line: environment prefixes such as PGHOST and DATABASE_URL, the --profile, --context and --project flags, URLs and git remotes. It doesn’t read environment files or config files.</p>
+        <p>Remote targets (databases, cloud accounts, Kubernetes contexts, Terraform workspaces, buckets, unknown remotes) are guarded unless marked safe; local targets aren’t. Orbyn checks command-line prefixes, flags (--profile, --context, --project), URLs, and git remotes — not env or config files.</p>
       </section>
       <Targets title="Always guarded" list="prod" items={items.filter((item) => item.list === "prod")} />
       <Targets title="Exempt (safe)" list="safe" items={items.filter((item) => item.list === "safe")} />

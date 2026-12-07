@@ -26,7 +26,7 @@ it("lists one row per host with its chip and its line, as the frame does", async
   render(<EngineHostGroup />);
   const table = await screen.findByRole("table", { name: "Engine host" });
   expect(within(table).getAllByRole("row").filter((row) => row.querySelector(".name"))).toHaveLength(8);
-  expect(screen.getByText("One helper program runs each engine family. Orbyn starts it, stops it when it is idle and restarts it if it crashes.")).toBeVisible();
+  expect(screen.getByText("Runs each engine family; starts on demand and restarts on crash.")).toBeVisible();
   expect(within(rowOf("Claude Code · Personal")).getByText("Running")).toBeVisible();
   expect(within(rowOf("Claude Code · Personal")).getByText("Host 0.1.0 · protocol 1 · since 09:12")).toBeVisible();
   expect(within(rowOf("Codex")).getByText("Restart 3 of 5 · next try in 4 s")).toBeVisible();

@@ -25,7 +25,7 @@ import { DeviceNotifications } from "./notify/DeviceNotifications";
 let mock: MockApi;
 
 const DENIED =
-  "Your computer is blocking notifications from Orbyn. Allow them in System Settings › Notifications (on Windows: Settings › System › Notifications), then come back. Until then Crew items show in Needs you and on the board.";
+  "Notifications are blocked by your computer. Allow them in System Settings › Notifications (Windows: Settings › System › Notifications). Needs you and the board still update.";
 const RANGE = {
   turns: "Use 1 to 1000 turns",
   minutes: "Use 1 to 1440 minutes",

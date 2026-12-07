@@ -39,7 +39,7 @@ export function BaseDirectoryDialog({ onChoose, onClose }: { onChoose(path: stri
         </>
       }
     >
-      <p>New projects are created in this folder. Open a folder to look inside it, then use the folder that is shown.</p>
+      <p>New projects are created in the shown folder.</p>
       <div className="folder-bar">
         <IconButton label="Up one level" disabled={!listing.data?.parent} onClick={() => setPath(listing.data?.parent ?? null)}>
           <ArrowUp size={16} aria-hidden />

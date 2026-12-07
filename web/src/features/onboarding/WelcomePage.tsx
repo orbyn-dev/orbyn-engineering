@@ -10,7 +10,7 @@ import { NotVerifiedLabel, useNotVerified } from "../../product/engines/notVerif
 import { UnmanagedLabel } from "../../product/engines/UnmanagedLabel";
 import { ProjectBadge } from "../../product/ui/badges";
 import { Button } from "../../ui/controls";
-import { AppDataNoticeButton, AppDataNoticePanel } from "../../product/dataNotice/AppDataNotice";
+import { AppDataNoticePanel } from "../../product/dataNotice/AppDataNotice";
 import { useTrackers, WelcomeTrackers } from "../issues";
 import { SkillsNotice } from "./SkillsNotice";
 import { useDefaultEngine } from "./useDefaultEngine";
@@ -97,11 +97,19 @@ export function WelcomePage() {
       <header>
         <h1 tabIndex={-1} data-page-title>Welcome to Orbyn Engineering</h1>
         <p>Open a project{trackers.rows !== null ? ", connect a tracker" : ""} and pick the engine your threads start with.</p>
+        <div style={{ marginTop: 10 }}>
+          <button
+            type="button"
+            className="btn btn-small"
+            aria-expanded={notice}
+            aria-label={notice ? "Hide the app data notice" : "Read the app data notice"}
+            onClick={() => setNotice(!notice)}
+          >
+            {notice ? "Hide" : "Read the app data notice"}
+          </button>
+        </div>
       </header>
       <SkillsNotice />
-      <div className="welcome-quiet">
-        <AppDataNoticeButton open={notice} onToggle={() => setNotice(!notice)} label="Read the app data notice" />
-      </div>
       {notice ? <AppDataNoticePanel /> : null}
       {noEngineReady(engines) ? (
         <div className="welcome-banner" role="status">

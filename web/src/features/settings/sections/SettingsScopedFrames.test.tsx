@@ -176,3 +176,17 @@ it("s-x-projects-general: a project's Default model, Effort and options and Fall
   // The design has no Workspace row, and neither does the app.
   expect(screen.queryByText("Workspace")).toBeNull();
 });
+
+it("s-projects-all: All projects renders a clickable list of workspace projects and one inheritance icon per model row", async () => {
+  const user = userEvent.setup();
+  render(<SettingsScopeProvider section="projects"><ProjectsSection /></SettingsScopeProvider>);
+  const projectsGroup = await screen.findByRole("heading", { level: 2, name: "Projects" });
+  expect(projectsGroup).toBeVisible();
+  const manageButtons = await screen.findAllByRole("button", { name: /^Manage / });
+  const defaultModelRow = screen.getByText("Default model").closest(".setting-line") as HTMLElement;
+  expect(defaultModelRow.querySelectorAll(".setting-inheritance-actions .icon-btn")).toHaveLength(1);
+  const effortRow = screen.getByText("Effort and options").closest(".setting-line") as HTMLElement;
+  expect(effortRow.querySelectorAll(".setting-inheritance-actions .icon-btn")).toHaveLength(1);
+  await user.click(manageButtons[0]!);
+  expect(await screen.findByText("Project icon")).toBeVisible();
+});

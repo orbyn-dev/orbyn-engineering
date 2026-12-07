@@ -143,7 +143,7 @@ describe("the narrow log (Crew Designs v79 escape-narrow-window and escape-narro
     expect(await screen.findByText("Escapes")).toBeInTheDocument();
     expect(screen.getByText("Rate")).toBeInTheDocument();
     expect(screen.getByText("Not measured")).toBeInTheDocument();
-    expect(screen.getByText(/None in v1/)).toBeInTheDocument();
+    expect(screen.getByText(/Not shown yet/)).toBeInTheDocument();
     expect(screen.getByText(/2 possible · 1 dismissed, apart/)).toBeInTheDocument();
     expect(screen.getByText(/Of 38 merges · last 60 days/)).toBeInTheDocument();
     expect(screen.getByText("orbyn-engineering")).toBeInTheDocument();

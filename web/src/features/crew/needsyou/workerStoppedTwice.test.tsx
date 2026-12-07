@@ -24,7 +24,7 @@ beforeEach(() => {
 const posts = () => vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === "POST");
 const TITLE = "Stopped: its worker stopped twice";
 const LINE = "The worker’s engine stopped with an error. It had already resumed once, so it did not resume again.";
-const NOTE = "A task that resumed after a restart is not listed: it is running again. Its card on the Board says so.";
+const NOTE = "Resumed tasks are running again; see Board.";
 const HINT = "Dismiss hides this stop on this device.";
 const KEY = "orbyn.needsyou.dismissedStops";
 

@@ -35,7 +35,7 @@ export const HARD_DENIED: [id: string, text: string][] = [
 ];
 
 export const HARD_FOOT =
-  "Checked by Orbyn’s code before any model sees the request, so an instruction hidden in a page or a file does not change them. Read-only: a person can’t switch one off here, and nothing the lead decides can either. Always allowed: reads and writes inside a worker’s leased paths, and running the brief’s checks.";
+  "Checked in code before models run. Read-only: neither you nor the lead can disable these. Worker leases and brief checks stay allowed.";
 
 export const RESULT: Record<ResultKind, { label: string; tone: "ok" | "no" | "am" | "dim" }> = {
   allowed: { label: "Allowed", tone: "ok" },

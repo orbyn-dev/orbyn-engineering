@@ -95,13 +95,16 @@ function ModelDefaults({ query, disabled }: { query: ProjectScopesQuery; disable
       const group = data.catalog.groups.find((entry) => entry.members.some((member) => member.project_id === id));
       if (group) scope?.select({ kind: "checkout", group_key: group.key, project_id: id });
     }} />;
+  const hasOwnOverride = (row: NonNullable<(typeof rows)[number]>) =>
+    row.mixed || row.overrides.length > 0 || row.members.some((member) => member.view.source === "project");
+  const primaryModelInheritance = !hasOwnOverride(modelRow) && hasOwnOverride(engineRow) ? engineRow : modelRow;
+  const primaryTuningInheritance = !hasOwnOverride(effortRow) && hasOwnOverride(optionsRow) ? optionsRow : effortRow;
   const overrides = [...new Set(rows.flatMap((row) => row?.overrides.map((entry) => entry.project_id) ?? []))];
   const hasOverride = rows.some((row) => row?.members.some((member) => member.view.source === "project"));
   return <SettingGroup>
     <SettingRow title="Default model" description={all ? "Default model for new threads. Projects can override it." : "Overrides General"} actions={
       <div className="setting-inheritance-actions">
-        {inheritance(engineRow, "Default provider")}
-        {inheritance(modelRow, "Default model")}
+        {inheritance(primaryModelInheritance, "Default model")}
         {!all && hasOverride ? <Button small tone="quiet" disabled={blocked} onClick={() => { void commit("inherit"); }}>Inherit</Button> : null}
         {all && overrides.length > 0 ? <Button small tone="quiet" disabled={blocked}
           onClick={() => { void commit({ reset: overrides }); }}>Reset all</Button> : null}
@@ -122,7 +125,7 @@ function ModelDefaults({ query, disabled }: { query: ProjectScopesQuery; disable
     </SettingRow>
     {unmanagedSentence ? <p className="setting-line-desc">{unmanagedSentence}</p> : null}
     <ModelTuning engine={representative?.id ?? null} selected={selected} mixed={tuningMixed} disabled={blocked}
-      inheritance={<>{inheritance(effortRow, "Default effort")}{inheritance(optionsRow, "Default model options")}</>}
+      inheritance={inheritance(primaryTuningInheritance, "Effort and options")}
       onChange={(next) => { void commit(next); }} />
     {error || result.error ? <div className="field-error" role="alert">
       {error ?? result.error?.message}

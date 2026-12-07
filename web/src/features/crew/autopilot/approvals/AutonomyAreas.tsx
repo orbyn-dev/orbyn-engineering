@@ -130,7 +130,7 @@ function AreaPanel({ row, restored, promoted, t, open }: Panels) {
           <li>No revert for {Math.min(recovery.clean_days, recovery.days_needed)} of the {recovery.days_needed} days.</li>
           <li>{plural(recovery.merges, "merge")} since then, none reverted ({recovery.merges_needed} needed).</li>
         </ul>
-        <p className="ap-muted">Both counts are met, but the restore is checked at a merge, not on a clock. {row.area} stays on {modeName(row.now)} until the next merge in it, and a High risk diff there still waits for you at the merge gate until then.</p>
+        <p className="ap-muted">Counts are met, but restore checks happen on merge. {row.area} stays on {modeName(row.now)} and High-risk diffs still wait for you until the next merge.</p>
         <div className="ar-acts"><OverrideButton onOpen={(anchor) => open(row, anchor)} /></div>
       </Panel>
     );
@@ -185,7 +185,7 @@ function AreasView({ project, areas, t, reload }: { project: { id: string; name:
         <Chip tone="plain">Preview</Chip>
       </header>
       <p className="ap-lead">
-        Your Autopilot mode is the ceiling: no area goes higher. An area is the first two folders of a path, such as web/app. Under a Full ceiling, each area starts on On and earns Full after {t.promote_merges || 10} consecutive clean merges in {t.promote_window_days || 30} days. Any revert, confirmed escape, or requested change drops it to On and says why; it returns when its record recovers. {t.proposed ? "These thresholds are Proposed." : ""}
+        Autopilot mode is the ceiling for each area (e.g. web/app). Under Full, areas start on On and earn Full after {t.promote_merges || 10} clean merges in {t.promote_window_days || 30} days. Reverts, escapes, or requested changes drop it to On.{t.proposed ? " Thresholds are Proposed." : ""}
       </p>
       <div className="ar-chips">
         {project.several ? (

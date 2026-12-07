@@ -47,7 +47,7 @@ it("t-skills: the library lists every skill as a card with its description, Buil
   const cards = screen.getAllByRole("button", { name: CARD });
   expect(cards.map(cardName)).toEqual(["orbyn-workflow", "architect", "tdd", "social-content"]);
   expect(cards[0]).toHaveTextContent("Route engineering work through investigation, design, implementation and verification.");
-  expect(within(cards[0]!).getByText("Built in")).toBeVisible();
+  expect(within(cards[0]!).queryByText("Built in")).toBeNull();
   expect(within(cards[0]!).getByText("Workflow and planning")).toBeVisible();
   // A category filter narrows the grid.
   await userEvent.click(screen.getByRole("button", { name: "Engineering practice" }));

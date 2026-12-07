@@ -23,8 +23,8 @@ const TRACK_DESC: Record<UpdateTrackValue, string> = {
 };
 
 const CONFIRM_COPY: Record<Exclude<UpdateTrackValue, "stable">, string> = {
-  beta: "Beta builds include upcoming changes before they reach Stable. Your threads and settings stay. You can switch back to Stable, and Orbyn will install it on the next check.",
-  nightly: "Nightly builds are tested less and can break. Your threads and settings stay. You can switch back to Stable, and Orbyn will install it on the next check.",
+  beta: "Early previews before Stable; threads and settings stay. Switch back anytime for the next check.",
+  nightly: "Less tested and may break; threads and settings stay. Switch back anytime for the next check.",
 };
 
 /**
@@ -163,7 +163,7 @@ export function UpdateTrack({
             </Button>
           }
         >
-          You are on {TRACK_LABEL[selectedTrack]}. {selectedTrack === "nightly" ? "Orbyn checks for the next build every day." : "Orbyn checks for Beta builds automatically."}
+          On {TRACK_LABEL[selectedTrack]}. {selectedTrack === "nightly" ? "Checks daily." : "Checks automatically."}
         </SettingsBanner>
       ) : runningTrack !== "stable" ? (
         <SettingsBanner

@@ -70,8 +70,8 @@ function AtLeast() {
 /** What the shifted card says of the two engines, from the current read alone. */
 function ShiftedWhy() {
   const sample = sampleOf(useContext(ReadContext));
-  const neutral = "The Router does not read escape counts in v1, so they did not decide, and you can pin either engine.";
-  if (sample === "equal") return <>Both engines suit the task equally. The Router does not read escape counts in v1, so they did not decide between them, and you can pin either engine.</>;
+  const neutral = "The Router does not read escape counts yet, so they did not decide, and you can pin either engine.";
+  if (sample === "equal") return <>Both engines suit the task equally. The Router does not read escape counts yet, so they did not decide between them, and you can pin either engine.</>;
   if (sample === "low") return <>The engines are not shown as equal here: both need <AtLeast /> in this area, and they don’t. {neutral}</>;
   return <>{neutral}</>;
 }
@@ -142,7 +142,7 @@ export function LiveRouteCounts({ variant }: { variant: Variant }) {
               <h6>{"Chosen: codex · GPT-5.5 · Medium "}<span className="cx-cwpv">Preview</span></h6>
               <p style={{ color: "var(--color-textSoft)" }}>
                 {variant === "counts"
-                  ? "It is signed in, the rules allow it, and it can be steered live. It passed this kind of task before in this repo (Sample data: 9 of 11 passed · last 30 days). Escape counts did not decide this: the Router does not read them in v1."
+                  ? "Signed in, allowed by rules, and live-steerable. Passed similar tasks before (Sample data: 9 of 11 passed · last 30 days). Escape counts aren’t read by the Router yet."
                   : <ShiftedWhy />}
               </p>
             </div>
@@ -176,8 +176,8 @@ export function LiveRouteCounts({ variant }: { variant: Variant }) {
               <h6>{variant === "counts" ? "How the router uses them" : "What this changes"}</h6>
               <p>
                 {variant === "counts"
-                  ? <>In v1 escape counts decide nothing: confirmed escapes do not feed the Router. A tie-break between engines that suit a task equally (both with <AtLeast /> in the area, one rate at least double the other) is Proposed and Planned.</>
-                  : "In v1 it decides nothing: confirmed escapes do not feed the Router. A tie-break between equal engines is Planned. It won’t block claude, doesn’t change the risk tier, and you can pin either engine."}{" "}
+                  ? <>Escape counts do not feed the Router yet. A tie-break between equal engines (both with <AtLeast /> in the area, one rate at least double) is Proposed and Planned.</>
+                  : "Confirmed escapes do not feed the Router yet. A tie-break between equal engines is Planned. It won’t block claude, doesn’t change the risk tier, and you can pin either engine."}{" "}
                 <Planned why={WHY.router} />
               </p>
             </div>
@@ -190,7 +190,7 @@ export function LiveRouteCounts({ variant }: { variant: Variant }) {
         </div>
         <div style={{ padding: "0 20px 14px" }}>
           <p style={{ margin: "0", color: "var(--color-muted)", fontSize: "12px", lineHeight: 1.5 }}>
-            Rules run before any engine is scored. The Router does not read escape counts in v1, so they decide nothing yet; the decision is in the ledger.
+            Rules run before any engine is scored. The Router does not read escape counts yet, so they decide nothing; the decision is in the ledger.
           </p>
           <p style={{ margin: "2px 0 0", display: "flex", gap: "6px", alignItems: "flex-start", color: "var(--color-muted)", fontSize: "12px", lineHeight: 1.45 }}>
             <Ic n="info" sm />

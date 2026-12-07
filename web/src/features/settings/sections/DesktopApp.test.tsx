@@ -61,7 +61,7 @@ describe("DesktopApp", () => {
     render(<DesktopApp />);
     expect(await screen.findByText("Installed at /h/.local/bin/orbyn.")).toBeInTheDocument();
     expect(
-      screen.getByText("/h/.local/bin isn't on your PATH yet, so a new terminal won't find orbyn. Add it to PATH, then open a new terminal."),
+      screen.getByText("/h/.local/bin isn't on PATH. Add it and open a new terminal."),
     ).toBeInTheDocument();
   });
 

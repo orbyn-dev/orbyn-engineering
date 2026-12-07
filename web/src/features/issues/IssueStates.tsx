@@ -140,7 +140,7 @@ export function NotConnected({ rows }: { rows: TrackerRow[] }) {
   return (
     <div className="iss-connect">
       <h2>Connect a tracker</h2>
-      <p>Orbyn needs one tracker to list issues. Pick the one this project uses. Nothing is posted or changed without you.</p>
+      <p>Orbyn needs one tracker to list issues. Nothing changes without you.</p>
       <ul>
         {known.map((row) => (
           <li key={row.tracker}>

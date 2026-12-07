@@ -31,18 +31,18 @@ describe("Settings › Secrets", () => {
     expect(screen.queryByRole("switch", { name: "What agents read" })).toBeNull();
     expect(screen.getByText("What agents read")).toBeVisible();
     expect(screen.getAllByRole("button", { name: "Manage" })).toHaveLength(1);
-    expect(screen.getByText(/On by default. Switched off per project. Text you send and attached text files/)).toBeVisible();
+    expect(screen.getByText(/On by default per project\. Masks sent text and text attachments/)).toBeVisible();
     expect(screen.getByText("Crew ledger and Crew objects")).toBeVisible();
-    expect(screen.getByText(/Crew blocks every recognised format/)).toBeVisible();
+    expect(screen.getByText(/Blocks every recognised format/)).toBeVisible();
     expect(screen.queryByText(/Reveal/)).toBeNull();
     expect(screen.queryByText(/apply to new output/)).toBeNull();
-    expect(screen.getByText(/They apply to the Crew ledger when you read it, old rows included, and to what agents read and to terminal blocks/)).toBeVisible();
+    expect(screen.getByText(/Applies to Crew ledger reads \(including old rows\), agent inputs, and terminal blocks/)).toBeVisible();
     expect(screen.getByText("On, locked")).toBeVisible();
     expect(screen.queryByRole("switch", { name: /Crew ledger/ })).toBeNull();
     expect(screen.getByText("None. Redaction is on in every project.")).toBeVisible();
     // Terminal blocks are masked by the service (store.rs `a_secret_printed_across_two_reads_is_never_stored_or_answered`): nothing says "not applied yet".
     expect(screen.queryByText(/not applied yet/i)).toBeNull();
-    expect(screen.getByText(/Terminal blocks are masked as well/)).toBeVisible();
+    expect(screen.getByText(/Hides secret-like values in the Crew ledger, Crew objects, terminal blocks/)).toBeVisible();
     expect(screen.getByText(/They apply to terminal blocks and to what agents read/)).toBeVisible();
     for (const format of view().formats) expect(row(format.label)).toBeChecked();
     expect(screen.getByText("Environment values named like a secret", { selector: ".setting-line-title" })).toBeVisible();
@@ -74,7 +74,7 @@ describe("Settings › Secrets", () => {
     await open();
     await user.click(row("Slack token"));
     const dialog = await screen.findByRole("dialog", { name: "Turn off Slack tokens?" });
-    expect(within(dialog).getByText(/Values that look like Slack tokens will be shown in terminal blocks and may be included in what agents read/)).toBeVisible();
+    expect(within(dialog).getByText(/Slack tokens will appear in terminal blocks and agent inputs/)).toBeVisible();
     expect(within(dialog).getByText(/Values already hidden stay hidden/)).toBeVisible();
     expect(within(dialog).getByRole("button", { name: "Cancel" })).toHaveFocus();
     await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
@@ -97,7 +97,7 @@ describe("Settings › Secrets", () => {
     await open();
     await user.click(row("Environment values named like a secret"));
     const dialog = await screen.findByRole("dialog", { name: "Turn off Environment values named like a secret?" });
-    expect(within(dialog).getByText(/Environment values named like a secret will be shown/)).toBeVisible();
+    expect(within(dialog).getByText(/Environment values named like a secret will appear/)).toBeVisible();
   });
 
   it("redact-manage-projects, redact-off-project: lists projects with their state, warns before turning one off and turns it back on plainly", async () => {
@@ -163,8 +163,8 @@ describe("Settings › Secrets › patterns", () => {
   it("starts empty with Add pattern disabled until the pattern matches the sample", async () => {
     const user = userEvent.setup();
     const dialog = await openDialog(user);
-    expect(within(dialog).getByText(/Orbyn tests a new pattern on a sample of ordinary text/)).toBeVisible();
-    expect(within(dialog).getByText(/Describe the shape of the value rather than pasting the value/)).toBeVisible();
+    expect(within(dialog).getByText(/Patterns are tested on sample text first/)).toBeVisible();
+    expect(within(dialog).getByText(/Describe the shape rather than pasting a real secret/)).toBeVisible();
     expect(within(dialog).getByText("Nothing to test yet")).toBeVisible();
     expect(within(dialog).getByRole("button", { name: "Add pattern" })).toBeDisabled();
     expect(within(dialog).getByRole("radio", { name: "Regular expression" })).toBeChecked();
@@ -222,7 +222,7 @@ describe("Settings › Secrets › patterns", () => {
     const dialog = await openDialog(user);
     await user.click(within(dialog).getByRole("radio", { name: "Text" }));
     await user.click(within(dialog).getByRole("radio", { name: "Environment values" }));
-    expect(within(dialog).getByText(/\* stands for any run of characters that are not spaces/)).toBeVisible();
+    expect(within(dialog).getByText(/\* matches non-space runs/)).toBeVisible();
     await fill(user, dialog, "Internal host", "*.corp.example.com", "db1.corp.example.com");
     expect(await within(dialog).findByText("Matched 1 value")).toBeVisible();
     await user.click(within(dialog).getByRole("button", { name: "Add pattern" }));

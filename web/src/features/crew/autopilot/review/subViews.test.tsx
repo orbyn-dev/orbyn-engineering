@@ -120,7 +120,7 @@ describe("the Digest sub-view of the Review tab", () => {
     // What else the window held, one fact per line rather than a sentence the read does not state.
     expect(screen.getByText("Also today")).toBeVisible();
     expect(screen.getByText("auth/: full → on, lowered by the circuit breaker")).toBeVisible();
-    expect(screen.getByText("1 request that needed a person was denied")).toBeVisible();
+    expect(screen.getByText("1 request that needed you was denied")).toBeVisible();
   });
 
   it("says the waiting group's rows could not be listed when the queue read fails, and reads it again on Try again", async () => {

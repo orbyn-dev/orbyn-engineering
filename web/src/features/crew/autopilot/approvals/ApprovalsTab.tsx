@@ -193,7 +193,10 @@ export function ApprovalsTab() {
   };
   const mode = modes.data?.effective_default ?? "full";
   const guarded = rows.some((one) => one.hard === "guard" || one.hard === "guard_two_keys");
-  const line = (rows.some((one) => one.result === "held_you" || one.held) ? GUARD_LINE : MODE_LINE)[mode];
+  const hasHeld = rows.some((one) => one.result === "held_you" || one.held);
+  const line = (hasHeld ? GUARD_LINE : MODE_LINE)[mode];
+  // FirstRunBanner already announces the unconfirmed mode above the tabs; avoid repeating it here unless a guard hold needs explaining.
+  const showModeLine = modes.status !== "ready" || modes.data.confirmed || hasHeld;
   const long = state.next !== null || rows.length > PAGE;
 
   // The Routing view is offered once a routing decision is in the ledger.
@@ -215,14 +218,16 @@ export function ApprovalsTab() {
       ) : null}
       {view === "routing" ? <RoutingView read={routing} /> : null}
       {view === "routing" ? null : <>
-      <div className="ap-bar">
-        {waiting > 0 ? <Chip tone="am">Needs you · {waiting}</Chip> : null}
-        <Chip tone="plain">{line}</Chip>
-      </div>
+      {waiting > 0 || showModeLine ? (
+        <div className="ap-bar">
+          {waiting > 0 ? <Chip tone="am">Needs you · {waiting}</Chip> : null}
+          {showModeLine ? <Chip tone="plain">{line}</Chip> : null}
+        </div>
+      ) : null}
       {held.failure ? <ErrorState title="Can't read held commands" failure={held.failure} onRetry={() => void held.reload()} /> : null}
       {rows.length === 0 ? (
         <Empty title="No requests yet">
-          <p>When an agent asks to run a command, install something or reach the network, the request appears here with how it was decided, and who decided each part.</p>
+          <p>Approval requests and decisions appear here.</p>
         </Empty>
       ) : (
         <div className="ap-split">

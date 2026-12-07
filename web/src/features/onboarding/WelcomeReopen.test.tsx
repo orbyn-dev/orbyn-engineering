@@ -114,7 +114,7 @@ it("welcome-reopen: a failed scan on reopening says it could not look, not that 
   useUi.getState().setWelcomeStep(4);
   render(<WelcomeHost needsProject={false} />);
   expect(await screen.findByText(/couldn’t look for past sessions/)).toBeInTheDocument();
-  expect(screen.queryByText(/didn’t find past sessions/)).toBeNull();
+  expect(screen.queryByText(/No past agent sessions found/)).toBeNull();
   expect(screen.getByRole("button", { name: "Finish" })).toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Scan again" }));
   expect(await screen.findByRole("button", { name: "Import 1 session" })).toBeInTheDocument();
@@ -151,6 +151,6 @@ it("welcome-reopen: Back after a failed reopened scan, then Continue with a succ
   expect(await screen.findByText(/couldn’t look for past sessions/)).toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Back" }));
   await user.click(await screen.findByRole("button", { name: "Continue" }));
-  expect(await screen.findByText(/didn’t find past sessions/)).toBeInTheDocument();
+  expect(await screen.findByText(/No past agent sessions found/)).toBeInTheDocument();
   expect(screen.queryByText(/couldn’t look for past sessions/)).toBeNull();
 });

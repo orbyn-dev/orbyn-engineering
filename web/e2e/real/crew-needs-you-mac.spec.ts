@@ -62,8 +62,7 @@ const PAGE_READY = 30_000;
 const BUDGET_WORDS = "The task used up its budget, so the worker stopped.";
 const REPEATED_WORDS = "The same check kept failing, so the worker stopped.";
 const LEAD_STOPPED_WORDS = "The lead stopped this task.";
-const BOARD_EMPTY_NEEDS_YOU =
-  "Nothing waits for you. The Inbox, the Review queue and the sidebar say the same.";
+const BOARD_EMPTY_NEEDS_YOU = "Nothing waits for you.";
 const DISMISSED_STOPS_KEY = "orbyn.needsyou.dismissedStops";
 const GATE_WORDS = "A merge waits for your release.";
 

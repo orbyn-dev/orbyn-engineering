@@ -37,7 +37,7 @@ it("s-x-maint-otel: OpenTelemetry export names its three endpoints with Test, te
   render(<SettingsScopeProvider section="maintenance"><TelemetryGroup /></SettingsScopeProvider>);
   expect(await screen.findByRole("form", { name: "OpenTelemetry export" })).toBeVisible();
   expect(screen.getByText(/^Send traces, metrics, and logs to an OTLP HTTP receiver\./)).toBeVisible();
-  expect(screen.getByText(/Restart the server to apply\. Environment variables override these settings\.$/)).toBeVisible();
+  expect(screen.getByText(/Restart to apply; env vars override\.$/)).toBeVisible();
   for (const [name, signal] of [["Traces", "traces"], ["Metrics", "metrics"], ["Logs", "logs"]] as const) {
     expect(screen.getByRole("textbox", { name: `${name} endpoint` })).toHaveAttribute("placeholder", `http://localhost:4318/v1/${signal}`);
   }

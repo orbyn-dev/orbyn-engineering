@@ -156,7 +156,6 @@ describe("a repository with few or no merges", () => {
   it("shows no zeros as results when there are no merges", async () => {
     show({ initial: { project: "orbyn-engine" } });
     expect(await screen.findByText("No merges yet")).toBeInTheDocument();
-    expect(document.body.textContent).toContain("When Crew merges a change in orbyn-engine");
     expect(screen.queryByTestId("dashboard-tiles")).toBeNull();
     expect(screen.getByRole("link", { name: "Open the Review queue" })).toHaveAttribute("href", "#/crew/review");
     expect(document.body.textContent).not.toContain("not in the beta");

@@ -29,7 +29,7 @@ it("lists SDK missing and Expired with the one action each offers, and leaves No
   const user = userEvent.setup();
   render(<NeedsAttentionGroup engines={engines} onOpen={onOpen} />);
   const table = await screen.findByRole("table", { name: "Needs attention" });
-  expect(screen.getByText("Engines that can’t run yet, and why. Each row says one thing and offers the one action that can change it.")).toBeVisible();
+  expect(screen.getByText("Engines that can’t run yet and why.")).toBeVisible();
   const rowOf = (name: string) => within(within(table).getByText(name, { selector: ".name" }).closest("[role=row]") as HTMLElement);
   expect(rowOf("Claude Code").getByText("This build does not include the Claude Code SDK, so a run on Claude Code fails with that message. Choose Claude (CLI) in Claude path to run it.")).toBeVisible();
   expect(rowOf("Claude Code").getByText("SDK missing")).toBeVisible();

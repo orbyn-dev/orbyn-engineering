@@ -93,7 +93,7 @@ describe("Settings › Crew › Autopilot", () => {
       "Changing account, device or sign-in state",
       "Payments",
     ]);
-    expect(list).toHaveTextContent("Read-only: a person can’t switch one off here");
+    expect(list).toHaveTextContent("Read-only: neither you nor the lead can disable these");
     expect(within(list).queryByRole("switch")).toBeNull();
     expect(within(list).queryByRole("checkbox")).toBeNull();
   });
@@ -174,10 +174,22 @@ describe("Settings › Crew › Autopilot", () => {
     const user = userEvent.setup();
     render(<FirstRunBanner />);
     const banner = await screen.findByRole("region", { name: "Autopilot" });
-    expect(banner).toHaveTextContent("Autopilot is Full. The lead answers agents’ requests, verified work merges by itself, and you review what reached main in the Review tab.");
+    expect(banner).toHaveTextContent("Autopilot is Full. Lead answers requests; verified work merges automatically.");
     expect(within(banner).getByRole("button", { name: "Change" })).toBeVisible();
     await user.click(within(banner).getByRole("button", { name: "Keep Full" }));
     await waitFor(() => expect(screen.queryByRole("region", { name: "Autopilot" })).toBeNull());
+  });
+
+  it("omits the duplicate Autopilot Full chip in ApprovalsTab while FirstRunBanner is visible, and restores it once kept", async () => {
+    on("crew-first-run");
+    const user = userEvent.setup();
+    render(<CrewSurface tab="approvals" />);
+    const banner = await screen.findByRole("region", { name: "Autopilot" });
+    expect(banner).toHaveTextContent("Autopilot is Full.");
+    expect(screen.queryByText(/Autopilot Full · the lead decides/)).toBeNull();
+    expect(screen.queryByText("Preview")).toBeNull();
+    await user.click(within(banner).getByRole("button", { name: "Keep Full" }));
+    expect(await screen.findByText(/Autopilot Full · the lead decides/)).toBeVisible();
   });
 });
 

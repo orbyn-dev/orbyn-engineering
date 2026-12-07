@@ -103,6 +103,7 @@ export function MemoryView({
   const totalCount = data?.total_count ?? 0;
   const countLabel = totalCount === 1 ? "1 memory" : `${totalCount} memories`;
   const mcpRunning = data?.mcp_running ?? false;
+  const emptyList = Boolean(data && entries.length === 0 && totalCount === 0);
 
   const runPendingAction = async (entry: MemoryEntry, action: (item: MemoryEntry) => Promise<void>) => {
     if (busyId) return;
@@ -138,14 +139,16 @@ export function MemoryView({
             </h1>
             {data ? <span className="mem-count">{countLabel}</span> : null}
           </div>
-          <Button
-            tone="primary"
-            small
-            icon={<Plus size={15} aria-hidden />}
-            onClick={() => onOpenAdd(true)}
-          >
-            Add memory
-          </Button>
+          {emptyList ? null : (
+            <Button
+              tone="primary"
+              small
+              icon={<Plus size={15} aria-hidden />}
+              onClick={() => onOpenAdd(true)}
+            >
+              Add memory
+            </Button>
+          )}
         </header>
 
         <div className="mem-controls">
@@ -247,9 +250,6 @@ export function MemoryView({
               {entries.length === 0 ? (
                 totalCount === 0 ? (
                   <Empty title="No memories yet">
-                    <p className="mem-empty-copy">
-                      When you tell an agent to remember something, or approve a lesson it suggests, it shows here. Nothing is saved without you.
-                    </p>
                     <Button tone="primary" small onClick={() => onOpenAdd(true)}>
                       Add memory
                     </Button>

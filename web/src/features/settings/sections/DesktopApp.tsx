@@ -42,7 +42,7 @@ export function DesktopApp() {
           description={cli.installed ? `Installed at ${cli.path}.` : `Not installed. Installs orbyn into ${cli.path}.`}
           note={
             cli.installed && cli.on_path === false && cli.folder
-              ? `${cli.folder} isn't on your PATH yet, so a new terminal won't find orbyn. Add it to PATH, then open a new terminal.`
+              ? `${cli.folder} isn't on PATH. Add it and open a new terminal.`
               : undefined
           }
         >

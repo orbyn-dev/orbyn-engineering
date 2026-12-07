@@ -54,7 +54,7 @@ function Status({ engine, labelled, entry }: { engine: EngineStatus; labelled: b
   const startFailed = engine.start_issue?.kind === "failed" || entry?.labels.includes("start_failed");
   if (startFailed) return <span className="set-pill warn">Start failed</span>;
   if (engine.auth === "logged_out" || engine.start_issue?.kind === "signed_out" || entry?.labels.includes("signed_out")) {
-    return <><span className="set-pill dot">Signed out</span>{engine.sign_in_command ? <span className="mono t3">{engine.sign_in_command}</span> : null}</>;
+    return <span className="set-pill dot">Signed out</span>;
   }
   // Found but unable to start beats Ready and Update; its chip is not drawn a second time (see `Labels`).
   if (entry?.labels.includes("cant_start")) return <span className="set-pill warn">{LABEL_TEXT.cant_start}</span>;
@@ -125,6 +125,10 @@ export function ProviderTable({ engines, store, onOpen, onEdit, catalog = null }
     const isChosenPath = !variant || variant.path === claudePath;
     const instance = store.instances.find((candidate) => candidate.id === engine.id);
     const openable = hasProviderDetail(engine) && (entry?.openable ?? true);
+    const signedOutCommand = engine.installed
+      && (engine.auth === "logged_out" || engine.start_issue?.kind === "signed_out" || entry?.labels.includes("signed_out"))
+      ? engine.sign_in_command
+      : null;
     return (
       <div key={variant?.key ?? engine.id} role="row" className={openable ? "set-tr set-tr-open" : "set-tr"} onClick={openable ? () => onOpen(engine.id) : undefined}>
         <span role="cell"><span className="set-mark" style={engine.accent ? { background: engine.accent, color: "#fff" } : undefined}>{engine.name.charAt(0).toUpperCase()}</span></span>
@@ -133,6 +137,7 @@ export function ProviderTable({ engines, store, onOpen, onEdit, catalog = null }
             ? <button type="button" className="set-row-open name" aria-label={accessibleName} onClick={(event) => { event.stopPropagation(); onOpen(engine.id); }}>{title}<ChevronRight size={12} aria-hidden /></button>
             : <span className="name">{title}</span>}
           {note ? <span className="sub">{note}</span> : null}
+          {signedOutCommand ? <span className="sub mono">{signedOutCommand}</span> : null}
           {variant && !isChosenPath ? (
             <span className="sub"><button type="button" className="set-link" aria-label={`Choose in Claude path for ${accessibleName}`}
               onClick={(event) => { event.stopPropagation(); onOpen(engine.id); }}>Choose in Claude path</button></span>

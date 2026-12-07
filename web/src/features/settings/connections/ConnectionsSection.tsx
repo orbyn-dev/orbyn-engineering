@@ -1,10 +1,8 @@
-import { useState } from "react";
 import type { EngineStatus } from "../../../api/types";
 import type { AccountSyncView } from "../../../generated/AccountSyncView";
 import { checkConnectionNow, useConnection } from "../../../product/state/connection";
 import { useWorkspace } from "../../../product/state/workspace";
 import { Button } from "../../../ui/controls";
-import { Segmented } from "../../../ui/Segmented";
 import { useSignedInAccount } from "../../account";
 import { listLine, useEngineHosts, type HostRow } from "../../enginehost";
 import { SettingGroup, SettingRow } from "../rows/SettingRow";
@@ -176,7 +174,7 @@ export function ConnectionsView({
   onCheckConnection,
   onRetryService,
 }: ConnectionsViewProps) {
-  const [view, setView] = useState<ConnectionsTab>(initialView);
+  const view = initialView;
   const serviceStatus: ConnectionPillState = offline ? "disconnected" : serviceDown ? "unavailable" : "connected";
   const serviceDescription = offline
     ? "Offline — waiting for network connection."
@@ -224,16 +222,7 @@ export function ConnectionsView({
   return (
     <div className="conn-view">
       <div className="conn-bar" id="connections-view" tabIndex={-1}>
-        <p className="conn-lead">Read-only local connection status. Credentials, API keys, and tokens are never shown.</p>
-        <Segmented<ConnectionsTab>
-          label="Connections view"
-          value={view}
-          onChange={setView}
-          options={[
-            { value: "defs", label: "Definitions" },
-            { value: "compare", label: "Compare" },
-          ]}
-        />
+        <p className="conn-lead">Read-only local connection status. Credentials stay hidden.</p>
       </div>
 
       {view === "defs" ? (
@@ -277,7 +266,7 @@ export function ConnectionsView({
                   <div key={row.id} role="row" className="set-tr conn-row">
                     <span role="cell" className="conn-row-meta">
                       <span className="conn-row-title">{row.name}</span>
-                      <span className="conn-row-sub">{listLine(row)}</span>
+                      {row.state === "not_started" ? null : <span className="conn-row-sub">{listLine(row)}</span>}
                     </span>
                     <span role="cell">
                       <StatusPill status={hostConnectionStatus(row)} />

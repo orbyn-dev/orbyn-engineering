@@ -127,11 +127,11 @@ export function Box({
   );
 }
 
-export function EmptyState({ heading, text, action }: { heading: string; text: string; action?: ReactNode }) {
+export function EmptyState({ heading, text, action }: { heading: string; text?: string; action?: ReactNode }) {
   return (
     <div className="crew-state" role="status">
       <b>{heading}</b>
-      <p>{text}</p>
+      {text ? <p>{text}</p> : null}
       {action}
     </div>
   );

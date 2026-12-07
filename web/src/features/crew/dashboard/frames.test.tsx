@@ -9,7 +9,7 @@ const SHOWS: Record<string, string[]> = {
   "dash-metric": ["Reverted merges by week", "Rotate the signing key", "Reverted by you", "Reverted automatically · cause certain", "38 merges · 60 days", "All metrics", "Weeks with fewer than 10 merges are not turned into percentages."],
   "dash-breakdown": ["By engine", "claude · Sonnet 5.5", "76% merged without you · 16 of 21", "codex · GPT-5.5", "opencode · DeepSeek V4", "3 of 5 merged without you · too few for a rate", "claude’s own unit", "By area", "docs/guides", "93% merged without you · 13 of 14", "web/auth", "53% merged without you · 8 of 15", "Open Trust"],
   "dash-low-sample": ["This repo has 5 merges in the last 60 days. A rate shows from 10 merges, so each tile says what it rests on and Crew lists the merges themselves.", "5 merges · too few for a rate", "55 minmedian", "5 merges · a median needs", "The 5 merges", "Update the calendar feed token", "Add a seed script"],
-  "dash-empty": ["No merges yet", "When Crew merges a change in orbyn-engine, this page shows how often it needed you", "Open the Review queue"],
+  "dash-empty": ["No merges yet", "Open the Review queue"],
   "dash-many-repos": ["All projects", "orbyn-engineeringclaude, codex, opencode", "orbyn-planner", "nothing to measure yet", "orbyn-docs", "86%", "All projects, cost per engine", "claude 8.4M tokens · codex 4.3M tokens · opencode 2.3M tokens"],
   "dash-filters": ["Project", "orbyn-engineering", "38 merges", "orbyn-planner", "5 merges", "orbyn-engine", "0 merges", "orbyn-docs", "14 merges", "All projects", "30 days", "60 days", "90 days"],
   "dash-loading": ["Dashboard", "Autonomy", "Cycle time", "Cost", "Revert rate"],

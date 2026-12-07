@@ -78,7 +78,7 @@ it("offers Never as the only live idle-compaction choice and says why the other 
     expect(choice).toHaveAttribute("title", "Planned: compaction spends model usage you did not ask for at that moment");
     await user.click(choice);
   }
-  expect(screen.getByText(/compaction spends model usage you did not ask for at that moment/)).toBeVisible();
+  expect(screen.getByText(/idle compaction uses unrequested model tokens/)).toBeVisible();
   expect(sentEdits().filter((edit) => "idle_compaction" in edit)).toEqual([]);
 });
 

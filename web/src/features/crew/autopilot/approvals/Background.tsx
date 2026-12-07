@@ -216,7 +216,7 @@ export function BackgroundPageView({ view, onToggle, busy, repo, noRepo, notice,
               <p className="ap-bg-note">{watches.length} of 10 watches in this project.</p>
               <section className="ap-box" aria-label="A watch makes no model call">
                 <h4>A watch makes no model call</h4>
-                <p>A watch runs its command on a schedule and does nothing while the result stays the same. It acts once each time the result changes from passing to failing: it raises a row in Needs you, or starts its crew’s template. Three checks in a row that could not run raise one row, not one each.</p>
+                <p>Runs on schedule and acts once when status flips from passing to failing (Needs you row or crew start). Three consecutive errors raise one row.</p>
               </section>
               {notChecked ? (
                 <section className="ap-box" aria-label="The first check is a baseline">

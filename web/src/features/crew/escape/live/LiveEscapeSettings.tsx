@@ -43,10 +43,7 @@ function SettingsBody() {
           <span className="cx-cwpv">Preview</span>
         </h3>
         <p style={{ margin: "0", color: "var(--color-muted)", fontSize: "13px", lineHeight: 1.5 }}>
-          Every revert, and every bug found after a merge that you don’t revert, is a possible escape. You confirm it, and
-          from a confirmed escape you can ask Crew to propose a check: one new test file, never a policy file. The check is
-          a normal task: it goes through review and the merge queue like any change, and nothing reaches your repo before
-          it merges.
+          Reverts and post-merge bugs start as possible escapes. Confirming one lets Crew propose a single new test file (never policy), reviewed and merged like any normal task.
         </p>
         {read.status === "loading" ? <Loading label="Reading the escape constants" rows={3} /> : null}
         {read.status === "error" ? <ErrorState title="Can’t read the escape constants" failure={read.error} onRetry={() => void read.reload()} /> : null}
@@ -71,7 +68,7 @@ function Constants({ report_days, follow_up_days, min_merges, rate_multiple, sto
             </b>
             <small>
               On a confirmed escape you can ask Crew to propose a check. Nothing runs until you accept it, under every mode
-              including Full: that is fixed in v1. “Open it by itself” is Planned.
+              including Full. “Open it by itself” is Planned.
             </small>
           </div>
           <span className="cx-sv">Ask me each time · default</span>
@@ -102,9 +99,9 @@ function Constants({ report_days, follow_up_days, min_merges, rate_multiple, sto
             <b>
               Router tie-break <Planned why={WHY.router} style={{ marginLeft: "6px" }} />
             </b>
-            <small>In v1 escape counts decide nothing: confirmed escapes do not feed the Router. A tie-break is Planned.</small>
+            <small>Escape counts do not feed the Router yet. A tie-break is Planned.</small>
           </div>
-          <span className="cx-sv cx-ro">Not used in v1 · Proposed</span>
+          <span className="cx-sv cx-ro">Not used yet · Proposed</span>
         </div>
         <div className="cx-setrow">
           <div>
@@ -124,7 +121,7 @@ function Constants({ report_days, follow_up_days, min_merges, rate_multiple, sto
           <div>
             <b>Merges before a rate</b>
             <small>
-              A group needs this many merges before a rate is shown. No rate is shown in v1 <Planned why={WHY.report} style={{ marginLeft: "6px" }} />.
+              A group needs this many merges before a rate is shown. No rate is shown yet <Planned why={WHY.report} style={{ marginLeft: "6px" }} />.
             </small>
           </div>
           <span className="cx-sv cx-ro">{`${min_merges} merges${suffix(stored)}`}</span>
@@ -145,7 +142,7 @@ function Constants({ report_days, follow_up_days, min_merges, rate_multiple, sto
           <span>A possible escape</span>
           <b>A revert, at once; a later fix on a line the merge added; or a repository check that failed on this device after the merge. Crew finds it, you decide. Counted apart</b>
           <span>A confirmed escape</span>
-          <b>You confirmed it, or you marked the merge. Final: no undo in v1</b>
+          <b>You confirmed it, or you marked the merge. Final; cannot be undone</b>
           <span>Checks</span>
           <b>This device’s own repository checks; a forge’s CI status is Planned</b>
           <span>Cost</span>

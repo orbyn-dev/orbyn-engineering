@@ -75,7 +75,7 @@ export function ProfilesSettings() {
       <div className="prf-head">
         <div>
           <h2 className="prf-title">Execution profiles</h2>
-          <p className="field-hint">A profile is a named preset: the engine, the model tier, the permission mode and the Autopilot mode. Pick one for a thread or for a crew.{none ? "" : " It is copied when you apply it: changing or deleting it later changes nothing that already used it."}</p>
+          <p className="field-hint">A named preset of engine, model, access, and Autopilot mode; copied when applied.</p>
         </div>
         {none ? null : <Button small disabled={atLimit} title={atLimit ? `You have ${list.limit} saved profiles. Delete one to add another.` : undefined} onClick={() => setOpen({ kind: "new", seed: emptyDraft() })}>Add profile</Button>}
       </div>

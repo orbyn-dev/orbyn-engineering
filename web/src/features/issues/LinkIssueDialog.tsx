@@ -90,7 +90,7 @@ export function LinkIssueDialog({ thread, onClose }: { thread: Thread; onClose()
         footer={<><Button onClick={onClose}>Cancel</Button><Button tone="primary" data-dialog-focus onClick={() => { onClose(); navigate({ name: "settings", section: "source-control" }); }}>Open Settings</Button></>}>
         <div className="iss-dlg-empty">
           <h3>Connect a tracker</h3>
-          <p>Orbyn needs one tracker to find issues. GitHub uses your gh sign-in; Azure DevOps, Forgejo, GitLab and Linear use an API token.</p>
+          <p>Connect a tracker to search issues (GitHub via gh; others via API token).</p>
         </div>
       </Dialog>
     );

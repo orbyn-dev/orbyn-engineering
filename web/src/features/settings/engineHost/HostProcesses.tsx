@@ -74,7 +74,7 @@ function Row({ row, reload }: { row: HostRow; reload(): void }) {
       ) : null}
       {stopping ? (
         <ConfirmDialog title={`Stop the ${plain(row.name, 60)} engine host?`} confirmLabel="Stop" tone="danger" cancelFocus onClose={() => setStopping(false)} onConfirm={() => stop()}>
-          <p>It stops now. {threads > 0 ? `The ${threads === 1 ? "thread" : `${threads} threads`} running on it end${threads === 1 ? "s" : ""} with “${STOPPED_SENTENCE}” ` : "Threads running on it end with the host’s own sentence. "}It starts again with the next message.</p>
+          <p>It stops now. {threads > 0 ? `${threads === 1 ? "1 running thread ends" : `${threads} running threads end`} with “${STOPPED_SENTENCE}” ` : "Running threads end with the host’s message. "}Restarts on next message.</p>
         </ConfirmDialog>
       ) : null}
       {ask ? (

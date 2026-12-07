@@ -123,7 +123,7 @@ export function ChatSection() {
               {
                 key: "idle_compaction",
                 title: settingsLabel("chat-idle-compaction"),
-                description: "When an idle thread is compacted. The other two choices are Planned: compaction spends model usage you did not ask for at that moment.",
+                description: "Other choices are Planned because idle compaction uses unrequested model tokens.",
                 segmented: true,
                 // Never is the only live choice; a stored value of either planned choice reads as Never, because nothing compacts.
                 shown: () => "never",

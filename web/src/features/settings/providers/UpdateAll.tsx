@@ -104,7 +104,7 @@ export function UpdateAllView({ engines, onBack }: { engines: EngineStatus[]; on
             retry={failure === null && retrying.length === 0 ? () => retry(engine) : null} />
         ))}
       </div>
-      {finished || failure ? null : <p className="t3 set-foot">An update can’t be stopped once it starts: stopping an installer halfway could leave the engine half-written. You can close this page; it keeps going.</p>}
+      {finished || failure ? null : <p className="t3 set-foot">Updates can’t be cancelled mid-install. You can close this page while it runs.</p>}
     </>
   );
 }

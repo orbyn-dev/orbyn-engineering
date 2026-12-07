@@ -12,7 +12,6 @@ import { ReviewTab } from "../review/ReviewTab";
 import { ApprovalsTab } from "./ApprovalsTab";
 import { BackgroundTab } from "./Background";
 import { FirstRunBanner } from "./FirstRunBanner";
-import { Chip } from "./parts";
 import { useRunFocus } from "./runFocus";
 import { TrustTab } from "./Trust";
 import { useCrewPreview } from "./useCrew";
@@ -55,7 +54,6 @@ export function CrewSurface({ tab: opened, task }: { tab: CrewTab; task?: string
     <div className="ap-surface">
       <PageBar>
         <h1>Crew</h1>
-        <Chip tone="plain">Preview</Chip>
       </PageBar>
       <FirstRunBanner />
       <CrewTabs tabs={CREW_TABS} active={tab} onSelect={select} base={id} />

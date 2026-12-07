@@ -33,7 +33,7 @@ const project = {
   managed: false, scratch: false, created_at: "2026-11-01T00:00:00Z",
 } as Project;
 const RESUMED = "Resumed after a restart from its last verified round.";
-const RESUMED_INBOX_NOTE = "A task that resumed after a restart is not listed: it is running again. Its card on the Board says so.";
+const RESUMED_INBOX_NOTE = "Resumed tasks are running again; see Board.";
 const SHARED = stylesheet("src/features/crew/shared/design.css");
 
 /** The CSS with its comments stripped, so a rule match cannot land inside one. */
@@ -266,7 +266,7 @@ describe("lessons-list-narrow", () => {
     expect(screen.getByRole("button", { name: "Hidden (over 50) · 1" })).toBeVisible();
     expect(screen.getByRole("button", { name: "Add a lesson" })).toBeVisible();
     expect(screen.getByText("Lessons are data, not rules.")).toBeVisible();
-    expect(screen.getByText(/at most 5 of them as text added to its brief/)).toBeVisible();
+    expect(screen.getByText(/Workers receive up to 5 lessons as brief text/)).toBeVisible();
     expect(screen.getByText("Checks like repo_required failed on test files before: put the fixture under tests/ and import it by a relative path.")).toBeVisible();
     expect(screen.getByText("A route that reads a query parameter needs a test for a link that still points at its old path.")).toBeVisible();
     const rows = container.querySelectorAll(".cx-lsrow");

@@ -75,7 +75,7 @@ export function ApplyEnvSetDialog({ set, threadId, onApplied, onClose }: {
         </div>
         <div className="lib-apply-banner" role="note">
           <Info size={14} aria-hidden />
-          <span>Applies to a new terminal session for this thread until it closes. Values are not written to disk, and they are masked in output when they match exactly.</span>
+          <span>Applies to a new thread terminal until closed. Values stay off disk and are masked in output when matched.</span>
         </div>
         {missingKeys.length > 0 ? (
           <div className="lib-apply-banner warn" role="note" data-testid="apply-missing-keys">

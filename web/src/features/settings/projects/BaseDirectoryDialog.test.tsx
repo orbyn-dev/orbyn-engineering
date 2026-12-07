@@ -75,7 +75,7 @@ it("dialog-base-directory: draws the intro, Up one level, the editable path, the
   open({ "": github });
   const dialog = await screen.findByRole("dialog", { name: "Base directory" });
   expect(within(dialog).getByRole("heading", { name: "Base directory" })).toBeVisible();
-  expect(within(dialog).getByText("New projects are created in this folder. Open a folder to look inside it, then use the folder that is shown.")).toBeVisible();
+  expect(within(dialog).getByText("New projects are created in the shown folder.")).toBeVisible();
   expect(within(dialog).getByRole("button", { name: "Up one level" })).toBeEnabled();
   expect(within(dialog).getByRole("textbox", { name: "Folder path" })).toHaveValue("~/Documents/Github-frame-a");
   const rows = within(within(dialog).getByRole("list", { name: "Folders" })).getAllByRole("button");

@@ -13,7 +13,7 @@ import type { ShellStatus } from "../../src/generated/ShellStatus";
 
 const CADENCE_HINT = "Saver waits 3 times longer, Performance half as long, never under one minute.";
 const PAUSE_RULES =
-  "Background work waits while the screen is locked. Saver also waits on battery power or Low Power Mode. Running threads keep running. These rules are fixed by the profile, with no switches.";
+  "Pauses on screen lock, and on battery or Low Power Mode in Saver. Running threads continue.";
 
 type CapturedWrite = Record<string, { op: string; value?: unknown }>;
 

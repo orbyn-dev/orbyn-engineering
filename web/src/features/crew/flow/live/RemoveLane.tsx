@@ -84,7 +84,7 @@ function RemoveLane({ task, name, lane, onChanged }: { task: string; name: strin
   return <div className="fv-required-row" aria-busy={busy}>
     <div><b>{title(lane.lane)}{receipt ? " · Removed by person" : ""}</b><small>{receipt ? "Removed" : lane.locked ? "Locked" : "Required"} · {lane.source}</small>
       {receipt ? <p ref={receiptNode} tabIndex={-1}>Recorded reason: {receipt.reason}</p> : null}
-      {remote && !lane.locked && !receipt ? <p>Only a person on this computer can remove a required lane.</p> : null}
+      {remote && !lane.locked && !receipt ? <p>Only you on this computer can remove a required lane.</p> : null}
       {refreshFailed ? <p role="alert">Lane removed. Couldn’t refresh this task. <Button small onClick={() => void onChanged().then(() => { if (mine()) setRefreshFailed(false); }).catch(() => { if (mine()) setRefreshFailed(true); })}>Reload task</Button></p> : null}
     </div>
     {!receipt && !remote && !lane.locked && lane.can_remove ? <Button small tone="quiet" disabled={busy} onClick={() => { setReason(op?.reason ?? ""); setOpen(true); }}>{unknown ? "Check again" : busy ? "Removing…" : "Remove…"}</Button> : null}

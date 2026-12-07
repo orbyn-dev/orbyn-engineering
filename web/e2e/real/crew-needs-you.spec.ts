@@ -253,9 +253,7 @@ test("one dismissal clears every reader on one reload, and touches nothing behin
   // Board: the card leaves Needs you and sits on the Stopped rail with its own sentence; the task itself is untouched.
   await page.goto(`${service.page}#/crew/board`);
   await expect(
-    page.getByText(
-      "Nothing waits for you. The Inbox, the Review queue and the sidebar say the same.",
-    ),
+    page.getByText("Nothing waits for you.", { exact: true }),
   ).toBeVisible({ timeout: PAGE_READY });
   const stopped = page.getByRole("region", { name: /^Stopped · Cancelled, 1/ });
   await stopped.getByRole("button", { name: /Stopped · Cancelled/ }).click();

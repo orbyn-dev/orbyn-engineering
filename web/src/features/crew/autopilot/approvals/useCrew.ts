@@ -1,3 +1,5 @@
+import { useCallback, useEffect } from "react";
+import type { AutopilotModes } from "../../../../generated/AutopilotModes";
 import { useAsync } from "../../../../lib/useAsync";
 import { crewApi } from "./api";
 
@@ -18,6 +20,27 @@ export function useCrewPreview(): boolean {
   return read.status === "ready" && read.data.enabled;
 }
 
-export const useAutopilotModes = () => useAsync("crew-autopilot", (signal) => crewApi.modes(signal), { keep: true });
+const autopilotModeListeners = new Set<(modes: AutopilotModes) => void>();
+
+export const useAutopilotModes = () => {
+  const read = useAsync("crew-autopilot", (signal) => crewApi.modes(signal), { keep: true });
+  const rawSetData = read.setData;
+  useEffect(() => {
+    autopilotModeListeners.add(rawSetData);
+    return () => {
+      autopilotModeListeners.delete(rawSetData);
+    };
+  }, [rawSetData]);
+  const setData = useCallback(
+    (next: AutopilotModes) => {
+      rawSetData(next);
+      for (const listener of autopilotModeListeners) {
+        if (listener !== rawSetData) listener(next);
+      }
+    },
+    [rawSetData],
+  );
+  return { ...read, setData };
+};
 export const useAutopilotGuards = () => useAsync("crew-guards", (signal) => crewApi.guards(signal), { keep: true });
 export const useGuardTargets = () => useAsync("crew-guard-targets", (signal) => crewApi.guardTargets(signal));

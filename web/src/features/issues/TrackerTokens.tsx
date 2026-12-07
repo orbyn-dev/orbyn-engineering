@@ -94,7 +94,7 @@ function TokenDialog({ tracker, replacing, address: saved, scope: savedScope, bu
                 autoComplete="off" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" aria-describedby="trk-team-hint" disabled={busy} onKeyDown={enter}
                 onChange={(event) => setTeamOk(event.target.value.trim() === "" || TEAM_KEY.test(event.target.value.trim()))} />
             </label>
-            <p id="trk-team-hint" className="setting-line-desc">{teamOk ? "The key of the Linear team to read, for example ORB. Linear has no git remote to take it from." : "A team key is letters and digits only, like ORB."}</p>
+            <p id="trk-team-hint" className="setting-line-desc">{teamOk ? "Linear team key (e.g. ORB)." : "Letters and digits only (e.g. ORB)."}</p>
           </>
         ) : null}
         {error ? <p className="field-error" role="alert">{error}</p> : null}
@@ -173,7 +173,7 @@ function TrackerRowView({ row, replace, refresh }: { row: TrackerRow; replace(ne
       {step === "enter" ? <TokenDialog tracker={row.tracker} replacing={holds} address={row.host ?? null} scope={row.scope ?? null} busy={busy === "saving"} error={error} onCancel={close} onSave={save} /> : null}
       {step === "remove" ? (
         <ConfirmDialog title={`Remove ${name}’s token from the keychain?`} tone="danger" cancelFocus onClose={close} confirmLabel="Remove token" onConfirm={remove}>
-          <p>Orbyn deletes the token it saved. Issues from {name} stop showing until you add one again. Linked threads keep their links.</p>
+          <p>Orbyn deletes the token it saved. {name} issues stop showing; linked threads stay.</p>
         </ConfirmDialog>
       ) : null}
     </>
@@ -192,7 +192,7 @@ export function IssueTrackersSettings({ projectId = null }: { projectId?: string
     <section aria-labelledby="trk-head">
       {trackers.filter((row) => trackerStatus(row) === "attention").map((row) => <TrackerBanner key={row.tracker} row={row} refresh={refresh} />)}
       <div className="set-grp" id="trk-head">Issue trackers <span className="set-pill">Beta</span></div>
-      <p className="setting-line-desc">GitHub uses your gh sign-in. Tokens you add for other trackers are kept in your keychain and never shown again.</p>
+      <p className="setting-line-desc">GitHub uses gh; other tracker tokens are saved in your keychain and never shown again.</p>
       <div className="set-tbl trk-table" role="table" aria-label="Issue trackers">
         {trackers.map((row) => (
           <Fragment key={row.tracker}>

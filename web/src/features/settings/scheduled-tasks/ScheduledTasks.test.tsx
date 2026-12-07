@@ -227,7 +227,7 @@ it("s-tasks: shows the two task defaults on the settings page, with Run while cl
   installMockFetch();
   render(<ScheduledTasksSection />);
   expect(await screen.findByRole("switch", { name: "Skip a run when a limit is near" })).toBeVisible();
-  expect(screen.getByText("Waits until Codex’s limit window has room (90% used or more). Engines that report no window are never held. Applies to scheduled and follow-up runs.")).toBeVisible();
+  expect(screen.getByText("Waits when Codex’s usage window reaches 90%+. Applies to scheduled and follow-up runs.")).toBeVisible();
   expect(screen.getByRole("switch", { name: "Notify when a run finishes or fails" })).toBeChecked();
   expect(screen.queryByText(/while closed/i)).toBeNull();
 });

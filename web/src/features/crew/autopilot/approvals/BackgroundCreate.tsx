@@ -219,7 +219,7 @@ export function BackgroundCreate({ project, template: first, onClose, onCreated 
           <Entry
             id="bg-command"
             label="Command"
-            hint={`1 to ${LIMITS.command} characters. Runs in the project’s checkout root on this device with no model call and no network, and is cut off after 5 minutes (“could not run: timed out”). Exit 0 is passing, any other exit is failing. It goes through the same always-denied and blast-radius screen as a re-run check, and anything that looks like a key or token is hidden before it is saved.`}
+            hint={`1 to ${LIMITS.command} characters. Runs in the project root with no model or network (5 min timeout). Exit 0 passes; secrets are hidden before saving.`}
             error={commandError}
           >
             <input id="bg-command" className="ap-mono" value={command} onChange={(event) => { setCommand(event.target.value); clear("command"); }} />

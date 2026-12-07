@@ -5,7 +5,7 @@ import { api } from "../../api/client";
 import type { Project } from "../../api/types";
 import type { SkillPackStatus } from "../../generated/SkillPackStatus";
 import { useWorkspace } from "../../product/state/workspace";
-import { moment } from "../crew";
+import { moment, PROPOSED_GROUP_NOTE } from "../crew";
 import { SkillsPage } from "./SkillsPage";
 import { resetSkillsStore } from "./skillsStore";
 
@@ -133,9 +133,7 @@ it("draws a proposal waiting for the person as a Proposed card, and Review opens
   ).toBeInTheDocument();
   expect(within(card).getByText("Proposed")).toBeInTheDocument();
   expect(within(card).getByText("From 3 lessons · Personal")).toBeInTheDocument();
-  expect(
-    screen.getByText(/Crew proposed this from 3 or more active lessons on this device\. Nothing is added until you review and approve it;/),
-  ).toBeInTheDocument();
+  expect(screen.getByText(PROPOSED_GROUP_NOTE)).toBeInTheDocument();
   await user.click(within(card).getByRole("button", { name: "Review" }));
   expect(window.location.hash).toBe("#/settings/crew/lessons/proposal?repo=p-app&id=prop-redirect-checks");
 });
@@ -190,7 +188,7 @@ it("draws one skill added from lessons on its own page with approval time, sourc
   expect(screen.getByText("Check where a redirect or returnTo link goes before changing code that follows it.")).toBeInTheDocument();
   expect(screen.getByRole("heading", { name: "Where it came from" })).toBeInTheDocument();
   expect(screen.getByText(`Added by you · ${moment("2026-11-07T16:33:00Z")}`)).toBeInTheDocument();
-  expect(screen.getByText(/The lessons stay on the Lessons page, marked Added as skill\./)).toBeInTheDocument();
+  expect(screen.getByText(/Kept on the Lessons page as Added as skill/)).toBeInTheDocument();
 
   const sourceList = screen.getByRole("list", { name: "Source lessons" });
   expect(within(sourceList).getAllByRole("listitem")).toHaveLength(3);

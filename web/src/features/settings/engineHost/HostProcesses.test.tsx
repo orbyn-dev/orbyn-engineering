@@ -76,7 +76,7 @@ it("Stop asks first, says what it costs with Cancel focused, then writes once", 
   render(<Rows />);
   await user.click(await screen.findByRole("button", { name: "Stop Claude Code engine host" }));
   const dialog = await screen.findByRole("dialog", { name: "Stop the Claude Code engine host?" });
-  expect(within(dialog).getByText(/^It stops now\. The 2 threads running on it end with “The engine host stopped\. Your work in the project is kept; send your message again\.” It starts again with the next message\.$/)).toBeVisible();
+  expect(within(dialog).getByText(/^It stops now\. 2 running threads end with “The engine host stopped\. Your work in the project is kept; send your message again\.” Restarts on next message\.$/)).toBeVisible();
   expect(within(dialog).getByRole("button", { name: "Cancel" })).toHaveFocus();
   expect(mock.writes).toEqual([]);
   await user.dblClick(within(dialog).getByRole("button", { name: "Stop" }));

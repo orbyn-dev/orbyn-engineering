@@ -75,7 +75,7 @@ it("shows the connect page, and no list, when no tracker is connected", async ()
   render(<IssuesPage />);
   expect(await screen.findByRole("heading", { name: "Connect a tracker" })).toBeVisible();
   expect(screen.getAllByRole("button", { name: "Connect" })).toHaveLength(5);
-  expect(screen.getByText("Orbyn needs one tracker to list issues. Pick the one this project uses. Nothing is posted or changed without you.")).toBeVisible();
+  expect(screen.getByText("Orbyn needs one tracker to list issues. Nothing changes without you.")).toBeVisible();
   expect(rows()).toHaveLength(0);
 });
 
