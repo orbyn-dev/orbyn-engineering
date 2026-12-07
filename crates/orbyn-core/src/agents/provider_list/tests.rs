@@ -223,7 +223,7 @@ fn all_registered_engines_are_openable_including_named_instances() {
             status("kiro", "Kiro", "acp", false, None),
             status("fx", "fx", "acp", true, None),
             status("antigravity", "Antigravity", "acp", true, None),
-            status("grok", "Grok Build", "acp", true, None),
+            status("grok", "Grok", "acp", true, None),
             status("kimi", "Kimi Code", "acp", true, None),
             instance,
             other_instance,
@@ -272,11 +272,7 @@ fn a_program_that_is_another_cli_is_a_card_that_says_so() {
         "Found a program named grok at /usr/local/bin/grok, but it is not xAI’s Grok CLI. Orbyn does not use it."
     ));
     // A real Grok that was found wins.
-    let real = super::list(
-        &[status("grok", "Grok Build", "acp", true, None)],
-        &[],
-        &refused,
-    );
+    let real = super::list(&[status("grok", "Grok", "acp", true, None)], &[], &refused);
     assert_eq!(
         real.providers
             .iter()

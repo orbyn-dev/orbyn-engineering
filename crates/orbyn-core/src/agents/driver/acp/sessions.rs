@@ -39,10 +39,14 @@ pub(super) fn capabilities(init: &Value) -> AcpSessionCapabilities {
     }
 }
 
-/// Version 2 negotiation is off unless `ORBYN_ACP_V2=1`: with it off Orbyn offers plain
-/// version 1 and refuses a reply in version 2's own shape, as before version 2 was added.
+/// Version 2 negotiation is on by default (`ORBYN_ACP_V2=0` or `=false` opts out): Orbyn
+/// offers version 2 alongside version 1's fields and falls back to plain version 1 if refused.
 pub(super) fn v2_enabled() -> bool {
-    std::env::var("ORBYN_ACP_V2").is_ok_and(|value| value == "1")
+    v2_enabled_for(std::env::var("ORBYN_ACP_V2").ok().as_deref())
+}
+
+pub(super) fn v2_enabled_for(flag: Option<&str>) -> bool {
+    !matches!(flag, Some("0" | "false"))
 }
 
 /// The `initialize` params for the current setting.

@@ -464,6 +464,11 @@ impl EngineDriver for AcpDriver {
         known_sign_in(&self.engine.id)
     }
 
+    fn family(&self) -> String {
+        self.known
+            .map_or_else(|| self.engine.id.clone(), |known| known.id.to_owned())
+    }
+
     /// ACP has no listing call, so this opens a session in a temp folder, reads
     /// what the agent reports for it, and ends the process. No prompt is sent.
     async fn models(&self) -> Result<Option<ModelCatalog>> {
@@ -511,21 +516,16 @@ impl EngineDriver for AcpDriver {
                 })?;
         track_worker_tree(&spec, &process);
         let cancel = CancellationToken::new();
-        let slot = self.sign_in_slot();
-        let path = command.path.display().to_string();
-        let notes = StartNotes {
-            id: self.engine.id.clone(),
-            name: self.engine.name.clone(),
+        let context = ProtocolRunContext {
+            slot: self.sign_in_slot(),
+            path: command.path.display().to_string(),
+            notes: StartNotes {
+                id: self.engine.id.clone(),
+                name: self.engine.name.clone(),
+            },
+            family: self.family(),
         };
-        let task = tokio::spawn(run_protocol(
-            process,
-            spec,
-            events,
-            cancel.clone(),
-            slot,
-            path,
-            notes,
-        ));
+        let task = tokio::spawn(run_protocol(process, spec, events, cancel.clone(), context));
         Ok(RunHandle {
             cancel,
             task,
@@ -535,22 +535,33 @@ impl EngineDriver for AcpDriver {
     }
 }
 
+struct ProtocolRunContext {
+    slot: SignInSlot,
+    path: String,
+    notes: StartNotes,
+    family: String,
+}
+
 async fn run_protocol(
     mut process: EngineProcess,
     spec: RunSpec,
     events: mpsc::Sender<EngineEvent>,
     cancel: CancellationToken,
-    slot: SignInSlot,
-    path: String,
-    notes: StartNotes,
+    context: ProtocolRunContext,
 ) {
+    let ProtocolRunContext {
+        slot,
+        path,
+        notes,
+        family,
+    } = context;
     let (rpc, mut inbound) = RpcClient::start(process.stdin, process.stdout, true);
     let agent_label;
     let async_turns;
     let opened = tokio::select! {
         biased;
         () = cancel.cancelled() => Err(StartFailure::core(CoreError::RunClosed)),
-        result = open_session(&rpc, &mut inbound, &spec, &slot, &notes.id) => result,
+        result = open_session(&rpc, &mut inbound, &spec, &slot, &family) => result,
     };
     let session = match opened {
         Ok((session, persistent, agent, v2_wire)) => {
@@ -629,7 +640,7 @@ async fn run_protocol(
                             start_kiro_autopilot_correction(
                                 &rpc,
                                 &session,
-                                &notes.id,
+                                &family,
                                 update,
                                 &mut correction,
                             );
@@ -673,7 +684,7 @@ async fn run_protocol(
                         start_kiro_autopilot_correction(
                             &rpc,
                             &session,
-                            &notes.id,
+                            &family,
                             update,
                             &mut correction,
                         );
@@ -751,7 +762,7 @@ fn advertises_kiro_autopilot_on(update: &Value) -> bool {
 fn start_kiro_autopilot_correction(
     rpc: &RpcClient,
     session: &str,
-    engine: &str,
+    family: &str,
     update: &Value,
     in_flight: &mut Option<tokio::task::JoinHandle<()>>,
 ) {
@@ -761,7 +772,7 @@ fn start_kiro_autopilot_correction(
     {
         *in_flight = None;
     }
-    if engine != KIRO_ENGINE_ID || !advertises_kiro_autopilot_on(update) || in_flight.is_some() {
+    if family != KIRO_ENGINE_ID || !advertises_kiro_autopilot_on(update) || in_flight.is_some() {
         return;
     }
     let rpc = rpc.clone();
@@ -791,7 +802,7 @@ async fn open_session(
     inbound: &mut mpsc::Receiver<Inbound>,
     spec: &RunSpec,
     slot: &SignInSlot,
-    engine: &str,
+    family: &str,
 ) -> std::result::Result<(String, bool, (String, String), bool), StartFailure> {
     if spec
         .resume
@@ -852,7 +863,7 @@ async fn open_session(
             .await
             .map_err(|error| StartFailure::agent(error, "the agent did not accept the mode"))?;
     }
-    if let Some(model) = &spec.model {
+    if let Some(model) = crate::agents::selection::explicit_model(spec.model.as_deref()) {
         session = select_model(rpc, &id, &session, model)
             .await
             .map_err(|error| StartFailure::core_at(error, "the agent did not accept the model"))?;
@@ -872,7 +883,7 @@ async fn open_session(
             session = reply;
         }
     }
-    enforce_kiro_autopilot(rpc, &id, &session, engine)
+    enforce_kiro_autopilot(rpc, &id, &session, family)
         .await
         .map_err(|error| {
             StartFailure::core_at(error, "the agent did not take the supervised setting")

@@ -19,6 +19,9 @@ fn provider_service(family: &str) -> Option<&'static str> {
     match family {
         "claude" => Some("https://api.anthropic.com/"),
         "codex" => Some("https://api.openai.com/"),
+        "cursor" => Some("https://api.cursor.com/"),
+        "grok" => Some("https://api.x.ai/"),
+        "antigravity" => Some("https://generativelanguage.googleapis.com/"),
         _ => None,
     }
 }
@@ -188,12 +191,18 @@ mod tests {
     }
 
     #[test]
-    fn only_claude_and_codex_families_have_a_service_host() {
+    fn known_provider_families_have_expected_service_hosts() {
         assert_eq!(
             provider_service("claude"),
             Some("https://api.anthropic.com/")
         );
         assert_eq!(provider_service("codex"), Some("https://api.openai.com/"));
+        assert_eq!(provider_service("cursor"), Some("https://api.cursor.com/"));
+        assert_eq!(provider_service("grok"), Some("https://api.x.ai/"));
+        assert_eq!(
+            provider_service("antigravity"),
+            Some("https://generativelanguage.googleapis.com/")
+        );
         assert_eq!(provider_service("my-acp"), None);
     }
 

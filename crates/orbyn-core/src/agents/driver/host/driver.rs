@@ -176,6 +176,38 @@ impl HostDriver {
         Ok(None)
     }
 
+    /// Probes the engine, checking bundled `@cursor/sdk` and passive Cursor login state when `family == "cursor"`.
+    pub(super) async fn probe_with_cursor_key(&self, has_cursor_key: bool) -> EngineProbe {
+        let mut probe = self.inner.probe().await;
+        let state = self.pool.state();
+        if probe.problem.is_none() {
+            probe.problem = state.problem();
+        }
+        if self.pool.family == "cursor" {
+            if probe.path.is_none() {
+                let host_status = self.pool.status().await;
+                let host_program = self.pool.program();
+                if !host_status.sdk_missing
+                    && host_program.is_file()
+                    && has_bundled_cursor_sdk(host_program)
+                {
+                    probe.path = Some(host_program.to_path_buf());
+                }
+            }
+            if matches!(
+                probe.auth,
+                None | Some(orbyn_contracts::AuthState::NotApplicable)
+            ) {
+                probe.auth = Some(if has_cursor_key {
+                    orbyn_contracts::AuthState::LoggedIn
+                } else {
+                    orbyn_contracts::AuthState::Unknown
+                });
+            }
+        }
+        probe
+    }
+
     /// The turn's text. Orbyn's context goes in the system prompt (`options`) for the families that
     /// carry one; Pi's options have no such channel, so its message is the whole prompt.
     /// `/compact` runs a compaction command rather than a prompt, so it goes as the user prompt alone.
@@ -186,6 +218,26 @@ impl HostDriver {
             &spec.user_prompt
         }
     }
+}
+
+fn has_bundled_cursor_sdk(host_program: &Path) -> bool {
+    let Some(host_dir) = host_program.parent() else {
+        return false;
+    };
+    [
+        "sdk/node_modules/@cursor/sdk",
+        "../Resources/sdk/node_modules/@cursor/sdk",
+        "../node_modules/@cursor/sdk",
+    ]
+    .iter()
+    .any(|rel| host_dir.join(rel).exists())
+}
+
+fn has_cursor_login_env() -> bool {
+    std::env::var_os("CURSOR_API_KEY").is_some_and(|value| !value.is_empty())
+        || !crate::host::child_env::inherited_login("cursor")
+            .0
+            .is_empty()
 }
 
 /// A request that failed, as the error `start_run` returns.
@@ -362,12 +414,7 @@ impl EngineDriver for HostDriver {
     }
 
     async fn probe(&self) -> EngineProbe {
-        let mut probe = self.inner.probe().await;
-        let state = self.pool.state();
-        if probe.problem.is_none() {
-            probe.problem = state.problem();
-        }
-        probe
+        self.probe_with_cursor_key(has_cursor_login_env()).await
     }
 
     fn family(&self) -> String {

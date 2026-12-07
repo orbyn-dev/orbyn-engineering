@@ -516,3 +516,92 @@ async fn cursor_credentials_reach_the_host_and_never_a_frame_or_a_log() {
     assert!(!format!("{events:?}").contains(super::secrets::KEY));
     rig.pool.shutdown().await;
 }
+
+fn missing_cli_inner() -> Arc<dyn EngineDriver> {
+    Arc::new(AcpDriver::new(CustomEngine {
+        id: "cursor".into(),
+        name: "Cursor".into(),
+        tier: EngineTier::Acp,
+        target: "orbyn-test-missing-cursor-agent-binary".into(),
+        args: Vec::new(),
+    }))
+}
+
+#[tokio::test]
+async fn cursor_probe_uses_bundled_sdk_when_cli_is_missing_and_honors_sdk_missing() {
+    use orbyn_contracts::AuthState;
+
+    use crate::agents::driver::host::{HostSpec, Pool};
+    use crate::testing::TempDir;
+
+    for rel in [
+        "sdk/node_modules/@cursor/sdk",
+        "../Resources/sdk/node_modules/@cursor/sdk",
+        "../node_modules/@cursor/sdk",
+    ] {
+        let dir = TempDir::new();
+        let host_dir = dir.path().join("Contents/MacOS");
+        std::fs::create_dir_all(&host_dir).unwrap();
+        let host_program = host_dir.join("orbyn-engine-host");
+        std::fs::write(&host_program, b"").unwrap();
+        std::fs::create_dir_all(host_dir.join(rel)).unwrap();
+
+        let pool = Pool::new(
+            "cursor",
+            HostSpec {
+                program: host_program.clone(),
+                args: vec!["cursor".into()],
+                env: Vec::new(),
+                instance: "cursor-default".into(),
+            },
+            fast(),
+            None,
+        );
+        let driver = HostDriver::new(missing_cli_inner(), pool.clone(), "cursor-agent".into());
+
+        let probed = driver.probe().await;
+        assert_eq!(
+            probed.path.as_deref(),
+            Some(host_program.as_path()),
+            "{rel}"
+        );
+
+        let logged_in = driver.probe_with_cursor_key(true).await;
+        assert_eq!(logged_in.auth, Some(AuthState::LoggedIn), "{rel}");
+        assert_eq!(
+            logged_in.path.as_deref(),
+            Some(host_program.as_path()),
+            "{rel}"
+        );
+
+        let unknown = driver.probe_with_cursor_key(false).await;
+        assert_eq!(unknown.auth, Some(AuthState::Unknown), "{rel}");
+
+        pool.note_sdk_missing();
+        let missing = driver.probe().await;
+        assert_eq!(
+            missing.path, None,
+            "{rel}: sdk_missing must keep path None so installed is false"
+        );
+    }
+
+    // Without @cursor/sdk on disk, probe.path stays None even if the host binary exists.
+    let dir = TempDir::new();
+    let host_program = dir.path().join("orbyn-engine-host");
+    std::fs::write(&host_program, b"").unwrap();
+    let pool = Pool::new(
+        "cursor",
+        HostSpec {
+            program: host_program,
+            args: vec!["cursor".into()],
+            env: Vec::new(),
+            instance: "cursor-default".into(),
+        },
+        fast(),
+        None,
+    );
+    let driver = HostDriver::new(missing_cli_inner(), pool, "cursor-agent".into());
+    let without_sdk = driver.probe_with_cursor_key(false).await;
+    assert_eq!(without_sdk.path, None);
+    assert_eq!(without_sdk.auth, Some(AuthState::Unknown));
+}

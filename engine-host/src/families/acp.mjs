@@ -24,10 +24,9 @@
 // - No background/steer native capabilities beyond what ACP itself provides: there is no
 //   background event, and a steer cancels the running prompt and prompts the new text (the wire
 //   T3's `message_steering` recording shows).
-// - `models` returns Muse's `{models}` shape (see docs/engine-host-protocol.md), not T3's
-//   provider catalog. The per-agent entries in acpAgents.mjs add the droid/omp/kimi quirks, the
-//   Mistral Vibe model scope and Kiro's launch/config rules; T3's Kiro cloud-config and steering
-//   note filters are not ported, so those updates stay engine events.
+// - `models` returns Muse's `{models}` shape (see docs/engine-host-protocol.md) plus additive
+//   initialize metadata, not T3's provider catalog. Per-agent hooks live in acpAgents.mjs and
+//   Kiro's cloud-config/steering note filters live in kiroFilters.mjs.
 //
 // See test/fixtures/NOTICE for the transcript notice and test/acp.test.mjs for what is replayed.
 
@@ -72,6 +71,17 @@ const envValue = (env, name) => {
   return key === undefined ? undefined : env[key];
 };
 
+export function deleteEnvKey(env, name, { platform = process.platform } = {}) {
+  if (platform !== "win32") {
+    delete env[name];
+    return;
+  }
+  const target = name.toUpperCase();
+  for (const candidate of Object.keys(env)) {
+    if (candidate.toUpperCase() === target) delete env[candidate];
+  }
+}
+
 /**
  * Windows launchers: resolve the agent with PATH and PATHEXT, and run a .cmd or .bat under
  * cmd.exe, because the child spawns without a shell. Elsewhere, and for a real executable, the
@@ -107,14 +117,16 @@ export function acpLaunch(binary, env = process.env, { platform = process.platfo
 }
 
 /**
- * The args a session passes to the agent. Kiro's V3 engine needs `acp --agent-engine=v3
- * --auth-method=cli` when the core leaves the list empty (T3's KIRO_ACP_ARGS); explicit args are
- * the core's choice and are never replaced. Other agents run with what the core gave them.
+ * The args a session passes to the agent. Agents with `launchArgs` (Kiro's V3 flags) or
+ * `launchArgsFor(command)` (Antigravity's `agy` subcommand) get them when the core leaves the
+ * list empty; explicit args are the core's choice and are never replaced.
  */
 export function acpAgentArgs(agent) {
   const args = Array.isArray(agent?.args) ? agent.args : [];
-  const launchArgs = acpAgentHooks(agent?.id).launchArgs;
-  if (Array.isArray(launchArgs) && launchArgs.length > 0 && args.length === 0) return [...launchArgs];
+  if (args.length > 0) return args;
+  const hooks = acpAgentHooks(agent?.id);
+  const launchArgs = typeof hooks.launchArgsFor === "function" ? hooks.launchArgsFor(agent?.command) : hooks.launchArgs;
+  if (Array.isArray(launchArgs) && launchArgs.length > 0) return [...launchArgs];
   return args;
 }
 
@@ -291,6 +303,14 @@ function findModelConfigOption(configOptions) {
   return Array.isArray(configOptions)
     ? configOptions.find((option) => option?.category === "model" && option.type === "select" && typeof option.id === "string" && option.id.trim().length > 0)
     : undefined;
+}
+
+function findProviderConfigOption(configOptions) {
+  if (!Array.isArray(configOptions)) return undefined;
+  return (
+    configOptions.find((option) => option?.category === "provider" && option.type === "select" && typeof option.id === "string" && option.id.trim().length > 0) ??
+    configOptions.find((option) => option?.id === "provider" && option.type === "select")
+  );
 }
 
 /**
@@ -730,8 +750,10 @@ function normalizeInitialize(result) {
     return {
       generation: 1,
       protocolVersion: result?.protocolVersion,
+      ...(isRecord(result?.agentInfo) ? { agentInfo: result.agentInfo } : {}),
       agentCapabilities: isRecord(result?.agentCapabilities) ? result.agentCapabilities : {},
       authMethods: Array.isArray(result?.authMethods) ? result.authMethods : [],
+      hasAuthMethods: Array.isArray(result?.authMethods),
     };
   }
   const session = isRecord(result.capabilities?.session) ? result.capabilities.session : undefined;
@@ -740,9 +762,11 @@ function normalizeInitialize(result) {
   // Kiro keeps its extension methods under `_meta.kiro` on the agent capabilities, even when it
   // otherwise answers with the v1 shape. Preserve the meta either way.
   const meta = isRecord(result.agentCapabilities?._meta) ? result.agentCapabilities._meta : isRecord(result.capabilities?._meta) ? result.capabilities._meta : undefined;
+  const agentInfo = isRecord(result.agentInfo) ? result.agentInfo : isRecord(result.info) ? result.info : undefined;
   return {
     generation: 2,
     protocolVersion: result.protocolVersion,
+    ...(agentInfo === undefined ? {} : { agentInfo }),
     agentCapabilities: {
       ...(meta === undefined ? {} : { _meta: meta }),
       loadSession: session !== undefined,
@@ -775,7 +799,50 @@ function normalizeInitialize(result) {
           return id === undefined ? [] : [{ ...method, id }];
         })
       : [],
+    hasAuthMethods: Array.isArray(result.authMethods),
   };
+}
+
+function sessionManagementMetadata(caps) {
+  if (!isRecord(caps)) return undefined;
+  const hasLoad = typeof caps.loadSession === "boolean";
+  const sessionCaps = isRecord(caps.sessionCapabilities) ? caps.sessionCapabilities : undefined;
+  if (!hasLoad && sessionCaps === undefined) return undefined;
+  const offered = (name) => isRecord(sessionCaps?.[name]);
+  return {
+    loadSession: caps.loadSession === true,
+    list: offered("list"),
+    resume: offered("resume"),
+    fork: offered("fork"),
+    close: offered("close"),
+    delete: offered("delete"),
+  };
+}
+
+function withInitializeMetadata(catalog, init) {
+  if (!isRecord(init)) return catalog;
+  const agentVersion = text(init.agentInfo?.version);
+  const authMethods = init.hasAuthMethods && Array.isArray(init.authMethods) ? init.authMethods : undefined;
+  const sessionManagement = sessionManagementMetadata(init.agentCapabilities);
+  return {
+    ...catalog,
+    ...(agentVersion === undefined ? {} : { agentVersion }),
+    ...(authMethods === undefined ? {} : { authMethods }),
+    ...(sessionManagement === undefined ? {} : { sessionManagement }),
+  };
+}
+
+function mergeSessionMeta(base, addition) {
+  if (!isRecord(addition)) return isRecord(base) ? { ...base } : undefined;
+  const out = isRecord(base) ? { ...base } : {};
+  for (const [key, value] of Object.entries(addition)) {
+    if (isRecord(value) && isRecord(out[key])) {
+      out[key] = mergeSessionMeta(out[key], value);
+    } else if (out[key] === undefined) {
+      out[key] = isRecord(value) ? mergeSessionMeta(undefined, value) : value;
+    }
+  }
+  return out;
 }
 
 const headerPairs = (value) => {
@@ -853,7 +920,7 @@ const kiroAdvertises = (session, method) => kiroExtensionMethods(session).includ
 
 // ---------------------------------------------------------------------------------------------
 
-export function acpFamily({ spawn = spawnAcpAgent, startTimeoutMs = START_TIMEOUT_MS, requestTimeoutMs = REQUEST_TIMEOUT_MS, cancelGraceMs = CANCEL_GRACE_MS } = {}) {
+export function acpFamily({ spawn = spawnAcpAgent, startTimeoutMs = START_TIMEOUT_MS, requestTimeoutMs = REQUEST_TIMEOUT_MS, cancelGraceMs = CANCEL_GRACE_MS, platform = process.platform } = {}) {
   return {
     name: "acp",
     sdk: { name: "agent-client-protocol", version: String(ACP_PROTOCOL_VERSION) },
@@ -1073,10 +1140,29 @@ export function acpFamily({ spawn = spawnAcpAgent, startTimeoutMs = START_TIMEOU
         return result;
       };
 
+      const SENTINEL_MODELS = new Set(["default", "Default", "antigravity-default"]);
+      const isSentinelModel = (session, modelId) =>
+        SENTINEL_MODELS.has(modelId) ||
+        (typeof session.hooks.defaultModelSentinel === "string" && modelId === session.hooks.defaultModelSentinel);
+
+      const resolveModeId = (session, modeId, availableValues) => {
+        if (availableValues.includes(modeId)) return modeId;
+        const { modeMap, modeAliases } = session.hooks;
+        if (isRecord(modeMap) && typeof modeMap[modeId] === "string") {
+          const mapped = modeMap[modeId];
+          if (availableValues.length === 0 || availableValues.includes(mapped)) return mapped;
+        }
+        if (isRecord(modeAliases) && Array.isArray(modeAliases[modeId])) {
+          for (const alias of modeAliases[modeId]) {
+            if (typeof alias === "string" && availableValues.includes(alias)) return alias;
+          }
+        }
+        return modeId;
+      };
+
       const setModel = async (session, modelId) => {
+        if (isSentinelModel(session, modelId)) return;
         if (isKiro(session)) {
-          // Kiro's own id for "Kiro default" is not known here; a fresh session already runs it.
-          if (modelId === "default") return;
           const option = session.configOptions.find((candidate) => candidate.id === KIRO_MODEL_CONFIG_ID) ?? findModelConfigOption(session.configOptions);
           if (option?.type === "select" && option.currentValue === modelId) return;
           // Kiro writes the model even before it advertises the option and for unlisted ids; it
@@ -1084,19 +1170,42 @@ export function acpFamily({ spawn = spawnAcpAgent, startTimeoutMs = START_TIMEOU
           await setConfigOption(session, option?.id ?? KIRO_MODEL_CONFIG_ID, modelId, { allowUnlisted: true });
           return;
         }
+        let targetModel = modelId;
+        const sep = session.hooks.backendSeparator;
+        if (typeof sep === "string" && sep.length > 0) {
+          const sepAt = modelId.indexOf(sep);
+          if (sepAt > 0 && sepAt + sep.length < modelId.length) {
+            const provider = modelId.slice(0, sepAt);
+            const model = modelId.slice(sepAt + sep.length);
+            const providerOption = findProviderConfigOption(session.configOptions);
+            if (providerOption !== undefined) {
+              await setConfigOption(session, providerOption.id, provider);
+            }
+            targetModel = model;
+          }
+        }
         const option = findModelConfigOption(session.configOptions);
         if (option !== undefined) {
-          await setConfigOption(session, option.id, modelId);
+          const values = collectConfigOptionValues(option);
+          const valueToWrite =
+            targetModel !== modelId && values.length > 0 && !values.includes(targetModel) && values.includes(modelId)
+              ? modelId
+              : targetModel;
+          await setConfigOption(session, option.id, valueToWrite);
           return;
         }
         const available = Array.isArray(session.modelState?.availableModels) ? session.modelState.availableModels : [];
         if (available.length === 0) return; // no catalog to check against: the agent validates
-        if (!available.some((model) => model?.modelId === modelId)) {
+        const candidateModel =
+          targetModel !== modelId && !available.some((model) => model?.modelId === targetModel) && available.some((model) => model?.modelId === modelId)
+            ? modelId
+            : targetModel;
+        if (!available.some((model) => model?.modelId === candidateModel)) {
           throw hostError("AcpModel", "The requested model is not available in this session.", "invalid_request");
         }
-        if (session.modelState.currentModelId === modelId) return;
-        await session.connection.request("session/set_model", { sessionId: session.engineSessionId, modelId });
-        session.modelState = { ...session.modelState, currentModelId: modelId };
+        if (session.modelState.currentModelId === candidateModel) return;
+        await session.connection.request("session/set_model", { sessionId: session.engineSessionId, modelId: candidateModel });
+        session.modelState = { ...session.modelState, currentModelId: candidateModel };
         session.models = catalogFor(session, { configOptions: session.configOptions, models: session.modelState });
       };
 
@@ -1123,24 +1232,30 @@ export function acpFamily({ spawn = spawnAcpAgent, startTimeoutMs = START_TIMEOU
             session.configOptions.find((candidate) => candidate?.category === "mode" && candidate.type === "select");
           if (option?.type === "select") {
             const values = collectConfigOptionValues(option);
-            if (option.currentValue === modeId) return;
+            const resolved = resolveModeId(session, modeId, values);
+            if (option.currentValue === resolved) return;
             // An agent the session does not list is skipped: Kiro would accept it and not switch.
-            if (values.length > 0 && !values.includes(modeId)) {
+            if (values.length > 0 && !values.includes(resolved)) {
               ctx.log({ type: "kiroAgentSkipped", sessionId: session.id });
               return;
             }
-            await setConfigOption(session, option.id, modeId);
+            await setConfigOption(session, option.id, resolved);
             return;
           }
         }
         const option = Array.isArray(session.configOptions) ? session.configOptions.find((candidate) => candidate?.category === "mode" && candidate.type === "select") : undefined;
         if (option !== undefined) {
-          await setConfigOption(session, option.id, modeId);
+          const resolved = resolveModeId(session, modeId, collectConfigOptionValues(option));
+          await setConfigOption(session, option.id, resolved);
           return;
         }
         if (session.modes === undefined) return;
-        await session.connection.request("session/set_mode", { sessionId: session.engineSessionId, modeId });
-        session.modes = { ...session.modes, currentModeId: modeId };
+        const availableModes = Array.isArray(session.modes.availableModes)
+          ? session.modes.availableModes.map((mode) => mode?.id).filter((id) => typeof id === "string")
+          : [];
+        const resolved = resolveModeId(session, modeId, availableModes);
+        await session.connection.request("session/set_mode", { sessionId: session.engineSessionId, modeId: resolved });
+        session.modes = { ...session.modes, currentModeId: resolved };
       };
 
       /**
@@ -1173,7 +1288,7 @@ export function acpFamily({ spawn = spawnAcpAgent, startTimeoutMs = START_TIMEOU
         }
       };
 
-      const applySelection = async (session, selection = {}) => {
+      const applySelection = async (session, selection = {}, { applyDefaultEffort = false } = {}) => {
         if (isKiro(session)) {
           // Kiro's agent switch applies that agent's own model, so it runs before the model write;
           // effortLevel waits for the written model's advert (T3's applyKiroModelSelection).
@@ -1183,7 +1298,17 @@ export function acpFamily({ spawn = spawnAcpAgent, startTimeoutMs = START_TIMEOU
           return;
         }
         if (typeof selection.model === "string" && selection.model.trim() !== "") await setModel(session, selection.model.trim());
-        if (typeof selection.effort === "string" && selection.effort.trim() !== "") await setEffort(session, selection.effort.trim());
+        if (typeof selection.effort === "string" && selection.effort.trim() !== "") {
+          await setEffort(session, selection.effort.trim());
+        } else if (applyDefaultEffort && typeof session.hooks.defaultEffort === "string" && session.hooks.defaultEffort.trim() !== "") {
+          const effortOption = findThoughtLevelConfigOption(session.configOptions);
+          if (effortOption !== undefined) {
+            const values = collectConfigOptionValues(effortOption);
+            if (values.length === 0 || values.includes(session.hooks.defaultEffort)) {
+              await setEffort(session, session.hooks.defaultEffort);
+            }
+          }
+        }
         if (typeof selection.mode === "string" && selection.mode.trim() !== "") await setMode(session, selection.mode.trim());
       };
 
@@ -1213,6 +1338,10 @@ export function acpFamily({ spawn = spawnAcpAgent, startTimeoutMs = START_TIMEOU
         const env = {};
         for (const [key, value] of Object.entries(fromCore ? confinement.env : process.env)) {
           if (typeof value === "string") env[key] = value;
+        }
+        const hooks = acpAgentHooks(agent.id);
+        if (Array.isArray(hooks.stripAmbientEnv)) {
+          for (const key of hooks.stripAmbientEnv) deleteEnvKey(env, key, { platform });
         }
         for (const [key, value] of Object.entries(agent.env ?? {})) env[key] = value;
         const cwd = confinement?.cwd ?? requestCwd ?? process.cwd();
@@ -1274,6 +1403,12 @@ export function acpFamily({ spawn = spawnAcpAgent, startTimeoutMs = START_TIMEOU
       const openSessionSetup = async (session, request, operand) => {
         const cwd = session.spawn.cwd;
         const mcpServers = acpMcpServers(session, request.options?.mcpServers, (event) => ctx.log({ ...event, sessionId: session.id }));
+        const sessionNewMeta = mergeSessionMeta(request.options?._meta, session.hooks.sessionMeta);
+        const sessionNewParams = {
+          cwd,
+          mcpServers,
+          ...(sessionNewMeta === undefined ? {} : { _meta: sessionNewMeta }),
+        };
         const setupCall = async () => {
           if (operand === "resume") {
             return session.connection.request("session/load", { sessionId: request.engineSessionId, cwd, mcpServers }, { timeoutMs: requestTimeoutMs });
@@ -1281,7 +1416,7 @@ export function acpFamily({ spawn = spawnAcpAgent, startTimeoutMs = START_TIMEOU
           if (operand === "fork") {
             return session.connection.request("session/fork", { sessionId: request.engineSessionId, cwd, mcpServers }, { timeoutMs: requestTimeoutMs });
           }
-          return session.connection.request("session/new", { cwd, mcpServers }, { timeoutMs: requestTimeoutMs });
+          return session.connection.request("session/new", sessionNewParams, { timeoutMs: requestTimeoutMs });
         };
         const setupWithAuth = async (call) => {
           try {
@@ -1311,7 +1446,7 @@ export function acpFamily({ spawn = spawnAcpAgent, startTimeoutMs = START_TIMEOU
           // Kiro can only fork a session it has started in this process, and a turn fork names
           // the source prompt's `userMessageId`. T3 starts a session, configures it, and then
           // calls session/fork with `_meta.kiro.messageId` (packages/provider-kiro adapter.ts).
-          const provisional = await setupWithAuth(() => session.connection.request("session/new", { cwd, mcpServers }, { timeoutMs: requestTimeoutMs }));
+          const provisional = await setupWithAuth(() => session.connection.request("session/new", sessionNewParams, { timeoutMs: requestTimeoutMs }));
           const provisionalId = text(provisional?.sessionId);
           if (provisionalId === undefined) throw hostError("AcpSession", "The agent returned no session id.", "engine");
           adoptSetup(provisional, provisionalId);
@@ -1373,14 +1508,20 @@ export function acpFamily({ spawn = spawnAcpAgent, startTimeoutMs = START_TIMEOU
           const modeId = text(update.currentModeId);
           if (modeId !== undefined) session.modes = { ...session.modes, currentModeId: modeId };
         }
-        if (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") trackTool(session, update);
+        const shownUpdate =
+          (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") &&
+          update.status !== "cancelled" &&
+          session.hooks.isToolCallCancelled?.(update)
+            ? { ...update, status: "cancelled" }
+            : update;
+        if (shownUpdate.sessionUpdate === "tool_call" || shownUpdate.sessionUpdate === "tool_call_update") trackTool(session, shownUpdate);
         const run = session.run;
         if (!run || run.done) {
-          ctx.log({ type: "updateWithoutRun", sessionId: session.id, sessionUpdate: String(update.sessionUpdate) });
+          ctx.log({ type: "updateWithoutRun", sessionId: session.id, sessionUpdate: String(shownUpdate.sessionUpdate) });
           return;
         }
         // Kiro's `[STEERING ...]` note ends a steered reply; it is cut out of the streamed text.
-        for (const shown of isKiro(session) ? kiroSteeringNotes.apply(session.id, update) : [update]) {
+        for (const shown of isKiro(session) ? kiroSteeringNotes.apply(session.id, shownUpdate) : [shownUpdate]) {
           emit(run, { type: "delta", sendId: run.sendId, update: shown });
         }
       };
@@ -1399,11 +1540,12 @@ export function acpFamily({ spawn = spawnAcpAgent, startTimeoutMs = START_TIMEOU
       const withTrackedToolCall = (session, toolCall) => {
         if (!isRecord(toolCall)) return toolCall;
         const tracked = typeof toolCall.toolCallId === "string" ? session.tools.get(toolCall.toolCallId) : undefined;
-        if (tracked === undefined) return toolCall;
+        if (tracked === undefined) return session.hooks.normalizeToolCall?.(toolCall) ?? toolCall;
         const merged = { ...tracked, ...toolCall };
         if (toolCall.title === undefined && tracked.title !== undefined) merged.title = tracked.title;
         if (toolCall.kind === undefined && tracked.kind !== undefined) merged.kind = tracked.kind;
         if (toolCall.rawInput === undefined && tracked.rawInput !== undefined) merged.rawInput = tracked.rawInput;
+        if (toolCall._meta === undefined && tracked._meta !== undefined) merged._meta = tracked._meta;
         return session.hooks.normalizeToolCall?.(merged) ?? merged;
       };
 
@@ -1634,7 +1776,11 @@ export function acpFamily({ spawn = spawnAcpAgent, startTimeoutMs = START_TIMEOU
             throw hostError("AcpFork", "The agent cannot fork a session.", "unsupported");
           }
           await openSessionSetup(session, request, operation);
-          await applySelection(session, { model: request.options?.model, effort: request.options?.effort, mode: request.options?.mode });
+          await applySelection(
+            session,
+            { model: request.options?.model, effort: request.options?.effort, mode: request.options?.mode },
+            { applyDefaultEffort: true },
+          );
           await enforceKiroAutopilot(session);
         } catch (cause) {
           session.closing = true;
@@ -1860,7 +2006,10 @@ export function acpFamily({ spawn = spawnAcpAgent, startTimeoutMs = START_TIMEOU
       };
 
       const models = async (request) => {
-        if (request.sessionId !== undefined) return sessionOf(request.sessionId).models;
+        if (request.sessionId !== undefined) {
+          const session = sessionOf(request.sessionId);
+          return withInitializeMetadata(session.models, session.init);
+        }
         if (request.agent === undefined) throw hostError("InvalidModels", "models needs an agent or an open session.", "invalid_request");
         const agent = validateAgent(request.agent);
         const spawn = spawnSession({ cwd: request.cwd ?? process.cwd(), options: {}, confinement: request.confinement }, agent);
@@ -1892,9 +2041,19 @@ export function acpFamily({ spawn = spawnAcpAgent, startTimeoutMs = START_TIMEOU
         };
         try {
           await startSession(request, session);
-          const result = await session.connection.request("session/new", { cwd: session.spawn.cwd, mcpServers: [] }, { timeoutMs: requestTimeoutMs });
+          const sessionNewMeta = mergeSessionMeta(request.options?._meta, session.hooks.sessionMeta);
+          const result = await session.connection.request(
+            "session/new",
+            {
+              cwd: session.spawn.cwd,
+              mcpServers: [],
+              ...(sessionNewMeta === undefined ? {} : { _meta: sessionNewMeta }),
+            },
+            { timeoutMs: requestTimeoutMs },
+          );
           session.engineSessionId = text(result?.sessionId);
-          return acpModelCatalog({ configOptions: result?.configOptions, models: result?.models }, agent.id);
+          const configOptions = normalizeConfigOptions(result?.configOptions) ?? [];
+          return withInitializeMetadata(acpModelCatalog({ configOptions, models: result?.models }, agent.id), session.init);
         } catch (cause) {
           throw acpError(cause);
         } finally {

@@ -184,20 +184,28 @@ impl UpdateMapper {
             Some("tool_call_update") => {
                 let id = field(update, "toolCallId");
                 let status = update.get("status").and_then(Value::as_str);
-                if matches!(status, Some("completed" | "failed")) && self.tools.remove(&id) {
+                if matches!(status, Some("completed" | "failed" | "cancelled"))
+                    && self.tools.remove(&id)
+                {
                     events.push(
                         AgUiEvent::ToolCallEnd {
                             tool_call_id: id.clone(),
                         }
                         .into(),
                     );
-                    events.push(
-                        AgUiEvent::Custom {
-                            name: "tool.outcome".into(),
-                            value: json!({ "toolCallId": id, "outcome": if status == Some("completed") { "success" } else { "failure" } }),
-                        }
-                        .into(),
-                    );
+                    if let Some(outcome) = match status {
+                        Some("completed") => Some("success"),
+                        Some("failed") => Some("failure"),
+                        _ => None,
+                    } {
+                        events.push(
+                            AgUiEvent::Custom {
+                                name: "tool.outcome".into(),
+                                value: json!({ "toolCallId": id, "outcome": outcome }),
+                            }
+                            .into(),
+                        );
+                    }
                     events.push(
                         AgUiEvent::ToolCallResult {
                             message_id: self.next_message_id(),

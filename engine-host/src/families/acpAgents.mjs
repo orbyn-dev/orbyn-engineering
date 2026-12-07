@@ -9,9 +9,18 @@
 //   `elicitation/create` result (`{action:"accept"|"decline"|"cancel", content?}`).
 // - `normalizeToolCall(toolCall)`: T3's flavor.normalizeToolCall, applied to the tool call before
 //   a permission frame names it (some agents leave the title or kind off and name it elsewhere).
+// - `isToolCallCancelled(update)`: return true when a tool_call / tool_call_update represents
+//   cancellation despite another status (FX reports cancelled commands as `failed`).
 //
 // Plain fields are the agent's config and catalog rules, read by acp.mjs:
 // - `launchArgs`: args used when the core gives this id an empty argument list (Kiro's V3 launch).
+// - `launchArgsFor(command)`: command-aware launch args when the core gives an empty arg list.
+// - `stripAmbientEnv`: environment keys removed from the child unless explicitly set in `agent.env`.
+// - `sessionMeta`: `_meta` fields merged non-destructively into `session/new`.
+// - `defaultModelSentinel`: model id that means "keep the agent default" and skips model writes.
+// - `backendSeparator`: delimiter splitting `<provider><sep><model>` into sequential config writes.
+// - `defaultEffort`: effort level applied on open when an effort option exists and none was given.
+// - `modeAliases` / `modeMap`: fallback mode mappings when the exact mode slug is not listed.
 // - `configIds`: exact ACP config ids for the host's model, effort, mode and autopilot selections.
 // - `autopilotOff`: Kiro's supervised value; the host writes it when the offered value is not
 //   already supervised and never writes the other value.
@@ -186,8 +195,52 @@ export function normalizeKimiToolCall(toolCall) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Kiro: launch and session config. T3's provider-kiro (acpSupport.ts/adapter.ts, MIT, T3 Code).
+// Kiro: launch, MCP tool naming, and session config. T3's provider-kiro (acpSupport.ts/adapter.ts,
+// MIT, T3 Code).
 // ---------------------------------------------------------------------------------------------
+
+export function normalizeKiroToolCall(toolCall) {
+  if (!isRecord(toolCall)) return toolCall;
+  const serverName = isRecord(toolCall._meta) && isRecord(toolCall._meta.kiro) ? trimmed(toolCall._meta.kiro.serverName) : undefined;
+  const toolId = isRecord(toolCall.rawInput) ? trimmed(toolCall.rawInput.tool_id) : undefined;
+  if (serverName === undefined || toolId === undefined) return toolCall;
+  return { ...toolCall, title: `${serverName}::${toolId}` };
+}
+
+// ---------------------------------------------------------------------------------------------
+// FX, Antigravity, Grok: clean-room ACP agent hooks.
+// ---------------------------------------------------------------------------------------------
+
+const FX_CANCELLED_PATTERN = /cancel(?:l)?ed|interrupted/i;
+
+function hasCancelledDetail(value, depth = 0) {
+  if (depth > 3 || value === undefined || value === null) return false;
+  if (typeof value === "string") return FX_CANCELLED_PATTERN.test(value);
+  if (!isRecord(value)) return false;
+  if (value.cancelled === true || value.interrupted === true) return true;
+  if (value.code === -32800) return true;
+  for (const key of ["status", "reason", "message", "error", "code"]) {
+    if (hasCancelledDetail(value[key], depth + 1)) return true;
+  }
+  return false;
+}
+
+export function isFxToolCallCancelled(update) {
+  if (!isRecord(update)) return false;
+  if (update.sessionUpdate !== undefined && update.sessionUpdate !== "tool_call" && update.sessionUpdate !== "tool_call_update") {
+    return false;
+  }
+  if (update.status === "cancelled") return true;
+  if (update.status !== "failed") return false;
+  return hasCancelledDetail(update.rawOutput) || hasCancelledDetail(update.error);
+}
+
+export function antigravityLaunchArgs(command) {
+  if (typeof command !== "string") return [];
+  const base = command.trim().split(/[\\/]/).pop() ?? "";
+  const stem = base.replace(/\.(?:exe|cmd)$/i, "").toLowerCase();
+  return stem === "agy" ? ["acp"] : [];
+}
 
 /** Kiro's V3 ACP launch; the V2 engine rejects these flags and mode/model are per session. */
 export const KIRO_ACP_ARGS = Object.freeze(["acp", "--agent-engine=v3", "--auth-method=cli"]);
@@ -229,7 +282,7 @@ export const ACP_AGENTS = Object.freeze({
   }),
   kiro: Object.freeze({
     extractElicitationForm: undefined,
-    normalizeToolCall: undefined,
+    normalizeToolCall: normalizeKiroToolCall,
     launchArgs: KIRO_ACP_ARGS,
     configIds: KIRO_CONFIG_IDS,
     autopilotOff: KIRO_AUTOPILOT_OFF,
@@ -237,6 +290,29 @@ export const ACP_AGENTS = Object.freeze({
     steerMethod: KIRO_STEER_METHOD,
     modelOptionArrivesLate: true,
     allowUnlistedModel: true,
+  }),
+  fx: Object.freeze({
+    extractElicitationForm: undefined,
+    normalizeToolCall: undefined,
+    isToolCallCancelled: isFxToolCallCancelled,
+    sessionMeta: Object.freeze({ fx: Object.freeze({ profileMcpServers: true }) }),
+    defaultEffort: "medium",
+    modeAliases: Object.freeze({ auto: Object.freeze(["auto", "code"]) }),
+    defaultModelSentinel: "default",
+    backendSeparator: ":",
+  }),
+  antigravity: Object.freeze({
+    extractElicitationForm: undefined,
+    normalizeToolCall: undefined,
+    launchArgsFor: antigravityLaunchArgs,
+    defaultModelSentinel: "antigravity-default",
+    stripAmbientEnv: Object.freeze(["GOOGLE_API_KEY", "GEMINI_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS"]),
+    modeMap: Object.freeze({ supervised: "default", auto_edits: "auto_edit", full_access: "yolo" }),
+  }),
+  grok: Object.freeze({
+    extractElicitationForm: undefined,
+    normalizeToolCall: undefined,
+    defaultModelSentinel: "default",
   }),
   "mistral-vibe": Object.freeze({
     extractElicitationForm: undefined,
