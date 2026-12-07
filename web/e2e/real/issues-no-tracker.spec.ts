@@ -5,7 +5,7 @@ import { startProject } from "./service";
  * F68: the Issues page when the service has no tracker to read, in a real browser against a real `orbynd`. No stand-in `gh` is on
  * the service's PATH and nothing is mocked in the browser. Two states the page draws before any list exists:
  *
- * - The Issues flag is off (no `ORBYN_ISSUES`): `GET /api/issues/trackers` answers 404, the client reads that as "this service
+ * - The Issues flag is off (`ORBYN_ISSUES=0`): `GET /api/issues/trackers` answers 404, the client reads that as "this service
  *   reports no issues", and the page says `Issues are not available` with the sentence `This service does not report issues.`
  *   It draws no list, no tabs, no New issue control and no error toast, and sends no other issues read.
  * - The flag is on and no tracker is connected (no `gh` sign-in on this machine and no token): the page draws `Connect a tracker`
@@ -19,7 +19,7 @@ test.setTimeout(90_000);
 const WINDOW = { width: 1500, height: 1000 };
 
 test("with the Issues flag off the trackers read answers 404 and the page says issues are not available", async ({ page }) => {
-  const { service } = await startProject({});
+  const { service } = await startProject({ issues: false });
   try {
     await page.setViewportSize(WINDOW);
     const issuesCalls: string[] = [];

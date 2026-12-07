@@ -83,7 +83,7 @@ test("Add token… on a not-connected tracker goes to Settings › Source contro
 });
 
 test("a service without Issues draws no Issue trackers section", async ({ page }) => {
-  const plain = await startProject({ fakeEngines: true });
+  const plain = await startProject({ fakeEngines: true, issues: false });
   try {
     const asked = page.waitForResponse((response) => response.request().method() === "GET" && new URL(response.url()).pathname === "/api/issues/trackers");
     await page.goto(`${plain.service.page}#/welcome`);

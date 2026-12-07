@@ -285,9 +285,8 @@ test("the terminal drawer opens tabs, and files and diff sources read the checko
 test("every settings section loads from the real service", async ({ page }) => {
   const failures: string[] = [];
   page.on("response", (response) => {
-    // Crew Preview answers 404 while it is off: that is how the app learns to draw nothing of Crew.
+    // Crew Preview and Issues answer 404 when explicitly opted out: that is how the app learns to hide them.
     if (response.url().includes("/api/crew/preview") && response.status() === 404) return;
-    // Issues off answers 404 to the tracker read the same way: that is how the app learns to draw nothing of Issues.
     if (new URL(response.url()).pathname === "/api/issues/trackers" && response.status() === 404) return;
     if (response.url().includes("/api/") && response.status() >= 400) failures.push(`${response.status()} ${response.url()}`);
   });

@@ -13,6 +13,8 @@ fn options(seed: bool, preview: bool) -> Options {
     let mut env = Vec::new();
     if preview {
         env.push(("ORBYN_CREW_PREVIEW".into(), "1".into()));
+    } else {
+        env.push(("ORBYN_CREW_PREVIEW".into(), "0".into()));
     }
     if seed {
         env.push(("ORBYN_DEV_SEED_PROPOSALS".into(), "1".into()));

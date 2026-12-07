@@ -219,8 +219,7 @@ Not run against a real Codex turn: every behaviour above comes from replayed T3 
 ## ACP family
 
 Family `acp` (`src/families/acp.mjs`) speaks the Agent Client Protocol, newline JSON-RPC 2.0 on stdio, to one agent
-process per open session. Capabilities: `steer` and `models`. The Rust side maps every engine the native ACP driver serves through this family when `ORBYN_ENGINE_HOST_ACP=1`
-(with `ORBYN_ENGINE_HOST` set), the same pattern as Claude and Cursor; with the flag off those engines keep the
+process per open session. Capabilities: `steer` and `models`. The Rust side maps every engine the native ACP driver serves through this family by default when `ORBYN_ENGINE_HOST` is set (`ORBYN_ENGINE_HOST_ACP=0` or `=false` opts out, matching Claude's default-on behavior); with the flag off those engines keep the
 Rust driver. The per-agent quirks and Kiro's launch/session knowledge
 are a plain-JavaScript port of T3 Code (MIT, Copyright (c) 2026 T3 Tools Inc., commit
 `9168ca73d02003557725430b515b44e1551544af`): `provider-acp-registry`'s droid/omp/kimi flavours and

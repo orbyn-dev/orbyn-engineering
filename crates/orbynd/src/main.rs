@@ -88,6 +88,14 @@ fn env_flag(name: &str) -> bool {
     std::env::var(name).is_ok_and(|value| value == "1" || value == "true")
 }
 
+fn parse_default_on_flag(raw: Option<&str>) -> bool {
+    !matches!(raw, Some("0" | "false"))
+}
+
+fn env_flag_default_on(name: &str) -> bool {
+    parse_default_on_flag(std::env::var(name).ok().as_deref())
+}
+
 fn known_engine_ids(raw: Option<&std::ffi::OsStr>) -> Result<Option<Vec<String>>, String> {
     raw.map(|value| {
         let value = value
@@ -234,8 +242,8 @@ fn core_config(args: &ServeArgs, base_url: String) -> Result<CoreConfig, String>
     config.browser_headless = env_flag("ORBYN_BROWSER_HEADLESS");
     config.browser_in_process_gpu = env_flag("ORBYN_BROWSER_IN_PROCESS_GPU");
     development_account(&mut config)?;
-    // Crew is Preview and has no screen yet: a developer turns its tools on here.
-    config.crew_preview = env_flag("ORBYN_CREW_PREVIEW");
+    // Crew Preview is on by default; ORBYN_CREW_PREVIEW=0 or =false opts out.
+    config.crew_preview = env_flag_default_on("ORBYN_CREW_PREVIEW");
     // Debug builds only: the web real-service specs seed a skill proposal through this test seam. A release build
     // has neither the flag nor the route.
     #[cfg(debug_assertions)]
@@ -263,9 +271,9 @@ fn core_config(args: &ServeArgs, base_url: String) -> Result<CoreConfig, String>
             .and_then(|value| value.parse::<i64>().ok())
             .filter(|secs| *secs > 0);
     }
-    config.code_mode = env_flag("ORBYN_CODE_MODE");
-    config.issues = env_flag("ORBYN_ISSUES");
-    config.multi_repo = env_flag("ORBYN_MULTI_REPO");
+    config.code_mode = env_flag_default_on("ORBYN_CODE_MODE");
+    config.issues = env_flag_default_on("ORBYN_ISSUES");
+    config.multi_repo = env_flag_default_on("ORBYN_MULTI_REPO");
     (
         config.crew_merge_required_checks,
         config.crew_merge_watch_interval,
@@ -883,6 +891,21 @@ mod background_watch_interval_tests {
                 "ORBYN_DEV_BACKGROUND_WATCH_INTERVAL_MS must be 50 to 86400000, or unset.",
                 "{bad}"
             );
+        }
+    }
+}
+
+#[cfg(test)]
+mod default_on_flag_tests {
+    use super::parse_default_on_flag;
+
+    #[test]
+    fn default_on_flags_stay_on_unless_explicitly_disabled() {
+        for raw in [None, Some(""), Some("1"), Some("true")] {
+            assert!(parse_default_on_flag(raw), "{raw:?}");
+        }
+        for raw in [Some("0"), Some("false")] {
+            assert!(!parse_default_on_flag(raw), "{raw:?}");
         }
     }
 }

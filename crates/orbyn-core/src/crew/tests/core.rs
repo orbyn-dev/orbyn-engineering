@@ -265,7 +265,7 @@ async fn with_the_preview_flag_off_the_tool_does_not_exist() {
         )
         .await;
     assert_eq!(reply["error"]["message"], "Unknown tool crew_route.");
-    assert!(!CoreConfig::new("/x".into(), "http://127.0.0.1:1".into()).crew_preview);
+    assert!(CoreConfig::new("/x".into(), "http://127.0.0.1:1".into()).crew_preview);
 }
 
 #[tokio::test]

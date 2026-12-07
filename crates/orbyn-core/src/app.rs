@@ -88,7 +88,7 @@ pub struct CoreConfig {
     /// What the account talks to. Ships `None`; the development stand-in exists in
     /// debug builds only.
     pub account_backend: crate::account::AccountBackendKind,
-    /// Whether the Crew tools exist. Ships `false`: Crew is Preview, with no screen yet.
+    /// Whether the Crew tools exist. Ships `true` (`ORBYN_CREW_PREVIEW=0` or `=false` opts out).
     pub crew_preview: bool,
     /// Debug builds only: whether the test seam `POST /api/crew/dev/seed-proposal` is registered
     /// (`ORBYN_DEV_SEED_PROPOSALS` at service start). A release build has no field and no route.
@@ -107,11 +107,11 @@ pub struct CoreConfig {
     /// so a route test can hold one install open. A release build has no field and no flag.
     #[cfg(debug_assertions)]
     pub dev_agent_device_install_url: Option<String>,
-    /// Whether the Code Mode tools (`orbyn_code_search`, `orbyn_code_describe`, `orbyn_code_run`) exist. Ships `false`.
+    /// Whether the Code Mode tools (`orbyn_code_search`, `orbyn_code_describe`, `orbyn_code_run`) exist. Ships `true` (`ORBYN_CODE_MODE=0` or `=false` opts out).
     pub code_mode: bool,
-    /// Whether the issue routes exist (docs/issues.md). Ships `false`: every issue route answers 404.
+    /// Whether the issue routes exist (docs/issues.md). Ships `true` (`ORBYN_ISSUES=0` or `=false` opts out); when off, every issue route answers 404.
     pub issues: bool,
-    /// Whether the multi-repository routes exist (docs/multi-repo.md). Ships `false`: every one answers 404.
+    /// Whether the multi-repository routes exist (docs/multi-repo.md). Ships `true` (`ORBYN_MULTI_REPO=0` or `=false` opts out); when off, every one answers 404.
     pub multi_repo: bool,
     /// How engines map to tiers for the Crew router. `None` is the built-in map (Claude and Codex); an engine
     /// outside the map is a builder only. Settings will fill this in a later slice; tests use it for fake engines.
@@ -157,7 +157,7 @@ impl CoreConfig {
             browser_in_process_gpu: false,
             account_gate: crate::account::AccountGate::default(),
             account_backend: crate::account::AccountBackendKind::default(),
-            crew_preview: false,
+            crew_preview: true,
             #[cfg(debug_assertions)]
             dev_seed_proposals: false,
             #[cfg(debug_assertions)]
@@ -166,9 +166,9 @@ impl CoreConfig {
             crew_watch_window_secs: None,
             #[cfg(debug_assertions)]
             dev_agent_device_install_url: None,
-            code_mode: false,
-            issues: false,
-            multi_repo: false,
+            code_mode: true,
+            issues: true,
+            multi_repo: true,
             crew_tiers: None,
             crew_merge_required_checks: Vec::new(),
             crew_merge_watch_interval: None,
