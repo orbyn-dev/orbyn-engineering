@@ -363,4 +363,35 @@ describe("engine-new-list: Settings › Providers › Add provider", () => {
     expect(within(rowOf("OpenCode")).getByText("Error", { selector: ".set-pill" })).toBeVisible();
     expect(within(rowOf("OpenCode")).getByRole("button", { name: "Install OpenCode" })).toBeEnabled();
   });
+
+  it("renders enabled Install buttons from catalog.install_commands when uninstalled engines are absent from catalog.providers", async () => {
+    const claude = makeEngine({ id: "claude", name: "Claude Code" });
+    useWorkspace.setState({ engines: { data: [claude], error: null, loading: false } });
+    stubRegistry([]);
+
+    const catalog: ProviderList = {
+      providers: [],
+      install_commands: {
+        antigravity: "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+        kiro: "curl -fsSL https://cli.kiro.dev/install | bash",
+        pi: "npm install -g --ignore-scripts @earendil-works/pi-coding-agent",
+        fx: "curl -fsSL https://fx.sh/setup.sh | bash",
+        opencode: "curl -fsSL https://opencode.ai/install | bash",
+      },
+    };
+
+    render(<AddProviderView onBack={() => undefined} onOpen={() => undefined} catalogOverride={catalog} />);
+
+    const table = await screen.findByRole("table", { name: "Add provider" });
+    const providersGroup = within(table).getByRole("rowgroup", { name: "Providers" });
+    for (const label of [
+      "Install Antigravity",
+      "Install Kiro",
+      "Install Pi",
+      "Install FX",
+      "Install OpenCode",
+    ]) {
+      expect(within(providersGroup).getByRole("button", { name: label })).toBeEnabled();
+    }
+  });
 });

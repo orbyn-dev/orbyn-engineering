@@ -273,11 +273,15 @@ struct ProviderEntryWire {
 
 impl From<orbyn_contracts::ProviderEntry> for ProviderEntryWire {
     fn from(entry: orbyn_contracts::ProviderEntry) -> Self {
-        let install_command = entry
-            .labels
-            .contains(&orbyn_contracts::ProviderLabel::NotFound)
-            .then(|| orbyn_core::agents::engines::install::install_command(&entry.id))
-            .flatten();
+        let install_command = (!entry.registered
+            || entry
+                .labels
+                .contains(&orbyn_contracts::ProviderLabel::NotFound)
+            || entry
+                .labels
+                .contains(&orbyn_contracts::ProviderLabel::CantStart))
+        .then(|| orbyn_core::agents::engines::install::install_command(&entry.id))
+        .flatten();
         Self {
             entry,
             install_command,
@@ -288,16 +292,37 @@ impl From<orbyn_contracts::ProviderEntry> for ProviderEntryWire {
 #[derive(Serialize)]
 struct ProviderListWire {
     providers: Vec<ProviderEntryWire>,
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    install_commands: std::collections::BTreeMap<String, String>,
 }
 
 impl From<orbyn_contracts::ProviderList> for ProviderListWire {
     fn from(list: orbyn_contracts::ProviderList) -> Self {
+        let mut install_commands = std::collections::BTreeMap::new();
+        for &id in orbyn_core::agents::engines::install::INSTALLABLE_IDS {
+            let installed = list.providers.iter().any(|entry| {
+                entry.id == id
+                    && entry.registered
+                    && !entry
+                        .labels
+                        .contains(&orbyn_contracts::ProviderLabel::NotFound)
+                    && !entry
+                        .labels
+                        .contains(&orbyn_contracts::ProviderLabel::CantStart)
+            });
+            if !installed
+                && let Some(command) = orbyn_core::agents::engines::install::install_command(id)
+            {
+                install_commands.insert(id.to_owned(), command);
+            }
+        }
         Self {
             providers: list
                 .providers
                 .into_iter()
                 .map(ProviderEntryWire::from)
                 .collect(),
+            install_commands,
         }
     }
 }
@@ -424,9 +449,21 @@ async fn restart_engine_host(
 
 /// The grouped Providers list, with the labels the crew router's filters give the same engines.
 async fn list_providers(State(state): State<AppState>) -> ApiResult<impl IntoResponse> {
-    Ok(Json(ProviderListWire::from(
-        state.core.engines.provider_list().await?,
-    )))
+    let list = state.core.engines.provider_list().await?;
+    let mut install_commands = std::collections::BTreeMap::new();
+    for &id in orbyn_core::agents::engines::install::INSTALLABLE_IDS {
+        if let Some(command) = state.core.engines.install_command(id).await {
+            install_commands.insert(id.to_owned(), command);
+        }
+    }
+    Ok(Json(ProviderListWire {
+        providers: list
+            .providers
+            .into_iter()
+            .map(ProviderEntryWire::from)
+            .collect(),
+        install_commands,
+    }))
 }
 
 async fn refresh_engines(State(state): State<AppState>) -> ApiResult<impl IntoResponse> {
@@ -592,6 +629,75 @@ mod tests {
 
         let roundtrip: ProviderList = serde_json::from_value(json).unwrap();
         assert_eq!(roundtrip, list);
+    }
+
+    #[test]
+    fn provider_list_wire_populates_install_commands_for_missing_and_cant_start_entries() {
+        let list = ProviderList {
+            providers: vec![
+                ProviderEntry {
+                    id: "codex".into(),
+                    name: "Codex".into(),
+                    group: ProviderGroup::InUse,
+                    labels: Vec::new(),
+                    note: None,
+                    registered: true,
+                    openable: true,
+                },
+                ProviderEntry {
+                    id: "antigravity".into(),
+                    name: "Antigravity".into(),
+                    group: ProviderGroup::CantStart,
+                    labels: vec![ProviderLabel::CantStart],
+                    note: None,
+                    registered: false,
+                    openable: false,
+                },
+                ProviderEntry {
+                    id: "kiro".into(),
+                    name: "Kiro".into(),
+                    group: ProviderGroup::CantStart,
+                    labels: vec![ProviderLabel::CantStart],
+                    note: None,
+                    registered: true,
+                    openable: false,
+                },
+                ProviderEntry {
+                    id: "opencode".into(),
+                    name: "OpenCode".into(),
+                    group: ProviderGroup::More,
+                    labels: Vec::new(),
+                    note: None,
+                    registered: false,
+                    openable: true,
+                },
+            ],
+        };
+        let wire = ProviderListWire::from(list);
+        let json = serde_json::to_value(&wire).unwrap();
+
+        assert!(json["providers"][0].get("install_command").is_none());
+        assert_eq!(
+            json["providers"][1]["install_command"].as_str(),
+            orbyn_core::agents::engines::install::install_command("antigravity").as_deref()
+        );
+        assert_eq!(
+            json["providers"][2]["install_command"].as_str(),
+            orbyn_core::agents::engines::install::install_command("kiro").as_deref()
+        );
+        assert_eq!(
+            json["providers"][3]["install_command"].as_str(),
+            orbyn_core::agents::engines::install::install_command("opencode").as_deref()
+        );
+
+        assert!(json["install_commands"].get("codex").is_none());
+        for id in ["antigravity", "kiro", "pi", "fx", "opencode"] {
+            assert_eq!(
+                json["install_commands"].get(id).and_then(|v| v.as_str()),
+                orbyn_core::agents::engines::install::install_command(id).as_deref(),
+                "{id}: {json}"
+            );
+        }
     }
 
     #[test]

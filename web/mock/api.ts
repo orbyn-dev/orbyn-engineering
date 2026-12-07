@@ -210,6 +210,17 @@ function resolveTextModel(engine: string, models: ModelInfo[], map: Record<strin
   return { chosen: named, resolved: null, reason: null };
 }
 
+const INSTALLABLE_PROVIDERS: Record<string, { name: string; tier: EngineStatus["tier"]; command: string }> = {
+  claude: { name: "Claude Code", tier: "native", command: "curl -fsSL https://claude.ai/install.sh | bash" },
+  codex: { name: "Codex", tier: "native", command: "curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 sh" },
+  antigravity: { name: "Antigravity", tier: "acp", command: "curl -fsSL https://antigravity.google/cli/install.sh | bash" },
+  opencode: { name: "OpenCode", tier: "acp", command: "curl -fsSL https://opencode.ai/install | bash" },
+  kiro: { name: "Kiro", tier: "acp", command: "curl -fsSL https://cli.kiro.dev/install | bash" },
+  pi: { name: "Pi", tier: "acp", command: "npm install -g --ignore-scripts @earendil-works/pi-coding-agent" },
+  fx: { name: "FX", tier: "acp", command: "curl -fsSL https://fx.sh/setup.sh | bash" },
+  cursor: { name: "Cursor", tier: "acp", command: "curl -fsSL https://cursor.com/install | bash" },
+};
+
 export function createMockApi(options: MockOptions = {}) {
   const stepMs = options.stepMs ?? 90;
 
@@ -1539,7 +1550,20 @@ export function createMockApi(options: MockOptions = {}) {
         };
       case "GET /api/providers": {
         const list = providerList(engines);
-        return { status: 200, body: { ...list, providers: [...list.providers, ...foundPrograms] } };
+        const install_commands: Record<string, string> = {};
+        for (const [id, plan] of Object.entries(INSTALLABLE_PROVIDERS)) {
+          if (!engines.some((engine) => engine.id === id && engine.installed)) {
+            install_commands[id] = plan.command;
+          }
+        }
+        return {
+          status: 200,
+          body: {
+            ...list,
+            providers: [...list.providers, ...foundPrograms],
+            ...(Object.keys(install_commands).length > 0 ? { install_commands } : {}),
+          },
+        };
       }
       case "GET /api/engines":
         if (seg[3] === "native-sessions" && seg[4] === "count") {
@@ -1717,17 +1741,7 @@ export function createMockApi(options: MockOptions = {}) {
       }
       if (seg[1] === "engines" && seg[3] === "install") {
         const id = seg[2] ?? "";
-        const supported: Record<string, { name: string; tier: EngineStatus["tier"]; command: string }> = {
-          claude: { name: "Claude Code", tier: "native", command: "curl -fsSL https://claude.ai/install.sh | bash" },
-          codex: { name: "Codex", tier: "native", command: "curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 sh" },
-          antigravity: { name: "Antigravity", tier: "acp", command: "curl -fsSL https://antigravity.google/cli/install.sh | bash" },
-          opencode: { name: "OpenCode", tier: "acp", command: "curl -fsSL https://opencode.ai/install | bash" },
-          kiro: { name: "Kiro", tier: "acp", command: "curl -fsSL https://cli.kiro.dev/install | bash" },
-          pi: { name: "Pi", tier: "acp", command: "npm install -g --ignore-scripts @earendil-works/pi-coding-agent" },
-          fx: { name: "FX", tier: "acp", command: "curl -fsSL https://fx.sh/setup.sh | bash" },
-          cursor: { name: "Cursor", tier: "acp", command: "curl -fsSL https://cursor.com/install | bash" },
-        };
-        const plan = supported[id];
+        const plan = INSTALLABLE_PROVIDERS[id];
         if (!plan) return err(422, "update_unavailable", `No automatic installer is available for ${id} on this platform.`);
         let engine = engines.find((e) => e.id === id);
         if (engine) {
