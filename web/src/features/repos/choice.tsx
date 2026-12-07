@@ -79,7 +79,7 @@ export function RepoChooser({ choice }: { choice: RepoChoice }) {
     <>
       <button type="button" className="repos-chip" aria-label={`Repository: ${name}`} aria-haspopup="menu" aria-expanded={menu !== null}
         onClick={(event) => { const box = event.currentTarget.getBoundingClientRect(); setMenu({ x: box.left, y: box.bottom + 4 }); }}>
-        <FolderGit2 size={14} aria-hidden />{name}<ChevronDown size={12} aria-hidden />
+        <FolderGit2 size={14} aria-hidden /><span className="repos-chip-label">{name}</span><ChevronDown size={12} aria-hidden />
       </button>
       <Presence>
         {menu ? (

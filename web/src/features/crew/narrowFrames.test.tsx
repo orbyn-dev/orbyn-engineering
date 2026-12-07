@@ -289,14 +289,15 @@ describe("background-narrow-panel", () => {
     expectNoInlineWidthPast(container, width);
   });
 
-  it("declares wrapped card headers and single-column background grids below 640 px", () => {
+  it("declares wrapped card headers and single-column background grids at 640 px and below", () => {
     const css = stylesheet("src/features/crew/autopilot/approvals/autopilot.css");
     expect(css).toMatch(/\.ap-card-top\s*\{[^}]*flex-wrap:\s*wrap;[^}]*min-width:\s*0;/s);
-    const narrow = narrowBlock(css, "@media (max-width: 639px)", ".ap-bg-row");
+    const narrow = narrowBlock(css, "@media (max-width: 640px)", ".ap-bg-row");
     expect(narrow).toContain(".ap-bg-row");
     expect(narrow).toContain(".ap-bg-crews");
     expect(narrow).toContain(".ap-trig");
     expect(narrow).toContain(".ap-pair");
+    expect(narrow).toContain(".ap-bg > .ap-head");
     expect(narrow).toMatch(/grid-template-columns:\s*minmax\(0,\s*1fr\)/);
   });
 });

@@ -1,8 +1,8 @@
 /* The live Crew map and lanes. Values are the design's own (Crew Designs' crew-map and lanes-main), on the app's tokens. */
 .mp-root { display: flex; flex-direction: column; gap: 12px; padding: 12px 20px 20px; min-width: 0; color: var(--color-textSoft); font-size: var(--text-meta); container-type: inline-size; }
 .mp-body { display: flex; flex-direction: column; gap: 12px; min-width: 0; overflow-wrap: anywhere; }
-.mp-crew { display: flex; align-items: center; gap: 8px; color: var(--color-muted); font-size: 12px; }
-.mp-crew select, .mp-tool select { height: 26px; max-width: 360px; border: 0; border-radius: 8px; background: var(--color-sunken); color: var(--color-text); font: inherit; font-size: 12px; padding: 0 10px; }
+.mp-crew { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; color: var(--color-muted); font-size: 12px; }
+.mp-crew select, .mp-tool select { height: 26px; max-width: min(360px, 100%); min-width: 0; border: 0; border-radius: 8px; background: var(--color-sunken); color: var(--color-text); font: inherit; font-size: 12px; padding: 0 10px; }
 .mp-note { margin: 0; padding: 8px 12px; border-radius: 10px; background: var(--color-sunken); color: var(--color-text); font-size: 12px; }
 .mp-banner { margin: 0; padding: 8px 12px; border-radius: 10px; background: var(--color-sunken); box-shadow: inset 0 0 0 1px var(--color-borderStrong); color: var(--color-text); font-size: 13px; }
 .mp-engines, .mp-lanes { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 14px; color: var(--color-muted); font-size: 12px; }
@@ -72,10 +72,11 @@
 .mp-facts-list b { font-weight: 500; color: var(--color-text); }
 .mp-muted { margin: 0; color: var(--color-muted); font-size: 12px; }
 .mp-col, .mp-board { display: flex; flex-direction: column; gap: 8px; }
-.mp-tool { display: flex; align-items: center; gap: 10px; }
+.mp-tool { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; min-width: 0; }
+.mp-tool > label { max-width: 100%; min-width: 0; }
 .mp-send { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border-radius: 10px; background: var(--color-sunken); }
 .mp-send-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.mp-send select { height: 26px; max-width: 240px; border: 0; border-radius: 8px; background: var(--color-surface); color: var(--color-text); font: inherit; font-size: 12px; padding: 0 8px; }
+.mp-send select { height: 26px; max-width: min(240px, 100%); min-width: 0; border: 0; border-radius: 8px; background: var(--color-surface); color: var(--color-text); font: inherit; font-size: 12px; padding: 0 8px; }
 .mp-send-input { flex: 1 1 180px; min-width: 0; height: 26px; border: 0; border-radius: 8px; background: var(--color-surface); color: var(--color-text); font: inherit; font-size: 12px; padding: 0 10px; }
 .mp-send-input:focus-visible, .mp-send select:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
 .mp-send-status { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--color-textSoft); font-size: 12px; }

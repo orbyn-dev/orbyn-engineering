@@ -200,10 +200,10 @@ export function ReviewTab() {
   const repo = route.name === "crew" ? route.repo : undefined;
   const days = route.name === "crew" ? route.days : undefined;
   return (
-    <>
+    <div className="crew-review">
       <ReviewViews view={view} repo={repo} days={days} />
       <ReviewView view={view} repo={repo} days={days} />
-    </>
+    </div>
   );
 }
 

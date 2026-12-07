@@ -122,6 +122,8 @@
    label wraps over three lines, so the box is one column with each key above its value, as kc9-skill-proposal-review-narrow draws
    it. !important beats the card's inline column, as the page's 460 px rule below beats the tables' inline grid-column. */
 @container (max-width:480px){.cx-cwsheet .cx-setrow{grid-template-columns:minmax(0,1fr);justify-items:start;gap:8px}.cx-cwsheet .cx-setrow .cx-sv{white-space:normal;max-width:100%}.cx-cwsheet .cx-cwbn{flex-wrap:wrap;align-items:flex-start}.cx-cwsheet .cx-cwbn>span:not(.cx-acts){flex:1 1 160px;min-width:0}.cx-cwsheet .cx-cwbn .cx-acts{margin-left:0;flex-wrap:wrap}.cx-cwsheet .cx-fbx .cx-fkv{grid-template-columns:minmax(0,1fr)!important}}
+@container (max-width:640px){.cx-cwsheet .cx-aptb{grid-template-columns:minmax(0,1fr)!important}.cx-cwsheet .cx-aptb>div.cx-h{display:none}.cx-cwsheet .cx-aptb>div.cx-h+div:not(.cx-h){border-top:0}}
+@media (max-width:640px){.cx-cwsheet .cx-aptb{grid-template-columns:minmax(0,1fr)!important}.cx-cwsheet .cx-aptb>div.cx-h{display:none}.cx-cwsheet .cx-aptb>div.cx-h+div:not(.cx-h){border-top:0}}
 /* The capacity editor's rows (Crew Designs v77, capacity-settings-editor): a stepper, a pause switch, two low-risk choices, then its footer. */
 .cx-stepper{display:flex;align-items:center;gap:6px}
 .cx-stepper .cx-sv{min-width:36px;text-align:center;padding:4px 6px}
@@ -143,7 +145,7 @@
 .cx-cwsheet.cx-narrow .cx-setrow{grid-template-columns:minmax(0,1fr);justify-items:start;gap:8px}
 .cx-cwsheet.cx-narrow .cx-setrow .cx-sv{white-space:normal;max-width:100%}
 .cx-cwsheet.cx-narrow .cx-editfoot .cx-acts{margin-left:0}
-.cx-cwseg{display:inline-flex;gap:2px;padding:2px;border-radius:9px;background:var(--color-sunken);width:max-content;max-width:100%}
+.cx-cwseg{display:inline-flex;flex-wrap:wrap;gap:2px;padding:2px;border-radius:9px;background:var(--color-sunken);width:max-content;max-width:100%;min-width:0}
 .cx-cwseg span,.cx-cwseg a{height:24px;padding:0 10px;border-radius:7px;display:inline-flex;align-items:center;font-size:12px;color:var(--color-textSoft);white-space:nowrap;text-decoration:none}
 .cx-cwseg span.cx-on,.cx-cwseg a.cx-on{background:var(--color-surface);color:var(--color-text);box-shadow:0 0 0 1px var(--color-borderStrong)}
 .cx-rtag{display:inline-flex;align-items:center;gap:4px;height:18px;padding:0 7px;border-radius:9px;font-size:11.5px;white-space:nowrap;background:var(--color-sunken);color:var(--color-textSoft)}
@@ -220,7 +222,7 @@
 .cx-apck svg{width:11px;height:11px}
 .cx-apck.cx-off{background:transparent;box-shadow:inset 0 0 0 1.5px var(--color-muted)}
 .cx-aptb{display:grid;font-size:13px;color:var(--color-textSoft);border-radius:12px;box-shadow:inset 0 0 0 1px var(--color-borderStrong);overflow:hidden;min-width:0}
-.cx-aptb>div{padding:9px 12px;border-top:1px solid var(--color-border);min-width:0}
+.cx-aptb>div{padding:9px 12px;border-top:1px solid var(--color-border);min-width:0;overflow-wrap:anywhere}
 .cx-aptb>div.cx-h{border-top:0;background:var(--color-sunken);color:var(--color-muted);font-size:11.5px}
 .cx-aptb b{font-weight:500;color:var(--color-text)}
 .cx-aptb small{display:block;color:var(--color-muted);font-size:11.5px;margin-top:1px}
@@ -276,7 +278,7 @@
 .cx-t14opt.cx-on{box-shadow:inset 0 0 0 1.5px var(--color-muted);background:var(--color-surface)}
 .cx-t14opt small{display:block;color:var(--color-muted);font-size:11.5px;line-height:1.4;margin-top:1px}
 .cx-t14opt svg{margin-top:2px;color:var(--color-muted);flex:none}
-.cx-t14code{font-family:var(--font-mono);font-size:11.5px;line-height:1.5;color:var(--color-text);background:var(--color-sunken);border-radius:9px;padding:8px 10px;white-space:pre-wrap;min-width:0}
+.cx-t14code{font-family:var(--font-mono);font-size:11.5px;line-height:1.5;color:var(--color-text);background:var(--color-sunken);border-radius:9px;padding:8px 10px;white-space:pre-wrap;min-width:0;max-width:100%;overflow-wrap:anywhere}
 .cx-t14card{display:flex;flex-direction:column;gap:6px;padding:10px 12px;border-radius:10px;box-shadow:inset 0 0 0 1px var(--color-borderStrong);background:var(--color-surface);font-size:12px;color:var(--color-textSoft);min-width:0}
 .cx-t14card b{font-weight:500;color:var(--color-text)}
 .cx-t14r{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
