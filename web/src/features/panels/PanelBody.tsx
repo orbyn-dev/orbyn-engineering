@@ -4,7 +4,7 @@ import { isFileTab, type RightTab } from "../../product/state/ui";
 import { CrewPanelTab } from "../crew";
 import { DevicesPanel } from "../devices";
 import { LibraryPanel } from "../library";
-import { insertIntoTerminal } from "./terminal/terminalControls";
+import { ProjectMemoryPanel } from "../memory";
 import { ToolsTab } from "../tools";
 import { ActivityPanel } from "./activity/ActivityPanel";
 import { BrowserPanel } from "./browser/BrowserPanel";
@@ -12,12 +12,30 @@ import { DiffPanel } from "./diff/DiffPanel";
 import { FileTab } from "./files/FileTab";
 import { GatePanel } from "./gate";
 import { ReviewPanel } from "./review/ReviewPanel";
+import { TerminalDrawerBody } from "./terminal/TerminalDrawerBody";
+import { insertIntoTerminal } from "./terminal/terminalControls";
 
-/** What the open tab shows. The side chat and linked threads are the thread's own and arrive as `content`. */
-export function PanelBody({ tab, thread, content, repoName }: { tab: RightTab; thread: Thread; content: { side?: ReactNode; linked?: ReactNode }; /** The repository's name for a tab of another repository's file. */ repoName?: string }) {
+/** What the open tab shows. Thread-owned tabs (`side`, `linked`, `details`, `memory`) can arrive via `content`. */
+export function PanelBody({
+  tab,
+  thread,
+  content,
+  repoName,
+  onCloseTab,
+}: {
+  tab: RightTab;
+  thread: Thread;
+  content: { side?: ReactNode; linked?: ReactNode; details?: ReactNode; memory?: ReactNode };
+  /** The repository's name for a tab of another repository's file. */
+  repoName?: string;
+  onCloseTab?(tab: RightTab): void;
+}) {
   if (tab === "browser") return <BrowserPanel threadId={thread.id} />;
   if (tab === "diff") return <DiffPanel threadId={thread.id} />;
   if (isFileTab(tab)) return <FileTab key={tab} id={tab} threadId={thread.id} {...(repoName === undefined ? {} : { repoName })} />;
+  if (tab === "memory") return content.memory ?? <ProjectMemoryPanel projectId={thread.project_id} />;
+  if (tab === "details") return content.details ?? null;
+  if (tab === "terminal") return <TerminalDrawerBody key={thread.id} threadId={thread.id} embedded onClose={() => onCloseTab?.("terminal")} />;
   if (tab === "activity") return <ActivityPanel key={thread.id} threadId={thread.id} />;
   if (tab === "tools") return <ToolsTab key={thread.id} threadId={thread.id} engine={thread.engine} />;
   if (tab === "devices") return <DevicesPanel key={thread.id} threadId={thread.id} />;

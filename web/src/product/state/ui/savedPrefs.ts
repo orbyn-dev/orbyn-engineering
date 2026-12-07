@@ -147,11 +147,18 @@ function cleanLayouts(layouts: unknown): Record<string, ThreadLayout> {
       .filter((entry): entry is [string, ThreadLayout] => isPlainObject(entry[1]))
       .map(([key, layout]) => {
         const tabs = cleanTabs(canonicalList(layout.panelTabOrder), layout.panelTabsClosed);
-        const panelTab = isPanelTab(canonicalFileTab(layout.panelTab)) ? (canonicalFileTab(layout.panelTab) as ThreadLayout["panelTab"]) : null;
+        const rawPanelTab = isPanelTab(canonicalFileTab(layout.panelTab))
+          ? (canonicalFileTab(layout.panelTab) as ThreadLayout["panelTab"])
+          : null;
+        const migrateTerminal = layout.terminalOpen === true && rawPanelTab === null;
+        const panelTab = migrateTerminal ? ("terminal" as const) : rawPanelTab;
+        const panelTabsClosed = migrateTerminal
+          ? tabs.closed.filter((id) => id !== "terminal")
+          : tabs.closed;
         // Open or closed is one global choice now; an older per-thread value must not override it.
         // The Details card became a popover that opens from the header button; its old open state is dropped.
         const { panelOpen: _global, detailsOpen: _card, ...rest } = layout as ThreadLayout & { panelOpen?: unknown; detailsOpen?: unknown };
-        return [key, { ...rest, panelTab, panelTabOrder: tabs.order, panelTabsClosed: tabs.closed }];
+        return [key, { ...rest, panelTab, panelTabOrder: tabs.order, panelTabsClosed, terminalOpen: false }];
       }),
   );
 }
@@ -225,8 +232,16 @@ export function savedPrefs(): Partial<Prefs> {
   } catch {
     // Not available here; nothing to remove.
   }
-  const panelTab = isPanelTab(canonicalFileTab(saved.panelTab)) ? (canonicalFileTab(saved.panelTab) as Prefs["panelTab"]) : null;
+  const rawPanelTab = isPanelTab(canonicalFileTab(saved.panelTab))
+    ? (canonicalFileTab(saved.panelTab) as Prefs["panelTab"])
+    : null;
   const tabs = cleanTabs(canonicalList(saved.panelTabOrder), saved.panelTabsClosed);
+  const migrateTerminal = saved.terminalOpen === true && rawPanelTab === null;
+  const panelTab = migrateTerminal ? ("terminal" as const) : rawPanelTab;
+  const panelTabsClosed = migrateTerminal
+    ? tabs.closed.filter((id) => id !== "terminal")
+    : tabs.closed;
+  const panelOpen = saved.panelOpen === true || migrateTerminal;
   const grouping = saved.projectGrouping;
   const projectGrouping =
     grouping === "repository" || grouping === "repository_path" || grouping === "separate"
@@ -246,10 +261,11 @@ export function savedPrefs(): Partial<Prefs> {
     ...saved,
     ...cleanSnapshotPrefs(saved),
     quickLauncherShortcut: cleanChordPref(saved.quickLauncherShortcut, defaults.quickLauncherShortcut),
-    panelOpen: saved.panelOpen === true,
+    panelOpen,
     panelTab,
     panelTabOrder: tabs.order,
-    panelTabsClosed: tabs.closed,
+    panelTabsClosed,
+    terminalOpen: false,
     devices: cleanDevices(saved.devices),
     layouts: cleanLayouts(saved.layouts),
     projectGrouping,

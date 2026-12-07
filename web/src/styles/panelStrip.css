@@ -1,69 +1,176 @@
-/* The side panel's tab strip (Engineer Designs v66): every tab an icon in a fixed 32px slot, at every
-   width, so activating a tab never moves another. The open one gets a filled slot and an underline;
-   its name is on the line under the strip. The terminal drawer keeps its own row (panelTabs.css). */
+/* The side panel's browser-style tab strip (Pass 582 #shell-right-tabs): 44px strip aligned with
+   the topbar, 30px tabs rising into the panel body, inline label and close button, and compact
+   file-only title bar below. */
 .ctx-strip {
   display: flex;
   flex: none;
-  align-items: center;
+  align-items: flex-end;
   gap: 2px;
   min-width: 0;
-  padding: 4px 8px;
+  height: var(--topbar-h);
+  box-sizing: border-box;
+  padding: 8px 8px 0;
   background: var(--color-sidebar);
   border-bottom: 1px solid var(--color-border);
 }
 .ctx-tabs {
-  display: flex;
-  flex: none;
-  gap: 2px;
-}
-.ctx-slot {
   position: relative;
-  display: inline-grid;
-  flex: none;
-  place-items: center;
-  width: 32px;
-  height: 32px;
-  min-width: 32px;
-  margin: 0;
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-md);
-  background: transparent;
+  display: flex;
+  flex: 1 1 auto;
+  align-items: flex-end;
+  gap: 2px;
+  min-width: 0;
+  height: 100%;
+}
+.ctx-tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 1 136px;
+  min-width: 78px;
+  max-width: 164px;
+  height: 30px;
+  padding: 0 5px 0 9px;
+  border-radius: 7px 7px 0 0;
   color: var(--color-muted);
-  cursor: pointer;
-  /* A touch or pen drag must not become a pan before the 4px threshold. */
-  touch-action: none;
+  font-size: var(--text-meta);
+  white-space: nowrap;
   transition:
     background-color var(--m-fast) var(--m-io),
     color var(--m-fast) var(--m-io);
 }
-.ctx-slot:hover:not([data-selected]) {
+.ctx-tab:hover:not([data-selected]) {
   background: var(--color-hover);
   color: var(--color-textSoft);
 }
-.ctx-slot[data-selected],
-.ctx-slot[data-open] {
+.ctx-tab[data-selected] {
+  z-index: 1;
+  height: 31px;
+  margin-bottom: -1px;
+  background: var(--color-background);
+  color: var(--color-text);
+  box-shadow:
+    inset 1px 0 0 var(--color-borderStrong),
+    inset -1px 0 0 var(--color-borderStrong),
+    inset 0 1px 0 var(--color-borderStrong);
+}
+.ctx-tab-btn {
+  display: inline-flex;
+  flex: 1;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  /* A touch or pen drag must not become a pan before the 4px threshold. */
+  touch-action: none;
+}
+.ctx-tab-btn > svg {
+  flex: none;
+}
+.ctx-tab-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ctx-tab-close {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--color-muted);
+  cursor: pointer;
+  opacity: 0;
+  transition:
+    opacity var(--m-fast) var(--m-io),
+    background-color var(--m-fast) var(--m-io),
+    color var(--m-fast) var(--m-io);
+}
+.ctx-tab-close > svg {
+  color: var(--color-faint);
+  transition: color var(--m-fast) var(--m-io);
+}
+.ctx-tab[data-selected] .ctx-tab-close > svg {
+  color: var(--color-textSoft);
+}
+.ctx-tab[data-selected] .ctx-tab-close,
+.ctx-tab:hover .ctx-tab-close,
+.ctx-tab:focus-within .ctx-tab-close {
+  opacity: 1;
+}
+@media (hover: none) {
+  .ctx-tab-close {
+    opacity: 1;
+  }
+}
+.ctx-tab-close:hover {
+  background: var(--color-hover);
+}
+.ctx-tab-close:hover > svg {
+  color: var(--color-text);
+}
+.ctx-tab-btn:focus-visible,
+.ctx-tab-close:focus-visible,
+.ctx-add:focus-visible,
+.ctx-more:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: -2px;
+}
+.ctx-add,
+.ctx-more {
+  position: relative;
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  transition:
+    background-color var(--m-fast) var(--m-io),
+    color var(--m-fast) var(--m-io);
+}
+.ctx-add,
+.ctx-more,
+.ctx-end .icon-btn {
+  width: 26px;
+  height: 26px;
+  margin-bottom: 2px;
+  border-radius: 6px;
+  color: var(--color-muted);
+}
+.ctx-add:hover,
+.ctx-more:hover {
+  background: var(--color-hover);
+  color: var(--color-textSoft);
+}
+.ctx-add[data-open],
+.ctx-more[data-open],
+.ctx-end .icon-btn[data-open],
+.ctx-end .icon-btn[aria-pressed="true"] {
   background: var(--color-selected);
   color: var(--color-text);
 }
-.ctx-slot[data-selected]::before {
-  content: "";
-  position: absolute;
-  right: 7px;
-  bottom: -4px;
-  left: 7px;
-  height: 2px;
-  border-radius: 2px;
-  background: var(--color-text);
-}
 /* The waiting count on the Devices tab (frame device-agent-panel-waiting, device-agent-panel-waiting-several). */
 .ctx-count {
-  position: absolute;
-  top: -2px;
-  right: -2px;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 5px;
+  flex: none;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
   box-sizing: border-box;
   border: 1px solid var(--color-warnBorder);
   border-radius: var(--radius-pill);
@@ -71,64 +178,22 @@
   color: var(--color-warnText);
   font-size: 11px;
   font-weight: 600;
-  line-height: 16px;
+  line-height: 14px;
   text-align: center;
-}
-.ctx-slot:focus-visible {
-  outline: 2px solid var(--color-focus);
-  outline-offset: -2px;
-}
-/* The name on hover or keyboard focus, under the slot. */
-.ctx-slot[data-tip]::after {
-  content: attr(data-tip);
-  position: absolute;
-  top: calc(100% + 8px);
-  left: 0;
-  z-index: 6;
-  display: flex;
-  align-items: center;
-  height: 24px;
-  padding: 0 8px;
-  border-radius: var(--radius-sm);
-  background: var(--color-primary);
-  color: var(--color-onAccent);
-  font-size: var(--text-label);
-  white-space: nowrap;
-  pointer-events: none;
-  opacity: 0;
-  transition: opacity var(--m-fast) var(--m-io);
-}
-.ctx-slot[data-tip]:focus-visible::after {
-  opacity: 1;
-}
-@media (hover: hover) {
-  .ctx-slot[data-tip]:hover::after {
-    opacity: 1;
-    transition-delay: 400ms;
-  }
-}
-.ctx-slot[data-open]::after {
-  opacity: 0;
 }
 .ctx-end {
   display: flex;
-  gap: 2px;
   flex: none;
   align-items: center;
+  gap: 2px;
   margin-left: auto;
 }
-.ctx-end .icon-btn {
-  width: 28px;
-  height: 28px;
-  border-radius: var(--radius-md);
-  color: var(--color-muted);
-}
-/* The line under the strip: the open tab's name, and its menu. */
+/* The compact title bar for open file tabs: subtitle, Read-only/Unsaved, and Save. */
 .ctx-title {
   display: flex;
   flex: none;
   align-items: center;
-  height: 36px;
+  height: 32px;
   padding: 0 8px 0 14px;
   border-bottom: 1px solid var(--color-border);
   background: var(--color-background);
@@ -139,30 +204,27 @@
   font-weight: 600;
 }
 .ctx-title .icon-btn {
-  width: 28px;
-  height: 28px;
+  width: 26px;
+  height: 26px;
   margin-left: auto;
   border-radius: var(--radius-md);
   color: var(--color-muted);
 }
-/* Reordering by drag (Engineer Designs v98, panel-tabs-drag): the dragged slot lifts with a soft shadow, a 2px
-   line shows where it lands, and the other slots slide aside over --m-fast. */
-.ctx-tabs {
-  position: relative;
-}
-.ctx-slot[data-dragging] {
+/* Reordering by drag (Engineer Designs v98, panel-tabs-drag): the dragged tab lifts with a soft shadow, a 2px
+   line shows where it lands, and the other tabs slide aside over --m-fast. */
+.ctx-tab[data-dragging] {
   z-index: 3;
   opacity: 0.88;
   background: var(--color-raised);
   box-shadow: 0 8px 18px var(--color-panelShadow);
   cursor: grabbing;
 }
-.ctx-slot[data-shifted] {
+.ctx-tab[data-shifted] {
   transition: transform var(--m-fast) var(--m-io);
 }
 .ctx-ins {
   position: absolute;
-  top: 4px;
+  bottom: 3px;
   width: 2px;
   height: 24px;
   border-radius: 2px;
@@ -170,7 +232,7 @@
   pointer-events: none;
 }
 @media (prefers-reduced-motion: reduce) {
-  .ctx-slot[data-shifted] {
+  .ctx-tab[data-shifted] {
     transition: none;
   }
 }

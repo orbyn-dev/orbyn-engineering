@@ -1,98 +1,15 @@
-/* The Details popover, under the thread header's menu trigger; its right edge is set to the trigger's. */
-.details-popover {
-  position: absolute;
-  z-index: 12;
-  top: calc(var(--topbar-h) + 4px);
-  right: 88px;
-  display: flex;
-  flex-direction: column;
-  width: min(392px, calc(100% - 24px));
-  max-height: min(70vh, 560px);
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  border-radius: var(--radius-lg);
-  background: var(--color-background);
-  box-shadow:
-    0 10px 30px var(--color-shadow),
-    0 0 0 1px var(--color-borderStrong);
-  transition:
-    opacity var(--m-base) var(--m-out),
-    translate var(--m-base) var(--m-out),
-    scale var(--m-base) var(--m-out);
-}
-.details-popover .dcard {
+/* Thread details inside the right panel's Details tab. */
+.details-panel .dcard {
   border: 0;
   background: transparent;
 }
-/* In a narrow window it is 320px wide; long paths and branch names are cut with an ellipsis and read in full in a tooltip. */
-@container (max-width: 640px) {
-  .details-popover {
-    width: min(320px, calc(100% - 24px));
-  }
-}
-.details-popover .drow .dv .mono,
-.details-popover .drow .dv small {
+.details-panel .drow .dv .mono,
+.details-panel .drow .dv small {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   min-width: 0;
   max-width: 100%;
-}
-.details-grab {
-  display: none;
-}
-/* Under 600px it is a sheet from the bottom with a grabber, like the phone layout. */
-.details-popover[data-sheet] {
-  position: fixed;
-  top: auto;
-  right: 0;
-  bottom: 0;
-  left: 0;
-  width: auto;
-  max-height: 80vh;
-  border-radius: var(--radius-xl) var(--radius-xl) 0 0;
-  transition:
-    opacity var(--m-slow) var(--m-out),
-    translate var(--m-slow) var(--m-out);
-}
-@starting-style {
-  .details-popover {
-    opacity: 0;
-    translate: 0 -4px;
-    scale: 0.98;
-  }
-  .details-popover[data-sheet] {
-    opacity: 0;
-    translate: 0 100%;
-    scale: none;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  @starting-style {
-    .details-popover,
-    .details-popover[data-sheet] {
-      opacity: 0;
-      translate: none;
-      scale: none;
-    }
-  }
-}
-.details-popover[data-sheet] .details-grab {
-  display: block;
-  flex: none;
-  width: 36px;
-  height: 4px;
-  /* A taller hit area than the bar itself, for a thumb. */
-  box-sizing: content-box;
-  margin: 0 auto;
-  padding: 8px 40px 6px;
-  background: var(--color-borderStrong) content-box;
-  border-radius: var(--radius-pill);
-  background-clip: content-box;
-  touch-action: none;
-}
-.details-popover[data-sheet] .dcard .dh {
-  touch-action: none;
 }
 .details-head {
   display: flex;
@@ -352,6 +269,12 @@
   overflow: auto;
   overscroll-behavior: contain;
   padding: 8px 12px 16px;
+}
+.tabpanel[data-flush] {
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
 }
 .jj-change {
   margin: 0 0 8px;

@@ -49,11 +49,13 @@ function Marker({ terminal }: { terminal: TerminalInfo }) {
 export function TerminalDrawerBody({
   threadId,
   maximized = false,
+  embedded = false,
   onToggleMaximize = () => undefined,
   onClose,
 }: {
   threadId: string;
   maximized?: boolean;
+  embedded?: boolean;
   onToggleMaximize?(): void;
   /** Hides the drawer; what runs keeps running. */
   onClose(): void;
@@ -415,12 +417,16 @@ export function TerminalDrawerBody({
         <IconButton label="Split pane" disabled={!canSplit("horizontal")} onClick={() => void split("horizontal")}>
           <Columns2 size={14} aria-hidden />
         </IconButton>
-        <IconButton label={maximized ? "Restore" : "Maximise terminal"} onClick={onToggleMaximize}>
-          {maximized ? <Minimize2 size={14} aria-hidden /> : <Maximize2 size={14} aria-hidden />}
-        </IconButton>
-        <IconButton label="Collapse terminal" onClick={onClose}>
-          <ChevronDown size={14} aria-hidden />
-        </IconButton>
+        {embedded ? null : (
+          <>
+            <IconButton label={maximized ? "Restore" : "Maximise terminal"} onClick={onToggleMaximize}>
+              {maximized ? <Minimize2 size={14} aria-hidden /> : <Maximize2 size={14} aria-hidden />}
+            </IconButton>
+            <IconButton label="Collapse terminal" onClick={onClose}>
+              <ChevronDown size={14} aria-hidden />
+            </IconButton>
+          </>
+        )}
       </div>
       <SilenceStrip threadId={threadId} terminalIds={shown?.map((terminal) => terminal.id) ?? []} />
       {searching && !empty ? <TerminalSearch keyOf={searchKey} focusSignal={searchFocus} onClose={() => setSearching(false)} /> : null}

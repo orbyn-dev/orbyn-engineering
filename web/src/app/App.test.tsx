@@ -43,7 +43,7 @@ describe("App against the mock API", () => {
 
   it("x-panel-collapsed: heads a thread with Show side panel and Thread menu (containing Terminal, Details, Memory)", async () => {
     const user = userEvent.setup();
-    useUi.setState({ panelOpen: false, terminalOpen: false });
+    useUi.setState({ panelOpen: false, panelTab: null, terminalOpen: false });
     go("#/threads/t-approval");
     render(<App />);
     const side = await screen.findByRole("button", { name: "Show side panel" });
@@ -56,16 +56,16 @@ describe("App against the mock API", () => {
 
     await user.click(menuTrigger);
     await user.click(await screen.findByRole("menuitem", { name: "Terminal" }));
-    expect(useUi.getState().terminalOpen).toBe(true);
-    // The terminal is the bottom drawer: it is no tab of the side panel.
-    expect(side).toHaveAttribute("aria-pressed", "false");
-
-    await user.click(side);
     expect(useUi.getState().panelOpen).toBe(true);
+    expect(useUi.getState().panelTab).toBe("terminal");
     expect(side).toHaveAttribute("aria-pressed", "true");
     const context = within(screen.getByRole("complementary", { name: "Thread context" }));
     expect(context.getByRole("button", { name: "Open a tab" })).toBeInTheDocument();
-    expect(context.queryByRole("tab", { name: "Terminal" })).not.toBeInTheDocument();
+    expect(within(context.getByRole("tablist", { name: "Panel tabs" })).getByRole("tab", { name: "Terminal" })).toHaveAttribute("aria-selected", "true");
+
+    await user.click(side);
+    expect(useUi.getState().panelOpen).toBe(false);
+    expect(side).toHaveAttribute("aria-pressed", "false");
   });
 
   it("creates the thread on first send from the draft", async () => {
@@ -752,7 +752,9 @@ describe("App against the mock API", () => {
     render(<App />);
     await user.click(await screen.findByRole("button", { name: "Thread menu" }));
     await user.click(await screen.findByRole("menuitem", { name: "Details" }));
-    const details = await screen.findByRole("dialog", { name: "Thread details" });
+    const context = await screen.findByRole("complementary", { name: "Thread context" });
+    const details = await within(context).findByRole("group", { name: "Thread details" });
+    expect(screen.queryByRole("dialog", { name: "Thread details" })).toBeNull();
     await waitFor(() => expect(details).toHaveTextContent("+42 −3"));
     expect(within(details).getByText("approval-timeout")).toBeInTheDocument();
     expect(within(details).queryByText("Commit")).toBeNull();

@@ -7,8 +7,9 @@ import { useConnection } from "../../product/state/connection";
 import { useUi } from "../../product/state/ui";
 import { useWorkspace } from "../../product/state/workspace";
 import { Toasts } from "../../product/ui/Toasts";
+import { useEscapeClose } from "../../ui/useEscapeClose";
 import { auditA11y } from "../crew/shared/a11yAudit.test-support";
-import { MemoryPage, MemoryPreview, memoryPreviewRoute, ThreadMemoryButton } from "./index";
+import { MemoryPage, MemoryPreview, memoryPreviewRoute, ProjectMemoryPanel, ThreadMemoryButton } from "./index";
 
 const PROJECTS = [
   {
@@ -162,7 +163,7 @@ beforeEach(() => {
     projects: { data: PROJECTS, error: null, loading: false },
   });
   useConnection.setState({ offline: false, serviceDown: false });
-  useUi.setState({ toasts: [] });
+  useUi.setState({ toasts: [], panelOpen: false, panelTab: null });
 });
 
 afterEach(() => {
@@ -335,7 +336,7 @@ describe("MemoryPage", () => {
     expect(screen.getByText("Memory is stored on this device and works without a connection.")).toBeVisible();
   });
 
-  it("opens read-only project memory drawer from ThreadMemoryButton", async () => {
+  it("toggles the Memory right panel tab from ThreadMemoryButton without rendering a dialog", async () => {
     const user = userEvent.setup();
     const { calls } = installMemoryFetch([
       makeEntry({ id: "m-p1", title: "Thread fact", scope: "project", project_id: "p1", status: "approved" }),
@@ -343,18 +344,117 @@ describe("MemoryPage", () => {
     ]);
 
     render(<ThreadMemoryButton projectId="p1" projectName="orbyn-engineering" />);
+    const button = screen.getByRole("button", { name: "Memory" });
+    expect(button).toHaveAttribute("aria-pressed", "false");
+    expect(button).not.toHaveAttribute("aria-haspopup");
     expect(calls).toHaveLength(0);
 
-    await user.click(screen.getByRole("button", { name: "Memory" }));
-    const drawer = await screen.findByRole("dialog", { name: "Project memory" });
-    expect(await within(drawer).findByText("Thread fact")).toBeVisible();
-    expect(within(drawer).queryByText("Other project fact")).toBeNull();
-    expect(within(drawer).getByRole("link", { name: "Manage memory" })).toHaveAttribute("href", "#/memory");
+    await user.click(button);
+    expect(useUi.getState().panelOpen).toBe(true);
+    expect(useUi.getState().panelTab).toBe("memory");
+    expect(button).toHaveAttribute("aria-pressed", "true");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(calls).toHaveLength(0);
 
-    await user.click(within(drawer).getByRole("button", { name: /Thread fact/ }));
+    await user.click(button);
+    expect(useUi.getState().panelOpen).toBe(false);
+    expect(button).toHaveAttribute("aria-pressed", "false");
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+});
+
+describe("ProjectMemoryPanel", () => {
+  it("renders Pass 582 empty state, adds a memory via AddMemoryDialog, and shows footer link to #/memory", async () => {
+    const user = userEvent.setup();
+    const { calls } = installMemoryFetch([]);
+
+    const { container } = render(<ProjectMemoryPanel projectId="p1" projectName="orbyn-engineering" />);
+    expect(await screen.findByText("No project memories")).toBeVisible();
+    const footer = container.querySelector(".mem-panel-foot") as HTMLElement;
+    expect(footer).toBeInTheDocument();
+    expect(within(footer).getByText("orbyn-engineering")).toBeVisible();
+    expect(within(footer).getByRole("link", { name: "Manage" })).toHaveAttribute("href", "#/memory");
+    expect(auditA11y(container)).toEqual([]);
+
+    await user.click(screen.getByRole("button", { name: "Add memory" }));
+    const dialog = await screen.findByRole("dialog", { name: "Add memory" });
+    await user.type(within(dialog).getByLabelText("Title"), "Use build-box for checks");
+    await user.type(within(dialog).getByLabelText("Lesson"), "Run vitest and tsc on build-box.");
+    await user.click(within(dialog).getByRole("button", { name: "Save memory" }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(await screen.findByText("Use build-box for checks")).toBeVisible();
+    expect(screen.getByText("1 memory")).toBeVisible();
+    expect(calls.some((call) => call.method === "POST" && call.url === "/api/memory")).toBe(true);
+  });
+
+  it("filters project memories to approved/stale entries and drills down inline into read-only MemoryDrawer", async () => {
+    const user = userEvent.setup();
+    installMemoryFetch([
+      makeEntry({ id: "m-p1", title: "Thread fact", lesson: "Project-specific guidance.", scope: "project", project_id: "p1", status: "approved" }),
+      makeEntry({ id: "m-p1-pending", title: "Pending suggestion", scope: "project", project_id: "p1", status: "pending" }),
+      makeEntry({ id: "m-p2", title: "Other project fact", scope: "project", project_id: "p2", status: "approved" }),
+      makeEntry({ id: "m-personal", title: "Personal fact", scope: "personal", project_id: null, status: "approved" }),
+    ]);
+
+    const { container } = render(<ProjectMemoryPanel projectId="p1" projectName="orbyn-engineering" />);
+    expect(await screen.findByText("Thread fact")).toBeVisible();
+    expect(screen.queryByText("Pending suggestion")).toBeNull();
+    expect(screen.queryByText("Other project fact")).toBeNull();
+    expect(screen.queryByText("Personal fact")).toBeNull();
+    expect(screen.getByText("1 memory")).toBeVisible();
+    expect(auditA11y(container)).toEqual([]);
+
+    await user.click(screen.getByRole("button", { name: /Thread fact/ }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    const drawer = await screen.findByRole("complementary", { name: "Thread fact" });
+    expect(drawer).toHaveAttribute("data-inline");
+    expect(within(drawer).getByText("Project-specific guidance.")).toBeVisible();
     expect(within(drawer).queryByRole("button", { name: "Edit" })).toBeNull();
     expect(within(drawer).queryByRole("button", { name: "Forget" })).toBeNull();
-    expect(auditA11y(drawer)).toEqual([]);
+    expect(auditA11y(container)).toEqual([]);
+
+    await user.click(within(drawer).getByRole("button", { name: "Close memory details" }));
+    await waitFor(() => expect(screen.queryByRole("complementary", { name: "Thread fact" })).toBeNull());
+    expect(await screen.findByText("Thread fact")).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: /Thread fact/ }));
+    await screen.findByRole("complementary", { name: "Thread fact" });
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("complementary", { name: "Thread fact" })).toBeNull());
+    expect(await screen.findByText("Thread fact")).toBeVisible();
+  });
+
+  it("renders compact empty state when no project is linked", () => {
+    const { container } = render(<ProjectMemoryPanel projectId={null} />);
+    expect(screen.getByText("No project linked")).toBeVisible();
+    expect(container.querySelector(".mem-panel-foot")).toBeNull();
+    expect(auditA11y(container)).toEqual([]);
+  });
+
+  it("consumes Escape in capture phase before an outer useEscapeClose layer closes", async () => {
+    const user = userEvent.setup();
+    const onOuterClose = vi.fn();
+    installMemoryFetch([
+      makeEntry({ id: "m-p1", title: "Thread fact", scope: "project", project_id: "p1", status: "approved" }),
+    ]);
+
+    function OuterOverlay() {
+      useEscapeClose(true, onOuterClose, () => null);
+      return <ProjectMemoryPanel projectId="p1" projectName="orbyn-engineering" />;
+    }
+
+    render(<OuterOverlay />);
+    await user.click(await screen.findByRole("button", { name: /Thread fact/ }));
+    await screen.findByRole("complementary", { name: "Thread fact" });
+
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("complementary", { name: "Thread fact" })).toBeNull());
+    expect(await screen.findByText("Thread fact")).toBeVisible();
+    expect(onOuterClose).toHaveBeenCalledTimes(0);
+
+    await user.keyboard("{Escape}");
+    expect(onOuterClose).toHaveBeenCalledTimes(1);
   });
 });
 
