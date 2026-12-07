@@ -30,7 +30,7 @@ const load = (signal?: AbortSignal) => readKeybindings(signal);
  * collapse to nothing on a narrow window and its label drew over the When column. When
  * wraps inside its own track, and past the room these minimums need, `.kb-scroll` scrolls.
  */
-const COLUMNS = "minmax(150px, 1fr) minmax(120px, 230px) 150px 72px";
+const COLUMNS = "minmax(150px, 1fr) minmax(120px, 230px) 150px minmax(84px, auto)";
 
 /** The service reports a clash under the normalised key (trimmed, lower case); a rule in the file may spell it otherwise. */
 const normalisedKey = (key: string) => key.split("+").map((part) => part.trim().toLowerCase()).join("+");
@@ -198,7 +198,7 @@ export function KeybindingsSection() {
                               {isCustom(rule) ? <span className="set-pill">Custom</span> : null}
                             </span>}
                       </span>
-                      <span role="cell">
+                      <span role="cell" className="kb-actions">
                         <IconButton label={`Change shortcut for ${commandLabel(rule.command)}`} onClick={() => setEditing(id)}><Pencil size={13} aria-hidden /></IconButton>
                         <IconButton
                           label={`More for ${commandLabel(rule.command)}`}

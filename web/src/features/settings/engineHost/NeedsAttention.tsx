@@ -37,7 +37,7 @@ export function NeedsAttentionGroup({ engines, onOpen }: { engines: EngineStatus
             <span role="cell"><span className="set-mark">{plain(engine.name).charAt(0).toUpperCase()}</span></span>
             <span role="cell"><span className="name">{plain(engine.name)}</span><br /><span className="sub eh-sub">{gap.sentence}</span></span>
             <span role="cell" className="eh-chips"><HostPill chip={gap.chip} /></span>
-            <span role="cell">
+            <span role="cell" className="row-actions">
               {/* Both actions are rows of the engine's detail page: an engine whose page the beta has not built keeps its words. */}
               {hasProviderDetail(engine) && gap.action === "open" ? <Button small onClick={() => onOpen(engine.id)}>Open</Button> : null}
               {hasProviderDetail(engine) && gap.action === "sign_in_again" ? <Button small onClick={() => onOpen(engine.id)}>Sign in again</Button> : null}

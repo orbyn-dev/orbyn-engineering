@@ -71,7 +71,7 @@ export function runShellCommand(command: string, route: Route): boolean {
       // does, so a phone can open and close that sheet from the keyboard.
       const width = layoutForWidth(window.innerWidth);
       if (width === "phone") togglePhoneSidebar(route.name === "home" && !noProjects());
-      else if (width === "small") toggleSidebarDrawer();
+      else if (width === "small" || (width === "medium" && route.name === "settings")) toggleSidebarDrawer();
       else if (ui.workspaceLayout === "reading") useReadingNav.getState().toggle();
       else ui.toggleSidebar();
       return true;

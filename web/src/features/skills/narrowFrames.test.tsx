@@ -127,5 +127,10 @@ describe("kc9-skills-added-group-narrow", () => {
     expect(phone).toMatch(/\.skills-content,\s*\.skills-detail\s*\{[^}]*padding-left: 16px;[^}]*padding-right: 16px;/);
     const addedNarrow = narrowBlock(css, "@media (max-width: 640px)");
     expect(addedNarrow).toMatch(/\.skills-group-added \.skills-grid\s*\{\s*grid-template-columns: minmax\(0, 1fr\);/);
+    expect(addedNarrow).toMatch(/\.skills-filters\s*\{[^}]*flex-direction:\s*column;/);
+    expect(addedNarrow).toMatch(/\.skills-search\s*\{[^}]*order:\s*-1;/);
+    expect(addedNarrow).toMatch(/\.skills-chip-rail\s*\{[^}]*overflow-x:\s*auto;/);
+    const twoWide = narrowBlock(css, "@media (max-width: 1020px)");
+    expect(twoWide).toMatch(/\.skills-grid,\s*\.skills-loading\s*\{\s*grid-template-columns: repeat\(2, minmax\(0, 1fr\)\);/);
   });
 });

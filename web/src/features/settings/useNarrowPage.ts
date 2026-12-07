@@ -1,7 +1,7 @@
 import { useCallback, useState, type RefCallback } from "react";
 
-/** The Settings shell and breadcrumb swap together below 600 px, matching `@media (max-width: 599px)` and `layout-phone`. */
-const NARROW = 600;
+/** The Settings shell and breadcrumb swap together at <= 640 px, matching `@media (max-width: 640px)`. */
+const NARROW = 641;
 
 /** Whether the element is narrower than that. Unmeasured (no layout) reads as wide. */
 export function useNarrowPage(): [RefCallback<HTMLElement>, boolean] {

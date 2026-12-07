@@ -84,6 +84,35 @@ describe("layouts by window width", () => {
     expect(useUi.getState().panelOpen).toBe(false);
   });
 
+  it("layout-medium-settings: folds the workspace sidebar into a drawer from 900 to 1159 px while Settings is open", async () => {
+    setViewportWidth(960);
+    window.location.hash = "#/settings/general";
+    withSidebarShortcut();
+    const user = userEvent.setup();
+    const { container } = render(<App />);
+    await screen.findByRole("region", { name: "Settings" }, { timeout: 8000 });
+    expect(sidebar()).not.toBeInTheDocument();
+    const shell = container.querySelector(".shell");
+    expect(shell).toHaveAttribute("data-nav", "hidden");
+    expect(shell).toHaveAttribute("data-nav-mode", "drawer");
+
+    const toggle = screen.getByRole("button", { name: "Show sidebar" });
+    await user.click(toggle);
+    expect(sidebar()).toBeInTheDocument();
+    expect(container.querySelector(".drawer-scrim")).not.toBeNull();
+    expect(shell).toHaveAttribute("data-drawer", "open");
+
+    await user.keyboard("{Control>}b{/Control}");
+    await waitFor(() => expect(sidebar()).not.toBeInTheDocument());
+    expect(shell).not.toHaveAttribute("data-drawer");
+
+    await user.click(toggle);
+    expect(sidebar()).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(sidebar()).not.toBeInTheDocument());
+    expect(toggle).toHaveFocus();
+  });
+
   it("layout-small, layout-small-sidebar: folds the sidebar into a drawer from 600 to 899 px, opened from the title bar over a scrim", async () => {
     setViewportWidth(899);
     const user = userEvent.setup();

@@ -1,7 +1,8 @@
 /* Settings: a page in the frame, section list on the left, the open section on the right */
 .settings-page {
+  --settings-side-w: 224px;
   display: grid;
-  grid-template-columns: 260px minmax(0, 1fr);
+  grid-template-columns: var(--settings-side-w, 224px) minmax(0, 1fr);
   height: 100%;
   min-height: 0;
   background: var(--color-background);
@@ -335,6 +336,13 @@ p.settings-scope {
 .setting-line:has(.segmented) > .setting-line-text {
   flex: 1 1 180px;
 }
+.setting-line:not(.setting-line-stacked) {
+  flex-wrap: wrap;
+  row-gap: 8px;
+}
+.setting-line:not(.setting-line-stacked) > .setting-line-text {
+  flex: 1 1 180px;
+}
 .setting-line:has(.segmented) > .setting-line-control {
   max-width: 100%;
 }
@@ -354,10 +362,12 @@ p.settings-scope {
   flex-direction: column;
   gap: 2px;
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 .setting-line-title {
   font-size: var(--text-body);
   font-weight: 400;
+  overflow-wrap: anywhere;
 }
 .setting-line-heading {
   display: flex;
@@ -369,6 +379,9 @@ p.settings-scope {
   display: inline-flex;
   align-items: center;
   gap: 2px;
+}
+.setting-inheritance-actions:empty {
+  display: none;
 }
 .setting-inheritance-actions .icon-btn {
   width: var(--hit);
@@ -451,6 +464,7 @@ p.settings-scope {
   color: var(--color-muted);
   font-size: var(--text-meta);
   line-height: 18px;
+  overflow-wrap: anywhere;
 }
 .setting-line-control {
   display: flex;
@@ -702,15 +716,31 @@ button.folder-row:hover {
   border-top: 1px solid var(--color-divider);
 }
 
-@media (max-width: 599px) {
+@media (min-width: 641px) and (max-width: 899px) {
+  .settings-page {
+    --settings-side-w: 200px;
+  }
+  .settings-head {
+    padding: 8px 20px 6px;
+  }
+  .settings-body {
+    padding: 6px 20px 40px;
+  }
+}
+
+@media (max-width: 640px) {
   .settings-page {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto minmax(0, 1fr);
   }
   .settings-side {
     max-height: 140px;
+    padding: calc(var(--titlebar-h) + 8px) 12px 10px;
     border-right: 0;
     border-bottom: 1px solid var(--color-border);
+  }
+  .shell[data-layout="phone"] .settings-side {
+    padding: 8px 12px 10px;
   }
   .settings-group {
     display: none;
@@ -724,11 +754,17 @@ button.folder-row:hover {
     /* The chips keep their place: the box grows 4 px each way (cancelled by the margin) so a tabbed chip's 2 px ring
        and its 2 px offset stay inside this scroller's clip, and scroll-padding keeps the same room at either end. */
     margin: -4px;
-    padding: 4px;
-    scroll-padding: 4px;
+    padding: 4px 20px 4px 4px;
+    scroll-padding: 4px 20px 4px 4px;
+    -webkit-mask-image: linear-gradient(to right, black calc(100% - 20px), transparent);
+    mask-image: linear-gradient(to right, black calc(100% - 20px), transparent);
   }
   .settings-nav::-webkit-scrollbar {
     display: none;
+  }
+  .settings-nav a {
+    flex: none;
+    white-space: nowrap;
   }
   .settings-group-list {
     flex: none;

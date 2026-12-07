@@ -136,7 +136,13 @@ export function SkillsPage({ skill }: { skill?: string }) {
     ) : null;
   }
   if (!result.data && result.error) {
-    return <ErrorState title="Couldn't load skills" failure={result.error} onRetry={() => void result.reload()} />;
+    return (
+      <section className="skills-page" aria-label={skill === undefined ? "Skills" : "Skill"}>
+        <div className="skills-content">
+          <ErrorState title="Couldn't load skills" failure={result.error} onRetry={() => void result.reload()} />
+        </div>
+      </section>
+    );
   }
   if (!result.data || !entries) return null;
   const selected = skill === undefined ? undefined : entries.find((entry) => entry.name === skill);
@@ -194,7 +200,7 @@ export function SkillsPage({ skill }: { skill?: string }) {
           ) : null}
         </header>
         {selected.description ? (
-          <div className="skills-detail">
+          <div className="skills-detail skills-detail-one">
             <section>
               <h2>What it does</h2>
               <p>{selected.description}</p>
@@ -241,13 +247,15 @@ export function SkillsPage({ skill }: { skill?: string }) {
         </span>
       </header>
       <div className="skills-filters" role="group" aria-label="Filter skills">
-        {categories.length > 0
-          ? (["All", ...categories] as const).map((value) => (
+        {categories.length > 0 ? (
+          <div className="skills-chip-rail">
+            {(["All", ...categories] as const).map((value) => (
               <button type="button" className="skills-filter" key={value} aria-pressed={category === value} onClick={() => setCategory(value)}>
                 {value}
               </button>
-            ))
-          : null}
+            ))}
+          </div>
+        ) : null}
         <label className="skills-search">
           <Search size={13} aria-hidden />
           <span className="skills-search-field">

@@ -345,7 +345,7 @@ const SIZE_NOTES: Record<string, string> = {
   uiSize: "Sidebar, settings and menus. Applied as page zoom: 16 = 100%.",
   chatSize: "Messages and tool calls",
   codeSize: "Diffs, code blocks and files",
-  terminalSize: "The terminal drawer",
+  terminalSize: "The terminal tab",
 };
 
 function TypographyGroup() {

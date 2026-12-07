@@ -144,8 +144,8 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
-      // A dialog owns Escape even when its focused button has just been disabled and focus fell to the page.
-      if (document.querySelector("dialog[open]")) return;
+      // A dialog or an open shell sidebar drawer owns Escape before the Settings page behind it.
+      if (document.querySelector('dialog[open], .shell[data-drawer="open"]')) return;
       const target = event.target;
       if (target instanceof Element) {
         if (target.closest('dialog[open], [role="dialog"], [role="menu"], [role="listbox"], [role="combobox"], [contenteditable="true"]')) return;
@@ -229,8 +229,23 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
   const searching = Boolean(query.trim());
   useEffect(() => {
     if (searching) return;
-    ref.current?.querySelector<HTMLElement>('.settings-nav [aria-current="page"]')?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
-  }, [current, searching]);
+    const scrollActive = () => {
+      const nav = ref.current?.querySelector<HTMLElement>(".settings-nav");
+      const active = nav?.querySelector<HTMLElement>('[aria-current="page"]');
+      if (!nav || !active) return;
+      active.scrollIntoView?.({ block: "nearest", inline: narrow ? "center" : "nearest" });
+      if (narrow && nav.scrollWidth > nav.clientWidth) {
+        const navBox = nav.getBoundingClientRect();
+        const activeBox = active.getBoundingClientRect();
+        const targetLeft = nav.scrollLeft + (activeBox.left - navBox.left) + activeBox.width / 2 - nav.clientWidth / 2;
+        nav.scrollLeft = Math.max(0, Math.min(targetLeft, nav.scrollWidth - nav.clientWidth));
+      }
+    };
+    scrollActive();
+    if (!narrow) return;
+    const frame = requestAnimationFrame(scrollActive);
+    return () => cancelAnimationFrame(frame);
+  }, [current, searching, narrow]);
 
   return (
     <section

@@ -36,17 +36,15 @@ describe("the phone settings chip row (pb-k55-chips)", () => {
     expect(Element.prototype.scrollIntoView).toHaveBeenLastCalledWith({ block: "nearest", inline: "nearest" });
   });
 
-  it("aligns the chip strip + compact header with the back link at <= 599 px, and keeps the sidebar + breadcrumb at 600 and 640 px", async () => {
+  it("aligns the chip strip + compact header with the back link at <= 640 px, and keeps the sidebar + breadcrumb from 641 px", async () => {
     const pages = readCss("styles/pages.css");
-    const settings = readCss("features/settings/settingsDesign.css");
-    expect(pages).toContain("@media (max-width: 599px)");
-    expect(pages).not.toMatch(/@media\s*\(max-width:\s*640px\)/);
-    expect(settings).not.toMatch(/@media\s*\(max-width:\s*640px\)/);
+    expect(pages).toContain("@media (max-width: 640px)");
+    expect(pages).not.toMatch(/@media\s*\(max-width:\s*599px\)/);
 
-    for (const width of [600, 640]) {
+    for (const width of [641, 768]) {
       setViewportWidth(width);
       observeWidth(width);
-      expect(window.matchMedia("(max-width: 599px)").matches).toBe(false);
+      expect(window.matchMedia("(max-width: 640px)").matches).toBe(false);
       const { unmount } = render(<SettingsPage section="appearance" sub="theme-editor" onClose={() => undefined} />);
       const crumbs = await screen.findByRole("navigation", { name: "Breadcrumb" });
       expect(within(crumbs).getByRole("link", { name: "Settings" })).toBeVisible();
@@ -57,12 +55,15 @@ describe("the phone settings chip row (pb-k55-chips)", () => {
       unmount();
     }
 
-    setViewportWidth(599);
-    observeWidth(599);
-    expect(window.matchMedia("(max-width: 599px)").matches).toBe(true);
-    render(<SettingsPage section="appearance" sub="theme-editor" onClose={() => undefined} />);
-    expect(await screen.findByRole("link", { name: "Back to Appearance" })).toBeVisible();
-    expect(screen.queryByRole("navigation", { name: "Breadcrumb" })).toBeNull();
-    expect(screen.getByRole("navigation", { name: "Settings sections" })).toBeVisible();
+    for (const width of [600, 640]) {
+      setViewportWidth(width);
+      observeWidth(width);
+      expect(window.matchMedia("(max-width: 640px)").matches).toBe(true);
+      const { unmount } = render(<SettingsPage section="appearance" sub="theme-editor" onClose={() => undefined} />);
+      expect(await screen.findByRole("link", { name: "Back to Appearance" })).toBeVisible();
+      expect(screen.queryByRole("navigation", { name: "Breadcrumb" })).toBeNull();
+      expect(screen.getByRole("navigation", { name: "Settings sections" })).toBeVisible();
+      unmount();
+    }
   });
 });
