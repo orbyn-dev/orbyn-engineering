@@ -33,12 +33,12 @@ const PLANNED: &[Planned] = &[
     Planned {
         id: "pi",
         name: "Pi",
-        note: "Pi speaks its own protocol, not ACP. Its engine host driver is off unless ORBYN_ENGINE_HOST_PI=1.",
+        note: "Experimental support. Uses its own protocol and is off by default.",
     },
     Planned {
         id: "zcode",
         name: "ZCode",
-        note: "Uses a private protocol. Not built.",
+        note: "Planned. Not yet supported.",
     },
 ];
 
