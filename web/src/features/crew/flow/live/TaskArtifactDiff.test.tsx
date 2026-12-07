@@ -110,6 +110,8 @@ describe("the artifact diff view", () => {
     vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(answer({ code: "not_found", message: "not found" }, 404))));
     const missing = render(<TaskArtifactDiff id="task-redirect" onBack={() => undefined} />);
     expect(await screen.findByText("This service has no artifact diff read")).toBeVisible();
+    expect(screen.getByText("Diff is not available for this artifact.")).toBeVisible();
+    expect(screen.queryByText(/Planned/)).toBeNull();
     missing.unmount();
 
     const fetchRetry = vi.fn()

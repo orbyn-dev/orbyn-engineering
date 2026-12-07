@@ -1,24 +1,6 @@
 import type { ReactNode } from "react";
 import { barHeights, dayLong, fill, plural, type WeekRow } from "./model";
 
-/** The "Planned" pill of the Crew designs: it marks what a screen draws that the app cannot measure yet. `why` is the reason, for everyone. */
-export function Planned({ why }: { why: string }) {
-  return (
-    <span className="cx-cwpv" style={{ height: "16px" }} title={`Planned: ${why}`} aria-label={`Planned: ${why}`}>
-      Planned
-    </span>
-  );
-}
-
-/** Why each figure is not drawn yet, in the words its pill gives. */
-export const WHY = {
-  autonomy: "the service does not record what each merge needed from you yet, so there is no autonomy rate",
-  cycle: "the service does not record when a brief was given and when it merged, so there is no cycle time",
-  cost: "the service does not total what each engine used per merge yet, so there is no cost",
-  weeks: "the service has no merges per week yet, so there are no bars",
-  period: "the service reads one window; 30 and 90 days wait for the dashboard read",
-} as const;
-
 /**
  * Merges per week as the design draws them: a bar's height is that week's merges, the figure under it is the same number, and the filled part is
  * the share that needed nothing from you (or was reverted). Nothing here is a percentage of a week: no week has the sample for one.
@@ -45,13 +27,10 @@ export function Bars({ weeks, mode, big }: { weeks: readonly WeekRow[]; mode: "u
 }
 
 /** One tile. `sample` is the line at the bottom that says what the figure rests on. */
-export function Tile({ label, planned, value, sub, children, sample }: { label: string; planned?: string; value: ReactNode; sub?: ReactNode; children?: ReactNode; sample: ReactNode }) {
+export function Tile({ label, value, sub, children, sample }: { label: string; value: ReactNode; sub?: ReactNode; children?: ReactNode; sample: ReactNode }) {
   return (
     <div className="cx-t10c" data-tile={label}>
-      <span className="cx-t10l">
-        {label}
-        {planned ? <> <Planned why={planned} /></> : null}
-      </span>
+      <span className="cx-t10l">{label}</span>
       <span className="cx-t10b">{value}</span>
       {sub ? <span className="cx-t10s">{sub}</span> : null}
       {children}

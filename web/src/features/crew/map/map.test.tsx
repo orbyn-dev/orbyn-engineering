@@ -65,8 +65,9 @@ describe("the Crew map on the map route", () => {
     expect(rows[2]).toHaveTextContent("Verifying");
     // Only workers hang under the lead.
     expect(rows.map((one) => one.hasAttribute("data-worker"))).toEqual([false, true, true, true]);
-    // The map route carries no token count, branch, level or blocked state: those are Planned chips, never values.
-    expect(document.body.textContent).not.toMatch(/\d+k tokens|Blocked|\bL[0-2]\b|Open thread[^A]/);
+    // The map renders zero Planned badges or unbuilt copy, and never invents token counts, branches or levels.
+    expect(document.body.textContent).not.toMatch(/\d+k tokens|Blocked|\bL[0-2]\b|Open thread[^A]|Planned|not built/);
+    expect(document.querySelectorAll(".mp-pl")).toHaveLength(0);
     expect(nonGets()).toHaveLength(0);
   });
 
@@ -97,24 +98,23 @@ describe("the Crew map on the map route", () => {
     expect(lines.some((line) => /failed$/.test(line))).toBe(true);
   });
 
-  it("draws the member menu: Cancel and Re-run checks inert (the map carries no flags) and the rest Planned", async () => {
+  it("draws the member menu with Cancel and Re-run checks inert and zero Planned items, and omits the menu on Lead", async () => {
     const user = await openMap();
     await user.click(row(/Use next in the auth redirect/));
     await user.click(await screen.findByRole("button", { name: "Actions for this member" }));
     const menu = await screen.findByRole("menu", { name: "Member actions" });
     const items = within(menu).getAllByRole("menuitem");
     expect(items.map((item) => item.textContent)).toEqual([
-      "Open thread Planned",
       "Cancel Use the Board card",
       "Re-run checks Use the Board card",
-      "Reassign engine Planned",
-      "Message into a lane Planned",
-      "Add reviewer lane Planned",
-      "Propose a check Planned",
     ]);
     for (const item of items) expect(item).toBeDisabled();
-    await user.click(items[1]!);
+    await user.click(items[0]!);
     expect(nonGets()).toHaveLength(0);
+
+    // Lead has no task, so no member action menu is rendered.
+    await user.click(row(/Opus 5.5/));
+    expect(screen.queryByRole("button", { name: "Actions for this member" })).toBeNull();
   });
 
   it("says a crew with no workers has none yet", async () => {
@@ -149,18 +149,18 @@ describe("the Crew map on the map route", () => {
     expect(within(row(/Add tests for the redirect/)).getByText("Signed out")).toBeVisible();
   });
 
-  it("draws one worker, an ACP engine and a Claude worker that reports its subagents", async () => {
+  it("draws one worker and an ACP engine without any Subagent reports column", async () => {
     await openMap("crew-map-acp");
-    expect(within(screen.getByRole("group", { name: "Subagent reports" })).getByText("Subagents not reported")).toBeVisible();
+    expect(screen.queryByRole("group", { name: "Subagent reports" })).toBeNull();
+    expect(document.querySelectorAll(".mp-subcard")).toHaveLength(0);
     expect(tree().getAllByRole("listitem")).toHaveLength(2);
   });
 
-  it("draws a Claude worker, which reports its subagents, with no not-reported line", async () => {
+  it("draws a Claude worker in the 2-column tree without any subagent stub cards", async () => {
     await openMap("crew-map-deep");
-    const subs = document.querySelectorAll(".mp-subcard");
-    expect(subs).toHaveLength(1);
-    expect(subs[0]).toHaveTextContent("Subagents reported");
-    expect(subs[0]).not.toHaveTextContent("Clear");
+    expect(document.querySelectorAll(".mp-subcard")).toHaveLength(0);
+    expect(document.body.textContent).not.toMatch(/Planned|not built/);
+    expect(tree().getAllByRole("listitem")).toHaveLength(2);
   });
 
   it("draws one worker beside the lead", async () => {
@@ -240,7 +240,7 @@ describe("the wide Map tree from the map route", () => {
     const cards = [...document.querySelectorAll<HTMLElement>(".mp-node")];
     expect(cards).toHaveLength(4);
     expect(cards.map((card) => card.style.left)).toEqual(["0px", "290px", "290px", "290px"]);
-    expect(cards.map((card) => card.style.top)).toEqual(["160px", "0px", "160px", "320px"]);
+    expect(cards.map((card) => card.style.top)).toEqual(["136px", "0px", "136px", "272px"]);
     expect(document.querySelectorAll(".mp-ed .mp-start")).toHaveLength(3);
     expect(nonGets()).toHaveLength(0);
   });
@@ -257,46 +257,37 @@ describe("the wide Map tree from the map route", () => {
     expect(label.getAttribute("title")).toBe("implement → tests: 1 message, a fact, newest live");
   });
 
-  it("draws the design's legend for what the lines mean, and its words for how a message arrives", async () => {
+  it("draws only the visual connector legend without dev-spec text", async () => {
     await openMap();
     const legend = document.querySelector(".mp-legend")!;
     expect(legend).toHaveTextContent("started by");
     expect(legend).toHaveTextContent("talking to");
-    expect(legend).toHaveTextContent("“live” means handed to an active turn or waiting worker call");
-    expect(legend).toHaveTextContent("“next turn” means queued for the next prompt");
-    expect(legend).not.toHaveTextContent("can’t be steered mid-turn");
+    expect(legend).not.toHaveTextContent("active turn or waiting worker call");
+    expect(legend).not.toHaveTextContent("queued for the next prompt");
   });
 
-  it("draws one subagent report beside each worker: reported without inventing the rows, not reported as not an empty tree", async () => {
+  it("renders a clean 2-column tree with zero subagent stub cards or Planned badges", async () => {
     await openMap();
-    const subs = [...document.querySelectorAll<HTMLElement>(".mp-subcard")];
-    expect(subs).toHaveLength(3);
-    expect(subs.map((sub) => sub.dataset.member)).toEqual(["implement", "tests", "review"]);
-    const reported = subs[0]!;
-    expect(reported).toHaveTextContent("Subagents reported");
-    expect(reported).not.toHaveTextContent("None running now");
-    expect(reported.querySelector(".mp-pl")?.getAttribute("title")).toBe("Planned: no Map route names a worker’s subagents");
-    const missing = subs[1]!;
-    expect(missing).toHaveTextContent("Subagents not reported");
-    expect(missing).toHaveTextContent("Not an empty tree: not reported.");
+    expect(document.querySelectorAll(".mp-subcard")).toHaveLength(0);
+    expect(screen.queryByRole("group", { name: "Subagent reports" })).toBeNull();
+    expect(document.body.textContent).not.toContain("A read that names them is not built.");
+    expect(document.body.textContent).not.toContain("Not an empty tree: not reported.");
+    expect(document.body.textContent).not.toContain("Planned");
   });
 
-  it("draws the branch a worker published and keeps the others and the tokens Planned", async () => {
+  it("draws the branch only when populated and omits tokens and unbuilt Planned chips", async () => {
     await openMap();
     const [first, second] = [...document.querySelectorAll<HTMLElement>('.mp-node[data-worker] .mp-card')];
-    // The first worker's run published a branch: the name is drawn, and only the tokens stay Planned.
     expect(first).toHaveTextContent("crew/redirect-next");
-    const titles = [...first!.querySelectorAll(".mp-pl")].map((pl) => pl.getAttribute("title"));
-    expect(titles).toContain("Planned: no Map route reports per-worker tokens yet");
-    expect(titles.some((title) => title?.includes("branch"))).toBe(false);
-    // The second published none: it says so as Planned, never a made-up name.
-    const none = [...second!.querySelectorAll(".mp-pl")].map((pl) => pl.getAttribute("title"));
-    expect(none).toContain("Planned: this worker's run has not published a branch yet");
-    const card = first!;
-    expect(card).toHaveTextContent("tokens");
-    expect(card.textContent).not.toMatch(/\d+k tokens/);
-    // The tree draws no lane level: no route reports one.
-    expect(document.body.textContent).not.toMatch(/\bL[0-2]\b/);
+    expect(first!.querySelectorAll(".mp-pl")).toHaveLength(0);
+    expect(first).not.toHaveTextContent("tokens");
+    expect(first).not.toHaveTextContent("Planned");
+    expect(second!.querySelectorAll(".mp-pl")).toHaveLength(0);
+    expect(second!.querySelector(".mp-branch")).toBeNull();
+    expect(second).not.toHaveTextContent("branch");
+    expect(second).not.toHaveTextContent("tokens");
+    expect(second).not.toHaveTextContent("Planned");
+    expect(document.body.textContent).not.toMatch(/\d+k tokens|\bL[0-2]\b/);
   });
 });
 
@@ -325,19 +316,20 @@ describe("the conversation lanes' swim lanes", () => {
     for (const one of labels) expect(one).not.toContain("undefined");
   });
 
-  it("draws the live legend with the waiting worker call", async () => {
+  it("omits the dev-spec legend from Swim lanes", async () => {
     await openLanes();
-    const legend = document.querySelector(".mp-legend")!;
-    expect(legend).toHaveTextContent("“live”: active turn or waiting worker call");
-    expect(legend).not.toHaveTextContent("can’t be steered mid-turn");
+    expect(document.querySelector(".mp-legend")).toBeNull();
+    expect(document.body.textContent).not.toContain("active turn or waiting worker call");
   });
 
-  it("takes its time axis from the messages and marks the lane level it cannot read Planned", async () => {
+  it("takes its time axis from the messages without Planned lane-level placeholders", async () => {
     await openLanes();
     const ticks = [...document.querySelectorAll(".mp-tick")];
     expect(ticks.length).toBeGreaterThanOrEqual(3);
     for (const tick of ticks) expect(tick.textContent).toMatch(/^\d\d:\d\d$/);
-    expect(swimEl().querySelector(".mp-pl")?.getAttribute("title")).toBe("Planned: no route reports a lane’s level");
+    expect(swimEl().querySelector(".mp-pl")).toBeNull();
+    expect(swimEl().querySelector(".mp-swim-pl")).toBeNull();
+    expect(document.body.textContent).not.toContain("Planned");
     expect(document.body.textContent).not.toMatch(/\bL[0-2]\b/);
   });
 
@@ -544,7 +536,7 @@ describe("the Map as the nested list, never the drawn tree, in a narrow panel an
       expect(rows[2]).toHaveTextContent("Subagents not reported");
       expect(rows[3]).toHaveTextContent("Subagents not reported");
       expect(rows.map((one) => one.hasAttribute("data-worker"))).toEqual([false, true, true, true]);
-      expect(document.querySelector(".mp-map, .mp-ed, .mp-subcard, .mp-card")).toBeNull();
+      expect(document.querySelector(".mp-map, .mp-ed, .mp-card")).toBeNull();
       expect(document.body.textContent).not.toMatch(/tokens|Blocked|\bL[0-2]\b|Open thread[^A]/);
       expect(nonGets()).toHaveLength(0);
     } finally {
@@ -566,7 +558,7 @@ describe("the Map as the nested list, never the drawn tree, in a narrow panel an
   it("is a list past eight workers even in a wide panel (crew-map-many)", async () => {
     await openMap("crew-map-many");
     expect(tree().getAllByRole("listitem")).toHaveLength(13);
-    expect(document.querySelector(".mp-map, .mp-ed, .mp-subcard, .mp-card")).toBeNull();
+    expect(document.querySelector(".mp-map, .mp-ed, .mp-card")).toBeNull();
     expect(row(/Task 2/)).toHaveTextContent("updated");
   });
 

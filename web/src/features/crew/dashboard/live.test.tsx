@@ -127,21 +127,19 @@ describe("the project menu's counts", () => {
 });
 
 describe("Settings › Crew › Dashboard on the real reads", () => {
-  it("draws the revert rate from the trust record and Planned for what no read holds, with no zeros in their place", async () => {
+  it("draws the revert rate from the trust record and omits unbuilt tiles and sections without Planned pills", async () => {
     render(<LiveDashboard />);
     await screen.findByText("5%");
     expect(sent()).toContain("GET /api/crew/trust?project=p-app");
     expect(tile("Revert rate")).toHaveTextContent("2 of 38 merges reverted");
     expect(tile("Revert rate")).toHaveTextContent("38 merges · last 60 days");
     for (const label of ["Autonomy", "Cycle time", "Cost"]) {
-      expect(tile(label)).toHaveTextContent("Planned");
-      expect(tile(label).textContent).not.toMatch(/\b0\b|0%/);
+      expect(tile(label)).toBeNull();
     }
-    expect(tile("Autonomy")).toHaveTextContent("—");
-    expect(tile("Cost")).toHaveTextContent("each in its own unit, never added up");
     // No bars are drawn from a series the service does not have.
     expect(screen.queryAllByRole("img", { name: /Merges per week/ })).toHaveLength(0);
-    expect(screen.getByRole("heading", { name: /Over time/ })).toHaveTextContent("Planned");
+    expect(screen.queryByRole("heading", { name: /Over time/ })).toBeNull();
+    expect(screen.queryByText("Planned")).toBeNull();
     expect(screen.queryByText("Sample data")).toBeNull();
   });
 
@@ -158,19 +156,16 @@ describe("Settings › Crew › Dashboard on the real reads", () => {
     expect(text).toContain("2 of 15");
     expect(text).toContain("reverted · 13%");
     expect(text).not.toMatch(/\d+(\.\d+)?[kM]? tokens/);
-    expect(text).toContain("Autonomy is Planned");
+    expect(text).not.toContain("Planned");
   });
 
-  it("reads one window: it is the period drawn as chosen, and the others are disabled and Planned", async () => {
+  it("reads one window: shows only the active period without disabled Planned options", async () => {
     render(<LiveDashboard />);
     await screen.findByText("5%");
     const group = screen.getByRole("radiogroup", { name: "Period" });
+    await waitFor(() => expect(within(group).getAllByRole("radio")).toHaveLength(1));
     expect(within(group).getByRole("radio", { name: "60 days" })).toHaveAttribute("aria-checked", "true");
-    for (const name of ["30 days", "90 days"]) {
-      const radio = within(group).getByRole("radio", { name });
-      await waitFor(() => expect(radio).toBeDisabled());
-      expect(radio).toHaveAttribute("aria-description", expect.stringContaining("Planned"));
-    }
+    expect(within(group).queryByText("Planned")).toBeNull();
   });
 
   it("draws the served history read: autonomy and cycle time from the service, and the other periods choosable", async () => {
@@ -185,9 +180,8 @@ describe("Settings › Crew › Dashboard on the real reads", () => {
       },
     };
     render(<LiveDashboard />);
-    await waitFor(() => expect(tile("Autonomy")).not.toHaveTextContent("Planned"));
-    expect(tile("Autonomy")).toHaveTextContent("79%");
-    expect(tile("Cycle time")).not.toHaveTextContent("Planned");
+    await waitFor(() => expect(tile("Autonomy")).toHaveTextContent("79%"));
+    expect(tile("Cycle time")).toBeInTheDocument();
     const group = screen.getByRole("radiogroup", { name: "Period" });
     expect(within(group).getByRole("radio", { name: "30 days" })).not.toBeDisabled();
   });
@@ -197,7 +191,8 @@ describe("Settings › Crew › Dashboard on the real reads", () => {
     render(<LiveDashboard />);
     await screen.findByText("5%");
     expect(tile("Revert rate")).toHaveTextContent("38 merges · last 45 days");
-    await waitFor(() => expect(within(screen.getByRole("radiogroup", { name: "Period" })).getAllByRole("radio").every((radio) => radio.getAttribute("aria-checked") === "false")).toBe(true));
+    const group = screen.getByRole("radiogroup", { name: "Period" });
+    await waitFor(() => expect(within(group).getByRole("radio", { name: "45 days" })).toHaveAttribute("aria-checked", "true"));
   });
 
   it("shows the merges and no rate for a repository with fewer than 10 merges", async () => {
@@ -237,7 +232,7 @@ describe("Settings › Crew › Dashboard on the real reads", () => {
     expect(table).toHaveTextContent("5%2 of 38");
     expect(table).toHaveTextContent("Couldn’t readThe record is damaged.");
     expect(sent().filter((call) => call.startsWith("GET /api/crew/trust?project="))).toEqual(["GET /api/crew/trust?project=p-app", "GET /api/crew/trust?project=p-planner"]);
-    expect(document.body.textContent).toContain("Cost per engine");
+    expect(document.body.textContent).not.toContain("Planned");
     expect(document.body.textContent).not.toMatch(/\d tokens/);
   });
 

@@ -130,27 +130,23 @@ describe("the wide tree's layout", () => {
     { from: "lead", to: "all", kind: "answer", label: "an answer", count: 2, delivery: null },
   ];
 
-  it("puts the lead in the first column, one worker under another, and each worker's subagent report beside it", () => {
+  it("puts the lead in the first column and stacks workers in the second column", () => {
     const view = treeLayout(nodes, edges);
     expect(view.cards.map((card) => [card.node.member, card.x, card.y])).toEqual([
-      ["lead", 0, 80],
+      ["lead", 0, 79],
       ["implement", 290, 0],
-      ["tests", 290, 160],
+      ["tests", 290, 136],
     ]);
-    expect(view.subs.map((sub) => [sub.node.member, sub.x, sub.y])).toEqual([
-      ["implement", 596, 0],
-      ["tests", 596, 160],
-    ]);
-    expect(view.width).toBe(832);
-    expect(view.height).toBe(290);
+    expect(view.width).toBe(554);
+    expect(view.height).toBe(240);
   });
 
   it("draws a solid line from the lead to each worker it started and a dashed line for each message, with the message's own label at the middle", () => {
     const view = treeLayout(nodes, edges);
-    expect(view.starts.map((path) => path.d)).toEqual(["M232,145 H261 V65 H290", "M232,145 H261 V225 H290"]);
+    expect(view.starts.map((path) => path.d)).toEqual(["M232,120 H261 V52 H290", "M232,120 H261 V188 H290"]);
     const talks = view.talks.filter((edge) => edge.to !== "all");
     expect(talks).toHaveLength(1);
-    expect(talks[0]!.d).toBe("M300,130 V160");
+    expect(talks[0]!.d).toBe("M300,104 V136");
     expect(talks[0]!.label).toBe("a fact");
     expect(talks[0]!.delivery).toBe("live");
     expect(talks[0]!.title).toBe("implement → tests: 1 message, a fact, newest live");

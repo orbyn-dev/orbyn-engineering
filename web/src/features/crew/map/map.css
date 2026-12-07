@@ -1,5 +1,5 @@
 /* The live Crew map and lanes. Values are the design's own (Crew Designs' crew-map and lanes-main), on the app's tokens. */
-.mp-root { display: flex; flex-direction: column; gap: 12px; padding: 12px 20px 20px; min-width: 0; color: var(--color-textSoft); font-size: var(--text-meta); container-type: inline-size; }
+.mp-root { display: flex; flex-direction: column; gap: 12px; padding: 12px 20px 20px; width: 100%; max-width: 1080px; margin: 0 auto; min-width: 0; color: var(--color-textSoft); font-size: var(--text-meta); container-type: inline-size; }
 .mp-body { display: flex; flex-direction: column; gap: 12px; min-width: 0; overflow-wrap: anywhere; }
 .mp-crew { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; color: var(--color-muted); font-size: 12px; }
 .mp-crew select, .mp-tool select { height: 26px; max-width: min(360px, 100%); min-width: 0; border: 0; border-radius: 8px; background: var(--color-sunken); color: var(--color-text); font: inherit; font-size: 12px; padding: 0 10px; }
@@ -30,8 +30,8 @@
 .mp-summary { margin: 0; color: var(--color-muted); font-size: 12px; }
 .mp-outcome { flex-basis: 100%; color: var(--color-text); font-size: 13px; line-height: 1.35; }
 .mp-meta { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 2px 12px; color: var(--color-muted); font-size: 11.5px; }
-.mp-node { position: absolute; margin: 0; }
-.mp-card { display: flex; flex-direction: column; gap: 4px; width: 100%; min-height: 130px; min-width: 0; overflow: visible; padding: 10px 12px; border: 0; border-radius: var(--radius-lg); background: var(--color-surface); box-shadow: 0 0 0 1px var(--color-borderStrong); color: var(--color-textSoft); font: inherit; font-size: var(--text-meta); text-align: left; cursor: pointer; }
+.mp-node { position: absolute; margin: 0; display: flex; }
+.mp-card { display: flex; flex-direction: column; gap: 4px; width: 100%; min-height: 100%; min-width: 0; overflow: visible; padding: 10px 12px; border: 0; border-radius: var(--radius-lg); background: var(--color-surface); box-shadow: 0 0 0 1px var(--color-borderStrong); color: var(--color-textSoft); font: inherit; font-size: var(--text-meta); text-align: left; cursor: pointer; }
 .mp-node:not([data-worker]) .mp-card { box-shadow: 0 0 0 1px var(--color-borderHover); }
 .mp-card[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--color-text); }
 .mp-card-needs { box-shadow: 0 0 0 1px var(--color-warnBorder); background: var(--color-warnSoft); }
@@ -43,16 +43,13 @@
 .mp-unread { display: inline-flex; align-items: center; gap: 5px; flex: none; color: var(--color-textSoft); font-size: 11.5px; }
 .mp-card-model { display: flex; align-items: center; gap: 4px; color: var(--color-muted); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mp-card-outcome { color: var(--color-text); line-height: 1.35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.mp-card-why { color: var(--color-muted); line-height: 1.35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mp-card .mp-why { flex-basis: auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mp-card-meta { display: flex; flex-wrap: nowrap; gap: 3px 10px; min-width: 0; overflow: hidden; color: var(--color-muted); font-size: 11.5px; }
 .mp-card-meta > span { display: inline-flex; align-items: center; gap: 4px; flex: none; white-space: nowrap; }
 .mp-branch { max-width: 16ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mp-elab-start { transform: translate(0, -50%); }
-.mp-pl { margin-left: 4px; height: 16px; flex: none; }
 .mp-spin { width: 11px; height: 11px; margin-right: 4px; border-radius: 50%; border: 1.6px solid var(--color-borderStrong); border-top-color: var(--color-textSoft); display: inline-block; animation: spin 900ms linear infinite; }
 @media (prefers-reduced-motion: reduce) { .mp-spin { animation: none; } }
-.mp-subcard { position: absolute; display: flex; flex-direction: column; gap: 3px; min-width: 0; overflow: hidden; padding: 7px 10px; border-radius: var(--radius-lg); background: var(--color-sunken); color: var(--color-textSoft); font-size: 11.5px; }
-.mp-subcard-none { background: transparent; box-shadow: none; border: 1px dashed var(--color-borderStrong); color: var(--color-muted); }
 /* A secondary line beside a label (the facts list's class, author and revision). */
 .mp-sub { min-width: 0; color: var(--color-muted); font-size: 12px; }
 .mp-elab { position: absolute; display: inline-flex; align-items: center; gap: 5px; height: 20px; padding: 0 8px; border-radius: 999px; background: var(--color-surface); box-shadow: 0 0 0 1px var(--color-borderStrong); color: var(--color-textSoft); font-size: 11.5px; white-space: nowrap; transform: translate(-50%, -50%); }
@@ -105,7 +102,6 @@
 .mp-lmk { position: absolute; display: inline-flex; align-items: center; gap: 5px; height: 20px; padding: 0 8px; border-radius: 10px; background: var(--color-surface); box-shadow: 0 0 0 1px var(--color-borderStrong); color: var(--color-textSoft); font-size: 11.5px; white-space: nowrap; transform: translateY(-50%); }
 .mp-lmk b { font-weight: 500; color: var(--color-text); }
 .mp-lmk-live { color: var(--color-blue); box-shadow: 0 0 0 1px var(--color-blueSolid); }
-.mp-swim-pl { position: absolute; right: 0; bottom: 4px; display: flex; align-items: center; gap: 6px; max-width: 460px; color: var(--color-muted); font-size: 11.5px; line-height: 1.35; }
 /* Below 640 px: one column; the details open under the list as a sheet. */
 @container (max-width: 640px) {
   .mp-split { flex-direction: column; }

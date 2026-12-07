@@ -219,7 +219,8 @@ describe("the static page with a run read", () => {
       expect(html).toContain(text);
     }
     expect(html).not.toContain("Counts only; the commands are Planned.");
-    expect(html).toContain("Planned");
+    expect(html).not.toContain("Planned");
+    expect(html).toContain("Not recorded on this page: Pull request URL and head (stale proof).");
   });
   it("keeps a hostile check command and proves line inert text", () => {
     const hostile = runPageHtml(runPageModel(taskDetail(), NOW, runPage({
@@ -285,8 +286,10 @@ describe("the static page", () => {
     expect(html).toContain("&lt;script&gt;");
     expect(html).not.toMatch(/sk-abcdefghij|anhdang/);
   });
-  it("says what is Planned and makes up no value for it", () => {
-    expect(html).toContain("Planned");
+  it("says what is not recorded and makes up no value for it, without Planned", () => {
+    expect(html).not.toContain("Planned");
+    expect(html).toContain("Counts only; individual checks are not recorded here.");
+    expect(html).toContain("Not recorded on this page:");
     expect(html).toMatch(/not verified|Not verified/);
     expect(html).not.toMatch(/7F3A|orbyn\.dev\/crew-result/);
     expect(html).toContain("snapshot");

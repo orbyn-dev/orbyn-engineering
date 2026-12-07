@@ -79,9 +79,7 @@ export function ReviewCard({
               <Button small onClick={() => onProposeCheck(entry)}>
                 Propose a check
               </Button>
-            ) : (
-              <Act label="Propose a check" planned />
-            )}
+            ) : null}
             {/* The service refuses a comment on a reverted merge, so a live card (which carries its revert) draws none. */}
             {ask && !entry.revert ? (
               <Button small onClick={() => ask(entry, "comment")}>

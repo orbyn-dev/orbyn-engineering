@@ -4,11 +4,10 @@ import { NETWORK_ERROR, type ApiFailure } from "../../../../api/client";
 import type { BacktestRun } from "../../../../generated/BacktestRun";
 import { toFailure } from "../../../../lib/useAsync";
 import { Loading } from "../../../../product/ui/states";
-import { Planned } from "../../capacity/Planned";
 import { ProjectChip } from "../../escape/live/parts";
 import { Frame } from "../../shared/Frame";
 import { useCrewHref } from "../../shared/nav";
-import { Btn, Ic } from "../../shared/parts";
+import { Ic } from "../../shared/parts";
 import { backtestApi } from "./api";
 import {
   count,
@@ -24,7 +23,6 @@ import {
   stopReasonText,
   tokens,
   usedByEngine,
-  WHY,
 } from "./model";
 import { useBacktestReport } from "./useBacktest";
 import "./backtest-live.css";
@@ -113,14 +111,12 @@ export function LiveReport({ id, projects, onPick }: { id: string; projects: rea
             {run ? <span className="cx-t10f" style={{ margin: "0", fontSize: "11.5px" }}>{runDate(run)}</span> : null}
             <span className="cx-t10sp">
               {run && projectName ? <ProjectChip name={projectName} projects={projects} current={run.project} onPick={onPick} /> : null}
-              <Planned why={WHY.runAgain} style={{ marginLeft: "0", marginRight: "4px" }} />
               <a className="cx-ghost" href={href({ page: "backtest" })}>Settings</a>
               {run?.state === "running" ? (
                 <button type="button" className="cx-ghost" disabled={stopping} onClick={handleStop}>
                   {stopping ? "Stopping…" : "Stop"}
                 </button>
               ) : null}
-              <Btn className="cx-btn" reason={`Planned: ${WHY.runAgain}`}>Run again</Btn>
             </span>
           </div>
           {!id ? (
@@ -225,9 +221,8 @@ export function LiveReport({ id, projects, onPick }: { id: string; projects: rea
                   Too few escapes or findings for a rate: a recall rate shows from 5 escapes and a precision rate from 10 findings.
                 </p>
               ) : null}
-              <p className="cx-t10f" style={{ margin: "6px 0 0", display: "flex", alignItems: "center", gap: "6px" }}>
-                <Planned why={WHY.replays} style={{ marginLeft: "0" }} />
-                <span>The report route does not serve how many pull requests each lane replayed.</span>
+              <p className="cx-t10f" style={{ margin: "6px 0 0" }}>
+                The report route does not serve how many pull requests each lane replayed.
               </p>
               <div className="cx-t14two">
                 <div className="cx-fbx">

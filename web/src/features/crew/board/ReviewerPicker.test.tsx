@@ -259,11 +259,9 @@ describe("CardMenu Add reviewer lane gating", () => {
   };
   const actions = { can: () => ({ enabled: false, why: null }), ask: vi.fn(), reassign: vi.fn() };
 
-  it("keeps Add reviewer lane Planned and disabled when onAddReviewer is omitted", () => {
+  it("omits Add reviewer lane when onAddReviewer is omitted", () => {
     const items = cardItems(card, actions, ["claude"]);
-    const item = items.find((one) => one.label === "Add reviewer lane");
-    expect(item).toMatchObject({ label: "Add reviewer lane", disabled: true });
-    expect(item?.onSelect).toBeUndefined();
+    expect(items.find((one) => one.label === "Add reviewer lane")).toBeUndefined();
   });
 
   it("wires onAddReviewer cleanly when passed to CardMenu", async () => {

@@ -243,7 +243,7 @@ describe("escape-detail-narrow", () => {
     expect(screen.getByText(/no check is proposed for a tooling gap/)).toBeVisible();
     expect(screen.getByRole("heading", { name: /^The check/ })).toBeVisible();
     expect(screen.getByText("None")).toBeVisible();
-    expect(screen.getByText("Not built")).toBeVisible();
+    expect(screen.queryByText("Not built")).toBeNull();
     expect(screen.getByText(/A created check never edits \.orbyn\/crew\.json or any policy file\. Add the rule yourself\./)).toBeVisible();
     expect(screen.getByText("Counted against")).toBeVisible();
     expect(screen.getByRole("button", { name: "Set the gap…" })).toBeEnabled();

@@ -34,7 +34,7 @@ describe("the escape constants on the real thresholds read", () => {
     expect(screen.getByText("2× · default")).toBeInTheDocument();
     expect(screen.getByText("Ask me each time · default")).toBeInTheDocument();
     expect(screen.getByText("Not used yet · Proposed")).toBeInTheDocument();
-    expect(screen.getAllByText("Planned")).not.toHaveLength(0);
+    expect(screen.queryByText("Planned")).toBeNull();
   });
 
   it("shows a person's stored values with no default marker", async () => {
@@ -69,11 +69,11 @@ describe("the escape constants on the real thresholds read", () => {
     expect(calls.filter(({ url }) => url === "/api/crew/escapes/thresholds")).toHaveLength(2);
   });
 
-  it("carries the Designer's rules: ask each time, the proof, no undo, the Proposed tie-break, no cost", async () => {
+  it("carries the Designer's rules: ask each time, the proof, no undo, the Proposed tie-break, no cost, without Planned pills", async () => {
     render(<LiveEscapeSettings />);
     await screen.findByText("60 days · default");
     expect(screen.getByText(/Nothing runs until you accept it, under every mode including Full/)).toBeInTheDocument();
-    expect(screen.getAllByText("Planned").length).toBeGreaterThan(0);
+    expect(screen.queryByText("Planned")).toBeNull();
     expect(screen.getByText(/fails on the escaped merge and passes on the fix or revert/)).toBeInTheDocument();
     expect(screen.getByText(/You confirmed it, or you marked the merge\. Final; cannot be undone/)).toBeInTheDocument();
     expect(screen.getByText("Not used yet · Proposed")).toBeInTheDocument();

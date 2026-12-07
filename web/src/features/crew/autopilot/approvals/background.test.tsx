@@ -38,7 +38,7 @@ function setValue(input: HTMLElement, value: string) {
 }
 
 describe("Background crews on the Crew routes", () => {
-  it("lists the repo's crews by name with trigger, state and newest run, and says per-crew Autopilot is Planned", async () => {
+  it("lists the repo's crews by name with trigger, state and newest run", async () => {
     mock.reset("crew-background");
     render(<BackgroundTab />);
     await screen.findByRole("table", { name: "Background crews" });
@@ -56,7 +56,8 @@ describe("Background crews on the Crew routes", () => {
     expect(stateChip("Flaky test finder", "Idle")).toHaveClass("ap-chip-dim");
     expect(statusTone("Stopped · Budget")).toBe("am");
     expect(within(rowOf("Fix failing CI")).getByRole("switch", { name: "Fix failing CI on" })).toHaveTextContent("On");
-    expect(screen.getByText("Per-crew Autopilot is Planned.")).toBeVisible();
+    expect(screen.queryByText(/Per-crew Autopilot/)).toBeNull();
+    expect(screen.queryByText("Planned")).toBeNull();
     expect(screen.getByRole("heading", { name: "Each run has a budget" })).toBeVisible();
     expect(screen.getByText("A background crew’s budget is set when it is created: a number of turns and a number of minutes for each run. A run that reaches either one is Stopped with the reason Budget.")).toBeVisible();
     expect(screen.queryByText("Every run lands in the Review queue")).toBeNull();

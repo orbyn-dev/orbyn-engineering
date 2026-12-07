@@ -40,7 +40,7 @@ export function TaskGates({ id, name, onBack }: { id: string; name?: string; onB
         missing ? (
           <>
             <Empty title="This service has no gates read" />
-            <p className="fv-muted">The gate decisions stay Planned.</p>
+            <p className="fv-muted">Gate decisions are not available for this task.</p>
           </>
         ) : (
           <ErrorState title="Can’t read this task’s gates" failure={read.error} onRetry={() => void read.reload()} />

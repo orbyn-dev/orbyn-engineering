@@ -36,12 +36,6 @@ export interface SavedRunSnapshot {
 
 const LIVE_ABSENT_REASON = "Live task not on this device";
 
-const Planned = ({ why }: { why: string }) => (
-  <span className="rp-chip rp-planned" title={why}>
-    Planned
-  </span>
-);
-
 /**
  * The Run page of one Crew task, built on this device from its Flow read and, when the service has it, the task's run read,
  * or opened read-only from a saved snapshot (`runpage-other-device`). Save as file hands the person a static page and Copy PR
@@ -326,13 +320,7 @@ export function RunPage({
             <p className="rp-muted">No prompt was saved for this task.</p>
           )
         ) : null}
-        {model.plan ? (
-          <PlanSteps steps={model.plan} />
-        ) : (
-          <p className="rp-muted">
-            Prompt and plan <Planned why="The Flow read carries the brief's purpose only" />
-          </p>
-        )}
+        {model.plan ? <PlanSteps steps={model.plan} /> : null}
       </div>
 
       <div className="rp-sec">
@@ -425,12 +413,7 @@ export function RunPage({
               ))}
             </ul>
           )
-        ) : (
-          <p className="rp-muted">
-            Each check's command, exit code, duration and what it proves{" "}
-            <Planned why="The Flow read carries counts, never a check" />
-          </p>
-        )}
+        ) : null}
         {model.addedChecks.length > 0 ? (
           <ul aria-label="Added checks">
             {model.addedChecks.map((one) => (
@@ -521,12 +504,7 @@ export function RunPage({
                 </>
               ) : null}
             </dl>
-          ) : (
-            <p className="rp-muted">
-              Pull request URL and head (the stale proof){" "}
-              <Planned why="The read has no pull request URL or head" />
-            </p>
-          )}
+          ) : null}
         </div>
       ) : null}
 

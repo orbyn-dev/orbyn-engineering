@@ -143,8 +143,8 @@ describe("the check frames of Crew Designs v79", () => {
     expect(screen.getByText(/Fails on 9be4410: yes · Passes on e41a9c0: yes/)).toBeInTheDocument();
     expect(screen.getByText("Queued like any change, with its own risk tier, holds and required checks")).toBeInTheDocument();
     expect(screen.getByText(/A proof is evidence, not a verdict/)).toBeInTheDocument();
-    const queue = screen.getByRole("button", { name: "Open the merge queue" });
-    expect(queue).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Open the merge queue" })).toBeNull();
+    expect(screen.queryByText("Planned")).toBeNull();
     expect(screen.getByRole("button", { name: "Withdraw" })).toBeEnabled();
     expect(posts(calls)).toHaveLength(0);
   });
@@ -306,7 +306,7 @@ describe("the escape log at its limit", () => {
     expect(await screen.findByText(/This project holds 5,000 escapes, the limit\./)).toBeInTheDocument();
     expect(screen.getByText(/Oldest dismissed, then possible, escapes are removed to make room; confirmed escapes and those with checks stay\./)).toBeInTheDocument();
     expect(screen.getByText(/Kept count: Not measured/)).toBeInTheDocument();
-    expect(screen.getByTitle("Planned: the log read does not say how many escapes are kept or whether room was made")).toBeInTheDocument();
+    expect(screen.queryByText("Planned")).toBeNull();
     expect(screen.queryByText(/not built|is not recorded/)).toBeNull();
     expect(screen.getByText(/Showing 3 of 5,000/)).toBeInTheDocument();
     expect(posts(calls)).toHaveLength(0);

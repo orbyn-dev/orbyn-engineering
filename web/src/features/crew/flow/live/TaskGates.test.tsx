@@ -139,12 +139,13 @@ describe("the gates view", () => {
     expect(await screen.findByRole("note")).toHaveTextContent("A list of this task was cut at its cap; the newest are shown.");
   });
 
-  it("says a service without the read has none, without an error, and keeps the Planned marks", async () => {
+  it("says a service without the read has none, without an error or Planned wording", async () => {
     vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(answer({ code: "not_found", message: "not found" }, 404))));
     render(<TaskGates id="task-redirect" onBack={() => undefined} />);
     expect(await screen.findByText("This service has no gates read")).toBeVisible();
     expect(screen.queryByRole("alert")).toBeNull();
-    expect(screen.getByText(/stay Planned/)).toBeVisible();
+    expect(screen.getByText("Gate decisions are not available for this task.")).toBeVisible();
+    expect(screen.queryByText(/Planned/)).toBeNull();
   });
 
   it("reports any other failure beside the task and Retry reads it again", async () => {

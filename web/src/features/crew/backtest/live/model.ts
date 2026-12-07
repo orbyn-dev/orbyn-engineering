@@ -7,24 +7,6 @@ import type { BacktestStartRun } from "../../../../generated/BacktestStartRun";
 import type { BacktestState } from "../../../../generated/BacktestState";
 import type { LaneScore } from "../../../../generated/LaneScore";
 
-/**
- * Why each Planned pill on the backtest screens is not built, in the words its pill gives. The first two name exactly what
- * a start request needs and no route serves: the lane list (each lane's review-or-check kind) and a token budget per
- * engine. A start is also refused by the service until a live replay engine is connected (A5).
- */
-export const WHY = {
-  firstLanes: "choosing the lanes of a first backtest is not built: nothing stores a lane set before a run",
-  firstBudgets: "setting a budget for a first backtest is not built: nothing stores a budget before a run, and no route sets or edits one",
-  tokens:
-    "the per-engine token estimate is not in the estimate route yet (4n PR 3 / A5), so no estimate per lane is shown",
-  start:
-    "a start needs the lane list (lane, engine, model, review or check) and a token budget per engine, and no route serves the lanes or budgets before a run exists, so the app cannot send a start without inventing them; the service also refuses a start until a live replay engine is connected (A5)",
-  runAgain:
-    "the report serves each lane's name, engine and model and the run's per-engine budgets, but not whether that lane replayed a review or a check, so the app cannot rebuild the start request without guessing that field",
-  replays:
-    "the report route does not serve how many pull requests each lane replayed",
-} as const;
-
 /** The run a report frame names in its hash ('?id=<run id>'); empty when the frame is opened without one. */
 export const backtestIdOfHash = (): string => new URLSearchParams(window.location.hash.split("?")[1] ?? "").get("id") ?? "";
 

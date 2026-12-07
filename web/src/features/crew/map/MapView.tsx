@@ -23,11 +23,10 @@ const MANY = 8;
  * The Map tab of the Crew view, on the map route. Wide, with up to eight workers, it is the drawn tree of Crew Designs' crew-map;
  * in a narrow panel or window (below 640 px) or with more than eight workers it is the nested list of the narrow frames (the lead,
  * then each worker under it), never the drawn tree. In the tree the lead
- * sits first, each worker that says the lead started it hangs under the lead with a solid line, each message between members is a
- * dashed line with its own label and delivery, and each worker's subagent report sits beside it. Nothing is drawn while Crew
+ * sits first, each worker that says the lead started it hangs under the lead with a solid line, and each message between members is a
+ * dashed line with its own label and delivery. Nothing is drawn while Crew
  * Preview is off (a service with it off answers 404, and so does one with no Crew routes: both read as off). Reads only. The
- * service's own text is drawn as plain text; what a read does not carry (a worker's token count, a subagent's own row,
- * a lane level) is a Planned chip naming the missing read, never a value.
+ * service's own text is drawn as plain text; fields a read does not carry are omitted.
  */
 export function MapView() {
   return useCrewPreview() ? (
@@ -105,16 +104,11 @@ function CrewMap({ crew }: { crew: string }) {
             </svg>
             <ul className="mp-tree" aria-label="Crew">
               {tree.cards.map((card) => (
-                <li key={card.node.member} className="mp-node" data-worker={card.node.role !== "lead" || undefined} style={{ left: card.x, top: card.y, width: card.w }}>
+                <li key={card.node.member} className="mp-node" data-worker={card.node.role !== "lead" || undefined} style={{ left: card.x, top: card.y, width: card.w, minHeight: card.h }}>
                   <Card node={card.node} selected={card.node.member === member} onPick={() => pick(card.node.member)} />
                 </li>
               ))}
             </ul>
-            <div role="group" aria-label="Subagent reports">
-              {tree.subs.map((sub) => (
-                <Sub key={sub.node.member} node={sub.node} x={sub.x} y={sub.y} w={sub.w} />
-              ))}
-            </div>
             {tree.talks.map((edge, at) =>
               edge.label === "" ? null : (
                 <span key={"label-" + at} className={"mp-elab" + (edge.center ? "" : " mp-elab-start")} style={{ left: edge.x, top: edge.y }} title={edge.title}>
@@ -140,7 +134,6 @@ function CrewMap({ crew }: { crew: string }) {
               </svg>
               talking to
             </span>
-            <span>“live” means handed to an active turn or waiting worker call; “next turn” means queued for the next prompt</span>
           </div>
         </div>
         )}
@@ -179,7 +172,7 @@ function Row({ node, selected, onPick }: { node: FlowNode; selected: boolean; on
   );
 }
 
-/** One node of the wide tree. Fields no read carries are chips naming the missing read; nothing is guessed. */
+/** One node of the wide tree. Fields no read carries are omitted; nothing is guessed. */
 function Card({ node, selected, onPick }: { node: FlowNode; selected: boolean; onPick(): void }) {
   const state = workerState(node);
   const why = whyLine(node.working);
@@ -205,30 +198,17 @@ function Card({ node, selected, onPick }: { node: FlowNode; selected: boolean; o
         </span>
       </span>
       {line ? <span className="mp-card-model">{line}</span> : null}
-      <span className="mp-card-model">
-        tokens
-        <span className="mp-pl crew-pv" title="Planned: no Map route reports per-worker tokens yet">
-          Planned
-        </span>
-      </span>
       {node.outcome ? <span className="mp-card-outcome" title={node.outcome}>{node.outcome}</span> : null}
       {why ? <span className="mp-why">{why}</span> : null}
       <span className="mp-card-meta">
         {node.engine_status !== "ready" ? <span className="mp-st mp-neutral">{engineStatusWord(node.engine_status)}</span> : null}
         {quiet ? <span className={"mp-st mp-" + quiet.tone}>{quiet.text}</span> : null}
-        <span>
-          <GitBranch size={12} aria-hidden />
-          {node.branch ? (
+        {node.branch ? (
+          <span>
+            <GitBranch size={12} aria-hidden />
             <span className="mp-branch" title={node.branch}>{node.branch}</span>
-          ) : (
-            <>
-              branch
-              <span className="mp-pl crew-pv" title="Planned: this worker's run has not published a branch yet">
-                Planned
-              </span>
-            </>
-          )}
-        </span>
+          </span>
+        ) : null}
         <span>
           <Lock size={12} aria-hidden />
           {leaseWord(node)}
@@ -238,35 +218,6 @@ function Card({ node, selected, onPick }: { node: FlowNode; selected: boolean; o
   );
 }
 
-/**
- * A worker's subagent report. The read says whether the engine reports its subagents, never which ones: the row that would name
- * them is Planned, and the not-reported card says so without drawing an empty tree.
- */
-function Sub({ node, x, y, w }: { node: FlowNode; x: number; y: number; w: number }) {
-  const reported = node.subagents === "reported";
-  return (
-    <div className={"mp-subcard" + (reported ? "" : " mp-subcard-none")} data-member={node.member} style={{ left: x, top: y, width: w }}>
-      <span className="mp-card-h">
-        <b>{node.engine} subagents</b>
-      </span>
-      <span className="mp-card-model">{subagentsWord(node.subagents) ?? "Subagents reported"}</span>
-      {reported ? (
-        <>
-          <span className="mp-card-model">
-            <span className="mp-pl crew-pv" title="Planned: no Map route names a worker’s subagents">
-              Planned
-            </span>
-          </span>
-          <span className="mp-card-why">A read that names them is not built.</span>
-        </>
-      ) : (
-        <span className="mp-card-why">Not an empty tree: not reported.</span>
-      )}
-    </div>
-  );
-}
-
-const AFTER = "Planned";
 /** The map does not carry a task's cancel or re-run flags, so it does not guess them: those two are inert here, and the Board card has them. */
 const NOT_HERE = "Use the Board card";
 
@@ -289,15 +240,9 @@ function Detail({ crew, node, onClose }: { crew: string; node: FlowNode; onClose
   const model = modelWord(node);
   const button = useRef<HTMLButtonElement>(null);
   const [at, setAt] = useState<{ x: number; y: number } | null>(null);
-  const items: MenuItem[] = [
-    inert("Open thread", AFTER),
-    ...(node.task ? [inert("Cancel", NOT_HERE), inert("Re-run checks", NOT_HERE)] : []),
-    inert("Reassign engine", AFTER),
-    inert("Message into a lane", AFTER),
-    inert("Add reviewer lane", AFTER),
-    ...(node.state === "needs_person" ? [inert("Answer a worker’s question", AFTER)] : []),
-    inert("Propose a check", AFTER),
-  ];
+  const items: MenuItem[] = node.task
+    ? [inert("Cancel", NOT_HERE), inert("Re-run checks", NOT_HERE)]
+    : [];
   return (
     <aside className="mp-detail" aria-label={node.engine + ", details"}>
       <div className="mp-dhead">
@@ -306,20 +251,22 @@ function Detail({ crew, node, onClose }: { crew: string; node: FlowNode; onClose
           {node.role === "lead" ? " · lead" : ""}
         </h3>
         <span className={"mp-st mp-" + state.tone}>{state.text}</span>
-        <button
-          ref={button}
-          type="button"
-          className="mp-more"
-          aria-label="Actions for this member"
-          aria-haspopup="menu"
-          aria-expanded={at !== null}
-          onClick={() => {
-            const box = button.current?.getBoundingClientRect();
-            setAt(at ? null : { x: box?.left ?? 0, y: (box?.bottom ?? 0) + 4 });
-          }}
-        >
-          <Ellipsis size={14} aria-hidden />
-        </button>
+        {items.length > 0 ? (
+          <button
+            ref={button}
+            type="button"
+            className="mp-more"
+            aria-label="Actions for this member"
+            aria-haspopup="menu"
+            aria-expanded={at !== null}
+            onClick={() => {
+              const box = button.current?.getBoundingClientRect();
+              setAt(at ? null : { x: box?.left ?? 0, y: (box?.bottom ?? 0) + 4 });
+            }}
+          >
+            <Ellipsis size={14} aria-hidden />
+          </button>
+        ) : null}
         {node.task ? (
           <Button small onClick={() => useBoardFocus.getState().ask(crew, node.task!)}>
             Open on Board
@@ -329,7 +276,7 @@ function Detail({ crew, node, onClose }: { crew: string; node: FlowNode; onClose
           Close
         </Button>
       </div>
-      <Presence>{at ? <Menu x={at.x} y={at.y} label="Member actions" items={items} onClose={() => setAt(null)} /> : null}</Presence>
+      {items.length > 0 ? <Presence>{at ? <Menu x={at.x} y={at.y} label="Member actions" items={items} onClose={() => setAt(null)} /> : null}</Presence> : null}
       <dl className="mp-facts">
         {node.outcome ? (
           <>

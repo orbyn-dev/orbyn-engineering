@@ -5,7 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
 import { useWorkspace } from "../../../../product/state/workspace";
 import { LiveBacktest } from "./LiveBacktest";
-import { tokens, WHY } from "./model";
+import { tokens } from "./model";
 import {
   backtestSettings,
   estimate,
@@ -312,10 +312,11 @@ describe("the reviewer backtest on the real 4n + pass 505 routes", () => {
     expect(css).toContain(".cx-t14pg .cx-bt-estimate.cx-aptb");
   });
 
-  it("keeps the replay count Planned, never a number", async () => {
+  it("states that replay count is not served, never a number, and shows no Planned pill", async () => {
     openReport();
     expect(await screen.findByText("The report route does not serve how many pull requests each lane replayed.")).toBeInTheDocument();
     expect(screen.queryByText(/pull requests replayed/i)).toBeNull();
+    expect(screen.queryByText("Planned")).toBeNull();
   });
 
   it("shows Not measured where the escape log cannot score a lane, never a zero rate", async () => {
@@ -341,12 +342,11 @@ describe("the reviewer backtest on the real 4n + pass 505 routes", () => {
     expect(await screen.findByText(/The token budget was spent for codex/)).toBeInTheDocument();
   });
 
-  it("keeps Run again Planned and names the field a start cannot rebuild", async () => {
+  it("omits Run again rather than drawing a disabled Planned button", async () => {
     openReport();
-    const again = await screen.findByRole("button", { name: "Run again" });
-    expect(again).toBeDisabled();
-    expect(again).toHaveAttribute("aria-description", `Planned: ${WHY.runAgain}`);
-    expect(WHY.runAgain).toContain("a review or a check");
+    await screen.findByText("correctness · claude · sonnet-5-5");
+    expect(screen.queryByRole("button", { name: "Run again" })).toBeNull();
+    expect(screen.queryByText("Planned")).toBeNull();
   });
 
   it("shows the design's rate rule under the table", async () => {

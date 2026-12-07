@@ -119,7 +119,7 @@ describe("the Route card's escape counts on the real read", () => {
     expect(screen.getByRole("link", { name: "Open the escape log" }).getAttribute("href")).toContain("p-app");
   });
 
-  it("escape-route-shifted: reads its own area and says the tie-break is Planned and decides nothing", async () => {
+  it("escape-route-shifted: reads its own area and says confirmed escapes decide nothing, with no Planned badge or Open the rule button", async () => {
     answers.counts = { status: 200, body: areaCounts({ area: "web/api", merges: 22, engines: [{ engine: "codex", merges: 11, possible: 0, confirmed: 1, dismissed: 0, low_sample: false }, { engine: "claude", merges: 11, possible: 0, confirmed: 0, dismissed: 0, low_sample: false }] }) };
     const { container } = open("escape-route-shifted");
     expect(await screen.findByText(/11 merges · 0 possible · 1 confirmed · 0 dismissed · Rate: Not measured/)).toBeInTheDocument();
@@ -127,9 +127,10 @@ describe("the Route card's escape counts on the real read", () => {
     await screen.findByText(/Both engines suit the task equally\./);
     const text = container.textContent ?? "";
     expect(text).toContain("Both engines suit the task equally.");
-    expect(text).toContain("A tie-break between equal engines is Planned.");
+    expect(text).toContain("Confirmed escapes do not feed the Router yet.");
     expect(text).toContain("The Router does not read escape counts yet, so they did not decide between them");
-    expect(text).not.toContain("The escape counts route is Planned");
+    expect(text).not.toContain("Planned");
+    expect(screen.queryByRole("button", { name: "Open the rule" })).toBeNull();
   });
 
   it("escape-route-shifted: an engine under the sample threshold never makes the engines equal", async () => {

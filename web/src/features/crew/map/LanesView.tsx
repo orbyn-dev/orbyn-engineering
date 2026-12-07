@@ -22,8 +22,7 @@ import "./map.css";
  * member, the lead first, over a time axis taken from the messages; each message is an arrow from its sender's lane to its
  * receiver's, labelled with how it arrived and its fixed kind; each worker's brief outcome is a bar over its run. The shared
  * board's facts sit beside them, and the message list of the beta stays under the lanes. A message is one line and never its
- * text; a fact is its key, class, author and revision and never its value. A lane's level is in no read, so it is a Planned chip
- * naming the missing read. Nothing is drawn while Crew Preview is off. Reads only.
+ * text; a fact is its key, class, author and revision and never its value. Nothing is drawn while Crew Preview is off. Reads only.
  */
 export function LanesView() {
   return useCrewPreview() ? (
@@ -124,15 +123,6 @@ function CrewLanes({ crew }: { crew: string }) {
                     </span>
                   ),
                 )}
-                <span className="mp-swim-pl">
-                  <span className="mp-pl crew-pv" title="Planned: no route reports a lane’s level">
-                    Planned
-                  </span>
-                  <span>A lane’s level needs a read that reports it.</span>
-                </span>
-              </div>
-              <div className="mp-legend">
-                <span>“live”: active turn or waiting worker call; “next turn”: queued for next prompt; “tool result”: returned in next Crew tool result; “held”: waiting for next prompt or call; “failed”: delivery failed</span>
               </div>
             </section>
           ) : null}
