@@ -179,6 +179,9 @@ async fn write_outside_the_selected_checkout_is_denied_without_asking() {
         "codex",
     )
     .await;
+    service
+        .patch(&thread, json!({ "permission_mode": "supervised" }))
+        .await;
     service.admit(&thread, "[outside-write]").await;
     assert_eq!(service.finished(&thread).await, "completed");
     let events = service.all_events(&thread).await;
@@ -211,6 +214,9 @@ async fn write_inside_the_checkout_still_asks() {
         "codex",
     )
     .await;
+    service
+        .patch(&thread, json!({ "permission_mode": "supervised" }))
+        .await;
     service.admit(&thread, "[outside-write]").await;
     let approval = service.pending().await;
     assert_eq!(approval["kind"], "file_change");
@@ -385,6 +391,9 @@ async fn a_library_thread_is_explicit_and_cannot_reach_nested_projects() {
     assert_eq!(code, 403);
     service
         .send(&format!("/api/projects/{id}/trust"), json!({}))
+        .await;
+    service
+        .patch(&thread, json!({ "permission_mode": "supervised" }))
         .await;
     service.admit(&thread, "[outside-write]").await;
     assert_eq!(service.finished(&thread).await, "completed");

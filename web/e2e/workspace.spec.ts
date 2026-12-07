@@ -427,14 +427,18 @@ test("Reading folds the sidebar away on a wide window, but a narrow home is stil
 
   await page.setViewportSize({ width: 1280, height: 760 });
   await page.goto("/#/threads/t-done");
-  await expect(page.locator(".sidebar")).toHaveCount(0);
+  await expect(page.locator(".sidebar")).toBeHidden();
+  await expect(page.locator(".sidebar")).toHaveAttribute("inert", "");
+  await expect(page.getByRole("navigation", { name: "Workspace" })).toHaveCount(0);
   const toggle = page.getByRole("button", { name: "Show sidebar" });
   await expect(toggle).toHaveAttribute("aria-expanded", "false");
   await toggle.click();
   await expect(page.locator(".sidebar")).toBeVisible();
   await page.locator(".sidebar a").first().focus();
   await page.getByRole("button", { name: "Hide sidebar" }).click();
-  await expect(page.locator(".sidebar")).toHaveCount(0);
+  await expect(page.locator(".sidebar")).toBeHidden();
+  await expect(page.locator(".sidebar")).toHaveAttribute("inert", "");
+  await expect(page.getByRole("navigation", { name: "Workspace" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Show sidebar" })).toBeFocused();
 });
 

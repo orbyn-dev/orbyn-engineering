@@ -30,6 +30,7 @@ async function call(threadId: string, tool: string, args: Record<string, unknown
 test("the pull request tools read the forge, and a write needs the thread's permission", async () => {
   test.setTimeout(150_000);
   const thread = await service.api<{ id: string }>("POST", "/api/threads", { project_id: projectId, engine: "codex", title: "Pull tools" });
+  await service.api("PATCH", `/api/threads/${thread.id}`, { permission_mode: "supervised" });
 
   const listed = await call(thread.id, "orbyn_pull_request_list", { state: "all" });
   expect(listed).toContain("tool error=false");

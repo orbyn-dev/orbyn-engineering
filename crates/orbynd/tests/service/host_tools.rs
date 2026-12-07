@@ -126,6 +126,9 @@ async fn folder_browser_skips_windows_hidden_system_and_junction_folders() {
 async fn external_agui_projects_a_pause_and_resumes_the_same_process() {
     let dir = TempDir::new();
     let (service, thread) = setup(&dir, Options::default(), "codex").await;
+    service
+        .patch(&thread, json!({ "permission_mode": "supervised" }))
+        .await;
     let input = json!({
         "threadId": thread, "runId": "external-1",
         "messages": [{ "id": "m", "role": "user", "content": "[approve]" }],

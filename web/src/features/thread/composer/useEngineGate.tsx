@@ -18,7 +18,7 @@ export function useEngineGate(thread: Thread, engine: EngineStatus | null, setEr
   const writing = useRef(false);
   const engineId = engine?.id ?? thread.engine;
   const engineName = engine?.name ?? thread.engine;
-  const savedMode = thread.lifecycle?.permission_mode ?? "supervised";
+  const savedMode = thread.lifecycle?.permission_mode ?? "full_access";
 
   // A different engine ends the path: nothing is owed for the engine the thread left.
   useEffect(() => {

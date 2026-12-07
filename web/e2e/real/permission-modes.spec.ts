@@ -258,10 +258,10 @@ test("saved unsupported mode displays Supervised and switching draft engine from
   expect(threadResponse.status()).toBe(201);
   const createdThread = (await threadResponse.json()) as ThreadRow;
   expect(createdThread.engine).toBe("opencode");
-  expect(createdThread.lifecycle?.permission_mode).toBe("supervised");
+  expect(createdThread.lifecycle?.permission_mode).toBe("full_access");
 
   const runRequest = await runStartWait;
-  expect((runRequest.postDataJSON() as { permission_mode?: string }).permission_mode).toBeUndefined();
+  expect((runRequest.postDataJSON() as { permission_mode?: string }).permission_mode).toBe("supervised");
 
   await expect(page).toHaveURL(/#\/threads\//);
   const createdId = threadIdOf(page);
@@ -279,7 +279,8 @@ test("notice-acknowledged omp thread saved as supervised refuses run start and s
   });
 
   await personApi("POST", `/api/projects/${projectId}/engines/omp/notice/acknowledge`, {});
-  const ompThread = await createThread("omp", "omp supervised");
+  const createdOmp = await createThread("omp", "omp supervised");
+  const ompThread = await personApi<ThreadRow>("PATCH", `/api/threads/${createdOmp.id}`, { permission_mode: "supervised" });
   expect(ompThread.lifecycle?.permission_mode).toBe("supervised");
 
   await desktopPerson(page, personKey);

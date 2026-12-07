@@ -711,7 +711,7 @@ async fn two_offline_edits_through_the_engine_converge_and_surface_the_loss() {
 async fn a_setting_that_never_syncs_stays_on_its_device_through_the_engine() {
     let dir = TempDir::new();
     let (a, b, _server, _workers) = trusted_pair(&dir).await;
-    set(&a, "default_permission_mode", json!("full_access"));
+    set(&a, "default_permission_mode", json!("supervised"));
     set(&a, "preview_appearance", json!("light"));
     until(&a, online).await;
     b.store.account_poke();
@@ -719,7 +719,7 @@ async fn a_setting_that_never_syncs_stays_on_its_device_through_the_engine() {
         stored(b, "preview_appearance") == json!("light") && online(b)
     })
     .await;
-    assert_ne!(stored(&b, "default_permission_mode"), json!("full_access"));
+    assert_ne!(stored(&b, "default_permission_mode"), json!("supervised"));
 }
 
 #[tokio::test]

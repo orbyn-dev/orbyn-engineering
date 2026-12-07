@@ -159,6 +159,9 @@ async fn settle_unpins_and_a_new_message_restores_the_thread() {
 async fn snooze_needs_a_future_time_and_wake_rules_end_it() {
     let dir = TempDir::new();
     let (service, thread) = setup(&dir, Options::default(), "codex").await;
+    service
+        .patch(&thread, json!({ "permission_mode": "supervised" }))
+        .await;
     for bad in ["2001-01-01T00:00:00Z", "tomorrow"] {
         let (status, _) = service
             .patch(&thread, json!({ "snoozed_until": bad }))

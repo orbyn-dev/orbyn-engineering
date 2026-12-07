@@ -80,9 +80,9 @@ test.afterAll(() => service.stop());
 
 const prompt = (tool: string, args: Record<string, unknown>) => `[mcp-call:${tool}]${JSON.stringify(args)}[/mcp-call]`;
 
-async function newThread(title: string, permission?: "full_access") {
+async function newThread(title: string, permission: "supervised" | "full_access" = "supervised") {
   const thread = await service.api<{ id: string }>("POST", "/api/threads", { project_id: projectId, engine: "codex", title });
-  if (permission) await service.api("PATCH", `/api/threads/${thread.id}`, { permission_mode: permission });
+  await service.api("PATCH", `/api/threads/${thread.id}`, { permission_mode: permission });
   return thread.id;
 }
 

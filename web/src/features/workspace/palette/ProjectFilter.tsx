@@ -1,6 +1,7 @@
 import { Check, Folder, Settings } from "lucide-react";
 import { SlidersIcon } from "./SlidersIcon";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type { Project } from "../../../api/types";
 import { navigate } from "../../../product/state/route";
 import { useUi } from "../../../product/state/ui";
@@ -110,7 +111,7 @@ export function ProjectFilter({ projects }: { projects: readonly Project[] }) {
           <SlidersIcon size={14} />
         )}
       </button>
-      {open ? (
+      {open ? createPortal(
         <div className="filter-popup" ref={popup} style={place ?? undefined}>
           <input
             autoFocus
@@ -184,7 +185,8 @@ export function ProjectFilter({ projects }: { projects: readonly Project[] }) {
               );
             })}
           </div>
-        </div>
+        </div>,
+        document.body,
       ) : null}
     </div>
   );

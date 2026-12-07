@@ -51,6 +51,9 @@ async fn metadata(service: &Service, thread: &str, path: &str) -> (u16, Value) {
 async fn items_keep_raw_engine_data_and_usage_is_reported() {
     let dir = TempDir::new();
     let (service, thread) = setup(&dir, Options::default(), "codex").await;
+    service
+        .patch(&thread, json!({ "permission_mode": "supervised" }))
+        .await;
     service.admit(&thread, "[approve]").await;
     let approval = service.pending().await;
     service.decide(approval["id"].as_str().unwrap(), true).await;

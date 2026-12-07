@@ -198,15 +198,15 @@ test("the composer picks model and effort and sets access", async ({ page }) => 
     expect((await thread(id) as unknown as { effort: string | null }).effort).not.toBeNull();
   }
 
-  await page.getByRole("button", { name: "Permissions: Supervised", exact: true }).click();
-  await page.getByRole("menuitemradio", { name: "Full access" }).click();
+  await page.getByRole("button", { name: "Permissions: Full access", exact: true }).click();
+  await expect(page.getByText("Runs all commands without restrictions.")).toBeVisible();
+  await page.getByRole("menuitemradio", { name: "Supervised" }).click();
   await expect
     .poll(async () => (await thread(id) as unknown as { lifecycle: { permission_mode: string } }).lifecycle.permission_mode)
-    .toBe("full_access");
-  await expect(page.getByText("Allow commands and edits without prompts in this thread. Crew mode decides for crew workers.")).toBeVisible();
+    .toBe("supervised");
   await page.keyboard.press("Escape");
-  await expect(page.getByRole("button", { name: "Permissions: Full access", exact: true })).toBeVisible();
-  await service.api("PATCH", `/api/threads/${id}`, { permission_mode: "supervised" });
+  await expect(page.getByRole("button", { name: "Permissions: Supervised", exact: true })).toBeVisible();
+  await service.api("PATCH", `/api/threads/${id}`, { permission_mode: "full_access" });
 });
 
 test("the side panel is one open or closed state across thread switches and a reload, and phone width ignores it", async ({ page }) => {

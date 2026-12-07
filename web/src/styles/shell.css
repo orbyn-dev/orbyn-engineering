@@ -179,6 +179,7 @@
   min-width: 0;
   padding: 46px 10px 10px;
   background: var(--color-sidebar);
+  contain: layout style;
 }
 /* The phone (under 600 px): the sidebar is its home page, and over any other page it is a full-screen
    sheet that takes the page's place, with a Close link of its own (Engineer Designs, "Phone layout

@@ -14,7 +14,7 @@ export const ACCESS: Record<PermissionMode, { label: string; description: string
     description: "Supported engines approve routine actions; others still ask.",
     icon: Sparkles,
   },
-  full_access: { label: "Full access", description: "Allow commands and edits without prompts in this thread. Crew mode decides for crew workers.", icon: ShieldOff },
+  full_access: { label: "Full access", description: "Runs all commands without restrictions.", icon: ShieldOff },
   no_approvals: { label: "No approvals", description: "The engine never asks before acting, so this thread has one mode.", icon: ShieldOff },
 };
 

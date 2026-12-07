@@ -71,7 +71,9 @@ function answerOf(text: string): Record<string, unknown> {
 }
 
 async function newThread(title: string): Promise<string> {
-  return (await service.api<{ id: string }>("POST", "/api/threads", { project_id: projectId, engine: "codex", title })).id;
+  const created = await service.api<{ id: string }>("POST", "/api/threads", { project_id: projectId, engine: "codex", title });
+  await service.api("PATCH", `/api/threads/${created.id}`, { permission_mode: "supervised" });
+  return created.id;
 }
 
 async function allow(thread: string) {

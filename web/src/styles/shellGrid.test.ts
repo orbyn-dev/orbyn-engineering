@@ -21,6 +21,23 @@ describe("where the main area sits in the shell grid", () => {
     const reading = rules.find(({ selector }) => selector.startsWith(':root[data-workspace="reading"] .shell:not([data-reading-nav="open"])') && selector.endsWith("> .main"));
     expect(reading?.body).toMatch(/grid-area:\s*1 \/ 1/);
   });
+
+  it("slides the reading sidebar over .main via transform and contain without resizing grid columns", () => {
+    const layouts = stripped(readFileSync(join(process.cwd(), "src/styles/layouts.css"), "utf8"));
+    const grid = rules.find(({ selector }) => selector === ':root[data-workspace="reading"] .shell:is([data-layout="medium"], [data-layout="wide"], [data-layout="xwide"])');
+    expect(grid?.body).toMatch(/grid-template-columns:\s*minmax\(0,\s*1fr\);/);
+    const openMain = rules.find(({ selector }) => selector.startsWith(':root[data-workspace="reading"] .shell[data-reading-nav="open"]') && selector.endsWith("> .main"));
+    expect(openMain?.body).toMatch(/grid-area:\s*1 \/ 1/);
+    const baseSidebar = rules.find(({ selector }) => selector === ':root[data-workspace="reading"] .shell:is([data-layout="medium"], [data-layout="wide"], [data-layout="xwide"]) > .sidebar');
+    expect(baseSidebar?.body).toMatch(/contain:\s*layout style paint;/);
+    expect(baseSidebar?.body).toMatch(/will-change:\s*transform;/);
+    const closedSidebar = rules.find(({ selector }) => selector.startsWith(':root[data-workspace="reading"] .shell:not([data-reading-nav="open"])') && selector.endsWith("> .sidebar"));
+    expect(closedSidebar?.body).toMatch(/transform:\s*translate3d\(-100%,\s*0,\s*0\);/);
+    expect(closedSidebar?.body).not.toMatch(/display:\s*none;/);
+    const openSidebar = rules.find(({ selector }) => selector.startsWith(':root[data-workspace="reading"] .shell[data-reading-nav="open"]') && selector.endsWith("> .sidebar"));
+    expect(openSidebar?.body).toMatch(/transform:\s*translate3d\(0,\s*0,\s*0\);/);
+    expect(layouts).toMatch(/@media \(prefers-reduced-motion: reduce\)\s*\{[\s\S]*:root\[data-workspace="reading"\] \.shell:is\(\[data-layout="medium"\], \[data-layout="wide"\], \[data-layout="xwide"\]\) > \.sidebar\s*\{[^}]*transition:\s*none;/);
+  });
 });
 
 describe("what sits under the floating title bar", () => {

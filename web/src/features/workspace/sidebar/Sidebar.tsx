@@ -59,7 +59,7 @@ interface MenuState {
   items: MenuItem[];
 }
 
-export const Sidebar = memo(function Sidebar({ route }: { route: Route }) {
+export const Sidebar = memo(function Sidebar({ route, inert = false }: { route: Route; inert?: boolean }) {
   const waitingTerminals = useWaitingThreadIds();
   const jumpHeld = useJumpHeld();
   const projects = useWorkspace((state) => state.projects);
@@ -416,7 +416,7 @@ export const Sidebar = memo(function Sidebar({ route }: { route: Route }) {
   };
 
   return (
-    <nav ref={nav} className="sidebar" aria-label="Workspace">
+    <nav ref={nav} className="sidebar" aria-label="Workspace" aria-hidden={inert || undefined} inert={inert || undefined}>
       <div className="sidebar-search">
         <button type="button" className="search-trigger" onClick={() => setPalette("root")}>
           <Search size={14} aria-hidden />

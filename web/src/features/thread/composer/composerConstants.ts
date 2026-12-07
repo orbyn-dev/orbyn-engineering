@@ -17,5 +17,18 @@ export const LOCAL_COMMANDS: Suggestion[] = [
 export const NARROW_BAR = 440;
 export const WIDE = 1000;
 export const MENU_LIFT = 150;
-export const MAX_HEIGHT_RATIO = 0.4;
+export const COMPOSER_MAX_PX = 260;
+export const MAX_HEIGHT_RATIO = 0.42;
 export const MENU_ROWS = 6;
+
+/** Sizes a composer textarea to fit its content up to max(260px, 42% of viewport height), resetting when empty. */
+export function sizeComposerField(element: HTMLTextAreaElement, hasText: boolean) {
+  if (hasText) {
+    if (element.style.height) element.style.height = "auto";
+    const cap = Math.max(COMPOSER_MAX_PX, Math.round(window.innerHeight * MAX_HEIGHT_RATIO));
+    const next = `${Math.min(element.scrollHeight + 2, cap)}px`;
+    if (element.style.height !== next) element.style.height = next;
+  } else if (element.style.height) {
+    element.style.height = "";
+  }
+}

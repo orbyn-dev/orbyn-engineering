@@ -465,6 +465,9 @@ async fn the_shell_hears_waiting_runs_and_leaves_archived_unread_out() {
 
     let dir = TempDir::new();
     let (mut service, thread) = setup(&dir, desktop(), "codex").await;
+    service
+        .patch(&thread, json!({ "permission_mode": "supervised" }))
+        .await;
     service.admit(&thread, "[approve]").await;
     for _ in 0..500 {
         if service.run_state(&thread).await == "awaiting_approval" {

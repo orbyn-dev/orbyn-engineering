@@ -247,6 +247,20 @@ async fn fixture_steering(
     }
 }
 
+fn set_supervised(f: &Fixture) {
+    f.core
+        .store
+        .update_thread(
+            &f.thread,
+            &orbyn_contracts::UpdateThread {
+                permission_mode: Some(orbyn_contracts::PermissionMode::Supervised),
+                ..Default::default()
+            },
+            "t",
+        )
+        .unwrap();
+}
+
 async fn until_state(core: &Core, run: &str, wanted: RunState) {
     for _ in 0..2000 {
         if core.store.run(run).unwrap().state == wanted {
@@ -606,6 +620,7 @@ async fn cancel_during_approval_denies_the_engine_and_expires_it() {
         })
     };
     let f = fixture(script).await;
+    set_supervised(&f);
     let run = f.core.runs.admit(&f.thread, "go", "t").unwrap();
     let approval = until_pending(&f.core, &f.thread).await;
     assert_eq!(
@@ -641,6 +656,7 @@ async fn engine_exit_during_approval_fails_the_run_and_expires() {
         })
     });
     let f = fixture(script).await;
+    set_supervised(&f);
     let run = f.core.runs.admit(&f.thread, "go", "t").unwrap();
     let approval = until_pending(&f.core, &f.thread).await;
     assert_eq!(until_terminal(&f.core, &run.id).await, RunState::Failed);
@@ -725,6 +741,7 @@ async fn decision_racing_run_end_cannot_land_on_a_finished_run() {
         })
     });
     let f = fixture(script).await;
+    set_supervised(&f);
     let run = f.core.runs.admit(&f.thread, "go", "t").unwrap();
     let approval = until_pending(&f.core, &f.thread).await;
     until_terminal(&f.core, &run.id).await;
@@ -893,6 +910,7 @@ async fn the_gate_keeps_a_files_old_bytes_before_a_write_it_allows() {
         })
     });
     let f = fixture(script).await;
+    set_supervised(&f);
     let cwd = f.core.store.thread(&f.thread).unwrap().cwd;
     std::fs::write(Path::new(&cwd).join("a.txt"), "old").unwrap();
     let run = f.core.runs.admit(&f.thread, "go", "t").unwrap();

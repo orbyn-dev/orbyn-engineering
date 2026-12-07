@@ -42,6 +42,7 @@ test("a permission change during a live run is noted in the thread and toasted",
       worktree: null,
       skill_profile: null,
     });
+    await service.api("PATCH", `/api/threads/${thread.id}`, { permission_mode: "supervised" });
     await service.api("POST", `/api/threads/${thread.id}/runs`, { prompt: "[hang]" });
     await expect
       .poll(async () => (await service.api<{ active_run: { state: string } | null }>("GET", `/api/threads/${thread.id}`)).active_run?.state)

@@ -702,7 +702,9 @@ impl Core {
         });
         let thread_id = thread_id_chosen.unwrap_or_else(new_id);
         let registration = setup.as_ref().map(|_| self.setups.registration(&thread_id));
-        let thread = self.store.create_registered_thread(
+        let mode = self.preference("default_permission_mode", Some(&project_id))?;
+        let mode: PermissionMode = serde_json::from_value(mode)?;
+        let thread = self.store.create_registered_thread_with_mode(
             &thread_id,
             NewThread {
                 project_id: project.id,
@@ -719,15 +721,13 @@ impl Core {
                 scratch: project.scratch,
             },
             setup.as_ref(),
+            mode,
         )?;
         // The worktree now belongs to a stored thread, which a pass can see and keep.
         drop(admission);
-        let mode = self.preference("default_permission_mode", Some(&project_id))?;
-        let mode: PermissionMode = serde_json::from_value(mode)?;
         let patch = UpdateThread {
             effort,
             options: Some(options).filter(|options| !options.is_empty()),
-            permission_mode: Some(mode).filter(|mode| *mode != PermissionMode::Supervised),
             ..UpdateThread::default()
         };
         let thread = if patch == UpdateThread::default() {

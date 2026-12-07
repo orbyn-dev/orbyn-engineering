@@ -130,7 +130,7 @@ const DEFINITIONS: &[Definition] = defs![
     "default_effort" Kind::Text, "", true;
     "default_model_options" Kind::Object, {}, true;
     "fallback_model" Kind::Text, "", true;
-    "default_permission_mode" Kind::OneOf(&["supervised", "auto_edits", "auto", "full_access"]), "supervised", false;
+    "default_permission_mode" Kind::OneOf(&["supervised", "auto_edits", "auto", "full_access"]), "full_access", false;
     "default_thread_env_mode" Kind::OneOf(ENV_MODE), "local", false;
     "new_worktrees_start_from_origin" Kind::Bool, true, true;
     "worktree_submodules" Kind::OneOf(SUBMODULES), "recursive", true;

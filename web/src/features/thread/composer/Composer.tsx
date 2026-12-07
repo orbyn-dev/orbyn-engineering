@@ -9,12 +9,12 @@ import { ComposerContext } from "./ComposerContext";
 import { controlsMenuItems } from "./controlsMenu";
 import {
   effortButton,
-  MAX_HEIGHT_RATIO,
   MENU_LIFT,
   MENU_ROWS,
   NARROW_BAR,
   NO_CHIPS,
   NO_STASHES,
+  sizeComposerField,
   STYLED_CHARS,
   WIDE,
 } from "./composerConstants";
@@ -193,11 +193,7 @@ export function Composer({
   useLayoutEffect(() => {
     const element = field.current;
     if (!element) return;
-    if (draft) {
-      if (element.style.height) element.style.height = "auto";
-      const next = `${Math.min(element.scrollHeight + 2, window.innerHeight * MAX_HEIGHT_RATIO)}px`;
-      if (element.style.height !== next) element.style.height = next;
-    } else if (element.style.height) element.style.height = "";
+    sizeComposerField(element, Boolean(draft));
     // Before the next paint, so a key pressed right after lands at the caret.
     if (caretAfterEdit.current !== null) {
       element.setSelectionRange(caretAfterEdit.current, selectionEndAfterEdit.current ?? caretAfterEdit.current);
@@ -386,9 +382,9 @@ export function Composer({
   );
 
   const unmanaged = isUnmanaged(engine);
-  const access = shownAccess(engine, thread.lifecycle?.permission_mode ?? "supervised");
+  const access = shownAccess(engine, thread.lifecycle?.permission_mode ?? "full_access");
   const engineName = engine?.name ?? thread.engine;
-  const accessView = accessViewOf(!unmanaged && neverAsks(engine), engine?.id ?? thread.engine, engineName, thread.lifecycle?.permission_mode ?? "supervised", access, gate.refused);
+  const accessView = accessViewOf(!unmanaged && neverAsks(engine), engine?.id ?? thread.engine, engineName, thread.lifecycle?.permission_mode ?? "full_access", access, gate.refused);
   const allEngines = useWorkspace((state) => state.engines.data);
   const installed = useMemo(() => (allEngines ?? []).filter((entry) => entry.installed), [allEngines]);
   const models = useEngineModels(thread.engine);
