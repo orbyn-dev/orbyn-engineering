@@ -183,7 +183,7 @@ export function GeneralSection() {
           on={working}
           set={(on) => setPrefs({ workingSection: on })}
         />
-        <SettingRow title={settingsLabel("general-rows")} description="Choose what the Details popover shows. You can also right-click it.">
+        <SettingRow title={settingsLabel("general-rows")} description="Choose what the Details tab shows. You can also right-click it.">
           <DetailRowsButton />
         </SettingRow>
       </SettingGroup>
