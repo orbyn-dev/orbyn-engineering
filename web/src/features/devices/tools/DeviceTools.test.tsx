@@ -26,35 +26,36 @@ function openPanel(device = iphone(), tools = createDeviceToolsApiMock({ platfor
   return { device, tools };
 }
 
-it("opens the tools drawer from the pill, reads the real route and stops saying Planned", async () => {
+it("opens the tools drawer from the Device tools button without showing a Planned label before clicking", async () => {
   const { tools } = openPanel();
   const user = userEvent.setup();
-  const pill = await screen.findByRole("button", { name: /Device tools/ });
-  expect(pill).toHaveTextContent("Device tools · Planned");
+  const pill = await screen.findByRole("button", { name: "Device tools" });
+  expect(pill).toHaveTextContent("Device tools");
+  expect(screen.queryByText("Device tools · Planned")).toBeNull();
   await user.click(pill);
   const drawer = await screen.findByRole("region", { name: "Device tools" });
   expect(within(drawer).getByRole("tab", { name: "Appearance" })).toHaveAttribute("aria-selected", "true");
   expect(await within(drawer).findByRole("group", { name: "Appearance" })).toBeVisible();
   await waitFor(() => expect(screen.getByText("Device tools")).toBeVisible());
   expect(tools.reads).toBe(1);
-  expect(screen.getByRole("button", { name: /Device tools/ })).toHaveAttribute("aria-expanded", "true");
+  expect(screen.getByRole("button", { name: "Device tools" })).toHaveAttribute("aria-expanded", "true");
   await user.click(within(drawer).getByRole("button", { name: "Close tools" }));
   expect(screen.queryByRole("region", { name: "Device tools" })).toBeNull();
 });
 
-it("draws the unavailable Planned note, and no control, when the read is a 404", async () => {
+it("draws the unavailable note and marks the trigger unavailable when the read is a 404", async () => {
   const tools = createDeviceToolsApiMock();
   tools.failNextRead("not_found");
   openPanel(iphone(), tools);
   const user = userEvent.setup();
-  await user.click(await screen.findByRole("button", { name: /Device tools/ }));
+  await user.click(await screen.findByRole("button", { name: "Device tools" }));
   const drawer = await screen.findByRole("region", { name: "Device tools" });
   expect(await within(drawer).findByText(/Device tools are Planned/)).toBeVisible();
   expect(within(drawer).getByText(/The service has no tools route yet/)).toBeVisible();
   expect(within(drawer).queryByText("Not seen on a real device yet")).toBeNull();
   expect(within(drawer).queryByRole("switch")).toBeNull();
   expect(within(drawer).queryByRole("button", { name: "Dark" })).toBeNull();
-  expect(screen.getByText("Device tools · Planned")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Device tools (unavailable)" })).toBeVisible();
 });
 
 it("keeps a read failure on screen and offers Try again", async () => {

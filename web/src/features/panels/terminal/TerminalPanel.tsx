@@ -54,12 +54,15 @@ type Selection = NonNullable<ReturnType<typeof terminalSelection>> & ReturnType<
 const cssVar = (name: string) =>
   getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 
-const terminalTheme = () => ({
-  background: cssVar("--color-raised"),
-  foreground: cssVar("--color-text"),
-  cursor: cssVar("--color-text"),
-  selectionBackground: cssVar("--color-selected"),
-});
+const terminalTheme = () => {
+  const bg = cssVar("--color-raised") || "#ffffff";
+  return {
+    background: bg,
+    foreground: cssVar("--color-text"),
+    cursor: cssVar("--color-text"),
+    selectionBackground: solid("--color-selected", bg),
+  };
+};
 
 /** Loaded on first use. xterm's default DOM renderer: WebGL is unsafe on WebKit. */
 const loadXterm = async () => {
@@ -86,7 +89,7 @@ function solid(name: string, backdrop: string): string {
     probe.remove();
     return read(computed);
   };
-  const front = resolve(`var(${name})`);
+  const front = resolve(cssVar(name) || `var(${name})`);
   const back = resolve(backdrop) ?? [255, 255, 255];
   if (!front) return "#808080";
   const alpha = front[3] ?? 1;
@@ -151,6 +154,12 @@ export function TerminalPanel({
       const search = new SearchAddon();
       terminal.loadAddon(search);
       terminal.open(element);
+      applyThemeRef.current = () => {
+        terminal.options.theme = terminalTheme();
+      };
+      const themeFrame = requestAnimationFrame(() => {
+        if (!disposed) applyThemeRef.current();
+      });
       // The shared focus rule puts focus on the terminal's own input, which xterm has just made.
       if (focusOnOpen.current) captureFocusReturn(element.querySelector<HTMLElement>(".xterm-helper-textarea")).restore();
       const marks = new ShellMarks((fromLine, fromCol, toLine) => typedText(terminal, fromLine, fromCol, toLine));
@@ -181,9 +190,6 @@ export function TerminalPanel({
           );
         }),
       );
-      applyThemeRef.current = () => {
-        terminal.options.theme = terminalTheme();
-      };
 
       const socket = new WebSocket(terminalUrl(threadId, window.location, terminalId, observe), protocols);
       socket.binaryType = "arraybuffer";
@@ -283,6 +289,7 @@ export function TerminalPanel({
       });
       cleanup = () => {
         unregister();
+        cancelAnimationFrame(themeFrame);
         cancelAnimationFrame(frame);
         observer.disconnect();
         input.dispose();

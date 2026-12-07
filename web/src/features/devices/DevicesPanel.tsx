@@ -117,7 +117,6 @@ export function DevicesPanel({ threadId = "", initialTabMenu = false }: { thread
   if (list === null && !listError) return settled ? null : <section className="dev" aria-busy="true" aria-label="Devices" />;
   if (list === null) return <section className="dev"><p className="field-error" role="alert">{plain(listError?.message, 200)}</p></section>;
 
-  const planned = view === "setup" || view === "versions";
   const menuItems: MenuItem[] = [
     { label: "Setup and tools…", onSelect: () => openHub(1) },
     { label: "Tool versions…", onSelect: () => setView("versions") },
@@ -130,7 +129,7 @@ export function DevicesPanel({ threadId = "", initialTabMenu = false }: { thread
       <div className="dev-head">
         <div className="dev-head-title">
           <b>Devices</b>
-          {planned ? <Pill>Planned</Pill> : <Pill tone="info">Beta</Pill>}
+          <Pill tone="info">Beta</Pill>
         </div>
         <div className="dev-head-actions">
           {view !== "devices" ? <Button small tone="quiet" onClick={() => setView("devices")}>Back to devices</Button> : null}

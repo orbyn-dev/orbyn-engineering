@@ -6,14 +6,16 @@ import { setDevicesPlannedApi } from "./planned";
 
 afterEach(() => { setDevicesApi(null); setDevicesPlannedApi(null); });
 
-it("draws the touch frame with its screen sketch, bar and Planned pieces", async () => {
+it("draws the touch frame with its screen sketch, bar and unbuilt Planned pieces", async () => {
   render(<DevicesLivePreview frame="device-input-touch" />);
   expect(await screen.findByRole("img", { name: "Live screen of iPhone 17 Pro" })).toBeVisible();
   expect(screen.getByText("Running")).toBeVisible();
   expect(screen.getByText("Live screen · Planned")).toBeVisible();
   expect(screen.getByText("Record · Planned")).toBeVisible();
-  expect(screen.getByText("Type text · Planned")).toBeVisible();
-  expect(screen.getByText("Device tools · Planned")).toBeVisible();
+  expect(screen.queryByText("Type text · Planned")).toBeNull();
+  expect(screen.getByRole("button", { name: "Type text" })).toBeVisible();
+  expect(screen.queryByText("Device tools · Planned")).toBeNull();
+  expect(screen.getByRole("button", { name: "Device tools" })).toHaveTextContent("Device tools");
 });
 
 it("draws the typing frame with the field under the device and its Send action", async () => {

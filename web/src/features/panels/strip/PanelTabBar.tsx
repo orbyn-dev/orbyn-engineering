@@ -1,4 +1,4 @@
-import { MoreHorizontal, Plus, X, type LucideIcon } from "lucide-react";
+import { ChevronDown, Plus, X, type LucideIcon } from "lucide-react";
 import type { KeyboardEvent, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent, ReactNode, RefObject } from "react";
 import type { RightTab } from "../../../product/state/ui";
 import { slotShift, type TabDrag } from "./tabDrag";
@@ -158,7 +158,7 @@ export function PanelTabBar(props: PanelTabBarProps) {
       </div>
       {folded && onToggleMore ? (
         <button type="button" className="ctx-more" title="More tabs" aria-label="More tabs" aria-haspopup="menu" aria-expanded={moreOpen} data-open={moreOpen || undefined} onClick={onToggleMore}>
-          <MoreHorizontal size={14} aria-hidden />
+          <ChevronDown size={14} aria-hidden />
         </button>
       ) : null}
       {onTogglePlus ? (

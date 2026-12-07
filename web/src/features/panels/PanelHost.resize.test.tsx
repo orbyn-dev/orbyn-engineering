@@ -215,13 +215,34 @@ describe("overlay scrim, reading drawer width, and Escape close", () => {
     expect(view.container.querySelector(".context-scrim")).toBeNull();
   });
 
-  it("omits inline width on reading-mode docked drawers even when a wider panelWidth is saved", () => {
+  it("omits inline width and PanelResizer on reading-mode docked drawers in both PanelHost and WithFilePanel", () => {
     useUi.setState({ workspaceLayout: "reading", panelWidth: 540 });
-    render(
+    const hostView = render(
       <PanelHost thread={thread} mode="docked" closing={false} moves={false} maximized={false} onToggleMaximize={() => {}} onReturn={() => {}} />,
     );
     const aside = screen.getByRole("complementary", { name: "Thread context" });
     expect(aside.style.width).toBe("");
+    expect(screen.queryByRole("separator", { name: "Resize panel" })).toBeNull();
+    hostView.unmount();
+
+    setViewportWidth(1200);
+    useUi.setState({ workspaceLayout: "reading", panelOpen: true, panelTab: FILE, panelWidth: 540 });
+    const fileView = render(
+      <WithFilePanel>
+        <div>Home content</div>
+      </WithFilePanel>,
+    );
+    const filesAside = screen.getByRole("complementary", { name: "Files" });
+    expect(filesAside.style.width).toBe("");
+    expect(screen.queryByRole("separator", { name: "Resize panel" })).toBeNull();
+    fileView.unmount();
+
+    // Non-reading docked panel and reading overlay still render the resizer.
+    useUi.setState({ workspaceLayout: "console", panelWidth: 540 });
+    render(
+      <PanelHost thread={thread} mode="docked" closing={false} moves={false} maximized={false} onToggleMaximize={() => {}} onReturn={() => {}} />,
+    );
+    expect(screen.getByRole("separator", { name: "Resize panel" })).toBeInTheDocument();
   });
 
   it("renders the overlay scrim and closes on scrim click or Escape in WithFilePanel", async () => {

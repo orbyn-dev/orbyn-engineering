@@ -203,8 +203,12 @@
   overflow-wrap: anywhere;
   cursor: pointer;
 }
+.terminal-host .xterm {
+  background-color: var(--color-raised);
+}
 .terminal-host .xterm-viewport {
   overscroll-behavior: contain;
+  background-color: var(--color-raised) !important;
 }
 
 .attachment-strip li[data-failed] {
@@ -363,6 +367,9 @@ button.context-meter:hover:not(:disabled) {
 /* The other tabs inset their empty states 16px from the panel edge; Empty itself has no side padding. */
 .side-chat-panel > .empty {
   padding: 12px 16px;
+}
+.chips {
+  padding-top: 4px;
 }
 .side-chat {
   display: flex;
@@ -606,6 +613,19 @@ div.browser-bridge-row {
 .tabpanel {
   padding: 0 6px 10px;
 }
+.tabpanel[data-flush] > .empty,
+.files-viewer > .empty,
+.explorer-file > .empty {
+  padding: 16px;
+}
+.tabpanel[data-flush] > :is(.loading, .error-state),
+.files-viewer > :is(.loading, .error-state),
+.explorer-file > :is(.loading, .error-state) {
+  margin-inline: 12px;
+}
+.tabpanel[data-flush] > .lib {
+  padding: 12px;
+}
 
 .panel-bar {
   padding: 0 12px;
@@ -637,7 +657,7 @@ div.browser-bridge-row {
   font-size: var(--text-meta);
 }
 .browser-tabs {
-  padding: 0 10px 4px;
+  padding: 4px 10px;
   gap: 6px;
 }
 .browser-note {
@@ -649,7 +669,7 @@ div.browser-bridge-row {
   border-top: 1px solid var(--color-border);
 }
 .terminal-host {
-  padding: 8px 14px;
+  padding: 8px 12px;
   border-radius: 0;
   background: transparent;
   font-family: var(--font-mono);

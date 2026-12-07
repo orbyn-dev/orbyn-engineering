@@ -22,7 +22,7 @@ import { PanelTabBar } from "./strip/PanelTabBar";
 import { crewViewsItem, deviceLauncherItem } from "./strip/launcher";
 import { moveIndex, useTabDrag } from "./strip/tabDrag";
 import { repoLabel, useThreadRepos } from "../repos";
-import { LAUNCHER_COMMANDS, NEEDS_NETWORK, PRIMARY_TAB_IDS, RIGHT_TABS, WAITING_LINE, orderChanged, tabOf, tabSlots, visibleTabs } from "./strip/tabs";
+import { FLUSH_TABS, LAUNCHER_COMMANDS, NEEDS_NETWORK, PRIMARY_TAB_IDS, RIGHT_TABS, WAITING_LINE, orderChanged, tabOf, tabSlots, visibleTabs } from "./strip/tabs";
 import { clampPanelWidth, dragPanelWidth, PANEL_DEFAULT, snapPoints } from "./strip/panelWidth";
 import { useConnectionKind } from "../../product/state/connection";
 import { useLayoutWidth } from "../../lib/useLayout";
@@ -245,7 +245,8 @@ export function PanelHost({
     const style = getComputedStyle(head);
     const pad = Math.max(STRIP_PAD, (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0));
     const room = head.clientWidth - pad - (end?.offsetWidth ?? 0);
-    setSlots(tabSlots(room, latest.current.count));
+    const gap = parseFloat(style.columnGap) || 2;
+    setSlots(tabSlots(room, latest.current.count, gap));
   }, []);
   useLayoutEffect(() => {
     const head = strip.current;
@@ -253,9 +254,17 @@ export function PanelHost({
     refit();
     const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(refit);
     observer?.observe(head);
-    return () => observer?.disconnect();
+    const barEnd = document.querySelector(".titlebar-end");
+    const titlebar = head.closest(".shell")?.querySelector(":scope > .titlebar");
+    const mutations = typeof MutationObserver !== "undefined" ? new MutationObserver(refit) : null;
+    if (barEnd) {
+      observer?.observe(barEnd);
+      mutations?.observe(barEnd, { childList: true, subtree: true });
+    }
+    if (titlebar) mutations?.observe(titlebar, { attributes: true, attributeFilter: ["data-nav", "data-bar"] });
+    return () => { observer?.disconnect(); mutations?.disconnect(); };
   }, [refit]);
-  useLayoutEffect(refit, [count, refit]);
+  useLayoutEffect(refit, [count, mode, maximized, reading, refit]);
   // A hidden tab that became the open one by any route keeps the slot it took.
   const { shown, hidden, holder } = visibleTabs(rowIds, tab, promoted, slots);
   useLayoutEffect(() => {
@@ -321,10 +330,10 @@ export function PanelHost({
     ...SECONDARY_ORDER.slice(0, 4).map(launcherItem).filter((item): item is MenuItem => item !== null),
     ...devicesItem,
     ...SECONDARY_ORDER.slice(4).map(launcherItem).filter((item): item is MenuItem => item !== null),
-    crewViewsItem(crewPreview, (view) => {
+    ...(crewPreview ? [crewViewsItem((view) => {
       useCrewPanelFocus.getState().ask(view);
       reopenTab("crew");
-    }),
+    })] : []),
   ].map((item, at) => (at === 0 ? { ...item, separatorBefore: true } : item));
   const launcher: MenuItem[] = [
     ...primaryItems,
@@ -439,7 +448,7 @@ export function PanelHost({
         data-mode={mode}
         style={mode !== "sheet" && !maximized && !readingDrawer ? { width: width ?? PANEL_DEFAULT } : undefined}
       >
-      {mode === "sheet" || maximized ? null : <PanelResizer drawer={readingDrawer} />}
+      {mode === "sheet" || maximized || readingDrawer ? null : <PanelResizer />}
       {mode === "sheet" ? (
         <header className="drawer-head">
           <Button small onClick={onReturn}>
@@ -524,25 +533,9 @@ export function PanelHost({
           <EditorTitleExtras threadId={thread.id} tabId={tab} onSave={() => { const own = sessionFor(tab); return own ? saveSession(own.key) : undefined; }} />
         </div>
       ) : null}
-      <Presence>
-        {plusMenu ? (
-          <Menu x={plusMenu.x} y={plusMenu.y} label="Open a tab" items={launcher} onClose={() => setPlusMenu(null)} />
-        ) : null}
-      </Presence>
-      <Presence>
-        {moreMenu ? <Menu x={moreMenu.x} y={moreMenu.y} label="More tabs" items={hiddenTabs} onClose={() => setMoreMenu(null)} /> : null}
-      </Presence>
-      <Presence>
-        {tabMenu ? (
-          <Menu
-            x={tabMenu.x}
-            y={tabMenu.y}
-            label="Tab menu"
-            items={menuItems}
-            onClose={() => setTabMenu(null)}
-          />
-        ) : null}
-      </Presence>
+      <Presence>{plusMenu ? <Menu x={plusMenu.x} y={plusMenu.y} label="Open a tab" items={launcher} onClose={() => setPlusMenu(null)} /> : null}</Presence>
+      <Presence>{moreMenu ? <Menu x={moreMenu.x} y={moreMenu.y} label="More tabs" items={hiddenTabs} onClose={() => setMoreMenu(null)} /> : null}</Presence>
+      <Presence>{tabMenu ? <Menu x={tabMenu.x} y={tabMenu.y} label="Tab menu" items={menuItems} onClose={() => setTabMenu(null)} /> : null}</Presence>
       <div className="context-body" data-connection={kind ?? undefined}>
         {kind === "offline" && tab !== null && tab !== "browser" && NEEDS_NETWORK.includes(tab) ? (
           <p className="conn-banner conn-panel-banner" role="status">
@@ -558,7 +551,7 @@ export function PanelHost({
             {isFileTab(tab) ? <span>Files open again as soon as it is back.</span> : WAITING_LINE[tab] ? <span>{WAITING_LINE[tab]}</span> : null}
           </div>
         ) : (
-          <div id={`context-${domId(tab)}`} role="tabpanel" aria-labelledby={`${TAB_ID}${domId(tab)}`} className="tabpanel" data-flush={tab === "memory" || tab === "terminal" || undefined}>
+          <div id={`context-${domId(tab)}`} role="tabpanel" aria-labelledby={`${TAB_ID}${domId(tab)}`} className="tabpanel" data-flush={isFileTab(tab) || FLUSH_TABS.has(tab) || undefined}>
             <PanelBody
               tab={tab}
               thread={thread}

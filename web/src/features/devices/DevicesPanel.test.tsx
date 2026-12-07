@@ -362,6 +362,9 @@ it("opens the setup hub on step 1 from Setup and tools, and on Agent access from
   await user.click(await screen.findByRole("button", { name: "Devices menu" }));
   await user.click(await screen.findByRole("menuitem", { name: "Setup and tools…" }));
   expect(await screen.findByRole("radiogroup", { name: "Platform" })).toBeVisible();
+  const header = document.querySelector<HTMLElement>(".dev-head-title")!;
+  expect(within(header).getByText("Beta")).toBeVisible();
+  expect(within(header).queryByText("Planned")).toBeNull();
   await user.click(screen.getAllByRole("button", { name: "Back to devices" })[0]!);
   await user.click(await screen.findByRole("button", { name: "Devices menu" }));
   const entry = await screen.findByRole("menuitem", { name: "Agent access…" });
@@ -382,6 +385,9 @@ it("device-menu: draws its four entries, Tool versions opens the Tool versions p
   expect(within(menu).getAllByRole("menuitem").map((entry) => entry.textContent)).toEqual(["Setup and tools…", "Tool versions…", "Agent access…", "All devices"]);
   await user.click(within(menu).getByRole("menuitem", { name: "Tool versions…" }));
   expect(await screen.findByRole("heading", { name: "Tool versions" })).toBeVisible();
+  const header = document.querySelector<HTMLElement>(".dev-head-title")!;
+  expect(within(header).getByText("Beta")).toBeVisible();
+  expect(within(header).queryByText("Planned")).toBeNull();
   expect(screen.queryByRole("list", { name: "Devices" })).toBeNull();
   await user.click(screen.getAllByRole("button", { name: "Back to devices" })[0]!);
   await user.click(await screen.findByRole("button", { name: /Pixel 8/ }));
@@ -439,4 +445,20 @@ it("device-fold-hinge-narrow: opens the hinge block at 320 px with the 1° and 1
   expect(within(dialog).getByText("130°")).toBeVisible();
   for (const name of ["Set angle", "Closed", "Half open", "Open"]) expect(within(dialog).getByRole("button", { name })).toBeEnabled();
   expectNoInlineWidthPast(container, 320);
+});
+
+it("omits the stale disabled Device tools stub item from the active device tab menu", async () => {
+  setDevicesApi(createDevicesMock());
+  render(<DevicesPanel />);
+  const user = await open(/Pixel 8/);
+  await user.click(await screen.findByRole("button", { name: "Device tab menu" }));
+  const menu = await screen.findByRole("menu", { name: "Device tab menu" });
+  expect(within(menu).queryByRole("menuitem", { name: /Device tools/ })).toBeNull();
+  expect(within(menu).getAllByRole("menuitem").map((entry) => entry.textContent)).toEqual([
+    "Float over chat",
+    "Rename",
+    "Setup and tools…",
+    "Agent access…",
+    "Shut down",
+  ]);
 });

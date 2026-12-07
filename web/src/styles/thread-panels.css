@@ -193,6 +193,7 @@
   border-top: 1px solid var(--color-border);
   border-left: 0;
   border-top-left-radius: var(--radius-lg);
+  overflow: clip;
   box-shadow:
     -14px 0 32px var(--color-panelShadow),
     -1px 0 0 var(--color-borderStrong);
@@ -223,9 +224,21 @@
   gap: 2px;
 }
 .drawer-head .end .icon-btn {
+  position: relative;
   width: 24px;
   height: 24px;
   color: var(--color-muted);
+}
+@media (max-width: 640px), (pointer: coarse) {
+  .drawer-head .end .icon-btn::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: var(--button-h-sm);
+    height: var(--button-h-sm);
+    transform: translate(-50%, -50%);
+  }
 }
 /* Small pills: the pages of the Browser, and the side chats. */
 .chips {

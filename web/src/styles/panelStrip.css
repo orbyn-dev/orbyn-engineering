@@ -4,12 +4,13 @@
 .ctx-strip {
   display: flex;
   flex: none;
-  align-items: flex-end;
+  align-items: center;
   gap: 2px;
   min-width: 0;
   height: var(--topbar-h);
   box-sizing: border-box;
-  padding: 8px 8px 0;
+  padding: 0 8px;
+  overflow: clip;
   background: var(--color-sidebar);
   border-bottom: 1px solid var(--color-border);
 }
@@ -17,10 +18,11 @@
   position: relative;
   display: flex;
   flex: 1 1 auto;
+  align-self: flex-end;
   align-items: flex-end;
   gap: 2px;
   min-width: 0;
-  height: calc(100% + 1px);
+  height: clamp(26px, calc(var(--topbar-h) - 8px), 36px);
   margin-bottom: -1px;
   padding-bottom: 1px;
   overflow-x: auto;
@@ -38,7 +40,7 @@
   flex: 0 1 136px;
   min-width: 90px;
   max-width: 164px;
-  height: 30px;
+  height: clamp(26px, calc(var(--topbar-h) - 8px), 36px);
   padding: 0 5px 0 9px;
   border-radius: 7px 7px 0 0;
   color: var(--color-muted);
@@ -54,7 +56,7 @@
 }
 .ctx-tab[data-selected] {
   z-index: 1;
-  height: 31px;
+  height: clamp(27px, calc(var(--topbar-h) - 7px), 37px);
   margin-bottom: -1px;
   background: var(--color-background);
   color: var(--color-text);
@@ -70,7 +72,7 @@
   gap: 6px;
   min-width: 0;
   height: 100%;
-  padding: 0;
+  padding: 0 0 1px;
   border: 0;
   background: transparent;
   color: inherit;
@@ -156,9 +158,9 @@
 .ctx-add,
 .ctx-more,
 .ctx-end .icon-btn {
+  flex-shrink: 0;
   width: 26px;
   height: 26px;
-  margin-bottom: 2px;
   border-radius: 6px;
   color: var(--color-muted);
 }
@@ -193,9 +195,18 @@
 .ctx-end {
   display: flex;
   flex: none;
+  flex-shrink: 0;
   align-items: center;
   gap: 2px;
   margin-left: auto;
+}
+.ctx-strip:has(.ctx-tabs > *, .ctx-more, .ctx-add) > .ctx-end:not(:empty)::before {
+  content: "";
+  flex: none;
+  width: 1px;
+  height: 14px;
+  margin: 0 4px 0 2px;
+  background: var(--color-border);
 }
 /* The compact title bar for open file tabs: subtitle, Read-only/Unsaved, and Save. */
 .ctx-title {
@@ -298,8 +309,12 @@
   justify-content: center;
   margin-top: 4px;
 }
-/* A docked panel's strip is the top of the window's right column, under the title bar's end (environment pill, waiting count):
-   its buttons stop short of it, as the page header's do. */
-.shell .context[data-mode="docked"]:not(:has(> .drawer-head)) > .ctx-strip {
+/* A docked panel's strip (when not a reading floating drawer) or a maximised panel's strip sits under the floating
+   title bar's end (environment pill, waiting count): its buttons stop short of it, and when maximised under a
+   collapsed or reading floating title bar its tabs clear the leading title-bar buttons. */
+:is(:root:not([data-workspace="reading"]) .shell:has(> .titlebar[data-bar="float"] .titlebar-end:not(:empty)) .context[data-mode="docked"], .shell:has(> .titlebar[data-bar="float"] .titlebar-end:not(:empty)) .context[data-maximized]):not(:has(> .drawer-head)) > .ctx-strip {
   padding-right: max(8px, calc(var(--bar-end-w, 0px) + 14px + 12px));
+}
+.shell:has(> .titlebar[data-nav="hidden"][data-bar="float"]) .context[data-maximized]:not(:has(> .drawer-head)) > .ctx-strip {
+  padding-left: max(8px, var(--bar-lead, 0px));
 }
