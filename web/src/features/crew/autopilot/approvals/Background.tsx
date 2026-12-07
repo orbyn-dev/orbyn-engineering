@@ -226,7 +226,6 @@ export function BackgroundPageView({ view, onToggle, busy, repo, noRepo, notice,
               ) : null}
             </>
           ) : null}
-          {hasMode(view.crews) ? null : <p className="ap-bg-note">Per-crew Autopilot is Planned.</p>}
           <section className="ap-box">
             <h4>Each run has a budget</h4>
             <p>A background crew’s budget is set when it is created: a number of turns and a number of minutes for each run. A run that reaches either one is Stopped with the reason Budget.</p>

@@ -12,8 +12,6 @@ import { FlowZoom } from "./FlowZoom";
 import { useFlowCrews, useFlowTasks, useRefresh } from "./useFlow";
 import "./flow-live.css";
 
-const PLANNED_NOTE = "Planned: no route yet. A task’s Cancel and Re-run checks are built, and each asks first.";
-
 /**
  * The Flow tab of the Crew view on the real Flow routes. Nothing is drawn while Crew Preview is off (a service with it off
  * answers 404, and so does one with no Crew routes: both read as off, and no other route is read). Reads only: nothing here
@@ -67,14 +65,6 @@ function Flow({ initialCrew }: { initialCrew: string | null }) {
             </option>
           ))}
         </select>
-        <span className="fv-spacer" />
-        {/* No Flow route pauses or stops a crew: the design draws both Planned. */}
-        {["Pause crew", "Stop crew"].map((name) => (
-          <button key={name} type="button" className="fv-off" disabled aria-description={PLANNED_NOTE} title={PLANNED_NOTE}>
-            {name}
-            <span className="fv-label">Planned</span>
-          </button>
-        ))}
       </div>
       {task ? <FlowZoom key={task} id={task} onBack={() => setTask(null)} /> : <CrewTasks key={crew.id} crew={crew.id} onOpen={setTask} />}
     </section>

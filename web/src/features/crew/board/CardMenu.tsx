@@ -7,7 +7,6 @@ import { Presence } from "../../../ui/Presence";
 import { ReassignPicker } from "./ReassignPicker";
 import type { Can } from "../writes/TaskWrite";
 
-const AFTER = "Planned";
 const FINAL_STATES = new Set(["passed", "stopped", "cancelled"]);
 
 const inert = (label: string, note: string): MenuItem => ({
@@ -61,7 +60,7 @@ function addReviewerItems(
   addReviewer: (() => void) | undefined,
   remote: boolean,
 ): MenuItem[] {
-  if (!addReviewer) return [inert("Add reviewer lane", AFTER)];
+  if (!addReviewer) return [];
   if (remote || actions.can("cancel").why === "Not available from another computer") {
     return [inert("Add reviewer lane", "Not available from another computer")];
   }
@@ -86,10 +85,7 @@ export function cardItems(
     ...(card.can_cancel ? [write("Cancel", actions.can("cancel"), () => actions.ask("cancel"))] : []),
     ...(card.can_rerun ? [write("Re-run checks", actions.can("rerun"), () => actions.ask("rerun"))] : []),
     ...reassignItems(card, actions, pick, engines, remote),
-    inert("Message into a lane", AFTER),
     ...addReviewerItems(card, actions, addReviewer, remote),
-    ...(card.state === "needs_person" ? [inert("Answer a worker’s question", AFTER)] : []),
-    inert("Propose a check", AFTER),
   ];
 }
 

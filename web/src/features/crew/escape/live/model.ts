@@ -3,21 +3,6 @@ import type { EscapeGap } from "../../../../generated/EscapeGap";
 import type { EscapeRow } from "../../../../generated/EscapeRow";
 import type { EscapeSource } from "../../../../generated/EscapeSource";
 
-/** Why each Planned pill on these screens is not built, in the words its pill gives. The design source names each one. */
-export const WHY = {
-  report: "GET /api/crew/escapes/report (per week, engine, area and lane, rates, gap and check counts) is not built",
-  queue: "the app has no page for one merge, so there is no button to open it",
-  forge: "reads this device’s own repository checks only; a forge’s CI status is not read yet",
-  undo: "confirmed and dismissed are final; cannot be undone",
-  model: "the merge does not record a model or a lane yet, so a row names the engine and the area only",
-  counts: "the escape read does not break its engine counts down by area; the per-area counts read is built and this screen does not call it",
-  tooling: "a created check only adds test files yet; a tooling gap is logged with no proposal",
-  retention: "the log read does not say how many escapes are kept or whether room was made",
-  openItself: "a choice to open the check task by itself is not built",
-  put: "the constants are read from this device; changing them (PUT /api/crew/escapes/thresholds) is not built",
-  router: "confirmed escapes do not feed the Router yet, so a tie-break between equal engines decides nothing",
-} as const;
-
 /** The core’s own cap on one project’s escapes (ESCAPES_PER_PROJECT_MAX). The log read carries the count, so the page can
  * say the limit is reached without inventing a state the read does not carry. */
 export const ESCAPES_LIMIT = 5000;

@@ -28,7 +28,7 @@ const SHOWS: Record<ReviewFrameId, string[]> = {
   "review-empty": ["Nothing to review", "Open the daily digest"],
   "review-overdue": ["1 review is overdue.", "Review overdue"],
   "review-overdue-high": ["1 High review is overdue.", "Its 4-hour window ended at 19:02, 1 h ago."],
-  "review-reverted": ["Reverted automatically · the fix brief is queued", "Open the revert", "Propose a check"],
+  "review-reverted": ["Reverted automatically · the fix brief is queued", "Open the revert"],
   "review-batch": ["Batch review · 12 low-risk changes", "Untick all", "Looks good for 12", "12 changes · 160k tokens together · all checks passed"],
   "review-narrow-panel": ["Open in Crew", "top of queue"],
   "review-narrow-window": ["Rotate the signing key", "Use next in the auth redirect"],
@@ -74,16 +74,16 @@ describe("Autopilot review frames (Crew Designs v19)", () => {
     expect(screen.getByRole("tab", { name: "Inbox" })).toBeInTheDocument();
   });
 
-  it("watch-asks and watch-flaky: Re-run the check on main is marked Planned", async () => {
+  it("watch-asks and watch-flaky: Re-run the check on main is disabled without a Planned pill", async () => {
     for (const name of ["watch-asks", "watch-flaky"] as const) {
       const { container, unmount } = await open(name);
       const rerun = [...container.querySelectorAll("button")].filter((button) => button.textContent?.startsWith("Re-run the check"));
       expect(rerun, name).toHaveLength(1);
-      expect(rerun[0]).toHaveTextContent(/^Re-run the checkPlanned$/);
+      expect(rerun[0]).toHaveTextContent(/^Re-run the check$/);
       expect(rerun[0]).toBeDisabled();
       expect(rerun[0]).toHaveAttribute("aria-description", UNAVAILABLE_REASON);
-      expect(rerun[0]!.querySelector(".cx-cwpv")).toHaveTextContent("Planned");
-      expect(container.querySelectorAll("button .cx-cwpv"), name).toHaveLength(1);
+      expect(rerun[0]!.querySelector(".cx-cwpv")).toBeNull();
+      expect(container.querySelectorAll("button .cx-cwpv"), name).toHaveLength(0);
       unmount();
     }
   });

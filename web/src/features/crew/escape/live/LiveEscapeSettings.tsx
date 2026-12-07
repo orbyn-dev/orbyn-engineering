@@ -3,8 +3,6 @@ import { useCrewPreview } from "../../autopilot/approvals/useCrew";
 import { Frame } from "../../shared/Frame";
 import { useCrewHref } from "../../shared/nav";
 import { Ic } from "../../shared/parts";
-import { Planned } from "../../capacity/Planned";
-import { WHY } from "./model";
 import { useEscapeThresholds } from "./useEscapes";
 
 const suffix = (stored: boolean) => (stored ? "" : " · default");
@@ -63,12 +61,10 @@ function Constants({ report_days, follow_up_days, min_merges, rate_multiple, sto
       <div>
         <div className="cx-setrow">
           <div>
-            <b>
-              Propose the check <Planned why={WHY.openItself} style={{ marginLeft: "6px" }} />
-            </b>
+            <b>Propose the check</b>
             <small>
               On a confirmed escape you can ask Crew to propose a check. Nothing runs until you accept it, under every mode
-              including Full. “Open it by itself” is Planned.
+              including Full.
             </small>
           </div>
           <span className="cx-sv">Ask me each time · default</span>
@@ -96,10 +92,8 @@ function Constants({ report_days, follow_up_days, min_merges, rate_multiple, sto
         </div>
         <div className="cx-setrow">
           <div>
-            <b>
-              Router tie-break <Planned why={WHY.router} style={{ marginLeft: "6px" }} />
-            </b>
-            <small>Escape counts do not feed the Router yet. A tie-break is Planned.</small>
+            <b>Router tie-break</b>
+            <small>Escape counts do not feed the Router yet.</small>
           </div>
           <span className="cx-sv cx-ro">Not used yet · Proposed</span>
         </div>
@@ -120,18 +114,14 @@ function Constants({ report_days, follow_up_days, min_merges, rate_multiple, sto
         <div className="cx-setrow">
           <div>
             <b>Merges before a rate</b>
-            <small>
-              A group needs this many merges before a rate is shown. No rate is shown yet <Planned why={WHY.report} style={{ marginLeft: "6px" }} />.
-            </small>
+            <small>A group needs this many merges before a rate is shown.</small>
           </div>
           <span className="cx-sv cx-ro">{`${min_merges} merges${suffix(stored)}`}</span>
         </div>
         <div className="cx-setrow">
           <div>
-            <b>
-              Rate multiple <Planned why={WHY.put} style={{ marginLeft: "6px" }} />
-            </b>
-            <small>How many times the baseline a rate must be to be called out. Changing any of these is Planned.</small>
+            <b>Rate multiple</b>
+            <small>How many times the baseline a rate must be to be called out.</small>
           </div>
           <span className="cx-sv cx-ro">{`${rate_multiple}×${suffix(stored)}`}</span>
         </div>
@@ -144,7 +134,7 @@ function Constants({ report_days, follow_up_days, min_merges, rate_multiple, sto
           <span>A confirmed escape</span>
           <b>You confirmed it, or you marked the merge. Final; cannot be undone</b>
           <span>Checks</span>
-          <b>This device’s own repository checks; a forge’s CI status is Planned</b>
+          <b>This device’s own repository checks; a forge’s CI status is not read</b>
           <span>Cost</span>
           <b>Not part of the record</b>
         </div>

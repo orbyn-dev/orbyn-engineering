@@ -43,6 +43,7 @@ describe("the escape log on the real routes", () => {
     expect(screen.getByText(/2 · 1 · 1 of 21/)).toBeInTheDocument();
     expect(screen.getByText(/0 · 0 · 0 of 5 · low sample/)).toBeInTheDocument();
     expect(screen.getByText("Last 60 days")).toBeInTheDocument();
+    expect(screen.queryByText("Planned")).toBeNull();
   });
 
   it("names a row by what the read carries, and never invents a merge title", async () => {

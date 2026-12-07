@@ -284,13 +284,14 @@ describe("runpage-stale", () => {
     expect(screen.queryByText(/new commits since this run/)).toBeNull();
   });
 
-  it("runpage-stale: keeps the Planned line and invents nothing when the publish recorded neither the address nor the head", async () => {
+  it("runpage-stale: omits the placeholder row and invents nothing when the publish recorded neither the address nor the head", async () => {
     serve({ pull: { number: 142, branch: "crew/task-redirect", commit: "a41c9e2" } });
     await open(NOW);
     expect(screen.queryByText(/new commits since this run/)).toBeNull();
-    expect(
-      screen.getByText(/Pull request URL and head \(the stale proof\)/),
-    ).toBeVisible();
+    expect(screen.queryByText(/Pull request URL and head/)).toBeNull();
+    expect(screen.queryByText("Planned")).toBeNull();
+    expect(screen.queryByText("Address")).toBeNull();
+    expect(screen.queryByText("Published head")).toBeNull();
   });
 
   it("runpage-stale: a failed run says Did not pass on the head", async () => {

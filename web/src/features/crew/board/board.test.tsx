@@ -225,7 +225,7 @@ describe("the Taskboard on the board route", () => {
     expect(writes()).toHaveLength(0);
   });
 
-  it("draws the card menu with Cancel and Add reviewer lane as choices for a running task and the rest Planned or disabled", async () => {
+  it("draws the card menu with Cancel and Add reviewer lane as choices for a running task and zero Planned items", async () => {
     const user = await open("crew");
     await user.click(within(column(/^Running/)).getByRole("button", { name: /^Actions for Use next/ }));
     const menu = await screen.findByRole("menu", { name: "Task actions" });
@@ -233,24 +233,23 @@ describe("the Taskboard on the board route", () => {
     expect(items.map((item) => item.textContent)).toEqual([
       "Cancel",
       "Reassign engine No other engine is listed",
-      "Message into a lane Planned",
       "Add reviewer lane",
-      "Propose a check Planned",
     ]);
     expect(items[0]).toBeEnabled();
     expect(items[1]).toBeDisabled();
-    expect(items[2]).toBeDisabled();
-    expect(items[3]).toBeEnabled();
-    expect(items[4]).toBeDisabled();
+    expect(items[2]).toBeEnabled();
+    expect(menu).not.toHaveTextContent("Planned");
     // Opening the menu sends nothing.
     expect(writes()).toHaveLength(0);
   });
 
-  it("offers Re-run checks, inert, on a task whose checks may run again, and Answer only on one that needs you", async () => {
+  it("omits unbuilt Planned menu items on a task that needs you", async () => {
     const user = await open("crew");
     await user.click(within(column(/^Needs you/)).getByRole("button", { name: /^Actions for Which target/ }));
     const menu = await screen.findByRole("menu", { name: "Task actions" });
-    expect(within(menu).getByRole("menuitem", { name: /Answer a worker’s question/ })).toBeDisabled();
+    expect(within(menu).queryByRole("menuitem", { name: /Answer a worker’s question/ })).toBeNull();
+    expect(within(menu).queryByRole("menuitem", { name: /Message into a lane/ })).toBeNull();
+    expect(within(menu).queryByRole("menuitem", { name: /Propose a check/ })).toBeNull();
     expect(within(menu).getByRole("menuitem", { name: /Cancel/ })).toBeEnabled();
     expect(within(menu).queryByRole("menuitem", { name: /Re-run checks/ })).toBeNull();
   });

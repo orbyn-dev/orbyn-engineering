@@ -71,8 +71,7 @@ function countOf(model: RunPageModel, part: Choice): string {
 /**
  * Frames `runpage-publish-menu` and `runpage-publish-preview`: Save as file and Copy PR comment both open this panel, which
  * chooses what a reader will see and previews it section by section before anything is written or copied. Nothing is
- * uploaded. The result is always in and secrets are always hidden, so both are drawn locked with their reason; a shared
- * link is Planned rather than offered.
+ * uploaded. The result is always in and secrets are always hidden, so both are drawn locked with their reason.
  */
 export function PublishDialog({ model, pull, saved, onSave, onCopy, onClose }: Props) {
   const [chosen, setChosen] = useState<Include>(DEFAULT_CHOICES);
@@ -165,11 +164,6 @@ export function PublishDialog({ model, pull, saved, onSave, onCopy, onClose }: P
           <input type="checkbox" aria-label="Secrets hidden" checked disabled />
           <span><b>Secrets hidden</b><small>Locked on: keys and tokens are always hidden, and this cannot be turned off.</small></span>
           <span className="rp-sz">{sizes.hidden} {sizes.hidden === 1 ? "value" : "values"}</span>
-        </li>
-        <li className="rp-opt rp-dis" title="Requires a hosted share link">
-          <input type="checkbox" aria-label="Share a link" checked={false} disabled title="Requires a hosted share link" />
-          <span><b>Share a link</b> <span className="rp-chip rp-planned">Planned</span><small>A hosted page anyone can open.</small></span>
-          <span className="rp-sz" />
         </li>
       </ul>
       <div><Button small onClick={() => setView("preview")}>Preview what is saved or copied</Button></div>

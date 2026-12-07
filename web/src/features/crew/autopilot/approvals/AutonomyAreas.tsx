@@ -1,6 +1,6 @@
 // Settings › Crew › Autopilot by area (Crew Designs v39, frames `autonomy-*`): each area of the code with the ceiling, the mode it is on now and
 // its record, why it moved, the way back, and a person's override. Every figure comes from the areas read; the thresholds are shown as Proposed.
-import { Info, Folder, ChevronDown } from "lucide-react";
+import { Info, Folder } from "lucide-react";
 import { useEffect, useState } from "react";
 import { ApiFailure } from "../../../../api/client";
 import { useAsync } from "../../../../lib/useAsync";
@@ -158,7 +158,7 @@ function AreaPanel({ row, restored, promoted, t, open }: Panels) {
   return null;
 }
 
-function AreasView({ project, areas, t, reload }: { project: { id: string; name: string; several: boolean }; areas: AutopilotAreas; t: AutopilotThresholds; reload(): Promise<unknown> }) {
+function AreasView({ project, areas, t, reload }: { project: { id: string; name: string }; areas: AutopilotAreas; t: AutopilotThresholds; reload(): Promise<unknown> }) {
   const [trail, setTrail] = useState<Record<string, AutopilotAreaEvent[]>>({});
   // The same menu the Needs you inbox opens (needsyou-demoted): its words and warning live in areaOverride.tsx.
   const override = useAreaOverride({ project: project.id, reload: () => void reload() });
@@ -188,17 +188,7 @@ function AreasView({ project, areas, t, reload }: { project: { id: string; name:
         Autopilot mode is the ceiling for each area (e.g. web/app). Under Full, areas start on On and earn Full after {t.promote_merges || 10} clean merges in {t.promote_window_days || 30} days. Reverts, escapes, or requested changes drop it to On.{t.proposed ? " Thresholds are Proposed." : ""}
       </p>
       <div className="ar-chips">
-        {project.several ? (
-          <span className="ar-pick">
-            <span className="ar-mk ar-mk-pick">
-              <Folder size={12} aria-hidden />Repo: {project.name}
-              <ChevronDown size={12} aria-hidden />
-            </span>
-            <span className="ar-pv" title="Planned: the app has no repo selector; the page takes ?repo= or the first project">Planned</span>
-          </span>
-        ) : (
-          <span className="ar-mk"><Folder size={12} aria-hidden />Repo: {project.name}</span>
-        )}
+        <span className="ar-mk"><Folder size={12} aria-hidden />Repo: {project.name}</span>
         <span className="ar-mk">Repo ceiling: {modeName(areas.ceiling)} · change it in Settings › Crew</span>
         <span className="ar-mk">Window: {plural(t.window_days, "day")}</span>
       </div>

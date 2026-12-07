@@ -438,7 +438,7 @@ export function runPageHtml(model: RunPageModel, include: Include = INCLUDE_ALL)
   const addedChecksHtml = model.addedChecks.length > 0 ? `<ul>${model.addedChecks.map(addedCheckItem).join("")}</ul>` : "";
   const checks = !include.checks ? "" : model.checkList
     ? `<h2>Checks</h2><p>${summary}</p>${model.checkList.length === 0 ? `<p class="mute">No checks were recorded for this run.</p>` : `<ul>${model.checkList.map(checkItem).join("")}</ul>`}${addedChecksHtml}${model.runTruncated ? `<p class="mute">A list of this run was cut at its cap.</p>` : ""}`
-    : `<h2>Checks</h2><p>${summary} <span class="mute">Counts only; the commands are Planned.</span></p>${addedChecksHtml}`;
+    : `<h2>Checks</h2><p>${summary} <span class="mute">Counts only; individual checks are not recorded here.</span></p>${addedChecksHtml}`;
   const diffItem = (one: RunPageDiffFile): string =>
     li(`<code>${e(one.path)}</code> <span class="chip">${e(one.status)}</span> <span class="mute">+${one.added} −${one.removed}</span>`);
   const diffOmitted = hasDiff(model.diff) ? Math.max(0, model.diff.filesTotal - model.diff.files.length) : 0;
@@ -446,14 +446,14 @@ export function runPageHtml(model: RunPageModel, include: Include = INCLUDE_ALL)
     ? ""
     : `<h2>Diff</h2><p class="mute">${e(diffSummary(model.diff))}${model.diff.base ? ` · base <code>${e(shortDiffBase(model.diff.base))}</code>` : ""}</p><ul>${model.diff.files.map(diffItem).join("")}</ul>${diffOmitted > 0 ? `<p class="mute">${diffOmitted} more ${diffOmitted === 1 ? "file is" : "files are"} not listed.</p>` : model.diff.truncated ? `<p class="mute">The diff file list was cut at its cap.</p>` : ""}`;
   const runMeta = model.hasRun
-    ? `<h2>Commit and pull request</h2><dl><dt>Commit</dt><dd>${model.commit ? e(model.commit) : "No commit recorded."}</dd><dt>Pull request</dt><dd>${pullText(model.pull, e)}</dd>${model.pull?.url ? `<dt>Address</dt><dd>${e(model.pull.url)}</dd>` : ""}${model.pull?.head ? `<dt>Published head</dt><dd>${e(model.pull.head)}</dd>` : ""}</dl>${model.pull?.head || model.pull?.url ? "" : `<p class="mute">Planned: the pull request URL and head, so the page cannot say the proof is stale.</p>`}`
+    ? `<h2>Commit and pull request</h2><dl><dt>Commit</dt><dd>${model.commit ? e(model.commit) : "No commit recorded."}</dd><dt>Pull request</dt><dd>${pullText(model.pull, e)}</dd>${model.pull?.url ? `<dt>Address</dt><dd>${e(model.pull.url)}</dd>` : ""}${model.pull?.head ? `<dt>Published head</dt><dd>${e(model.pull.head)}</dd>` : ""}</dl>${model.pull?.head || model.pull?.url ? "" : `<p class="mute">Pull request URL and head were not recorded.</p>`}`
     : "";
-  const plannedLine = model.planned.length > 0
-    ? `${model.notVerified ? "Still Planned" : "Planned"}, so not on this page: ${model.planned.map(e).join("; ")}. `
+  const unavailableLine = model.planned.length > 0
+    ? `Not recorded on this page: ${model.planned.map(e).join("; ")}. `
     : "";
   const notVerified = model.notVerified
-    ? `<h2>Not verified</h2>${model.notVerified.length === 0 ? `<p class="mute">Nothing was recorded as not verified.</p>` : `<ul>${model.notVerified.map((line) => li(e(line))).join("")}</ul>`}<p class="mute">${plannedLine}Only confirmed findings block; model reviews are advisory.</p>`
-    : `<h2>Not verified</h2><p class="mute">${plannedLine}Only confirmed findings block; model reviews are advisory.</p>`;
+    ? `<h2>Not verified</h2>${model.notVerified.length === 0 ? `<p class="mute">Nothing was recorded as not verified.</p>` : `<ul>${model.notVerified.map((line) => li(e(line))).join("")}</ul>`}<p class="mute">${unavailableLine}Only confirmed findings block; model reviews are advisory.</p>`
+    : `<h2>Not verified</h2><p class="mute">${unavailableLine}Only confirmed findings block; model reviews are advisory.</p>`;
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><meta name="referrer" content="no-referrer">

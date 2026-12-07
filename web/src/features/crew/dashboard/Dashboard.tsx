@@ -5,7 +5,7 @@ import { AllRepos } from "./AllRepos";
 import { AreaModes } from "./AreaModes";
 import { PeriodChoice, ProjectMenu, type Choosable } from "./Controls";
 import { Failure } from "./Failure";
-import { Bars, Planned, Tile, WHY } from "./parts";
+import { Bars, Tile } from "./parts";
 import { AreaTable, EngineTable } from "./Tables";
 import { Tiles, type Metric } from "./Tiles";
 import { PERIODS, dashboardClient, type DashboardClient, type Period } from "./contract";
@@ -139,8 +139,9 @@ function HowToRead({ model }: { model: DashModel }) {
     <div className="cx-fbx">
       <h6 aria-level={4}>How to read this</h6>
       <p>
-        A rate shows from {model.minRate} merges on this device; medians need {model.minMedian}. Autonomy counts unaided merges. Costs stay per engine and are never added into one figure.
-        {model.source === "trust" ? " Autonomy, cycle time, cost, and weekly bars are Planned." : ""}
+        {model.source === "trust"
+          ? `A rate shows from ${model.minRate} merges on this device.`
+          : `A rate shows from ${model.minRate} merges on this device; medians need ${model.minMedian}. Autonomy counts unaided merges. Costs stay per engine and are never added into one figure.`}
       </p>
     </div>
   );
@@ -219,9 +220,7 @@ function ProjectView({ client, id, name, days, compact, metric, onMetric, onWind
       ) : (
         <>
           {few ? <RecentMerges model={model} /> : null}
-          {model.weeks === null ? (
-            <h5 className="cx-t10h5" aria-level={3}>Over time <Planned why={WHY.weeks} /></h5>
-          ) : model.weeks.length > 0 ? (
+          {model.weeks && model.weeks.length > 0 ? (
             <>
               <h5 className="cx-t10h5" aria-level={3}>Over time<span className="cx-t10r" style={{ textDecoration: "none" }}>Autonomy, by week</span></h5>
               <div className="cx-t10c">
@@ -242,7 +241,7 @@ function ProjectView({ client, id, name, days, compact, metric, onMetric, onWind
 
 /**
  * The Crew dashboard (parity W12, Crew Designs "23. Dashboard"): whether Crew is paying off, per repository, over a period. It draws what the reads
- * hold and a Planned mark where they hold nothing: no figure is made up and none is zero for want of data. Every tile says the number of merges it rests
+ * hold and omits unavailable metrics cleanly rather than fabricating zeros. Every tile says the number of merges it rests
  * on, a rate shows only from the minimum sample, and cost stays per engine in its own unit.
  */
 export function Dashboard({ projects, client: given, sample, compact, wanted, wantedDays, onChoice, onResolved, initial }: DashboardProps) {

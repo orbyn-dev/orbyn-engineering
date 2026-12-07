@@ -32,14 +32,13 @@ export function StoppedBudgetItem({ run, onOpen }: { run: StoppedRun; onOpen?():
     run.notVerified !== undefined ? `Not verified: ${run.notVerified}` : null,
     run.budget,
   ].filter((part): part is string => Boolean(part));
-  const hasChips = run.risk !== undefined || run.planned === true;
+  const hasChips = run.risk !== undefined;
 
   return (
     <article className={tone === "plain" ? "ap-box ap-box-plain" : "ap-box ap-box-am"} aria-label={`${run.title} · ${status}`}>
       {hasChips ? (
         <div className="ap-chips">
           {run.risk !== undefined ? <Chip tone="plain">{RISK_LABEL[run.risk].replace(" risk", "")}</Chip> : null}
-          {run.planned === true ? <Chip tone="plain">Planned</Chip> : null}
         </div>
       ) : null}
       <h4>{run.title} · {status}</h4>

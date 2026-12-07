@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Ic } from "../shared/parts";
 import { PERIODS, type DashboardClient, type Period } from "./contract";
-import { Planned, WHY } from "./parts";
 import { ALL } from "./prefs";
 import { mergesOf, text } from "./model";
 import { useMenuCounts } from "./useDashboard";
@@ -86,22 +85,27 @@ export function ProjectMenu({ projects, current, days, client, onPick, open: ini
 }
 
 /**
- * 30, 60 or 90 days. While the service has no history read it reads one window, so `fixed` names that window: it is the one drawn as chosen, the others
- * are disabled and Planned, not hidden, and the page never claims a period it did not read.
+ * 30, 60 or 90 days. When the service only exposes one window, `fixed` shows only that active window.
  */
 export function PeriodChoice({ days, onPick, fixed }: { days: number; onPick(days: Period): void; fixed: boolean }) {
+  const shown: readonly number[] = fixed ? [days] : PERIODS;
   return (
     <span className="cx-cwseg cx-dsseg" role="radiogroup" aria-label="Period">
-      {PERIODS.map((period) => {
-        const locked = fixed && period !== days;
-        const why = `Planned: ${WHY.period}`;
-        return (
-          <button key={period} type="button" role="radio" aria-checked={period === days} disabled={locked} title={locked ? why : undefined} aria-description={locked ? why : undefined} className={period === days ? "cx-on" : undefined} onClick={() => onPick(period)}>
-            {period} days
-          </button>
-        );
-      })}
-      {fixed ? <Planned why={WHY.period} /> : null}
+      {shown.map((period) => (
+        <button
+          key={period}
+          type="button"
+          role="radio"
+          aria-checked={period === days}
+          disabled={fixed}
+          className={period === days ? "cx-on" : undefined}
+          onClick={() => {
+            if (!fixed) onPick(period as Period);
+          }}
+        >
+          {period} days
+        </button>
+      ))}
     </span>
   );
 }

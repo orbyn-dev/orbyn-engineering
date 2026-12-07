@@ -3,11 +3,10 @@ import type { EscapeCounts } from "../../../../generated/EscapeCounts";
 import { Empty, ErrorState, Loading } from "../../../../product/ui/states";
 import { useVisibleProjects, useWorkspace } from "../../../../product/state/workspace";
 import { useCrewPreview } from "../../autopilot/approvals/useCrew";
-import { Planned } from "../../capacity/Planned";
 import { Frame } from "../../shared/Frame";
 import { useCrewHref } from "../../shared/nav";
 import { Btn, Ic } from "../../shared/parts";
-import { count, merges, WHY } from "./model";
+import { count, merges } from "./model";
 import { ProjectChip } from "./parts";
 import { useAreaCounts } from "./useEscapes";
 
@@ -176,9 +175,8 @@ export function LiveRouteCounts({ variant }: { variant: Variant }) {
               <h6>{variant === "counts" ? "How the router uses them" : "What this changes"}</h6>
               <p>
                 {variant === "counts"
-                  ? <>Escape counts do not feed the Router yet. A tie-break between equal engines (both with <AtLeast /> in the area, one rate at least double) is Proposed and Planned.</>
-                  : "Confirmed escapes do not feed the Router yet. A tie-break between equal engines is Planned. It won’t block claude, doesn’t change the risk tier, and you can pin either engine."}{" "}
-                <Planned why={WHY.router} />
+                  ? <>Escape counts do not feed the Router yet. A tie-break between equal engines (both with <AtLeast /> in the area, one rate at least double) is proposed.</>
+                  : "Confirmed escapes do not feed the Router yet. It won’t block claude, doesn’t change the risk tier, and you can pin either engine."}
               </p>
             </div>
           </div>
@@ -186,7 +184,6 @@ export function LiveRouteCounts({ variant }: { variant: Variant }) {
         </Scope>
         <div style={{ display: "flex", gap: "8px", padding: "0 20px 8px" }}>
           {project ? <a className="cx-ghost" href={href({ page: "escapes", project: project.id })}>Open the escape log</a> : <Btn className="cx-ghost" reason="Needs a project">Open the escape log</Btn>}
-          <Btn className="cx-ghost" reason="Planned: the app has no page for the rule yet">Open the rule</Btn>
         </div>
         <div style={{ padding: "0 20px 14px" }}>
           <p style={{ margin: "0", color: "var(--color-muted)", fontSize: "12px", lineHeight: 1.5 }}>

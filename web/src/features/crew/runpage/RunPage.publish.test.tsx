@@ -63,13 +63,10 @@ describe("the Run page's save or copy panel", () => {
     expect(within(dialog).getByText(/this cannot be turned off/)).toBeInTheDocument();
   });
 
-  it("runpage-publish-menu: a shared link stays disabled with its hosted tooltip and cannot be turned on; when no diff is available Diff says so and cannot be turned on", async () => {
+  it("runpage-publish-menu: omits Share a link; when no diff is available Diff says so and cannot be turned on", async () => {
     const { dialog } = await open();
-    const share = within(dialog).getByRole("checkbox", { name: "Share a link" });
-    expect(share).toBeDisabled();
-    expect(share).not.toBeChecked();
-    expect(share).toHaveAttribute("title", "Requires a hosted share link");
-    expect(within(dialog).getAllByText("Planned")).toHaveLength(1);
+    expect(within(dialog).queryByRole("checkbox", { name: "Share a link" })).toBeNull();
+    expect(within(dialog).queryByText("Planned")).toBeNull();
 
     const diff = within(dialog).getByRole("checkbox", { name: "Diff" });
     expect(diff).toBeDisabled();

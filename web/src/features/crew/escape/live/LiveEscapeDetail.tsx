@@ -10,8 +10,7 @@ import { Dialog } from "../../../../ui/Dialog";
 import { Frame } from "../../shared/Frame";
 import { useCrewHref } from "../../shared/nav";
 import { Ic } from "../../shared/parts";
-import { Planned } from "../../capacity/Planned";
-import { againstOf, checkStateLabel, eventMoment, gapLabel, gapText, nameOf, refusalOf, sourceLabel, stateLabel, WHY } from "./model";
+import { againstOf, checkStateLabel, eventMoment, gapLabel, gapText, nameOf, refusalOf, sourceLabel, stateLabel } from "./model";
 import { escapeApi } from "./api";
 import { CheckCard, CheckChip, Commit, short, type CheckAct } from "./check";
 import "./escape-live.css";
@@ -177,13 +176,11 @@ function ToolingCheck({ row, check, busy, act, propose }: { row: EscapeRow; chec
         </p>
       </div>
       <div className="cx-fbx">
-        <h6>
-          The check <Planned why={WHY.tooling} />
-        </h6>
+        <h6>The check</h6>
         <div className="cx-fkv">
           <span>State</span>
           <b>None</b>
-          <span>Not built</span>
+          <span>What it adds</span>
           <b>A created check never edits .orbyn/crew.json or any policy file. Add the rule yourself.</b>
         </div>
       </div>
@@ -203,9 +200,7 @@ function CountedAgainst({ row }: { row: EscapeRow }) {
         <span>Engine</span>
         <b>{row.engine}</b>
         <span>Model</span>
-        <b>
-          {row.model ?? <>Not recorded <Planned why={WHY.model} /></>}
-        </b>
+        <b>{row.model ?? "Not recorded"}</b>
         <span>Area</span>
         <b>{row.areas.length ? row.areas.join(" · ") : "Not recorded"}</b>
         <span>This engine{days ? `, last ${days} days` : ""}</span>
@@ -220,9 +215,7 @@ function CountedAgainst({ row }: { row: EscapeRow }) {
           <b>Not measured</b>
         )}
         <span>In {row.areas[0] ?? "this area"}, by this engine</span>
-        <b>
-          Not measured <Planned why={WHY.counts} />
-        </b>
+        <b>Not measured</b>
       </div>
     </div>
   );
@@ -257,9 +250,7 @@ function GapDialog({ row, busy, onClose, onSet }: { row: EscapeRow; busy: boolea
           {pick === "tooling_gap" ? <Ic n="ok" sm /> : <span />}
           <div>
             <b>Tooling gap</b>
-            <small>
-              No cheap test could catch it. Logged with no proposal yet <Planned why={WHY.tooling} />
-            </small>
+            <small>No cheap test could catch it. Logged with no proposal.</small>
           </div>
         </button>
       </div>
@@ -439,11 +430,7 @@ function NamedEscape({ id }: { id: string }) {
                     <h6>Why Crew thought so</h6>
                     <p>
                       {escape.reason ?? escape.line}
-                      {escape.source === "post_merge_check" ? (
-                        <>
-                          {" "}A forge’s CI status is not read <Planned why={WHY.forge} />.
-                        </>
-                      ) : null}
+                      {escape.source === "post_merge_check" ? " A forge’s CI status is not read." : null}
                     </p>
                   </div>
                   <div className="cx-fbx">
@@ -456,9 +443,7 @@ function NamedEscape({ id }: { id: string }) {
                       <span>Gap</span>
                       <b>Can’t be set on a dismissed escape</b>
                       <span>Undo</span>
-                      <b>
-                        Final; cannot be undone <Planned why={WHY.undo} />
-                      </b>
+                      <b>Final; cannot be undone</b>
                     </div>
                   </div>
                 </>

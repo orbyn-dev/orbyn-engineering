@@ -47,12 +47,12 @@ const publish = async (user: ReturnType<typeof userEvent.setup>, action: string)
 };
 
 describe("the Run page", () => {
-  it("draws the task's own records and says what is Planned", async () => {
+  it("draws the task's own records without Planned marks", async () => {
     await renderPage(<RunPage detail={taskDetail()} pull={142} />);
     expect(screen.getByRole("heading", { name: "Use next in the auth redirect" })).toBeInTheDocument();
     expect(screen.getByText("3 of 3 passed")).toBeInTheDocument();
     expect(screen.getByText("next accepts //host as a path")).toBeInTheDocument();
-    expect(screen.getAllByText(/Planned/).length).toBe(2);
+    expect(screen.queryByText(/Planned/)).toBeNull();
     expect(screen.queryByText(/7F3A|crew-result/)).toBeNull();
     expect(screen.getByRole("button", { name: "Verify" })).toBeEnabled();
   });
@@ -132,10 +132,9 @@ describe("the Run page", () => {
     expect(screen.getByText("crew/task-redirect")).toBeInTheDocument();
     expect(screen.queryByTitle("The Flow read carries the brief's purpose only")).toBeNull();
     expect(screen.queryByTitle("The Flow read carries counts, never a check")).toBeNull();
-    // The read still lacks the pull request URL and head: that stays Planned. The plan is the worker's own, and none was reported.
-    expect(screen.queryByTitle("Nothing stores a task's plan steps")).toBeNull();
     expect(screen.getByText("No plan was reported.")).toBeInTheDocument();
-    expect(screen.getByTitle("The read has no pull request URL or head")).toBeInTheDocument();
+    expect(screen.queryByTitle("The read has no pull request URL or head")).toBeNull();
+    expect(screen.queryByText("Planned")).toBeNull();
     expect(screen.queryByTitle("Signing the result is not in the beta")).toBeNull();
     expect(screen.queryByTitle("The page is built from this device's records")).toBeNull();
     expect(screen.getByRole("button", { name: "Verify" })).toBeEnabled();
@@ -195,12 +194,13 @@ describe("the Run page", () => {
     expect(screen.getByText("3 of 3 passed")).toBeInTheDocument();
   });
 
-  it("treats a 404 as no run read and keeps today's Planned marks exactly", async () => {
+  it("treats a 404 as no run read and omits unbuilt placeholder rows", async () => {
     render(<RunPage detail={taskDetail()} pull={142} />);
     await waitFor(() => expect(fetch).toHaveBeenCalled());
     expect(screen.queryByRole("alert")).toBeNull();
-    expect(screen.getByTitle("The Flow read carries the brief's purpose only")).toBeInTheDocument();
-    expect(screen.getByTitle("The Flow read carries counts, never a check")).toBeInTheDocument();
+    expect(screen.queryByText("Planned")).toBeNull();
+    expect(screen.queryByText(/Prompt and plan/)).toBeNull();
+    expect(screen.queryByText(/Each check's command/)).toBeNull();
     expect(screen.queryByText("Return people to the page they came from. Add tests.")).toBeNull();
   });
 

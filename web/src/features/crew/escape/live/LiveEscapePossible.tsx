@@ -6,9 +6,8 @@ import type { EscapeRow } from "../../../../generated/EscapeRow";
 import { useNarrow } from "../../board/useWidth";
 import { Frame } from "../../shared/Frame";
 import { useCrewHref } from "../../shared/nav";
-import { Btn, Ic } from "../../shared/parts";
-import { Planned } from "../../capacity/Planned";
-import { againstOf, count, dayMoment, sourceLabel, WHY } from "./model";
+import { Ic } from "../../shared/parts";
+import { againstOf, count, dayMoment, sourceLabel } from "./model";
 import { LogHead, PanelHead, type LogVariant } from "./LogHead";
 import { EscapeTable, StateChip } from "./parts";
 import { escapeApi } from "./api";
@@ -45,8 +44,6 @@ function Card({ row, busy, onDecide }: { row: EscapeRow; busy: boolean; onDecide
         <button type="button" className="cx-ghost" disabled={busy} onClick={() => onDecide(row.id, "dismiss")}>
           Dismiss
         </button>
-        <Planned why={WHY.queue} />
-        <Btn className="cx-ghost" reason={`Planned: ${WHY.queue}`}>Open the merge</Btn>
       </div>
     </div>
   );

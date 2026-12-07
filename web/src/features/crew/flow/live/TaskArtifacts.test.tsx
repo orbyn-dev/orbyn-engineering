@@ -40,15 +40,15 @@ describe("the artifacts view", () => {
     expect(view).toHaveTextContent("Pinned to");
     expect(view).toHaveTextContent("0b1e5f0");
     expect(view).toHaveTextContent("2 files · +18 −4");
-    // What this read does not carry stays Planned instead of being filled in.
+    // Populated author and branch are shown; unavailable Lease and all Planned badges are omitted.
     expect(view).toHaveTextContent("Author");
     expect(view).toHaveTextContent("worker-01");
     expect(view).toHaveTextContent("crew/redirect-fix");
-    expect(screen.queryByTitle("This task's run has not published a branch yet")).toBeNull();
-    expect(screen.getByTitle("The artifacts read carries no file lease")).toBeInTheDocument();
-    expect(screen.getByTitle("The artifacts read carries the checks, the artifacts and the change, never the brief")).toBeInTheDocument();
-    expect(screen.getByTitle("The artifacts read carries no findings")).toBeInTheDocument();
-    expect(screen.getByTitle("The artifacts read carries no pull request")).toBeInTheDocument();
+    expect(screen.queryByText("Lease")).toBeNull();
+    expect(screen.queryByText("Planned")).toBeNull();
+    expect(view).toHaveTextContent("The brief and the route are on the task view.");
+    expect(view).toHaveTextContent("The findings are on the task view.");
+    expect(view).toHaveTextContent("The Run page carries the pull request a task made.");
     // The hash-only rule is shown without a Planned chip, and the unpruned artifact has no pruned notice.
     expect(view).toHaveTextContent("An artifact keeps its hash only; its bytes are not served.");
     expect(screen.queryByTitle(/Nothing records that an artifact’s bytes were pruned/)).toBeNull();
@@ -91,22 +91,24 @@ describe("the artifacts view", () => {
     expect(screen.queryByText("Stale")).toBeNull();
   });
 
-  it("says a read with no check and no checkout is empty, and keeps the Planned marks", async () => {
+  it("says a read with no check and no checkout is empty, and renders zero Planned badges", async () => {
     vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(answer(emptyTaskArtifacts()))));
     render(<TaskArtifacts id="task-redirect" onBack={() => undefined} />);
     const view = await screen.findByRole("region", { name: "Artifacts" });
     expect(view).toHaveTextContent("No check has run for this build yet.");
     expect(view).toHaveTextContent("This task has no checkout, so there is no change to read.");
     expect(view).not.toHaveTextContent("Check 1 of");
-    expect(screen.getAllByText("Planned").length).toBeGreaterThan(3);
+    expect(screen.queryByText("Planned")).toBeNull();
   });
 
-  it("keeps the author and branch Planned for a task that published neither, and never draws a patch", async () => {
+  it("omits unavailable author, branch, and lease rows for a task that published neither, and never draws a patch", async () => {
     vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(answer(taskArtifacts({ author: null, branch: null })))));
     render(<TaskArtifacts id="task-redirect" onBack={() => undefined} />);
     const view = await screen.findByRole("region", { name: "Artifacts" });
-    expect(screen.getByTitle("The artifacts read names no author for this task")).toBeInTheDocument();
-    expect(screen.getByTitle("This task's run has not published a branch yet")).toBeInTheDocument();
+    expect(screen.queryByText("Author")).toBeNull();
+    expect(screen.queryByText("Branch")).toBeNull();
+    expect(screen.queryByText("Lease")).toBeNull();
+    expect(screen.queryByText("Planned")).toBeNull();
     expect(view).toHaveTextContent("2 files · +18 −4");
     expect(view.querySelector("pre, .fv-patch")).toBeNull();
   });
@@ -117,12 +119,13 @@ describe("the artifacts view", () => {
     expect(await screen.findByRole("note")).toHaveTextContent("A list was cut at this read’s cap; the newest are shown.");
   });
 
-  it("says a service without the read has none, without an error, and keeps the Planned marks", async () => {
+  it("says a service without the read has none, without an error or Planned wording", async () => {
     vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(answer({ code: "not_found", message: "not found" }, 404))));
     render(<TaskArtifacts id="task-redirect" onBack={() => undefined} />);
     expect(await screen.findByText("This service has no artifacts read")).toBeVisible();
     expect(screen.queryByRole("alert")).toBeNull();
-    expect(screen.getByText(/stay Planned/)).toBeVisible();
+    expect(screen.getByText("Artifacts are not available for this task.")).toBeVisible();
+    expect(screen.queryByText(/Planned/)).toBeNull();
   });
 
   it("reports any other failure beside the task and Retry reads it again", async () => {

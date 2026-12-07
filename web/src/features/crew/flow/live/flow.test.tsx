@@ -269,14 +269,15 @@ describe("Flow on the real routes", () => {
     expect(writes()).toHaveLength(0);
   });
 
-  it("says the service has no artifacts read, without an error, and keeps its Planned marks", async () => {
+  it("says the service has no artifacts read, without an error or Planned wording", async () => {
     mock.reset("crew");
     const user = userEvent.setup();
     render(<FlowZoom id="task-queued" onBack={() => undefined} />);
     await user.click(await screen.findByRole("button", { name: "Artifacts" }));
     expect(await screen.findByText("This service has no artifacts read")).toBeVisible();
     expect(screen.queryByRole("alert")).toBeNull();
-    expect(screen.getByText(/stay Planned/)).toBeVisible();
+    expect(screen.getByText("Artifacts are not available for this task.")).toBeVisible();
+    expect(screen.queryByText(/Planned/)).toBeNull();
     expect(writes()).toHaveLength(0);
   });
 
@@ -408,17 +409,13 @@ describe("Flow on the real routes", () => {
     expect(writes()).toHaveLength(0);
   }, 20_000);
 
-  it("draws Pause crew and Stop crew Planned, inert, and says a task’s Cancel and Re-run checks are built", async () => {
+  it("omits unbuilt Pause crew and Stop crew Planned buttons", async () => {
     await open("crew");
     await table();
     for (const name of ["Pause crew", "Stop crew"]) {
-      const button = screen.getByRole("button", { name: new RegExp(`^${name}`) });
-      expect(button).toBeDisabled();
-      expect(button).toHaveTextContent("Planned");
-      expect(button.getAttribute("title")).toContain("A task’s Cancel and Re-run checks are built");
-      expect(button.getAttribute("aria-description")).toContain("each asks first");
-      expect(button.getAttribute("title")).not.toContain("when it is wired");
+      expect(screen.queryByRole("button", { name: new RegExp(`^${name}`) })).toBeNull();
     }
+    expect(screen.queryByText("Planned")).toBeNull();
   });
 
   it("draws the truncated note, the eye cell and the Waiting chip neutral, not amber", () => {

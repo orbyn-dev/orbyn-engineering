@@ -22,24 +22,19 @@ export function Act({
   primary,
   onAct,
   busy,
-  planned,
+  planned: _planned,
   held,
 }: {
   label: string;
   primary?: boolean;
   onAct?: () => void | Promise<void>;
   busy?: boolean;
-  /** Not built in the app: the frame draws the shared Planned pill after the label. */
+  /** Kept optional for preview frame model compatibility. */
   planned?: boolean;
   /** Why this write waits for now (another answer is on its way): disabled, with the reason, unlike `unavailable`. */
   held?: string;
 }) {
-  const content = (
-    <>
-      {label}
-      {planned ? <span className="cx-cwpv">Planned</span> : null}
-    </>
-  );
+  const content = label;
   return onAct && held ? (
     <Button small tone={primary ? "primary" : "secondary"} disabled aria-disabled title={held} aria-description={held}>
       {content}

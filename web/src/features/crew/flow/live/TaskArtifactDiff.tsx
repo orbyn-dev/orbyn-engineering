@@ -86,7 +86,7 @@ export function TaskArtifactDiff({
         missing ? (
           <>
             <Empty title="This service has no artifact diff read" />
-            <p className="fv-muted">The pinned diff stays Planned.</p>
+            <p className="fv-muted">Diff is not available for this artifact.</p>
           </>
         ) : (
           <ErrorState title="Can’t read this task’s diff" failure={read.error} onRetry={() => void read.reload()} />

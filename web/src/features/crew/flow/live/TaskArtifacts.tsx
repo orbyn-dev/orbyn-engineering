@@ -9,11 +9,6 @@ import { TaskArtifactDiff } from "./TaskArtifactDiff";
 import { useTaskArtifacts } from "./useFlow";
 import "./flow-live.css";
 
-/** A field this read does not carry: the chip says Planned and its tooltip names the read that would. */
-const Planned = ({ why }: { why: string }) => (
-  <span className="fv-label fv-plan" title={why}>Planned</span>
-);
-
 /** Why there is no diff: the read's own three fixed reasons, in the person's words. */
 const DIFF_ABSENT: Record<string, string> = {
   no_checkout: "This task has no checkout, so there is no change to read.",
@@ -40,7 +35,7 @@ const StaleMark = ({ head }: { head: string }) => (
 /**
  * The artifacts view of one Flow task (Crew Designs, frame `flow-artifacts`): the checks the build under way ran, the
  * artifacts those rows named and the change the checks read, pinned to the commit the task started from. Each value comes
- * from `GET /api/crew/flow/tasks/{id}/artifacts`; a field the read does not carry stays Planned with the read that would,
+ * from `GET /api/crew/flow/tasks/{id}/artifacts`; unavailable fields are omitted cleanly,
  * and a brief, findings or pull request is never filled in from another read. Read only: nothing is written.
  */
 export function TaskArtifacts({ id, name, onBack }: { id: string; name?: string; onBack(): void }) {
@@ -62,7 +57,7 @@ export function TaskArtifacts({ id, name, onBack }: { id: string; name?: string;
         missing ? (
           <>
             <Empty title="This service has no artifacts read" />
-            <p className="fv-muted">The checks, the artifacts they named and the change they read stay Planned.</p>
+            <p className="fv-muted">Artifacts are not available for this task.</p>
           </>
         ) : (
           <ErrorState title="Can’t read this task’s artifacts" failure={read.error} onRetry={() => void read.reload()} />
@@ -82,23 +77,17 @@ function ArtifactsBody({ read, onOpenDiff }: { read: FlowTaskArtifacts; onOpenDi
       <div className="fv-two">
         <section className="fv-box" aria-label="Brief">
           <h3>Brief</h3>
-          <p className="fv-muted">
-            The brief and the route are on the task view. <Planned why="The artifacts read carries the checks, the artifacts and the change, never the brief" />
-          </p>
+          <p className="fv-muted">The brief and the route are on the task view.</p>
         </section>
         <DiffCard read={read} onOpenDiff={onOpenDiff} />
         <ChecksCard checks={read.checks} head={head} finished={read.finished} />
         <section className="fv-box" aria-label="Findings">
           <h3>Findings · Code review → Security review</h3>
-          <p className="fv-muted">
-            The findings are on the task view. <Planned why="The artifacts read carries no findings" />
-          </p>
+          <p className="fv-muted">The findings are on the task view.</p>
         </section>
         <section className="fv-box" aria-label="Pull request">
           <h3>PR · after the PR opens</h3>
-          <p className="fv-muted">
-            The Run page carries the pull request a task made. <Planned why="The artifacts read carries no pull request" />
-          </p>
+          <p className="fv-muted">The Run page carries the pull request a task made.</p>
         </section>
         <section className="fv-box" aria-label="Rules for every artifact">
           <h3>Rules for every artifact</h3>
@@ -114,7 +103,7 @@ function ArtifactsBody({ read, onOpenDiff }: { read: FlowTaskArtifacts; onOpenDi
   );
 }
 
-/** The change the checks read: the base commit it is pinned to and its counts. Its author and branch are served, as names; its lease is not, and no patch is. */
+/** The change the checks read: the base commit it is pinned to and its counts. Populated author and branch names are shown; unavailable metadata is omitted. */
 function DiffCard({ read, onOpenDiff }: { read: FlowTaskArtifacts; onOpenDiff(): void }) {
   const diff = read.diff;
   return (
@@ -130,14 +119,22 @@ function DiffCard({ read, onOpenDiff }: { read: FlowTaskArtifacts; onOpenDiff():
       ) : (
         <p className="fv-muted">{noDiff(read.diff_absent)}</p>
       )}
-      <dl>
-        <dt>Author</dt>
-        <dd>{read.author ? read.author : <Planned why="The artifacts read names no author for this task" />}</dd>
-        <dt>Branch</dt>
-        <dd>{read.branch ? <code className="fv-path">{read.branch}</code> : <Planned why="This task's run has not published a branch yet" />}</dd>
-        <dt>Lease</dt>
-        <dd><Planned why="The artifacts read carries no file lease" /></dd>
-      </dl>
+      {read.author || read.branch ? (
+        <dl>
+          {read.author ? (
+            <>
+              <dt>Author</dt>
+              <dd>{read.author}</dd>
+            </>
+          ) : null}
+          {read.branch ? (
+            <>
+              <dt>Branch</dt>
+              <dd><code className="fv-path">{read.branch}</code></dd>
+            </>
+          ) : null}
+        </dl>
+      ) : null}
       <div className="fv-diff-actions">
         <button type="button" className="fv-off" onClick={onOpenDiff}>Open the diff</button>
       </div>
