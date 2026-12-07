@@ -2,7 +2,7 @@
 export const TRUST_TITLE = (name: string) => `Trust ${name}?`;
 export const TRUST_CONFIRM = "Trust folder";
 export const TRUST_DECLINE = "Don’t trust";
-export const TRUST_WARNING = "Agents can read files, run commands and edit code in this folder. Trust folders you know.";
+export const TRUST_WARNING = "Agents can run and edit here. Trust folders you know.";
 
 /**
  * Says why the prompt offers no Trust button. Trusting is a `Person` route, which needs the person key only the desktop

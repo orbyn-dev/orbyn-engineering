@@ -39,7 +39,7 @@ it("x-chat-context: the composer ring names 86% used and offers /compact, beside
     </>,
   );
   const status = await screen.findByRole("status");
-  expect(status).toHaveTextContent("This thread's prompt cache has expired. Compact it before the next turn?");
+  expect(status).toHaveTextContent("Prompt cache expired. Compact before next turn?");
   expect(within(status).getByRole("button", { name: "Compact" })).toBeEnabled();
   expect(within(status).getByRole("button", { name: "Dismiss compact offer" })).toBeEnabled();
 

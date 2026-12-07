@@ -35,13 +35,13 @@ it("x-chat-compacting: shows the compact step while a compact run is going, and 
   expect(screen.queryByRole("status")).toBeNull();
 });
 
-it("x-chat-compacting: says the size the compact started from, and that files, the plan and messages are kept", () => {
+it("x-chat-compacting: says the size the compact started from without extra note text", () => {
   load([user("/compact")]);
   useThreadLogs.setState((state) => ({ logs: { ...state.logs, t: { ...emptyLog, items: [user("/compact")], usage: { total_tokens: 184_000, context_window: 200_000 } } } }));
   render(<CompactingStep thread={{ ...thread, active_run: running }} />);
   const step = screen.getByRole("status");
   expect(step).toHaveTextContent("Compacting · 184k tokens");
-  expect(step).toHaveTextContent("Files, the plan and your messages are kept. Older tool output is summarised.");
+  expect(step.querySelector(".compacting-note")).toBeNull();
   expect(step.querySelector(".spin")).not.toBeNull();
 });
 

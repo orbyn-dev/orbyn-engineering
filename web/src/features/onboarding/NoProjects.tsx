@@ -12,7 +12,6 @@ export function NoProjects() {
       <h1 tabIndex={-1} data-page-title>
         Add your first project
       </h1>
-      <p>Point Orbyn at a folder with code. Agents work in it in place.</p>
       <div className="no-projects-actions">
         <Button small icon={<Plus size={13} aria-hidden />} onClick={() => setPalette("add-project-new")}>
           New project

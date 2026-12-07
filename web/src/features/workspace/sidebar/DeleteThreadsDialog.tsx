@@ -14,9 +14,9 @@ export function DeleteThreadsDialog({ threads, onClose }: { threads: Thread[]; o
   const manyRepositories = threads.length === 1 && (repos?.length ?? 0) > 1;
   const words = threads.length === 1
     ? manyRepositories
-      ? "Its messages and checkpoints are deleted. Code changes in every repository's worktree stay."
-      : "Its messages and checkpoints are deleted. Code changes in its worktree stay."
-    : "Their messages and checkpoints are deleted. Code changes in their worktrees stay.";
+      ? "Messages and checkpoints are deleted. Every repository's worktree stays."
+      : "Messages and checkpoints are deleted. Worktree changes stay."
+    : "Their messages and checkpoints are deleted. Worktree changes stay.";
   return (
     <ConfirmDialog
       title={threads.length === 1 ? `Delete “${threads[0]?.title ?? "thread"}”?` : `Delete ${threads.length} threads?`}
