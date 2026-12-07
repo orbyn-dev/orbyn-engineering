@@ -616,18 +616,19 @@ async fn the_provider_list_labels_what_was_found_and_lists_what_is_not_built() {
     assert_eq!(row("fx")["labels"], json!(["not_verified"]));
     assert_eq!(row("kimi")["labels"], json!(["not_verified"]));
     assert_eq!(row("kimi")["group"], "more");
-    assert_eq!(row("fx")["openable"], false);
-    assert_eq!(row("pi")["group"], "planned");
-    assert_eq!(row("pi")["registered"], false);
-    assert_eq!(row("pi")["name"], "Pi");
-    // Engines that are not found do not appear.
-    assert!(
-        list["providers"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|entry| entry["id"] != "cursor")
-    );
+    assert_eq!(row("fx")["openable"], true);
+    assert_eq!(row("kimi")["openable"], true);
+    // Engines that are not found or planned do not appear.
+    for absent in ["cursor", "pi", "zcode", "antigravity"] {
+        assert!(
+            list["providers"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|entry| entry["id"] != absent),
+            "{absent} should not appear in {list}"
+        );
+    }
 }
 
 #[tokio::test]

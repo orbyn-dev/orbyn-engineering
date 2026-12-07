@@ -346,6 +346,10 @@ fn claude_uses_the_host_by_default_and_only_a_zero_flag_or_a_missing_host_keeps_
         let config = HostConfig::from_env(Some("/x/orbyn-engine-host".into()), on).unwrap();
         assert!(config.claude, "flag {on:?} is on");
     }
+    for off in [Some("0"), Some("false")] {
+        let config = HostConfig::from_env(Some("/x/orbyn-engine-host".into()), off).unwrap();
+        assert!(!config.claude, "flag {off:?} is off");
+    }
     let config = HostConfig::from_env(Some("/x/orbyn-engine-host".into()), Some("0")).unwrap();
     assert!(!config.claude);
     let hub = HostHub::new(&config);
@@ -455,7 +459,7 @@ fn a_changed_thread_session_drops_its_waiting_rewind_point() {
 }
 
 #[test]
-fn cursor_runs_on_the_host_only_behind_its_own_flag_and_offers_one_mode() {
+fn cursor_is_on_by_default_opts_out_with_zero_or_false_and_offers_one_mode() {
     use crate::agents::driver::acp::AcpDriver;
     use crate::agents::engines::known::known_engine;
     use orbyn_contracts::PermissionMode;
@@ -463,31 +467,28 @@ fn cursor_runs_on_the_host_only_behind_its_own_flag_and_offers_one_mode() {
     let known = known_engine("cursor").unwrap();
     let rust: Arc<dyn crate::agents::driver::EngineDriver> =
         Arc::new(AcpDriver::known(known.as_custom(), known));
-    // The Claude flag alone (on by default) leaves Cursor exactly as it was.
-    let claude_only = HostConfig::from_env(Some("/x/h".into()), Some("1")).unwrap();
-    assert!(!claude_only.cursor);
-    let hub = HostHub::new(&claude_only);
-    assert!(!hub.knows("cursor"));
-    assert!(Arc::ptr_eq(
-        &hub.wrap("cursor", rust.clone(), "cursor-agent".into()),
-        &rust
-    ));
-    // The host wants exactly `1`, as the Claude flag does.
-    assert!(
-        !HostConfig::from_env(Some("/x/h".into()), None)
-            .unwrap()
-            .with_cursor(Some("true"))
-            .cursor
-    );
+    let default_on = HostConfig::from_env(Some("/x/h".into()), Some("1")).unwrap();
+    assert!(default_on.cursor && default_on.pi && default_on.acp);
+    for off_flag in [Some("0"), Some("false")] {
+        let off = default_on.clone().with_cursor(off_flag);
+        assert!(!off.cursor);
+        let hub = HostHub::new(&off);
+        assert!(hub.knows("cursor") && !hub.runs_on_host("cursor"));
+        assert!(Arc::ptr_eq(
+            &hub.wrap("cursor", rust.clone(), "cursor-agent".into()),
+            &rust
+        ));
+    }
     let on = HostConfig::from_env(Some("/x/h".into()), Some("0"))
         .unwrap()
-        .with_cursor(Some("1"));
+        .with_cursor(Some("true"));
     assert!(on.cursor && !on.claude);
     let hub = HostHub::new(&on);
     assert!(hub.knows("cursor"));
     if cfg!(all(target_os = "macos", target_arch = "x86_64")) {
         return;
     }
+    assert!(hub.runs_on_host("cursor"));
     let hosted = hub.wrap("cursor", rust.clone(), "cursor-agent".into());
     assert!(!Arc::ptr_eq(&hosted, &rust), "the flag wraps Cursor");
     assert_eq!(

@@ -34,8 +34,10 @@ fn text(events: &[EngineEvent]) -> String {
         .collect()
 }
 
-#[test]
-fn the_pi_flag_wraps_the_family_and_offers_no_approvals_only() {
+#[tokio::test]
+async fn the_pi_flag_wraps_the_family_and_offers_no_approvals_only() {
+    use crate::agents::driver::host::{HostState, NotUsed};
+
     assert!(
         DeltaMapper::for_family("pi").is_some(),
         "the core maps Pi deltas"
@@ -46,32 +48,41 @@ fn the_pi_flag_wraps_the_family_and_offers_no_approvals_only() {
         rust.descriptor().capabilities.permission_modes,
         [PermissionMode::NoApprovals]
     );
-    let off = HostConfig::from_env(Some("/x/orbyn-engine-host".into()), Some("0")).unwrap();
-    assert!(!off.pi);
-    let hub = HostHub::new(&off);
-    assert!(!hub.knows("pi") && !hub.runs_on_host("pi"));
-    assert!(Arc::ptr_eq(
-        &hub.wrap("pi", rust.clone(), "pi".into()),
-        &rust
-    ));
-    // The flag wants exactly `1`, and no other family's flag turns Pi on.
-    for other in [Some("true"), Some("0"), Some(""), None] {
+    let default_on = HostConfig::from_env(Some("/x/orbyn-engine-host".into()), Some("0")).unwrap();
+    assert!(default_on.pi && default_on.cursor && default_on.acp);
+    for raw in [None, Some(""), Some("1"), Some("true")] {
         assert!(
-            !HostConfig::from_env(Some("/x/h".into()), Some("1"))
-                .unwrap()
-                .with_pi(other)
-                .pi
+            default_on.clone().with_pi(raw).pi,
+            "Pi stays on for {raw:?}"
         );
     }
-    let on = off.with_pi(Some("1"));
-    assert!(on.pi && !on.cursor && on.acp);
-    let hub = HostHub::new(&on);
-    assert!(hub.knows("pi") && !hub.knows("cursor"));
+    for raw in [Some("0"), Some("false")] {
+        let off = default_on.clone().with_pi(raw);
+        assert!(!off.pi, "Pi opts out for {raw:?}");
+        let hub = HostHub::new(&off);
+        assert!(hub.knows("pi") && !hub.runs_on_host("pi"));
+        assert!(Arc::ptr_eq(
+            &hub.wrap("pi", rust.clone(), "pi".into()),
+            &rust
+        ));
+        if !cfg!(all(target_os = "macos", target_arch = "x86_64")) {
+            let status = hub
+                .statuses()
+                .await
+                .into_iter()
+                .find(|status| status.family == "pi")
+                .expect("the pi family is listed");
+            assert_eq!(status.state, HostState::NotUsed(NotUsed::FlagOff));
+        }
+    }
+    let hub = HostHub::new(&default_on);
+    assert!(hub.knows("pi") && hub.knows("cursor"));
     if cfg!(all(target_os = "macos", target_arch = "x86_64")) {
         return;
     }
+    assert!(hub.runs_on_host("pi"));
     let hosted = hub.wrap("pi", rust.clone(), "pi".into());
-    assert!(!Arc::ptr_eq(&hosted, &rust), "the flag wraps Pi");
+    assert!(!Arc::ptr_eq(&hosted, &rust), "the default-on flag wraps Pi");
     assert_eq!(
         hosted.descriptor().capabilities.permission_modes,
         [PermissionMode::NoApprovals]

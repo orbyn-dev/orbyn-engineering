@@ -1,8 +1,8 @@
 //! The engine host driver: runs an engine SDK in `orbyn-engine-host` and speaks
 //! docs/engine-host-protocol.md to it. Used only when the desktop shell sets `ORBYN_ENGINE_HOST`; with it missing the
-//! Rust drivers run exactly as before. Claude and ACP are on by default (`ORBYN_ENGINE_HOST_CLAUDE=0` opts out for Claude;
-//! `ORBYN_ENGINE_HOST_ACP=0` or `=false` opts out for ACP, while `1`, `true`, and an unset or empty flag mean on); Cursor and Pi stay
-//! opt-in (`ORBYN_ENGINE_HOST_CURSOR=1`, `ORBYN_ENGINE_HOST_PI=1`).
+//! Rust drivers run exactly as before. Claude, ACP, Cursor, and Pi are on by default
+//! (`ORBYN_ENGINE_HOST_CLAUDE`, `ORBYN_ENGINE_HOST_ACP`, `ORBYN_ENGINE_HOST_CURSOR`, and
+//! `ORBYN_ENGINE_HOST_PI` opt out with `0` or `false`, while `1`, `true`, and an unset or empty flag mean on).
 //! Muse runs whenever the host is there: the same `muse` argument, no flag.
 //!
 //! With the Claude host on, the person's `claude_engine_path` setting (`sdk`, the default, or `cli`) is read at the
@@ -61,13 +61,13 @@ use crate::app::Core;
 pub struct HostConfig {
     /// `ORBYN_ENGINE_HOST`: the host binary the desktop shell found.
     pub program: PathBuf,
-    /// `ORBYN_ENGINE_HOST_CLAUDE`: on unless it is exactly `0`.
+    /// `ORBYN_ENGINE_HOST_CLAUDE`: on unless it is `0` or `false`.
     pub claude: bool,
-    /// `ORBYN_ENGINE_HOST_CURSOR=1`.
+    /// `ORBYN_ENGINE_HOST_CURSOR`: on unless it is `0` or `false`.
     pub cursor: bool,
     /// `ORBYN_ENGINE_HOST_ACP`: on unless it is `0` or `false`.
     pub acp: bool,
-    /// `ORBYN_ENGINE_HOST_PI=1`.
+    /// `ORBYN_ENGINE_HOST_PI`: on unless it is `0` or `false`.
     pub pi: bool,
     pub timings: Timings,
 }
@@ -78,26 +78,26 @@ impl HostConfig {
         let program = host.filter(|path| !path.is_empty())?;
         Some(Self {
             program: PathBuf::from(program),
-            // On by default: a missing or empty flag means on, and only `0` opts out. The host still gets `1`.
-            claude: claude_flag != Some("0"),
-            cursor: false,
+            // On by default: a missing or empty flag means on, and explicit `0` or `false` opts out. The host still gets `1`.
+            claude: !matches!(claude_flag, Some("0" | "false")),
+            cursor: true,
             acp: true,
-            pi: false,
+            pi: true,
             timings: Timings::default(),
         })
     }
 
-    /// Also reads `ORBYN_ENGINE_HOST_CURSOR`, which wants exactly `1`.
+    /// Also reads `ORBYN_ENGINE_HOST_CURSOR`: on by default; explicit `0` or `false` opts out.
     #[must_use]
     pub fn with_cursor(mut self, cursor_flag: Option<&str>) -> Self {
-        self.cursor = cursor_flag == Some("1");
+        self.cursor = !matches!(cursor_flag, Some("0" | "false"));
         self
     }
 
-    /// Also reads `ORBYN_ENGINE_HOST_PI`, which wants exactly `1`.
+    /// Also reads `ORBYN_ENGINE_HOST_PI`: on by default; explicit `0` or `false` opts out.
     #[must_use]
     pub fn with_pi(mut self, pi_flag: Option<&str>) -> Self {
-        self.pi = pi_flag == Some("1");
+        self.pi = !matches!(pi_flag, Some("0" | "false"));
         self
     }
 
@@ -207,47 +207,44 @@ impl HostHub {
                 None,
             ))
         };
-        let mut slots = vec![claude, acp];
-        // Off means no slot at all: nothing about Cursor changes until the flag is on.
-        if config.cursor {
-            slots.push(if platform_supported() {
-                Slot::Pool(Pool::new(
-                    "cursor",
-                    HostSpec {
-                        program: config.program.clone(),
-                        args: vec!["cursor".into()],
-                        env: vec![("ORBYN_ENGINE_HOST_CURSOR".into(), "1".into())],
-                        instance: "cursor-default".into(),
-                    },
-                    config.timings.clone(),
-                    // The key is `CURSOR_API_KEY` in the host's spawn environment, from the core and no other place.
-                    Some(secrets_from(core.clone(), "cursor")),
-                ))
-            } else {
-                Slot::NotUsed("cursor", NotUsed::UnsupportedPlatform)
-            });
-        }
-        // Off means no slot at all, as for Cursor: Pi does not exist for the core until the flag is on.
-        if config.pi {
-            slots.push(if platform_supported() {
-                Slot::Pool(Pool::new(
-                    "pi",
-                    HostSpec {
-                        program: config.program.clone(),
-                        args: vec!["pi".into()],
-                        env: vec![("ORBYN_ENGINE_HOST_PI".into(), "1".into())],
-                        instance: "pi-default".into(),
-                    },
-                    config.timings.clone(),
-                    // Pi signs in through its own configuration and the environment the core allows; no engine key
-                    // is allowlisted under this family, so there is no spawn secret to ask for.
-                    None,
-                ))
-            } else {
-                Slot::NotUsed("pi", NotUsed::UnsupportedPlatform)
-            });
-        }
-        slots.push(muse);
+        let cursor = if !platform_supported() {
+            Slot::NotUsed("cursor", NotUsed::UnsupportedPlatform)
+        } else if !config.cursor {
+            Slot::NotUsed("cursor", NotUsed::FlagOff)
+        } else {
+            Slot::Pool(Pool::new(
+                "cursor",
+                HostSpec {
+                    program: config.program.clone(),
+                    args: vec!["cursor".into()],
+                    env: vec![("ORBYN_ENGINE_HOST_CURSOR".into(), "1".into())],
+                    instance: "cursor-default".into(),
+                },
+                config.timings.clone(),
+                // The key is `CURSOR_API_KEY` in the host's spawn environment, from the core and no other place.
+                Some(secrets_from(core.clone(), "cursor")),
+            ))
+        };
+        let pi = if !platform_supported() {
+            Slot::NotUsed("pi", NotUsed::UnsupportedPlatform)
+        } else if !config.pi {
+            Slot::NotUsed("pi", NotUsed::FlagOff)
+        } else {
+            Slot::Pool(Pool::new(
+                "pi",
+                HostSpec {
+                    program: config.program.clone(),
+                    args: vec!["pi".into()],
+                    env: vec![("ORBYN_ENGINE_HOST_PI".into(), "1".into())],
+                    instance: "pi-default".into(),
+                },
+                config.timings.clone(),
+                // Pi signs in through its own configuration and the environment the core allows; no engine key
+                // is allowlisted under this family, so there is no spawn secret to ask for.
+                None,
+            ))
+        };
+        let slots = vec![claude, acp, cursor, pi, muse];
         Self { slots, core }
     }
 

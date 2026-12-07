@@ -16,11 +16,22 @@ use super::provider_facts::ProviderFacts;
 /// OpenCode 2.2.5 ran real turns through `orbynd` (docs/architecture.md, engines).
 const SEEN_ON_REAL_INSTALL: &[&str] = &["opencode"];
 
-/// Only these families have provider detail pages in the beta.
-const BETA_DETAIL: &[&str] = &["claude", "codex", "opencode"];
+/// First-class families with dedicated provider detail pages.
+const BETA_DETAIL: &[&str] = &[
+    "claude",
+    "codex",
+    "opencode",
+    "cursor",
+    "pi",
+    "muse",
+    "kiro",
+    "fx",
+    "antigravity",
+    "grok",
+];
 
 /// Known engines with a frame of their own. The other unverified ones are listed together.
-const OWN_ROW: &[&str] = &["cursor", "fx", "muse", "pi"];
+const OWN_ROW: &[&str] = &["antigravity", "cursor", "fx", "grok", "kiro", "muse", "pi"];
 
 /// An engine Orbyn has no driver for. Shown so the gap is visible.
 struct Planned {
@@ -29,18 +40,7 @@ struct Planned {
     note: &'static str,
 }
 
-const PLANNED: &[Planned] = &[
-    Planned {
-        id: "pi",
-        name: "Pi",
-        note: "Experimental support. Uses its own protocol and is off by default.",
-    },
-    Planned {
-        id: "zcode",
-        name: "ZCode",
-        note: "Planned. Not yet supported.",
-    },
-];
+const PLANNED: &[Planned] = &[];
 
 /// An app that is installed but holds no program Orbyn can start as an agent.
 struct AppOnly {
@@ -50,11 +50,7 @@ struct AppOnly {
     paths: &'static [&'static str],
 }
 
-const APP_ONLY: &[AppOnly] = &[AppOnly {
-    id: "antigravity",
-    name: "Antigravity",
-    paths: &["Antigravity.app", "Antigravity/Antigravity.exe"],
-}];
+const APP_ONLY: &[AppOnly] = &[];
 
 /// The folders an app is looked for in, per platform.
 fn app_folders() -> Vec<PathBuf> {
@@ -188,7 +184,7 @@ fn entry_of(status: &EngineStatus) -> ProviderEntry {
         labels,
         note,
         registered: true,
-        openable: BETA_DETAIL.contains(&family(status)),
+        openable: BETA_DETAIL.contains(&family(status)) || status.tier != EngineTier::Native,
     }
 }
 

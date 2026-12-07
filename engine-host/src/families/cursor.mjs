@@ -1,7 +1,7 @@
 // Cursor on the host: the public surface of @cursor/sdk (Agent.create / Agent.resume, agent.send with
 // onDelta, run.wait / steer / cancel, agent.close). The shape follows the T3 Code Cursor provider
 // (MIT, packages/provider-cursor, commit 9168ca7); see test/fixtures/NOTICE. The SDK is not bundled and
-// the family starts only behind ORBYN_ENGINE_HOST_CURSOR=1 (see main.mjs and the README).
+// the family is enabled by default unless ORBYN_ENGINE_HOST_CURSOR=0 or =false (see main.mjs and the README).
 //
 // Pooled: one host process serves every Cursor session, so a per-run argv prefix cannot be applied.
 // `open` with confinement.argvPrefix fails with kind "unsupported"; the core starts the whole host
