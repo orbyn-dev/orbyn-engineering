@@ -632,7 +632,7 @@ describe("Composer while the Orbyn service is away", () => {
     useUi.setState({ drafts: { t1: "Fix the redirect" } });
     setup();
     expect(box()).toHaveValue("Fix the redirect");
-    expect(box()).toHaveAttribute("placeholder", "Your draft is kept. Sending waits for the Orbyn service.");
+    expect(box()).toHaveAttribute("placeholder", "Draft saved. Waiting for Orbyn.");
     expect(screen.getByRole("button", { name: "Send, unavailable" })).toBeDisabled();
   });
 
@@ -641,7 +641,7 @@ describe("Composer while the Orbyn service is away", () => {
     useUi.setState({ drafts: { t1: "Fix the redirect" } });
     setup();
     expect(box()).toHaveValue("Fix the redirect");
-    expect(box()).toHaveAttribute("placeholder", "Your draft is kept. Sending waits for the Orbyn service.");
+    expect(box()).toHaveAttribute("placeholder", "Draft saved. Waiting for Orbyn.");
     expect(screen.getByRole("button", { name: "Send, unavailable" })).toBeDisabled();
   });
 

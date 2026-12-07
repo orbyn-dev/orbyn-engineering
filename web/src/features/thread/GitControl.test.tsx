@@ -67,7 +67,7 @@ it("a name that matches no branch shows the Create row and Enter creates it", as
   const dialog = within(screen.getByRole("dialog"));
   await user.type(dialog.getByLabelText("Search branches"), "fix/login-2");
   expect(dialog.getByRole("button", { name: /^Create branch “fix\/login-2”/ })).toBeVisible();
-  expect(dialog.getByText("No branch matches. Enter creates it from the current branch and switches to it.")).toBeVisible();
+  expect(dialog.getByText("Press Enter to create and switch.")).toBeVisible();
   await user.keyboard("{Enter}");
   expect(create).toHaveBeenCalledExactlyOnceWith("writing", "fix/login-2");
 });
@@ -88,7 +88,7 @@ it("dialog-switch-branch: lists the current branch first with Current, then the 
   const rows = await dialog.findAllByRole("listitem");
   expect(rows.map((row) => row.textContent)).toEqual(["fix/loginCurrent", "main", "feat/settings-icons", "release/0.43Remote only"]);
   expect(within(rows[0]!).getByRole("button")).toBeDisabled();
-  expect(dialog.getByText("Choosing a branch switches to it.")).toBeVisible();
+  expect(dialog.getByText("Pick a branch to switch.")).toBeVisible();
   expect(dialog.queryByRole("button", { name: /^Create branch/ })).toBeNull();
   expect(dialog.getByRole("button", { name: "Close" })).toBeVisible();
 });
@@ -105,6 +105,6 @@ it("dialog-switch-branch-create: a name that matches no branch ends the list in 
   expect(field).toHaveValue("fix/login-2");
   const row = dialog.getByRole("button", { name: /^Create branch/ });
   expect(row).toHaveTextContent("Create branch “fix/login-2”Enter");
-  expect(dialog.getByText("No branch matches. Enter creates it from the current branch and switches to it.")).toBeVisible();
+  expect(dialog.getByText("Press Enter to create and switch.")).toBeVisible();
   expect(dialog.getByRole("button", { name: "Close" })).toBeVisible();
 });

@@ -151,7 +151,7 @@ describe("composer menu shortcuts (K41)", () => {
     const dialog = await screen.findByRole("dialog", { name: "Switch branch" });
     expect(within(dialog).getByRole("textbox", { name: "Search branches" })).toHaveAttribute("placeholder", "Find a branch");
     expect(await within(dialog).findByText("Current")).toBeInTheDocument();
-    expect(within(dialog).getByText("Choosing a branch switches to it.")).toBeInTheDocument();
+    expect(within(dialog).getByText("Pick a branch to switch.")).toBeInTheDocument();
     expect(within(dialog).getByRole("button", { name: "Close" })).toBeInTheDocument();
   });
 

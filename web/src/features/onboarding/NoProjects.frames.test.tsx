@@ -8,7 +8,7 @@ it("no-projects: draws the empty home with its one clear action and the two othe
   const user = userEvent.setup();
   render(<NoProjects />);
   expect(screen.getByRole("heading", { name: "Add your first project" })).toBeVisible();
-  expect(screen.getByText("Point Orbyn at a folder with code. Agents work in it in place.")).toBeVisible();
+  expect(screen.queryByText(/Point Orbyn/)).toBeNull();
   const buttons = screen.getAllByRole("button").map((button) => button.textContent);
   expect(buttons).toEqual(["New project", "Clone a repository", "Add a folder"]);
   // Each action opens its own add-project view.

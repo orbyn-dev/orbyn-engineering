@@ -50,6 +50,6 @@ it("banners: draws the limit with its actions, a failure with Retry and Dismiss,
   useThreadLogs.setState({ logs: { [id]: { ...emptyLog, usage } } });
   render(<ContextFullBanner thread={{ ...base, last_run_state: null }} />);
   const banner = await screen.findByRole("status");
-  expect(banner).toHaveTextContent("Context is 92% full. Compact to free up space.");
+  expect(banner).toHaveTextContent("Context 92% full.");
   await waitFor(() => expect(within(banner).getByRole("button", { name: "Compact now" })).toBeVisible());
 });

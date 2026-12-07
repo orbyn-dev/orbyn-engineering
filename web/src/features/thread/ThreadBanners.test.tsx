@@ -213,7 +213,7 @@ describe("ContextFullBanner (frame banners)", () => {
     setUsage({ total_tokens: 9200, context_window: 10000 });
     render(<ContextFullBanner thread={idle} />);
     const banner = await screen.findByRole("status");
-    expect(banner).toHaveTextContent("Context is 92% full. Compact to free up space.");
+    expect(banner).toHaveTextContent("Context 92% full.");
     expect(within(banner).getByRole("button", { name: "Compact now" })).toBeVisible();
   });
 

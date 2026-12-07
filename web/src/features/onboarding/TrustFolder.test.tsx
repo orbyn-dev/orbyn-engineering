@@ -73,7 +73,7 @@ it("trust: the page asks Trust orbyn-engine?, warns what agents may do, shows th
   render(<TrustFolder projectId="trust-frame" threadId={null} />);
   const card = screen.getByRole("group", { name: "Trust orbyn-engine?" });
   expect(within(card).getByRole("heading", { name: "Trust orbyn-engine?" })).toBeVisible();
-  expect(within(card).getByText("Agents can read files, run commands and edit code in this folder. Trust folders you know.")).toBeVisible();
+  expect(within(card).getByText("Agents can run and edit here. Trust folders you know.")).toBeVisible();
   expect(within(card).getByText("Path")).toBeVisible();
   expect(within(card).getByText("~/Documents/Github/orbyn-engine")).toBeVisible();
   expect(within(card).getByRole("link", { name: "Don’t trust" })).toBeVisible();

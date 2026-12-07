@@ -37,7 +37,6 @@ export function CompactingStep({ thread }: { thread: Thread }) {
         <Loader2 size={14} className="spin" aria-hidden />
         {share ? `Compacting · ${tokens(share.used)} tokens` : "Compacting"}
       </p>
-      <p className="compacting-note">Files, the plan and your messages are kept. Older tool output is summarised.</p>
     </div>
   );
 }

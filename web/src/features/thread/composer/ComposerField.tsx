@@ -84,11 +84,11 @@ export function ComposerField({
         compacting
           ? "Waiting for compact to finish"
           : serviceDown
-          ? "Your draft is kept. Sending waits for the Orbyn service."
+          ? "Draft saved. Waiting for Orbyn."
           : pendingHere.length > 0
           ? engine?.capabilities.decline_feedback
             ? "Type a reply to decline with feedback"
-            : "Send a message to decline and redirect the agent"
+            : "Reply to decline and redirect"
           : "Ask anything. @ files, $ skills, / commands"
       }
       data-autofocus={layout === "phone" ? undefined : true}

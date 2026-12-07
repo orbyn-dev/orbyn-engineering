@@ -317,5 +317,11 @@ fn engines_with_no_driver_are_planned_and_last() {
     assert_eq!(pi.group, ProviderGroup::Planned);
     assert_eq!(pi.labels, [ProviderLabel::Planned]);
     assert!(!pi.registered);
-    assert_eq!(row(&found, "zcode").name, "ZCode");
+    assert_eq!(
+        pi.note.as_deref(),
+        Some("Experimental support. Uses its own protocol and is off by default.")
+    );
+    let zcode = row(&found, "zcode");
+    assert_eq!(zcode.name, "ZCode");
+    assert_eq!(zcode.note.as_deref(), Some("Planned. Not yet supported."));
 }

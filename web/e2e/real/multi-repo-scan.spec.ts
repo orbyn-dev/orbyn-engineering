@@ -165,7 +165,7 @@ test("Settings scans a real folder, adds one listed row with one write and trust
   // Trust opens automatically for the added untrusted row; confirming writes trust and closes both dialogs.
   const prompt = page.getByRole("dialog", { name: "Trust scan-one?" });
   await expect(prompt).toBeVisible();
-  await expect(prompt).toContainText("Agents can read files, run commands and edit code in this folder.");
+  await expect(prompt).toContainText("Agents can run and edit here. Trust folders you know.");
   await expect(prompt).toContainText("Trusting this folder does not trust the project's other repositories.");
   const trusting = page.waitForResponse((response) => response.request().method() === "POST" && new URL(response.url()).pathname === `/api/projects/${projectId}/repos/${added.id}/trust`);
   await prompt.getByRole("button", { name: "Trust folder", exact: true }).click();

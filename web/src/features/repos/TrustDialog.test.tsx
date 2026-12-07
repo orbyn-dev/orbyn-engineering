@@ -44,7 +44,7 @@ it("the trust dialog asks Trust orbyn-engine?, warns what agents may do, shows t
   show();
   const dialog = screen.getByRole("dialog", { name: "Trust orbyn-engine?" });
   expect(within(dialog).getByRole("heading", { name: "Trust orbyn-engine?" })).toBeVisible();
-  expect(within(dialog).getByText("Agents can read files, run commands and edit code in this folder. Trust folders you know.")).toBeVisible();
+  expect(within(dialog).getByText("Agents can run and edit here. Trust folders you know.")).toBeVisible();
   expect(within(dialog).getByText("Path")).toBeVisible();
   expect(within(dialog).getByText("~/Documents/Github/orbyn-engine")).toBeVisible();
   expect(within(dialog).getByRole("button", { name: "Don’t trust" })).toBeVisible();

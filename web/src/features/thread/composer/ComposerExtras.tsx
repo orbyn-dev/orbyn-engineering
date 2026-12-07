@@ -125,7 +125,7 @@ export function CompactOffer({
   };
   return (
     <p className="compact-offer" role="status">
-      <span>{error ?? "This thread's prompt cache has expired. Compact it before the next turn?"}</span>
+      <span>{error ?? "Prompt cache expired. Compact before next turn?"}</span>
       <Button small disabled={busy} onClick={compact}>
         Compact
       </Button>
@@ -163,7 +163,7 @@ export function StopNotice({ threadId, runId }: { threadId: string; runId: strin
   return (
     <p className="composer-banner" role="status">
       <TriangleAlert size={14} aria-hidden />
-      <span>{error ?? "Agent not responding to Stop. Force stop kills its processes."}</span>
+      <span>{error ?? "Not responding. Force stop kills processes."}</span>
       <Button small tone="quiet" disabled={forcing} onClick={force}>
         {forcing ? "Force stopping..." : "Force stop"}
       </Button>
