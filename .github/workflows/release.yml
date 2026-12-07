@@ -51,7 +51,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           targets: ${{ matrix.target }}
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
       - run: npm ci
@@ -144,7 +144,7 @@ jobs:
           xargs -0 node scripts/release-evidence.mjs release-evidence < assets
           xargs -0 -I{} cp {} release-evidence/ < assets
       - name: Install the pinned scanner
-        uses: anchore/sbom-action/download-syft@cbc38865ddc58538a945a03d89c790e960422bf2 # v0.24.4
+        uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
           syft-version: v1.57.2
       - name: Scan the installer contents
@@ -188,7 +188,7 @@ jobs:
           workspaces: |
             .
             desktop/src-tauri
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           # The engine host is built from the running Node, and only Node 22's has the single-executable
           # fuse (scripts/node-host-check.mjs): another major fails the release build on purpose.
