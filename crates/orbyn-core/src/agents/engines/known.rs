@@ -217,8 +217,8 @@ pub const KNOWN_ENGINES: &[KnownEngine] = &[
     KnownEngine {
         id: "pi",
         name: "Pi",
-        // Pi speaks its own RPC (`pi --mode rpc`), not ACP, so only the engine host starts it, behind
-        // `ORBYN_ENGINE_HOST_PI=1`. The person's own program; never bundled.
+        // Pi speaks its own RPC (`pi --mode rpc`), not ACP, so only the engine host starts it (on by
+        // default; `ORBYN_ENGINE_HOST_PI=0` or `=false` opts out). The person's own program; never bundled.
         programs: &["pi"],
         args: &[],
         env: &[],

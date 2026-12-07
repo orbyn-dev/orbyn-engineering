@@ -468,7 +468,7 @@ test("error kinds and benign SDK rejections", () => {
   assert.equal(isBenignSdkRejection("not an error"), false);
 });
 
-// --- main.mjs: the family exists only behind the env flag, and the SDK is never a dependency ---
+// --- main.mjs: the family is enabled by default unless opted out, and the SDK is never a dependency ---
 
 const main = fileURLToPath(new URL("../src/main.mjs", import.meta.url));
 function startMain(env) {
@@ -479,28 +479,35 @@ function startMain(env) {
 const lineOf = (child) => new Promise((resolve) => createInterface({ input: child.stdout }).once("line", resolve));
 const exited = (child) => new Promise((resolve) => child.once("exit", (code) => resolve(code)));
 
-test("without ORBYN_ENGINE_HOST_CURSOR=1 the family is unknown and the host exits 2", async () => {
-  const child = startMain({});
-  let err = "";
-  child.stderr.on("data", (d) => (err += d));
-  assert.equal(await exited(child), 2);
-  assert.match(err, /unknown family: cursor/);
+test("when ORBYN_ENGINE_HOST_CURSOR is 0 or false the family is unknown and the host exits 2", async () => {
+  for (const flag of ["0", "false"]) {
+    const child = startMain({ ORBYN_ENGINE_HOST_CURSOR: flag });
+    let err = "";
+    child.stderr.on("data", (d) => (err += d));
+    assert.equal(await exited(child), 2, flag);
+    assert.match(err, /unknown family: cursor/, flag);
+  }
 });
 
-test("with the flag the host says hello, and a missing SDK fails open with a plain message", async () => {
-  const child = startMain({ ORBYN_ENGINE_HOST_CURSOR: "1", ORBYN_CURSOR_SDK_MODULE: "/nonexistent/cursor-sdk.mjs" });
-  const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
-  const hello = JSON.parse((await lines.next()).value);
-  assert.equal(hello.family, "cursor");
-  child.stdin.write(`${JSON.stringify({ id: 1, type: "init", protocol: 1 })}\n`);
-  assert.equal(JSON.parse((await lines.next()).value).ok, true);
-  child.stdin.write(`${JSON.stringify({ id: 2, type: "open", operation: "create", sessionId: "s", cwd: process.cwd(), options: {} })}\n`);
-  const res = JSON.parse((await lines.next()).value);
-  assert.equal(res.ok, false);
-  assert.equal(res.error.cause.message, "The Cursor SDK is not available in this build.");
-  assert.equal(res.error.cause.kind, "unsupported");
-  child.stdin.end();
-  assert.equal(await exited(child), 0);
+test("by default (unset, empty, or 1) the host says hello, and a missing SDK fails open with a plain message", async () => {
+  for (const flag of [undefined, "", "1"]) {
+    const child = startMain({
+      ...(flag === undefined ? {} : { ORBYN_ENGINE_HOST_CURSOR: flag }),
+      ORBYN_CURSOR_SDK_MODULE: "/nonexistent/cursor-sdk.mjs",
+    });
+    const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+    const hello = JSON.parse((await lines.next()).value);
+    assert.equal(hello.family, "cursor");
+    child.stdin.write(`${JSON.stringify({ id: 1, type: "init", protocol: 1 })}\n`);
+    assert.equal(JSON.parse((await lines.next()).value).ok, true);
+    child.stdin.write(`${JSON.stringify({ id: 2, type: "open", operation: "create", sessionId: "s", cwd: process.cwd(), options: {} })}\n`);
+    const res = JSON.parse((await lines.next()).value);
+    assert.equal(res.ok, false);
+    assert.equal(res.error.cause.message, "The Cursor SDK is not available in this build.");
+    assert.equal(res.error.cause.kind, "unsupported");
+    child.stdin.end();
+    assert.equal(await exited(child), 0);
+  }
 });
 
 test("@cursor/sdk is an exact-pinned dependency and stays out of the single-file bundle", () => {

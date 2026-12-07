@@ -96,7 +96,7 @@ fn muse_is_a_found_engine_only_tried_with_a_test_agent() {
         Some("Starts through the engine host. Only tried with a test agent.")
     );
     assert!(muse.registered);
-    assert!(!muse.openable);
+    assert!(muse.openable);
 }
 
 #[test]
@@ -145,7 +145,7 @@ fn an_engine_that_is_not_found_stays_listed_so_it_can_be_edited_or_removed() {
     let mine = row(&found, "mine");
     assert_eq!(mine.group, ProviderGroup::NotFound);
     assert_eq!(mine.labels, [ProviderLabel::NotFound]);
-    assert!(mine.registered && !mine.openable);
+    assert!(mine.registered && mine.openable);
 }
 
 #[test]
@@ -207,31 +207,54 @@ fn the_other_unverified_engines_read_as_their_program() {
 }
 
 #[test]
-fn only_beta_families_have_a_detail_page_including_named_instances() {
+fn all_registered_engines_are_openable_including_named_instances() {
     let mut instance = status("my-open", "My OpenCode", "acp", true, None);
     instance.instance_of = Some("opencode".into());
     let mut other_instance = status("my-kimi", "My Kimi", "acp", true, None);
     other_instance.instance_of = Some("kimi".into());
-    let found = list(
+    let found = super::list(
         &[
-            status("cursor", "Cursor", "acp", true, None),
-            status("kimi", "Kimi Code", "acp", true, None),
-            status("opencode", "OpenCode", "acp", true, None),
             status("claude", "Claude", "native", true, None),
             status("codex", "Codex", "native", true, None),
+            status("opencode", "OpenCode", "acp", true, None),
+            status("cursor", "Cursor", "acp", true, None),
+            status("pi", "Pi", "acp", false, None),
+            status("muse", "Muse Code", "acp", true, None),
+            status("kiro", "Kiro", "acp", false, None),
+            status("fx", "fx", "acp", true, None),
+            status("antigravity", "Antigravity", "acp", true, None),
+            status("grok", "Grok Build", "acp", true, None),
+            status("kimi", "Kimi Code", "acp", true, None),
             instance,
             other_instance,
         ],
         &[],
+        &[Refused {
+            id: "refused-grok",
+            path: "/bin/grok".into(),
+        }],
     );
-    assert!(!row(&found, "cursor").openable);
-    for id in ["kimi", "my-kimi"] {
-        assert!(!row(&found, id).openable, "{id}");
-    }
-    for id in ["opencode", "claude", "codex", "my-open"] {
+    for id in [
+        "claude",
+        "codex",
+        "opencode",
+        "cursor",
+        "pi",
+        "muse",
+        "kiro",
+        "fx",
+        "antigravity",
+        "grok",
+        "kimi",
+        "my-open",
+        "my-kimi",
+    ] {
         assert!(row(&found, id).openable, "{id}");
     }
-    assert!(!row(&found, "pi").openable);
+    assert!(!row(&found, "grok").labels.is_empty());
+    assert_eq!(row(&found, "kiro").group, ProviderGroup::Found);
+    assert_eq!(row(&found, "antigravity").group, ProviderGroup::Found);
+    assert_eq!(row(&found, "grok").group, ProviderGroup::Found);
 }
 
 #[test]
@@ -265,13 +288,14 @@ fn a_program_that_is_another_cli_is_a_card_that_says_so() {
 }
 
 #[test]
-fn an_installed_app_without_an_acp_server_cannot_start_and_a_found_program_wins() {
+fn antigravity_has_no_app_only_row_and_is_found_when_registered() {
     let with_app = list(&[], &["antigravity"]);
-    let app = row(&with_app, "antigravity");
-    assert_eq!(app.group, ProviderGroup::CantStart);
-    assert_eq!(app.labels, [ProviderLabel::CantStart]);
-    assert!(!app.registered);
-    // Its ACP program was found, so it is an engine and not an app.
+    assert!(
+        with_app
+            .providers
+            .iter()
+            .all(|entry| entry.id != "antigravity")
+    );
     let both = list(
         &[status("antigravity", "Antigravity", "acp", true, None)],
         &["antigravity"],
@@ -283,7 +307,10 @@ fn an_installed_app_without_an_acp_server_cannot_start_and_a_found_program_wins(
             .count(),
         1
     );
-    assert_eq!(row(&both, "antigravity").group, ProviderGroup::More);
+    let antigravity = row(&both, "antigravity");
+    assert_eq!(antigravity.group, ProviderGroup::Found);
+    assert!(antigravity.registered);
+    assert!(antigravity.openable);
     assert!(
         list(&[], &[])
             .providers
@@ -293,35 +320,27 @@ fn an_installed_app_without_an_acp_server_cannot_start_and_a_found_program_wins(
 }
 
 #[test]
-fn the_apps_are_looked_for_in_the_given_folders_only() {
+fn apps_found_returns_empty_when_no_app_only_entries_exist() {
     let folder = std::env::temp_dir().join(format!("orbyn-apps-{}", std::process::id()));
     std::fs::create_dir_all(folder.join("Antigravity.app")).unwrap();
-    assert_eq!(apps_found(std::slice::from_ref(&folder)), ["antigravity"]);
+    assert!(apps_found(std::slice::from_ref(&folder)).is_empty());
     assert!(apps_found(&[folder.join("elsewhere")]).is_empty());
     std::fs::remove_dir_all(&folder).unwrap();
 }
 
 #[test]
-fn engines_with_no_driver_are_planned_and_last() {
+fn list_emits_no_planned_or_app_only_rows() {
     let found = list(
         &[status("claude", "Claude Code", "native", true, None)],
         &["antigravity"],
     );
-    let tail: Vec<&str> = found
+    let ids: Vec<&str> = found
         .providers
         .iter()
         .map(|entry| entry.id.as_str())
         .collect();
-    assert_eq!(tail, ["claude", "antigravity", "pi", "zcode"]);
-    let pi = row(&found, "pi");
-    assert_eq!(pi.group, ProviderGroup::Planned);
-    assert_eq!(pi.labels, [ProviderLabel::Planned]);
-    assert!(!pi.registered);
-    assert_eq!(
-        pi.note.as_deref(),
-        Some("Experimental support. Uses its own protocol and is off by default.")
-    );
-    let zcode = row(&found, "zcode");
-    assert_eq!(zcode.name, "ZCode");
-    assert_eq!(zcode.note.as_deref(), Some("Planned. Not yet supported."));
+    assert_eq!(ids, ["claude"]);
+    for absent in ["pi", "zcode", "antigravity"] {
+        assert!(!ids.contains(&absent), "{absent} should not be emitted");
+    }
 }

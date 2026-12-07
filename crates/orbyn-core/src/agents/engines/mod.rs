@@ -195,8 +195,14 @@ impl EngineManager {
                 config.codex_sandbox.clone(),
             )),
         ];
-        // Cursor runs through the host only behind its own flag; off, the known ACP engine is untouched.
-        if let Some(hub) = host.as_ref().filter(|hub| hub.knows("cursor"))
+        // Cursor runs through the host by default; when its flag is off or it is filtered out,
+        // the known ACP engine handles discovery if installed.
+        let cursor_allowed = config
+            .known_engine_ids
+            .as_ref()
+            .is_none_or(|ids| ids.iter().any(|id| id == "cursor"));
+        if cursor_allowed
+            && let Some(hub) = host.as_ref().filter(|hub| hub.runs_on_host("cursor"))
             && let Some(known) = known_engine("cursor")
         {
             let rust: Arc<dyn EngineDriver> = Arc::new(AcpDriver::known(known.as_custom(), known));
@@ -308,7 +314,8 @@ impl EngineManager {
     }
 
     /// A known engine this manager can launch. Muse Code and Pi have no Rust driver, so each
-    /// exists only while the engine host can wrap its family (Pi only behind `ORBYN_ENGINE_HOST_PI=1`).
+    /// exists only while the engine host can wrap its family (on by default; `ORBYN_ENGINE_HOST_PI=0`
+    /// or `=false` opts out for Pi).
     fn known_engine_for(
         &self,
         id: &str,
@@ -450,6 +457,13 @@ impl EngineManager {
     }
 
     fn all_drivers(&self) -> Result<Vec<Arc<dyn EngineDriver>>> {
+        self.all_drivers_with(|engine| engine.is_installed())
+    }
+
+    fn all_drivers_with(
+        &self,
+        mut is_installed: impl FnMut(&known::KnownEngine) -> bool,
+    ) -> Result<Vec<Arc<dyn EngineDriver>>> {
         let mut drivers = lock(&self.drivers).clone();
         let custom = self.store.list_custom_engines()?;
         for engine in KNOWN_ENGINES {
@@ -459,7 +473,10 @@ impl EngineManager {
                 .as_ref()
                 .is_none_or(|ids| ids.iter().any(|id| id == engine.id))
                 && self.known_engine_for(engine.id).is_some()
-                && engine.is_installed()
+                && is_installed(engine)
+                && !drivers
+                    .iter()
+                    .any(|existing| existing.descriptor().id == engine.id)
                 && !custom.iter().any(|own| own.id == engine.id)
             {
                 drivers.push(self.custom_driver(engine.as_custom())?);

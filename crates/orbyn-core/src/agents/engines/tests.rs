@@ -1307,15 +1307,15 @@ fn manager_with_pi_flag(dir: &TempDir, pi_flag: Option<&str>) -> EngineManager {
 }
 
 #[tokio::test]
-async fn pi_is_absent_unless_its_flag_is_on_and_then_offers_only_no_approvals() {
+async fn pi_is_on_by_default_unless_opted_out_and_offers_only_no_approvals() {
     use orbyn_contracts::PermissionMode;
-    // No host at all, and a host with the flag unset, off or not exactly `1`: no Pi engine exists.
+    // No host at all, or a host with Pi opted out (`0` or `false`): no Pi engine exists.
     let dir = TempDir::new();
     assert!(matches!(
         manager(&dir).driver("pi"),
         Err(CoreError::NotFound(_))
     ));
-    for flag in [None, Some("0"), Some("true")] {
+    for flag in [Some("0"), Some("false")] {
         let dir = TempDir::new();
         let engines = manager_with_pi_flag(&dir, flag);
         assert!(engines.known_engine_for("pi").is_none(), "{flag:?}");
@@ -1327,20 +1327,99 @@ async fn pi_is_absent_unless_its_flag_is_on_and_then_offers_only_no_approvals() 
     if cfg!(all(target_os = "macos", target_arch = "x86_64")) {
         return;
     }
-    let dir = TempDir::new();
-    let engines = manager_with_pi_flag(&dir, Some("1"));
-    assert!(engines.known_engine_for("pi").is_some());
-    let driver = engines.driver("pi").expect("the flag makes Pi an engine");
-    let descriptor = driver.descriptor();
-    assert_eq!(descriptor.id, "pi");
-    assert_eq!(descriptor.name, "Pi");
+    for flag in [None, Some(""), Some("1"), Some("true")] {
+        let dir = TempDir::new();
+        let engines = manager_with_pi_flag(&dir, flag);
+        assert!(engines.known_engine_for("pi").is_some(), "{flag:?}");
+        let driver = engines.driver("pi").expect("Pi is on by default");
+        let descriptor = driver.descriptor();
+        assert_eq!(descriptor.id, "pi");
+        assert_eq!(descriptor.name, "Pi");
+        assert_eq!(
+            descriptor.capabilities.permission_modes,
+            [PermissionMode::NoApprovals],
+            "Pi never asks, so Supervised is not offered"
+        );
+        // Wrapped by the host: Claude stays present too.
+        assert!(engines.driver("claude").is_ok());
+    }
+}
+
+#[test]
+fn cursor_is_not_duplicated_when_host_slot_and_path_both_exist_and_respects_opt_out() {
+    use orbyn_contracts::PermissionMode;
+
+    let bin = TempDir::new();
+    let program = bin
+        .path()
+        .join(format!("cursor-agent{}", std::env::consts::EXE_SUFFIX));
+    std::fs::copy(std::env::current_exe().unwrap(), &program).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let search = std::env::join_paths([bin.path()]).unwrap();
+    assert!(known_engine("cursor").unwrap().found_in(&search));
+
+    let make_manager = |cursor_flag: Option<&str>, known_engine_ids: Option<Vec<String>>| {
+        let dir = TempDir::new();
+        let host = crate::agents::driver::host::HostConfig::from_env(
+            Some("/nonexistent/orbyn-engine-host".into()),
+            Some("0"),
+        )
+        .unwrap()
+        .with_cursor(cursor_flag);
+        let engines = EngineManager::new(
+            Arc::new(Store::open(&dir.path().join("store.sqlite3"), "test").unwrap()),
+            Arc::new(TerminalManager::default()),
+            reqwest::Client::new(),
+            EngineConfig {
+                known_engine_ids,
+                engine_host: Some(host),
+                ..EngineConfig::default()
+            },
+        );
+        (dir, engines)
+    };
+
+    if !cfg!(all(target_os = "macos", target_arch = "x86_64")) {
+        let (_dir, engines) = make_manager(None, None);
+        let drivers = engines.all_drivers_with(|e| e.found_in(&search)).unwrap();
+        let cursors: Vec<_> = drivers
+            .iter()
+            .filter(|d| d.descriptor().id == "cursor")
+            .collect();
+        assert_eq!(cursors.len(), 1, "cursor must not be duplicated");
+        assert_eq!(
+            cursors[0].descriptor().capabilities.permission_modes,
+            [PermissionMode::NoApprovals],
+            "default-on host slot wraps cursor"
+        );
+    }
+
+    // `known_engine_ids: Some(vec![])` leaves cursor out even when the host slot is on.
+    let (_dir, empty_known) = make_manager(None, Some(Vec::new()));
+    let drivers = empty_known
+        .all_drivers_with(|e| e.found_in(&search))
+        .unwrap();
+    assert!(drivers.iter().all(|d| d.descriptor().id != "cursor"));
+
+    // Opting out of the cursor host slot leaves cursor out when not on PATH, and falls back to ACP when on PATH.
+    let (_dir, opted_out) = make_manager(Some("0"), None);
+    let absent = opted_out.all_drivers_with(|_| false).unwrap();
+    assert!(absent.iter().all(|d| d.descriptor().id != "cursor"));
+    let from_path = opted_out.all_drivers_with(|e| e.found_in(&search)).unwrap();
+    let cursors: Vec<_> = from_path
+        .iter()
+        .filter(|d| d.descriptor().id == "cursor")
+        .collect();
+    assert_eq!(cursors.len(), 1);
     assert_eq!(
-        descriptor.capabilities.permission_modes,
-        [PermissionMode::NoApprovals],
-        "Pi never asks, so Supervised is not offered"
+        cursors[0].descriptor().capabilities.permission_modes,
+        PermissionMode::ALL,
+        "opted-out host slot leaves the known ACP driver untouched"
     );
-    // Wrapped by the host: another family's flag never wraps it, and Pi's own does.
-    assert!(!engines.driver("claude").is_err());
 }
 
 #[tokio::test]

@@ -48,41 +48,55 @@ fn reasoning(events: &[EngineEvent]) -> String {
         .collect()
 }
 
-#[test]
-fn the_cursor_flag_wraps_the_family_and_the_host_maps_it() {
+#[tokio::test]
+async fn the_cursor_flag_wraps_the_family_and_the_host_maps_it() {
+    use crate::agents::driver::host::{HostState, NotUsed};
+
     assert!(
         DeltaMapper::for_family("cursor").is_some(),
         "the core maps Cursor deltas now"
     );
     let rust = inner();
-    let off = HostConfig::from_env(Some("/x/orbyn-engine-host".into()), Some("0")).unwrap();
-    assert!(!off.cursor);
-    let hub = HostHub::new(&off);
-    assert!(!hub.knows("cursor"));
-    assert!(Arc::ptr_eq(
-        &hub.wrap("cursor", rust.clone(), "cursor-agent".into()),
-        &rust
-    ));
-    // The flag wants exactly `1`, as Cursor's own family flag always has.
-    assert!(
-        !HostConfig::from_env(Some("/x/h".into()), None)
-            .unwrap()
-            .with_cursor(Some("true"))
-            .cursor
-    );
-    let on = off.with_cursor(Some("1"));
-    assert!(on.cursor);
-    let hub = HostHub::new(&on);
+    let default_on = HostConfig::from_env(Some("/x/orbyn-engine-host".into()), Some("0")).unwrap();
+    assert!(default_on.cursor, "Cursor is on by default");
+    for raw in [None, Some(""), Some("1"), Some("true")] {
+        assert!(
+            default_on.clone().with_cursor(raw).cursor,
+            "Cursor stays on for {raw:?}"
+        );
+    }
+    for raw in [Some("0"), Some("false")] {
+        let off = default_on.clone().with_cursor(raw);
+        assert!(!off.cursor, "Cursor opts out for {raw:?}");
+        let hub = HostHub::new(&off);
+        assert!(hub.knows("cursor"));
+        assert!(!hub.runs_on_host("cursor"));
+        assert!(Arc::ptr_eq(
+            &hub.wrap("cursor", rust.clone(), "cursor-agent".into()),
+            &rust
+        ));
+        if !cfg!(all(target_os = "macos", target_arch = "x86_64")) {
+            let status = hub
+                .statuses()
+                .await
+                .into_iter()
+                .find(|status| status.family == "cursor")
+                .expect("the cursor family is listed");
+            assert_eq!(status.state, HostState::NotUsed(NotUsed::FlagOff));
+        }
+    }
+    let hub = HostHub::new(&default_on);
     assert!(hub.knows("cursor"));
     if cfg!(all(target_os = "macos", target_arch = "x86_64")) {
         return;
     }
+    assert!(hub.runs_on_host("cursor"));
     assert!(
         !Arc::ptr_eq(
             &hub.wrap("cursor", rust.clone(), "cursor-agent".into()),
             &rust
         ),
-        "the flag wraps Cursor"
+        "the default-on flag wraps Cursor"
     );
 }
 

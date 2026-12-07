@@ -4,7 +4,7 @@ The Node host that runs engine SDKs (Claude, Cursor, OpenCode, Muse, ACP, Codex 
 Rust core over newline-JSON on stdio. The wire contract is [docs/engine-host-protocol.md](../docs/engine-host-protocol.md);
 change that document in the same PR as any frame change.
 
-Status: active sidecar with 7 engine families — `opencode`, `muse`, `codex` and `acp` (with per-agent entries for `droid`, `omp`, `kimi`, `kiro`, `mistral-vibe` and `glm`) on by default when the host runs; `claude`, `cursor` and `pi` each behind an opt-in host env flag (`ORBYN_ENGINE_HOST_*=1`, with `claude` on by default from the service side unless `ORBYN_ENGINE_HOST_CLAUDE=0`); plus `fake` for `HostDriver` tests. Covered by protocol/replay tests in `test/` and CI E2E (`web/e2e/real/engine-host.spec.ts` in `ci.yml`). Not part of the Rust workspace or the web lint scope; it has its own `package.json`.
+Status: active sidecar with 7 engine families — `claude`, `cursor`, `pi`, `opencode`, `muse`, `codex` and `acp` (with per-agent entries for `droid`, `omp`, `kimi`, `kiro`, `mistral-vibe` and `glm`) all enabled by default when the host runs (`claude`, `cursor` and `pi` opt out via `ORBYN_ENGINE_HOST_{CLAUDE,CURSOR,PI}=0` or `false`); plus `fake` for `HostDriver` tests. Covered by protocol/replay tests in `test/` and CI E2E (`web/e2e/real/engine-host.spec.ts` in `ci.yml`). Not part of the Rust workspace or the web lint scope; it has its own `package.json`.
 
 ```bash
 cd engine-host && npm test
@@ -73,11 +73,10 @@ Claude SDK from a `sdk/` folder beside it and from `../Resources/sdk` in a `Cont
 neither. Not checked: a real `tauri build` bundle, a real SDK turn, a Developer ID signed bundle (Tauri does not sign `Resources` files
 itself, so a `--release` check would flag them), other platforms.
 
-## Claude family (behind a flag)
+## Claude family
 
 `src/families/claude.mjs` runs `query()` from `@anthropic-ai/claude-agent-sdk` over the person's own
-`claude` (`options.claudePath`). The host itself starts the family only with `ORBYN_ENGINE_HOST_CLAUDE=1`, which the Rust side sets in the host's environment.
-On the service the flag is opt-out: a missing or empty `ORBYN_ENGINE_HOST_CLAUDE` means on and only `0` turns it off (`1` stays valid).
+`claude` (`options.claudePath`). The host enables the family by default; set `ORBYN_ENGINE_HOST_CLAUDE=0` or `false` to opt out (`1` and empty stay enabled).
 The person's `claude_engine_path` setting (`sdk`, the default, or `cli`) is read at the start of each run; `cli` runs through the Rust CLI driver and
 the host is not touched. Nothing falls back on its own. Both paths resume the same transcript files.
 The SDK is **not bundled into the executable** (esbuild `external`); it is an exact-pinned dependency. In development it loads from
@@ -105,11 +104,11 @@ background agent or workflow runs is held, and the follow-up turn's result ends 
 transcript, and a real run (SDK 0.3.321, `claude` 2.1.327, haiku) showed `command_lifecycle` `queued` then `started`
 for the prompt's uuid before the result. A leftover turn has not been seen on a real run.
 
-## Cursor family (behind a flag)
+## Cursor family
 
 `src/families/cursor.mjs` runs the public surface of `@cursor/sdk` (`Agent.create`/`Agent.resume`, `agent.send` with `onDelta`,
-`run.wait`/`steer`/`cancel`, `agent.close`). It starts only with `ORBYN_ENGINE_HOST_CURSOR=1`; without it `cursor` is an unknown
-family (exit 2). The SDK (licence "SEE LICENSE IN LICENSE.md", about 20 MB with native binaries) is an exact-pinned **dependency**, not
+`run.wait`/`steer`/`cancel`, `agent.close`). It is enabled by default; setting `ORBYN_ENGINE_HOST_CURSOR=0` or `false` disables it (`cursor` becomes an unknown
+family, exit 2). The SDK (licence "SEE LICENSE IN LICENSE.md", about 20 MB with native binaries) is an exact-pinned **dependency**, not
 bundled into the single executable (esbuild `external`). The host loads it with a dynamic import, or from the file named by
 `ORBYN_CURSOR_SDK_MODULE`; if it cannot, `open` fails with "The Cursor SDK is not available in this build." (`kind: "unsupported"`).
 The app bundle ships it in the `sdk` folder beside the host (see Single executable).
@@ -222,10 +221,10 @@ never ends in the recordings); `stopTask`, `readHistory`, `rollback`, fork; atta
 trampoline. Windows launchers (`.cmd` and `.bat` under cmd.exe, PATH and PATHEXT) and verbatim turn roots follow T3 and are unit tested
 with injected platform and file checks only; no Windows run.
 
-## Pi family (behind a flag)
+## Pi family
 
 `src/families/pi.mjs` drives the person's own `pi` (`options.piPath`, default `pi`; never bundled, no SDK) over its own newline-JSON RPC
-(`pi --mode rpc`), not ACP. Start it with `ORBYN_ENGINE_HOST_PI=1 orbyn-engine-host pi`; without the flag the host answers `unknown family`.
+(`pi --mode rpc`), not ACP. Start it with `orbyn-engine-host pi`; set `ORBYN_ENGINE_HOST_PI=0` or `false` to opt out (the host answers `unknown family`, exit 2).
 One `pi` process per open session. `confinement.argvPrefix` prefixes the command, `confinement.env` is its whole environment (without
 `confinement` the host's environment is used) and `confinement.cwd` its directory. `options.args` adds launch arguments after `--mode rpc [--session <file>]`
 (for example `--provider`, `--model`, `--no-extensions`); the host refuses `--mode`, `--session`, `--print`, `--fork`, `--resume`, `--continue`,
@@ -414,7 +413,7 @@ Compared with T3 `packages/provider-muse` (`sdk.ts`, `adapter.ts`), `packages/pr
 `CursorAgentSdkWorker.ts`, `adapter.ts`) and `packages/effect-codex-app-server` plus the Codex adapter files named in the section above,
 commit 9168ca7. Kept different: policy stays in Rust, so Muse always starts asking (`promptUnmatched`, `:ask-me`) where T3 maps full
 access to `allowAll` and `:unrestricted`; Muse requests no `sessionMcp` capability (no session MCP yet); Cursor has no approvals; the pooled
-Cursor host takes no `argvPrefix`; the Cursor SDK is not bundled into the executable (it ships in the `sdk` folder) and is behind `ORBYN_ENGINE_HOST_CURSOR=1`; the API key is only
+Cursor host takes no `argvPrefix`; the Cursor SDK is not bundled into the executable (it ships in the `sdk` folder) and is enabled by default unless `ORBYN_ENGINE_HOST_CURSOR=0` or `false`; the API key is only
 `CURSOR_API_KEY` at spawn and is redacted; no keychain or stored key. Codex keeps T3's asking shape (`on-request`, read-only or
 workspace-write), never T3's full-access `never`/`dangerFullAccess`, and one app-server per confinement group rather than one per provider. Pi: no injected
 extension (so no approval gate and no MCP bridge, see the Pi section), no `--approve` or `--api-key` launch arguments, `agent_end` forwarded without its message

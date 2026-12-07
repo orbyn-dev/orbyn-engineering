@@ -1124,17 +1124,26 @@ test("non-JSON stdout lines are ignored", async () => {
   assert.ok(pi.writes.length > 0);
 });
 
-test("the host starts the pi family only with ORBYN_ENGINE_HOST_PI=1", () => {
+test("the host enables the pi family by default and disables it only on 0 or false", () => {
   const main = fileURLToPath(new URL("../src/main.mjs", import.meta.url));
-  const run = (env) => spawnSync(process.execPath, [main, "pi"], { input: "", encoding: "utf8", env: { ...process.env, ...env } });
-  const off = run({ ORBYN_ENGINE_HOST_PI: "" });
-  assert.equal(off.status, 2);
-  assert.match(off.stderr, /unknown family: pi/);
-  const on = run({ ORBYN_ENGINE_HOST_PI: "1" });
-  assert.equal(on.status, 0);
-  const hello = JSON.parse(on.stdout.split("\n")[0]);
-  assert.equal(hello.family, "pi");
-  assert.deepEqual(hello.capabilities, ["steer", "fork", "rollback", "models", "usage", "readHistory"]);
+  const run = (flag) => {
+    const env = { ...process.env };
+    delete env.ORBYN_ENGINE_HOST_PI;
+    if (flag !== undefined) env.ORBYN_ENGINE_HOST_PI = flag;
+    return spawnSync(process.execPath, [main, "pi"], { input: "", encoding: "utf8", env });
+  };
+  for (const flag of ["0", "false"]) {
+    const off = run(flag);
+    assert.equal(off.status, 2, flag);
+    assert.match(off.stderr, /unknown family: pi/, flag);
+  }
+  for (const flag of [undefined, "", "1"]) {
+    const on = run(flag);
+    assert.equal(on.status, 0);
+    const hello = JSON.parse(on.stdout.split("\n")[0]);
+    assert.equal(hello.family, "pi");
+    assert.deepEqual(hello.capabilities, ["steer", "fork", "rollback", "models", "usage", "readHistory"]);
+  }
 });
 
 // ---- readHistory: get_messages (no recording holds it; the reply shape is T3's readThreadSnapshot, the messages are recorded) ----
