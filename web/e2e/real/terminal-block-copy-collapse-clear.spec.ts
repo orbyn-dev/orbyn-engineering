@@ -202,8 +202,8 @@ test("Clear all blocks asks first, then one DELETE with the person key drops the
       keys.push(request.headers()["x-orbyn-person"]);
     }
   });
-  // The main terminal's tab: its menu is the context menu.
-  await page.locator(".terminal-drawer-body .ptab").first().click({ button: "right" });
+  // The main terminal's menu in the embedded toolbar.
+  await page.getByRole("button", { name: "Terminal menu", exact: true }).click();
   await page.getByRole("menuitem", { name: "Clear all blocks…", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Clear all blocks?" });
   await expect(dialog).toBeVisible();
@@ -223,7 +223,7 @@ test("Clear all blocks asks first, then one DELETE with the person key drops the
   await expect(page.getByRole("group", { name: /^Command / })).toHaveCount(0);
 
   // Nothing left: the same menu says so.
-  await page.locator(".terminal-drawer-body .ptab").first().click({ button: "right" });
+  await page.getByRole("button", { name: "Terminal menu", exact: true }).click();
   await page.getByRole("menuitem", { name: "Clear all blocks…", exact: true }).click();
   await page.getByRole("dialog", { name: "Clear all blocks?" }).getByRole("button", { name: "Clear all blocks", exact: true }).click();
   await toast(page, "There were no blocks to clear.");

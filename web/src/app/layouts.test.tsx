@@ -211,6 +211,21 @@ describe("the phone's panel button", () => {
     expect(heroRule).not.toMatch(/position:\s*absolute/);
   });
 
+  it("ellipsizes the topbar project label and hides it under 420 px so 390 px keeps room for title and branch", () => {
+    const threadCss = readFileSync(join(process.cwd(), "src/styles/thread.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    const threadPanelsCss = readFileSync(join(process.cwd(), "src/styles/thread-panels.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+
+    const projectRule = /\.topbar-project\s*\{([^}]*)\}/.exec(threadCss)?.[1] ?? "";
+    expect(projectRule).toMatch(/flex:\s*0\s+1\s+auto;/);
+    expect(projectRule).toMatch(/min-width:\s*0;/);
+    expect(projectRule).toMatch(/overflow:\s*hidden;/);
+    expect(projectRule).toMatch(/text-overflow:\s*ellipsis;/);
+    expect(projectRule).toMatch(/white-space:\s*nowrap;/);
+
+    const narrowBlock = /@media \(max-width: 420px\)\s*\{([\s\S]*?)\n\}/.exec(threadPanelsCss)?.[1] ?? "";
+    expect(narrowBlock).toMatch(/\.thread-main > \.topbar \.topbar-project\s*\{[^}]*display:\s*none;/s);
+  });
+
   it("phone-panel-sheet: tapping it opens the sheet over the thread with the drawer header and no Maximise", async () => {
     await openSheet();
     expect(panel()).toHaveAttribute("data-mode", "sheet");

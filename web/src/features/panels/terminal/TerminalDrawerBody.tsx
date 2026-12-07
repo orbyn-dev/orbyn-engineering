@@ -1,5 +1,5 @@
 import { useCommand } from "../../../product/shell/shortcuts";
-import { Check, ChevronDown, Columns2, Eye, Maximize2, Minimize2, MessageSquare, Play, Plus, RotateCw, Rows2, Square, SquareTerminal, X } from "lucide-react";
+import { Check, ChevronDown, Columns2, Ellipsis, Eye, Maximize2, Minimize2, MessageSquare, Play, Plus, RotateCw, Rows2, Square, SquareTerminal, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import { closeTerminal, listTerminals, listThreadScripts, startConsole, startTerminal } from "../api";
 import type { TerminalInfo } from "../../../api/types";
@@ -216,6 +216,10 @@ export function TerminalDrawerBody({
    */
   const focusBack = useRef<ReturnType<typeof captureFocusReturn> | null>(null);
   const rememberFocus = (group: string) => {
+    if (embedded && !mainHidden && tabs.length === 1 && group !== MAIN) {
+      focusBack.current = captureFocusReturn(root.current?.querySelector<HTMLElement>(".padd"));
+      return;
+    }
     const tabsNow = [...(root.current?.querySelectorAll<HTMLElement>(".term-head .ptab") ?? [])];
     const at = tabsNow.findIndex((tab) => tab.dataset.group === group);
     const neighbour = tabsNow[at + 1] ?? tabsNow[at - 1];
@@ -357,10 +361,16 @@ export function TerminalDrawerBody({
     }
   }, [searching]);
   const searchKey = keyOf(shown?.[0] ?? { id: MAIN } as TerminalInfo);
+  const hideSingleMainTab = embedded && !mainHidden && tabs.length === 0;
   return (
     <div className="terminal-drawer-body" ref={root}>
-      <div className="terminal-tabs term-head" role="tablist" aria-label="Terminals">
-        {mainHidden ? null : (
+      <div
+        className="terminal-tabs term-head"
+        role={hideSingleMainTab ? "toolbar" : "tablist"}
+        aria-label={hideSingleMainTab ? "Terminal actions" : "Terminals"}
+        data-single={hideSingleMainTab || undefined}
+      >
+        {mainHidden || hideSingleMainTab ? null : (
           <div className="ptab" data-group={MAIN} data-selected={current === MAIN || undefined} onContextMenu={(event) => onTabMenu(event, mainGroup)} onKeyDown={(event) => onTabKey(event, mainGroup)}>
             <button type="button" role="tab" aria-label="Terminal" aria-selected={current === MAIN} onClick={() => setActive(MAIN)}>
               <SquareTerminal size={14} aria-hidden />
@@ -417,6 +427,19 @@ export function TerminalDrawerBody({
         <IconButton label="Split pane" disabled={!canSplit("horizontal")} onClick={() => void split("horizontal")}>
           <Columns2 size={14} aria-hidden />
         </IconButton>
+        {hideSingleMainTab ? (
+          <IconButton
+            label="Terminal menu"
+            aria-haspopup="menu"
+            aria-expanded={tabMenu !== null}
+            onClick={(event) => {
+              const rect = event.currentTarget.getBoundingClientRect();
+              setTabMenu({ x: Math.max(8, rect.right - 220), y: rect.bottom + 4, group: mainGroup });
+            }}
+          >
+            <Ellipsis size={14} aria-hidden />
+          </IconButton>
+        ) : null}
         {embedded ? null : (
           <>
             <IconButton label={maximized ? "Restore" : "Maximise terminal"} onClick={onToggleMaximize}>

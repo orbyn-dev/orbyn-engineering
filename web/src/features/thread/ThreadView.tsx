@@ -105,7 +105,7 @@ export function TopBar({
           <RedactionOffChip projectId={thread.project_id} />
           <ThreadEngineMarks thread={thread} />
           {project ? (
-            <span className="page-sub-item" title={project.path}>
+            <span className="page-sub-item topbar-project" title={project.path}>
               {project.name}
             </span>
           ) : null}

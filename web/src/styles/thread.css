@@ -88,6 +88,13 @@
   font-size: var(--text-caption);
   color: var(--color-muted);
 }
+.topbar-project {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .page-sub {
   display: inline-flex;
   align-items: center;
