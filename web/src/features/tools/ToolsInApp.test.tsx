@@ -19,7 +19,7 @@ beforeEach(() => {
   window.location.hash = "#/threads/t-done";
 });
 
-it("the Details popover's Tools row counts what is ready, names what is not, and opens the Tools tab", async () => {
+it("the Details panel's Tools row counts what is ready, names what is not, and opens the Tools tab", async () => {
   const user = userEvent.setup();
   render(<App />);
   await user.click(await screen.findByRole("button", { name: "Thread menu" }));
@@ -30,8 +30,8 @@ it("the Details popover's Tools row counts what is ready, names what is not, and
   // The tab is not in the row until it is asked for.
   expect(screen.queryByRole("tab", { name: "Tools" })).toBeNull();
   await user.click(row);
-  // Opening the tab puts the popover away.
-  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Thread details" })).toBeNull());
+  // Switching to Tools hides the Details tab body.
+  await waitFor(() => expect(screen.queryByRole("group", { name: "Thread details" })).toBeNull());
   const tab = await screen.findByRole("tab", { name: "Tools" });
   expect(tab).toHaveAttribute("aria-selected", "true");
   expect(await screen.findByRole("region", { name: "Your MCP servers" })).toBeInTheDocument();

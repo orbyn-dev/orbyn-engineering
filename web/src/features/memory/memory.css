@@ -273,12 +273,19 @@
   background: var(--color-surface);
 }
 
+.mem-drawer[data-inline] {
+  width: 100%;
+  border-left: 0;
+  background: transparent;
+  flex: 1;
+}
+
 .mem-drawer-head {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   gap: 10px;
-  padding: calc(var(--titlebar-h) + 10px) 16px 12px;
+  padding: 12px 16px;
   border-bottom: 1px solid var(--color-border);
 }
 
@@ -379,15 +386,85 @@
   gap: 6px;
 }
 
-.mem-thread-drawer {
-  position: fixed;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  z-index: 30;
+.mem-panel {
   display: flex;
-  background: var(--color-surface);
-  box-shadow: -8px 0 24px var(--color-shadow);
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+.mem-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 14px 8px;
+  flex: none;
+}
+
+.mem-panel-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 14px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mem-panel-empty {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 24px 16px;
+  text-align: center;
+  color: var(--color-muted);
+}
+
+.mem-panel-empty b {
+  font-size: var(--text-small);
+  font-weight: 500;
+  color: var(--color-text);
+}
+
+.mem-panel-foot {
+  height: 36px;
+  padding: 0 14px;
+  border-top: 1px solid var(--color-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12px;
+  color: var(--color-muted);
+  flex: none;
+}
+
+.mem-panel-foot > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mem-panel-foot .link {
+  color: var(--color-textSoft);
+  text-decoration: none;
+  border-radius: var(--radius-xs);
+}
+
+.mem-panel-foot .link:hover {
+  color: var(--color-text);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.mem-panel-foot .link:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
 }
 
 .mem-dialog {

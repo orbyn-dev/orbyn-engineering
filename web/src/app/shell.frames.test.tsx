@@ -42,15 +42,15 @@ it("shell-console: draws the sidebar, the thread with Show side panel and Thread
   await user.click(within(panel).getByRole("button", { name: "Open a tab" }));
   const menu = await screen.findByRole("menu", { name: "Open a tab" });
   const items = within(menu).getAllByRole("menuitem").map((item) => item.textContent ?? "");
-  for (const name of ["Changes", "Browser", "Activity", "Side chat", "Tools"]) expect(items.some((item) => item.startsWith(name))).toBe(true);
-  // Details is a popover from the header, never a tab of the panel.
-  expect(items.some((item) => item.startsWith("Details"))).toBe(false);
+  for (const name of ["Changes", "Open file…", "Memory", "Details", "Terminal", "Browser", "Review", "Activity", "Side chat", "Tools"]) {
+    expect(items.some((item) => item.startsWith(name))).toBe(true);
+  }
 });
 
-it("shell-reading: folds the sidebar away, keeps its toggle in the title bar beside back and forward, and floats the side panel as a drawer headed by Back to thread", async () => {
+it("shell-reading: folds the sidebar away, keeps its toggle in the title bar beside back and forward, uses the unified tab strip on desktop, and keeps Back to thread on phone sheet", async () => {
   const user = userEvent.setup();
   useUi.setState({ workspaceLayout: "reading" });
-  render(<App />);
+  const desktopView = render(<App />);
   const toggle = await screen.findByRole("button", { name: "Show sidebar" }, wait);
   expect(sidebar()).toBeNull();
   const bar = toggle.closest("header")!;
@@ -60,11 +60,22 @@ it("shell-reading: folds the sidebar away, keeps its toggle in the title bar bes
   for (const name of ["Git", "Show side panel", "Thread menu"]) expect(await screen.findByRole("button", { name }, wait)).toBeVisible();
   await user.click(screen.getByRole("button", { name: "Show side panel" }));
   const panel = await screen.findByRole("complementary", { name: "Thread context" });
-  // The panel keeps its docked mode here; the Reading layout's styles float it, and its header row is the drawer's.
   expect(panel).toHaveAttribute("data-mode", "docked");
-  const back = within(panel).getByRole("button", { name: "Back to thread" });
-  const row = back.closest("header")!;
-  expect([...row.querySelectorAll("button")].map((button) => button.getAttribute("aria-label") ?? button.textContent)).toEqual(["Back to thread", "Maximise panel", "Close side panel"]);
+  expect(within(panel).queryByRole("button", { name: "Back to thread" })).toBeNull();
+  const plus = within(panel).getByRole("button", { name: "Open a tab" });
+  const strip = plus.closest("header.ctx-strip")!;
+  const end = strip.querySelector<HTMLElement>(".ctx-end")!;
+  expect([...end.querySelectorAll("button")].map((button) => button.getAttribute("aria-label") ?? button.textContent)).toEqual(["Maximise panel", "Close side panel"]);
+  await user.click(within(end).getByRole("button", { name: "Close side panel" }));
+  await waitFor(() => expect(useUi.getState().panelOpen).toBe(false));
+  desktopView.unmount();
+
+  setViewportWidth(500);
+  render(<App />);
+  await user.click(await screen.findByRole("button", { name: "Show side panel" }, wait));
+  const sheet = await screen.findByRole("complementary", { name: "Thread context" });
+  expect(sheet).toHaveAttribute("data-mode", "sheet");
+  const back = within(sheet).getByRole("button", { name: "Back to thread" });
   await user.click(back);
   await waitFor(() => expect(useUi.getState().panelOpen).toBe(false));
 });

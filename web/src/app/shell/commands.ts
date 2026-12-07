@@ -188,7 +188,8 @@ function cycleFocus(step: number): boolean {
   if (areas.length === 0) return false;
   const current = areas.findIndex((area, at) => {
     const selector = FOCUS_AREAS[at] ?? "";
-    return area === document.activeElement || document.activeElement?.closest(selector.split(",")[0]?.split(" ")[0] ?? "") != null;
+    const rootSelector = selector.split(",")[0]?.match(/^(?:[^\s[]+|\[[^\]]*\])+/)?.[0] ?? "";
+    return area.contains(document.activeElement) || (rootSelector !== "" && document.activeElement?.closest(rootSelector) != null);
   });
   const next = areas[(current + step + areas.length) % areas.length];
   if (next && !next.hasAttribute("tabindex") && next.tagName === "DIV") next.tabIndex = -1;

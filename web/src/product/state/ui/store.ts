@@ -80,6 +80,8 @@ interface UiState extends Prefs {
   closeOtherPanelTabs(tab: RightTab): void;
   /** Closes every tab: the panel stays open, empty. */
   closeAllPanelTabs(): void;
+  /** Opens or focuses a surface or file tab without toggling it closed. */
+  openPanelTab(tab: RightTab): void;
   /** Puts a closed surface back in the row, opens it and shows the panel. */
   reopenPanelTab(tab: RightTab): void;
   /** Reopens the surface closed last, as the reopen shortcut does; false when none is closed. */
@@ -127,6 +129,12 @@ export const useUi = create<UiState>((set, get) => {
     set({ layouts });
     writeJson(PREFS_KEY, prefsOf({ ...state, layouts }));
   };
+  const focusTabFields = (state: Pick<UiState, "panelTabOrder" | "panelTabsClosed">, tab: RightTab) => ({
+    panelOpen: true,
+    panelTab: tab,
+    panelTabOrder: withTab(state.panelTabOrder, tab),
+    panelTabsClosed: state.panelTabsClosed.filter((id) => id !== tab),
+  });
   return {
     ...defaults,
     ...savedPrefs(),
@@ -141,7 +149,11 @@ export const useUi = create<UiState>((set, get) => {
     },
     terminalReveal: null,
     revealTerminal(threadId, group) {
-      set((state) => ({ terminalOpen: true, terminalReveal: { threadId, group, nonce: (state.terminalReveal?.nonce ?? 0) + 1 } }));
+      set((state) => ({
+        ...focusTabFields(state, "terminal"),
+        terminalReveal: { threadId, group, nonce: (state.terminalReveal?.nonce ?? 0) + 1 },
+      }));
+      savePrefs();
     },
     drafts: readJson<Record<string, string>>(DRAFTS_KEY) ?? {},
     palette: null,
@@ -169,18 +181,14 @@ export const useUi = create<UiState>((set, get) => {
     revealCommit(sha) {
       set({
         commitReveal: { sha, nonce: Date.now() },
-        panelOpen: true,
-        panelTab: "diff",
-        panelTabsClosed: get().panelTabsClosed.filter((id) => id !== "diff"),
+        ...focusTabFields(get(), "diff"),
       });
     },
     revealDiff(path, origin) {
       set({
         diffReveal: { ...origin, path, nonce: ++navigationNonce },
         fileReveal: null,
-        panelOpen: true,
-        panelTab: "diff",
-        panelTabsClosed: get().panelTabsClosed.filter((id) => id !== "diff"),
+        ...focusTabFields(get(), "diff"),
       });
     },
     consumeDiffReveal(nonce) {
@@ -225,26 +233,19 @@ export const useUi = create<UiState>((set, get) => {
       }
       set({
         previewRequest: url,
-        panelOpen: true,
-        panelTab: "browser",
-        panelTabsClosed: get().panelTabsClosed.filter((id) => id !== "browser"),
+        ...focusTabFields(get(), "browser"),
       });
     },
     togglePanel(tab) {
-      if (tab === "terminal") {
-        set((state) => ({ terminalOpen: !state.terminalOpen }));
-      } else {
-        const { panelOpen, panelTab } = get();
-        set(
-          panelOpen === true && panelTab === tab
-            ? { panelOpen: false }
-            : {
-                panelOpen: true,
-                panelTab: tab,
-                panelTabsClosed: get().panelTabsClosed.filter((id) => id !== tab),
-              },
-        );
-      }
+      const state = get();
+      set(
+        state.panelOpen === true && state.panelTab === tab
+          ? { panelOpen: false }
+          : {
+              ...focusTabFields(state, tab),
+              terminalOpen: false,
+            },
+      );
       savePrefs();
     },
     closePanelTab(tab) {
@@ -280,14 +281,12 @@ export const useUi = create<UiState>((set, get) => {
       set({ panelTabsClosed: [...RIGHT_TAB_IDS], panelTabOrder: get().panelTabOrder.filter((id) => !isFileTab(id)), panelTab: null });
       savePrefs();
     },
-    reopenPanelTab(tab) {
-      set({
-        panelTabsClosed: get().panelTabsClosed.filter((id) => id !== tab),
-        panelTabOrder: withTab(get().panelTabOrder, tab),
-        panelOpen: true,
-        panelTab: tab,
-      });
+    openPanelTab(tab) {
+      set(focusTabFields(get(), tab));
       savePrefs();
+    },
+    reopenPanelTab(tab) {
+      get().openPanelTab(tab);
     },
     reopenLastClosedPanelTab() {
       const stack = closedTabs.get(get().layoutKey) ?? [];

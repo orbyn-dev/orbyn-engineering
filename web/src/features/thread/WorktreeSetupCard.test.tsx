@@ -188,7 +188,8 @@ it("opens the setup's terminal when it is still open", async () => {
   const user = userEvent.setup();
   render(<WorktreeSetupCard thread={thread()} />);
   await user.click(await screen.findByRole("button", { name: "Output" }));
-  expect(useUi.getState().terminalOpen).toBe(true);
+  expect(useUi.getState().panelOpen).toBe(true);
+  expect(useUi.getState().panelTab).toBe("terminal");
   expect(useUi.getState().terminalReveal).toMatchObject({ threadId: "th", group: "setup" });
 });
 

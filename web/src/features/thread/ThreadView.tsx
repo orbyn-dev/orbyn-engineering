@@ -21,7 +21,7 @@ import { panelOverlays, useLayoutWidth } from "../../lib/useLayout";
 import { useEscapeClose } from "../../ui/useEscapeClose";
 import { useSidebarDrawer } from "../../product/shell/sidebarDrawer";
 import { markReachable, markUnreachable, useConnectionKind } from "../../product/state/connection";
-import { navigate, routeHref } from "../../product/state/route";
+import { routeHref } from "../../product/state/route";
 import { useThreadLogs, useThreadStream } from "../../product/state/threadLogs";
 import { BranchShortcut, GitActions } from "./GitControl";
 import { LedgerPin } from "./LedgerPin";
@@ -30,14 +30,15 @@ import { engineById, useWorkspace } from "../../product/state/workspace";
 import { IconButton, LinkButton } from "../../ui/controls";
 import { Empty, ErrorState, Loading, NarrowBack } from "../../product/ui/states";
 import { StarterPrompts } from "../../product/ui/StarterPrompts";
-import { openAttentionTerminal, PanelHost, TaskGateBar, TerminalAttention, TerminalBar, TerminalDrawerBody } from "../panels";
+import { openAttentionTerminal, PanelHost, TaskGateBar, TerminalAttention, TerminalBar } from "../panels";
 import { threadRunState, useThreadBranch } from "../workspace";
 import { Composer } from "./composer/Composer";
-import { DetailsPopover } from "./details/DetailsPopover";
+import { DetailsPanel } from "./details/DetailsPanel";
 import { ThreadHeaderMenu } from "./ThreadHeaderMenu";
 import { ArchivedBanner, CompactingStep, useThreadChip } from "./ThreadStates";
 import { FamilyChip, FamilyLine, FamilyPanel } from "../family";
 import { IssueChip } from "../issues";
+import { ProjectMemoryPanel } from "../memory";
 import { ReposChip } from "../repos";
 import { PullChip } from "./PullChip";
 import { composerSettled, useComposerDock } from "./heroTransition";
@@ -74,6 +75,7 @@ export function TopBar({
   onTogglePanel(): void;
 }) {
   const layout = useLayoutWidth();
+  const openPanelTab = useUi((state) => state.openPanelTab);
   const togglePanel = useUi((state) => state.togglePanel);
   const projectBranch = useWorkspace(
     (state) => state.managed.data?.targets.find((t) => t.project_id === thread.project_id)?.branch ?? null,
@@ -125,7 +127,7 @@ export function TopBar({
           thread={thread}
           onToggleDetails={onToggleDetails}
           onToggleTerminal={() => togglePanel("terminal")}
-          onOpenMemory={() => navigate({ name: "memory" })}
+          onOpenMemory={() => openPanelTab("memory")}
         />
       </div>
     </header>
@@ -263,32 +265,6 @@ function useProactivePanels(threadId: string, runId: string | null) {
   }, [threadId, runId, changed]);
 }
 
-/** Keeps its socket and scrollback once opened; a phone shows it instead of the thread. */
-function TerminalDrawer({
-  threadId,
-  open,
-  moves,
-  onClose,
-}: {
-  threadId: string;
-  open: boolean;
-  moves: boolean;
-  onClose(): void;
-}) {
-  const [opened, setOpened] = useState(open);
-  const [maximized, setMaximized] = useState(false);
-  const { exitMs } = usePanelMotion();
-  // Stays shown while it slides out, then hides.
-  const shown = useLingering(open, exitMs);
-  if (open && !opened) setOpened(true);
-  if (!opened) return null;
-  return (
-    <section className="drawer" hidden={!shown} data-closing={!open || undefined} data-moves={moves || undefined} data-maximized={maximized || undefined} aria-label="Terminal">
-      <TerminalDrawerBody threadId={threadId} maximized={maximized} onToggleMaximize={() => setMaximized(!maximized)} onClose={onClose} />
-    </section>
-  );
-}
-
 function DraftHero({
   project,
   onSuggestion,
@@ -342,13 +318,13 @@ export function ThreadView({ id }: { id: string }) {
   const panelPref = useUi((state) => state.panelOpen);
   const closePanel = useUi((state) => state.closePanel);
   const setPanelOpen = useUi((state) => state.setPanelOpen);
-  const terminalOpen = useUi((state) => state.terminalOpen);
+  const panelTab = useUi((state) => state.panelTab);
+  const openPanelTab = useUi((state) => state.openPanelTab);
   const togglePanel = useUi((state) => state.togglePanel);
   const chatWidth = useUi((state) => state.chatWidth);
   const layout = useLayoutWidth();
   const phone = layout === "phone";
   const overlays = panelOverlays(layout);
-  const [detailsPopover, setDetailsPopover] = useState(false);
   const [finding, setFinding] = useState(false);
   useCommand("chat.find", () => setFinding(true));
   const maximized = useUi((state) => state.panelMaximized);
@@ -408,10 +384,6 @@ export function ThreadView({ id }: { id: string }) {
   useEffect(() => {
     if (panelOpen && layout === "small") useSidebarDrawer.getState().close();
   }, [panelOpen, layout]);
-  // The thread and its header are put away when the panel takes their place (a phone, or maximised), so the popover goes too.
-  useEffect(() => {
-    if (panelOpen && (phone || maximized)) setDetailsPopover(false);
-  }, [panelOpen, phone, maximized]);
   // The phone's sheet hides the thread and its header; Back to thread and Close side panel return focus to the header button.
   const focusToggleOnClose = useRef(false);
   useEffect(() => {
@@ -447,7 +419,6 @@ export function ThreadView({ id }: { id: string }) {
   const engine = engineById(engines, thread.engine);
   // The panel takes the thread's place on the phone and when maximised; otherwise it docks or floats over it.
   const swapped = panelOpen && (phone || maximized);
-  const terminalTakesOver = terminalOpen && layout === "phone";
 
   const beforeSend = async () => {
     if (!hero) return;
@@ -479,13 +450,13 @@ export function ThreadView({ id }: { id: string }) {
         <TopBar
           thread={thread}
           project={project}
-          detailsShown={detailsPopover}
+          detailsShown={panelOpen && panelTab === "details"}
           panelShown={panelOpen && !phone}
-          onToggleDetails={() => setDetailsPopover(!detailsPopover)}
+          onToggleDetails={() => togglePanel("details")}
           onTogglePanel={() => setPanelOpen(!panelOpen)}
         />
         {finding ? <ThreadFind threadId={id} onClose={() => setFinding(false)} /> : null}
-        <div className="thread-stage" hidden={terminalTakesOver} data-hero={hero || undefined} data-connection={connection ?? undefined}>
+        <div className="thread-stage" data-hero={hero || undefined} data-connection={connection ?? undefined}>
           {project && !project.trusted ? (
             <p className="banner banner-warn">
               <ShieldAlert size={16} aria-hidden />
@@ -553,9 +524,7 @@ export function ThreadView({ id }: { id: string }) {
             </div>
           </div>
         </div>
-        <TerminalDrawer threadId={id} open={terminalOpen} moves={panelMoves} onClose={() => togglePanel("terminal")} />
-        {terminalOpen ? null : <TerminalBar threadId={id} onOpen={() => togglePanel("terminal")} />}
-        {detailsPopover ? <DetailsPopover thread={thread} onClose={() => setDetailsPopover(false)} /> : null}
+        {panelOpen && panelTab === "terminal" ? null : <TerminalBar threadId={id} onOpen={() => openPanelTab("terminal")} />}
       </section>
       {panelPresent ? (
         <PanelHost
@@ -564,7 +533,12 @@ export function ThreadView({ id }: { id: string }) {
           closing={!panelOpen}
           moves={panelMoves}
           maximized={maximized}
-          content={{ side: <SideChatPanel parent={thread} />, linked: <FamilyPanel thread={thread} onStart={() => void openSideChat(thread, null)} /> }}
+          content={{
+            side: <SideChatPanel parent={thread} />,
+            linked: <FamilyPanel thread={thread} onStart={() => void openSideChat(thread, null)} />,
+            details: <DetailsPanel thread={thread} project={project} />,
+            memory: <ProjectMemoryPanel projectId={thread.project_id} projectName={project?.name ?? null} />,
+          }}
           onToggleMaximize={() => setMaximized(!maximized)}
           onReturn={() => {
             focusToggleOnClose.current = phone;

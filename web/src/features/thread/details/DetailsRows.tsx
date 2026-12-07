@@ -31,6 +31,8 @@ export interface DetailsLoads {
   diff: Read<DiffFile[]>;
   servers: Read<LocalServer[]>;
   scripts: Read<ProjectFileView | null>;
+  /** Whether the thread's folder is untrusted, so Changes cannot be read. */
+  untrusted: boolean;
   /** Which of the three the card shows, by row id. */
   failed: string[];
   retry(): void;
@@ -38,22 +40,27 @@ export interface DetailsLoads {
 
 /**
  * Reads the Changes, Local servers and Scripts rows. A row turned off in Settings reads nothing.
- * Changes reads again whenever the thread's diff does.
+ * Changes reads again whenever the thread's diff does, unless the folder is untrusted.
  */
-export function useDetailsLoads(threadId: string, shows: (row: string) => boolean): DetailsLoads {
+export function useDetailsLoads(threadId: string, shows: (row: string) => boolean, trusted = true): DetailsLoads {
   const version = useThreadLogs((state) => state.diffVersion[threadId] ?? 0);
   const changes = shows("changes");
   const servers = shows("servers");
   const scripts = shows("scripts");
-  const diff = useAsync<DiffFile[]>(`details-diff:${threadId}:${changes}`, (signal) => (changes ? api.diff(threadId, signal) : Promise.resolve([])));
+  const diff = useAsync<DiffFile[]>(
+    `details-diff:${threadId}:${changes}:${trusted}`,
+    (signal) => (changes && trusted ? api.diff(threadId, signal) : Promise.resolve([])),
+  );
   const running = useAsync<LocalServer[]>(`details-servers:${threadId}:${servers}`, (signal) => (servers ? listThreadServers(threadId, signal) : Promise.resolve([])));
   const project = useAsync<ProjectFileView | null>(`details-scripts:${threadId}:${scripts}`, (signal) => (scripts ? listThreadScripts(threadId, signal) : Promise.resolve(null)));
   const { reload } = diff;
   useEffect(() => {
-    if (version > 0 && changes) reload();
-  }, [version, changes, reload]);
+    if (version > 0 && changes && trusted) reload();
+  }, [version, changes, trusted, reload]);
+  const untrustedDiff = diff.status === "error" && diff.error !== null && toFailure(diff.error).code === "folder_untrusted";
+  const untrusted = !trusted || untrustedDiff;
   const failed = [
-    ...(changes && diff.status === "error" && diff.data === null ? ["changes"] : []),
+    ...(changes && diff.status === "error" && diff.data === null && !untrustedDiff ? ["changes"] : []),
     ...(servers && running.status === "error" && running.data === null ? ["servers"] : []),
     ...(scripts && project.status === "error" && project.data === null ? ["scripts"] : []),
   ];
@@ -62,10 +69,10 @@ export function useDetailsLoads(threadId: string, shows: (row: string) => boolea
     if (failed.includes("servers")) void running.reload();
     if (failed.includes("scripts")) void project.reload();
   };
-  return { diff, servers: running, scripts: project, failed, retry };
+  return { diff, servers: running, scripts: project, untrusted, failed, retry };
 }
 
-export function ChangesRow({ diff }: { diff: Read<DiffFile[]> }) {
+export function ChangesRow({ diff, untrusted = false }: { diff: Read<DiffFile[]>; untrusted?: boolean }) {
   const togglePanel = useUi((state) => state.togglePanel);
   const showing = useUi((state) => state.panelOpen === true && state.panelTab === "diff");
   const dismiss = useDismiss();
@@ -76,9 +83,11 @@ export function ChangesRow({ diff }: { diff: Read<DiffFile[]> }) {
     <DRow
       icon={<FileDiff size={16} aria-hidden />}
       label="Changes"
-      loading={diff.status === "loading"}
+      loading={!untrusted && diff.status === "loading"}
       value={
-        files.length === 0 ? (
+        untrusted ? (
+          <span className="t3">Untrusted folder</span>
+        ) : files.length === 0 ? (
           <span className="t3">No changes</span>
         ) : (
           <>
@@ -89,11 +98,15 @@ export function ChangesRow({ diff }: { diff: Read<DiffFile[]> }) {
           </>
         )
       }
-      chevron={files.length > 0}
-      onClick={() => {
-        if (!showing) togglePanel("diff");
-        dismiss();
-      }}
+      chevron={!untrusted && files.length > 0}
+      onClick={
+        untrusted
+          ? undefined
+          : () => {
+              if (!showing) togglePanel("diff");
+              dismiss();
+            }
+      }
     />
   );
 }

@@ -395,9 +395,9 @@ describe("thread commands", () => {
     expect(useUi.getState().panelOpen).toBe(false);
 
     expect(runShellCommand("terminal.toggle", threadRoute())).toBe(true);
-    expect(useUi.getState().terminalOpen).toBe(true);
+    expect(useUi.getState()).toMatchObject({ panelOpen: true, panelTab: "terminal" });
     expect(runShellCommand("terminal.toggle", threadRoute())).toBe(true);
-    expect(useUi.getState().terminalOpen).toBe(false);
+    expect(useUi.getState().panelOpen).toBe(false);
 
     expect(runShellCommand("diff.toggle", threadRoute())).toBe(true);
     expect(useUi.getState()).toMatchObject({ panelOpen: true, panelTab: "diff" });

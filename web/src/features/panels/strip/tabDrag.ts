@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
 import type { RightTab } from "../../../product/state/ui";
-import { SLOT_PITCH } from "./tabs";
+import { TAB_MIN_PITCH } from "./tabs";
 
 /** How far a press must move before it is a drag and not a click. */
 const DRAG_START = 4;
@@ -21,9 +21,9 @@ export function landing(from: number, gap: number): number {
  * The slot's shift while another tab is dragged: the slots between where it was and where it will
  * land slide one pitch aside to make room, the rest stay.
  */
-export function slotShift(at: number, from: number, to: number): number {
-  if (to > from && at > from && at <= to) return -SLOT_PITCH;
-  if (to < from && at >= to && at < from) return SLOT_PITCH;
+export function slotShift(at: number, from: number, to: number, pitch = TAB_MIN_PITCH): number {
+  if (to > from && at > from && at <= to) return -pitch;
+  if (to < from && at >= to && at < from) return pitch;
   return 0;
 }
 
@@ -44,6 +44,16 @@ export interface TabDrag {
   to: number;
   dx: number;
   dy: number;
+  /** Measured width of the dragged tab at pointerdown. */
+  width: number;
+  /** Left edge of the insertion indicator in `.ctx-tabs` coordinates. */
+  insertLeft: number;
+}
+
+interface SlotMetric {
+  left: number;
+  width: number;
+  center: number;
 }
 
 /**
@@ -60,7 +70,16 @@ export function useTabDrag({
   onMove(id: RightTab, shownIndex: number): void;
 }) {
   const [drag, setDrag] = useState<TabDrag | null>(null);
-  const press = useRef<{ id: RightTab; pointerId: number; x: number; y: number; centers: number[]; from: number; active: boolean } | null>(null);
+  const press = useRef<{
+    id: RightTab;
+    pointerId: number;
+    x: number;
+    y: number;
+    metrics: SlotMetric[];
+    centers: number[];
+    from: number;
+    active: boolean;
+  } | null>(null);
   // A drag that ends over its own slot is followed by a click, which must not open the tab.
   const justDragged = useRef(false);
   const settle = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -97,8 +116,23 @@ export function useTabDrag({
         if (Math.hypot(dx, dy) < DRAG_START) return;
         held.active = true;
       }
-      const to = landing(held.from, dropGap(held.centers, event.clientX));
-      setDrag({ id: held.id, from: held.from, to, dx, dy });
+      const gap = dropGap(held.centers, event.clientX);
+      const to = landing(held.from, gap);
+      const last = held.metrics[held.metrics.length - 1];
+      const lastRight = last ? last.left + last.width : 0;
+      const insertLeft =
+        to >= latest.current.shown.length - 1 || gap >= held.metrics.length
+          ? lastRight
+          : (held.metrics[to]?.left ?? lastRight);
+      setDrag({
+        id: held.id,
+        from: held.from,
+        to,
+        dx,
+        dy,
+        width: held.metrics[held.from]?.width ?? TAB_MIN_PITCH,
+        insertLeft,
+      });
     };
     const end = (event: PointerEvent, commit: boolean) => {
       const held = press.current;
@@ -142,9 +176,19 @@ export function useTabDrag({
 
   const start = (id: RightTab) => (event: ReactPointerEvent<HTMLElement>) => {
     if (event.button !== 0 || press.current) return;
-    const slots = [...(list.current?.querySelectorAll<HTMLElement>("[data-tab]") ?? [])];
+    if ((event.target as HTMLElement | null)?.closest(".ctx-tab-close")) return;
+    const slots = [...(list.current?.querySelectorAll<HTMLElement>(".ctx-tab, [data-tab]") ?? [])];
     const from = latest.current.shown.indexOf(id);
     if (from < 0) return;
+    const listLeft = list.current?.getBoundingClientRect().left ?? 0;
+    const metrics: SlotMetric[] = slots.map((slot) => {
+      const rect = slot.getBoundingClientRect();
+      return {
+        left: rect.left - listLeft,
+        width: rect.width,
+        center: rect.left + rect.width / 2,
+      };
+    });
     // Every later move and the release come to the slot, even when the pointer leaves it or the window.
     try {
       event.currentTarget.setPointerCapture?.(event.pointerId);
@@ -156,10 +200,8 @@ export function useTabDrag({
       pointerId: event.pointerId,
       x: event.clientX,
       y: event.clientY,
-      centers: slots.map((slot) => {
-        const rect = slot.getBoundingClientRect();
-        return rect.left + rect.width / 2;
-      }),
+      metrics,
+      centers: metrics.map((metric) => metric.center),
       from,
       active: false,
     };

@@ -288,18 +288,12 @@
 .ed-save-check {
   display: none;
 }
-.ctx-slot .ctx-dot {
-  position: absolute;
-  top: 4px;
-  right: 5px;
+.ctx-tab .ctx-dot {
+  flex: none;
   width: 7px;
   height: 7px;
   border-radius: 50%;
   background: var(--color-text);
-  box-shadow: 0 0 0 2px var(--color-background);
-}
-.ctx-slot[data-selected] .ctx-dot {
-  box-shadow: 0 0 0 2px var(--color-selected);
 }
 /* editor-narrow: in a 320 px panel Save is a check, the folders drop out of the crumb, and the status bar keeps the cursor and the saved state. */
 @container ed (max-width: 380px) {

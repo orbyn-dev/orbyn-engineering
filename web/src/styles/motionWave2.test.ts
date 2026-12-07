@@ -96,26 +96,10 @@ describe("Motion Wave 2", () => {
     expect(reduced).toMatch(/@starting-style\s*\{\s*\.subagent-chip\s*\{[^}]*opacity:\s*0;[^}]*translate:\s*none;/);
   });
 
-  it("gives details popover, bottom sheet and panel tabs/slots designed motion", () => {
+  it("gives panel chips, terminal tabs and right-panel tabs designed motion", () => {
     const panels = sheet("src/styles/thread-panels.css");
     const tabs = sheet("src/styles/panelTabs.css");
     const stripCss = sheet("src/styles/panelStrip.css");
-
-    const popover = ruleBodies(panels, ".details-popover").join("\n");
-    expect(popover).toMatch(/opacity var\(--m-base\) var\(--m-out\)/);
-    expect(popover).toMatch(/translate var\(--m-base\) var\(--m-out\)/);
-    expect(popover).toMatch(/scale var\(--m-base\) var\(--m-out\)/);
-
-    const sheetRule = ruleBodies(panels, ".details-popover[data-sheet]").join("\n");
-    expect(sheetRule).toMatch(/opacity var\(--m-slow\) var\(--m-out\)/);
-    expect(sheetRule).toMatch(/translate var\(--m-slow\) var\(--m-out\)/);
-
-    const popoverStart = extractBlock(panels, /@starting-style\s*\{/);
-    expect(popoverStart).toMatch(/\.details-popover\s*\{[^}]*opacity:\s*0;[^}]*translate:\s*0 -4px;[^}]*scale:\s*0\.98;/);
-    expect(popoverStart).toMatch(/\.details-popover\[data-sheet\]\s*\{[^}]*opacity:\s*0;[^}]*translate:\s*0 100%;[^}]*scale:\s*none;/);
-
-    const popoverReduced = extractBlock(panels, /@media \(prefers-reduced-motion: reduce\)\s*\{/);
-    expect(popoverReduced).toMatch(/@starting-style\s*\{[\s\S]*\.details-popover,\s*\.details-popover\[data-sheet\]\s*\{[^}]*opacity:\s*0;[^}]*translate:\s*none;[^}]*scale:\s*none;/);
 
     for (const [name, css, selector] of [
       ["thread-panels .chip", panels, ".chip"],
@@ -123,7 +107,8 @@ describe("Motion Wave 2", () => {
       ["panelTabs .ptab", tabs, ".ptab"],
       ["panelTabs .ptx", tabs, ".ptx"],
       ["panelTabs .padd.icon-btn", tabs, ".padd.icon-btn"],
-      ["panelStrip .ctx-slot", stripCss, ".ctx-slot"],
+      ["panelStrip .ctx-tab", stripCss, ".ctx-tab"],
+      ["panelStrip .ctx-tab-close", stripCss, ".ctx-tab-close"],
     ] as const) {
       const body = ruleBodies(css, selector).join("\n");
       expect(body, name).toMatch(/background-color var\(--m-fast\) var\(--m-io\)/);

@@ -1,16 +1,13 @@
 import { Brain, X } from "lucide-react";
-import { useEffect, useId, useState } from "react";
-import type { ApiFailure } from "../../api/client";
+import { useEffect, useState } from "react";
 import type { MemoryEntry } from "../../generated/MemoryEntry";
 import type { MemoryStatus } from "../../generated/MemoryStatus";
 import type { UpdateMemoryInput } from "../../generated/UpdateMemoryInput";
 import { relativeTime } from "../../lib/format";
 import { toFailure } from "../../lib/useAsync";
-import { routeHref } from "../../product/state/route";
-import { Empty, ErrorState, Loading } from "../../product/ui/states";
+import { useUi, type ContextTab } from "../../product/state/ui";
 import { Button, Field, IconButton, Pill, type PillTone } from "../../ui/controls";
 import { useEscapeClose } from "../../ui/useEscapeClose";
-import { listMemories } from "./api";
 
 export const statusLabel: Record<MemoryStatus, string> = {
   approved: "Approved",
@@ -34,6 +31,7 @@ export function MemoryDrawer({
   entry,
   projectName,
   readOnly,
+  inline,
   onClose,
   onUpdate,
   onApprove,
@@ -43,6 +41,7 @@ export function MemoryDrawer({
   entry: MemoryEntry;
   projectName?: string | null;
   readOnly?: boolean;
+  inline?: boolean;
   onClose(): void;
   onUpdate?(id: string, input: UpdateMemoryInput): Promise<void>;
   onApprove?(entry: MemoryEntry): Promise<void>;
@@ -64,7 +63,7 @@ export function MemoryDrawer({
     setError(null);
   }, [entry.id, entry.title, entry.lesson, entry.why]);
 
-  useEscapeClose(true, () => {
+  useEscapeClose(!inline, () => {
     if (!busy) onClose();
   }, () => null);
 
@@ -112,7 +111,7 @@ export function MemoryDrawer({
   const savedByText = entry.saved_by === "user" ? "You" : entry.saved_by;
 
   return (
-    <aside className="mem-drawer" aria-label={entry.title}>
+    <aside className="mem-drawer" data-inline={inline || undefined} aria-label={entry.title}>
       <header className="mem-drawer-head">
         <div className="mem-drawer-title-wrap">
           <h2 className="mem-drawer-title">{entry.title}</h2>
@@ -250,126 +249,26 @@ export function MemoryDrawer({
 }
 
 /**
- * Read-only drawer opened from a thread's top bar showing project-scoped remembered facts.
- * Fetches only when opened so thread views stay free of extra requests at rest.
+ * Thread top-bar toggle for the right panel's inline Memory tab.
  */
 export function ThreadMemoryButton({
-  projectId,
-  projectName,
+  projectId: _projectId,
+  projectName: _projectName,
 }: {
   projectId: string;
   projectName?: string | null;
 }) {
-  const [open, setOpen] = useState(false);
-  const [entries, setEntries] = useState<MemoryEntry[] | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<ApiFailure | null>(null);
-  const [selected, setSelected] = useState<MemoryEntry | null>(null);
-  const triggerId = useId();
-
-  const load = () => {
-    const abort = new AbortController();
-    setLoading(true);
-    setError(null);
-    listMemories({ scope: "project", project_id: projectId }, abort.signal).then(
-      (data) => {
-        setEntries(data.entries.filter((item) => item.status !== "pending"));
-        setLoading(false);
-      },
-      (failure) => {
-        if (abort.signal.aborted) return;
-        setError(toFailure(failure));
-        setLoading(false);
-      },
-    );
-    return () => abort.abort();
-  };
-
-  useEffect(() => {
-    if (!open) {
-      setSelected(null);
-      return;
-    }
-    return load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, projectId]);
-
-  useEscapeClose(open && !selected, () => setOpen(false), () => document.getElementById(triggerId));
-
+  const pressed = useUi((state) => state.panelOpen && (state.panelTab as string | null) === "memory");
   return (
-    <>
-      <Button
-        id={triggerId}
-        small
-        tone="quiet"
-        className="mem-thread-btn"
-        icon={<Brain size={15} aria-hidden />}
-        aria-pressed={open}
-        aria-haspopup="dialog"
-        onClick={() => setOpen((was) => !was)}
-      >
-        Memory
-      </Button>
-      {open ? (
-        <aside className="mem-thread-drawer" role="dialog" aria-label="Project memory">
-          {selected ? (
-            <MemoryDrawer
-              entry={selected}
-              projectName={projectName}
-              readOnly
-              onClose={() => setSelected(null)}
-            />
-          ) : (
-            <div className="mem-drawer">
-              <header className="mem-drawer-head">
-                <div className="mem-drawer-title-wrap">
-                  <h2 className="mem-drawer-title">Project memory</h2>
-                  {projectName ? <span className="mem-muted">{projectName}</span> : null}
-                </div>
-                <IconButton label="Close project memory" onClick={() => setOpen(false)}>
-                  <X size={16} aria-hidden />
-                </IconButton>
-              </header>
-              <div className="mem-drawer-body">
-                {loading && !entries ? (
-                  <Loading label="Loading project memory" rows={3} />
-                ) : error ? (
-                  <ErrorState title="Couldn't load memory" failure={error} onRetry={load} compact />
-                ) : !entries || entries.length === 0 ? (
-                  <Empty title="No project memories yet">
-                    <p className="mem-muted">
-                      Remembered facts for this project show here for reference during this thread.
-                    </p>
-                  </Empty>
-                ) : (
-                  <ul className="mem-list" aria-label="Project memories">
-                    {entries.map((item) => (
-                      <li key={item.id}>
-                        <button
-                          type="button"
-                          className="mem-row"
-                          onClick={() => setSelected(item)}
-                        >
-                          <div className="mem-row-top">
-                            <span className="mem-row-title">{item.title}</span>
-                            <Pill tone={statusTone[item.status]}>{statusLabel[item.status]}</Pill>
-                          </div>
-                          <p className="mem-row-lesson">{item.lesson}</p>
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-              <footer className="mem-drawer-foot">
-                <a className="btn btn-secondary btn-small" href={routeHref({ name: "memory" })}>
-                  Manage memory
-                </a>
-              </footer>
-            </div>
-          )}
-        </aside>
-      ) : null}
-    </>
+    <Button
+      small
+      tone="quiet"
+      className="mem-thread-btn"
+      icon={<Brain size={15} aria-hidden />}
+      aria-pressed={pressed}
+      onClick={() => useUi.getState().togglePanel("memory" as ContextTab)}
+    >
+      Memory
+    </Button>
   );
 }
