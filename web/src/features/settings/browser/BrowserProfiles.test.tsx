@@ -43,7 +43,6 @@ describe("Settings › Browser", () => {
     seed([]);
     render(<BrowserProfilesSection />);
     expect(await screen.findByText("No profiles yet")).toBeVisible();
-    expect(screen.getByText("Create one to keep sign-ins across tabs.")).toBeVisible();
     expect(screen.queryByRole("table")).toBeNull();
     expect(screen.getByRole("button", { name: "New profile" })).toBeVisible();
   });

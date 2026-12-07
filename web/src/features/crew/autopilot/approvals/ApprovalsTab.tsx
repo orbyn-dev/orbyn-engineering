@@ -227,7 +227,7 @@ export function ApprovalsTab() {
       {held.failure ? <ErrorState title="Can't read held commands" failure={held.failure} onRetry={() => void held.reload()} /> : null}
       {rows.length === 0 ? (
         <Empty title="No requests yet">
-          <p>When an agent asks to run a command, install something or reach the network, the request appears here with how it was decided, and who decided each part.</p>
+          <p>Approval requests and decisions appear here.</p>
         </Empty>
       ) : (
         <div className="ap-split">

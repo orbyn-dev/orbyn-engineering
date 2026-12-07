@@ -165,7 +165,6 @@ export function BrowserProfilesSection() {
       {read.status === "ready" && profiles.length === 0 && !adding ? (
         <div className="set-empty">
           <b>No profiles yet</b>
-          <span className="t3">Create one to keep sign-ins across tabs.</span>
           <Button icon={<Plus size={13} aria-hidden />} onClick={() => setAdding(true)}>New profile</Button>
         </div>
       ) : null}

@@ -52,7 +52,7 @@ describe("the approval log", () => {
   it("says what it will hold before any agent asks for anything", async () => {
     await open("crew-empty");
     expect(await screen.findByText("No requests yet")).toBeVisible();
-    expect(screen.getByText(/When an agent asks to run a command, install something or reach the network/)).toBeVisible();
+    expect(screen.getByText("Approval requests and decisions appear here.")).toBeVisible();
     expect(screen.queryByRole("table")).toBeNull();
   });
 
