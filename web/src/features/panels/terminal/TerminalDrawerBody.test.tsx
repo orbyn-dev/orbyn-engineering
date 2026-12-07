@@ -246,6 +246,35 @@ describe("terminal drawer", () => {
     expect(screen.queryByRole("textbox", { name: "Search the terminal" })).not.toBeInTheDocument();
     stop();
   });
+
+  it("hides the redundant Terminal tab when embedded with a single session and restores tabs once a second terminal opens", async () => {
+    serve([]);
+    const user = userEvent.setup();
+    render(<TerminalDrawerBody threadId="th" embedded onClose={() => undefined} />);
+    await waitFor(() => expect(terminalReads()).not.toHaveLength(0));
+    await screen.findByRole("button", { name: "Run a script" });
+    expect(screen.getByRole("toolbar", { name: "Terminal actions" })).toHaveAttribute("data-single", "true");
+    expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: "Terminal" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "New terminal" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Watch only" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Open engine console" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Split pane" })).toBeVisible();
+    const menuButton = screen.getByRole("button", { name: "Terminal menu" });
+    expect(menuButton).toBeVisible();
+    await user.click(menuButton);
+    const menu = await screen.findByRole("menu", { name: "Terminal tab" });
+    expect(within(menu).getByRole("menuitem", { name: "Split down" })).toBeInTheDocument();
+    expect(within(menu).getByRole("menuitem", { name: "Clear all blocks…" })).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+
+    await user.click(screen.getByRole("button", { name: "New terminal" }));
+    const tablist = await screen.findByRole("tablist", { name: "Terminals" });
+    expect(tablist).not.toHaveAttribute("data-single");
+    expect(screen.queryByRole("button", { name: "Terminal menu" })).not.toBeInTheDocument();
+    expect(within(tablist).getByRole("tab", { name: "Terminal" })).toBeInTheDocument();
+    expect(within(tablist).getByRole("tab", { name: "zsh 1" })).toBeInTheDocument();
+  });
 });
 
 describe("terminal focus, search keys and the hidden main shell", () => {
@@ -262,6 +291,16 @@ describe("terminal focus, search keys and the hidden main shell", () => {
     await user.click(await screen.findByRole("button", { name: "Close build" }));
     await waitFor(() => expect(screen.queryByRole("tab", { name: "build" })).not.toBeInTheDocument());
     expect(screen.getByRole("tab", { name: "lint" })).toHaveFocus();
+  });
+
+  it("moves focus to New terminal when the last extra tab is closed while embedded", async () => {
+    serveLive([idle("t2", "build")]);
+    const user = userEvent.setup();
+    render(<TerminalDrawerBody threadId="th" embedded onClose={() => undefined} />);
+    await user.click(await screen.findByRole("button", { name: "Close build" }));
+    await waitFor(() => expect(screen.queryByRole("tab", { name: "build" })).not.toBeInTheDocument());
+    expect(screen.getByRole("toolbar", { name: "Terminal actions" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "New terminal" })).toHaveFocus();
   });
 
   it("moves focus to the neighbouring tab after End is confirmed", async () => {

@@ -391,6 +391,11 @@
     max-width: 90%;
   }
 }
+@media (max-width: 420px) {
+  .thread-main > .topbar .topbar-project {
+    display: none;
+  }
+}
 .code-lang {
   color: var(--color-muted);
   font-size: var(--text-meta);
