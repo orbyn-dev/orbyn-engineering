@@ -3,7 +3,7 @@ import { useRef, useState, type ReactNode } from "react";
 import { listProviders, queryPreferences, updatePreferences } from "../api";
 import type { ProviderEntry } from "../../../generated/ProviderEntry";
 import type { ProviderList } from "../../../generated/ProviderList";
-import { GROUPS, LABEL_TEXT, type PlaceKey } from "./providerLabels";
+import { GROUPS, LABEL_TEXT, type PlaceKey, type VisibleProviderLabel } from "./providerLabels";
 import type { EngineStatus } from "../../../api/types";
 import type { PreferenceEdit } from "../../../generated/PreferenceEdit";
 import { toFailure, useAsync } from "../../../lib/useAsync";
@@ -78,7 +78,10 @@ const subtitle = (engine: EngineStatus, note?: string | null) => {
 /** The labels the service gives a provider: what Orbyn has not seen or cannot control. */
 function Labels({ entry, showsCantStart = false }: { entry: ProviderEntry | undefined; showsCantStart?: boolean }) {
   // Signed out, Start failed and Can’t start are the Status cell's words where it draws them, so they are not repeated as chips.
-  return <>{entry?.labels.filter((label) => label !== "signed_out" && label !== "start_failed" && !(showsCantStart && label === "cant_start")).map((label) => <span key={label} className={label === "planned" ? "set-pill planned" : "set-pill dot"}>{LABEL_TEXT[label]}</span>)}</>;
+  // Unbuilt "planned" chips are omitted in shipping UI.
+  return <>{entry?.labels
+    .filter((label): label is VisibleProviderLabel => label !== "planned" && label !== "signed_out" && label !== "start_failed" && !(showsCantStart && label === "cant_start"))
+    .map((label) => <span key={label} className="set-pill dot">{LABEL_TEXT[label]}</span>)}</>;
 }
 
 /** The grouped list, read again whenever the engines change. `null` until the service answers or when it cannot. */
@@ -173,11 +176,15 @@ export function ProviderTable({ engines, store, onOpen, onEdit, catalog = null }
     for (const engine of engines) {
       const entry = catalog.providers.find((candidate) => candidate.id === engine.id && candidate.registered)
         ?? { id: engine.id, name: engine.name, group: engine.installed ? "in_use" : "not_found", labels: engine.installed ? [] : ["not_found"], registered: true, openable: true } satisfies ProviderEntry;
+      if (entry.group === "planned") continue;
       const startable = entry.group === "in_use" || entry.group === "found" || entry.group === "more";
       const place: PlaceKey = startable ? (!row?.mixed && inUse.off.includes(engine.id) ? (entry.group === "more" ? "more" : "found") : "in_use") : entry.group;
       rows.push(...(claudePathRows(engine, entry, engineRow) ?? [engineRow(engine, entry)]).map((node) => ({ place, node })));
     }
-    for (const entry of catalog.providers.filter((candidate) => !candidate.registered)) rows.push({ place: entry.group === "in_use" ? "found" : entry.group, node: plainRow(entry) });
+    for (const entry of catalog.providers) {
+      if (entry.registered || entry.group === "planned" || entry.labels.includes("planned")) continue;
+      rows.push({ place: entry.group === "in_use" ? "found" : entry.group, node: plainRow(entry) });
+    }
     return rows;
   })();
   return (

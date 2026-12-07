@@ -74,6 +74,11 @@
   padding-block: 8px;
 }
 
+.conn-tbl .conn-row > :last-child {
+  justify-self: end;
+  text-align: right;
+}
+
 .conn-row-meta {
   display: flex;
   flex-direction: column;
@@ -108,6 +113,10 @@
     grid-template-columns: minmax(0, 1fr);
     align-items: start;
     gap: 6px;
+  }
+  .conn-tbl .conn-row > :last-child {
+    justify-self: start;
+    text-align: left;
   }
 }
 

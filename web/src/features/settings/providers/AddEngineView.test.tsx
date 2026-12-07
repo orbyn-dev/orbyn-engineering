@@ -147,13 +147,10 @@ describe("engine-new-list: Settings › Providers › Add engine", () => {
     const glmRow = rowOf("GLM");
     expect(within(glmRow).getByText("Not found", { selector: ".set-pill" })).toBeVisible();
 
-    const piRow = rowOf("Pi");
-    expect(within(piRow).getByText("Planned", { selector: ".set-pill" })).toBeVisible();
-    expect(within(piRow).queryByRole("button")).toBeNull();
-
-    const museRow = rowOf("Muse Code");
-    expect(within(museRow).getByText("Planned", { selector: ".set-pill" })).toBeVisible();
-    expect(within(museRow).queryByRole("button")).toBeNull();
+    expect(within(table).queryByRole("rowgroup", { name: "Not built yet" })).toBeNull();
+    expect(within(table).queryByText("Pi", { selector: ".name" })).toBeNull();
+    expect(within(table).queryByText("Muse Code", { selector: ".name" })).toBeNull();
+    expect(within(table).queryByText("Planned")).toBeNull();
 
     expect(screen.queryByRole("dialog")).toBeNull();
   });
@@ -197,8 +194,10 @@ describe("engine-new-list: Settings › Providers › Add engine", () => {
 
     await user.click(await screen.findByRole("button", { name: "Add engine" }));
     expect(await screen.findByRole("heading", { name: "Add engine" })).toBeVisible();
-    expect(await screen.findByRole("rowgroup", { name: "Not built yet" })).toBeVisible();
-    expect(screen.getByText("Pi", { selector: ".name" })).toBeVisible();
+    expect(await screen.findByRole("rowgroup", { name: "Detected engines" })).toBeVisible();
+    expect(screen.queryByRole("rowgroup", { name: "Not built yet" })).toBeNull();
+    expect(screen.queryByText("Pi", { selector: ".name" })).toBeNull();
+    expect(screen.queryByText("Planned")).toBeNull();
 
     await user.click(screen.getByRole("button", { name: "Providers" }));
     expect(await screen.findByRole("table", { name: "Providers" })).toBeVisible();
@@ -225,7 +224,7 @@ describe("engine-new-list: Settings › Providers › Add engine", () => {
     expect(await screen.findByText("No engine matches “zzz-no-match”")).toBeVisible();
   });
 
-  it("does not duplicate unregistered planned entries that carry a planned label outside group planned", async () => {
+  it("omits unregistered planned entries even when they carry a planned label outside group planned", async () => {
     useWorkspace.setState({ engines: { data: [makeEngine({})], error: null, loading: false } });
     stubRegistry([]);
     const catalog: ProviderList = {
@@ -244,7 +243,8 @@ describe("engine-new-list: Settings › Providers › Add engine", () => {
 
     render(<AddEngineView onBack={() => undefined} onOpen={() => undefined} catalogOverride={catalog} />);
     const table = await screen.findByRole("table", { name: "Add engine" });
-    expect(within(table).getAllByText("Future Engine", { selector: ".name" })).toHaveLength(1);
-    expect(within(table).getByText("Planned", { selector: ".set-pill" })).toBeVisible();
+    expect(within(table).queryByText("Future Engine", { selector: ".name" })).toBeNull();
+    expect(within(table).queryByRole("rowgroup", { name: "Not built yet" })).toBeNull();
+    expect(within(table).queryByText("Planned")).toBeNull();
   });
 });

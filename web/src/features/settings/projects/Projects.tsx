@@ -416,7 +416,7 @@ function ProjectSelection() {
         </ProjectName>
         {members[0] ? <RepositoriesSection projectId={members[0].project_id} projectName={group.label} disabled={blocked} /> : null}
         <fieldset className="preference-control" disabled={blocked}>
-          <PreferenceGroups groups={[{ title: "", rows: [{ key: "default_project_scripts", title: "Actions", inheritance: true,
+          <PreferenceGroups groups={[{ title: "", rows: [{ key: "default_project_scripts", title: "Actions", stacked: true, inheritance: true,
             render: (value, _save, control) => <ProjectActions value={value} control={control} /> }] }]} />
         </fieldset>
         <ProjectModelDefaults query={scope.query} disabled={blocked} />

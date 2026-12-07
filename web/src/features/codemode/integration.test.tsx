@@ -29,15 +29,16 @@ describe("Settings › Providers › an engine", () => {
     if (models >= 0) expect(code).toBeLessThan(models);
   });
 
-  it("keeps the Planned pill and a frozen switch when the service does not offer Code Mode (every route 404)", async () => {
+  it("draws no Code Mode group and no error when the service does not offer Code Mode (every route 404)", async () => {
     mock.codeMode.setOffered(false);
     render(<ProviderDetail engine={engine()} store={store as never} onBack={() => undefined} onEdit={() => undefined} />);
-    const toggle = await screen.findByRole("switch", { name: "Use Code Mode" });
+    await screen.findByRole("button", { name: "Add custom model" });
     // Real wait: asserts that nothing more happens after a pause; there is no event to wait for.
     await new Promise((resolve) => setTimeout(resolve, 20));
     const heads = [...document.querySelectorAll(".set-grp")].map((node) => node.textContent ?? "");
-    expect(heads.find((text) => text.startsWith("Code Mode"))).toContain("Planned");
-    expect(toggle).toBeDisabled();
+    expect(heads.some((text) => text.startsWith("Code Mode"))).toBe(false);
+    expect(screen.queryByRole("switch", { name: "Use Code Mode" })).toBeNull();
+    expect(screen.queryByText("Planned")).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
   });
 

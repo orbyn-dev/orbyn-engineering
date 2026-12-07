@@ -13,7 +13,7 @@ export function WritingStyleControl({ value, save, mixed = false }: { value: unk
   const [style, setStyle] = useState<WritingStyle>({ mode: stored.mode ?? "repo_conventions",
     custom_instructions: stored.custom_instructions ?? "", follow_templates: stored.follow_templates ?? true });
   const change = (next: WritingStyle) => { setStyle(next); save(next); };
-  return <div>
+  return <div className="sc-writing">
     <select aria-label="Source control writing style" value={mixed ? "mixed" : style.mode} onChange={(event) => change({ ...style, mode: event.target.value as WritingStyle["mode"] })}>
       {mixed ? <option value="mixed" disabled>Mixed</option> : null}
       <option value="repo_conventions">Repository conventions</option>

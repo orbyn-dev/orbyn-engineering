@@ -24,7 +24,7 @@ async function report(engines: EngineStatus[]) {
 
 /** Opens a provider's page once the list has settled into its groups (the rows are replaced when the catalogue arrives). */
 async function openProvider(name: string) {
-  await screen.findByText("Not built yet");
+  await screen.findByRole("rowgroup", { name: "In use" });
   await userEvent.click(await screen.findByRole("button", { name }));
 }
 

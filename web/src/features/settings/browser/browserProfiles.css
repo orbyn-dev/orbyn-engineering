@@ -1,4 +1,5 @@
-.bp-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+.bp-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 16px 0 6px; }
+.bp-head .set-grp { padding: 0; }
 .bp-table { container-type: inline-size; }
 .bp-table .bp-row { grid-template-columns: minmax(0, 1fr) 130px auto; }
 .bp-name { min-width: 0; display: flex; flex-direction: column; gap: 4px; overflow-wrap: anywhere; }

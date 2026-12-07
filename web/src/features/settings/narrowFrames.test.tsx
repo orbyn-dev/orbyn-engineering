@@ -160,7 +160,7 @@ describe("textgen-project-own-narrow", () => {
 });
 
 describe("update-tracks-narrow", () => {
-  it.each([320, 520, 640])("keeps Stable current and Nightly planned at %i px", async (width) => {
+  it.each([320, 520, 640])("keeps Stable current and Nightly disabled without Planned pill at %i px", async (width) => {
     setViewportWidth(width);
     const { container } = render(<SettingsPage section="maintenance" onClose={() => undefined} />);
 
@@ -176,7 +176,7 @@ describe("update-tracks-narrow", () => {
     const nightly = within(tracks).getByRole("radio", { name: /Nightly/ });
     expect(nightly).not.toBeChecked();
     expect(nightly).toHaveAttribute("aria-disabled", "true");
-    expect(within(nightly).getByText("Planned")).toBeVisible();
+    expect(within(nightly).queryByText("Planned")).toBeNull();
     expect(within(nightly).getByText("A build every night. Newer, and sometimes broken.")).toBeVisible();
     expectNoInlineWidthPast(container, width);
   });
@@ -404,7 +404,7 @@ describe("enginehost-keychain-list-narrow", () => {
 });
 
 describe("engine-new-list-narrow", () => {
-  it.each([560, 320])("renders Detected engines, ACP registry, and Not built yet cleanly without overflow at %i px", async (width) => {
+  it.each([560, 320])("renders Detected engines and ACP registry cleanly without Not built yet or overflow at %i px", async (width) => {
     const user = userEvent.setup();
     setViewportWidth(width);
     await useWorkspace.getState().refreshEngines();
@@ -417,7 +417,7 @@ describe("engine-new-list-narrow", () => {
     expect(table).toHaveClass("set-tbl", "eh-table");
     const detected = await within(table).findByRole("rowgroup", { name: "Detected engines" });
     const registry = await within(table).findByRole("rowgroup", { name: "ACP registry" });
-    const planned = await within(table).findByRole("rowgroup", { name: "Not built yet" });
+    expect(within(table).queryByRole("rowgroup", { name: "Not built yet" })).toBeNull();
 
     const claudeRow = within(detected).getByText("Claude Code", { selector: ".name" }).closest("[role=row]") as HTMLElement;
     expect(within(claudeRow).getByText("Found", { selector: ".set-pill" })).toBeVisible();
@@ -433,10 +433,9 @@ describe("engine-new-list-narrow", () => {
     expect(within(legacyRow).getByText("Can’t be installed here")).toBeVisible();
 
     for (const name of ["Pi", "Muse Code"]) {
-      const row = within(planned).getByText(name, { selector: ".name" }).closest("[role=row]") as HTMLElement;
-      expect(within(row).getByText("Planned", { selector: ".set-pill" })).toBeVisible();
-      expect(within(row).queryByRole("button")).toBeNull();
+      expect(within(table).queryByText(name, { selector: ".name" })).toBeNull();
     }
+    expect(within(table).queryByText("Planned")).toBeNull();
 
     for (const row of within(table).getAllByRole("row")) {
       expect(row.style.gridTemplateColumns).toBe("");

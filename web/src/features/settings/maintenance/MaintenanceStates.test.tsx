@@ -268,7 +268,7 @@ it("says recent requests couldn’t be read, and Try again reads them", async ()
   expect(wire().filter((call) => call.path === "/api/diagnostics/trace")).toHaveLength(2);
 });
 
-it("shows Stable as the only live update track, with Nightly dimmed and Planned", async () => {
+it("shows Stable as the only live update track, with Nightly dimmed and disabled without Planned pill", async () => {
   await setApp({}, { checked_at: hour(0) });
   render(<MaintenanceSection />);
   const tracks = await screen.findByRole("radiogroup", { name: "Update track" });
@@ -277,7 +277,7 @@ it("shows Stable as the only live update track, with Nightly dimmed and Planned"
   const nightly = within(tracks).getByRole("radio", { name: /Nightly/ });
   expect(nightly).not.toBeChecked();
   expect(nightly).toHaveAttribute("aria-disabled", "true");
-  expect(within(nightly).getByText("Planned")).toBeVisible();
+  expect(within(nightly).queryByText("Planned")).toBeNull();
   expect(screen.getByText("0.42.1 · up to date")).toBeVisible();
 });
 
@@ -464,7 +464,7 @@ const trackWords = async () => {
   expect(within(tracks).getByText("Tested releases. Recommended.")).toBeVisible();
   expect(within(tracks).getByText("Current")).toBeVisible();
   expect(within(tracks).getByText("A build every night. Newer, and sometimes broken.")).toBeVisible();
-  expect(within(within(tracks).getByRole("radio", { name: /Nightly/ })).getByText("Planned")).toBeVisible();
+  expect(within(within(tracks).getByRole("radio", { name: /Nightly/ })).queryByText("Planned")).toBeNull();
 };
 
 it("s-x-maint-updates: App updates reads Version with Check for updates, then the Update track and Background checks, in that order", async () => {

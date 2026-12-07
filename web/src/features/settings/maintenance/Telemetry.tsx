@@ -144,7 +144,7 @@ function TelemetryForm({ query, disabled }: { query: ProjectScopesQuery; disable
     })}
     <div className="setting-line">
       <p className="setting-line-desc" role="status">{message}</p>
-      <div className="form-actions">
+      <div className="form-actions telemetry-actions">
       <Button small type="button" disabled={busy || changed.length === 0} onClick={() => { setDraft({}); setMessage(null); }}>Discard</Button>
       <Button small type="submit" disabled={busy || changed.length === 0}>{saving ? "Saving…" : "Save"}</Button>
       </div>

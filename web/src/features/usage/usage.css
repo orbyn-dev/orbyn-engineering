@@ -4,12 +4,21 @@
   flex-direction: column;
   min-height: 100%;
 }
+.usage-page > .topbar {
+  padding-inline: max(28px, calc((100% - 1024px) / 2));
+}
+.shell:has(> .titlebar[data-nav="hidden"][data-bar="float"]) .usage-page > .topbar {
+  padding-left: max(28px, var(--bar-lead, 0px), calc((100% - 1024px) / 2));
+}
+.shell:has(> .titlebar[data-bar="float"]) .usage-page > .topbar {
+  padding-right: max(28px, calc(var(--bar-end-w, 0px) + 26px), calc((100% - 1024px) / 2));
+}
 .usage-filters {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
-  padding: 4px 28px 10px;
+  padding: 4px max(28px, calc((100% - 1024px) / 2)) 10px;
 }
 .usage-page .segment button {
   font-size: var(--text-meta);
@@ -44,7 +53,12 @@
   display: flex;
   flex-direction: column;
   gap: 24px;
-  padding: 6px 28px 24px;
+  padding: 6px max(28px, calc((100% - 1024px) / 2)) 24px;
+}
+.usage-scroll > .error-state,
+.usage-history > .error-state,
+.usage-scroll > .limits-failure {
+  margin-inline: max(28px, calc((100% - 1024px) / 2));
 }
 /* Limits: the first group label sits 16px below the tab divider and later ones keep the same space (the usage-limits frame); see .limit-group h2. */
 .usage-note {
@@ -52,7 +66,7 @@
   font-size: var(--text-body);
 }
 .usage-scan {
-  padding: 4px 28px 12px;
+  padding: 4px max(28px, calc((100% - 1024px) / 2)) 12px;
   color: var(--color-muted);
   font-size: var(--text-meta);
 }
@@ -76,7 +90,7 @@
   justify-content: space-between;
 }
 .usage-refresh-status {
-  padding: 4px 28px 0;
+  padding: 4px max(28px, calc((100% - 1024px) / 2)) 0;
   color: var(--color-muted);
   font-size: var(--text-meta);
 }
@@ -150,7 +164,7 @@
 .usage-tabs {
   display: flex;
   gap: 2px;
-  padding: 0 28px 8px;
+  padding: 0 max(28px, calc((100% - 1024px) / 2)) 8px;
   border-bottom: 1px solid var(--color-divider);
 }
 .usage-tabs button {
@@ -478,20 +492,41 @@
     display: none;
   }
 }
+@media (max-width: 480px) {
+  .limit-win {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 6px 12px;
+  }
+  .limit-win .limit-used {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+  .limit-win .limit-end {
+    justify-self: end;
+    flex-wrap: wrap;
+  }
+  .limit-win-plain {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+}
 @media (max-width: 899px) {
   .usage-cols {
     grid-template-columns: minmax(0, 1fr);
   }
 }
 @media (max-width: 599px) {
+  .usage-page > .topbar,
   .usage-tabs,
   .usage-filters,
-  .usage-body {
-    padding-inline: 16px;
-  }
+  .usage-body,
   .usage-scan,
   .usage-refresh-status {
     padding-inline: 16px;
+  }
+  .usage-scroll > .error-state,
+  .usage-history > .error-state,
+  .usage-scroll > .limits-failure {
+    margin-inline: 16px;
   }
 }
 .usage-bar {
