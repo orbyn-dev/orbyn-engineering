@@ -176,6 +176,7 @@ mod tests;
 #[cfg(test)]
 mod thread_lifecycle_tests;
 mod threads;
+mod usage_snapshots;
 
 pub use billed_events::{AccountRead, BilledEvent, BilledTotal, Recorded, parse_billed_events};
 pub use changes::{KeptChange, Snapshot};
@@ -255,10 +256,11 @@ use crate::util::{new_id, now};
 pub use approvals::{NewApproval, RememberRule};
 pub use hub::EventHub;
 pub use queue::{PullGuideWrite, WatchRow, WatchUpdate};
-pub use runs::{Admission, CumulativeTokens, Recovery};
+pub use runs::{Admission, CumulativeTokens, Recovery, RunUsageTotal};
 pub(crate) use setup::{NewSetup, SetupState};
 use threads::thread_family_ids;
 pub use threads::{LifecycleRules, LimitStop, TickReport, default_settings};
+pub use usage_snapshots::StoredPeerUsageSnapshot;
 
 const ACTIVE_STATES: &str = "('admitted', 'starting', 'running', 'awaiting_approval')";
 

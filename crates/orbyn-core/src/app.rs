@@ -410,6 +410,7 @@ impl Core {
             config.data_dir.join("keybindings.json"),
             keybinding_writer.clone(),
         ));
+        account.set_host_id(usage.host_id());
         let core = Self {
             config,
             timings,
@@ -956,6 +957,19 @@ impl Core {
             return Err(CoreError::FolderUntrusted);
         }
         crate::source_control::jj::status(&root).await.map(Some)
+    }
+
+    /// Publishes this machine's usage snapshot and refreshes peer snapshots when usage sync is active.
+    pub async fn sync_usage_now(&self) -> Result<usize> {
+        let settings = self.store.settings()?;
+        if !self.account.is_usage_sync_active() {
+            return Ok(0);
+        }
+        let snapshot = self
+            .usage
+            .local_snapshot(Some(&self.store), &settings)
+            .await?;
+        self.account.sync_usage_snapshot(&snapshot).await
     }
 
     /// Stops every engine, terminal and browser this process owns.

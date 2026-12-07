@@ -664,3 +664,165 @@ async fn claude_stays_on_the_gate_in_every_mode() {
         "permission allow"
     );
 }
+
+#[tokio::test]
+async fn usage_route_supports_device_filter_and_peer_snapshots() {
+    let dir = TempDir::new();
+    let claude = dir.path().join("claude-home");
+    let codex = dir.path().join("codex-home");
+    let pi = dir.path().join("pi-home");
+    let xdg_data = dir.path().join("xdg-data");
+    let home = dir.path().join("home");
+    write(
+        claude.join("projects/p/s.jsonl"),
+        r#"{"timestamp":"2026-12-05T01:00:00Z","message":{"id":"m-local","model":"opus","usage":{"input_tokens":10,"output_tokens":2}}}"#,
+    );
+    let options = Options {
+        env: vec![
+            (
+                "CLAUDE_CONFIG_DIR".into(),
+                claude.to_string_lossy().into_owned(),
+            ),
+            ("CODEX_HOME".into(), codex.to_string_lossy().into_owned()),
+            (
+                "PI_CODING_AGENT_DIR".into(),
+                pi.to_string_lossy().into_owned(),
+            ),
+            (
+                "XDG_DATA_HOME".into(),
+                xdg_data.to_string_lossy().into_owned(),
+            ),
+            ("HOME".into(), home.to_string_lossy().into_owned()),
+        ],
+        ..Options::default()
+    };
+    let (service, _) = setup(&dir, options, "codex").await;
+
+    let res = service.get("/api/usage").send().await.unwrap();
+    assert_eq!(res.status(), 200);
+    let report: Value = res.json().await.unwrap();
+    assert_eq!(report["selected_device"], "all", "{report}");
+    let host_id = report["host_id"].as_str().unwrap().to_owned();
+    let self_device_id = orbyn_core::account::usage_record::sanitize_device_id(&host_id);
+    let devices = report["devices"].as_array().unwrap();
+    assert!(!devices.is_empty(), "{report}");
+    let self_entry = devices.iter().find(|row| row["is_self"] == true).unwrap();
+    assert_eq!(self_entry["device_id"], self_device_id);
+
+    let local_res = service.get("/api/usage?device=local").send().await.unwrap();
+    assert_eq!(local_res.status(), 200);
+    let local_report: Value = local_res.json().await.unwrap();
+    assert_eq!(local_report["selected_device"], self_device_id);
+
+    let missing_res = service
+        .get("/api/usage?device=nonexistent-pc")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(missing_res.status(), 404);
+
+    let peer_id = "peer-workstation";
+    let peer_snapshot = orbyn_core::account::usage_record::UsageDeviceSnapshot {
+        device_id: peer_id.into(),
+        device_name: "Peer Workstation".into(),
+        os: "linux".into(),
+        scanned_at: "2026-12-06T12:00:00Z".into(),
+        engines: vec![
+            orbyn_core::account::usage_record::SyncedEngineUsage {
+                engine: "kiro".into(),
+                status: "scanned".into(),
+                entries: vec![orbyn_core::account::usage_record::SyncedUsageEntry {
+                    day: "2026-12-05".into(),
+                    model: "kiro-sonnet".into(),
+                    tier: "standard".into(),
+                    input: 120,
+                    output: 30,
+                    cache_read: 15,
+                    cache_write: 5,
+                    estimated_cost: None,
+                }],
+            },
+            orbyn_core::account::usage_record::SyncedEngineUsage {
+                engine: "grok".into(),
+                status: "scanned".into(),
+                entries: vec![orbyn_core::account::usage_record::SyncedUsageEntry {
+                    day: "2026-12-05".into(),
+                    model: "grok-4".into(),
+                    tier: "standard".into(),
+                    input: 200,
+                    output: 50,
+                    cache_read: 0,
+                    cache_write: 0,
+                    estimated_cost: None,
+                }],
+            },
+        ],
+    };
+    let store =
+        orbyn_core::store::Store::open(&dir.path().join("data/orbyn.sqlite3"), "fixture").unwrap();
+    store
+        .upsert_peer_usage_snapshot(
+            &peer_snapshot.device_id,
+            &peer_snapshot.device_name,
+            &peer_snapshot.os,
+            &peer_snapshot.scanned_at,
+            &serde_json::to_string(&peer_snapshot).unwrap(),
+        )
+        .unwrap();
+    drop(store);
+
+    let refresh_res = service
+        .post("/api/usage/refresh?device=all")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(refresh_res.status(), 200);
+    let all_report: Value = refresh_res.json().await.unwrap();
+    assert_eq!(all_report["selected_device"], "all", "{all_report}");
+    assert_eq!(all_report["devices"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        engine_of(&all_report, "claude")["models"][0]["input_tokens"],
+        10
+    );
+    let kiro_all = engine_of(&all_report, "kiro");
+    assert_eq!(kiro_all["status"], "scanned");
+    assert_eq!(kiro_all["models"][0]["model"], "kiro-sonnet");
+    assert_eq!(kiro_all["models"][0]["input_tokens"], 120);
+    assert_eq!(kiro_all["models"][0]["output_tokens"], 30);
+    assert_eq!(kiro_all["models"][0]["cache_read_tokens"], 15);
+    assert_eq!(kiro_all["models"][0]["cache_write_tokens"], 5);
+    let grok_all = engine_of(&all_report, "grok");
+    assert_eq!(grok_all["status"], "scanned");
+    assert_eq!(grok_all["models"][0]["model"], "grok-4");
+    assert_eq!(grok_all["models"][0]["input_tokens"], 200);
+    assert_eq!(grok_all["models"][0]["output_tokens"], 50);
+
+    let peer_res = service
+        .get(&format!("/api/usage?device={peer_id}"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(peer_res.status(), 200);
+    let peer_report: Value = peer_res.json().await.unwrap();
+    assert_eq!(peer_report["selected_device"], peer_id);
+    assert_eq!(peer_report["devices"].as_array().unwrap().len(), 2);
+    let peer_engines: Vec<&str> = peer_report["engines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|row| row["engine"].as_str())
+        .collect();
+    assert_eq!(peer_engines.len(), 2, "{peer_report}");
+    assert!(peer_engines.contains(&"kiro"), "{peer_report}");
+    assert!(peer_engines.contains(&"grok"), "{peer_report}");
+    assert_eq!(
+        engine_of(&peer_report, "kiro")["models"][0]["input_tokens"],
+        120
+    );
+    assert_eq!(
+        engine_of(&peer_report, "grok")["models"][0]["input_tokens"],
+        200
+    );
+
+    service.stop().await;
+}
