@@ -754,6 +754,7 @@ input[type="checkbox"][role="switch"][aria-readonly="true"] {
 }
 .collapsible-panel {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: 1fr;
   transition:
     grid-template-rows var(--m-base) var(--m-out),
@@ -764,6 +765,7 @@ input[type="checkbox"][role="switch"][aria-readonly="true"] {
   opacity: 0;
 }
 .collapsible-panel > .collapsible-panel-inner {
+  min-width: 0;
   min-height: 0;
   overflow: clip;
 }

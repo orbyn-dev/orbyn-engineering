@@ -57,6 +57,7 @@ export function Collapsible({
     if (open) {
       element.hidden = false;
       element.setAttribute("data-collapsed", "");
+      void getComputedStyle(element).gridTemplateRows;
       frame.current = requestAnimationFrame(() => {
         frame.current = undefined;
         element.removeAttribute("data-collapsed");
