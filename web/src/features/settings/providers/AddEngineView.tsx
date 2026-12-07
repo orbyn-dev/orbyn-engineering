@@ -1,8 +1,6 @@
 import { Check, CloudOff, RefreshCw, Search } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import type { AcpRegistryEntry, EngineStatus } from "../../../api/types";
-import type { ProviderEntry } from "../../../generated/ProviderEntry";
-import type { ProviderList } from "../../../generated/ProviderList";
+import type { AcpRegistryEntry, EngineStatus, ProviderEntry, ProviderList } from "../../../api/types";
 import { toFailure, useAsync } from "../../../lib/useAsync";
 import { useConnection } from "../../../product/state/connection";
 import { useWorkspace } from "../../../product/state/workspace";
@@ -12,6 +10,7 @@ import { addRegistryEntry, api, listRegistry } from "../api";
 import { SettingsBanner } from "../rows/SettingsBanner";
 import "../engineHost/engineHost.css";
 import "./providersUnified.css";
+import { InstallProviderButton, MissingProviderRow } from "./AddEngineRows";
 import { hasProviderDetail, SUPPORTED_PROVIDER_FAMILIES } from "./providerDetailFamily";
 import { LABEL_TEXT, type VisibleProviderLabel } from "./providerLabels";
 import { useProviderList } from "./ProviderTable";
@@ -62,7 +61,7 @@ function detectedState(engine: EngineStatus, entry?: ProviderEntry): {
       note: engine.start_issue?.message ?? entry?.note ?? null,
     };
   }
-  if (!engine.installed || entry?.labels.includes("not_found")) {
+  if (!engine.installed) {
     return {
       pill: { tone: "dot", label: "Not found" },
       error: null,
@@ -116,6 +115,7 @@ export function AddProviderView({
   }, []);
 
   const offline = useConnection((state) => state.offline);
+  const remote = useConnection((state) => state.remote);
   const enginesData = useWorkspace((state) => state.engines.data) ?? [];
   const refreshEngines = useWorkspace((state) => state.refreshEngines);
   const baseEngines = enginesData.filter((engine) => !engine.instance_of);
@@ -190,18 +190,18 @@ export function AddProviderView({
     }
   };
 
-  const install = async (entry: AcpRegistryEntry) => {
-    if (installingRef.current.has(entry.id) || installingRef.current.size > 0) return;
-    installingRef.current.add(entry.id);
+  const runInstall = async (key: string, action: () => Promise<unknown>) => {
+    if (installingRef.current.has(key) || installingRef.current.size > 0) return;
+    installingRef.current.add(key);
     setInstallingIds(new Set(installingRef.current));
     setInstallErrors((prev) => {
-      if (!(entry.id in prev)) return prev;
+      if (!(key in prev)) return prev;
       const next = { ...prev };
-      delete next[entry.id];
+      delete next[key];
       return next;
     });
     try {
-      await addRegistryEntry(entry.id, entry.installable[0]);
+      await action();
       await refreshEngines();
       if (!mounted.current) return;
       await reloadCatalog();
@@ -210,12 +210,18 @@ export function AddProviderView({
     } catch (failure) {
       if (!mounted.current) return;
       const message = toFailure(failure).message;
-      setInstallErrors((prev) => ({ ...prev, [entry.id]: message }));
+      setInstallErrors((prev) => ({ ...prev, [key]: message }));
     } finally {
-      installingRef.current.delete(entry.id);
+      installingRef.current.delete(key);
       if (mounted.current) setInstallingIds(new Set(installingRef.current));
     }
   };
+
+  const install = (entry: AcpRegistryEntry) =>
+    runInstall(entry.id, () => addRegistryEntry(entry.id, entry.installable[0]));
+
+  const installProvider = (id: string) =>
+    runInstall(`provider:${id}`, () => api.installEngine(id));
 
   const hasProviderRows =
     detectedEngines.length > 0
@@ -287,6 +293,8 @@ export function AddProviderView({
               {detectedEngines.map((engine) => {
                 const entry = catalogById.get(engine.id);
                 const state = detectedState(engine, entry);
+                const installCommand = !engine.installed ? (engine.install_command ?? entry?.install_command ?? null) : null;
+                const installError = installErrors[`provider:${engine.id}`];
                 const openable = hasProviderDetail(engine) && (entry?.openable ?? true);
                 const canAddInstance = Boolean(onAddInstance) && engine.installed && (engine.tier === "native" || engine.tier === "acp");
                 return (
@@ -301,7 +309,12 @@ export function AddProviderView({
                     </span>
                     <span role="cell">
                       <span className="name">{engine.name}</span>
-                      {state.error ? (
+                      {installError ? (
+                        <>
+                          <br />
+                          <span className="sub field-error" role="alert">{installError}</span>
+                        </>
+                      ) : state.error ? (
                         <>
                           <br />
                           <span className="sub field-error" role="alert">{state.error}</span>
@@ -320,13 +333,28 @@ export function AddProviderView({
                       ) : null}
                     </span>
                     <span role="cell" className="eh-chips">
-                      <span className={`set-pill ${state.pill.tone}`}>
-                        {state.pill.check ? <Check size={13} aria-hidden /> : null}
-                        {state.pill.label}
-                      </span>
+                      {installError ? (
+                        <span className="set-pill err">Error</span>
+                      ) : (
+                        <span className={`set-pill ${state.pill.tone}`}>
+                          {state.pill.check ? <Check size={13} aria-hidden /> : null}
+                          {state.pill.label}
+                        </span>
+                      )}
                       {extraChips(entry)}
                     </span>
                     <span role="cell" className="row-actions prov-add-actions">
+                      {installCommand ? (
+                        <InstallProviderButton
+                          id={engine.id}
+                          name={engine.name}
+                          command={installCommand}
+                          installingIds={installingIds}
+                          offline={offline}
+                          remote={remote}
+                          onInstall={(id) => void installProvider(id)}
+                        />
+                      ) : null}
                       {openable ? (
                         <Button small onClick={() => onOpen(engine.id)}>Open</Button>
                       ) : null}
@@ -343,29 +371,22 @@ export function AddProviderView({
                   </div>
                 );
               })}
-              {missingFamilies.map(({ family, catalogEntry, name, note }) => {
-                const isCantStart = catalogEntry?.labels.includes("cant_start") ?? false;
-                return (
-                  <div key={family.id} role="row" className="set-tr">
-                    <span role="cell">
-                      <span className="set-mark">{name.charAt(0).toUpperCase()}</span>
-                    </span>
-                    <span role="cell">
-                      <span className="name">{name}</span>
-                      <br />
-                      <span className={isCantStart ? "sub field-error" : "sub"} role={isCantStart ? "alert" : undefined}>
-                        {note}
-                      </span>
-                    </span>
-                    <span role="cell" className="eh-chips">
-                      <span className={isCantStart ? "set-pill err" : "set-pill dot"}>
-                        {isCantStart ? LABEL_TEXT.cant_start : "Not installed"}
-                      </span>
-                    </span>
-                    <span role="cell" className="row-actions prov-add-actions" />
-                  </div>
-                );
-              })}
+              {missingFamilies.map(({ family, catalogEntry, name, note }) => (
+                <MissingProviderRow
+                  key={family.id}
+                  id={family.id}
+                  name={name}
+                  note={note}
+                  isCantStart={catalogEntry?.labels.includes("cant_start") ?? false}
+                  emptyLabel="Not installed"
+                  installCommand={catalogEntry?.install_command ?? null}
+                  installError={installErrors[`provider:${family.id}`]}
+                  installingIds={installingIds}
+                  offline={offline}
+                  remote={remote}
+                  onInstall={(id) => void installProvider(id)}
+                />
+              ))}
               {showLocalAcp ? (
                 <div key="acp" role="row" className="set-tr">
                   <span role="cell">
@@ -386,33 +407,22 @@ export function AddProviderView({
                   </span>
                 </div>
               ) : null}
-              {extraCatalogRows.map((entry) => {
-                const isCantStart = entry.labels.includes("cant_start");
-                return (
-                  <div key={entry.id} role="row" className="set-tr">
-                    <span role="cell">
-                      <span className="set-mark">{entry.name.charAt(0).toUpperCase()}</span>
-                    </span>
-                    <span role="cell">
-                      <span className="name">{entry.name}</span>
-                      {entry.note ? (
-                        <>
-                          <br />
-                          <span className={isCantStart ? "sub field-error" : "sub"} role={isCantStart ? "alert" : undefined}>
-                            {entry.note}
-                          </span>
-                        </>
-                      ) : null}
-                    </span>
-                    <span role="cell" className="eh-chips">
-                      <span className={isCantStart ? "set-pill err" : "set-pill dot"}>
-                        {isCantStart ? LABEL_TEXT.cant_start : LABEL_TEXT.not_found}
-                      </span>
-                    </span>
-                    <span role="cell" className="row-actions prov-add-actions" />
-                  </div>
-                );
-              })}
+              {extraCatalogRows.map((entry) => (
+                <MissingProviderRow
+                  key={entry.id}
+                  id={entry.id}
+                  name={entry.name}
+                  note={entry.note ?? null}
+                  isCantStart={entry.labels.includes("cant_start")}
+                  emptyLabel={LABEL_TEXT.not_found}
+                  installCommand={entry.install_command ?? null}
+                  installError={installErrors[`provider:${entry.id}`]}
+                  installingIds={installingIds}
+                  offline={offline}
+                  remote={remote}
+                  onInstall={(id) => void installProvider(id)}
+                />
+              ))}
             </div>
           ) : null}
 

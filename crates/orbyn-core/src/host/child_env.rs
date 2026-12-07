@@ -493,13 +493,9 @@ fn parse_login_path(output: &str) -> Option<Vec<PathBuf>> {
 /// gets a minimal PATH; the person's shell knows which of their installs comes first.
 pub fn widened(path: Option<&OsStr>) -> OsString {
     static DIRS: OnceLock<Vec<PathBuf>> = OnceLock::new();
-    let dirs = DIRS.get_or_init(|| {
-        tool_dirs(&Install::from_process(), cfg!(windows))
-            .into_iter()
-            .filter(|dir| dir.is_dir())
-            .collect()
-    });
-    widened_with(path, login_path(), dirs)
+    let dirs = DIRS.get_or_init(|| tool_dirs(&Install::from_process(), cfg!(windows)));
+    let existing: Vec<PathBuf> = dirs.iter().filter(|dir| dir.is_dir()).cloned().collect();
+    widened_with(path, login_path(), &existing)
 }
 
 /// The ordering rule on its own, so a test can inject the login and install folders.
@@ -614,6 +610,14 @@ pub fn tool_dirs(install: &Install, windows: bool) -> Vec<PathBuf> {
             dirs.push(local.join("Volta").join("bin"));
             dirs.push(local.join("fnm_multishells"));
             dirs.push(local.join("Programs").join("nodejs"));
+            dirs.push(
+                local
+                    .join("Programs")
+                    .join("OpenAI")
+                    .join("Codex")
+                    .join("bin"),
+            );
+            dirs.push(local.join("agy").join("bin"));
         }
         dirs.extend(install.nvm_symlink.iter().cloned());
         dirs.extend(install.program_files.iter().map(|dir| dir.join("nodejs")));
@@ -623,14 +627,33 @@ pub fn tool_dirs(install: &Install, windows: bool) -> Vec<PathBuf> {
                 .iter()
                 .map(|dir| dir.join("Git").join("cmd")),
         );
-        in_home(&[".cargo/bin", ".bun/bin", ".local/bin"], &mut dirs);
+        in_home(
+            &[
+                ".cargo/bin",
+                ".bun/bin",
+                ".local/bin",
+                ".opencode/bin",
+                ".kiro/bin",
+                ".mise/shims",
+                ".orbyn/runtimes/bin",
+            ],
+            &mut dirs,
+        );
         dirs.extend(install.npm_prefix.iter().cloned());
         if let Some(root) = &install.system_root {
             dirs.push(root.join("System32").join("WindowsPowerShell").join("v1.0"));
         }
         return dirs;
     }
-    dirs.extend(["/opt/homebrew/bin", "/opt/homebrew/sbin", "/usr/local/bin"].map(PathBuf::from));
+    dirs.extend(
+        [
+            "/opt/homebrew/bin",
+            "/opt/homebrew/sbin",
+            "/usr/local/bin",
+            "/home/linuxbrew/.linuxbrew/bin",
+        ]
+        .map(PathBuf::from),
+    );
     in_home(
         &[
             ".local/bin",
@@ -639,12 +662,20 @@ pub fn tool_dirs(install: &Install, windows: bool) -> Vec<PathBuf> {
             ".volta/bin",
             ".asdf/shims",
             ".local/share/mise/shims",
+            ".mise/shims",
             ".npm-global/bin",
             "Library/pnpm",
             ".local/share/pnpm",
             ".fnm/aliases/default/bin",
             ".local/share/fnm/aliases/default/bin",
             "Library/Application Support/fnm/aliases/default/bin",
+            ".opencode/bin",
+            ".antigravity/antigravity/bin",
+            ".agy/bin",
+            ".kiro/bin",
+            ".fx/bin",
+            ".grok/bin",
+            ".orbyn/runtimes/bin",
         ],
         &mut dirs,
     );
@@ -908,13 +939,73 @@ mod tests {
         };
         let unix = tool_dirs(&install, false);
         assert!(unix.contains(&PathBuf::from("/opt/homebrew/bin")));
+        assert!(unix.contains(&PathBuf::from("/home/linuxbrew/.linuxbrew/bin")));
         assert!(unix.contains(&PathBuf::from("/h/.cargo/bin")));
+        assert!(unix.contains(&PathBuf::from("/h/.opencode/bin")));
+        assert!(unix.contains(&PathBuf::from("/h/.mise/shims")));
+        assert!(unix.contains(&PathBuf::from("/h/.antigravity/antigravity/bin")));
+        assert!(unix.contains(&PathBuf::from("/h/.agy/bin")));
+        assert!(unix.contains(&PathBuf::from("/h/.kiro/bin")));
+        assert!(unix.contains(&PathBuf::from("/h/.fx/bin")));
+        assert!(unix.contains(&PathBuf::from("/h/.grok/bin")));
+        assert!(unix.contains(&PathBuf::from("/h/.orbyn/runtimes/bin")));
         assert!(unix.contains(&PathBuf::from("/prefix/bin")));
         assert!(unix.contains(&PathBuf::from("/h/.nvm/versions/node/v22.1.0/bin")));
         let windows = tool_dirs(&install, true);
         assert_eq!(windows[0], PathBuf::from("/roaming/npm"));
         assert!(windows.contains(&PathBuf::from("/local/pnpm")));
+        assert!(windows.contains(&PathBuf::from("/local/Programs/OpenAI/Codex/bin")));
+        assert!(windows.contains(&PathBuf::from("/local/agy/bin")));
+        assert!(windows.contains(&PathBuf::from("/h/.opencode/bin")));
+        assert!(windows.contains(&PathBuf::from("/h/.kiro/bin")));
+        assert!(windows.contains(&PathBuf::from("/h/.mise/shims")));
+        assert!(windows.contains(&PathBuf::from("/h/.orbyn/runtimes/bin")));
         assert!(!windows.contains(&PathBuf::from("/opt/homebrew/bin")));
+    }
+
+    #[test]
+    fn provider_user_bins_append_after_explicit_path_and_deduplicate() {
+        let dir = crate::testing::TempDir::new();
+        let home = dir.path();
+        let opencode_bin = home.join(".opencode").join("bin");
+        let mise_shims = home.join(".mise").join("shims");
+        let runtimes_bin = home.join(".orbyn").join("runtimes").join("bin");
+        let explicit = home.join("explicit");
+        for folder in [&opencode_bin, &mise_shims, &runtimes_bin, &explicit] {
+            std::fs::create_dir_all(folder).unwrap();
+        }
+        let install = Install {
+            home: Some(home.to_path_buf()),
+            ..Install::default()
+        };
+        let existing: Vec<PathBuf> = tool_dirs(&install, cfg!(windows))
+            .into_iter()
+            .filter(|entry| entry.is_dir())
+            .collect();
+        let explicit_path = std::env::join_paths([&explicit, &mise_shims]).unwrap();
+        let widened_entries: Vec<PathBuf> =
+            std::env::split_paths(&widened_with(Some(&explicit_path), None, &existing)).collect();
+        assert_eq!(widened_entries[0], explicit);
+        assert_eq!(widened_entries[1], mise_shims);
+        assert!(widened_entries.contains(&opencode_bin));
+        assert!(widened_entries.contains(&runtimes_bin));
+        assert_eq!(
+            widened_entries
+                .iter()
+                .filter(|entry| **entry == mise_shims)
+                .count(),
+            1,
+            "duplicate PATH entries must be deduplicated"
+        );
+        let opencode_pos = widened_entries
+            .iter()
+            .position(|entry| entry == &opencode_bin)
+            .unwrap();
+        let runtimes_pos = widened_entries
+            .iter()
+            .position(|entry| entry == &runtimes_bin)
+            .unwrap();
+        assert!(opencode_pos > 1 && runtimes_pos > 1);
     }
 
     #[test]

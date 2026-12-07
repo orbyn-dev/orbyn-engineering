@@ -972,6 +972,15 @@ impl Core {
         self.account.sync_usage_snapshot(&snapshot).await
     }
 
+    /// Installs a missing engine using its official non-interactive installer.
+    pub async fn install_engine(
+        &self,
+        id: &str,
+        actor: &str,
+    ) -> Result<orbyn_contracts::EngineStatus> {
+        self.engines.install_engine(id, actor).await
+    }
+
     /// Stops every engine, terminal and browser this process owns.
     pub async fn shutdown(&self) {
         self.runs.shutdown().await;

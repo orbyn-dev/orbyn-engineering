@@ -79,6 +79,8 @@ describe("which requests carry the person key", () => {
     // A pull checkout carries the key for both modes; the service reads it only for `worktree: false`.
     expect(sendsPersonKey("POST", "/api/projects/p1/pulls/12/checkout")).toBe(true);
     expect(sendsPersonKey("GET", "/api/projects/p1/pulls/12/checkout")).toBe(false);
+    expect(sendsPersonKey("POST", "/api/engines/antigravity/install")).toBe(true);
+    expect(sendsPersonKey("GET", "/api/engines/antigravity/install")).toBe(false);
     for (const [method, path] of [
       ["GET", "/api/approvals/a1/decide"],
       ["GET", "/api/approvals?state=pending"],

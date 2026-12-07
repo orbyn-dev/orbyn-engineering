@@ -528,6 +528,7 @@ export const api = {
   refreshEngines: () => request<EngineStatus[]>("POST", "/api/engines/refresh"),
   updateEngine: (id: string) => request<void>("POST", `/api/engines/${q(id)}/update`),
   updateAllEngines: () => request<EngineUpdateOutcome[]>("POST", "/api/engines/update-all"),
+  installEngine: (id: string) => request<EngineStatus>("POST", `/api/engines/${q(id)}/install`),
   installRecommended: (id: string) => request<void>("POST", `/api/engines/${q(id)}/install-recommended`),
   addCustomEngine: (body: CustomEngine) =>
     request<EngineStatus>("POST", "/api/engines/custom", body),

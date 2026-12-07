@@ -431,6 +431,7 @@
     ["POST","/api/engines/refresh","local"],
     ["POST","/api/engines/update-all","person"],
     ["POST","/api/engines/{id}/feedback","local"],
+    ["POST","/api/engines/{id}/install","person"],
     ["POST","/api/engines/{id}/install-recommended","person"],
     ["POST","/api/engines/{id}/native-sessions/delete","person"],
     ["POST","/api/engines/{id}/native-sessions/import","local"],

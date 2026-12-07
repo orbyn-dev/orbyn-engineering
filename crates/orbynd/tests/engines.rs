@@ -972,3 +972,116 @@ async fn cline_thinking_is_a_launch_flag_chosen_per_thread() {
     );
     service.stop().await;
 }
+
+#[tokio::test]
+async fn install_route_rejects_unsupported_engines_and_metadata_exposes_install_command() {
+    let dir = TempDir::new();
+    let empty_bin = dir.path().join("empty-bin");
+    std::fs::create_dir_all(&empty_bin).unwrap();
+    #[cfg(unix)]
+    if let Some(path) = std::env::var_os("PATH")
+        && let Some(found) = std::env::split_paths(&path)
+            .map(|entry| entry.join("git"))
+            .find(|candidate| candidate.is_file())
+    {
+        let _ = std::os::unix::fs::symlink(found, empty_bin.join("git"));
+    }
+    let options = Options {
+        env: vec![
+            (
+                "ORBYN_CLAUDE_BIN".into(),
+                dir.path().join("no-claude").to_string_lossy().into_owned(),
+            ),
+            ("ORBYN_NO_LOGIN_SHELL".into(), "1".into()),
+            ("HOME".into(), dir.path().to_string_lossy().into_owned()),
+            (
+                "USERPROFILE".into(),
+                dir.path().to_string_lossy().into_owned(),
+            ),
+            ("PATH".into(), empty_bin.to_string_lossy().into_owned()),
+        ],
+        ..Options::default()
+    };
+    let (service, _) = setup(&dir, options, "codex").await;
+
+    let providers = service.json("/api/providers").await;
+    let provider_rows = providers["providers"].as_array().unwrap();
+    let claude_row = provider_rows
+        .iter()
+        .find(|entry| entry["id"] == "claude")
+        .unwrap();
+    assert_eq!(
+        claude_row["install_command"].as_str(),
+        orbyn_core::agents::engines::install::install_command("claude").as_deref()
+    );
+    let codex_row = provider_rows
+        .iter()
+        .find(|entry| entry["id"] == "codex")
+        .unwrap();
+    assert!(codex_row.get("install_command").is_none());
+
+    let engines = service.json("/api/engines").await;
+    let engine_rows = engines.as_array().unwrap();
+    let claude_status = engine_rows
+        .iter()
+        .find(|entry| entry["id"] == "claude")
+        .unwrap();
+    assert_eq!(claude_status["installed"], false);
+    assert_eq!(
+        claude_status["install_command"].as_str(),
+        orbyn_core::agents::engines::install::install_command("claude").as_deref()
+    );
+    let codex_status = engine_rows
+        .iter()
+        .find(|entry| entry["id"] == "codex")
+        .unwrap();
+    assert_eq!(codex_status["installed"], true);
+    assert!(codex_status.get("install_command").is_none());
+
+    let claude_installs = service.json("/api/engines/claude/installs").await;
+    assert_eq!(claude_installs["vendor_page"]["domain"], "code.claude.com");
+    assert_eq!(
+        claude_installs["install_command"].as_str(),
+        orbyn_core::agents::engines::install::install_command("claude").as_deref()
+    );
+
+    let is_installed = |id: &str| {
+        engine_rows
+            .iter()
+            .any(|entry| entry["id"] == id && entry["installed"] == true)
+    };
+
+    for (id, expected_domain) in [
+        ("opencode", "opencode.ai"),
+        ("antigravity", "antigravity.google"),
+    ] {
+        let installs = service.json(&format!("/api/engines/{id}/installs")).await;
+        if is_installed(id) {
+            assert!(installs.get("vendor_page").is_none(), "{id}: {installs}");
+            assert!(
+                installs.get("install_command").is_none(),
+                "{id}: {installs}"
+            );
+        } else {
+            assert_eq!(
+                installs["vendor_page"]["domain"], expected_domain,
+                "{id}: {installs}"
+            );
+            assert_eq!(
+                installs["install_command"].as_str(),
+                orbyn_core::agents::engines::install::install_command(id).as_deref(),
+                "{id}: {installs}"
+            );
+        }
+    }
+
+    for unsupported in ["nobody", "grok", "muse"] {
+        let (code, body) = service
+            .send(&format!("/api/engines/{unsupported}/install"), json!({}))
+            .await;
+        assert_eq!(code, 422, "{unsupported}: {body}");
+        assert_eq!(body["code"], "update_unavailable", "{unsupported}: {body}");
+    }
+
+    service.stop().await;
+}

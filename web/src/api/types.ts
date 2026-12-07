@@ -4,9 +4,12 @@
  */
 import type { Approval as ApprovalWire } from "../generated/Approval";
 import type { Attachment } from "../generated/Attachment";
+import type { EngineInstalls as EngineInstallsWire } from "../generated/EngineInstalls";
 import type { EngineLimits as EngineLimitsWire } from "../generated/EngineLimits";
+import type { EngineStatus as EngineStatusWire } from "../generated/EngineStatus";
 import type { EngineTools as EngineToolsWire } from "../generated/EngineTools";
 import type { EngineUsage as EngineUsageWire } from "../generated/EngineUsage";
+import type { ProviderEntry as ProviderEntryWire } from "../generated/ProviderEntry";
 import type { LimitsOverview as LimitsOverviewWire } from "../generated/LimitsOverview";
 import type { ModelUsage as ModelUsageWire } from "../generated/ModelUsage";
 import type { PullCheck as PullCheckWire } from "../generated/PullCheck";
@@ -65,7 +68,10 @@ export type { CustomEngine } from "../generated/CustomEngine";
 export type { EngineFeedbackReceipt } from "../generated/EngineFeedbackReceipt";
 export type { EngineFeedbackRequest } from "../generated/EngineFeedbackRequest";
 export type { EngineModels } from "../generated/EngineModels";
-export type { EngineStatus } from "../generated/EngineStatus";
+export type EngineStatus = EngineStatusWire & { install_command?: string | null };
+export type ProviderEntry = ProviderEntryWire & { install_command?: string | null };
+export type ProviderList = { providers: Array<ProviderEntry> };
+export type EngineInstalls = EngineInstallsWire & { install_command?: string | null };
 export type { EngineTier } from "../generated/EngineTier";
 export type { FileDiff } from "../generated/FileDiff";
 export type { FsEntry } from "../generated/FsEntry";
