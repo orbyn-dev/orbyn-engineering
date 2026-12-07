@@ -357,31 +357,45 @@ test("usage-providers-narrow: provider limits rows fit 640 px without clipping a
   }
 });
 
-test("details-popover-narrow: opens as a 320 px popover with ellipsized values at 640 px and as a bottom sheet below 600 px", async ({ page }) => {
+test("details-popover-narrow: opens in the overlay Thread context panel with ellipsized values at 640 px and as a full-screen sheet below 600 px", async ({ page }) => {
   test.setTimeout(60_000);
   const thread = await createThread("Narrow details", "very-long-worktree-branch-name-for-narrow-details-ellipsis-check");
   await page.setViewportSize({ width: 640, height: 900 });
   await page.goto(`${service.page}#/threads/${thread.id}`);
 
   const card = await openDetails(page);
-  expect(await card.getAttribute("data-sheet")).toBeNull();
-  await expect(card.locator(".details-grab")).toBeHidden();
-  const popBox = await expectFitsInside(card, 640);
-  expect(popBox.width).toBeLessThanOrEqual(322);
+  await expect(card).toBeVisible();
+  const panel = page.getByRole("complementary", { name: "Thread context" });
+  await expect(panel).toHaveAttribute("data-mode", "overlay");
+  await expect(panel.getByRole("tab", { name: "Details", exact: true })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("dialog", { name: "Thread details" })).toHaveCount(0);
+  await expect(panel.locator(".details-grab")).toHaveCount(0);
+  // At 640 px the overlay panel defaults to 380 px (capped at 60vw = 384 px).
+  const popBox = await expectFitsInside(panel, 640);
+  expect(popBox.width).toBeLessThanOrEqual(385);
   await noPageHorizontalOverflow(page);
 
-  const branchValue = card.locator(".drow .dv .mono").first();
+  const branchValue = panel.locator(".details-panel .drow .dv .mono").first();
+  const branchSub = panel.locator(".details-panel .drow .dv small").first();
   await expect(branchValue).toBeVisible();
-  expect(await branchValue.evaluate((el) => getComputedStyle(el).whiteSpace)).toBe("nowrap");
-  expect(await branchValue.evaluate((el) => getComputedStyle(el).textOverflow)).toBe("ellipsis");
-  expect(await branchValue.evaluate((el) => getComputedStyle(el).overflowX)).toBe("hidden");
-  await expectWithinBox(branchValue, popBox);
+  await expect(branchSub).toBeVisible();
+  for (const el of [branchValue, branchSub]) {
+    expect(await el.evaluate((node) => getComputedStyle(node).whiteSpace)).toBe("nowrap");
+    expect(await el.evaluate((node) => getComputedStyle(node).textOverflow)).toBe("ellipsis");
+    expect(await el.evaluate((node) => getComputedStyle(node).overflowX)).toBe("hidden");
+    await expectWithinBox(el, popBox);
+  }
 
-  // Below 600 px it switches to a bottom sheet with a visible grabber spanning the full viewport width.
+  // Below 600 px the phone closes the desktop panel; reopening Details uses the full-screen sheet with Back to thread.
   await page.setViewportSize({ width: 500, height: 844 });
-  await expect(card).toHaveAttribute("data-sheet", "true");
-  await expect(card.locator(".details-grab")).toBeVisible();
-  const sheetBox = await expectFitsInside(card, 500);
+  await expect(panel).toHaveCount(0);
+  const sheetCard = await openDetails(page);
+  await expect(panel).toHaveAttribute("data-mode", "sheet");
+  await expect(panel.locator(".drawer-head").getByRole("button", { name: "Back to thread", exact: true })).toBeVisible();
+  await expect(panel.locator(".details-grab")).toHaveCount(0);
+  await expect(page.getByRole("dialog", { name: "Thread details" })).toHaveCount(0);
+  await expect(sheetCard).toBeVisible();
+  const sheetBox = await expectFitsInside(panel, 500);
   expect(sheetBox.x).toBeLessThanOrEqual(1);
   expect(Math.abs(sheetBox.width - 500)).toBeLessThanOrEqual(2);
   expect(sheetBox.y + sheetBox.height).toBeLessThanOrEqual(845);
@@ -507,7 +521,8 @@ test("x-term-split-narrow: horizontal split panes and close controls fit 640 px 
   await expect(page.getByRole("heading", { name: "Terminal split narrow", exact: true })).toBeVisible({ timeout: 30_000 });
 
   await toggleTerminal(page);
-  const tab = page.getByRole("tab", { name: "Narrow split", exact: true });
+  const terminalsList = page.getByRole("tablist", { name: "Terminals" });
+  const tab = terminalsList.getByRole("tab", { name: "Narrow split", exact: true });
   await expect(tab).toBeVisible({ timeout: 30_000 });
   await tab.click();
 
@@ -520,18 +535,19 @@ test("x-term-split-narrow: horizontal split panes and close controls fit 640 px 
   await expect(views).toHaveCount(2, { timeout: 20_000 });
   await noPageHorizontalOverflow(page);
 
-  const pane1 = await expectFitsInside(views.nth(0), 640);
-  const pane2 = await expectFitsInside(views.nth(1), 640);
+  const panelBox = await expectFitsInside(page.getByRole("complementary", { name: "Thread context" }), 640);
+  const pane1 = await expectWithinBox(views.nth(0), panelBox);
+  const pane2 = await expectWithinBox(views.nth(1), panelBox);
   expect(pane2.x).toBeGreaterThanOrEqual(pane1.x + pane1.width - 2);
-  expect(pane1.width).toBeGreaterThan(200);
-  expect(pane2.width).toBeGreaterThan(200);
+  expect(pane1.width).toBeGreaterThan(170);
+  expect(pane2.width).toBeGreaterThan(170);
 
   await expectWithinBox(views.nth(0).locator(".term-view-title"), pane1);
   await expectWithinBox(views.nth(1).locator(".term-view-title"), pane2);
   await expectWithinBox(views.nth(0).getByRole("button", { name: /^Close pane / }), pane1);
   await expectWithinBox(views.nth(1).getByRole("button", { name: /^Close pane / }), pane2);
 
-  await page.getByRole("button", { name: /^Close Narrow split/ }).click();
+  await terminalsList.getByRole("button", { name: /^Close Narrow split/ }).click();
   const confirm = page.getByRole("dialog", { name: "End this tab?" });
   await expect(confirm).toBeVisible();
   await confirm.getByRole("button", { name: "End all", exact: true }).click();

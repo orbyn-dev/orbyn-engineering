@@ -76,8 +76,8 @@ test("the header toggles the details card, terminal and surfaces", async ({ page
   await make("Header");
   await page.goto(service.page);
   await row(page, "Header").click();
-  const details = page.getByRole("dialog", { name: "Thread details" });
-  // With the side panel closed the card opens as a popover under the Thread menu button.
+  const details = page.getByRole("group", { name: "Thread details" });
+  // Thread menu -> Details opens and toggles the Details tab inside the Thread context panel.
   await expect(details).toBeHidden();
   await page.getByRole("button", { name: "Thread menu", exact: true }).click();
   await page.getByRole("menuitem", { name: "Details", exact: true }).click();

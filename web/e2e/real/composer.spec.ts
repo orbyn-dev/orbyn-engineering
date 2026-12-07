@@ -215,7 +215,7 @@ test("keyboard rules come from the service: terminal, details, palette, next thr
   const second = await newThread(page);
   await page.locator("body").click({ position: { x: 700, y: 300 } });
   await page.keyboard.press("ControlOrMeta+j");
-  await expect(page.getByRole("region", { name: "Terminal" })).toBeVisible();
+  await expect(page.locator(".terminal-drawer-body")).toBeVisible();
   await page.keyboard.press("ControlOrMeta+j");
   await page.keyboard.press("ControlOrMeta+k");
   await expect(page.getByRole("dialog").getByRole("combobox").or(page.getByRole("dialog").getByRole("textbox")).first()).toBeVisible();

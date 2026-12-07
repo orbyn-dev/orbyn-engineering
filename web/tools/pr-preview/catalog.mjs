@@ -342,7 +342,6 @@ export const FRAMES = {
   "summary-outcomes": { route: "#/threads/t-summary-outcomes", steps: [click("button", "Ran 1 command", { prefix: true }), click("button", "Ran 4 commands", { prefix: true })] },
   "thread-tools-live": { route: "#/threads/t-tools-live" },
   "thread-details": { route: "#/threads/t-done", steps: [click("button", "Thread menu"), click("menuitem", "Details")] },
-  "details-popover": { route: "#/threads/t-done", steps: [click("button", "Thread menu"), click("menuitem", "Details")] },
 
   // The side panel: starts with no tab, the + launcher, the tab menu (Engineer Designs v98). panel-tabs-drag is a pointer drag and has no verb here.
   "panel-empty": { route: "#/threads/t-done", steps: [click("button", "Show side panel")] },

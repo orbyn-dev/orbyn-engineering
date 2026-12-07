@@ -585,11 +585,10 @@ export async function projectSettingsUrl(service: Service, projectId: string, se
 }
 
 /**
- * Opens the thread's Details popover and returns it. It is a popover under the thread header's Thread menu button, whether
- * or not the side panel is open.
+ * Opens the thread's Details tab in the right panel and returns its Thread details group.
  */
 export async function openDetails(page: Page) {
-  const card = page.getByRole("dialog", { name: "Thread details" });
+  const card = page.getByRole("group", { name: "Thread details" });
   if (!(await card.isVisible())) {
     const menu = page.getByRole("button", { name: "Thread menu", exact: true });
     // A freshly started dev server compiles the page on its first load.

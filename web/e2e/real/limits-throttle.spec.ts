@@ -125,7 +125,7 @@ async function openRow(page: Page, settle: () => Promise<void>) {
 async function reopen(page: Page, settle: () => Promise<void>) {
   await page.getByRole("button", { name: "Thread menu", exact: true }).click();
   await page.getByRole("menuitem", { name: "Details", exact: true }).click();
-  await expect(page.getByRole("dialog", { name: "Thread details" })).toBeHidden();
+  await expect(page.getByRole("group", { name: "Thread details" })).toBeHidden();
   const row = await openRow(page, settle);
   await settle();
   return row;

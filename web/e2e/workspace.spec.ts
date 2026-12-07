@@ -469,11 +469,11 @@ const resize = async (page: import("@playwright/test").Page, width: number) => {
     return first === JSON.stringify(await slots(page));
   }).toBe(true);
 };
-/** The left edge and width of each visible slot, plus the "..." and "+" buttons, by name. */
+/** The left edge and width of each visible tab slot, plus the "..." and "+" buttons, by name. */
 const slots = (page: import("@playwright/test").Page) =>
   page.evaluate(() =>
-    [...document.querySelectorAll<HTMLElement>(".ctx-strip .ctx-slot")].map((slot) => {
-      const box = slot.getBoundingClientRect();
+    [...document.querySelectorAll<HTMLElement>(".ctx-strip [data-tab] .ctx-tab-btn, .ctx-strip .ctx-more, .ctx-strip .ctx-add")].map((slot) => {
+      const box = (slot.closest<HTMLElement>(".ctx-tab") ?? slot).getBoundingClientRect();
       // From the strip's own left edge, so the panel sliding in or being resized doesn't count as a move.
       const left = slot.closest(".ctx-strip")!.getBoundingClientRect().x;
       return { name: slot.getAttribute("aria-label"), x: Math.round(box.x - left), w: Math.round(box.width), h: Math.round(box.height) };
@@ -493,27 +493,30 @@ const FIVE = ["Changes", "Browser", "Activity", "Side chat", "Tools"];
 test("the side panel starts with no tab, offers three choices, and the + opens a tab from the launcher", async ({ page }) => {
   await openPanel(page);
   await expect(page.locator(".ctx-tabs").getByRole("tab")).toHaveCount(0);
-  await expect(page.getByText("Nothing open")).toBeVisible();
+  await expect(page.getByText("No tabs open")).toBeVisible();
   await expect(page.getByRole("button", { name: "Tab menu" })).toHaveCount(0);
   await page.getByRole("button", { name: "Open a tab" }).click();
-  // The launcher's shipped entries, in order: the panel's tabs (strip/tabs.ts), then Devices,
-  // Crew views (Planned) and Open file… (PanelHost.tsx, strip/launcher.tsx). Shortcuts, hints and
-  // pills follow each name, so match the name at the start of the row rather than its full text.
+  // The launcher's shipped entries, in order: primary tabs + Open file… first, then secondary
+  // tabs, Devices and Crew views (Planned) (PanelHost.tsx, strip/tabs.ts, strip/launcher.tsx).
+  // Shortcuts, hints and pills follow each name, so match the name at the start of the row.
   await expect(page.getByRole("menuitem")).toHaveText([
     /^Changes/,
+    /^Open file/,
+    /^Memory/,
+    /^Details/,
+    /^Terminal/,
     /^Browser/,
+    /^Review/,
     /^Activity/,
     /^Side chat/,
     /^Tools/,
     /^Linked threads/,
-    /^Review and comments/,
     /^Devices/,
     /^Crew views/,
-    /^Open file/,
   ]);
   await page.getByRole("menuitem", { name: "Browser" }).click();
   await expect(page.getByRole("tab", { name: "Browser" })).toHaveAttribute("aria-selected", "true");
-  await expect(page.locator(".ctx-title b")).toHaveText("Browser");
+  await expect(page.locator(".ctx-title")).toHaveCount(0);
   // The empty panel's own choices open a tab too, and closing every tab brings the empty panel back.
   await page.getByRole("button", { name: "Tab menu" }).click();
   await page.getByRole("menuitem", { name: "Maximise panel" }).waitFor();
@@ -521,13 +524,14 @@ test("the side panel starts with no tab, offers three choices, and the + opens a
   await openTabs(page, ["Tools"]);
   await page.getByRole("button", { name: "Tab menu" }).click();
   await page.getByRole("menuitem", { name: "Close all tabs" }).click();
-  await expect(page.getByText("Nothing open")).toBeVisible();
+  await expect(page.getByText("No tabs open")).toBeVisible();
   await page.locator(".panel-empty").getByRole("button", { name: "Changes" }).click();
   await expect(page.getByRole("tab", { name: "Changes" })).toHaveAttribute("aria-selected", "true");
 });
 
 test("a tab dragged along the strip lands where the line shows, and Reset tab order puts the default back", async ({ page }) => {
   await openPanel(page);
+  await resize(page, 640);
   await openTabs(page, ["Changes", "Browser", "Tools"]);
   const slot = (name: string) => page.getByRole("tab", { name, exact: true });
   const from = (await slot("Tools").boundingBox())!;
@@ -555,6 +559,7 @@ test("a tab dragged along the strip lands where the line shows, and Reset tab or
 
 test("the tab menu closes the others or all of them, announces it, and Close all returns to the empty panel", async ({ page }) => {
   await openPanel(page);
+  await resize(page, 640);
   await openTabs(page, ["Changes", "Browser", "Tools"]);
   await page.getByRole("tab", { name: "Browser" }).click();
   await page.getByRole("button", { name: "Tab menu" }).click();
@@ -563,14 +568,15 @@ test("the tab menu closes the others or all of them, announces it, and Close all
   await expect(page.locator(".ctx-tabs").getByRole("tab")).toHaveCount(1);
   await expect(page.getByRole("tab", { name: "Browser" })).toBeFocused();
   await expect(page.locator(".context [role=status]").last()).toHaveText("Other tabs closed");
-  // One tab left: the menu has Maximise panel only.
+  // One tab left: the menu offers Close tab and Maximise panel; closing it shows PanelEmpty.
   await page.getByRole("button", { name: "Tab menu" }).click();
-  await expect(page.getByRole("menuitem")).toHaveText(["Maximise panel"]);
-  await page.keyboard.press("Escape");
-  await openTabs(page, ["Tools"]);
+  await expect(page.getByRole("menuitem")).toHaveText([/^Close tab/, "Maximise panel"]);
+  await page.getByRole("menuitem", { name: /^Close tab/ }).click();
+  await expect(page.getByText("No tabs open")).toBeVisible();
+  await openTabs(page, ["Browser", "Tools"]);
   await page.getByRole("button", { name: "Tab menu" }).click();
   await page.getByRole("menuitem", { name: "Close all tabs" }).click();
-  await expect(page.getByText("Nothing open")).toBeVisible();
+  await expect(page.getByText("No tabs open")).toBeVisible();
   await expect(page.getByRole("button", { name: "Open a tab" })).toBeFocused();
   await expect(page.locator(".context [role=status]").last()).toHaveText("All tabs closed. Nothing is open.");
 });
@@ -580,7 +586,7 @@ test("each thread remembers its own tabs, and closing the panel does not forget 
   await openTabs(page, ["Changes", "Tools"]);
   await page.getByRole("tab", { name: "Tools" }).click();
   await page.evaluate(() => { window.location.hash = "#/threads/t-failed"; });
-  await expect(page.getByText("Nothing open")).toBeVisible();
+  await expect(page.getByText("No tabs open")).toBeVisible();
   await openTabs(page, ["Activity"]);
   await page.evaluate(() => { window.location.hash = "#/threads/t-done"; });
   await expect(page.getByRole("tablist", { name: "Panel tabs" }).getByRole("tab")).toHaveCount(2);
@@ -593,17 +599,18 @@ test("each thread remembers its own tabs, and closing the panel does not forget 
   await expect(page.getByRole("tab", { name: "Changes" })).toBeVisible();
 });
 
-test("the panel's tabs are icon-only 32px slots that never move when another tab opens, and the arrow keys walk them", async ({ page }) => {
+test("the panel's tabs are labelled slots that never move when another tab opens, and the arrow keys walk them", async ({ page }) => {
   await openPanel(page);
   await openTabs(page, FIVE);
+  await resize(page, 640);
   const row = page.getByRole("tablist", { name: "Panel tabs" });
-  await expect(row.getByRole("tab")).toHaveText(["", "", "", "", ""]);
+  await expect(row.getByRole("tab")).toHaveText(["Changes", "Browser", "Activity", "Side chat", "Tools"]);
   const names = await row.getByRole("tab").evaluateAll((tabs) => tabs.map((tab) => tab.getAttribute("aria-label")));
   expect(names).toEqual(["Changes", "Browser", "Activity", "Side chat", "Tools"]);
   await expect(page.getByRole("button", { name: "More tabs" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Open a tab" })).toBeVisible();
-  // The name of the open tab is on the line under the strip.
-  await expect(page.locator(".ctx-title b")).toHaveText("Tools");
+  // Built-in tabs omit the sub-header title bar.
+  await expect(page.locator(".ctx-title")).toHaveCount(0);
   // One tab stop: the chosen tab. The arrows move the choice, and End and Home reach the ends.
   const last = page.getByRole("tab", { name: "Tools" });
   await expect(last).toHaveAttribute("aria-selected", "true");
@@ -618,40 +625,53 @@ test("the panel's tabs are icon-only 32px slots that never move when another tab
 });
 
 for (const width of [380, 320]) {
-  test(`at ${width}px every slot is 32px and stays put as each tab is opened`, async ({ page }) => {
+  test(`at ${width}px every tab slot stays put as each visible tab is opened`, async ({ page }) => {
     await openPanel(page);
     await openTabs(page, FIVE);
     await resize(page, width);
     const before = await slots(page);
     expect(before.length).toBeGreaterThan(2);
-    for (const slot of before) expect([slot.w, slot.h]).toEqual([32, 32]);
+    for (const slot of before) {
+      if (["More tabs", "Open a tab"].includes(slot.name!)) expect([slot.w, slot.h]).toEqual([26, 26]);
+      else {
+        expect(slot.w).toBeGreaterThanOrEqual(78);
+        expect([30, 31]).toContain(slot.h);
+      }
+    }
+    const geometry = (list: typeof before) => list.map(({ name, x, w }) => ({ name, x, w }));
     const tabs = before.filter((slot) => !["More tabs", "Open a tab"].includes(slot.name!));
     for (const tab of tabs) {
       await page.getByRole("tab", { name: tab.name! }).click();
       await expect(page.getByRole("tab", { name: tab.name! })).toHaveAttribute("aria-selected", "true");
-      await expect(page.locator(".ctx-title b")).toHaveText(tab.name!);
-      expect(await slots(page)).toEqual(before);
+      await expect(page.locator(".ctx-title")).toHaveCount(0);
+      expect(geometry(await slots(page))).toEqual(geometry(before));
     }
   });
 }
 
-test("all five tabs fit at 320px, so there is no ... button", async ({ page }) => {
+test("80px min-width labelled tabs overflow at 320px into the ... menu, and all five fit when wide", async ({ page }) => {
   await openPanel(page);
   await openTabs(page, FIVE);
   await resize(page, 320);
   await expect(page.getByRole("tab", { name: "Tools" })).toHaveAttribute("aria-selected", "true");
-  const names = await page.getByRole("tablist", { name: "Panel tabs" }).getByRole("tab").evaluateAll((tabs) => tabs.map((tab) => tab.getAttribute("aria-label")));
-  expect(names).toEqual(["Changes", "Browser", "Activity", "Side chat", "Tools"]);
-  await expect(page.getByRole("button", { name: "More tabs" })).toHaveCount(0);
+  const shown = await page.getByRole("tablist", { name: "Panel tabs" }).getByRole("tab").evaluateAll((tabs) => tabs.map((tab) => tab.getAttribute("aria-label")));
+  expect(shown.length).toBeGreaterThanOrEqual(1);
+  expect(shown.length).toBeLessThan(FIVE.length);
+  await expect(page.getByRole("button", { name: "More tabs" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Open a tab" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Close side panel" })).toBeVisible();
+  await resize(page, 640);
+  const all = await page.getByRole("tablist", { name: "Panel tabs" }).getByRole("tab").evaluateAll((tabs) => tabs.map((tab) => tab.getAttribute("aria-label")));
+  expect(all).toEqual(["Changes", "Browser", "Activity", "Side chat", "Tools"]);
+  await expect(page.getByRole("button", { name: "More tabs" })).toHaveCount(0);
 });
 
 test("a tab picked from the ... menu takes the last visible slot, and the open tab always shows", async ({ page }) => {
   await openPanel(page);
+  await resize(page, 640);
   await openTabs(page, FIVE);
   await page.getByRole("tab", { name: "Changes" }).click();
-  await resize(page, 240);
+  await resize(page, 360);
   const before = await slots(page);
   const visible = before.filter((slot) => !["More tabs", "Open a tab"].includes(slot.name!)).map((slot) => slot.name);
   expect(visible).toEqual(["Changes", "Browser"]);
@@ -671,13 +691,15 @@ test("a tab picked from the ... menu takes the last visible slot, and the open t
   await expect(page.getByRole("button", { name: "More tabs" })).toBeFocused();
 });
 
-test("the line under the strip names the open tab, and its menu closes the tab", async ({ page }) => {
+test("built-in tabs omit the sub-header title bar, and the tab menu closes the tab", async ({ page }) => {
   await openPanel(page);
   await openTabs(page, FIVE);
+  await resize(page, 640);
   await page.getByRole("tab", { name: "Browser" }).click();
-  await expect(page.locator(".ctx-title b")).toHaveText("Browser");
+  await expect(page.getByRole("tab", { name: "Browser" })).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator(".ctx-title")).toHaveCount(0);
   await page.getByRole("button", { name: "Tab menu" }).click();
-  await page.getByRole("menuitem", { name: "Close tab" }).click();
+  await page.getByRole("menuitem", { name: /^Close tab/ }).click();
   await expect(page.getByRole("tab", { name: "Browser" })).toHaveCount(0);
   await expect(page.getByRole("tab", { name: "Activity" })).toBeFocused();
 });
