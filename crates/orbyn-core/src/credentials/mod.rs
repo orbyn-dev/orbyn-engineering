@@ -40,6 +40,8 @@ pub use backend::MemoryBackend;
     any(feature = "engine-client", feature = "engine-credentials")
 ))]
 pub use backend::SystemKeychain;
+#[cfg(all(target_os = "macos", feature = "engine-client"))]
+pub(crate) use backend::with_macos_keychain_non_interactive;
 pub use backend::{Failure, SecretBackend};
 pub use env_sets::{
     ENV_DEV_SERVICE, ENV_RELEASE_SERVICE, EnvError, EnvSecret, EnvSets, KeyProblem, MAX_KEY_NAME,
