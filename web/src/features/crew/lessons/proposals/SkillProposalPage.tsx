@@ -271,7 +271,7 @@ function ProposalReview({ id, repo }: { id: string; repo: string }) {
           ) : proposal.can_approve ? (
             <span className="cx-hint">{REVIEW_FOOT}</span>
           ) : null}
-          <span className="cx-acts" style={{ flexWrap: "nowrap" }}>
+          <span className="cx-acts" style={{ flexWrap: narrow ? "wrap" : "nowrap" }}>
             <button
               type="button"
               className="cx-ghost"

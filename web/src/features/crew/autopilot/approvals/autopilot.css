@@ -13,7 +13,7 @@
   color: var(--color-textSoft);
 }
 .ap-surface { height: 100%; min-height: 0; }
-.ap-panel { flex: 1; min-height: 0; overflow: auto; padding: 14px 20px 24px; }
+.ap-panel { flex: 1; min-height: 0; min-width: 0; overflow: auto; padding: 14px 20px 24px; container-type: inline-size; }
 /* The Crew tab body in the side panel: its header, Crew views and the background/merge-queue cards, in one column. */
 .ap-crew-tab { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .ap-crew-tab .cx-segx { max-width: 100%; flex-wrap: wrap; }
@@ -79,13 +79,15 @@
 .ap-acts, .ap-drawer-foot { display: flex; gap: 8px; flex-wrap: wrap; }
 
 /* approval log */
-.ap-bar { display: flex; align-items: center; gap: 8px; }
+.ap-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+.ap-bar > * { min-width: 0; }
 .ap-split { display: flex; min-height: 560px; position: relative; }
 .ap-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
-.ap-title { display: flex; align-items: baseline; gap: 10px; color: var(--color-muted); }
-.ap-title h2 { margin: 0; font-size: 15px; font-weight: 500; color: var(--color-text); }
+.ap-title { display: flex; align-items: baseline; gap: 6px 10px; flex-wrap: wrap; min-width: 0; color: var(--color-muted); }
+.ap-title h2 { margin: 0; font-size: 15px; font-weight: 500; color: var(--color-text); min-width: 0; }
+.ap-title > span { min-width: 0; overflow-wrap: anywhere; }
 .ap-tool { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; color: var(--color-muted); }
-.ap-search { height: 26px; width: 200px; padding: 0 10px; border: 0; border-radius: 8px; background: var(--color-chip); color: var(--color-text); font: inherit; }
+.ap-search { height: 26px; width: 200px; max-width: 100%; padding: 0 10px; border: 0; border-radius: 8px; background: var(--color-chip); color: var(--color-text); font: inherit; }
 .ap-filters { display: flex; gap: 6px; flex-wrap: wrap; }
 .ap-fil { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border: 0; border-radius: 8px; background: var(--color-chip); color: var(--color-textSoft); font: inherit; cursor: pointer; }
 .ap-fil[aria-pressed="true"] { background: var(--color-selected); color: var(--color-text); }
@@ -96,6 +98,7 @@
 .ap-log, .ap-bg, .ap-targets { display: flex; flex-direction: column; min-width: 0; border-radius: 12px; box-shadow: inset 0 0 0 1px var(--color-borderStrong); overflow: hidden; }
 .ap-stop-table, .ap-trust, .ap-crews { display: flex; flex-direction: column; min-width: 0; border-radius: 12px; box-shadow: inset 0 0 0 1px var(--color-borderStrong); overflow-x: auto; }
 .ap-row { display: grid; grid-template-columns: 50px minmax(0, 1.5fr) 112px minmax(0, 1.3fr) 118px 150px; gap: 0 10px; align-items: center; padding: 8px 10px; border-top: 1px solid var(--color-border); min-height: 44px; min-width: 0; }
+.ap-row > * { min-width: 0; }
 .ap-head { border-top: 0 !important; min-height: 28px !important; color: var(--color-textSoft); font-size: 11.5px; background: var(--color-chip); }
 .ap-sel { background: var(--color-selected); }
 .ap-open { display: block; width: 100%; padding: 2px 0; border: 0; background: none; text-align: left; font: inherit; color: inherit; cursor: pointer; min-width: 0; border-radius: 6px; }
@@ -203,6 +206,7 @@ h4.ap-sub { margin: 0; }
   .ap-modes, .ap-two, .ap-templates, .ap-keys { grid-template-columns: minmax(0, 1fr); }
   .ap-split { flex-direction: column; }
   .ap-drawer { position: static; width: auto; margin: 10px 0 0; border-left: 0; border-top: 1px solid var(--color-border); box-shadow: none; }
+  .ap-scroll .ap-log { min-width: 0; }
   .ap-row { grid-template-columns: 44px minmax(0, 1fr) 120px; }
   .ap-row > :nth-child(3), .ap-row > :nth-child(4), .ap-row > :nth-child(5) { display: none; }
 }
@@ -302,7 +306,7 @@ h4.ap-sub { margin: 0; }
 @container (min-width: 640px) { .ap-route-cols { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .ap-route-col { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .ap-route-col h5 { margin: 0; font-size: 12px; font-weight: 500; color: var(--color-text); }
-.ap-route-acts { display: flex; gap: 6px; }
+.ap-route-acts { display: flex; gap: 6px; flex-wrap: wrap; }
 .ap-rej { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .ap-rej li { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border-radius: 10px; box-shadow: inset 0 0 0 1px var(--color-borderStrong); min-width: 0; }
 .ap-rej li.ap-rej-chosen { background: var(--color-greenSoft); box-shadow: none; }
@@ -313,26 +317,10 @@ h4.ap-sub { margin: 0; }
 .ap-route-row { grid-template-columns: 50px minmax(0, 1.6fr) minmax(0, 1.4fr) minmax(0, 1fr) 90px 130px; align-items: start; }
 .ap-route-row small { white-space: normal; }
 .ap-routing { min-width: 880px; }
-
-/* The Route card where a path class decided, and the Routing view of the log. The card sits in a side panel of 320 px as well as a page. */
-.ap-route { container-type: inline-size; display: flex; flex-direction: column; gap: 10px; min-width: 0; padding: 12px 20px; }
-.ap-route-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.ap-route-head b { font-weight: 500; color: var(--color-text); }
-.ap-route-cols { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; min-width: 0; }
-@container (min-width: 640px) { .ap-route-cols { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-.ap-route-col { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
-.ap-route-col h5 { margin: 0; font-size: 12px; font-weight: 500; color: var(--color-text); }
-.ap-route-acts { display: flex; gap: 6px; }
-.ap-rej { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
-.ap-rej li { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border-radius: 10px; box-shadow: inset 0 0 0 1px var(--color-borderStrong); min-width: 0; }
-.ap-rej li.ap-rej-chosen { background: var(--color-greenSoft); box-shadow: none; }
-.ap-rej b { font-weight: 500; color: var(--color-text); overflow-wrap: anywhere; }
-.ap-rej small { color: var(--color-muted); font-size: 11.5px; overflow-wrap: anywhere; }
-.ap-rtag { align-self: flex-start; font-size: 11.5px; padding: 1px 7px; border-radius: 8px; background: var(--color-chip); color: var(--color-textSoft); }
-.ap-link { background: none; border: 0; padding: 0; font: inherit; color: var(--color-text); text-decoration: underline; cursor: pointer; }
-.ap-route-row { grid-template-columns: 50px minmax(0, 1.6fr) minmax(0, 1.4fr) minmax(0, 1fr) 90px 130px; align-items: start; }
-.ap-route-row small { white-space: normal; }
-.ap-routing { min-width: 880px; }
+@media (max-width: 760px) {
+  .ap-routing { min-width: 0; }
+  .ap-row.ap-route-row { grid-template-columns: 44px minmax(0, 1fr) 120px; }
+}
 .ap-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .ap-bg-note { margin: 0; color: var(--color-muted); }
 .ap-repo { font-size: 12px; }
@@ -408,8 +396,9 @@ h4.ap-sub { margin: 0; }
 .ap-watch-changes .ap-bg-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr) 60px minmax(0, 1.7fr); }
 .ap-watch-changes .ap-mono { font-family: var(--font-mono, ui-monospace, monospace); }
 
-@media (max-width: 639px) {
+@media (max-width: 640px) {
   .ap-bg-row,
+  .ap-bg-solo .ap-bg-row,
   .ap-bg-crews .ap-bg-row,
   .ap-bg-crews:not(.ap-bg-solo) .ap-bg-row,
   .ap-trig .ap-bg-row,
@@ -422,12 +411,19 @@ h4.ap-sub { margin: 0; }
   .ap-pair {
     grid-template-columns: minmax(0, 1fr);
   }
+  .ap-bg-row > *,
+  .ap-trust-row > *,
+  .ap-crew-row > *,
+  .ap-stop-row > * {
+    min-width: 0;
+  }
   .ap-bg-row,
   .ap-trust-row,
   .ap-crew-row,
   .ap-stop-row {
     gap: 4px;
   }
+  .ap-bg > .ap-head,
   .ap-trust > .ap-head,
   .ap-crews > .ap-head,
   .ap-stop-table > .ap-head {
