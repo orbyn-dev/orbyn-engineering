@@ -44,4 +44,4 @@
 .cx-dash[data-compact] .cx-t10pop{left:0;right:0;max-width:100%;min-width:0}
 @container (max-width:700px){.cx-dash .cx-t10g{grid-template-columns:repeat(2,minmax(0,1fr))}.cx-dash .cx-t13tl{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
 @container (max-width:460px){.cx-dash .cx-t10g,.cx-dash .cx-t10g.cx-t10two{grid-template-columns:minmax(0,1fr)}.cx-dash .cx-aptb{grid-template-columns:minmax(0,1fr)!important}.cx-dash .cx-aptb>div.cx-h{display:none}.cx-dash .cx-aptb>div[style*="grid-column"]{grid-column:auto!important}}
-@media (prefers-reduced-motion:reduce){.cx-dash *{transition:none!important;animation:none!important}}
+@media (prefers-reduced-motion:reduce){.cx-dash *{animation:none!important}}

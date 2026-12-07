@@ -670,8 +670,7 @@
   }
   /* Rows never wrap: they scroll sideways, the bar hidden, with a 32px fade at the trailing end. */
   .pulls-tbp,
-  .pulls-sels,
-  .pulls-chiprow {
+  .pulls-sels {
     flex-wrap: nowrap;
     min-width: 0;
     padding: 0 16px 8px;
@@ -679,9 +678,14 @@
     scrollbar-width: none;
     mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent);
   }
+  .pulls-chiprow {
+    flex-wrap: wrap;
+    min-width: 0;
+    padding: 0 16px 8px;
+    overflow: visible;
+  }
   .pulls-tbp::-webkit-scrollbar,
-  .pulls-sels::-webkit-scrollbar,
-  .pulls-chiprow::-webkit-scrollbar {
+  .pulls-sels::-webkit-scrollbar {
     display: none;
   }
   .pulls-tbp,

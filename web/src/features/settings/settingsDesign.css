@@ -1213,7 +1213,7 @@
   background: var(--color-selected);
   box-shadow: inset 0 0 0 2px var(--color-blueSolid);
   outline: none;
-  animation: set-anchor-halo 500ms ease-out;
+  animation: set-anchor-halo var(--m-hover) var(--m-out);
 }
 @keyframes set-anchor-halo {
   from { box-shadow: inset 0 0 0 2px var(--color-blueSolid), 0 0 0 3px color-mix(in srgb, var(--color-blueSolid) 30%, transparent); }

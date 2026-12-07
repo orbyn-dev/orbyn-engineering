@@ -19,7 +19,7 @@
 .project-image-dialog { margin: 10vh auto 0; max-height: min(26.25rem, calc(100dvh - 8vh)); opacity: 0; transition: opacity var(--m-base-out) var(--m-io), display var(--m-base-out) allow-discrete, overlay var(--m-base-out) allow-discrete; }
 .project-image-dialog[open] { opacity: 1; transition: opacity var(--m-base) var(--m-out), scale var(--m-base) var(--m-out); }
 .project-image-dialog::backdrop { opacity: 0; transition: opacity var(--m-base-out) var(--m-io), display var(--m-base-out) allow-discrete, overlay var(--m-base-out) allow-discrete; }
-.project-image-dialog[open]::backdrop { opacity: 1; transition: opacity var(--m-base); }
+.project-image-dialog[open]::backdrop { opacity: 1; transition: opacity var(--m-base) var(--m-out); }
 @starting-style { .project-image-dialog[open] { scale: .98; opacity: 0; } .project-image-dialog[open]::backdrop { opacity: 0; } }
 @media (max-width: 640px) { .project-image-dialog { margin-top: max(16px, 4vh); } }
 /* A leaving dialog is closed and inert; it only fades. */

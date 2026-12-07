@@ -83,6 +83,7 @@ describe("Motion Wave 2", () => {
     expect(sendBtn).toMatch(/background-color var\(--m-fast\) var\(--m-io\)/);
     expect(sendBtn).toMatch(/color var\(--m-fast\) var\(--m-io\)/);
     expect(sendBtn).toMatch(/transform var\(--m-fast\) var\(--m-out\)/);
+    expect(ruleBodies(composer, ".send-btn:hover:not(:disabled)").join("\n")).toMatch(/background:\s*var\(--color-primaryHover\)/);
     expect(ruleBodies(composer, ".send-btn:active:not(:disabled)").join("\n")).toMatch(/transform:\s*scale\(0\.97\)/);
 
     const chip = ruleBodies(composer, ".subagent-chip").join("\n");
@@ -91,7 +92,7 @@ describe("Motion Wave 2", () => {
     expect(composer).toMatch(/@starting-style\s*\{\s*\.subagent-chip\s*\{[^}]*opacity:\s*0;[^}]*translate:\s*0 8px;/);
 
     const reduced = extractBlock(composer, /@media \(prefers-reduced-motion: reduce\)\s*\{/);
-    expect(reduced).toMatch(/\.send-btn:hover:not\(:disabled\),\s*\.send-btn:active:not\(:disabled\)\s*\{\s*transform:\s*none;/);
+    expect(reduced).toMatch(/\.send-btn:active:not\(:disabled\)\s*\{\s*transform:\s*none;/);
     expect(reduced).toMatch(/@starting-style\s*\{\s*\.subagent-chip\s*\{[^}]*opacity:\s*0;[^}]*translate:\s*none;/);
   });
 

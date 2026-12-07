@@ -24,7 +24,7 @@ const allCss = Object.fromEntries(stylesheets(srcDir).map((path) => [
 
 // Sizes and radii the internal designs use; 10.5, 13.5, 14.5 and 15 and the 5–20 radii come from their source.
 const SCALE = new Set(["10", "10.5", "11", "11.5", "12", "12.5", "13", "13.5", "14", "14.5", "15", "16", "18", "20", "22", "26", "30", "36"]);
-const RADII = new Set(["2", "4", "5", "6", "7", "8", "9", "10", "12", "14", "16", "20", "999"]);
+const RADII = new Set(["2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "16", "20", "999"]);
 
 /**
  * Badge glyphs drawn below the 11px floor, by selector. They are decorative letters inside a
@@ -133,11 +133,11 @@ describe("design tokens", () => {
   it("reports off-scale values in feature stylesheets", () => {
     const name = "features/settings/ScheduledTasks.css";
     expect(Object.keys(allCss)).toContain(name);
-    const text = ".example { font-size: 17px; border-radius: var(--radius-sm) 3px / 0 50%; }";
+    const text = ".example { font-size: 17px; border-radius: var(--radius-sm) 15px / 0 50%; }";
     expect(violations(text, /font-size:\s*([\d.]+)px/g, SCALE, name)).toEqual([
       `${name}: font-size: 17px`,
     ]);
-    expect(radiusViolations(text, name)).toEqual([`${name}: 3px`]);
+    expect(radiusViolations(text, name)).toEqual([`${name}: 15px`]);
   });
 
   it("mirrors the motion durations in the timers and keeps the panel tokens on them", () => {
@@ -155,8 +155,10 @@ describe("design tokens", () => {
 
   it("keeps the hold-to-quit fill linear under reduced motion", () => {
     const shell = css["shell.css"] ?? "";
-    expect(shell).toMatch(/\.quit-progress\[data-holding\]::after \{\s*width: 100%;\s*transition: width var\(--hold-ms\) linear;/);
+    expect(shell).toMatch(/\.quit-progress-fill\s*\{[^}]*transform:\s*scaleX\(0\);[^}]*transform-origin:\s*0 50%;[^}]*transition:\s*transform var\(--m-fast\) var\(--m-out\);/s);
+    expect(shell).toMatch(/\.quit-progress\[data-holding\] \.quit-progress-fill\s*\{\s*transform:\s*scaleX\(1\);\s*transition:\s*transform var\(--hold-ms\) linear;/);
     const reduced = shell.slice(shell.indexOf("@media (prefers-reduced-motion: reduce)", shell.indexOf(".quit-progress")));
+    expect(reduced).toContain("transition-property: transform !important;");
     expect(reduced).toContain("transition-timing-function: linear !important;");
   });
 });

@@ -763,9 +763,11 @@ input.welcome-radio:checked {
 }
 .welcome-import-bar > i {
   display: block;
+  width: 100%;
   height: 100%;
   background: var(--color-text);
-  transition: width var(--m-fast) var(--m-out);
+  transform-origin: 0 50%;
+  transition: transform var(--m-fast) var(--m-out);
 }
 .welcome-import-prog small {
   display: flex;
@@ -779,11 +781,6 @@ input.welcome-radio:checked {
   margin: 0;
   color: var(--color-textSoft);
   font-size: var(--text-meta);
-}
-@media (prefers-reduced-motion: reduce) {
-  .welcome-import-bar > i {
-    transition: none;
-  }
 }
 
 /* The history choice: a few rows tall, then the list scrolls under a header that stays put. */

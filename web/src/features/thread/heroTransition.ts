@@ -3,14 +3,27 @@ import { useCallback, useLayoutEffect, useRef } from "react";
 export const DOCK_ANIMATION_ID = "composer-dock";
 export const DOCK_EASING = "cubic-bezier(0.4, 0, 0.2, 1)";
 
+/** Reads motion tokens from root computed styles with safe fallbacks. */
+function readMotionTokens(): { easing: string; motionK: number } {
+  if (typeof document === "undefined" || typeof getComputedStyle !== "function") {
+    return { easing: DOCK_EASING, motionK: 1 };
+  }
+  const style = getComputedStyle(document.documentElement);
+  const easing = style.getPropertyValue("--m-io").trim() || style.getPropertyValue("--m-out").trim() || DOCK_EASING;
+  const rawK = Number.parseFloat(style.getPropertyValue("--motion-k").trim());
+  const motionK = Number.isFinite(rawK) && rawK > 0 ? rawK : 1;
+  return { easing, motionK };
+}
+
 /** Plays a move from `from` to where `element`'s anchor sits now. */
 function glide(element: HTMLElement, from: DOMRect, to: DOMRect, duration: number): Animation | null {
   const dx = from.left - to.left;
   const dy = from.top - to.top;
   if (Math.hypot(dx, dy) < 0.5) return null;
+  const { easing, motionK } = readMotionTokens();
   const move = element.animate(
     { transform: [`translate3d(${dx}px, ${dy}px, 0)`, "translate3d(0, 0, 0)"] },
-    { duration, easing: DOCK_EASING },
+    { duration: duration * motionK, easing },
   );
   move.id = DOCK_ANIMATION_ID;
   return move;
