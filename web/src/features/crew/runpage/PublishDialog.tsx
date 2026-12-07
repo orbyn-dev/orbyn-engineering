@@ -123,7 +123,9 @@ export function PublishDialog({ model, pull, saved, onSave, onCopy, onClose }: P
             : `${sizes.hidden} ${sizes.hidden === 1 ? "value" : "values"} hidden: a key, a token or a path on this machine. ${sizes.hidden === 1 ? "It is" : "They are"} replaced by [hidden] in the file and in the comment. This cannot be turned off.`}
         </p>
         <b>The comment, as Markdown</b>
-        <pre className="rp-md" aria-label="The comment, as Markdown">{commentOf(model, pull, saved, effective)}</pre>
+        <div className="rp-md-box">
+          <pre className="rp-md" aria-label="The comment, as Markdown">{commentOf(model, pull, saved, effective)}</pre>
+        </div>
         <p className="rp-muted">Save as file writes one static HTML page locally. Copy PR comment copies the Markdown to your clipboard. Neither uploads anything.</p>
       </Dialog>
     );

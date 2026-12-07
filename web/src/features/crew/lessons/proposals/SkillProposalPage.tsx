@@ -122,7 +122,7 @@ function ProposalReview({ id, repo }: { id: string; repo: string }) {
   if (proposals.status === "loading")
     return (
       <Frame sheet live>
-        <div className="cx-cwsheet" style={{ maxWidth: "760px" }}>
+        <div className="cx-cwsheet">
           {head}
           <Loading label="Reading the proposal" rows={3} />
         </div>
@@ -131,7 +131,7 @@ function ProposalReview({ id, repo }: { id: string; repo: string }) {
   if (proposals.status === "error")
     return (
       <Frame sheet live>
-        <div className="cx-cwsheet" style={{ maxWidth: "760px" }}>
+        <div className="cx-cwsheet">
           {head}
           <ErrorState title="Can’t read the proposal" failure={proposals.failure} onRetry={() => void proposals.reload()} />
         </div>
@@ -168,7 +168,7 @@ function ProposalReview({ id, repo }: { id: string; repo: string }) {
   };
   return (
     <Frame sheet live>
-      <div className="cx-cwsheet" style={{ maxWidth: "760px" }}>
+      <div className="cx-cwsheet">
         {head}
         {failure?.secret ? (
           <div className="cx-cwbn cx-red" role="alert" style={{ margin: "0", alignItems: "flex-start" }}>

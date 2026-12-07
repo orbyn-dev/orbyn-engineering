@@ -1,5 +1,5 @@
 /* The live Taskboard. Values are the design's own (Crew Designs, the board frames), on the app's tokens. */
-.bd-root { display: flex; flex-direction: column; gap: 12px; padding: 12px 20px 20px; min-width: 0; color: var(--color-textSoft); font-size: var(--text-meta); }
+.bd-root { display: flex; flex-direction: column; gap: 12px; padding: 12px 24px 20px; min-width: 0; color: var(--color-textSoft); font-size: var(--text-meta); }
 .bd-body { display: flex; flex-direction: column; gap: 12px; min-width: 0; container-type: inline-size; }
 .bd-crew { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; color: var(--color-muted); font-size: 12px; }
 .bd-crew select { height: 26px; max-width: min(360px, 100%); min-width: 0; border: 0; border-radius: 8px; background: var(--color-sunken); color: var(--color-text); font: inherit; font-size: 12px; padding: 0 10px; }

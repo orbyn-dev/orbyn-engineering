@@ -294,7 +294,7 @@ export function LiveSettings({ project }: { project: string }) {
   const state = read.data;
   return (
     <Frame sheet live>
-      <div ref={ref} className={`cx-cwsheet${narrow ? " cx-narrow" : ""}`} style={{ maxWidth: "760px" }}>
+      <div ref={ref} className={`cx-cwsheet${narrow ? " cx-narrow" : ""}`}>
         <h3 style={{ margin: "0", fontSize: "16px", fontWeight: 500, color: "var(--color-text)" }}>
           Crew › Review capacity
           <span className="cx-cwpv">Preview</span>

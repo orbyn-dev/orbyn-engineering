@@ -251,22 +251,24 @@ export function ApprovalsTab() {
                 <span className="ap-showing" role="status">Showing 1 to {shown.length} of the {rows.length} loaded requests</span>
               </div>
             ) : null}
-            <div
-              ref={rowsRef}
-              className="ap-scroll"
-              tabIndex={0}
-              role="region"
-              aria-label="Requests"
-              onScroll={(event) => {
-                const el = event.currentTarget;
-                if (!more.failure && el.scrollTop + el.clientHeight >= el.scrollHeight - 80) loadMore();
-              }}
-            >
-              <ApprovalTable rows={shown} selected={selected} onSelect={setSelected} />
-              {more.failure ? <ErrorState title="Can't read more requests" failure={more.failure} onRetry={loadMore} /> : null}
-              {state.next !== null && !more.failure ? (
-                <button type="button" className="ap-more" disabled={more.busy} onClick={loadMore}>{more.busy ? "Loading" : "Load more"}</button>
-              ) : null}
+            <div className="ap-scroll-box">
+              <div
+                ref={rowsRef}
+                className="ap-scroll"
+                tabIndex={0}
+                role="region"
+                aria-label="Requests"
+                onScroll={(event) => {
+                  const el = event.currentTarget;
+                  if (!more.failure && el.scrollTop + el.clientHeight >= el.scrollHeight - 80) loadMore();
+                }}
+              >
+                <ApprovalTable rows={shown} selected={selected} onSelect={setSelected} />
+                {more.failure ? <ErrorState title="Can't read more requests" failure={more.failure} onRetry={loadMore} /> : null}
+                {state.next !== null && !more.failure ? (
+                  <button type="button" className="ap-more" disabled={more.busy} onClick={loadMore}>{more.busy ? "Loading" : "Load more"}</button>
+                ) : null}
+              </div>
             </div>
             <div className="ap-legend">
               <span>Result:</span>

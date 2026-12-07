@@ -205,6 +205,7 @@ describe("the checks card", () => {
 
     await act(async () => resolveLog({ check: "e2e", log: "FAIL src/login.test.ts\nAssertionError" }));
     const pre = await screen.findByLabelText("e2e log");
+    expect(pre.closest(".pull-check-log-frame")).not.toBeNull();
     expect(pre).toHaveTextContent("FAIL src/login.test.ts");
     expect(pre).toHaveAttribute("tabindex", "0");
 

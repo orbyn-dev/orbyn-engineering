@@ -55,14 +55,16 @@ export function RoutingLog({ rows, more }: { rows: RoutingRow[]; more?: ReactNod
         <h2>Approval log</h2>
         <span>Routing{dayLine(rows[0]?.at) ? ` · ${dayLine(rows[0]?.at)}` : ""}</span>
       </div>
-      <div className="ap-scroll" tabIndex={0} role="region" aria-label="Routing decisions">
-        <div className="ap-log ap-routing" role="table" aria-label="Routing decisions">
-          <div className="ap-row ap-route-row ap-head" role="row">
-            {["Time", "Task, class and sample paths", "Blocked by a rule", "Chosen", "crew.json", "Result"].map((name) => <span key={name} role="columnheader">{name}</span>)}
+      <div className="ap-scroll-box">
+        <div className="ap-scroll" tabIndex={0} role="region" aria-label="Routing decisions">
+          <div className="ap-log ap-routing" role="table" aria-label="Routing decisions">
+            <div className="ap-row ap-route-row ap-head" role="row">
+              {["Time", "Task, class and sample paths", "Blocked by a rule", "Chosen", "crew.json", "Result"].map((name) => <span key={name} role="columnheader">{name}</span>)}
+            </div>
+            {rows.map((row) => <Row key={row.id} row={row} />)}
           </div>
-          {rows.map((row) => <Row key={row.id} row={row} />)}
+          {more}
         </div>
-        {more}
       </div>
       <div className="ap-legend">
         <span>Result:</span>

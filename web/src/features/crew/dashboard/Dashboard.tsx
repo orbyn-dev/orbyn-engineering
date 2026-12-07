@@ -109,7 +109,7 @@ function RightNow({ live }: { live: DashLive }) {
 
 function Empty(_: { name: string }) {
   return (
-    <div className="cx-cwstate" style={{ margin: "32px auto" }}>
+    <div className="cx-cwstate">
       <b>No merges yet</b>
       <a className="cx-ghost" href={routeHref({ name: "crew", tab: "review" })}>Open the Review queue</a>
     </div>

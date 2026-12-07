@@ -3,7 +3,7 @@
 .iss-upd { color: var(--color-muted); font-size: var(--text-meta); }
 .iss-quiet { color: var(--color-muted); }
 .iss-state-name { color: var(--color-muted); }
-.iss-noscope { width: 100%; max-width: 1080px; margin: 0 auto; padding: 6px 28px 0; font-size: var(--text-meta); }
+.iss-noscope { margin: 0; padding: 6px 28px 0; font-size: var(--text-meta); }
 .iss-spin { width: 12px; height: 12px; }
 
 /* The state as a shape: an open ring, or a closed ring with a tick. */
@@ -17,7 +17,7 @@
 .iss-person { display: inline-flex; align-items: center; gap: 6px; margin-right: 8px; }
 
 /* Toolbar */
-.iss-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; width: 100%; max-width: 1080px; margin-inline: auto; padding: 4px 28px 12px; }
+.iss-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 4px 28px 12px; }
 .iss-tabs { display: inline-flex; gap: 2px; }
 .iss-tabs button { padding: 4px 10px; border: 0; border-radius: 6px; background: none; color: var(--color-muted); font: inherit; font-size: var(--text-meta); cursor: pointer; }
 .iss-tabs button[aria-pressed="true"] { background: var(--color-rowHover); color: var(--color-text); font-weight: 600; }
@@ -47,7 +47,7 @@
 .iss-panel-foot { display: flex; justify-content: flex-end; gap: 6px; padding: 6px 8px; border-top: 1px solid var(--color-divider); }
 
 /* The list */
-.iss-table { --iss-cols: minmax(0, 1fr) 170px 150px 110px 50px; display: flex; flex: 1; flex-direction: column; width: 100%; max-width: 1080px; min-width: 0; margin-inline: auto; overflow-x: auto; padding: 0 28px 24px; }
+.iss-table { --iss-cols: minmax(0, 1fr) 170px 150px 110px 50px; display: flex; flex: 1; flex-direction: column; min-width: 0; overflow-x: auto; padding: 0 28px 24px; }
 .iss-head, .iss-rows > li, .iss-skel > li { display: grid; grid-template-columns: var(--iss-cols); align-items: center; gap: 12px; padding: 0 4px; }
 .iss-head { min-height: 26px; color: var(--color-muted); font-size: var(--text-label); }
 .iss-rows, .iss-skel { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
@@ -70,7 +70,6 @@
 
 /* One-block states */
 .iss-block, .iss-nomatch { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 56px 16px; text-align: center; }
-.iss-page > .iss-block { width: 100%; max-width: 1080px; margin-inline: auto; }
 .iss-block h2, .iss-block b, .iss-nomatch b { margin: 0; font-size: var(--text-body); }
 .iss-block p, .iss-nomatch p { max-width: 46ch; margin: 0; color: var(--color-muted); font-size: var(--text-meta); }
 .iss-block-actions { display: flex; gap: 8px; margin-top: 4px; }
@@ -94,7 +93,7 @@
 .iss-connect-name span { color: var(--color-muted); font-size: var(--text-label); }
 
 /* One issue */
-.iss-detail { display: flex; flex-direction: column; gap: 12px; width: 100%; max-width: 1080px; margin-inline: auto; padding: 8px 28px 32px; }
+.iss-detail { display: flex; flex-direction: column; gap: 12px; min-width: 0; padding: 8px 28px 32px; }
 .iss-back { display: inline-flex; align-items: center; gap: 6px; align-self: flex-start; color: var(--color-muted); font-size: var(--text-meta); text-decoration: none; }
 .iss-cols { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 24px; align-items: start; }
 .iss-left { display: flex; flex-direction: column; gap: 12px; min-width: 0; }

@@ -31,6 +31,7 @@
 .cx-frame.cx-live .cx-dsseg button:disabled,.cx-dsseg button:disabled{background:transparent;box-shadow:none;cursor:default;opacity:1;color:var(--color-muted)}
 .cx-t10g.cx-t10one{grid-template-columns:minmax(0,1fr)}
 .cx-dash a.cx-ghost{text-decoration:none}
+.cx-dash .cx-cwstate{align-items:flex-start;text-align:left;justify-content:flex-start;padding:12px 0 0;margin:0;max-width:none;flex:none}
 .cx-t10f.cx-t10f{padding-top:0}
 .cx-t10pm{position:relative;display:inline-flex;min-width:0;max-width:100%}
 .cx-t10sel .cx-t10lbl{min-width:0;overflow:hidden;text-overflow:ellipsis}

@@ -358,8 +358,10 @@ function ProposalCard({
         <span className="cx-pplabel">
           Proposed text (SKILL.md), {preview.label}
         </span>
-        <div className="cx-pptext" role="textbox" aria-multiline="true" aria-readonly="true" aria-label="Proposed skill text">
-          {firstLines(proposal.text, preview.shown)}
+        <div className="cx-pptext-box">
+          <div className="cx-pptext" role="textbox" aria-multiline="true" aria-readonly="true" aria-label="Proposed skill text">
+            {firstLines(proposal.text, preview.shown)}
+          </div>
         </div>
       </div>
       <div className="cx-ppnotes">

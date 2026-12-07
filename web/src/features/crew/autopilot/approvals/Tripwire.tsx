@@ -37,7 +37,7 @@ export function Tripwire({ stop, limits, onNewBrief }: { stop: TripwireStop; lim
           {onNewBrief ? <Button small tone="primary" onClick={() => onNewBrief(stop)}>Write a new brief</Button> : null}
         </span>
       </div>
-      {injected && !quoted ? null : <div ref={table} tabIndex={-1} className="ap-stop-table" role="table" aria-label={injected ? "The text" : "Denied requests"}>
+      {injected && !quoted ? null : <div className="ap-table-frame"><div ref={table} tabIndex={-1} className="ap-stop-table" role="table" aria-label={injected ? "The text" : "Denied requests"}>
         {quoted ? (
           <>
             <div className="ap-stop-row ap-head ap-stop-inj" role="row">
@@ -64,7 +64,7 @@ export function Tripwire({ stop, limits, onNewBrief }: { stop: TripwireStop; lim
             ))}
           </>
         )}
-      </div>}
+      </div></div>}
       <section className="ap-box">
         <h4>Why Crew stops</h4>
         <p>{injected ? whyText(limits) : whyDenials(limits)}</p>

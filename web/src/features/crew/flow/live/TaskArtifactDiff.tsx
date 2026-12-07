@@ -206,18 +206,22 @@ function PatchFileCard({
         <p className="fv-muted">Binary file — patch not shown.</p>
       ) : rows.length > 0 ? (
         <div className="fv-patch" role="region" aria-label="Unified patch">
-          {rows.map((row) => (
-            <div key={row.at} className={`fv-patch-line fv-patch-${row.line.kind}`}>
-              <span className="fv-patch-ln">{gutterNumber(row) ?? ""}</span>
-              <code className="fv-patch-txt">{row.line.text}</code>
-            </div>
-          ))}
+          <div className="fv-patch-scroll">
+            {rows.map((row) => (
+              <div key={row.at} className={`fv-patch-line fv-patch-${row.line.kind}`}>
+                <span className="fv-patch-ln">{gutterNumber(row) ?? ""}</span>
+                <code className="fv-patch-txt">{row.line.text}</code>
+              </div>
+            ))}
+          </div>
         </div>
       ) : file.patch ? (
         <div className="fv-patch" role="region" aria-label="Unified patch">
-          <div className="fv-patch-line fv-patch-meta">
-            <span className="fv-patch-ln" />
-            <code className="fv-patch-txt">{file.patch}</code>
+          <div className="fv-patch-scroll">
+            <div className="fv-patch-line fv-patch-meta">
+              <span className="fv-patch-ln" />
+              <code className="fv-patch-txt">{file.patch}</code>
+            </div>
           </div>
         </div>
       ) : (

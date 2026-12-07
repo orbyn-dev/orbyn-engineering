@@ -463,3 +463,14 @@ it("groups toolbar controls in .iss-ctls so Views does not orphan alone at 768 p
   expect(css).toMatch(/\.iss-ctls\s*\{[^}]*display:\s*flex;[^}]*flex-wrap:\s*wrap;/s);
   expect(css).toMatch(/\.iss-search:focus-within\s*\{[^}]*outline:\s*2px solid var\(--color-focus\);/s);
 });
+
+it("spans the full workspace width without centered 1080px islands on Issues", () => {
+  const css = readFileSync(join(process.cwd(), "src/features/issues/issues.css"), "utf8");
+  expect(css).not.toMatch(/max-width:\s*1080px/);
+  for (const selector of [".iss-noscope", ".iss-toolbar", ".iss-table", ".iss-detail"]) {
+    expect(css).not.toMatch(new RegExp(`${selector.replace(".", "\\.")}\\s*\\{[^}]*margin(?:-inline)?:\\s*(?:0\\s+)?auto`, "s"));
+  }
+  expect(css).toMatch(/\.iss-toolbar\s*\{[^}]*padding:\s*4px 28px 12px;/s);
+  expect(css).toMatch(/\.iss-table\s*\{[^}]*padding:\s*0 28px 24px;/s);
+  expect(css).toMatch(/\.iss-detail\s*\{[^}]*padding:\s*8px 28px 32px;/s);
+});

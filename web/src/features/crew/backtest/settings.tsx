@@ -5,7 +5,7 @@ import { Btn, Ic } from "../shared/parts";
 export function BacktestSettings() {
   return (
     <Frame sheet>
-      <div className="cx-cwsheet" style={{ maxWidth: "760px" }}>
+      <div className="cx-cwsheet">
         <h3 style={{ margin: "0", fontSize: "16px", fontWeight: 500, color: "var(--color-text)" }}>
           Crew › Reviewer backtest
           <span className="cx-cwpv">Preview</span>
