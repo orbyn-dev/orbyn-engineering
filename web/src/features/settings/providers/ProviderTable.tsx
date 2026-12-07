@@ -7,14 +7,13 @@ import { GROUPS, LABEL_TEXT, type PlaceKey, type VisibleProviderLabel } from "./
 import type { EngineStatus } from "../../../api/types";
 import type { PreferenceEdit } from "../../../generated/PreferenceEdit";
 import { toFailure, useAsync } from "../../../lib/useAsync";
-import { useClaudeEnginePath } from "../../../product/engines/claudePath";
 import { useUi } from "../../../product/state/ui";
 import { Button } from "../../../ui/controls";
 import type { InstanceStore } from "./ProviderInstances";
 import { PreferenceInheritance } from "../rows/PreferenceInheritance";
 import { useSettingsScope } from "../rows/SettingsScopeContext";
 import { hasProviderDetail } from "./providerDetailFamily";
-import { claudePathRows, type ClaudePathRow } from "./ClaudePathRows";
+import { ClaudeCollapsibleRow } from "./ClaudePathRows";
 
 const KEY = "disabled_engines";
 
@@ -102,7 +101,6 @@ export function ProviderTable({ engines, store, onOpen, onEdit, catalog = null }
   catalog?: ProviderList | null;
 }) {
   const inUse = useProvidersInUse();
-  const { path: claudePath } = useClaudeEnginePath();
   const row = inUse.row;
   const all = inUse.scope?.catalog?.selection.kind === "all_projects";
   const head = (
@@ -119,21 +117,49 @@ export function ProviderTable({ engines, store, onOpen, onEdit, catalog = null }
       ) : null}</span>
     </div>
   );
-  const engineRow = (engine: EngineStatus, entry?: ProviderEntry, variant?: ClaudePathRow) => {
-    const note = variant?.note ?? subtitle(engine, entry?.note);
-    const title = variant?.name ?? rowNames(engine).title;
+  const engineRow = (engine: EngineStatus, entry?: ProviderEntry) => {
+    const note = subtitle(engine, entry?.note);
+    const title = rowNames(engine).title;
     // The row's own name opens it; an instance keeps its whole `Provider · Name` (the visible name is split).
-    const accessibleName = variant?.name ?? engine.name;
-    // The path setting is chosen on the Claude page: its row alone carries the engine switch.
-    const isChosenPath = !variant || variant.path === claudePath;
+    const accessibleName = engine.name;
     const instance = store.instances.find((candidate) => candidate.id === engine.id);
     const openable = hasProviderDetail(engine) && (entry?.openable ?? true);
     const signedOutCommand = engine.installed
       && (engine.auth === "logged_out" || engine.start_issue?.kind === "signed_out" || entry?.labels.includes("signed_out"))
       ? engine.sign_in_command
       : null;
+    const statusNode = <Status engine={engine} labelled={entry?.labels.includes("not_found") ?? false} entry={entry} />;
+    const labelsNode = <Labels entry={entry} showsCantStart={engine.installed} />;
+    const inUseSwitch = row ? (
+      <input
+        type="checkbox"
+        role="switch"
+        aria-label={!engine.instance_of && engine.id === "claude" ? "Use Claude" : `Use ${accessibleName}`}
+        aria-checked={row.mixed ? "mixed" : !inUse.off.includes(engine.id)}
+        ref={(element) => { if (element) element.indeterminate = row.mixed; }}
+        checked={!row.mixed && !inUse.off.includes(engine.id)}
+        disabled={inUse.blocked}
+        onChange={(event) => void inUse.set(engine.id, event.target.checked)}
+      />
+    ) : null;
+    if (!engine.instance_of && engine.id === "claude") {
+      return (
+        <ClaudeCollapsibleRow
+          key={engine.id}
+          engine={engine}
+          entry={entry}
+          openable={openable}
+          note={note}
+          signedOutCommand={signedOutCommand}
+          statusNode={statusNode}
+          labelsNode={labelsNode}
+          inUseSwitch={inUseSwitch}
+          onOpen={onOpen}
+        />
+      );
+    }
     return (
-      <div key={variant?.key ?? engine.id} role="row" className={openable ? "set-tr set-tr-open" : "set-tr"} onClick={openable ? () => onOpen(engine.id) : undefined}>
+      <div key={engine.id} role="row" className={openable ? "set-tr set-tr-open" : "set-tr"} onClick={openable ? () => onOpen(engine.id) : undefined}>
         <span role="cell"><span className="set-mark" style={engine.accent ? { background: engine.accent, color: "#fff" } : undefined}>{engine.name.charAt(0).toUpperCase()}</span></span>
         <span role="cell">
           {openable
@@ -141,21 +167,11 @@ export function ProviderTable({ engines, store, onOpen, onEdit, catalog = null }
             : <span className="name">{title}</span>}
           {note ? <span className="sub">{note}</span> : null}
           {signedOutCommand ? <span className="sub mono">{signedOutCommand}</span> : null}
-          {variant && !isChosenPath ? (
-            <span className="sub"><button type="button" className="set-link" aria-label={`Choose in Claude path for ${accessibleName}`}
-              onClick={(event) => { event.stopPropagation(); onOpen(engine.id); }}>Choose in Claude path</button></span>
-          ) : null}
         </span>
         <span role="cell" className="t3">{engine.version ?? ""}</span>
-        <span role="cell" className="set-states"><Status engine={engine} labelled={entry?.labels.includes("not_found") ?? false} entry={entry} />{variant?.chip}<Labels entry={entry} showsCantStart={engine.installed} /></span>
+        <span role="cell" className="set-states">{statusNode}{labelsNode}</span>
         <span role="cell">{instance ? <Button small aria-label={`Edit ${engine.name}`} onClick={(event) => { event.stopPropagation(); onEdit(engine.id); }}>Edit</Button> : null}</span>
-        <span role="cell" onClick={(event) => event.stopPropagation()}>
-          {variant && !isChosenPath
-            ? <span className="set-pill">Not selected</span>
-            : row ? <input type="checkbox" role="switch" aria-label={`Use ${accessibleName}`} aria-checked={row.mixed ? "mixed" : !inUse.off.includes(engine.id)}
-              ref={(element) => { if (element) element.indeterminate = row.mixed; }} checked={!row.mixed && !inUse.off.includes(engine.id)} disabled={inUse.blocked}
-              onChange={(event) => void inUse.set(engine.id, event.target.checked)} /> : null}
-        </span>
+        <span role="cell" onClick={(event) => event.stopPropagation()}>{inUseSwitch}</span>
       </div>
     );
   };
@@ -179,7 +195,7 @@ export function ProviderTable({ engines, store, onOpen, onEdit, catalog = null }
       if (entry.group === "planned") continue;
       const startable = entry.group === "in_use" || entry.group === "found" || entry.group === "more";
       const place: PlaceKey = startable ? (!row?.mixed && inUse.off.includes(engine.id) ? (entry.group === "more" ? "more" : "found") : "in_use") : entry.group;
-      rows.push(...(claudePathRows(engine, entry, engineRow) ?? [engineRow(engine, entry)]).map((node) => ({ place, node })));
+      rows.push({ place, node: engineRow(engine, entry) });
     }
     for (const entry of catalog.providers) {
       if (entry.registered || entry.group === "planned" || entry.labels.includes("planned")) continue;
@@ -197,18 +213,17 @@ export function ProviderTable({ engines, store, onOpen, onEdit, catalog = null }
             {note ? <div role="row" className="set-grp-row"><span role="cell" className="setting-line-desc">{note}</span></div> : null}
             {nodes}
           </div>
-        )) : engines.flatMap((engine) => claudePathRows(engine, undefined, engineRow) ?? [engineRow(engine)])}
+        )) : engines.map((engine) => engineRow(engine))}
       </div>
       {inUse.error ? <p className="field-error" role="alert">{inUse.error} <Button small onClick={inUse.reload}>Reload</Button></p> : null}
     </>
   );
 }
 
-export function ProviderListActions({ onAdd, onAddEngine, onRecheck, checking }: { onAdd(): void; onAddEngine?: () => void; onRecheck(): void; checking: boolean }) {
+export function ProviderListActions({ onAdd, onRecheck, checking }: { onAdd(): void; onRecheck(): void; checking: boolean }) {
   return (
     <div className="set-tools">
       <Button small onClick={onAdd}><Plus size={13} aria-hidden />Add provider</Button>
-      {onAddEngine ? <Button small onClick={onAddEngine}><Plus size={13} aria-hidden />Add engine</Button> : null}
       <Button small busy={checking} onClick={onRecheck}><RefreshCw size={13} aria-hidden />Check again</Button>
     </div>
   );

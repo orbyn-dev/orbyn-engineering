@@ -317,9 +317,9 @@ describe("providers-narrow", () => {
     expect(await screen.findByRole("table", { name: "Engine host" })).toBeVisible();
     expect(await screen.findByRole("table", { name: "API key storage" })).toBeVisible();
 
-    const claudeRow = within(provTable).getByText("Claude (SDK)", { selector: ".name" }).closest("[role=row]") as HTMLElement;
+    const claudeRow = within(provTable).getByText("Claude", { selector: ".name" }).closest("[role=row]") as HTMLElement;
     expect(within(claudeRow).getAllByRole("cell")).toHaveLength(6);
-    expect(within(claudeRow).getByRole("switch", { name: "Use Claude (SDK)" })).toBeVisible();
+    expect(within(claudeRow).getByRole("switch", { name: "Use Claude" })).toBeVisible();
 
     expectNoInlineWidthPast(container, width);
     expect(provTable.scrollWidth).toBeLessThanOrEqual(provTable.clientWidth);
@@ -404,22 +404,23 @@ describe("enginehost-keychain-list-narrow", () => {
 });
 
 describe("engine-new-list-narrow", () => {
-  it.each([560, 320])("renders Detected engines and ACP registry cleanly without Not built yet or overflow at %i px", async (width) => {
+  it.each([560, 320])("renders Providers and ACP registry cleanly without Planned or overflow at %i px", async (width) => {
     const user = userEvent.setup();
     setViewportWidth(width);
     await useWorkspace.getState().refreshEngines();
     const { container } = render(<SettingsPage section="providers" onClose={() => undefined} />);
 
-    await user.click(await screen.findByRole("button", { name: "Add engine" }));
-    expect(await screen.findByRole("heading", { name: "Add engine" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Add engine" })).toBeNull();
+    await user.click(await screen.findByRole("button", { name: "Add provider" }));
+    expect(await screen.findByRole("heading", { name: "Add provider" })).toBeVisible();
 
-    const table = await screen.findByRole("table", { name: "Add engine" });
+    const table = await screen.findByRole("table", { name: "Add provider" });
     expect(table).toHaveClass("set-tbl", "eh-table");
-    const detected = await within(table).findByRole("rowgroup", { name: "Detected engines" });
+    const providers = await within(table).findByRole("rowgroup", { name: "Providers" });
     const registry = await within(table).findByRole("rowgroup", { name: "ACP registry" });
     expect(within(table).queryByRole("rowgroup", { name: "Not built yet" })).toBeNull();
 
-    const claudeRow = within(detected).getByText("Claude Code", { selector: ".name" }).closest("[role=row]") as HTMLElement;
+    const claudeRow = within(providers).getByText("Claude Code", { selector: ".name" }).closest("[role=row]") as HTMLElement;
     expect(within(claudeRow).getByText("Found", { selector: ".set-pill" })).toBeVisible();
     expect(within(claudeRow).getByRole("button", { name: "Open" })).toBeVisible();
 
@@ -432,10 +433,12 @@ describe("engine-new-list-narrow", () => {
     expect(within(legacyRow).getByText("Not available", { selector: ".set-pill" })).toBeVisible();
     expect(within(legacyRow).getByText("Can’t be installed here")).toBeVisible();
 
-    for (const name of ["Pi", "Muse Code"]) {
-      expect(within(table).queryByText(name, { selector: ".name" })).toBeNull();
+    for (const name of ["Pi", "Muse"]) {
+      const row = within(providers).getByText(name, { selector: ".name" }).closest("[role=row]") as HTMLElement;
+      expect(within(row).getByText("Not installed", { selector: ".set-pill" })).toBeVisible();
     }
     expect(within(table).queryByText("Planned")).toBeNull();
+    expect(within(table).queryByText("Not built yet")).toBeNull();
 
     for (const row of within(table).getAllByRole("row")) {
       expect(row.style.gridTemplateColumns).toBe("");

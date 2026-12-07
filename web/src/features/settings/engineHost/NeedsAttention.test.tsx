@@ -44,14 +44,14 @@ it("lists SDK missing and Expired with the one action each offers, and leaves No
   expect(onOpen.mock.calls).toEqual([["claude"], ["codex"]]);
 });
 
-it("keeps the row but offers no action that would open a page the beta has not built, for an engine outside it", async () => {
-  setEngineHostApi(createEngineHostMock({ hosts: [host("cursor", { last_error_kind: "auth" })] }));
+it("keeps the row but offers no action that would open a page for an engine without a detail view", async () => {
+  setEngineHostApi(createEngineHostMock({ hosts: [host("custom_acp", { last_error_kind: "auth" })] }));
   const onOpen = vi.fn();
-  render(<NeedsAttentionGroup engines={[engine("cursor", "Cursor")]} onOpen={onOpen} />);
+  render(<NeedsAttentionGroup engines={[engine("custom_acp", "Custom ACP")]} onOpen={onOpen} />);
   const table = await screen.findByRole("table", { name: "Needs attention" });
-  const row = within(within(table).getByText("Cursor", { selector: ".name" }).closest("[role=row]") as HTMLElement);
-  // Cursor’s page is out of the beta, so the row says what happened and offers nothing to press.
-  expect(row.getByText("Your sign-in expired. Sign in with cursor.")).toBeVisible();
+  const row = within(within(table).getByText("Custom ACP", { selector: ".name" }).closest("[role=row]") as HTMLElement);
+  // Custom ACP has no detail page, so the row says what happened and offers nothing to press.
+  expect(row.getByText("Your sign-in expired. Sign in with custom_acp.")).toBeVisible();
   expect(row.getByText("Expired")).toBeVisible();
   expect(row.queryByRole("button")).toBeNull();
   expect(onOpen).not.toHaveBeenCalled();

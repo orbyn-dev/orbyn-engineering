@@ -10,16 +10,16 @@ import { Button } from "../../../ui/controls";
 import { ConfirmDialog } from "../../../ui/Dialog";
 import { SettingRow } from "../rows/SettingRow";
 import { ErrorState, Loading } from "../../../product/ui/states";
-import { AddProviderDialog, InstanceEditor, useProviderInstances } from "./ProviderInstances";
+import { InstanceEditor, useProviderInstances } from "./ProviderInstances";
 import { ProviderDetail } from "./ProviderDetail";
 import { AcpRegistryView } from "./AcpRegistry";
-import { AddEngineView } from "./AddEngineView";
+import { AddProviderView } from "./AddEngineView";
 import { HistoryImportView } from "./ProviderViews";
 import { ProviderListActions, ProviderTable, useProviderList } from "./ProviderTable";
 import { SettingsBanner } from "../rows/SettingsBanner";
 import { followEngineUpdates } from "./engineUpdates";
 import { skippedNoInstaller, UpdateAllFacts, UpdateAllView } from "./UpdateAll";
-import { hasProviderDetail } from "./providerDetailFamily";
+import { hasProviderDetail, hasProviderDetailForDriver } from "./providerDetailFamily";
 import { EngineHostGroup } from "../engineHost/HostGroup";
 import { KeyStorageGroup } from "../engineHost/KeyStorage";
 import { NeedsAttentionGroup } from "../engineHost/NeedsAttention";
@@ -32,7 +32,7 @@ function wantsUpdate(engine: EngineStatus) {
     && engine.latest !== null && engine.latest !== engine.version;
 }
 
-type View = { page: "list" } | { page: "detail"; id: string } | { page: "history" } | { page: "registry" } | { page: "add-engine" };
+type View = { page: "list" } | { page: "detail"; id: string } | { page: "history" } | { page: "registry" } | { page: "add-provider" };
 
 /** How many conversations Claude and Codex keep on this computer, as the service counts them. Hidden until it answers, and when there are none. */
 function NativeSessionsRow({ engines, onReview }: { engines: EngineStatus[]; onReview(): void }) {
@@ -66,7 +66,6 @@ export function ProvidersSection() {
   const [updatingAll, setUpdatingAll] = useState<EngineStatus[] | null>(null);
   const [view, setView] = useState<View>({ page: "list" });
   const [editing, setEditing] = useState<string | null>(null);
-  const [adding, setAdding] = useState(false);
   const [creating, setCreating] = useState<{ instance: ProviderInstance; program: string; title: string } | null>(null);
   const { catalog, reload: reloadCatalog } = useProviderList(engines.data ?? []);
   const mounted = useRef(false);
@@ -97,11 +96,43 @@ export function ProvidersSection() {
   const list = () => setView({ page: "list" });
   const base = (engines.data ?? []).filter((engine) => !engine.instance_of);
   const editInstance = store.instances.find((entry) => entry.id === editing);
+  const createModal = creating ? (
+    <InstanceEditor
+      store={store}
+      engines={base}
+      instance={creating.instance}
+      create={{ program: creating.program, title: creating.title }}
+      onClose={() => setCreating(null)}
+      onSaved={(saved) => setView(hasProviderDetailForDriver(saved.driver) ? { page: "detail", id: saved.id } : { page: "list" })}
+    />
+  ) : null;
 
   if (updatingAll) return <UpdateAllView engines={updatingAll} onBack={() => setUpdatingAll(null)} />;
   if (view.page === "history") return <HistoryImportView onBack={list} />;
   if (view.page === "registry") return <AcpRegistryView onBack={list} />;
-  if (view.page === "add-engine") return <AddEngineView onBack={list} onOpen={(id) => setView({ page: "detail", id })} />;
+  if (view.page === "add-provider") {
+    return (
+      <>
+        <AddProviderView
+          onBack={list}
+          onOpen={(id) => setView({ page: "detail", id })}
+          onAddInstance={(choice) =>
+            setCreating({
+              instance: { id: "", driver: choice.id, enabled: true },
+              program: choice.path ?? "",
+              title: `Add ${choice.name}`,
+            })}
+          onAddLocalAcp={() =>
+            setCreating({
+              instance: { id: "", driver: "_local_acp", enabled: true },
+              program: "",
+              title: "Add a local ACP command",
+            })}
+        />
+        {createModal}
+      </>
+    );
+  }
   const detail = view.page === "detail" ? engines.data?.find((engine) => engine.id === view.id) : undefined;
   if (detail && hasProviderDetail(detail)) {
     return (
@@ -149,8 +180,7 @@ export function ProvidersSection() {
           <h4 className="empty-title">No providers yet</h4>
           <p>Add an agent installation to start threads.</p>
           <span className="set-tools">
-            <Button tone="primary" small onClick={() => setAdding(true)}>Add provider</Button>
-            <Button small onClick={() => setView({ page: "add-engine" })}>Add engine</Button>
+            <Button tone="primary" small onClick={() => setView({ page: "add-provider" })}>Add provider</Button>
             <Button small onClick={() => setView({ page: "registry" })}>ACP registry</Button>
           </span>
         </div>
@@ -160,7 +190,7 @@ export function ProvidersSection() {
         </SettingsBanner>
         <NeedsAttentionGroup engines={base} onOpen={(id) => setView({ page: "detail", id })} />
         <ProviderTable engines={engines.data} catalog={catalog} store={store} onOpen={(id) => setView({ page: "detail", id })} onEdit={setEditing} />
-        <ProviderListActions onAdd={() => setAdding(true)} onAddEngine={() => setView({ page: "add-engine" })} onRecheck={() => void recheck()} checking={refreshing} />
+        <ProviderListActions onAdd={() => setView({ page: "add-provider" })} onRecheck={() => void recheck()} checking={refreshing} />
         <SettingRow title="Agent history import" description="Import past local agent sessions as threads without changing original history.">
           <Button small onClick={() => setView({ page: "history" })}>Import…</Button>
         </SettingRow>
@@ -172,20 +202,7 @@ export function ProvidersSection() {
         <KeyStorageGroup />
       </>)}
       {editInstance ? <InstanceEditor store={store} engines={base} instance={editInstance} onClose={() => setEditing(null)} /> : null}
-      {adding ? (
-        <AddProviderDialog engines={engines.data ?? []} onClose={() => setAdding(false)}
-          onRegistry={() => { setAdding(false); setView({ page: "registry" }); }}
-          onChosen={(choice) => {
-            setAdding(false);
-            const driver = choice === "_local_acp" ? "_local_acp" : choice.id;
-            setCreating({ instance: { id: "", driver, enabled: true }, program: choice === "_local_acp" ? "" : choice.path ?? "",
-              title: choice === "_local_acp" ? "Add a local ACP command" : `Add ${choice.name}` });
-          }} />
-      ) : null}
-      {creating ? (
-        <InstanceEditor store={store} engines={base} instance={creating.instance} create={{ program: creating.program, title: creating.title }}
-          onClose={() => setCreating(null)} onSaved={(saved) => setView({ page: "detail", id: saved.id })} />
-      ) : null}
+      {createModal}
     </>
   );
 }

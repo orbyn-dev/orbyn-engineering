@@ -176,37 +176,3 @@ export function InstanceEditor({ store, engines, instance, create, onClose, onSa
     </Dialog>
   );
 }
-
-/** What Orbyn found on this computer, plus the registry and a local command. */
-export function AddProviderDialog({ engines, onClose, onRegistry, onChosen }: {
-  engines: EngineStatus[];
-  onClose(): void;
-  onRegistry(): void;
-  onChosen(engine: EngineStatus | "_local_acp"): void;
-}) {
-  const found = engines.filter((engine) => !engine.instance_of && engine.installed && (engine.tier === "native" || engine.tier === "acp"));
-  const [choice, setChoice] = useState<string>(found[0]?.id ?? "_registry");
-  const go = () => {
-    if (choice === "_registry") onRegistry();
-    else if (choice === "_local_acp") onChosen("_local_acp");
-    else { const engine = found.find((entry) => entry.id === choice); if (engine) onChosen(engine); }
-  };
-  const options = [
-    ...found.map((engine) => ({ id: engine.id, name: engine.name, note: `Found at ${engine.path ?? "an unknown path"}${engine.version ? ` · ${engine.version}` : ""}` })),
-    { id: "_registry", name: "Another agent from the ACP registry", note: "Opens the registry" },
-    { id: "_local_acp", name: "A local ACP command", note: "Runs a program you point to" },
-  ];
-  return (
-    <Dialog title="Add a provider" onClose={onClose} className="provider-dialog"
-      footer={<><Button onClick={onClose}>Cancel</Button><Button tone="primary" onClick={go}>Continue</Button></>}>
-      <div role="radiogroup" aria-label="Provider" className="choices">
-        {options.map((option) => (
-          <label key={option.id} className={choice === option.id ? "choice on" : "choice"}>
-            <input type="radio" name="provider" checked={choice === option.id} onChange={() => setChoice(option.id)} />
-            <span><b>{option.name}</b><small>{option.note}</small></span>
-          </label>
-        ))}
-      </div>
-    </Dialog>
-  );
-}
