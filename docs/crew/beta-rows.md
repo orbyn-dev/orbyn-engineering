@@ -3,8 +3,7 @@
 Appendices A, B and C of the [Crew beta plan](../crew.md), a snapshot of Products Research's plan as of 2026-11-11.
 They list the unfinished app rows, the designed screens not yet built and the rows that still have no design. The
 current state of a row is always in [parity.md](../parity.md) and [design-inventory.md](../design-inventory.md); these
-tables are the list the beta commits to. Frame ids are the ids in the private `orbyn-designs` repository, which this
-file does not link.
+tables are the list the beta commits to. Frame ids are the ids in [orbyn-designs](https://github.com/orbyn-dev/orbyn-designs).
 
 ## Appendix A: every unfinished beta row (app parity)
 
@@ -586,7 +585,7 @@ Decided 2026-11-12: a block is one command or script the app itself runs (projec
 
 ## Appendix C: unfinished rows and the frames that now draw them
 
-Checked 2026-11-11 against the 573 frame ids in `engineer-designs.html` in `orbyn-designs`, when none of these groups had a frame. Updated 2026-12-04: the Designer confirms all 15 groups now have frames (Engineer Designs v420), and each prefix below was checked against the frame ids in `engineer-designs.html`, `engineer-designs-2.html` and `crew-designs.html` in `orbyn-designs`. Build these only from merged frames, and ask the Designer whether a group's by-eye pass has merged first.
+Checked 2026-11-11 against the 573 frame ids in `engineer-designs.html` in [orbyn-designs](https://github.com/orbyn-dev/orbyn-designs), when none of these groups had a frame. Updated 2026-12-04: the Designer confirms all 15 groups now have frames (Engineer Designs v420), and each prefix below was checked against the frame ids in `engineer-designs.html`, `engineer-designs-2.html` and `crew-designs.html` in `orbyn-designs`. Build these only from merged frames, and ask the Designer whether a group's by-eye pass has merged first.
 
 | Rows | What the frames draw | Frame ids |
 | --- | --- | --- |

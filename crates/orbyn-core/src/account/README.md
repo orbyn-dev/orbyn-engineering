@@ -1,10 +1,12 @@
 # Account
 
 The optional Orbyn account's settings sync core: keeping a person's presentation and
-preference settings the same across their computers. Phase 1 builds only the core. There is no
-network, keychain or UI here (the sign-in routes are in `orbynd`), and the module is inactive: `CoreConfig::account_gate`
-ships `Off`, under which `start_settings_sync` answers `account_disabled`, nothing is queued and no
-request goes anywhere. `LocalOnly` exists only in test and debug builds. The design is
+preference settings the same across their computers. `account/engine/` stages the local
+Engine device client (`ORBYN_ENGINE_URL` with the debug-only `engine-client` feature), and
+the Settings › Account UI lives in `web/src/features/account/`. In release builds the
+module stays inactive: `CoreConfig::account_gate` ships `Off`, under which
+`start_settings_sync` answers `account_disabled`, nothing is queued and no request goes
+anywhere. `LocalOnly` exists only in test and debug builds. The design is
 [docs/account.md](../../../../docs/account.md) and its
 [threat model](../../../../docs/account-threat-model.md); this group follows them exactly.
 
@@ -20,7 +22,10 @@ request goes anywhere. `LocalOnly` exists only in test and debug builds. The des
 | `sync` | One worker per zone: pull, merge, apply, upload, backoff and the error table |
 | `status` | Status values and their `DataChanged` events (`account`, `account:conflicts`) |
 | `api` | `AccountApi` (sign-up, sign-in with the new-device approval calls, devices, sign-out), the redacting `Password`, and the client-error to wire-code table |
+| `changes` | The list of state-changing `/api/account` routes refused by Autopilot's N1 policy |
 | `codes` | The invite and emailed-code alphabet (30 symbols, no `0 O 1 I L U`) and input normalisation |
+| `digits` | Single-use, bounded-attempt, constant-time verification for the six-digit new-device sign-in code |
+| `engine` | Local Engine device client (`orbyn_device_client`, gated on `LocalOnly` and debug-only `engine-client`) |
 | `flow` | `AccountCenter`'s actions, the session, the one-use "Confirm it's you" confirmations (within ten minutes) and their `Confirmed` token |
 | `flow/approval` | A new device waiting for a trusted one (ten minutes on its own clock), the trusted side (list, refuse, let in), and the first-sync choice (combine, this computer's, the account's) |
 | `dev` | An in-memory stand-in for the Engine with throwaway accounts (debug and test builds only) |

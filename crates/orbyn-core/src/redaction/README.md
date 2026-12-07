@@ -6,7 +6,9 @@ decide where each applies (Settings › Secrets, W4).
 | Module | Owns |
 | --- | --- |
 | `builtin` | The recognised formats: id, label, example, the class Crew's refusals name, the patterns |
+| `changes` | The list of state-changing `/api/settings/secrets` routes refused by Autopilot's N1 policy |
 | `custom` | A person's pattern: reading it (text or regular expression), the checks and limits, plain-words errors |
+| `literal` | Exact-match chunk-safe masking (`LiteralMasker`) for environment values in workflow terminal output |
 | `redactor` | The compiled detectors and what they do to text: find, spans, `[hidden: label]`, dots |
 | `prefilter` | The one-pass set that names the detectors that can match, so the rest skip their pass; a pattern too big for a set keeps its own |
 | `settings` | The stored document, its safe defaults and the per-surface and per-project rules |

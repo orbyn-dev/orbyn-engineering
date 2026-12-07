@@ -3,8 +3,8 @@
 Issue trackers beside the code: a list of issues from GitHub, GitLab, Azure DevOps, Forgejo and Linear, a
 thread started from an issue, and a link between a thread and the issues it works on. Beta: reads are
 `Local`; create, comment and react are `Person` writes through the person's own account, beside Orbyn's own
-connection writes (connect, disconnect, bind a project's tracker, link, start a thread). GitHub also edits an
-issue, moves its state and lists the labels and people a picker offers.
+connection writes (connect, disconnect, bind a project's tracker, link, start a thread). All five trackers (GitHub, GitLab, Forgejo, Azure DevOps, and Linear) also support editing an
+issue, moving its state, and listing the labels and people a picker offers.
 Behind a flag (`ORBYN_ISSUES`, on by default; `=0` / `=false` opts out); with the flag off every route here answers `404` and the web app hides Issues.
 
 Field names follow the T3 Code issue schema (MIT, `9168ca73d`, names only) in snake_case. The web side's
@@ -772,7 +772,7 @@ user's `gh`, the others through their keychain token); a tracker that needs a ke
 | `GET /api/issues/trackers/{tracker}/scopes` | no | `TrackerScopes { tracker, scopes, can_list, truncated }`. The scopes `POST .../issue-tracker` takes for that connection (saved scopes, the repositories of the person's own projects for a forge, a workspace's teams for Linear: one cached request), `search` optional (case-insensitive, 64 characters), at most 100; `can_list` is `true` for all five trackers today; a tracker that is not connected is `409 tracker_not_connected` |
 | `POST /api/projects/{id}/issue-tracker` | **yes** | `200 { tracker, scope }`, or `204` to unbind. Body `{ tracker, scope }` or `{ tracker: null }` |
 
-- `create` (**built, GitHub**): `title` is one line, 1 to 256 characters; `body` at most 64 KiB; `labels` (at most 50) are names, `assignees`
+- `create` (**built for all five trackers**): `title` is one line, 1 to 256 characters; `body` at most 64 KiB; `labels` (at most 50) are names, `assignees`
   (at most 25) are candidate `id`s from `GET /api/issues/candidates`, as in `update`. `template` is the `id` of a
   template from `templates`: when present, a missing `body` is filled from the template's body, a body the person sent
   wins, and an id the tracker does not report is `400 invalid_input` ("Unknown issue template."). The template's labels are
@@ -780,9 +780,9 @@ user's `gh`, the others through their keychain token); a tracker that needs a ke
   One call creates one issue: no retry loop, and a timeout answers `tracker_unavailable` with the issue possibly created
   (the answer says so, and the page re-reads the list rather than sending again). A `scope` outside the connection is
   refused as everywhere else.
-- `comment` (**built, GitHub**): `body` is 1 to 64 KiB and not blank. It answers the stored comment (`id`, `author`, `created_at`, `body` as the
+- `comment` (**built for all five trackers**): `body` is 1 to 64 KiB and not blank. It answers the stored comment (`id`, `author`, `created_at`, `body` as the
   tracker returned it). Editing and deleting comments are not part of this row.
-- `react` (**built, GitHub**): `reaction` is one of `thumbs_up`, `thumbs_down`, `laugh`, `hooray`, `confused`, `heart`, `rocket`, `eyes`;
+- `react` (**built for all five trackers**): `reaction` is one of `thumbs_up`, `thumbs_down`, `laugh`, `hooray`, `confused`, `heart`, `rocket`, `eyes`;
   `on` true adds the person's reaction and false removes it, both idempotent. `comment_id` absent means the issue itself.
   A tracker with a smaller set refuses a value it lacks with `400 invalid_input` and names the ones it has; none is mapped to a
   near one. The answer is the issue with its reaction counts as the tracker reports them, in the tracker's own words
@@ -1109,7 +1109,7 @@ Found in the post-merge review of the create, comment, react, template and bindi
 - GitLab template keys that contain a space (file names such as "Bug Report") are skipped by the plain-segment check
   and silently missing from the list; the key should be percent-encoded as one path segment instead.
 - A project binding is not removed when the project is removed softly (`removed_at`), so the row comes back if the
-  project is restored. Nothing reads the binding yet; the soft-remove path should delete the row, or the contract should
+  project is restored. Settings › Source control › Issue trackers reads it via `GET /api/projects/{id}/issue-tracker`; the soft-remove path should delete the row, or the contract should
   stop saying a removed project takes its binding with it.
 
 ## What T3 has that this does not (Planned)

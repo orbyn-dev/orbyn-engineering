@@ -1,4 +1,5 @@
 <!-- Title: `type(scope): summary`, under 72 characters. See CONTRIBUTING.md#titles.
+Public docs hub: https://github.com/orbyn-dev/orbyn-doc
 Keep it short: bullets and fragments, under about 150 words outside AI usage.
 No repair rounds, retries or pasted results: the check workflows are disabled on GitHub, so
 record in Testing what you ran yourself. -->
@@ -15,7 +16,8 @@ Closes #
 
 ## Frames built
 
-<!-- A change to the web app names the screens it draws and the design version, for example:
+<!-- A change to the web app names the screens it draws and the design version from
+https://github.com/orbyn-dev/orbyn-designs, for example:
 Frames built: pr-list-failed, pr-detail-running @ v56
 Ids are in docs/match-kit.md. A change that draws nothing says "Frames built: none". The UI preview
 workflow reads this line and posts screenshots of those screens (ours only, from the dev mock, Light
@@ -46,6 +48,6 @@ workflow is disabled on GitHub. Tick "Written by hand", or fill every line from 
 
 ## Checklist
 
-- [ ] Works on Windows and macOS
+- [ ] Works on Windows and macOS (and Linux for `orbynd` / `orbyn-confine` changes)
 - [ ] `web/src/generated` with any contract change; `docs/architecture.md` with any rule change
 - [ ] No copied source, secrets, credentials or personal data; no AI attribution in commits, title or branch

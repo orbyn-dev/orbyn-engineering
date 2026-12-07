@@ -19,10 +19,13 @@ Each keeps its own login and license.
 
 | Program | Used for |
 | --- | --- |
-| [Claude Code](https://github.com/anthropics/claude-code) CLI | The Claude driver, through `stream-json`. |
-| [Codex](https://github.com/openai/codex) CLI | The Codex driver, through `codex app-server`. |
+| [Claude Code](https://github.com/anthropics/claude-code) CLI | The Claude driver (`stream-json`) and `engine-host` Claude family (via `@anthropic-ai/claude-agent-sdk`). |
+| [Codex](https://github.com/openai/codex) CLI | The Codex driver and `engine-host` Codex family, through `codex app-server`. |
+| OpenCode, Muse, Pi and `kiro-cli` | Run as external CLIs through `engine-host` families (`opencode`, `muse`, `pi`, and `acp` for `kiro-cli` when enabled). |
 | ACP and AG-UI agents, such as [OpenBot](https://github.com/CopilotKit/openbot) | Any agent you add as a provider instance. |
 | [agent-desktop](https://github.com/vercel-labs/agent-desktop), Apache-2.0 | The optional computer gateway, when it is on your `PATH` or set in `ORBYN_AGENT_DESKTOP`. |
+| `agent-device` (optional) | Optional device automation CLI installed via `POST /api/devices/tools/agent-device/install`. |
+| `bubblewrap` (`bwrap`) | Linux worker and escape-proof confinement fallback when Landlock cannot enforce a rule. |
 | Git and GitHub CLI | Source control and pull requests. |
 
 ## What we ship
@@ -31,7 +34,8 @@ Each keeps its own login and license.
 | --- | --- | --- |
 | [orbyn-fullstack-skills](https://github.com/orbyn-dev/orbyn-fullstack-skills) snapshot | MIT, with its `LICENSE` inside and beside the bundle | [scripts/library.lock](scripts/library.lock) |
 | Rust crates | Their own licenses | `Cargo.lock`, `desktop/src-tauri/Cargo.lock` |
-| npm packages | Their own licenses; see [web/NOTICE](web/NOTICE) | `web/package-lock.json`, `desktop/package-lock.json` |
+| npm packages (`web`, `desktop`) | Their own licenses; see [web/NOTICE](web/NOTICE) | `web/package-lock.json`, `desktop/package-lock.json` |
+| `engine-host` npm packages (including `@anthropic-ai/claude-agent-sdk`, `@cursor/sdk`) | Their own licenses; see [engine-host/THIRD_PARTY_NOTICES.md](engine-host/THIRD_PARTY_NOTICES.md) | `engine-host/package.json`, `engine-host/package-lock.json` |
 
 ## Keeping up
 

@@ -71,8 +71,7 @@ in the query for a `GET`; absent means the primary repository, so a one-reposito
 
 A `repo_id` that is not one of the thread's repositories is `404 not_found`; one whose repository is no longer
 trusted is `409 repo_untrusted`. These routes keep the class they have today (the Person-class ones stay
-Person-class; push stays as the existing route classifies it). Removing a repository from a thread is not in
-the beta: a thread keeps its worktrees, and `.../repos/{repo_id}/remove` above removes it from the project only.
+Person-class; push stays as the existing route classifies it). Removing a non-primary repository from a thread is now built (`DELETE /api/threads/{id}/repos/{repo_id}`, see "As built: pull requests and removal"), while `POST .../repos/{repo_id}/remove` above removes it from the project only.
 
 Repository settings (default branch, setup and cleanup scripts) are not in the beta: they are the project's
 settings today, applied to every repository. Per-repository settings are Planned.
@@ -257,10 +256,8 @@ Thread repositories and `repo_id` on Git and file calls, real against the first 
   and the message the agent receives says `<repo name>/<path>`; two repositories' files of one path keep their own comments.
   The primary repository is the thread's own checkout, which carries no `repo_id` anywhere else either, so a comment on its
   file names it without one and stays the same file as that tab's comments. An ordinary thread's comments name no repository.
-- **`ThreadRepo.files` is `string[] | null`** (null for an untrusted repository); `pull_request` does not exist. The menu on a
-  repository's group therefore offers Commit, Push and Create pull request only (`POST .../git/action` with `repo_id`). Open, Merge
-  and Review pull request are gone until the pull request routes take `repo_id`; they would have acted on the primary repository's
-  pull request number, and a `repo_id` sent to them was ignored.
+- **`ThreadRepo.files` is `string[] | null`** (null for an untrusted repository); `ThreadRepo.pull_request` is now built and carried on the repository (`#2735` / "As built: pull requests and removal" below). The menu on a
+  repository's group offers Commit, Push and Create pull request when no pull request is open, and switches to Review and Merge (`?repo_id=` omitted for the primary) while `ThreadRepo.pull_request` is open; the Pull requests screen (`#/pulls`), header PR chip, and Watch switch also scope by `repo_id`.
 - **Where `repo_id` goes** is as built above: query on the diff, commits, branches and file reads, body on the git action, branch writes
   and file write. `api.diff`, `api.branches`, `api.createBranch` and `api.switchBranch` now take it (they had none).
 - **Hunk revert, undo and line edit** send `repo_id` on the read and the write; the revision of a repository's read goes back on a write
@@ -339,8 +336,8 @@ Thread repositories and `repo_id` on Git and file calls, real against the first 
   acts on. The offer also follows the chosen repository's Git availability: a primary checkout that cannot answer Git questions no
   longer hides Create pull request for another repository that can, and a chosen repository that cannot answer hides the offer. An
   ordinary thread has no choice and no call changes.
-- **Still primary only.** Pull request screens and Publish repository (a quiet disabled item with a title when another repository is
-  chosen) act on the primary repository.
+- **Still primary only.** Publish repository (a quiet disabled item with a title when another repository is
+  chosen) acts on the primary repository (while Pull requests, Review, Merge, and Watch now scope by repository via `repo_id`; see "As built: pull requests and removal" below).
 - **Verified against a live service.** The project repository screens and the thread's repository routes ran against a real
   `orbynd` with `ORBYN_MULTI_REPO=1`: `web/e2e/real/multi-repo.spec.ts`, 3 passed @ app 7734e4991 + spec 3152baf7;
   `web/e2e/real/multi-repo-repositories.spec.ts`, 7 passed @ app f2b539677 + spec f2b539677, 26 Nov 2026; and
@@ -408,7 +405,7 @@ The new-thread dialog, the Repos popover and the client now use the generated `S
   a repository's file"), so its Copy path is `<thread folder>/<name>/<path>` and its line comments and chip name the repository
   too. `GET .../files/metadata` still has no web caller: no screen shows a file's metadata. No frame
   draws this row, so it reuses a worktree row (branch label, Git icon, current dot). The explorer's chip is drawn (frame
-  `repo-choice-explorer`, orbyn-designs pass 448): the repository chip the header, Changes and branch dialogs draw, under the
+  `repo-choice-explorer`, [orbyn-designs](https://github.com/orbyn-dev/orbyn-designs) pass 448): the repository chip the header, Changes and branch dialogs draw, under the
   Threads | Files switch and above the tree, for a thread in two or more repositories only. It is the same choice as the header's
   (picking in either changes both; the primary by default), and `e2e/real/multi-repo-explorer-chip.spec.ts` runs it against a real service.
 - **First message and delete.** The new-thread dialog asks for an optional First message; a trimmed non-empty one is sent as `message`
@@ -575,7 +572,7 @@ repositories at once, and moving a thread between repositories. Each is a later 
 - `trust` on a repository is the only way an untrusted one becomes usable; `add-folder` does not trust.
 - `threadRepos` answering `null` is a `404` from the route.
 - The Changes list and Git actions gain `repo_id`.
-- Web side, adopted as the document defines it: `publish` takes `name` and `visibility` only and answers the `RepoRow`; the `provider`, `remote`, `protocol` and `pushed` the web side had guessed are dropped. The Git actions in ONE repository (commit, push, pull request, merge, review) send the routes in "Per-repository Git routes" with `repo_id`. Not defined here, so the web client has no call and shows no control for them: a git pull, removing a repository from a thread (not in the beta) and `ThreadRepo.pull_request` (shown only when the service sends it). No call spans repositories.
+- Web side, adopted as the document defines it: `publish` takes `name` and `visibility` only and answers the `RepoRow`; the `provider`, `remote`, `protocol` and `pushed` the web side had guessed are dropped. The Git actions in ONE repository (commit, push, pull request, merge, review) send the routes in "Per-repository Git routes" with `repo_id`, and removing a non-primary repository from a thread (`DELETE /api/threads/{id}/repos/{repo_id}`) plus `ThreadRepo.pull_request` are now built (see "As built: pull requests and removal"). A git pull stays unbuilt, and no call spans repositories.
 
 ## Tests
 

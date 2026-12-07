@@ -13,6 +13,8 @@ the rest of [crew](../README.md): off, the four tools do not exist.
 | `wait` | `crew_ask`: post a question, wait up to 40 seconds, return the answer or `pending` |
 | `board` | `crew_board_read` and `crew_board_write`: one standing revision per key, stale writes refused (H12) |
 | `deliver` | The data wrapper, the secret and leak checks on the way out, steering or queueing, the delivery record and the next_turn correction when a live steer is refused |
+| `lane` | Direct person-to-worker lane messaging (`POST /api/crew/flow/messages/send`), enforcing H1/H2/H7 without worker hop/post limits |
+| `ledger` | The append-only `crew_bus_events` ledger (migration 36) recording core-initiated `hop_reset` events |
 | `notify` | Telling the lead, once, when a guard refuses a member |
 | `rules` | What the guards count: exchanges between two members, who a message is for, the answer to a question. Pure |
 | `config` | The lead repository's committed `bus` limits, trusted caller/project binding and read-only default-branch pin check |

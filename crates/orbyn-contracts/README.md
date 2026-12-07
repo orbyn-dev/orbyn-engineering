@@ -5,10 +5,16 @@ behaviour. Timestamps are RFC 3339 UTC strings and ids are opaque strings.
 
 ## Contract
 
-Every public type, one file per domain under `src/` (projects, threads, runs,
-checkpoints, files, git, pulls, engines, tools, acp, history, usage, settings,
-updates, workspace, terminal, preview, shell, automations, governance,
-operations, text generators), and the Crew Protocol v0 objects in `src/crew/`, which
+Every public type, across 58 domains under `src/` (`account`, `acp`, `assets`,
+`attachments`, `automations`, `autopilot`, `background`, `blocks`, `checkpoints`,
+`classes`, `code_mode`, `crew/`, `crew_backtest`, `crew_cancel`, `crew_capacity`,
+`crew_dashboard`, `crew_escapes`, `crew_head_proof`, `crew_lead`, `crew_lessons`,
+`crew_oracle`, `crew_rerun`, `crew_review_controls`, `crew_skill_proposals`, `crew_tiers`,
+`crew_timeline`, `devices`, `engine_host`, `engines`, `explorer`, `files`, `gate_history`,
+`git`, `governance`, `guard`, `history`, `installs`, `issues`, `library`, `memory`,
+`operations`, `preview`, `profiles`, `projects`, `pulls`, `redaction`, `repos`, `runs`,
+`settings`, `shell`, `terminal`, `text_generators`, `threads`, `tools`, `transcripts`,
+`updates`, `usage`, `workspace`), with the Crew Protocol v0 objects in `src/crew/`, which
 [docs/crew/protocol](../../docs/crew/protocol/README.md) specifies and its test checks. `lib.rs` only re-exports them, so paths stay `orbyn_contracts::Type`.
 `npm run generate` in `web` (which runs
 `cargo test -p orbyn-contracts`) writes their TypeScript into `web/src/generated`.

@@ -14,7 +14,7 @@ Do not open a public issue for a vulnerability.
 Include:
 
 - the affected commit, and whether you used the desktop app or the browser;
-- the operating system, macOS or Windows;
+- the operating system: macOS, Windows or Linux (`orbynd` / `orbyn-confine`);
 - a minimal reproduction with synthetic data;
 - what an attacker can do, and what they need first;
 - a suggested fix, if you have one.
@@ -38,6 +38,12 @@ data. No response time is promised.
   revision checks.
 - **The bundled skills library** snapshot and its provisioning.
 - **The desktop shell** and its bridge to the UI.
+- **The Node engine host (`orbyn-engine-host`).** The Node SEA sidecar, SDK loading
+  and stdio boundary.
+- **Code Mode sandbox (`orbyn-code-sandbox`).** The QuickJS script executor and tool
+  bridge.
+- **Linux worker confinement (`orbyn-confine`).** Landlock and `bwrap` worker and
+  escape-proof sandboxing.
 - **CI and release workflows** in `.github/`.
 
 ## Out of scope

@@ -1,8 +1,7 @@
 # Devices contract
 
 What the web Device panel needs from the service: a list of Android AVDs and iOS simulators, and typed controls for them (toolbar
-actions, touch, typing, fold, unfold, hinge). **Built; the H26 device tools are the one part run against real tools** (a real iOS
-simulator, 1 Dec 2026, [parity](parity.md) H26): the web side is built and the service side (list, detail and typed actions, including the polled `frame` and the Android pointer and typing actions, the tools drawer and its one install, and the agent permission state and decisions) is built (see "As built"). The live screen has not been run against a real adb or simulator. Eng 4 owns the service side. A name here changes only if the service
+actions, touch, typing, fold, unfold, hinge). **Built; verified against a real iOS simulator (1 Dec 2026, [parity](parity.md) H26) and a real Android 15 / Pixel Fold emulator for foldable detection and hinge presets (5 Dec 2026)**: the web side is built and the service side (list, detail and typed actions, including the polled `frame` and the Android pointer and typing actions, the tools drawer and its one install, and the agent permission state and decisions) is built (see "As built"). The live screen, pointer/typing, `wm size`, and iOS frame capture have not run against a real `adb` or simulator. Eng 4 owns the service side. A name here changes only if the service
 PR says so. Rows: H20-H25 and H31 in [parity](parity.md) (H22 is the tabs and float, H24 and H25 the fold and hinge controls, H31 tool versions).
 
 Source: T3 Code at `9168ca73d` (MIT), ideas and field names only, no code copied. T3's contract is `packages/contracts/src/device.ts`
@@ -109,9 +108,8 @@ angles in the 1 to 179 `hinge` bound below.**
 | `half_open` | 130 | to confirm: 130 is the owner's preset; T3 itself takes any angle in the hinge range. |
 | `open` | 180 | same as `unfold` (posture `opened`). Outside the 1 to 179 range, so only the preset or `unfold` reaches it. |
 
-Open questions: whether Android reports `half_opened` for 130 or only by angle, and what the emulator accepts at exactly 0 and 180.
-The service never derives a posture name from an angle: it reports the name the tool gave, and `half_opened` at 130 stays an open
-question. `action_unsupported` is only for a platform/action combination the service refuses (iOS `rotate`, `tap`, `swipe`,
+On the real Pixel Fold emulator verified 5 Dec 2026, `closed` reads back `0` (`closed`), `half_open` reads back `130` (`half_opened`), `open` reads back `180` (`opened`), and `hinge` `90` reads back `90`; the other angles in the 1 to 179 `hinge` bound and whether every Android device reports `half_opened` at 130 remain unverified elsewhere.
+The service never derives a posture name from an angle: it reports the name the tool gave. `action_unsupported` is only for a platform/action combination the service refuses (iOS `rotate`, `tap`, `swipe`,
 `type_text`, and `button` `back`/`recents`); a tool that rejects a value exits non-zero and the answer is `502 tool_failed`.
 
 `fold` and `unfold` are required on every foldable. `hinge` and `hinge_preset` are listed for **every booted foldable**; there is no
@@ -265,8 +263,8 @@ not an HTTP error: that platform answers `available: false` with code `tool_fail
 ## Commands (argv)
 
 Every command is spawned as an argv array. The device id and tool id are the service's own, and only a validated enum, a bounded
-number, a normalized fraction or a safe typing run fills a client value. **Not verified on a real machine:** every row below.
-The `wm size`, `tap`, `swipe` and `type_text` rows are marked UNVERIFIED: this Mac has no adb, so none was run against a real
+number, a normalized fraction or a safe typing run fills a client value. **Not verified on a real machine** (except the 5 Dec 2026 Pixel Fold checks on `print-states`/`print-state`, `hinge-angle0`, hinge presets `0`/`130`/`180` and `hinge` `90`, and the 1 Dec 2026 H26 iOS simulator tools run).
+The `wm size`, `tap`, `swipe` and `type_text` rows are marked UNVERIFIED: none was run against a real
 emulator.
 
 | When | Argv |
@@ -318,9 +316,9 @@ This document does not define those remaining routes, so `web/src/features/devic
 marked typed clients. `DevicesPlannedApi` holds status, tools, check, install, setAccess, restart and versions. Its phase-2 surface
 is additive at the end of the file: `DevicesLivePlannedApi` holds `stream` (PNG frames and the agent's cursor), `pointer` (tap,
 swipe and scroll in normalized screen coordinates), `typeText` (text, with `\n` for Return) and `agentState` (read, `take_over`,
-`hand_back`). For the latest-tested comparison, the setup hub's access toggle, restart, pointer, typing and agent state **there is
+`hand_back`). For the latest-tested comparison, the setup hub's access toggle, restart, iOS pointer/typing and agent state **there is
 no production implementation**: the planned client answers `null` and sends nothing, so the UI draws the frame's Planned or
-unavailable state. The dev-only mock
+unavailable state. (Android pointer and typing are wired in production to `tap`, `swipe` and `type_text` as described below, though untested against a real `adb`.) The dev-only mock
 (`web/mock/devices.ts`, `createDevicesPlannedMock`) answers for tests and the preview. The service's two tool routes are built, and
 the web setup hub uses them for the optional agent-device row and its one install; its platform tool rows and the setup hub's
 access step still draw Planned.
@@ -330,10 +328,8 @@ polls `POST /api/devices/{id}/actions` with `{"type":"frame"}`: one capture per 
 the previous answer (about 1 to 2 frames a second at most). A `device_busy` answer waits 1 s and retries without counting a failure;
 other failures back off 1 s, 2 s, 4 s and 8 s and give up after five in a row; a hidden window does no frame work until it is visible
 again. A detail without `frame` answers `null`, so the live screen stays Planned. **Not verified against a real adb or simulator**;
-iOS has not run on a real simulator. `pointer`, `typeText` and `agentState` remain Planned: every call answers `null` and sends
-nothing, because no service route exists for them. The dev-only mock (`web/mock/devices.ts`, `createDevicesPlannedMock`) answers for
-tests and the preview, including the frames, pointer, typing and agent state. `frozen` and `crashed` are likewise target states of the
-frames; the service contract has `booted` and `shutdown` only.
+iOS has not run on a real simulator. Only `agentState` remains Planned across all platforms (`pointer` and `typeText` are wired for booted Android via `tap`, `swipe` and `type_text`, and answer `null` on iOS because `simctl` has no touch or text input). The dev-only mock (`web/mock/devices.ts`, `createDevicesPlannedMock`) answers for
+tests and the preview, including the frames, pointer, typing and agent state. On the service side, `Device.state` defines `booted`, `shutdown`, `booting`, `frozen` and `crashed` (see "Device" above, though iOS never reports `frozen`/`crashed` and `Booted`/`Shutdown` cover most UI flows today).
 
 ## As built
 
@@ -525,7 +521,7 @@ restart. The agent-access service routes are built and the web client and previe
 `true`, so access stays off in a shipped build. The live screen itself is built: when
 the detail lists `frame` the web polls the built `frame` action (`{"type":"frame"}` on `POST /api/devices/{id}/actions`), one list plus
 one capture per poll and no read-back, about 1 to 2 frames a second, with a hidden window paused. **It has not run against a real `adb`,
-`xcrun` or simulator.** Pointer, typing and agent state still answer `null` in production. The web draws the remaining live frames, the
+`xcrun` or simulator.** `agentState` still answers `null` in production (while Android pointer and typing use `tap`/`swipe`/`type_text`, and iOS returns `null`). The web draws the remaining live frames, the
 tools drawer from the built routes and the agent permission frames against the real client's dev mock; the
 agent permission flow's screen placement still shows its Planned state. Show elements is drawn from the same mock.
 These services are not started; the device list, detail and actions service is built but not run against `adb`, `xcrun` or a real
@@ -536,9 +532,8 @@ The H26 tools drawer now uses the built routes; its controls, the 12 text-size s
 Ask/Allow/Deny as reset/grant/deny and the 4000-character push cap come from the service contract. H27's access writes now have a
 production web client (`agentApi.ts`) and its read/write/answer paths are jsdom-tested against a mock; the switch still resolves off
 until the service enables it. Show elements has a service read (Android only, fake adb only) that the Accessibility tab calls on a Read again press; outlines over a live screen stay unbuilt (no service change).
-Not verified: every route and field against a real service other than the device tools routes (parity H26), `adb` behavior and the
-`xcrun simctl` calls outside those tools, the hinge preset values (0, 130, 180), the
-1 to 179 bound, the `wm size` output shapes, the `frame` capture, and the `tap`, `swipe` and `type_text` commands (this Mac has no adb).
+Not verified: every route and field against a real service other than the H26 device tools routes (iOS simulator, 1 Dec 2026) and the 5 Dec 2026 Pixel Fold checks (`print-states`/`print-state`, `hinge-angle0`, hinge presets 0/130/180 and `hinge` 90); remaining `adb` behavior and `xcrun simctl` calls outside those checks, the remaining angles in the
+1 to 179 bound, the `wm size` output shapes, the `frame` capture, and the `tap`, `swipe` and `type_text` commands remain unverified.
 
 **Service (built; its device tools ran against a real iOS simulator, parity H26, and nothing else has run against real tools).** `crates/orbyn-core/src/devices` owns the list, detail and action calls, the fixed
 argv table, the one-writer set, tool inspection, the agent-device install, the agent-access state and the request/grant decisions;
@@ -573,9 +568,8 @@ argv table, the one-writer set, tool inspection, the agent-device install, the a
   still answering. The shim's file is `0700`, its environment names `ORBYN_AGENT_SHIM_DIR`, and the shipped script, run with `sh`
   against a local stand-in service and a fake `agent-device` on `PATH`, runs the fake CLI on an `once` answer, prints the person's
   words and exits 4 on `denied`, and exits 1 without a token; the real CLI is a fake in every case.
-- **Not verified:** any real `adb` or emulator console call, any `xcrun simctl` call other than the device tools run above (parity
-  H26), or the installed-version reads, on any platform. The
-  hinge presets (0/130/180), the 1 to 179 bound, and whether Android calls 130 `half_opened` are among the open points above. The
+- **Not verified:** any real `adb` or emulator console call outside the 5 Dec 2026 Pixel Fold foldable/hinge checks (`print-states`/`print-state`, `hinge-angle0`, presets 0/130/180, `hinge` 90), any `xcrun simctl` call other than the device tools run above (parity
+  H26), or the installed-version reads, on any platform. The remaining angles in the 1 to 179 bound (and whether Android reports `half_opened` at 130 on all devices) remain open. The
   command tables in `tools` and `versions` mark every argv as unverified, and the new pointer and typing rows were not run on a real
   adb. The pinned tarball was not downloaded by the tests (they serve a local one with a test digest), and no installed agent-device
   CLI was run.

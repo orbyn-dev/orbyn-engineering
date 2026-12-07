@@ -3,7 +3,7 @@
 Design note for the escape backend (beta item 4k, U2). Status: PRs 1 to 4 are built, the web screens of PR 5 (5a-5c) are built, and
 capacity-pressure retention (issue #686, built in #757, migration 58) is built, as the as-built sections below record.
 Not built: the Review
-queue that would open `escape-report`'s mark dialog and the scan from the merge and revert paths. Retention
+queue item that would open `escape-report`'s mark dialog (`POST /api/crew/escapes/mark`), the Review-tab Escapes section (`entry-crew-review-escapes*`), and the scan calls from the merge and revert paths (note: the live Review tab `#/crew/review` now exists, and `#3011` wires `Propose a check` on reverted cards in `ReviewCard.tsx` to `AddCheckDialog` / `POST /api/crew/tasks/{id}/checks`). Retention
 is capacity-driven, not age-based: nothing is pruned until a project's log is full. The screens are Crew Designs v79 on the real reads
 (`escape-*`, [crew.md](../crew.md) "slice 4f, UI part C"); 25 of 28 frames are live and three are still drawn: one redrawn at v79 and
 the two `escape-create-check*` at v20. All of them open by `#/preview/crew/<frame>`, which exists only in a build with the dev-only
@@ -122,7 +122,7 @@ nothing here decides an engine. The two route-counts frames are wired to it (see
 
 All are `#/preview/crew/<frame>` in `web/src/features/crew/escape/`, reachable only in a build with the dev-only previews flag
 (`__ORBYN_PREVIEWS__`); the log and an escape's page are also reached from Settings › Crew (see above), the other frames are not. Since PR 5 (see "As built: PR 5, web screens") every frame except the three drawn ones below reads the real
-service. The table keeps the read each frame needs; `web/mock/` has no escape data. Frame ids: Crew Designs v20 in `orbyn-designs`
+service. The table keeps the read each frame needs; `web/mock/` has no escape data. Frame ids: Crew Designs v20 in [orbyn-designs](https://github.com/orbyn-dev/orbyn-designs)
 (path in `docs/match-kit.md`).
 
 Still drawn on sample data, every button disabled: `escape-report`,
@@ -161,7 +161,7 @@ Unreadable fails closed (rule 7).
 ## HTTP and route classes
 
 All under `/api/crew`, Preview-gated; GETs in `crew::changes::READS`, writes in `STATE_CHANGING` with a `GUARDS` entry. Classes
-follow [worker-token-isolation.md](../worker-token-isolation.md), not built: `local_only` today, `Person` when the key lands.
+follow [worker-token-isolation.md](../worker-token-isolation.md): `Person` routes are enforced (`routes/classes.rs`, `tests/routes.json`, `web/src/api/personKey.ts`).
 
 | Route | Class |
 | --- | --- |
@@ -184,7 +184,7 @@ Confirm, dismiss and gap take a `seen` token (a mismatch is `409 stale`, as area
 4. **Create a check.** Brief, proof, merge-queue path, `failed` state. Tests: passes-on-both refused; no lane removed; fake engine.
 5. **Report and screens.** `/report`, `/counts`, web client, bindings, mock, the 17 frames on real data. Tests: week buckets,
    low-sample boundary, web tests per frame state. Counts into the 4j breaker or Router tie-break are **not** in this plan.
-   Built so far: `/counts` and `/report` (their own paragraphs under "Report", above), both wired: the dashboard reads `/report` and the two route-counts frames `/counts`. The 17-frames-on-real-data step is still open.
+   Built in PR 5: `/counts` and `/report` (their own paragraphs under "Report", above) and 25 of 28 frames live on real reads (`web/src/features/crew/escape/live/screens.tsx`); only `escape-create-check`, `escape-create-check-tooling`, and `escape-report` remain drawn samples (`web/src/features/crew/escape/screens.ts`).
 
 ## As built: PR 1, store and revert log
 
@@ -370,12 +370,12 @@ run, fix_commit, task_id, state, proof, note, attempts, diff_commit, diff_hash, 
   - **What the command gets.** Its output and input are discarded. It has a time limit and stops at once when the check is withdrawn. Its whole process tree is reaped at the deadline, on a withdraw and on drop, a `setsid` child included (macOS and Linux: the descendants are read from the process table while the leader is unreaped, recorded with their start time, and killed on drop; Linux also makes the leader a subreaper, so a double-forked child is adopted back under it and the same read finds it; Windows: the job object). Limits (#704 stays open for the rest): on macOS a descendant already orphaned to `init` before any snapshot (a double fork whose middle process has exited), on both a leader that exits within the 100 ms between two records, a descendant forked after the last freeze round, and, for `terminate`, a child forked between the snapshot and the signal; closing those needs a container such as a cgroup or a launchd job. Where the process table cannot be read (`/proc` missing or refused, `libproc` refusing, another Unix) only the process group is killed. Only the proof records descendants while it runs, and `terminate` records those of the tree it is called on; a worker whose leader exits normally and is then dropped gets the group kill, as before. A terminal tab keeps the group-only kill. A credential folder too large to check for links makes the proof unconfined (a person approves it). It runs off the tick's critical path. Its environment is cleared and set to
     exactly `PATH`, `HOME` (the scratch `home`), `TMPDIR` (the scratch `tmp`), `LANG` and `CI=1` (plus what Windows needs to start a program): no token, key, session marker or account variable is inherited.
     The person's `run` command is arbitrary code the person wrote; apart from the restriction below it runs as the person.
-  - **Confinement, or an approval.** Where the machine can confine it (macOS `sandbox-exec`) the proof runs under **the profile a Crew worker gets** (`host/confine/macos.rs`, so every worker rule is inherited: the data
-    folder denied, Claude's saved conversations and history denied, `(deny process-info* (target others))` so another program's command line and environment cannot be read, no task port, Apple events,
-    LaunchServices or signals to others), and in addition: **no network**, **no launchd job** (`launchctl submit`), **no writing of any application's preferences** (`defaults write`, so another app's settings cannot be changed to start something outside the sandbox later), **no clipboard**, **no reading of the person's credential folders** (`~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.config/gh`, `~/.netrc`, `~/.docker`, `~/.kube`, `Library/Keychains`; each denied by its path and by its real path when it is a link, such as a dotfiles `~/.ssh`, under `HOME` and under the account's own home, and at the target of a link inside it; the toolchain folders such as `~/.cargo` stay readable; with `HOME` unset or unresolvable the proof counts as not confined and waits for a person's approval), and **file writes only inside its own scratch folder and `/dev/null`** (the shared
+  - **Confinement, or an approval.** Where the machine can confine it (macOS `sandbox-exec` in `host/confine/macos.rs`, or Linux Landlock ABI v4+ / `bwrap --unshare-net --unshare-pid` in `host/confine/linux.rs`, `#2971`) the proof runs under **the profile a Crew worker gets** (so every worker rule is inherited: the data
+    folder denied, Claude's saved conversations and history denied, `(deny process-info* (target others))` on macOS or `--unshare-pid` on Linux so another program's command line and environment cannot be read, no task port, Apple events,
+    LaunchServices or signals to others), and in addition: **no network**, **no launchd job** (`launchctl submit` on macOS), **no writing of any application's preferences** (`defaults write`, so another app's settings cannot be changed to start something outside the sandbox later), **no clipboard**, **no reading of the person's credential folders** (`~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.config/gh`, `~/.netrc`, `~/.docker`, `~/.kube`, plus `Library/Keychains` on macOS and `.local/share/keyrings`, `.config/gcloud` on Linux; each denied by its path and by its real path when it is a link, such as a dotfiles `~/.ssh`, under `HOME` and under the account's own home, and at the target of a link inside it; the toolchain folders such as `~/.cargo` stay readable; with `HOME` unset or unresolvable the proof counts as not confined and waits for a person's approval), and **file writes only inside its own scratch folder and `/dev/null`** (the shared
     `/private/tmp` and `/private/var/folders` are not writable; the test has its own `TMPDIR`). The data-folder denial comes last, with the scratch folder opened again after it. It can still **read** what the person's account
     can read outside Orbyn's data folder, Claude's saved conversations and the credential folders above. **This is a mitigation, not a boundary:** it is the broad macOS sandbox (everything not named
-    is allowed), so system services other than the ones named stay reachable from the proof, and the accept text says so. Such a run needs no approval. Anywhere else (Linux, Windows, a Mac where `sandbox-exec` is
+    is allowed) or Linux `wrap_proof` confinement, so system services other than the ones named stay reachable on macOS, and the accept text says so. Such a run needs no approval. Anywhere else (Windows, an unsupported host, or a Mac/Linux host where confinement is
     unavailable) it would run with the person's own access, so **it never runs until a person approves the exact change**: the core records the commit and a SHA-256 over the sorted paths and bytes of the worker's
     change (`diff_commit`, `diff_hash`, `diff_paths`), the check stays `writing`, and the check view (`awaiting_approval`, `diff_paths`, the hash) shows the file and the hash. `check/approve` with that commit and hash
     writes the audit row first and lets the proof run. A different commit or hash is `409 stale`; a new change from the worker drops an earlier approval. The accept text says in plain words what runs, where, under what
@@ -409,7 +409,7 @@ run, fix_commit, task_id, state, proof, note, attempts, diff_commit, diff_hash, 
   check per escape; a tooling gap is refused with no proposal and no row; only a confirmed escape can have a check; retry never starts a worker; approval is a state of `writing`, not a new state; confirmed escapes still
   feed no breaker or router.
 - **Limits.** The proof lays one file over a commit, so a test that needs the worker's source changes to compile fails on both and is refused. The test environment's fake worker works in the project's own checkout, so the
-  tests reset it between attempts; a real worker has its own worktree. Off macOS there is no confinement: the approval is the control.
+  tests reset it between attempts; a real worker has its own worktree. Off macOS and Linux (Windows or unsupported/unconfinable hosts) there is no confinement: the approval is the control.
 
 ## As built: PR 5, web screens
 
@@ -430,8 +430,8 @@ PR 1 to PR 4 already serve; 25 of the 28 frame ids in `web/src/features/crew/esc
   writes a row: accepting stays the only act that starts a worker. The path rules are the service's, so the form checks none.
   The Planned pill on the button is gone; the model row and the tooling-gap proposal keep theirs. `escape-settings` (5c) reads `GET /escapes/thresholds` (read only); `escape-narrow-window` and `-narrow-panel`
   (5c) are the same log read in the design's 640 px window and its 320 px side panel.
-- **Still drawn samples, three.** `escape-report` (the Review item's mark dialog: the beta has no Review queue to open it from,
-  and its how-found and the fix fields are Planned) and `escape-create-check*` (the
+- **Still drawn samples, three.** `escape-report` (`POST /api/crew/escapes/mark` has no Review-queue trigger yet,
+  and its how-found and fix fields are Planned; note `#3011` wires `Propose a check` on reverted cards in the live Review tab to `AddCheckDialog`) and `escape-create-check*` (the
   v20 sample with the Review queue behind it; its dialog is built on the escape's own page, see Propose a check above).
   `escape-report` is drawn at v79 with Planned pills, and `escape-create-check*` stays at v20.
 - **Route counts, live.** `escape-route-counts` and `-route-shifted` (`live/LiveRouteCounts.tsx`) read `GET /escapes/counts?project=&area=`
@@ -454,11 +454,8 @@ PR 1 to PR 4 already serve; 25 of the 28 frame ids in `web/src/features/crew/esc
   escapes and escapes with a check are kept. If every escape is kept, a new one is refused. How many are kept now: Not measured."
   The log read carries the total but no kept count and no retention result, so that figure reads Not measured with a Planned pill.
   The 20,000-event limit is not on the read, so the banner does not name it. The log's heading names the count the read returns; the narrow panel
-  draws the frame's first four cards, the narrow window the page's rows. Rate, gap and check counts read Not measured while the
-  report route is not wired to them.
-- **Not built.** The web wiring of the report (`/escapes/report`, built) and of the per-area counts read (built); a
-  merged escape's "Merged to main" timeline row and the escape page's as-of line are absent because
-  the detail read carries no `as_of` (the log read does, and its page shows it) and no read carries the merge row; the Review queue item that would open Propose a check is not in the beta, so the dialog opens from the escape's own page.
+  draws the frame's first four cards, the narrow window the page's rows.
+- **Not built.** A merged escape's "Merged to main" timeline row and the escape page's as-of line (the detail read carries no `as_of`, while the log read does and its page shows it, and no read carries the merge row); `escape-report` (`POST /api/crew/escapes/mark`) from a Review queue item (the live Review tab now exists, and `#3011` wires reverted cards' `Propose a check` to `AddCheckDialog` / `POST /api/crew/tasks/{id}/checks`, while mark-from-Review remains unbuilt). (`/api/crew/escapes/report` and `/api/crew/escapes/counts` are built and wired to `LiveEscapeDashboard` and `LiveRouteCounts`, see above.)
 
 ## Decisions (owner)
 
