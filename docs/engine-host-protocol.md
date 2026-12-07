@@ -5,7 +5,7 @@ engine SDKs and libraries (Claude Agent SDK, Cursor SDK, OpenCode, Muse, ACP, Co
 The Rust `HostDriver{family}` implements `EngineDriver` against this document; the host implements
 the other side. Neither side reads the other's code.
 
-Status: slices 1 and 2 of the Rust side are built (spawn and handshake, runs, steer, cancel, restarts, status; then permissions, questions, stop, restart and the spawn secret); the Claude, Cursor, ACP and Pi families are behind their own flags and the Codex family is registered without one; the Rust side of Pi is wired behind the same flag (see the Pi family below). The shape follows the
+Status: slices 1 and 2 of the Rust side are built (spawn and handshake, runs, steer, cancel, restarts, status; then permissions, questions, stop, restart and the spawn secret); the Claude family is default-on (`ORBYN_ENGINE_HOST_CLAUDE=0` opts out), the Cursor, ACP and Pi families are behind their own flags (`=1`) and the Codex family is registered without one; the Rust side of Pi is wired behind `ORBYN_ENGINE_HOST_PI=1` (see the Pi family below). The shape follows the
 worker protocol of T3 Code's Cursor provider (MIT, `CursorAgentSdkWorkerProtocol.ts`), with three
 changes: a version handshake, `permission`/`question` frames so policy stays in Rust, and
 per-run confinement inputs supplied by Rust.
@@ -433,7 +433,7 @@ provider-pi (MIT, Copyright (c) 2026 T3 Tools Inc., commit `9168ca73d02003557725
 - **Loss.** A Pi process that exits, closes its output, never answers the idle probe, or starts agent work outside a run ends the open run
   `failed` with `threadDisposition: "broken"` and the session must be opened again.
 
-The core does not send `rollback` yet: `EngineDriver::revert_session` returns no value, so Pi's new `engineSessionId` has nowhere to go, and a rewind leaves a handoff. The `session` frame's `engineSessionId` is stored.
+Pi native rollback (`HostDriver::revert_session` + `Core::rewind_thread`) and native fork (`HostDriver::fork_session` + `Core::fork_thread`) are wired in `HostDriver` and tested against the stand-in host in `crates/orbyn-core/src/agents/driver/host/tests/pi_rollback.rs`. The `session` frame's `engineSessionId` is stored.
 
 Not run against a real Pi: every behaviour above comes from replayed T3 Code recordings (Pi 1.0.0) and synthetic frames; see `engine-host/README.md`.
 
@@ -565,7 +565,7 @@ them) carries:
   else. A key the host adds itself (`NODE_OPTIONS`, proxies) is reported in `log` before the engine starts, never after.
 - `ORBYN_WORKER_ID` and the other worker identity variables (the git identity that names the Crew task, and whatever else the core sets for a CLI worker today; the list lives in the Rust spawn code, not here) are set by Rust; the host copies them and never
   invents or changes them.
-- `writeRoots` are for the host's own pre-checks and `log`; the enforcement is the Seatbelt profile
+- `writeRoots` are for the host's own pre-checks and `log`; the enforcement is the confinement wrapper (`sandbox-exec` Seatbelt profile on macOS; Linux Landlock via `orbyn-confine`/`orbynd` or `bwrap` per `#2971`)
   and `ApprovalGate`. Policy never depends on the host checking them.
 - If `confinement` is present and the family cannot apply `argvPrefix` (no spawn hook, or a pooled host), `open` fails with `kind: "unsupported"` and starts nothing. A pooled Cursor host cannot carry a per-run prefix, so a Crew writing worker on Cursor is refused until the host is started under the prefix per run.
 - A family passes a **confinement probe** (a run that tries to write outside the roots and to read a
@@ -580,8 +580,7 @@ them) carries:
   cause chain nine deep. It drives the `HostDriver` tests in `crates/orbynd/tests/`.
 - Real-SDK behaviour is pinned by replay transcripts adapted from T3's provider-testing harness
   (MIT, keep its notice); a transcript runs without network or login.
-- Nothing in this document has been run against a real SDK. Claude comes first (H2) and its
-  transcripts will correct what is wrong here.
+- Except for the real Claude SDK rewind observed on 22 November 2026 on the packaged service (build `2be1fb834`, noted under `open` with `resumeAt` above), the protocol paths here are tested against fake SDKs and replay transcripts; Claude's remaining paths and the other families await real-engine verification.
 
 ## Not in this document
 

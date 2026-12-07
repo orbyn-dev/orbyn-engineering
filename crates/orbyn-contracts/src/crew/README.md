@@ -14,4 +14,5 @@ are the check; `tests/crew_protocol/types.rs` reads every example through these 
   live at the tool boundary, in `orbyn-core`'s `crew::guard`, where every object enters the core.
 - **Storage.** Orbyn's store keeps these objects (migrations 30 and 31). Deleting a crew task
   cascades to all its objects on purpose. `run_id` is the protocol's own id and has no
-  foreign key to Orbyn's runs or threads; the lifecycle that ties them arrives in a later slice.
+  foreign key to Orbyn's runs or threads; `crew_runs` (migration 32) and
+  `crew::{lifecycle, start, settle}` bind `lead_thread_id` and `worker_thread_id`.

@@ -1,7 +1,8 @@
 # Setup on macOS and Windows
 
-Install Node.js 22.22.2 or later in the 22.x line (or 24.15.0 or later in
-24.x, or 26 or later), npm 11.4.0, Rust 1.90 or later with [rustup](https://rustup.rs/),
+> Public product-line documentation lives at [orbyn-doc](https://github.com/orbyn-dev/orbyn-doc), and open-source design frames and briefs live at [orbyn-designs](https://github.com/orbyn-dev/orbyn-designs).
+
+Install **Node.js 22** (`>=22.22.2 <23`, matching `.nvmrc`, `web/package.json`, and `engine-host/package.json`), npm 11.4.0, Rust 1.90 or later with [rustup](https://rustup.rs/),
 Git and the [GitHub CLI](https://cli.github.com/). For native builds, install the
 platform tools in [Tauri's prerequisites](https://v2.tauri.app/start/prerequisites/)
 (Xcode Command Line Tools on macOS; MSVC build tools and WebView2 on Windows).
@@ -230,7 +231,7 @@ approval. Copy these two lines into the release notes:
   If macOS says the app is damaged, run `xattr -dr com.apple.quarantine "/Applications/Orbyn Engineering.app"` once.
 - **Windows:** when "Windows protected your PC" appears, choose More info, then Run anyway.
 
-Crew runs on macOS in the beta; Windows later.
+Crew runs on macOS and Linux (`#2971`, Landlock/`bwrap`); Windows later.
 
 Unsigned builds have no update channel yet, so install a newer build over the old one to update. Sign-in to an Orbyn
 account stays off in these builds (see the [account sign-in gate](account.md#sign-in-gate)).

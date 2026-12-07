@@ -5,8 +5,13 @@ coding agents, with every builder tool inside. It runs on your own Claude, Codex
 other engine accounts, with their own login, inside the
 [orbyn-fullstack-skills](https://github.com/orbyn-dev/orbyn-fullstack-skills)
 library as the harness. It is free locally, with Pro for remote access and sync. The
-core is Rust, the UI is React, and the desktop app is a thin Tauri 2 shell. It targets
-Windows and macOS.
+core is Rust, the UI is React, and the desktop app is a thin Tauri 2 shell. Desktop
+bundles target macOS and Windows (`release.yml`), while `orbynd` and Rust tests also
+run on Linux with Landlock/`bwrap` worker confinement
+([`crates/orbyn-core/src/host/confine/linux.rs`](crates/orbyn-core/src/host/confine/linux.rs)).
+
+- **Documentation hub:** [orbyn-doc](https://github.com/orbyn-dev/orbyn-doc) (public product-line docs: setup, architecture, contributor guides)
+- **UI designs:** [orbyn-designs](https://github.com/orbyn-dev/orbyn-designs) (open-source UI design frames and briefs)
 
 Orbyn apps share four promises: private by design, local first, one account and agent
 ready. Memory, Review gate, Skills, Diagrams, Security audit and Inspect are features
@@ -37,6 +42,20 @@ protocols and packages it uses.
 - **Model, reasoning effort and speed** read live from each engine, so the choices
   match your plan.
 - **Engine updates** from the app, through the installer that owns each binary.
+- **Memory.** Persistent personal and project lessons remembered across sessions,
+  with agent suggestions ("Needs you") and 10-second Undo soft-deletes.
+- **Review gate.** Standalone review gate history (`/api/gate/history`), side-panel
+  tab and Tools page.
+- **Settings › Connections** and **empty-thread starter prompts** on live threads.
+- **Node engine host (`engine-host/`).** Sidecar running engine SDKs (Claude, Cursor,
+  OpenCode, Muse, ACP, Codex, Pi) over newline-JSON stdio.
+- **Code Mode (on by default).** `CoreConfig::code_mode` (`ORBYN_CODE_MODE`) is on by
+  default (`=0` or `=false` opts out) to run multi-tool scripts in `crates/orbyn-code-sandbox` (QuickJS).
+- **Crew Preview (on by default).** `CoreConfig::crew_preview` (`ORBYN_CREW_PREVIEW`) is
+  on by default (`=0` or `=false` opts out) for multi-agent Crew workflows:
+  Independent Oracle, Swim Lanes person messaging, reviewer lane writes (`CardMenu` UI),
+  and the `CrewPanelTab` 5 compact views (Background, Merge queue, Dashboard, Capacity,
+  Coverage).
 
 ## Status of features
 
@@ -45,15 +64,20 @@ Statuses are the product plan's own words for each feature inside Orbyn Engineer
 | Feature | Status |
 | --- | --- |
 | Skills library | Exists |
-| Memory | Next |
-| Review gate | Next |
+| Memory | Built |
+| Review gate | Built |
 | Diagrams | After Memory |
 | Security audit | Later |
 | Inspect | Later, niche |
 
 The plan's line for this app is "Free locally, Pro for remote access and sync", and its
-subscription line says "Teams later". Four screens exist only as development-only
-previews; see [docs/design.md](docs/design.md#planned-with-the-orbyn-platform).
+subscription line says "Teams later". `Sign in to Orbyn` is built in
+[`web/src/features/account`](web/src/features/account); 3 screens (`Connect Orbyn Planner`,
+`Remote access and pairing`, `On a phone`) plus the phone offline state remain
+preview-only in inventory, with the `#/preview/*` hash routes (`account`,
+`connect-planner`, `pair-phone`, `phone`, `phone-offline`) kept in
+[`web/src/features/platform`](web/src/features/platform); see
+[docs/design.md](docs/design.md#planned-with-the-orbyn-platform).
 
 ## Layout
 
@@ -61,7 +85,9 @@ previews; see [docs/design.md](docs/design.md#planned-with-the-orbyn-platform).
 | --- | --- |
 | `crates/orbyn-contracts` | Wire types. They generate `web/src/generated`. |
 | `crates/orbyn-core` | All product behaviour: runs, drivers, workspace, approvals, storage. |
+| `crates/orbyn-code-sandbox` | QuickJS + TypeScript sandbox for Code Mode. |
 | `crates/orbynd` | The local service and CLI: transport only. |
+| `engine-host` | Node host running engine SDKs over stdio. |
 | `web` | The React UI, shared by the desktop app and the browser. |
 | `desktop/src-tauri` | The thin desktop shell. |
 | `scripts` | Bundling, release and parity tools. `library.lock` pins the bundled library. |
@@ -74,9 +100,9 @@ and lifecycles govern every change.
 
 For a clean-machine walkthrough on macOS and Windows, see [setup](docs/setup.md).
 
-You need Rust 1.90 or later, Node.js 22.22.2 or later in the 22.x line (or
-24.15.0 or later in 24.x, or 26 or later), npm 11.4.0 and Git. To use an engine,
-install it and sign in with its own tool, for example `claude` or `codex`.
+You need Rust 1.90 or later, Node.js 22 (`>=22.22.2 <23`, matching `.nvmrc`,
+`web/package.json` and `engine-host/package.json`), npm 11.4.0 and Git. To use an
+engine, install it and sign in with its own tool, for example `claude` or `codex`.
 
 Run the service with a UI build:
 
@@ -114,9 +140,11 @@ cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings
 cd web && npm run check && npm test
 ```
 
-CI also runs the end-to-end suite and unsigned desktop builds on macOS and
-Windows, and checks each pull request's AI usage section. All seven are required
-before a merge, and `main` takes changes only through pull requests; see
+`Real-spec smoke`, `Contributor licence agreement`, `Release` (manual), `CodeQL` and
+`Dependabot` are active in `.github/workflows/`. The main CI check workflows (`ci.yml`,
+`pr-title.yml`, `pr-commit-trailers.yml`, `pr-ai-usage.yml`, `ui-preview.yml`) are
+currently disabled on GitHub, and no status check is set as required on `main`; `main`
+takes changes only through pull requests with one code-owner approval. See
 [CONTRIBUTING.md](CONTRIBUTING.md#protected-main).
 
 ## Contributing

@@ -221,7 +221,6 @@ The export, import and composer attach routes are wired in production: the two m
 `.orbyn.json`, the sheet creates the thread and opens it, and a transcript dropped on the composer becomes an attachment of that
 thread. Photo conversion is wired in production too: the composer sends HEIC, HEIF, WebP and PNG/JPEG over 10 MiB to the convert
 route, which writes WebP again, refuses HEIC and HEIF today and shrinks an oversized PNG or JPEG, while an ordinary image
-within the limit still uploads as before. It was not observed
-against a real service. The earlier-messages read is wired in production (`earlierApi()` sends the route) but was
-not observed against a real service. An imported thread still carries its `source` and `imported_at`, so its marker shows and its
+within the limit still uploads as before. Photo conversion was not observed
+against a real service. The earlier-messages read is wired in production (`earlierApi()` sends the route) and was observed against a real service (row K36 above). An imported thread still carries its `source` and `imported_at`, so its marker shows and its
 history keeps the imported messages.

@@ -4,7 +4,7 @@ The pages a person watches beside a thread, and everything that crosses into or 
 
 | Module | Owns |
 | --- | --- |
-| `preview` | Preview tabs, each a headless Chrome on its own profile, and the servers a thread started: `Tab` and `PreviewManager` (`mod.rs`), opening (`open`), tab control (`tabs`), the frame loop (`pump`), crash backoff (`crash`), console capture (`console`), page snapshots (`snapshots`), page actions and expressions (`expressions`), named profiles (`profiles`), local server discovery (`servers`), icon discovery (`favicon`) |
+| `preview` | Preview tabs, each a headless Chrome on its own profile, and the servers a thread started: `Tab` and `PreviewManager` (`mod.rs`), opening (`open`), page load checks (`load`), tab control (`tabs`), the frame loop (`pump`), crash backoff (`crash`), console capture (`console`), page snapshots (`snapshots`), page actions and expressions (`expressions`), named profiles (`profiles`), local server discovery (`servers`), icon discovery (`favicon`) |
 | `preview::bridge` | Copy, file choice, downloads and console entries between a page and its viewer |
 | `preview::recording` | Bounded JPEG recordings |
 | `preview::trace` | Ephemeral, content-free input cues |

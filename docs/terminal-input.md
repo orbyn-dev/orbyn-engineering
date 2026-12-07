@@ -43,7 +43,7 @@ turn result") and, when the value passes the rules above, records one `orbyn.pro
 `{command, note?}`) after the `orbyn.turn_result` event. A value that breaks a rule records no proposal; the result event still says what
 came back. Nothing scrapes tags from the answer text.
 
-Known limits: not observed against a real engine or in a packaged app; a queued prompt shows no card because the editor does
+Known limits: observed once against a real OpenCode engine on 29 Nov 2026 (free model), but unobserved on other real engines or in a packaged app; a queued prompt shows no card because the editor does
 not know its run id (the queue body carries no `purpose`); a preparation retry (the project script failed and the person
 presses Retry) relaunches the run without its typed result request; the raw proposal is stored in the run's events and only
 the web card masks a secret-looking command.

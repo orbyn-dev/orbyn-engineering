@@ -19,8 +19,8 @@ precise) or **Corrected** (the decision as written does not hold against the cod
 | D2 | Confirmed | Staging by default, invite-only. The built-in address is the staging one; production is not compiled in until sign-up opens (Engine issue #42, then recovery). Staging is not deployed yet, so no real sign-in can succeed before the owner deploys it |
 | D3 | Corrected | The device is **one data folder of `orbynd`**, not one machine. The D11 test runs two data folders on one computer, and `ORBYN_DATA_DIR` already lets a person run several, so each data folder registers as its own device with its own keychain items (see [The device and its keys](#the-device-and-its-keys)). Clarified: the password does leave the web page once, as a field in a request to `orbynd` on loopback (behind the per-launch service token); it never reaches the Engine (OPAQUE) and `orbynd` never stores it. The web UI holds no account key, token or zone key at any time |
 | D4 | Corrected | "Project defaults" means the **person-level value** of a key a project may override. Per-project overrides are not synced: project ids and paths are local to a computer. The project file's own layer is never read for sync. Execution profiles, workflows and the rest stay "Next", as planned |
-| D5 | Confirmed, extended | The never-sync list also holds what is machine-specific or names a program, path or endpoint, and 25 more keys are held back from v1. See [Never synced](#never-synced) and [Not in v1](#not-in-v1-may-sync-later) |
-| D6 | Clarified | Two crates are called `orbyn-contracts`: the Engine's (wire for the Engine's HTTP API) and this repository's (wire between the web UI and `orbynd`). The app never names the Engine's. Engineering's record fields live in the Engine's `orbyn-engineering` crate, and the app depends on that crate directly, next to `orbyn-device-client`, both pinned to the same tag (agreed with Engineering 1). The device client re-exports only `orbyn-sync`'s merge. Nothing about a record is copied into this repository's contracts |
+| D5 | Confirmed, extended | The never-sync list also holds what is machine-specific or names a program, path or endpoint, and 29 more keys are held back from v1 (60 non-allowlisted keys total: 28 `ENGINE_NEVER_SYNC` + 32 `APP_ONLY` in `account/tests/never_sync.rs`). See [Never synced](#never-synced) and [Not in v1](#not-in-v1-may-sync-later) |
+| D6 | Clarified | Two crates are called `orbyn-contracts`: the Engine's (wire for the Engine's HTTP API) and this repository's (wire between the web UI and `orbynd`). The app depends only on `orbyn-device-client` (pinned by tag in `crates/orbyn-core/Cargo.toml`), which re-exports every Engine type its public API exposes (including `orbyn-sync`'s merge and settings record types), so the app never names the Engine's `orbyn-contracts`, `orbyn-sync`, `orbyn-client` or `orbyn-engineering` directly. Nothing about a record is copied into this repository's contracts |
 | D7 | Confirmed | Connected apps stay after the beta. The L52 to L55 screens stay `preview-only`, behind `__ORBYN_PREVIEWS__` ([design.md](design.md#planned-with-the-orbyn-platform)) |
 | D8 | Confirmed | Crew proof signing uses a local keychain key until after the beta. That key is another asset for the threat model when it lands; it is not part of Phase 1 |
 | D9 | Confirmed | The Engine is MIT or Apache-2.0, so the app may depend on it. The wiring pull request adds the dependency to [UPSTREAM.md](../UPSTREAM.md) with its notices. The Engine never depends on app code |
@@ -171,12 +171,12 @@ backoff timer wakes it.
 
 **Merge.** The client gives conflicts back as plain records. The app merges them field by field with `orbyn-sync`:
 per-field hybrid logical clock, the larger stamp wins, ties break by canonical JSON. **The apply path applies only the allowlist.** Today `check` in
-`preferences.rs` accepts all 68 catalog keys, and the Engine crate drops only its never-synced keys, passing the rest
+`preferences.rs` accepts all 71 catalog keys, and the Engine crate drops only its never-synced keys, passing the rest
 through as unknown. So a peer could send `default_project_scripts`, which would run commands on the person's other
 computers, and a compromised device could use that. The rule: the sync apply path (a private path that does not queue
 fields again) applies **only the 11 allowlisted keys plus keybindings**, each through `check` and the per-key rules
 under [No escalation across devices](#no-escalation-across-devices). Every other incoming field is kept and passed
-on unchanged, never applied locally. *Required test:* each of the 53 catalog keys that is not allowlisted, arriving from
+on unchanged, never applied locally. *Required test:* each of the 60 catalog keys that is not allowlisted, arriving from
 a peer, is not applied (the local value and the outbox are unchanged), and is still kept for the next upload.
 
 **Status over the shell event stream.** The worker publishes status on the existing `GET /api/shell/events` stream
@@ -265,7 +265,7 @@ field name or a rule itself. What follows is the app's side of the agreement.
 - `default_theme` syncs; `default_theme_set_at` does not. It stays the local "apply once" stamp
   ([EnvironmentTheme](../crates/orbyn-contracts/src/settings.rs)) and is set when a remote theme is applied.
 
-**Synced keys** (11 of the 68 in the catalog in `preferences.rs`, plus keybindings). This is the list agreed with
+**Synced keys** (11 of the 71 in the catalog in `preferences.rs`, plus keybindings). This is the list agreed with
 Engineering 1, narrowed by the [rule below](#what-never-syncs). Only the person-level value of a key syncs.
 
 | Group | Keys |
@@ -299,7 +299,7 @@ Thirty-one keys, by decision:
 
 ### Not in v1, may sync later
 
-The other 26 keys are not synced in v1, so 11 + 31 + 26 = 68:
+The other 29 keys are not synced in v1, so 11 + 31 + 29 = 71 (matching the 60 non-allowlisted keys — 28 `ENGINE_NEVER_SYNC` + 32 `APP_ONLY` — verified in `account/tests/never_sync.rs`):
 
 | Key | Reason |
 | --- | --- |
@@ -312,6 +312,8 @@ The other 26 keys are not synced in v1, so 11 + 31 + 26 = 68:
 | `compact_idle_threads`, `idle_compaction`, `snooze_limited_threads`, `auto_resume_limited_threads`, `task_skip_near_limit`, `poll_pull_requests` | Thread and polling behaviour; not requested for v1 |
 | `crew_digest` | The daily digest's send time; a notification schedule stays on this device |
 | `crew_turn_budget` | A crew's spending limit; held back with the personal Crew defaults (D4) |
+| `crew_backtest_settings`, `crew_min_free_gb` | Crew backtest configuration and per-volume free-space threshold; held back as device/Crew config |
+| `disabled_source_control_hosts` | Source-control hosts disabled on this device |
 
 Also never synced in Phase 1: the secret-redaction settings (Settings › Secrets: which formats are hidden, the person's own patterns and the projects whose agents read values as they are). They sit outside the preference catalog, so the allowlist never reaches them, and turning one off widens what an agent reads; `ServerSettings` (service-wide: auto-settle, snooze presets, model prices and aliases,
 title instructions), every per-project override, the Crew ledger, transcripts, diffs, environment-set values,
@@ -428,9 +430,9 @@ now and does not wait for them.
 3. "Confirm it's you" is built and enforced inside `orbynd`, with a route-table guard so no new account-changing route
    can skip it.
 4. Controls 1 to 7 and 5b of the [threat model](account-threat-model.md) are built and their checks pass:
-   - the allowlist-only apply test for all 53 non-allowlisted keys, and the drift tests that tie the allowlist to the
+   - the allowlist-only apply test for all 60 non-allowlisted keys, and the drift tests that tie the allowlist to the
      Engine's never-sync list (`account/tests/never_sync.rs`): no allowlisted key is one the Engine refuses, the
-     Engine's 28 never-sync keys are exactly the catalog keys it refuses, the other 25 non-allowlisted keys are named
+     Engine's 28 never-sync keys are exactly the catalog keys it refuses, the other 32 non-allowlisted keys (`APP_ONLY`) are named
      so a new key forces a decision, and a peer record carrying a never-sync key is refused on apply through the real
      adapter;
    - the keybinding test;
@@ -535,8 +537,8 @@ by asking for more, never less: the app's check is the re-login the Engine count
 action without one of its own. A service token held by an engine cannot reuse a confirmation the person gave for
 something else. Approving a device
 keeps its two-sided digits plus the password. Signing out only this device stays open. The Account page also says that
-on Windows any program you run can act as this device. The Designer is drawing the prompt and that note, so **the UI
-for both waits on their frames**.
+on Windows any program you run can act as this device. Both the `"Confirm it's you"` prompt (`acct-reauth*`) and the
+Windows note (`DevicesNote`) are now built in `web/src/features/account`; only final placement checks against the frames wait while the sign-in gate stays `Off`.
 
 Autopilot's always-denied list now includes "changing account, device or sign-in state" ([crew.md](crew.md#autopilot)).
 Every account route that changes state must be refusable by that policy (Crew slice 4f).
@@ -552,7 +554,7 @@ Every account route that changes state must be refusable by that policy (Crew sl
 
 ## Behaviour the designs fix
 
-From the Account and sync decisions in the plan (2026-11-11, Engineer Designs after orbyn-designs pull request #155).
+From the Account and sync decisions in the plan (2026-11-11, Engineer Designs after [orbyn-designs](https://github.com/orbyn-dev/orbyn-designs) pull request #155).
 The app records them here so the backend carries what the screens will need.
 
 - Sign-in takes an authenticator code (six digits) or a two-factor recovery code in the form `XXXXX-XXXXX`: ten codes,
@@ -604,9 +606,7 @@ the product shows, unless the owner says otherwise: no Security group (password,
 your password?", no passkey sign-in row. Two-factor sign-in with an authenticator or recovery code works;
 enrolling or turning it off is not in Orbyn Engineering.
 
-**No UI is built in the design pull request.** The Designer merged the frames in orbyn-designs pull request #155
-(`engineer-designs.html`). A full-size check of those frames is still to come in a separate pull request, and
-**building waits for that check**. The frames the UI will be built from:
+**Frames reference (built in `web/src/features/account`).** Originally recorded when the Designer merged the frames in [orbyn-designs](https://github.com/orbyn-dev/orbyn-designs) pull request #155 (`engineer-designs.html`); the built UI is summarised under **Status** above, while the sign-in gate remains `Off` in releases. The frames the UI maps to:
 
 | Prefix | Frame ids |
 | --- | --- |
@@ -641,10 +641,8 @@ folded in above. These remain, with Engineering 1's security reviewer:
 ## The adapter as built
 
 `account::engine` puts one `DeviceClient` behind both app traits: `EngineAccount` answers `AccountApi` and `EngineZones`
-answers `DeviceApi`. Nothing selects it yet, and it is behind the cargo feature `engine-client`, which no normal build (release included)
-enables; the tests switch it on, so a release has neither the adapter nor the dependency. The gate must be `LocalOnly` (debug and test builds only),
-`AccountBackendKind::Engine` exists only there, and `connect` accepts a loopback IP literal only (the client's
-`is_loopback_literal`) with an in-memory key store, never the keychain. Under `Off` nothing is constructed or called
+answers `DeviceApi`. It lives behind the cargo feature `engine-client`, which no normal or release build
+enables. In debug builds compiled with `--features engine-client`, `ORBYN_ENGINE_URL` (`#3002`, loopback IP literal only, exercised by `web/e2e/real/account-local-engine.spec.ts`) selects `LocalOnly` with `AccountBackendKind::Engine` and `KeychainKeyStore` (or `FileKeyStore` when no keychain is used); unit tests also exercise `connect` with an in-memory key store. Under `Off` nothing is constructed or called
 (tests: `under_the_off_gate_nothing_builds_or_calls_the_real_client`, `only_a_loopback_address_builds_the_real_client`).
 No sign-in condition is satisfied by this change.
 

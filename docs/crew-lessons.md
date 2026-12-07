@@ -26,7 +26,7 @@ touch the router, the verifier, an answer key, a lease, a budget or a check.
   "seen_count": 2,            // tasks of this repo that carried the same failure fingerprint within `window_days`, or null
   "window_days": 60,          // window length in days for `seen_count`, or null
   "correction_subtype": null, // "answer" | "override" | "finding_edit" for a person correction, or null
-  "skill": null,              // the skill's name while a skill made from it exists ("Now a skill"); then in_next_brief is false
+  "skill": null,              // the skill's name while a skill made from it exists ("Added as skill"); then in_next_brief is false
   "evidence": [ { "kind": "task", "id": "..." } ],   // at most 5, ids only
   "created_at": "...", "updated_at": "...", "last_used_at": null,
   "rev": 4                    // integer, +1 on every change; writes send it back
@@ -123,7 +123,7 @@ An approved local skill applies to all projects on this device, not only the rep
 Errors: `409 stale` for a wrong `rev`, `409 not_open` for approve or dismiss of a proposal that is not open, `409 name_taken`
 when the skill name is held by the shared library or an existing local skill, `400 invalid` for empty approved text or text
 over 600 characters or `can_approve: false`, `400 secret_refused` as above. An approved proposal marks its source lessons
-"Now a skill" and they leave briefs while that skill exists; if the skill is removed they return to normal.
+"Added as skill" (`#2976`, `LessonParts.tsx`, `PersonalSkillView.tsx`, `AddedSkillsSection.tsx`) and they leave briefs while that skill exists; if the skill is removed they return to normal.
 
 ## EvalHistory samples (KC5 slice 4)
 

@@ -1,5 +1,7 @@
 # Orbyn Engineering app architecture
 
+> Public product-line documentation lives at [orbyn-doc](https://github.com/orbyn-dev/orbyn-doc), and open-source design frames and briefs live at [orbyn-designs](https://github.com/orbyn-dev/orbyn-designs).
+
 Orbyn Engineering is a local-first workbench that wraps coding-agent CLIs in
 Orbyn skills and per-session governance. Desktop and web are both clients of one
 core service. The product never proxies model traffic and never reads engine
@@ -33,8 +35,8 @@ only on generated types and the HTTP API. Nothing in `web` may import Tauri APIs
    in the request body only. A second owner-approved keychain use is the **values of personal-library environment
    sets** (`docs/execution-profiles-and-library.md`, Part 2): `orbyn-core` `credentials::env_sets`, its own service
    name (`app.orbyn.engineering.env-sets`, `.dev` in an unsigned build), one item per key, written through
-   `PUT /api/library/env-sets/{id}/keys/{key}` (`Person`) and read back only as the environment of one workflow run the
-   person starts, never an engine spawn. They are in no SQLite row, log, audit row, answer or export, and a run's terminal
+   `PUT /api/library/env-sets/{id}/keys/{key}` (`Person`) and read back only as the environment of a workflow run the
+   person starts or when applied to a shell terminal via `POST /api/library/env-sets/{id}/apply` (`Person`, `#2979`), still never an engine spawn. They are in no SQLite row, log, audit row, answer or export, and a run's or applied terminal's
    output is masked for them by exact match. A third owner-approved keychain use is the **API token of an issue-tracker
    connection** (`docs/issues.md`, "Trackers and credentials"): `orbyn-core` `credentials::TRACKERS` gives each
    tracker its own keychain item (`tracker:<tracker>`), written through
@@ -494,7 +496,7 @@ variable) and the known engine `pi` ("Pi", the person's own `pi` program, never 
 and shows only as a planned row. Pi has no approval gate, so its one mode is No approvals, like Cursor's: Supervised and Auto edits are refused at
 run start with the typed `engine_mode_refused` body and the one-time notice applies. The `permission_modes::offered` row for `pi` is a
 stand-in table entry and is not what a running Pi offers. Its events map to the timeline in `agents/driver/host/pi_delta.rs`, and the `session` frame's
-file path is stored as the engine session. Native rollback is not wired, MCP injection is not built, and nothing has run against a real `pi`
+file path is stored as the engine session. MCP injection (`pi_extension`, written into the run's private folder and hash-checked by the host) and native rollback/fork (`HostDriver::revert_session` / `fork_session`, wired with tests in `pi_rollback.rs`) are built behind `ORBYN_ENGINE_HOST_PI=1`, though nothing has run against a real `pi`
 (parity I25, I48).
 
 How a run ends, for every engine, is in [engine-run-contract.md](engine-run-contract.md).
@@ -2586,7 +2588,7 @@ More engines, Can't start, Not found, Planned; the page puts a startable engine 
 switch is on) and labels: Not verified (a known engine that has not run on a real install; today
 OpenCode 2.2.5 is the only one that has), Unmanaged (the engine cannot be gated or cannot ask), Limited support (the signed manifest's
 `Unsupported` or `Graceful` version), Can't start (a `Broken` version, or an app with no ACP server), Not found
-and Planned (Pi, ZCode, and Cline's effort flag). Not found, Unmanaged and a `Broken` Can't start come
+and Planned (Pi when `ORBYN_ENGINE_HOST_PI` is off, ZCode, and Cline's effort flag). Not found, Unmanaged and a `Broken` Can't start come
 from the same `ProviderFacts` the crew router's hard filters read. The Windows and Linux places an app is looked
 for are not verified on a real install.
 
@@ -2982,7 +2984,7 @@ ignore this native launch parameter. No viewer preferences move into Core storag
 it does not inspect, rewrite or merge older development packages' per-port WebKit
 or WebView2 stores. Those stores remain untouched.
 
-The product UI has no accepted native commands or Tauri imports. A separate static
+The product UI has no Tauri imports (`web/` never imports `@tauri-apps/*`; allowed native commands use the capability and runtime origin checks below). A separate static
 `orbyn-startup` origin shows startup/failure with Show log, Try again and Quit. Its
 capability is exactly three commands, none taking an argument from the page:
 `restart_core` (Try again), `show_core_log` (Show log) and `quit_core` (Quit). A failed
@@ -3000,11 +3002,14 @@ characters, without words that look like a path, an address (`host:port`), an `@
 value or a 20-character token, and cut at 160 characters. It is not log text.
 It follows the system light or dark appearance; the app's own theme choice lives in the
 product origin and does not reach this page, and Dim is not offered here.
-There are no default core/plugin command permissions. Of the app-owned commands,
-the product document may call only `crew_presence`, `person_key`, `pick_folder` (the native folder dialog for folder path fields;
-it accepts an optional absolute starting-directory hint, returns the chosen path or null and reads nothing), `save_run_page` (the system save dialog for a Crew run page: it writes the page's text, at most 8 MiB, where the person chose and returns that path or null) and `reveal_saved_run_page` (shows in the file manager only a path `save_run_page` returned, the last 16); the main window
-capability and each command's runtime origin check enforce that split. The explicit
-macOS title-bar capability grants only dragging and toggle-maximize. The startup document is embedded,
+There are no default core/plugin command permissions. `desktop/src-tauri/src/main.rs` (`tauri::generate_handler!`) registers 22 app-owned commands, split by window capability and runtime origin check:
+- **Startup loader (3, startup document only):** `restart_core`, `show_core_log`, `quit_core`.
+- **Product UI core (5, bundled product document):** `crew_presence`, `person_key`, `pick_folder` (the native folder dialog for folder path fields; accepts an optional absolute starting-directory hint, returns the chosen path or null and reads nothing), `save_run_page` (the system save dialog for a Crew run page: writes the page's text, at most 8 MiB, where the person chose and returns that path or null), and `reveal_saved_run_page` (shows in the file manager only a path `save_run_page` returned, the last 16).
+- **Snap Shot (6, bundled product document):** `snapshot_state`, `snapshot_configure`, `snapshot_capture`, `snapshot_take`, `snapshot_discard`, `snapshot_setup`.
+- **Quick launcher and menubar (`#3004`, 6):** `quick_launcher_state`, `quick_launcher_configure`, `quick_launcher_setup`, `quick_launcher_open`, `quick_launcher_hide`, `menubar_action` (`main` holds all 6; `shell-windows.json` grants `quick_launcher_state`, `quick_launcher_open`, `quick_launcher_hide`, and `menubar_action` to the `menubar` and `quick-launcher` windows).
+- **Window frame (2, bundled product document):** `window_menu_run`, `window_set_maximize_rect`.
+
+The explicit macOS (`main-macos.json`) and Windows (`main-windows.json`) title-bar capabilities grant only dragging and window controls (`start-dragging`, `internal-toggle-maximize`, and on Windows `minimize`, `toggle-maximize`, `close`, `is-maximized`). The startup document is embedded,
 has no frames or external resources, and displays errors as text. Product actions ask
 the service, which asks the shell over stdin/stdout; results return through
 `GET /api/shell/events`, which also carries `data_changed` when data the service answers from
@@ -3077,8 +3082,7 @@ from the bundled product document (`desktop_origin::is_application`). It sends `
 waits for `presence_hold` (10 s), shows a native `tauri-plugin-dialog` message (called from Rust,
 no page permission), and only after a click on Approve once mints the nonce from the OS random
 source, sends `presence_grant` bound to the ids and hash the service described, waits for
-`presence_ready` (10 s) and returns the nonce. One approval at a time; Cancel sends nothing. Not
-built yet: the web card (PR3) that calls it.
+`presence_ready` (10 s) and returns the nonce. One approval at a time; Cancel sends nothing. The web approval card is wired in `web/src/api/shell.ts` and `web/src/features/crew/autopilot/approvals/presence.ts`.
 
 Only a service started with `--parent-stdin` accepts cross-origin native API traffic,
 from the two exact product asset origins to a loopback host. Preflight permits only
@@ -3831,12 +3835,13 @@ tables, migration 29; migration 35 records which account the local record belong
 uploaded, the zone cursor and the conflicts to show. They stay empty while the sign-in gate
 is `Off`. A preference write queues its fields in its own transaction, so a crash loses
 neither; no key, token or password is stored in them ([account design](account.md)).
-The signed-in session, the ten-minute "Confirm it's you" window and the pause are in
-memory only until the real device client and keychain exist; a restart signs out. Every
+The signed-in session, the ten-minute "Confirm it's you" window and the pause stay in
+memory (`account_enabled` remains `Off` in every release build; a restart signs out). Every
 account route is refused to a remote viewer (`local_only`), and each answers
-`account_disabled` under the `Off` gate. In debug builds `ORBYN_ACCOUNT_DEV=1` selects
+`account_disabled` under the `Off` gate. In debug builds, `ORBYN_ACCOUNT_DEV=1` selects
 the `LocalOnly` gate with an in-memory stand-in for the Engine and throwaway accounts;
-no release build has either.
+when built with `--features engine-client`, `ORBYN_ENGINE_URL` (`#3002`, loopback IP literal only) selects `LocalOnly` against a local Engine via `account::engine` and `KeychainKeyStore` (exercised by `web/e2e/real/account-local-engine.spec.ts`).
+No release build enables either local-account switch.
 
 Crew objects (the [Crew Protocol](crew/protocol/SPEC.md), migration 30) are stored as canonical
 JSON keyed by their content address and verified on the way in: valid, hashing to their own
@@ -3889,7 +3894,7 @@ shim wins, and a shim that points at a shell is refused.
 ## Escape log capacity
 
 The escape log's person and scanner admissions use one store retention owner under
-an immediate transaction (details in [escapes](crew/escapes.md#capacity-pressure-and-writer-migration-686)).
+an immediate transaction (details in [escapes](crew/escapes.md#capacity-pressure-and-writer-migration-686-757)).
 Capacity pressure may clear audited, oldest dismissed/possible history while retaining
 confirmed rows, check-bearing history, the current operation's target, and orphan events.
 Permanent merge tombstones preserve suppression after clearing. Possible tombstones
@@ -3905,8 +3910,8 @@ are not a hard cap on all historical events. No new UI or manual clearing author
 
 A Crew worker is an engine process that runs as the person, so it could read the data folder
 (the store holds the answer key and the lead's thread text), run `orbyn` against `service.json` or
-open another run's `runs/<id>/mcp.json`. On macOS `host::confine` starts each worker's engine
-through `/usr/bin/sandbox-exec` with a fixed profile. The profile denies reading and writing the data
+open another run's `runs/<id>/mcp.json`. On macOS `host::confine` (`host/confine/macos.rs`) starts each worker's engine
+through `/usr/bin/sandbox-exec` with a fixed profile. On Linux (`#2971`, `host/confine/linux.rs`), `host::confine` uses a dual backend: Linux Landlock LSM via `orbyn-confine`/`orbynd` (ABI v1+ for workers, ABI v4+ for escape-check proofs) or `bubblewrap` (`bwrap`) when Landlock is unavailable or older, and fails closed with no fallback if neither backend can enforce every rule. On macOS, the profile denies reading and writing the data
 folder, then allows the worker's own run folder (read and write), the library (read), its checkout
 (read and write) and an installed agent's own `acp-agents/<id>` folder (read and run). A path that
 equals or contains the data folder would override the denial, so such a rule is refused and the worker with
@@ -3976,8 +3981,7 @@ with a plain line in the task's "refused by the app" item. That item is "Could n
 data, so tasks stored before this derive the same way. It offers Retry on another engine (`POST /api/crew/tasks/{id}/retry-elsewhere`:
 person only; another engine must be allowed, then the person's cancel and a message to the lead to start it again), Reassign
 (`POST /api/crew/tasks/{id}/reassign` with `{"engine"}`: the same, for the engine a card is dropped on; an engine that is not allowed is
-refused and nothing changes) and Dismiss (the person's cancel). That covers Windows and Linux ("Crew runs on
-macOS in the beta; Windows later."), a missing `sandbox-exec`, a core that itself runs under a macOS
+refused and nothing changes) and Dismiss (the person's cancel). That covers Windows and unsupported platforms (macOS uses `sandbox-exec` and Linux uses Landlock/`bwrap` per `#2971`; Windows stays refused until an AppContainer/Low-integrity spike lands), a missing `sandbox-exec` or Linux confinement backend, a core that itself runs under a macOS
 restriction (`sandbox-exec` cannot nest), Codex while the beta gate is off (one constant,
 `CODEX_WORKERS_ALLOWED`; it stays false until the real-Mac probe passes, so flipping it is one
 line) and terminal engines (not managed, so not restrictable). Tests on macOS run the real tool: the store, the service handle and another
@@ -4186,11 +4190,11 @@ unverified; the shared storage correction is not a substitute for that walkthrou
 `{url, token}` on stdout once it can serve, after registering stop handlers and writing
 the CLI's service handle. A stop immediately after that line still cleans up the handle.
 `--skills-dir` is accepted and ignored
-for older shells. Environment: `ORBYN_DATA_DIR`, `ORBYN_ACP_REGISTRY_URL`, `ORBYN_LIBRARY_BUNDLE`, `ORBYN_WORKSPACE_URL`, `ORBYN_UPDATE_MANIFEST`, `ORBYN_CLAUDE_BIN`, `ORBYN_CLAUDE_TASK_TOOLS` (`1` lets unconfined Claude runs carry `CLAUDE_CODE_ENABLE_TODO_TOOLS=1`; off by default), `ORBYN_CODEX_BIN`, `ORBYN_CODEX_SANDBOX` (default
+for older shells. Environment (`crates/orbynd/src/main.rs`): `ORBYN_DATA_DIR`, `ORBYN_ACP_REGISTRY_URL`, `ORBYN_LIBRARY_BUNDLE`, `ORBYN_WORKSPACE_URL`, `ORBYN_UPDATE_MANIFEST`, `ORBYN_CLAUDE_BIN`, `ORBYN_CLAUDE_TASK_TOOLS` (`1` lets unconfined Claude runs carry `CLAUDE_CODE_ENABLE_TODO_TOOLS=1`; off by default), `ORBYN_CODEX_BIN`, `ORBYN_CODEX_SANDBOX` (default
 `workspace-write`), `ORBYN_APPROVAL_TIMEOUT_SECS` (default 1800),
 `ORBYN_AGENT_DESKTOP`, `ORBYN_BROWSER`, `ORBYN_BROWSER_HEADLESS`,
 `ORBYN_BROWSER_IN_PROCESS_GPU`, `ORBYN_OFFLINE`
-(skip latest-version lookups) and `ORBYN_LOG`.
+(skip latest-version lookups), `ORBYN_NO_LOGIN_SHELL` (`1` skips the login-shell `PATH` read), `ORBYN_KNOWN_ENGINE_IDS` (JSON array), `ORBYN_ENGINE_HOST` (path to `orbyn-engine-host`), `ORBYN_ENGINE_HOST_CLAUDE` (`0` opts out; default on), `ORBYN_ENGINE_HOST_ACP` (`0` or `false` opts out; default on), `ORBYN_ENGINE_HOST_CURSOR` (`1` enables), `ORBYN_ENGINE_HOST_PI` (`1` enables), `ORBYN_CREW_PREVIEW` (`0` or `false` opts out; default on), `ORBYN_CREW_REQUIRED_CHECKS` (JSON array), `ORBYN_CREW_WATCH_INTERVAL_SECS`, `ORBYN_CREW_BACKGROUND_WATCH_INTERVAL_SECS`, `ORBYN_CODE_MODE` (`0` or `false` opts out; default on), `ORBYN_ISSUES` (`0` or `false` opts out; default on), `ORBYN_MULTI_REPO` (`0` or `false` opts out; default on), `ORBYN_TELEMETRY_INTERVAL_MS`, `ORBYN_LOG`, and (debug builds only) `ORBYN_ACCOUNT_DEV`, `ORBYN_ENGINE_URL` (requires `--features engine-client`), `ORBYN_DEV_DISABLE_PERSON_KEY`, `ORBYN_DEV_SEED_PROPOSALS`, `ORBYN_DEV_SEED_MERGES`, `ORBYN_AUTO_CLEANUP_CHECK_MS`, `ORBYN_CREW_WATCH_WINDOW_SECS`, and `ORBYN_DEV_BACKGROUND_WATCH_INTERVAL_MS`.
 
 ## HTTP API
 
@@ -4418,9 +4422,16 @@ every method, path and which routes need a credential.
 | `GET /api/account/approvals`, `POST /api/account/approvals/:id/deny` | On a trusted device: the new devices waiting (`AccountApprovalRequest[]`, with `allowed` once a device was allowed and no digits). Refusing, or Cancel on the digits dialog after Allow, closes the request and needs no password (no body); letting one in does (`approve`, above, which answers `{ digits }` once, "418 207") |
 | `POST /api/account/ended/seen` | Dismisses the "You were signed out" notice (`ended_notice` in the view). It is true only while the service ended the session (not the person, not by signing out everywhere) and it was not dismissed; in memory, reset by the next sign-in |
 | `POST /api/account/connect`, `/connect/use-device`, `/connect/use-account`, `/connect/later`, `/connect/seen` | The first time a computer that has settings signs in to an account it has not joined, sync waits (`connect: needed`, status `not_connected`) until the person chooses how to join them: `connect` combines (where the account has a value it replaces this computer's, and settings only this computer has start to upload; no password, because the person keeps what is newest and nothing is deleted), `use-device` (this computer's win on every device) and `use-account` (the account's replace this computer's) each need a confirmation for that choice, single-use like the others. `later` leaves the computer local-only; `seen` closes the summary. A different account signing in on the same data folder starts from nothing: the first account's record and unsent changes are dropped. "Different" compares the email without case or edge spaces until the real client gives an account id; a row from before the owner was recorded is claimed by the next sign-in, not dropped |
+| `GET /api/gate/history` | Standalone review gate history (`#3020`, `Local`) |
+| `GET, POST /api/memory`, `GET, PATCH, DELETE /api/memory/:id`, `POST /api/memory/:id/{approve,restore}` | Persistent project/personal memory (`#2996`, migration 113; reads `Local`, mutations `Person`) |
+| `GET /api/crew/oracle`, `/report`, `/tasks/:id`, `POST /api/crew/oracle/{settings,tasks/:id/run}` | Opt-in Crew Oracle settings & runs (`#3013`, migration 115; reads `Local`, writes `Person`) |
+| `GET /api/crew/flow/tasks/:id/lanes[/:lane_id]`, `POST /api/crew/flow/tasks/:id/lanes[/cancel]`, `POST /api/crew/review/:task_id/remove-lane` | Crew reviewer lane reads (`Local`) and writes (`Person`, `#3000`, migration 114; see [crew.md](crew.md)) |
+| `GET /api/crew/flow/messages`, `POST /api/crew/flow/messages/send` | Crew Swim Lanes messaging (`#3016`; `Local` read, `Person` write) |
 | `POST /auth/session` | Exchange a remote access key for a cookie (`204`) |
 | `POST /agui/threads/:id` | External AG-UI endpoint (`RunAgentInput` in, SSE out) |
 | `POST /mcp/:thread_token` | Per-run MCP server |
+
+Feature-specific route families (Crew, execution profiles & library, devices, issues, multi-repo, command blocks) are detailed in their own design notes (`docs/crew.md`, [execution-profiles-and-library.md](execution-profiles-and-library.md), [devices.md](devices.md), [issues.md](issues.md), [multi-repo.md](multi-repo.md), [command-blocks.md](command-blocks.md)) and pinned completely in `crates/orbynd/tests/routes.json`.
 
 The diagnostics process routes act only on this service's own tree. `/pause` and `/resume` take
 `{ "started": <u64> }`, the start time the caller saw, and answer `204`; a missing or invalid body

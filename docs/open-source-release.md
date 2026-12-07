@@ -4,6 +4,8 @@ For the owner. The Claude and Cursor SDKs may be used on the condition that Orby
 (docs/sdk-default-plan.md). **The licence is the owner's choice**; this lists what has to be true, with what the repository shows
 today. Nothing here is a legal opinion.
 
+Public product-line documentation lives at [orbyn-doc](https://github.com/orbyn-dev/orbyn-doc), and open-source design frames and briefs are being published at [orbyn-designs](https://github.com/orbyn-dev/orbyn-designs).
+
 ## What is true today
 
 | Item | State |
@@ -23,10 +25,10 @@ today. Nothing here is a legal opinion.
    adapted from MIT sources keeps its notice (UPSTREAM.md lists them).
 3. **Third-party notices.** `THIRD_PARTY_NOTICES` for Rust crates, npm packages and the two SDKs with the files their licences
    ask for, shipped in the app and in the repository (plan step 3).
-4. **Secrets and history.** Scan the whole git history for secrets, tokens, personal data and private design files before the
+4. **Secrets and history.** Scan the whole git history for secrets, tokens, personal data and private planning files before the
    licence changes; rotate anything found. Check `orbyn-references/`, `openSrc/` and `output/` are not tracked.
-5. **Private references.** Search docs, scripts and workflows for private repository names, internal URLs and the private
-   design repository; remove or replace. The private designs are never published (CONTRIBUTING.md).
+5. **Private references.** Search docs, scripts and workflows for private repository names and internal URLs; remove or replace.
+   Open-source design frames and briefs live at [orbyn-designs](https://github.com/orbyn-dev/orbyn-designs).
 6. **Trademark and names.** Decide the policy for the Orbyn name and logo separately from the code licence.
 7. **Project files.** `SECURITY.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md` current; issue and PR templates public-safe.
 8. **Release gate.** None from the licence: the SDK permissions are already granted (owner, 2026-11-22). Follow plan steps 3 to 6.

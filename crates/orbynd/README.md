@@ -15,10 +15,11 @@ The local service and command line: transport over
 
 | Path | Holds |
 | --- | --- |
-| `src/main.rs` | Start-up only: arguments, core configuration, termination, the serve loop |
+| `src/main.rs` | Start-up only: arguments, core configuration, termination, the serve loop (including debug-only `engine-client` / `ORBYN_ENGINE_URL` wiring) |
 | `src/routes/` | One module per area. Each owns its route list and its handlers; `mod.rs` merges them and applies the access layers |
-| `src/http/` | Shared plumbing: `AppState`, `ApiFailure` and error mapping, `ApiJson`, request activity, access control |
-| `src/cli/` | Helpers for the `orbyn` command (`service`, `stdio`, `trace`, `triage`) |
+| `src/http/` | Shared plumbing: `AppState`, `ApiFailure` and error mapping, `ApiJson`, request activity, access control, plus `detached`, `mux` and `query` |
+| `src/cli/` | Helpers for the `orbyn` command (`app`, `bridge`, `service`, `stdio`, `trace`, `triage`) |
+| `src/recent_events.rs` | Bounded ring of recent events |
 | `src/bin/` | The `orbyn` and `orbyn-fake-engine` binaries |
 
 Handlers parse, call `orbyn-core` and map the result. A rule a handler would need

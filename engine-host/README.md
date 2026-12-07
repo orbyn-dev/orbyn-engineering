@@ -4,16 +4,17 @@ The Node host that runs engine SDKs (Claude, Cursor, OpenCode, Muse, ACP, Codex 
 Rust core over newline-JSON on stdio. The wire contract is [docs/engine-host-protocol.md](../docs/engine-host-protocol.md);
 change that document in the same PR as any frame change.
 
-Status: skeleton. The `fake` family drives the `HostDriver` tests; `claude`, `cursor` and `pi` (each behind a flag), `opencode`, `muse`, `codex` and `acp` (with per-agent entries for droid, omp, kimi, kiro, mistral-vibe and glm) are the real ones. Not part of the Rust
-workspace or the web lint scope; it has its own `package.json`.
+Status: active sidecar with 7 engine families — `opencode`, `muse`, `codex` and `acp` (with per-agent entries for `droid`, `omp`, `kimi`, `kiro`, `mistral-vibe` and `glm`) on by default when the host runs; `claude`, `cursor` and `pi` each behind an opt-in host env flag (`ORBYN_ENGINE_HOST_*=1`, with `claude` on by default from the service side unless `ORBYN_ENGINE_HOST_CLAUDE=0`); plus `fake` for `HostDriver` tests. Covered by protocol/replay tests in `test/` and CI E2E (`web/e2e/real/engine-host.spec.ts` in `ci.yml`). Not part of the Rust workspace or the web lint scope; it has its own `package.json`.
 
 ```bash
 cd engine-host && npm test
 node src/main.mjs fake
 ```
 
-Layout: `src/frame.mjs` (encode, decode, error shape), `src/host.mjs` (handshake and dispatch),
-`src/families/` (one file per family), `test/` (protocol tests against the fake family).
+Layout: `src/main.mjs` (CLI entrypoint and family registration), `src/host.mjs` (handshake and dispatch),
+`src/frame.mjs` (encode, decode, error shape), `src/asyncQueue.mjs` (stream queue), `src/sdkLocation.mjs` (SDK resolution),
+`src/families/` (one file per family), `scripts/` (`build-sea.mjs`, `prepare-sdks.mjs`, `sdk-packages.mjs`),
+`entitlements.plist`, `THIRD_PARTY_NOTICES.md`, `test/` (protocol and replay tests).
 
 ## Adding a family
 
@@ -34,7 +35,7 @@ A family is one file in `src/families/` that exports `{ name, sdk: {name, versio
    fail `open` with `kind: "unsupported"`. Log env keys you add before the engine starts.
 6. Register the family in `src/main.mjs` (behind an env flag if a licence or terms gate applies; never bundle an SDK
    that is not MIT or approved: mark it `external` in `scripts/build-sea.mjs`). The Claude and Cursor SDK gates were lifted
-   on 2026-11-22 on the condition that Orbyn Engineering is open source for public use; both are used as dependencies only
+   on 2026-11-22 for Orbyn Engineering under its public source-available [PolyForm Strict License 1.0.0](../LICENSE) (personal, non-commercial use); both are used as dependencies only
    and ship with the notices their licences ask for. Both are exact-pinned dependencies in `package.json` (`@anthropic-ai/claude-agent-sdk` 0.3.321, `@cursor/sdk` 1.4.2) with their licence texts in `THIRD_PARTY_NOTICES.md`; neither is bundled into the single executable: both ship as a `node_modules` folder beside it (see Single executable below).
 7. Test by replaying recorded transcripts: copy them unmodified into `test/fixtures/<family>/` with their licence notice in
    `test/fixtures/NOTICE`, drive the family through `runHost` with in-process streams (see `claude.test.mjs`, `replay.mjs`),
@@ -51,9 +52,7 @@ Checked on macOS arm64 with Node 22.16: the binary answers the handshake and a f
 ad hoc signed with the hardened runtime and `entitlements.plist` (allow-jit, allow-unsigned-executable-memory,
 disable-library-validation, the set T3 ships). Decision (owner): ad hoc signing only, for the host and the app,
 as `release.yml` does without the `APPLE_*` secrets. Developer ID signing and notarization: Planned.
-Not checked: launching the ad hoc signed host from inside the ad hoc signed app bundle (`externalBin`), Windows,
-Linux, Intel macOS (T3 found SEA crashes there, so Intel keeps the Rust drivers).
-The Tauri `externalBin` wiring and `scripts/check-desktop-assets.mjs` entry come with the first real family.
+Checked: `scripts/prepare-bundle.mjs` stages the SEA on macOS arm64 (and Windows x64) as `binaries/orbyn-engine-host-<triple>` (empty placeholders elsewhere) and `scripts/check-desktop-assets.mjs` verifies it before Tauri builds (`tauri.conf.json` lists `binaries/orbyn-engine-host` in `externalBin`). Launching the ad hoc signed host from inside a stand-in ad hoc signed app bundle on macOS arm64 verified by hand (below). Not checked: a full `tauri build` bundle, Windows, Linux, Intel macOS (T3 found SEA crashes there, so Intel keeps the Rust drivers).
 
 ### SDK folder
 
@@ -82,15 +81,14 @@ On the service the flag is opt-out: a missing or empty `ORBYN_ENGINE_HOST_CLAUDE
 The person's `claude_engine_path` setting (`sdk`, the default, or `cli`) is read at the start of each run; `cli` runs through the Rust CLI driver and
 the host is not touched. Nothing falls back on its own. Both paths resume the same transcript files.
 The SDK is **not bundled into the executable** (esbuild `external`); it is an exact-pinned dependency. In development it loads from
-`node_modules`; in the app it loads from the `sdk` folder beside the host (see Single executable below); with neither, the family fails with a plain message.
+`node_modules`; in the app it loads from the `sdk` folder beside the host or `../Resources/sdk` in the macOS app bundle (see SDK folder above); with neither, the family fails with a plain message.
 
 Done and tested against replayed transcripts (T3 Code, MIT, `test/fixtures/NOTICE`): multi-turn session on
 one query, permission frames with once-only allow and deny, cancel through `interrupt()`, session and turn
 ids, background task frames, a run held open by a background agent or workflow, confinement through
 `spawnClaudeCodeProcess` (argv prefix and env allowlist).
 
-Not done, so Planned: the leftover-turn echo rule on a real run, `AskUserQuestion` against the real SDK, and any run
-against the real SDK or a real `claude`.
+Not done, so Planned: the leftover-turn echo rule on a real run, `AskUserQuestion` against the real SDK, and `rollback`, `readHistory` and `readSubagent` against the real SDK or a real `claude` (only a basic turn-end check ran against real `claude` below).
 
 `AskUserQuestion` is a `question` frame answered with `answers`.
 
@@ -256,7 +254,7 @@ Observed once against real `@earendil-works/pi-coding-agent` 1.8.0 (2026-12-05) 
 
 Observed without a credential on 2026-12-05 with the host unmodified (official npm package `@earendil-works/pi-coding-agent`, https://www.npmjs.com/package/@earendil-works/pi-coding-agent, installed with `--ignore-scripts` into a throwaway folder and an isolated `HOME`, both removed afterwards; 0.80.5, 1.0.0 and 1.8.0): `get_state` answers a placeholder model (`unknown`, `reasoning` false, `thinkingLevel` `off`), `get_available_models` answers `{models: []}` (so `models` answers an empty list, host-wide and for an open session), `usage` zero counters, `readHistory` `[]`, and a prompt fails with Pi's text "No API key found for the selected model." plus "Use /login to log into a provider via OAuth or API key." and the paths of its `providers.md` and `models.md`; the host's `send` answers `PiRpcError` and no run starts. 0.80.5, the minimum, has `get_entries` and opens. The recorded 1.0.0 model has `type: "chat"`; the placeholder has none (the host reads neither). `hello.sdk.version` is the constant `1.0.0` whatever Pi is installed. MCP injection stays unbuilt: an extension is a file loaded with `--extension <path>` exporting a default function that takes Pi's extension API, and 1.8.0 also reads MCP servers from `~/.pi/agent/mcp.json` (the project's `.pi/mcp.json` after trust); 0.80.5 has no built-in MCP.
 
-Not done, so Planned: any run against a real `pi` or model turn (nothing here has run against one; the meaning of `--approve` in Pi is unobserved,
+Not done, so Planned: runs against hosted models or a signed-in Pi provider (observed once only with a local Ollama qwen3:0.6b model above; the meaning of `--approve` in Pi stays unobserved,
 which is why the host refuses it); an approval gate (needs an extension of our own, and a decision on Pi's trust model; until then Pi is
 unattended); question frames for extension dialogs; MCP injection (`mcpInjection.ts`, `mcpExtensionSource.ts`: T3's extension also carries its MCP
 bridge); the account-wide `usage.ts` reader of Pi's session files (not an RPC; `usage` here is per session); the core reading the `models` result (the host answers it, see the protocol; `textGeneration.ts`, `modelCapabilities.ts` beyond the thinking levels and the `get_commands` skills probe are not ported);

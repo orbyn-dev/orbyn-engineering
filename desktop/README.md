@@ -18,13 +18,20 @@ On Windows, set `ORBYN_NO_ENGINE_HOST=1` in the environment before running the d
 ## Contract
 
 - It runs `orbynd` with `--parent-stdin` and talks to it over that process's
-  stdin and stdout. The product UI calls the shell in these places only: `crew_presence`, which
-  shows the native dialog for approving one held Crew command
-  (`src/presence.rs`); `person_key`; `pick_folder`, which shows the native folder
-  dialog and returns the chosen path or null (`src/folder_picker.rs`); and
-  `save_run_page` and `reveal_saved_run_page`, which save a Crew run page through the system save
-  dialog and show that saved file in the file manager ([below](#saving-a-crew-run-page),
-  `src/run_page_save.rs`).
+  stdin and stdout. `src-tauri/src/main.rs` exposes 22 IPC commands across five groups:
+  - **Product UI (5):** `crew_presence` (`src/presence.rs`), `person_key`
+    (`src/person_key.rs`), `pick_folder` (`src/folder_picker.rs`), `save_run_page`
+    and `reveal_saved_run_page` ([below](#saving-a-crew-run-page),
+    `src/run_page_save.rs`).
+  - **Startup loader (3):** `restart_core`, `show_core_log`, `quit_core` (startup
+    loader document only).
+  - **Snapshot (6):** `snapshot_state`, `snapshot_configure`, `snapshot_capture`,
+    `snapshot_take`, `snapshot_discard`, `snapshot_setup` (`src/snapshot/commands.rs`).
+  - **Quick launcher and menubar (6):** `quick_launcher_state`,
+    `quick_launcher_configure`, `quick_launcher_setup`, `quick_launcher_open`,
+    `quick_launcher_hide`, `menubar_action` (`src/quick_launcher/mod.rs`).
+  - **Window frame (2):** `window_menu_run`, `window_set_maximize_rect`
+    (`src/window_frame.rs`).
 - It answers Crew's page checks (`src/browser/`). A check that asks for the status only
   reads it with one plain HTTP request to the loopback address: no webview opens and no
   profile folder is made. A check that asks for an image loads the page in a hidden
@@ -43,8 +50,9 @@ On Windows, set `ORBYN_NO_ENGINE_HOST=1` in the environment before running the d
 
 ## Saving a Crew run page
 
-Built (host); the web drawing of Save as file, Show in Finder and the error line (frames `runpage-publish-menu`,
-`runpage-published`, `runpage-publish-error`) is pending. The page builds the HTML text; the shell shows the system save
+Built on both the host and web sides: Save as file, Show in folder and the error line
+(frames `runpage-publish-menu`, `runpage-published`, `runpage-publish-error`) are built and
+tested in `web/src/features/crew/runpage/`. The page builds the HTML text; the shell shows the system save
 dialog and writes it. Only the product document's main window may call either command, and a page reaches a save dialog or
 the file manager through these two commands only (no dialog or opener capability is granted).
 
@@ -80,9 +88,10 @@ People, through the installed app. Nothing in this repository imports it.
 
 `cargo test` in `src-tauri` runs the shell's unit tests with no window. The approval dialog
 itself cannot run there; try it by hand in a built app (`npm run dev` in `desktop`) with a held
-command. A fresh checkout needs `build/ui`, `build/library` and placeholder
-`src-tauri/binaries/orbynd-<target>` and `orbyn-<target>` files (all ignored by Git) before it
-compiles; `npm run prepare-bundle` makes the real ones.
+command. A fresh checkout needs `build/ui`, `build/library`, `build/sdk` and placeholder
+`src-tauri/binaries/orbynd-<target>`, `orbyn-<target>` and `orbyn-engine-host-<target>`
+files (all ignored by Git) before it compiles (`tauri.conf.json`,
+`scripts/check-desktop-assets.mjs`); `npm run prepare-bundle` makes the real ones.
 
 ### Running the shell unbundled
 

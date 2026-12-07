@@ -1,11 +1,11 @@
 # Crew Run page (W11): what is built and what the reads still miss
 
-Frames: `runpage-*` in `orbyn-designs/artifacts/engineer-designs.html`. Beta ruling: the page is generated on the person's
+Frames: `runpage-*` in [orbyn-designs](https://github.com/orbyn-dev/orbyn-designs) (`artifacts/engineer-designs.html`). Beta ruling: the page is generated on the person's
 device; nothing is uploaded. Signed proof verification (`Verify`), read-only opening of saved snapshots when the live
 task is absent (`runpage-other-device`), and the disabled `Share a link` tooltip (`Requires a hosted share link`) are
 delivered; hosted `Share a link` itself stays `Planned` (`post-beta`).
 
-## Built (web only)
+## Built
 
 | Piece | Where | Behaviour |
 | --- | --- | --- |
@@ -20,6 +20,8 @@ delivered; hosted `Share a link` itself stays `Planned` (`post-beta`).
 | The 400 ms shape | `runpage/shape.tsx` | Frame `runpage-loading`: the tab opens at once and no page is drawn for the first 400 ms, so a quick read draws the page and never flashes a skeleton. Past that the page's own shape is drawn: the header, the line that does not change ("On this device. Nothing is uploaded."), four placeholder sections and the signed proof card saying "Checking…". No value, count or copy the page has not read is drawn, and no control it cannot answer. Both of the page's reads hold that shape, the task and its run read, so a quick task read beside a slow run read draws the shape rather than "No check result yet." over records it has not read. |
 | Signed proof and Verify | `flow/run_verify.rs`, `store/crew_run_signatures.rs`, `runpage/SignedProof.tsx`, `runpage/RunPage.tsx` | Frame `runpage-verify`: when a work task ends with a final `CrewResult`, the core signs a canonical SHA-256 digest of the task's brief, final result, commit and cited evidence ids with this device's Ed25519 key (`<data_dir>/crew-signing.key`, protected from workers) and stores the signature in `crew_run_signatures` (migration 106). Pressing `Verify` calls `POST /api/crew/flow/runs/{id}/verify` (Local, behind `local_only` and Crew Preview; read-only, never blocks reading the page) and shows green `"Verified · signed at {time}"` when the signature and every content-addressed object hash match, red `"Proof does not match"` when any signature or hash fails, or muted `"Not signed on this device"` when no local signature exists or the signing key belongs to another device. |
 | Opening a saved snapshot on another device | `runpage/RunTab.tsx`, `runpage/RunPage.tsx` | Frame `runpage-other-device`: when a saved snapshot is opened with no `task_id` or when the live task is absent (`404`) on this device, `RunPage` and `RunTab` render the read-only saved snapshot without showing an error alert, show the muted banner `"Opened from a saved file · live task not on this device"`, and disable live-task actions (`Verify`, `Run the checks again`) with `"Live task not on this device"`. |
+| Proof from Crew on PR Summary | `runpage/ProofFromCrewCard.tsx`, `pulls/detail/PullDetail.tsx` | `#2984` (`proof-pr`): renders the compact Proof from Crew summary card on the pull request Summary tab (`PullDetail.tsx`), surfacing verified checks, reviewer lanes, and `Verify` status over `useRunVerify` and `useRunPage`. |
+| Add persistent check from closed report | `runpage/AddCheckDialog.tsx`, `crew/task_checks.rs` | `#2985` (`report-add-check`): lets a person add a persistent check definition on a closed task report via `POST /api/crew/tasks/{id}/checks` (Person route, `STATE_CHANGING`), storing `crew_task_checks` (`added_checks` on `FlowRunPage`) and writing `crew.task.add_check` without modifying `crew_answer_keys`, `crew_evidence`, or `.orbyn/crew.json`. |
 
 Plan (frame `runpage-plan-long`): the Brief section's Plan shows the first eight steps of the worker's own plan, each with
 its engine and state, and, for a plan of nine or more steps, one button "Show all N steps" (N the real count, at most the

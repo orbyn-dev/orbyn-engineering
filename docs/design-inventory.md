@@ -1,12 +1,12 @@
 # Design inventory
 
-Every screen and motion in the internal designs, mapped to this app. Phase 0 built it
+Every screen and motion in [orbyn-designs](https://github.com/orbyn-dev/orbyn-designs), mapped to this app. Phase 0 built it
 from the design HTML and the code on `main`. A phase fills the Proof column for each row
 it finishes: the design section and the app at the same 1160x700 frame in Light, Dark and
 Dim, and for motion rows a timing check and a filmed reduced-motion fallback.
 
 **Recount, 2026-11-20.** The screen table was re-checked against `origin/main`
-(`38ece38f`) and the published designs (`orbyn-designs@main`, read from `artifacts/`).
+(`38ece38f`) and the published designs ([`orbyn-designs`](https://github.com/orbyn-dev/orbyn-designs) `main`, read from `artifacts/`).
 Each row's status now says whether the screen is built, preview-only, missing or
 unverified, read from the code and the frame ids rather than copied from the earlier
 snapshot. It is a code check, not an eye review: no row was compared side by side with

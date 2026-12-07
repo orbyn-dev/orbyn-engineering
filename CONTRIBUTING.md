@@ -8,7 +8,11 @@ in the same commit as any change to them.
 
 ## Before you start
 
-- Follow the [setup guide](docs/setup.md) for macOS or Windows.
+- Public product-line documentation (setup, architecture, contributor guides) lives in
+  [orbyn-doc](https://github.com/orbyn-dev/orbyn-doc); open-source UI design frames and
+  briefs live in [orbyn-designs](https://github.com/orbyn-dev/orbyn-designs).
+- Follow the [setup guide](docs/setup.md) for macOS or Windows; Linux also runs the
+  `orbynd` service, Rust tests and Landlock/`bwrap` worker confinement.
 - Open an issue first for anything larger than a small fix, so the maintainer of
   that area can agree the approach. Use the issue forms; blank issues are off.
 - Features come from the planned list in [docs/parity.md](docs/parity.md). Cite
@@ -16,7 +20,8 @@ in the same commit as any change to them.
   needs the maintainer's agreement first.
 - Write your own code. Do not copy source from another project. Packages and
   programs the app uses are listed in [UPSTREAM.md](UPSTREAM.md).
-- Windows and macOS are both supported. Never add a Unix-only path, shell or signal
+- Windows and macOS are both supported desktop targets, and `orbynd` plus worker
+  confinement also run on Linux. Never add a Unix-only path, shell or signal
   without its Windows branch and a test on the CI matrix.
 
 ## Maintainers
@@ -28,8 +33,10 @@ below, and use the area label.
 | Area | Paths | Label | Maintainer |
 | --- | --- | --- | --- |
 | Core behaviour: runs, drivers, workspace, approvals, storage | `crates/orbyn-core/` | `area: core` | @kinqsradio |
+| Code Mode sandbox | `crates/orbyn-code-sandbox/` | `area: core` | @kinqsradio |
 | Wire contracts and generated types | `crates/orbyn-contracts/`, `web/src/generated/` | `area: contracts` | @kinqsradio |
 | Local service and CLI | `crates/orbynd/` | `area: service` | @kinqsradio |
+| Node engine host | `engine-host/` | `area: core` | @kinqsradio |
 | Web UI | `web/` | `area: web` | @kinqsradio |
 | Desktop shell, packaging and updates | `desktop/` | `area: desktop` | @kinqsradio |
 | Bundled skills library | `scripts/library.lock`, `scripts/prepare-bundle.mjs` | `area: library` | @kinqsradio |
@@ -37,7 +44,7 @@ below, and use the area label.
 | Documentation | `docs/`, `*.md` | `area: docs` | @kinqsradio |
 | Security reports | [SECURITY.md](SECURITY.md) | `security` | @kinqsradio |
 
-One person maintains every area today. To take on an area, open an issue that
+One person maintains every area today (`CODEOWNERS` defaults `*` to `@kinqsradio`). To take on an area, open an issue that
 names it; the maintainer adds you here and in CODEOWNERS in the same pull request.
 
 ## Labels
@@ -56,7 +63,7 @@ node scripts/sync-labels.mjs
 | Kind | `bug`, `enhancement`, `documentation`, `question`, `accessibility`, `security`, `dependencies` |
 | Area | `area: core`, `area: contracts`, `area: service`, `area: web`, `area: desktop`, `area: library`, `area: ci`, `area: docs` |
 | Engine | `engine: claude`, `engine: codex`, `engine: acp` |
-| Platform | `platform: macos`, `platform: windows` |
+| Platform | `platform: macos`, `platform: windows`, `platform: linux` |
 | Workflow | `needs triage`, `full-ci`, `ci: main red`, `parity`, `good first issue`, `help wanted`, `duplicate`, `invalid`, `wontfix` |
 
 ## Titles
@@ -95,7 +102,8 @@ description, `Frames built: pr-list-failed, pr-detail-running @ v56` (the ids ar
 [docs/match-kit.md](docs/match-kit.md), then the design version), or says `Frames built: none`.
 The [UI preview](.github/workflows/ui-preview.yml) workflow reads it and posts
 screenshots of those screens from the app's dev-only mock data, Light first, up to 12.
-It shows our screens only, never the private designs. That workflow is disabled on
+It shows our screens only, not the source frames from the open-source
+[orbyn-designs](https://github.com/orbyn-dev/orbyn-designs) repository. That workflow is disabled on
 GitHub, so nothing is posted at the moment, and nothing is blocked: the line is still
 how a `web/` change says what it draws.
 
@@ -216,8 +224,10 @@ cd web && npm run check && npm test
 ```
 
 No status check is required on the current head before a merge: the ruleset on main asks
-for one code-owner approval, and the code-checking workflows are disabled on GitHub, so
-they report nothing; only the CLA workflow still runs. When they run, a pull request reports the light set, `Cheap checks`,
+for one code-owner approval. On pull requests, [Real-spec smoke](.github/workflows/real-smoke.yml)
+(informational) and [Contributor licence agreement](.github/workflows/cla.yml) are active,
+while `ci.yml`, `pr-title.yml`, `pr-commit-trailers.yml`, `pr-ai-usage.yml` and
+`ui-preview.yml` remain disabled on GitHub. When they run, a pull request reports the light set, `Cheap checks`,
 `Rust (linux)` and `Web`, besides the AI usage section, the commit trailers and the CLA
 from their own workflows; the full suite (browser suite, Rust on macOS and Windows,
 the unsigned desktop builds, the packaged app) runs on every push to main, nightly and on
@@ -268,9 +278,9 @@ has hidden a crash on startup before.
 `main` accepts changes only through pull requests, for everyone, maintainers
 included. Force pushes and deleting the branch are blocked.
 
-- No status check is required. GitHub Actions reports Rust and the unsigned desktop
-  build on macOS and Windows, Web, E2E and the AI usage section; those workflows are
-  disabled on GitHub at the moment, so none of them reports.
+- No status check is required. On pull requests, `real-smoke.yml` (informational) and
+  `cla.yml` are active; `ci.yml`, `pr-title.yml`, `pr-commit-trailers.yml`,
+  `pr-ai-usage.yml` and `ui-preview.yml` remain disabled on GitHub.
 - One approval from a code owner is required, and a new push dismisses it. Open
   review conversations must be resolved.
 - Only merge commits are allowed.

@@ -41,8 +41,7 @@ error code has a table row in the spec and a case, and every hard rule `H1` to `
 CI runs it with the rest of `cargo test --workspace`, and a change under
 `docs/crew/protocol/` triggers the Rust job even though it is documentation.
 
-No case needs an engine, so none uses the fake engine yet. Cases that need one arrive with
-the router and the bus (slices 2 to 4).
+This test suite runs the protocol conformance cases against the reference model (`model.rs`) without an engine; the production router (`crates/orbyn-core/src/crew/router.rs`) and bus (`crates/orbyn-core/src/crew/bus/`) now live in `orbyn-core`.
 
 ## Rust types and store tables (slice 1)
 
@@ -68,9 +67,6 @@ TypeScript into `web/src/generated`.
   migration 31) keep each object as
   canonical JSON keyed by its `id`, which is the content address, and verify it on the way in.
   The answer key has its own table and reader, so the brief a worker reads cannot hold it (H1).
-  A task is keyed by its brief's id. Facts, claims, reports, findings and disagreements have
-  no table yet; they arrive with the bus.
+  A task is keyed by its brief's id. `crew_reports`, `crew_facts`, `crew_findings`, `crew_finding_repros` (in `store/crew_schema.rs`) and `crew_finding_dismissals` (in `store/crew_finding_dismissals.sql`) tables now exist in the store; claims and disagreements still have no dedicated tables.
 
-When the real router and bus exist (slices 2 to 4), they run the same
-[conformance cases](conformance/README.md) through a second adapter. The reference model
-in the test stays as the oracle.
+The production router and bus now live in `orbyn-core` (`crew/router.rs`, `crew/bus/`); `crates/orbyn-contracts/tests/crew_protocol/` continues to test the protocol contract against the reference model (`model.rs`).

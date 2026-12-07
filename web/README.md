@@ -2,7 +2,9 @@
 
 The React UI, shared by the desktop app and the browser. It holds task flows
 only: authority and lifecycle rules live in the service
-([docs/architecture.md](../docs/architecture.md)).
+([docs/architecture.md](../docs/architecture.md)). UI frames and briefs live in
+[orbyn-designs](https://github.com/orbyn-dev/orbyn-designs), and product-line docs live
+in [orbyn-doc](https://github.com/orbyn-dev/orbyn-doc).
 
 ## Contract
 
@@ -21,9 +23,10 @@ enforces that.
 | Folder | Owns |
 | --- | --- |
 | `src/app` | The shell, title bar and startup; only the shell uses what lives here |
-| `src/features/<name>` | One capability each: content, onboarding, panels, platform, pulls, settings, skills, thread, tools, usage, workspace |
+| `src/desktop` | Desktop loader page tests and jsdom helpers |
+| `src/features/<name>` | One capability each (25): `account`, `codemode`, `content`, `crew`, `cursorthread`, `devices`, `enginehost`, `family`, `issues`, `launcher`, `library`, `memory`, `onboarding`, `panels`, `platform`, `profiles`, `pulls`, `repos`, `settings`, `skills`, `snapshot`, `thread`, `tools`, `usage`, `workspace` |
 | `src/api` | The HTTP client, streams, origin and token |
-| `src/product` | Code that carries this product's vocabulary and two or more features use: `state/` (route, UI, workspace stores), `timeline/`, `projects/`, `composer/`, `engines/`, `git/`, `pulls/`, `shell/` (shortcuts), `tasks/`, `media/`, `panels/` (panel motion), `runs/` (state labels), `ui/` (product components) |
+| `src/product` | Code that carries this product's vocabulary and two or more features use (14): `composer/`, `dataNotice/`, `engines/`, `git/`, `media/`, `panels/` (panel motion), `projects/`, `pulls/`, `runs/` (state labels), `shell/` (shortcuts), `state/` (route, UI, workspace stores), `tasks/`, `timeline/`, `ui/` (product components) |
 | `src/ui` | Generic visual primitives with no product words |
 | `src/lib` | Generic helpers that would work in any repository |
 | `src/styles` | Tokens, themes and page styles |

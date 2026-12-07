@@ -119,10 +119,10 @@ chip carries the count as `2 hidden`/`1 hidden` with a hover sentence saying the
 draws nothing, so the Settings › Secrets "Terminal blocks" switch needs no web code. The mark is display only: the chip's label
 (`chipLabel`) and the prompt text are unchanged. Tested in jsdom (`CommandBlocks.hidden.test.tsx`); not run against a real service.
 
-Not in this version (listed in the [parity row](parity.md)): Clear all blocks is a Person write the tab menu calls
+Built: Clear all blocks (listed in the [parity row](parity.md)) is a Person write the tab menu calls
 (`DELETE /api/threads/{id}/terminals/{terminal}/blocks`, above): it drops that terminal's finished blocks and their kept output,
 never the terminal, its scrollback or another terminal's blocks, and a running block stays. The web entry, its confirmation and its
-after state are `block-clear-menu`, `block-clear-confirm` and `block-clear-empty` (built; see [Web side](#web-side)).
+after state are `block-clear-menu`, `block-clear-confirm` and `block-clear-empty` (see [Web side](#web-side)).
 
 ## Security
 

@@ -20,8 +20,8 @@ the explorer's file actions. Two flags stood in for a fix (as written before ste
 - Crew routes and tools are Preview-only (`docs/crew.md`, slice 4f). The flag stays for readiness, not for worker-proofing.
 ## What exists today
 
-- **macOS Crew workers** start under `sandbox-exec` with the data folder denied (`host::confine`, #527). So a confined
-  worker cannot read `service.json`. Windows and Linux workers are refused (hard rule 7). This covers Crew workers only.
+- **macOS and Linux Crew workers** start confined (`host::confine`: `sandbox-exec` on macOS `#527`, Landlock via `orbyn-confine`/`orbynd` or `bwrap` on Linux `#2971`) with the data folder denied. So a confined
+  worker cannot read `service.json`. Only Windows and unsupported platforms stay refused (hard rule 7). This covers Crew workers only.
 - **Every other engine run** (a person's own threads, the lead, a terminal engine) is unconfined on every platform, and
   `crew_confine_workers` can turn the profile off. These can read `service.json`.
 - Env: `host::child_env` already strips account names, including `ORBYN_SERVICE_TOKEN`. The token is not in any child's env
@@ -171,7 +171,7 @@ workspace and account routes, is closed by step 3.
 
 ## Step 3: what is built
 
-- **Every `Person` route needs the key.** `ENFORCED` in `routes/classes.rs` now lists all of the `Person` table (210 routes):
+- **Every `Person` route needs the key.** `ENFORCED` in `routes/classes.rs` now lists all of the `Person` table (243 routes, plus 3 `FIELD_LEVEL` routes below):
   Account, Crew's person writes, engines, updates, workspace, shell actions, scheduled tasks, preferences, policy rules,
   redaction settings, questions, project trust and publish, workflow approve, pull merges, reviews and viewed marks, the explorer, the
   console, terminals, scripts, file writes, computer use and the routes that move a checkout (`POST /api/projects/{id}/git/init`,
