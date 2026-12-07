@@ -28,6 +28,7 @@ describe("where the main area sits in the shell grid", () => {
     expect(grid?.body).toMatch(/grid-template-columns:\s*minmax\(0,\s*1fr\);/);
     const openMain = rules.find(({ selector }) => selector.startsWith(':root[data-workspace="reading"] .shell[data-reading-nav="open"]') && selector.endsWith("> .main"));
     expect(openMain?.body).toMatch(/grid-area:\s*1 \/ 1/);
+    expect(openMain?.body).toMatch(/margin-left:\s*var\(--sidebar-w\);/);
     const baseSidebar = rules.find(({ selector }) => selector === ':root[data-workspace="reading"] .shell:is([data-layout="medium"], [data-layout="wide"], [data-layout="xwide"]) > .sidebar');
     expect(baseSidebar?.body).toMatch(/contain:\s*layout style paint;/);
     expect(baseSidebar?.body).toMatch(/will-change:\s*transform;/);
@@ -36,6 +37,8 @@ describe("where the main area sits in the shell grid", () => {
     expect(closedSidebar?.body).not.toMatch(/display:\s*none;/);
     const openSidebar = rules.find(({ selector }) => selector.startsWith(':root[data-workspace="reading"] .shell[data-reading-nav="open"]') && selector.endsWith("> .sidebar"));
     expect(openSidebar?.body).toMatch(/transform:\s*translate3d\(0,\s*0,\s*0\);/);
+    expect(openSidebar?.body).toMatch(/box-shadow:\s*none;/);
+    expect(layouts).toMatch(/:root\[data-workspace="reading"\] \.shell\[data-reading-nav="open"\]:is\(\[data-layout="medium"\], \[data-layout="wide"\], \[data-layout="xwide"\]\):has\(> \.titlebar\[data-nav="hidden"\]\[data-bar="float"\]\) :is\(\.topbar, \.skills-heading\)\s*\{[^}]*padding-left:\s*28px;/);
     expect(layouts).toMatch(/@media \(prefers-reduced-motion: reduce\)\s*\{[\s\S]*:root\[data-workspace="reading"\] \.shell:is\(\[data-layout="medium"\], \[data-layout="wide"\], \[data-layout="xwide"\]\) > \.sidebar\s*\{[^}]*transition:\s*none;/);
   });
 });

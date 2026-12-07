@@ -82,6 +82,7 @@
   transform: translate3d(0, 0, 0);
   visibility: visible;
   pointer-events: auto;
+  box-shadow: none;
   transition: transform var(--panel-duration) var(--ease-drawer), visibility 0s linear 0s;
 }
 :root[data-workspace="reading"] .shell[data-reading-nav="open"]:is([data-layout="medium"], [data-layout="wide"], [data-layout="xwide"]) > .titlebar {
@@ -107,9 +108,13 @@
 }
 :root[data-workspace="reading"] .shell[data-reading-nav="open"]:is([data-layout="medium"], [data-layout="wide"], [data-layout="xwide"]) > .main {
   grid-area: 1 / 1;
+  margin-left: var(--sidebar-w);
   border-top: 0;
   border-left: 0;
   border-top-left-radius: 0;
+}
+:root[data-workspace="reading"] .shell[data-reading-nav="open"]:is([data-layout="medium"], [data-layout="wide"], [data-layout="xwide"]):has(> .titlebar[data-nav="hidden"][data-bar="float"]) :is(.topbar, .skills-heading) {
+  padding-left: 28px;
 }
 /* Views lacking .topbar clear the floating 44px titlebar when the sidebar is hidden (Reading or collapsed mode). */
 .shell:has(> .titlebar[data-nav="hidden"][data-bar="float"]) :is(.welcome-page, .welcome-wizard:not([data-step="0"]), .page, .draft-pending, .skills-page > .skills-content:first-child) {

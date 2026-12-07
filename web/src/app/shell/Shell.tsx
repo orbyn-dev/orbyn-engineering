@@ -177,7 +177,7 @@ export function Shell() {
       data-nav-mode={navDrawer ? "drawer" : undefined}
       data-drawer={overlaid ? "open" : undefined}
       data-layout={layout}
-      data-reading-nav={readingNav ? "open" : undefined}
+      data-reading-nav={reading && docked && readingNav ? "open" : undefined}
       data-page={underneath.name}
       style={{ "--sidebar-w": `${sidebarWidth}px` } as CSSProperties}
     >
