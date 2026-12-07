@@ -100,7 +100,7 @@ export function HistoryImportStep({
         <p className="welcome-quiet">
           {scanFailed
             ? "Orbyn couldn’t look for past sessions just now. Scan again, or finish and look later in Settings › Providers."
-            : "Orbyn didn’t find past sessions from your coding agents on this computer. You can look again later in Settings › Providers."}
+            : "No past agent sessions found. Check later in Settings › Providers."}
         </p>
         <div className="welcome-wizard-actions">
           <Button small disabled={scanning} onClick={onBack}>
@@ -136,7 +136,7 @@ export function HistoryImportStep({
           Bring in your agent history
         </h2>
         <p className="welcome-quiet">
-          Orbyn found sessions your coding agents kept on this computer from before Orbyn. Choose the ones to import as threads. Nothing in the agents’ own history is changed.
+          Choose past agent sessions to import as threads. Original agent history stays unchanged.
         </p>
         {/* Keyed by the scan, so a different set of sessions starts from its own default choice. */}
         <HistoryChoice key={sessions.map(historyKey).join("\n")} sessions={sessions} onBack={onBack} onFinish={onFinish} />

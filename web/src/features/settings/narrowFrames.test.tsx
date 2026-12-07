@@ -106,7 +106,7 @@ describe("textgen-narrow", () => {
     }
     const codexRow = screen.getByText("Codex").closest(".setting-line") as HTMLElement;
     await openModelMenu(codexRow);
-    expect(screen.getByText(/One model per engine writes/)).toBeVisible();
+    expect(screen.getByText(/Generates thread titles and commit\/PR text\./)).toBeVisible();
     expectNoInlineWidthPast(container, width);
   });
 
@@ -237,7 +237,7 @@ describe("redact-settings-narrow", () => {
     expect(within(nav).getByRole("link", { name: "Secrets" })).toHaveAttribute("aria-current", "page");
     expect(screen.getByRole("heading", { level: 1, name: "Secrets" })).toBeInTheDocument();
     expect(container.querySelector(".settings-title")).toHaveTextContent("Secrets");
-    expect(screen.getByText(/Orbyn hides values that look like secrets in the Crew ledger and in what Crew stores\./)).toBeVisible();
+    expect(screen.getByText(/Hides secret-like values in the Crew ledger, Crew objects, terminal blocks/)).toBeVisible();
 
     expect(screen.getByRole("heading", { name: "Where values are hidden" })).toBeVisible();
     expect(screen.getByText("Terminal blocks", { selector: ".setting-line-title" })).toBeVisible();
@@ -245,12 +245,12 @@ describe("redact-settings-narrow", () => {
     expect(screen.getByRole("switch", { name: "Terminal blocks" })).toBeChecked();
 
     const agentsRow = screen.getByText("What agents read", { selector: ".setting-line-title" }).closest(".setting-line") as HTMLElement;
-    expect(within(agentsRow).getByText(/On by default\. Switched off per project\./)).toBeVisible();
+    expect(within(agentsRow).getByText(/On by default per project\./)).toBeVisible();
     expect(within(agentsRow).queryByRole("switch")).toBeNull();
     expect(within(agentsRow).queryByRole("button")).toBeNull();
 
     expect(screen.getByText("Crew ledger and Crew objects", { selector: ".setting-line-title" })).toBeVisible();
-    expect(screen.getByText(/Locked on\. Crew blocks every recognised format/)).toBeVisible();
+    expect(screen.getByText(/Locked on for all projects\./)).toBeVisible();
     expect(screen.getByText("On, locked")).toBeVisible();
     expect(screen.queryByRole("switch", { name: /Crew ledger/ })).toBeNull();
 
@@ -269,7 +269,7 @@ describe("redact-settings-narrow", () => {
     }
 
     expect(screen.getByRole("heading", { name: "Your patterns" })).toBeVisible();
-    expect(screen.getByText("They apply to the Crew ledger when you read it, old rows included, and to what agents read and to terminal blocks.")).toBeVisible();
+    expect(screen.getByText("Applies to Crew ledger reads (including old rows), agent inputs, and terminal blocks.")).toBeVisible();
     expect(screen.getByRole("button", { name: "Add pattern" })).toBeVisible();
     expect(screen.queryByText(/not applied yet/i)).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();

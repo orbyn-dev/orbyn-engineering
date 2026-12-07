@@ -80,15 +80,15 @@ describe("the trip-wire limits come from the server", () => {
 
   it("shows the server's numbers", () => {
     render(<Tripwire stop={stop} limits={{ inARow: 5, inARun: 30 }} />);
-    expect(screen.getByText(/stops the task on 5 denials in a row/)).toBeVisible();
-    expect(screen.getByText(/30 denials in one run/)).toBeVisible();
+    expect(screen.getByText(/Stops on 5 denials in a row/)).toBeVisible();
+    expect(screen.getByText(/30 in one run/)).toBeVisible();
     expect(screen.getByText(/was denied 5 times in a row/)).toBeVisible();
   });
 
   it("shows the drawn text without numbers when the server gave none", () => {
     render(<Tripwire stop={stop} />);
     const box = screen.getByText("Why Crew stops").closest("section") as HTMLElement;
-    expect(box).toHaveTextContent("The app stops the task on a run of denials in a row");
+    expect(box).toHaveTextContent("Stops on repeated denials");
     expect(box.textContent).not.toMatch(/\d/);
   });
 });

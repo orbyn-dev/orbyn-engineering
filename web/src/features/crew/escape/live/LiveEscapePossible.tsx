@@ -36,7 +36,7 @@ function Card({ row, busy, onDecide }: { row: EscapeRow; busy: boolean; onDecide
           It becomes a confirmed escape and counts against {against}. You can then set its gap and ask Crew to propose a check
         </b>
         <span>If you dismiss</span>
-        <b>Nothing is counted and this merge is not offered again. There is no undo in v1</b>
+        <b>Nothing is counted and this merge is not offered again. Final; cannot be undone</b>
       </div>
       <div className="cx-t14r">
         <button type="button" className="cx-btn" disabled={busy} onClick={() => onDecide(row.id, "confirm")}>
@@ -122,9 +122,7 @@ export function LiveEscapePossible({ project, name, projects, onPick, panel = fa
           {rows && total === 0 ? (
             <div className="cx-cwstate" style={{ margin: "48px auto 0" }}>
               <b>Nothing waits for you</b>
-              <p>
-                No escape is waiting for a decision{days === null ? "" : ` in the last ${count(days)} days`}. A revert appears here at once as a possible escape; so can a later fix or a failed check Crew notices. Each stays here until you confirm or dismiss it.
-              </p>
+              {days === null ? null : <p>{`${count(days)}-day window.`}</p>}
             </div>
           ) : null}
           {rows && total > 0 ? (

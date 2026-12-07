@@ -131,7 +131,7 @@ export function PromptPage({ prompt, repo, onUse, onEdit, onDelete, onCopy, busy
       {prompt.description ? <p className="field-hint">{plain(prompt.description, 200)}</p> : null}
       <div className="field"><span className="lib-label">Prompt</span><pre className="lib-pre lib-prose" data-testid="body">{shown.text}{shown.cut ? "…" : ""}</pre></div>
       <div className="field"><span className="lib-label">Parameters</span><ParamTable params={prompt.params} /></div>
-      <p className="field-hint">A prompt is text. Orbyn does not run it as a command; it goes to the engine when you send it.</p>
+      <p className="field-hint">A prompt is plain text sent to the engine, not run as a command.</p>
       <Source repo={repo} />
       <div className="lib-actions">
         {repo ? <Button tone="primary" busy={busyCopy} onClick={onCopy}>Copy to Personal</Button> : (
@@ -221,7 +221,7 @@ export function EnvSetPage({ set, repo, threadId, hasThread, onChanged, onEdit, 
         {problem ? <p className="field-error" role="alert">{problem}</p> : null}
       </div>
       {note ? <p className="field-hint" role="note">{note}</p> : plannedNote ? <p className="field-hint" role="note">{plannedNote}</p> : null}
-      <p className="field-hint">Secret values are stored on this computer, not in the repository, and are not shown again. A workflow that lists this set gets them when it runs, and they are masked in its output when they match exactly.</p>
+      <p className="field-hint">Secret values stay on this computer, never shown again, and are masked in workflow output when matched.</p>
       <Source repo={repo} />
       <div className="lib-actions">
         {repo ? <Button tone="primary" busy={busyCopy} onClick={onCopy}>Copy to Personal</Button> : (
@@ -265,7 +265,7 @@ export function DeleteItem({ kind, id, name, onDone, onClose }: { kind: "workflo
         }
       }}
     >
-      <p>{kind === "env_set" ? "This removes the set and every value kept for it on this computer. " : ""}This can’t be undone.</p>
+      <p>{kind === "env_set" ? "Removes the set and its local values. " : ""}Can’t be undone.</p>
     </ConfirmDialog>
   );
 }

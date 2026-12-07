@@ -49,7 +49,7 @@ describe("a task held on a check only a person can make (manual_check)", () => {
 
   it("says the service's fixed sentence when the item has no reason of its own", async () => {
     const { row } = await open("crew-manual-check-no-reason");
-    expect(row).toHaveTextContent("A check only a person can make is waiting.");
+    expect(row).toHaveTextContent("A check only you can make is waiting.");
   });
 
   it("counts under Needs you only: no chip of its own, no waiting time, risk or path", async () => {

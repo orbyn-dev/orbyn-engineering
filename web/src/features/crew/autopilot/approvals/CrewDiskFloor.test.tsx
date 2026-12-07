@@ -29,7 +29,7 @@ describe("Settings › Crew › Free disk space Crew needs", () => {
   it("shows the stored default 5, the help line and a text field with GB and Save, with Planned gone", async () => {
     render(<CrewDiskFloor />);
     await waitFor(() => expect(field()).toHaveValue("5"));
-    expect(screen.getByText("Crew refuses to start a worker when the disk that holds the lead’s folder has less than this free. It only refuses: it deletes nothing to make room. A whole number of GB, from 1 to 500. Default 5 GB.")).toBeVisible();
+    expect(screen.getByText("Crew won’t start workers if the lead’s disk has less free space than this. Deletes nothing. Whole GB, 1 to 500 (default 5 GB).")).toBeVisible();
     expect(field()).toHaveAttribute("type", "text");
     expect(field()).toHaveAttribute("placeholder", "Enter GB");
     expect(screen.getByText("GB")).toBeVisible();

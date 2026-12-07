@@ -229,7 +229,7 @@ it("welcome-add-project, welcome-add-project-added: keeps Continue off until a p
   render(<WelcomeWizard onClose={() => undefined} />);
   expect(screen.getByRole("img", { name: "Step 2 of 3" })).toBeInTheDocument();
   expect(screen.getByRole("heading", { name: "Add a project" })).toBeInTheDocument();
-  expect(screen.getByText(/A folder on this computer, or clone one\. Type a path to add any folder in place; nothing is copied or installed into it\. You can add more later from the sidebar\./)).toBeInTheDocument();
+  expect(screen.getByText("Open a local folder in place or clone a repo.")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: /New project/ })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: /Clone a repository/ })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Back" })).toBeEnabled();
@@ -317,7 +317,7 @@ it("welcome: opens on the three steps with Skip for now and Start, and Start goe
   const user = userEvent.setup();
   render(<WelcomeWizard onClose={() => undefined} />);
   expect(screen.getByRole("heading", { name: "Welcome to Orbyn Engineering" })).toBeInTheDocument();
-  expect(screen.getByText("Agents that work in your projects while you stay in control. Set up in a minute.")).toBeInTheDocument();
+  expect(screen.getByText("Agents in your projects, under your control.")).toBeInTheDocument();
   const steps = screen.getAllByRole("listitem").map((item) => item.textContent);
   expect(steps).toEqual([
     "Step 1Connect an agentClaude Code, Codex or any ACP agent",
@@ -379,7 +379,7 @@ it("welcome-access: offers the four access modes with the composer's description
   render(<WelcomeWizard onClose={() => undefined} />);
   expect(screen.getByRole("img", { name: "Step 3 of 3" })).toBeInTheDocument();
   expect(screen.getByRole("heading", { name: "Choose how agents ask" })).toBeInTheDocument();
-  expect(screen.getByText("This sets the access mode new threads start in. You can change it for any thread, and later in Settings · Chat.")).toBeInTheDocument();
+  expect(screen.getByText("Sets the default access mode for new threads.")).toBeInTheDocument();
   const group = screen.getByRole("radiogroup", { name: "How agents ask" });
   const choices = Array.from(group.querySelectorAll("label")).map((choice) => [choice.querySelector("b")?.textContent, choice.querySelector("small")?.textContent]);
   expect(choices).toEqual([

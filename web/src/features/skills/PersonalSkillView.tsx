@@ -48,7 +48,7 @@ export function PersonalSkillView({
           <h2>Where it came from</h2>
           <p>{addedLine}</p>
           <p>
-            The lessons stay on the Lessons page, marked Added as skill. While the skill exists they do not go into briefs.{" "}
+            Kept on the Lessons page as Added as skill and omitted from briefs while active.{" "}
             {AVAILABLE}
           </p>
           {skill.sourceLessons.length > 0 ? (

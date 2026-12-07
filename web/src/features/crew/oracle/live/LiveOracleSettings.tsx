@@ -401,7 +401,7 @@ export function LiveOracleSettings({
           )}
         </div>
         <p style={{ margin: "0", color: "var(--color-muted)", fontSize: "13px", lineHeight: 1.5 }}>
-          A check written by the engine that built the change can pass because both made the same mistake. Opt in per project to run a distinct engine or mutation runner read-only after author checks pass.
+          Author-written checks can share the author’s blind spots. Opt in per project to run a different engine or mutation runner read-only afterward.
         </p>
         {read.status === "loading" ? <Loading label="Reading independent oracle settings" rows={3} /> : null}
         {read.status === "error" ? (

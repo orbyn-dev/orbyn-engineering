@@ -185,9 +185,9 @@ export function UseDialog({ item, kind, mode, where, sets = [], onRun, onInsert,
             ) : null}
           </fieldset>
         ) : null}
-        {kind === "workflow" && mode === "run" ? <p className="field-hint">It starts in a terminal for this thread’s checkout, like typing it there. Any environment sets it lists are applied by the run, and their values are masked in the output when they match exactly.</p> : null}
-        {mode === "terminal" ? <p className="field-hint">It is typed into the terminal line without Enter. Nothing runs until you press Enter there.</p> : null}
-        {blocked ? <p className="field-error" role="alert">This command has more than one line, so it can’t be typed into the terminal line without running. Use Run…, or copy it.</p> : null}
+        {kind === "workflow" && mode === "run" ? <p className="field-hint">Runs in a thread terminal; applied env values are masked in output when matched.</p> : null}
+        {mode === "terminal" ? <p className="field-hint">Typed into the terminal line without Enter; nothing runs until you press Enter.</p> : null}
+        {blocked ? <p className="field-error" role="alert">Multi-line commands can’t be typed into the terminal line. Use Run… or copy instead.</p> : null}
         {failure ? <p className="field-error" role="alert">{failure}</p> : null}
         {done ? <p className="lib-done" role="status">{done}</p> : null}
       </form>

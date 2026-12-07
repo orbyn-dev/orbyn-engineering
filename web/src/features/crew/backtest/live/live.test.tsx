@@ -351,8 +351,8 @@ describe("the reviewer backtest on the real 4n + pass 505 routes", () => {
 
   it("shows the design's rate rule under the table", async () => {
     openReport();
-    expect(await screen.findByText(/A rate shows from 5 escapes/)).toBeInTheDocument();
-    expect(screen.getByText(/A rate shows from 10 findings/)).toBeInTheDocument();
+    expect(await screen.findByText(/rate from 5 escapes/)).toBeInTheDocument();
+    expect(screen.getByText(/rate from 10 findings/)).toBeInTheDocument();
   });
 
   it("says so when the frame names no run", async () => {

@@ -134,14 +134,14 @@ function CrewLanes({ crew }: { crew: string }) {
                 </span>
               </div>
               <div className="mp-legend">
-                <span>“live” means handed to a turn in progress or to a waiting crew_ask call; “next turn” means queued, or sent with the next prompt; “tool result” means a held message returned in the receiver’s next Crew tool result; “held” means no running turn took it, so it waits for the next prompt or tool call; “failed” means delivery failed; no delivery is shown when there is no delivery row or the receivers disagree</span>
+                <span>“live”: active turn or waiting worker call; “next turn”: queued for next prompt; “tool result”: returned in next Crew tool result; “held”: waiting for next prompt or call; “failed”: delivery failed</span>
               </div>
             </section>
           ) : null}
           {messages.first.status === "loading" ? <Loading label="Reading messages" rows={3} /> : null}
           {messages.first.status === "error" && !messages.first.data ? <ErrorState title="Can’t read messages" failure={messages.first.error} onRetry={() => void messages.first.reload()} /> : null}
           {messages.first.data && messages.total === 0 ? (
-            <Empty title="No messages yet">Workers talk to each other and to the lead through Crew, and every message appears here, with how it arrived and when. Nothing has been said in this crew so far.</Empty>
+            <Empty title="No messages yet" />
           ) : null}
           <h3 className="mp-h">Messages</h3>
           {messages.first.data && messages.total > 0 ? <MessageLines rows={messages.rows} total={messages.total} /> : null}

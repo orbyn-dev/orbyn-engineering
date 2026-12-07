@@ -55,7 +55,7 @@ it("install-running: shows the running installer's command and lines, says it ca
   expect(within(log).getByText(COMMAND)).toBeVisible();
   expect(within(log).getByText("added 1 package")).toBeVisible();
   expect(within(log).getByText("changed 2 packages in 4s")).toBeVisible();
-  expect(screen.getByText("An update can’t be stopped once it starts: stopping an installer halfway could leave the engine half-written. You can close this page; it keeps going.")).toBeVisible();
+  expect(screen.getByText("Updates can’t be cancelled mid-install. You can close this page while it runs.")).toBeVisible();
   expect(screen.queryByRole("button", { name: /cancel|stop/i })).toBeNull();
   // Closing and reopening the page keeps the running update visible.
   unmount();
@@ -80,7 +80,7 @@ it("install-done: says the new version and how long it took, with the installer'
   expect(within(log).getByText("changed 2 packages in 4s")).toBeVisible();
   expect(screen.queryByText(/updating to/)).toBeNull();
   expect(screen.queryByText("Updating…")).toBeNull();
-  expect(screen.queryByText(/An update can’t be stopped/)).toBeNull();
+  expect(screen.queryByText(/Updates can’t be cancelled/)).toBeNull();
   expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
 });
 
@@ -128,7 +128,7 @@ it("install-vendor: sends an engine that is not installed to the vendor's own pa
   expect(screen.getByRole("heading", { name: "Cursor" })).toBeVisible();
   expect(await screen.findByText("Cursor isn’t installed on this computer.")).toBeVisible();
   expect(screen.getByText("Install")).toBeVisible();
-  expect(screen.getByText("Follow Cursor’s own instructions on its official install page, cursor.com. Orbyn installs nothing itself.")).toBeVisible();
+  expect(screen.getByText("Install using Cursor’s instructions (cursor.com).")).toBeVisible();
   const link = screen.getByRole("link", { name: "Open Cursor’s instructions · cursor.com" });
   expect(link).toHaveAttribute("href", "https://cursor.com/cli");
   expect(link).toHaveAttribute("target", "_blank");

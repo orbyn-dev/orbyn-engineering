@@ -76,9 +76,9 @@ function EventRow({ event, row, latestGap }: { event: EscapeEventRow; row: Escap
       : event.kind === "confirmed"
         ? row.source === "person_marked"
           ? ["Confirmed by your mark", `Your mark is the confirm: it was confirmed at once and counts against ${against}.`]
-          : ["Confirmed by you", `It now counts as a confirmed escape against ${against}. Final: there is no undo in v1.`]
+          : ["Confirmed by you", `It now counts as a confirmed escape against ${against}. Final; cannot be undone.`]
         : event.kind === "dismissed"
-          ? ["Dismissed by you", "Not an escape. Final: there is no undo in v1."]
+          ? ["Dismissed by you", "Not an escape. Final; cannot be undone."]
           : event.kind === "reclassified"
             ? [
                 latestGap && row.gap ? `Gap set: ${gapLabel[row.gap]}` : "Gap set",
@@ -172,7 +172,7 @@ function ToolingCheck({ row, check, busy, act, propose }: { row: EscapeRow; chec
       <div className="cx-fbx">
         <h6>Why a test can’t help</h6>
         <p>
-          In v1 a created check only adds test files, so no check is proposed for a tooling gap. It is listed here so you can
+          Created checks only add test files yet, so no check is proposed for a tooling gap. It is listed here so you can
           see where a test can’t help.
         </p>
       </div>
@@ -258,7 +258,7 @@ function GapDialog({ row, busy, onClose, onSet }: { row: EscapeRow; busy: boolea
           <div>
             <b>Tooling gap</b>
             <small>
-              No cheap test could catch it. It is logged with no proposal in v1 <Planned why={WHY.tooling} />
+              No cheap test could catch it. Logged with no proposal yet <Planned why={WHY.tooling} />
             </small>
           </div>
         </button>
@@ -457,7 +457,7 @@ function NamedEscape({ id }: { id: string }) {
                       <b>Can’t be set on a dismissed escape</b>
                       <span>Undo</span>
                       <b>
-                        None in v1 <Planned why={WHY.undo} />
+                        Final; cannot be undone <Planned why={WHY.undo} />
                       </b>
                     </div>
                   </div>
@@ -469,7 +469,7 @@ function NamedEscape({ id }: { id: string }) {
               {escape.state !== "dismissed" ? (
                 <div className="cx-fbx">
                   <h6>Where the count is used</h6>
-                  <p>Nowhere in v1: confirmed escapes feed neither the circuit breaker nor the Router. Autopilot by area counts merges and reverts, not escapes.</p>
+                  <p>Nowhere yet: confirmed escapes feed neither the circuit breaker nor the Router. Autopilot by area counts merges and reverts, not escapes.</p>
                   <div className="cx-t13row" style={{ marginTop: "8px" }}>
                     <button type="button" className="cx-ghost" onClick={() => {
                       window.location.hash = `#/settings/crew/areas?repo=${encodeURIComponent(escape.project)}`;

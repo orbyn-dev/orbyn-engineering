@@ -134,7 +134,7 @@ export function RouteClassCard({ view, engines, onCheck, onChooseEngine }: { vie
         </div>
         <Considered rejected={decision.rejected} row={row} chosen={`${decision.engine} · ${decision.model}`} />
       </div>
-      <p className="ap-muted">Rules run before any engine is scored, and a rule blocks an engine in every mode. A person can pin an engine the rule allows; to allow another, change the rule in {FILE}. Every routing decision, and the rule that made it, is in the ledger.</p>
+      <p className="ap-muted">Rules run before any engine is scored, and a rule blocks an engine in every mode. You can pin an engine the rule allows; to allow another, change the rule in {FILE}. Every routing decision, and the rule that made it, is in the ledger.</p>
       <p className="ap-muted">{GUARD_WORKERS}</p>
     </section>
   );

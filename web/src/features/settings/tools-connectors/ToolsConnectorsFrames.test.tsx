@@ -29,7 +29,7 @@ it("s-tools-claude: Claude Code's tab lists the groups it reported, read-only, w
   expect(within(tabs).getByRole("tab", { name: "Codex" })).toBeVisible();
   expect(await screen.findByText(/^Last checked \d{2}:\d{2}$/)).toBeVisible();
   expect(screen.getByRole("button", { name: "Check again" })).toBeVisible();
-  expect(screen.getByText("Read from Claude Code when each run starts; projects can differ. Orbyn shows what the engine reports and changes nothing: to turn a tool on or off, use the engine’s own settings.")).toBeVisible();
+  expect(screen.getByText("Read from Claude Code on each run; projects may differ. Read-only; configure in Claude Code.")).toBeVisible();
 
   const group = (name: string) => screen.getByRole("region", { name });
   expect(within(group("Built-in")).getByText("3")).toBeVisible();
@@ -57,7 +57,7 @@ it("s-tools-codex: Codex's tab says it is read when the page opens and that Code
   const user = userEvent.setup();
   render(<ToolsConnectorsSection />);
   await user.click(screen.getByRole("tab", { name: "Codex" }));
-  expect(await screen.findByText("Read from Codex when this page opens. Orbyn shows what Codex reports and changes nothing: to turn a tool on or off, use Codex’s own settings.")).toBeVisible();
+  expect(await screen.findByText("Read from Codex when this page opens. Read-only; configure in Codex.")).toBeVisible();
   const mcp = screen.getByRole("region", { name: "Your MCP servers" });
   expect(within(mcp).getByText("filesystem")).toBeVisible();
   const connectors = screen.getByRole("region", { name: "Connectors" });

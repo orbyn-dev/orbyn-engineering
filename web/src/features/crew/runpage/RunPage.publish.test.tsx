@@ -297,7 +297,7 @@ describe("the Run page's save or copy panel", () => {
     const md = within(view).getByLabelText("The comment, as Markdown");
     expect(md).toHaveTextContent("Crew run for #142");
     expect(md.textContent).not.toContain("sk-abcdefghijklmnopqrstuvwx");
-    expect(within(view).getByText(/Neither sends anything anywhere/)).toBeInTheDocument();
+    expect(within(view).getByText(/Neither uploads anything/)).toBeInTheDocument();
     expect(written).toHaveLength(0);
   });
 

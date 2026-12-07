@@ -57,7 +57,7 @@ it("enginehost-keychain-list, enginehost-keychain-list-narrow: lists each engine
   render(<KeyStorageGroup />);
   await table();
   expect(screen.getByText("API key storage", { selector: ".set-grp" })).toBeVisible();
-  expect(screen.getByText(/Orbyn keeps an API key in the system keychain and does not show it again\. It goes to the engine’s own service\./)).toBeVisible();
+  expect(screen.getByText(/Saved per engine in your system keychain and never shown again\./)).toBeVisible();
   expect(screen.getByText("Behind a setting")).toBeVisible();
   expect(within(rowOf("Cursor")).getByText("Saved in your keychain. It goes to Cursor.")).toBeVisible();
   expect(within(rowOf("Cursor")).getByText("Saved")).toBeVisible();
@@ -76,8 +76,8 @@ it("enginehost-keychain-ask: asks first, and Not now writes nothing", async () =
   render(<KeyStorageGroup />);
   await user.click(await within(await table()).findByRole("button", { name: "Choose…" }));
   const dialog = await screen.findByRole("dialog", { name: "Let Orbyn keep Antigravity’s API key in your keychain?" });
-  expect(within(dialog).getByText(/Orbyn would keep the key in the system keychain and would not show it again\. It goes to Antigravity\./)).toBeVisible();
-  expect(within(dialog).getByText(/If you don’t, Orbyn stores nothing and Antigravity uses its own sign-in\. You can remove the key at any time\./)).toBeVisible();
+  expect(within(dialog).getByText(/Saved in your system keychain for Antigravity and never shown again\./)).toBeVisible();
+  expect(within(dialog).getByText(/If declined, Antigravity uses its own sign-in\. Removable anytime\./)).toBeVisible();
   expect(within(dialog).getByRole("button", { name: "Don’t store" })).toBeVisible();
   expect(within(dialog).getByRole("button", { name: "Continue" })).toBeVisible();
   await user.click(within(dialog).getByRole("button", { name: "Not now" }));
@@ -114,7 +114,7 @@ it("enginehost-keychain-enter: Continue writes nothing and opens one hidden fiel
   await user.click(await within(await table()).findByRole("button", { name: "Choose…" }));
   await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Continue" }));
   const dialog = await screen.findByRole("dialog", { name: "Antigravity API key" });
-  expect(within(dialog).getByText("Paste the key. Orbyn saves it in your keychain and does not show it again.")).toBeVisible();
+  expect(within(dialog).getByText("Paste the key. Saved in your keychain and never shown again.")).toBeVisible();
   expect(within(dialog).getByText("Hidden while you type. Never written to a file or a log.")).toBeVisible();
   const field = within(dialog).getByLabelText("API key") as HTMLInputElement;
   expect(field.type).toBe("password");
@@ -199,7 +199,7 @@ it("enginehost-keychain-replace: Replace… opens the same field with its own se
   render(<KeyStorageGroup />);
   await user.click(await within(await table()).findByRole("button", { name: "Replace…" }));
   const dialog = await screen.findByRole("dialog", { name: "Replace Cursor’s API key" });
-  expect(within(dialog).getByText("Paste the new key. The saved key stays until the new one is saved; then Orbyn keeps only the new one.")).toBeVisible();
+  expect(within(dialog).getByText("Paste the new key. Replaces the saved key once stored.")).toBeVisible();
   const field = within(dialog).getByLabelText("New API key") as HTMLInputElement;
   expect(field.value).toBe("");
   expect(within(dialog).getByText("Hidden while you type. Never written to a file or a log.")).toBeVisible();
@@ -252,7 +252,7 @@ it("enginehost-keychain-revoke: Remove… asks first with a red button, deletes 
   expect(screen.getByRole("button", { name: "Replace…" })).toBeVisible();
   await user.click(screen.getByRole("button", { name: "Remove…" }));
   const dialog = await screen.findByRole("dialog", { name: "Remove Cursor’s API key from the keychain?" });
-  expect(within(dialog).getByText("Orbyn deletes the key it saved. Cursor uses its own sign-in again, or asks you to sign in. Threads already running keep going.")).toBeVisible();
+  expect(within(dialog).getByText("Deletes the saved key. Cursor falls back to its own sign-in; running threads keep going.")).toBeVisible();
   expect(within(dialog).getByRole("button", { name: "Remove key" })).toHaveClass("btn-danger");
   await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
   expect(mock.writes).toEqual([]);
@@ -571,7 +571,7 @@ it("enginehost-keychain-nokey, enginehost-keychain-nokey-narrow: an opted-in eng
   await table();
   expect(screen.getByText("API key storage", { selector: ".set-grp" })).toBeVisible();
   expect(screen.getByText("Behind a setting")).toBeVisible();
-  expect(screen.getByText(/Orbyn keeps an API key in the system keychain and does not show it again\. It goes to the engine’s own service\./)).toBeVisible();
+  expect(screen.getByText(/Saved per engine in your system keychain and never shown again\./)).toBeVisible();
   const cursor = within(rowOf("Cursor"));
   expect(cursor.getByText("Opted in, no key saved. Orbyn stores nothing yet.")).toBeVisible();
   expect(cursor.getByText("Opted in, no key")).toBeVisible();

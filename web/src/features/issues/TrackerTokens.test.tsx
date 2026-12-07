@@ -42,7 +42,7 @@ it("lists the five trackers with the state and the one action that fits each", a
   ] }));
   render(<IssueTrackersSettings />);
   await table();
-  expect(screen.getByText("GitHub uses your gh sign-in. Tokens you add for other trackers are kept in your keychain and never shown again.")).toBeVisible();
+  expect(screen.getByText("GitHub uses gh; other tracker tokens are saved in your keychain and never shown again.")).toBeVisible();
   expect(within(rowOf("GitHub")).getByText("Uses the gh sign-in on this computer")).toBeVisible();
   expect(within(rowOf("GitHub")).getByText("Signed in")).toBeVisible();
   expect(within(rowOf("GitHub")).queryByRole("button")).toBeNull();
@@ -342,12 +342,12 @@ it("Linear's dialog takes a team key after the token: saved with the token as th
   await table();
   await user.click(within(rowOf("Linear")).getByRole("button", { name: "Add token…" }));
   const dialog = await screen.findByRole("dialog", { name: "Linear API token" });
-  expect(within(dialog).getByText("The key of the Linear team to read, for example ORB. Linear has no git remote to take it from.")).toBeVisible();
+  expect(within(dialog).getByText("Linear team key (e.g. ORB).")).toBeVisible();
   await user.type(within(dialog).getByLabelText("API token"), TOKEN);
   const key = within(dialog).getByLabelText("Team key");
   expect(key).toHaveAttribute("placeholder", "ORB");
   await user.type(key, "or b");
-  expect(within(dialog).getByText("A team key is letters and digits only, like ORB.")).toBeVisible();
+  expect(within(dialog).getByText("Letters and digits only (e.g. ORB).")).toBeVisible();
   expect(within(dialog).getByRole("button", { name: "Save token" })).toBeDisabled();
   await user.clear(key);
   await user.type(key, "orb");
@@ -415,7 +415,7 @@ it("Remove on a stored Forgejo connection asks first with Cancel focused and wri
   await table();
   await user.click(within(rowOf("Forgejo")).getByRole("button", { name: "Remove…" }));
   const dialog = await screen.findByRole("dialog", { name: "Remove Forgejo’s token from the keychain?" });
-  expect(within(dialog).getByText("Orbyn deletes the token it saved. Issues from Forgejo stop showing until you add one again. Linked threads keep their links.")).toBeVisible();
+  expect(within(dialog).getByText("Orbyn deletes the token it saved. Forgejo issues stop showing; linked threads stay.")).toBeVisible();
   expect(within(dialog).getByRole("button", { name: "Cancel" })).toHaveFocus();
 });
 

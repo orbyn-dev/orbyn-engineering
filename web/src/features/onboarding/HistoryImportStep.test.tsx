@@ -42,7 +42,7 @@ it("welcome-history: opening the import step writes nothing until Import is pres
 
 it("welcome-history: the ready step says the agents kept the sessions, names no engine and says nothing is changed", () => {
   render(<HistoryImportStep onScanAgain={async () => undefined} sessions={[session("h1"), session("h2")]} onBack={() => undefined} onFinish={() => undefined} />);
-  expect(screen.getByText("Orbyn found sessions your coding agents kept on this computer from before Orbyn. Choose the ones to import as threads. Nothing in the agents’ own history is changed.")).toBeInTheDocument();
+  expect(screen.getByText("Choose past agent sessions to import as threads. Original agent history stays unchanged.")).toBeInTheDocument();
   expect(screen.queryByText(/Claude|Codex/)).toBeNull();
 });
 

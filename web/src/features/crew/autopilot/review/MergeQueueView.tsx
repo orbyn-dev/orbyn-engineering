@@ -26,10 +26,7 @@ export function MergeQueueView({
   if (read.status === "error") return <ErrorState compact={compact} title="Can’t read the merge queue" failure={read.error} onRetry={() => void read.reload()} />;
   if (!data || data.rows.length === 0) {
     return (
-      <EmptyState
-        heading="Nothing in the merge queue"
-        text="Verified work joins here, in order. Each candidate is checked again on the combined state before main moves."
-      />
+      <EmptyState heading="Nothing in the merge queue" />
     );
   }
   return <MergeQueueList data={data} compact={compact} onOpenInCrew={onOpenInCrew} />;

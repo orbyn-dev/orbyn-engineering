@@ -13,7 +13,7 @@ import "./crewDiskFloor.css";
 
 const KEY = "crew_min_free_gb";
 const TITLE = "Free disk space Crew needs";
-const DESCRIPTION = "Crew refuses to start a worker when the disk that holds the lead’s folder has less than this free. It only refuses: it deletes nothing to make room. A whole number of GB, from 1 to 500. Default 5 GB.";
+const DESCRIPTION = "Crew won’t start workers if the lead’s disk has less free space than this. Deletes nothing. Whole GB, 1 to 500 (default 5 GB).";
 const INVALID = "Enter a number from 1 to 500.";
 const DEFAULT = 5;
 const MIN = 1;

@@ -453,7 +453,7 @@ test("a worker waiting on a check only the person can make is the Map's Needs yo
   );
   await expectNoRawId(checkRow, check);
   await expect(checkRow).toContainText(
-    check.reason?.trim() || "A check only a person can make is waiting.",
+    check.reason?.trim() || "A check only you can make is waiting.",
   );
   await expect(checkRow.getByRole("button")).toHaveCount(1);
   await expect(
@@ -531,8 +531,6 @@ test("the person's answers end both waits, and every reader drops them on one lo
   );
   await page.goto(`${service.page}#/crew/board`);
   await expect(
-    page.getByText(
-      "Nothing waits for you. The Inbox, the Review queue and the sidebar say the same.",
-    ),
+    page.getByText("Nothing waits for you.", { exact: true }),
   ).toBeVisible({ timeout: PAGE_READY });
 });

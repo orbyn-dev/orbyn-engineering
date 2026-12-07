@@ -186,7 +186,7 @@ function CrewBoard({ crew }: { crew: string }) {
         </p>
       ) : null}
       {board.total === 0 && heldItems.length === 0 ? (
-        <Empty title="No tasks yet">Cards are briefs the lead writes; a person can ask the lead for one.</Empty>
+        <Empty title="No tasks yet" />
       ) : (
         <div className="bd-cols">
           {COLUMNS.map((spec) => {
@@ -239,7 +239,7 @@ function CrewBoard({ crew }: { crew: string }) {
                         : null}
                     </ul>
                     {spec.id === "needs_you" && count === 0 ? (
-                      <div className="bd-empty">Nothing waits for you. The Inbox, the Review queue and the sidebar say the same.</div>
+                      <div className="bd-empty">Nothing waits for you.</div>
                     ) : null}
                     {nextOf(spec.id) !== null ? (
                       <Button small busy={busy[spec.id]} onClick={() => void showMore(spec.id)}>

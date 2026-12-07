@@ -95,7 +95,7 @@ export function InstallBody({ view }: { view: InstallView }) {
     return (
       <>
         {view.live ? <InstallLog command={view.live.command} lines={view.live.lines} /> : null}
-        <p className="pa-cap">An update can’t be stopped once it starts: stopping an installer halfway could leave the engine half-written. You can close this page; it keeps going.</p>
+        <p className="pa-cap">Updates can’t be cancelled mid-install. You can close this page while it runs.</p>
       </>
     );
   }
@@ -120,8 +120,8 @@ export function VendorInstall({ engine, view, checking, onCheck }: { engine: Eng
       <SettingsBanner icon={<Info size={16} aria-hidden />} tone="info">{engine.name} isn’t installed on this computer.</SettingsBanner>
       <SettingRow title="Install"
         description={page
-          ? `Follow ${engine.name}’s own instructions on its official install page, ${page.domain}. Orbyn installs nothing itself.`
-          : `Follow ${engine.name}’s own install instructions. Orbyn installs nothing itself.`}>
+          ? `Install using ${engine.name}’s instructions (${page.domain}).`
+          : `Install using ${engine.name}’s own instructions.`}>
         {page ? <LinkButton small href={page.url} target="_blank" rel="noreferrer noopener">Open {engine.name}’s instructions · {page.domain}</LinkButton> : null}
       </SettingRow>
       <SettingRow title="After installing" description="Orbyn looks again when you come back, or on demand.">

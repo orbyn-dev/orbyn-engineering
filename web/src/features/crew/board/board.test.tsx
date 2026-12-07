@@ -195,7 +195,6 @@ describe("the Taskboard on the board route", () => {
     mock.reset("crew-board-empty");
     render(<BoardView />);
     expect(await screen.findByText("No tasks yet")).toBeVisible();
-    expect(screen.getByText("Cards are briefs the lead writes; a person can ask the lead for one.")).toBeVisible();
     expect(screen.queryByRole("region", { name: /^Queued/ })).toBeNull();
   });
 
@@ -277,7 +276,7 @@ describe("the Taskboard on the board route", () => {
     await user.click(within(heldCards[0]!).getByRole("button", { name: "Open" }));
     const dialog = await screen.findByRole("dialog", { name: "Waiting for capacity" });
     expect(dialog).toHaveTextContent("Comment fix");
-    expect(dialog).toHaveTextContent("#1 (FIFO)");
+    expect(dialog).toHaveTextContent("#1 (first in, first out)");
     expect(dialog).toHaveTextContent("9 waiting · limit 8");
     expect(within(dialog).queryByRole("button", { name: /Start/i })).toBeNull();
     expect(within(dialog).getByRole("button", { name: "Open the Review queue" })).toBeEnabled();

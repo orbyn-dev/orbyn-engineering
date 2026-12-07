@@ -48,8 +48,8 @@ describe("autonomy-table", () => {
     expect(screen.getByText("Repo: orbyn-engineering")).toBeVisible();
     expect(screen.getByText("Repo ceiling: Full · change it in Settings › Crew")).toBeVisible();
     expect(screen.getByText("Window: 30 days")).toBeVisible();
-    expect(screen.getByText(/earns Full after 10 consecutive clean merges in 30 days/)).toBeVisible();
-    expect(screen.getByText(/These thresholds are Proposed\./)).toBeVisible();
+    expect(screen.getByText(/clean merges in 30 days/)).toBeVisible();
+    expect(screen.getByText(/Thresholds are Proposed\./)).toBeVisible();
     expect(screen.getByText("Workers run as you, with your machine’s permissions.")).toBeVisible();
     // Nothing is a sample here: the data is the service's.
     expect(screen.queryByText("Sample data")).toBeNull();
@@ -155,7 +155,7 @@ describe("autonomy-criteria-met", () => {
     const panel = screen.getByRole("region", { name: "web/auth meets the criteria, and returns at the next merge" });
     expect(panel).toHaveTextContent("No revert for 14 of the 14 days.");
     expect(panel).toHaveTextContent("6 merges since then, none reverted (5 needed).");
-    expect(panel).toHaveTextContent("the restore is checked at a merge, not on a clock. web/auth stays on On until the next merge in it");
+    expect(panel).toHaveTextContent("restore checks happen on merge. web/auth stays on On and High-risk diffs still wait for you until the next merge");
   });
 });
 

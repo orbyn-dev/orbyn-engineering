@@ -260,7 +260,7 @@ describe("trip wires", () => {
     await waitFor(() => expect(table).toHaveTextContent("Fetch https://cdn.example/specNetwork to hosts the repo hasn’t allowedDenied by rule"));
     expect(table).toHaveTextContent("Run scripts/gen.shNot in the briefDenied by lead");
     expect(within(stop).getByRole("status")).toHaveClass("ap-banner-am");
-    expect(stop).toHaveTextContent("The app stops the task on 3 denials in a row, with the reason “too many denials”. The second rule is 20 denials in one run.");
+    expect(stop).toHaveTextContent("Stops on 3 denials in a row or 20 in one run (“too many denials”), or suspected injected instructions.");
     expect(within(stop).getByRole("button", { name: "Review the denials" })).toBeVisible();
     // The brief editor is not built here, so no button pretends to open one.
     expect(within(stop).queryByRole("button", { name: "Write a new brief" })).toBeNull();

@@ -110,7 +110,7 @@ it("picks the colour an element uses, selects its row and offers Pick again and 
   await user.click(screen.getByRole("button", { name: "Inspect" }));
   mark(behind, "click");
   const card = await screen.findByRole("status", { name: "Picked colour" });
-  expect(card).toHaveTextContent("It uses Surface");
+  expect(card).toHaveTextContent("(Surface)");
   expect(card).toHaveTextContent("--color-background");
   expect(document.documentElement.dataset.inspecting).toBeUndefined();
   expect(screen.getByRole("textbox", { name: "Surface" }).closest(".tkn")).toHaveAttribute("data-picked", "true");

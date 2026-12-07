@@ -85,7 +85,7 @@ function CrewMap({ crew }: { crew: string }) {
         </p>
       ))}
       {workers.length === 0 ? (
-        <Empty title="No workers yet">The lead hands tasks to other engines, and each worker appears here as it starts, with its subagents. Ask the lead in its thread, or start from a template.</Empty>
+        <Empty title="No workers yet" />
       ) : null}
       <div className="mp-split">
         {tree === null ? (
@@ -142,7 +142,7 @@ function CrewMap({ crew }: { crew: string }) {
               </svg>
               talking to
             </span>
-            <span>“live” means handed to a turn in progress or to a waiting crew_ask call; “next turn” means queued, or sent with the next prompt</span>
+            <span>“live” means handed to an active turn or waiting worker call; “next turn” means queued for the next prompt</span>
           </div>
         </div>
         )}

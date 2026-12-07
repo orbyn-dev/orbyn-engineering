@@ -231,7 +231,7 @@ describe("the Start a crew dialog", () => {
     [400, "invalid_input", "That profile is not one this app knows.", "That profile is not one this app knows."],
     [404, "not_found", "terminal block", "That terminal output is no longer available. Remove the attachment or run the command again."],
     [403, "folder_untrusted", "This folder is not trusted.", "Trust this folder before changing files in it."],
-    [404, "crew_off", "No route.", "Crew Preview is off. Turn it on in Settings > Crew to start a crew."],
+    [404, "crew_off", "No route.", "Crew Preview is off. Turn it on in Settings › Crew to start a crew."],
     [403, "policy_denied", "The crew’s turn budget is used up.", "The crew’s turn budget is used up."],
     [500, "internal", "The disk is full.", "The disk is full."],
     [500, "internal", "", "Could not start the crew. Try again."],

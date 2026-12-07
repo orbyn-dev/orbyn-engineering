@@ -61,7 +61,7 @@ describe("the lessons row of Settings › Crew", () => {
     expect(screen.getByText("Lessons")).toBeInTheDocument();
     expect(
       screen.getByText(
-        /What Crew has learned on this device from a failure that repeated, an escape or a revert you confirmed, and your corrections\./,
+        /Device-local lessons from repeated failures, confirmed escapes or reverts, and your corrections\./,
       ),
     ).toBeInTheDocument();
     expect(calls.filter(({ url }) => url.includes("/api/crew/lessons?"))).toHaveLength(1);

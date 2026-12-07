@@ -208,15 +208,15 @@ function AccessStep({ choice, onChoose, modes }: { choice: PermissionMode; onCho
 }
 
 const STEPS = [
-  { title: "Welcome to Orbyn Engineering", lede: "Agents that work in your projects while you stay in control. Set up in a minute." },
+  { title: "Welcome to Orbyn Engineering", lede: "Agents in your projects, under your control." },
   { title: "Connect an agent", lede: "Pick at least one. You can add more in Settings · Providers." },
   {
     title: "Add a project",
-    lede: "A folder on this computer, or clone one. Type a path to add any folder in place; nothing is copied or installed into it. You can add more later from the sidebar.",
+    lede: "Open a local folder in place or clone a repo.",
   },
   {
     title: "Choose how agents ask",
-    lede: "This sets the access mode new threads start in. You can change it for any thread, and later in Settings · Chat.",
+    lede: "Sets the default access mode for new threads.",
   },
 ] as const;
 

@@ -304,10 +304,8 @@ describe("the escape log at its limit", () => {
     answers.log = { status: 200, body: log({ total: 5000 }) };
     render(<LiveEscapes view="log" />);
     expect(await screen.findByText(/This project holds 5,000 escapes, the limit\./)).toBeInTheDocument();
-    expect(screen.getByText(/To make room for a new escape, the oldest dismissed escapes, then the oldest possible ones, are removed\./)).toBeInTheDocument();
-    expect(screen.getByText(/Confirmed escapes and escapes with a check are kept/)).toBeInTheDocument();
-    expect(screen.getByText(/If every escape is kept, a new one is refused\./)).toBeInTheDocument();
-    expect(screen.getByText(/How many are kept now: Not measured/)).toBeInTheDocument();
+    expect(screen.getByText(/Oldest dismissed, then possible, escapes are removed to make room; confirmed escapes and those with checks stay\./)).toBeInTheDocument();
+    expect(screen.getByText(/Kept count: Not measured/)).toBeInTheDocument();
     expect(screen.getByTitle("Planned: the log read does not say how many escapes are kept or whether room was made")).toBeInTheDocument();
     expect(screen.queryByText(/not built|is not recorded/)).toBeNull();
     expect(screen.getByText(/Showing 3 of 5,000/)).toBeInTheDocument();

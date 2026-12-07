@@ -233,18 +233,13 @@ export function LiveReport({ id, projects, onPick }: { id: string; projects: rea
                 <div className="cx-fbx">
                   <h6>How to read the columns</h6>
                   <p>
-                    Escapes it would have caught: of the escapes in the window, how many this lane flagged when replayed. A rate shows from 5
-                    escapes. Findings that matched an escape: of the findings the lane raised, how many pointed at a change that was later
-                    reverted or fixed. A rate shows from 10 findings. A finding that matched no escape is unmatched, never wrong.
+                    Escapes it would have caught: escaped merges this lane flagged on replay (rate from 5 escapes). Findings matched: findings pointing to later reverts or fixes (rate from 10 findings). Unmatched findings aren’t wrong.
                   </p>
                 </div>
                 <div className="cx-fbx">
                   <h6>What this tells you, and what it doesn’t</h6>
                   <p>
-                    It replays the review lanes and the checks on pull requests that already merged, as they were at merge time, and compares them
-                    with what happened next. It never replays the builder: building isn’t repeatable, so a replay of it would measure nothing. A
-                    model’s review can differ from one run to the next, so each replay is one sample, not a promise. Crew makes no claim that one
-                    engine, or one vendor, reviews better. This is what happened on this repo, with the sample under every figure.
+                    Replays review lanes and checks on merged PRs as they were at merge time. Never replays builders (not repeatable). Each replay is one sample, with counts shown underneath.
                   </p>
                 </div>
               </div>

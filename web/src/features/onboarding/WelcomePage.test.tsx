@@ -222,7 +222,9 @@ describe("Issue trackers section", () => {
     expect(rows[2]).toHaveTextContent("Needs attention");
     expect(screen.getByRole("alert")).toHaveTextContent("Azure DevOps needs attention: Azure DevOps did not accept the token. Replace the token or remove it in Settings › Source control.");
     expect(rows[3]).toHaveTextContent("Not connected");
-    expect(screen.getByText("Issues appear in the left bar once a tracker is connected.")).toBeVisible();
+    expect(screen.getByText("Host and API tokens are kept in your keychain.")).toBeVisible();
+    expect(screen.queryByText("Beta")).toBeNull();
+    expect(screen.queryByText("Issues appear in the left bar once a tracker is connected.")).toBeNull();
     expect(document.querySelector("input[type=password]")).toBeNull();
     await user.click(within(rows[3]!).getByRole("button", { name: "Add a token for Forgejo" }));
     expect(window.location.hash).toBe("#/settings/source-control");

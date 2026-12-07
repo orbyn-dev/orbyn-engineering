@@ -74,7 +74,7 @@ describe("update-tracks-switch", () => {
 
     await user.click(nightly);
     const confirm = await screen.findByRole("dialog", { name: "Switch to Nightly?" });
-    expect(within(confirm).getByText(/Nightly builds are tested less and can break\. Your threads and settings stay\./)).toBeVisible();
+    expect(within(confirm).getByText(/Less tested and may break; threads and settings stay\./)).toBeVisible();
     await waitFor(() => expect(within(confirm).getByRole("button", { name: "Cancel" })).toHaveFocus());
     expect(trackWrites()).toEqual([]);
 
@@ -90,7 +90,7 @@ describe("update-tracks-switch", () => {
     await waitFor(() => expect(nightly).toBeChecked());
     expect(within(nightly).getByText("Current")).toBeVisible();
     expect(screen.getByText("0.42.1 Nightly · up to date")).toBeVisible();
-    expect(screen.getByText("You are on Nightly. Orbyn checks for the next build every day.")).toBeVisible();
+    expect(screen.getByText("On Nightly. Checks daily.")).toBeVisible();
 
     await user.click(screen.getByRole("button", { name: "Back to Stable" }));
     await waitFor(() => expect(trackWrites()).toEqual(["nightly", "stable"]));
@@ -106,12 +106,12 @@ describe("update-tracks-switch", () => {
     await user.click(within(tracks).getByRole("radio", { name: /Beta/ }));
 
     const confirm = await screen.findByRole("dialog", { name: "Switch to Beta?" });
-    expect(within(confirm).getByText(/Beta builds include upcoming changes before they reach Stable/)).toBeVisible();
+    expect(within(confirm).getByText(/Early previews before Stable; threads and settings stay\./)).toBeVisible();
     await user.click(within(confirm).getByRole("button", { name: "Switch to Beta" }));
 
     await waitFor(() => expect(trackWrites()).toEqual(["beta"]));
     await waitFor(() => expect(within(tracks).getByRole("radio", { name: /Beta/ })).toBeChecked());
-    expect(screen.getByText("You are on Beta. Orbyn checks for Beta builds automatically.")).toBeVisible();
+    expect(screen.getByText("On Beta. Checks automatically.")).toBeVisible();
     expect(screen.getByRole("button", { name: "Back to Stable" })).toBeEnabled();
   });
 

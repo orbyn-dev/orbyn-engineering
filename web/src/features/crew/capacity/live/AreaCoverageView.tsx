@@ -120,7 +120,7 @@ function AreaFilesBody({ detail, projectName }: { detail: AreaCoverageDetail; pr
       <div className="cx-fbx">
         <h6>How to read this</h6>
         <p>
-          Lines are counted per merge hunk from the provenance note Crew records when a merge lands. Review is counted at merge level (Looks good or Commented), never per line; Not in a queue are lines from merges neither reviewed nor waiting in your Review queue.
+          Counts lines per merge hunk from provenance. Review is tracked per merge (Looks good or Commented), never per line; Not in a queue means unreviewed merges outside your queue.
         </p>
       </div>
     </>

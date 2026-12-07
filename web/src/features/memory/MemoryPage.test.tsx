@@ -245,7 +245,8 @@ describe("MemoryPage", () => {
 
     render(<MemoryPage />);
     await screen.findByText("No memories yet");
-    await user.click(screen.getAllByRole("button", { name: "Add memory" })[0]!);
+    expect(screen.getAllByRole("button", { name: "Add memory" })).toHaveLength(1);
+    await user.click(screen.getByRole("button", { name: "Add memory" }));
 
     const dialog = await screen.findByRole("dialog", { name: "Add memory" });
     await user.type(within(dialog).getByLabelText("Title"), "Check arch-check");

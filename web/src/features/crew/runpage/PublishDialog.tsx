@@ -120,12 +120,12 @@ export function PublishDialog({ model, pull, saved, onSave, onCopy, onClose }: P
         </div>
         <p className="rp-muted">
           {sizes.hidden === 0
-            ? "No value was hidden. Anything that looks like a key or a token is hidden in the file and in the comment, and this cannot be turned off."
+            ? "No value was hidden. Keys and tokens are always hidden in the file and comment; this cannot be turned off."
             : `${sizes.hidden} ${sizes.hidden === 1 ? "value" : "values"} hidden: a key, a token or a path on this machine. ${sizes.hidden === 1 ? "It is" : "They are"} replaced by [hidden] in the file and in the comment. This cannot be turned off.`}
         </p>
         <b>The comment, as Markdown</b>
         <pre className="rp-md" aria-label="The comment, as Markdown">{commentOf(model, pull, saved, effective)}</pre>
-        <p className="rp-muted">Save as file writes one static page to a place you choose. Copy PR comment puts the Markdown above on the clipboard; you paste it into the pull request yourself. Neither sends anything anywhere.</p>
+        <p className="rp-muted">Save as file writes one static HTML page locally. Copy PR comment copies the Markdown to your clipboard. Neither uploads anything.</p>
       </Dialog>
     );
   }
@@ -163,7 +163,7 @@ export function PublishDialog({ model, pull, saved, onSave, onCopy, onClose }: P
         {CHOICES.map(choiceRow)}
         <li className="rp-opt">
           <input type="checkbox" aria-label="Secrets hidden" checked disabled />
-          <span><b>Secrets hidden</b><small>Locked on: anything that looks like a key or a token is hidden in everything saved or copied, and this cannot be turned off.</small></span>
+          <span><b>Secrets hidden</b><small>Locked on: keys and tokens are always hidden, and this cannot be turned off.</small></span>
           <span className="rp-sz">{sizes.hidden} {sizes.hidden === 1 ? "value" : "values"}</span>
         </li>
         <li className="rp-opt rp-dis" title="Requires a hosted share link">

@@ -77,7 +77,7 @@ test.describe("empty repository and unknown project", () => {
     // A repository with no merges draws its real empty state, not four tiles of invented figures. Its live Right now row still shows
     // (869654c66), with only its two live tiles (Needs you and Working) at zero; none of the window's tiles are drawn.
     await expect(page.getByText("No merges yet", { exact: true })).toBeVisible({ timeout: PAGE_READY });
-    await expect(page.getByText(/When Crew merges a change in my-repo/)).toBeVisible();
+    await expect(page.getByRole("link", { name: "Open the Review queue" })).toBeVisible();
     const live = page.getByRole("group", { name: "Right now" });
     await expect(live).toBeVisible();
     await expect(page.locator("[data-tile]")).toHaveCount(2);

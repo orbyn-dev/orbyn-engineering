@@ -30,7 +30,7 @@ export function NeedsAttentionGroup({ engines, onOpen }: { engines: EngineStatus
   return (
     <>
       <div className="set-grp">Needs attention <span className="set-pill planned dot">Planned</span></div>
-      <p className="setting-line-desc eh-caption">Engines that can’t run yet, and why. Each row says one thing and offers the one action that can change it.</p>
+      <p className="setting-line-desc eh-caption">Engines that can’t run yet and why.</p>
       <div className="set-tbl eh-table" role="table" aria-label="Needs attention">
         {rows.map(({ engine, gap }) => (
           <div key={engine.id} role="row" className="set-tr">

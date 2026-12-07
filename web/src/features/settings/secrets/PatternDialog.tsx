@@ -115,11 +115,11 @@ export function PatternDialog({
       }
     >
       <div className="form">
-        <p className="field-hint">Orbyn tests a new pattern on a sample of ordinary text. A pattern that would hide nearly all of it gets a note with the numbers; you can still add it.</p>
+        <p className="field-hint">Patterns are tested on sample text first; overly broad patterns show a warning.</p>
         <Field label="Name">
           {(props) => <input {...props} data-dialog-focus type="text" value={name} maxLength={limits.max_name_chars} onChange={(event) => setName(event.target.value)} />}
         </Field>
-        <Field label="Pattern" error={problem?.message ?? null} hint={<>{kind === "text" ? "Plain text. * stands for any run of characters that are not spaces. " : ""}Describe the shape of the value rather than pasting the value: a pattern is kept as written.</>}>
+        <Field label="Pattern" error={problem?.message ?? null} hint={<>{kind === "text" ? "Plain text; * matches non-space runs. " : ""}Describe the shape rather than pasting a real secret.</>}>
           {(props) => (
             <input {...props} className="mono" type="text" value={text} disabled={!loaded} maxLength={limits.max_pattern_chars} spellCheck={false} autoCapitalize="off" autoCorrect="off" onChange={(event) => setText(event.target.value)} />
           )}

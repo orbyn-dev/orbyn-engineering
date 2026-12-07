@@ -344,12 +344,12 @@ describe("Review capacity on the real routes", () => {
     answers.capacity = "never";
     const loading = render(<LiveCapacity view="settings" />);
     expect(await screen.findByText("Reading review capacity")).toBeInTheDocument();
-    expect(screen.getByText(/Agents can merge faster than a person can read\./)).toBeInTheDocument();
+    expect(screen.getByText(/Set how many unreviewed changes may wait before Crew slows new background starts\./)).toBeInTheDocument();
     loading.unmount();
     answers.capacity = { status: 500, body: { code: "boom", message: "The store is busy." } };
     render(<LiveCapacity view="settings" />);
     expect(await screen.findByText("Can’t read review capacity")).toBeInTheDocument();
-    expect(screen.getByText(/Agents can merge faster than a person can read\./)).toBeInTheDocument();
+    expect(screen.getByText(/Set how many unreviewed changes may wait before Crew slows new background starts\./)).toBeInTheDocument();
     expect(screen.getByText("Details")).toBeInTheDocument();
     expect(screen.queryByText("8 changes")).toBeNull();
   });

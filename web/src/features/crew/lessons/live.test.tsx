@@ -20,7 +20,7 @@ beforeEach(() => {
 });
 
 const intro =
-  "What Crew has learned on this device. A lesson comes from a failure that repeated, an escape or a revert you confirmed, or something you typed as a correction, or you add one by hand. You can read, edit, turn off, promote, move back and delete each one.";
+  "Learned on this device from repeated failures, confirmed escapes or reverts, and your corrections. Read, edit, toggle, promote, or delete any lesson.";
 
 describe("the lessons list on the real route", () => {
   it("draws nothing and reads no lessons route while Crew Preview is off", async () => {
@@ -50,10 +50,10 @@ describe("the lessons list on the real route", () => {
     expect(screen.getByText(intro)).toBeInTheDocument();
     expect(screen.getByText("Lessons are data, not rules.")).toBeInTheDocument();
     expect(
-      screen.getByText(/A worker gets at most 5 of them as text added to its brief after the route is chosen\./),
+      screen.getByText(/Workers receive up to 5 lessons as brief text after routing\./),
     ).toBeInTheDocument();
     expect(
-      screen.getByText(/Crew is built so the router, the score, the verifier, the answer key, a lease, a budget and the checks never read one\./),
+      screen.getByText(/routers, scores, verifiers, keys, leases, budgets, and checks never read them\./),
     ).toBeInTheDocument();
     // The source word, what each lesson reached, and its scope chip are the read's own facts.
     expect(screen.getByText("Repeated failure")).toBeInTheDocument();
@@ -141,10 +141,7 @@ describe("the lessons list on the real route", () => {
     answers.list = { status: 200, body: list({ counts: { active: 0, disabled: 0, hidden: 0 }, lessons: [] }) };
     render(<LiveLessons view="list" />);
     expect(await screen.findByText("Nothing learned yet")).toBeInTheDocument();
-    expect(
-      screen.getByText(/Nothing has been learned on this device yet\. A lesson is written by a failure that repeats/),
-    ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Add a lesson" })).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: "Add a lesson" }).length).toBeGreaterThanOrEqual(1);
   });
 
   it("says No hidden lessons when the Hidden filter is empty", async () => {

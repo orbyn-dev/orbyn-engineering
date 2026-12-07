@@ -49,7 +49,7 @@ it("renders names, descriptions and the library count from the API", async () =>
   render(<SkillsPage />);
   expect(await screen.findByRole("button", { name: /architect/ })).toHaveTextContent("Shape contracts");
   expect(screen.getByText("3 built in")).toBeVisible();
-  expect(screen.getAllByText("Built in")).toHaveLength(3);
+  expect(screen.queryByText("Built in")).toBeNull();
 });
 
 it("builds the category pills from the library's own categories, in its order, with All first", async () => {
@@ -72,10 +72,11 @@ it("hides the pills until the skills carry a category", async () => {
   expect(screen.getByRole("textbox", { name: "Search skills" })).toBeVisible();
 });
 
-it("shows each card's category beside its status", async () => {
+it("shows each card's category", async () => {
   render(<SkillsPage />);
   const card = await screen.findByRole("button", { name: /architect/ });
-  expect(card).toHaveTextContent("Built inEngineering practice");
+  expect(card).toHaveTextContent("Engineering practice");
+  expect(within(card).queryByText("Built in")).toBeNull();
 });
 
 it("searches descriptions and names without regard to case", async () => {

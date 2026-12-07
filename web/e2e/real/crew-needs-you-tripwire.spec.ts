@@ -370,9 +370,7 @@ for (const one of CASES) {
 
       await page.goto(`${service.page}#/crew/board`);
       await expect(
-        page.getByText(
-          "Nothing waits for you. The Inbox, the Review queue and the sidebar say the same.",
-        ),
+        page.getByText("Nothing waits for you.", { exact: true }),
       ).toBeVisible({ timeout: PAGE_READY });
       const rail = page.getByRole("region", { name: /^Stopped · Cancelled/ });
       await rail.getByRole("button", { name: /^Stopped · Cancelled/ }).click();

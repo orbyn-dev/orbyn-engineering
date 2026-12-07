@@ -164,7 +164,7 @@ function LibraryBody({ threadId, projectId, data, reload, typeIntoTerminal, tab,
     try {
       const document = await libraryApi().exportLibrary();
       saveBlob(exportFileName(document.exported_at), new Blob([JSON.stringify(document, null, 2)], { type: "application/json" }));
-      setNotice("Exported the library to a JSON file. It holds every kind; an env set goes by key name only, never a value.");
+      setNotice("Exported library to JSON (env sets include key names only, never values).");
     } catch (failure) {
       const older = failure instanceof ApiFailure && (failure.status === 404 || failure.code === "not_found");
       setNotice(older ? "This service has no library export. Update Orbyn, then try again." : `Couldn’t export the library. ${failure instanceof ApiFailure ? plain(failure.message, 160) : "Something went wrong."}`);
@@ -269,7 +269,7 @@ function LibraryBody({ threadId, projectId, data, reload, typeIntoTerminal, tab,
       {total === 0 && !needle ? (
         <div className="lib-empty">
           <b>{tab === "repo" ? "No team items in this repo" : "Nothing saved on this computer"}</b>
-          <p className="field-hint">{tab === "repo" ? <>Orbyn shows the workflows, prompts and env sets your team already keeps in <code>.orbyn/</code>. It reads them; it does not create or change anything in the repo. Save your own in Personal.</> : "Save a command you repeat, a prompt you reuse or a set of variables. They are not in the repo and stay on this computer."}</p>
+          <p className="field-hint">{tab === "repo" ? <>Reads workflows, prompts, and env sets from <code>.orbyn/</code> without modifying the repo.</> : "Save reusable commands, prompts, or env sets locally."}</p>
           <Button onClick={() => setOpen({ what: "form", kind: null, item: null })}>{tab === "repo" ? "New personal item" : "New item"}</Button>
         </div>
       ) : (

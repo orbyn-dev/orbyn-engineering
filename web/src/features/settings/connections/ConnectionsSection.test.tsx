@@ -188,15 +188,22 @@ describe("ConnectionsSection live status mapping", () => {
     expect(container.textContent).not.toContain("ANTHROPIC_API_KEY");
     expect(container.textContent).not.toContain("SECRET_TOKEN_XYZ");
     expect(container.textContent).not.toContain("internal.proxy.example");
+    expect(container.textContent).not.toContain("Starts with the first thread that uses it.");
   });
 });
 
-describe("ConnectionsSection Compare view (conn-compare)", () => {
-  it("switches to Compare and renders the four connection definitions and capability matrix cleanly", async () => {
-    const user = userEvent.setup();
-    const { container } = render(<SettingsPage section="connections" onClose={() => undefined} />);
+describe("ConnectionsSection hides Compare toggle on live Settings", () => {
+  it("does not expose the dev Compare toggle or MacBook Pro sample rows on live Settings, while preview renders conn-compare cleanly", async () => {
+    const { container, unmount } = render(<SettingsPage section="connections" onClose={() => undefined} />);
 
-    await user.click(await screen.findByRole("radio", { name: "Compare" }));
+    expect(await screen.findByText("Read-only local connection status. Credentials stay hidden.")).toBeVisible();
+    expect(screen.queryByRole("radio", { name: "Definitions" })).toBeNull();
+    expect(screen.queryByRole("radio", { name: "Compare" })).toBeNull();
+    expect(screen.queryByText("MacBook Pro is offline")).toBeNull();
+    expect(auditA11y(container)).toEqual([]);
+    unmount();
+
+    const preview = render(<ConnectionsPreview frame="conn-compare" />);
     expect(screen.getByRole("heading", { level: 2, name: "Connection states" })).toBeVisible();
 
     const card = (heading: string) => screen.getByRole("heading", { level: 3, name: heading }).closest("article") as HTMLElement;
@@ -225,7 +232,7 @@ describe("ConnectionsSection Compare view (conn-compare)", () => {
     expect(within(matrix).getByRole("columnheader", { name: "Local engine" })).toBeVisible();
     expect(within(matrix).getByRole("columnheader", { name: "Hosted engine" })).toBeVisible();
 
-    expect(auditA11y(container)).toEqual([]);
+    expect(auditA11y(preview.container)).toEqual([]);
   });
 });
 

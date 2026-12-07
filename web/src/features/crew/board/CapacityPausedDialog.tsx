@@ -58,13 +58,13 @@ export function CapacityPausedDialog({
       }
     >
       <p className="rp-sub">
-        New low-priority Crew starts stay paused while your review queue is over its limit. Nothing here runs on a background timer; the trigger starts on its next pass once waiting merges are at or under the limit.
+        New low-priority Crew starts stay paused while your review queue exceeds its limit. The trigger resumes on its next pass once waiting merges drop to the limit.
       </p>
       <dl className="bd-paused-kv">
         <dt>Kind</dt>
         <dd>{heldKindLabel(item.kind)}</dd>
         <dt>Queue position</dt>
-        <dd>{`#${rank} (FIFO)`}</dd>
+        <dd>{`#${rank} (first in, first out)`}</dd>
         <dt>Waiting vs limit</dt>
         <dd>{`${item.waiting} waiting · limit ${item.limit}`}</dd>
         <dt>First seen</dt>

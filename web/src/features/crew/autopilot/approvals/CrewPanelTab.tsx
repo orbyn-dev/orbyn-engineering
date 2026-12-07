@@ -93,7 +93,6 @@ export function CrewPanelTab() {
   return (
     <section className="ap-crew-tab" aria-label="Crew">
       <div className="cx-phd2">
-        <span className="cx-cwpv" style={{ marginLeft: 0 }}>Preview</span>
         <span className="cx-pha">
           <Button small tone="quiet" onClick={openInCrew}>
             Open in Crew

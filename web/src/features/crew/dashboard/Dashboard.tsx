@@ -107,11 +107,10 @@ function RightNow({ live }: { live: DashLive }) {
   );
 }
 
-function Empty({ name }: { name: string }) {
+function Empty(_: { name: string }) {
   return (
     <div className="cx-cwstate" style={{ margin: "32px auto" }}>
       <b>No merges yet</b>
-      <p>When Crew merges a change in {name}, this page shows how often it needed you, how long it took, what it cost per engine and whether it was reverted. Each figure appears with the number of merges it rests on.</p>
       <a className="cx-ghost" href={routeHref({ name: "crew", tab: "review" })}>Open the Review queue</a>
     </div>
   );
@@ -140,8 +139,8 @@ function HowToRead({ model }: { model: DashModel }) {
     <div className="cx-fbx">
       <h6 aria-level={4}>How to read this</h6>
       <p>
-        A rate shows from {model.minRate} merges, over the period you pick, per repo, on this device: runs made on other devices are not included. Autonomy counts merges that needed nothing from you after the brief; tasks that were stopped or cancelled are not part of it. Cycle time runs from the brief to the merge, and a median needs {model.minMedian} merges. Cost is shown per engine in its own unit and is never added into one figure.
-        {model.source === "trust" ? " Autonomy, cycle time, cost and the bars by week are Planned: they wait for a read the service does not have yet." : ""}
+        A rate shows from {model.minRate} merges on this device; medians need {model.minMedian}. Autonomy counts unaided merges. Costs stay per engine and are never added into one figure.
+        {model.source === "trust" ? " Autonomy, cycle time, cost, and weekly bars are Planned." : ""}
       </p>
     </div>
   );

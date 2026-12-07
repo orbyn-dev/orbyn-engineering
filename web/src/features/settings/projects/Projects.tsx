@@ -385,6 +385,25 @@ function ProjectSelection() {
         ? "This checkout is no longer available in the selected project and environment."
         : "This project is no longer available."}</p> : !group ?
       <><p className="setting-line-desc">Choose a project to manage its name, icon, checkouts and actions.</p>
+        {catalog.groups.length > 0 ? (
+          <SettingGroup title="Projects">
+            {catalog.groups.map((entry) => {
+              const desc = entry.members.length === 1 ? (entry.members[0]?.path ?? undefined) : `${entry.members.length} checkouts`;
+              return (
+                <SettingRow key={entry.key} title={entry.label} description={desc}>
+                  <Button
+                    small
+                    tone="quiet"
+                    aria-label={`Manage ${entry.label}`}
+                    onClick={() => scope.select({ kind: "project_group", group_key: entry.key })}
+                  >
+                    Manage
+                  </Button>
+                </SettingRow>
+              );
+            })}
+          </SettingGroup>
+        ) : null}
         <ProjectModelDefaults query={scope.query} disabled={blocked} />
         <FallbackModel disabled={blocked} /></> : <>
         <ProjectName query={scope.query} catalog={catalog} group={group} members={members} disabled={blocked} reload={scope.reload}

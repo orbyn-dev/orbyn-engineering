@@ -72,8 +72,7 @@ export function SecretsSection() {
   return (
     <>
       <p className="secrets-intro">
-        Orbyn hides values that look like secrets in the Crew ledger and in what Crew stores. Your own patterns also mask
-        ledger text when you read it, old rows included. What agents read is hidden too: your messages, follow-ups, steers, review text and attached text files reach the engine with each value as “[hidden: …]”, while your thread keeps what you typed and attached. Terminal blocks are masked as well: the command, its output and its working directory are hidden before they are kept and again when they are read.
+        Hides secret-like values in the Crew ledger, Crew objects, terminal blocks, and agent inputs (replaced with “[hidden: …]” for engines while your thread keeps what you typed).
       </p>
       {error ? <SettingsBanner tone="err">{error}</SettingsBanner> : null}
       <SettingGroup title="Where values are hidden">
@@ -89,12 +88,12 @@ export function SecretsSection() {
             onChange={(event) => void quiet(changeSecretSurfaces({ terminal: event.target.checked }))}
           />
         </SettingRow>
-        <SettingRow title="What agents read" description="On by default. Switched off per project. Text you send and attached text files (up to 1 MiB) are masked; images, other attachments and what an engine reads on its own are not.">
+        <SettingRow title="What agents read" description="On by default per project. Masks sent text and text attachments up to 1 MiB; images and direct engine reads stay unmasked.">
           <span />
         </SettingRow>
         <SettingRow
           title="Crew ledger and Crew objects"
-          description="Locked on. Crew blocks every recognised format, whatever is set here, so a recognised secret cannot be stored in the ledger or in a Crew object. It can’t be switched off, for any project."
+          description="Locked on for all projects. Blocks every recognised format from Crew ledger and objects."
         >
           <span className="secrets-lock"><Lock size={13} aria-hidden />On, locked</span>
         </SettingRow>
@@ -124,7 +123,7 @@ export function SecretsSection() {
         ))}
       </SettingGroup>
 
-      <SettingGroup title="Your patterns" description="They apply to the Crew ledger when you read it, old rows included, and to what agents read and to terminal blocks.">
+      <SettingGroup title="Your patterns" description="Applies to Crew ledger reads (including old rows), agent inputs, and terminal blocks.">
         {settings.patterns.length ? (
           <div className="set-tbl" role="table" aria-label="Your patterns">
             <div role="row" className="set-tr h secrets-cols">
@@ -187,8 +186,7 @@ export function SecretsSection() {
           onClose={() => setTurningOff(null)}
         >
           <p>
-            {lookLike(turningOff)} will be shown in terminal blocks and may be included in what agents read. You can turn
-            this back on at any time. Values already hidden stay hidden.
+            {lookLike(turningOff)} will appear in terminal blocks and agent inputs. Values already hidden stay hidden.
           </p>
         </ConfirmDialog>
       ) : null}

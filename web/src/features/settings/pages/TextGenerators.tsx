@@ -145,7 +145,7 @@ export function TextGenerators() {
       {list.status === "ready" ? (
         <>
           <div className="setting-group-desc">
-            One model per engine writes a thread’s title and the text of a commit or pull request you confirm. Automatic uses the engine’s small model.
+            Generates thread titles and commit/PR text. Automatic uses each engine’s small model.
           </div>
           {list.data.engines.length === 0 ? (
             <div className="textgen-empty">

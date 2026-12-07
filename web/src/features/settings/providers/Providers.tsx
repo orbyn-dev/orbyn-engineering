@@ -156,12 +156,12 @@ export function ProvidersSection() {
         </div>
       ) : (<>
         <SettingsBanner role="note" tone="info" icon={<Info size={16} aria-hidden />}>
-          Orbyn lists an engine when it finds its program on this computer. A label says what Orbyn has seen work on a real install and what it has not; “Not verified” is not a promise that a feature works.
+          Installed engines are listed below. Labels show verified features; “Not verified” is unconfirmed.
         </SettingsBanner>
         <NeedsAttentionGroup engines={base} onOpen={(id) => setView({ page: "detail", id })} />
         <ProviderTable engines={engines.data} catalog={catalog} store={store} onOpen={(id) => setView({ page: "detail", id })} onEdit={setEditing} />
         <ProviderListActions onAdd={() => setAdding(true)} onAddEngine={() => setView({ page: "add-engine" })} onRecheck={() => void recheck()} checking={refreshing} />
-        <SettingRow title="Agent history import" description="Finds sessions your coding agents kept on this computer from before Orbyn and imports the ones you choose as threads. Nothing is changed in the agent’s own history.">
+        <SettingRow title="Agent history import" description="Import past local agent sessions as threads without changing original history.">
           <Button small onClick={() => setView({ page: "history" })}>Import…</Button>
         </SettingRow>
         <NativeSessionsRow engines={engines.data} onReview={() => setView({ page: "history" })} />

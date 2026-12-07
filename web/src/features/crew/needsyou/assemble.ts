@@ -145,7 +145,7 @@ export function mergeGateItems(read: { items: NeedsYouItem[] }): NeedsItem[] {
 }
 
 /** The service's own sentence for a manual check, when its item carries none. */
-export const MANUAL_CHECK = "A check only a person can make is waiting.";
+export const MANUAL_CHECK = "A check only you can make is waiting.";
 
 /**
  * A task whose worker is held on a check only a person can make (`manual_check`, needs-one-source-inbox-manual-check): one task row

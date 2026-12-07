@@ -21,7 +21,7 @@ export const ADDED_EMPTY_LINE =
 
 /** The sentence under the Proposed card on the Skills page. */
 export const PROPOSED_GROUP_NOTE =
-  "Crew proposed this from 3 or more active lessons on this device. Nothing is added until you review and approve it; Review opens the same page as on Lessons. Once added it is listed under “Added from lessons” as Personal. Available to threads on the Default profile through Orbyn's skills tools. Applies to all your projects on this device.";
+  "Crew proposed this from 3 or more active lessons on this device. Nothing is added until you review and approve it; approved skills join Personal on the Default profile.";
 
 /** The card's three lines under the text preview. */
 export const NOTHING_ADDED =

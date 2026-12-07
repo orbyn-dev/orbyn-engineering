@@ -133,7 +133,6 @@ export function AutopilotSettings() {
     <section className="ap-set" aria-labelledby="ap-set-title">
       <header className="ap-set-head">
         <h2 id="ap-set-title">Autopilot</h2>
-        <Chip tone="plain">Preview</Chip>
       </header>
       <p className="ap-lead">
         Who answers agents’ requests, and what merges without waiting for you. Applies to every repo
