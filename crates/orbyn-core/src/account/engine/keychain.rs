@@ -31,6 +31,18 @@ use super::keystore::{
 /// one, so neither can read the other's items.
 pub const DEV_SERVICE: &str = "app.orbyn.engineering.account.dev";
 
+/// The service name a release build (`debug_assertions` off) uses.
+pub const RELEASE_SERVICE: &str = "app.orbyn.engineering.account";
+
+/// The service this build uses: [`DEV_SERVICE`] with debug assertions, [`RELEASE_SERVICE`] without.
+pub const fn default_service() -> &'static str {
+    if cfg!(debug_assertions) {
+        DEV_SERVICE
+    } else {
+        RELEASE_SERVICE
+    }
+}
+
 /// Why the keychain did not answer. The difference decides what the app may do: with no keychain at
 /// all there can be no item, so a development build may use its file store; when the keychain is
 /// locked, refused or failing it may hold this profile's identity, so nothing may switch stores.
@@ -148,10 +160,10 @@ impl KeychainKeyStore {
         }
     }
 
-    /// The macOS login keychain, for a development or unsigned build.
+    /// The macOS login keychain for this build's service ([`default_service`]).
     #[cfg(target_os = "macos")]
     pub fn system(profile: &str) -> Self {
-        Self::new(Arc::new(SystemKeychain), DEV_SERVICE, profile)
+        Self::new(Arc::new(SystemKeychain), default_service(), profile)
     }
 
     /// Whether the keychain answers: one throwaway item is written, read back and deleted. Its

@@ -681,6 +681,34 @@ async fn a_program_that_is_another_cli_is_never_launched() {
     assert!(!marker.exists(), "the other program was started");
 }
 
+#[tokio::test]
+async fn models_with_missing_cli_does_not_record_start_failed_issue() {
+    use crate::agents::engines::start_issue::{clear_start_issue, start_issue};
+
+    let id = "test-acp-missing-models";
+    clear_start_issue(id);
+    let driver = AcpDriver::new(CustomEngine {
+        id: id.into(),
+        name: "Missing ACP".into(),
+        tier: EngineTier::Acp,
+        target: "orbyn-test-missing-acp-binary".into(),
+        args: Vec::new(),
+    });
+    let error = driver
+        .models()
+        .await
+        .expect_err("missing CLI must fail models");
+    assert!(
+        error.to_string().contains("was not found on this machine"),
+        "{error}"
+    );
+    assert_eq!(
+        start_issue(id),
+        None,
+        "Refresh models must not set a Start failed banner"
+    );
+}
+
 #[test]
 fn a_launch_names_the_other_cli_it_refuses() {
     use crate::host::process::ResolvedCommand;

@@ -25,14 +25,10 @@ use super::device_api::DeviceError;
 mod account;
 mod approval;
 mod errors;
-#[cfg(any(test, debug_assertions))]
 mod keychain;
-#[cfg(any(test, debug_assertions))]
 mod keystore;
-#[cfg(any(test, debug_assertions))]
 mod profile;
 mod retry;
-#[cfg(any(test, debug_assertions))]
 mod sealed;
 mod shared;
 mod snapshot;
@@ -42,13 +38,11 @@ mod zones;
 pub(crate) use errors::map_for_test;
 
 pub use account::EngineAccount;
-#[cfg(all(target_os = "macos", any(test, debug_assertions)))]
+#[cfg(target_os = "macos")]
 pub use keychain::SystemKeychain;
-#[cfg(any(test, debug_assertions))]
-pub use keychain::{DEV_SERVICE, KeychainKeyStore};
+pub use keychain::{DEV_SERVICE, KeychainKeyStore, RELEASE_SERVICE, default_service};
 #[cfg(test)]
 pub(crate) use keychain::{Failure, Probe, SecretBackend};
-#[cfg(any(test, debug_assertions))]
 pub use keystore::FileKeyStore;
 #[cfg(test)]
 pub(crate) use keystore::{Anchor, Vault};
@@ -113,11 +107,10 @@ pub fn connect_sealed(
 }
 
 /// Which store a profile's keys live in is decided once and recorded (`profile::choose`): the macOS
-/// login keychain when it answers, the development file store when there is no keychain to ask or
-/// the profile already has one. A keychain that is locked, refused or failing is
-/// "unavailable, retry", never a reason to fall back: a fallback would make a second identity and
-/// leave the keychain's to return on the next run. A wipe clears both stores. The file store is
-/// debug-build only, so a release has neither it nor this function. Real sign-in stays off.
+/// login keychain when it answers, the file store when there is no keychain to ask or the profile
+/// already has one. A keychain that is locked, refused or failing is "unavailable, retry", never a
+/// reason to fall back: a fallback would make a second identity and leave the keychain's to return
+/// on the next run. A wipe clears both stores.
 #[cfg(any(test, debug_assertions))]
 pub fn connect_local(
     address: &str,
@@ -142,16 +135,61 @@ pub(crate) fn connect_local_with(
     profile: &str,
     keychain: Option<KeychainKeyStore>,
 ) -> Result<Backend, DeviceError> {
-    use profile::{Kind, Paired};
     // Before anything is chosen or recorded: an address that is not loopback decides nothing.
-    if !dc::is_loopback_literal(address) {
-        return Err(DeviceError::Offline);
-    }
-    let unavailable = || DeviceError::Server { retryable: true };
+    validate_local_address(address)?;
     let file_path = dir.join(format!("dev-keystore-{profile}.json"));
+    connect_with_keychain(address, device_name, dir, profile, keychain, &file_path)
+}
+
+/// Connects to the Engine at `address` using the OS keychain on macOS (or file keystore when no
+/// OS keychain exists) and a sealed snapshot in `dir`. Never falls back to a file keystore when
+/// the keychain is locked or refused (`Probe::Blocked`).
+pub fn connect_engine(
+    address: &str,
+    device_name: &str,
+    dir: &std::path::Path,
+    profile: &str,
+) -> Result<Backend, DeviceError> {
+    #[cfg(target_os = "macos")]
+    let keychain = Some(KeychainKeyStore::system(profile));
+    #[cfg(not(target_os = "macos"))]
+    let keychain: Option<KeychainKeyStore> = None;
+    connect_engine_with(address, device_name, dir, profile, keychain)
+}
+
+/// [`connect_engine`] over the keychain it is given (`None` where there is none), so tests can
+/// stand in for the keychain.
+pub(crate) fn connect_engine_with(
+    address: &str,
+    device_name: &str,
+    dir: &std::path::Path,
+    profile: &str,
+    keychain: Option<KeychainKeyStore>,
+) -> Result<Backend, DeviceError> {
+    // Validate address before touching keychain or disk.
+    validate_engine_address(address)?;
+    let file_name = if cfg!(debug_assertions) {
+        format!("dev-keystore-{profile}.json")
+    } else {
+        format!("account-keystore-{profile}.json")
+    };
+    let file_path = dir.join(file_name);
+    connect_with_keychain(address, device_name, dir, profile, keychain, &file_path)
+}
+
+fn connect_with_keychain(
+    address: &str,
+    device_name: &str,
+    dir: &std::path::Path,
+    profile: &str,
+    keychain: Option<KeychainKeyStore>,
+    file_path: &std::path::Path,
+) -> Result<Backend, DeviceError> {
+    use profile::{Kind, Paired};
+    let unavailable = || DeviceError::Server { retryable: true };
     let kind = profile::choose(dir, profile, keychain.as_ref(), file_path.exists())
         .map_err(|_| unavailable())?;
-    let file = FileKeyStore::new(&file_path);
+    let file = FileKeyStore::new(file_path);
     match kind {
         Kind::File => {
             let other = keychain.clone();
@@ -163,7 +201,7 @@ pub(crate) fn connect_local_with(
                     }
                 }),
             };
-            connect_sealed_with(address, device_name, dir, profile, keys)
+            build_sealed_backend(address, device_name, dir, profile, keys)
         }
         Kind::Keychain => {
             let keychain = keychain.ok_or_else(unavailable)?;
@@ -174,12 +212,12 @@ pub(crate) fn connect_local_with(
                     let _ = dc::KeyStore::clear(&other);
                 }),
             };
-            connect_sealed_with(address, device_name, dir, profile, keys)
+            build_sealed_backend(address, device_name, dir, profile, keys)
         }
     }
 }
 
-/// The sealed snapshot beside `dir`, the keys wherever `keys` keeps them.
+/// The sealed snapshot beside `dir`, the keys wherever `keys` keeps them (strictly loopback).
 #[cfg(any(test, debug_assertions))]
 pub(crate) fn connect_sealed_with<K>(
     address: &str,
@@ -191,36 +229,62 @@ pub(crate) fn connect_sealed_with<K>(
 where
     K: dc::KeyStore + keystore::Vault + Clone + 'static,
 {
-    if !dc::is_loopback_literal(address) {
-        return Err(DeviceError::Offline);
-    }
-    // A sign-in cancel the network lost is sent again under the client (retry.rs).
-    let transport =
-        retry::Retrying::new(dc::HttpApi::new(address).map_err(|_| DeviceError::Offline)?);
+    validate_local_address(address)?;
+    build_sealed_backend(address, device_name, dir, profile, keys)
+}
+
+fn build_sealed_backend<K>(
+    address: &str,
+    device_name: &str,
+    dir: &std::path::Path,
+    profile: &str,
+    keys: K,
+) -> Result<Backend, DeviceError>
+where
+    K: dc::KeyStore + keystore::Vault + Clone + 'static,
+{
     let snapshots = sealed::SealedSnapshots::new(
         dir.join(format!("account-snapshot-{profile}.sealed")),
         profile,
         Arc::new(keys.clone()),
     );
-    let platform = match std::env::consts::OS {
+    build_client_backend(address, device_name, keys, Arc::new(snapshots))
+}
+
+fn device_platform() -> dc::DevicePlatform {
+    match std::env::consts::OS {
         "macos" => dc::DevicePlatform::Macos,
         "windows" => dc::DevicePlatform::Windows,
         _ => dc::DevicePlatform::Linux,
-    };
+    }
+}
+
+fn build_client_backend<K>(
+    address: &str,
+    device_name: &str,
+    keys: K,
+    snapshots: Arc<dyn SnapshotStore>,
+) -> Result<Backend, DeviceError>
+where
+    K: dc::KeyStore + 'static,
+{
+    // A sign-in cancel the network lost is sent again under the client (retry.rs).
+    let transport =
+        retry::Retrying::new(dc::HttpApi::new(address).map_err(|_| DeviceError::Offline)?);
     let client = dc::DeviceClient::new(
         transport,
         keys,
         dc::SystemClock,
         dc::ClientConfig {
             device_name: device_name.to_owned(),
-            platform,
+            platform: device_platform(),
             app: Some(dc::DeviceApp::Engineering),
         },
     );
-    Ok(backend(client, Arc::new(snapshots)))
+    Ok(backend(client, snapshots))
 }
 
-// How many real clients `connect` built on this thread, so a test can show the `Off` gate builds none.
+// How many real clients `connect` or `connect_engine_memory` built on this thread, so a test can show the `Off` gate builds none.
 #[cfg(test)]
 thread_local! {
     pub(crate) static CONNECTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -237,34 +301,43 @@ pub fn validate_local_address(address: &str) -> Result<(), DeviceError> {
         .map_err(|_| DeviceError::Offline)
 }
 
+/// Validates that `address` is acceptable to the Engine HTTP client (`https://`, or `http://` to
+/// a loopback IP literal, with no userinfo, query, or path).
+pub fn validate_engine_address(address: &str) -> Result<(), DeviceError> {
+    dc::HttpApi::new(address)
+        .map(|_| ())
+        .map_err(|_| DeviceError::Offline)
+}
+
+/// The real client over HTTP with keys and snapshot in memory, for tests that exercise
+/// `AccountGate::On` without touching the OS keychain or disk.
+pub fn connect_engine_memory(address: &str, device_name: &str) -> Result<Backend, DeviceError> {
+    validate_engine_address(address)?;
+    let out = build_client_backend(
+        address,
+        device_name,
+        dc::MemoryStore::new(),
+        Arc::new(MemorySnapshots::default()),
+    )?;
+    #[cfg(test)]
+    CONNECTED.with(|n| n.set(n.get() + 1));
+    Ok(out)
+}
+
 /// The real client over HTTP for a local Engine, with the keys in memory only (never the real
 /// keychain) and a snapshot kept in memory. Only a loopback IP literal is accepted: a name can
 /// be made to point anywhere. The device says it is Engineering, as a hint and no more.
 pub fn connect(address: &str, device_name: &str) -> Result<Backend, DeviceError> {
-    if !dc::is_loopback_literal(address) {
-        return Err(DeviceError::Offline);
-    }
-    // A sign-in cancel the network lost is sent again under the client (retry.rs).
-    let transport =
-        retry::Retrying::new(dc::HttpApi::new(address).map_err(|_| DeviceError::Offline)?);
-    let platform = match std::env::consts::OS {
-        "macos" => dc::DevicePlatform::Macos,
-        "windows" => dc::DevicePlatform::Windows,
-        _ => dc::DevicePlatform::Linux,
-    };
-    let client = dc::DeviceClient::new(
-        transport,
+    validate_local_address(address)?;
+    let out = build_client_backend(
+        address,
+        device_name,
         dc::MemoryStore::new(),
-        dc::SystemClock,
-        dc::ClientConfig {
-            device_name: device_name.to_owned(),
-            platform,
-            app: Some(dc::DeviceApp::Engineering),
-        },
-    );
+        Arc::new(MemorySnapshots::default()),
+    )?;
     #[cfg(test)]
     CONNECTED.with(|n| n.set(n.get() + 1));
-    Ok(backend(client, Arc::new(MemorySnapshots::default())))
+    Ok(out)
 }
 
 #[cfg(test)]

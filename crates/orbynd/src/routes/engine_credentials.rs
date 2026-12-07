@@ -156,9 +156,15 @@ async fn set_opt_in(
     ApiJson(change): ApiJson<EngineCredentialsOptIn>,
 ) -> ApiResult<impl IntoResponse> {
     let core = state.core.clone();
-    Ok(Json(
-        blocking(move || core.set_engine_credentials_opt_in(&engine, change.opted_in)).await?,
-    ))
+    let family = engine.clone();
+    let status =
+        blocking(move || core.set_engine_credentials_opt_in(&engine, change.opted_in)).await?;
+    state
+        .core
+        .engines
+        .recycle_host_for_credentials(&family)
+        .await;
+    Ok(Json(status))
 }
 
 async fn save_key(
@@ -167,9 +173,14 @@ async fn save_key(
     ApiJson(input): ApiJson<EngineCredentialKeyInput>,
 ) -> ApiResult<impl IntoResponse> {
     let core = state.core.clone();
-    Ok(Json(
-        blocking(move || core.save_engine_credentials_key(&engine, &input.key)).await?,
-    ))
+    let family = engine.clone();
+    let status = blocking(move || core.save_engine_credentials_key(&engine, &input.key)).await?;
+    state
+        .core
+        .engines
+        .recycle_host_for_credentials(&family)
+        .await;
+    Ok(Json(status))
 }
 
 async fn remove_key(
@@ -177,7 +188,13 @@ async fn remove_key(
     Path(engine): Path<String>,
 ) -> ApiResult<impl IntoResponse> {
     let core = state.core.clone();
+    let family = engine.clone();
     let (status, stopped) = blocking(move || core.remove_engine_credentials_key(&engine)).await?;
+    state
+        .core
+        .engines
+        .recycle_host_for_credentials(&family)
+        .await;
     Ok(Json(EngineCredentialsRevoked {
         status,
         stopped: u32::try_from(stopped).unwrap_or(u32::MAX),

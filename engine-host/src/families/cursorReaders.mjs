@@ -90,7 +90,7 @@ export function createCatalogReader({ fetch: fetchImpl = globalThis.fetch, env =
   let cached;
   const headers = () => ({ authorization: `Bearer ${apiKey}`, accept: "application/json" });
   return async function readCatalog() {
-    if (!apiKey) throw new ReaderError("Set CURSOR_API_KEY when the host starts to read the Cursor catalog.", "auth");
+    if (!apiKey) throw new ReaderError("API key required. Save a Cursor API key to load the Cursor model catalog.", "auth");
     if (cached && cached.until > now()) return cached.value;
     const [me, list] = await Promise.all([
       getJson(fetchImpl, `${baseUrl}/v1/me`, { headers: headers() }, "account").catch((error) => {

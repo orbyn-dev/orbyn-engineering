@@ -10,7 +10,16 @@ const env = process.env;
 const family = env.STANDIN_FAMILY ?? "fake";
 const log = (value) => env.STANDIN_LOG && appendFileSync(env.STANDIN_LOG, `${JSON.stringify(value)}\n`);
 const write = (frame) => process.stdout.write(`${JSON.stringify(frame)}\n`);
-const capabilities = (env.STANDIN_CAPS ?? (family === "acp" ? "steer,models" : family === "pi" ? "steer,fork,rollback,models" : "steer,stopTask,background")).split(",").filter(Boolean);
+const capabilities = (
+  env.STANDIN_CAPS ??
+  (family === "acp"
+    ? "steer,models"
+    : family === "pi"
+      ? "steer,fork,rollback,models"
+      : family === "cursor"
+        ? "steer,models,usage"
+        : "steer,stopTask,background")
+).split(",").filter(Boolean);
 
 const hello = () =>
   write({ type: "hello", protocol: Number(env.STANDIN_PROTOCOL ?? 1), host: "9.9.9", family, sdk: { name: "standin", version: "0" }, capabilities });
@@ -127,6 +136,43 @@ const acpCatalog = {
       defaultEffort: "high",
     },
     { id: "beta", name: "Beta", isDefault: false, efforts: [] },
+  ],
+};
+
+// Cursor's host-wide `models` answer: displayName, description, parameters and variants.
+const cursorCatalog = {
+  models: [
+    {
+      id: "composer-2.5",
+      displayName: "Composer 2.5",
+      description: "Fast Cursor model",
+      aliases: ["composer"],
+      parameters: [
+        {
+          id: "effort",
+          displayName: "Effort",
+          values: [
+            { value: "low" },
+            { value: "high", displayName: "High" },
+          ],
+        },
+      ],
+      variants: [
+        {
+          params: [{ id: "effort", value: "high" }],
+          displayName: "Composer 2.5 High",
+          isDefault: true,
+        },
+      ],
+    },
+    {
+      id: "gpt-5",
+      displayName: "GPT-5",
+      efforts: [
+        { id: "medium", label: "Medium" },
+        { id: "high", label: "High", isDefault: true },
+      ],
+    },
   ],
 };
 
@@ -359,6 +405,18 @@ function cursorPlay(sendId, text) {
     });
     return done(sendId);
   }
+  if (text.includes("[cursor-auth]")) {
+    return write({
+      type: "runDone",
+      sendId,
+      ok: false,
+      error: {
+        method: "send",
+        cause: { name: "AuthenticationError", message: "bad api key", kind: "auth" },
+      },
+      result: { reason: "failed", threadDisposition: "reusable" },
+    });
+  }
   if (text.includes("[cursor-usage]")) {
     emit({
       type: "turn-ended",
@@ -572,6 +630,12 @@ const handlers = {
   },
   models: (r) => {
     if (family === "acp") return acpCatalog;
+    if (family === "cursor") {
+      if (env.STANDIN_CURSOR_MODELS_AUTH_FAIL) {
+        throw Object.assign(new Error("API key required."), { name: "CursorReaderError", kind: "auth" });
+      }
+      return cursorCatalog;
+    }
     if (family === "pi") {
       if (env.STANDIN_PI_MODELS_FAIL) throw Object.assign(new Error("Pi get_available_models failed: Invalid model inventory"), { name: "PiRpcError", kind: "engine" });
       return piCatalog;

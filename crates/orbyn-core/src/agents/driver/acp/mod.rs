@@ -478,7 +478,9 @@ impl EngineDriver for AcpDriver {
                 Ok(Some(catalog))
             }
             Err(failure) => {
-                self.note_start_failure(&failure);
+                if failure.auth_required {
+                    self.note_start_failure(&failure);
+                }
                 Err(*failure.error)
             }
         }

@@ -127,6 +127,45 @@ pub(crate) fn open_failed(engine_id: &str, kind: ErrorKind, message: Option<&str
     }
 }
 
+/// Effort choices on a host `models` entry (`efforts` + `defaultEffort`) as a single `effort` option.
+pub(super) fn efforts_option(model: &Value) -> Vec<ModelOption> {
+    let default_effort = model.get("defaultEffort").and_then(Value::as_str);
+    let efforts = model
+        .get("efforts")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|effort| {
+            let id = effort.get("id").and_then(Value::as_str)?.to_owned();
+            let label = effort
+                .get("label")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+                .unwrap_or_else(|| id.clone());
+            let default = effort.get("isDefault").and_then(Value::as_bool) == Some(true)
+                || default_effort == Some(id.as_str());
+            Some(ModelOptionValue {
+                id,
+                label,
+                default,
+                description: effort
+                    .get("description")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
+            })
+        })
+        .collect::<Vec<_>>();
+    if efforts.is_empty() {
+        Vec::new()
+    } else {
+        vec![ModelOption {
+            id: crate::agents::selection::EFFORT.to_owned(),
+            label: "Effort".to_owned(),
+            values: efforts,
+        }]
+    }
+}
+
 /// A host `models` reply as the core's catalog: every model keeps the efforts it
 /// reported, under the generic `effort` option, with the engine's default marked.
 pub fn catalog(value: &Value) -> ModelCatalog {
@@ -137,41 +176,7 @@ pub fn catalog(value: &Value) -> ModelCatalog {
         .flatten()
         .filter_map(|model| {
             let id = model.get("id").and_then(Value::as_str)?.to_owned();
-            let default_effort = model.get("defaultEffort").and_then(Value::as_str);
-            let efforts = model
-                .get("efforts")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .filter_map(|effort| {
-                    let id = effort.get("id").and_then(Value::as_str)?.to_owned();
-                    let label = effort
-                        .get("label")
-                        .and_then(Value::as_str)
-                        .map(str::to_owned)
-                        .unwrap_or_else(|| id.clone());
-                    let default = effort.get("isDefault").and_then(Value::as_bool) == Some(true)
-                        || default_effort == Some(id.as_str());
-                    Some(ModelOptionValue {
-                        id,
-                        label,
-                        default,
-                        description: effort
-                            .get("description")
-                            .and_then(Value::as_str)
-                            .map(str::to_owned),
-                    })
-                })
-                .collect::<Vec<_>>();
-            let options = if efforts.is_empty() {
-                Vec::new()
-            } else {
-                vec![ModelOption {
-                    id: crate::agents::selection::EFFORT.to_owned(),
-                    label: "Effort".to_owned(),
-                    values: efforts,
-                }]
-            };
+            let options = efforts_option(model);
             Some(ModelInfo {
                 label: model
                     .get("name")

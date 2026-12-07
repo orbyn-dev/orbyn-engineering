@@ -55,6 +55,9 @@ pub(super) fn always_sdk() -> PathSetting {
     Arc::new(|| Ok(EnginePath::Sdk))
 }
 
+/// Non-secret check for whether a credential is saved in the OS keychain.
+pub type SavedKeyCheck = Arc<dyn Fn() -> bool + Send + Sync>;
+
 pub struct HostDriver {
     inner: Arc<dyn EngineDriver>,
     pool: Arc<Pool>,
@@ -65,12 +68,53 @@ pub struct HostDriver {
     /// The ACP agent this driver starts; `None` for every other family.
     acp: Option<HostAcpAgent>,
     path: PathSetting,
+    has_saved_key: Option<SavedKeyCheck>,
     /// Tests read the Claude history from a fixture root instead of the person's folder.
     #[cfg(test)]
     history_root: Option<PathBuf>,
 }
 
 impl HostDriver {
+    fn has_cursor_key(&self) -> bool {
+        has_cursor_login_env() || self.has_saved_key.as_ref().is_some_and(|check| check())
+    }
+
+    /// Cursor's `models` RPC through the engine host: requires a saved or env API key and
+    /// never falls back to `cursor-agent` or notes a start failure.
+    async fn cursor_models(&self) -> Result<Option<ModelCatalog>> {
+        if !self.has_cursor_key() {
+            return Err(CoreError::EngineUnavailable(
+                "API key required. Save a Cursor API key under API key storage to load models."
+                    .to_owned(),
+            ));
+        }
+        let connection = self
+            .pool
+            .acquire()
+            .await
+            .map_err(|unavailable| CoreError::EngineUnavailable(unavailable.0))?;
+        match connection.request("models", json!({})).await {
+            Ok(reply) => Ok(Some(cursor_catalog(&reply))),
+            Err(RequestError::Unsupported(_)) => Ok(None),
+            Err(error) => {
+                if self.pool.is_sdk_missing() || error.sdk_missing() {
+                    return Err(CoreError::EngineUnavailable(
+                        "This build does not include the Cursor SDK.".to_owned(),
+                    ));
+                }
+                if let RequestError::Failed(host_error) = &error
+                    && host_error.effective_kind() == ErrorKind::Auth
+                {
+                    return Err(CoreError::EngineUnavailable(
+                        "API key required. Check your saved Cursor API key and try again."
+                            .to_owned(),
+                    ));
+                }
+                Err(refused(error))
+            }
+        }
+    }
+
     /// Pi's host-wide `models`: the host starts a throwaway `pi` in a private folder with the person's program and
     /// launch arguments and lists what it reports. A failed request is the caller's error; only a host that does
     /// not offer the request leaves Pi without a catalog.
@@ -119,6 +163,7 @@ impl HostDriver {
             args: Vec::new(),
             acp,
             path: always_sdk(),
+            has_saved_key: None,
             #[cfg(test)]
             history_root: None,
         }
@@ -133,9 +178,17 @@ impl HostDriver {
             args: Vec::new(),
             acp: Some(agent),
             path: always_sdk(),
+            has_saved_key: None,
             #[cfg(test)]
             history_root: None,
         }
+    }
+
+    /// Checks whether a credential is saved in the OS keychain without reading the secret.
+    #[must_use]
+    pub fn with_saved_key(mut self, has_saved_key: SavedKeyCheck) -> Self {
+        self.has_saved_key = Some(has_saved_key);
+        self
     }
 
     /// The launch arguments the person configured for the program.
@@ -178,32 +231,34 @@ impl HostDriver {
 
     /// Probes the engine, checking bundled `@cursor/sdk` and passive Cursor login state when `family == "cursor"`.
     pub(super) async fn probe_with_cursor_key(&self, has_cursor_key: bool) -> EngineProbe {
-        let mut probe = self.inner.probe().await;
-        let state = self.pool.state();
-        if probe.problem.is_none() {
-            probe.problem = state.problem();
-        }
         if self.pool.family == "cursor" {
-            if probe.path.is_none() {
-                let host_status = self.pool.status().await;
-                let host_program = self.pool.program();
-                if !host_status.sdk_missing
-                    && host_program.is_file()
-                    && has_bundled_cursor_sdk(host_program)
-                {
-                    probe.path = Some(host_program.to_path_buf());
-                }
+            let mut probe = EngineProbe::default();
+            let host_status = self.pool.status().await;
+            let host_program = self.pool.program();
+            if !host_status.sdk_missing
+                && host_program.is_file()
+                && has_bundled_cursor_sdk(host_program)
+            {
+                probe.path = Some(host_program.to_path_buf());
             }
-            if matches!(
-                probe.auth,
-                None | Some(orbyn_contracts::AuthState::NotApplicable)
-            ) {
-                probe.auth = Some(if has_cursor_key {
+            probe.problem = self.pool.state().problem();
+            // Hosted Cursor runs @cursor/sdk and API key storage, never `cursor-agent login`.
+            probe.sign_in_command = None;
+            probe.auth = Some(if probe.path.is_some() {
+                if has_cursor_key {
                     orbyn_contracts::AuthState::LoggedIn
                 } else {
-                    orbyn_contracts::AuthState::Unknown
-                });
-            }
+                    orbyn_contracts::AuthState::LoggedOut
+                }
+            } else {
+                orbyn_contracts::AuthState::Unknown
+            });
+            return probe;
+        }
+
+        let mut probe = self.inner.probe().await;
+        if probe.problem.is_none() {
+            probe.problem = self.pool.state().problem();
         }
         probe
     }
@@ -231,6 +286,115 @@ fn has_bundled_cursor_sdk(host_program: &Path) -> bool {
     ]
     .iter()
     .any(|rel| host_dir.join(rel).exists())
+}
+
+fn cursor_catalog(value: &Value) -> ModelCatalog {
+    use orbyn_contracts::{ModelInfo, ModelOption, ModelOptionValue};
+
+    let models = value
+        .get("models")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|model| {
+            let id = model.get("id").and_then(Value::as_str)?.to_owned();
+            let variants = model.get("variants").and_then(Value::as_array);
+            let mut default_variant = false;
+            let mut default_params: Vec<(&str, &str)> = Vec::new();
+            for variant in variants.into_iter().flatten() {
+                if variant.get("isDefault").and_then(Value::as_bool) == Some(true) {
+                    default_variant = true;
+                    for param in variant
+                        .get("params")
+                        .and_then(Value::as_array)
+                        .into_iter()
+                        .flatten()
+                    {
+                        if let (Some(pid), Some(pval)) = (
+                            param.get("id").and_then(Value::as_str),
+                            param.get("value").and_then(Value::as_str),
+                        ) {
+                            default_params.push((pid, pval));
+                        }
+                    }
+                }
+            }
+            let options = match model.get("parameters").and_then(Value::as_array) {
+                Some(parameters) => parameters
+                    .iter()
+                    .filter_map(|param| {
+                        let param_id = param.get("id").and_then(Value::as_str)?.to_owned();
+                        let param_label = param
+                            .get("displayName")
+                            .or_else(|| param.get("label"))
+                            .and_then(Value::as_str)
+                            .map(str::to_owned)
+                            .unwrap_or_else(|| param_id.clone());
+                        let values: Vec<ModelOptionValue> = param
+                            .get("values")
+                            .and_then(Value::as_array)
+                            .into_iter()
+                            .flatten()
+                            .filter_map(|val| {
+                                let val_id = val
+                                    .get("value")
+                                    .or_else(|| val.get("id"))
+                                    .and_then(Value::as_str)?
+                                    .to_owned();
+                                let val_label = val
+                                    .get("displayName")
+                                    .or_else(|| val.get("label"))
+                                    .and_then(Value::as_str)
+                                    .map(str::to_owned)
+                                    .unwrap_or_else(|| val_id.clone());
+                                let default = val.get("isDefault").and_then(Value::as_bool)
+                                    == Some(true)
+                                    || default_params
+                                        .iter()
+                                        .any(|(pid, pval)| *pid == param_id && *pval == val_id);
+                                Some(ModelOptionValue {
+                                    id: val_id,
+                                    label: val_label,
+                                    default,
+                                    description: val
+                                        .get("description")
+                                        .and_then(Value::as_str)
+                                        .map(str::to_owned),
+                                })
+                            })
+                            .collect();
+                        (!values.is_empty()).then_some(ModelOption {
+                            id: param_id,
+                            label: param_label,
+                            values,
+                        })
+                    })
+                    .collect(),
+                None => acp::efforts_option(model),
+            };
+            let is_default =
+                model.get("isDefault").and_then(Value::as_bool) == Some(true) || default_variant;
+            Some(ModelInfo {
+                label: model
+                    .get("displayName")
+                    .or_else(|| model.get("name"))
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| id.clone()),
+                description: model
+                    .get("description")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
+                is_default,
+                custom: false,
+                options,
+                input_modalities: Vec::new(),
+                upgrade: None,
+                id,
+            })
+        })
+        .collect();
+    ModelCatalog::engine(models)
 }
 
 fn has_cursor_login_env() -> bool {
@@ -265,6 +429,15 @@ fn refused(error: RequestError) -> CoreError {
 /// An `open` that failed, as the error `start_run` returns. ACP's mapping is one place
 /// (`acp::open_failed`) so a later status hook is a one-line change.
 fn begin_failed(family: &str, resume: bool, engine_id: &str, error: RequestError) -> CoreError {
+    if family == "cursor"
+        && let RequestError::Failed(host_error) = &error
+        && host_error.effective_kind() == ErrorKind::Auth
+    {
+        return CoreError::EngineUnavailable(
+            "API key required. Save a Cursor API key under API key storage and try again."
+                .to_owned(),
+        );
+    }
     if family != "acp" {
         return refused(error);
     }
@@ -384,12 +557,23 @@ impl EngineDriver for HostDriver {
     }
 
     fn check_launch_available(&self) -> Result<()> {
+        if self.pool.family == "cursor" {
+            if self.pool.is_sdk_missing() {
+                return Err(CoreError::EngineUnavailable(
+                    "This build does not include the Cursor SDK.".into(),
+                ));
+            }
+            return Ok(());
+        }
         self.inner.check_launch_available()
     }
 
     async fn native_session_capabilities(
         &self,
     ) -> Result<Option<orbyn_contracts::AcpSessionCapabilities>> {
+        if matches!(self.pool.family.as_str(), "muse" | "pi" | "cursor") {
+            return Ok(None);
+        }
         self.inner.native_session_capabilities().await
     }
 
@@ -398,6 +582,11 @@ impl EngineDriver for HostDriver {
         cwd: &Path,
         cursor: Option<&str>,
     ) -> Result<orbyn_contracts::AcpNativeSessionPage> {
+        if matches!(self.pool.family.as_str(), "muse" | "pi" | "cursor") {
+            return Err(CoreError::Unsupported(
+                "This engine cannot list native sessions.".into(),
+            ));
+        }
         self.inner.list_native_sessions(cwd, cursor).await
     }
 
@@ -406,15 +595,25 @@ impl EngineDriver for HostDriver {
         cwd: &Path,
         session_id: &str,
     ) -> Result<NativeSessionReplay> {
+        if matches!(self.pool.family.as_str(), "muse" | "pi" | "cursor") {
+            return Err(CoreError::Unsupported(
+                "This engine cannot load native sessions.".into(),
+            ));
+        }
         self.inner.load_native_session(cwd, session_id).await
     }
 
     async fn delete_native_session(&self, cwd: &Path, session_id: &str) -> Result<()> {
+        if matches!(self.pool.family.as_str(), "muse" | "pi" | "cursor") {
+            return Err(CoreError::Unsupported(
+                "This engine cannot delete native sessions.".into(),
+            ));
+        }
         self.inner.delete_native_session(cwd, session_id).await
     }
 
     async fn probe(&self) -> EngineProbe {
-        self.probe_with_cursor_key(has_cursor_login_env()).await
+        self.probe_with_cursor_key(self.has_cursor_key()).await
     }
 
     fn family(&self) -> String {
@@ -610,8 +809,8 @@ impl EngineDriver for HostDriver {
         refresh: bool,
         probe: &crate::agents::tools_report::ToolsProbe,
     ) -> Result<Option<orbyn_contracts::EngineTools>> {
-        // Muse Code and Pi have no ACP mode: the wrapped driver would start them as ACP agents, which they are not.
-        if matches!(self.pool.family.as_str(), "muse" | "pi") {
+        // Muse Code, Pi, and hosted Cursor do not expose ACP tools through a CLI subprocess.
+        if matches!(self.pool.family.as_str(), "muse" | "pi" | "cursor") {
             return Ok(None);
         }
         self.inner.tools(cwd, init, refresh, probe).await
@@ -627,6 +826,9 @@ impl EngineDriver for HostDriver {
         }
         if self.pool.family == "pi" {
             return self.pi_models().await;
+        }
+        if self.pool.family == "cursor" {
+            return self.cursor_models().await;
         }
         let Some(agent) = &self.acp else {
             return self.inner.models().await;
@@ -755,6 +957,13 @@ impl EngineDriver for HostDriver {
     }
 
     async fn catalog_key(&self) -> Option<String> {
+        if self.pool.family == "cursor" {
+            return Some(if self.has_cursor_key() {
+                "key".to_owned()
+            } else {
+                "no-key".to_owned()
+            });
+        }
         self.inner.catalog_key().await
     }
 
@@ -766,6 +975,9 @@ impl EngineDriver for HostDriver {
     }
 
     fn sign_in_command(&self) -> Option<String> {
+        if self.pool.family == "cursor" {
+            return None;
+        }
         self.inner.sign_in_command()
     }
 
@@ -811,7 +1023,7 @@ impl EngineDriver for HostDriver {
     }
 
     fn supports_one_shot(&self) -> bool {
-        true
+        self.inner.supports_one_shot()
     }
 
     async fn one_shot(&self, prompt: &str, model: Option<&str>) -> Result<String> {
