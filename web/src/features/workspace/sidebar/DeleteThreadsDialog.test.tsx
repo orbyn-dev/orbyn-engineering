@@ -60,8 +60,8 @@ it("names every repository's worktree for a single multi-repository thread", asy
   setReposApi(multiRepo(thread.id));
   render(<DeleteThreadsDialog threads={[thread]} onClose={() => undefined} />);
 
-  expect(await screen.findByText("Its messages and checkpoints are deleted. Code changes in every repository's worktree stay.")).toBeVisible();
-  expect(screen.queryByText("Its messages and checkpoints are deleted. Code changes in its worktree stay.")).toBeNull();
+  expect(await screen.findByText("Messages and checkpoints are deleted. Every repository's worktree stays.")).toBeVisible();
+  expect(screen.queryByText("Messages and checkpoints are deleted. Worktree changes stay.")).toBeNull();
 });
 
 it("keeps the one worktree words for a thread in one repository", async () => {
@@ -76,7 +76,7 @@ it("keeps the one worktree words for a thread in one repository", async () => {
   await waitFor(() => expect(read).toHaveBeenCalled());
   expect(await read.mock.results[0]?.value).toHaveLength(1);
 
-  expect(await screen.findByText("Its messages and checkpoints are deleted. Code changes in its worktree stay.")).toBeVisible();
+  expect(await screen.findByText("Messages and checkpoints are deleted. Worktree changes stay.")).toBeVisible();
   expect(screen.queryByText(/every repository's worktree/)).toBeNull();
 });
 
@@ -88,7 +88,7 @@ it("keeps the plural words for several threads and reads no repositories", async
   setReposApi(repos);
   render(<DeleteThreadsDialog threads={[first, second]} onClose={() => undefined} />);
 
-  expect(screen.getByText("Their messages and checkpoints are deleted. Code changes in their worktrees stay.")).toBeVisible();
+  expect(screen.getByText("Their messages and checkpoints are deleted. Worktree changes stay.")).toBeVisible();
   expect(read).not.toHaveBeenCalled();
 });
 
@@ -101,5 +101,5 @@ it("keeps the one worktree words when the repository read fails", async () => {
   render(<DeleteThreadsDialog threads={[thread]} onClose={() => undefined} />);
 
   await waitFor(() => expect(read).toHaveBeenCalled());
-  expect(screen.getByText("Its messages and checkpoints are deleted. Code changes in its worktree stay.")).toBeVisible();
+  expect(screen.getByText("Messages and checkpoints are deleted. Worktree changes stay.")).toBeVisible();
 });

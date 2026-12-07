@@ -16,7 +16,7 @@ test.beforeAll(async () => {
 });
 test.afterAll(() => service.stop());
 
-const offer = (page: Page) => page.getByRole("status").filter({ hasText: "prompt cache has expired" });
+const offer = (page: Page) => page.getByRole("status").filter({ hasText: "Prompt cache expired." });
 
 async function threadWithTurn(page: Page, engine: string) {
   const thread = await service.api<{ id: string }>("POST", "/api/threads", {

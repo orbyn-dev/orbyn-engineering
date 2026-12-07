@@ -136,7 +136,7 @@ export function ContextFullBanner({ thread }: { thread: Thread }) {
   return (
     <div className="thread-error thread-context-full" role="status">
       <Minimize2 size={14} aria-hidden />
-      <span>{error ?? `Context is ${Math.round(percent)}% full. Compact to free up space.`}</span>
+      <span>{error ?? `Context ${Math.round(percent)}% full.`}</span>
       <Button small tone="quiet" busy={busy} icon={<Minimize2 size={12} aria-hidden />} onClick={compact}>
         Compact now
       </Button>
@@ -290,7 +290,7 @@ export function ImportedThreadMarker({ thread }: { thread: Thread }) {
   if (thread.source !== "orbyn-transcript" || !thread.imported_at) return null;
   return (
     <p className="imported-marker" role="note">
-      Imported {importedDate(thread.imported_at)} · new messages start a fresh session
+      Imported {importedDate(thread.imported_at)} · fresh session
     </p>
   );
 }

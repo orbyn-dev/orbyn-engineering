@@ -83,7 +83,7 @@ it("cancelling a dialog writes nothing", async () => {
   const user = userEvent.setup();
   await user.click(within(await rowOf("orbyn-engine")).getByRole("button", { name: "Trust…" }));
   const dialog = await screen.findByRole("dialog", { name: "Trust orbyn-engine?" });
-  expect(within(dialog).getByText("Agents can read files, run commands and edit code in this folder. Trust folders you know.")).toBeVisible();
+  expect(within(dialog).getByText("Agents can run and edit here. Trust folders you know.")).toBeVisible();
   await user.click(within(dialog).getByRole("button", { name: "Don’t trust" }));
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(mock.writes).toEqual([]);
