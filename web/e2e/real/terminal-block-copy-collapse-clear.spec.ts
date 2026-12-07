@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { desktopPerson } from "./desktop-person";
-import { startProject, type Service } from "./service";
+import { startProject, toggleTerminal, type Service } from "./service";
 
 /**
  * G17's Copy output, Copy command, Copy both, Collapse, Collapse all, Clear all blocks, the Send to agent chip's
@@ -54,7 +54,7 @@ async function openThread(page: Page, title: string) {
   })).id;
   await page.goto(`${service.page}#/threads/${threadId}`);
   await expect(page.getByRole("heading", { name: title, exact: true })).toBeVisible({ timeout: 30_000 });
-  await page.getByRole("button", { name: "Terminal", exact: true }).click();
+  await toggleTerminal(page);
   await expect(shellInput(page)).toBeVisible();
   const line = page.locator(".terminal-drawer-body .xterm-rows > div").filter({ hasText: /^G17_SHELL_READY\s*$/ }).first();
   await expect(async () => {

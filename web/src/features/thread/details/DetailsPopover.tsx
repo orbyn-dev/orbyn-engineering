@@ -24,7 +24,7 @@ import { ChangesRow, LimitsRow, ScriptsRow, ServersRow, UsageRow, useDetailsLoad
 const DRAG_DISMISS = 64;
 
 /** The one trigger the popover opens from, and the button it returns focus to. */
-const trigger = () => document.querySelector<HTMLElement>("[data-details-toggle]");
+const trigger = () => document.querySelector<HTMLElement>("[data-details-toggle], [aria-label='Thread menu']");
 
 /** The row that stands where the ones that could not be read would be. */
 function ReadError({ onRetry }: { onRetry(): void }) {

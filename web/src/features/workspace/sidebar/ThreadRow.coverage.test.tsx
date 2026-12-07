@@ -116,20 +116,22 @@ afterEach(() => {
 });
 
 describe("the thread row status", () => {
-  it("says Working with the elapsed time for a running thread and Queued for an admitted one", () => {
+  it("shows an ink dot with Working for a running thread and Queued for an admitted one", () => {
     const run = { id: "r1", thread_id: "t1", state: "running" as const, error: null, started_at: new Date().toISOString(), ended_at: null };
     const view = row(baseThread({ active_run: run }));
-    expect(screen.getByText(/^Working/)).toBeVisible();
-    expect(view.container.querySelector(".spin")).not.toBeNull();
+    expect(screen.getByText("Working")).toBeInTheDocument();
+    expect(view.container.querySelector(".status-dot.tone-ink")).not.toBeNull();
+    expect(view.container.querySelector(".row-glyph")).toBeNull();
     view.unmount();
-    row(baseThread({ active_run: { ...run, state: "admitted" } }));
-    expect(screen.getByText(/^Queued/)).toBeVisible();
+    const admitted = row(baseThread({ active_run: { ...run, state: "admitted" } }));
+    expect(screen.getByText("Queued")).toBeInTheDocument();
+    expect(admitted.container.querySelector(".status-dot.tone-ink")).not.toBeNull();
   });
 
-  it("says Goal for a running thread with a goal", () => {
+  it("shows an ink dot with Goal for a running thread with a goal", () => {
     const run = { id: "r1", thread_id: "t1", state: "running" as const, error: null, started_at: new Date().toISOString(), ended_at: null };
     row(baseThread({ active_run: run, goal: { objective: "ship", status: "active" } } as unknown as Partial<Thread>));
-    expect(screen.getByText(/^Goal/)).toBeVisible();
+    expect(screen.getByText("Goal")).toBeInTheDocument();
   });
 
   it("says Approval when the run waits and an approval of the thread is pending", () => {
@@ -138,46 +140,46 @@ describe("the thread row status", () => {
     });
     const run = { id: "r1", thread_id: "t1", state: "awaiting_approval" as const, error: null, started_at: "2026-01-01T00:00:00Z", ended_at: null };
     const { container } = row(baseThread({ active_run: run }));
-    expect(screen.getByText("Approval")).toBeVisible();
+    expect(screen.getByText("Approval")).toBeInTheDocument();
     expect(container.querySelector(".status-dot.tone-warn")).not.toBeNull();
   });
 
   it("says Question when the run waits and no approval names the thread", () => {
     const run = { id: "r1", thread_id: "t1", state: "awaiting_approval" as const, error: null, started_at: "2026-01-01T00:00:00Z", ended_at: null };
-    row(baseThread({ active_run: run }));
-    expect(screen.getByText("Question")).toBeVisible();
+    const { container } = row(baseThread({ active_run: run }));
+    expect(screen.getByText("Question")).toBeInTheDocument();
+    expect(container.querySelector(".status-dot.tone-warn")).not.toBeNull();
   });
 
   it("says Limited for a thread that hit a limit", () => {
-    row(baseThread({ lifecycle: lifecycle({ limit: { kind: "usage" } } as unknown as Partial<ThreadLifecycle>) }));
-    expect(screen.getByText("Limited")).toBeVisible();
+    const { container } = row(baseThread({ lifecycle: lifecycle({ limit: { kind: "usage" } } as unknown as Partial<ThreadLifecycle>) }));
+    expect(screen.getByText("Limited")).toBeInTheDocument();
+    expect(container.querySelector(".status-dot.tone-warn")).not.toBeNull();
   });
 
-  it("says Failed with a cross for a failed last run", () => {
+  it("shows a danger dot with Failed for a failed last run", () => {
     const { container } = row(baseThread({ last_run_state: "failed" }));
-    expect(screen.getByText("Failed")).toBeVisible();
-    expect(container.querySelector(".tone-danger")).not.toBeNull();
+    expect(screen.getByText("Failed")).toBeInTheDocument();
+    expect(container.querySelector(".status-dot.tone-danger")).not.toBeNull();
+    expect(container.querySelector(".row-glyph")).toBeNull();
   });
 
-  it("says Interrupted with no glyph", () => {
-    const { container } = row(baseThread({ last_run_state: "interrupted" }));
-    expect(screen.getByText("Interrupted")).toBeVisible();
-    expect(container.querySelector(".row-glyph")?.childElementCount).toBe(0);
-  });
+  it("shows the relative age with no glyph or status dot for interrupted and completed threads", () => {
+    const interrupted = row(baseThread({ last_run_state: "interrupted" }));
+    expect(interrupted.container.querySelector("time.row-age")).not.toBeNull();
+    expect(interrupted.container.querySelector(".status-dot")).toBeNull();
+    expect(interrupted.container.querySelector(".row-glyph")).toBeNull();
+    interrupted.unmount();
 
-  it("says Done for a freshly completed unread thread and an age once read", () => {
-    const view = row(baseThread({ last_run_state: "completed", lifecycle: lifecycle({ unread: true }) }));
-    expect(screen.getByText("Done")).toBeVisible();
-    expect(view.container.querySelector("a")).toHaveAttribute("data-unread", "true");
-    view.unmount();
+    const unread = row(baseThread({ last_run_state: "completed", lifecycle: lifecycle({ unread: true }) }));
+    expect(unread.container.querySelector("a")).toHaveAttribute("data-unread", "true");
+    expect(unread.container.querySelector("time.row-age")).not.toBeNull();
+    expect(unread.container.querySelector(".status-dot")).toBeNull();
+    unread.unmount();
+
     const read = row(baseThread({ last_run_state: "completed", lifecycle: lifecycle({ unread: false }) }));
-    expect(screen.queryByText("Done")).toBeNull();
     expect(read.container.querySelector("time.row-age")).not.toBeNull();
-  });
-
-  it("treats a recently updated completed thread without lifecycle as fresh", () => {
-    row(baseThread({ last_run_state: "completed", lifecycle: undefined, updated_at: new Date().toISOString() }));
-    expect(screen.getByText("Done")).toBeVisible();
+    expect(read.container.querySelector(".status-dot")).toBeNull();
   });
 });
 

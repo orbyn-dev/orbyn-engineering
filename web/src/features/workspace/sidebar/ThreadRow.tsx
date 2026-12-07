@@ -1,11 +1,10 @@
-import { AlarmClock, Check, CircleCheck, CircleDashed, Clock, GitBranch, Pin, PinOff, X } from "lucide-react";
+import { AlarmClock, Check, CircleCheck, Clock, GitBranch, Pin, PinOff, X } from "lucide-react";
 import { memo, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { Project, Thread } from "../../../api/types";
-import { compactAge, elapsed } from "../../../lib/format";
+import { compactAge } from "../../../lib/format";
 import { isUnmanaged, unmanagedReason } from "../../../product/engines/unmanaged";
 import { runStateLabels } from "../../../product/runs/stateLabels";
-import { useNow } from "../../../lib/useNow";
 import { routeHref } from "../../../product/state/route";
 import { engineById, useWorkspace } from "../../../product/state/workspace";
 import { EngineGlyph, ProjectBadge } from "../../../product/ui/badges";
@@ -17,7 +16,6 @@ import { threadRunState } from "./RunState";
 import { useThreadWaiting } from "../../../product/state/waitingThreads";
 import { warmThread } from "../../../product/state/threadLogs";
 
-const DONE_WINDOW_MS = 5 * 60_000;
 const HOVER_DELAY_MS = 150;
 
 
@@ -30,9 +28,7 @@ const VERB_BADGE: Record<DropVerb, { label: string; icon: ReactNode }> = {
 };
 
 interface RowStatus {
-  /** Leading 14px glyph: spinner, amber dot or red x. Nothing for idle and settled rows. */
-  glyph: ReactNode;
-  /** Trailing text: a short status word, or the relative age. */
+  /** Trailing text: a short status word, dot, or the relative age. */
   text: ReactNode;
   /** Why the person is needed, for lists that show only that: lower case, or null. */
   reason: "approval" | "question" | "limit" | "terminal" | null;
@@ -41,14 +37,17 @@ interface RowStatus {
 
 function useRowStatus(thread: Thread): RowStatus {
   const active = thread.active_run;
-  const now = useNow(active !== null);
   const approvals = useWorkspace((state) => state.approvals.data);
   const terminalWaits = useThreadWaiting(thread.id);
   if (terminalWaits && active?.state !== "awaiting_approval") {
     // An engine console in a terminal of this thread waits for the person (docs/cli-agent-attention.md).
     return {
-      glyph: <span className="status-dot tone-warn" aria-hidden />,
-      text: <span className="row-status tone-warn">Terminal</span>,
+      text: (
+        <>
+          <span className="status-dot tone-warn" title="Terminal" aria-hidden />
+          <span className="sr-only">Terminal</span>
+        </>
+      ),
       reason: "terminal",
       running: false,
     };
@@ -56,20 +55,25 @@ function useRowStatus(thread: Thread): RowStatus {
   if (active) {
     if (active.state === "awaiting_approval") {
       const asking = approvals && !approvals.some((approval) => approval.thread_id === thread.id);
+      const word = asking ? "Question" : "Approval";
       return {
-        glyph: <span className="status-dot tone-warn" aria-hidden />,
-        text: <span className="row-status tone-warn">{asking ? "Question" : "Approval"}</span>,
+        text: (
+          <>
+            <span className="status-dot tone-warn" title={word} aria-hidden />
+            <span className="sr-only">{word}</span>
+          </>
+        ),
         reason: asking ? "question" : "approval",
         running: false,
       };
     }
     const label = active.state === "admitted" ? "Queued" : thread.goal ? "Goal" : "Working";
     return {
-      glyph: <CircleDashed size={14} className="spin" aria-hidden />,
       text: (
-        <span className="row-status">
-          {label} {elapsed(active.started_at, now)}
-        </span>
+        <>
+          <span className="status-dot tone-ink" title={label} aria-hidden />
+          <span className="sr-only">{label}</span>
+        </>
       ),
       reason: null,
       running: true,
@@ -77,31 +81,29 @@ function useRowStatus(thread: Thread): RowStatus {
   }
   if (thread.lifecycle?.limit) {
     return {
-      glyph: <span className="status-dot tone-warn" aria-hidden />,
-      text: <span className="row-status tone-warn">Limited</span>,
+      text: (
+        <>
+          <span className="status-dot tone-warn" title="Limited" aria-hidden />
+          <span className="sr-only">Limited</span>
+        </>
+      ),
       reason: "limit",
       running: false,
     };
   }
-  const state = thread.last_run_state;
-  if (state === "failed") {
+  if (thread.last_run_state === "failed") {
     return {
-      glyph: <X size={14} className="tone-danger" aria-hidden />,
-      text: <span className="row-status tone-danger">Failed</span>,
+      text: (
+        <>
+          <span className="status-dot tone-danger" title="Failed" aria-hidden />
+          <span className="sr-only">Failed</span>
+        </>
+      ),
       reason: null,
       running: false,
     };
   }
-  if (state === "interrupted") {
-    return { glyph: null, text: <span className="row-status">Interrupted</span>, reason: null, running: false };
-  }
-  const fresh =
-    thread.lifecycle?.unread ?? Date.now() - new Date(thread.updated_at).getTime() < DONE_WINDOW_MS;
-  if (state === "completed" && fresh) {
-    return { glyph: null, text: <span className="row-status">Done</span>, reason: null, running: false };
-  }
   return {
-    glyph: null,
     text: (
       <time className="row-age" dateTime={thread.updated_at}>
         {compactAge(thread.updated_at)}
@@ -494,7 +496,6 @@ export const ThreadRow = memo(function ThreadRow({
           actions.onMenu(event, thread);
         }}
       >
-        <span className="row-glyph">{status.glyph}</span>
         {title}
         {wokeMark}
         {pinMark}

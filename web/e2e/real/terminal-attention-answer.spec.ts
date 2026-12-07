@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { send, settled, startProject, type Service } from "./service";
+import { send, settled, startProject, toggleTerminal, type Service } from "./service";
 
 /**
  * Answering a CLI agent's question from the thread's own attention item (docs/cli-agent-attention.md, "Answer"), against a real
@@ -34,10 +34,9 @@ async function waitingConsole(service: Service, page: Page, threadId: string, li
   await expect(page.getByRole("textbox", { name: `Message ${title}`, exact: true })).toBeVisible({ timeout: 30_000 });
   await send(page, "hello", { id: threadId, title });
   await settled(service, threadId);
-  // The title bar's Terminal button is a toggle, so open the drawer only when it is closed.
-  const toggle = page.getByRole("button", { name: "Terminal", exact: true });
-  await expect(toggle).toBeVisible({ timeout: 30_000 });
-  if ((await toggle.getAttribute("aria-pressed")) !== "true") await toggle.click();
+  // The Thread menu's Terminal item is a toggle, so open the drawer only when it is closed.
+  await expect(page.getByRole("button", { name: "Thread menu", exact: true })).toBeVisible({ timeout: 30_000 });
+  if (!(await page.getByRole("region", { name: "Terminal" }).isVisible())) await toggleTerminal(page);
   await page.getByRole("button", { name: "Open engine console", exact: true }).click();
   const drawer = page.locator(".terminal-drawer-body");
   await expect(page.getByRole("tab", { name: "Claude console" })).toHaveAttribute("aria-selected", "true");

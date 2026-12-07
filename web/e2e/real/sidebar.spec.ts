@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { type Service, libraryReady, openPanelTab, startService } from "./service";
+import { type Service, libraryReady, openPanelTab, startService, toggleTerminal } from "./service";
 
 
 interface Thread {
@@ -266,7 +266,7 @@ test("the terminal drawer opens tabs, and files and diff sources read the checko
   await page.setViewportSize({ width: 1500, height: 900 });
   const id = ids.Bravo ?? "";
   await page.goto(`${service.page}#/threads/${id}`);
-  await page.getByRole("button", { name: "Terminal" }).first().click();
+  await toggleTerminal(page);
   const drawer = page.getByRole("region", { name: "Terminal" });
   await expect(drawer.getByText("Connected")).toBeVisible({ timeout: 10_000 });
   await drawer.getByRole("button", { name: "New terminal" }).click();

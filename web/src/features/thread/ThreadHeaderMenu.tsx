@@ -1,4 +1,4 @@
-import { Archive, ArchiveRestore, CircleCheck, Clock, Copy, Download, Ellipsis, Pencil, Trash2 } from "lucide-react";
+import { Archive, ArchiveRestore, Brain, CircleCheck, Clock, Copy, Download, Ellipsis, Info, Pencil, SquareTerminal, Trash2 } from "lucide-react";
 import { useRef, useState } from "react";
 import { api } from "./api";
 import { useAsync } from "../../lib/useAsync";
@@ -27,8 +27,18 @@ export function familyOf(thread: Thread, threads: Readonly<Record<string, Thread
 
 const MENU_WIDTH = 220;
 
-/** The thread's own menu at the right of its header: Settle and Snooze first, then Rename, Copy folder path, Export transcript, Archive (or Unarchive) and Delete thread. */
-export function ThreadHeaderMenu({ thread }: { thread: Thread }) {
+/** The thread's own menu at the right of its header: Details, Terminal, Memory (when provided), then Settle and Snooze, Rename, Copy folder path, Export transcript, Archive (or Unarchive) and Delete thread. */
+export function ThreadHeaderMenu({
+  thread,
+  onToggleDetails,
+  onToggleTerminal,
+  onOpenMemory,
+}: {
+  thread: Thread;
+  onToggleDetails?(): void;
+  onToggleTerminal?(): void;
+  onOpenMemory?(): void;
+}) {
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const [renaming, setRenaming] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -46,10 +56,16 @@ export function ThreadHeaderMenu({ thread }: { thread: Thread }) {
     const settled = Boolean(thread.lifecycle?.settled_at);
     const snoozed = Boolean(thread.lifecycle?.snoozed_until);
     const icon = (Glyph: typeof Pencil) => <Glyph size={14} aria-hidden />;
+    const leading: MenuItem[] = [
+      ...(onToggleDetails ? [{ label: "Details", icon: icon(Info), onSelect: onToggleDetails }] : []),
+      ...(onToggleTerminal ? [{ label: "Terminal", icon: icon(SquareTerminal), onSelect: onToggleTerminal }] : []),
+      ...(onOpenMemory ? [{ label: "Memory", icon: icon(Brain), onSelect: onOpenMemory }] : []),
+    ];
     return [
+      ...leading,
       settled
-        ? { label: "Un-settle", icon: icon(CircleCheck), onSelect: () => void unsettleThreads([thread]) }
-        : { label: "Settle", icon: icon(CircleCheck), onSelect: () => void settleThreads([thread]) },
+        ? { label: "Un-settle", icon: icon(CircleCheck), separatorBefore: leading.length > 0, onSelect: () => void unsettleThreads([thread]) }
+        : { label: "Settle", icon: icon(CircleCheck), separatorBefore: leading.length > 0, onSelect: () => void settleThreads([thread]) },
       snoozed
         ? { label: "Wake", icon: icon(Clock), onSelect: () => void wakeThreads([thread]) }
         : { label: "Snooze…", icon: icon(Clock), children: snoozeChildren([thread], presets) },
@@ -80,6 +96,7 @@ export function ThreadHeaderMenu({ thread }: { thread: Thread }) {
     <div ref={button} className="menu-anchor">
       <IconButton
         label="Thread menu"
+        data-details-toggle
         aria-haspopup="menu"
         aria-expanded={menu !== null}
         pressed={menu !== null}
@@ -102,10 +119,7 @@ export function ThreadHeaderMenu({ thread }: { thread: Thread }) {
           onClose={() => setDeleting(false)}
           onConfirm={() => deleteThreadNow(thread)}
         >
-          <p>
-            Its messages and checkpoints are deleted, and so are its side chats and any threads that branch from it. Code changes in its
-            worktree stay.
-          </p>
+          <p>Its messages, checkpoints, side chats, and child threads are deleted. Worktree changes stay.</p>
         </ConfirmDialog>
       ) : null}
     </div>

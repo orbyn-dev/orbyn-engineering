@@ -225,7 +225,12 @@ describe("FolderHeader", () => {
     expect(onMenu).toHaveBeenCalledTimes(1);
   });
 
-  it("shows the fold count and how many threads wait on the person", () => {
+  it("shows the count whether expanded or collapsed and how many threads wait on the person", () => {
+    const open = folder({}, { collapsed: false, count: 5, needs: 2 });
+    expect(screen.getByRole("button", { name: /Alpha/ })).toHaveAttribute("aria-expanded", "true");
+    expect(open.view.container.querySelector(".group-count")).toHaveTextContent("5");
+    open.view.unmount();
+
     const { view } = folder({}, { collapsed: true, count: 5, needs: 2 });
     const toggle = screen.getByRole("button", { name: /Alpha/ });
     expect(toggle).toHaveAttribute("aria-expanded", "false");

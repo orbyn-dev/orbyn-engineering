@@ -187,7 +187,7 @@ export function FolderHeader({
             <span className="sr-only">{needs} waiting on you</span>
           </span>
         ) : null}
-        {collapsed && count > 0 ? <span className="group-count">{count}</span> : null}
+        {count > 0 ? <span className="group-count">{count}</span> : null}
       </button>
       <a
         className="icon-btn folder-new"

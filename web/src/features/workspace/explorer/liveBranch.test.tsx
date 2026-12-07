@@ -116,7 +116,8 @@ it("vcs-branch-live: the branch switcher marks the branch an outside checkout mo
       ? new Response(JSON.stringify([{ name: "main", current: current === "main", remote: false }, { name: "feature/outside", current: current === "feature/outside", remote: false }]), { status: 200, headers: { "Content-Type": "application/json" } })
       : base(input, init)));
   await drawn();
-  await user.click(screen.getByRole("button", { name: "Details" }));
+  await user.click(screen.getByRole("button", { name: "Thread menu" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Details" }));
   await user.click(await screen.findByRole("button", { name: /^Branch main/ }));
   const dialog = within(await screen.findByRole("dialog", { name: "Switch branch" }));
   await waitFor(() => expect(dialog.getByRole("button", { name: /^Current\s*main|main\s*Current/ })).toBeDisabled());

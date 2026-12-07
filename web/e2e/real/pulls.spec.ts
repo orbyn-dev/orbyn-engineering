@@ -2,7 +2,7 @@ import { expect, test, type Locator, type Page, type Response } from "@playwrigh
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { startProject, threadIdOf, type PullFixture, type Service } from "./service";
+import { openDetails, startProject, threadIdOf, type PullFixture, type Service } from "./service";
 
 /** The pull request surface through the real service and a stand-in `gh` that keeps state. */
 
@@ -548,7 +548,7 @@ test("a thread links, watches and unlinks, and a missing number keeps its input 
   await popover.getByRole("button", { name: "Unlink #1" }).click();
   await expect(page.locator(".pr-chip")).toHaveCount(0);
   // With none linked the details card still offers to link one.
-  await page.getByRole("button", { name: "Details" }).click();
+  await openDetails(page);
   await page.getByRole("button", { name: "Link by number" }).click();
   const link = page.getByRole("dialog", { name: "Link by number" });
   const input = link.getByRole("textbox", { name: "Pull request number" });
@@ -579,7 +579,7 @@ test("a pending link keeps its input through a thread refresh and shows the serv
   const thread = await service.api<{ id: string }>("POST", "/api/threads", { project_id: projectId, engine: "codex", title: "Pending link" });
   await page.goto(`${service.page}#/threads/${thread.id}`);
   await expect(page.getByRole("heading", { name: "Pending link", exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Details", exact: true }).click();
+  await openDetails(page);
   await page.getByRole("button", { name: "Link by number" }).click();
   const link = page.getByRole("dialog", { name: "Link by number" });
   const input = link.getByRole("textbox", { name: "Pull request number" });

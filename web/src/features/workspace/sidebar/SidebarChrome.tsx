@@ -94,7 +94,7 @@ const navRows: { label: string; icon: ReactNode; route: Route; current(route: Ro
     current: (route) => route.name === "usage",
   },
   {
-    label: "Scheduled tasks",
+    label: "Scheduled",
     icon: <Clock size={15} aria-hidden />,
     route: { name: "tasks" },
     current: (route) => route.name === "tasks" || (route.name === "settings" && route.section === "tasks"),

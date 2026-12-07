@@ -49,7 +49,8 @@ test("a dropped stream shows reconnecting and loses nothing", async ({ page }) =
 
 test("the terminal connects and sizes itself without WebGL", async ({ page }) => {
   await page.goto("/#/threads/t-done");
-  await page.getByRole("button", { name: "Terminal" }).click();
+  await page.getByRole("button", { name: "Thread menu", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Terminal", exact: true }).click();
   await expect(page.locator(".terminal-panel .pill")).toHaveText("Connected");
   await expect(page.locator(".xterm-rows")).toContainText("resized to");
   expect(await page.locator(".xterm canvas").count()).toBe(0);
@@ -60,7 +61,8 @@ test("narrow layout is one surface with a way back", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("link", { name: /Explain how the event log/ }).click();
   await expect(page.getByRole("navigation", { name: "Workspace" })).toBeHidden();
-  await page.getByRole("button", { name: "Details" }).click();
+  await page.getByRole("button", { name: "Thread menu", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Details", exact: true }).click();
   await page.getByRole("button", { name: /^Changes/ }).click();
   await expect(page.getByRole("tablist", { name: "Panel tabs" })).toBeVisible();
   await page.getByRole("button", { name: "Back to thread" }).click();

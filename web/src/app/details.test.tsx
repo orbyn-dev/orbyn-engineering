@@ -31,49 +31,52 @@ beforeEach(() => {
 const wait = { timeout: 8000 };
 /** The failure `client.ts` throws when the service cannot answer a read: the service’s code, status and sentence. */
 const readFailed = () => new ApiFailure("internal", "Orbyn hit an internal error. Check the service log.", 500);
-const details = () => screen.findByRole("button", { name: "Details" }, wait);
+const threadMenu = () => screen.findByRole("button", { name: "Thread menu" }, wait);
+const openDetails = async (user: ReturnType<typeof userEvent.setup>) => {
+  const button = await threadMenu();
+  await user.click(button);
+  await user.click(await screen.findByRole("menuitem", { name: "Details" }));
+  return button;
+};
 const popover = () => screen.queryByRole("dialog", { name: "Thread details" });
 const card = () => screen.queryByRole("dialog", { name: "Thread details" });
 const panel = () => screen.queryByRole("complementary", { name: "Thread context" });
 
-describe("the Details button and the Details popover", () => {
-  it("is a button with icon and label, left of Terminal and Show side panel, pressed while the popover shows", async () => {
+describe("the Thread menu Details item and the Details popover", () => {
+  it("opens from Thread menu after Show side panel, leaving Details, Terminal and Memory out of the topbar", async () => {
     setViewportWidth(1400);
     const user = userEvent.setup();
     render(<App />);
-    const button = await details();
-    const terminal = screen.getByRole("button", { name: "Terminal" });
+    const button = await threadMenu();
     const side = screen.getByRole("button", { name: "Show side panel" });
-    expect(button).toHaveTextContent("Details");
-    expect(button.querySelector("svg")).not.toBeNull();
-    expect(button.compareDocumentPosition(terminal) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(terminal.compareDocumentPosition(side) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(button).toHaveAttribute("aria-pressed", "false");
+    expect(screen.queryByRole("button", { name: "Details" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Terminal" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Memory" })).toBeNull();
+    expect(side.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(button).toHaveAttribute("data-details-toggle");
     await user.click(button);
-    expect(button).toHaveAttribute("aria-pressed", "true");
+    await user.click(await screen.findByRole("menuitem", { name: "Details" }));
     expect(card()).toBeInTheDocument();
   });
 
-  it("opens as a popover under the button while the panel is closed, and Escape closes it and returns focus", async () => {
+  it("opens as a popover under Thread menu while the panel is closed, and Escape closes it and returns focus", async () => {
     setViewportWidth(1400);
     const user = userEvent.setup();
     const { container } = render(<App />);
-    const button = await details();
-    await user.click(button);
+    const button = await openDetails(user);
     expect(container.querySelector(".details-popover")).toContainElement(card());
     expect(popover()).toContainElement(card());
     expect(panel()).toBeNull();
     await user.keyboard("{Escape}");
     await waitFor(() => expect(card()).toBeNull());
     expect(button).toHaveFocus();
-    expect(button).toHaveAttribute("aria-pressed", "false");
   });
 
   it("reads Not reported on the Limits row for a Claude thread, which has no window of its own", async () => {
     setViewportWidth(1400);
     const user = userEvent.setup();
     render(<App />);
-    await user.click(await details());
+    await openDetails(user);
     const label = within(card()!).getByText("Limits");
     expect(label.closest(".drow")).toHaveTextContent("Not reported");
   });
@@ -82,13 +85,13 @@ describe("the Details button and the Details popover", () => {
     setViewportWidth(1400);
     const user = userEvent.setup();
     render(<App />);
-    await user.click(await details());
+    await openDetails(user);
     expect(card()).toBeInTheDocument();
     await user.click(screen.getByRole("heading", { level: 1 }));
     await waitFor(() => expect(card()).toBeNull());
   });
 
-  it("stays a popover under the button while the side panel is open: the panel holds no card and Details is not a tab", async () => {
+  it("stays a popover under the menu trigger while the side panel is open: the panel holds no card and Details is not a tab", async () => {
     setViewportWidth(1400);
     const user = userEvent.setup();
     const { container } = render(<App />);
@@ -96,14 +99,11 @@ describe("the Details button and the Details popover", () => {
     expect(panel()).not.toBeNull();
     expect(within(panel()!).queryByRole("group", { name: "Thread details" })).toBeNull();
     expect(screen.queryByRole("tab", { name: "Details" })).toBeNull();
-    const button = screen.getByRole("button", { name: "Details" });
-    expect(button).toHaveAttribute("aria-pressed", "false");
-    await user.click(button);
+    await openDetails(user);
     expect(container.querySelector(".details-popover")).toContainElement(card());
     expect(panel()).not.toContainElement(card());
-    expect(button).toHaveAttribute("aria-pressed", "true");
-    // The same button closes it.
-    await user.click(button);
+    // Choosing Details from Thread menu again closes it.
+    await openDetails(user);
     await waitFor(() => expect(popover()).toBeNull());
   });
 
@@ -113,7 +113,7 @@ describe("the Details button and the Details popover", () => {
     render(<App />);
     await user.click(await screen.findByRole("button", { name: "Show side panel" }, wait));
     expect(panel()).toHaveAttribute("data-mode", "overlay");
-    await user.click(screen.getByRole("button", { name: "Details" }));
+    await openDetails(user);
     expect(popover()).toBeInTheDocument();
     expect(panel()).not.toContainElement(card());
   });
@@ -124,8 +124,7 @@ describe("the Details button and the Details popover", () => {
     const user = userEvent.setup();
     const { container } = render(<App />);
     expect(container.querySelector(".thread-main > .details")).toBeNull();
-    expect(await details()).toHaveAttribute("aria-pressed", "false");
-    await user.click(await details());
+    await openDetails(user);
     expect(popover()).toBeInTheDocument();
   });
 
@@ -133,7 +132,7 @@ describe("the Details button and the Details popover", () => {
     setViewportWidth(500);
     const user = userEvent.setup();
     const { container } = render(<App />);
-    await user.click(await details());
+    await openDetails(user);
     expect(container.querySelector(".details-popover")).toHaveAttribute("data-sheet");
     expect(container.querySelector(".details-grab")).not.toBeNull();
   });
@@ -142,15 +141,15 @@ describe("the Details button and the Details popover", () => {
     setViewportWidth(1400);
     const user = userEvent.setup();
     render(<App />);
-    await user.click(await details());
+    await openDetails(user);
     expect(within(card()!).getByText("Details")).toBeInTheDocument();
     expect(within(card()!).queryByRole("button", { name: /Collapse card|Expand card/ })).toBeNull();
   });
 
-  it("opens only from the Details button: the side panel shortcut leaves the popover alone and toggles the panel", async () => {
+  it("opens only from the Details menu item: the side panel shortcut leaves the popover alone and toggles the panel", async () => {
     setViewportWidth(1400);
     render(<App />);
-    await details();
+    await threadMenu();
     act(() => void runShellCommand("threadPanel.toggle", parseRoute(window.location.hash)));
     expect(popover()).toBeNull();
     await waitFor(() => expect(panel()).not.toBeNull());
@@ -160,7 +159,7 @@ describe("the Details button and the Details popover", () => {
     setViewportWidth(500);
     const user = userEvent.setup();
     const { container } = render(<App />);
-    await user.click(await details());
+    await openDetails(user);
     const grab = container.querySelector(".details-grab")!;
     fireEvent.pointerDown(grab, { clientY: 100, pointerId: 1 });
     fireEvent.pointerUp(grab, { clientY: 130, pointerId: 1 });
@@ -168,7 +167,7 @@ describe("the Details button and the Details popover", () => {
     fireEvent.pointerDown(grab, { clientY: 100, pointerId: 1 });
     fireEvent.pointerUp(grab, { clientY: 200, pointerId: 1 });
     await waitFor(() => expect(popover()).toBeNull());
-    await user.click(await details());
+    await openDetails(user);
     const head = within(card()!).getByText("Details");
     fireEvent.pointerDown(head, { clientY: 100, pointerId: 1 });
     fireEvent.pointerUp(head, { clientY: 180, pointerId: 1 });
@@ -181,7 +180,7 @@ describe("the Details button and the Details popover", () => {
     const diff = vi.spyOn(api, "diff").mockRejectedValue(readFailed());
     const servers = vi.spyOn(threadApi, "listThreadServers").mockRejectedValue(readFailed());
     render(<App />);
-    await user.click(await details());
+    await openDetails(user);
     const alert = await within(card()!).findByRole("alert", {}, wait);
     expect(alert).toHaveTextContent("Couldn’t read the details.");
     expect(within(alert).getByRole("button", { name: "Try again" })).toBeEnabled();
@@ -207,7 +206,7 @@ describe("the Details button and the Details popover", () => {
     const user = userEvent.setup();
     const diff = vi.spyOn(api, "diff").mockResolvedValue([{ path: "a.ts", additions: 4, deletions: 3 }] as never);
     render(<App />);
-    await user.click(await details());
+    await openDetails(user);
     expect(await within(card()!).findByText("· 1 file", { exact: false }, wait)).toBeInTheDocument();
     diff.mockRejectedValue(readFailed());
     const before = diff.mock.calls.length;
@@ -227,7 +226,7 @@ describe("the Details button and the Details popover", () => {
     setViewportWidth(500);
     const user = userEvent.setup();
     render(<App />);
-    await user.click(await details());
+    await openDetails(user);
     expect(popover()).toBeInTheDocument();
     act(() => useUi.getState().setPanelOpen(true));
     await waitFor(() => expect(popover()).toBeNull());
@@ -237,7 +236,7 @@ describe("the Details button and the Details popover", () => {
     setViewportWidth(1400);
     const user = userEvent.setup();
     render(<App />);
-    await user.click(await details());
+    await openDetails(user);
     for (let step = 0; step < 6; step += 1) {
       (document.activeElement as HTMLElement | null)?.blur();
       act(() => void runShellCommand("workspace.focusNext", parseRoute(window.location.hash)));
@@ -255,7 +254,7 @@ describe("the Details button and the Details popover", () => {
     vi.spyOn(pullsApi, "linked").mockResolvedValue([]);
     vi.spyOn(pullsApi, "watches").mockResolvedValue([]);
     render(<App />);
-    await user.click(await details());
+    await openDetails(user);
     expect(await within(card()!).findByText("No changes", {}, wait)).toBeInTheDocument();
     expect(within(card()!).getByText("None running")).toBeInTheDocument();
     expect(within(card()!).getByText("None in this project")).toBeInTheDocument();
@@ -271,7 +270,7 @@ describe("the Details button and the Details popover", () => {
     const user = userEvent.setup();
     vi.spyOn(threadApi, "listThreadScripts").mockResolvedValue({ scripts: [{ name: "dev", command: "vite --port 5173" }, { name: "lint", command: "eslint ." }] } as never);
     render(<App />);
-    await user.click(await details());
+    await openDetails(user);
     const row = await within(card()!).findByRole("button", { name: /Scripts/ }, wait);
     expect(row).toHaveAttribute("aria-expanded", "false");
     row.focus();
@@ -286,7 +285,7 @@ describe("the Details button and the Details popover", () => {
     setViewportWidth(1400);
     const user = userEvent.setup();
     render(<App />);
-    await user.click(await details());
+    await openDetails(user);
     await user.pointer({ keys: "[MouseRight]", target: within(card()!).getByText("Details") });
     const usage = await screen.findByRole("menuitemcheckbox", { name: "Usage" });
     expect(usage).toHaveAttribute("aria-checked", "false");
@@ -301,12 +300,14 @@ describe("the Details button and the Details popover", () => {
     setViewportWidth(1400);
     const user = userEvent.setup();
     render(<App />);
-    await user.click(await details());
+    await openDetails(user);
     expect(within(card()!).queryByText("This computer")).toBeNull();
     expect(within(card()!).queryByRole("button", { name: /Copy folder path/ })).toBeNull();
-    await user.click(await screen.findByRole("button", { name: "Thread menu" }));
+    await user.click(await threadMenu());
     const menu = await screen.findByRole("menu", { name: "Thread menu" });
-    expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Settle", "Snooze…", "Rename", "Copy folder path", "Export transcript", "Archive", "Delete thread"]);
+    expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
+      "Details", "Terminal", "Memory", "Settle", "Snooze…", "Rename", "Copy folder path", "Export transcript", "Archive", "Delete thread",
+    ]);
     await user.click(within(menu).getByRole("menuitem", { name: "Delete thread" }));
     expect(await screen.findByRole("dialog", { name: /Delete “/ })).toBeInTheDocument();
   });
@@ -334,7 +335,7 @@ describe("the Details button and the Details popover", () => {
       ],
     } as never);
     render(<App />);
-    await user.click(await details());
+    await openDetails(user);
     expect(await within(card()!).findByText("4 scripts", {}, wait)).toBeInTheDocument();
     expect(within(card()!).getByText("dev · typecheck · lint · build")).toBeInTheDocument();
     expect(await within(card()!).findByText("· 2 files", { exact: false }, wait)).toBeInTheDocument();
@@ -354,7 +355,7 @@ describe("the Details button and the Details popover", () => {
     useUi.setState({ panelOpen: false });
     const user = userEvent.setup();
     render(<App />);
-    await user.click(await details());
+    await openDetails(user);
     const changes = await within(card()!).findByRole("button", { name: /^Changes/ }, wait);
     const rows = [...card()!.querySelectorAll<HTMLElement>("button.dmain")];
     expect(rows.length).toBeGreaterThan(0);
@@ -448,7 +449,7 @@ describe("the Details button and the Details popover", () => {
       const header = document.querySelector<HTMLElement>(".topbar")!;
       expect(within(header).getByText("fix/login")).toBeInTheDocument();
       expect(within(header).queryByText(/Prefers ACP v2|falls back to v1|ACP v2|ACP v1|\bProtocol\b/i)).toBeNull();
-      await user.click(await details());
+      await openDetails(user);
       const dialog = card()!;
       expect(within(dialog).getByText("Details")).toBeInTheDocument();
       expect(within(dialog).getByText("Branch")).toBeInTheDocument();
@@ -535,7 +536,7 @@ describe("the Details button and the Details popover", () => {
       expect(context).toHaveTextContent("Orbyn cannot ask before Kiro acts.");
       expect(screen.queryByRole("button", { name: /^Permissions:/ })).toBeNull();
 
-      await user.click(await details());
+      await openDetails(user);
       const dialog = card()!;
       const engineRow = within(dialog).getByText("Engine").closest(".drow") as HTMLElement;
       expect(engineRow).toHaveTextContent("Kiro");

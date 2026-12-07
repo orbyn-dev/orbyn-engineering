@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, queryProjectScopes } from "../api";
-import type { Project, ServerSettings, Thread } from "../../../api/types";
+import type { Project, ServerSettings } from "../../../api/types";
 import type { ProjectGroupingMode } from "../../../generated/ProjectGroupingMode";
 import type { ProjectScopeCatalog } from "../../../generated/ProjectScopeCatalog";
 import { readKept, writeKept } from "../../../lib/keptData";
@@ -23,9 +23,6 @@ export function useJumpHeld() {
   }, []);
   return held;
 }
-
-export const searchFields = (thread: Thread, project: string) =>
-  `${thread.title} ${project} ${thread.worktree?.branch ?? ""}`.toLowerCase();
 
 const SETTINGS_KEY = "sidebar:settings";
 const CATALOG_KEY = "sidebar:grouping-catalog";

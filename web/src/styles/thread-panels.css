@@ -1,20 +1,4 @@
-/* The Details button: icon and label, pressed while the card shows. */
-.layout-toggles .topbar-details {
-  gap: 6px;
-  height: 28px;
-  min-height: 28px;
-  padding: 0 9px;
-  border: 0;
-  border-radius: var(--radius-md);
-  color: var(--color-textSoft);
-  font-size: 13px;
-  white-space: nowrap;
-}
-.layout-toggles .topbar-details[aria-pressed="true"] {
-  background: var(--color-selected);
-  color: var(--color-text);
-}
-/* The Details popover, under the thread header's Details button; its right edge is set to the button's. */
+/* The Details popover, under the thread header's menu trigger; its right edge is set to the trigger's. */
 .details-popover {
   position: absolute;
   z-index: 12;
@@ -447,17 +431,15 @@
 }
 
 @media (max-width: 599px) {
-  .topbar {
+  .thread-main > .topbar {
     padding: 0 8px;
+    flex-wrap: nowrap;
   }
-  .topbar .crumbs {
-    flex-wrap: wrap;
-    row-gap: 2px;
+  .thread-main > .topbar .crumbs {
+    flex-wrap: nowrap;
   }
-  .topbar .crumbs .page-sub {
-    flex: 1 0 100%;
-    flex-wrap: wrap;
-    gap: 2px 12px;
+  .thread-main > .topbar .crumbs .page-sub {
+    flex-wrap: nowrap;
   }
   .transcript-inner {
     padding: 12px 16px;

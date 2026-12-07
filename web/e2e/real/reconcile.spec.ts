@@ -77,13 +77,16 @@ test("the header toggles the details card, terminal and surfaces", async ({ page
   await page.goto(service.page);
   await row(page, "Header").click();
   const details = page.getByRole("dialog", { name: "Thread details" });
-  // With the side panel closed the card opens as a popover under the Details button.
+  // With the side panel closed the card opens as a popover under the Thread menu button.
   await expect(details).toBeHidden();
-  await page.getByRole("button", { name: "Details" }).click();
+  await page.getByRole("button", { name: "Thread menu", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Details", exact: true }).click();
   await expect(details).toBeVisible();
-  await page.getByRole("button", { name: "Details" }).click();
+  await page.getByRole("button", { name: "Thread menu", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Details", exact: true }).click();
   await expect(details).toBeHidden();
-  await page.getByRole("button", { name: "Details" }).click();
+  await page.getByRole("button", { name: "Thread menu", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Details", exact: true }).click();
   await expect(details).toBeVisible();
 });
 

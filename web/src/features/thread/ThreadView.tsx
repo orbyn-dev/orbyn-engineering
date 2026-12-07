@@ -4,8 +4,6 @@ import {
   CircleCheck,
   Loader2,
   PanelRight,
-  SquareTerminal,
-  Info,
   ShieldAlert,
   Target,
 } from "lucide-react";
@@ -23,13 +21,13 @@ import { panelOverlays, useLayoutWidth } from "../../lib/useLayout";
 import { useEscapeClose } from "../../ui/useEscapeClose";
 import { useSidebarDrawer } from "../../product/shell/sidebarDrawer";
 import { markReachable, markUnreachable, useConnectionKind } from "../../product/state/connection";
-import { routeHref } from "../../product/state/route";
+import { navigate, routeHref } from "../../product/state/route";
 import { useThreadLogs, useThreadStream } from "../../product/state/threadLogs";
 import { BranchShortcut, GitActions } from "./GitControl";
 import { LedgerPin } from "./LedgerPin";
 import { useUi } from "../../product/state/ui";
 import { engineById, useWorkspace } from "../../product/state/workspace";
-import { Button, IconButton, LinkButton } from "../../ui/controls";
+import { IconButton, LinkButton } from "../../ui/controls";
 import { Empty, ErrorState, Loading, NarrowBack } from "../../product/ui/states";
 import { StarterPrompts } from "../../product/ui/StarterPrompts";
 import { openAttentionTerminal, PanelHost, TaskGateBar, TerminalAttention, TerminalBar, TerminalDrawerBody } from "../panels";
@@ -40,7 +38,6 @@ import { ThreadHeaderMenu } from "./ThreadHeaderMenu";
 import { ArchivedBanner, CompactingStep, useThreadChip } from "./ThreadStates";
 import { FamilyChip, FamilyLine, FamilyPanel } from "../family";
 import { IssueChip } from "../issues";
-import { ThreadMemoryButton } from "../memory";
 import { ReposChip } from "../repos";
 import { PullChip } from "./PullChip";
 import { composerSettled, useComposerDock } from "./heroTransition";
@@ -64,7 +61,7 @@ import { CrewSummaryCard } from "../crew";
 export function TopBar({
   thread,
   project,
-  detailsShown,
+  detailsShown: _detailsShown,
   panelShown,
   onToggleDetails,
   onTogglePanel,
@@ -77,7 +74,6 @@ export function TopBar({
   onTogglePanel(): void;
 }) {
   const layout = useLayoutWidth();
-  const terminalOpen = useUi((state) => state.terminalOpen);
   const togglePanel = useUi((state) => state.togglePanel);
   const projectBranch = useWorkspace(
     (state) => state.managed.data?.targets.find((t) => t.project_id === thread.project_id)?.branch ?? null,
@@ -99,7 +95,7 @@ export function TopBar({
         </h1>
         <span className="page-sub">
           {branch ? (
-            <span className="page-sub-item">
+            <span className="page-sub-item topbar-branch">
               <GitBranch size={13} aria-hidden />
               {branch}
             </span>
@@ -115,23 +111,22 @@ export function TopBar({
           <FamilyLine thread={thread} />
           {connection ? <ConnectionStatus /> : chip ?? (thread.active_run && state ? <span className="page-sub-item">{runStateLabels[state]}</span> : null)}
         </span>
-        {narrow ? <><ReposChip thread={thread} /><IssueChip thread={thread} /><PullChip thread={thread} /><FamilyChip thread={thread} />{thread.project_id ? <ThreadMemoryButton projectId={thread.project_id} projectName={project?.name ?? null} /> : null}</> : null}
+        {narrow ? <><ReposChip thread={thread} /><IssueChip thread={thread} /><PullChip thread={thread} /><FamilyChip thread={thread} /></> : null}
       </div>
       <GitActions thread={thread} />
       {branch ? <BranchShortcut thread={thread} /> : null}
       <div className="layout-toggles" role="group" aria-label="Layout">
-        {narrow ? null : <><ReposChip thread={thread} /><IssueChip thread={thread} /><PullChip thread={thread} /><FamilyChip thread={thread} />{thread.project_id ? <ThreadMemoryButton projectId={thread.project_id} projectName={project?.name ?? null} /> : null}</>}
-        <Button small tone="quiet" className="topbar-details" data-details-toggle aria-pressed={detailsShown} aria-haspopup="dialog" icon={<Info size={16} aria-hidden />} onClick={onToggleDetails}>
-          Details
-        </Button>
-        <IconButton label="Terminal" pressed={terminalOpen} onClick={() => togglePanel("terminal")}>
-          <SquareTerminal size={16} aria-hidden />
-        </IconButton>
+        {narrow ? null : <><ReposChip thread={thread} /><IssueChip thread={thread} /><PullChip thread={thread} /><FamilyChip thread={thread} /></>}
         {/* A plain button on the phone: the sheet replaces the whole thread, header included, so it is never shown pressed. */}
         <IconButton label="Show side panel" data-panel-toggle pressed={narrow ? undefined : panelShown} onClick={onTogglePanel}>
           <PanelRight size={16} aria-hidden />
         </IconButton>
-        <ThreadHeaderMenu thread={thread} />
+        <ThreadHeaderMenu
+          thread={thread}
+          onToggleDetails={onToggleDetails}
+          onToggleTerminal={() => togglePanel("terminal")}
+          onOpenMemory={() => navigate({ name: "memory" })}
+        />
       </div>
     </header>
   );

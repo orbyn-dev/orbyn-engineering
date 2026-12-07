@@ -109,6 +109,13 @@ const sampleScripts: ProjectScript[] = [
 ];
 
 const hasChevron = (element: Element | null) => Boolean(element?.querySelector("svg:last-child:not(:first-child)"));
+const threadMenu = () => screen.findByRole("button", { name: "Thread menu" }, wait);
+const openDetails = async (user: ReturnType<typeof userEvent.setup>) => {
+  const button = await threadMenu();
+  await user.click(button);
+  await user.click(await screen.findByRole("menuitem", { name: "Details" }));
+  return button;
+};
 
 let mock: MockApi;
 
@@ -139,10 +146,7 @@ it("details-popover: opens from the header Details button with the default rows 
   vi.spyOn(threadApi, "listThreadScripts").mockResolvedValue({ path: "orbyn.toml", file: null, problem: null, scripts: sampleScripts });
 
   const { container } = render(<App />);
-  const button = await screen.findByRole("button", { name: "Details" }, wait);
-  expect(button).toHaveAttribute("aria-pressed", "false");
-  await user.click(button);
-  expect(button).toHaveAttribute("aria-pressed", "true");
+  const button = await openDetails(user);
 
   const card = await screen.findByRole("dialog", { name: "Thread details" });
   expect(container.querySelector(".details-popover")).toContainElement(card);
@@ -178,9 +182,8 @@ it("details-popover: opens from the header Details button with the default rows 
   await user.keyboard("{Escape}");
   await waitFor(() => expect(screen.queryByRole("dialog", { name: "Thread details" })).toBeNull());
   expect(button).toHaveFocus();
-  expect(button).toHaveAttribute("aria-pressed", "false");
 
-  await user.click(button);
+  await openDetails(user);
   const reopened = await screen.findByRole("dialog", { name: "Thread details" });
   await user.click(within(reopened).getByRole("button", { name: /^Changes/ }));
   await waitFor(() => expect(screen.queryByRole("dialog", { name: "Thread details" })).toBeNull());
@@ -193,11 +196,9 @@ it("thread-details-reading: in the Reading layout Details opens the card as a po
   setViewportWidth(1400);
   const user = userEvent.setup();
   const { container } = render(<App />);
-  const button = await screen.findByRole("button", { name: "Details" }, wait);
-  expect(button).toHaveAttribute("aria-pressed", "false");
+  await threadMenu();
   expect(screen.getByRole("button", { name: "Git" })).toBeVisible();
-  await user.click(button);
-  expect(button).toHaveAttribute("aria-pressed", "true");
+  await openDetails(user);
   const card = await screen.findByRole("dialog", { name: "Thread details" });
   // The card is a popover under the button, not a tab of the side panel.
   expect(container.querySelector(".details-popover")).toContainElement(card);
@@ -222,10 +223,11 @@ it("details-popover-loading: keeps labels while loading, waits 400 ms before sho
 
   const slowView = render(<App />);
   try {
-    const button = await screen.findByRole("button", { name: "Details" }, wait);
+    const button = await threadMenu();
     await waitFor(() => expect(useExplorer.getState().worktrees["p-app"]?.data).toBeTruthy(), wait);
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     fireEvent.click(button);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Details" }));
     const card = screen.getByRole("dialog", { name: "Thread details" });
 
     // Before 400 ms: labels stay, filled rows render at once, and loading rows show no skeleton bar.
@@ -273,10 +275,11 @@ it("details-popover-loading: keeps labels while loading, waits 400 ms before sho
   vi.spyOn(threadApi, "listThreadServers").mockResolvedValue([]);
   const fastView = render(<App />);
   try {
-    const button = await screen.findByRole("button", { name: "Details" }, wait);
+    const button = await threadMenu();
     await waitFor(() => expect(useExplorer.getState().worktrees["p-app"]?.data).toBeTruthy(), wait);
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     fireEvent.click(button);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Details" }));
     const card = screen.getByRole("dialog", { name: "Thread details" });
     await act(() => vi.advanceTimersByTimeAsync(500));
     expect(card.querySelector(".sk")).toBeNull();
@@ -301,7 +304,7 @@ it("details-popover-empty: shows quiet empty words with no chevron for rows with
   vi.spyOn(api, "threadTools").mockResolvedValue({ ...fixtures.engineTools("claude"), reported: false, groups: [], not_reported: [] });
 
   render(<App />);
-  await user.click(await screen.findByRole("button", { name: "Details" }, wait));
+  await openDetails(user);
   const card = await screen.findByRole("dialog", { name: "Thread details" });
 
   expect(within(card).getByText("Details")).toBeInTheDocument();
@@ -345,7 +348,7 @@ it("details-popover-error: keeps the card title and loaded rows when reads fail,
   vi.spyOn(api, "threadTools").mockResolvedValue(readyTools());
 
   render(<App />);
-  await user.click(await screen.findByRole("button", { name: "Details" }, wait));
+  await openDetails(user);
   const card = await screen.findByRole("dialog", { name: "Thread details" });
 
   const alert = await within(card).findByRole("alert", {}, wait);
@@ -394,7 +397,7 @@ it("details-popover-many-servers: shows count, first three addresses and +N more
   const stop = vi.spyOn(threadApi, "stopThreadServer").mockResolvedValue(undefined);
 
   render(<App />);
-  await user.click(await screen.findByRole("button", { name: "Details" }, wait));
+  await openDetails(user);
   const card = await screen.findByRole("dialog", { name: "Thread details" });
 
   expect(await within(card).findByText("7 running", {}, wait)).toBeInTheDocument();
@@ -435,7 +438,7 @@ it("details-popover-tools-not-reported: shows Not reported by OpenCode on the ro
   const toolsSpy = vi.spyOn(api, "threadTools").mockRejectedValue(new ApiFailure("unsupported", "This engine does not report its tools.", 422));
 
   const openCodeView = render(<App />);
-  await user.click(await screen.findByRole("button", { name: "Details" }, wait));
+  await openDetails(user);
   const card = await screen.findByRole("dialog", { name: "Thread details" });
   const toolsRow = await within(card).findByRole("button", { name: "Tools" }, wait);
   expect(await within(toolsRow).findByText("Not reported by OpenCode", {}, wait)).toBeInTheDocument();
@@ -455,7 +458,7 @@ it("details-popover-tools-not-reported: shows Not reported by OpenCode on the ro
   window.location.hash = "#/threads/t-tools";
   toolsSpy.mockRejectedValue(new ApiFailure("engine_failed", "Claude Code did not answer.", 500));
   const failedView = render(<App />);
-  await user.click(await screen.findByRole("button", { name: "Details" }, wait));
+  await openDetails(user);
   const failedRow = await within(await screen.findByRole("dialog", { name: "Thread details" })).findByRole("button", { name: "Tools" }, wait);
   expect(await within(failedRow).findByText("Couldn’t read", {}, wait)).toBeInTheDocument();
   expect(within(failedRow).queryByText(/Not reported by/)).toBeNull();
@@ -466,7 +469,7 @@ it("details-popover-tools-not-reported: shows Not reported by OpenCode on the ro
   window.location.hash = "#/threads/t-summary-work";
   toolsSpy.mockResolvedValue({ ...fixtures.engineTools("claude"), reported: false, groups: [], not_reported: [] });
   render(<App />);
-  await user.click(await screen.findByRole("button", { name: "Details" }, wait));
+  await openDetails(user);
   const unrunRow = await within(await screen.findByRole("dialog", { name: "Thread details" })).findByRole("button", { name: "Tools" }, wait);
   expect(await within(unrunRow).findByText("Shown once this engine has run", {}, wait)).toBeInTheDocument();
 });
@@ -489,7 +492,7 @@ it("details-popover-narrow: keeps a popover with Branch tooltip at 640 px, becom
   vi.spyOn(api, "branches").mockResolvedValue([{ name: longBranch, current: true, remote: false }]);
 
   const narrowView = render(<App />);
-  await user.click(await screen.findByRole("button", { name: "Details" }, wait));
+  await openDetails(user);
   const card = await screen.findByRole("dialog", { name: "Thread details" });
   expect(card).not.toHaveAttribute("data-sheet");
   const branchRow = await within(card).findByRole("button", { name: `Branch ${longBranch}` }, wait);
@@ -508,7 +511,7 @@ it("details-popover-narrow: keeps a popover with Branch tooltip at 640 px, becom
   useThreadPulls.setState({ byThread: {} });
   setViewportWidth(500);
   render(<App />);
-  await user.click(await screen.findByRole("button", { name: "Details" }, wait));
+  await openDetails(user);
   const sheet = await screen.findByRole("dialog", { name: "Thread details" });
   expect(sheet).toHaveAttribute("data-sheet");
   const grab = sheet.querySelector(".details-grab")!;
@@ -521,18 +524,18 @@ it("details-popover-narrow: keeps a popover with Branch tooltip at 640 px, becom
   fireEvent.pointerUp(grab, { clientY: 200, pointerId: 1 });
   await waitFor(() => expect(screen.queryByRole("dialog", { name: "Thread details" })).toBeNull());
 
-  await user.click(screen.getByRole("button", { name: "Details" }));
+  await openDetails(user);
   const head = within(await screen.findByRole("dialog", { name: "Thread details" })).getByText("Details");
   fireEvent.pointerDown(head, { clientY: 100, pointerId: 1 });
   fireEvent.pointerUp(head, { clientY: 180, pointerId: 1 });
   await waitFor(() => expect(screen.queryByRole("dialog", { name: "Thread details" })).toBeNull());
 
-  await user.click(screen.getByRole("button", { name: "Details" }));
+  await openDetails(user);
   await screen.findByRole("dialog", { name: "Thread details" });
   await user.keyboard("{Escape}");
   await waitFor(() => expect(screen.queryByRole("dialog", { name: "Thread details" })).toBeNull());
 
-  await user.click(screen.getByRole("button", { name: "Details" }));
+  await openDetails(user);
   await screen.findByRole("dialog", { name: "Thread details" });
   await user.click(screen.getByRole("heading", { level: 1 }));
   await waitFor(() => expect(screen.queryByRole("dialog", { name: "Thread details" })).toBeNull());

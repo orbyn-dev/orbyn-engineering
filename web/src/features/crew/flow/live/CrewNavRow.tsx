@@ -18,7 +18,6 @@ export function CrewNavRow({ route }: { route: Route }) {
     <a className="nav-row" href={routeHref({ name: "crew", tab: "flow" })} aria-current={route.name === "crew" ? "page" : undefined}>
       <Users size={15} aria-hidden />
       <span className="nav-row-label">Crew</span>
-      <span className="fv-nav-note">Preview</span>
       <NeedsCount />
     </a>
   );

@@ -106,9 +106,7 @@ test("a phone opens the panel as a sheet with no resize handle and no maximise",
   const layoutButtons = await layout.getByRole("button").evaluateAll((buttons) =>
     buttons.map((button) => button.getAttribute("aria-label") ?? button.textContent?.trim() ?? ""),
   );
-  const terminalAt = layoutButtons.indexOf("Terminal");
-  expect(terminalAt).toBeGreaterThanOrEqual(0);
-  expect(layoutButtons.slice(terminalAt, terminalAt + 3)).toEqual(["Terminal", "Show side panel", "Thread menu"]);
+  expect(layoutButtons).toEqual(["Show side panel", "Thread menu"]);
   const toggle = layout.getByRole("button", { name: "Show side panel", exact: true });
   await expect(toggle).toBeVisible();
   expect(await toggle.getAttribute("data-panel-toggle")).not.toBeNull();

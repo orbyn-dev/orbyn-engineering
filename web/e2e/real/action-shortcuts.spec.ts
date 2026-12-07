@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { projectSettingsUrl, send, settled, startProject } from "./service";
+import { projectSettingsUrl, send, settled, startProject, toggleTerminal } from "./service";
 import { writeFileSync } from "node:fs";
 
 test("an action shortcut survives rename and can be cleared", async ({ page }) => {
@@ -147,7 +147,7 @@ test("terminal input and pending action shortcuts share keyboard ownership", asy
     await page.goto(`${service.page}#/threads/${thread.id}`);
     await expect(page.getByRole("heading", { name: "Terminal shortcut ownership", exact: true })).toBeVisible();
     await expect.poll(() => heldReads.length).toBeGreaterThan(0);
-    await page.getByRole("button", { name: "Terminal", exact: true }).click();
+    await toggleTerminal(page);
     const input = page.locator(".terminal-drawer-body .xterm-helper-textarea").first();
     const terminals = () => service.api<{ id: string; script: string | null }[]>("GET", `${base}/terminals`);
     const mainOutput = async () => {

@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { startProject, type Service } from "./service";
+import { startProject, toggleTerminal, type Service } from "./service";
 
 /**
  * G17's running block, Send to agent chip, Filter output and Find in output, against a real orbynd and a real PTY.
@@ -49,7 +49,7 @@ async function openThread(page: Page, title: string) {
   })).id;
   await page.goto(`${service.page}#/threads/${threadId}`);
   await expect(page.getByRole("heading", { name: title, exact: true })).toBeVisible({ timeout: 30_000 });
-  await page.getByRole("button", { name: "Terminal", exact: true }).click();
+  await toggleTerminal(page);
   const input = page.locator(".terminal-drawer-body .xterm-helper-textarea").first();
   await expect(input).toBeVisible();
   const line = page.locator(".terminal-drawer-body .xterm-rows > div").filter({ hasText: /^G17_SHELL_READY\s*$/ }).first();

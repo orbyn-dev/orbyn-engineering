@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -98,15 +100,16 @@ describe("layouts by window width", () => {
     expect(toggle).toHaveFocus();
   });
 
-  it("layout-minimum: at 720 px the thread keeps its title, Details, Terminal and Show side panel, the message box, with the sidebar folded away", async () => {
+  it("layout-minimum: at 720 px the thread keeps its title, Show side panel and Thread menu, the message box, with the sidebar folded away", async () => {
     setViewportWidth(720);
     render(<App />);
     await showPanel();
     expect(sidebar()).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Show sidebar" })).toBeVisible();
     expect(screen.getByRole("heading", { name: "Explain how the event log resumes" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "Details" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "Terminal" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Thread menu" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Details" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Terminal" })).toBeNull();
     expect(screen.getByRole("textbox", { name: "Message Explain how the event log resumes" })).toHaveAttribute("placeholder", "Ask anything. @ files, $ skills, / commands");
     expect(screen.getByRole("button", { name: "Attach files" })).toBeVisible();
     expect(panel()).not.toBeInTheDocument();
@@ -173,7 +176,7 @@ describe("the phone's panel button", () => {
     return user;
   };
 
-  it("phone-panel-button: the Layout group draws Show side panel between Terminal and the thread menu, never pressed", async () => {
+  it("phone-panel-button: the Layout group draws Show side panel and Thread menu (max 3 right controls with Git), never pressed", async () => {
     setViewportWidth(390);
     useUi.setState({ layoutKey: "t-done", panelOpen: false });
     render(<App />);
@@ -181,10 +184,31 @@ describe("the phone's panel button", () => {
     const names = within(button.closest('[role="group"][aria-label="Layout"]') as HTMLElement)
       .getAllByRole("button")
       .map((one) => one.getAttribute("aria-label") ?? one.textContent);
-    expect(names.slice(names.indexOf("Terminal"), names.indexOf("Terminal") + 3)).toEqual(["Terminal", "Show side panel", expect.any(String)]);
+    expect(names).toEqual(["Show side panel", "Thread menu"]);
+    const topbar = button.closest(".topbar") as HTMLElement;
+    const rightControls = [...topbar.querySelectorAll<HTMLElement>(":scope > .git-trigger, :scope > .layout-toggles button")];
+    expect(rightControls.length).toBeLessThanOrEqual(3);
     expect(button).toHaveAttribute("data-panel-toggle");
     expect(button).not.toHaveAttribute("aria-pressed");
     expect(panel()).not.toBeInTheDocument();
+  });
+
+  it("keeps the topbar single-row and the hero composer in-flow without position: absolute overlap", () => {
+    const threadCss = readFileSync(join(process.cwd(), "src/styles/thread.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    const threadPanelsCss = readFileSync(join(process.cwd(), "src/styles/thread-panels.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    const composerCss = readFileSync(join(process.cwd(), "src/styles/composer.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+
+    expect(threadCss).toMatch(/\.thread-main > \.topbar\s*\{[^}]*flex-wrap:\s*nowrap;/s);
+    const mobileBlock = /@media \(max-width: 599px\)\s*\{([\s\S]*?)\n\}/.exec(threadPanelsCss)?.[1] ?? "";
+    expect(mobileBlock).toMatch(/\.thread-main > \.topbar\s*\{[^}]*flex-wrap:\s*nowrap;/s);
+    expect(mobileBlock).not.toMatch(/flex-wrap:\s*wrap/);
+
+    const heroLane = /\.thread-stage\[data-hero\] \.composer-lane\s*\{([^}]*)\}/.exec(composerCss)?.[1] ?? "";
+    expect(heroLane).toMatch(/position:\s*static;/);
+    expect(heroLane).not.toMatch(/position:\s*absolute/);
+    const heroRule = /\.hero\s*\{([^}]*)\}/.exec(composerCss)?.[1] ?? "";
+    expect(heroRule).toMatch(/position:\s*static;/);
+    expect(heroRule).not.toMatch(/position:\s*absolute/);
   });
 
   it("phone-panel-sheet: tapping it opens the sheet over the thread with the drawer header and no Maximise", async () => {

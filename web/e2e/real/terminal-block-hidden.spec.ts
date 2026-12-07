@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { startProject, type Service } from "./service";
+import { startProject, toggleTerminal, type Service } from "./service";
 
 /**
  * G17's hidden-value mark on terminal command blocks and composer chips, against a real orbynd
@@ -81,7 +81,7 @@ test.beforeEach(({ page }) => page.setViewportSize({ width: 1400, height: 900 })
 
 /** Opens the thread's terminal drawer and waits for its shell's own input. */
 async function openTerminal(page: Page) {
-  await page.getByRole("button", { name: "Terminal", exact: true }).click();
+  await toggleTerminal(page);
   await expect(page.locator(".terminal-drawer-body .xterm-helper-textarea").first()).toBeVisible();
 }
 

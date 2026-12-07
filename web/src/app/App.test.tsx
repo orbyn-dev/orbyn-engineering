@@ -41,21 +41,25 @@ describe("App against the mock API", () => {
     expect(bar).not.toHaveAttribute("data-tauri-drag-region");
   });
 
-  it("x-panel-collapsed: heads a thread with Terminal then Show side panel, each pressed while its panel is open", async () => {
+  it("x-panel-collapsed: heads a thread with Show side panel and Thread menu (containing Terminal, Details, Memory)", async () => {
     const user = userEvent.setup();
     useUi.setState({ panelOpen: false, terminalOpen: false });
     go("#/threads/t-approval");
     render(<App />);
-    const terminal = await screen.findByRole("button", { name: "Terminal" });
-    const side = screen.getByRole("button", { name: "Show side panel" });
-    expect(terminal.compareDocumentPosition(side) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const side = await screen.findByRole("button", { name: "Show side panel" });
+    const menuTrigger = screen.getByRole("button", { name: "Thread menu" });
+    expect(side.compareDocumentPosition(menuTrigger) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(side).toHaveAttribute("aria-pressed", "false");
-    expect(terminal).toHaveAttribute("aria-pressed", "false");
-    await user.click(terminal);
+    expect(screen.queryByRole("button", { name: "Terminal" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Details" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Memory" })).toBeNull();
+
+    await user.click(menuTrigger);
+    await user.click(await screen.findByRole("menuitem", { name: "Terminal" }));
     expect(useUi.getState().terminalOpen).toBe(true);
-    expect(terminal).toHaveAttribute("aria-pressed", "true");
     // The terminal is the bottom drawer: it is no tab of the side panel.
     expect(side).toHaveAttribute("aria-pressed", "false");
+
     await user.click(side);
     expect(useUi.getState().panelOpen).toBe(true);
     expect(side).toHaveAttribute("aria-pressed", "true");
@@ -127,15 +131,15 @@ describe("App against the mock API", () => {
     expect(shelf.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  it("searches threads from the sidebar", async () => {
+  it("quick jumps to threads from the sidebar trigger", async () => {
     const user = userEvent.setup();
     render(<App />);
     const nav = await screen.findByRole("navigation", { name: "Workspace" });
     await within(nav).findByText("Upgrade tokio and fix the fallout");
-    await user.click(within(nav).getByRole("button", { name: "Search threads" }));
-    await user.type(within(nav).getByRole("searchbox", { name: "Search threads" }), "tokio");
-    expect(within(nav).queryByText("Explain how the event log resumes")).toBeNull();
-    expect(within(nav).getByText("Upgrade tokio and fix the fallout")).toBeInTheDocument();
+    await user.click(within(nav).getByRole("button", { name: /Quick jump/ }));
+    const palette = await screen.findByRole("dialog", { name: "Command palette" });
+    await user.type(within(palette).getByRole("combobox"), "tokio");
+    expect(await within(palette).findByText("Upgrade tokio and fix the fallout")).toBeInTheDocument();
   });
 
   it("renames a thread in a dialog: F2 opens it, Enter saves, Escape cancels", async () => {
@@ -746,7 +750,8 @@ describe("App against the mock API", () => {
     })) as unknown as typeof window.matchMedia;
     const user = userEvent.setup();
     render(<App />);
-    await user.click(await screen.findByRole("button", { name: "Details" }));
+    await user.click(await screen.findByRole("button", { name: "Thread menu" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Details" }));
     const details = await screen.findByRole("dialog", { name: "Thread details" });
     await waitFor(() => expect(details).toHaveTextContent("+42 −3"));
     expect(within(details).getByText("approval-timeout")).toBeInTheDocument();
