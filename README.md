@@ -91,7 +91,7 @@ preview-only in inventory, with the `#/preview/*` hash routes (`account`,
 | `web` | The React UI, shared by the desktop app and the browser. |
 | `desktop/src-tauri` | The thin desktop shell. |
 | `scripts` | Bundling, release and parity tools. `library.lock` pins the bundled library. |
-| `docs` | Architecture, parity list, design and design inventory, handoff. |
+| `docs` | Architecture, setup, deployment, parity list, design and design inventory, handoff. |
 
 [docs/architecture.md](docs/architecture.md) is the contract: its product rules
 and lifecycles govern every change.
@@ -99,6 +99,8 @@ and lifecycles govern every change.
 ## Build and run
 
 For a clean-machine walkthrough on macOS and Windows, see [setup](docs/setup.md).
+For staging, web/Docker serving, Cloudflare, desktop packaging and health checks,
+see [deployment](docs/deployment.md).
 
 You need Rust 1.90 or later, Node.js 22 (`>=22.22.2 <23`, matching `.nvmrc`,
 `web/package.json` and `engine-host/package.json`), npm 11.4.0 and Git. To use an
