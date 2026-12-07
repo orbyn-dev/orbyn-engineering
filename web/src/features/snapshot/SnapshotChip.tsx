@@ -49,7 +49,6 @@ export function SnapshotDraftChip({
         <div className="snapshot-chip-text">
           <b>
             <button type="button" className="snapshot-chip-title" onClick={() => setOpen(true)}>{title}</button>
-            <span className="set-pill planned">Planned</span>
           </b>
           <small>{smallLine(source)}</small>
         </div>

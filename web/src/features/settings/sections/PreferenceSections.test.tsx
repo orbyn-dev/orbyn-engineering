@@ -75,10 +75,11 @@ it("offers Never as the only live idle-compaction choice and says why the other 
   for (const name of ["On return", "Before cache expiry"]) {
     const choice = within(group).getByRole("radio", { name });
     expect(choice).toBeDisabled();
-    expect(choice).toHaveAttribute("title", "Planned: compaction spends model usage you did not ask for at that moment");
+    expect(choice).toHaveAttribute("title", "Compaction spends model usage you did not ask for at that moment");
     await user.click(choice);
   }
   expect(screen.getByText(/idle compaction uses unrequested model tokens/)).toBeVisible();
+  expect(screen.queryByText(/Planned/)).toBeNull();
   expect(sentEdits().filter((edit) => "idle_compaction" in edit)).toEqual([]);
 });
 

@@ -9,7 +9,7 @@ import { SearchEngineRows } from "./SearchEngineRows";
 
 const MOD = typeof navigator !== "undefined" && /mac/i.test(navigator.platform) ? "⌘" : "Ctrl";
 
-const IDLE_COMPACTION_WHY = "Planned: compaction spends model usage you did not ask for at that moment";
+const IDLE_COMPACTION_WHY = "Compaction spends model usage you did not ask for at that moment";
 
 export function ChatSection() {
   const math = useUi((state) => state.mathRendering);
@@ -123,9 +123,9 @@ export function ChatSection() {
               {
                 key: "idle_compaction",
                 title: settingsLabel("chat-idle-compaction"),
-                description: "Other choices are Planned because idle compaction uses unrequested model tokens.",
+                description: "Other choices are disabled because idle compaction uses unrequested model tokens.",
                 segmented: true,
-                // Never is the only live choice; a stored value of either planned choice reads as Never, because nothing compacts.
+                // Never is the only live choice; a stored value of either disabled choice reads as Never, because nothing compacts.
                 shown: () => "never",
                 options: [
                   { value: "on_return", label: "On return", disabled: true, why: IDLE_COMPACTION_WHY },

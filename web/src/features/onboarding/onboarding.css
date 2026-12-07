@@ -2,15 +2,21 @@
    suggestions. Colours come from tokens only; the frame owns the heading and buttons. */
 
 /* Welcome steps, above home. */
+.home-stack {
+  overflow-y: auto;
+}
 .welcome-wizard {
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
+  justify-content: safe center;
   gap: 10px;
   width: 100%;
-  padding: 0 28px 40px;
+  padding: calc(var(--titlebar-h) + 12px) 28px 40px;
   text-align: center;
+}
+.shell[data-layout="phone"] .welcome-wizard {
+  padding-top: 24px;
 }
 .welcome-wizard h2 {
   margin: 0;
@@ -30,8 +36,11 @@
   gap: 14px;
   max-width: 720px;
   margin: 0 auto;
-  padding: 26px 28px;
+  padding: calc(var(--titlebar-h) + 12px) 28px 28px;
   text-align: left;
+}
+.shell[data-layout="phone"] .welcome-wizard:not([data-step="0"]) {
+  padding-top: 20px;
 }
 .welcome-wizard:not([data-step="0"]) h2 {
   font-size: var(--text-page);
@@ -305,11 +314,14 @@ input.welcome-radio:checked {
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
+  justify-content: safe center;
   gap: 10px;
   height: 100%;
-  padding: 0 28px 40px;
+  padding: calc(var(--titlebar-h) + 12px) 28px 40px;
   text-align: center;
+}
+.shell[data-layout="phone"] .no-projects {
+  padding-top: 24px;
 }
 .no-projects h1 {
   margin: 0;
@@ -588,10 +600,13 @@ input.welcome-radio:checked {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  justify-content: center;
+  justify-content: safe center;
   gap: 10px;
   height: 100%;
-  padding: 0 28px 40px;
+  padding: calc(var(--titlebar-h) + 12px) 28px 40px;
+}
+.shell[data-layout="phone"] .empty-project {
+  padding-top: 24px;
 }
 .empty-project-mark {
   display: block;
@@ -624,7 +639,10 @@ input.welcome-radio:checked {
   width: 100%;
   max-width: 760px;
   margin: 0 auto;
-  padding: 28px 28px 40px;
+  padding: calc(var(--titlebar-h) + 12px) 28px 40px;
+}
+.shell[data-layout="phone"] .welcome-page {
+  padding-top: 20px;
 }
 .welcome-page header h1 {
   margin: 0;

@@ -168,7 +168,7 @@ describe("the shortcut recorder", () => {
     expect(useUi.getState().snapshotShortcut).toEqual(DEFAULT_SETTINGS.snapshot_shortcut);
   });
 
-  it("shows both Shift keys and the modifier pair as disabled choices marked Planned, with the reason", async () => {
+  it("shows both Shift keys and the modifier pair as disabled choices with no Planned pill", async () => {
     mock.setState(macState({ supported: true }));
     const user = userEvent.setup();
     view();
@@ -176,8 +176,8 @@ describe("the shortcut recorder", () => {
     await user.click(await screen.findByRole("button", { name: "Change" }));
     expect(screen.getByRole("button", { name: "Both Shift keys" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Modifier pair" })).toBeDisabled();
-    expect(screen.getAllByText("Planned").length).toBeGreaterThan(0);
-    expect(screen.getByText("Both Shift keys, or one modifier pair. Planned.")).toBeVisible();
+    expect(screen.queryByText("Planned")).toBeNull();
+    expect(screen.getByText("Both Shift keys, or one modifier pair. Unavailable in this build.")).toBeVisible();
   });
 });
 

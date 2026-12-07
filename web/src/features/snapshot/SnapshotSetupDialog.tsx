@@ -13,7 +13,7 @@ const Pill = ({ children, kind = "" }: { children: ReactNode; kind?: string }) =
 
 const Waiting = () => <span className="snapshot-waiting"><i className="spin" aria-label="Waiting" />Waiting</span>;
 
-function Row({ title, description, children }: { title: string; description: string; children: ReactNode }) {
+function Row({ title, description, children }: { title: string; description: string; children?: ReactNode }) {
   return (
     <div className="snapshot-setup-row">
       <div><b>{title}</b><small>{description}</small></div>
@@ -141,12 +141,12 @@ export function SnapshotSetupDialog() {
       ) : (
         <>
           <Row title="Permission" description="Windows asks for no permission for Snap Shot."><Pill>Not verified</Pill></Row>
-          <Row title="Capture border" description="Windows may draw a border around the window while it is captured. Orbyn does not hide it."><Pill kind="planned">Planned</Pill></Row>
+          <Row title="Capture border" description="Windows may draw a border around the window while it is captured. Orbyn does not hide it." />
           <Row title="Shortcut" description={state.shortcut_registered ? `${shortcutText(chord, state.platform)} is registered.` : state.shortcut_message ?? "The shortcut is not registered."}>
             <span className="pb-keys">{keys.map((key) => <kbd key={`${key.aria}-${key.label}`}>{key.label}</kbd>)}</span>
             {!state.shortcut_registered ? <Button small onClick={() => void action("retry_shortcut")}>Try again</Button> : null}
           </Row>
-          <Row title="Accessibility text" description="Planned on Windows (UI Automation). Captures carry the image only."><Pill kind="planned">Planned</Pill></Row>
+          <Row title="Accessibility text" description="Unavailable on Windows. Captures carry the image only." />
           <Row
             title="Test capture"
             description={worked ? "Captured once. It is a draft in the composer; nothing is sent until you send it." : "Captures the window behind Orbyn once to check that it works. The image is a draft, not sent."}

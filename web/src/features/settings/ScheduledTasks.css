@@ -4,8 +4,50 @@
   flex-direction: column;
   min-height: 100%;
 }
+.tasks-page > .topbar,
+.tasks-page .tasks-body,
+.tasks-page > .set-grp,
+.tasks-page > .setting-group,
+.tasks-page > .field-error {
+  padding-inline: max(28px, calc((100% - 904px) / 2));
+}
+.shell:has(> .titlebar[data-nav="hidden"][data-bar="float"]) .tasks-page > .topbar {
+  padding-left: max(28px, var(--bar-lead, 0px), calc((100% - 904px) / 2));
+}
+.shell:has(> .titlebar[data-bar="float"]) .tasks-page > .topbar {
+  padding-right: max(28px, calc(var(--bar-end-w, 0px) + 26px), calc((100% - 904px) / 2));
+}
 .tasks-page .tasks-body {
-  padding: 6px 28px 24px;
+  padding-block: 6px 24px;
+}
+.tasks-page > .set-back {
+  padding: calc(var(--titlebar-h) + 8px) max(28px, calc((100% - 904px) / 2)) 12px;
+}
+.shell[data-layout="phone"] .tasks-page > .set-back {
+  padding-top: 8px;
+}
+.tasks-page > .set-facts,
+.tasks-page > .banner {
+  margin-inline: max(28px, calc((100% - 904px) / 2));
+}
+.tasks-page > .set-tabs.set-tabs {
+  margin-inline: max(28px, calc((100% - 904px) / 2));
+  max-width: calc(100% - 2 * max(28px, calc((100% - 904px) / 2)));
+}
+.tasks-page > [role="tabpanel"] {
+  padding: 0 max(28px, calc((100% - 904px) / 2)) 24px;
+}
+.tasks-page .banner-err {
+  background: var(--color-dangerSoft);
+  color: var(--color-danger);
+}
+.tasks-page .set-back-end {
+  margin-left: auto;
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  max-width: 100%;
 }
 .task-table {
   container-type: inline-size;
@@ -79,8 +121,28 @@
   width: min(500px, calc(100vw - 32px));
 }
 @media (max-width: 640px) {
-  .tasks-page .tasks-body {
+  .tasks-page > .topbar,
+  .tasks-page .tasks-body,
+  .tasks-page > .set-back,
+  .tasks-page > .set-grp,
+  .tasks-page > .setting-group,
+  .tasks-page > .field-error,
+  .tasks-page > [role="tabpanel"] {
     padding-inline: 16px;
+  }
+  .shell:has(> .titlebar[data-nav="hidden"][data-bar="float"]) .tasks-page > .topbar {
+    padding-left: max(16px, var(--bar-lead, 0px));
+  }
+  .shell:has(> .titlebar[data-bar="float"]) .tasks-page > .topbar {
+    padding-right: max(16px, calc(var(--bar-end-w, 0px) + 26px));
+  }
+  .tasks-page > .set-facts,
+  .tasks-page > .banner {
+    margin-inline: 16px;
+  }
+  .tasks-page > .set-tabs.set-tabs {
+    margin-inline: 16px;
+    max-width: calc(100% - 32px);
   }
 }
 @container (max-width: 519px) {
@@ -165,15 +227,19 @@
   container-type: inline-size;
 }
 .task-runs-tbl .set-tr {
-  grid-template-columns: minmax(0, 1fr) 100px minmax(0, 250px) auto;
+  grid-template-columns: minmax(0, 1fr) 100px minmax(0, 250px) minmax(108px, auto);
 }
 .task-deliveries-tbl .set-tr {
-  grid-template-columns: minmax(0, 1fr) minmax(0, 300px) 110px auto;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 300px) 110px minmax(108px, auto);
 }
 .task-runs-tbl .set-tr > *,
 .task-deliveries-tbl .set-tr > * {
   min-width: 0;
   overflow-wrap: anywhere;
+}
+.task-runs-tbl .set-tr > :last-child,
+.task-deliveries-tbl .set-tr > :last-child {
+  justify-self: end;
 }
 @container (max-width: 519px) {
   .task-runs-tbl .set-tr.h,

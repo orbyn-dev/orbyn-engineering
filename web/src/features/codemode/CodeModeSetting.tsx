@@ -7,8 +7,7 @@ import { getCodeMode, putCodeMode } from "./api";
 /**
  * Settings › Providers › an engine: the Code Mode group. One switch, off by default, per engine. It writes only from a click
  * (one click is one PUT) and is read once when the page opens. The service answers 404 on both routes when Code Mode is off
- * (`ORBYN_CODE_MODE` unset): that is "not offered", and the switch stays off and cannot be pressed, with the Planned pill and no
- * error. The pill goes only once the service has answered the read.
+ * (`ORBYN_CODE_MODE` unset): that is "not offered", and nothing is drawn until the service confirms it is offered.
  *
  * The markup is the settings rows' own class names, so this feature needs no import from the settings feature.
  */
@@ -74,13 +73,12 @@ export function CodeModeSetting({ engine }: { engine: EngineStatus }) {
     }
   };
 
+  if (offered !== true && !failure) return null;
+
   const description = `Lets this engine write one short script that calls many Orbyn tools. Every call in the script still asks as usual.${codex ? " Codex also has its own code mode. Both work, and neither needs the other." : ""}`;
   return (
     <>
-      <p className="set-grp">
-        Code Mode
-        {offered === true ? null : <span className="set-pill planned dot">Planned</span>}
-      </p>
+      <p className="set-grp">Code Mode</p>
       <section className="setting-group">
         <div className="setting-list">
           <div className="setting-line">

@@ -29,7 +29,7 @@ const CONFIRM_COPY: Record<Exclude<UpdateTrackValue, "stable">, string> = {
 
 /**
  * Update track selector (`update-tracks`, `update-tracks-switch`, `update-tracks-nightly`, `update-tracks-back`).
- * When the feed exposes only Stable (or none), Nightly stays dimmed and Planned.
+ * When the feed exposes only Stable (or none), Nightly stays dimmed and disabled.
  * When Beta or Nightly is offered, switching asks once, reflects the active track pill,
  * and offers a one-click "Back to Stable" action.
  */
@@ -116,7 +116,6 @@ export function UpdateTrack({
           const isDisabled = !isEnabled || switching || (track !== selectedTrack && (offline || !settings));
           const showCurrentPill = isChecked && !(selectedTrack === "stable" && runningTrack !== "stable");
           const showRunningPill = !isChecked && track === runningTrack && selectedTrack !== runningTrack;
-          const showPlannedPill = !isEnabled && track === "nightly";
           return (
             <div
               key={track}
@@ -147,7 +146,6 @@ export function UpdateTrack({
               </div>
               {showCurrentPill ? <span className="set-pill good dot">Current</span> : null}
               {showRunningPill ? <span className="set-pill dot">Running</span> : null}
-              {showPlannedPill ? <span className="set-pill planned dot">Planned</span> : null}
             </div>
           );
         })}

@@ -149,9 +149,11 @@ export function ProjectIconSetting({ query, catalog, members, projectName, disab
   };
   return <>
     <SettingRow title="Project icon" description={description} actions={shown.some((member) => member.project_icon || member.favicon_path) ?
-      <IconButton label="Reset project icon" disabled={!writable || saving} onClick={() => {
-        void change(null, observed(catalog, members)).catch((error: unknown) => { if (mounted.current) pushToast(toFailure(error).message); });
-      }}><RotateCcw size={12} aria-hidden /></IconButton> : undefined}>
+      <div className="setting-inheritance-actions">
+        <IconButton label="Reset project icon" disabled={!writable || saving} onClick={() => {
+          void change(null, observed(catalog, members)).catch((error: unknown) => { if (mounted.current) pushToast(toFailure(error).message); });
+        }}><RotateCcw size={12} aria-hidden /></IconButton>
+      </div> : undefined}>
       <div className="project-icon-control"><ProjectBadge name={projectName} project={preview} />
         <Button small aria-label="Choose a project icon" disabled={!writable || saving} onClick={() => setDialog({ baseline: observed(catalog, members), current: icon, rebase: false, reloadSource: null })}>Choose icon</Button>
         <Button small aria-label="Choose a project icon file" disabled={!writable || saving || !members[0]?.path} onClick={() => {

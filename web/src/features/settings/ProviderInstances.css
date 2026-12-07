@@ -35,7 +35,6 @@
 .set-row-open { display: inline-flex; align-items: center; gap: 4px; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .set-row-open > svg { flex-shrink: 0; color: var(--color-faint); }
 .set-row-open:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
-.set-back-end { margin-left: auto; display: inline-flex; flex-wrap: wrap; gap: 6px; align-items: center; max-width: 100%; }
 .set-tools-end { justify-content: flex-end; }
 .set-path { font-family: var(--font-mono); font-size: 11.5px; color: var(--color-textSoft); }
 .set-remove { color: var(--color-danger); }

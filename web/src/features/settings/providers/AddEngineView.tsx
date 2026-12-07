@@ -12,7 +12,7 @@ import { addRegistryEntry, api, listRegistry } from "../api";
 import { SettingsBanner } from "../rows/SettingsBanner";
 import "../engineHost/engineHost.css";
 import { hasProviderDetail } from "./providerDetailFamily";
-import { LABEL_TEXT } from "./providerLabels";
+import { LABEL_TEXT, type VisibleProviderLabel } from "./providerLabels";
 import { useProviderList } from "./ProviderTable";
 import { BackBar } from "./ProviderViews";
 
@@ -22,11 +22,11 @@ const HOW_PILL: Record<string, { pill: string; line: string }> = {
   uvx: { pill: "uvx", line: "Runs with uvx · downloads when you start it" },
 };
 
-const EXTRA_LABELS = new Set<ProviderEntry["labels"][number]>(["unmanaged", "not_verified", "limited_support"]);
+const EXTRA_LABELS = new Set<VisibleProviderLabel>(["unmanaged", "not_verified", "limited_support"]);
 
 function extraChips(entry: ProviderEntry | undefined) {
   return (entry?.labels ?? [])
-    .filter((label) => EXTRA_LABELS.has(label))
+    .filter((label): label is VisibleProviderLabel => EXTRA_LABELS.has(label as VisibleProviderLabel))
     .map((label) => (
       <span key={label} className="set-pill dot">
         {LABEL_TEXT[label]}
@@ -81,8 +81,8 @@ function detectedState(engine: EngineStatus, entry?: ProviderEntry): {
 }
 
 /**
- * Settings › Providers › Add engine: detected engines, ACP registry entries with inline
- * install/sign-in/error pills (no modals), and unbuilt Planned engines with no active install button.
+ * Settings › Providers › Add engine: detected engines and ACP registry entries with inline
+ * install/sign-in/error pills (no modals). Unbuilt planned entries are omitted.
  */
 export function AddEngineView({
   onBack,
@@ -143,12 +143,6 @@ export function AddEngineView({
     matchesNeedle(`${entry.name} ${entry.id} ${entry.description}`),
   );
 
-  const plannedEntries = (catalog?.providers ?? []).filter(
-    (entry) =>
-      (entry.group === "planned" || (!entry.registered && entry.labels.includes("planned")))
-      && matchesNeedle(`${entry.name} ${entry.id} ${entry.note ?? ""}`),
-  );
-
   const recheck = async () => {
     setRechecking(true);
     setRecheckError(null);
@@ -196,8 +190,7 @@ export function AddEngineView({
   const hasAny =
     detectedEngines.length > 0
     || extraCatalogRows.length > 0
-    || registryEntries.length > 0
-    || plannedEntries.length > 0;
+    || registryEntries.length > 0;
 
   return (
     <>
@@ -431,33 +424,6 @@ export function AddEngineView({
             </div>
           ) : null}
 
-          {plannedEntries.length > 0 ? (
-            <div role="rowgroup" aria-label="Not built yet">
-              <div role="row" className="set-grp-row">
-                <span role="rowheader" className="set-grp">Not built yet</span>
-              </div>
-              {plannedEntries.map((entry) => (
-                <div key={entry.id} role="row" className="set-tr">
-                  <span role="cell">
-                    <span className="set-mark">{entry.name.charAt(0).toUpperCase()}</span>
-                  </span>
-                  <span role="cell">
-                    <span className="name">{entry.name}</span>
-                    {entry.note ? (
-                      <>
-                        <br />
-                        <span className="sub">{entry.note}</span>
-                      </>
-                    ) : null}
-                  </span>
-                  <span role="cell" className="eh-chips">
-                    <span className="set-pill planned">Planned</span>
-                  </span>
-                  <span role="cell" className="row-actions" />
-                </div>
-              ))}
-            </div>
-          ) : null}
         </div>
       )}
     </>

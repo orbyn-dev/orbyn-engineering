@@ -265,10 +265,11 @@ function CleanupRules({ query }: { query: ProjectScopesQuery }) {
       <div className="setting-inheritance-actions">
         <PreferenceInheritance row={{ key: row.key, title: TITLE }} view={view} global={row.environment} members={row.members} mixed={mixed}
           disabled={disabled} onResetOverrides={() => undefined} />
-        <ModeSelect label={TITLE} mode={first.mode} mixed={mixed} disabled={disabled}
-          set={change} />
-        {!mixed && first.mode === "inherit" ? <span className="t3">from {from}</span> : null}
-      </div>} />
+      </div>}>
+      <ModeSelect label={TITLE} mode={first.mode} mixed={mixed} disabled={disabled}
+        set={change} />
+      {!mixed && first.mode === "inherit" ? <span className="t3">from {from}</span> : null}
+    </SettingRow>
     {!mixed ? <div role="table" aria-label="Worktree cleanup rules" className="set-tbl cleanup">
       <RuleRows mode={first.mode} rules={first.rules} disabled={disabled} setRule={(key, days) => save(ruleEdit(key, days))} />
     </div> : null}

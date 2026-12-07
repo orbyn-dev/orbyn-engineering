@@ -113,7 +113,13 @@
   justify-content: space-between;
   gap: 12px;
   flex: none;
+  width: 100%;
+  max-width: 960px;
+  margin-inline: auto;
   padding: 8px 28px 6px;
+}
+.shell:has(> .titlebar[data-bar="float"]) .settings-page .settings-head {
+  padding-right: 28px;
 }
 /* The one page-title rule. Settings draws its title twice: the visible .settings-title span and the page's own
    h1, which stays for the screen reader. Both are the page title, so both take this rule and a measuring tool
@@ -139,7 +145,9 @@
   display: flex;
   flex-direction: column;
   gap: 0;
-  max-width: 920px;
+  width: 100%;
+  max-width: 960px;
+  margin-inline: auto;
   padding: 6px 28px 48px;
 }
 .settings-scope {
@@ -723,6 +731,9 @@ button.folder-row:hover {
   .settings-head {
     padding: 8px 20px 6px;
   }
+  .shell:has(> .titlebar[data-bar="float"]) .settings-page .settings-head {
+    padding-right: 20px;
+  }
   .settings-body {
     padding: 6px 20px 40px;
   }
@@ -795,6 +806,11 @@ button.folder-row:hover {
 @media (min-width: 600px) and (max-width: 640px) {
   .settings-side {
     max-height: 156px;
+  }
+}
+@media (max-width: 640px) {
+  .shell:has(> .titlebar[data-bar="float"]) .settings-page .settings-head {
+    padding-right: 16px;
   }
 }
 .segment {

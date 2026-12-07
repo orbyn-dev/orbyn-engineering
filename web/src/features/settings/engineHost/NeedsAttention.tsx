@@ -29,7 +29,7 @@ export function NeedsAttentionGroup({ engines, onOpen }: { engines: EngineStatus
   if (rows.length === 0) return null;
   return (
     <>
-      <div className="set-grp">Needs attention <span className="set-pill planned dot">Planned</span></div>
+      <div className="set-grp">Needs attention</div>
       <p className="setting-line-desc eh-caption">Engines that can’t run yet and why.</p>
       <div className="set-tbl eh-table" role="table" aria-label="Needs attention">
         {rows.map(({ engine, gap }) => (

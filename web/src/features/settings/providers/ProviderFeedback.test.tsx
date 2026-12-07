@@ -23,7 +23,7 @@ async function report(engines: EngineStatus[]) {
 
 /** Opens a provider's page once the list has settled into its groups (the rows are replaced when the catalogue arrives). */
 async function openProvider(name: string) {
-  await screen.findByText("Not built yet");
+  await screen.findByRole("rowgroup", { name: "In use" });
   await userEvent.click(await screen.findByRole("button", { name }));
 }
 
@@ -139,7 +139,7 @@ describe("update all", () => {
     mock.fail("/api/engines/claude/update", 1, 409, "engine_busy", "claude has an active run or update");
     render(<ProvidersSection />);
 
-    await screen.findByText("Not built yet");
+    await screen.findByRole("rowgroup", { name: "In use" });
     await user.click(await screen.findByRole("button", { name: "Update all" }));
     const dialog = await screen.findByRole("dialog", { name: "Update 2 engines?" });
     expect(within(dialog).getByText("npm install -g x@latest")).toBeVisible();
@@ -165,7 +165,7 @@ describe("update all", () => {
     mock.fail("/api/engines/claude/update", 1, 502, "update_failed", "brew: Permission denied");
     render(<ProvidersSection />);
 
-    await screen.findByText("Not built yet");
+    await screen.findByRole("rowgroup", { name: "In use" });
     await user.click(await screen.findByRole("button", { name: "Update all" }));
     const dialog = await screen.findByRole("dialog", { name: "Update 2 engines?" });
     expect(within(dialog).getByText("Skipped: Gemini CLI has no installer Orbyn recognises.")).toBeVisible();

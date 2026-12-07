@@ -138,6 +138,12 @@ export function SkillsPage({ skill }: { skill?: string }) {
   if (!result.data && result.error) {
     return (
       <section className="skills-page" aria-label={skill === undefined ? "Skills" : "Skill"}>
+        <header className="skills-heading">
+          <NarrowBack to={skill === undefined ? undefined : { name: "skills" }} />
+          <h1 tabIndex={-1} data-page-title>
+            {skill ?? "Skills"}
+          </h1>
+        </header>
         <div className="skills-content">
           <ErrorState title="Couldn't load skills" failure={result.error} onRetry={() => void result.reload()} />
         </div>
