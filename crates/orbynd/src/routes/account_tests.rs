@@ -510,7 +510,7 @@ async fn the_view_names_the_platform_and_never_a_secret() {
 }
 
 /// The development and local-engine switches are compiled only into debug builds: their uses in
-/// `main.rs` sit under `cfg(debug_assertions)`, and the release arm does nothing.
+/// `main.rs` sit under `cfg(debug_assertions)`, while release builds wire `apply_release_account`.
 #[test]
 fn the_development_account_switch_is_debug_only() {
     // A Windows checkout may use CRLF line endings.
@@ -530,13 +530,28 @@ fn the_development_account_switch_is_debug_only() {
             .ends_with("#[cfg(debug_assertions)]"),
         "the function that reads the switch must be debug-only"
     );
-    let release_arm = "#[cfg(not(debug_assertions))]\nfn development_account(_config: &mut CoreConfig) -> Result<(), String> {\n    Ok(())\n}";
-    let release_at = source.find(release_arm).expect("release no-op arm");
-    let engine_var = source
-        .find("std::env::var(\"ORBYN_ENGINE_URL\")")
-        .expect("ORBYN_ENGINE_URL read");
-    assert!(engine_var > function && engine_var < release_at);
-    for needle in ["AccountGate::LocalOnly", "AccountBackendKind::Engine"] {
+    let release_at = source
+        .find("fn apply_release_account")
+        .expect("release account function");
+    let dev_call = source
+        .find("development_account(&mut config)?;")
+        .expect("debug account call");
+    assert!(
+        source[..dev_call]
+            .trim_end()
+            .ends_with("#[cfg(debug_assertions)]"),
+        "development_account call must be gated on debug_assertions"
+    );
+    let release_call = source
+        .find("apply_release_account(\n")
+        .expect("release account call");
+    assert!(
+        source[..release_call]
+            .trim_end()
+            .ends_with("#[cfg(not(debug_assertions))]"),
+        "apply_release_account call must be gated on not(debug_assertions)"
+    );
+    for needle in ["AccountGate::LocalOnly", "AccountBackendKind::Development"] {
         for (at, _) in source.match_indices(needle) {
             assert!(
                 at > function && at < release_at,
@@ -546,13 +561,75 @@ fn the_development_account_switch_is_debug_only() {
     }
     let manifest = include_str!("../../Cargo.toml");
     assert!(
-        manifest.contains("engine-client = [\"orbyn-core/engine-client\"]"),
-        "engine-client must be an explicit opt-in feature"
+        manifest.contains("default = [\"engine-client\"]"),
+        "engine-client must be enabled in default features"
     );
     assert!(
-        !manifest.contains("default = [\"engine-client"),
-        "engine-client must never be enabled by default"
+        manifest.contains("engine-client = [\"orbyn-core/engine-client\"]"),
+        "engine-client must forward to orbyn-core/engine-client"
     );
+}
+
+#[test]
+fn release_account_defaults_to_orbyn_engine_and_rejects_insecure_overrides() {
+    #[cfg(not(feature = "engine-client"))]
+    {
+        let mut default_cfg = CoreConfig::new(std::env::temp_dir(), "http://127.0.0.1:1".into());
+        crate::apply_release_account(&mut default_cfg, None).unwrap();
+        assert_eq!(default_cfg.account_gate, AccountGate::Off);
+        assert_eq!(default_cfg.account_backend, AccountBackendKind::None);
+
+        let mut custom_cfg = CoreConfig::new(std::env::temp_dir(), "http://127.0.0.1:1".into());
+        let err = crate::apply_release_account(&mut custom_cfg, Some("https://api.orbyn.dev"))
+            .unwrap_err();
+        assert!(err.contains("engine-client"), "{err}");
+        assert_eq!(custom_cfg.account_gate, AccountGate::Off);
+        assert_eq!(custom_cfg.account_backend, AccountBackendKind::None);
+    }
+
+    #[cfg(feature = "engine-client")]
+    {
+        for raw in [None, Some(""), Some("   ")] {
+            let mut config = CoreConfig::new(std::env::temp_dir(), "http://127.0.0.1:1".into());
+            crate::apply_release_account(&mut config, raw).unwrap();
+            assert_eq!(config.account_gate, AccountGate::On);
+            assert_eq!(
+                config.account_backend,
+                AccountBackendKind::Engine {
+                    address: orbyn_core::account::DEFAULT_ENGINE_URL.to_owned(),
+                }
+            );
+        }
+
+        for (raw, expected) in [
+            ("  http://127.0.0.1:8080  ", "http://127.0.0.1:8080"),
+            ("https://engine.example", "https://engine.example"),
+        ] {
+            let mut config = CoreConfig::new(std::env::temp_dir(), "http://127.0.0.1:1".into());
+            crate::apply_release_account(&mut config, Some(raw)).unwrap();
+            assert_eq!(config.account_gate, AccountGate::On);
+            assert_eq!(
+                config.account_backend,
+                AccountBackendKind::Engine {
+                    address: expected.to_owned(),
+                }
+            );
+        }
+
+        for bad in [
+            "http://api.orbyn.dev",
+            "http://localhost:8080",
+            "https://user@api.orbyn.dev",
+            "https://api.orbyn.dev/path",
+            "https://api.orbyn.dev?q=1",
+        ] {
+            let mut config = CoreConfig::new(std::env::temp_dir(), "http://127.0.0.1:1".into());
+            let err = crate::apply_release_account(&mut config, Some(bad)).unwrap_err();
+            assert!(!err.contains(bad), "error must not echo {bad}: {err}");
+            assert_eq!(config.account_gate, AccountGate::Off);
+            assert_eq!(config.account_backend, AccountBackendKind::None);
+        }
+    }
 }
 
 #[test]

@@ -620,3 +620,94 @@ fn a_non_loopback_address_builds_nothing_whatever_the_keychain() {
         "nothing was chosen or recorded"
     );
 }
+
+#[test]
+fn default_service_splits_dev_and_release_service_names() {
+    use crate::account::engine::{RELEASE_SERVICE, default_service};
+    assert_eq!(DEV_SERVICE, "app.orbyn.engineering.account.dev");
+    assert_eq!(RELEASE_SERVICE, "app.orbyn.engineering.account");
+    if cfg!(debug_assertions) {
+        assert_eq!(default_service(), DEV_SERVICE);
+    } else {
+        assert_eq!(default_service(), RELEASE_SERVICE);
+    }
+}
+
+#[tokio::test]
+async fn connect_engine_with_locked_keychain_fails_without_file_fallback_and_validates_address() {
+    use crate::account::engine::connect_engine_with;
+    let dir = TempDir::new();
+    let fake = Arc::new(Fake::default());
+    let keys = store(&fake, "p");
+    fake.down(Some(Failure::Blocked));
+    // Invalid address fails before touching keychain or disk.
+    let invalid = connect_engine_with(
+        "http://api.orbyn.dev",
+        "x",
+        dir.path(),
+        "p",
+        Some(keys.clone()),
+    );
+    assert!(matches!(invalid, Err(DeviceError::Offline)));
+    assert!(marker_text(dir.path(), "p").is_none());
+
+    // Valid HTTPS address with locked keychain fails retryably and never creates a file store.
+    let locked = connect_engine_with(
+        crate::account::DEFAULT_ENGINE_URL,
+        "x",
+        dir.path(),
+        "p",
+        Some(keys.clone()),
+    );
+    assert!(matches!(
+        locked,
+        Err(DeviceError::Server { retryable: true })
+    ));
+    assert!(marker_text(dir.path(), "p").is_none());
+    assert!(!dir.path().join("dev-keystore-p.json").exists());
+    assert!(!dir.path().join("account-keystore-p.json").exists());
+
+    // Without a keychain, connect_engine_with falls back to the file store.
+    fake.down(Some(Failure::Unusable));
+    assert!(
+        connect_engine_with(
+            crate::account::DEFAULT_ENGINE_URL,
+            "x",
+            dir.path(),
+            "p",
+            Some(keys)
+        )
+        .is_ok()
+    );
+    assert_eq!(marker_text(dir.path(), "p").as_deref(), Some("file"));
+}
+
+#[test]
+fn account_profile_id_persists_valid_id_and_replaces_invalid_entries() {
+    let dir = TempDir::new();
+    let store = crate::store::Store::open(&dir.path().join("profile.db"), "t").unwrap();
+    let first = crate::account::load_or_create_profile_id(&store).unwrap();
+    assert!(!first.is_empty());
+    assert!(
+        first
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    );
+    let second = crate::account::load_or_create_profile_id(&store).unwrap();
+    assert_eq!(first, second);
+
+    store
+        .set_setting("account:profile_id", "../escape")
+        .unwrap();
+    let replaced = crate::account::load_or_create_profile_id(&store).unwrap();
+    assert_ne!(replaced, "../escape");
+    assert!(
+        replaced
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    );
+    assert_eq!(
+        store.setting("account:profile_id").unwrap().as_deref(),
+        Some(replaced.as_str())
+    );
+}

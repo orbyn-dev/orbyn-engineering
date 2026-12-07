@@ -57,19 +57,26 @@ fn sentence(reason: Option<Reason>, error: Option<&HostError>) -> String {
 }
 
 /// The outcome of a `runDone` for a family, and the events that go with it. ACP's
-/// `auth` failure is a sign-in to the agent, said in the core's own words.
+/// `auth` failure is a sign-in to the agent, said in the core's own words; Cursor's
+/// points at API key storage.
 pub fn map_family(family: &str, done: &RunDone) -> (EngineOutcome, Vec<EngineEvent>) {
     let (outcome, events) = map(done);
-    if family != "acp" {
-        return (outcome, events);
-    }
     let signed_out = done
         .error
         .as_ref()
         .is_some_and(|error| error.effective_kind() == ErrorKind::Auth);
+    if !signed_out {
+        return (outcome, events);
+    }
     match outcome {
-        EngineOutcome::FailedWith(mut failure) if signed_out => {
+        EngineOutcome::FailedWith(mut failure) if family == "acp" => {
             failure.message = super::acp::auth_sentence();
+            (EngineOutcome::FailedWith(failure), events)
+        }
+        EngineOutcome::FailedWith(mut failure) if family == "cursor" => {
+            failure.message =
+                "API key required. Save a Cursor API key under API key storage and try again."
+                    .to_owned();
             (EngineOutcome::FailedWith(failure), events)
         }
         other => (other, events),

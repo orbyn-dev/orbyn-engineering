@@ -568,14 +568,16 @@ async fn cursor_probe_uses_bundled_sdk_when_cli_is_missing_and_honors_sdk_missin
 
         let logged_in = driver.probe_with_cursor_key(true).await;
         assert_eq!(logged_in.auth, Some(AuthState::LoggedIn), "{rel}");
+        assert_eq!(logged_in.sign_in_command, None, "{rel}");
         assert_eq!(
             logged_in.path.as_deref(),
             Some(host_program.as_path()),
             "{rel}"
         );
 
-        let unknown = driver.probe_with_cursor_key(false).await;
-        assert_eq!(unknown.auth, Some(AuthState::Unknown), "{rel}");
+        let logged_out = driver.probe_with_cursor_key(false).await;
+        assert_eq!(logged_out.auth, Some(AuthState::LoggedOut), "{rel}");
+        assert_eq!(logged_out.sign_in_command, None, "{rel}");
 
         pool.note_sdk_missing();
         let missing = driver.probe().await;
@@ -604,4 +606,341 @@ async fn cursor_probe_uses_bundled_sdk_when_cli_is_missing_and_honors_sdk_missin
     let without_sdk = driver.probe_with_cursor_key(false).await;
     assert_eq!(without_sdk.path, None);
     assert_eq!(without_sdk.auth, Some(AuthState::Unknown));
+    assert_eq!(without_sdk.sign_in_command, None);
+}
+
+#[tokio::test]
+async fn cursor_probe_ignores_underlying_acp_binary_and_checks_bundled_sdk() {
+    use orbyn_contracts::AuthState;
+
+    use crate::agents::driver::host::{HostSpec, Pool};
+    use crate::testing::TempDir;
+
+    // `inner()` points AcpDriver at `std::env::current_exe()`, which resolves on disk.
+    let raw_inner = inner();
+    let raw_probe = raw_inner.probe().await;
+    assert!(raw_probe.path.is_some());
+
+    let dir = TempDir::new();
+    let host_dir = dir.path().join("Contents/MacOS");
+    std::fs::create_dir_all(&host_dir).unwrap();
+    let host_program = host_dir.join("orbyn-engine-host");
+    std::fs::write(&host_program, b"").unwrap();
+    std::fs::create_dir_all(host_dir.join("../Resources/sdk/node_modules/@cursor/sdk")).unwrap();
+
+    let pool = Pool::new(
+        "cursor",
+        HostSpec {
+            program: host_program.clone(),
+            args: vec!["cursor".into()],
+            env: Vec::new(),
+            instance: "cursor-default".into(),
+        },
+        fast(),
+        None,
+    );
+    let driver = HostDriver::new(inner(), pool.clone(), "cursor-agent".into());
+    let driver_with_key = HostDriver::new(inner(), pool.clone(), "cursor-agent".into())
+        .with_saved_key(Arc::new(|| true));
+
+    let probed = driver.probe().await;
+    assert_eq!(probed.path.as_deref(), Some(host_program.as_path()));
+    assert_eq!(probed.auth, Some(AuthState::LoggedOut));
+    assert_eq!(probed.sign_in_command, None);
+    assert_eq!(probed.version, None);
+    assert_eq!(probed.account, None);
+    assert_eq!(probed.problem, None);
+
+    let logged_in = driver_with_key.probe().await;
+    assert_eq!(logged_in.path.as_deref(), Some(host_program.as_path()));
+    assert_eq!(logged_in.auth, Some(AuthState::LoggedIn));
+    assert_eq!(logged_in.sign_in_command, None);
+
+    let key_probe = driver.probe_with_cursor_key(true).await;
+    assert_eq!(key_probe.path.as_deref(), Some(host_program.as_path()));
+    assert_eq!(key_probe.auth, Some(AuthState::LoggedIn));
+
+    pool.note_sdk_missing();
+    let missing_logged_out = driver.probe().await;
+    assert_eq!(missing_logged_out.path, None);
+    assert_eq!(missing_logged_out.auth, Some(AuthState::Unknown));
+    assert_eq!(missing_logged_out.sign_in_command, None);
+
+    let missing_with_key = driver_with_key.probe().await;
+    assert_eq!(missing_with_key.path, None);
+    assert_eq!(missing_with_key.auth, Some(AuthState::Unknown));
+    assert_eq!(missing_with_key.sign_in_command, None);
+
+    // Without @cursor/sdk on disk, an existing ACP binary must still never leak through.
+    let no_sdk_dir = TempDir::new();
+    let no_sdk_host = no_sdk_dir.path().join("orbyn-engine-host");
+    std::fs::write(&no_sdk_host, b"").unwrap();
+    let no_sdk_pool = Pool::new(
+        "cursor",
+        HostSpec {
+            program: no_sdk_host,
+            args: vec!["cursor".into()],
+            env: Vec::new(),
+            instance: "cursor-default".into(),
+        },
+        fast(),
+        None,
+    );
+    let no_sdk_driver = HostDriver::new(inner(), no_sdk_pool, "cursor-agent".into());
+    let without_sdk = no_sdk_driver.probe().await;
+    assert_eq!(without_sdk.path, None);
+    assert_eq!(without_sdk.auth, Some(AuthState::Unknown));
+    assert_eq!(without_sdk.sign_in_command, None);
+
+    let without_sdk_with_key = no_sdk_driver.probe_with_cursor_key(true).await;
+    assert_eq!(without_sdk_with_key.path, None);
+    assert_eq!(without_sdk_with_key.auth, Some(AuthState::Unknown));
+    assert_eq!(without_sdk_with_key.sign_in_command, None);
+}
+
+#[tokio::test]
+async fn cursor_models_without_key_fails_cleanly_without_cursor_agent_or_start_issue() {
+    use crate::agents::engines::start_issue::{clear_start_issue, start_issue};
+
+    clear_start_issue("cursor");
+    let Some(rig) = standin_family("cursor", &[], fast()) else {
+        return;
+    };
+    let driver = HostDriver::new(missing_cli_inner(), rig.pool.clone(), "cursor-agent".into())
+        .with_saved_key(Arc::new(|| false));
+    let error = driver
+        .models()
+        .await
+        .expect_err("cursor models without a key must fail");
+    let message = error.to_string();
+    assert!(message.contains("API key required"), "{message}");
+    assert!(!message.contains("cursor-agent"), "{message}");
+    assert_eq!(start_issue("cursor"), None);
+    assert!(
+        rig.log().is_empty(),
+        "no host process should spawn without a key"
+    );
+    rig.pool.shutdown().await;
+}
+
+#[tokio::test]
+async fn cursor_models_with_saved_key_queries_host_and_parses_parameters_and_variants() {
+    let Some(rig) = standin_family("cursor", &[], fast()) else {
+        return;
+    };
+    let driver = HostDriver::new(missing_cli_inner(), rig.pool.clone(), "cursor-agent".into())
+        .with_saved_key(Arc::new(|| true));
+    let catalog = driver
+        .models()
+        .await
+        .expect("cursor models succeeds")
+        .expect("cursor returns a catalog");
+    assert_eq!(catalog.source, "engine");
+    assert_eq!(catalog.models.len(), 2);
+
+    let composer = &catalog.models[0];
+    assert_eq!(composer.id, "composer-2.5");
+    assert_eq!(composer.label, "Composer 2.5");
+    assert_eq!(composer.description.as_deref(), Some("Fast Cursor model"));
+    assert!(
+        composer.is_default,
+        "default variant marks model as default"
+    );
+    assert_eq!(composer.options.len(), 1);
+    assert_eq!(composer.options[0].id, "effort");
+    assert_eq!(composer.options[0].label, "Effort");
+    assert_eq!(
+        composer.options[0]
+            .values
+            .iter()
+            .map(|v| (v.id.as_str(), v.label.as_str(), v.default))
+            .collect::<Vec<_>>(),
+        [("low", "low", false), ("high", "High", true)]
+    );
+
+    let gpt = &catalog.models[1];
+    assert_eq!(gpt.id, "gpt-5");
+    assert_eq!(gpt.label, "GPT-5");
+    assert!(!gpt.is_default);
+    assert_eq!(gpt.options.len(), 1);
+    assert_eq!(gpt.options[0].id, "effort");
+    assert_eq!(
+        gpt.options[0]
+            .values
+            .iter()
+            .map(|v| (v.id.as_str(), v.default))
+            .collect::<Vec<_>>(),
+        [("medium", false), ("high", true)]
+    );
+
+    assert!(
+        rig.log().iter().any(|entry| entry["type"] == "models"),
+        "models IPC request reached the host"
+    );
+    rig.pool.shutdown().await;
+}
+
+#[tokio::test]
+async fn cursor_tools_and_native_sessions_never_touch_cursor_agent() {
+    use crate::agents::driver::host::{HostSpec, Pool};
+    use crate::testing::TempDir;
+
+    let dir = TempDir::new();
+    let pool = Pool::new(
+        "cursor",
+        HostSpec {
+            program: dir.path().join("orbyn-engine-host"),
+            args: vec!["cursor".into()],
+            env: Vec::new(),
+            instance: "cursor-default".into(),
+        },
+        fast(),
+        None,
+    );
+    let driver = HostDriver::new(missing_cli_inner(), pool, "cursor-agent".into());
+    let probe = crate::agents::tools_report::ToolsProbe::default();
+    assert_eq!(
+        driver.tools(dir.path(), None, false, &probe).await.unwrap(),
+        None
+    );
+    assert!(driver.check_launch_available().is_ok());
+    assert_eq!(driver.native_session_capabilities().await.unwrap(), None);
+    assert_eq!(driver.sign_in_command(), None);
+}
+
+#[tokio::test]
+async fn cursor_probe_reads_saved_key_from_core_credentials_via_host_hub() {
+    use orbyn_contracts::AuthState;
+
+    use crate::agents::driver::host::{HostSpec, Pool};
+    use crate::app::{Core, CoreConfig};
+    use crate::credentials::{Credentials, DEV_SERVICE, Failure, SecretBackend};
+    use crate::testing::TempDir;
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+    use zeroize::Zeroizing;
+
+    #[derive(Default)]
+    struct Memory(Mutex<HashMap<(String, String), Vec<u8>>>);
+
+    impl SecretBackend for Memory {
+        fn get(&self, service: &str, account: &str) -> Result<Option<Zeroizing<Vec<u8>>>, Failure> {
+            Ok(self
+                .0
+                .lock()
+                .unwrap()
+                .get(&(service.into(), account.into()))
+                .cloned()
+                .map(Zeroizing::new))
+        }
+        fn set(&self, service: &str, account: &str, bytes: &[u8]) -> Result<(), Failure> {
+            self.0
+                .lock()
+                .unwrap()
+                .insert((service.into(), account.into()), bytes.to_vec());
+            Ok(())
+        }
+        fn delete(&self, service: &str, account: &str) -> Result<(), Failure> {
+            self.0
+                .lock()
+                .unwrap()
+                .remove(&(service.into(), account.into()));
+            Ok(())
+        }
+    }
+
+    let dir = TempDir::new();
+    let host_dir = dir.path().join("Contents/MacOS");
+    std::fs::create_dir_all(&host_dir).unwrap();
+    let host_program = host_dir.join("orbyn-engine-host");
+    std::fs::write(&host_program, b"").unwrap();
+    std::fs::create_dir_all(host_dir.join("../Resources/sdk/node_modules/@cursor/sdk")).unwrap();
+
+    let memory = Arc::new(Memory::default());
+    let mut config = CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
+    config.engines.lookup_latest = false;
+    config.engines.engine_host = Some(
+        HostConfig::from_env(Some(host_program.into_os_string()), Some("0"))
+            .unwrap()
+            .with_cursor(Some("1")),
+    );
+    let mut core = Core::open(config).unwrap();
+    core.credentials = Credentials::new(memory, DEV_SERVICE);
+    let core = Arc::new(core);
+    core.engines.bind_host_core(&core);
+    if cfg!(all(target_os = "macos", target_arch = "x86_64")) {
+        return;
+    }
+
+    let driver = core.engines.driver("cursor").unwrap();
+    let before = driver.probe().await;
+    assert_eq!(before.auth, Some(AuthState::LoggedOut));
+    assert_eq!(before.sign_in_command, None);
+
+    core.set_engine_credentials_opt_in("cursor", true).unwrap();
+    core.save_engine_credentials_key("cursor", "crsr_test_saved_012345")
+        .unwrap();
+    let after = driver.probe().await;
+    assert_eq!(after.auth, Some(AuthState::LoggedIn));
+    assert_eq!(after.sign_in_command, None);
+
+    core.remove_engine_credentials_key("cursor").unwrap();
+    let removed = driver.probe().await;
+    assert_eq!(removed.auth, Some(AuthState::LoggedOut));
+
+    // Also verify missing-SDK pool state directly.
+    let no_sdk_pool = Pool::new(
+        "cursor",
+        HostSpec {
+            program: dir.path().join("missing-host"),
+            args: vec!["cursor".into()],
+            env: Vec::new(),
+            instance: "cursor-default".into(),
+        },
+        fast(),
+        None,
+    );
+    let no_sdk_driver = HostDriver::new(missing_cli_inner(), no_sdk_pool, "cursor-agent".into())
+        .with_saved_key(Arc::new(|| false));
+    let no_sdk = no_sdk_driver.probe().await;
+    assert_eq!(no_sdk.path, None);
+    assert_eq!(no_sdk.auth, Some(AuthState::Unknown));
+}
+
+#[tokio::test]
+async fn cursor_host_auth_error_during_models_and_runs_maps_cleanly_without_start_issue() {
+    use crate::agents::engines::start_issue::{clear_start_issue, start_issue};
+
+    clear_start_issue("cursor");
+    let Some(rig) = standin_family(
+        "cursor",
+        &[("STANDIN_CURSOR_MODELS_AUTH_FAIL", "1")],
+        fast(),
+    ) else {
+        return;
+    };
+    let driver = HostDriver::new(missing_cli_inner(), rig.pool.clone(), "cursor-agent".into())
+        .with_saved_key(Arc::new(|| true));
+    let error = driver
+        .models()
+        .await
+        .expect_err("auth error from host must fail models");
+    let message = error.to_string();
+    assert!(message.contains("API key required"), "{message}");
+    assert!(!message.contains("cursor-agent"), "{message}");
+    assert_eq!(start_issue("cursor"), None);
+
+    let (_, outcome) = start(&driver, spec("[cursor-auth]"))
+        .await
+        .unwrap()
+        .outcome()
+        .await;
+    match outcome {
+        EngineOutcome::FailedWith(failure) => {
+            assert!(failure.message.contains("API key required"), "{failure:?}");
+            assert!(!failure.message.contains("cursor-agent"), "{failure:?}");
+        }
+        other => panic!("expected FailedWith, got {other:?}"),
+    }
+    rig.pool.shutdown().await;
 }

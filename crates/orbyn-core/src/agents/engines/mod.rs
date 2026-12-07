@@ -649,7 +649,13 @@ impl EngineManager {
         let updating = lock(&self.updating);
         for status in &mut statuses {
             status.updating = updating.contains(&status.id);
-            if status.tier == EngineTier::Acp {
+            if status.tier == EngineTier::Acp
+                && !(status.id == "cursor"
+                    && self
+                        .host
+                        .as_ref()
+                        .is_some_and(|hub| hub.runs_on_host("cursor")))
+            {
                 status.sign_in_command = crate::agents::driver::acp::known_sign_in(&status.id);
             }
         }
@@ -693,6 +699,17 @@ impl EngineManager {
         self.model_reads.invalidate_all();
         self.model_reads.announce("models");
         self.changes.send_modify(|count| *count += 1);
+    }
+
+    /// Stops `family`'s engine host when its API key or opt-in changes so the next spawn
+    /// picks up the updated credential, and drops cached status and model lists.
+    pub async fn recycle_host_for_credentials(&self, family: &str) {
+        if let Some(hub) = &self.host {
+            let _ = hub.stop(family, false).await;
+        }
+        self.models.lock().await.remove(family);
+        lock(&self.known_models).remove(family);
+        self.invalidate().await;
     }
 
     /// The number of changes to engine status so far.

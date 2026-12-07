@@ -7,7 +7,8 @@ publish.workspace = true
 license-file.workspace = true
 
 [features]
-# Local Engine device client for debug-only ORBYN_ENGINE_URL testing. Off by default.
+default = ["engine-client"]
+# Engine device client for Orbyn Account sign-in.
 engine-client = ["orbyn-core/engine-client"]
 
 [[bin]]

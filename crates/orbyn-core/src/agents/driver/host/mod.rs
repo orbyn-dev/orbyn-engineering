@@ -44,7 +44,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, OnceLock, Weak};
 
 pub use acp::HostAcpAgent;
-pub use driver::{EnginePath, HostDriver, PathSetting};
+pub use driver::{EnginePath, HostDriver, PathSetting, SavedKeyCheck};
 pub use frames::{ErrorKind, HostSdk, PROTOCOL};
 #[cfg(test)]
 pub(crate) use outcome::host_stopped;
@@ -118,6 +118,17 @@ fn platform_supported() -> bool {
 /// are built, so it is bound once, later; until then no key is handed out.
 pub type CoreCell = Arc<OnceLock<Weak<Core>>>;
 
+/// Non-secret presence check for whether `family` has a saved API key in the OS keychain.
+fn saved_key_check(core: CoreCell, family: &'static str) -> SavedKeyCheck {
+    Arc::new(move || {
+        let Some(core) = core.get().and_then(Weak::upgrade) else {
+            return false;
+        };
+        core.engine_credentials_status(family).is_ok_and(|status| {
+            status.present && status.state == orbyn_contracts::EngineCredentialsState::Saved
+        })
+    })
+}
 /// The secret source of a family: every spawn asks the core, which honours the person's per-engine
 /// opt-in (`Core::engine_spawn_secret`). It is the only place a spawn's key comes from. A core that is
 /// not bound, an engine the allowlist does not name, an opt-in that is off and a keychain that refuses
@@ -299,11 +310,13 @@ impl HostHub {
                 && pool.family == family
             {
                 pool.mark_wrapped();
-                return Arc::new(
-                    HostDriver::new(inner, pool.clone(), program)
-                        .with_args(args)
-                        .with_path(path),
-                );
+                let mut driver = HostDriver::new(inner, pool.clone(), program)
+                    .with_args(args)
+                    .with_path(path);
+                if family == "cursor" {
+                    driver = driver.with_saved_key(saved_key_check(self.core.clone(), "cursor"));
+                }
+                return Arc::new(driver);
             }
         }
         inner

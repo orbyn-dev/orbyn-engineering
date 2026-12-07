@@ -741,6 +741,21 @@ async fn under_the_off_gate_nothing_builds_or_calls_the_real_client() {
         before
     );
 
+    let off_default = crate::account::AccountCenter::new(
+        AccountGate::Off,
+        crate::account::AccountBackendKind::Engine {
+            address: crate::account::DEFAULT_ENGINE_URL.into(),
+        },
+        Arc::new(crate::store::Store::open(&dir.path().join("off-default.db"), "t").unwrap()),
+        dir.path().join("kb-default.json"),
+        Arc::new(std::sync::Mutex::new(())),
+    );
+    assert!(!off_default.available());
+    assert_eq!(
+        crate::account::engine::CONNECTED.with(std::cell::Cell::get),
+        before
+    );
+
     // A backend over a counting server, behind the Off gate: every call refuses, nothing is sent.
     let server = Server::new();
     let d = device(&server, APPROVER, "Mac mini", true);

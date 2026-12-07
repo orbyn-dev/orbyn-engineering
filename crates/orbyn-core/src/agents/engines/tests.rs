@@ -1916,3 +1916,43 @@ async fn install_with_plan_emits_sse_records_outcome_and_reprobes_installed_engi
     assert!(actions.contains(&"engine.install"));
     assert!(actions.contains(&"engine.install.result"));
 }
+
+#[tokio::test]
+async fn recycle_host_for_credentials_clears_caches_and_ignores_unknown_families() {
+    let dir = TempDir::new();
+    let host_dir = dir.path().join("Contents/MacOS");
+    std::fs::create_dir_all(&host_dir).unwrap();
+    let host_program = host_dir.join("orbyn-engine-host");
+    std::fs::write(&host_program, b"").unwrap();
+    std::fs::create_dir_all(host_dir.join("../Resources/sdk/node_modules/@cursor/sdk")).unwrap();
+
+    let host = crate::agents::driver::host::HostConfig::from_env(
+        Some(host_program.into_os_string()),
+        Some("0"),
+    )
+    .unwrap()
+    .with_cursor(Some("1"));
+    let engines = EngineManager::new(
+        Arc::new(Store::open(&dir.path().join("store.sqlite3"), "test").unwrap()),
+        Arc::new(TerminalManager::default()),
+        reqwest::Client::new(),
+        EngineConfig {
+            lookup_latest: false,
+            engine_host: Some(host),
+            ..EngineConfig::default()
+        },
+    );
+
+    if !cfg!(all(target_os = "macos", target_arch = "x86_64")) {
+        let statuses = engines.statuses(false).await.unwrap();
+        let cursor = statuses.iter().find(|s| s.id == "cursor").unwrap();
+        assert!(cursor.installed);
+        assert_eq!(cursor.auth, AuthState::LoggedOut);
+        assert_eq!(cursor.sign_in_command, None);
+    }
+
+    let before = engines.change_epoch();
+    engines.recycle_host_for_credentials("cursor").await;
+    engines.recycle_host_for_credentials("not-a-family").await;
+    assert!(engines.change_epoch() >= before + 2);
+}

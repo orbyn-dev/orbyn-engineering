@@ -241,6 +241,10 @@ impl Pool {
         self.sdk_missing.store(false, Ordering::Relaxed);
     }
 
+    pub(super) fn is_sdk_missing(&self) -> bool {
+        self.sdk_missing.load(Ordering::Relaxed)
+    }
+
     /// What a run on this family ended with, for the status: a failure's kind, or `None` for a
     /// run that completed.
     pub fn note_run(&self, error: Option<ErrorKind>) {

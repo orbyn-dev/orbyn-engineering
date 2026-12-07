@@ -241,7 +241,13 @@ fn core_config(args: &ServeArgs, base_url: String) -> Result<CoreConfig, String>
     }
     config.browser_headless = env_flag("ORBYN_BROWSER_HEADLESS");
     config.browser_in_process_gpu = env_flag("ORBYN_BROWSER_IN_PROCESS_GPU");
+    #[cfg(debug_assertions)]
     development_account(&mut config)?;
+    #[cfg(not(debug_assertions))]
+    apply_release_account(
+        &mut config,
+        std::env::var("ORBYN_ENGINE_URL").ok().as_deref(),
+    )?;
     // Crew Preview is on by default; ORBYN_CREW_PREVIEW=0 or =false opts out.
     config.crew_preview = env_flag_default_on("ORBYN_CREW_PREVIEW");
     // Debug builds only: the web real-service specs seed a skill proposal through this test seam. A release build
@@ -350,9 +356,35 @@ fn enable_local_engine(_config: &mut CoreConfig, _address: &str) -> Result<(), S
     Err("ORBYN_ENGINE_URL requires building orbynd with `--features engine-client`.".to_owned())
 }
 
-#[cfg(not(debug_assertions))]
-fn development_account(_config: &mut CoreConfig) -> Result<(), String> {
-    Ok(())
+/// Configures the release Orbyn Account backend from `ORBYN_ENGINE_URL` (defaulting to
+/// [`orbyn_core::account::DEFAULT_ENGINE_URL`]).
+#[cfg_attr(debug_assertions, allow(dead_code))]
+fn apply_release_account(config: &mut CoreConfig, engine_url: Option<&str>) -> Result<(), String> {
+    let override_url = engine_url.map(str::trim).filter(|value| !value.is_empty());
+    #[cfg(feature = "engine-client")]
+    {
+        let address = override_url.unwrap_or(orbyn_core::account::DEFAULT_ENGINE_URL);
+        orbyn_core::account::engine::validate_engine_address(address).map_err(|_| {
+            "ORBYN_ENGINE_URL must be an https:// URL or a loopback IP literal URL such as http://127.0.0.1:8080 (with no credentials, query, or path)."
+                .to_owned()
+        })?;
+        config.account_gate = orbyn_core::account::AccountGate::On;
+        config.account_backend = orbyn_core::account::AccountBackendKind::Engine {
+            address: address.to_owned(),
+        };
+        Ok(())
+    }
+    #[cfg(not(feature = "engine-client"))]
+    {
+        let _ = config;
+        if override_url.is_some() {
+            return Err(
+                "ORBYN_ENGINE_URL requires building orbynd with `--features engine-client`."
+                    .to_owned(),
+            );
+        }
+        Ok(())
+    }
 }
 
 /// Returns the stored key digest, creating a key on first remote start. The key
