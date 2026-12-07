@@ -6,7 +6,6 @@ import type { IssueDetail } from "./contract";
 import { COMMENT_MAX, byteLength, commentProblem, routeAbsent } from "./edit";
 import type { IssueWriter } from "./IssueEdit";
 import { reasonOf } from "./model";
-import { PlannedNote } from "./Planned";
 
 /**
  * The comment box under an issue's comments, the way the issue page's other editors are drawn: a minimal inline form (no
@@ -18,7 +17,7 @@ import { PlannedNote } from "./Planned";
  * - A failed write loses nothing: the draft stays exactly as it was typed and the form says nothing changed.
  * - A blank comment, or one over 64 KiB, is refused on this side before anything is sent.
  * - A 405, a 404 that is not `not_found`, or the SPA fallback's own 404 `not_found` means this service has no comment route: the
- *   box goes back to Planned and stays there for the life of this client.
+ *   box stays disabled with a calm note for the life of this client.
  */
 export function CommentBox({ issue, write, writing }: { issue: IssueDetail; write: IssueWriter; writing: boolean }) {
   const refused = useCommentRefused();
@@ -57,7 +56,6 @@ export function CommentBox({ issue, write, writing }: { issue: IssueDetail; writ
         <div className="iss-edit-foot">
           <span className="iss-edit-count iss-quiet">Commenting is not available in this version.</span>
           <Button small type="submit" disabled>Comment</Button>
-          <PlannedNote what="Commenting" />
         </div>
       </form>
     );

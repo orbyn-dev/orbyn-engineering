@@ -23,7 +23,7 @@ afterEach(() => { setIssuesApi(null); window.location.hash = ""; vi.restoreAllMo
 
 const open = (hash = ISSUE) => { window.location.hash = hash; return render(<IssuesPage />); };
 /** A control that is live: it exists, is enabled, and has no Planned pill. Waits for the service to say it offers the writes. */
-const live = (name: string) => waitFor(() => { const button = screen.getByRole("button", { name }); expect(button).toBeEnabled(); expect(button.parentElement).not.toHaveTextContent("Planned"); return button; });
+const live = (name: string) => waitFor(() => { const button = screen.getByRole("button", { name }); expect(button).toBeEnabled(); return button; });
 const writesOf = (mock: { writes: string[] }) => mock.writes.filter((write) => write.startsWith("update:") || write.startsWith("state:"));
 
 // ---- the description ----
@@ -123,20 +123,18 @@ it("hostile text is a value, never markup: it goes back as typed and is drawn as
   expect(document.querySelector(".iss-body")!.textContent).toContain("<script>alert(2)</script>");
 });
 
-it("while the service does not offer the writes the pencil is a Planned pill and nothing is sent", async () => {
+it("while the service does not offer the writes the description pencil is omitted and nothing is sent", async () => {
   const mock = createIssuesMock({ edits: false });
   setIssuesApi(mock);
-  const user = userEvent.setup();
   open();
-  const pencil = await screen.findByRole("button", { name: "Edit description" });
-  expect(pencil).toBeDisabled();
-  expect(pencil.parentElement).toHaveTextContent("Planned");
-  await user.click(pencil);
+  await screen.findByRole("group", { name: "Facts" });
+  expect(screen.queryByRole("button", { name: "Edit description" })).toBeNull();
+  expect(screen.queryByText("Planned")).toBeNull();
   expect(screen.queryByRole("textbox", { name: "Description" })).toBeNull();
   expect(mock.writes).toEqual([]);
 });
 
-it("a first write that meets 'no such route' says so, keeps the draft, and the pencil goes back to Planned: no success is shown", async () => {
+it("a first write that meets 'no such route' says so, keeps the draft, and the edit controls are omitted: no success is shown", async () => {
   const mock = createIssuesMock();
   mock.update = async () => { throw new ApiFailure("http_404", "The server answered 404.", 404); };
   setIssuesApi(mock);
@@ -148,10 +146,9 @@ it("a first write that meets 'no such route' says so, keeps the draft, and the p
   expect(await screen.findByRole("alert")).toHaveTextContent("This service does not offer editing yet. Nothing changed.");
   expect((screen.getByRole("textbox", { name: "Description" }) as HTMLTextAreaElement).value).toMatch(/ edit$/);
   await user.click(screen.getByRole("button", { name: "Cancel" }));
-  const pencil = screen.getByRole("button", { name: "Edit description" });
-  expect(pencil).toBeDisabled();
-  expect(pencil.parentElement).toHaveTextContent("Planned");
-  expect(screen.getByRole("button", { name: "Change labels" }).parentElement).toHaveTextContent("Planned");
+  expect(screen.queryByRole("button", { name: "Edit description" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Change labels" })).toBeNull();
+  expect(screen.queryByText("Planned")).toBeNull();
 });
 
 // ---- the title ----
@@ -240,20 +237,18 @@ it("a title is text, never markup: it goes back as typed and is drawn as text", 
   expect(document.querySelector(".topbar img, .topbar b")).toBeNull();
 });
 
-it("while the service does not offer the writes the title pencil is a Planned pill and nothing is sent", async () => {
+it("while the service does not offer the writes the title pencil is omitted and nothing is sent", async () => {
   const mock = createIssuesMock({ edits: false });
   setIssuesApi(mock);
-  const user = userEvent.setup();
   open();
-  const pencil = await screen.findByRole("button", { name: "Edit title" });
-  expect(pencil).toBeDisabled();
-  expect(pencil.parentElement).toHaveTextContent("Planned");
-  await user.click(pencil);
+  await screen.findByRole("group", { name: "Facts" });
+  expect(screen.queryByRole("button", { name: "Edit title" })).toBeNull();
+  expect(screen.queryByText("Planned")).toBeNull();
   expect(screen.queryByRole("textbox", { name: "Title" })).toBeNull();
   expect(mock.writes).toEqual([]);
 });
 
-it("a first title write that meets 'no such route' says so, keeps the draft, and the pencil goes back to Planned", async () => {
+it("a first title write that meets 'no such route' says so, keeps the draft, and the title pencil is omitted", async () => {
   const mock = createIssuesMock();
   mock.update = async () => { throw new ApiFailure("http_404", "The server answered 404.", 404); };
   setIssuesApi(mock);
@@ -265,9 +260,8 @@ it("a first title write that meets 'no such route' says so, keeps the draft, and
   expect(await screen.findByRole("alert")).toHaveTextContent("This service does not offer editing yet. Nothing changed.");
   expect(screen.getByRole("textbox", { name: "Title" })).toHaveValue("Login sends people back to /home edit");
   await user.click(screen.getByRole("button", { name: "Cancel" }));
-  const pencil = screen.getByRole("button", { name: "Edit title" });
-  expect(pencil).toBeDisabled();
-  expect(pencil.parentElement).toHaveTextContent("Planned");
+  expect(screen.queryByRole("button", { name: "Edit title" })).toBeNull();
+  expect(screen.queryByText("Planned")).toBeNull();
 });
 
 // ---- labels and assignees ----
@@ -567,7 +561,7 @@ it("a state change is one write with the state's name, and the page shows the is
   expect(mock.writes).toEqual(["state:412:Closed:completed"]);
 });
 
-it("a state that meets 'no such route' says nothing changed, and the row goes back to Planned", async () => {
+it("a state that meets 'no such route' says nothing changed, and the row shows plain state text without Planned", async () => {
   const mock = createIssuesMock();
   mock.setState = async () => { throw new ApiFailure("http_404", "The server answered 404.", 404); };
   setIssuesApi(mock);
@@ -578,7 +572,9 @@ it("a state that meets 'no such route' says nothing changed, and the row goes ba
   await waitFor(() => expect(useUi.getState().toasts.some((toast) => /does not offer state changes yet\. Nothing changed\./.test(toast.text))).toBe(true));
   expect(screen.queryByRole("button", { name: /^State:/ })).toBeNull();
   const facts = screen.getByRole("group", { name: "Facts" });
-  expect(within(facts).getByText("State", { selector: "dt" }).nextElementSibling).toHaveTextContent("Planned");
+  const stateCell = within(facts).getByText("State", { selector: "dt" }).nextElementSibling!;
+  expect(stateCell).toHaveTextContent("Open");
+  expect(stateCell).not.toHaveTextContent("Planned");
 });
 
 it("a tracker with no state to offer shows the state as text, with no button and no Planned pill", async () => {
@@ -594,6 +590,7 @@ it("while one write is in flight no other control on the page can start one", as
   setIssuesApi(mock);
   const user = userEvent.setup();
   open();
+  await live("Edit title");
   await user.click(await screen.findByRole("button", { name: "State: Open" }));
   await user.click(within(await screen.findByRole("menu")).getByRole("menuitem", { name: "Closed" }));
   expect(screen.getByRole("button", { name: "Edit title" })).toBeDisabled();

@@ -138,7 +138,7 @@ it("a create whose outcome is unknown offers Check the list, which re-reads the 
   expect(window.location.hash).toBe("#/issues");
 });
 
-it("a first create that meets no such route puts New issue back to Planned and shows no success", async () => {
+it("a first create that meets no such route omits New issue and shows no Planned badge or success", async () => {
   const mock = createIssuesMock({ noCreate: true });
   setIssuesApi(mock);
   const user = userEvent.setup();
@@ -147,9 +147,8 @@ it("a first create that meets no such route puts New issue back to Planned and s
   await user.type(within(dialog).getByRole("textbox", { name: "Title" }), "No route");
   await user.click(within(dialog).getByRole("button", { name: "Create issue" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  const button = screen.getByRole("button", { name: "New issue" });
-  expect(button).toBeDisabled();
-  expect(button.parentElement).toHaveTextContent("Planned");
+  expect(screen.queryByRole("button", { name: "New issue" })).toBeNull();
+  expect(screen.queryByText("Planned")).toBeNull();
   expect(window.location.hash).toBe("#/issues");
   expect(mock.creates).toHaveLength(1);
 });

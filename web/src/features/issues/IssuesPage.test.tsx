@@ -279,15 +279,16 @@ it("says so when a page cannot be loaded, keeps what is shown and keeps the row"
   expect(loadMore()).toBeEnabled();
 });
 
-// ---- state change: offered by `states`, Planned without it ----
+// ---- state change: offered by `states`, plain text without it ----
 
-it("the State control is Planned text when the answer carries no states, and nothing is offered or sent", async () => {
+it("the State row is plain text without a Planned badge when the answer carries no states, and nothing is offered or sent", async () => {
   const mock = createIssuesMock({ noStates: true });
   setIssuesApi(mock);
   window.location.hash = "#/issues/github/orbyn-dev%2Forbyn-engineering/412";
   render(<IssuesPage />);
   const facts = await screen.findByRole("group", { name: "Facts" });
-  expect(within(facts).getByText("State", { selector: "dt" }).nextElementSibling).toHaveTextContent("Planned");
+  const stateCell = within(facts).getByText("State", { selector: "dt" }).nextElementSibling!;
+  expect(stateCell).not.toHaveTextContent("Planned");
   expect(within(facts).getByText("Open")).toBeVisible();
   expect(screen.queryByRole("button", { name: /^State:/ })).toBeNull();
   expect(mock.writes).toEqual([]);
@@ -370,15 +371,12 @@ it("never says an open issue was closed, even when a tracker sends a closed_at f
   expect(document.querySelector(".iss-sub")!.textContent).not.toMatch(/closed/);
 });
 
-it("shows Sort: Updated as a Planned control that opens nothing while the service does not offer it", async () => {
+it("omits Sort: Updated while the service does not offer it, with no Planned badge", async () => {
   setIssuesApi(createIssuesMock({ edits: false }));
-  const user = userEvent.setup();
   render(<IssuesPage />);
   await screen.findByRole("button", { name: "Login sends people back to /home" });
-  const sort = screen.getByRole("button", { name: "Sort: Updated" });
-  expect(sort).toBeDisabled();
-  expect(sort.parentElement).toHaveTextContent("Planned");
-  await user.click(sort);
+  expect(screen.queryByRole("button", { name: "Sort: Updated" })).toBeNull();
+  expect(screen.queryByText("Planned")).toBeNull();
   expect(screen.queryByRole("menu")).toBeNull();
   expect(screen.queryByRole("dialog")).toBeNull();
 });
@@ -391,7 +389,7 @@ it("sorts by created date when the service offers it: the query carries `sort`, 
   await screen.findByRole("button", { name: "Login sends people back to /home" });
   const sort = await screen.findByRole("button", { name: "Sort: Updated" });
   await waitFor(() => expect(sort).toBeEnabled());
-  expect(sort.parentElement).not.toHaveTextContent("Planned");
+  expect(screen.queryByText("Planned")).toBeNull();
   await user.click(sort);
   const menu = await screen.findByRole("menu", { name: "Sort issues" });
   expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Updated", "Created"]);
@@ -403,7 +401,7 @@ it("sorts by created date when the service offers it: the query carries `sort`, 
 });
 
 
-it("a sorted list that the service turns down puts Sort back to Planned and asks again in the service's own order", async () => {
+it("a sorted list that the service turns down omits Sort and asks again in the service's own order", async () => {
   const mock = createIssuesMock();
   const real = mock.list;
   mock.list = async (query, ...rest) => {
@@ -418,7 +416,8 @@ it("a sorted list that the service turns down puts Sort back to Planned and asks
   await waitFor(() => expect(sort).toBeEnabled());
   await user.click(sort);
   await user.click(within(await screen.findByRole("menu", { name: "Sort issues" })).getByRole("menuitem", { name: "Created" }));
-  await waitFor(() => expect(screen.getByRole("button", { name: "Sort: Updated" }).parentElement).toHaveTextContent("Planned"));
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Sort: Updated" })).toBeNull());
+  expect(screen.queryByText("Planned")).toBeNull();
   expect(await screen.findByRole("button", { name: "Login sends people back to /home" })).toBeVisible();
   expect(screen.queryByRole("alert")).toBeNull();
 });
@@ -455,6 +454,7 @@ it("groups toolbar controls in .iss-ctls so Views does not orphan alone at 768 p
   setViewportWidth(768);
   render(<IssuesPage />);
   await screen.findByRole("button", { name: "Login sends people back to /home" });
+  await screen.findByRole("button", { name: "Sort: Updated" });
   const ctls = document.querySelector<HTMLElement>(".iss-toolbar > .iss-ctls");
   expect(ctls).not.toBeNull();
   const labels = [...ctls!.querySelectorAll("button.iss-ctl")].map((button) => button.textContent?.trim());

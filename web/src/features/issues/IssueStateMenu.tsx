@@ -14,8 +14,8 @@ import { choiceLabel, reasonOf, sameState, stateWord } from "./model";
 /**
  * The State row of an issue. The states it can move to are `issue.states` (docs/issues.md, "Issue writes and list controls"):
  *
- * - absent, or refused as "no such route" on first use: the service does not offer a state change. The state is text with a Planned
- *   note, and nothing is called.
+ * - absent, or refused as "no such route" on first use: the service does not offer a state change. The state is text, and nothing
+ *   is called.
  * - `[]`: the service offers it, but this tracker has no other state. The state is text, with no note.
  * - a list: a button that lists them in the tracker's own words and order and marks the current one. Choosing one is one write,
  *   `POST /api/issues/item/state` with the state's name, through the page's write guard: while it is in flight the button is off and
@@ -38,15 +38,9 @@ export function IssueStateButton({ issue, write, writing }: { issue: IssueDetail
   const claimed = useRef<IssueState | null>(null);
   useEffect(() => { claimed.current = null; }, [issue.state]);
   const choices = issue.states ?? [];
-  if (issue.states === undefined || refused) {
-    return (
-      <span className="iss-state">
-        <IssueGlyph state={issue.state} />{stateWord(issue.state)}
-        <span className="iss-quiet" title="Changing an issue's state is not available yet.">Planned</span>
-      </span>
-    );
+  if (issue.states === undefined || refused || choices.length === 0) {
+    return <span className="iss-state"><IssueGlyph state={issue.state} />{stateWord(issue.state)}</span>;
   }
-  if (choices.length === 0) return <span className="iss-state"><IssueGlyph state={issue.state} />{stateWord(issue.state)}</span>;
   const choose = async (next: IssueState) => {
     if (busy || sending.current || sameState(next, now.current) || (claimed.current !== null && sameState(next, claimed.current))) return;
     sending.current = true;
