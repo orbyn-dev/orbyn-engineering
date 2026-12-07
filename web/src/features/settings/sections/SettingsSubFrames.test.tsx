@@ -155,7 +155,7 @@ it("s-x-general-lists: Project grouping, Project order, Thread order, Working se
   }
   expect(screen.getByRole("switch", { name: "Working section" })).toBeVisible();
   expect(screen.getByText("Fold working threads into a shelf at the top of the sidebar")).toBeVisible();
-  expect(screen.getByText("Choose what the Details popover shows. You can also right-click it.")).toBeVisible();
+  expect(screen.getByText("Choose what the Details tab shows. You can also right-click it.")).toBeVisible();
   expect(screen.getByRole("button", { name: /\d+ of \d+ on$/ })).toBeVisible();
   expect(await screen.findByText("How often the app refreshes in the background")).toBeVisible();
   const profile = screen.getByRole("radiogroup", { name: "Activity profile" });
