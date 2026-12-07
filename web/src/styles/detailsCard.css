@@ -267,13 +267,21 @@
 }
 .archived-banner {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
+  width: min(var(--reading-w), calc(100% - 32px));
+  margin-inline: auto;
   padding: 10px 12px;
   border-radius: var(--radius-lg);
   background: var(--color-sunken);
   color: var(--color-textSoft);
   font-size: var(--text-nav);
+}
+@media (max-width: 599px) {
+  .archived-banner {
+    width: min(var(--reading-w), calc(100% - 16px));
+  }
 }
 .archived-actions {
   display: flex;

@@ -44,7 +44,7 @@ export function SnapshotDraftChip({
     <>
       <div className="pb-snap snapshot-chip" data-name={name}>
         <button type="button" className="snapshot-thumb" aria-label="Show Snap Shot details" onClick={() => setOpen(true)}>
-          {preview ? <img src={preview} alt="" /> : <span className="snapshot-thumb-empty" aria-hidden />}
+          {preview ? <img src={preview} alt="" width={56} height={38} /> : <span className="snapshot-thumb-empty" aria-hidden />}
         </button>
         <div className="snapshot-chip-text">
           <b>
@@ -60,7 +60,7 @@ export function SnapshotDraftChip({
       {open ? (
         <Dialog title="Snap Shot details" onClose={() => setOpen(false)} footer={<Button onClick={() => setOpen(false)}>Done</Button>}>
           <div className="snapshot-detail-head">
-            <span className="snapshot-detail-thumb">{preview ? <img src={preview} alt="" /> : null}</span>
+            <span className="snapshot-detail-thumb">{preview ? <img src={preview} alt="" width={120} height={78} /> : null}</span>
             <span>
               <b>{source.app_name}</b>
               <small>{source.window_title}</small>

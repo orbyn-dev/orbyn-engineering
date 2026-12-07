@@ -1,5 +1,6 @@
 import { Folder, MessageSquare } from "lucide-react";
 import type { KeyboardEvent } from "react";
+import { useLayoutWidth } from "../../../lib/useLayout";
 import { useUi, type LeftBarView } from "../../../product/state/ui";
 
 /** Below this sidebar width the switch is two icons with the same two states. */
@@ -12,8 +13,9 @@ const VIEWS: { id: LeftBarView; label: string }[] = [
 
 /** Threads | Files, at the top of the Projects section. The last choice is remembered for each person. */
 export function LeftBarSwitch() {
+  const layout = useLayoutWidth();
   const view = useUi((state) => state.leftBarView);
-  const narrow = useUi((state) => state.sidebarWidth < NARROW_SWITCH);
+  const narrow = useUi((state) => state.sidebarWidth < NARROW_SWITCH) && layout !== "phone";
   const setPrefs = useUi((state) => state.setPrefs);
   const onKey = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
