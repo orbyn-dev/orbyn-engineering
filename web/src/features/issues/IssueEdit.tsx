@@ -6,7 +6,6 @@ import { issuesApi, markNotOffered } from "./api";
 import type { IssueCandidates, IssueDetail, IssuePerson, TrackerKind } from "./contract";
 import { ASSIGNEES_MAX, BODY_MAX, LABELS_MAX, assigneeChoice, byteLength, routeAbsent, updateProblem } from "./edit";
 import { capText, reasonOf, trackerName } from "./model";
-import { PlannedControl } from "./Planned";
 
 /**
  * The editors of an issue page (issue-write-title, issue-write-description, -description-refused, -labels, -assignees, -not-offered): the title, the description, and
@@ -19,7 +18,7 @@ import { PlannedControl } from "./Planned";
  * - A failed write changes nothing on the page and loses nothing typed: the draft or the selection stays, and the form says why.
  * - A list over a limit is refused on this side (`updateProblem`) before anything is sent.
  * - A 405, a 404 that is not `not_found`, or the SPA fallback's own 404 `not_found` (its message is `NO_SUCH_ROUTE`) means this
- *   service has no such route: the controls go back to Planned. A route's own `not_found` is its answer about the issue, and
+ *   service has no such route: the controls are omitted. A route's own `not_found` is its answer about the issue, and
  *   stays one.
  */
 
@@ -28,7 +27,7 @@ export type IssueWriter = (call: () => Promise<IssueDetail>) => Promise<IssueDet
 
 export interface EditProps {
   issue: IssueDetail;
-  /** Whether the service has said it offers the writes. Otherwise the controls are the Planned pills. */
+  /** Whether the service has said it offers the writes. Otherwise the controls are omitted. */
   offered: boolean;
   write: IssueWriter;
   writing: boolean;
@@ -65,9 +64,7 @@ export function useDescriptionEditor({ issue, offered, write, writing }: EditPro
       setError(failureWords(failure));
     }
   };
-  const pencil = !offered && !editing ? (
-    <PlannedControl label="Edit description" what="Editing the description" className="iss-icb"><Pencil size={13} aria-hidden /></PlannedControl>
-  ) : (
+  const pencil = !offered && !editing ? null : (
     <button type="button" className="iss-icb" aria-label="Edit description" aria-expanded={editing} disabled={editing || writing} onClick={() => { setDraft(issue.body); setError(null); setEditing(true); }}>
       <Pencil size={13} aria-hidden />
     </button>
@@ -144,9 +141,7 @@ export function IssueTitle({ issue, offered, write, writing }: EditProps) {
       </form>
     );
   }
-  const pencil = !offered ? (
-    <PlannedControl label="Edit title" what="Editing the title" className="iss-icb"><Pencil size={13} aria-hidden /></PlannedControl>
-  ) : (
+  const pencil = !offered ? null : (
     <button type="button" className="iss-icb" aria-label="Edit title" aria-expanded={false} disabled={writing} onClick={() => { setDraft(issue.title); setError(null); setEditing(true); }}>
       <Pencil size={13} aria-hidden />
     </button>
@@ -202,7 +197,7 @@ interface PickerProps {
   current: string[];
   /** What is already chosen, drawn first and checked: the issue's own labels and people, or nothing for a new issue. */
   mine: { labels: string[]; assignees: { login: string }[] };
-  /** Whether the service offers the writes; otherwise the plus is the Planned pill. */
+  /** Whether the service offers the writes; otherwise the plus is omitted. */
   offered: boolean;
   /** A write in flight: the picker's own controls are off. */
   busy: boolean;
@@ -251,9 +246,7 @@ export function Picker({ kind, target, current, mine, offered, busy, label, head
   };
   const close = () => { request.current?.abort(); setOpen(false); };
 
-  if (!offered && !open) {
-    return <PlannedControl label={label} what={kind === "labels" ? "Changing labels" : "Changing assignees"}><Plus size={13} aria-hidden /></PlannedControl>;
-  }
+  if (!offered && !open) return null;
   const button = (
     <button type="button" className="iss-icb" aria-label={label} aria-expanded={open} disabled={open || busy} onClick={openIt}>
       <Plus size={13} aria-hidden />

@@ -108,17 +108,17 @@ it("shows a hostile repository name as text", async () => {
   expect(document.querySelector("img")).toBeNull();
 });
 
-it("shows the service's 422 unsupported as the Planned state with its message: not a success, not an error, and no second try", async () => {
+it("shows the service's 422 unsupported message without a Planned pill: not a success, not an error, and no second try", async () => {
   const { mock, user, dialog } = await open(createReposMock());
   await toStepTwo(user, dialog);
   await user.click(within(dialog).getByRole("button", { name: "Publish" }));
-  expect(await within(dialog).findByText("Planned")).toBeVisible();
-  expect(within(dialog).getByText(/Publishing a repository arrives in a later update\./)).toBeVisible();
+  expect(await within(dialog).findByText(/Publishing a repository arrives in a later update\./)).toBeVisible();
+  expect(within(dialog).queryByText("Planned")).toBeNull();
   expect(within(dialog).queryByText("Repository published")).toBeNull();
   expect(within(dialog).queryByRole("alert")).toBeNull();
   expect(within(dialog).getByText("Step 2 of 3 · Repository")).toBeVisible();
   expect(within(dialog).getByRole("button", { name: "Publish" })).toBeDisabled();
   expect(mock.writes).toEqual(["publish:orbyn-planner:orbyn-dev/orbyn-planner:private"]);
   await user.click(within(dialog).getByRole("button", { name: "Back" }));
-  expect(within(dialog).queryByText("Planned")).toBeNull();
+  expect(within(dialog).queryByText(/Publishing a repository arrives in a later update\./)).toBeNull();
 });

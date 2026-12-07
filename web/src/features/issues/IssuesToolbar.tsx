@@ -7,7 +7,6 @@ import { TRACKER_NAMES, type IssueQuery, type TrackerKind, type TrackerRow } fro
 import { Menu } from "../../ui/Menu";
 import { Presence } from "../../ui/Presence";
 import { useSortOffered } from "./api";
-import { PlannedControl } from "./Planned";
 import { useViews, ViewsPanel, viewsLabel } from "./IssueViews";
 import { activeChips, noQuery, parseSearch, shownLine, sortWord, TRACKER_BADGES } from "./model";
 
@@ -151,7 +150,7 @@ export function IssuesToolbar(props: ToolbarProps) {
         <button type="button" className="iss-ctl" aria-haspopup="dialog" aria-expanded={menu?.kind === "filters"} onClick={(event) => toggle("filters", event.currentTarget)}>
           <ListFilter size={14} aria-hidden />{filterCount > 0 ? `Filters · ${filterCount}` : "Filters"}
         </button>
-        {phone ? null : sortLive ? (
+        {phone || !sortLive ? null : (
           // Live only once the service has said it offers the writes and the sort (`useSortOffered`); the choice is the query's `sort`.
           <>
             <button
@@ -185,9 +184,6 @@ export function IssuesToolbar(props: ToolbarProps) {
               ) : null}
             </Presence>
           </>
-        ) : (
-          // Planned until the service offers it: the list is newest update first and nothing else is on offer yet.
-          <PlannedControl label="Sort: Updated" what="Sorting" className="iss-ctl">Sort: Updated<ChevronDown size={12} aria-hidden /></PlannedControl>
         )}
         {phone ? null : (
           <button type="button" className="iss-ctl" aria-haspopup="dialog" aria-expanded={menu?.kind === "views"} aria-label={current ? `Views: ${shownView.name}${shownView.edited ? ", edited" : ""}` : "Views"} onClick={(event) => toggle("views", event.currentTarget)}>

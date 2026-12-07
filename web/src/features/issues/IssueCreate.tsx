@@ -14,7 +14,6 @@ import { BODY_MAX, byteLength, createProblem, outcomeUnknown, routeAbsent } from
 import { Person } from "./IssuePerson";
 import { Picker, type PickChoice } from "./IssueEdit";
 import { reasonOf, TRACKER_BADGES } from "./model";
-import { PlannedControl } from "./Planned";
 
 /**
  * The New issue control of the Issues page bar and the dialog it opens (issue-write-new, -new-template, -new-refused). One button
@@ -26,7 +25,7 @@ import { PlannedControl } from "./Planned";
  * - A create whose outcome is unknown (the service's own "possibly created" answer) closes the dialog on nothing but Cancel and
  *   Check the list: the page re-reads the list and the same draft is never sent again. Other refusals keep the draft exactly as
  *   it stands and Create issue sends it once more on the next click.
- * - A first "no such route" puts the New issue control back to its Planned pill for the life of the client.
+ * - A first "no such route" omits the New issue control for the life of the client.
  * - The dialog reads the templates and candidates only while it is open: the templates decide whether the Template row is drawn
  *   (Azure DevOps has no template source, and GitHub and Forgejo read repository template files, so a repository without them answers
  *   none), and the candidates decide whether the label and assignee rows are (all five trackers answer them, because every one builds
@@ -46,9 +45,7 @@ export function NewIssue({ trackers, preferred, onCheckList }: { trackers: Track
   if (rows.length === 0) {
     return needsScope(trackers) ? <Button tone="primary" icon={<Plus size={14} aria-hidden />} disabled aria-describedby={NO_SCOPE_ID}>New issue</Button> : null;
   }
-  if (refused) {
-    return <PlannedControl label="New issue" what="Creating issues" className="btn btn-primary"><Plus size={14} aria-hidden />New issue</PlannedControl>;
-  }
+  if (refused) return null;
   return (
     <>
       <Button tone="primary" icon={<Plus size={14} aria-hidden />} onClick={() => setOpen(true)}>New issue</Button>

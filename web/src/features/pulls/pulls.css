@@ -16,6 +16,9 @@
   display: flex;
   flex: 1;
   flex-direction: column;
+  width: 100%;
+  max-width: 1080px;
+  margin-inline: auto;
   padding: 0 28px 24px;
 }
 .pulls-bulk b {
@@ -440,6 +443,11 @@
   color: var(--color-text);
   font-size: 13px;
 }
+.pulls-page > .pulls-banner,
+.pull-page > .pulls-banner {
+  width: min(1024px, calc(100% - 56px));
+  margin-inline: auto;
+}
 .pulls-banner > svg {
   flex: none;
   color: var(--color-muted);
@@ -459,6 +467,12 @@
   padding: 0 0 40px;
   color: var(--color-muted);
   font-size: var(--text-small);
+}
+.pulls-page > .pulls-block {
+  width: 100%;
+  max-width: 1080px;
+  margin-inline: auto;
+  padding-inline: 28px;
 }
 .pulls-block > svg {
   color: var(--color-muted);
@@ -498,7 +512,8 @@
   display: none;
 }
 @media (max-width: 599px) {
-  .pulls-table {
+  .pulls-table,
+  .pulls-page > .pulls-block {
     padding-inline: 16px;
   }
   /* One track, on the grids themselves: a container query sets the same property with lower specificity, and it would
@@ -572,6 +587,12 @@
   max-width: 100%;
   min-height: 100%;
 }
+.pull-page > .loading,
+.pull-page > .error-state {
+  width: 100%;
+  max-width: 1080px;
+  margin-inline: auto;
+}
 .pull-meta {
   display: flex;
   align-items: center;
@@ -591,6 +612,9 @@
   vertical-align: baseline;
 }
 .pull-page .pull-stack {
+  width: 100%;
+  max-width: 1080px;
+  margin-inline: auto;
   padding: 4px 28px;
 }
 .pull-page-tabs {
@@ -601,6 +625,11 @@
   max-width: 100%;
   padding: 0 28px 8px;
   border-bottom: 1px solid var(--color-divider);
+}
+.pull-page > .pull-page-tabs {
+  width: 100%;
+  max-width: 1080px;
+  margin-inline: auto;
 }
 .pull-page-tabs button {
   height: 30px;
@@ -622,8 +651,10 @@
 }
 .pull-page-body {
   flex: 1;
+  width: 100%;
   min-width: 0;
-  max-width: 100%;
+  max-width: 1080px;
+  margin-inline: auto;
   padding: 12px 28px 24px;
   font-size: var(--text-small);
 }
@@ -663,9 +694,10 @@
   .pull-cols {
     grid-template-columns: minmax(0, 1fr);
   }
-    .pull-meta,
+  .pull-meta,
   .pull-page-tabs,
   .pull-page-body,
+  .pull-page-skel,
   .pull-page .pull-stack {
     padding-inline: 16px;
   }
@@ -913,6 +945,12 @@
   color: var(--color-muted);
   font-size: var(--text-meta);
 }
+.pull-page-skel {
+  width: 100%;
+  max-width: 1080px;
+  margin-inline: auto;
+  padding: 12px 28px 24px;
+}
 .pull-page-skel .pull-skel-card {
   gap: 10px;
 }
@@ -924,6 +962,9 @@
   background: color-mix(in srgb, var(--color-text) 9%, transparent);
 }
 .pull-block {
+  width: 100%;
+  max-width: 1080px;
+  margin-inline: auto;
   padding: 0 28px 40px;
 }
 
@@ -1315,6 +1356,9 @@
   flex-direction: column;
   align-items: flex-start;
   gap: 12px;
+  width: 100%;
+  max-width: 1080px;
+  margin-inline: auto;
   padding: 12px 28px 24px;
   font-size: var(--text-small);
 }

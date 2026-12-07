@@ -125,14 +125,15 @@ it("refuses a comment over 64 KiB before sending anything", async () => {
   expect(mock.writes).toEqual([]);
 });
 
-it("a first write that meets 'no such route' says so and the box goes back to Planned: no success is shown", async () => {
+it("a first write that meets 'no such route' disables the comment box with calm neutral copy and no Planned badge: no success is shown", async () => {
   const mock = createIssuesMock({ noComment: true });
   setIssuesApi(mock);
   const user = userEvent.setup();
   open();
   await user.type(await box(), "Trying anyway");
   await user.click(commentButton());
-  expect(await screen.findByText("Planned")).toBeVisible();
+  expect(await screen.findByText("Commenting is not available in this version.")).toBeVisible();
+  expect(screen.queryByText("Planned")).toBeNull();
   expect(commentButton()).toBeDisabled();
   expect(await box()).toBeDisabled();
   expect(mock.writes).toEqual(["comment:412:Trying anyway"]);
