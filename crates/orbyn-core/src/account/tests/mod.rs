@@ -145,6 +145,7 @@ fn foreign_value(core: &Core, key: &str) -> (Value, bool) {
         json!("none"),
         json!("hold"),
         json!("custom"),
+        json!("supervised"),
         json!("full_access"),
         json!("worktree"),
         json!(["x"]),

@@ -380,14 +380,15 @@ impl Service {
     }
 
     pub async fn patch(&self, thread: &str, body: Value) -> (u16, Value) {
-        let response = self
+        let mut request = self
             .client
             .patch(format!("{}/api/threads/{thread}", self.url))
             .bearer_auth(&self.token)
-            .json(&body)
-            .send()
-            .await
-            .unwrap();
+            .json(&body);
+        if let Some(key) = &self.person_key {
+            request = request.header("x-orbyn-person", key);
+        }
+        let response = request.send().await.unwrap();
         let status = response.status().as_u16();
         (status, response.json().await.unwrap_or(Value::Null))
     }

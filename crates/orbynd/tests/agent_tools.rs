@@ -967,6 +967,10 @@ async fn a_thread_is_organized_and_configured_inside_its_project_only() {
     let sibling = service
         .thread(body["project_id"].as_str().unwrap(), "codex")
         .await;
+    let (code, _) = service
+        .patch(&sibling, json!({ "permission_mode": "supervised" }))
+        .await;
+    assert_eq!(code, 200);
     let mut seen = None;
     tool(
         &service,
