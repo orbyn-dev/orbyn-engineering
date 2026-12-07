@@ -530,6 +530,90 @@ fn the_real_macos_keychain_round_trips_and_deletes() {
     keys.clear().unwrap();
 }
 
+#[cfg(target_os = "macos")]
+const MISSING_KEYCHAIN_HELPER: &str = "ORBYN_TEST_MISSING_MACOS_KEYCHAIN";
+
+#[cfg(target_os = "macos")]
+#[test]
+fn missing_macos_keychain_helper() {
+    if std::env::var_os(MISSING_KEYCHAIN_HELPER).is_none() {
+        return;
+    }
+    use crate::credentials::{Failure as CredFailure, SecretBackend as _, SystemKeychain};
+
+    assert_eq!(
+        KeychainKeyStore::system("smoke-test").probe(),
+        Probe::Unusable
+    );
+    assert_eq!(
+        SystemKeychain.set(
+            crate::credentials::DEV_SERVICE,
+            "smoke-test",
+            b"smoke-secret"
+        ),
+        Err(CredFailure::Unusable)
+    );
+    assert_eq!(
+        SystemKeychain.get(crate::credentials::DEV_SERVICE, "smoke-test"),
+        Err(CredFailure::Unusable)
+    );
+    assert_eq!(
+        SystemKeychain.delete(crate::credentials::DEV_SERVICE, "smoke-test"),
+        Err(CredFailure::Unusable)
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn missing_macos_keychain_returns_unusable_without_prompt() {
+    use std::io::Read as _;
+    use std::process::{Command, Stdio};
+    use std::time::Instant;
+
+    let home = TempDir::new();
+    let test_name = format!(
+        "{}::missing_macos_keychain_helper",
+        module_path!()
+            .strip_prefix("orbyn_core::")
+            .expect("orbyn_core module path")
+    );
+    let mut child = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", &test_name, "--nocapture"])
+        .env(MISSING_KEYCHAIN_HELPER, "1")
+        .env("HOME", home.path())
+        .env("CFFIXED_USER_HOME", home.path())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("missing-keychain subprocess should spawn");
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("missing-keychain subprocess timed out after 10s");
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    };
+
+    let mut stdout = String::new();
+    if let Some(mut pipe) = child.stdout.take() {
+        let _ = pipe.read_to_string(&mut stdout);
+    }
+    let mut stderr = String::new();
+    if let Some(mut pipe) = child.stderr.take() {
+        let _ = pipe.read_to_string(&mut stderr);
+    }
+    assert!(
+        status.success(),
+        "missing-keychain subprocess failed ({status}): stdout={stdout:?} stderr={stderr:?}"
+    );
+}
+
 // ---- connect_local: the choice, end to end ----
 
 #[tokio::test]
