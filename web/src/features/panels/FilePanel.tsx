@@ -3,6 +3,7 @@ import { useRef, type KeyboardEvent, type ReactNode } from "react";
 import { panelOverlays, useLayoutWidth } from "../../lib/useLayout";
 import { fileName, isFileTab, parseFileTab, useUi, type FileTabId } from "../../product/state/ui";
 import { IconButton } from "../../ui/controls";
+import { useEscapeClose } from "../../ui/useEscapeClose";
 import { useFileTabNames } from "../workspace";
 import { EditorTitleExtras } from "./editor/EditorTitleExtras";
 import { FileTab } from "./files/FileTab";
@@ -46,9 +47,15 @@ export function WithFilePanel({ children }: { children: ReactNode }) {
   const files = order.filter(isFileTab);
   // The chosen surface may be one of a thread's the panel cannot show here; the first file stands in.
   const tab = files.find((id) => id === chosen) ?? files[0] ?? null;
-  if (!open || tab === null) return <>{children}</>;
+  const shown = open && tab !== null;
   const sheet = layout === "phone";
   const mode = sheet ? "sheet" : panelOverlays(layout) ? "overlay" : "docked";
+  const reading = useUi((state) => state.workspaceLayout === "reading");
+  const readingDrawer = reading && mode === "docked";
+  useEscapeClose(shown && mode === "overlay", closePanel, () =>
+    document.querySelector<HTMLElement>("[data-panel-toggle]"),
+  );
+  if (!shown) return <>{children}</>;
 
   const focusTab = (id: FileTabId) => requestAnimationFrame(() => list.current?.querySelector<HTMLElement>(`[data-tab="${CSS.escape(id)}"] [role="tab"]`)?.focus());
   const selectFile = (id: FileTabId) => {
@@ -82,8 +89,17 @@ export function WithFilePanel({ children }: { children: ReactNode }) {
       <div className="thread-main" hidden={sheet}>
         {children}
       </div>
-      <aside className="context" aria-label="Files" data-mode={mode} style={!sheet ? { width: width ?? PANEL_DEFAULT } : undefined}>
-        {sheet ? null : <PanelResizer />}
+      {mode === "overlay" ? (
+        <button
+          type="button"
+          className="context-scrim"
+          tabIndex={-1}
+          aria-label="Dismiss side panel"
+          onClick={closePanel}
+        />
+      ) : null}
+      <aside className="context" aria-label="Files" data-mode={mode} style={!sheet && !readingDrawer ? { width: width ?? PANEL_DEFAULT } : undefined}>
+        {sheet ? null : <PanelResizer drawer={readingDrawer} />}
         <PanelTabBar
           listRef={list}
           shown={files}

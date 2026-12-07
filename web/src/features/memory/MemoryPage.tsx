@@ -119,6 +119,7 @@ export function MemoryView({
   };
 
   return (
+    <div className="mem-host">
     <div className="mem-shell">
       <div className="mem-main">
         {offline ? (
@@ -353,6 +354,7 @@ export function MemoryView({
           onClose={() => onRequestForget(null)}
         />
       ) : null}
+    </div>
     </div>
   );
 }

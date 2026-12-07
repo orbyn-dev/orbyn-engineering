@@ -510,7 +510,10 @@ it("details-panel-narrow: keeps Branch tooltip in the overlay panel at 640 px wi
 
   // jsdom cannot lay out overflow ellipsis; verify the ellipsis rules on .details-panel in the stylesheet.
   const css = readFileSync(join(process.cwd(), "src/styles/thread-panels.css"), "utf8");
-  expect(css).toMatch(/\.details-panel \.drow \.dv \.mono,\s*\.details-panel \.drow \.dv small \{\s*overflow:\s*hidden;\s*text-overflow:\s*ellipsis;\s*white-space:\s*nowrap;/);
+  expect(css).toMatch(/\.details-panel \.drow \.dv \.mono,\s*\.details-panel \.drow \.dv small:not\(\.wrap\) \{\s*overflow:\s*hidden;\s*text-overflow:\s*ellipsis;\s*white-space:\s*nowrap;/);
+  const detailsCss = readFileSync(join(process.cwd(), "src/styles/detailsCard.css"), "utf8");
+  expect(detailsCss).toMatch(/\.drow \.pillx\s*\{[^}]*min-height:\s*22px;\s*height:\s*auto;/);
+  expect(detailsCss).toMatch(/\.drow \.dl\s*\{[^}]*flex:\s*0\s+1\s+auto;\s*min-width:\s*0;/);
 
   await user.keyboard("{Escape}");
   await waitFor(() => expect(screen.queryByRole("complementary", { name: "Thread context" })).toBeNull());

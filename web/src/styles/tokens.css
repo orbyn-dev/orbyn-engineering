@@ -166,7 +166,7 @@
   /* The side panel: 380px by default, 320px at the narrowest, and where it overlays the thread it starts under the header. */
   --context-w: 380px;
   --panel-min-w: 320px;
-  --panel-overlay-top: 58px;
+  --panel-overlay-top: var(--topbar-h);
   --drawer-w: 360px;
   --lights-w: 64px;
   --reading-w: 736px;

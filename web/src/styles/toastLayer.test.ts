@@ -19,13 +19,17 @@ describe("the toast layer", () => {
     expect(body, groups[0]!.file).not.toMatch(/(^|[;{\s])(left|right|top|bottom|inset|z-index)\s*:/);
   });
 
-  it("anchors the one stack clear of the sidebar on a page that shows it", () => {
+  it("anchors the one stack in the bottom-right corner dock clear of the sidebar footer", () => {
     const stack = rules.find(({ selector }) => selector === ".toasts");
     expect(stack?.body).toMatch(/position:\s*fixed/);
-    // The stack starts at the sidebar's right edge, so the Engines chip in the sidebar footer is
-    // not under it; below 900px the sidebar is a drawer and the stack goes to the window's edge.
-    const besideSidebar = rules.find(({ selector, body }) =>
-      selector.includes('.shell[data-page="home"] .toasts') && /left:\s*calc\(var\(--sidebar-w\) \+ 16px\)/.test(body));
-    expect(besideSidebar, "the stack starts at the sidebar's right edge").toBeDefined();
+    expect(stack?.body).toMatch(/right:\s*16px/);
+    expect(stack?.body).toMatch(/left:\s*auto/);
+    expect(stack?.body).toMatch(/bottom:\s*calc\(16px \+ env\(safe-area-inset-bottom,\s*0px\)\)/);
+    expect(stack?.body).toMatch(/pointer-events:\s*none/);
+    const toast = rules.find(({ selector }) => selector === ".toast");
+    expect(toast?.body).toMatch(/pointer-events:\s*auto/);
+    // No left-side composer-lift override floats toasts mid-screen or over the sidebar footer's Engines chip.
+    const leftOverride = rules.find(({ selector }) => selector.includes(".shell[data-page=") && selector.includes(".toasts"));
+    expect(leftOverride).toBeUndefined();
   });
 });

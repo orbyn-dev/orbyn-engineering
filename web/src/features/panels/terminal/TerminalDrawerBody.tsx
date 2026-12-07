@@ -418,7 +418,9 @@ export function TerminalDrawerBody({
             label="Run a script"
             onClick={(event) => {
               const rect = event.currentTarget.getBoundingClientRect();
-              setMenu({ x: rect.left, y: rect.top - 8 - scriptList.length * 30 });
+              const menuHeight = 8 + scriptList.length * 30;
+              const y = embedded || rect.top < menuHeight + 8 ? Math.max(8, rect.bottom + 4) : rect.top - menuHeight;
+              setMenu({ x: Math.max(8, rect.left), y });
             }}
           >
             <Play size={14} aria-hidden />

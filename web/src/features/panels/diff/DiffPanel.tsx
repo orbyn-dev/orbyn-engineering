@@ -2,7 +2,7 @@ import { CircleAlert, FileDiff as DiffIcon, GitPullRequest, Undo2 } from "lucide
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
 import type { FileDiff } from "../../../api/types";
-import { useAsync } from "../../../lib/useAsync";
+import { toFailure, useAsync } from "../../../lib/useAsync";
 import { useWaited } from "../../../lib/motion";
 import { pullsApi } from "../api";
 import { useWorkspace } from "../../../product/state/workspace";
@@ -34,6 +34,8 @@ const FILE_CAP = 50;
 const NEAREST: Record<DiffSource, DiffSource> = { worktree: "branch", staged: "worktree", turn: "worktree", thread: "worktree", branch: "worktree", commit: "branch" };
 /** The picker menus' widths in the design. */
 const PICKER_WIDTH = { turn: 330, commit: 380 } as const;
+const pickerWidth = (kind: keyof typeof PICKER_WIDTH) =>
+  Math.min(PICKER_WIDTH[kind], Math.max(240, window.innerWidth - 16));
 const SKELETON = [60, 90, 75, 85, 50, 80, 70];
 
 /** A Jujutsu checkout's working-copy change, as the installed `jj` describes it. */
@@ -226,7 +228,7 @@ export function DiffPanel({ threadId }: { threadId: string }) {
   const root = useRef<HTMLDivElement>(null);
   const placePicker = (kind: "turn" | "commit") => {
     const head = root.current?.querySelector(".ch2")?.getBoundingClientRect();
-    if (head) setPickerAt({ x: Math.max(8, head.right - PICKER_WIDTH[kind] - 8), y: head.bottom + 4 });
+    if (head) setPickerAt({ x: Math.max(8, head.right - pickerWidth(kind) - 8), y: head.bottom + 4 });
   };
   const openPicker = () => {
     if (source === "turn" || source === "commit") placePicker(source);
@@ -344,6 +346,7 @@ export function DiffPanel({ threadId }: { threadId: string }) {
   const scopeLabel = DIFF_SOURCES.find((entry) => entry.id === source)?.label ?? "";
   const loading = diff.status === "loading";
   const failed = diff.status === "error";
+  const untrusted = failed && toFailure(diff.error).code === "folder_untrusted";
   const added = files.reduce((sum, file) => sum + file.additions, 0);
   const removed = files.reduce((sum, file) => sum + file.deletions, 0);
   // Nothing changed means nothing to open a pull request for. In the working-tree, turn and thread scopes the list holds
@@ -467,7 +470,7 @@ export function DiffPanel({ threadId }: { threadId: string }) {
             y={pickerAt.y}
             label={source === "turn" ? "Turn" : "Commit"}
             heading={source === "turn" ? "Turns in this thread" : `Commits on ${pairBranches?.find((branch) => branch.current)?.name ?? "this branch"}`}
-            minWidth={PICKER_WIDTH[source]}
+            minWidth={pickerWidth(source)}
             items={pickerItems}
             onClose={() => setPickerAt(null)}
           />
@@ -475,6 +478,11 @@ export function DiffPanel({ threadId }: { threadId: string }) {
       </Presence>
       {loading ? (
         <Placeholders />
+      ) : untrusted ? (
+        <div className="x2empty">
+          <DiffIcon size={22} aria-hidden />
+          <h4>Untrusted folder</h4>
+        </div>
       ) : failed ? (
         <div className="x2banner err" role="alert" title={diff.error.message}>
           <span>Couldn’t read the changes.</span>
