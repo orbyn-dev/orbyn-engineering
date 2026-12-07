@@ -35,11 +35,9 @@ test("Local ACP command is added with one CAS, keeps literal args, and stays whe
   try {
     const seen = writes(page); await open(page, service);
     await page.getByRole("button", { name: "Add provider", exact: true }).click();
-    await page.getByRole("dialog", { name: "Add a provider", exact: true }).getByRole("button", { name: "Cancel", exact: true }).click(); expect(seen).toHaveLength(0);
+    await page.getByRole("button", { name: "Providers", exact: true }).click(); expect(seen).toHaveLength(0);
     await page.getByRole("button", { name: "Add provider", exact: true }).click();
-    const chooser = page.getByRole("dialog", { name: "Add a provider", exact: true });
-    await chooser.getByRole("radio", { name: /A local ACP command/ }).check();
-    await chooser.getByRole("button", { name: "Continue", exact: true }).click();
+    await page.getByRole("button", { name: "Add custom command", exact: true }).click();
     const wizard = page.getByRole("dialog", { name: "Add a local ACP command", exact: true });
     await expect(wizard.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
     await wizard.getByRole("textbox", { name: "Executable", exact: true }).fill(executable);

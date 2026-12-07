@@ -119,7 +119,7 @@ describe("codex feedback", () => {
   it("offers the action only where the route exists", async () => {
     await report([engine({ id: "claude", name: "Claude" })]);
     render(<ProvidersSection />);
-    await openProvider("Claude (SDK)");
+    await openProvider("Claude");
 
     expect(await screen.findByRole("heading", { name: "Claude" })).toBeVisible();
     expect(screen.queryByRole("button", { name: "Send feedback" })).toBeNull();

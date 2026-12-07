@@ -11,7 +11,8 @@ import { Button } from "../../../ui/controls";
 import { addRegistryEntry, api, listRegistry } from "../api";
 import { SettingsBanner } from "../rows/SettingsBanner";
 import "../engineHost/engineHost.css";
-import { hasProviderDetail } from "./providerDetailFamily";
+import "./providersUnified.css";
+import { hasProviderDetail, SUPPORTED_PROVIDER_FAMILIES } from "./providerDetailFamily";
 import { LABEL_TEXT, type VisibleProviderLabel } from "./providerLabels";
 import { useProviderList } from "./ProviderTable";
 import { BackBar } from "./ProviderViews";
@@ -80,17 +81,23 @@ function detectedState(engine: EngineStatus, entry?: ProviderEntry): {
   };
 }
 
+const SUPPORTED_FAMILY_IDS = new Set(SUPPORTED_PROVIDER_FAMILIES.map((family) => family.id));
+
 /**
- * Settings › Providers › Add engine: detected engines and ACP registry entries with inline
- * install/sign-in/error pills (no modals). Unbuilt planned entries are omitted.
+ * Settings › Providers › Add provider: unified view of detected engines, supported provider
+ * families, custom local ACP command, and ACP registry entries.
  */
-export function AddEngineView({
+export function AddProviderView({
   onBack,
   onOpen,
+  onAddInstance,
+  onAddLocalAcp,
   catalogOverride,
 }: {
   onBack(): void;
   onOpen(id: string): void;
+  onAddInstance?(engine: EngineStatus): void;
+  onAddLocalAcp?(): void;
   /** Test seam for passing a pre-built catalog when needed. */
   catalogOverride?: ProviderList | null;
 }) {
@@ -112,10 +119,11 @@ export function AddEngineView({
   const enginesData = useWorkspace((state) => state.engines.data) ?? [];
   const refreshEngines = useWorkspace((state) => state.refreshEngines);
   const baseEngines = enginesData.filter((engine) => !engine.instance_of);
+  const baseEngineIds = new Set(baseEngines.map((engine) => engine.id));
   const { catalog: fetchedCatalog, reload: reloadCatalog } = useProviderList(enginesData);
   const catalog = catalogOverride !== undefined ? catalogOverride : fetchedCatalog;
 
-  const registry = useAsync("add-engine-registry", (signal) => listRegistry("", signal), { keep: true });
+  const registry = useAsync("add-provider-registry", (signal) => listRegistry("", signal), { keep: true });
 
   const needle = query.trim().toLowerCase();
   const matchesNeedle = (text: string) => needle === "" || text.toLowerCase().includes(needle);
@@ -125,17 +133,39 @@ export function AddEngineView({
     catalogById.set(entry.id, entry);
   }
 
+  const nonPlannedCatalog = (id: string) => {
+    const entry = catalogById.get(id);
+    if (!entry || entry.group === "planned" || entry.labels.includes("planned")) return undefined;
+    return entry;
+  };
+
   const detectedEngines = baseEngines.filter((engine) => {
     const entry = catalogById.get(engine.id);
     return matchesNeedle(`${engine.name} ${engine.id} ${entry?.note ?? ""} ${engine.path ?? ""}`);
   });
+
+  const missingFamilies = SUPPORTED_PROVIDER_FAMILIES.flatMap((family) => {
+    if (family.id === "acp" || baseEngineIds.has(family.id)) return [];
+    const catalogEntry = nonPlannedCatalog(family.id);
+    const name = catalogEntry?.name ?? family.name;
+    const note = catalogEntry?.note ?? family.description;
+    if (!matchesNeedle(`${name} ${family.name} ${family.id} ${family.description} ${note}`)) return [];
+    return [{ family, catalogEntry, name, note }];
+  });
+
+  const acpFamily = SUPPORTED_PROVIDER_FAMILIES.find((family) => family.id === "acp");
+  const showLocalAcp =
+    Boolean(acpFamily)
+    && !baseEngineIds.has("acp")
+    && matchesNeedle("acp custom local acp command custom local command run a program you point to runs a program you point to that speaks acp custom agent client protocol command");
 
   const extraCatalogRows = (catalog?.providers ?? []).filter(
     (entry) =>
       !entry.registered
       && entry.group !== "planned"
       && !entry.labels.includes("planned")
-      && !baseEngines.some((engine) => engine.id === entry.id)
+      && !baseEngineIds.has(entry.id)
+      && !SUPPORTED_FAMILY_IDS.has(entry.id)
       && matchesNeedle(`${entry.name} ${entry.id} ${entry.note ?? ""}`),
   );
 
@@ -187,14 +217,17 @@ export function AddEngineView({
     }
   };
 
-  const hasAny =
+  const hasProviderRows =
     detectedEngines.length > 0
-    || extraCatalogRows.length > 0
-    || registryEntries.length > 0;
+    || missingFamilies.length > 0
+    || showLocalAcp
+    || extraCatalogRows.length > 0;
+
+  const hasAny = hasProviderRows || registryEntries.length > 0;
 
   return (
     <>
-      <BackBar title="Add engine" onBack={onBack}>
+      <BackBar title="Add provider" onBack={onBack}>
         <Button
           small
           icon={<RefreshCw size={13} aria-hidden />}
@@ -208,8 +241,8 @@ export function AddEngineView({
       <label className="set-find">
         <Search size={13} aria-hidden />
         <input
-          aria-label="Search engines"
-          placeholder="Search engines"
+          aria-label="Search providers"
+          placeholder="Search providers or ACP agents"
           value={query}
           onChange={(event) => setQuery(event.target.value)}
         />
@@ -235,26 +268,27 @@ export function AddEngineView({
       ) : null}
 
       {registry.status === "loading" && !hasAny ? (
-        <Loading label="Loading engines" rows={4} />
+        <Loading label="Loading providers" rows={4} />
       ) : !hasAny ? (
         needle ? (
-          <Empty title={`No engine matches “${query.trim()}”`}>
+          <Empty title={`No provider matches “${query.trim()}”`}>
             <p>Check the spelling or clear the search.</p>
           </Empty>
         ) : (
-          <Empty title="No engines available" />
+          <Empty title="No providers available" />
         )
       ) : (
-        <div className="set-tbl eh-table" role="table" aria-label="Add engine">
-          {detectedEngines.length > 0 || extraCatalogRows.length > 0 ? (
-            <div role="rowgroup" aria-label="Detected engines">
+        <div className="set-tbl eh-table" role="table" aria-label="Add provider">
+          {hasProviderRows ? (
+            <div role="rowgroup" aria-label="Providers">
               <div role="row" className="set-grp-row">
-                <span role="rowheader" className="set-grp">Detected engines</span>
+                <span role="rowheader" className="set-grp">Providers</span>
               </div>
               {detectedEngines.map((engine) => {
                 const entry = catalogById.get(engine.id);
                 const state = detectedState(engine, entry);
                 const openable = hasProviderDetail(engine) && (entry?.openable ?? true);
+                const canAddInstance = Boolean(onAddInstance) && engine.installed && (engine.tier === "native" || engine.tier === "acp");
                 return (
                   <div key={engine.id} role="row" className="set-tr">
                     <span role="cell">
@@ -292,14 +326,66 @@ export function AddEngineView({
                       </span>
                       {extraChips(entry)}
                     </span>
-                    <span role="cell" className="row-actions">
+                    <span role="cell" className="row-actions prov-add-actions">
                       {openable ? (
                         <Button small onClick={() => onOpen(engine.id)}>Open</Button>
+                      ) : null}
+                      {canAddInstance ? (
+                        <Button
+                          small
+                          aria-label={`Add instance for ${engine.name}`}
+                          onClick={() => onAddInstance?.(engine)}
+                        >
+                          Add instance
+                        </Button>
                       ) : null}
                     </span>
                   </div>
                 );
               })}
+              {missingFamilies.map(({ family, catalogEntry, name, note }) => {
+                const isCantStart = catalogEntry?.labels.includes("cant_start") ?? false;
+                return (
+                  <div key={family.id} role="row" className="set-tr">
+                    <span role="cell">
+                      <span className="set-mark">{name.charAt(0).toUpperCase()}</span>
+                    </span>
+                    <span role="cell">
+                      <span className="name">{name}</span>
+                      <br />
+                      <span className={isCantStart ? "sub field-error" : "sub"} role={isCantStart ? "alert" : undefined}>
+                        {note}
+                      </span>
+                    </span>
+                    <span role="cell" className="eh-chips">
+                      <span className={isCantStart ? "set-pill err" : "set-pill dot"}>
+                        {isCantStart ? LABEL_TEXT.cant_start : "Not installed"}
+                      </span>
+                    </span>
+                    <span role="cell" className="row-actions prov-add-actions" />
+                  </div>
+                );
+              })}
+              {showLocalAcp ? (
+                <div key="acp" role="row" className="set-tr">
+                  <span role="cell">
+                    <span className="set-mark">A</span>
+                  </span>
+                  <span role="cell">
+                    <span className="name">Custom local ACP command</span>
+                    <br />
+                    <span className="sub">Runs a program you point to that speaks ACP</span>
+                  </span>
+                  <span role="cell" className="eh-chips">
+                    <span className="set-pill dot">Custom</span>
+                  </span>
+                  <span role="cell" className="row-actions prov-add-actions">
+                    {onAddLocalAcp ? (
+                      <Button small onClick={onAddLocalAcp}>Add custom command</Button>
+                    ) : null}
+                  </span>
+                </div>
+              ) : null}
               {extraCatalogRows.map((entry) => {
                 const isCantStart = entry.labels.includes("cant_start");
                 return (
@@ -323,7 +409,7 @@ export function AddEngineView({
                         {isCantStart ? LABEL_TEXT.cant_start : LABEL_TEXT.not_found}
                       </span>
                     </span>
-                    <span role="cell" className="row-actions" />
+                    <span role="cell" className="row-actions prov-add-actions" />
                   </div>
                 );
               })}
@@ -341,7 +427,9 @@ export function AddEngineView({
                 const busy = installingIds.has(entry.id);
                 const installLocked = installingIds.size > 0;
                 const installError = installErrors[entry.id];
-                const linkedState = linked ? detectedState(linked, catalogById.get(linked.id)) : null;
+                const linkedCatalog = linked ? catalogById.get(linked.id) : undefined;
+                const linkedState = linked ? detectedState(linked, linkedCatalog) : null;
+                const linkedOpenable = Boolean(linked && hasProviderDetail(linked) && (linkedCatalog?.openable ?? true));
 
                 return (
                   <div key={entry.id} role="row" className="set-tr">
@@ -401,7 +489,7 @@ export function AddEngineView({
                         </>
                       )}
                     </span>
-                    <span role="cell" className="row-actions">
+                    <span role="cell" className="row-actions prov-add-actions">
                       {!entry.engine && entry.installable.length > 0 ? (
                         <Button
                           small
@@ -414,7 +502,7 @@ export function AddEngineView({
                         </Button>
                       ) : !entry.engine ? (
                         <span className="t3">Can’t be installed here</span>
-                      ) : linked && hasProviderDetail(linked) ? (
+                      ) : linkedOpenable && linked ? (
                         <Button small onClick={() => onOpen(linked.id)}>Open</Button>
                       ) : null}
                     </span>

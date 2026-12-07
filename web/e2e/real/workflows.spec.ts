@@ -193,9 +193,7 @@ test("stopping a parent stops the child it delegated to", async ({ page }) => {
 test("a local ACP command becomes a provider", async ({ page }) => {
   await page.goto(`${service.page}#/settings/providers`);
   await page.getByRole("button", { name: "Add provider" }).click();
-  const chooser = page.getByRole("dialog", { name: "Add a provider", exact: true });
-  await chooser.getByRole("radio", { name: /A local ACP command/ }).check();
-  await chooser.getByRole("button", { name: "Continue", exact: true }).click();
+  await page.getByRole("button", { name: "Add custom command", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Add a local ACP command", exact: true });
   await dialog.getByLabel("Executable").fill(FAKE);
   await dialog.getByRole("textbox", { name: "Arguments", exact: true }).fill("acp");

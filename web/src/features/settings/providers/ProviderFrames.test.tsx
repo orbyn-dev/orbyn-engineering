@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../mock/api";
@@ -8,8 +8,8 @@ import { useConnection } from "../../../product/state/connection";
 import { useWorkspace } from "../../../product/state/workspace";
 import { installMockFetch } from "../../../test-support";
 import { seedPreference } from "../rows/seedPreference.test-support";
+import { AddProviderView } from "./AddEngineView";
 import { ProviderDetail } from "./ProviderDetail";
-import { AddProviderDialog } from "./ProviderInstances";
 import { ProviderTable } from "./ProviderTable";
 import { ProvidersSection } from "./Providers";
 
@@ -60,6 +60,7 @@ it("s-providers: the page ends with Add provider, Check again, Agent history imp
   useWorkspace.setState({ engines: { data: [engine({}), engine({ id: "codex", name: "Codex", version: "0.166.0" })], error: null, loading: false } });
   render(<ProvidersSection />);
   expect(await screen.findByRole("button", { name: "Add provider" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Add engine" })).toBeNull();
   expect(screen.getByRole("button", { name: "Check again" })).toBeVisible();
   expect(screen.getByText("Agent history import")).toBeVisible();
   expect(screen.getByText("Import past local agent sessions as threads without changing original history.")).toBeVisible();
@@ -130,29 +131,51 @@ it("s-x-provider-states: offline, the list says the versions are from the last c
   expect(await screen.findByText(/^You’re offline\. Versions and sign-ins are from the last check( at \d{2}:\d{2})?\.$/)).toBeVisible();
   // One Check again in the offline banner and one under the list.
   expect(screen.getAllByRole("button", { name: "Check again" })).toHaveLength(2);
-  // The one Claude engine has two list rows, Claude (SDK) and Claude (CLI), each with the version.
-  expect(screen.getAllByText("2.1.318")).toHaveLength(2);
+  // The one Claude engine has one row with its version.
+  expect(screen.getAllByText("2.1.318")).toHaveLength(1);
 });
 
-it("s-x-provider-add: the Add provider dialog offers what was found, the ACP registry and a local command, with Cancel and Continue", async () => {
-  const onRegistry = vi.fn();
+it("s-x-provider-add: the unified Add provider view lists detected engines, all 11 families without Planned, custom command, and ACP registry", async () => {
+  const onOpen = vi.fn();
+  const onAddInstance = vi.fn();
+  const onAddLocalAcp = vi.fn();
   const user = userEvent.setup();
-  render(<AddProviderDialog onClose={() => undefined} onRegistry={onRegistry} onChosen={() => undefined} engines={[
-    engine({}), engine({ id: "codex", name: "Codex", version: "0.166.0", path: "/opt/homebrew/bin/codex" }),
-  ]} />);
-  const dialog = screen.getByRole("dialog", { name: "Add a provider" });
-  const group = within(dialog).getByRole("radiogroup", { name: "Provider" });
-  expect(within(group).getByText("Claude Code")).toBeVisible();
-  expect(within(group).getByText("Found at /opt/homebrew/bin/claude · 2.1.318")).toBeVisible();
-  expect(within(group).getByText("Codex")).toBeVisible();
-  expect(within(group).getByText("Found at /opt/homebrew/bin/codex · 0.166.0")).toBeVisible();
-  expect(within(group).getByText("Another agent from the ACP registry")).toBeVisible();
-  expect(within(group).getByText("Opens the registry")).toBeVisible();
-  expect(within(group).getByText("A local ACP command")).toBeVisible();
-  expect(within(dialog).getByRole("button", { name: "Cancel" })).toBeVisible();
-  await user.click(within(group).getByRole("radio", { name: /Another agent from the ACP registry/ }));
-  await user.click(within(dialog).getByRole("button", { name: "Continue" }));
-  await waitFor(() => expect(onRegistry).toHaveBeenCalledTimes(1));
+  const claude = engine({});
+  const codex = engine({ id: "codex", name: "Codex", version: "0.166.0", path: "/opt/homebrew/bin/codex" });
+  useWorkspace.setState({ engines: { data: [claude, codex], error: null, loading: false } });
+
+  render(
+    <AddProviderView
+      onBack={() => undefined}
+      onOpen={onOpen}
+      onAddInstance={onAddInstance}
+      onAddLocalAcp={onAddLocalAcp}
+      catalogOverride={{ providers: [] }}
+    />,
+  );
+
+  expect(screen.getByRole("heading", { name: "Add provider" })).toBeVisible();
+  const table = await screen.findByRole("table", { name: "Add provider" });
+  const providersGroup = within(table).getByRole("rowgroup", { name: "Providers" });
+  const registryGroup = await within(table).findByRole("rowgroup", { name: "ACP registry" });
+
+  expect(within(providersGroup).getByText("Claude Code", { selector: ".name" })).toBeVisible();
+  expect(within(providersGroup).getByText("/opt/homebrew/bin/claude · 2.1.318")).toBeVisible();
+  expect(within(providersGroup).getByText("Codex", { selector: ".name" })).toBeVisible();
+  expect(within(providersGroup).getByText("/opt/homebrew/bin/codex · 0.166.0")).toBeVisible();
+
+  for (const name of ["Claude Code", "Codex", "OpenCode", "Cursor", "Pi", "Kiro", "Muse", "FX", "Custom local ACP command", "Antigravity", "Grok"]) {
+    expect(within(providersGroup).getByText(name, { selector: ".name" })).toBeVisible();
+  }
+  expect(within(table).queryByText("Planned")).toBeNull();
+  expect(within(table).queryByText("Not built yet")).toBeNull();
+
+  await user.click(within(providersGroup).getByRole("button", { name: "Add instance for Claude Code" }));
+  expect(onAddInstance).toHaveBeenCalledWith(claude);
+  await user.click(within(providersGroup).getByRole("button", { name: "Add custom command" }));
+  expect(onAddLocalAcp).toHaveBeenCalledTimes(1);
+
+  expect(within(registryGroup).getByRole("button", { name: "Install Goose" })).toBeVisible();
 });
 
 it("acp-label: an ACP registry agent row in Settings › Providers shows its name, version and Ready with no ACP protocol label or row", async () => {

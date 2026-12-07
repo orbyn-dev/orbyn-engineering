@@ -9,7 +9,7 @@ import { useConnection } from "../../../product/state/connection";
 import { useWorkspace } from "../../../product/state/workspace";
 import { installMockFetch } from "../../../test-support";
 import { wireWrites } from "../../../wire.test-support";
-import { AddEngineView } from "./AddEngineView";
+import { AddProviderView } from "./AddEngineView";
 import { ProvidersSection } from "./Providers";
 
 let mock: MockApi;
@@ -73,8 +73,8 @@ function stubRegistry(entries: AcpRegistryEntry[], installFailure?: { id: string
   );
 }
 
-describe("engine-new-list: Settings › Providers › Add engine", () => {
-  it("lists detected engines with Found, Needs sign-in, Start failed, and Not found pills without modals", async () => {
+describe("engine-new-list: Settings › Providers › Add provider", () => {
+  it("lists detected engines and all 11 supported families with Found, Needs sign-in, Start failed, Not found, Not installed, and Custom pills without Planned or modals", async () => {
     const engines = [
       makeEngine({ id: "opencode", name: "OpenCode", tier: "acp", version: "2.2.5", path: "/usr/local/bin/opencode" }),
       makeEngine({
@@ -126,13 +126,27 @@ describe("engine-new-list: Settings › Providers › Add engine", () => {
       ],
     };
 
-    render(<AddEngineView onBack={() => undefined} onOpen={() => undefined} catalogOverride={catalog} />);
+    const onAddInstance = vi.fn();
+    const onAddLocalAcp = vi.fn();
+    const user = userEvent.setup();
+    render(
+      <AddProviderView
+        onBack={() => undefined}
+        onOpen={() => undefined}
+        onAddInstance={onAddInstance}
+        onAddLocalAcp={onAddLocalAcp}
+        catalogOverride={catalog}
+      />,
+    );
 
-    const table = await screen.findByRole("table", { name: "Add engine" });
-    const rowOf = (name: string) => within(table).getByText(name, { selector: ".name" }).closest("[role=row]") as HTMLElement;
+    expect(screen.getByRole("heading", { name: "Add provider" })).toBeVisible();
+    const table = await screen.findByRole("table", { name: "Add provider" });
+    const providersGroup = within(table).getByRole("rowgroup", { name: "Providers" });
+    const rowOf = (name: string) => within(providersGroup).getByText(name, { selector: ".name" }).closest("[role=row]") as HTMLElement;
 
     expect(within(rowOf("OpenCode")).getByText("Found", { selector: ".set-pill" })).toBeVisible();
     expect(within(rowOf("OpenCode")).getByRole("button", { name: "Open" })).toBeVisible();
+    expect(within(rowOf("OpenCode")).getByRole("button", { name: "Add instance for OpenCode" })).toBeVisible();
 
     const kiroRow = rowOf("Kiro");
     expect(within(kiroRow).getByText("Needs sign-in", { selector: ".set-pill" })).toBeVisible();
@@ -147,10 +161,21 @@ describe("engine-new-list: Settings › Providers › Add engine", () => {
     const glmRow = rowOf("GLM");
     expect(within(glmRow).getByText("Not found", { selector: ".set-pill" })).toBeVisible();
 
+    for (const family of ["Claude", "Codex", "OpenCode", "Cursor", "Pi", "Kiro", "Muse", "FX", "Custom local ACP command", "Antigravity", "Grok"]) {
+      expect(within(providersGroup).getByText(family, { selector: ".name" })).toBeVisible();
+    }
+    expect(within(rowOf("Pi")).getByText("Not installed", { selector: ".set-pill" })).toBeVisible();
+    expect(within(rowOf("Muse")).getByText("Not installed", { selector: ".set-pill" })).toBeVisible();
+    expect(within(rowOf("Custom local ACP command")).getByText("Custom", { selector: ".set-pill" })).toBeVisible();
+
     expect(within(table).queryByRole("rowgroup", { name: "Not built yet" })).toBeNull();
-    expect(within(table).queryByText("Pi", { selector: ".name" })).toBeNull();
-    expect(within(table).queryByText("Muse Code", { selector: ".name" })).toBeNull();
     expect(within(table).queryByText("Planned")).toBeNull();
+    expect(within(table).queryByText("Not built yet")).toBeNull();
+
+    await user.click(within(rowOf("OpenCode")).getByRole("button", { name: "Add instance for OpenCode" }));
+    expect(onAddInstance).toHaveBeenCalledWith(engines[0]);
+    await user.click(within(rowOf("Custom local ACP command")).getByRole("button", { name: "Add custom command" }));
+    expect(onAddLocalAcp).toHaveBeenCalledTimes(1);
 
     expect(screen.queryByRole("dialog")).toBeNull();
   });
@@ -165,14 +190,15 @@ describe("engine-new-list: Settings › Providers › Add engine", () => {
     ];
     stubRegistry(entries, { id: "kimi", message: "That agent's archive does not match its digest, so it was not installed." });
 
-    render(<AddEngineView onBack={() => undefined} onOpen={() => undefined} catalogOverride={{ providers: [] }} />);
+    render(<AddProviderView onBack={() => undefined} onOpen={() => undefined} catalogOverride={{ providers: [] }} />);
 
-    const table = await screen.findByRole("table", { name: "Add engine" });
-    const kimiRow = within(table).getByText("Kimi Code", { selector: ".name" }).closest("[role=row]") as HTMLElement;
+    const table = await screen.findByRole("table", { name: "Add provider" });
+    const registryGroup = await within(table).findByRole("rowgroup", { name: "ACP registry" });
+    const kimiRow = within(registryGroup).getByText("Kimi Code", { selector: ".name" }).closest("[role=row]") as HTMLElement;
     expect(within(kimiRow).getByText("Not found", { selector: ".set-pill" })).toBeVisible();
     expect(within(kimiRow).getByText("Binary", { selector: ".set-pill" })).toBeVisible();
 
-    const manualRow = within(table).getByText("Custom Agent", { selector: ".name" }).closest("[role=row]") as HTMLElement;
+    const manualRow = within(registryGroup).getByText("Custom Agent", { selector: ".name" }).closest("[role=row]") as HTMLElement;
     expect(within(manualRow).getByText("Not available", { selector: ".set-pill" })).toBeVisible();
     expect(within(manualRow).queryByRole("button")).toBeNull();
 
@@ -185,19 +211,22 @@ describe("engine-new-list: Settings › Providers › Add engine", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("opens Add engine from ProvidersSection and returns cleanly with BackBar", async () => {
+  it("opens Add provider from ProvidersSection and returns cleanly with BackBar", async () => {
     const user = userEvent.setup();
     useWorkspace.setState({ engines: { data: [makeEngine({})], error: null, loading: false } });
     mock.setEngines([makeEngine({})]);
 
     render(<ProvidersSection />);
 
-    await user.click(await screen.findByRole("button", { name: "Add engine" }));
-    expect(await screen.findByRole("heading", { name: "Add engine" })).toBeVisible();
-    expect(await screen.findByRole("rowgroup", { name: "Detected engines" })).toBeVisible();
+    await user.click(await screen.findByRole("button", { name: "Add provider" }));
+    expect(await screen.findByRole("heading", { name: "Add provider" })).toBeVisible();
+    const providersGroup = await screen.findByRole("rowgroup", { name: "Providers" });
+    expect(providersGroup).toBeVisible();
+    expect(await screen.findByRole("rowgroup", { name: "ACP registry" })).toBeVisible();
+    expect(within(providersGroup).getByText("Pi", { selector: ".name" })).toBeVisible();
     expect(screen.queryByRole("rowgroup", { name: "Not built yet" })).toBeNull();
-    expect(screen.queryByText("Pi", { selector: ".name" })).toBeNull();
     expect(screen.queryByText("Planned")).toBeNull();
+    expect(screen.queryByText("Not built yet")).toBeNull();
 
     await user.click(screen.getByRole("button", { name: "Providers" }));
     expect(await screen.findByRole("table", { name: "Providers" })).toBeVisible();
@@ -207,9 +236,9 @@ describe("engine-new-list: Settings › Providers › Add engine", () => {
     const user = userEvent.setup();
     useWorkspace.setState({ engines: { data: [makeEngine({})], error: null, loading: false } });
 
-    render(<AddEngineView onBack={() => undefined} onOpen={() => undefined} catalogOverride={{ providers: [] }} />);
+    render(<AddProviderView onBack={() => undefined} onOpen={() => undefined} catalogOverride={{ providers: [] }} />);
 
-    const table = await screen.findByRole("table", { name: "Add engine" });
+    const table = await screen.findByRole("table", { name: "Add provider" });
     await user.click(within(table).getByRole("button", { name: "Install Kimi Code" }));
     await waitFor(() =>
       expect(wireWrites()).toContainEqual({
@@ -219,9 +248,9 @@ describe("engine-new-list: Settings › Providers › Add engine", () => {
       }),
     );
 
-    const search = screen.getByRole("textbox", { name: "Search engines" });
+    const search = screen.getByRole("textbox", { name: "Search providers" });
     await user.type(search, "zzz-no-match");
-    expect(await screen.findByText("No engine matches “zzz-no-match”")).toBeVisible();
+    expect(await screen.findByText("No provider matches “zzz-no-match”")).toBeVisible();
   });
 
   it("omits unregistered planned entries even when they carry a planned label outside group planned", async () => {
@@ -241,8 +270,8 @@ describe("engine-new-list: Settings › Providers › Add engine", () => {
       ],
     };
 
-    render(<AddEngineView onBack={() => undefined} onOpen={() => undefined} catalogOverride={catalog} />);
-    const table = await screen.findByRole("table", { name: "Add engine" });
+    render(<AddProviderView onBack={() => undefined} onOpen={() => undefined} catalogOverride={catalog} />);
+    const table = await screen.findByRole("table", { name: "Add provider" });
     expect(within(table).queryByText("Future Engine", { selector: ".name" })).toBeNull();
     expect(within(table).queryByRole("rowgroup", { name: "Not built yet" })).toBeNull();
     expect(within(table).queryByText("Planned")).toBeNull();
