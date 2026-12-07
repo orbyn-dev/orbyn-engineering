@@ -5,7 +5,7 @@ thread started from an issue, and a link between a thread and the issues it work
 `Local`; create, comment and react are `Person` writes through the person's own account, beside Orbyn's own
 connection writes (connect, disconnect, bind a project's tracker, link, start a thread). GitHub also edits an
 issue, moves its state and lists the labels and people a picker offers.
-Behind a flag until it ships; with the flag off every route here answers `404` and the web app hides Issues.
+Behind a flag (`ORBYN_ISSUES`, on by default; `=0` / `=false` opts out); with the flag off every route here answers `404` and the web app hides Issues.
 
 Field names follow the T3 Code issue schema (MIT, `9168ca73d`, names only) in snake_case. The web side's
 guessed contract, `web/src/features/issues/contract.ts`, is adopted as it is except for the differences in

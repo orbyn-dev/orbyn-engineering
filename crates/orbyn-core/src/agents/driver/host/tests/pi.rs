@@ -64,7 +64,7 @@ fn the_pi_flag_wraps_the_family_and_offers_no_approvals_only() {
         );
     }
     let on = off.with_pi(Some("1"));
-    assert!(on.pi && !on.cursor && !on.acp);
+    assert!(on.pi && !on.cursor && on.acp);
     let hub = HostHub::new(&on);
     assert!(hub.knows("pi") && !hub.knows("cursor"));
     if cfg!(all(target_os = "macos", target_arch = "x86_64")) {

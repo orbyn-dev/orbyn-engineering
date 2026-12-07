@@ -5,7 +5,7 @@ import { startProject, type Service } from "./service";
  * K59: the Welcome page against a real `orbynd`: the Agents section lists the engines the service found with their status,
  * "Use for new threads" writes the default engine through the real preferences route and the row then says so, a recent project
  * is listed with its thread count and opens its draft, and the three Projects buttons open the add-project palette.
- * Not reached: the Phone section (excluded), a sign-in from the page, and the Issue trackers section (the service reports none here).
+ * Not covered: the Phone section (excluded), a sign-in from the page, and the Issue trackers section (covered in welcome-trackers.spec.ts).
  */
 
 let service: Service;

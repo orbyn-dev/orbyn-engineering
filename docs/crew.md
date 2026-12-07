@@ -820,7 +820,7 @@ moved. The forge is read first, with a search for the PR when none is recorded. 
 `revision`. See the [Autopilot README](../crates/orbyn-core/src/crew/autopilot/README.md#merge-queue-review-queue-and-watch-on-main).
 
 **As built (slice 4f, HTTP):** `orbynd` serves Autopilot's views and the person's few answers under `/api/crew`, all behind the Preview
-flag. With it off every route answers 404 for every method, like a path nothing serves, and `/api/info` omits `crew_preview`. The flag is
+flag (`ORBYN_CREW_PREVIEW`, on by default; `=0` / `=false` opts out). With it off every route answers 404 for every method, like a path nothing serves, and `/api/info` omits `crew_preview`. The flag is
 read, never set, over HTTP. **The Preview flag stays while Crew is unfinished, not to keep a worker out:** every route that changes state needs the
 person key only the desktop shell holds (`docs/worker-token-isolation.md`, step 3), so a worker that read the service token
 gets `403 person_required`. A macOS worker cannot read it either: the per-worker profile denies reading and writing Orbyn's data folder

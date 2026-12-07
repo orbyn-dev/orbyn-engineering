@@ -105,7 +105,7 @@ async fn an_unknown_repo_id_is_a_404_and_a_project_without_one_refuses_it() {
     }
 
     // Without multi-repository support there is no second repository to name.
-    let single = fixture().await;
+    let single = fixture_with(vec![("ORBYN_MULTI_REPO".to_owned(), "0".to_owned())]).await;
     single.hosted();
     let project = single.project().await;
     let (code, body) = get(
@@ -479,7 +479,7 @@ printf '%s\n' '[{"new_path":"a.rs","old_path":"a.rs","diff":"@@ -1 +1 @@\n-x\n+y
         )
         .await;
     assert_eq!(code, 404);
-    let single = fixture().await;
+    let single = fixture_with(vec![("ORBYN_MULTI_REPO".to_owned(), "0".to_owned())]).await;
     let single_project = single.project().await;
     let (code, _) = single
         .service

@@ -3203,8 +3203,7 @@ governed `computer_*` tools and `orbyn_*` tools for threads, projects, worktrees
 attachments, preview tabs, published pages, pull requests, delegation, scheduling and
 declaring writes. `approve` is listed only for Claude.
 
-The Crew tools are Preview: they exist only while
-`CoreConfig::crew_preview` is on (`ORBYN_CREW_PREVIEW=1` for the service; it ships off), and with it off they are neither listed nor
+The Crew tools are Preview: they exist while `CoreConfig::crew_preview` is on (on by default; `ORBYN_CREW_PREVIEW=0` or `=false` opts out), and with it off they are neither listed nor
 callable. `crew_route` is a dry run of Router v0 (no model, no run started, no engine started for limits, nothing stored) that
 returns the `RouteDecision` for a brief draft: the chosen engine and model at medium effort,
 the ranked alternatives, a reason for every score and a reason for every rejected engine.

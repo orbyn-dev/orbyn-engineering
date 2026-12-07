@@ -169,7 +169,9 @@ fn stored_bindings(dir: &TempDir) -> i64 {
 async fn the_route_is_behind_the_issues_flag_and_stores_nothing_when_it_is_off() {
     let dir = TempDir::new();
     stand_in_gh(&dir);
-    let service = Service::start(&dir.path().join("data"), options(&dir));
+    let mut opts = options(&dir);
+    opts.env.push(("ORBYN_ISSUES".into(), "0".into()));
+    let service = Service::start(&dir.path().join("data"), opts);
     let folder = dir.path().join("app");
     repo(&folder);
     let project = service.project(&folder, true).await;

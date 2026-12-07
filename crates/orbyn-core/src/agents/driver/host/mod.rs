@@ -1,8 +1,8 @@
 //! The engine host driver: runs an engine SDK in `orbyn-engine-host` and speaks
 //! docs/engine-host-protocol.md to it. Used only when the desktop shell sets `ORBYN_ENGINE_HOST`; with it missing the
-//! Rust drivers run exactly as before. Claude is on by default (`ORBYN_ENGINE_HOST_CLAUDE=0` opts out, `1` and
-//! an unset or empty flag mean on); Cursor, ACP and Pi stay opt-in (`ORBYN_ENGINE_HOST_CURSOR=1`, `ORBYN_ENGINE_HOST_ACP=1`,
-//! `ORBYN_ENGINE_HOST_PI=1`).
+//! Rust drivers run exactly as before. Claude and ACP are on by default (`ORBYN_ENGINE_HOST_CLAUDE=0` opts out for Claude;
+//! `ORBYN_ENGINE_HOST_ACP=0` or `=false` opts out for ACP, while `1`, `true`, and an unset or empty flag mean on); Cursor and Pi stay
+//! opt-in (`ORBYN_ENGINE_HOST_CURSOR=1`, `ORBYN_ENGINE_HOST_PI=1`).
 //! Muse runs whenever the host is there: the same `muse` argument, no flag.
 //!
 //! With the Claude host on, the person's `claude_engine_path` setting (`sdk`, the default, or `cli`) is read at the
@@ -65,7 +65,7 @@ pub struct HostConfig {
     pub claude: bool,
     /// `ORBYN_ENGINE_HOST_CURSOR=1`.
     pub cursor: bool,
-    /// `ORBYN_ENGINE_HOST_ACP=1`.
+    /// `ORBYN_ENGINE_HOST_ACP`: on unless it is `0` or `false`.
     pub acp: bool,
     /// `ORBYN_ENGINE_HOST_PI=1`.
     pub pi: bool,
@@ -81,7 +81,7 @@ impl HostConfig {
             // On by default: a missing or empty flag means on, and only `0` opts out. The host still gets `1`.
             claude: claude_flag != Some("0"),
             cursor: false,
-            acp: false,
+            acp: true,
             pi: false,
             timings: Timings::default(),
         })
@@ -101,10 +101,10 @@ impl HostConfig {
         self
     }
 
-    /// Also reads `ORBYN_ENGINE_HOST_ACP`, which wants exactly `1` as the Claude flag does.
+    /// Also reads `ORBYN_ENGINE_HOST_ACP`: on by default; explicit `0` or `false` opts out.
     #[must_use]
     pub fn with_acp(mut self, acp_flag: Option<&str>) -> Self {
-        self.acp = acp_flag == Some("1");
+        self.acp = !matches!(acp_flag, Some("0" | "false"));
         self
     }
 }

@@ -79,27 +79,32 @@ fn acp_spec(prompt: &str) -> RunSpec {
 #[tokio::test]
 async fn the_flag_off_keeps_the_rust_driver_and_reports_the_family_as_not_used() {
     let config = HostConfig::from_env(Some("/x/orbyn-engine-host".into()), None).unwrap();
-    assert!(!config.acp);
-    let hub = HostHub::new(&config);
+    assert!(config.acp);
+    for raw in [None, Some(""), Some("1"), Some("true")] {
+        assert!(
+            config.clone().with_acp(raw).acp,
+            "ACP host stays on for {raw:?}"
+        );
+    }
     let rust = inner("opencode");
-    let wrapped = hub.wrap_acp(rust.clone(), agent());
-    assert!(
-        Arc::ptr_eq(&wrapped, &rust),
-        "a flag-off ACP family is not wrapped"
-    );
-    let status = hub
-        .statuses()
-        .await
-        .into_iter()
-        .find(|status| status.family == "acp")
-        .expect("the acp family is listed");
-    assert_eq!(status.state, HostState::NotUsed(NotUsed::FlagOff));
-    // The host wants exactly `1`, as the other family flags do.
-    let on = config.clone().with_acp(Some("true"));
-    assert!(!on.acp);
-    let on = config.with_acp(Some("1"));
-    assert!(on.acp);
-    let hub = HostHub::new(&on);
+    for raw in [Some("0"), Some("false")] {
+        let off = config.clone().with_acp(raw);
+        assert!(!off.acp, "ACP host opts out for {raw:?}");
+        let hub = HostHub::new(&off);
+        let wrapped = hub.wrap_acp(rust.clone(), agent());
+        assert!(
+            Arc::ptr_eq(&wrapped, &rust),
+            "a flag-off ACP family is not wrapped"
+        );
+        let status = hub
+            .statuses()
+            .await
+            .into_iter()
+            .find(|status| status.family == "acp")
+            .expect("the acp family is listed");
+        assert_eq!(status.state, HostState::NotUsed(NotUsed::FlagOff));
+    }
+    let hub = HostHub::new(&config);
     if cfg!(all(target_os = "macos", target_arch = "x86_64")) {
         return;
     }

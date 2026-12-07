@@ -21,7 +21,7 @@ fn options(desktop: bool, preview: bool) -> Options {
         env: if preview {
             vec![("ORBYN_CREW_PREVIEW".into(), "1".into())]
         } else {
-            vec![]
+            vec![("ORBYN_CREW_PREVIEW".into(), "0".into())]
         },
     }
 }
