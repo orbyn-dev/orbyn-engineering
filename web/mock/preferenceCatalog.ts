@@ -31,7 +31,7 @@ export const preferenceCatalog: Record<string, JsonValue> = {
   default_effort: "",
   default_model_options: {},
   fallback_model: "",
-  default_permission_mode: "supervised",
+  default_permission_mode: "full_access",
   default_thread_env_mode: "local",
   new_worktrees_start_from_origin: true,
   worktree_submodules: "recursive",

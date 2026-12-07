@@ -156,5 +156,5 @@ it("new-thread: asks what to build in the project, offers the suggestions, the m
   ]);
   expect(screen.getByRole("textbox", { name: "Message" })).toHaveAttribute("placeholder", "Ask anything. @ files, $ skills, / commands");
   expect(screen.getByRole("button", { name: "Current checkout" })).toHaveAttribute("aria-haspopup", "menu");
-  expect(screen.getByRole("button", { name: "Permissions: Supervised" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Permissions: Full access" })).toBeVisible();
 });

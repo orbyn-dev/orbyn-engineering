@@ -151,6 +151,9 @@ async fn codex_runs_every_turn_in_default_collaboration() {
         ..Options::default()
     };
     let (service, thread) = setup(&dir, options, "codex").await;
+    service
+        .patch(&thread, json!({ "permission_mode": "supervised" }))
+        .await;
     service.patch(&thread, json!({ "model": "fake-big", "effort": "xhigh", "options": { "service_tier": "priority" } })).await;
     service.admit(&thread, "plan it").await;
     assert_eq!(service.finished(&thread).await, "completed");
@@ -199,6 +202,9 @@ async fn codex_runs_every_turn_in_default_collaboration() {
 async fn codex_approval_round_trips_and_second_run_resumes() {
     let dir = TempDir::new();
     let (service, thread) = setup(&dir, Options::default(), "codex").await;
+    service
+        .patch(&thread, json!({ "permission_mode": "supervised" }))
+        .await;
     service.admit(&thread, "[approve]").await;
     let approval = service.pending().await;
     assert_eq!(approval["kind"], "command");
@@ -223,6 +229,9 @@ async fn codex_approval_round_trips_and_second_run_resumes() {
 async fn codex_denial_reaches_the_engine() {
     let dir = TempDir::new();
     let (service, thread) = setup(&dir, Options::default(), "codex").await;
+    service
+        .patch(&thread, json!({ "permission_mode": "supervised" }))
+        .await;
     service.admit(&thread, "[approve]").await;
     let approval = service.pending().await;
     service
@@ -306,6 +315,9 @@ async fn a_forced_stop_kills_the_engine_and_is_safe_to_repeat() {
 async fn codex_exit_during_approval_fails_and_expires() {
     let dir = TempDir::new();
     let (service, thread) = setup(&dir, Options::default(), "codex").await;
+    service
+        .patch(&thread, json!({ "permission_mode": "supervised" }))
+        .await;
     service.admit(&thread, "[crash-in-approval]").await;
     let approval = service.pending().await;
     assert_eq!(service.finished(&thread).await, "failed");
@@ -635,6 +647,9 @@ async fn plans_reach_the_log_as_steps_and_a_proposed_plan() {
 async fn claude_permission_goes_through_mcp_approve() {
     let dir = TempDir::new();
     let (service, thread) = setup(&dir, Options::default(), "claude").await;
+    service
+        .patch(&thread, json!({ "permission_mode": "supervised" }))
+        .await;
     service.admit(&thread, "[approve]").await;
     let approval = service.pending().await;
     assert_eq!(approval["kind"], "command");
@@ -654,6 +669,9 @@ async fn claude_permission_goes_through_mcp_approve() {
 async fn claude_denial_reaches_the_engine() {
     let dir = TempDir::new();
     let (service, thread) = setup(&dir, Options::default(), "claude").await;
+    service
+        .patch(&thread, json!({ "permission_mode": "supervised" }))
+        .await;
     service.admit(&thread, "[approve]").await;
     let approval = service.pending().await;
     service
@@ -670,6 +688,9 @@ async fn claude_denial_reaches_the_engine() {
 async fn claude_exit_during_approval_fails_and_expires() {
     let dir = TempDir::new();
     let (service, thread) = setup(&dir, Options::default(), "claude").await;
+    service
+        .patch(&thread, json!({ "permission_mode": "supervised" }))
+        .await;
     service.admit(&thread, "[crash-in-approval]").await;
     let approval = service.pending().await;
     assert_eq!(service.finished(&thread).await, "failed");
@@ -826,6 +847,9 @@ async fn acp_agent_runs_and_is_gated() {
     let projects = service.json("/api/projects").await;
     let thread = service
         .thread(projects[0]["id"].as_str().unwrap(), "custom")
+        .await;
+    service
+        .patch(&thread, json!({ "permission_mode": "supervised" }))
         .await;
     service.admit(&thread, "[approve]").await;
     let approval = service.pending().await;
@@ -1182,6 +1206,9 @@ async fn agui_interrupt_becomes_an_approval_and_resumes() {
     let thread = service
         .thread(projects[0]["id"].as_str().unwrap(), "custom")
         .await;
+    service
+        .patch(&thread, json!({ "permission_mode": "supervised" }))
+        .await;
     service.admit(&thread, "[approve]").await;
     let approval = service.pending().await;
     assert_eq!(approval["summary"], "Deploy now?");
@@ -1398,6 +1425,9 @@ async fn the_next_claude_turn_adopts_a_process_started_for_it_only_when_inputs_m
         ..Options::default()
     };
     let (service, thread) = setup(&dir, options, "claude").await;
+    service
+        .patch(&thread, json!({ "permission_mode": "supervised" }))
+        .await;
     let started = std::time::SystemTime::now();
     let response = service
         .client

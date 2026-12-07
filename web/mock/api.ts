@@ -27,6 +27,7 @@ import type {
   CleanupReport,
   Diagnostics,
   EngineStatus,
+  PermissionMode,
   Project,
   ProjectFileView,
   QueuedMessage,
@@ -271,7 +272,7 @@ export function createMockApi(options: MockOptions = {}) {
   let preferenceOverrides: Record<string, Record<string, JsonValue>> = {};
   const preferenceDefaults: Record<string, JsonValue> = { ...preferenceCatalog, default_thread_env_mode: "local", branch_name_prefix: "feat",
     default_engine: "", default_model: "", default_effort: "", default_model_options: {}, fallback_model: "", disabled_engines: ["cursor", "kimi"],
-    auto_thread_titles: true, default_permission_mode: "supervised", response_streaming_mode: "paragraph", pull_request_merge_method: "squash",
+    auto_thread_titles: true, default_permission_mode: "full_access", response_streaming_mode: "paragraph", pull_request_merge_method: "squash",
     source_control_writing_style: { mode: "conventional_commits", custom_instructions: "", follow_templates: true } };
   const subscribers = new Map<string, Set<Subscriber>>();
   const timers = new Set<ReturnType<typeof setTimeout>>();
@@ -1596,6 +1597,7 @@ export function createMockApi(options: MockOptions = {}) {
         const project = projects.find((p) => p.id === data.project_id);
         if (!engine || !project) return err(400, "invalid_request", "Unknown engine or project.");
         const purpose = typeof data.worktree === "string" && data.worktree ? data.worktree : null;
+        const resolvedMode = String(preferenceValues.default_permission_mode ?? preferenceDefaults.default_permission_mode ?? "full_access") as PermissionMode;
         const thread: Thread = {
           scratch: false,
           id: nextId("t"),
@@ -1612,6 +1614,7 @@ export function createMockApi(options: MockOptions = {}) {
           last_run_state: null,
           created_at: new Date(fixtures.T0 + 3600_000).toISOString(),
           updated_at: new Date(fixtures.T0 + 3600_000).toISOString(),
+          lifecycle: { ...fixtures.lifecycle(), permission_mode: resolvedMode },
         };
         threads = [...threads, thread];
         return { status: 201, body: thread };
@@ -1662,6 +1665,10 @@ export function createMockApi(options: MockOptions = {}) {
       if (seg[1] === "threads" && seg[3] === "runs") {
         const thread = threads.find((t) => t.id === seg[2]);
         if (!thread) return err(404, "not_found", "Thread not found.");
+        if (typeof data.permission_mode === "string") {
+          const base = thread.lifecycle ?? fixtures.lifecycle();
+          thread.lifecycle = { ...base, permission_mode: data.permission_mode as PermissionMode };
+        }
         return startRun(thread, String(data.prompt ?? ""));
       }
       if (seg[1] === "runs" && seg[3] === "cancel") {

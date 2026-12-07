@@ -97,9 +97,9 @@ export function TopBar({
         </h1>
         <span className="page-sub">
           {branch ? (
-            <span className="page-sub-item topbar-branch">
+            <span className="page-sub-item topbar-branch" title={branch}>
               <GitBranch size={13} aria-hidden />
-              {branch}
+              <span className="topbar-branch-name">{branch}</span>
             </span>
           ) : null}
           <RedactionOffChip projectId={thread.project_id} />

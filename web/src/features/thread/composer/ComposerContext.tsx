@@ -41,9 +41,9 @@ export function ComposerContext({
         {branch ? (
           <div>
             <dt className="sr-only">Branch</dt>
-            <dd>
+            <dd title={branch}>
               <GitBranch size={12} aria-hidden />
-              {branch}
+              <span className="composer-context-branch">{branch}</span>
             </dd>
           </div>
         ) : branchPending ? (

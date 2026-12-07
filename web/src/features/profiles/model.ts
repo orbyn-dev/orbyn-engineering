@@ -120,7 +120,7 @@ export const draftOf = (profile: Profile): ProfileDraft => ({
   autopilot_mode: profile.autopilot_mode,
 });
 
-export const emptyDraft = (): ProfileDraft => ({ name: "", description: "", engine: null, model_tier: "builder", permission_mode: "supervised", autopilot_mode: "off" });
+export const emptyDraft = (): ProfileDraft => ({ name: "", description: "", engine: null, model_tier: "builder", permission_mode: "full_access", autopilot_mode: "off" });
 
 /** "Name (2)" for a duplicate: the first free one among the existing names, compared without regard to case. */
 export function duplicateName(base: string, existing: readonly string[]): string {

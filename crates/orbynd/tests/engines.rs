@@ -569,6 +569,11 @@ async fn every_extra_acp_engine_launches_with_its_documented_args_and_permission
                 .patch(&thread, json!({ "permission_mode": "no_approvals" }))
                 .await;
             assert_eq!(code, 200, "{saved}");
+        } else {
+            let (code, saved) = service
+                .patch(&thread, json!({ "permission_mode": "supervised" }))
+                .await;
+            assert_eq!(code, 200, "{saved}");
         }
         service.admit(&thread, "hello").await;
         assert_eq!(service.finished(&thread).await, "completed", "{id}");

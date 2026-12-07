@@ -135,7 +135,7 @@
 .topbar-branch {
   flex: 0 0 auto;
   height: 22px;
-  max-width: 16ch;
+  max-width: min(22ch, 200px);
   min-width: 0;
   padding: 0 8px;
   border-radius: var(--radius-sm);
@@ -143,6 +143,13 @@
   font-family: var(--font-mono);
   font-size: var(--text-caption);
   color: var(--color-muted);
+  overflow: hidden;
+}
+.topbar-branch > svg {
+  flex: none;
+}
+.topbar-branch-name {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

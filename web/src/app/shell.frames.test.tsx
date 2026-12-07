@@ -4,6 +4,7 @@ import { beforeEach, expect, it } from "vitest";
 import { installMockFetch, setViewportWidth } from "../test-support";
 import { useSidebarDrawer } from "../product/shell/sidebarDrawer";
 import { useUi } from "../product/state/ui";
+import { useReadingNav } from "./readingNav";
 import "./routeScreens.test-support";
 import { App } from "./App";
 
@@ -12,6 +13,7 @@ beforeEach(() => {
   useUi.getState().setPrefs({ welcomeDone: true });
   useUi.setState({ panelOpen: false, terminalOpen: false, workspaceLayout: "console" });
   useSidebarDrawer.setState({ open: false });
+  useReadingNav.setState({ open: false });
   window.location.hash = "#/threads/t-done";
   setViewportWidth(1400);
 });
@@ -53,9 +55,25 @@ it("shell-reading: folds the sidebar away, keeps its toggle in the title bar bes
   const desktopView = render(<App />);
   const toggle = await screen.findByRole("button", { name: "Show sidebar" }, wait);
   expect(sidebar()).toBeNull();
+  const mountedNav = document.querySelector<HTMLElement>("nav.sidebar");
+  expect(mountedNav).not.toBeNull();
+  expect(mountedNav).toHaveAttribute("inert");
+  expect(mountedNav).toHaveAttribute("aria-hidden", "true");
   const bar = toggle.closest("header")!;
+  expect(bar).toHaveAttribute("data-nav", "hidden");
   expect(within(bar).getByRole("button", { name: "Back" })).toBeVisible();
   expect(within(bar).getByRole("button", { name: "Forward" })).toBeVisible();
+  // Opening the reading slide-over exposes the mounted sidebar without shifting .shell or .titlebar data-nav, and Escape dismisses it.
+  await user.click(toggle);
+  expect(sidebar()).toBeInTheDocument();
+  expect(mountedNav).not.toHaveAttribute("inert");
+  expect(bar).toHaveAttribute("data-nav", "hidden");
+  expect(bar.closest(".shell")).toHaveAttribute("data-nav", "hidden");
+  expect(bar.closest(".shell")).toHaveAttribute("data-reading-nav", "open");
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(sidebar()).toBeNull());
+  expect(mountedNav).toHaveAttribute("inert");
+  expect(screen.getByRole("button", { name: "Show sidebar" })).toHaveFocus();
   // The thread header draws after the title bar, so wait for each right control rather than reading them at once.
   for (const name of ["Git", "Show side panel", "Thread menu"]) expect(await screen.findByRole("button", { name }, wait)).toBeVisible();
   await user.click(screen.getByRole("button", { name: "Show side panel" }));

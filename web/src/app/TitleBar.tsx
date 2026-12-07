@@ -173,7 +173,7 @@ export function TitleBar({ layout, navShown, drawerNav }: { layout: LayoutWidth;
   const row = phone;
   return (
     <header className="titlebar"
-      data-nav={shown && !useDrawer ? "shown" : "hidden"}
+      data-nav={shown && !useDrawer && !(reading && !phone) ? "shown" : "hidden"}
       data-bar={row ? "row" : "float"}
       data-lights={lights || undefined}
       data-frame={controls ? "windows" : undefined}

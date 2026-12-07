@@ -152,7 +152,7 @@ function ProjectsStep({ added, onAdded }: { added: readonly Project[]; onAdded(p
 
 /** The default access mode for new threads, read and saved as the Settings · Chat row does. */
 function useDefaultAccess() {
-  const [saved, setSaved] = useState<PermissionMode>("supervised");
+  const [saved, setSaved] = useState<PermissionMode>("full_access");
   const [revision, setRevision] = useState<{ version: string; row: string } | null>(null);
   useEffect(() => {
     const abort = new AbortController();

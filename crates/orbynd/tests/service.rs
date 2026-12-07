@@ -437,6 +437,9 @@ async fn second_run_on_a_thread_is_409_and_cancel_is_final() {
 async fn replay_then_live_has_no_gap_or_duplicate() {
     let dir = TempDir::new();
     let (service, thread) = setup(&dir, Options::default(), "codex").await;
+    service
+        .patch(&thread, json!({ "permission_mode": "supervised" }))
+        .await;
     service.admit(&thread, "[approve]").await;
     let approval = service.pending().await;
 
@@ -495,6 +498,9 @@ async fn replay_then_live_has_no_gap_or_duplicate() {
 async fn approval_decided_twice_keeps_the_first_outcome() {
     let dir = TempDir::new();
     let (service, thread) = setup(&dir, Options::default(), "codex").await;
+    service
+        .patch(&thread, json!({ "permission_mode": "supervised" }))
+        .await;
     service.admit(&thread, "[approve]").await;
     let approval = service.pending().await;
     let id = approval["id"].as_str().unwrap().to_owned();
@@ -515,6 +521,9 @@ async fn approval_decided_twice_keeps_the_first_outcome() {
 async fn remember_allows_the_same_target_next_time() {
     let dir = TempDir::new();
     let (service, thread) = setup(&dir, Options::default(), "codex").await;
+    service
+        .patch(&thread, json!({ "permission_mode": "supervised" }))
+        .await;
     service.admit(&thread, "[approve]").await;
     let approval = service.pending().await;
     let (status, _) = service
@@ -537,6 +546,9 @@ async fn remember_allows_the_same_target_next_time() {
 async fn policy_deny_beats_allow_without_asking() {
     let dir = TempDir::new();
     let (service, thread) = setup(&dir, Options::default(), "codex").await;
+    service
+        .patch(&thread, json!({ "permission_mode": "supervised" }))
+        .await;
     for (effect, pattern) in [("allow", "*"), ("deny", "ls*")] {
         let (status, _) = service
             .send(
@@ -561,6 +573,9 @@ async fn policy_deny_beats_allow_without_asking() {
 async fn audit_precedes_the_engine_hearing_the_answer() {
     let dir = TempDir::new();
     let (service, thread) = setup(&dir, Options::default(), "codex").await;
+    service
+        .patch(&thread, json!({ "permission_mode": "supervised" }))
+        .await;
     service.admit(&thread, "[approve]").await;
     let approval = service.pending().await;
     service.decide(approval["id"].as_str().unwrap(), true).await;
@@ -598,6 +613,9 @@ async fn crash_recovery_interrupts_runs_and_expires_approvals() {
     let dir = TempDir::new();
     let data = dir.path().join("data");
     let (mut service, thread) = setup(&dir, Options::default(), "codex").await;
+    service
+        .patch(&thread, json!({ "permission_mode": "supervised" }))
+        .await;
     let off = json!({ "values": { "continue_threads_after_update": false } });
     service
         .client
@@ -636,6 +654,9 @@ async fn a_crash_while_an_approval_is_open_closes_the_tool_call_and_interrupts_t
         ..Options::default()
     };
     let (service, thread) = setup_adopted(&dir, options(), "codex").await;
+    service
+        .patch(&thread, json!({ "permission_mode": "supervised" }))
+        .await;
     // The interrupted thread must not continue by itself, or the recovered state is a new run. The
     // PUT is checked, not fired and forgotten: a preference that silently failed to save would
     // surface later as "recovery must not start an engine turn" and hide the real cause.

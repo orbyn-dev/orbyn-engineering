@@ -92,5 +92,5 @@ it("s-chat: Chat width, Send shortcut, While a turn runs, Show answers and Defau
   const answers = await screen.findByRole("combobox", { name: "Show answers" });
   expect(within(answers).getByRole("option", { name: "By paragraph" })).toBeInTheDocument();
   expect(within(answers).getByRole("option", { name: "When the turn ends" })).toBeInTheDocument();
-  await waitFor(() => expect(screen.getByRole("combobox", { name: "Default access mode" })).toHaveDisplayValue("Supervised"));
+  await waitFor(() => expect(screen.getByRole("combobox", { name: "Default access mode" })).toHaveDisplayValue("Full access"));
 });

@@ -3,7 +3,7 @@ import { useDraftModelDefaults } from "../useDraftModelDefaults";
 import { useDraftCheckout } from "../useDraftCheckout";
 import { ArrowUp, Bot, Folder, GitBranch, Paperclip, ShieldOff, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { api } from "../api";
+import { api, queryPreferences } from "../api";
 import { useCommand } from "../../../product/shell/shortcuts";
 import type { PermissionMode, Project } from "../../../api/types";
 import { slugify } from "../../../lib/format";
@@ -22,7 +22,7 @@ import { Loading, NarrowBack } from "../../../product/ui/states";
 import { ACCESS, shownAccess } from "../../../product/composer/access";
 import { UnmanagedLabel } from "../../../product/engines/UnmanagedLabel";
 import { isUnmanaged } from "../../../product/engines/unmanaged";
-import { ModelPickerTrigger } from "../../thread";
+import { ModelPickerTrigger, sizeComposerField } from "../../thread";
 import { DraftProjectPicker } from "../DraftProjectPicker";
 import { DRAFT_KEY, SCRATCH, useDraftStore } from "../../../product/state/draftStore";
 import { DraftHero } from "./DraftHero";
@@ -47,8 +47,11 @@ export function DraftView({ projectId }: { projectId: string | null }) {
   const field = useRef<HTMLTextAreaElement>(null);
   const [chosenProject, setChosenProject] = useState(projectId);
   const lastModel = useUi((state) => state.lastModel);
+  const preferencesRevision = useUi((state) => state.preferencesRevision);
   const setPrefs = useUi((state) => state.setPrefs);
-  const [chosenAccess, setAccess] = useState<PermissionMode>("supervised");
+  const [chosenAccess, setAccess] = useState<PermissionMode>("full_access");
+  const accessEditedRef = useRef(false);
+  const activeProfileRef = useRef(false);
   const [optionDraft, setOptionDraft] = useState<{ owner: string; values: Record<string, string> } | null>(null);
   const prompt = useUi((state) => state.drafts[DRAFT_KEY] ?? "");
   const setDraft = useUi((state) => state.setDraft);
@@ -121,6 +124,19 @@ export function DraftView({ projectId }: { projectId: string | null }) {
   const naming = useNamingWait(project?.id ?? null, busy && worktree !== null && worktree !== reused);
   const unmanaged = isUnmanaged(engine);
   const draftProfile = useDraftProfile({ scope: project?.id ?? null, unmanaged, modelDefaults, chosenAccess, setAccess });
+  activeProfileRef.current = draftProfile.hasActiveProfile;
+  useEffect(() => {
+    const abort = new AbortController();
+    queryPreferences({ scope: {}, keys: ["default_permission_mode"] }, abort.signal).then(
+      (result) => {
+        if (abort.signal.aborted || accessEditedRef.current || activeProfileRef.current) return;
+        const row = result.rows?.find((entry) => entry.key === "default_permission_mode");
+        if (typeof row?.value === "string" && row.value in ACCESS) setAccess(row.value as PermissionMode);
+      },
+      () => undefined,
+    );
+    return () => abort.abort();
+  }, [preferencesRevision]);
 
   // The frame is mounted before projects and engines arrive, so the composer takes focus once it shows. Only when nothing else
   // holds it: a person who put focus on a sidebar row meanwhile (and is about to press F2 there) keeps it.
@@ -130,6 +146,9 @@ export function DraftView({ projectId }: { projectId: string | null }) {
     const held = document.activeElement;
     if (!held || held === document.body || held.tagName === "MAIN" || held.closest(".draft-layout")) field.current?.focus();
   }, [pending]);
+  useLayoutEffect(() => {
+    if (field.current) sizeComposerField(field.current, Boolean(prompt));
+  }, [prompt]);
   useEffect(() => {
     setPrefs({ draftProject: chosenProject });
   }, [chosenProject, setPrefs]);
@@ -192,7 +211,7 @@ export function DraftView({ projectId }: { projectId: string | null }) {
       {
         ...(pickedEffort ? { effort: pickedEffort } : {}),
         ...(Object.keys(extras).length > 0 ? { options: extras } : {}),
-        ...(unmanaged || appliedAnswer || access === "supervised" ? {} : { permission_mode: access }),
+        ...(unmanaged || appliedAnswer || access === (thread.lifecycle?.permission_mode ?? "full_access") ? {} : { permission_mode: access }),
       },
     );
     addPrompt(thread.id, { runId: run.id, text });
@@ -209,6 +228,7 @@ export function DraftView({ projectId }: { projectId: string | null }) {
   };
 
   const pickAccess = (mode: PermissionMode) => {
+    accessEditedRef.current = true;
     draftProfile.markAccessEdited();
     setAccess(mode);
   };

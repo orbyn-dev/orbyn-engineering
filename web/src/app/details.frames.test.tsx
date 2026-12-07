@@ -513,7 +513,10 @@ it("details-panel-narrow: keeps Branch tooltip in the overlay panel at 640 px wi
   expect(css).toMatch(/\.details-panel \.drow \.dv \.mono,\s*\.details-panel \.drow \.dv small:not\(\.wrap\) \{\s*overflow:\s*hidden;\s*text-overflow:\s*ellipsis;\s*white-space:\s*nowrap;/);
   const detailsCss = readFileSync(join(process.cwd(), "src/styles/detailsCard.css"), "utf8");
   expect(detailsCss).toMatch(/\.drow \.pillx\s*\{[^}]*min-height:\s*22px;\s*height:\s*auto;/);
-  expect(detailsCss).toMatch(/\.drow \.dl\s*\{[^}]*flex:\s*0\s+1\s+auto;\s*min-width:\s*0;/);
+  expect(detailsCss).toMatch(/\.drow \.dl\s*\{[^}]*flex:\s*none;\s*white-space:\s*nowrap;/);
+  expect(detailsCss).toMatch(/\.drow \.dv\s*\{[^}]*flex:\s*1 1 auto;\s*[^}]*min-width:\s*0;/);
+  expect(detailsCss).toMatch(/\.drow \.dv \.row1\s*\{[^}]*overflow:\s*hidden;/);
+  expect(detailsCss).toMatch(/\.drow \.dv \.row1 > \*\s*\{[^}]*overflow:\s*hidden;\s*text-overflow:\s*ellipsis;\s*white-space:\s*nowrap;/);
 
   await user.keyboard("{Escape}");
   await waitFor(() => expect(screen.queryByRole("complementary", { name: "Thread context" })).toBeNull());

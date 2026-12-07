@@ -585,16 +585,32 @@ impl Store {
         new: NewThread,
         setup: Option<&NewSetup>,
     ) -> Result<Thread> {
+        self.create_registered_thread_with_mode(
+            id,
+            new,
+            setup,
+            orbyn_contracts::PermissionMode::Supervised,
+        )
+    }
+
+    pub(crate) fn create_registered_thread_with_mode(
+        &self,
+        id: &str,
+        new: NewThread,
+        setup: Option<&NewSetup>,
+        permission_mode: orbyn_contracts::PermissionMode,
+    ) -> Result<Thread> {
         let stamp = now();
+        let mode_wire = wire_name(permission_mode)?;
         let worktree = new.worktree.as_ref();
         self.commit(|tx, _| {
             // New threads open at the top of the active list.
             tx.execute(
                 "INSERT INTO threads (id, project_id, title, engine, model, cwd,
                     worktree_path, worktree_branch, worktree_base, skill_profile,
-                    created_at, updated_at, position, parent_thread_id, relation, scratch)
+                    created_at, updated_at, position, parent_thread_id, relation, scratch, permission_mode)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11,
-                    (SELECT COALESCE(MIN(position), 0) - 1 FROM threads), ?12, ?13, ?14)",
+                    (SELECT COALESCE(MIN(position), 0) - 1 FROM threads), ?12, ?13, ?14, ?15)",
                 params![
                     id,
                     new.project_id,
@@ -610,6 +626,7 @@ impl Store {
                     new.parent_thread_id,
                     new.relation,
                     new.scratch,
+                    mode_wire,
                 ],
             )?;
             if let Some(setup) = setup {

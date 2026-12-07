@@ -63,7 +63,27 @@ it("does not pre-select a default profile whose engine is not startable", async 
   render(<DraftView projectId="p-app" />);
   await waitFor(() => expect(screen.getByRole("button", { name: "Send" })).toBeEnabled());
   expect(screen.queryByRole("button", { name: /^Profile:/ })).toBeNull();
+  expect(screen.getByRole("button", { name: "Permissions: Full access" })).toBeVisible();
+});
+
+it("defaults fresh DraftView to Full access and sends permission_mode supervised when user picks Supervised", async () => {
+  setProfilesApi(createProfilesMock());
+  render(<DraftView projectId="p-app" />);
+  const perms = await screen.findByRole("button", { name: "Permissions: Full access" });
+  expect(perms).toBeVisible();
+
+  const user = userEvent.setup();
+  await user.click(perms);
+  await user.click(await screen.findByRole("menuitemradio", { name: "Supervised" }));
+  await user.keyboard("{Escape}");
   expect(screen.getByRole("button", { name: "Permissions: Supervised" })).toBeVisible();
+
+  const send = screen.getByRole("button", { name: "Send" });
+  await waitFor(() => expect(send).toBeEnabled());
+  await user.click(send);
+  await waitFor(() => expect(created()).toHaveLength(1));
+  await waitFor(() => expect(runs()).toHaveLength(1));
+  expect(runs()[0]?.body).toEqual({ prompt: "Fixture prompt", permission_mode: "supervised" });
 });
 
 it("does not override an explicit user model change during the draft", async () => {

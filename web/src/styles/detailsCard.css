@@ -77,11 +77,12 @@
   flex: none;
 }
 .drow .dl {
-  flex: 0 1 auto;
-  min-width: 0;
+  flex: none;
+  white-space: nowrap;
 }
 .drow .dv {
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
   align-items: flex-end;
   min-width: 0;
@@ -114,10 +115,14 @@
   gap: 4px 8px;
   min-width: 0;
   max-width: 100%;
+  overflow: hidden;
 }
 .drow .dv .row1 > * {
   min-width: 0;
   max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .drow.act {
   color: var(--color-text);

@@ -61,12 +61,12 @@ it("walks the overview, agents, projects and access, saving the chosen access mo
   expect(screen.getByRole("img", { name: "Step 3 of 3" })).toBeInTheDocument();
   // Only the modes the chosen engine supports are offered, and Plan never is.
   expect(screen.getAllByRole("radio").map((radio) => radio.closest("label")?.querySelector("b")?.textContent)).toEqual(["Supervised", "Auto", "Full access"]);
-  await user.click(screen.getByRole("radio", { name: /Full access/ }));
+  await user.click(screen.getByRole("radio", { name: /Supervised/ }));
   await user.click(screen.getByRole("button", { name: "Continue" }));
   // With saved history to bring in, access leads to the import step's ready state rather than closing at once.
   expect(await screen.findByRole("heading", { name: "Bring in your agent history" })).toBeInTheDocument();
   expect(wizardWrites()).toHaveLength(1);
-  expect(wizardWrites()[0]).toMatchObject({ method: "PUT", body: { edits: { default_permission_mode: { op: "set", value: "full_access" } } } });
+  expect(wizardWrites()[0]).toMatchObject({ method: "PUT", body: { edits: { default_permission_mode: { op: "set", value: "supervised" } } } });
   // Nothing is imported until Import is pressed; pressing it switches to the progress view.
   await user.click(screen.getByRole("button", { name: "Import 2 sessions" }));
   await vi.waitFor(() => expect(screen.getByRole("button", { name: "Finish" })).toBeEnabled());
@@ -270,27 +270,27 @@ it("returning from the history step to a new choice writes it against the latest
   installMockFetch();
   useUi.getState().setWelcomeStep(3);
   render(<WelcomeWizard onClose={() => undefined} />);
-  // Access step opens on the saved default (supervised). Choose Full access, Continue.
-  await vi.waitFor(() => expect(screen.getByRole("radio", { name: /Supervised/ })).toBeChecked());
-  await user.click(screen.getByRole("radio", { name: /Full access/ }));
+  // Access step opens on the saved default (full_access). Choose Supervised, Continue.
+  await vi.waitFor(() => expect(screen.getByRole("radio", { name: /Full access/ })).toBeChecked());
+  await user.click(screen.getByRole("radio", { name: /Supervised/ }));
   await user.click(screen.getByRole("button", { name: "Continue" }));
   // The history step's ready state opens because the scan found importable sessions.
   expect(await screen.findByRole("heading", { name: "Bring in your agent history" })).toBeInTheDocument();
   await vi.waitFor(() => expect(wizardWrites()).toHaveLength(1));
   // Back returns to the access step, after the first save.
   await user.click(screen.getByRole("button", { name: "Back" }));
-  expect(await screen.findByRole("radio", { name: /Supervised/ })).toBeInTheDocument();
-  // Choose Supervised and Continue: a changed choice must write again.
-  await user.click(screen.getByRole("radio", { name: /Supervised/ }));
+  expect(await screen.findByRole("radio", { name: /Full access/ })).toBeInTheDocument();
+  // Choose Full access and Continue: a changed choice must write again.
+  await user.click(screen.getByRole("radio", { name: /Full access/ }));
   await user.click(screen.getByRole("button", { name: "Continue" }));
   await vi.waitFor(() => expect(wizardWrites()).toHaveLength(2));
   const [first, second] = wizardWrites();
-  expect(savedValue(first)).toBe("full_access");
-  expect(savedValue(second)).toBe("supervised");
-  // The second write fences on the revision the first write returned (which embeds full_access),
-  // not the original supervised revision the first write used.
+  expect(savedValue(first)).toBe("supervised");
+  expect(savedValue(second)).toBe("full_access");
+  // The second write fences on the revision the first write returned (which embeds supervised),
+  // not the original full_access revision the first write used.
   expect(ifMatch(second)).not.toBe(ifMatch(first));
-  expect(ifMatch(second)).toContain("full_access");
+  expect(ifMatch(second)).toContain("supervised");
 });
 
 it("continuing without changing the choice after returning does not write again (frame welcome-history-importing)", async () => {
@@ -299,14 +299,14 @@ it("continuing without changing the choice after returning does not write again 
   installMockFetch();
   useUi.getState().setWelcomeStep(3);
   render(<WelcomeWizard onClose={() => undefined} />);
-  await vi.waitFor(() => expect(screen.getByRole("radio", { name: /Supervised/ })).toBeChecked());
-  await user.click(screen.getByRole("radio", { name: /Full access/ }));
+  await vi.waitFor(() => expect(screen.getByRole("radio", { name: /Full access/ })).toBeChecked());
+  await user.click(screen.getByRole("radio", { name: /Supervised/ }));
   await user.click(screen.getByRole("button", { name: "Continue" }));
   expect(await screen.findByRole("heading", { name: "Bring in your agent history" })).toBeInTheDocument();
   await vi.waitFor(() => expect(wizardWrites()).toHaveLength(1));
   // Back, then Continue with the choice unchanged: the saved value now matches, so no second write.
   await user.click(screen.getByRole("button", { name: "Back" }));
-  expect(await screen.findByRole("radio", { name: /Full access/ })).toBeChecked();
+  expect(await screen.findByRole("radio", { name: /Supervised/ })).toBeChecked();
   await user.click(screen.getByRole("button", { name: "Continue" }));
   await screen.findByRole("heading", { name: "Bring in your agent history" });
   await new Promise((resolve) => setTimeout(resolve, 0));
@@ -373,7 +373,7 @@ it("welcome-agents-checking: says it is looking for agents, and Continue stays a
   expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled();
 });
 
-it("welcome-access: offers the four access modes with the composer's descriptions, Supervised chosen, and no Plan", async () => {
+it("welcome-access: offers the four access modes with the composer's descriptions, Full access chosen, and no Plan", async () => {
   useWorkspace.setState({ engines: { data: [engine({})], error: null, loading: false } });
   useUi.getState().setWelcomeStep(3);
   render(<WelcomeWizard onClose={() => undefined} />);
@@ -386,9 +386,9 @@ it("welcome-access: offers the four access modes with the composer's description
     ["Supervised", "Ask before commands and file changes."],
     ["Auto-accept edits", "Auto-approve edits, ask before other actions."],
     ["Auto", "Supported engines approve routine actions; others still ask."],
-    ["Full access", "Allow commands and edits without prompts in this thread. Crew mode decides for crew workers."],
+    ["Full access", "Runs all commands without restrictions."],
   ]);
-  expect(screen.getByRole("radio", { name: /Supervised/ })).toBeChecked();
+  expect(screen.getByRole("radio", { name: /Full access/ })).toBeChecked();
   expect(screen.queryByRole("radio", { name: /Plan/ })).toBeNull();
   expect(screen.getByRole("button", { name: "Back" })).toBeEnabled();
   expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled();

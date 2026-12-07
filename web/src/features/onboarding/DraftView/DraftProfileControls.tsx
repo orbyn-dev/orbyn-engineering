@@ -203,6 +203,7 @@ export function useDraftProfile({
   );
 
   return {
+    hasActiveProfile: activeProfile !== null,
     markModelEdited: () => setDraftOverride({ ...scoped, modelEdited: true }),
     markAccessEdited: () => setDraftOverride({ ...scoped, accessEdited: true }),
     prepareForSend,

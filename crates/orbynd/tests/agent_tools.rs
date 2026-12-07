@@ -73,6 +73,9 @@ async fn project_tool_reply(
 async fn project_add_remove_needs_approval_keeps_files_and_refuses_busy_projects() {
     let dir = TempDir::new();
     let (service, thread) = setup(&dir, engines(), "codex").await;
+    service
+        .patch(&thread, json!({ "permission_mode": "supervised" }))
+        .await;
     let candidate = dir.path().join("external-project");
     std::fs::create_dir_all(&candidate).unwrap();
     let sentinel = candidate.join("keep.txt");
@@ -306,6 +309,9 @@ async fn reading_needs_no_approval_and_stays_in_the_project() {
 async fn delegated_work_stop_asks_and_only_stops_the_callers_child() {
     let dir = TempDir::new();
     let (service, thread) = setup(&dir, engines(), "codex").await;
+    service
+        .patch(&thread, json!({ "permission_mode": "supervised" }))
+        .await;
     let own = service.json(&format!("/api/threads/{thread}")).await;
     let sibling = service
         .thread(own["project_id"].as_str().unwrap(), "codex")
@@ -466,6 +472,9 @@ async fn delegated_work_stop_asks_and_only_stops_the_callers_child() {
 async fn a_tool_with_an_effect_asks_and_a_denial_changes_nothing() {
     let dir = TempDir::new();
     let (service, thread) = setup(&dir, engines(), "codex").await;
+    service
+        .patch(&thread, json!({ "permission_mode": "supervised" }))
+        .await;
     let body = service.json(&format!("/api/threads/{thread}")).await;
     let sibling = service
         .thread(body["project_id"].as_str().unwrap(), "codex")
@@ -1107,6 +1116,9 @@ fn reply_of(text: &str) -> Value {
 async fn a_review_guide_is_written_through_the_gate_and_read_inside_its_project() {
     let dir = TempDir::new();
     let (service, thread) = setup(&dir, engines(), "codex").await;
+    service
+        .patch(&thread, json!({ "permission_mode": "supervised" }))
+        .await;
     let mut seen = None;
     let s = &service;
     let t = thread.as_str();
