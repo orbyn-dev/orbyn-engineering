@@ -85,7 +85,7 @@ export function ClaudeCollapsibleRow({
     <>
       <div
         role="row"
-        className={openable ? "set-tr set-tr-open prov-claude-parent" : "set-tr prov-claude-parent"}
+        className={openable ? "set-tr set-tr-open" : "set-tr"}
         onClick={openable ? () => onOpen(engine.id) : undefined}
       >
         <span role="cell">
@@ -126,7 +126,6 @@ export function ClaudeCollapsibleRow({
                 }}
               >
                 Claude
-                <ChevronRight size={12} aria-hidden />
               </button>
             ) : (
               <span className="name">Claude</span>

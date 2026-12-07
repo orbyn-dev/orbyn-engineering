@@ -26,13 +26,12 @@ function renderDevice(device: Device = stateFixture("booted")) {
   return { api, view };
 }
 
-it("keeps the live screen Planned in production while the built toolbar keeps working", async () => {
+it("shows live screen as unavailable in production while the built toolbar keeps working", async () => {
   const { api } = renderDevice();
   const toolbar = await screen.findByRole("toolbar", { name: "Device controls" });
-  expect(await screen.findByText("No screenshot yet. The live screen is Planned.")).toBeVisible();
+  expect(await screen.findByText("No screenshot yet. Live screen is unavailable.")).toBeVisible();
   expect(screen.queryByRole("img", { name: /Live screen of/ })).toBeNull();
-  expect(screen.getByText("Live screen · Planned")).toBeVisible();
-  expect(screen.getByText("Type text · Planned")).toBeVisible();
+  expect(screen.queryByText(/Planned/)).toBeNull();
 
   await userEvent.setup().click(within(toolbar).getByRole("button", { name: "Screenshot" }));
   expect(await screen.findByRole("img", { name: "Screenshot of iPhone 16" })).toBeVisible();
@@ -107,7 +106,7 @@ it("pauses a driving agent when the person touches the screen", async () => {
   expect(screen.getByRole("button", { name: "Hand back" })).toBeVisible();
 });
 
-it("draws Show elements as a disabled Planned row on iOS, with its reason, while the live screen runs", async () => {
+it("draws Show elements as a disabled Unavailable row on iOS, with its reason, while the live screen runs", async () => {
   renderDevice();
   setDevicesPlannedApi(createDevicesPlannedMock({ live: { screen: IOS_LOGIN } }));
   await screen.findByRole("img", { name: "Live screen of iPhone 16" });
@@ -117,6 +116,6 @@ it("draws Show elements as a disabled Planned row on iOS, with its reason, while
   await user.click(within(drawer).getByRole("tab", { name: "Accessibility" }));
   expect(await within(drawer).findByText("Show elements")).toBeVisible();
   expect(within(drawer).getByText("iOS has no command that reads the element tree.")).toBeVisible();
-  expect(within(drawer).getByText("Planned")).toBeVisible();
+  expect(within(drawer).getByText("Unavailable")).toBeVisible();
   expect(within(drawer).getByRole("switch", { name: "Show elements" })).toBeDisabled();
 });

@@ -4,7 +4,7 @@ import { createPortal } from "react-dom";
 import { ApiFailure } from "../../../api/client";
 import { canSendPersonKey } from "../../../api/personKey";
 import { useAsync } from "../../../lib/useAsync";
-import { IconButton, Pill } from "../../../ui/controls";
+import { IconButton } from "../../../ui/controls";
 import { useEscapeClose } from "../../../ui/useEscapeClose";
 import type { Device } from "../contract";
 import { plain } from "../model";
@@ -201,8 +201,7 @@ export function DeviceToolsDrawer({ device, initialTab = "appearance", onClose, 
           </div>
         ) : unavailable ? (
           <div className="dt-planned" role="status">
-            <Pill>Planned</Pill>
-            <p>Device tools are Planned. The service has no tools route yet, so Orbyn cannot change this device’s appearance, text, accessibility, location, permissions or push. The Not verified labels stay until that contract exists.</p>
+            <p>Device tools are not available on this service yet, so Orbyn cannot change this device’s appearance, text, accessibility, location, permissions or push.</p>
           </div>
         ) : (
           <>

@@ -190,7 +190,7 @@ function LibraryBody({ threadId, projectId, data, reload, typeIntoTerminal, tab,
   const personal = tab === "personal" ? [
     section("workflow", workflows.map((one) => row("personal", "workflow", one.id, one.name, `${from(one.source)}${one.description || "No description"} · ${count(one.params.length, "parameter")}`))),
     section("prompt", prompts.map((one) => row("personal", "prompt", one.id, one.name, `${from(one.source)}${one.description || "No description"} · ${count(one.params.length, "parameter")}`))),
-    section("env_set", sets.map((one) => row("personal", "env_set", one.id, one.name, `${count(one.keys.length, "variable")}${one.status === "planned" ? " · Planned" : ""}`))),
+    section("env_set", sets.map((one) => row("personal", "env_set", one.id, one.name, `${count(one.keys.length, "variable")}${one.status === "planned" ? " · Names only" : ""}`))),
   ] : [];
   const repo = tab === "repo" ? [
     section("workflow", repoWorkflows.map((one) => row("repo", "workflow", refKey(one), one.name, `${one.description || "No description"} · ${count(one.params.length, "parameter")}`))),

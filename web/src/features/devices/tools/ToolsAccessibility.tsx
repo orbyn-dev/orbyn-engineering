@@ -38,7 +38,7 @@ export function AccessibilityPane({ deviceId, platform }: { deviceId: string; pl
             <b>Show elements</b>
             <small>{IOS_REASON}</small>
           </div>
-          <Pill>Planned</Pill>
+          <Pill>Unavailable</Pill>
           <Switch label="Show elements" on={false} disabled onChange={() => {}} />
         </div>
       </>

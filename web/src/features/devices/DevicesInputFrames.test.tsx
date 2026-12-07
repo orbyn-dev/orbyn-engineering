@@ -58,7 +58,7 @@ async function openTypeField() {
 it("draws the Android touch frame: a tap and a swipe land on the live screen as fractions with a touch ring", async () => {
   const calls = install();
   const { live } = await renderLive();
-  expect(screen.queryByText("Live screen · Planned")).toBeNull();
+  expect(screen.queryByText(/Planned/)).toBeNull();
 
   fireEvent.pointerDown(live, { pointerId: 1, button: 0, clientX: 100, clientY: 560 });
   expect(live.querySelector<HTMLElement>(".dev-touch-ring")).toHaveStyle({ left: "25%", top: "70%" });
@@ -75,7 +75,7 @@ it("draws the Android touch frame: a tap and a swipe land on the live screen as 
 it("draws the Android type frame: the field under the device, the typed text, Send, and the field cleared once sent", async () => {
   const calls = install();
   await renderLive();
-  expect(screen.getByText("Record · Planned")).toBeVisible();
+  expect(screen.queryByText(/Planned/)).toBeNull();
   const { user, field } = await openTypeField();
   expect(field).toHaveAttribute("placeholder", "Text to type");
   const send = screen.getByRole("button", { name: "Send" });

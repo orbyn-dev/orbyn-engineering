@@ -183,7 +183,7 @@ export function ItemForm({ kind: fixed, item, library, onSaved, onReload, onClos
                   <span>
                     {plain(set.name, 40)}
                     {keysText ? <>{" "}<span className="field-hint">({keysText})</span></> : null}
-                    {set.status === "planned" ? <span className="field-hint"> · Planned</span> : null}
+                    {set.status === "planned" ? <span className="field-hint"> · Names only</span> : null}
                   </span>
                 </label>
               );

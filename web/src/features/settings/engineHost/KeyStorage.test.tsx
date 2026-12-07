@@ -40,16 +40,16 @@ it("through the real client: shows the service's state, and Remove… shows how 
   expect(sent.filter((entry) => entry.startsWith("DELETE"))).toHaveLength(1);
 });
 
-it("draws the Behind a setting pill beside the API key title once, with the caption's own words left in place", async () => {
+it("shows the API key row and keychain caption without the Behind a setting pill", async () => {
   setEngineHostApi(createEngineHostMock());
   render(<KeyStorageRow engineId="cursor" />);
   const title = await screen.findByText("API key", { selector: ".setting-line-title" });
   const heading = title.closest(".setting-line-heading") as HTMLElement;
   expect(heading).not.toBeNull();
-  expect(within(heading).getByText("Behind a setting")).toBeVisible();
-  // The title carries the pill; the caption keeps its sentence and draws no second one.
-  expect(screen.getAllByText("Behind a setting")).toHaveLength(1);
-  expect(screen.getByText("Built behind a setting, off until you turn it on.")).toBeVisible();
+  expect(within(heading).queryByText("Behind a setting")).toBeNull();
+  expect(screen.queryByText("Behind a setting")).toBeNull();
+  expect(screen.queryByText("Built behind a setting, off until you turn it on.")).toBeNull();
+  expect(screen.getByText("Saved per engine in your system keychain when enabled.")).toBeVisible();
 });
 
 it("enginehost-keychain-list, enginehost-keychain-list-narrow: lists each engine with its state and the one action that fits it", async () => {
@@ -58,7 +58,7 @@ it("enginehost-keychain-list, enginehost-keychain-list-narrow: lists each engine
   await table();
   expect(screen.getByText("API key storage", { selector: ".set-grp" })).toBeVisible();
   expect(screen.getByText(/Saved per engine in your system keychain and never shown again\./)).toBeVisible();
-  expect(screen.getByText("Behind a setting")).toBeVisible();
+  expect(screen.queryByText("Behind a setting")).toBeNull();
   expect(within(rowOf("Cursor")).getByText("Saved in your keychain. It goes to Cursor.")).toBeVisible();
   expect(within(rowOf("Cursor")).getByText("Saved")).toBeVisible();
   expect(within(rowOf("Cursor")).getByRole("button", { name: "Replace…" })).toBeVisible();
@@ -248,7 +248,8 @@ it("enginehost-keychain-revoke: Remove… asks first with a red button, deletes 
   const user = userEvent.setup();
   render(<KeyStorageRow engineId="cursor" />);
   expect(await screen.findByText("Saved in your keychain")).toBeVisible();
-  expect(screen.getByText(/Built behind a setting, off until you turn it on\./)).toBeVisible();
+  expect(screen.queryByText(/Built behind a setting, off until you turn it on\./)).toBeNull();
+  expect(screen.getByText("Saved per engine in your system keychain when enabled.")).toBeVisible();
   expect(screen.getByRole("button", { name: "Replace…" })).toBeVisible();
   await user.click(screen.getByRole("button", { name: "Remove…" }));
   const dialog = await screen.findByRole("dialog", { name: "Remove Cursor’s API key from the keychain?" });
@@ -430,7 +431,8 @@ it("enginehost-keychain-nokey-detail: opted in with no key: the state comes from
   expect(screen.getByRole("button", { name: "Retry" })).toBeVisible();
   expect(screen.getByRole("button", { name: "Remove opt-in" })).toBeVisible();
   expect(screen.getByRole("alert")).toHaveTextContent("The key wasn’t saved. Retype it to try again, or remove the opt-in.");
-  expect(screen.getByText("Built behind a setting, off until you turn it on.")).toBeVisible();
+  expect(screen.queryByText("Built behind a setting, off until you turn it on.")).toBeNull();
+  expect(screen.getByText("Saved per engine in your system keychain when enabled.")).toBeVisible();
   // The opt-in is on and there is no key: nothing to replace or remove, and Choose… is not offered.
   for (const name of ["Replace…", "Remove…", "Choose…"]) expect(screen.queryByRole("button", { name })).toBeNull();
 });
@@ -513,10 +515,11 @@ it("enginehost-keychain-saved: the saved row says only Saved in your keychain, w
   setEngineHostApi(createEngineHostMock());
   const { container } = render(<KeyStorageRow engineId="cursor" />);
   expect(await screen.findByText("API key", { selector: ".setting-line-title" })).toBeVisible();
-  expect(screen.getByText("Behind a setting")).toBeVisible();
+  expect(screen.queryByText("Behind a setting")).toBeNull();
   expect(screen.getByText("Saved in your keychain")).toBeVisible();
   expect(screen.getByText("Saved")).toBeVisible();
-  expect(screen.getByText("Built behind a setting, off until you turn it on.")).toBeVisible();
+  expect(screen.queryByText("Built behind a setting, off until you turn it on.")).toBeNull();
+  expect(screen.getByText("Saved per engine in your system keychain when enabled.")).toBeVisible();
   expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual(["Replace…", "Remove…"]);
   expect(screen.queryByRole("alert")).toBeNull();
   // No key, no part of it, no last four characters, no date and no last-used time.
@@ -547,7 +550,7 @@ it("enginehost-keychain-card-states, enginehost-keychain-row-states: the API key
     const { container, unmount } = render(<KeyStorageRow engineId="cursor" />);
     const where = `state ${state.choice}`;
     expect(await screen.findByText("API key", { selector: ".setting-line-title" }), where).toBeVisible();
-    expect(screen.getByText("Behind a setting"), where).toBeVisible();
+    expect(screen.queryByText("Behind a setting"), where).toBeNull();
     expect(screen.getByText(state.chip, { selector: ".set-pill" }), where).toBeVisible();
     if (state.line === null) expect(container.querySelectorAll(".setting-line-text > .setting-line-desc"), where).toHaveLength(0);
     else expect(screen.getByText(state.line, { selector: ".setting-line-desc" }), where).toBeVisible();
@@ -570,7 +573,7 @@ it("enginehost-keychain-nokey, enginehost-keychain-nokey-narrow: an opted-in eng
   render(<KeyStorageGroup />);
   await table();
   expect(screen.getByText("API key storage", { selector: ".set-grp" })).toBeVisible();
-  expect(screen.getByText("Behind a setting")).toBeVisible();
+  expect(screen.queryByText("Behind a setting")).toBeNull();
   expect(screen.getByText(/Saved per engine in your system keychain and never shown again\./)).toBeVisible();
   const cursor = within(rowOf("Cursor"));
   expect(cursor.getByText("Opted in, no key saved. Orbyn stores nothing yet.")).toBeVisible();

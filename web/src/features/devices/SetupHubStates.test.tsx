@@ -36,13 +36,13 @@ it("draws the done page's Off line and a Change button when agent access is off"
   expect(await screen.findByRole("heading", { name: "Agent access" })).toBeVisible();
 });
 
-it("answers Check again with the Planned sentence when the service has no tool route", async () => {
+it("answers Check again with the unavailable sentence when the service has no tool route", async () => {
   setDevicesApi({ ...createDevicesMock(), tools: async () => { throw new ApiFailure("not_found", "No such route.", 404); } });
   const user = userEvent.setup();
   render(page(2, "android"));
   expect(await screen.findByText(/Tool checks and setup are not available on this service yet/)).toBeVisible();
   await user.click(screen.getByRole("button", { name: "Check again" }));
-  expect(await screen.findByText("Tool checks are Planned. The service has no such route yet.")).toBeVisible();
+  expect(await screen.findByText("Tool checks are not available on this service yet.")).toBeVisible();
   expect(screen.getByRole("button", { name: "Continue" })).toBeDisabled();
 });
 

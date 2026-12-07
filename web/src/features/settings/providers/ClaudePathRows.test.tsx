@@ -93,6 +93,8 @@ it("renders a single collapsed Claude row by default with SDK badge, version, Re
   show("sdk");
 
   expect(screen.getAllByRole("button", { name: "Claude" })).toHaveLength(1);
+  expect(screen.getByRole("button", { name: "Claude" }).querySelector("svg")).toBeNull();
+  expect(expandButton().querySelector("svg.prov-chevron")).not.toBeNull();
   expect(screen.queryByText("Claude (SDK)")).toBeNull();
   expect(screen.queryByText("Claude (CLI)")).toBeNull();
   expect(expandButton()).not.toHaveAttribute("aria-controls");

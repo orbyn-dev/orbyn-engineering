@@ -65,7 +65,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-it("draws polled frames, drops the Live screen and Type text Planned pills and keeps the toolbar", async () => {
+it("draws polled frames without Planned pills and keeps the toolbar", async () => {
   install();
   renderView();
   await flush();
@@ -73,9 +73,7 @@ it("draws polled frames, drops the Live screen and Type text Planned pills and k
   const image = screen.getByRole("img", { name: "Live screen of Pixel 8" });
   expect(image).toBeVisible();
   expect(image).toHaveAttribute("src", `data:image/png;base64,${PIXEL_PNG}`);
-  expect(screen.queryByText("Live screen · Planned")).toBeNull();
-  expect(screen.getByText("Record · Planned")).toBeVisible();
-  expect(screen.queryByText("Type text · Planned")).toBeNull();
+  expect(screen.queryByText(/Planned/)).toBeNull();
   expect(screen.getByRole("button", { name: "Type text" })).toBeVisible();
 
   const toolbar = screen.getByRole("toolbar", { name: "Device controls" });
@@ -124,13 +122,13 @@ it("shows the stopped note after five failures, keeps Screenshot, and Try again 
   expect(screen.queryByText("The live screen stopped. Try again.")).toBeNull();
 });
 
-it("stays Planned when the detail does not list frame", async () => {
+it("shows live screen as unavailable when the detail does not list frame", async () => {
   const { calls } = install({ actions: ["screenshot", "power_off"] });
   renderView();
   await flush();
 
-  expect(screen.getByText("No screenshot yet. The live screen is Planned.")).toBeVisible();
-  expect(screen.getByText("Live screen · Planned")).toBeVisible();
+  expect(screen.getByText("No screenshot yet. Live screen is unavailable.")).toBeVisible();
+  expect(screen.queryByText(/Planned/)).toBeNull();
   expect(screen.queryByRole("img", { name: /Live screen of/ })).toBeNull();
   expect(calls).toEqual([]);
 });
