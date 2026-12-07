@@ -187,7 +187,7 @@ export const FRAMES = {
   "palette-prs-unreadable": {
     route: "#/threads/t-done",
     pre: [{ route: "**/api/pulls?*", status: 503 }],
-    steps: [click("button", "Search or ask", { prefix: true }), { do: "fill", label: "Search", value: "zz", exact: true }],
+    steps: [click("button", "Quick jump", { prefix: true }), { do: "fill", label: "Search", value: "zz", exact: true }],
     wait: 900,
   },
   "pr-list-filtered": {
@@ -341,8 +341,8 @@ export const FRAMES = {
   "summary-work-group": { route: "#/threads/t-summary-work", steps: [click("button", "Changed 2 files", { prefix: true })] },
   "summary-outcomes": { route: "#/threads/t-summary-outcomes", steps: [click("button", "Ran 1 command", { prefix: true }), click("button", "Ran 4 commands", { prefix: true })] },
   "thread-tools-live": { route: "#/threads/t-tools-live" },
-  "thread-details": { route: "#/threads/t-done", steps: [click("button", "Details")] },
-  "details-popover": { route: "#/threads/t-done", steps: [click("button", "Details")] },
+  "thread-details": { route: "#/threads/t-done", steps: [click("button", "Thread menu"), click("menuitem", "Details")] },
+  "details-popover": { route: "#/threads/t-done", steps: [click("button", "Thread menu"), click("menuitem", "Details")] },
 
   // The side panel: starts with no tab, the + launcher, the tab menu (Engineer Designs v98). panel-tabs-drag is a pointer drag and has no verb here.
   "panel-empty": { route: "#/threads/t-done", steps: [click("button", "Show side panel")] },

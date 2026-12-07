@@ -22,7 +22,8 @@ beforeEach(() => {
 it("the Details popover's Tools row counts what is ready, names what is not, and opens the Tools tab", async () => {
   const user = userEvent.setup();
   render(<App />);
-  await user.click(await screen.findByRole("button", { name: "Details" }));
+  await user.click(await screen.findByRole("button", { name: "Thread menu" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Details" }));
   const row = await screen.findByRole("button", { name: "Tools" });
   await waitFor(() => expect(row).toHaveTextContent("8 ready"));
   expect(row).toHaveTextContent("1 needs sign-in · 1 failed");
@@ -44,7 +45,8 @@ it("says Shown once this engine has run on the row before a reporting engine has
   const user = userEvent.setup();
   vi.spyOn(api, "threadTools").mockResolvedValue({ ...engineTools("claude"), reported: false, groups: [], not_reported: [] });
   render(<App />);
-  await user.click(await screen.findByRole("button", { name: "Details" }));
+  await user.click(await screen.findByRole("button", { name: "Thread menu" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Details" }));
   const row = await screen.findByRole("button", { name: "Tools" });
   await waitFor(() => expect(row).toHaveTextContent("Shown once this engine has run"));
 });
@@ -53,7 +55,8 @@ it("says Not reported by the engine on the row for one that lists no tools", asy
   const user = userEvent.setup();
   vi.spyOn(api, "threadTools").mockRejectedValue(new ApiFailure("unsupported", "This engine does not report its tools.", 422));
   render(<App />);
-  await user.click(await screen.findByRole("button", { name: "Details" }));
+  await user.click(await screen.findByRole("button", { name: "Thread menu" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Details" }));
   const row = await screen.findByRole("button", { name: "Tools" });
   await waitFor(() => expect(row).toHaveTextContent(/^Tools\s*Not reported by Claude Code/));
   expect(row).not.toHaveTextContent("Couldn’t read");

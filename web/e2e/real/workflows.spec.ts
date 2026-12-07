@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { openDetails, openExplorer, openPanelTab, send, settled, startProject, threadIdOf, type Service } from "./service";
+import { openDetails, openExplorer, openPanelTab, send, settled, startProject, threadIdOf, toggleTerminal, type Service } from "./service";
 
 /** Smaller flows that cross the UI and the service: presets, servers, scripts, editors, stops. */
 // The fake engine sits beside the service binary the run uses (ORBYN_BIN, as service.ts resolves it), wherever cargo put it.
@@ -98,7 +98,7 @@ test("a project script runs in its own terminal, and a watch-only terminal sends
   const made = await thread("Scripts");
   writeFileSync(join(made.cwd, "orbyn.json"), JSON.stringify({ scripts: [{ name: "Say hi", command: "echo from-the-script" }] }));
   await page.goto(`${service.page}#/threads/${made.id}`);
-  await page.getByRole("button", { name: "Terminal" }).click();
+  await toggleTerminal(page);
   await page.getByRole("button", { name: "Run a script" }).click();
   await page.getByRole("menuitem", { name: "Say hi" }).click();
   await expect.poll(async () => {

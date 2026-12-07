@@ -316,67 +316,23 @@ describe("folders and Ledger", () => {
   });
 });
 
-describe("searching threads", () => {
-  it("filters by title and project, and says when nothing matches", async () => {
+describe("quick jump and toolbar layout", () => {
+  it("places the Threads | Files switch in .sidebar-seg below the nav and drops the inline thread search toggle", () => {
     load([thread("t1", "Fix login"), thread("t2", "Add search")]);
-    const user = userEvent.setup();
-    render(<Sidebar route={home} />);
-    await user.click(screen.getByRole("button", { name: "Search threads" }));
-    const field = screen.getByRole("searchbox", { name: "Search threads" });
-    await user.type(field, "login");
-    const results = screen.getByRole("list", { name: "Thread search results" });
-    expect(within(results).getAllByRole("link")).toHaveLength(1);
-    await user.clear(field);
-    await user.type(field, "alpha");
-    expect(within(screen.getByRole("list", { name: "Thread search results" })).getAllByRole("link")).toHaveLength(2);
-    await user.clear(field);
-    await user.type(field, "zzzz");
-    expect(screen.getByText("No matching threads")).toBeVisible();
+    const { container } = render(<Sidebar route={home} />);
+    expect(screen.queryByRole("button", { name: "Search threads" })).toBeNull();
+    const nav = container.querySelector(".sidebar-nav")!;
+    const seg = container.querySelector<HTMLElement>(".sidebar-seg")!;
+    expect(nav.nextElementSibling).toBe(seg);
+    expect(within(seg).getByRole("tablist", { name: "Left bar view" })).toBeVisible();
+    expect(screen.getByRole("link", { name: "Scheduled" })).toHaveAttribute("href", "#/tasks");
   });
 
-  it("leaves out archived and side threads", async () => {
-    load([thread("t1", "Fix login"), thread("t2", "Fix hidden", {}, { archived_at: iso(-1000) }), thread("t3", "Fix side", {}, { relation: "side" })]);
-    const user = userEvent.setup();
-    render(<Sidebar route={home} />);
-    await user.click(screen.getByRole("button", { name: "Search threads" }));
-    await user.type(screen.getByRole("searchbox", { name: "Search threads" }), "fix");
-    expect(within(screen.getByRole("list", { name: "Thread search results" })).getAllByRole("link")).toHaveLength(1);
-  });
-
-  it("moves the highlight with arrows and opens the hit with Enter", async () => {
-    load([thread("t1", "Fix login", { updated_at: iso(-2000) }), thread("t2", "Fix logout", { updated_at: iso(-1000) })]);
-    const user = userEvent.setup();
-    render(<Sidebar route={home} />);
-    await user.click(screen.getByRole("button", { name: "Search threads" }));
-    await user.type(screen.getByRole("searchbox", { name: "Search threads" }), "fix");
-    const rows = () => document.querySelectorAll("[data-thread-item]");
-    expect(rows()[0]).toHaveAttribute("data-highlight", "true");
-    await user.keyboard("{ArrowDown}");
-    expect(rows()[1]).toHaveAttribute("data-highlight", "true");
-    await user.keyboard("{Enter}");
-    expect(window.location.hash).toBe("#/threads/t1");
-  });
-
-  it("closes the search with Escape or the toggle and clears the query", async () => {
+  it("opens the command palette from the Quick jump trigger", async () => {
     load([thread("t1", "Fix login")]);
     const user = userEvent.setup();
     render(<Sidebar route={home} />);
-    await user.click(screen.getByRole("button", { name: "Search threads" }));
-    await user.type(screen.getByRole("searchbox", { name: "Search threads" }), "fix");
-    await user.keyboard("{Escape}");
-    expect(screen.queryByRole("searchbox")).toBeNull();
-    expect(screen.queryByRole("list", { name: "Thread search results" })).toBeNull();
-    await user.click(screen.getByRole("button", { name: "Search threads" }));
-    await user.type(screen.getByRole("searchbox", { name: "Search threads" }), "fix");
-    await user.click(screen.getByRole("button", { name: "Close thread search" }));
-    expect(screen.queryByRole("searchbox")).toBeNull();
-  });
-
-  it("opens the command palette from the search trigger", async () => {
-    load([thread("t1", "Fix login")]);
-    const user = userEvent.setup();
-    render(<Sidebar route={home} />);
-    await user.click(screen.getByRole("button", { name: /Search or ask/ }));
+    await user.click(screen.getByRole("button", { name: /Quick jump/ }));
     expect(useUi.getState().palette).toBe("root");
   });
 

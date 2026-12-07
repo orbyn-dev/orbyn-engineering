@@ -53,12 +53,14 @@ it("shell-thread-row-actions: every thread row carries Snooze and Settle after i
   }
 });
 
-it("shell-project-controls: Projects get search, filter and add buttons, a chosen-icon or swatch per project, and a New thread in project plus", async () => {
+it("shell-project-controls: Projects get filter and add buttons, a chosen-icon or swatch per project, a New thread in project plus, and Quick jump", async () => {
   render(<Sidebar route={{ name: "thread", id: "frame-sb-a" }} />);
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
-  const tools = screen.getByRole("button", { name: "Search threads" }).parentElement!;
+  expect(screen.getByRole("button", { name: /Quick jump/ })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Search threads" })).toBeNull();
+  const tools = screen.getByRole("button", { name: "Filter threads by project" }).closest(".side-label-tools")!;
   expect([...tools.querySelectorAll("button")].map((button) => button.getAttribute("aria-label"))).toEqual([
-    "Search threads", "Filter threads by project", "Add project",
+    "Filter threads by project", "Add project",
   ]);
   const first = screen.getByRole("button", { name: /orbyn-engineering/ }).closest("li")!;
   expect(first.querySelector(".project-swatch")).not.toBeNull();

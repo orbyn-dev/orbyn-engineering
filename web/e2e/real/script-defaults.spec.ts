@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { startProject } from "./service";
+import { startProject, toggleTerminal } from "./service";
 import type { ProjectFileView } from "../../src/generated/ProjectFileView";
 
 test("script menus and execution follow project, environment and actual checkout defaults", async ({ page }) => {
@@ -21,7 +21,7 @@ test("script menus and execution follow project, environment and actual checkout
     expect((await scripts()).file?.scripts[0]?.name).toBe("File script");
     expect((await scripts()).scripts[0]?.name).toBe("Project script");
     await page.goto(`${service.page}#/threads/${made.id}`);
-    await page.getByRole("button", { name: "Terminal", exact: true }).click();
+    await toggleTerminal(page);
     await page.getByRole("button", { name: "Run a script", exact: true }).click();
     await expect(page.getByRole("menuitem", { name: "File script", exact: true })).toHaveCount(0);
     await page.getByRole("menuitem", { name: "Project script", exact: true }).click();

@@ -244,30 +244,26 @@
 }
 .sidebar-search {
   flex: none;
-  margin: 0 0 4px;
-}
-.search-trigger,
-.search-field {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  min-width: 0;
-  height: 32px;
-  padding: 0 10px;
-  border-radius: var(--radius-9);
-  background: var(--color-chip);
-  color: var(--color-muted);
-  font-size: var(--text-nav);
-}
-.search-trigger > svg,
-.search-field > svg {
-  color: var(--color-faint);
+  margin: 0 0 6px;
 }
 .search-trigger {
-  border: 0;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  min-width: 0;
+  height: 28px;
+  padding: 0 9px;
+  border: 1px solid var(--color-outline);
+  border-radius: var(--radius-sm);
+  background: var(--color-raised);
+  color: var(--color-muted);
+  font-size: 12.5px;
   text-align: left;
   cursor: pointer;
+}
+.search-trigger > svg {
+  color: var(--color-faint);
 }
 .search-trigger:hover > svg {
   color: var(--color-muted);
@@ -276,25 +272,6 @@
   margin-left: auto;
   font-family: var(--font-mono);
   font-size: var(--text-caption);
-}
-.search-field {
-  flex: none;
-  width: auto;
-  margin-bottom: 4px;
-}
-.search-field input {
-  min-height: 0;
-  height: var(--hit);
-  padding: 0;
-  border: 0;
-  background: transparent;
-  font-size: var(--text-nav);
-}
-.search-field input:focus-visible {
-  outline: none;
-}
-.search-field:focus-within {
-  color: var(--color-text);
 }
 .sidebar-nav {
   display: flex;
@@ -305,12 +282,12 @@
 .nav-row {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 9px;
   height: 28px;
   padding: 0 8px;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-sm);
   color: var(--color-textSoft);
-  font-size: var(--text-small);
+  font-size: var(--text-nav);
   text-decoration: none;
   transition: background-color var(--m-fast) var(--m-io), color var(--m-fast) var(--m-io);
 }
@@ -431,10 +408,11 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  min-height: 30px;
-  padding: 0 8px;
-  border-radius: var(--radius-md);
+  min-height: 28px;
+  padding: 0 8px 0 14px;
+  border-radius: var(--radius-sm);
   color: var(--color-textSoft);
+  font-size: 12.5px;
   text-decoration: none;
   transition: background-color var(--m-fast) var(--m-io);
 }
@@ -446,14 +424,6 @@
   --row-state: var(--color-selected);
   background: var(--color-selected);
   color: var(--color-text);
-}
-.row-glyph {
-  display: inline-grid;
-  place-items: center;
-  flex: none;
-  width: 14px;
-  height: 14px;
-  color: var(--color-muted);
 }
 .group-head {
   height: 32px;
@@ -478,8 +448,24 @@
 .row-age {
   flex: none;
   color: var(--color-muted);
-  font-size: var(--text-meta);
+  font-family: var(--font-mono);
+  font-size: 11px;
   font-variant-numeric: tabular-nums;
+}
+.thread-row .status-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+.thread-row .status-dot.tone-ink {
+  background: var(--color-text);
+}
+.thread-row .status-dot.tone-warn {
+  background: var(--color-warn);
+}
+.thread-row .status-dot.tone-danger {
+  background: var(--color-danger);
 }
 .row-status {
   display: inline-flex;
@@ -494,8 +480,8 @@
   flex: 1 1 0;
   min-width: 3ch;
   overflow: hidden;
-  font-size: var(--text-small);
-  line-height: 1.45;
+  font-size: 12.5px;
+  line-height: 1.35;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -717,23 +703,30 @@ li[data-highlight] .thread-row {
 .folder-head:first-child {
   margin-top: 0;
 }
+/* The plus floats over the row's right end, so the row keeps its footprint free (`padding-right: 28px` above). */
 .folder-toggle {
+  position: relative;
   display: flex;
   align-items: center;
   flex: 1;
   gap: 10px;
   min-width: 0;
-  height: 28px;
-  padding: 0 8px;
+  height: 24px;
+  padding: 0 28px 0 8px;
   border: 0;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-sm);
   background: transparent;
-  color: var(--color-textSoft);
-  font-size: var(--text-small);
+  color: var(--color-muted);
+  font-size: var(--text-label);
+  font-weight: 600;
   cursor: pointer;
 }
-.folder-toggle {
-  position: relative;
+.folder-toggle .group-count {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--color-muted);
+  margin-right: 0;
+  font-weight: 500;
 }
 .folder-toggle:hover {
   background: var(--color-rowHover);
@@ -786,12 +779,6 @@ li[data-highlight] .thread-row {
 .folder-head:hover > .folder-new,
 .folder-head:has(:focus-visible) > .folder-new {
   opacity: 1;
-}
-/* The plus floats over the row's right end, so the row keeps its footprint free: the toggle ends short of it and
-   carries the reservation for whatever sits last, the name, the waiting count or the collapsed total, whatever the
-   count's width. Reserved always, so nothing shifts when the plus appears. */
-.folder-head .folder-toggle {
-  padding-right: 34px;
 }
 .folder-head > .folder-new:focus-visible {
   outline: 2px solid var(--color-text);
@@ -944,7 +931,9 @@ details[open] > summary > .chev {
   flex-direction: column;
   flex: none;
   gap: 1px;
-  padding-top: 4px;
+  margin-top: auto;
+  border-top: 1px solid var(--color-border);
+  padding: 6px 0 2px;
 }
 .sidebar-foot > .undo-notice {
   flex: none;
@@ -994,25 +983,17 @@ details[open] > summary > .chev {
   font-variant-numeric: tabular-nums;
 }
 .thread-row[data-nested] {
-  min-height: 25px;
-  padding-left: 32px;
-  font-size: var(--text-nav);
-}
-/* Under a project the status sits at the right: the glyph moves in front of the status text. */
-.thread-row[data-nested] .row-glyph {
-  order: 1;
-}
-.thread-row[data-nested] .row-glyph:empty {
-  display: none;
+  min-height: 28px;
+  padding-left: 14px;
+  font-size: 12.5px;
 }
 .thread-row[data-nested] .row-trailing {
   order: 2;
 }
 .thread-row[data-nested] .thread-row-title {
-  font-size: var(--text-nav);
+  font-size: 12.5px;
 }
-.thread-row[data-nested] .row-status,
-.thread-row[data-nested] .row-age {
+.thread-row[data-nested] .row-status {
   font-size: var(--text-label);
 }
 .ledger-head {

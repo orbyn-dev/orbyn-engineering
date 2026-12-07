@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { send, settled, startProject, threadIdOf, type Service } from "./service";
+import { send, settled, startProject, threadIdOf, toggleTerminal, type Service } from "./service";
 
 /**
  * B40: when the shell marks its commands (OSC 133/633, as an integrated shell
@@ -57,7 +57,7 @@ test("a selection in marked command output carries the command and exit code int
   await expect(page).toHaveURL(/#\/threads\//);
   const id = threadIdOf(page);
   await settled(service, id);
-  await page.getByRole("button", { name: "Terminal", exact: true }).click();
+  await toggleTerminal(page);
   await expect(page.locator(".terminal-drawer-body .xterm-helper-textarea").first()).toBeVisible();
 
   // The marks an integrated shell prints around one command: its line, output start, and exit.

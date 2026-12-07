@@ -123,7 +123,8 @@ async function openRow(page: Page, settle: () => Promise<void>) {
 
 /** Closes and reopens the details card, as a person does; the row remounts and asks the store. */
 async function reopen(page: Page, settle: () => Promise<void>) {
-  await page.getByRole("button", { name: "Details", exact: true }).click();
+  await page.getByRole("button", { name: "Thread menu", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Details", exact: true }).click();
   await expect(page.getByRole("dialog", { name: "Thread details" })).toBeHidden();
   const row = await openRow(page, settle);
   await settle();

@@ -402,7 +402,7 @@
 }
 .settings-search-menu {
   position: absolute;
-  z-index: 5;
+  z-index: 7;
   top: 56px;
   left: 256px;
   width: 300px;

@@ -10,13 +10,18 @@
 }
 .thread-stage[data-hero] {
   position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
 }
 .thread-stage[data-hero] .composer-lane {
-  position: absolute;
-  inset: calc(-1 * var(--topbar-h)) 0 0;
+  position: static;
+  flex: 1 0 auto;
   display: flex;
   align-items: center;
-  pointer-events: none;
+  padding: 16px 0;
+  pointer-events: auto;
 }
 .thread-stage[data-hero] .composer-stack {
   pointer-events: auto;
@@ -25,17 +30,12 @@
   padding-bottom: 0;
 }
 .thread-stage[data-hero] .composer-context {
-  position: absolute;
-  top: 100%;
-  left: 0;
-  right: 0;
+  position: static;
+  margin-top: 8px;
 }
 .hero {
-  position: absolute;
-  z-index: 1;
-  left: 0;
-  right: 0;
-  bottom: 100%;
+  position: static;
+  bottom: auto;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -76,10 +76,12 @@
 }
 .draft-stage {
   position: relative;
+  display: flex;
+  flex-direction: column;
   height: 100%;
 }
 .draft-stage .composer-lane {
-  inset: 0;
+  position: static;
 }
 .worktree-purpose {
   min-height: 0 !important;

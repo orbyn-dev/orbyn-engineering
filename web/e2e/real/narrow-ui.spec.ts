@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { FAKE_ENGINE, openDetails, openPanelTab, settled, startProject, type Service } from "./service";
+import { FAKE_ENGINE, openDetails, openPanelTab, settled, startProject, toggleTerminal, type Service } from "./service";
 
 /**
  * Cross-platform real-service browser layout specs for the 12 narrow and phone frames against real `orbynd`.
@@ -426,7 +426,7 @@ test("input-narrow: terminal input head, editor, hints, and history popup fit 64
   await page.goto(`${service.page}#/threads/${thread.id}`);
   await expect(page.getByRole("heading", { name: "Terminal input narrow", exact: true })).toBeVisible({ timeout: 30_000 });
 
-  await page.getByRole("button", { name: "Terminal", exact: true }).click();
+  await toggleTerminal(page);
   const field = page.getByPlaceholder("Type a command, or ask a question");
   await expect(field).toBeVisible({ timeout: 30_000 });
   await noPageHorizontalOverflow(page);
@@ -463,7 +463,7 @@ test("english-narrow: plain-English prompt detection, chip, note, and undo bar w
   await page.goto(`${service.page}#/threads/${thread.id}`);
   await expect(page.getByRole("heading", { name: "English narrow", exact: true })).toBeVisible({ timeout: 30_000 });
 
-  await page.getByRole("button", { name: "Terminal", exact: true }).click();
+  await toggleTerminal(page);
   const field = page.getByPlaceholder("Type a command, or ask a question");
   await expect(field).toBeVisible({ timeout: 30_000 });
 
@@ -506,7 +506,7 @@ test("x-term-split-narrow: horizontal split panes and close controls fit 640 px 
   await page.goto(`${service.page}#/threads/${thread.id}`);
   await expect(page.getByRole("heading", { name: "Terminal split narrow", exact: true })).toBeVisible({ timeout: 30_000 });
 
-  await page.getByRole("button", { name: "Terminal", exact: true }).click();
+  await toggleTerminal(page);
   const tab = page.getByRole("tab", { name: "Narrow split", exact: true });
   await expect(tab).toBeVisible({ timeout: 30_000 });
   await tab.click();

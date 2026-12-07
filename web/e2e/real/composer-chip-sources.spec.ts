@@ -5,7 +5,7 @@ import { existsSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
-import { openPanelTab, send, settled, startProject, threadIdOf, type Service } from "./service";
+import { openPanelTab, send, settled, startProject, threadIdOf, toggleTerminal, type Service } from "./service";
 
 /**
  * B40: a review comment on a diff line, the file a reply revealed at its line, a
@@ -99,14 +99,14 @@ test("diff, file, terminal and page-element chips are sent as labelled blocks", 
   await expect(chips(page).locator("li[data-kind=file]")).toContainText("notes.txt:3");
 
   // Terminal: a selection in the drawer.
-  await page.getByRole("button", { name: "Terminal", exact: true }).click();
+  await toggleTerminal(page);
   const line = await run(page, "echo CHIP_SOURCE_SENTINEL\n", /^CHIP_SOURCE_SENTINEL\s*$/);
   const place = await line.boundingBox();
   if (!place) throw new Error("no terminal line");
   await page.mouse.dblclick(place.x + 6, place.y + place.height / 2);
   await page.getByRole("button", { name: "Add selection", exact: true }).click();
   await expect(chips(page).locator("li[data-kind=terminal]")).toHaveCount(1);
-  await page.getByRole("button", { name: "Terminal", exact: true }).click();
+  await toggleTerminal(page);
 
   // Page element: picked from the service's own browser.
   await openPanelTab(page, "Browser");

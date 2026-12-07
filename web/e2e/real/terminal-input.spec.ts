@@ -2,7 +2,7 @@ import { chmodSync, copyFileSync, mkdtempSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
-import { FAKE_ENGINE, send, settled, startProject, threadIdOf, type Service } from "./service";
+import { FAKE_ENGINE, send, settled, startProject, threadIdOf, toggleTerminal, type Service } from "./service";
 
 /**
  * G15 and G16: the smart terminal input (the editor under the terminal) in a real browser against the real service and a real shell.
@@ -36,7 +36,7 @@ async function openTerminal(page: Page) {
   await expect(page).toHaveURL(/#\/threads\//);
   const id = threadIdOf(page);
   await settled(service, id);
-  await page.getByRole("button", { name: "Terminal", exact: true }).click();
+  await toggleTerminal(page);
   await expect(field(page)).toBeVisible({ timeout: 30_000 });
 }
 
@@ -217,7 +217,7 @@ test("Plain English Undo within 10 seconds stops a started run and removes a que
       skill_profile: null,
     });
     await page.goto(`${hangService.page}#/threads/${thread.id}`);
-    await page.getByRole("button", { name: "Terminal", exact: true }).click();
+    await toggleTerminal(page);
     await expect(field(page)).toBeVisible({ timeout: 30_000 });
 
     const firstPrompt = "why does the build fail?";
@@ -310,7 +310,7 @@ test("an unreachable engine shows Try again and sends only on retry once reachab
       skill_profile: null,
     });
     await page.goto(`${edgeService.page}#/threads/${claudeThread.id}`);
-    await page.getByRole("button", { name: "Terminal", exact: true }).click();
+    await toggleTerminal(page);
     await expect(field(page)).toBeVisible({ timeout: 30_000 });
 
     const offlinePrompt = "why does the login test fail?";
@@ -364,7 +364,7 @@ test("an unreachable engine shows Try again and sends only on retry once reachab
       skill_profile: null,
     });
     await page.goto(`${edgeService.page}#/threads/${codexThread.id}`);
-    await page.getByRole("button", { name: "Terminal", exact: true }).click();
+    await toggleTerminal(page);
     await expect(field(page)).toBeVisible({ timeout: 30_000 });
 
     await page.evaluate(() => navigator.clipboard.writeText("before"));

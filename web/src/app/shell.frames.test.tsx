@@ -19,12 +19,21 @@ beforeEach(() => {
 const wait = { timeout: 8000 };
 const sidebar = () => screen.queryByRole("navigation", { name: "Workspace" });
 
-it("shell-console: draws the sidebar, the thread with its Details, Terminal and side panel buttons, and a side panel that starts with no tabs and opens them from +", async () => {
+it("shell-console: draws the sidebar, the thread with Show side panel and Thread menu (containing Details, Terminal and Memory), and a side panel that starts with no tabs and opens them from +", async () => {
   const user = userEvent.setup();
   render(<App />);
-  expect(await screen.findByRole("button", { name: "Details" }, wait)).toBeVisible();
+  const menuButton = await screen.findByRole("button", { name: "Thread menu" }, wait);
   expect(sidebar()).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Terminal" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Show side panel" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Details" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Terminal" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Memory" })).toBeNull();
+  await user.click(menuButton);
+  const threadMenu = await screen.findByRole("menu", { name: "Thread menu" });
+  for (const name of ["Details", "Terminal", "Memory"]) {
+    expect(within(threadMenu).getByRole("menuitem", { name })).toBeVisible();
+  }
+  await user.keyboard("{Escape}");
   await user.click(screen.getByRole("button", { name: "Show side panel" }));
   const panel = await screen.findByRole("complementary", { name: "Thread context" });
   expect(panel).toHaveAttribute("data-mode", "docked");
@@ -47,8 +56,8 @@ it("shell-reading: folds the sidebar away, keeps its toggle in the title bar bes
   const bar = toggle.closest("header")!;
   expect(within(bar).getByRole("button", { name: "Back" })).toBeVisible();
   expect(within(bar).getByRole("button", { name: "Forward" })).toBeVisible();
-  // The thread header draws after the title bar, so wait for each button rather than reading them at once.
-  for (const name of ["Git", "Details", "Terminal", "Show side panel"]) expect(await screen.findByRole("button", { name }, wait)).toBeVisible();
+  // The thread header draws after the title bar, so wait for each right control rather than reading them at once.
+  for (const name of ["Git", "Show side panel", "Thread menu"]) expect(await screen.findByRole("button", { name }, wait)).toBeVisible();
   await user.click(screen.getByRole("button", { name: "Show side panel" }));
   const panel = await screen.findByRole("complementary", { name: "Thread context" });
   // The panel keeps its docked mode here; the Reading layout's styles float it, and its header row is the drawer's.
@@ -64,7 +73,7 @@ it("shell-ledger: lists the threads by what they need under Needs you, Failed, R
   useUi.setState({ workspaceLayout: "ledger" });
   window.location.hash = "#/threads/t-approval";
   render(<App />);
-  await screen.findByRole("button", { name: "Details" }, wait);
+  await screen.findByRole("button", { name: "Thread menu" }, wait);
   const side = sidebar()!;
   const heads = [...side.querySelectorAll(".ledger-head")].map((head) => head.textContent?.replace(/\d+$/, ""));
   expect(heads.slice(0, 4)).toEqual(["Needs you", "Failed", "Running", "Done today"]);

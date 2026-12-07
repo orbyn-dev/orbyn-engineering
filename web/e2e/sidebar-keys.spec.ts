@@ -2,8 +2,8 @@ import { expect, test, type Page } from "@playwright/test";
 import type { Project, Thread } from "../src/api/types";
 
 /**
- * Characterization of the sidebar's keyboard behaviour: the tree keys (treeKeys.ts), the thread search field
- * (ThreadSearchField.tsx), the selection dismissal and the jump-number hints (sidebarHooks.ts).
+ * Characterization of the sidebar's keyboard behaviour: the tree keys (treeKeys.ts), Quick jump
+ * (CommandPalette.tsx), the selection dismissal and the jump-number hints (sidebarHooks.ts).
  * The default mock scenario draws, top to bottom: the Working group head, its one running thread, the
  * orbyn-engineering-app folder with its threads, then the marketing-site folder.
  *
@@ -165,26 +165,26 @@ test.describe("tree keys", () => {
   });
 });
 
-test.describe("thread search field", () => {
-  const field = (page: Page) => page.getByRole("searchbox", { name: "Search threads" });
+test.describe("quick jump", () => {
+  const dialog = (page: Page) => page.getByRole("dialog", { name: "Command palette" });
+  const field = (page: Page) => dialog(page).getByRole("combobox", { name: "Search" });
   const open = async (page: Page) => {
-    await page.getByRole("button", { name: "Search threads" }).click();
+    await page.getByRole("button", { name: /Quick jump/ }).click();
+    await expect(dialog(page)).toBeVisible();
     await expect(field(page)).toBeFocused();
   };
-  const hits = (page: Page) => page.getByRole("list", { name: "Thread search results" }).locator("[data-thread-item]");
-  const highlighted = (page: Page) =>
-    hits(page).evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-highlight") === "true"));
-  const highlightedAt = (page: Page) =>
-    hits(page).evaluateAll((nodes) => nodes.findIndex((node) => node.getAttribute("data-highlight") === "true"));
-  /** Opens the field, types a query, and checks the listed rows against the mock's own threads. */
+  const hits = (page: Page) => dialog(page).locator("#palette-list button");
+  const active = (page: Page) =>
+    hits(page).evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-active") === "true"));
+  const activeAt = (page: Page) =>
+    hits(page).evaluateAll((nodes) => nodes.findIndex((node) => node.getAttribute("data-active") === "true"));
+  /** Opens Quick jump, types a query, and checks the listed rows against the mock's own threads. */
   const search = async (page: Page, query: string) => {
     const expected = await expectedHits(page, query);
     await open(page);
     await field(page).fill(query);
     await expect(hits(page)).toHaveCount(expected.length);
-    expect(await hits(page).evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-thread-item"))))
-      .toEqual(expected.map((hit) => hit.id));
-    expect(await hits(page).locator(".thread-row-title").allTextContents())
+    expect(await hits(page).locator(".palette-title").allTextContents())
       .toEqual(expected.map((hit) => hit.title));
     return expected;
   };
@@ -192,66 +192,56 @@ test.describe("thread search field", () => {
   test("typing lists the matching rows and highlights the first", async ({ page }) => {
     const expected = await search(page, "tool call");
     expect(expected.length).toBeGreaterThan(1);
-    expect(await highlighted(page)).toEqual(expected.map((_, at) => at === 0));
+    expect(await active(page)).toEqual(expected.map((_, at) => at === 0));
   });
 
-  test("ArrowDown and ArrowUp move the highlight and stop at the ends", async ({ page }) => {
+  test("ArrowDown and ArrowUp move the active result", async ({ page }) => {
     const expected = await search(page, "tool call");
     expect(expected.length).toBeGreaterThan(1);
-    // Up from the first match stays on it; each Down moves one match; the last match holds.
-    await expect.poll(() => highlightedAt(page)).toBe(0);
-    await page.keyboard.press("ArrowUp");
-    await expect.poll(() => highlightedAt(page)).toBe(0);
+    await expect.poll(() => activeAt(page)).toBe(0);
     for (let at = 1; at < expected.length; at++) {
       await page.keyboard.press("ArrowDown");
-      await expect.poll(() => highlightedAt(page)).toBe(at);
+      await expect.poll(() => activeAt(page)).toBe(at);
     }
     await page.keyboard.press("ArrowDown");
-    await expect.poll(() => highlightedAt(page)).toBe(expected.length - 1);
+    await expect.poll(() => activeAt(page)).toBe(0);
+    await page.keyboard.press("ArrowUp");
+    await expect.poll(() => activeAt(page)).toBe(expected.length - 1);
     for (let at = expected.length - 2; at >= 0; at--) {
       await page.keyboard.press("ArrowUp");
-      await expect.poll(() => highlightedAt(page)).toBe(at);
+      await expect.poll(() => activeAt(page)).toBe(at);
     }
-    // Focus never leaves the field while the highlight moves.
+    // Focus never leaves the field while the active row moves.
     await expect(field(page)).toBeFocused();
   });
 
-  test("Enter opens the highlighted result", async ({ page }) => {
+  test("Enter opens the active result", async ({ page }) => {
     const expected = await search(page, "tool call");
     expect(expected.length).toBeGreaterThan(1);
     const second = hits(page).nth(1);
-    const id = await second.getAttribute("data-thread-item");
     await page.keyboard.press("ArrowDown");
-    await expect(second).toHaveAttribute("data-highlight", "true");
+    await expect(second).toHaveAttribute("data-active", "true");
     await page.keyboard.press("Enter");
-    await expect(page).toHaveURL(new RegExp(`#/threads/${id}$`));
+    await expect(page).toHaveURL(new RegExp(`#/threads/${expected[1]!.id}$`));
   });
 
   test("Enter with no match goes nowhere", async ({ page }) => {
     const before = page.url();
     await open(page);
     await field(page).fill("zzz-no-such-thread");
-    await expect(page.getByText("No matching threads")).toBeVisible();
+    await expect(dialog(page).getByText("No results")).toBeVisible();
     await page.keyboard.press("Enter");
     await expect(page).toHaveURL(before);
   });
 
-  test("Escape clears the query and closes the field", async ({ page }) => {
+  test("Escape closes the palette and reopening starts empty", async ({ page }) => {
     await search(page, "tool call");
     await page.keyboard.press("Escape");
-    await expect(field(page)).toHaveCount(0);
-    await expect(hits(page)).toHaveCount(0);
-    // The full list is back, and reopening starts from an empty query.
+    await expect(dialog(page)).toHaveCount(0);
+    // The full list stays visible, and reopening starts from an empty query.
     await expect(row(page, "Explain how the event log resumes")).toBeVisible();
     await open(page);
     await expect(field(page)).toHaveValue("");
-  });
-
-  test("the toolbar button closes the field and clears the query too", async ({ page }) => {
-    await search(page, "tool call");
-    await page.getByRole("button", { name: "Close thread search" }).click();
-    await expect(field(page)).toHaveCount(0);
-    await expect(hits(page)).toHaveCount(0);
   });
 });
 

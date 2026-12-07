@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { startProject, type Service } from "./service";
+import { startProject, toggleTerminal, type Service } from "./service";
 
 /**
  * K15: Theme editor palette editing with the element inspector against the real service and a real browser.
@@ -111,7 +111,7 @@ test("clicking inside a thread terminal during Inspect refuses content colours w
 
   await page.goto(`${service.page}#/threads/${thread.id}`);
   await expect(page.getByRole("heading", { name: "Theme inspector terminal", exact: true })).toBeVisible({ timeout: 30_000 });
-  await page.getByRole("button", { name: "Terminal", exact: true }).click();
+  await toggleTerminal(page);
   const xterm = page.locator(".terminal-drawer-body .xterm").first();
   await expect(xterm).toBeVisible({ timeout: 30_000 });
 

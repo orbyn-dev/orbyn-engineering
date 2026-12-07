@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { readFileSync, writeFileSync } from "node:fs";
-import { send, settled, startProject, threadIdOf, type Service } from "./service";
+import { send, settled, startProject, threadIdOf, toggleTerminal, type Service } from "./service";
 
 /** Default rules from the real service reach the surface that owns each command. */
 
@@ -75,7 +75,7 @@ test("alt+up takes the last queued message back, and a terminal key opens one", 
   await page.getByRole("button", { name: "Stop" }).click();
   await settled(service, threadIdOf(page));
 
-  await page.getByRole("button", { name: "Terminal" }).click();
+  await toggleTerminal(page);
   await page.locator(".terminal-drawer-body .xterm-helper-textarea").first().focus();
   await page.keyboard.press("ControlOrMeta+n");
   await expect.poll(async () => (await service.api<unknown[]>("GET", `/api/threads/${threadIdOf(page)}/terminals`)).length).toBeGreaterThan(1);
@@ -86,7 +86,7 @@ test("alt+up takes the last queued message back, and a terminal key opens one", 
 test("Shift+PageUp reads scrollback without leaving the terminal", async ({ page }) => {
   await fresh(page);
   await settled(service, threadIdOf(page));
-  await page.getByRole("button", { name: "Terminal" }).click();
+  await toggleTerminal(page);
   const input = page.locator(".terminal-drawer-body .xterm-helper-textarea").first();
   const rows = page.locator(".terminal-drawer-body .xterm-rows").first();
   await connected(page);
@@ -107,7 +107,7 @@ test("an address in the terminal opens in the Browser panel", async ({ page }) =
   await page.addInitScript(() => localStorage.setItem("orbyn.prefs.v1", JSON.stringify({ linkTarget: "in-app" })));
   await fresh(page);
   await settled(service, threadIdOf(page));
-  await page.getByRole("button", { name: "Terminal" }).click();
+  await toggleTerminal(page);
   const input = page.locator(".terminal-drawer-body .xterm-helper-textarea").first();
   const line = page.locator(".terminal-drawer-body .xterm-rows > div").filter({ hasText: /^http:\/\/localhost:1\/x/ }).first();
   await connected(page);

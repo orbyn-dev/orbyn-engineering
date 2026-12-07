@@ -92,6 +92,42 @@ describe("the thread header menu", () => {
     }
   });
 
+  it("includes Details, Terminal and Memory before a divider when provided, and exposes data-details-toggle on Thread menu", async () => {
+    const onToggleDetails = vi.fn();
+    const onToggleTerminal = vi.fn();
+    const onOpenMemory = vi.fn();
+    const user = userEvent.setup();
+    render(
+      <ThreadHeaderMenu
+        thread={base}
+        onToggleDetails={onToggleDetails}
+        onToggleTerminal={onToggleTerminal}
+        onOpenMemory={onOpenMemory}
+      />,
+    );
+    const trigger = screen.getByRole("button", { name: "Thread menu" });
+    expect(trigger).toHaveAttribute("data-details-toggle");
+    await user.click(trigger);
+    const menu = await screen.findByRole("menu", { name: "Thread menu" });
+    const names = within(menu).getAllByRole("menuitem").map((item) => item.textContent?.trim());
+    expect(names).toEqual([
+      "Details", "Terminal", "Memory", "Settle", "Snooze…", "Rename", "Copy folder path", "Export transcript", "Archive", "Delete thread",
+    ]);
+    const settle = within(menu).getByRole("menuitem", { name: "Settle" });
+    expect(settle.previousElementSibling?.tagName).toBe("HR");
+
+    await user.click(within(menu).getByRole("menuitem", { name: "Details" }));
+    expect(onToggleDetails).toHaveBeenCalledOnce();
+
+    await user.click(trigger);
+    await user.click(within(await screen.findByRole("menu", { name: "Thread menu" })).getByRole("menuitem", { name: "Terminal" }));
+    expect(onToggleTerminal).toHaveBeenCalledOnce();
+
+    await user.click(trigger);
+    await user.click(within(await screen.findByRole("menu", { name: "Thread menu" })).getByRole("menuitem", { name: "Memory" }));
+    expect(onOpenMemory).toHaveBeenCalledOnce();
+  });
+
   it("settles the thread, and offers Un-settle on a settled one", async () => {
     const { user, menu } = await open(base);
     await user.click(within(menu).getByRole("menuitem", { name: "Settle" }));
@@ -178,7 +214,7 @@ describe("the thread header menu", () => {
     const { user, menu } = await open(base);
     await user.click(within(menu).getByRole("menuitem", { name: "Delete thread" }));
     const dialog = await screen.findByRole("dialog", { name: /Delete “Fix login”/ });
-    expect(dialog).toHaveTextContent(/side chats/);
+    expect(dialog).toHaveTextContent("Its messages, checkpoints, side chats, and child threads are deleted. Worktree changes stay.");
     await user.click(within(dialog).getByRole("button", { name: "Delete thread" }));
     await waitFor(() => expect(dialog).toHaveTextContent("A thread in this family is running."));
     expect(screen.getByRole("dialog", { name: /Delete “Fix login”/ })).toBeInTheDocument();

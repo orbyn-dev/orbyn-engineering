@@ -467,8 +467,11 @@ export function Explorer({ route }: { route: Route }) {
 
   return (
     <>
-      <div className="side-label">
+      <div className="sidebar-seg">
         <LeftBarSwitch />
+      </div>
+      <div className="side-label">
+        <span>Projects</span>
         <span className="side-label-tools">
           {ops.offered ? (
             <IconButton

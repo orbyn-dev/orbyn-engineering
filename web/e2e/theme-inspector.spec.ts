@@ -11,7 +11,8 @@ test("K15 element inspector reveals .main-view and .terminal-drawer-body .xterm 
   await page.goto("/__mock/scenario/default");
   await page.goto("/#/threads/t-done");
 
-  await page.getByRole("button", { name: "Terminal" }).click();
+  await page.getByRole("button", { name: "Thread menu", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Terminal", exact: true }).click();
   await expect(page.locator(".terminal-panel .pill")).toHaveText("Connected");
   await expect(page.locator(".xterm-rows")).toContainText("resized to");
   const xterm = page.locator(".terminal-drawer-body .xterm");

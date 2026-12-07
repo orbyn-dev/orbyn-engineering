@@ -75,7 +75,6 @@
 .fv-gates li b { font-weight: 500; color: var(--color-text); }
 .fv-reason { flex-basis: 100%; color: var(--color-textSoft); overflow-wrap: anywhere; }
 .fv-rounds { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
-.fv-nav-note { margin-left: auto; color: var(--color-muted); font-size: 11.5px; }
 .fv-tab-off { position: absolute; visibility: hidden; pointer-events: none; }
 .fv-tablist { display: flex; gap: 2px; position: relative; min-width: 0; }
 .fv-more-views { display: inline-grid; place-items: center; width: 28px; height: 32px; margin-left: auto; border: 0; background: none; color: var(--color-muted); cursor: pointer; border-radius: var(--radius-sm); }

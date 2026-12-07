@@ -585,17 +585,31 @@ export async function projectSettingsUrl(service: Service, projectId: string, se
 }
 
 /**
- * Opens the thread's Details popover and returns it. It is a popover under the thread header's Details button, whether
- * or not the side panel is open; the button shows whether it is on.
+ * Opens the thread's Details popover and returns it. It is a popover under the thread header's Thread menu button, whether
+ * or not the side panel is open.
  */
 export async function openDetails(page: Page) {
-  const toggle = page.getByRole("button", { name: "Details", exact: true });
-  // A freshly started dev server compiles the page on its first load.
-  await expect(toggle).toBeVisible({ timeout: 30_000 });
-  if ((await toggle.getAttribute("aria-pressed")) !== "true") await toggle.click();
   const card = page.getByRole("dialog", { name: "Thread details" });
+  if (!(await card.isVisible())) {
+    const menu = page.getByRole("button", { name: "Thread menu", exact: true });
+    // A freshly started dev server compiles the page on its first load.
+    await expect(menu).toBeVisible({ timeout: 30_000 });
+    await menu.click();
+    await page.getByRole("menuitem", { name: "Details", exact: true }).click();
+  }
   await expect(card).toBeVisible();
   return card;
+}
+
+/**
+ * Toggles the thread's Terminal drawer from the thread header's Thread menu.
+ */
+export async function toggleTerminal(page: Page) {
+  const menu = page.getByRole("button", { name: "Thread menu", exact: true });
+  // A freshly started dev server compiles the page on its first load.
+  await expect(menu).toBeVisible({ timeout: 30_000 });
+  await menu.click();
+  await page.getByRole("menuitem", { name: "Terminal", exact: true }).click();
 }
 
 /**

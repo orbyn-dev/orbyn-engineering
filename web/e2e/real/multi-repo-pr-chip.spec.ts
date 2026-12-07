@@ -2,7 +2,7 @@ import { expect, test, type Locator, type Page, type Request } from "@playwright
 import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { startProject, type PullFixture, type Service } from "./service";
+import { openDetails, startProject, type PullFixture, type Service } from "./service";
 
 /**
  * F70 / #2055: the header pull request chip of a thread that works in TWO repositories, against a real
@@ -373,10 +373,7 @@ test("an ordinary one-repository thread sends no repo_id to pulls or watches rou
     await expect(chip).toHaveCount(0);
 
     // Link #31 through the thread details card's own form (a POST body), then read the chip.
-    const detailsToggle = page.getByRole("button", { name: "Details", exact: true });
-    await expect(detailsToggle).toBeVisible({ timeout: 30_000 });
-    if ((await detailsToggle.getAttribute("aria-pressed")) !== "true") await detailsToggle.click();
-    const details = page.getByRole("dialog", { name: "Thread details" });
+    const details = await openDetails(page);
     await expect(details.getByText("No pull request yet", { exact: true })).toBeVisible({ timeout: 30_000 });
     await details.getByRole("button", { name: "Link by number" }).click();
     const linkDialog = page.getByRole("dialog", { name: "Link by number" });
@@ -389,7 +386,10 @@ test("an ordinary one-repository thread sends no repo_id to pulls or watches rou
     await expect(chip).toHaveText(`#${SHARED_PULL}`, { timeout: 30_000 });
 
     // An ordinary thread's row is the unnamed one: just the number and the title, no repository name.
-    if ((await detailsToggle.getAttribute("aria-pressed")) === "true") await detailsToggle.click();
+    if (await details.isVisible()) {
+      await page.getByRole("button", { name: "Thread menu", exact: true }).click();
+      await page.getByRole("menuitem", { name: "Details", exact: true }).click();
+    }
     await expect(details).toHaveCount(0);
     await chip.click();
     const dialog = page.getByRole("dialog", { name: "Pull requests" });

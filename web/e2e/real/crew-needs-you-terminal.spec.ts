@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { send, settled, startProject, type Service } from "./service";
+import { send, settled, startProject, toggleTerminal, type Service } from "./service";
 
 /**
  * Crew inbox kind for a terminal attention item (orbyn-engineering#2737; frames `attention-inbox`, `attention-inbox-secret`), against
@@ -29,9 +29,8 @@ async function waitingConsole(service: Service, page: Page, threadId: string, li
   await expect(page.getByRole("textbox", { name: `Message ${title}`, exact: true })).toBeVisible({ timeout: 30_000 });
   await send(page, "hello", { id: threadId, title });
   await settled(service, threadId);
-  const toggle = page.getByRole("button", { name: "Terminal", exact: true });
-  await expect(toggle).toBeVisible({ timeout: 30_000 });
-  if ((await toggle.getAttribute("aria-pressed")) !== "true") await toggle.click();
+  await expect(page.getByRole("button", { name: "Thread menu", exact: true })).toBeVisible({ timeout: 30_000 });
+  if (!(await page.getByRole("region", { name: "Terminal" }).isVisible())) await toggleTerminal(page);
   await page.getByRole("button", { name: "Open engine console", exact: true }).click();
   const drawer = page.locator(".terminal-drawer-body");
   await expect(page.getByRole("tab", { name: "Claude console" })).toHaveAttribute("aria-selected", "true");

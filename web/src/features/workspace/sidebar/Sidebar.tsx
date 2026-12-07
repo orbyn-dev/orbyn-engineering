@@ -19,7 +19,6 @@ import {
   emptyProjectsOf,
   foldersOf,
   projectDrop,
-  sectionOf,
   sweepIds,
   drawnOrder,
   ledgerGroupsOf,
@@ -46,11 +45,10 @@ import { DragBoundary, DraftRow, DropPlaceholder, EmptyProjectRow, FolderHeader,
 import { SidebarFoot, SidebarNav, SidebarRail } from "./SidebarChrome";
 import { dropTargetAt, finishDrop, mentionInComposer, sameTarget, sweepVerbs, threadIdAt, type DragState } from "./dragDrop";
 import { DeleteThreadsDialog } from "./DeleteThreadsDialog";
-import { SearchField } from "./ThreadSearchField";
 import { folderMenuItems } from "./folderMenu";
 import { handleTreeKey } from "./treeKeys";
 import { Explorer, LeftBarSwitch } from "../explorer";
-import { searchFields, useJumpHeld, useSelectionDismiss, useSidebarCatalog, useStableActions } from "./sidebarHooks";
+import { useJumpHeld, useSelectionDismiss, useSidebarCatalog, useStableActions } from "./sidebarHooks";
 
 const SETTLED_PAGE = 10;
 
@@ -91,9 +89,6 @@ export const Sidebar = memo(function Sidebar({ route }: { route: Route }) {
   const setPrefs = useUi((state) => state.setPrefs);
   const pushToast = useUi((state) => state.pushToast);
 
-  const [searching, setSearching] = useState(false);
-  const [query, setQuery] = useState("");
-  const [highlight, setHighlight] = useState(0);
   const [settledVisible, setSettledVisible] = useState(SETTLED_PAGE);
   const [selection, setSelection] = useState<ReadonlySet<string>>(new Set());
   const [anchorId, setAnchorId] = useState<string | null>(null);
@@ -139,18 +134,6 @@ export const Sidebar = memo(function Sidebar({ route }: { route: Route }) {
   shownRef.current = shown;
   const sectionsRef = useRef(sections);
   sectionsRef.current = sections;
-
-  const results = useMemo(() => {
-    const needle = query.trim().toLowerCase();
-    if (!needle) return [];
-    return scoped
-      .filter((thread) => !thread.lifecycle?.archived_at && thread.lifecycle?.relation !== "side")
-      .filter((thread) =>
-        searchFields(thread, list.find((p) => p.id === thread.project_id)?.name ?? "").includes(needle),
-      )
-      .sort((a, b) => b.updated_at.localeCompare(a.updated_at));
-  }, [scoped, list, query]);
-  const isSearching = query.trim() !== "";
 
   const emptyProjects = useMemo(() => emptyProjectsOf(list, projectFilter, threads), [list, projectFilter, threads]);
 
@@ -349,7 +332,7 @@ export const Sidebar = memo(function Sidebar({ route }: { route: Route }) {
     groupOpen: (id) => groupOpen(id) || drag !== null,
     settled: settledRows,
   });
-  orderedRef.current = isSearching ? results : drawn;
+  orderedRef.current = drawn;
   const jumpRank = new Map(
     orderedRef.current
       .filter((thread) => !thread.lifecycle?.settled_at)
@@ -437,41 +420,24 @@ export const Sidebar = memo(function Sidebar({ route }: { route: Route }) {
       <div className="sidebar-search">
         <button type="button" className="search-trigger" onClick={() => setPalette("root")}>
           <Search size={14} aria-hidden />
-          <span>Search or ask</span>
+          <span>Quick jump</span>
           <kbd>{/mac/i.test(navigator.platform) ? "⌘K" : "Ctrl K"}</kbd>
         </button>
       </div>
       {ledger ? null : <SidebarNav route={route} ledger={false} />}
       {files ? <Explorer route={route} /> : <>
-        <div className="side-label">
+        <div className="sidebar-seg">
           <LeftBarSwitch />
+        </div>
+        <div className="side-label">
+          <span>Projects</span>
           <span className="side-label-tools">
-            <IconButton
-              label={searching ? "Close thread search" : "Search threads"}
-              pressed={searching}
-              onClick={() => {
-                if (searching) setQuery("");
-                setSearching(!searching);
-              }}
-            >
-              <Search size={14} aria-hidden />
-            </IconButton>
             <ProjectFilter projects={list} />
             <IconButton label="Add project" onClick={() => setPalette("add-project")}>
               <Plus size={14} aria-hidden />
             </IconButton>
           </span>
         </div>
-        {searching ? (
-          <SearchField
-            query={query}
-            highlight={highlight}
-            results={results}
-            setQuery={setQuery}
-            setHighlight={setHighlight}
-            setSearching={setSearching}
-          />
-        ) : null}
         <div className="sidebar-scroll" ref={tree} onKeyDown={onTreeKey} data-dragging={dragging || undefined}>
           {projects.error && !projects.data ? (
             <ErrorState compact title="Couldn't load projects" failure={projects.error} onRetry={() => void refreshAll()} />
@@ -479,16 +445,6 @@ export const Sidebar = memo(function Sidebar({ route }: { route: Route }) {
             <ErrorState compact title="Couldn't load threads" failure={threadError} onRetry={() => void refreshAll()} />
           ) : !projects.data || (list.length > 0 && !threadsLoaded) ? (
             <Loading label="Loading threads" rows={5} />
-          ) : isSearching ? (
-            results.length === 0 ? (
-              <p className="sidebar-empty">No matching threads</p>
-            ) : (
-              <ul className="thread-list" role="list" aria-label="Thread search results">
-                {results.map((thread, at) =>
-                  row(thread, sectionOf(thread, Date.now()) ?? "active", false, at === highlight),
-                )}
-              </ul>
-            )
           ) : (
             <>
               {shelfAbove ? <div className="sidebar-groups sidebar-shelf">{workingGroup}</div> : null}

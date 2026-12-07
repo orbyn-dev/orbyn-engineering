@@ -59,6 +59,35 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.thread-main > .topbar {
+  height: var(--topbar-h);
+  min-height: var(--topbar-h);
+  padding: 0 12px 0 20px;
+  border-bottom: 1px solid var(--color-border);
+  flex-wrap: nowrap;
+  gap: 10px;
+}
+.shell:has(> .titlebar .titlebar-end:not(:empty)) .thread-main > .topbar {
+  padding-right: max(12px, calc(var(--bar-end-w, 0px) + 14px + 12px));
+}
+.thread-main > .topbar .crumbs {
+  align-items: center;
+}
+.thread-main > .topbar .crumbs h1 {
+  font-size: 13.5px;
+  font-weight: 500;
+  letter-spacing: 0;
+  line-height: 1.3;
+}
+.topbar-branch {
+  height: 22px;
+  padding: 0 8px;
+  border-radius: var(--radius-sm);
+  background: var(--color-chip);
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  color: var(--color-muted);
+}
 .page-sub {
   display: inline-flex;
   align-items: center;

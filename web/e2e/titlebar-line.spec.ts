@@ -33,7 +33,7 @@ for (const [name, width, hideSidebar] of [["wide", 1280, false], ["sidebar hidde
     const heading = page.locator(".main h1").first();
     await expect(heading).toBeVisible();
     const bar = await centreOf(page.locator(".titlebar .tbi").first());
-    for (const action of [page.getByRole("button", { name: "Details" }), page.getByRole("button", { name: "Terminal" }), page.getByRole("button", { name: /^Git/ })]) {
+    for (const action of [page.getByRole("button", { name: "Show side panel" }), page.getByRole("button", { name: "Thread menu" }), page.getByRole("button", { name: /^Git/ })]) {
       if (await action.count()) expect(await centreOf(action.first())).toBeCloseTo(bar, 0);
     }
     expect(await centreOf(heading)).toBeCloseTo(bar, 0);
@@ -59,7 +59,7 @@ test("the reading layout has one 44px bar band and no second row or duplicate he
   const bar = await centreOf(page.locator(".titlebar .tbi").first());
   expect(bar).toBeCloseTo(22, 0);
   expect(await centreOf(heading)).toBeCloseTo(bar, 0);
-  for (const name of ["Details", "Terminal"]) expect(await centreOf(page.getByRole("button", { name }).first())).toBeCloseTo(bar, 0);
+  for (const name of ["Show side panel", "Thread menu"]) expect(await centreOf(page.getByRole("button", { name }).first())).toBeCloseTo(bar, 0);
   await expect(page.locator(".titlebar-title")).toHaveCount(0);
   const text = (await heading.textContent())?.trim() ?? "";
   expect(await page.locator(".main, .titlebar").getByText(text, { exact: true }).count(), "one place for the title").toBe(1);
@@ -79,7 +79,7 @@ for (const layout of ["console", "ledger"] as const) {
     if (layout === "ledger") await expect(page.locator(".titlebar-waiting")).toBeVisible();
     const end = await page.locator(".titlebar-end").boundingBox();
     expect(end).not.toBeNull();
-    for (const action of [page.getByRole("button", { name: "Details" }), page.getByRole("button", { name: "Terminal" }), page.getByRole("button", { name: /^Git/ }), page.getByRole("button", { name: "More actions" })]) {
+    for (const action of [page.getByRole("button", { name: "Show side panel" }), page.getByRole("button", { name: "Thread menu" }), page.getByRole("button", { name: /^Git/ }), page.getByRole("button", { name: "More actions" })]) {
       if (!(await action.count())) continue;
       const box = await action.first().boundingBox();
       if (box && end) expect(box.x + box.width, "an action stops short of the bar's right end").toBeLessThanOrEqual(end.x);
