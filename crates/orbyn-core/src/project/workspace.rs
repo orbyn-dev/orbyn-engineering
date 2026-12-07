@@ -841,6 +841,16 @@ async fn revision_of(state: &WorkspaceState) -> Result<String> {
     }
 }
 
+fn fallback_problem_message() -> String {
+    if cfg!(windows) {
+        "Skill links did not materialize, so engines use the MCP skill route. On Windows, \
+         enable Developer Mode and set core.symlinks to true, then clone again."
+            .to_owned()
+    } else {
+        "Skill links did not materialize, so engines use the MCP skill route.".to_owned()
+    }
+}
+
 async fn library_status(state: &WorkspaceState) -> LibraryStatus {
     let root = &state.root;
     let plain_snapshot = state.snapshot.is_some() && !root.join(".git").exists();
@@ -871,13 +881,7 @@ async fn library_status(state: &WorkspaceState) -> LibraryStatus {
         gated(branch_of(root))
     );
     let native_skills = native_skills_available(root);
-    let problem = problem.or_else(|| {
-        (!native_skills).then(|| {
-            "Skill links did not materialize, so engines use the MCP skill route. On Windows, \
-             enable Developer Mode and set core.symlinks to true, then clone again."
-                .to_owned()
-        })
-    });
+    let problem = problem.or_else(|| (!native_skills).then(fallback_problem_message));
     LibraryStatus {
         path: root.to_string_lossy().into_owned(),
         adopted: state.adopted,
@@ -1418,6 +1422,42 @@ mod tests {
         std::fs::remove_file(&link).unwrap();
         std::fs::write(&link, "../../skills/how").unwrap();
         assert!(!native_skills_available(&root));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn library_status_omits_windows_advice_when_links_fail_on_unix() {
+        let dir = TempDir::new();
+        let root = library(&dir.path().join("mine"));
+        let link = root.join(".claude/skills/how");
+        std::fs::remove_file(&link).unwrap();
+        std::fs::write(&link, "../../skills/how").unwrap();
+        let state = WorkspaceState {
+            root,
+            adopted: true,
+            url: None,
+            rollback: None,
+            snapshot: None,
+        };
+        let status = library_status(&state).await;
+        assert!(!status.native_skills);
+        assert_eq!(
+            status.problem.as_deref(),
+            Some("Skill links did not materialize, so engines use the MCP skill route.")
+        );
+        assert!(!status.problem.unwrap().contains("Developer Mode"));
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn fallback_problem_message_omits_windows_advice_on_non_windows() {
+        let message = fallback_problem_message();
+        assert_eq!(
+            message,
+            "Skill links did not materialize, so engines use the MCP skill route."
+        );
+        assert!(!message.contains("On Windows"));
+        assert!(!message.contains("Developer Mode"));
     }
 
     #[tokio::test]

@@ -148,7 +148,7 @@ test("new threads keep their project; the shelf pages; hover shows the card; lab
   await page.getByRole("switch", { name: "Group threads by project" }).check();
   await page.goto(`${service.page}#/settings/labs`);
   await page.getByRole("switch", { name: "Multiline rows" }).check();
-  await page.getByRole("button", { name: "Close settings" }).click();
+  await page.keyboard.press("Escape");
   await expect(page.locator(".sidebar-scroll").getByText("my-repo").first()).toBeVisible();
   await expect(page.locator("[data-multiline]").first()).toBeAttached();
   await row(page, "Hover me").click({ button: "right" });

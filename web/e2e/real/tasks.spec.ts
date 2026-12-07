@@ -198,7 +198,7 @@ test("a task bound to a thread pauses, runs and edits from the details card", as
   await expect(edit).toBeHidden();
   await expect(page).toHaveURL((url) => url.hash === "#/settings/tasks");
 
-  await page.getByRole("button", { name: "Close settings" }).click();
+  await page.keyboard.press("Escape");
   await expect(page).toHaveURL((url) => url.hash === `#/threads/${thread.id}`);
   details = await openDetails(page);
   await details.getByRole("button", { name: "Automations" }).click();

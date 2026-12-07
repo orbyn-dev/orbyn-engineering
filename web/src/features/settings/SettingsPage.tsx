@@ -6,13 +6,13 @@ import { api } from "./api";
 import { onShellChange } from "./api";
 import { useAsync } from "../../lib/useAsync";
 import { navigate, useRoute } from "../../product/state/route";
-import { Info, Search, X } from "lucide-react";
+import { Info, Search } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNarrowPage } from "./useNarrowPage";
 import { SettingsCrumbs } from "./SettingsCrumbs";
 import { SettingsSubPageContext, SUBPAGES } from "./subPage";
 import { routeHref, type SettingsSection, type SettingsSubPage } from "../../product/state/route";
-import { Button, IconButton } from "../../ui/controls";
+import { Button } from "../../ui/controls";
 import { AppearanceSection } from "./pages/Appearance";
 import { KeybindingsSection } from "./pages/Keybindings";
 import { AccountSection, useAccountGate } from "../account";
@@ -316,9 +316,6 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
         <SettingsCrumbs section={current} label={labels[current]} sub={open} narrow={narrow} labelOf={(entry) => labels[entry]} />
         <header className="settings-head">
           <span className="settings-title" aria-hidden>{open ? SUBPAGES[open].label : labels[current]}</span>
-          <IconButton label="Close settings" onClick={onClose}>
-            <X size={16} aria-hidden />
-          </IconButton>
         </header>
         <div className="settings-scroll">
           <div className="settings-body">

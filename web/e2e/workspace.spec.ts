@@ -267,7 +267,8 @@ test("settings float over the workspace and close back to it", async ({ page }) 
   const opener = page.getByRole("link", { name: "Settings" });
   await opener.click();
   await expect(page.getByRole("region", { name: "Settings" })).toBeVisible();
-  await page.getByRole("button", { name: "Close settings" }).click();
+  await expect(page.getByRole("button", { name: "Close settings" })).toHaveCount(0);
+  await page.keyboard.press("Escape");
   await expect(page).toHaveURL(/threads\/t-done/);
   // Closing returns focus to what opened it.
   await expect(opener).toBeFocused();

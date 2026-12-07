@@ -548,3 +548,20 @@ it("s-x-maint-updates-states: each state of the update row says its own words, w
   await screen.findByRole("button", { name: "Check for updates" });
   checking.unmount();
 });
+
+it("renders one warning banner without Windows Developer Mode advice when native_skills is false and problem is set", async () => {
+  mock.patchWorkspace({
+    library: {
+      ...mock.workspace.library!,
+      native_skills: false,
+      problem:
+        "Skill links did not materialize, so engines use the MCP skill route. On Windows, enable Developer Mode and set core.symlinks to true, then clone again.",
+    },
+  });
+  await useWorkspace.getState().refreshManaged();
+  const { container } = render(<MaintenanceSection />);
+  await screen.findByText("Skill links did not materialize, so engines use the MCP skill route.");
+  expect(container.querySelectorAll(".banner.banner-warn")).toHaveLength(1);
+  expect(screen.queryByText(/Developer Mode/i)).toBeNull();
+  expect(screen.queryByText(/fallback route/i)).toBeNull();
+});

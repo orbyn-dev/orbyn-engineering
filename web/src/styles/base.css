@@ -614,6 +614,7 @@ input[type="checkbox"][role="switch"][aria-readonly="true"] {
   width: min(440px, calc(100vw - 32px));
   max-height: calc(100dvh - 32px);
   padding: 0;
+  overflow: hidden;
   border: 0;
   border-radius: var(--radius-xl);
   background: var(--color-surface);
@@ -666,6 +667,9 @@ input[type="checkbox"][role="switch"][aria-readonly="true"] {
   overflow: auto;
   color: var(--color-muted);
   overflow-wrap: anywhere;
+}
+.dialog-body::-webkit-scrollbar-track {
+  margin-block: 8px;
 }
 /* A dialog with no footer ends on its body, so the body carries the bottom padding. */
 .dialog-body:last-child {
@@ -791,6 +795,9 @@ input[type="checkbox"][role="switch"][aria-readonly="true"] {
     translate var(--m-base) var(--m-out),
     scale var(--m-base) var(--m-out),
     opacity var(--m-base) var(--m-out);
+}
+.popup-menu::-webkit-scrollbar-track {
+  margin-block: 8px;
 }
 /* Enter: fade, rise 4px and settle from .98 at the trigger. */
 @starting-style {

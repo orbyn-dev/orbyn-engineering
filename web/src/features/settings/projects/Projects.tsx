@@ -23,6 +23,16 @@ import { RepositoriesSection } from "../../repos";
 
 const short = (revision: string | null) => revision?.slice(0, 8) ?? "Unknown";
 
+const WINDOWS_SYMLINKS_ADVICE =
+  /\s*On Windows, enable Developer Mode and set core\.symlinks to true, then clone again\./;
+
+function libraryProblemText(problem: string): string {
+  if (typeof navigator !== "undefined" && /windows/i.test(navigator.userAgent)) {
+    return problem;
+  }
+  return problem.replace(WINDOWS_SYMLINKS_ADVICE, "").trim();
+}
+
 export function FallbackNotice() {
   return (
     <p className="banner banner-warn">
@@ -42,10 +52,16 @@ export function Library({ library }: { library: LibraryStatus }) {
     (library.dirty ? "The library has local changes. Commit or discard them first." : null);
   const canUpdate = blocked === null && library.behind > 0;
   const refresh = () => Promise.all([refreshManaged({ force: true }), refreshUpdates({ force: true })]).then(() => undefined);
+  const problem = library.problem ? libraryProblemText(library.problem) : null;
 
   return (
-    <>
-      {library.problem ? <p className="banner banner-warn">{library.problem}</p> : null}
+    <div className="set-library-block">
+      {problem ? (
+        <p className="banner banner-warn">
+          <TriangleAlert size={16} aria-hidden />
+          {problem}
+        </p>
+      ) : null}
       <dl className="facts facts-block">
         <div>
           <dt>Skills library</dt>
@@ -140,7 +156,7 @@ export function Library({ library }: { library: LibraryStatus }) {
           </p>
         </ConfirmDialog>
       ) : null}
-    </>
+    </div>
   );
 }
 

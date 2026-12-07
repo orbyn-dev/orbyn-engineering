@@ -12,7 +12,7 @@
   justify-content: safe center;
   gap: 10px;
   width: 100%;
-  padding: calc(var(--titlebar-h) + 12px) 28px 40px;
+  padding: calc(var(--titlebar-h) + 12px) 32px 40px;
   text-align: center;
 }
 .shell[data-layout="phone"] .welcome-wizard {
@@ -34,9 +34,9 @@
   align-items: stretch;
   justify-content: flex-start;
   gap: 14px;
-  max-width: 720px;
-  margin: 0 auto;
-  padding: calc(var(--titlebar-h) + 12px) 28px 28px;
+  max-width: none;
+  margin: 0;
+  padding: calc(var(--titlebar-h) + 20px) 32px 40px;
   text-align: left;
 }
 .shell[data-layout="phone"] .welcome-wizard:not([data-step="0"]) {
@@ -317,7 +317,7 @@ input.welcome-radio:checked {
   justify-content: safe center;
   gap: 10px;
   height: 100%;
-  padding: calc(var(--titlebar-h) + 12px) 28px 40px;
+  padding: calc(var(--titlebar-h) + 12px) 32px 40px;
   text-align: center;
 }
 .shell[data-layout="phone"] .no-projects {
@@ -603,7 +603,7 @@ input.welcome-radio:checked {
   justify-content: safe center;
   gap: 10px;
   height: 100%;
-  padding: calc(var(--titlebar-h) + 12px) 28px 40px;
+  padding: calc(var(--titlebar-h) + 12px) 32px 40px;
 }
 .shell[data-layout="phone"] .empty-project {
   padding-top: 24px;
@@ -637,9 +637,9 @@ input.welcome-radio:checked {
   flex-direction: column;
   gap: 22px;
   width: 100%;
-  max-width: 760px;
-  margin: 0 auto;
-  padding: calc(var(--titlebar-h) + 12px) 28px 40px;
+  max-width: none;
+  margin: 0;
+  padding: calc(var(--titlebar-h) + 20px) 32px 40px;
 }
 .shell[data-layout="phone"] .welcome-page {
   padding-top: 20px;
@@ -852,6 +852,9 @@ input.welcome-radio:checked {
   max-height: 200px;
   overflow-y: auto;
   border-radius: 6px;
+}
+.welcome-history-scroll::-webkit-scrollbar-track {
+  margin-block: 8px;
 }
 .welcome-history-scroll .pick-head {
   position: sticky;

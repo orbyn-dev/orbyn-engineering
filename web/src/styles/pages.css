@@ -114,12 +114,12 @@
   gap: 12px;
   flex: none;
   width: 100%;
-  max-width: 960px;
-  margin-inline: auto;
-  padding: 8px 28px 6px;
+  max-width: none;
+  margin-inline: 0;
+  padding: 8px 32px 6px;
 }
 .shell:has(> .titlebar[data-bar="float"]) .settings-page .settings-head {
-  padding-right: 28px;
+  padding-right: 32px;
 }
 /* The one page-title rule. Settings draws its title twice: the visible .settings-title span and the page's own
    h1, which stays for the screen reader. Both are the page title, so both take this rule and a measuring tool
@@ -130,9 +130,6 @@
   font-weight: 500;
   letter-spacing: -0.015em;
   line-height: 28px;
-}
-.settings-head .icon-btn {
-  align-self: center;
 }
 .settings-scroll {
   /* Keep visually hidden loading labels inside this scroller's clipping boundary. */
@@ -146,9 +143,9 @@
   flex-direction: column;
   gap: 0;
   width: 100%;
-  max-width: 960px;
-  margin-inline: auto;
-  padding: 6px 28px 48px;
+  max-width: none;
+  margin-inline: 0;
+  padding: 6px 32px 48px;
 }
 .settings-scope {
   padding: 2px 0 8px;
@@ -213,6 +210,10 @@ p.settings-scope {
 .settings-main textarea {
   min-height: 64px;
   padding: 6px 10px;
+  background-clip: padding-box;
+}
+.settings-main textarea::-webkit-scrollbar-track {
+  margin-block: 8px;
 }
 .segmented {
   display: inline-flex;
@@ -433,9 +434,13 @@ p.settings-scope {
   border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
   background: var(--color-raised);
+  background-clip: padding-box;
   color: var(--color-text);
   box-shadow: 0 8px 24px var(--color-shadow);
   font-size: var(--text-body);
+}
+.setting-inheritance-popup::-webkit-scrollbar-track {
+  margin-block: 8px;
 }
 .setting-inheritance-popup ol {
   list-style: none;

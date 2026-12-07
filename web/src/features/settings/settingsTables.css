@@ -3,6 +3,24 @@
   max-width: 100%;
   overflow-x: auto;
 }
+.set-tbl-scroll::-webkit-scrollbar-track {
+  margin-inline: 8px;
+}
+.settings-page .set-card,
+.settings-page .set-facts,
+.settings-page .facts-block {
+  overflow: hidden;
+}
+.set-library-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-block: 6px 14px;
+}
+.settings-main .form-actions {
+  padding-block: 4px;
+  flex-wrap: wrap;
+}
 .set-archive-tbl .set-tr {
   grid-template-columns: minmax(0, 1fr) 110px 190px;
 }
