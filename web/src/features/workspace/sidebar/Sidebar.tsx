@@ -424,7 +424,7 @@ export const Sidebar = memo(function Sidebar({ route }: { route: Route }) {
           <kbd>{/mac/i.test(navigator.platform) ? "⌘K" : "Ctrl K"}</kbd>
         </button>
       </div>
-      {ledger ? null : <SidebarNav route={route} ledger={false} />}
+      <SidebarNav route={route} />
       {files ? <Explorer route={route} /> : <>
         <div className="sidebar-seg">
           <LeftBarSwitch />
@@ -468,13 +468,15 @@ export const Sidebar = memo(function Sidebar({ route }: { route: Route }) {
                   : foldersView
                   ? folders.map((folder) => {
                       const key = `folder:${folder.key}`;
-                      const collapsed = closedGroups[key] === false;
-                      // A project with no threads keeps its own row: identity, trust state and a way in.
+                      const collapsed = folder.threads.length === 0 ? closedGroups[key] !== true : closedGroups[key] === false;
+                      // Untrusted empty projects keep their warning row; trusted empty projects render as collapsed folders.
                       const bare = folder.projects.filter((project) => emptyProjects.some((empty) => empty.id === project.id));
-                      if (folder.threads.length === 0 && bare.length > 0) {
-                        return bare.map((project) => <EmptyProjectRow key={project.id} project={project} />);
+                      const untrusted = folder.threads.length === 0 ? bare.filter((project) => !project.trusted) : [];
+                      if (folder.threads.length === 0 && untrusted.length === bare.length && untrusted.length > 0) {
+                        return untrusted.map((project) => <EmptyProjectRow key={project.id} project={project} />);
                       }
                       return [
+                        ...untrusted.map((project) => <EmptyProjectRow key={project.id} project={project} />),
                         <FolderHeader
                           key={key}
                           project={folder.project}
@@ -482,10 +484,14 @@ export const Sidebar = memo(function Sidebar({ route }: { route: Route }) {
                           collapsed={collapsed}
                           count={folder.threads.length}
                           needs={folder.threads.filter((thread) => attentionRank(thread, waitingTerminals.has(thread.id)) === 0).length}
-                          onToggle={() => toggleGroup(key, true)}
+                          onToggle={() => toggleGroup(key, folder.threads.length > 0)}
                           onMenu={(event) => folderMenu(event, folder)}
                         />,
-                        ...(collapsed ? [] : folder.threads.map((thread) => row(thread, "active", true, false, true))),
+                        ...(collapsed
+                          ? []
+                          : folder.threads.length === 0
+                            ? [<li key={`${key}:empty`} className="folder-empty">No threads</li>]
+                            : folder.threads.map((thread) => row(thread, "active", true, false, true))),
                       ];
                     })
                   : shown.active.map((thread) => row(thread, "active", false))}
@@ -534,7 +540,7 @@ export const Sidebar = memo(function Sidebar({ route }: { route: Route }) {
           )}
         </div>
       </>}
-      <SidebarFoot route={route} ledger={ledger} />
+      <SidebarFoot route={route} />
       <SidebarRail />
       <Presence>{menu ? <Menu {...menu} onClose={() => setMenu(null)} /> : null}</Presence>
       {renamingThread ? <RenameThreadDialog thread={renamingThread} onClose={() => setRenaming(null)} /> : null}

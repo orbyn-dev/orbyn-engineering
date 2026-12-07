@@ -113,12 +113,14 @@ export function TopBar({
           <FamilyLine thread={thread} />
           {connection ? <ConnectionStatus /> : chip ?? (thread.active_run && state ? <span className="page-sub-item">{runStateLabels[state]}</span> : null)}
         </span>
-        {narrow ? <><ReposChip thread={thread} /><IssueChip thread={thread} /><PullChip thread={thread} /><FamilyChip thread={thread} /></> : null}
+        <ReposChip thread={thread} />
+        <IssueChip thread={thread} />
+        <PullChip thread={thread} />
+        <FamilyChip thread={thread} />
       </div>
       <GitActions thread={thread} />
       {branch ? <BranchShortcut thread={thread} /> : null}
       <div className="layout-toggles" role="group" aria-label="Layout">
-        {narrow ? null : <><ReposChip thread={thread} /><IssueChip thread={thread} /><PullChip thread={thread} /><FamilyChip thread={thread} /></>}
         {/* A plain button on the phone: the sheet replaces the whole thread, header included, so it is never shown pressed. */}
         <IconButton label="Show side panel" data-panel-toggle pressed={narrow ? undefined : panelShown} onClick={onTogglePanel}>
           <PanelRight size={16} aria-hidden />

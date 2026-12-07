@@ -105,7 +105,7 @@ test("a narrow sidebar row hides the project chip and keeps one line", async ({ 
   await page.setViewportSize({ width: 1280, height: 820 });
   await page.goto("/__mock/scenario/default");
   await page.goto("/#/threads/t-done");
-  const rows = page.locator(".thread-row");
+  const rows = page.locator("[data-thread-item] .thread-row");
   await expect(rows.first()).toBeVisible();
   const narrow = await rows.first().evaluate((row) => row.getBoundingClientRect().width);
   expect(narrow).toBeLessThanOrEqual(240);

@@ -26,6 +26,7 @@ it("draws the Repos chip in the header beside the issue and pull request chips f
   setReposApi(createReposMock());
   draw();
   const chip = await screen.findByRole("button", { name: "Repos 2" });
-  const group = chip.parentElement!;
-  expect([...group.children].slice(0, 3).map((node) => node.textContent)).toEqual(["Repos 2", "IssueChip", "PullChip"]);
+  const children = [...chip.parentElement!.children];
+  const at = children.indexOf(chip);
+  expect(children.slice(at, at + 3).map((node) => node.textContent)).toEqual(["Repos 2", "IssueChip", "PullChip"]);
 });

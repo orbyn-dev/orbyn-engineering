@@ -257,11 +257,19 @@ describe("folders and Ledger", () => {
     expect(screen.getByRole("link", { name: /Other work/ })).toBeVisible();
   });
 
-  it("shows an empty project's own row in place of a folder", () => {
+  it("shows an empty project's own row in place of a folder when untrusted, and a collapsed 0 folder when trusted", () => {
     useUi.setState({ projectFolders: true });
-    load([thread("t1", "Fix login")], [project("p1", "Alpha"), project("p2", "Beta")]);
+    load(
+      [thread("t1", "Fix login")],
+      [project("p1", "Alpha"), project("p2", "Beta"), { ...project("p3", "Gamma"), trusted: false }],
+    );
     render(<Sidebar route={home} />);
-    expect(screen.getByRole("link", { name: "Open Beta" })).toBeVisible();
+    expect(screen.getByRole("link", { name: "Review trust for Gamma" })).toBeVisible();
+    const beta = screen.getByRole("button", { name: /Beta/ });
+    expect(beta).toHaveAttribute("aria-expanded", "false");
+    expect(beta.querySelector(".group-count")).toHaveTextContent("0");
+    fireEvent.click(beta);
+    expect(screen.getByText("No threads")).toBeVisible();
   });
 
   it("opens a folder menu with the project actions", async () => {

@@ -497,11 +497,11 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.thread-row-empty {
-  flex: none;
-  color: var(--color-muted);
-  font-size: var(--text-meta);
-}
+.thread-row > .group-count { margin-right: 0; color: var(--color-muted); font-size: var(--text-meta); }
+.thread-row[data-untrusted] { height: auto; min-height: 40px; padding-block: 5px; }
+.empty-project-text { display: flex; flex-direction: column; flex: 1 1 0; min-width: 0; gap: 1px; }
+.empty-project-text .thread-row-title { flex: none; }
+.empty-project-text .row-status { font-size: var(--text-label); line-height: 1.25; }
 .sidebar-groups {
   flex: none;
   margin-top: auto;
@@ -741,6 +741,7 @@ li[data-highlight] .thread-row {
   margin-right: 0;
   font-weight: 500;
 }
+.folder-empty { padding: 4px 10px 4px 28px; color: var(--color-muted); font-size: var(--text-meta); }
 .folder-toggle:hover {
   background: var(--color-rowHover);
 }
@@ -956,9 +957,6 @@ details[open] > summary > .chev {
   flex: none;
   padding: 0 8px;
   height: 28px;
-}
-.sidebar-nav[data-ledger] {
-  margin-bottom: 4px;
 }
 .sidebar-rail {
   position: absolute;
@@ -1302,28 +1300,14 @@ details[open] > summary > .chev {
   white-space: nowrap;
 }
 .update-pill {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  flex: none;
-  min-height: 28px;
-  margin: 0 8px 4px;
-  padding: 3px 10px;
-  border: 0;
-  border-radius: var(--radius-pill);
-  background: var(--color-sunken);
-  color: var(--color-textSoft);
-  font-size: var(--text-meta);
-  white-space: normal;
-  cursor: pointer;
+  display: flex; align-items: center; justify-content: center; gap: 6px; flex: none;
+  height: 28px; min-height: 28px; max-width: calc(100% - 16px); margin: 0 8px 4px; padding: 0 8px;
+  overflow: hidden; border: 0; border-radius: var(--radius-pill); background: var(--color-sunken);
+  color: var(--color-textSoft); font-size: var(--text-meta); line-height: 1; white-space: nowrap; cursor: pointer;
 }
-.update-pill > svg {
-  flex: none;
-}
-.update-pill:hover {
-  background: var(--color-selected);
-}
+.update-pill > svg { flex: none; }
+.update-pill > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.update-pill:hover { background: var(--color-selected); }
 .update-kind {
   color: var(--color-muted);
 }

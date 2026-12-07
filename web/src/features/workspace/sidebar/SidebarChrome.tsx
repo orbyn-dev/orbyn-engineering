@@ -127,10 +127,10 @@ function NavRow({
   );
 }
 
-/** The labelled places to go. Console and Reading list them under the search row; Ledger at the bottom. */
-export function SidebarNav({ route, ledger }: { route: Route; ledger: boolean }) {
+/** The labelled places to go. Console, Ledger and Reading list them under the search row. */
+export function SidebarNav({ route, ledger: _ledger }: { route: Route; ledger?: boolean }) {
   return (
-    <div className="sidebar-nav" data-ledger={ledger || undefined}>
+    <div className="sidebar-nav">
       {navRows.map((row) => (
         <Fragment key={row.label}>
           <NavRow label={row.label} icon={row.icon} route={row.route} current={row.current(route)} />
@@ -144,7 +144,7 @@ export function SidebarNav({ route, ledger }: { route: Route; ledger: boolean })
   );
 }
 
-export function SidebarFoot({ route, ledger }: { route: Route; ledger: boolean }) {
+export function SidebarFoot({ route }: { route: Route }) {
   const account = useSignedInAccount();
   const layout = useLayoutWidth();
   // Signed in, the footer shows the avatar, the sync status and the gear. In a narrow window the status
@@ -155,7 +155,6 @@ export function SidebarFoot({ route, ledger }: { route: Route; ledger: boolean }
     <div className="sidebar-foot">
       <UndoNotice />
       <UpdatePill />
-      {ledger ? <SidebarNav route={route} ledger /> : null}
       {synced ? (
         <SyncFooter view={account.view} reload={account.reload} settingsCurrent={current} />
       ) : (
