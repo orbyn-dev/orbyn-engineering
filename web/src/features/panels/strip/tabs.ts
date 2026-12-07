@@ -20,6 +20,11 @@ import {
 } from "lucide-react";
 import { defaultOrder, fileName, issueTabLabel, parseFileTab, type BuiltinTab, type RightTab } from "../../../product/state/ui";
 
+/** Tabs whose body fills `.tabpanel` edge-to-edge with its own internal padding. */
+export const FLUSH_TABS: ReadonlySet<RightTab> = new Set([
+  "memory", "terminal", "side", "browser", "crew", "library", "diff",
+]);
+
 /** Primary Pass 582 tabs shown in the strip before secondary tabs. */
 export const PRIMARY_TAB_IDS: readonly BuiltinTab[] = [
   "diff", "memory", "details", "terminal", "browser", "review",
@@ -99,10 +104,12 @@ export const SLOT_PITCH = TAB_MIN_PITCH;
  * each labelled tab takes at least 92 px (90 and a 2 px gap), and each control (+ or ...) takes 28 px
  * (26 and a 2 px gap). With room for every tab and "+", all show; otherwise "..." reserves one more control.
  */
-export function tabSlots(room: number, count: number): number {
-  const plain = Math.max(0, Math.floor((room - CTRL_PITCH) / TAB_MIN_PITCH));
+export function tabSlots(room: number, count: number, gap = 2): number {
+  const tabPitch = TAB_MIN_PITCH - 2 + gap;
+  const ctrlPitch = CTRL_PITCH - 2 + gap;
+  const plain = Math.max(0, Math.floor((room - ctrlPitch) / tabPitch));
   if (count <= plain) return count;
-  return Math.max(1, Math.floor((room - CTRL_PITCH * 2) / TAB_MIN_PITCH));
+  return Math.max(1, Math.floor((room - ctrlPitch * 2) / tabPitch));
 }
 
 /**

@@ -262,6 +262,8 @@ describe("terminal drawer", () => {
     expect(screen.getByRole("button", { name: "Split pane" })).toBeVisible();
     const menuButton = screen.getByRole("button", { name: "Terminal menu" });
     expect(menuButton).toBeVisible();
+    expect(menuButton.querySelector("svg.lucide-sliders-horizontal")).not.toBeNull();
+    expect(menuButton.querySelector("svg.lucide-ellipsis")).toBeNull();
     await user.click(menuButton);
     const menu = await screen.findByRole("menu", { name: "Terminal tab" });
     expect(within(menu).getByRole("menuitem", { name: "Split down" })).toBeInTheDocument();

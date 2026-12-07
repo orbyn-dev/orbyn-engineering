@@ -2,7 +2,7 @@ import { X } from "lucide-react";
 import { useRef, type KeyboardEvent, type ReactNode } from "react";
 import { panelOverlays, useLayoutWidth } from "../../lib/useLayout";
 import { fileName, isFileTab, parseFileTab, useUi, type FileTabId } from "../../product/state/ui";
-import { IconButton } from "../../ui/controls";
+import { Button, IconButton } from "../../ui/controls";
 import { useEscapeClose } from "../../ui/useEscapeClose";
 import { useFileTabNames } from "../workspace";
 import { EditorTitleExtras } from "./editor/EditorTitleExtras";
@@ -99,25 +99,40 @@ export function WithFilePanel({ children }: { children: ReactNode }) {
         />
       ) : null}
       <aside className="context" aria-label="Files" data-mode={mode} style={!sheet && !readingDrawer ? { width: width ?? PANEL_DEFAULT } : undefined}>
-        {sheet ? null : <PanelResizer drawer={readingDrawer} />}
+        {sheet || readingDrawer ? null : <PanelResizer />}
+        {sheet ? (
+          <header className="drawer-head">
+            <Button small onClick={closePanel}>
+              Back to thread
+            </Button>
+            <span className="end">
+              <IconButton label="Close side panel" onClick={closePanel}>
+                <X size={16} aria-hidden />
+              </IconButton>
+            </span>
+          </header>
+        ) : null}
         <PanelTabBar
           listRef={list}
           shown={files}
           active={tab}
           tabMeta={(id) => tabOf(id)}
           domId={fileDomId}
+          panelPrefix="context-"
           onSelectTab={(id) => selectFile(id as FileTabId)}
           onCloseTab={(id) => closeTab(id)}
           onTabKey={onTabKey}
           endControls={
-            <IconButton label="Close side panel" onClick={closePanel}>
-              <X size={14} aria-hidden />
-            </IconButton>
+            sheet ? undefined : (
+              <IconButton label="Close side panel" onClick={closePanel}>
+                <X size={14} aria-hidden />
+              </IconButton>
+            )
           }
         />
         <Title tab={tab} />
         <div className="context-body">
-          <div role="tabpanel" className="tabpanel">
+          <div id={`context-${fileDomId(tab)}`} role="tabpanel" aria-labelledby={`context-tab-${fileDomId(tab)}`} className="tabpanel" data-flush>
             <FileTab key={tab} id={tab} threadId={null} />
           </div>
         </div>

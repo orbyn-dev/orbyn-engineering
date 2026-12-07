@@ -67,10 +67,42 @@ describe("the right panel overlay, bounds, and reading drawer", () => {
     expect(panels).toMatch(/\.context\[data-mode="docked"\]:not\(\[data-maximized\]\)\s*\{[^}]*max-width:\s*min\(60vw,\s*calc\(100%\s*-\s*360px\)\);/);
   });
 
-  it("keeps the reading-mode drawer at --drawer-w and below the title bar", () => {
+  it("keeps the reading-mode drawer at --drawer-w (380px) and below the title bar, and clips overlay corners", () => {
+    const tokens = readFileSync(join(process.cwd(), "src/styles/tokens.css"), "utf8");
     const layouts = stripped(readFileSync(join(process.cwd(), "src/styles/layouts.css"), "utf8"));
+    const panels = stripped(readFileSync(join(process.cwd(), "src/styles/thread-panels.css"), "utf8"));
+    expect(tokens).toContain("--drawer-w: 380px;");
     const drawer = layouts.match(/:root\[data-workspace="reading"\] \.shell:is\(\[data-layout="wide"\], \[data-layout="xwide"\]\) \.context:not\(\[data-maximized\]\)\s*\{([^}]*)\}/)?.[1] ?? "";
     expect(drawer).toMatch(/top:\s*calc\(var\(--titlebar-h\)\s*\+\s*8px\);/);
     expect(drawer).toMatch(/width:\s*var\(--drawer-w\)\s*!important;/);
+    expect(panels).toMatch(/border-top-left-radius:\s*var\(--radius-lg\);[^}]*overflow:\s*clip;/);
+  });
+
+  it("aligns the panel strip at 44px and Windows 32px, adds the end divider, and scopes titlebar clearances", () => {
+    const stripCss = stripped(readFileSync(join(process.cwd(), "src/styles/panelStrip.css"), "utf8"));
+    const panels = stripped(readFileSync(join(process.cwd(), "src/styles/thread-panels.css"), "utf8"));
+    const strip = stripCss.match(/\.ctx-strip\s*\{([^}]*)\}/)?.[1] ?? "";
+    expect(strip).toMatch(/align-items:\s*center;/);
+    expect(strip).toMatch(/padding:\s*0 8px;/);
+    expect(strip).toMatch(/overflow:\s*clip;/);
+
+    const tabs = stripCss.match(/\.ctx-tabs\s*\{([^}]*)\}/)?.[1] ?? "";
+    expect(tabs).toMatch(/align-self:\s*flex-end;/);
+    expect(tabs).toMatch(/height:\s*clamp\(26px,\s*calc\(var\(--topbar-h\)\s*-\s*8px\),\s*36px\);/);
+
+    const tab = stripCss.match(/\.ctx-tab\s*\{([^}]*)\}/)?.[1] ?? "";
+    expect(tab).toMatch(/height:\s*clamp\(26px,\s*calc\(var\(--topbar-h\)\s*-\s*8px\),\s*36px\);/);
+    const selectedTab = stripCss.match(/\.ctx-tab\[data-selected\]\s*\{([^}]*)\}/)?.[1] ?? "";
+    expect(selectedTab).toMatch(/height:\s*clamp\(27px,\s*calc\(var\(--topbar-h\)\s*-\s*7px\),\s*37px\);/);
+
+    const controls = stripCss.match(/\.ctx-add,\s*\.ctx-more,\s*\.ctx-end \.icon-btn\s*\{([^}]*)\}/)?.[1] ?? "";
+    expect(controls).toMatch(/flex-shrink:\s*0;/);
+    expect(controls).not.toMatch(/margin-bottom/);
+
+    expect(stripCss).toMatch(/\.ctx-strip:has\(\.ctx-tabs > \*,\s*\.ctx-more,\s*\.ctx-add\) > \.ctx-end:not\(:empty\)::before\s*\{[^}]*width:\s*1px;[^}]*height:\s*14px;/);
+    expect(stripCss).toMatch(/:is\(:root:not\(\[data-workspace="reading"\]\)\s*\.shell:has\(> \.titlebar\[data-bar="float"\] \.titlebar-end:not\(:empty\)\)\s*\.context\[data-mode="docked"\],\s*\.shell:has\(> \.titlebar\[data-bar="float"\] \.titlebar-end:not\(:empty\)\)\s*\.context\[data-maximized\]\):not\(:has\(> \.drawer-head\)\) > \.ctx-strip/);
+    expect(stripCss).toMatch(/\.shell:has\(> \.titlebar\[data-nav="hidden"\]\[data-bar="float"\]\)\s*\.context\[data-maximized\]:not\(:has\(> \.drawer-head\)\) > \.ctx-strip\s*\{[^}]*padding-left:\s*max\(8px,\s*var\(--bar-lead,\s*0px\)\);/);
+    expect(panels).toMatch(/\.drawer-head \.end \.icon-btn\s*\{[^}]*position:\s*relative;/);
+    expect(panels).toMatch(/\.drawer-head \.end \.icon-btn::after\s*\{[^}]*width:\s*var\(--button-h-sm\);[^}]*height:\s*var\(--button-h-sm\);/);
   });
 });

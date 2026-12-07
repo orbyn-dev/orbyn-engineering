@@ -16,8 +16,8 @@ import { DeviceToolsButton } from "./tools/DeviceTools";
 const PRESETS: readonly { preset: HingePreset; label: string }[] = [{ preset: "closed", label: "Closed" }, { preset: "half_open", label: "Half open" }, { preset: "open", label: "Open" }];
 /**
  * The frames' Planned pills: Record is the only one with no code behind it. The live screen leaves the list once its
- * stream answers, and `Type text` stays because the frame draws it, though the typing input is built (H22/H23). The
- * tools drawer (H26) is not in this list: it reads its real route.
+ * production stream answers, and `Type text` leaves whenever `streaming` is active because the live `Type text` button
+ * is built (H22/H23). The tools drawer (H26) is not in this list: it reads its real route.
  */
 const PLANNED = ["Live screen", "Record", "Type text"];
 /** The live screen is a device pixel stream; a press shorter than this fraction of the screen is a tap, not a swipe. */
@@ -396,7 +396,7 @@ export function DeviceView({ device, onChanged, onGone, onRestart, initialTyping
       {failure ? (
         <div className="dev-fail" role="alert"><span>{failure.text}</span><Button small tone="quiet" disabled={busy} onClick={failure.again}>Try again</Button></div>
       ) : null}
-      <p className="dev-planned">{(streaming && liveScreenIsReal() ? PLANNED.filter((name) => name !== "Live screen") : PLANNED).map((name) => <Pill key={name}>{name} · Planned</Pill>)}<DeviceToolsButton device={device} live={streaming} /></p>
+      <p className="dev-planned">{PLANNED.filter((name) => !(streaming && (name === "Type text" || (name === "Live screen" && liveScreenIsReal())))).map((name) => <Pill key={name}>{name} · Planned</Pill>)}<DeviceToolsButton device={device} live={streaming} /></p>
       {confirming ? (
         <Dialog
           title="Restart this device?"

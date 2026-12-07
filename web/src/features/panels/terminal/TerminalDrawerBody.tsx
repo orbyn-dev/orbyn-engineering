@@ -1,5 +1,5 @@
 import { useCommand } from "../../../product/shell/shortcuts";
-import { Check, ChevronDown, Columns2, Ellipsis, Eye, Maximize2, Minimize2, MessageSquare, Play, Plus, RotateCw, Rows2, Square, SquareTerminal, X } from "lucide-react";
+import { Check, ChevronDown, Columns2, Eye, Maximize2, Minimize2, MessageSquare, Play, Plus, RotateCw, Rows2, SlidersHorizontal, Square, SquareTerminal, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import { closeTerminal, listTerminals, listThreadScripts, startConsole, startTerminal } from "../api";
 import type { TerminalInfo } from "../../../api/types";
@@ -368,7 +368,7 @@ export function TerminalDrawerBody({
         className="terminal-tabs term-head"
         role={hideSingleMainTab ? "toolbar" : "tablist"}
         aria-label={hideSingleMainTab ? "Terminal actions" : "Terminals"}
-        data-single={hideSingleMainTab || undefined}
+        data-single={hideSingleMainTab ? "true" : undefined}
       >
         {mainHidden || hideSingleMainTab ? null : (
           <div className="ptab" data-group={MAIN} data-selected={current === MAIN || undefined} onContextMenu={(event) => onTabMenu(event, mainGroup)} onKeyDown={(event) => onTabKey(event, mainGroup)}>
@@ -439,7 +439,7 @@ export function TerminalDrawerBody({
               setTabMenu({ x: Math.max(8, rect.right - 220), y: rect.bottom + 4, group: mainGroup });
             }}
           >
-            <Ellipsis size={14} aria-hidden />
+            <SlidersHorizontal size={14} aria-hidden />
           </IconButton>
         ) : null}
         {embedded ? null : (

@@ -65,7 +65,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-it("draws polled frames, drops the Live screen Planned pill and keeps the toolbar", async () => {
+it("draws polled frames, drops the Live screen and Type text Planned pills and keeps the toolbar", async () => {
   install();
   renderView();
   await flush();
@@ -75,7 +75,8 @@ it("draws polled frames, drops the Live screen Planned pill and keeps the toolba
   expect(image).toHaveAttribute("src", `data:image/png;base64,${PIXEL_PNG}`);
   expect(screen.queryByText("Live screen · Planned")).toBeNull();
   expect(screen.getByText("Record · Planned")).toBeVisible();
-  expect(screen.getByText("Type text · Planned")).toBeVisible();
+  expect(screen.queryByText("Type text · Planned")).toBeNull();
+  expect(screen.getByRole("button", { name: "Type text" })).toBeVisible();
 
   const toolbar = screen.getByRole("toolbar", { name: "Device controls" });
   expect(within(toolbar).getByRole("button", { name: "Screenshot" })).toBeEnabled();

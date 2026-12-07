@@ -497,7 +497,7 @@ test("the side panel starts with no tab, offers three choices, and the + opens a
   await expect(page.getByRole("button", { name: "Tab menu" })).toHaveCount(0);
   await page.getByRole("button", { name: "Open a tab" }).click();
   // The launcher's shipped entries, in order: primary tabs + Open file… first, then secondary
-  // tabs, Devices and Crew views (Planned) (PanelHost.tsx, strip/tabs.ts, strip/launcher.tsx).
+  // tabs and Devices (PanelHost.tsx, strip/tabs.ts, strip/launcher.tsx).
   // Shortcuts, hints and pills follow each name, so match the name at the start of the row.
   await expect(page.getByRole("menuitem")).toHaveText([
     /^Changes/,
@@ -512,7 +512,6 @@ test("the side panel starts with no tab, offers three choices, and the + opens a
     /^Tools/,
     /^Linked threads/,
     /^Devices/,
-    /^Crew views/,
   ]);
   await page.getByRole("menuitem", { name: "Browser" }).click();
   await expect(page.getByRole("tab", { name: "Browser" })).toHaveAttribute("aria-selected", "true");
@@ -635,7 +634,7 @@ for (const width of [380, 320]) {
       if (["More tabs", "Open a tab"].includes(slot.name!)) expect([slot.w, slot.h]).toEqual([26, 26]);
       else {
         expect(slot.w).toBeGreaterThanOrEqual(78);
-        expect([30, 31]).toContain(slot.h);
+        expect([36, 37]).toContain(slot.h);
       }
     }
     const geometry = (list: typeof before) => list.map(({ name, x, w }) => ({ name, x, w }));

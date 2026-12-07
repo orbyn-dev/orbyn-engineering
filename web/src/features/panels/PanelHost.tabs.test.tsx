@@ -9,7 +9,7 @@ import { setReposApi } from "../repos";
 import { useWorkspace } from "../../product/state/workspace";
 import { useConnection } from "../../product/state/connection";
 import { RIGHT_TAB_IDS, cleanTabs, fileTabId, useUi, type BuiltinTab, type RightTab } from "../../product/state/ui";
-import { installMockFetch } from "../../test-support";
+import { installMockFetch, setViewportWidth } from "../../test-support";
 import { useCrewPanelFocus } from "../crew";
 import { WithFilePanel } from "./FilePanel";
 import { PanelHost, type PanelMode } from "./PanelHost";
@@ -251,18 +251,12 @@ describe("surface tabs", () => {
     expect(await screen.findByText("No comments yet")).toBeInTheDocument();
   });
 
-  it("shows Crew views in the launcher as Planned while Crew Preview is off, and opens nothing", async () => {
+  it("omits Crew views from the launcher while Crew Preview is off", async () => {
     const user = userEvent.setup();
     panel();
     await user.click(screen.getByRole("button", { name: "Open a tab" }));
-    const item = screen.getByRole("menuitem", { name: "Crew views" });
-    expect(item).toHaveTextContent("Planned");
-    expect(item).toBeDisabled();
-    expect(item).toHaveAttribute("title", "Crew views is not built yet.");
-    // The drawn entry carries no key and no submenu until Crew Preview is on.
-    expect(item).not.toHaveAttribute("aria-haspopup");
-    expect(item.querySelector(".menu-shortcut")).toBeNull();
-    await user.click(item);
+    expect(screen.queryByRole("menuitem", { name: "Crew views" })).not.toBeInTheDocument();
+    expect(screen.queryByText("Planned")).not.toBeInTheDocument();
     expect(useUi.getState().panelTab).toBeNull();
   });
 
@@ -432,7 +426,6 @@ describe("surface tabs", () => {
     expect(labels.filter((label) => label === "Review" || label === "Crew views" || label === "Open file…")).toEqual([
       "Open file…",
       "Review",
-      "Crew views",
     ]);
     expect(labels).not.toContain("Files");
   });
@@ -441,7 +434,7 @@ describe("surface tabs", () => {
     const user = userEvent.setup();
     panel();
     await user.click(screen.getByRole("button", { name: "Open a tab" }));
-    // Primary tabs + Open file… appear first, followed by secondary tabs (with Devices disabled on 404 and Crew views Planned).
+    // Primary tabs + Open file… appear first, followed by secondary tabs (with Devices disabled on 404, and Crew views omitted while Crew Preview is off).
     expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
       "ChangesCtrl+D",
       "Open file…Ctrl+P",
@@ -455,7 +448,6 @@ describe("surface tabs", () => {
       "Tools",
       "Linked threads",
       "Devices BetaDevices are not available on this service.",
-      "Crew viewsPlanned",
     ]);
     await user.click(screen.getByRole("menuitem", { name: "Tools" }));
     expect(useUi.getState().panelTab).toBe("tools");
@@ -987,6 +979,108 @@ describe("tabs that do not fit", () => {
     expect(ids()).toHaveLength(5);
     expect(screen.queryByRole("button", { name: "More tabs" })).not.toBeInTheDocument();
   });
+
+  it("uses ChevronDown inside More tabs rather than duplicating Tab menu's ellipsis", () => {
+    restore = narrow(460);
+    panel();
+    const moreBtn = screen.getByRole("button", { name: "More tabs" });
+    const tabMenuBtn = screen.getByRole("button", { name: "Tab menu" });
+    expect(moreBtn.querySelector("svg.lucide-chevron-down")).not.toBeNull();
+    expect(moreBtn.querySelector("svg.lucide-ellipsis")).toBeNull();
+    expect(tabMenuBtn.querySelector("svg.lucide-ellipsis")).not.toBeNull();
+  });
+
+  it("refits using computed columnGap and re-runs refit when .titlebar-end mutates or resizes", async () => {
+    const end = document.createElement("span");
+    end.className = "titlebar-end";
+    document.body.appendChild(end);
+    const resizeCallbacks: ResizeObserverCallback[] = [];
+    const OriginalResizeObserver = globalThis.ResizeObserver;
+    class MockResizeObserver {
+      observed: Element[] = [];
+      constructor(cb: ResizeObserverCallback) {
+        resizeCallbacks.push(cb);
+      }
+      observe = (target: Element) => {
+        this.observed.push(target);
+      };
+      disconnect = vi.fn();
+      unobserve = vi.fn();
+    }
+    globalThis.ResizeObserver = MockResizeObserver as unknown as typeof ResizeObserver;
+    restore = narrow(378);
+    const origGetComputedStyle = window.getComputedStyle;
+    let currentGap = "2px";
+    const styleSpy = vi.spyOn(window, "getComputedStyle").mockImplementation((elt, pseudoElt) => {
+      const base = origGetComputedStyle(elt, pseudoElt);
+      if (elt instanceof HTMLElement && elt.classList.contains("ctx-strip")) {
+        return new Proxy(base, {
+          get(target, prop) {
+            if (prop === "columnGap") return currentGap;
+            const value = Reflect.get(target, prop);
+            return typeof value === "function" ? value.bind(target) : value;
+          },
+        });
+      }
+      return base;
+    });
+    try {
+      useUi.setState({
+        panelTabOrder: ["diff", "browser", "activity"],
+        panelTabsClosed: [],
+        panelTab: "diff",
+      });
+      panel();
+      // At 378px (room 304px) with 2px gap: 3 * 92 + 28 = 304px -> all 3 tabs fit.
+      expect(ids()).toEqual(["diff", "browser", "activity"]);
+      expect(screen.queryByRole("button", { name: "More tabs" })).not.toBeInTheDocument();
+
+      // Widening gap to 8px and mutating .titlebar-end triggers refit via MutationObserver -> 3 * 98 + 34 = 328px > 304px -> folds.
+      currentGap = "8px";
+      const pill = document.createElement("span");
+      pill.textContent = "1 waiting";
+      act(() => {
+        end.appendChild(pill);
+      });
+      await waitFor(() => expect(ids()).toEqual(["diff", "browser"]));
+      expect(screen.getByRole("button", { name: "More tabs" })).toBeInTheDocument();
+
+      // Restoring gap to 2px and firing ResizeObserver refits back to 3 visible tabs.
+      currentGap = "2px";
+      act(() => {
+        for (const cb of resizeCallbacks) cb([], {} as ResizeObserver);
+      });
+      await waitFor(() => expect(ids()).toEqual(["diff", "browser", "activity"]));
+    } finally {
+      styleSpy.mockRestore();
+      globalThis.ResizeObserver = OriginalResizeObserver;
+      end.remove();
+    }
+  });
+});
+
+describe("data-flush panel parity", () => {
+  it("sets data-flush on full-bleed self-padded panels and omits it on padded panels", async () => {
+    useUi.setState({ panelTabOrder: [...RIGHT_TAB_IDS, FILE], panelTabsClosed: [] });
+    for (const tab of ["memory", "terminal", "side", "browser", "diff", FILE] as RightTab[]) {
+      useUi.setState({ panelTab: tab });
+      const view = panel();
+      expect(screen.getByRole("tabpanel")).toHaveAttribute("data-flush", "true");
+      view.unmount();
+    }
+    mock.reset("crew");
+    useUi.setState({ panelTab: "crew" });
+    const crewView = panel();
+    expect(await screen.findByRole("tabpanel")).toHaveAttribute("data-flush", "true");
+    crewView.unmount();
+
+    for (const tab of ["details", "activity", "tools", "review", "linked"] as RightTab[]) {
+      useUi.setState({ panelTab: tab });
+      const view = panel();
+      expect(screen.getByRole("tabpanel")).not.toHaveAttribute("data-flush");
+      view.unmount();
+    }
+  });
 });
 
 describe("unsaved files and the tab menu", () => {
@@ -1166,7 +1260,14 @@ describe("WithFilePanel unified PanelTabBar", () => {
 
     const aside = screen.getByRole("complementary", { name: "Files" });
     expect(aside.querySelector(".ctx-strip")).not.toBeNull();
-    expect(within(aside).getByRole("tab", { name: "notes.md" })).toHaveAttribute("aria-selected", "true");
+    const activeTab = within(aside).getByRole("tab", { name: "notes.md" });
+    const tabpanel = within(aside).getByRole("tabpanel");
+    expect(activeTab).toHaveAttribute("aria-selected", "true");
+    expect(activeTab.id).toBeTruthy();
+    expect(tabpanel.id).toBeTruthy();
+    expect(activeTab).toHaveAttribute("aria-controls", tabpanel.id);
+    expect(tabpanel).toHaveAttribute("aria-labelledby", activeTab.id);
+    expect(tabpanel).toHaveAttribute("data-flush", "true");
     expect(within(aside).getByRole("tab", { name: "other.md" })).toHaveTextContent("other.md");
     expect(within(aside).getByRole("button", { name: "Close notes.md" })).toBeInTheDocument();
     expect(within(aside).queryByRole("button", { name: "Open a tab" })).toBeNull();
@@ -1178,6 +1279,25 @@ describe("WithFilePanel unified PanelTabBar", () => {
     expect(useUi.getState().panelTabOrder).not.toContain(SECOND);
 
     await user.click(within(aside).getByRole("button", { name: "Close side panel" }));
+    expect(useUi.getState().panelOpen).toBe(false);
+  });
+
+  it("renders .drawer-head with Back to thread and single Close side panel in phone sheet mode", async () => {
+    const user = userEvent.setup();
+    setViewportWidth(480);
+    useUi.setState({ panelOpen: true, panelTab: FILE, panelTabOrder: [...RIGHT_TAB_IDS, FILE] });
+    render(
+      <WithFilePanel>
+        <div>Home content</div>
+      </WithFilePanel>,
+    );
+
+    const aside = screen.getByRole("complementary", { name: "Files" });
+    expect(aside).toHaveAttribute("data-mode", "sheet");
+    expect(aside.querySelector(".drawer-head")).not.toBeNull();
+    expect(within(aside).getAllByRole("button", { name: "Close side panel" })).toHaveLength(1);
+
+    await user.click(within(aside).getByRole("button", { name: "Back to thread" }));
     expect(useUi.getState().panelOpen).toBe(false);
   });
 });

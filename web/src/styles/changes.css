@@ -229,7 +229,7 @@
   font-size: var(--text-nav);
 }
 .fh2 .nm {
-  flex: 1;
+  flex: 1 1 80px;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;

@@ -389,6 +389,22 @@ describe("a terminal's connection", () => {
     expect(terminal.options.theme).toMatchObject({ background: "#202020" });
   });
 
+  it("falls back to #ffffff and resolves opaque hex selectionBackground from --color-selected on open and first frame", async () => {
+    const { terminal } = await show();
+    expect(terminal.options.theme).toMatchObject({
+      background: "#ffffff",
+      selectionBackground: "#808080",
+    });
+
+    document.documentElement.style.setProperty("--color-raised", "#ffffff");
+    document.documentElement.style.setProperty("--color-selected", "rgba(0, 0, 0, 0.2)");
+    fireFrame();
+    expect(terminal.options.theme).toMatchObject({
+      background: "#ffffff",
+      selectionBackground: "#cccccc",
+    });
+  });
+
   it("focuses the terminal's input when it opens on request", async () => {
     await show({ autoFocus: true });
     expect(document.activeElement).toHaveClass("xterm-helper-textarea");
