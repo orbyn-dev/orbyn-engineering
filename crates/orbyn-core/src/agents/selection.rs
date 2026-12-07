@@ -16,6 +16,17 @@ pub const MODE: &str = "mode";
 /// The service tier that means no tier was asked for.
 pub const STANDARD_TIER: &str = "default";
 
+/// Sentinel model ids that mean "use the engine's own default model" rather than a named model.
+pub fn is_default_model_sentinel(id: &str) -> bool {
+    matches!(id.trim(), "default" | "Default" | "antigravity-default")
+}
+
+pub fn explicit_model(model: Option<&str>) -> Option<&str> {
+    model
+        .map(str::trim)
+        .filter(|id| !id.is_empty() && !is_default_model_sentinel(id))
+}
+
 pub fn of_thread(thread: &Thread) -> ModelSelection {
     ModelSelection {
         model: thread.model.clone(),
@@ -24,9 +35,14 @@ pub fn of_thread(thread: &Thread) -> ModelSelection {
     }
 }
 
-/// `changes` over `base`, by the rules of a thread update: an empty string goes
-/// back to the engine's default.
+/// `changes` over `base`, by the rules of a thread update: an empty string (or a sentinel
+/// default model id) goes back to the engine's default.
 pub fn merged(base: &ModelSelection, changes: &ModelSelection) -> ModelSelection {
+    let pick_model = |change: &Option<String>, current: &Option<String>| match change.as_deref() {
+        Some(value) if value.trim().is_empty() || is_default_model_sentinel(value) => None,
+        Some(value) => Some(value.trim().to_owned()),
+        None => explicit_model(current.as_deref()).map(str::to_owned),
+    };
     let pick = |change: &Option<String>, current: &Option<String>| match change.as_deref() {
         Some(value) if value.trim().is_empty() => None,
         Some(value) => Some(value.trim().to_owned()),
@@ -41,7 +57,7 @@ pub fn merged(base: &ModelSelection, changes: &ModelSelection) -> ModelSelection
         }
     }
     ModelSelection {
-        model: pick(&changes.model, &base.model),
+        model: pick_model(&changes.model, &base.model),
         effort: pick(&changes.effort, &base.effort),
         options,
     }
@@ -53,8 +69,8 @@ pub fn is_empty(selection: &ModelSelection) -> bool {
 
 /// The model a selection means: the one named, or the engine's default.
 fn chosen<'a>(catalog: &'a EngineModels, selection: &ModelSelection) -> Option<&'a ModelInfo> {
-    match &selection.model {
-        Some(id) => catalog.models.iter().find(|model| model.id == *id),
+    match explicit_model(selection.model.as_deref()) {
+        Some(id) => catalog.models.iter().find(|model| model.id == id),
         None => catalog.models.iter().find(|model| model.is_default),
     }
 }
@@ -97,7 +113,7 @@ pub fn check(catalog: &EngineModels, selection: &ModelSelection) -> Result<()> {
             .chain(&catalog.options)
             .find(|option| option.id == id)
     };
-    let unknown_model = selection.model.is_some() && model.is_none();
+    let unknown_model = explicit_model(selection.model.as_deref()).is_some() && model.is_none();
     if let Some(effort) = &selection.effort {
         match find(EFFORT) {
             Some(option) => check_value(option, name, effort)?,
@@ -128,10 +144,15 @@ pub fn check(catalog: &EngineModels, selection: &ModelSelection) -> Result<()> {
 /// back to the default has to be said.
 pub fn with_defaults(catalog: &EngineModels, selection: &ModelSelection) -> ModelSelection {
     let mut filled = selection.clone();
-    let Some(model) = chosen(catalog, selection) else {
+    if explicit_model(filled.model.as_deref()).is_none() {
+        filled.model = None;
+    }
+    let Some(model) = chosen(catalog, &filled) else {
         return filled;
     };
-    filled.model.get_or_insert_with(|| model.id.clone());
+    if filled.model.is_none() {
+        filled.model = Some(model.id.clone());
+    }
     let default_of = |id: &str| {
         let option = model.options.iter().find(|option| option.id == id)?;
         let value = option.values.iter().find(|value| value.default)?;
@@ -308,5 +329,38 @@ mod tests {
                 ("c".to_owned(), "3".to_owned())
             ]
         );
+    }
+
+    #[test]
+    fn sentinel_default_model_ids_are_treated_as_unset_in_merge_check_and_defaults() {
+        let catalog = catalog();
+        let empty_catalog = EngineModels {
+            models: Vec::new(),
+            ..catalog.clone()
+        };
+        let base = pick(Some("big"), Some("low"), &[]);
+        for sentinel in ["default", "Default", "antigravity-default"] {
+            assert!(is_default_model_sentinel(sentinel));
+            check(&catalog, &pick(Some(sentinel), None, &[])).unwrap();
+            check(
+                &catalog,
+                &pick(Some(sentinel), Some("low"), &[(MODE, "plan")]),
+            )
+            .unwrap();
+            let err = check(&catalog, &pick(Some(sentinel), Some("max"), &[])).unwrap_err();
+            assert_eq!(err.code(), "unsupported_option");
+
+            let reset = merged(&base, &pick(Some(sentinel), None, &[]));
+            assert_eq!(reset.model, None);
+            assert_eq!(reset.effort.as_deref(), Some("low"));
+
+            let filled = with_defaults(&catalog, &pick(Some(sentinel), None, &[]));
+            assert_eq!(filled.model.as_deref(), Some("big"));
+            assert_eq!(filled.effort.as_deref(), Some("high"));
+
+            let empty_filled = with_defaults(&empty_catalog, &pick(Some(sentinel), None, &[]));
+            assert_eq!(empty_filled.model, None);
+        }
+        assert!(!is_default_model_sentinel("gpt-5"));
     }
 }

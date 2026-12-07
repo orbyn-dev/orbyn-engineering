@@ -5,9 +5,13 @@
 //! checked, and a binary runs only if its archive matches the digest the entry gives.
 //! An `npx` or `uvx` agent installs nothing here: the tool fetches it on first run.
 
+use std::collections::HashMap;
+use std::io::{BufReader, Read, Seek, SeekFrom};
 use std::path::{Component, Path, PathBuf};
-use std::time::Duration;
+use std::sync::LazyLock;
+use std::time::{Duration, Instant};
 
+use flate2::read::GzDecoder;
 use futures_util::StreamExt;
 use orbyn_contracts::{
     AcpRegistryEntry, CustomEngine, EngineStatus, EngineTier, EngineUpdateProgress, InstallKind,
@@ -34,6 +38,69 @@ const EXTRACT_TIMEOUT: Duration = Duration::from_secs(120);
 const MAX_ENTRIES: usize = 200;
 const MAX_ARGS: usize = 64;
 const AGENTS_DIR: &str = "acp-agents";
+const REGISTRY_CACHE_TTL: Duration = Duration::from_secs(5 * 60);
+const REGISTRY_STALE_TTL: Duration = Duration::from_secs(60 * 60);
+const MAX_REGISTRY_CACHE_URLS: usize = 32;
+const MAX_ARCHIVE_ENTRIES: usize = 100_000;
+const MAX_ZIP_CENTRAL_DIR_BYTES: usize = 64 * 1024 * 1024;
+
+#[derive(Clone)]
+struct CachedRegistry {
+    agents: Vec<Agent>,
+    fetched_at: Instant,
+}
+
+#[derive(Default)]
+struct RegistryCache {
+    entries: std::sync::Mutex<HashMap<String, CachedRegistry>>,
+}
+
+impl RegistryCache {
+    fn get_fresh(&self, url: &str, now: Instant) -> Option<Vec<Agent>> {
+        let entries = self
+            .entries
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let entry = entries.get(url)?;
+        (now.saturating_duration_since(entry.fetched_at) < REGISTRY_CACHE_TTL)
+            .then(|| entry.agents.clone())
+    }
+
+    fn get_stale(&self, url: &str, now: Instant) -> Option<Vec<Agent>> {
+        let entries = self
+            .entries
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let entry = entries.get(url)?;
+        (now.saturating_duration_since(entry.fetched_at) <= REGISTRY_STALE_TTL)
+            .then(|| entry.agents.clone())
+    }
+
+    fn put(&self, url: &str, agents: Vec<Agent>, now: Instant) {
+        let mut entries = self
+            .entries
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !entries.contains_key(url)
+            && entries.len() >= MAX_REGISTRY_CACHE_URLS
+            && let Some(oldest) = entries
+                .iter()
+                .min_by_key(|(_, entry)| entry.fetched_at)
+                .map(|(key, _)| key.clone())
+        {
+            entries.remove(&oldest);
+        }
+        entries.insert(
+            url.to_owned(),
+            CachedRegistry {
+                agents,
+                fetched_at: now,
+            },
+        );
+    }
+}
+
+static REGISTRY_CACHE: LazyLock<RegistryCache> = LazyLock::new(RegistryCache::default);
 
 #[derive(Clone, Debug, Default, Deserialize)]
 struct Registry {
@@ -97,19 +164,40 @@ fn safe_package(package: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || b"@/._+-=<>~^[],".contains(&byte))
 }
 
-fn platform_key() -> Option<String> {
-    let os = match std::env::consts::OS {
+fn platform_candidates_for(os: &str, arch: &str, musl: bool) -> Vec<String> {
+    let os = match os {
         "macos" => "darwin",
         "linux" => "linux",
         "windows" => "windows",
-        _ => return None,
+        _ => return Vec::new(),
     };
-    let arch = match std::env::consts::ARCH {
+    let arch = match arch {
         "aarch64" => "aarch64",
         "x86_64" => "x86_64",
-        _ => return None,
+        _ => return Vec::new(),
     };
-    Some(format!("{os}-{arch}"))
+    let key = format!("{os}-{arch}");
+    if os == "linux" && musl {
+        vec![format!("{key}-musl"), key]
+    } else if os == "windows" && arch == "aarch64" {
+        vec![key, "windows-x86_64".to_owned()]
+    } else {
+        vec![key]
+    }
+}
+
+fn platform_candidates() -> Vec<String> {
+    platform_candidates_for(
+        std::env::consts::OS,
+        std::env::consts::ARCH,
+        cfg!(target_env = "musl"),
+    )
+}
+
+fn binary_target(agent: &Agent) -> Option<&BinaryTarget> {
+    platform_candidates()
+        .into_iter()
+        .find_map(|key| agent.distribution.binary.get(&key))
 }
 
 /// Only entries that parse and whose names are safe. One bad entry costs itself.
@@ -127,8 +215,7 @@ fn parse_agents(registry: Registry) -> Vec<Agent> {
 /// cannot be checked, so it does not count.
 fn installable(agent: &Agent) -> Vec<&'static str> {
     let mut found = Vec::new();
-    let binary = platform_key().and_then(|key| agent.distribution.binary.get(&key).cloned());
-    if binary.is_some_and(|target| target.sha256.is_some()) {
+    if binary_target(agent).is_some_and(|target| target.sha256.is_some()) {
         found.push("binary");
     }
     if agent.distribution.npx.is_some() && resolve("npx").is_some() {
@@ -166,9 +253,7 @@ fn launch_line(agent: &Agent, chosen: &str) -> String {
             .concat()
             .join(" ");
     }
-    let archive = platform_key()
-        .and_then(|key| agent.distribution.binary.get(&key))
-        .and_then(|target| reqwest::Url::parse(&target.archive).ok());
+    let archive = binary_target(agent).and_then(|target| reqwest::Url::parse(&target.archive).ok());
     match archive {
         Some(mut url) => {
             let _ = url.set_username("");
@@ -235,6 +320,191 @@ fn check_tree(root: &Path) -> Result<()> {
     Ok(())
 }
 
+fn unsafe_archive_error() -> CoreError {
+    CoreError::Unsupported("That agent's archive contains an unsafe path.".into())
+}
+
+fn validate_archive_entry_name(name: &str) -> Result<()> {
+    if name.is_empty() || name.contains('\0') || name.starts_with('/') || name.starts_with('\\') {
+        return Err(unsafe_archive_error());
+    }
+    let bytes = name.as_bytes();
+    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        return Err(unsafe_archive_error());
+    }
+    if name.split(['/', '\\']).any(|segment| segment == "..") {
+        return Err(unsafe_archive_error());
+    }
+    if Path::new(name).components().any(|component| {
+        matches!(
+            component,
+            Component::Prefix(_) | Component::RootDir | Component::ParentDir
+        )
+    }) {
+        return Err(unsafe_archive_error());
+    }
+    Ok(())
+}
+
+fn validate_tar_gz_entries(archive: &Path) -> Result<()> {
+    let file = std::fs::File::open(archive)?;
+    let decoder = GzDecoder::new(BufReader::new(file));
+    let mut tar = tar::Archive::new(decoder);
+    let entries = tar.entries().map_err(|_| {
+        CoreError::EngineUnavailable("That agent's archive could not be read.".into())
+    })?;
+    for (count, entry) in entries.enumerate() {
+        if count >= MAX_ARCHIVE_ENTRIES {
+            return Err(CoreError::Unsupported(
+                "That agent's archive has too many entries.".into(),
+            ));
+        }
+        let entry = entry.map_err(|_| {
+            CoreError::EngineUnavailable("That agent's archive could not be read.".into())
+        })?;
+        let path_bytes = entry.path_bytes();
+        let name = std::str::from_utf8(&path_bytes).map_err(|_| unsafe_archive_error())?;
+        validate_archive_entry_name(name)?;
+        if entry.header().entry_type().is_hard_link()
+            && let Some(link_bytes) = entry.link_name_bytes()
+        {
+            let link = std::str::from_utf8(&link_bytes).map_err(|_| unsafe_archive_error())?;
+            validate_archive_entry_name(link)?;
+        }
+    }
+    Ok(())
+}
+
+fn zip_entry_names(archive: &Path) -> Result<Vec<String>> {
+    let invalid = || CoreError::EngineUnavailable("That agent's archive could not be read.".into());
+    let mut file = std::fs::File::open(archive)?;
+    let file_len = file.metadata()?.len();
+    if file_len < 22 {
+        return Err(invalid());
+    }
+    let tail_len = usize::try_from(file_len.min(22 + 65_535)).unwrap_or(22 + 65_535);
+    file.seek(SeekFrom::Start(file_len - tail_len as u64))?;
+    let mut tail = vec![0u8; tail_len];
+    file.read_exact(&mut tail)?;
+
+    let eocd_pos = (0..=tail.len().saturating_sub(22))
+        .rev()
+        .find(|&pos| {
+            &tail[pos..pos + 4] == b"PK\x05\x06"
+                && usize::from(u16::from_le_bytes([tail[pos + 20], tail[pos + 21]]))
+                    == tail.len() - pos - 22
+        })
+        .ok_or_else(invalid)?;
+
+    let total_entries = u16::from_le_bytes([tail[eocd_pos + 10], tail[eocd_pos + 11]]);
+    let cd_size = u32::from_le_bytes([
+        tail[eocd_pos + 12],
+        tail[eocd_pos + 13],
+        tail[eocd_pos + 14],
+        tail[eocd_pos + 15],
+    ]);
+    let cd_offset = u32::from_le_bytes([
+        tail[eocd_pos + 16],
+        tail[eocd_pos + 17],
+        tail[eocd_pos + 18],
+        tail[eocd_pos + 19],
+    ]);
+    if total_entries == u16::MAX || cd_size == u32::MAX || cd_offset == u32::MAX {
+        return Err(CoreError::Unsupported(
+            "That agent's archive format is not supported.".into(),
+        ));
+    }
+    let cd_size_usize = usize::try_from(cd_size).map_err(|_| invalid())?;
+    if cd_size_usize > MAX_ZIP_CENTRAL_DIR_BYTES
+        || u64::from(cd_offset)
+            .checked_add(u64::from(cd_size))
+            .is_none_or(|end| end > file_len)
+    {
+        return Err(invalid());
+    }
+
+    file.seek(SeekFrom::Start(u64::from(cd_offset)))?;
+    let mut cd = vec![0u8; cd_size_usize];
+    file.read_exact(&mut cd)?;
+
+    let mut names = Vec::with_capacity(usize::from(total_entries));
+    let mut cursor = 0usize;
+    for _ in 0..total_entries {
+        if cursor + 46 > cd.len() || &cd[cursor..cursor + 4] != b"PK\x01\x02" {
+            return Err(invalid());
+        }
+        let name_len = usize::from(u16::from_le_bytes([cd[cursor + 28], cd[cursor + 29]]));
+        let extra_len = usize::from(u16::from_le_bytes([cd[cursor + 30], cd[cursor + 31]]));
+        let comment_len = usize::from(u16::from_le_bytes([cd[cursor + 32], cd[cursor + 33]]));
+        let name_start = cursor + 46;
+        let next = name_start
+            .checked_add(name_len)
+            .and_then(|v| v.checked_add(extra_len))
+            .and_then(|v| v.checked_add(comment_len))
+            .ok_or_else(invalid)?;
+        if next > cd.len() {
+            return Err(invalid());
+        }
+        let name = std::str::from_utf8(&cd[name_start..name_start + name_len])
+            .map_err(|_| unsafe_archive_error())?;
+        names.push(name.to_owned());
+        cursor = next;
+    }
+    Ok(names)
+}
+
+fn validate_zip_entries(archive: &Path) -> Result<()> {
+    for name in zip_entry_names(archive)? {
+        validate_archive_entry_name(&name)?;
+    }
+    Ok(())
+}
+
+async fn validate_archive(archive: &Path, lower_name: &str) -> Result<()> {
+    if lower_name.ends_with(".tar.gz") || lower_name.ends_with(".tgz") {
+        let archive = archive.to_path_buf();
+        return tokio::task::spawn_blocking(move || validate_tar_gz_entries(&archive))
+            .await
+            .map_err(|_| CoreError::Internal("Archive check failed.".into()))?;
+    }
+    if lower_name.ends_with(".zip") {
+        let archive = archive.to_path_buf();
+        return tokio::task::spawn_blocking(move || validate_zip_entries(&archive))
+            .await
+            .map_err(|_| CoreError::Internal("Archive check failed.".into()))?;
+    }
+    if lower_name.ends_with(".tar.bz2") || lower_name.ends_with(".tbz2") {
+        let mut command = Command::new("tar");
+        command.arg("-tf").arg(archive);
+        crate::host::child_env::for_tool(command.as_std_mut());
+        command.kill_on_drop(true);
+        let output = tokio::time::timeout(EXTRACT_TIMEOUT, command.output())
+            .await
+            .map_err(|_| {
+                CoreError::EngineUnavailable(
+                    "Inspecting that agent's archive took too long.".into(),
+                )
+            })??;
+        if !output.status.success() {
+            return Err(CoreError::EngineUnavailable(
+                "That agent's archive could not be read.".into(),
+            ));
+        }
+        for (count, line) in String::from_utf8_lossy(&output.stdout).lines().enumerate() {
+            if count >= MAX_ARCHIVE_ENTRIES {
+                return Err(CoreError::Unsupported(
+                    "That agent's archive has too many entries.".into(),
+                ));
+            }
+            let entry = line.trim_end_matches('\r');
+            if !entry.is_empty() {
+                validate_archive_entry_name(entry)?;
+            }
+        }
+    }
+    Ok(())
+}
+
 /// `tar` reads every form on macOS and Windows, and refuses `..` in names by default.
 /// GNU `tar` has no zip, so Linux uses `unzip` for those.
 async fn extract(archive: &Path, name: &str, into: &Path) -> Result<()> {
@@ -245,10 +515,12 @@ async fn extract(archive: &Path, name: &str, into: &Path) -> Result<()> {
             .iter()
             .any(|end| lower.ends_with(end));
     if !packed {
+        validate_archive_entry_name(name)?;
         let target = into.join(name);
         std::fs::rename(archive, target)?;
         return Ok(());
     }
+    validate_archive(archive, &lower).await?;
     let mut command = if zip && cfg!(target_os = "linux") {
         let mut unzip = Command::new("unzip");
         unzip.arg("-q").arg(archive).arg("-d").arg(into);
@@ -286,6 +558,82 @@ fn make_runnable(path: &Path) -> Result<()> {
     Ok(())
 }
 
+fn has_whole_word(haystack: &str, word: &str) -> bool {
+    haystack
+        .split(|c: char| !c.is_alphanumeric())
+        .any(|token| !token.is_empty() && token == word)
+}
+
+fn search_rank(agent: &Agent, query: &str) -> (u8, String, String) {
+    let q = query.trim().to_ascii_lowercase();
+    let id_lower = agent.id.to_ascii_lowercase();
+    if q.is_empty() {
+        return (0, id_lower, agent.id.clone());
+    }
+    let name_lower = agent.name.to_ascii_lowercase();
+    let tier = if id_lower == q || name_lower == q {
+        0
+    } else if id_lower.starts_with(&q) || name_lower.starts_with(&q) {
+        1
+    } else {
+        let combined = format!(
+            "{name_lower} {id_lower} {}",
+            agent.description.to_ascii_lowercase()
+        );
+        if q.split_whitespace()
+            .all(|word| has_whole_word(&combined, word))
+        {
+            2
+        } else {
+            3
+        }
+    };
+    (tier, id_lower, agent.id.clone())
+}
+
+fn rank_agents(mut agents: Vec<Agent>, query: &str) -> Vec<Agent> {
+    let trimmed = query.trim();
+    if !trimmed.is_empty() {
+        agents.retain(|agent| {
+            crate::tools::mcp_tools::matches_words(
+                &format!("{} {} {}", agent.name, agent.id, agent.description),
+                trimmed,
+            )
+        });
+    }
+    agents.sort_by_cached_key(|agent| search_rank(agent, trimmed));
+    agents.truncate(MAX_ENTRIES);
+    agents
+}
+
+async fn fetch_registry_agents(http: &reqwest::Client, url: &str) -> Result<Vec<Agent>> {
+    let unreachable =
+        || CoreError::EngineUnavailable("The ACP registry could not be reached.".into());
+    let response = http
+        .get(url)
+        .timeout(REGISTRY_TIMEOUT)
+        .send()
+        .await
+        .map_err(|_| unreachable())?;
+    if !response.status().is_success() {
+        return Err(unreachable());
+    }
+    let mut body = Vec::new();
+    let mut chunks = response.bytes_stream();
+    while let Some(chunk) = chunks.next().await {
+        body.extend_from_slice(&chunk.map_err(|_| unreachable())?);
+        if body.len() > MAX_REGISTRY_BYTES {
+            return Err(CoreError::EngineUnavailable(
+                "The ACP registry answered with too much.".into(),
+            ));
+        }
+    }
+    let registry = serde_json::from_slice(&body).map_err(|_| {
+        CoreError::EngineUnavailable("The ACP registry sent something unreadable.".into())
+    })?;
+    Ok(parse_agents(registry))
+}
+
 impl Core {
     async fn registry_agents(&self) -> Result<Vec<Agent>> {
         let url = &self.config.acp_registry_url;
@@ -294,49 +642,30 @@ impl Core {
                 "The ACP registry URL is not usable.".into(),
             ));
         }
-        let unreachable =
-            || CoreError::EngineUnavailable("The ACP registry could not be reached.".into());
-        let response = self
-            .http
-            .get(url)
-            .timeout(REGISTRY_TIMEOUT)
-            .send()
-            .await
-            .map_err(|_| unreachable())?;
-        if !response.status().is_success() {
-            return Err(unreachable());
+        let now = Instant::now();
+        if let Some(fresh) = REGISTRY_CACHE.get_fresh(url, now) {
+            return Ok(fresh);
         }
-        let mut body = Vec::new();
-        let mut chunks = response.bytes_stream();
-        while let Some(chunk) = chunks.next().await {
-            body.extend_from_slice(&chunk.map_err(|_| unreachable())?);
-            if body.len() > MAX_REGISTRY_BYTES {
-                return Err(CoreError::EngineUnavailable(
-                    "The ACP registry answered with too much.".into(),
-                ));
+        match fetch_registry_agents(&self.http, url).await {
+            Ok(agents) => {
+                REGISTRY_CACHE.put(url, agents.clone(), Instant::now());
+                Ok(agents)
+            }
+            Err(error) => {
+                if let Some(stale) = REGISTRY_CACHE.get_stale(url, Instant::now()) {
+                    return Ok(stale);
+                }
+                Err(error)
             }
         }
-        let registry = serde_json::from_slice(&body).map_err(|_| {
-            CoreError::EngineUnavailable("The ACP registry sent something unreadable.".into())
-        })?;
-        Ok(parse_agents(registry))
     }
 
     /// Agents matching every word of `query`, by name, id or description.
     pub async fn search_acp_registry(&self, query: &str) -> Result<Vec<AcpRegistryEntry>> {
         let engines = self.store.list_custom_engines()?;
-        Ok(self
-            .registry_agents()
-            .await?
+        let agents = rank_agents(self.registry_agents().await?, query);
+        Ok(agents
             .into_iter()
-            .filter(|agent| {
-                query.trim().is_empty()
-                    || crate::tools::mcp_tools::matches_words(
-                        &format!("{} {} {}", agent.name, agent.id, agent.description),
-                        query,
-                    )
-            })
-            .take(MAX_ENTRIES)
             .map(|agent| {
                 let engine = engine_id(&agent.id);
                 AcpRegistryEntry {
@@ -398,8 +727,7 @@ impl Core {
     /// Downloads, checks and unpacks into a staging folder, which becomes the install
     /// only once everything passed. Returns the command and its arguments.
     async fn install_binary(&self, agent: &Agent) -> Result<(String, Vec<String>)> {
-        let target = platform_key()
-            .and_then(|key| agent.distribution.binary.get(&key))
+        let target = binary_target(agent)
             .ok_or_else(|| CoreError::Unsupported("No build for this machine.".into()))?;
         let digest = target.sha256.as_deref().ok_or_else(|| {
             CoreError::Unsupported("That build gives no digest, so it cannot be checked.".into())
@@ -689,7 +1017,7 @@ mod tests {
 
     #[test]
     fn a_binary_without_a_digest_cannot_be_installed() {
-        let key = platform_key().unwrap();
+        let key = platform_candidates().into_iter().next().unwrap();
         let agent: Agent = serde_json::from_value(json!({
             "id": "a", "name": "A", "version": "1",
             "distribution": { "binary": { key: { "archive": "https://x/a.tgz", "cmd": "a" } } },
@@ -715,5 +1043,298 @@ mod tests {
         std::os::unix::fs::symlink("/etc/hosts", dir.path().join("agent")).unwrap();
         assert!(check_tree(dir.path()).is_err());
         assert!(command_path(dir.path(), "agent").is_err());
+    }
+
+    #[test]
+    fn platform_candidates_include_musl_and_windows_arm64_fallbacks() {
+        assert_eq!(
+            platform_candidates_for("linux", "x86_64", true),
+            vec!["linux-x86_64-musl", "linux-x86_64"]
+        );
+        assert_eq!(
+            platform_candidates_for("linux", "aarch64", true),
+            vec!["linux-aarch64-musl", "linux-aarch64"]
+        );
+        assert_eq!(
+            platform_candidates_for("linux", "x86_64", false),
+            vec!["linux-x86_64"]
+        );
+        assert_eq!(
+            platform_candidates_for("windows", "aarch64", false),
+            vec!["windows-aarch64", "windows-x86_64"]
+        );
+        assert_eq!(
+            platform_candidates_for("macos", "aarch64", false),
+            vec!["darwin-aarch64"]
+        );
+        assert!(platform_candidates_for("freebsd", "x86_64", false).is_empty());
+
+        if let Some(fallback) = platform_candidates().into_iter().last() {
+            let agent: Agent = serde_json::from_value(json!({
+                "id": "a", "name": "A", "version": "1",
+                "distribution": {
+                    "binary": {
+                        fallback: {
+                            "archive": "https://example.com/agent.tgz",
+                            "cmd": "agent",
+                            "sha256": "deadbeef"
+                        }
+                    }
+                },
+            }))
+            .unwrap();
+            assert!(installable(&agent).contains(&"binary"));
+            assert_eq!(
+                launch_line(&agent, "binary"),
+                "Download and verify https://example.com/agent.tgz"
+            );
+        }
+    }
+
+    #[test]
+    fn search_ranking_orders_exact_prefix_word_substring_then_id() {
+        let make = |id: &str, name: &str, description: &str| Agent {
+            id: id.into(),
+            name: name.into(),
+            version: "1.0.0".into(),
+            description: description.into(),
+            distribution: Distribution::default(),
+        };
+        let ranked = rank_agents(
+            vec![
+                make("supercodexing", "Supercodexing", "substring match"),
+                make("my-codex-b", "My Codex B", "word match b"),
+                make("my-codex-a", "My Codex A", "word match a"),
+                make("codex-cli", "Codex CLI", "prefix match"),
+                make("codex", "Codex", "exact match"),
+                make("unrelated", "Other", "no match"),
+            ],
+            "codex",
+        );
+        let ids: Vec<&str> = ranked.iter().map(|agent| agent.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            [
+                "codex",
+                "codex-cli",
+                "my-codex-a",
+                "my-codex-b",
+                "supercodexing"
+            ]
+        );
+    }
+
+    #[test]
+    fn registry_cache_respects_fresh_ttl_and_stale_window() {
+        let cache = RegistryCache::default();
+        let url = "https://example.test/registry.json";
+        let t0 = Instant::now();
+        let sample = vec![Agent {
+            id: "alpha".into(),
+            name: "Alpha".into(),
+            version: "1.0.0".into(),
+            description: String::new(),
+            distribution: Distribution::default(),
+        }];
+        cache.put(url, sample, t0);
+
+        let before_ttl = t0 + REGISTRY_CACHE_TTL - Duration::from_secs(1);
+        assert_eq!(cache.get_fresh(url, before_ttl).unwrap().len(), 1);
+
+        let after_ttl = t0 + REGISTRY_CACHE_TTL + Duration::from_secs(1);
+        assert!(cache.get_fresh(url, after_ttl).is_none());
+        assert_eq!(cache.get_stale(url, after_ttl).unwrap().len(), 1);
+
+        let after_stale = t0 + REGISTRY_STALE_TTL + Duration::from_secs(1);
+        assert!(cache.get_stale(url, after_stale).is_none());
+    }
+
+    #[tokio::test]
+    async fn registry_agents_cache_serves_fresh_hit_and_stale_fallback_on_error() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let hits = Arc::new(AtomicUsize::new(0));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server_hits = hits.clone();
+        let server = tokio::spawn(async move {
+            loop {
+                let Ok((mut socket, _)) = listener.accept().await else {
+                    break;
+                };
+                let mut buf = [0u8; 1024];
+                let _ = socket.read(&mut buf).await;
+                let n = server_hits.fetch_add(1, Ordering::SeqCst);
+                let body =
+                    r#"{"agents":[{"id":"cached-agent","name":"Cached","version":"1.0.0"}]}"#;
+                let reply = if n == 0 {
+                    format!(
+                        "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n{body}",
+                        body.len()
+                    )
+                } else {
+                    "HTTP/1.1 503 Service Unavailable\r\ncontent-length: 0\r\n\r\n".to_owned()
+                };
+                let _ = socket.write_all(reply.as_bytes()).await;
+            }
+        });
+
+        let dir = crate::testing::TempDir::new();
+        let mut config =
+            crate::app::CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
+        let url = format!("http://{addr}/registry.json");
+        config.acp_registry_url = url.clone();
+        let core = Core::open(config).unwrap();
+
+        let first = core.search_acp_registry("").await.unwrap();
+        assert_eq!(first.len(), 1);
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
+
+        // Fresh cache hit does not hit the server again.
+        let second = core.search_acp_registry("").await.unwrap();
+        assert_eq!(second.len(), 1);
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
+
+        // Expire fresh TTL (keeping within 1h stale window): server returns 503 -> stale fallback succeeds.
+        {
+            let mut entries = REGISTRY_CACHE
+                .entries
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some(entry) = entries.get_mut(&url)
+                && let Some(aged) =
+                    Instant::now().checked_sub(REGISTRY_CACHE_TTL + Duration::from_secs(5))
+            {
+                entry.fetched_at = aged;
+            } else {
+                // On systems with very low uptime, Instant::now() - 305s would underflow; skip the aged test part cleanly.
+                server.abort();
+                return;
+            }
+        }
+        let stale = core.search_acp_registry("").await.unwrap();
+        assert_eq!(stale.len(), 1);
+        assert_eq!(hits.load(Ordering::SeqCst), 2);
+        server.abort();
+    }
+
+    fn build_raw_tar_gz(entry_name: &str, payload: &[u8]) -> Vec<u8> {
+        let mut header = [0u8; 512];
+        let name_bytes = entry_name.as_bytes();
+        header[..name_bytes.len()].copy_from_slice(name_bytes);
+        header[100..108].copy_from_slice(b"0000644\0");
+        header[108..116].copy_from_slice(b"0000000\0");
+        header[116..124].copy_from_slice(b"0000000\0");
+        let size_octal = format!("{:011o}\0", payload.len());
+        header[124..136].copy_from_slice(size_octal.as_bytes());
+        header[136..148].copy_from_slice(b"00000000000\0");
+        header[148..156].copy_from_slice(b"        ");
+        header[156] = b'0';
+        header[257..263].copy_from_slice(b"ustar\0");
+        header[263..265].copy_from_slice(b"00");
+        let cksum: u32 = header.iter().map(|&b| u32::from(b)).sum();
+        let cksum_field = format!("{cksum:06o}\0 ");
+        header[148..156].copy_from_slice(cksum_field.as_bytes());
+
+        let mut tar_bytes = Vec::new();
+        tar_bytes.extend_from_slice(&header);
+        tar_bytes.extend_from_slice(payload);
+        let pad = (512 - (payload.len() % 512)) % 512;
+        tar_bytes.extend(std::iter::repeat_n(0u8, pad));
+        tar_bytes.extend(std::iter::repeat_n(0u8, 1024));
+
+        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        std::io::Write::write_all(&mut gz, &tar_bytes).unwrap();
+        gz.finish().unwrap()
+    }
+
+    fn build_raw_zip(entry_name: &str, payload: &[u8]) -> Vec<u8> {
+        let name = entry_name.as_bytes();
+        let name_len = u16::try_from(name.len()).unwrap();
+        let payload_len = u32::try_from(payload.len()).unwrap();
+        let mut out = Vec::new();
+        // Local file header
+        out.extend_from_slice(b"PK\x03\x04");
+        out.extend_from_slice(&20u16.to_le_bytes()); // version needed
+        out.extend_from_slice(&0u16.to_le_bytes()); // flags
+        out.extend_from_slice(&0u16.to_le_bytes()); // method: store
+        out.extend_from_slice(&0u16.to_le_bytes()); // mod time
+        out.extend_from_slice(&0u16.to_le_bytes()); // mod date
+        out.extend_from_slice(&0u32.to_le_bytes()); // crc32 (unused by entry scanner)
+        out.extend_from_slice(&payload_len.to_le_bytes()); // compressed
+        out.extend_from_slice(&payload_len.to_le_bytes()); // uncompressed
+        out.extend_from_slice(&name_len.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes()); // extra len
+        out.extend_from_slice(name);
+        out.extend_from_slice(payload);
+
+        let cd_offset = u32::try_from(out.len()).unwrap();
+        // Central directory header
+        out.extend_from_slice(b"PK\x01\x02");
+        out.extend_from_slice(&20u16.to_le_bytes()); // version made by
+        out.extend_from_slice(&20u16.to_le_bytes()); // version needed
+        out.extend_from_slice(&0u16.to_le_bytes()); // flags
+        out.extend_from_slice(&0u16.to_le_bytes()); // method
+        out.extend_from_slice(&0u16.to_le_bytes()); // mod time
+        out.extend_from_slice(&0u16.to_le_bytes()); // mod date
+        out.extend_from_slice(&0u32.to_le_bytes()); // crc32
+        out.extend_from_slice(&payload_len.to_le_bytes());
+        out.extend_from_slice(&payload_len.to_le_bytes());
+        out.extend_from_slice(&name_len.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes()); // extra len
+        out.extend_from_slice(&0u16.to_le_bytes()); // comment len
+        out.extend_from_slice(&0u16.to_le_bytes()); // disk number
+        out.extend_from_slice(&0u16.to_le_bytes()); // internal attrs
+        out.extend_from_slice(&0u32.to_le_bytes()); // external attrs
+        out.extend_from_slice(&0u32.to_le_bytes()); // local header offset
+        out.extend_from_slice(name);
+
+        let cd_size = u32::try_from(out.len()).unwrap() - cd_offset;
+        // EOCD
+        out.extend_from_slice(b"PK\x05\x06");
+        out.extend_from_slice(&0u16.to_le_bytes()); // disk
+        out.extend_from_slice(&0u16.to_le_bytes()); // cd disk
+        out.extend_from_slice(&1u16.to_le_bytes()); // entries on disk
+        out.extend_from_slice(&1u16.to_le_bytes()); // total entries
+        out.extend_from_slice(&cd_size.to_le_bytes());
+        out.extend_from_slice(&cd_offset.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes()); // comment len
+        out
+    }
+
+    #[tokio::test]
+    async fn pre_extract_guard_rejects_traversal_and_absolute_entries_before_staging() {
+        for bad in [
+            "../escape",
+            "sub/../../escape",
+            "/etc/passwd",
+            "C:\\evil.exe",
+        ] {
+            assert!(validate_archive_entry_name(bad).is_err(), "{bad}");
+
+            let dir = crate::testing::TempDir::new();
+            let staging = dir.path().join("staging");
+            std::fs::create_dir_all(&staging).unwrap();
+
+            let tgz = dir.path().join("bad.tar.gz");
+            std::fs::write(&tgz, build_raw_tar_gz(bad, b"x")).unwrap();
+            assert!(extract(&tgz, "bad.tar.gz", &staging).await.is_err());
+            assert_eq!(std::fs::read_dir(&staging).unwrap().count(), 0);
+
+            let zip = dir.path().join("bad.zip");
+            std::fs::write(&zip, build_raw_zip(bad, b"x")).unwrap();
+            assert!(extract(&zip, "bad.zip", &staging).await.is_err());
+            assert_eq!(std::fs::read_dir(&staging).unwrap().count(), 0);
+        }
+
+        let dir = crate::testing::TempDir::new();
+        let staging = dir.path().join("staging");
+        std::fs::create_dir_all(&staging).unwrap();
+        let good_tgz = dir.path().join("good.tar.gz");
+        std::fs::write(&good_tgz, build_raw_tar_gz("bin/agent", b"ok")).unwrap();
+        extract(&good_tgz, "good.tar.gz", &staging).await.unwrap();
+        assert!(staging.join("bin/agent").is_file());
     }
 }

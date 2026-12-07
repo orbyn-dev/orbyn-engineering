@@ -12,9 +12,11 @@ import {
 import {
   ACP_AGENTS,
   acpAgentHooks,
+  isFxToolCallCancelled,
   KIRO_ACP_ARGS,
   KIRO_COMPACT_METHOD,
   KIRO_CONFIG_IDS,
+  normalizeKiroToolCall,
 } from "../src/families/acpAgents.mjs";
 
 // Per-agent units. The elicitation shapes and the model/config cases come from T3 Code's
@@ -634,4 +636,371 @@ test("kiro: steer uses _session/steer and leaves the prompt running", async () =
   agent.respond(agent.state.promptId, { stopReason: "end_turn" });
   const done = await h.next((frame) => frame.type === "runDone");
   assert.equal(done.result.reason, "completed");
+});
+
+// ---------------------------------------------------------------------------------------------
+// Kiro MCP tool call normalization.
+// ---------------------------------------------------------------------------------------------
+
+test("kiro: normalizeKiroToolCall extracts <serverName>::<tool_id> and leaves ordinary calls untouched", () => {
+  assert.equal(acpAgentHooks("kiro").normalizeToolCall, normalizeKiroToolCall);
+  const mcpCall = {
+    toolCallId: "t1",
+    title: "Calling MCP tool",
+    _meta: { kiro: { serverName: "github" } },
+    rawInput: { tool_id: "get_issue", issue: 42 },
+  };
+  assert.deepEqual(normalizeKiroToolCall(mcpCall), { ...mcpCall, title: "github::get_issue" });
+
+  // Trims surrounding whitespace on serverName/tool_id and ignores missing/blank parts.
+  assert.equal(
+    normalizeKiroToolCall({
+      toolCallId: "t2",
+      title: "Original",
+      _meta: { kiro: { serverName: " docs " } },
+      rawInput: { tool_id: " search " },
+    }).title,
+    "docs::search",
+  );
+  const ordinary = { toolCallId: "t3", title: "Read File", rawInput: { path: "README.md" } };
+  assert.equal(normalizeKiroToolCall(ordinary), ordinary);
+  const blankId = { toolCallId: "t4", title: "Tool", _meta: { kiro: { serverName: "srv" } }, rawInput: { tool_id: "   " } };
+  assert.equal(normalizeKiroToolCall(blankId), blankId);
+  assert.equal(normalizeKiroToolCall(null), null);
+});
+
+test("kiro: permission frame uses normalized <serverName>::<tool_id> from tracked tool_call", async () => {
+  const agent = kiroAgent();
+  const h = boot({ spawn: agent.spawn });
+  await handshake(h);
+  await openKiro(h, agent);
+  h.send({ id: 3, type: "send", sessionId: "s", message: "use mcp" });
+  await h.next((frame) => frame.id === 3);
+
+  agent.notify("session/update", {
+    sessionId: "s1",
+    update: {
+      sessionUpdate: "tool_call",
+      toolCallId: "mcp-1",
+      title: "Run MCP",
+      kind: "other",
+      _meta: { kiro: { serverName: "linear" } },
+      rawInput: { tool_id: "list_issues" },
+    },
+  });
+  agent.send({
+    jsonrpc: "2.0",
+    id: 901,
+    method: "session/request_permission",
+    params: {
+      sessionId: "s1",
+      toolCall: { toolCallId: "mcp-1" },
+      options: [{ optionId: "allow-once", name: "Allow once", kind: "allow_once" }],
+    },
+  });
+  const ask = await h.next((frame) => frame.type === "permission" && frame.sendId === 3);
+  assert.equal(ask.tool, "linear::list_issues");
+  assert.equal(ask.input.toolCall.title, "linear::list_issues");
+  h.send({ id: 4, type: "respond", requestId: ask.requestId, decision: { behavior: "allow" } });
+  await h.next((frame) => frame.id === 4);
+  agent.respond(agent.state.promptId, { stopReason: "end_turn" });
+  await h.next((frame) => frame.type === "runDone" && frame.sendId === 3);
+});
+
+// ---------------------------------------------------------------------------------------------
+// FX, Antigravity, Grok hooks and protocol wiring.
+// ---------------------------------------------------------------------------------------------
+
+function scriptedAcp({ onInitialize, onSessionNew, onSetConfigOption, onSetMode } = {}) {
+  const state = { spawned: 0, closed: 0, written: [], spawnOptions: undefined };
+  let line;
+  let exit;
+  return {
+    state,
+    spawn: (options) => {
+      state.spawned++;
+      state.spawnOptions = options;
+      return {
+        write(text) {
+          const frame = JSON.parse(text);
+          state.written.push(frame);
+          const { id, method, params } = frame;
+          if (id === undefined) return;
+          const reply = (result) => line(JSON.stringify({ jsonrpc: "2.0", id, result }));
+          if (method === "initialize") {
+            reply(onInitialize?.(params) ?? { protocolVersion: 1, agentCapabilities: { loadSession: true }, authMethods: [] });
+          } else if (method === "session/new") {
+            reply(onSessionNew?.(params) ?? { sessionId: "s1" });
+          } else if (method === "session/set_config_option") {
+            reply(onSetConfigOption?.(params) ?? {});
+          } else if (method === "session/set_mode") {
+            reply(onSetMode?.(params) ?? {});
+          } else if (method === "session/close") {
+            reply({});
+          }
+        },
+        onLine(handler) {
+          line = handler;
+        },
+        onStderr() {},
+        onError() {},
+        exited: new Promise((resolve) => (exit = resolve)),
+        async close() {
+          state.closed++;
+          exit({ code: 0, signal: null });
+        },
+      };
+    },
+  };
+}
+
+test("fx: hooks export expected metadata and isFxToolCallCancelled checks cancellation shapes", () => {
+  const hooks = acpAgentHooks("fx");
+  assert.equal(hooks.isToolCallCancelled, isFxToolCallCancelled);
+  assert.deepEqual(hooks.sessionMeta, { fx: { profileMcpServers: true } });
+  assert.equal(hooks.defaultEffort, "medium");
+  assert.deepEqual(hooks.modeAliases, { auto: ["auto", "code"] });
+  assert.equal(hooks.defaultModelSentinel, "default");
+  assert.equal(hooks.backendSeparator, ":");
+
+  assert.equal(isFxToolCallCancelled({ sessionUpdate: "tool_call_update", toolCallId: "1", status: "cancelled" }), true);
+  assert.equal(isFxToolCallCancelled({ status: "cancelled" }), true);
+  assert.equal(
+    isFxToolCallCancelled({ sessionUpdate: "tool_call_update", toolCallId: "2", status: "failed", rawOutput: "Command interrupted by user" }),
+    true,
+  );
+  assert.equal(
+    isFxToolCallCancelled({ sessionUpdate: "tool_call_update", toolCallId: "3", status: "failed", error: { message: "Operation cancelled" } }),
+    true,
+  );
+  assert.equal(
+    isFxToolCallCancelled({ sessionUpdate: "tool_call_update", toolCallId: "4", status: "failed", error: { code: -32800 } }),
+    true,
+  );
+  assert.equal(
+    isFxToolCallCancelled({ sessionUpdate: "tool_call_update", toolCallId: "5", status: "failed", rawOutput: { error: "permission denied" } }),
+    false,
+  );
+  assert.equal(isFxToolCallCancelled({ sessionUpdate: "tool_call_update", toolCallId: "6", status: "completed" }), false);
+  assert.equal(isFxToolCallCancelled({ sessionUpdate: "agent_message_chunk", status: "cancelled" }), false);
+  assert.equal(isFxToolCallCancelled(null), false);
+});
+
+test("fx: merges sessionMeta, splits provider:model sequentially, resolves modeAliases, applies defaultEffort, and skips default sentinel", async () => {
+  let configOptions = [
+    {
+      id: "provider",
+      name: "Provider",
+      type: "select",
+      currentValue: "anthropic",
+      options: [
+        { value: "anthropic", name: "Anthropic" },
+        { value: "openai", name: "OpenAI" },
+      ],
+    },
+    {
+      id: "model",
+      name: "Model",
+      category: "model",
+      type: "select",
+      currentValue: "claude-sonnet-4",
+      options: [{ value: "claude-sonnet-4", name: "Claude Sonnet 4" }],
+    },
+    {
+      id: "effort",
+      name: "Effort",
+      category: "thought_level",
+      type: "select",
+      currentValue: "high",
+      options: [
+        { value: "low", name: "Low" },
+        { value: "medium", name: "Medium" },
+        { value: "high", name: "High" },
+      ],
+    },
+    {
+      id: "mode",
+      name: "Mode",
+      category: "mode",
+      type: "select",
+      currentValue: "ask",
+      options: [
+        { value: "ask", name: "Ask" },
+        { value: "code", name: "Code" },
+      ],
+    },
+  ];
+  const agent = scriptedAcp({
+    onSessionNew: () => ({ sessionId: "fx-1", configOptions }),
+    onSetConfigOption: (params) => {
+      if (params.configId === "provider" && params.value === "openai") {
+        configOptions = configOptions.map((opt) =>
+          opt.id === "provider"
+            ? { ...opt, currentValue: "openai" }
+            : opt.id === "model"
+              ? { ...opt, currentValue: "gpt-4.1", options: [{ value: "gpt-5", name: "GPT-5" }] }
+              : opt,
+        );
+      } else {
+        configOptions = configOptions.map((opt) => (opt.id === params.configId ? { ...opt, currentValue: params.value } : opt));
+      }
+      return { configOptions };
+    },
+  });
+  const h = boot({ spawn: agent.spawn });
+  await handshake(h);
+  h.send({
+    id: 2,
+    type: "open",
+    operation: "create",
+    sessionId: "s-fx",
+    cwd: WORKSPACE,
+    options: {
+      agent: { command: "fx", args: [], env: {}, id: "fx" },
+      _meta: { existing: "keep", fx: { customFlag: true } },
+      model: "openai:gpt-5",
+      mode: "auto",
+    },
+  });
+  const opened = await h.next((frame) => frame.id === 2);
+  assert.equal(opened.ok, true, JSON.stringify(opened));
+
+  const sessionNew = agent.state.written.find((frame) => frame.method === "session/new");
+  assert.deepEqual(sessionNew.params._meta, {
+    existing: "keep",
+    fx: { customFlag: true, profileMcpServers: true },
+  });
+
+  const configWrites = agent.state.written
+    .filter((frame) => frame.method === "session/set_config_option")
+    .map((frame) => [frame.params.configId, frame.params.value]);
+  assert.deepEqual(configWrites, [
+    ["provider", "openai"],
+    ["model", "gpt-5"],
+    ["effort", "medium"],
+    ["mode", "code"],
+  ]);
+
+  // "default" sentinel model skips model config writes.
+  const sentinelAgent = scriptedAcp({
+    onSessionNew: () => ({
+      sessionId: "fx-2",
+      configOptions: [
+        { id: "model", category: "model", type: "select", currentValue: "gpt-5", options: [{ value: "gpt-5", name: "GPT-5" }] },
+      ],
+    }),
+  });
+  const h2 = boot({ spawn: sentinelAgent.spawn });
+  await handshake(h2);
+  h2.send({
+    id: 2,
+    type: "open",
+    operation: "create",
+    sessionId: "s-fx-default",
+    cwd: WORKSPACE,
+    options: { agent: { command: "fx", args: [], env: {}, id: "fx" }, model: "default" },
+  });
+  assert.equal((await h2.next((frame) => frame.id === 2)).ok, true);
+  assert.deepEqual(
+    sentinelAgent.state.written.filter((frame) => frame.method === "session/set_config_option"),
+    [],
+  );
+});
+
+test("antigravity: agy launches with ['acp'], strips ambient env unless explicit, skips sentinel model, and maps modes", async () => {
+  const hooks = acpAgentHooks("antigravity");
+  assert.deepEqual(hooks.launchArgsFor("agy"), ["acp"]);
+  assert.deepEqual(hooks.launchArgsFor("/usr/local/bin/agy"), ["acp"]);
+  assert.deepEqual(hooks.launchArgsFor("C:\\Tools\\AGY.EXE"), ["acp"]);
+  assert.deepEqual(hooks.launchArgsFor("agy.cmd"), ["acp"]);
+  assert.deepEqual(hooks.launchArgsFor("antigravity"), []);
+  assert.deepEqual(hooks.launchArgsFor(""), []);
+  assert.deepEqual(acpAgentArgs({ command: "/opt/agy", args: [], id: "antigravity" }), ["acp"]);
+  assert.deepEqual(acpAgentArgs({ command: "/opt/agy", args: ["--flag"], id: "antigravity" }), ["--flag"]);
+  assert.deepEqual(acpAgentArgs({ command: "antigravity", args: [], id: "antigravity" }), []);
+
+  const agent = scriptedAcp({
+    onSessionNew: () => ({
+      sessionId: "agy-1",
+      configOptions: [
+        { id: "model", category: "model", type: "select", currentValue: "gemini-pro", options: [{ value: "gemini-pro", name: "Gemini Pro" }] },
+        {
+          id: "mode",
+          category: "mode",
+          type: "select",
+          currentValue: "default",
+          options: [
+            { value: "default", name: "Default" },
+            { value: "auto_edit", name: "Auto Edit" },
+            { value: "yolo", name: "YOLO" },
+          ],
+        },
+      ],
+    }),
+  });
+  const h = boot({ spawn: agent.spawn });
+  await handshake(h);
+  h.send({
+    id: 2,
+    type: "open",
+    operation: "create",
+    sessionId: "s-agy",
+    cwd: WORKSPACE,
+    confinement: {
+      env: {
+        PATH: "/usr/bin",
+        GOOGLE_API_KEY: "ambient-google",
+        GEMINI_API_KEY: "ambient-gemini",
+        GOOGLE_APPLICATION_CREDENTIALS: "/ambient/creds.json",
+        KEEP_ME: "yes",
+      },
+    },
+    options: {
+      agent: {
+        command: "/usr/local/bin/agy",
+        args: [],
+        env: { GEMINI_API_KEY: "explicit-gemini" },
+        id: "antigravity",
+      },
+      model: "antigravity-default",
+      mode: "auto_edits",
+    },
+  });
+  const opened = await h.next((frame) => frame.id === 2);
+  assert.equal(opened.ok, true, JSON.stringify(opened));
+  assert.deepEqual(agent.state.spawnOptions.args, ["acp"]);
+  assert.deepEqual(agent.state.spawnOptions.env, {
+    PATH: "/usr/bin",
+    KEEP_ME: "yes",
+    GEMINI_API_KEY: "explicit-gemini",
+  });
+  assert.deepEqual(
+    agent.state.written.filter((frame) => frame.method === "session/set_config_option").map((frame) => [frame.params.configId, frame.params.value]),
+    [["mode", "auto_edit"]],
+  );
+});
+
+test("grok: defaultModelSentinel skips writing 'default' model", async () => {
+  assert.equal(acpAgentHooks("grok").defaultModelSentinel, "default");
+  const agent = scriptedAcp({
+    onSessionNew: () => ({
+      sessionId: "grok-1",
+      models: { currentModelId: "grok-3", availableModels: [{ modelId: "grok-3", name: "Grok 3" }] },
+    }),
+  });
+  const h = boot({ spawn: agent.spawn });
+  await handshake(h);
+  h.send({
+    id: 2,
+    type: "open",
+    operation: "create",
+    sessionId: "s-grok",
+    cwd: WORKSPACE,
+    options: { agent: { command: "grok", args: [], env: {}, id: "grok" }, model: "default" },
+  });
+  assert.equal((await h.next((frame) => frame.id === 2)).ok, true);
+  assert.deepEqual(
+    agent.state.written.filter((frame) => frame.method === "session/set_model" || frame.method === "session/set_config_option"),
+    [],
+  );
 });

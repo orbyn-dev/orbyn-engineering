@@ -221,7 +221,7 @@ pub fn list(statuses: &[EngineStatus], apps: &[&str], refused: &[Refused]) -> Pr
                 group: ProviderGroup::NotFound,
                 labels: vec![ProviderLabel::NotFound],
                 note: Some(format!(
-                    "Found a program named {} at {}, but it is not xAI’s Grok CLI. Orbyn does not use it. Get xAI’s own Grok Build from xAI’s official page.",
+                    "Found a program named {} at {}, but it is not xAI’s Grok CLI. Orbyn does not use it. Get xAI’s own Grok CLI from xAI’s official page.",
                     known.programs[0], one.path
                 )),
                 registered: false,

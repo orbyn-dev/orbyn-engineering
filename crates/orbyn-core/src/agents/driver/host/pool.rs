@@ -156,6 +156,10 @@ impl Pool {
         })
     }
 
+    pub fn program(&self) -> &std::path::Path {
+        &self.spec.program
+    }
+
     pub fn timings(&self) -> &Timings {
         &self.timings
     }

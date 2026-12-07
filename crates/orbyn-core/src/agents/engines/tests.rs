@@ -34,6 +34,7 @@ fn update_all_takes_only_an_owned_newer_engine_that_is_not_an_instance() {
 use super::*;
 use crate::store::{Admission, NewProject, NewThread};
 use crate::testing::TempDir;
+use orbyn_contracts::VersionSupport;
 
 fn manager(dir: &TempDir) -> EngineManager {
     EngineManager::new(
@@ -62,7 +63,7 @@ async fn opencode_status_reads_its_version_without_claiming_unsigned_support() {
         .unwrap();
         std::fs::write(
             dir.path().join("node_modules/fake/cli.js"),
-            "if (process.argv[2] !== '--version') process.exit(1); console.log('1.2.3')",
+            "if (process.argv[2] !== '--version') process.exit(1); console.log('1.15.0')",
         )
         .unwrap();
     }
@@ -71,7 +72,7 @@ async fn opencode_status_reads_its_version_without_claiming_unsigned_support() {
         use std::os::unix::fs::PermissionsExt;
         std::fs::write(
             &script,
-            "#!/bin/sh\n[ \"$1\" = --version ] || exit 1\necho 1.2.3\n",
+            "#!/bin/sh\n[ \"$1\" = --version ] || exit 1\necho 1.15.0\n",
         )
         .unwrap();
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -90,7 +91,7 @@ async fn opencode_status_reads_its_version_without_claiming_unsigned_support() {
         )
         .unwrap();
     let status = engines.status_of(driver.as_ref(), true).await;
-    assert_eq!(status.version.as_deref(), Some("1.2.3"));
+    assert_eq!(status.version.as_deref(), Some("1.15.0"));
     assert_eq!(status.support, VersionSupport::Unknown);
     assert!(status.compatibility.is_none());
     // The test-only manifest stands in for a future owner-signed OpenCode entry.
@@ -116,7 +117,7 @@ async fn opencode_status_reads_its_version_without_claiming_unsigned_support() {
         .unwrap();
     let named = engines.status("my-open").await.unwrap();
     assert_eq!(named.instance_of.as_deref(), Some("opencode"));
-    assert_eq!(named.version.as_deref(), Some("1.2.3"));
+    assert_eq!(named.version.as_deref(), Some("1.15.0"));
     assert_eq!(named.support, VersionSupport::BelowMinimum);
     let other = engines
         .custom_driver_for(
@@ -1507,4 +1508,231 @@ async fn saving_pi_instances_refuses_invalid_launch_arguments_and_accepts_valid_
         core.engines.driver("pi"),
         Err(CoreError::Invalid(_))
     ));
+}
+
+#[cfg(unix)]
+fn write_probe_script(dir: &std::path::Path, name: &str, body: &str) -> String {
+    use std::os::unix::fs::PermissionsExt;
+    let path = dir.join(name);
+    std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    path.to_string_lossy().into_owned()
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn probe_status_reads_kiro_fx_antigravity_and_skips_engine_host() {
+    use orbyn_contracts::PermissionMode;
+
+    let dir = TempDir::new();
+    let mut engines = manager(&dir);
+
+    let kiro_script = write_probe_script(
+        dir.path(),
+        "fake-kiro",
+        concat!(
+            "if [ \"$1\" = --version ]; then echo v2.27.0; exit 0; fi\n",
+            "if [ \"$1\" = whoami ] && [ \"$2\" = --format ] && [ \"$3\" = json ]; then\n",
+            "  printf '{\"account\":\"alice@example.com\"}'\n",
+            "  exit 0\n",
+            "fi\n",
+            "exit 1\n",
+        ),
+    );
+    let kiro = engines
+        .custom_driver_for(
+            CustomEngine {
+                id: "kiro".into(),
+                name: "Kiro".into(),
+                tier: EngineTier::Acp,
+                target: kiro_script,
+                args: vec!["acp".into()],
+            },
+            "kiro",
+        )
+        .unwrap();
+    let kiro_status = engines.status_of(kiro.as_ref(), false).await;
+    assert_eq!(kiro_status.version.as_deref(), Some("2.27.0"));
+    assert_eq!(kiro_status.auth, AuthState::LoggedIn);
+    assert_eq!(kiro_status.account.as_deref(), Some("alice@example.com"));
+    assert_eq!(kiro_status.support, VersionSupport::Unknown);
+
+    let fx_script = write_probe_script(
+        dir.path(),
+        "fake-fx",
+        concat!(
+            "if [ \"$1\" = --version ]; then echo 0.0.12; exit 0; fi\n",
+            "if [ \"$1\" = status ] && [ \"$2\" = --json ]; then\n",
+            "  printf '{\"auth\":\"missing\",\"modes\":[\"ask\",\"auto\"]}'\n",
+            "  exit 0\n",
+            "fi\n",
+            "exit 1\n",
+        ),
+    );
+    let fx = engines
+        .custom_driver_for(
+            CustomEngine {
+                id: "fx".into(),
+                name: "fx".into(),
+                tier: EngineTier::Acp,
+                target: fx_script,
+                args: vec!["acp".into()],
+            },
+            "fx",
+        )
+        .unwrap();
+    let fx_status = engines.status_of(fx.as_ref(), false).await;
+    assert_eq!(fx_status.version.as_deref(), Some("0.0.12"));
+    assert_eq!(fx_status.auth, AuthState::LoggedOut);
+    assert_eq!(fx_status.support, VersionSupport::BelowMinimum);
+    assert!(fx_status.compatibility.is_none());
+    assert!(
+        !fx_status
+            .capabilities
+            .permission_modes
+            .contains(&PermissionMode::FullAccess),
+        "FullAccess must be filtered out when fx status --json omits full-access"
+    );
+    assert!(
+        fx_status
+            .capabilities
+            .permission_modes
+            .contains(&PermissionMode::Supervised)
+    );
+
+    let agy_script = write_probe_script(
+        dir.path(),
+        "fake-agy",
+        "if [ \"$1\" = --version ]; then echo agy_acp_server_1.5.0; exit 0; fi\nexit 1\n",
+    );
+    let agy = engines
+        .custom_driver_for(
+            CustomEngine {
+                id: "antigravity".into(),
+                name: "Antigravity".into(),
+                tier: EngineTier::Acp,
+                target: agy_script,
+                args: Vec::new(),
+            },
+            "antigravity",
+        )
+        .unwrap();
+    let agy_status = engines.status_of(agy.as_ref(), false).await;
+    assert_eq!(agy_status.version.as_deref(), Some("1.5.0"));
+    assert_eq!(agy_status.support, VersionSupport::BelowMinimum);
+    assert!(agy_status.compatibility.is_none());
+
+    // Signed manifest compatibility works for any family, not only Native/opencode.
+    engines.manifest = serde_json::from_value(
+        serde_json::json!({"engines": {"antigravity": {"minimum": "1.5.1", "tested": ["1.5.1"]}}}),
+    )
+    .unwrap();
+    let agy_signed = engines.status_of(agy.as_ref(), false).await;
+    assert_eq!(agy_signed.support, VersionSupport::BelowMinimum);
+    assert!(agy_signed.compatibility.is_some());
+
+    // Never execute `orbyn-engine-host --version`.
+    let marker = dir.path().join("host-executed");
+    let host_script = write_probe_script(
+        dir.path(),
+        "orbyn-engine-host",
+        &format!("touch '{}'\necho 9.9.9\n", marker.display()),
+    );
+    let hosted_pi = engines
+        .custom_driver_for(
+            CustomEngine {
+                id: "pi".into(),
+                name: "Pi".into(),
+                tier: EngineTier::Acp,
+                target: host_script,
+                args: Vec::new(),
+            },
+            "pi",
+        )
+        .unwrap();
+    let pi_host_status = engines.status_of(hosted_pi.as_ref(), false).await;
+    assert_eq!(pi_host_status.version, None);
+    assert!(
+        !marker.exists(),
+        "probe_status must not execute orbyn-engine-host"
+    );
+
+    // Cursor CLI discovery never executes `--version` (ACP/host probes path and auth state only).
+    let cursor_marker = dir.path().join("cursor-executed");
+    let cursor_script = write_probe_script(
+        dir.path(),
+        "cursor-agent",
+        &format!("touch '{}'\necho 0.166.0\n", cursor_marker.display()),
+    );
+    let cursor = engines
+        .custom_driver_for(
+            CustomEngine {
+                id: "cursor".into(),
+                name: "Cursor".into(),
+                tier: EngineTier::Acp,
+                target: cursor_script,
+                args: Vec::new(),
+            },
+            "cursor",
+        )
+        .unwrap();
+    let cursor_status = engines.status_of(cursor.as_ref(), false).await;
+    assert_eq!(cursor_status.version, None);
+    assert!(
+        !cursor_marker.exists(),
+        "probe_status must not run --version on cursor binaries"
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn antigravity_instance_program_override_recomputes_launch_args() {
+    let dir = TempDir::new();
+    let engines = manager(&dir);
+
+    let server_args_file = dir.path().join("server-args.txt");
+    let server_script = write_probe_script(
+        dir.path(),
+        "agy_acp_server",
+        &format!(
+            "printf '%s\\n' \"$*\" > '{}'\nexit 1",
+            server_args_file.display()
+        ),
+    );
+    let server_instance = ProviderInstance {
+        id: "agy-server".into(),
+        driver: "antigravity".into(),
+        name: None,
+        accent: None,
+        enabled: true,
+        program: Some(server_script),
+        args: Vec::new(),
+        auto_compact_window: None,
+    };
+    let server_driver = engines.instance_driver(&server_instance).unwrap();
+    let _ = server_driver.models().await;
+    assert_eq!(std::fs::read_to_string(&server_args_file).unwrap(), "\n");
+
+    let cli_args_file = dir.path().join("cli-args.txt");
+    let cli_script = write_probe_script(
+        dir.path(),
+        "agy",
+        &format!(
+            "printf '%s\\n' \"$*\" > '{}'\nexit 1",
+            cli_args_file.display()
+        ),
+    );
+    let cli_instance = ProviderInstance {
+        id: "agy-cli".into(),
+        driver: "antigravity".into(),
+        name: None,
+        accent: None,
+        enabled: true,
+        program: Some(cli_script),
+        args: Vec::new(),
+        auto_compact_window: None,
+    };
+    let cli_driver = engines.instance_driver(&cli_instance).unwrap();
+    let _ = cli_driver.models().await;
+    assert_eq!(std::fs::read_to_string(&cli_args_file).unwrap(), "acp\n");
 }

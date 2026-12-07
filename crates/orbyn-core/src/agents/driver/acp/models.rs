@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use super::events::field;
 use super::{CALL_TIMEOUT, CONFIG_PREFIX, MAX_PROBED_MODELS};
 use crate::agents::driver::rpc::RpcClient;
-use crate::agents::selection::MODE;
+use crate::agents::selection::{EFFORT, MODE};
 use crate::error::{CoreError, Result};
 
 /// A value the session no longer lists fails the turn. Running under something else
@@ -239,10 +239,18 @@ pub(super) async fn probe_model_options(
         let Ok(reply) = select_model(rpc, id, &state, &model.id).await else {
             continue;
         };
-        model.options = parse_session_options(&reply)
-            .into_iter()
-            .filter(|option| !baseline.contains(option))
+        let mut options: Vec<ModelOption> = model
+            .options
+            .iter()
+            .filter(|option| option.id == EFFORT)
+            .cloned()
             .collect();
+        options.extend(
+            parse_session_options(&reply)
+                .into_iter()
+                .filter(|option| !baseline.contains(option)),
+        );
+        model.options = options;
         state = reply;
     }
 }
@@ -269,9 +277,61 @@ pub(super) async fn delete_probe_session(rpc: &RpcClient, init: &Value, id: &str
     }
 }
 
+/// Reads per-model reasoning effort levels from `_meta.reasoningEfforts` unless
+/// `_meta.supportsReasoningEffort` is `false`.
+fn parse_meta_efforts(meta: Option<&Value>) -> Vec<ModelOption> {
+    let Some(meta) = meta.filter(|value| value.is_object()) else {
+        return Vec::new();
+    };
+    if meta.get("supportsReasoningEffort").and_then(Value::as_bool) == Some(false) {
+        return Vec::new();
+    }
+    let Some(levels) = meta.get("reasoningEfforts").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let default_effort = meta
+        .get("reasoningEffort")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    let values: Vec<ModelOptionValue> = levels
+        .iter()
+        .filter_map(|level| {
+            let level = level.as_object()?;
+            let value = level
+                .get("value")
+                .and_then(Value::as_str)
+                .filter(|value| !value.is_empty())?;
+            let label = level
+                .get("label")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|label| !label.is_empty())
+                .unwrap_or(value);
+            Some(ModelOptionValue {
+                id: value.to_owned(),
+                label: label.to_owned(),
+                default: default_effort == Some(value),
+                description: None,
+            })
+        })
+        .collect();
+    if values.is_empty() {
+        return Vec::new();
+    }
+    vec![ModelOption {
+        id: EFFORT.to_owned(),
+        label: "Effort".to_owned(),
+        values,
+    }]
+}
+
 /// Reads the models a session reply lists, marking the agent's current one. An
 /// agent can list them as a config option instead of a `models` block.
 pub(super) fn parse_models(session: &Value) -> Vec<ModelInfo> {
+    let available_models = session
+        .pointer("/models/availableModels")
+        .and_then(Value::as_array);
     if let Some(config) = model_config(session) {
         let current = config.get("currentValue").and_then(Value::as_str);
         return config_values(config)
@@ -279,13 +339,21 @@ pub(super) fn parse_models(session: &Value) -> Vec<ModelInfo> {
             .filter_map(|entry| {
                 let id = entry.get("value")?.as_str()?;
                 let picked = choice(entry, "name", id, current == Some(id));
+                let meta = entry.get("_meta").or_else(|| {
+                    available_models.and_then(|models| {
+                        models
+                            .iter()
+                            .find(|model| model.get("modelId").and_then(Value::as_str) == Some(id))
+                            .and_then(|model| model.get("_meta"))
+                    })
+                });
                 Some(ModelInfo {
                     id: picked.id,
                     label: picked.label,
                     description: picked.description,
                     is_default: picked.default,
                     custom: false,
-                    options: Vec::new(),
+                    options: parse_meta_efforts(meta),
                     input_modalities: Vec::new(),
                     upgrade: None,
                 })
@@ -295,9 +363,7 @@ pub(super) fn parse_models(session: &Value) -> Vec<ModelInfo> {
     let current = session
         .pointer("/models/currentModelId")
         .and_then(Value::as_str);
-    session
-        .pointer("/models/availableModels")
-        .and_then(Value::as_array)
+    available_models
         .into_iter()
         .flatten()
         .filter_map(|model| {
@@ -314,11 +380,97 @@ pub(super) fn parse_models(session: &Value) -> Vec<ModelInfo> {
                     .map(str::to_owned),
                 is_default: current == Some(id.as_str()),
                 custom: false,
-                options: Vec::new(),
+                options: parse_meta_efforts(model.get("_meta")),
                 input_modalities: Vec::new(),
                 upgrade: None,
                 id,
             })
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_meta_reasoning_efforts_and_supports_reasoning_effort_false() {
+        let session = json!({
+            "configOptions": [{
+                "id": "model",
+                "name": "Model",
+                "category": "model",
+                "type": "select",
+                "currentValue": "m1",
+                "options": [
+                    { "value": "m1", "name": "M1" },
+                    { "value": "m2", "name": "M2" },
+                    { "value": "m3", "name": "M3", "_meta": {
+                        "reasoningEfforts": [
+                            { "value": "minimal", "label": "Minimal" },
+                            { "value": "high", "label": "" },
+                            { "value": "", "label": "Ignored" }
+                        ],
+                        "reasoningEffort": "minimal"
+                    }}
+                ]
+            }],
+            "models": {
+                "availableModels": [
+                    { "modelId": "m1", "name": "M1", "_meta": {
+                        "reasoningEfforts": [
+                            { "value": "low", "label": "Low" },
+                            { "value": "medium", "label": "Medium" }
+                        ],
+                        "reasoningEffort": "medium"
+                    }},
+                    { "modelId": "m2", "name": "M2", "_meta": {
+                        "supportsReasoningEffort": false,
+                        "reasoningEfforts": [{ "value": "high", "label": "High" }]
+                    }}
+                ]
+            }
+        });
+
+        let models = parse_models(&session);
+        assert_eq!(models.len(), 3);
+        assert_eq!(models[0].options.len(), 1);
+        assert_eq!(models[0].options[0].id, EFFORT);
+        assert_eq!(models[0].options[0].values.len(), 2);
+        assert_eq!(models[0].options[0].values[0].id, "low");
+        assert!(!models[0].options[0].values[0].default);
+        assert_eq!(models[0].options[0].values[1].id, "medium");
+        assert!(models[0].options[0].values[1].default);
+
+        // `supportsReasoningEffort: false` suppresses effort options even if `reasoningEfforts` is present.
+        assert!(models[1].options.is_empty());
+
+        // `_meta` directly on the config option entry works too, and empty `label` falls back to `value`.
+        assert_eq!(models[2].options.len(), 1);
+        assert_eq!(models[2].options[0].values.len(), 2);
+        assert_eq!(models[2].options[0].values[0].id, "minimal");
+        assert!(models[2].options[0].values[0].default);
+        assert_eq!(models[2].options[0].values[1].id, "high");
+        assert_eq!(models[2].options[0].values[1].label, "high");
+
+        // Also test the `models.availableModels`-only shape.
+        let model_state_only = json!({
+            "models": {
+                "currentModelId": "a",
+                "availableModels": [
+                    { "modelId": "a", "name": "A", "_meta": {
+                        "reasoningEfforts": [{ "value": "low", "label": "Low" }],
+                        "reasoningEffort": "low"
+                    }},
+                    { "modelId": "b", "name": "B", "_meta": { "supportsReasoningEffort": false } }
+                ]
+            }
+        });
+        let models = parse_models(&model_state_only);
+        assert_eq!(models.len(), 2);
+        assert_eq!(models[0].options[0].id, EFFORT);
+        assert_eq!(models[0].options[0].values[0].id, "low");
+        assert!(models[0].options[0].values[0].default);
+        assert!(models[1].options.is_empty());
+    }
 }

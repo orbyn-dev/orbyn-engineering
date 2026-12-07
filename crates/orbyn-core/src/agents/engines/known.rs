@@ -28,7 +28,7 @@ pub const KNOWN_ENGINES: &[KnownEngine] = &[
     KnownEngine {
         id: "antigravity",
         name: "Antigravity",
-        programs: &["agy_acp_server", "agy_acp_server.par"],
+        programs: &["agy", "agy_acp_server", "agy_acp_server.par"],
         args: &[],
         env: &[],
         asks: true,
@@ -123,7 +123,7 @@ pub const KNOWN_ENGINES: &[KnownEngine] = &[
     },
     KnownEngine {
         id: "grok",
-        name: "Grok Build",
+        name: "Grok",
         programs: &["grok"],
         // Global flags go before `agent`. Stating the mode outranks a saved `yolo`.
         args: &[
@@ -171,7 +171,7 @@ pub const KNOWN_ENGINES: &[KnownEngine] = &[
         programs: &["kiro-cli"],
         args: &["acp", "--agent-engine=v3", "--auth-method=cli"],
         env: &[],
-        // Kiro starts a session in autopilot, which acts without asking, until a client turns it off; both Orbyn paths write its supervised value now (the ACP driver at session setup and on a later advert, the host family likewise), so this stays labelled only because Kiro asks nothing through ACP. The arguments are T3 Code's (packages/provider-kiro, commit 9168ca73d). `--auth-method=cli` keeps tokens inside Kiro; V3 is the engine T3 Code speaks.
+        // Kiro starts a session in autopilot, which acts without asking, until a client turns it off; both Orbyn paths write its supervised value now (the ACP driver at session setup and on a later advert, the host family likewise). Although T3's recorded Kiro transcripts emit `session/request_permission` when `autopilot` is `off`, Kiro has not yet been verified on a real Orbyn install and Orbyn's safety/crew tests (`never_asks_tests.rs`, `unmanaged.rs`) require `asks: false` until verified end-to-end. The arguments are T3 Code's (packages/provider-kiro, commit 9168ca73d). `--auth-method=cli` keeps tokens inside Kiro; V3 is the engine T3 Code speaks.
         asks: false,
         not_from: &[],
     },
@@ -257,6 +257,18 @@ impl KnownEngine {
         })
     }
 
+    #[cfg(test)]
+    pub(crate) fn program_in(&self, search: &std::ffi::OsStr) -> &'static str {
+        self.programs
+            .iter()
+            .copied()
+            .find(|program| {
+                crate::host::process::resolve_in(program, search)
+                    .is_some_and(|command| !self.is_other(&command))
+            })
+            .unwrap_or(self.programs[0])
+    }
+
     pub(crate) fn is_other(&self, command: &crate::host::process::ResolvedCommand) -> bool {
         let mut files = vec![command.path.clone(), command.program.clone()];
         files.extend(command.prefix.iter().map(std::path::PathBuf::from));
@@ -280,14 +292,36 @@ impl KnownEngine {
     }
 
     pub fn as_custom(&self) -> CustomEngine {
+        self.as_custom_for(self.program())
+    }
+
+    pub(crate) fn as_custom_for(&self, program: &str) -> CustomEngine {
+        let args = if self.id == "antigravity" && is_agy_cli(program) {
+            vec!["acp".to_owned()]
+        } else {
+            self.args.iter().map(|arg| (*arg).to_owned()).collect()
+        };
         CustomEngine {
             id: self.id.to_owned(),
             name: self.name.to_owned(),
             tier: EngineTier::Acp,
-            target: self.program().to_owned(),
-            args: self.args.iter().map(|arg| (*arg).to_owned()).collect(),
+            target: program.to_owned(),
+            args,
         }
     }
+}
+
+fn is_agy_cli(program: &str) -> bool {
+    let base = program
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(program)
+        .to_ascii_lowercase();
+    let stem = base
+        .strip_suffix(".exe")
+        .or_else(|| base.strip_suffix(".cmd"))
+        .unwrap_or(&base);
+    stem == "agy"
 }
 
 /// True when `file` has the components of one of `packages` (an npm scope and name
@@ -519,6 +553,67 @@ mod tests {
                 "pi"
             ]
         );
+    }
+
+    #[test]
+    fn antigravity_uses_acp_subcommand_for_agy_cli_and_empty_args_for_server() {
+        let agy_engine = known_engine("antigravity").unwrap();
+        assert_eq!(
+            agy_engine.programs,
+            ["agy", "agy_acp_server", "agy_acp_server.par"]
+        );
+        assert!(agy_engine.asks);
+
+        for cli in ["agy", "AGY.EXE", "agy.cmd", "C:\\Antigravity\\agy.exe"] {
+            let custom = agy_engine.as_custom_for(cli);
+            assert_eq!(custom.target, cli);
+            assert_eq!(custom.args, ["acp"], "{cli}");
+        }
+        for server in ["agy_acp_server", "agy_acp_server.par"] {
+            let custom = agy_engine.as_custom_for(server);
+            assert_eq!(custom.target, server);
+            assert!(custom.args.is_empty(), "{server}");
+        }
+
+        let dir = crate::testing::TempDir::new();
+        let server_bin = dir.path().join(if cfg!(windows) {
+            "agy_acp_server.exe"
+        } else {
+            "agy_acp_server"
+        });
+        std::fs::copy(std::env::current_exe().unwrap(), &server_bin).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&server_bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let search = std::env::join_paths([dir.path()]).unwrap();
+        let selected = agy_engine.program_in(&search);
+        assert_eq!(selected, "agy_acp_server");
+        assert!(agy_engine.as_custom_for(selected).args.is_empty());
+
+        let agy_bin = dir
+            .path()
+            .join(if cfg!(windows) { "agy.exe" } else { "agy" });
+        std::fs::copy(std::env::current_exe().unwrap(), &agy_bin).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&agy_bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let selected = agy_engine.program_in(&search);
+        assert_eq!(selected, "agy");
+        assert_eq!(agy_engine.as_custom_for(selected).args, ["acp"]);
+    }
+
+    #[test]
+    fn grok_keeps_its_distinct_name_and_exclusion() {
+        let grok = known_engine("grok").unwrap();
+        assert_eq!(grok.name, "Grok");
+        assert_eq!(grok.not_from, ["@vibe-kit/grok-cli"]);
+        let cursor = known_engine("cursor").unwrap();
+        assert_eq!(cursor.name, "Cursor");
+        assert_ne!(cursor.name, grok.name);
     }
 }
 

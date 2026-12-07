@@ -38,15 +38,23 @@ fn agents_without_http_mcp_get_the_stdio_bridge() {
 #[test]
 fn tool_updates_report_only_terminal_outcomes() {
     let mut mapper = UpdateMapper::default();
-    for (id, status, expected) in [
-        ("ok", "completed", Some("success")),
-        ("bad", "failed", Some("failure")),
-        ("pending", "in_progress", None),
+    for (id, status, expected, closed) in [
+        ("ok", "completed", Some("success"), true),
+        ("bad", "failed", Some("failure"), true),
+        ("stop", "cancelled", None, true),
+        ("pending", "in_progress", None, false),
     ] {
         mapper.on_update(&json!({ "sessionUpdate":"tool_call", "toolCallId":id, "title":"Tool" }));
         let events = mapper.on_update(
             &json!({ "sessionUpdate":"tool_call_update", "toolCallId":id, "status":status }),
         );
+        let ended = events.iter().any(|event| {
+            matches!(
+                event,
+                EngineEvent::Agui(AgUiEvent::ToolCallEnd { tool_call_id }) if tool_call_id == id
+            )
+        });
+        assert_eq!(ended, closed, "ToolCallEnd mismatch for {status}");
         let outcomes: Vec<_> = events
             .into_iter()
             .filter_map(|event| match event {
@@ -869,4 +877,99 @@ fn a_whole_message_without_content_maps_to_nothing() {
     let null = json!({ "sessionUpdate": "agent_message", "messageId": "a1", "content": null });
     let empty = json!({ "sessionUpdate": "agent_thought", "messageId": "t1", "content": [] });
     assert!(mapped(&mut mapper, &[none, null, empty]).is_empty());
+}
+
+#[tokio::test]
+async fn a_named_kiro_instance_enforces_autopilot_off_on_start_and_readvert() {
+    use crate::agents::driver::{EngineDriver, RunKind, RunSpec};
+    use crate::agents::engines::known::known_engine;
+    use orbyn_contracts::PermissionMode;
+    use std::collections::BTreeMap;
+
+    let dir = ProbeDir::new().unwrap();
+    let script = dir.path().join("peer.cjs");
+    std::fs::write(&script, include_str!("sessions/peer.cjs")).unwrap();
+    let record = dir.path().join("calls.jsonl");
+    let cwd = dir.path().join("project");
+    std::fs::create_dir(&cwd).unwrap();
+    let node = crate::host::process::resolve("node")
+        .expect("Node is required by the repository's protocol fixture");
+
+    let kiro = known_engine("kiro").unwrap();
+    let driver = AcpDriver::known(
+        CustomEngine {
+            id: "kiro-work".into(),
+            name: "Kiro Work".into(),
+            tier: EngineTier::Acp,
+            target: node.path.to_string_lossy().into_owned(),
+            args: vec![
+                script.to_string_lossy().into_owned(),
+                "kiro-autopilot".into(),
+                record.to_string_lossy().into_owned(),
+                cwd.to_string_lossy().into_owned(),
+            ],
+        },
+        kiro,
+    );
+    assert_eq!(driver.descriptor().id, "kiro-work");
+    assert_eq!(driver.family(), "kiro");
+
+    let (tx, mut rx) = tokio::sync::mpsc::channel(32);
+    let spec = RunSpec {
+        run_id: "run".into(),
+        thread_id: "thread".into(),
+        cwd: cwd.clone(),
+        checkout: cwd.clone(),
+        library: cwd.clone(),
+        local_skills: None,
+        prompt: "hi".into(),
+        user_prompt: "hi".into(),
+        context: String::new(),
+        kind: RunKind::Turn,
+        mode: PermissionMode::NoApprovals,
+        model: None,
+        effort: None,
+        options: BTreeMap::new(),
+        resume: None,
+        mcp_url: None,
+        run_dir: dir.path().join("run"),
+        confine: None,
+        crew_task: None,
+        result_schema: None,
+        attachments: Vec::new(),
+    };
+    let handle = driver.start_run(spec, tx).await.unwrap();
+    let mut last = None;
+    while let Some(event) = tokio::time::timeout(Duration::from_secs(30), rx.recv())
+        .await
+        .unwrap()
+    {
+        let finished = matches!(event, EngineEvent::Finished(_));
+        last = Some(event);
+        if finished {
+            break;
+        }
+    }
+    handle.task.await.unwrap();
+    assert!(
+        matches!(last, Some(EngineEvent::Finished(EngineOutcome::Completed))),
+        "{last:?}"
+    );
+
+    let calls: Vec<Value> = std::fs::read_to_string(&record)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let writes: Vec<&Value> = calls
+        .iter()
+        .filter(|call| {
+            call.get("method").and_then(Value::as_str) == Some("session/set_config_option")
+        })
+        .collect();
+    assert_eq!(writes.len(), 2, "expected both writes: {writes:?}");
+    for write in writes {
+        assert_eq!(write["params"]["configId"], json!("autopilot"));
+        assert_eq!(write["params"]["value"], json!("off"));
+    }
 }

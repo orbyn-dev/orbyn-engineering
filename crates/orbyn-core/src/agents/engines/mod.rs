@@ -28,7 +28,7 @@ use orbyn_contracts::{
     AuthState, CustomEngine, EngineCompatibility, EngineFeedbackReceipt, EngineFeedbackRequest,
     EngineInstalls, EngineModels, EngineStartIssueKind, EngineStatus, EngineTier,
     EngineUpdateProgress, InstallKind, InstallOutcome, InstallerKind, ModelSelection,
-    ProviderInstance, VersionSupport,
+    ProviderInstance,
 };
 use serde_json::{Value, json};
 use tokio::io::AsyncReadExt;
@@ -393,7 +393,14 @@ impl EngineManager {
             .list_custom_engines()?
             .into_iter()
             .find(|engine| engine.id == instance.driver)
-            .or_else(|| known_engine(&instance.driver).map(known::KnownEngine::as_custom))
+            .or_else(|| {
+                known_engine(&instance.driver).map(|known| {
+                    instance
+                        .program
+                        .as_deref()
+                        .map_or_else(|| known.as_custom(), |program| known.as_custom_for(program))
+                })
+            })
             .ok_or_else(|| {
                 CoreError::Invalid(format!("{} cannot have instances.", instance.driver))
             })?;
@@ -890,6 +897,12 @@ impl EngineManager {
         status
     }
 
+    fn is_engine_host_binary(path: &std::path::Path) -> bool {
+        path.file_stem()
+            .and_then(|stem| stem.to_str())
+            .is_some_and(|stem| stem.eq_ignore_ascii_case("orbyn-engine-host"))
+    }
+
     /// `lookup_latest_version` is whether the latest version may be asked for over the
     /// network; the installed version is always read locally.
     async fn probe_status(
@@ -897,7 +910,7 @@ impl EngineManager {
         driver: &dyn EngineDriver,
         lookup_latest_version: bool,
     ) -> EngineStatus {
-        let descriptor = driver.descriptor();
+        let mut descriptor = driver.descriptor();
         let instance = self
             .instances()
             .unwrap_or_default()
@@ -907,12 +920,44 @@ impl EngineManager {
             .as_ref()
             .map_or_else(|| driver.family(), |one| one.driver.clone());
         let mut probe = driver.probe().await;
-        if family == "opencode"
-            && let Some(path) = &probe.path
+        if let Some(path) = probe
+            .path
+            .as_ref()
+            .filter(|path| !Self::is_engine_host_binary(path))
+            .cloned()
         {
-            probe.version = probe::probe_cli(&path.to_string_lossy(), &["--version"])
-                .await
-                .version;
+            let program = path.to_string_lossy();
+            if matches!(
+                family.as_str(),
+                "opencode" | "kiro" | "fx" | "antigravity" | "muse" | "pi" | "grok"
+            ) && probe.version.is_none()
+            {
+                probe.version = probe::probe_cli(&program, &["--version"]).await.version;
+            }
+            if family == "kiro" {
+                let (auth, account) = probe::probe_kiro_auth(&program).await;
+                if auth != AuthState::NotApplicable {
+                    probe.auth = Some(auth);
+                    probe.account = account;
+                }
+            }
+            if family == "fx" {
+                let fx_status = probe::probe_fx_status(&program).await;
+                if fx_status.auth != AuthState::NotApplicable {
+                    probe.auth = Some(fx_status.auth);
+                }
+                if fx_status.modes.as_ref().is_some_and(|modes| {
+                    !modes.is_empty()
+                        && !modes
+                            .iter()
+                            .any(|mode| mode.eq_ignore_ascii_case("full-access"))
+                }) {
+                    descriptor
+                        .capabilities
+                        .permission_modes
+                        .retain(|mode| *mode != orbyn_contracts::PermissionMode::FullAccess);
+                }
+            }
         }
         let plan = driver.update_plan(&probe).await;
         let installed = probe.path.is_some();
@@ -930,19 +975,11 @@ impl EngineManager {
         } else {
             None
         };
-        let has_manifest = descriptor.tier == EngineTier::Native || family == "opencode";
-        let support = if has_manifest {
-            self.manifest.support(&family, probe.version.as_deref())
-        } else {
-            VersionSupport::Unknown
-        };
-        let compatibility = if has_manifest {
-            probe.version.as_deref().and_then(|installed| {
-                compatibility(&self.manifest, &family, installed, plan.as_ref())
-            })
-        } else {
-            None
-        };
+        let support = self.manifest.support(&family, probe.version.as_deref());
+        let compatibility = probe
+            .version
+            .as_deref()
+            .and_then(|installed| compatibility(&self.manifest, &family, installed, plan.as_ref()));
         let manual_hint = if plan.is_none() {
             driver.manual_hint()
         } else {

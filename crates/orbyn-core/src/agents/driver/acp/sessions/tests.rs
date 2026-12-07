@@ -60,6 +60,9 @@ impl Fixture {
             .collect()
     }
     async fn run(&self, resume: Option<&str>) -> Vec<EngineEvent> {
+        self.run_with_model(resume, None).await
+    }
+    async fn run_with_model(&self, resume: Option<&str>, model: Option<&str>) -> Vec<EngineEvent> {
         let (tx, mut rx) = tokio::sync::mpsc::channel(32);
         let spec = RunSpec {
             run_id: "run".into(),
@@ -73,7 +76,7 @@ impl Fixture {
             context: String::new(),
             kind: RunKind::Turn,
             mode: PermissionMode::Supervised,
-            model: None,
+            model: model.map(str::to_owned),
             effort: None,
             options: BTreeMap::new(),
             resume: resume.map(str::to_owned),
@@ -755,6 +758,16 @@ fn the_retry_handshake_is_plain_version_one() {
 }
 
 #[test]
+fn version_two_negotiation_is_on_by_default_and_opts_out_with_zero_or_false() {
+    for raw in [None, Some(""), Some("1"), Some("true")] {
+        assert!(v2_enabled_for(raw), "v2 should stay on for {raw:?}");
+    }
+    for raw in [Some("0"), Some("false")] {
+        assert!(!v2_enabled_for(raw), "v2 should opt out for {raw:?}");
+    }
+}
+
+#[test]
 fn with_version_two_off_orbyn_offers_one_and_refuses_a_version_two_shaped_reply() {
     assert_eq!(offer(false), initialize_params_v1());
     assert_eq!(offer(true), initialize_params());
@@ -885,4 +898,30 @@ fn a_version_two_terminal_method_with_an_empty_env_list_is_a_sign_in() {
         super::super::sign_in::terminal_sign_in(&launch, &init),
         None
     );
+}
+
+#[tokio::test]
+async fn open_session_skips_select_model_for_sentinel_default_model_ids() {
+    for sentinel in ["default", "Default", "antigravity-default"] {
+        let f = Fixture::new("load");
+        let events = f.run_with_model(None, Some(sentinel)).await;
+        assert!(
+            matches!(
+                events.last(),
+                Some(EngineEvent::Finished(EngineOutcome::Completed))
+            ),
+            "{sentinel}: {events:?}"
+        );
+        assert!(
+            !f.methods().contains(&"session/set_model".to_owned()),
+            "{sentinel} should not call session/set_model: {:?}",
+            f.methods()
+        );
+        assert!(
+            !f.methods()
+                .contains(&"session/set_config_option".to_owned()),
+            "{sentinel} should not call session/set_config_option: {:?}",
+            f.methods()
+        );
+    }
 }
