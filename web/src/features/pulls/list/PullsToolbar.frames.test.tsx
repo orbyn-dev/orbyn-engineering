@@ -63,4 +63,14 @@ describe("the toolbar at a narrow window", () => {
     expect(narrow).toMatch(/\.pulls-searchrow \{\s*flex: 1 0 100%;/);
     expect(narrow).toMatch(/\.pulls-searchrow \.pulls-inp \{\s*height: 36px;/);
   });
+
+  it("left-aligns wrapped selector rows at 768 px and 640 px instead of floating row 2 to the right, while preserving the 599 px phone rails", () => {
+    const css = readFileSync(join(process.cwd(), "src/features/pulls/pullsToolbar.css"), "utf8");
+    const tablet = /@media \(max-width: 768px\) \{([\s\S]*?)\n\}\n/.exec(css)?.[1] ?? "";
+    expect(tablet).toMatch(/\.pulls-tbp\s*\{[^}]*flex-wrap:\s*wrap;/s);
+    expect(tablet).toMatch(/\.pulls-sels\s*\{[^}]*flex-wrap:\s*wrap;[^}]*margin-left:\s*0;/s);
+    const phone = /@media \(max-width: 599px\) \{([\s\S]*?)\n\}\n/.exec(css)?.[1] ?? "";
+    expect(css.indexOf("@media (max-width: 599px)")).toBeGreaterThan(css.indexOf("@media (max-width: 768px)"));
+    expect(phone).toMatch(/\.pulls-sels\s*\{[^}]*margin-left:\s*-16px;/s);
+  });
 });

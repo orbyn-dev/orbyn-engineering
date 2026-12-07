@@ -31,11 +31,9 @@ const MANY = 8;
  */
 export function MapView() {
   return useCrewPreview() ? (
-    <section className="mp-root" aria-label="Crew map">
-      <CrewPick label="map" id="mp-crew-pick">
-        {(crew) => <CrewMap key={crew} crew={crew} />}
-      </CrewPick>
-    </section>
+    <CrewPick label="map" id="mp-crew-pick" sectionLabel="Crew map">
+      {(crew) => <CrewMap key={crew} crew={crew} />}
+    </CrewPick>
   ) : null;
 }
 
