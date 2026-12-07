@@ -270,6 +270,9 @@ button.context-meter:hover:not(:disabled) {
   background: var(--color-surface);
   color: var(--color-muted);
 }
+.branch-find:focus-within {
+  border-color: var(--color-focus);
+}
 .branch-find input {
   flex: 1;
   min-width: 0;
@@ -681,10 +684,10 @@ div.browser-bridge-row {
 }
 .conn-banner {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 12px;
-  width: 100%;
-  max-width: var(--reading-w);
+  width: min(var(--reading-w), calc(100% - 32px));
   margin: 0 auto 10px;
   padding: 10px 14px;
   border-radius: var(--radius-14);

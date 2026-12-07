@@ -353,6 +353,11 @@
   overflow: hidden;
 }
 
+@media (max-width: 640px) {
+  .topbar-branch {
+    max-width: 11ch;
+  }
+}
 @media (max-width: 599px) {
   .thread-main > .topbar {
     padding: 0 8px;

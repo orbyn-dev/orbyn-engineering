@@ -5,6 +5,7 @@ import { ProjectBadge } from "../../product/ui/badges";
 import { usePopover } from "../../ui/usePopover";
 
 const WIDTH = 288;
+const HEIGHT = 320;
 
 /** The heading's project name opens this: search, switch, or add one on the spot. */
 export function DraftProjectPicker({
@@ -54,7 +55,7 @@ export function DraftProjectPicker({
       className="filter-popup hero-picker"
       style={{
         left: Math.max(8, Math.min(window.innerWidth - WIDTH - 8, anchor.left + anchor.width / 2 - WIDTH / 2)),
-        top: anchor.bottom + 4,
+        top: Math.max(8, Math.min(anchor.bottom + 4, window.innerHeight - HEIGHT - 8)),
       }}
     >
       <input

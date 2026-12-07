@@ -109,3 +109,13 @@ it("shell-sidebar-dragging: drags the rail with live preview clamped to 180–42
   expect(shellCss).toMatch(/\.sidebar-rail::after\s*\{[^}]*opacity:\s*0;/s);
   expect(shellCss).toMatch(/\.sidebar-rail\[data-dragging\]::after\s*\{[^}]*opacity:\s*0\.6;/s);
 });
+
+it("keeps sidebar rows contained at narrow widths and prevents hidden folder-new buttons from capturing taps", () => {
+  const shellCss = readFileSync(join(process.cwd(), "src/styles/shell.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  expect(shellCss).toMatch(/\.sidebar-scroll\s*\{[^}]*overflow-x:\s*hidden;/s);
+  expect(shellCss).toMatch(/\.thread-row\s*\{[^}]*min-width:\s*0;[^}]*overflow:\s*hidden;/s);
+  expect(shellCss).toMatch(/@container thread-row \(max-width: 240px\)\s*\{\s*\.thread-row:has\(\.row-woke,\s*\.row-pin\) \.row-trailing\s*\{\s*margin-right:\s*0;/);
+  expect(shellCss).toMatch(/\.folder-toggle\s*\{[^}]*padding:\s*0 28px 0 18px;/s);
+  expect(shellCss).toMatch(/\.folder-head > \.folder-new\s*\{[^}]*opacity:\s*0;[^}]*pointer-events:\s*none;/s);
+  expect(shellCss).toMatch(/@media \(hover: none\)\s*\{\s*\.folder-head > \.folder-new\s*\{\s*opacity:\s*1;\s*pointer-events:\s*auto;/);
+});

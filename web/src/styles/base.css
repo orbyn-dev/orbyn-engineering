@@ -1101,7 +1101,7 @@ input[type="checkbox"][role="switch"][aria-readonly="true"] {
   flex-direction: column;
 }
 .palette::backdrop {
-  background: transparent;
+  background: var(--color-backdrop);
   transition: opacity var(--m-base) var(--m-out);
 }
 @starting-style {
@@ -1123,9 +1123,18 @@ input[type="checkbox"][role="switch"][aria-readonly="true"] {
   border-radius: var(--radius-lg);
   color: var(--color-muted);
 }
+.palette-search:has(input:focus-visible) {
+  border-color: var(--color-focus);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-focus) 18%, transparent);
+}
+.palette-search > svg {
+  flex: none;
+}
 .palette-search input {
+  min-width: 0;
   border: 0;
   background: transparent;
+  text-overflow: ellipsis;
   outline: none !important;
 }
 .palette-list {

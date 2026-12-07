@@ -226,6 +226,54 @@ describe("the phone's panel button", () => {
     expect(narrowBlock).toMatch(/\.thread-main > \.topbar \.topbar-project\s*\{[^}]*display:\s*none;/s);
   });
 
+  it("keeps mobile sidebar sheet Close target 44px, sidebar 100% height, and right-end clearance scoped to [data-bar=\"float\"]", () => {
+    const shellCss = readFileSync(join(process.cwd(), "src/styles/shell.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    const threadCss = readFileSync(join(process.cwd(), "src/styles/thread.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+
+    const sheetHead = /\.sidebar-sheet-head\s*\{([^}]*)\}/.exec(shellCss)?.[1] ?? "";
+    expect(sheetHead).toMatch(/min-height:\s*44px;/);
+    expect(sheetHead).not.toMatch(/(?<![-\w])height:\s*36px;/);
+
+    const shellMobile = /@media \(max-width: 599px\)\s*\{([\s\S]*?)\n\}/.exec(shellCss)?.[1] ?? "";
+    expect(shellMobile).toMatch(/\.sidebar\s*\{[^}]*height:\s*100%;/s);
+    expect(shellMobile).toMatch(/\.titlebar-end\s*\{[^}]*position:\s*static;/s);
+
+    expect(shellCss).toMatch(/\.shell:has\(> \.titlebar\[data-bar="float"\]\)\s*:is\(\.topbar,\s*\.settings-head,\s*\.skills-heading\)/);
+    expect(shellCss).not.toMatch(/\.shell\s*:is\(\.topbar,\s*\.settings-head,\s*\.skills-heading\)/);
+    expect(threadCss).toMatch(/\.shell:has\(> \.titlebar\[data-bar="float"\] \.titlebar-end:not\(:empty\)\) \.thread-main > \.topbar/);
+    expect(threadCss).not.toMatch(/\.shell:has\(> \.titlebar \.titlebar-end:not\(:empty\)\) \.thread-main > \.topbar/);
+  });
+
+  it("wraps composer bar/context and ellipsizes repos chip & forked mobile thread topbar cleanly", () => {
+    const composerCss = readFileSync(join(process.cwd(), "src/styles/composer.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    const reposCss = readFileSync(join(process.cwd(), "src/features/repos/repos.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    const threadCss = readFileSync(join(process.cwd(), "src/styles/thread.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+
+    const composerBar = /\.composer-bar\s*\{([^}]*)\}/.exec(composerCss)?.[1] ?? "";
+    expect(composerBar).toMatch(/min-height:\s*42px;/);
+    expect(/(?:^|\n)\.composer-context\s*\{([^}]*)\}/.exec(composerCss)?.[1] ?? "").toMatch(/flex-wrap:\s*wrap;/);
+    expect(/\.composer-context dl\s*\{([^}]*)\}/.exec(composerCss)?.[1] ?? "").toMatch(/flex-wrap:\s*wrap;/);
+
+    const reposChip = /\.repos-chip\s*\{([^}]*)\}/.exec(reposCss)?.[1] ?? "";
+    expect(reposChip).toMatch(/max-width:\s*140px;/);
+    expect(reposChip).toMatch(/text-overflow:\s*ellipsis;/);
+    expect(reposChip).toMatch(/overflow:\s*hidden;/);
+
+    const threadMobile = /@media \(max-width: 599px\)\s*\{([\s\S]*?)\n\}/.exec(threadCss)?.[1] ?? "";
+    expect(threadMobile).toMatch(/\.thread-main > \.topbar:has\(\.fam-line,\s*\.fam-chip,\s*\.pr-chip,\s*\.iss-chip,\s*\.repos-chip\)\s*\{[^}]*height:\s*auto;[^}]*flex-wrap:\s*wrap;/s);
+    expect(threadMobile).toMatch(/\.thread-main > \.topbar:has\(\.fam-line,\s*\.fam-chip,\s*\.pr-chip,\s*\.iss-chip,\s*\.repos-chip\) \.crumbs\s*\{[^}]*flex-wrap:\s*wrap;/s);
+    expect(threadMobile).toMatch(/\.thread-main > \.topbar:has\(\.fam-line,\s*\.fam-chip,\s*\.pr-chip,\s*\.iss-chip,\s*\.repos-chip\) \.crumbs \.page-sub\s*\{[^}]*flex:\s*1\s+0\s+100%;[^}]*flex-wrap:\s*wrap;/s);
+    expect(threadMobile).toMatch(/\.thread-main > \.topbar \.fam-line\s*\{[^}]*max-width:\s*100%;/s);
+  });
+
+  it("gives CommandPalette a backdrop scrim, visible search focus ring, and ellipsized input", () => {
+    const baseCss = readFileSync(join(process.cwd(), "src/styles/base.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+
+    expect(baseCss).toMatch(/\.palette::backdrop\s*\{[^}]*background:\s*var\(--color-backdrop\);/s);
+    expect(baseCss).toMatch(/\.palette-search:has\(input:focus-visible\)\s*\{[^}]*border-color:\s*var\(--color-focus\);/s);
+    expect(baseCss).toMatch(/\.palette-search input\s*\{[^}]*min-width:\s*0;[^}]*text-overflow:\s*ellipsis;/s);
+  });
+
   it("phone-panel-sheet: tapping it opens the sheet over the thread with the drawer header and no Maximise", async () => {
     await openSheet();
     expect(panel()).toHaveAttribute("data-mode", "sheet");

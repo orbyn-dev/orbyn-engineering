@@ -109,6 +109,7 @@ button.composer-control:hover:not(:disabled) {
   display: flex;
   flex-direction: column;
   width: min(380px, calc(100vw - 12px));
+  max-height: calc(100dvh - 12px);
   overflow: hidden;
   border: 0;
   background: var(--color-raised);
@@ -159,7 +160,7 @@ button.composer-control:hover:not(:disabled) {
   border: 0;
   background: transparent;
   color: var(--color-text);
-  font-size: var(--text-nav);
+  font-size: var(--control-fs);
   outline: none !important;
 }
 .model-chips {
@@ -394,7 +395,7 @@ button.composer-control:hover:not(:disabled) {
   font-size: var(--text-label);
 }
 .traits-menu {
-  width: 304px;
+  width: min(304px, calc(100vw - 12px));
   max-height: min(280px, calc(100dvh - 12px));
   overflow: hidden;
 }

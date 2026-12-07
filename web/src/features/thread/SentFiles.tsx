@@ -150,7 +150,7 @@ export function SentFiles({
                     title={`${file.name} · ${sizeLabel(file.size)}`}
                     onClick={(event) => setExpanded({ index: at, opener: event.currentTarget })}
                   >
-                    <img src={src} alt={file.name} />
+                    <img src={src} alt={file.name} width={images.length > 6 ? 96 : 132} height={images.length > 6 ? 72 : 96} />
                   </button>
                 ) : (
                   <span className="sent-gallery-wait" title={file.name}>
