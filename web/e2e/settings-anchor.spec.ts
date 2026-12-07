@@ -86,13 +86,13 @@ test("reduced motion leaves the halo out and still marks the row", async ({ page
   expect(seen.outlineStyle).toBe("none");
 });
 
-test("a 599px window keeps the back link for a sub-page, 600px keeps the breadcrumb, and both ring the row without clipping at 375px", async ({ page }) => {
-  await page.setViewportSize({ width: 599, height: 900 });
+test("a 640px window keeps the back link for a sub-page, 641px keeps the breadcrumb, and both ring the row without clipping at 375px", async ({ page }) => {
+  await page.setViewportSize({ width: 640, height: 900 });
   await openSettings(page, "/settings/appearance/theme-editor");
   await expect(page.locator(".settings-crumbs-back a")).toHaveText(/Back to Appearance/);
   await expect(page.locator("nav.settings-crumbs")).toHaveCount(0);
 
-  await page.setViewportSize({ width: 600, height: 900 });
+  await page.setViewportSize({ width: 641, height: 900 });
   await expect(page.locator("nav.settings-crumbs")).toBeVisible();
   await expect(page.locator(".settings-crumbs-back")).toHaveCount(0);
 
@@ -164,8 +164,8 @@ test("the phone chip row keeps a tabbed chip's focus ring inside its scroller", 
   expect(fits(last!)).toBe(true);
 });
 
-test("the unknown-page note wraps in a phone window and stays on one row above it", async ({ page }) => {
-  await page.setViewportSize({ width: 599, height: 768 });
+test("the unknown-page note wraps at 640px and stays on one row above it", async ({ page }) => {
+  await page.setViewportSize({ width: 640, height: 768 });
   await openSettings(page, "/settings/no-such-page");
   await expect(page.locator(".settings-note")).toBeVisible();
   const note = await page.locator(".settings-note").evaluate((element) => {
@@ -175,7 +175,7 @@ test("the unknown-page note wraps in a phone window and stays on one row above i
   });
   expect(note.flexWrap).toBe("wrap");
   expect(note.spanWidth).toBeGreaterThan(note.noteWidth * 0.9);
-  await page.setViewportSize({ width: 600, height: 768 });
+  await page.setViewportSize({ width: 641, height: 768 });
   expect(await page.locator(".settings-note").evaluate((element) => getComputedStyle(element).flexWrap)).toBe("nowrap");
 });
 test("forced colors keeps a visible focus outline on the row an address names", async ({ page }) => {

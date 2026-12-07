@@ -1,10 +1,11 @@
 import { expect, test } from "@playwright/test";
 
 /**
- * s-x-keys-reset-narrow and s-x-keys-remove-narrow: in a 640 px window the Keybindings table scrolls sideways inside
- * `.kb-scroll` (the page itself does not), and a row's More menu stays inside the window with its items readable.
+ * s-x-keys-reset-narrow and s-x-keys-remove-narrow: in a 640 px window the Keybindings table stacks into cards
+ * inside `.kb-scroll` without overflowing sideways, visible keycaps fit inside `.kb-scroll`, and a row's More
+ * menu stays inside the window with its items readable.
  */
-test("at 640 px the keybindings table scrolls inside its own box and the row menu stays inside the window", async ({ page }) => {
+test("at 640 px the keybindings table fits without sideways overflow and the row menu stays inside the window", async ({ page }) => {
   await page.setViewportSize({ width: 640, height: 720 });
   await page.goto("/__mock/scenario/default", { waitUntil: "domcontentloaded" });
   await page.goto("/#/settings/keybindings", { waitUntil: "domcontentloaded" });
@@ -14,11 +15,18 @@ test("at 640 px the keybindings table scrolls inside its own box and the row men
   const page_ = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1);
   expect(page_).toBe(true);
 
-  // The table's own box is what scrolls: it overflows sideways, and scrolling it moves its position.
+  // Under UX-003 at 640 px, `.kb-scroll` keeps zero horizontal overflow and visible `.keycaps` fit inside it.
   const box_ = page.locator(".kb-scroll");
-  expect(await box_.evaluate((element) => element.scrollWidth > element.clientWidth + 1)).toBe(true);
-  expect(await box_.evaluate((element) => { element.scrollLeft = 0; element.scrollLeft = 40; return element.scrollLeft; })).toBeGreaterThan(0);
-  await box_.evaluate((element) => { element.scrollLeft = 0; });
+  expect(await box_.evaluate((element) => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+  const capsFit = await box_.evaluate((element) => {
+    const scrollBox = element.getBoundingClientRect();
+    const visibleCaps = Array.from(element.querySelectorAll<HTMLElement>(".keycaps")).filter((node) => node.offsetParent !== null);
+    return visibleCaps.length > 0 && visibleCaps.every((caps) => {
+      const capsBox = caps.getBoundingClientRect();
+      return capsBox.left >= scrollBox.left - 1 && capsBox.right <= scrollBox.right + 1;
+    });
+  });
+  expect(capsFit).toBe(true);
 
   const more = table.getByRole("button", { name: /^More for / }).first();
   await more.scrollIntoViewIfNeeded();

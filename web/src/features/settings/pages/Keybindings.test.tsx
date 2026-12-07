@@ -346,6 +346,21 @@ it("gives Action and When their own minimum widths and scrolls the table below t
   expect(css).toMatch(/\.kb-table \.set-tr > \*\s*\{[^}]*min-width:\s*0[^}]*overflow-wrap:\s*anywhere/);
 });
 
+it("wraps keybinding action buttons in .kb-actions and defines narrow container card rules", async () => {
+  mock.setKeybindings(initial);
+  render(<KeybindingsSection />);
+  const row = await rowOf("Toggle sidebar");
+  const actionsCell = row.querySelector('[role="cell"].kb-actions');
+  expect(actionsCell).not.toBeNull();
+  expect(within(actionsCell as HTMLElement).getAllByRole("button")).toHaveLength(2);
+
+  const css = readFileSync(join(process.cwd(), "src/features/settings/pages/keybindings.css"), "utf8");
+  expect(css).toMatch(/\.kb-scroll\s*\{[^}]*container-type:\s*inline-size;/);
+  expect(css).toMatch(/\.kb-actions\s*\{[^}]*white-space:\s*nowrap;/);
+  expect(css).toMatch(/@container\s*\(max-width:\s*615px\)\s*\{[^}]*\.kb-table \.set-tr\.h\s*\{\s*display:\s*none;/s);
+  expect(css).toMatch(/@container\s*\(max-width:\s*400px\)\s*\{[^}]*\.kb-table \.set-tr\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)\s*auto\s*!important;/s);
+});
+
 it("offers Remove shortcut on a built-in key, between Copy id and Reset to default, and not on the person's own rule", async () => {
   mock.setKeybindings({
     path: "keys.json", issues: [], conflicts: [],

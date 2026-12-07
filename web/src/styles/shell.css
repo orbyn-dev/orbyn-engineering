@@ -69,6 +69,11 @@
 .shell:has(> .titlebar[data-bar="float"]) :is(.topbar, .settings-head, .skills-heading) {
   padding-right: max(28px, calc(var(--bar-end-w, 0px) + 14px + 12px));
 }
+@media (max-width: 640px) {
+  .shell:has(> .titlebar[data-bar="float"]) .settings-head {
+    padding-right: max(16px, calc(var(--bar-end-w, 0px) + 14px + 12px));
+  }
+}
 .shell:has(> .titlebar[data-nav="hidden"][data-bar="float"]) :is(.topbar, .skills-heading) {
   padding-left: max(28px, var(--bar-lead, 0px));
 }
@@ -208,7 +213,7 @@
 .sidebar-drawer {
   display: contents;
 }
-.shell[data-layout="small"] .sidebar {
+.shell:is([data-layout="small"], [data-nav-mode="drawer"]) .sidebar {
   position: absolute;
   z-index: 8;
   top: 0;
@@ -216,7 +221,7 @@
   left: 0;
   width: var(--sidebar-w);
 }
-.shell[data-layout="small"] .sidebar-rail {
+.shell:is([data-layout="small"], [data-nav-mode="drawer"]) .sidebar-rail {
   display: none;
 }
 .drawer-scrim {
@@ -227,10 +232,10 @@
   transition: opacity var(--m-slow) var(--m-out);
 }
 @starting-style { .drawer-scrim { opacity: 0; } }
-.shell[data-layout="small"] > .titlebar {
+.shell:is([data-layout="small"], [data-nav-mode="drawer"]) > .titlebar {
   z-index: auto;
 }
-.shell[data-layout="small"] > .titlebar > :not(.titlebar-drag) {
+.shell:is([data-layout="small"], [data-nav-mode="drawer"]) > .titlebar > :not(.titlebar-drag) {
   z-index: 9;
 }
 /* Collapsed on a docked window, the sidebar stays mounted: out of the grid and unpainted, so showing it

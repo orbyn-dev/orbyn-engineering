@@ -242,7 +242,7 @@ function GroupRow({ row, replace }: { row: KeyStorage; replace(next: KeyStorage)
         <span role="cell"><span className="set-mark">{entry.name.charAt(0).toUpperCase()}</span></span>
         <span role="cell"><span className="name">{entry.name}</span><br /><span className="sub eh-sub">{line(entry.name, entry.choice, "list")}</span></span>
         <span role="cell" className="eh-chips"><StateChip chip={chipOf(entry.choice)} /></span>
-        <span role="cell">{entry.actions("list")}</span>
+        <span role="cell" className="row-actions">{entry.actions("list")}</span>
       </div>
       {entry.banner ? <div role="row" className="eh-row-error"><span role="cell"><Banner text={entry.banner.text} onRetry={entry.banner.retry ? entry.retry : null} busy={entry.busy} label={entry.banner.label} /></span></div> : null}
       {entry.notice ? <div role="row" className="eh-row-error"><span role="cell"><p className="setting-line-desc" role="status">{entry.notice}</p></span></div> : null}

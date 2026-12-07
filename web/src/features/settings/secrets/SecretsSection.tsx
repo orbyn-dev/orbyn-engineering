@@ -88,9 +88,7 @@ export function SecretsSection() {
             onChange={(event) => void quiet(changeSecretSurfaces({ terminal: event.target.checked }))}
           />
         </SettingRow>
-        <SettingRow title="What agents read" description="On by default per project. Masks sent text and text attachments up to 1 MiB; images and direct engine reads stay unmasked.">
-          <span />
-        </SettingRow>
+        <SettingRow title="What agents read" description="On by default per project. Masks sent text and text attachments up to 1 MiB; images and direct engine reads stay unmasked." />
         <SettingRow
           title="Crew ledger and Crew objects"
           description="Locked on for all projects. Blocks every recognised format from Crew ledger and objects."

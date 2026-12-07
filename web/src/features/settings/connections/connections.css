@@ -101,6 +101,9 @@
 }
 
 @container (max-width: 440px) {
+  .conn-tbl .set-tr.h {
+    display: none;
+  }
   .conn-tbl .conn-row {
     grid-template-columns: minmax(0, 1fr);
     align-items: start;
@@ -158,6 +161,7 @@
 .conn-compare-foot {
   margin-top: auto;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
@@ -186,6 +190,7 @@
   border-bottom: 1px solid var(--color-border);
   text-align: left;
   vertical-align: top;
+  overflow-wrap: anywhere;
 }
 
 .conn-matrix thead th {

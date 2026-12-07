@@ -5,7 +5,7 @@ import { api, readTriagePlaybook } from "../api";
 import { toFailure, useAsync } from "../../../lib/useAsync";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
-import { Button } from "../../../ui/controls";
+import { Button, LinkButton } from "../../../ui/controls";
 import licenses from "../licenses.json";
 import { Segmented } from "../../../ui/Segmented";
 import { SettingGroup, SettingRow } from "../rows/SettingRow";
@@ -64,18 +64,19 @@ export function LicenceLists({ onBack }: { onBack(): void }) {
           <input aria-label="Find a package" placeholder="Find a package" value={filter} onChange={(event) => setFilter(event.target.value)} />
         </label>
       </div>
-      <div className="set-tbl" role="table" aria-label="Packages">
-        <div className="set-tr h" role="row" style={{ gridTemplateColumns: "minmax(0, 1fr) 110px 110px" }}>
-          <span role="columnheader">Package</span><span role="columnheader">Version</span><span role="columnheader">Licence</span>
-        </div>
-        {rows.map((entry, index) => {
-          const key = `${list}:${entry.name}@${entry.version}`;
-          const shown = opened === key;
-          const notices = entry.notices ?? [];
-          const panel = `licence-notice-${index}`;
-          return (
-            <Fragment key={key}>
-              <div role="row" className="set-tr" style={{ gridTemplateColumns: "minmax(0, 1fr) 110px 110px" }}>
+      <div className="set-tbl-scroll">
+        <div className="set-tbl set-licences-tbl" role="table" aria-label="Packages">
+          <div className="set-tr h" role="row">
+            <span role="columnheader">Package</span><span role="columnheader">Version</span><span role="columnheader">Licence</span>
+          </div>
+          {rows.map((entry, index) => {
+            const key = `${list}:${entry.name}@${entry.version}`;
+            const shown = opened === key;
+            const notices = entry.notices ?? [];
+            const panel = `licence-notice-${index}`;
+            return (
+              <Fragment key={key}>
+                <div role="row" className="set-tr">
                 <span role="cell">{entry.name}</span>
                 <span role="cell" className="t3">{entry.version}</span>
                 <span role="cell" className="t3 set-licence-cell">
@@ -102,9 +103,10 @@ export function LicenceLists({ onBack }: { onBack(): void }) {
                   </div>
                 </div>
               ) : null}
-            </Fragment>
-          );
-        })}
+              </Fragment>
+            );
+          })}
+        </div>
       </div>
     </>
   );
@@ -229,7 +231,7 @@ export function AboutSection() {
         </SettingRow>
         {notice ? <AppDataNoticePanel /> : null}
         <SettingRow title="orbyn.dev" description="Website, documentation and release notes">
-          <a className="btn btn-secondary btn-small" href="https://orbyn.dev" target="_blank" rel="noopener noreferrer">Open</a>
+          <LinkButton small href="https://orbyn.dev" target="_blank" rel="noopener noreferrer">Open</LinkButton>
         </SettingRow>
       </SettingGroup>
     </>

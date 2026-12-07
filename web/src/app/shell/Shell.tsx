@@ -109,6 +109,7 @@ export function Shell() {
   // over any page that is not home (Engineer Designs, "Phone layout (under 600 px)": the sidebar is a
   // full-screen sheet, never docked or overlaid beside the page).
   const small = layout === "small";
+  const navDrawer = small || (overlay && layout === "medium");
   const closeDrawer = useSidebarDrawer((state) => state.close);
   const home = underneath.name === "home" && !needsProject && !overlay;
   // The phone's sheet takes the page's place (it is `hidden` under it), so the new screen only takes
@@ -123,17 +124,17 @@ export function Shell() {
   // opened Settings belongs to that page, whether or not focus has caught up with it yet.
   const coveredKey = routeHref(underneath);
   useRouteFocus(routeKey, route.name, threadReady && !(phone && drawerOpen) && (!waitsForScreen || painted === screenKey), main, coveredKey);
-  const showNav = phone ? home || drawerOpen : small ? drawerOpen : reading ? readingNav : !collapsed;
+  const showNav = phone ? home || drawerOpen : navDrawer ? drawerOpen : reading ? readingNav : !collapsed;
   // A docked sidebar stays mounted while collapsed: showing it again must not rebuild every row.
-  const docked = !small && !phone && !reading;
+  const docked = !navDrawer && !phone && !reading;
   const navMounted = showNav || docked;
-  // The overlay form of the sidebar: the drawer on a small window, the sheet on a page that is not
+  // The overlay form of the sidebar: the drawer on a small window (or medium Settings), the sheet on a page that is not
   // the phone's home. Choosing something closes it, the Esc key closes it, and a window that changes
   // layout leaves nothing open behind.
-  const overlaid = drawerOpen && (small || phone);
+  const overlaid = drawerOpen && (navDrawer || phone);
   useEffect(() => {
     closeDrawer();
-  }, [routeKey, small, phone, closeDrawer]);
+  }, [routeKey, navDrawer, phone, closeDrawer]);
   // Settings links are plain addresses, and a browser navigation would push an entry for each one. Sending
   // them through the router keeps Settings on the single entry it holds, so Close goes back to the page
   // instead of leaving entries behind to back out of.
@@ -170,7 +171,8 @@ export function Shell() {
     <NeedsYouShared>
     <div
       className="shell"
-      data-nav={showNav && !small && !phone ? "shown" : "hidden"}
+      data-nav={showNav && !navDrawer && !phone ? "shown" : "hidden"}
+      data-nav-mode={navDrawer ? "drawer" : undefined}
       data-drawer={overlaid ? "open" : undefined}
       data-layout={layout}
       data-reading-nav={readingNav ? "open" : undefined}
@@ -183,10 +185,10 @@ export function Shell() {
       }}>
         Skip to content
       </a>
-      <TitleBar layout={layout} navShown={showNav} />
-      {small && drawerOpen ? <div className="drawer-scrim" aria-hidden onClick={dismissDrawer} /> : null}
+      <TitleBar layout={layout} navShown={showNav} drawerNav={navDrawer} />
+      {navDrawer && drawerOpen ? <div className="drawer-scrim" aria-hidden onClick={dismissDrawer} /> : null}
       {navMounted ? (
-        small ? (
+        navDrawer ? (
           // Choosing a thread or page closes the drawer, even one already open.
           <div className="sidebar-drawer" onClick={chooseInNav}>
             <Sidebar route={route} />

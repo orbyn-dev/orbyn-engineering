@@ -66,7 +66,7 @@ describe("the row an address names (pb-k55-row-anchor)", () => {
   });
 
   it("fits the 2 px inset ring and transient halo inside the narrow 375 px gutter without clipping", () => {
-    const phone = media(pages, 599);
+    const phone = media(pages, 640);
     const body = (() => {
       for (const [, selectors = "", decls = ""] of phone.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
         if (selectors.trim() === ".settings-body") return decls;
@@ -80,7 +80,7 @@ describe("the row an address names (pb-k55-row-anchor)", () => {
     const keyframe = /@keyframes set-anchor-halo\s*\{([\s\S]*?)\n\}/.exec(settings)?.[1] ?? "";
     const spreads = [...keyframe.matchAll(/,\s*0 0 0 (\d+(?:\.\d+)?)px/g)].map((m) => Number(m[1]));
     expect(spreads).toEqual([3, 3]);
-    // At <= 599 px (including 375 px), `.settings-body` keeps 16 px padding and `[data-anchored="true"]` pulls out 12 px,
+    // At <= 640 px (including 375 px), `.settings-body` keeps 16 px padding and `[data-anchored="true"]` pulls out 12 px,
     // leaving 4 px of gutter inside `.settings-scroll` so the 3 px halo never clips 1 px L/R while the 2 px ring stays inset.
     const gutter = bodyPadX + marginInline;
     expect(gutter).toBeGreaterThanOrEqual(Math.max(...spreads));
@@ -108,7 +108,7 @@ describe("the row an address names (pb-k55-row-anchor)", () => {
 
 describe("the phone settings section row (pb-k55-chips)", () => {
   it("gives a tabbed chip's ring room inside the row's scroller instead of clipping it", () => {
-    const phone = media(pages, 599);
+    const phone = media(pages, 640);
     const nav = (() => {
       for (const [, selectors = "", body = ""] of phone.matchAll(/([^{}]+)\{([^{}]*)\}/g)) if (selectors.trim() === ".settings-nav") return body;
       return "";

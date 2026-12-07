@@ -24,7 +24,7 @@ export function EngineHostGroup() {
               <span role="cell"><span className="set-mark">{mark(row.name)}</span></span>
               <span role="cell"><span className="name">{row.name}</span>{row.state === "not_started" ? null : <><br /><span className="sub eh-sub">{listLine(row)}</span></>}</span>
               <span role="cell" className="eh-chips"><HostChip state={row.state} /></span>
-              <span role="cell">{actionLabel ? <TryAgain row={row} label={actionLabel} onDone={reload} /> : null}</span>
+              <span role="cell" className="row-actions">{actionLabel ? <TryAgain row={row} label={actionLabel} onDone={reload} /> : null}</span>
             </div>
           );
         })}

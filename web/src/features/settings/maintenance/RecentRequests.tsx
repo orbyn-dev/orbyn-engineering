@@ -79,13 +79,15 @@ export function RecentRequestsGroup() {
     </SettingsBanner> : null}
     {open && state.status === "ready" ? (rows.length === 0
       ? <p className="t3" style={{ fontSize: 12, padding: "6px 0" }}>No requests yet.</p>
-      : <div className="set-tbl" role="table" aria-label="Recent requests">
-        {rows.map((entry, at) => <div key={`${entry.ended_at}:${at}`} role="row" className="set-tr" style={{ gridTemplateColumns: "minmax(0, 1fr) 76px 150px 86px" }}>
-          <span role="cell">{entry.name}</span>
-          <span role="cell" className="t3">{requestDuration(entry.duration_ms)}</span>
-          <span role="cell" className="t3">{requestTime(entry.ended_at)}</span>
-          <span role="cell" className={entry.outcome === "failed" ? "fail" : "t3"}>{outcomeWord(entry.outcome)}</span>
-        </div>)}
+      : <div className="set-tbl-scroll">
+        <div className="set-tbl set-requests-tbl" role="table" aria-label="Recent requests">
+          {rows.map((entry, at) => <div key={`${entry.ended_at}:${at}`} role="row" className="set-tr">
+            <span role="cell">{entry.name}</span>
+            <span role="cell" className="t3">{requestDuration(entry.duration_ms)}</span>
+            <span role="cell" className="t3">{requestTime(entry.ended_at)}</span>
+            <span role="cell" className={entry.outcome === "failed" ? "fail" : "t3"}>{outcomeWord(entry.outcome)}</span>
+          </div>)}
+        </div>
       </div>) : null}
   </>;
 }

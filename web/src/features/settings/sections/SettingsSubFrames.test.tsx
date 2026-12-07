@@ -112,7 +112,7 @@ it("s-x-appearance-sizes: each size says its range and default, has a px field a
     ["Interface size", "Sidebar, settings and menus. Applied as page zoom: 16 = 100%.", "12–22 · default 16"],
     ["Chat size", "Messages and tool calls", "11–22 · default 14"],
     ["Code size", "Diffs, code blocks and files", "10–22 · default 13"],
-    ["Terminal size", "The terminal drawer", "8–24 · default 12"],
+    ["Terminal size", "The terminal tab", "8–24 · default 12"],
   ];
   for (const [title, note, range] of expected) {
     expect(screen.getByRole("spinbutton", { name: title })).toBeVisible();

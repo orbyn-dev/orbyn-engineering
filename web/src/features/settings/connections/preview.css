@@ -18,6 +18,11 @@
   color: var(--color-text);
 }
 
+.conn-preview-frame.settings-page {
+  display: flex;
+  flex-direction: column;
+}
+
 .conn-preview-head {
   display: flex;
   align-items: center;
