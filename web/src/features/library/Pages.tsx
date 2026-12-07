@@ -14,19 +14,21 @@ export const MASK = "••••••••";
 function ParamTable({ params }: { params: readonly Param[] }) {
   if (params.length === 0) return <p className="field-hint">No parameters.</p>;
   return (
-    <table className="lib-table">
-      <thead><tr><th>Name</th><th>Type</th><th>Default</th><th>Required</th></tr></thead>
-      <tbody>
-        {params.map((param) => (
-          <tr key={param.name}>
-            <td><code>{plain(param.name, 32)}</code></td>
-            <td>{kindLabel(param.kind)}{param.kind === "choice" ? `: ${(param.choices ?? []).map((choice) => plain(choice, 60)).join(", ")}` : ""}</td>
-            <td>{param.default ? plain(param.default, 80) : "–"}</td>
-            <td>{param.required ? "Yes" : "No"}</td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
+    <div className="lib-table-wrap">
+      <table className="lib-table">
+        <thead><tr><th>Name</th><th>Type</th><th>Default</th><th>Required</th></tr></thead>
+        <tbody>
+          {params.map((param) => (
+            <tr key={param.name}>
+              <td><code>{plain(param.name, 32)}</code></td>
+              <td>{kindLabel(param.kind)}{param.kind === "choice" ? `: ${(param.choices ?? []).map((choice) => plain(choice, 60)).join(", ")}` : ""}</td>
+              <td>{param.default ? plain(param.default, 80) : "–"}</td>
+              <td>{param.required ? "Yes" : "No"}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 }
 

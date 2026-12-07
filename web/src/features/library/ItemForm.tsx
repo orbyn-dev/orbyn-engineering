@@ -163,7 +163,7 @@ export function ItemForm({ kind: fixed, item, library, onSaved, onReload, onClos
                   </select>
                   {row.kind === "choice" ? <input className="input" aria-label={`Parameter ${at + 1} choices`} placeholder="a, b, c" value={row.choices} autoComplete="off" onChange={(event) => setRow(at, { choices: event.target.value })} /> : null}
                   <input className="input" aria-label={`Parameter ${at + 1} default`} placeholder="default" value={row.default} autoComplete="off" onChange={(event) => setRow(at, { default: event.target.value })} />
-                  <label className="lib-check"><input type="checkbox" checked={row.required} onChange={(event) => setRow(at, { required: event.target.checked })} />Required</label>
+                  <label className="lib-check"><input type="checkbox" checked={row.required} onChange={(event) => setRow(at, { required: event.target.checked })} /><span>Required</span></label>
                   <Button small tone="quiet" onClick={() => setRows((held) => held.filter((_, i) => i !== at))}>Remove parameter {at + 1}</Button>
                 </div>
               ))}

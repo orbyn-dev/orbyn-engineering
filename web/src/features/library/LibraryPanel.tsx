@@ -233,7 +233,6 @@ function LibraryBody({ threadId, projectId, data, reload, typeIntoTerminal, tab,
       <div className="lib-head" role="tablist" aria-label="Library">
         <button type="button" role="tab" aria-selected={tab === "repo"} className="lib-tab" onClick={() => setTab("repo")}>From repo · {repoTotal}</button>
         <button type="button" role="tab" aria-selected={tab === "personal"} className="lib-tab" onClick={() => setTab("personal")}>Personal · {personalTotal}</button>
-        <span className="lib-spacer" />
 
         <input
           ref={picker}
@@ -247,10 +246,11 @@ function LibraryBody({ threadId, projectId, data, reload, typeIntoTerminal, tab,
             if (file) setImportFile({ file, nonce: (picks.current += 1) });
           }}
         />
-        <Button small tone="quiet" icon={<Download size={14} aria-hidden />} busy={busyExport} onClick={(event) => { if (event.detail <= 1) void exportAll(); }}>Export</Button>
-        <Button small tone="quiet" icon={<Upload size={14} aria-hidden />} onClick={() => picker.current?.click()}>Import</Button>
-
-        <Button small icon={<Plus size={14} aria-hidden />} onClick={() => setOpen({ what: "form", kind: null, item: null })}>New item</Button>
+        <div className="lib-head-actions">
+          <Button small tone="quiet" icon={<Download size={14} aria-hidden />} busy={busyExport} onClick={(event) => { if (event.detail <= 1) void exportAll(); }}>Export</Button>
+          <Button small tone="quiet" icon={<Upload size={14} aria-hidden />} onClick={() => picker.current?.click()}>Import</Button>
+          <Button small icon={<Plus size={14} aria-hidden />} onClick={() => setOpen({ what: "form", kind: null, item: null })}>New item</Button>
+        </div>
       </div>
       <label className="lib-search">
         <Search size={14} aria-hidden />

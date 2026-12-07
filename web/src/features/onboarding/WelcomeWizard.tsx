@@ -101,7 +101,7 @@ function AgentsStep() {
                 <b>{engine.name}</b>
                 <small>{!engine.installed ? "Not installed" : engine.version ? `${engine.version} · installed` : "Installed"}</small>
               </span>
-              <code className="welcome-agent-next">{ready.next}</code>
+              {ready.next ? <code className="welcome-agent-next">{ready.next}</code> : null}
               <span className="welcome-agent-act">
                 {ready.label === "Ready" ? (
                   <span className="welcome-ready">
