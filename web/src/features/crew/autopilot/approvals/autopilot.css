@@ -13,9 +13,28 @@
   color: var(--color-textSoft);
 }
 .ap-surface { height: 100%; min-height: 0; }
-.ap-panel { flex: 1; min-height: 0; min-width: 0; overflow: auto; padding: 14px 20px 24px; container-type: inline-size; }
-.ap-panel > .ap-page { width: 100%; max-width: 1160px; margin: 0 auto; }
-.ap-panel > .crew-review { width: 100%; max-width: 1280px; margin: 0 auto; }
+.ap-panel { flex: 1; min-height: 0; min-width: 0; overflow: auto; padding: 16px 24px 24px; container-type: inline-size; }
+.ap-panel > .ap-page,
+.ap-panel > .crew-review { width: 100%; }
+.ap-panel > .crew-review .crew-tool,
+.ap-panel > .crew-review .crew-list,
+.ap-panel > .crew-review .crew-pad,
+.ap-panel > .crew-review .crew-rpg,
+.ap-panel > .crew-review .crew-flk,
+.ap-panel > .fv-root,
+.ap-panel > .bd-root,
+.ap-panel > .mp-root { padding-inline: 0; }
+.ap-panel > .crew-review .crew-bn,
+.ap-panel > .crew-review .crew-main { margin-inline: 0; }
+.ap-panel > .crew-review .crew-state { align-items: flex-start; max-width: none; margin: 16px 0; padding: 0; text-align: left; }
+.ap-panel > .ny-root .ny-bar,
+.ap-panel > .ny-root .ny-list,
+.ap-panel > .ny-root .ny-note,
+.ap-panel > .ny-root .ny-groups,
+.ap-panel > .ny-root .ny-err,
+.ap-panel > .ny-root .ny-state { padding-inline: 0; }
+.ap-panel .cx-frame.cx-live { border: 0; border-radius: 0; background: transparent; }
+.ap-panel .cx-frame.cx-sheetpage { padding: 12px 0 0; }
 /* The Crew tab body in the side panel: its header, Crew views and the background/merge-queue cards, in one column. */
 .ap-crew-tab { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .tabpanel[data-flush] > .ap-crew-tab { flex: 1; min-height: 0; overflow: auto; padding-bottom: 16px; }
@@ -97,11 +116,15 @@
 .ap-fil { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border: 0; border-radius: 8px; background: var(--color-chip); color: var(--color-textSoft); font: inherit; cursor: pointer; }
 .ap-fil[aria-pressed="true"] { background: var(--color-selected); color: var(--color-text); }
 .ap-showing { margin-left: auto; }
-.ap-scroll { max-height: 480px; overflow: auto; border-radius: 10px; }
+.ap-scroll-box { border: 1px solid var(--color-borderStrong); border-radius: 12px; overflow: hidden; min-width: 0; }
+.ap-scroll { max-height: 480px; overflow: auto; }
 .ap-scroll .ap-log { min-width: 760px; }
-.ap-scroll:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 1px; }
+.ap-scroll-box .ap-log { border-radius: 0; box-shadow: none; }
+.ap-scroll:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; }
 .ap-log, .ap-bg, .ap-targets { display: flex; flex-direction: column; min-width: 0; border-radius: 12px; box-shadow: inset 0 0 0 1px var(--color-borderStrong); overflow: hidden; }
+.ap-table-frame { border: 1px solid var(--color-borderStrong); border-radius: 12px; overflow: hidden; min-width: 0; }
 .ap-stop-table, .ap-trust, .ap-crews { display: flex; flex-direction: column; min-width: 0; border-radius: 12px; box-shadow: inset 0 0 0 1px var(--color-borderStrong); overflow-x: auto; }
+.ap-table-frame > .ap-stop-table, .ap-table-frame > .ap-trust, .ap-table-frame > .ap-crews { border-radius: 0; box-shadow: none; }
 .ap-row { display: grid; grid-template-columns: 50px minmax(0, 1.5fr) 112px minmax(0, 1.3fr) 118px 150px; gap: 0 10px; align-items: center; padding: 8px 10px; border-top: 1px solid var(--color-border); min-height: 44px; min-width: 0; }
 .ap-row > * { min-width: 0; }
 .ap-head { border-top: 0 !important; min-height: 28px !important; color: var(--color-textSoft); font-size: 11.5px; background: var(--color-chip); }
@@ -152,7 +175,7 @@ h4.ap-sub { margin: 0; }
 .ap-stop { display: flex; flex-direction: column; gap: 10px; }
 .ap-stop-row { display: grid; grid-template-columns: 56px minmax(0, 1.2fr) minmax(0, 1.4fr) 130px; gap: 0 10px; align-items: center; padding: 8px 12px; border-top: 1px solid var(--color-border); min-width: 0; }
 .ap-stop-inj { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) 90px; }
-.ap-stop-table:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 1px; }
+.ap-stop-table:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; }
 .ap-data { font-family: var(--font-mono, ui-monospace, monospace); font-size: 11.5px; color: var(--color-text); overflow-wrap: anywhere; }
 
 /* settings */

@@ -25,7 +25,7 @@ function SettingsBody() {
   const href = useCrewHref();
   return (
     <Frame sheet live>
-      <div className="cx-cwsheet" style={{ maxWidth: "760px" }}>
+      <div className="cx-cwsheet">
         <div style={{ display: "flex" }}>
           <a
             className="cx-t10r"

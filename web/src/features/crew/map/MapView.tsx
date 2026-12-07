@@ -93,33 +93,35 @@ function CrewMap({ crew }: { crew: string }) {
           </ul>
         ) : (
         <div className="mp-canvas">
-          <div className="mp-map" style={{ width: tree.width, height: tree.height }}>
-            <svg className="mp-ed" width={tree.width} height={tree.height} aria-hidden="true">
-              {tree.starts.map((path, at) => (
-                <path key={"start-" + at} className="mp-start" d={path.d} />
-              ))}
-              {tree.talks.map((edge, at) => (
-                <path key={"talk-" + at} className="mp-talk" d={edge.d} />
-              ))}
-            </svg>
-            <ul className="mp-tree" aria-label="Crew">
-              {tree.cards.map((card) => (
-                <li key={card.node.member} className="mp-node" data-worker={card.node.role !== "lead" || undefined} style={{ left: card.x, top: card.y, width: card.w, minHeight: card.h }}>
-                  <Card node={card.node} selected={card.node.member === member} onPick={() => pick(card.node.member)} />
-                </li>
-              ))}
-            </ul>
-            {tree.talks.map((edge, at) =>
-              edge.label === "" ? null : (
-                <span key={"label-" + at} className={"mp-elab" + (edge.center ? "" : " mp-elab-start")} style={{ left: edge.x, top: edge.y }} title={edge.title}>
-                  <b>
-                    {edge.from} → {edge.to}
-                  </b>{" "}
-                  {edge.label}
-                  {edge.delivery ? " · " + edge.delivery : ""}
-                </span>
-              ),
-            )}
+          <div className="mp-map">
+            <div className="mp-map-stage" style={{ width: tree.width, height: tree.height }}>
+              <svg className="mp-ed" width={tree.width} height={tree.height} aria-hidden="true">
+                {tree.starts.map((path, at) => (
+                  <path key={"start-" + at} className="mp-start" d={path.d} />
+                ))}
+                {tree.talks.map((edge, at) => (
+                  <path key={"talk-" + at} className="mp-talk" d={edge.d} />
+                ))}
+              </svg>
+              <ul className="mp-tree" aria-label="Crew">
+                {tree.cards.map((card) => (
+                  <li key={card.node.member} className="mp-node" data-worker={card.node.role !== "lead" || undefined} style={{ left: card.x, top: card.y, width: card.w, minHeight: card.h }}>
+                    <Card node={card.node} selected={card.node.member === member} onPick={() => pick(card.node.member)} />
+                  </li>
+                ))}
+              </ul>
+              {tree.talks.map((edge, at) =>
+                edge.label === "" ? null : (
+                  <span key={"label-" + at} className={"mp-elab" + (edge.center ? "" : " mp-elab-start")} style={{ left: edge.x, top: edge.y }} title={edge.title}>
+                    <b>
+                      {edge.from} → {edge.to}
+                    </b>{" "}
+                    {edge.label}
+                    {edge.delivery ? " · " + edge.delivery : ""}
+                  </span>
+                ),
+              )}
+            </div>
           </div>
           <div className="mp-legend">
             <span>

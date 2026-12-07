@@ -16,9 +16,6 @@
   display: flex;
   flex: 1;
   flex-direction: column;
-  width: 100%;
-  max-width: 1080px;
-  margin-inline: auto;
   padding: 0 28px 24px;
 }
 .pulls-bulk b {
@@ -443,11 +440,6 @@
   color: var(--color-text);
   font-size: 13px;
 }
-.pulls-page > .pulls-banner,
-.pull-page > .pulls-banner {
-  width: min(1024px, calc(100% - 56px));
-  margin-inline: auto;
-}
 .pulls-banner > svg {
   flex: none;
   color: var(--color-muted);
@@ -469,9 +461,6 @@
   font-size: var(--text-small);
 }
 .pulls-page > .pulls-block {
-  width: 100%;
-  max-width: 1080px;
-  margin-inline: auto;
   padding-inline: 28px;
 }
 .pulls-block > svg {
@@ -516,6 +505,7 @@
   .pulls-page > .pulls-block {
     padding-inline: 16px;
   }
+  .pulls-banner { margin-inline: 16px; }
   /* One track, on the grids themselves: a container query sets the same property with lower specificity, and it would
      otherwise still give the row its four column tracks under the media query's width. */
   .pulls-table .pulls-head,
@@ -587,12 +577,8 @@
   max-width: 100%;
   min-height: 100%;
 }
-.pull-page > .loading,
-.pull-page > .error-state {
-  width: 100%;
-  max-width: 1080px;
-  margin-inline: auto;
-}
+.pull-page > .loading { padding: 12px 28px 24px; }
+.pull-page > .error-state { margin: 12px 28px 24px; }
 .pull-meta {
   display: flex;
   align-items: center;
@@ -612,9 +598,6 @@
   vertical-align: baseline;
 }
 .pull-page .pull-stack {
-  width: 100%;
-  max-width: 1080px;
-  margin-inline: auto;
   padding: 4px 28px;
 }
 .pull-page-tabs {
@@ -625,11 +608,6 @@
   max-width: 100%;
   padding: 0 28px 8px;
   border-bottom: 1px solid var(--color-divider);
-}
-.pull-page > .pull-page-tabs {
-  width: 100%;
-  max-width: 1080px;
-  margin-inline: auto;
 }
 .pull-page-tabs button {
   height: 30px;
@@ -651,10 +629,8 @@
 }
 .pull-page-body {
   flex: 1;
-  width: 100%;
   min-width: 0;
-  max-width: 1080px;
-  margin-inline: auto;
+  max-width: 100%;
   padding: 12px 28px 24px;
   font-size: var(--text-small);
 }
@@ -676,6 +652,8 @@
 }
 .pull-page .pull-card {
   gap: 6px;
+  min-width: 0;
+  max-width: 100%;
   margin-top: 0;
   padding: 12px 14px;
   border-radius: var(--radius-lg);
@@ -697,10 +675,14 @@
   .pull-meta,
   .pull-page-tabs,
   .pull-page-body,
-  .pull-page-skel,
-  .pull-page .pull-stack {
+  .pull-page .pull-page-skel,
+  .pull-page .pull-stack,
+  .pull-page > .loading,
+  .pull-page .pull-block,
+  .pull-page .pull-none {
     padding-inline: 16px;
   }
+  .pull-page > .error-state { margin-inline: 16px; }
 }
 @media (max-width: 640px) {
   .pull-page-tabs {
@@ -724,13 +706,22 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  min-width: 0;
+  max-width: 100%;
   min-height: 26px;
   color: var(--color-muted);
 }
+.pull-kv > span { min-width: 0; overflow-wrap: anywhere; }
+.pull-page .pull-status .pull-kv > span { flex: none; }
 .pull-kv b {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
   color: var(--color-text);
   font-weight: 400;
   text-align: right;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 .pull-kv .pull-mono {
   font-family: var(--font-mono);
@@ -946,9 +937,6 @@
   font-size: var(--text-meta);
 }
 .pull-page-skel {
-  width: 100%;
-  max-width: 1080px;
-  margin-inline: auto;
   padding: 12px 28px 24px;
 }
 .pull-page-skel .pull-skel-card {
@@ -962,9 +950,6 @@
   background: color-mix(in srgb, var(--color-text) 9%, transparent);
 }
 .pull-block {
-  width: 100%;
-  max-width: 1080px;
-  margin-inline: auto;
   padding: 0 28px 40px;
 }
 
@@ -978,11 +963,14 @@
   text-align: right;
 }
 .pull-page .pull-kv .pull-mono {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  white-space: nowrap;
+  display: inline-block;
+  min-width: 0;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
+.pull-page .pull-kv .pull-mono:has(input.pull-base) { display: inline-flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; }
 .pull-summary-head {
   display: flex;
   align-items: center;
@@ -1303,6 +1291,7 @@
   outline: 2px solid var(--color-focus);
   outline-offset: -2px;
 }
+.pull-linked-row .muted { min-width: 0; overflow-wrap: anywhere; }
 .pull-linked-top {
   display: flex;
   align-items: baseline;
@@ -1356,9 +1345,6 @@
   flex-direction: column;
   align-items: flex-start;
   gap: 12px;
-  width: 100%;
-  max-width: 1080px;
-  margin-inline: auto;
   padding: 12px 28px 24px;
   font-size: var(--text-small);
 }
@@ -1406,14 +1392,17 @@
   color: var(--color-danger);
   font-size: var(--text-meta);
 }
+.pull-check-log-frame {
+  overflow: hidden;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-background);
+}
 .pull-check-log {
   max-height: 360px;
   margin: 0;
   padding: 10px 12px;
   overflow: auto;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  background: var(--color-background);
   color: var(--color-text);
   font-family: var(--font-mono);
   font-size: var(--text-meta);
@@ -1423,14 +1412,17 @@
   user-select: text;
   cursor: text;
 }
+.pull-check-log:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; }
 
 /* Split diff layout on the Files changed tab (pr-detail-files) */
 .pull-patch-split {
+  overflow: hidden;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
 }
 .pull-split-hunk {
   padding: 2px 8px;
+  overflow-x: auto;
   background: var(--color-sunken);
   border-block: 1px solid var(--color-divider);
 }

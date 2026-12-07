@@ -530,7 +530,7 @@ export function PullDetail({
           {repoName ? <Row name="Repository">{repoName}</Row> : null}
           <Row name="Status">{statusWord}</Row>
           <Row name="Branch">
-            <span className="pull-mono">
+            <span className="pull-mono" title={changingBase ? undefined : `${pull.head} \u2192 ${pull.base}`}>
               {pull.head} {"\u2192"} {baseBranch}
             </span>
           </Row>

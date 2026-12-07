@@ -66,7 +66,7 @@ export function LessonCard({ id, repo, name }: { id: string; repo: string; name:
   if (read.status === "missing") return null;
   return (
     <Frame sheet live>
-      <div className="cx-cwsheet" style={{ maxWidth: "760px" }}>
+      <div className="cx-cwsheet">
         <BackToLessons repo={repo} />
         <LessonHead title="Lesson" />
         {read.status === "loading" ? <Loading label="Reading the lesson" rows={3} /> : null}

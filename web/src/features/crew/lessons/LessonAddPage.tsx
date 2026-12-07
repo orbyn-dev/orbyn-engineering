@@ -128,7 +128,7 @@ function AddLesson({ repo, name }: { repo: string; name: string }) {
   };
   return (
     <Frame sheet live>
-      <div className="cx-cwsheet" style={{ maxWidth: "760px" }}>
+      <div className="cx-cwsheet">
         <BackToLessons repo={repo} />
         <LessonHead title="Add a lesson" />
         {refused ? <SecretRefused /> : null}

@@ -48,22 +48,24 @@ function RateTable({ title, first, rows }: { title: string; first: string; rows:
   return (
     <section className="ap-block" aria-label={title}>
       <h3>{title}</h3>
-      <div className="ap-trust" role="table" aria-label={title}>
-        <div className="ap-trust-row ap-head" role="row">
-          {[first, "Reverted", "Reworked", "Sample"].map((name) => <span key={name} role="columnheader">{name}</span>)}
-        </div>
-        {rows.map((row) => (
-          <div key={row.name} className="ap-trust-row" role="row">
-            <span role="cell"><b>{row.name}</b></span>
-            <span role="cell">
-              <RateCell count={row.rate.reverts} merges={row.rate.merges} permille={row.rate.revert_permille} counts={row.rate.counts} verb="reverted" />
-            </span>
-            <span role="cell">
-              <RateCell count={row.reworked ?? 0} merges={row.rate.merges} permille={row.rework_permille ?? 0} counts={row.rate.counts} verb="reworked" />
-            </span>
-            <span role="cell">{row.rate.merges} merges</span>
+      <div className="ap-table-frame">
+        <div className="ap-trust" role="table" aria-label={title}>
+          <div className="ap-trust-row ap-head" role="row">
+            {[first, "Reverted", "Reworked", "Sample"].map((name) => <span key={name} role="columnheader">{name}</span>)}
           </div>
-        ))}
+          {rows.map((row) => (
+            <div key={row.name} className="ap-trust-row" role="row">
+              <span role="cell"><b>{row.name}</b></span>
+              <span role="cell">
+                <RateCell count={row.rate.reverts} merges={row.rate.merges} permille={row.rate.revert_permille} counts={row.rate.counts} verb="reverted" />
+              </span>
+              <span role="cell">
+                <RateCell count={row.reworked ?? 0} merges={row.rate.merges} permille={row.rework_permille ?? 0} counts={row.rate.counts} verb="reworked" />
+              </span>
+              <span role="cell">{row.rate.merges} merges</span>
+            </div>
+          ))}
+        </div>
       </div>
     </section>
   );
@@ -73,28 +75,30 @@ function ReviewersTable({ rows }: { rows: AutopilotReviewerPrecision[] }) {
   return (
     <section className="ap-block" aria-label="Reviewers">
       <h3>Reviewers</h3>
-      <div className="ap-trust" role="table" aria-label="Reviewers">
-        <div className="ap-trust-row ap-head" role="row">
-          {["Reviewer", "Confirmed", "Unconfirmed", "Sample"].map((name) => <span key={name} role="columnheader">{name}</span>)}
-        </div>
-        {rows.map((row) => (
-          <div key={row.name} className="ap-trust-row" role="row">
-            <span role="cell"><b>{row.name}</b></span>
-            <span role="cell">
-              <span className="ap-rate">
-                <b>{row.confirmed} of {row.findings}</b>
-                <small>{row.counts ? `confirmed findings were real · ${percent(row.precision_permille)}%` : "confirmed were real · too few for a rate"}</small>
-              </span>
-            </span>
-            <span role="cell">
-              <span className="ap-rate">
-                <b>{row.unconfirmed} of {row.findings}</b>
-                <small>{row.counts ? "left unconfirmed by the Finding check" : "unconfirmed"}</small>
-              </span>
-            </span>
-            <span role="cell">{row.findings} findings</span>
+      <div className="ap-table-frame">
+        <div className="ap-trust" role="table" aria-label="Reviewers">
+          <div className="ap-trust-row ap-head" role="row">
+            {["Reviewer", "Confirmed", "Unconfirmed", "Sample"].map((name) => <span key={name} role="columnheader">{name}</span>)}
           </div>
-        ))}
+          {rows.map((row) => (
+            <div key={row.name} className="ap-trust-row" role="row">
+              <span role="cell"><b>{row.name}</b></span>
+              <span role="cell">
+                <span className="ap-rate">
+                  <b>{row.confirmed} of {row.findings}</b>
+                  <small>{row.counts ? `confirmed findings were real · ${percent(row.precision_permille)}%` : "confirmed were real · too few for a rate"}</small>
+                </span>
+              </span>
+              <span role="cell">
+                <span className="ap-rate">
+                  <b>{row.unconfirmed} of {row.findings}</b>
+                  <small>{row.counts ? "left unconfirmed by the Finding check" : "unconfirmed"}</small>
+                </span>
+              </span>
+              <span role="cell">{row.findings} findings</span>
+            </div>
+          ))}
+        </div>
       </div>
     </section>
   );
@@ -131,18 +135,20 @@ function CrewVsSoloSection({ baseline, minSample }: { baseline: AutopilotSoloBas
         </p>
       ) : (
         <>
-          <div className="ap-trust ap-solo" role="table" aria-label="Crew vs solo">
-            <div className="ap-trust-row ap-head" role="row">
-              {["Task class", "Crew", "Solo, one engine", "What it shows"].map((name) => <span key={name} role="columnheader">{name}</span>)}
-            </div>
-            {(baseline?.rows ?? []).map((row: AutopilotCrewVsSoloRow) => (
-              <div key={row.task_class} className="ap-trust-row" role="row">
-                <span role="cell"><b>{row.task_class}</b></span>
-                <span role="cell"><SideCell side={row.crew} /></span>
-                <span role="cell"><SideCell side={row.solo} /></span>
-                <span role="cell">{row.summary}</span>
+          <div className="ap-table-frame">
+            <div className="ap-trust ap-solo" role="table" aria-label="Crew vs solo">
+              <div className="ap-trust-row ap-head" role="row">
+                {["Task class", "Crew", "Solo, one engine", "What it shows"].map((name) => <span key={name} role="columnheader">{name}</span>)}
               </div>
-            ))}
+              {(baseline?.rows ?? []).map((row: AutopilotCrewVsSoloRow) => (
+                <div key={row.task_class} className="ap-trust-row" role="row">
+                  <span role="cell"><b>{row.task_class}</b></span>
+                  <span role="cell"><SideCell side={row.crew} /></span>
+                  <span role="cell"><SideCell side={row.solo} /></span>
+                  <span role="cell">{row.summary}</span>
+                </div>
+              ))}
+            </div>
           </div>
           <div className="ap-box">
             <h4>How to read this</h4>

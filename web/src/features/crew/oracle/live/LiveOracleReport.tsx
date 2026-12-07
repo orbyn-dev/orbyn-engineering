@@ -91,7 +91,7 @@ export function LiveOracleReport({
 
   return (
     <Frame sheet live>
-      <div ref={ref} className={`cx-cwsheet${narrow ? " cx-narrow" : ""}`} style={{ maxWidth: "760px" }}>
+      <div ref={ref} className={`cx-cwsheet${narrow ? " cx-narrow" : ""}`}>
         <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
           <a
             className="cx-ghost cx-sm"

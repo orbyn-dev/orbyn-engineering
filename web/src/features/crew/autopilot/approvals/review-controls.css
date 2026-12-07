@@ -1,5 +1,5 @@
 /* Approved lane-remove-reason/settings-acp-tier-editor; existing product tokens. */
-.et-section { max-width:760px; }
+.et-section { width:100%; }
 .et-heading,.et-actions,.et-row { display:flex; align-items:center; gap:12px; }
 .et-heading { justify-content:space-between; }
 .et-heading h3 { font-size:16px; margin:0; }

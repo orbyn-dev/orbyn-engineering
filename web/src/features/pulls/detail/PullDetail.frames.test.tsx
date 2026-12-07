@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiFailure } from "../../../api/client";
@@ -609,5 +611,41 @@ describe("linked threads and change breakdown frames", () => {
     } finally {
       setViewportWidth(1400);
     }
+  });
+});
+
+describe("fluid layout, branch overflow containment, and rounded scroll frames", () => {
+  it("wraps long branch names inside the Status card with a full-branch title and CSS containment", async () => {
+    const longHead = "dependabot/npm_and_yarn/web/minimatch-11.0.10";
+    await show(detail({ head: longHead, base: "main" }));
+    const branchValue = row("Branch");
+    expect(branchValue).toHaveTextContent(`${longHead} → main`);
+    const mono = branchValue.querySelector(".pull-mono") as HTMLElement;
+    expect(mono).not.toBeNull();
+    expect(mono).toHaveAttribute("title", `${longHead} → main`);
+
+    const pullsCss = readFileSync(join(process.cwd(), "src/features/pulls/pulls.css"), "utf8");
+    expect(pullsCss).toMatch(/\.pull-kv b\s*\{[^}]*min-width:\s*0;[^}]*max-width:\s*100%;[^}]*overflow-wrap:\s*anywhere;[^}]*word-break:\s*break-word;/s);
+    const monoRule = /\.pull-page \.pull-kv \.pull-mono\s*\{([^}]*)\}/.exec(pullsCss)?.[1] ?? "";
+    expect(monoRule).toContain("min-width: 0;");
+    expect(monoRule).toContain("max-width: 100%;");
+    expect(monoRule).toContain("overflow-wrap: anywhere;");
+    expect(monoRule).toContain("word-break: break-word;");
+    expect(monoRule).not.toContain("white-space: nowrap");
+  });
+
+  it("uses full-width fluid layout on Pull requests and clips rounded scrollable containers", () => {
+    const pullsCss = readFileSync(join(process.cwd(), "src/features/pulls/pulls.css"), "utf8");
+    const toolbarCss = readFileSync(join(process.cwd(), "src/features/pulls/pullsToolbar.css"), "utf8");
+    expect(pullsCss).not.toMatch(/max-width:\s*1080px/);
+    expect(pullsCss).not.toMatch(/width:\s*min\(1024px/);
+    expect(toolbarCss).not.toMatch(/max-width:\s*1080px/);
+
+    expect(pullsCss).toMatch(/\.pull-check-log-frame\s*\{[^}]*overflow:\s*hidden;[^}]*border-radius:\s*var\(--radius-md\);/s);
+    const logRule = /\.pull-check-log\s*\{([^}]*)\}/.exec(pullsCss)?.[1] ?? "";
+    expect(logRule).toContain("overflow: auto;");
+    expect(logRule).not.toContain("border-radius:");
+    expect(pullsCss).toMatch(/\.pull-patch-split\s*\{[^}]*overflow:\s*hidden;[^}]*border-radius:\s*var\(--radius-md\);/s);
+    expect(toolbarCss).toMatch(/\.pulls-pop::-webkit-scrollbar-track\s*\{[^}]*margin-block:\s*8px;/s);
   });
 });

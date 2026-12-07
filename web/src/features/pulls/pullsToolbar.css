@@ -21,9 +21,6 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  width: 100%;
-  max-width: 1080px;
-  margin-inline: auto;
   padding: 4px 28px 10px;
 }
 .pulls-tbp {
@@ -222,9 +219,6 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-  width: 100%;
-  max-width: 1080px;
-  margin-inline: auto;
   padding: 0 28px 10px;
 }
 .pulls-fchip {
@@ -290,6 +284,9 @@
 .pulls-pop[data-closing] {
   opacity: 0;
   transition: opacity var(--m-base-out) var(--m-io);
+}
+.pulls-pop::-webkit-scrollbar-track {
+  margin-block: 8px;
 }
 .pulls-mi {
   display: flex;

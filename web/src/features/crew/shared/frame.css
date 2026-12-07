@@ -88,3 +88,10 @@
     animation: none;
   }
 }
+.cx-stage:has(> .cx-frame.cx-live:not(.cx-panel)) {
+  align-items: stretch;
+  padding-bottom: 0;
+}
+.cx-frame.cx-live:not(.cx-panel) {
+  max-width: none;
+}

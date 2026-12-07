@@ -10,8 +10,6 @@
   display: flex;
   flex-direction: column;
   min-width: 0;
-  max-width: 1280px;
-  margin: 0 auto;
 }
 .crew-review {
   container-type: inline-size;

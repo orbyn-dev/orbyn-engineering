@@ -1,5 +1,5 @@
 /* The live Flow tab. Values are the design's own (Crew Designs, Flow), on the app's tokens. */
-.fv-root { display: flex; flex-direction: column; gap: 12px; padding: 12px 20px 20px; min-width: 0; color: var(--color-textSoft); font-size: var(--text-meta); }
+.fv-root { display: flex; flex-direction: column; gap: 12px; padding: 12px 24px 20px; min-width: 0; color: var(--color-textSoft); font-size: var(--text-meta); }
 .fv-zoom { min-width: 0; overflow-wrap: anywhere; }
 .fv-body { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .fv-crew { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--color-muted); font-size: 12px; }
@@ -18,7 +18,7 @@
 .fv-more { display: flex; justify-content: center; }
 .fv-scroll { overflow-x: auto; min-width: 0; }
 .fv-table { display: flex; flex-direction: column; min-width: 860px; font-size: 12px; color: var(--color-textSoft); }
-.fv-r { display: grid; grid-template-columns: minmax(0, 230px) repeat(10, 58px) 74px; align-items: center; gap: 0 8px; padding: 5px 0; width: 100%; text-align: left; }
+.fv-r { display: grid; grid-template-columns: minmax(200px, 1fr) repeat(10, 58px) 74px; align-items: center; gap: 0 8px; padding: 5px 0; width: 100%; text-align: left; }
 .fv-h { color: var(--color-muted); font-size: 11.5px; padding-bottom: 6px; }
 .fv-col { text-align: center; white-space: nowrap; }
 .fv-row { border: 0; border-top: 1px solid var(--color-border); background: none; color: inherit; font: inherit; cursor: pointer; }
@@ -47,7 +47,7 @@
 .fv-later { margin: 0; color: var(--color-muted); font-size: 11.5px; }
 .fv-muted { color: var(--color-muted); font-size: 12px; margin: 0; }
 
-.fv-stages { display: flex; flex-direction: column; gap: 6px; max-width: 640px; }
+.fv-stages { display: flex; flex-direction: column; gap: 6px; }
 .fv-stage { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 10px; background: var(--color-sunken); font-size: 13px; color: var(--color-text); }
 .fv-stage b { font-weight: 500; }
 .fv-stage .fv-st { margin-left: auto; }
@@ -178,7 +178,8 @@
 .fv-diff-files { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .fv-diff-file { gap: 8px; }
 .fv-diff-file-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
-.fv-patch { display: flex; flex-direction: column; overflow-x: auto; border-radius: 8px; background: var(--color-surface); box-shadow: inset 0 0 0 1px var(--color-border); font-family: var(--font-mono); font-size: 11.5px; line-height: 1.45; }
+.fv-patch { display: flex; flex-direction: column; overflow: hidden; border-radius: 8px; background: var(--color-surface); border: 1px solid var(--color-border); font-family: var(--font-mono); font-size: 11.5px; line-height: 1.45; }
+.fv-patch-scroll { display: flex; flex-direction: column; overflow-x: auto; }
 .fv-patch-line { display: flex; align-items: baseline; min-width: max-content; padding: 0 8px; }
 .fv-patch-ln { width: 38px; flex: none; text-align: right; padding-right: 10px; color: var(--color-muted); user-select: none; font-variant-numeric: tabular-nums; }
 .fv-patch-txt { white-space: pre; font-family: inherit; }

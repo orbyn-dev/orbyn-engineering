@@ -194,9 +194,11 @@ export function Checks({ projectId, number, pull }: { projectId: string; number:
               </Button>
             </div>
           ) : (
-            <pre className="pull-check-log" tabIndex={0} aria-label={`${openLogCheck.name} log`}>
-              {logState.log || "No failed log output."}
-            </pre>
+            <div className="pull-check-log-frame">
+              <pre className="pull-check-log" tabIndex={0} aria-label={`${openLogCheck.name} log`}>
+                {logState.log || "No failed log output."}
+              </pre>
+            </div>
           )}
         </div>
       ) : null}

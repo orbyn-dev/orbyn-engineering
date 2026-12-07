@@ -1,5 +1,5 @@
 /* The live Crew map and lanes. Values are the design's own (Crew Designs' crew-map and lanes-main), on the app's tokens. */
-.mp-root { display: flex; flex-direction: column; gap: 12px; padding: 12px 20px 20px; width: 100%; max-width: 1080px; margin: 0 auto; min-width: 0; color: var(--color-textSoft); font-size: var(--text-meta); container-type: inline-size; }
+.mp-root { display: flex; flex-direction: column; gap: 12px; padding: 12px 24px 20px; width: 100%; min-width: 0; color: var(--color-textSoft); font-size: var(--text-meta); container-type: inline-size; }
 .mp-body { display: flex; flex-direction: column; gap: 12px; min-width: 0; overflow-wrap: anywhere; }
 .mp-crew { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; color: var(--color-muted); font-size: 12px; }
 .mp-crew select, .mp-tool select { height: 26px; max-width: min(360px, 100%); min-width: 0; border: 0; border-radius: 8px; background: var(--color-sunken); color: var(--color-text); font: inherit; font-size: 12px; padding: 0 10px; }
@@ -12,7 +12,8 @@
 /* The shared board sits in the design's 330 px column beside the lanes. */
 .mp-board { flex: 0 0 330px; width: 330px; max-width: 100%; min-width: 0; }
 .mp-canvas { display: flex; flex-direction: column; gap: 4px; overflow-x: auto; }
-.mp-map { position: relative; flex: none; }
+.mp-map { flex: none; width: max-content; padding: 12px 4px 4px; }
+.mp-map-stage { position: relative; }
 .mp-ed { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
 .mp-ed path { fill: none; stroke-width: 1.5; }
 .mp-start { stroke: var(--color-faint); }

@@ -323,7 +323,7 @@ export function LivePage({ project, projects, onPick }: { project: Project; proj
 
   return (
     <Frame sheet live>
-      <div ref={ref} className={`cx-cwsheet${narrow ? " cx-narrow" : ""}`} style={{ maxWidth: "760px" }}>
+      <div ref={ref} className={`cx-cwsheet${narrow ? " cx-narrow" : ""}`}>
         <h3 style={{ margin: "0", fontSize: "16px", fontWeight: 500, color: "var(--color-text)" }}>
           Crew › Reviewer backtest
           <span className="cx-cwpv">Preview</span>
