@@ -138,8 +138,10 @@ test("the provider menu opens above the usage dialog and goes back to all provid
   const picker = usage.getByRole("button", { name: "All providers" });
   await picker.click();
   // A click lands only on what is on top, so this fails while the menu sits under the dialog.
-  // The picker lists only engines with history on this computer; the synthetic history here is Claude's.
-  await expect(page.getByRole("menuitem", { name: "Codex" })).toHaveCount(0);
+  // The picker lists all canonical providers; inactive ones without local history are marked "No activity".
+  const codexItem = page.getByRole("menuitem", { name: /^Codex/ });
+  await expect(codexItem).toBeVisible();
+  await expect(codexItem).toContainText("No activity");
   await page.getByRole("menuitem", { name: /^Claude/ }).click();
   await expect(usage.getByRole("button", { name: /^Claude/ })).toBeVisible();
   await usage.getByRole("button", { name: /^Claude/ }).click();

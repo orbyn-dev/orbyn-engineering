@@ -1,0 +1,111 @@
+import type { DeviceUsageSummary } from "../../api/types";
+import { formatTokens } from "../../lib/format";
+import { Button } from "../../ui/controls";
+import { deviceShares, formatOsLabel, formatPercent, formatSyncAge, formatUsd } from "./usageModel";
+
+const STALE_DEVICE_MS = 24 * 60 * 60 * 1000;
+
+export function UsageDevices({
+  devices,
+  selectedDevice,
+  metric,
+  now,
+  nameOf,
+  onSelectDevice,
+}: {
+  devices: readonly DeviceUsageSummary[];
+  selectedDevice: string;
+  metric: "cost" | "tokens";
+  now: number;
+  nameOf(engine: string): string;
+  onSelectDevice(device: string): void;
+}) {
+  if (devices.length === 0) return null;
+  const shares = deviceShares(devices, metric);
+
+  return (
+    <section className="usage-section" aria-label="Connected computers">
+      <div className="usage-section-head">
+        <h2>Connected computers</h2>
+        <span className="usage-devices-meta">
+          {devices.length > 1
+            ? `${devices.length} computers synced via relay`
+            : "This computer · Sign in to sync other computers"}
+        </span>
+        {devices.length > 1 && selectedDevice !== "all" ? (
+          <Button small onClick={() => onSelectDevice("all")}>Show all computers</Button>
+        ) : null}
+      </div>
+      <div className="usage-table">
+        <table aria-label="Connected computers">
+          <thead>
+            <tr>
+              <th>Computer</th>
+              <th>OS</th>
+              <th>Last synced</th>
+              <th>Providers</th>
+              <th>Share</th>
+              <th>Cost</th>
+              <th>Tokens</th>
+            </tr>
+          </thead>
+          <tbody>
+            {devices.map((device) => {
+              const deviceTarget = device.is_self ? "local" : device.device_id;
+              const isSelected =
+                selectedDevice === deviceTarget ||
+                (device.is_self && (selectedDevice === "local" || selectedDevice === device.device_id));
+              const scannedAtMs = Date.parse(device.scanned_at);
+              const isStale = !Number.isNaN(scannedAtMs) && now - scannedAtMs > STALE_DEVICE_MS;
+              const share = shares.get(device.device_id) ?? 0;
+              return (
+                <tr
+                  key={device.device_id}
+                  className="usage-device-row"
+                  data-selected={isSelected ? "" : undefined}
+                >
+                  <td>
+                    <button
+                      type="button"
+                      className="usage-device-btn"
+                      aria-pressed={isSelected}
+                      onClick={() => onSelectDevice(isSelected && devices.length > 1 ? "all" : deviceTarget)}
+                    >
+                      {device.device_name}
+                    </button>
+                    {device.is_self ? <span className="usage-device-pill">This computer</span> : null}
+                    {isStale ? <span className="usage-device-pill">Stale</span> : null}
+                  </td>
+                  <td>{formatOsLabel(device.os)}</td>
+                  <td>{formatSyncAge(device.scanned_at, now)}</td>
+                  <td>
+                    <div className="usage-device-engines">
+                      {device.engines.length > 0
+                        ? device.engines.map((id) => (
+                            <span key={id} className="usage-device-pill">{nameOf(id)}</span>
+                          ))
+                        : "—"}
+                    </div>
+                  </td>
+                  <td>
+                    <div className="usage-device-share">
+                      <span className="usage-device-share-track" aria-hidden="true">
+                        <span
+                          className="usage-device-share-fill"
+                          style={{ width: `${Math.min(100, Math.max(0, share * 100)).toFixed(1)}%` }}
+                        />
+                      </span>
+                      <span>{formatPercent(share)}</span>
+                    </div>
+                  </td>
+                  <td>{device.total_cost === null ? "Unpriced" : formatUsd(device.total_cost)}</td>
+                  <td>{formatTokens(device.total_tokens)}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}

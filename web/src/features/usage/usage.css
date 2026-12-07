@@ -551,3 +551,116 @@
 .usage-first p {
   margin: 0;
 }
+
+/* Connected computers and canonical provider chips */
+.usage-devices-meta {
+  margin-right: auto;
+  color: var(--color-muted);
+  font-size: var(--text-meta);
+}
+.usage-device-row[data-selected] {
+  background: var(--color-selected);
+}
+.usage-device-btn {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--hit);
+  padding: 0 6px;
+  margin-left: -6px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text);
+  font: inherit;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+.usage-device-btn:hover {
+  background: var(--color-hover);
+}
+.usage-device-btn:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+.usage-device-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 7px;
+  margin-left: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--color-chip);
+  color: var(--color-chipText);
+  font-size: var(--text-caption);
+  font-weight: 500;
+  white-space: nowrap;
+}
+.usage-device-engines {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+}
+.usage-device-engines .usage-device-pill {
+  margin-left: 0;
+}
+.usage-device-share {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.usage-device-share-track {
+  display: inline-block;
+  width: 56px;
+  height: 6px;
+  overflow: hidden;
+  border-radius: var(--radius-xs);
+  background: var(--color-selected);
+}
+.usage-device-share-fill {
+  display: block;
+  height: 100%;
+  border-radius: var(--radius-xs);
+  background: var(--color-textSoft);
+}
+.usage-zero-providers {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--color-divider);
+}
+.usage-provider-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.usage-provider-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 26px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--color-chip);
+  color: var(--color-muted);
+  font-family: inherit;
+  font-size: var(--text-meta);
+  cursor: pointer;
+}
+.usage-provider-chip:hover {
+  background: var(--color-selected);
+  color: var(--color-text);
+}
+.usage-provider-chip:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+@media (max-width: 640px) {
+  .usage-provider-chip {
+    min-height: var(--hit);
+  }
+}

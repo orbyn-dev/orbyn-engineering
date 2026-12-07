@@ -60,7 +60,7 @@ beforeEach(() => {
   vi.spyOn(api, "usage").mockResolvedValue(report());
 });
 
-it("usage-env-filter: the environment filter comes first, offers This computer and names Other computers as not in the beta", async () => {
+it("usage-env-filter: the environment filter comes first, offers This computer and names No other computers synced with Relay ready when alone", async () => {
   render(<UsagePage />);
   await screen.findByRole("button", { name: "Scan again" });
   const picker = screen.getByRole("button", { name: "Environment" });
@@ -70,17 +70,117 @@ it("usage-env-filter: the environment filter comes first, offers This computer a
   await userEvent.click(picker);
   const menu = screen.getByRole("menu", { name: "Environment" });
   expect(within(menu).getByRole("menuitem", { name: /This computer/ })).toBeVisible();
-  const other = within(menu).getByRole("menuitem", { name: /Other computers/ });
+  const other = within(menu).getByRole("menuitem", { name: /No other computers synced/ });
   expect(other).toBeDisabled();
-  expect(other).toHaveTextContent("Not in the beta");
+  expect(other).toHaveTextContent("Relay ready");
 });
 
-it("usage-env-filter: the provider filter lists only engines found on this computer", async () => {
+it("usage-env-filter: multi-PC relay shows All computers, switches Environment to a peer PC, and updates ScanLine", async () => {
+  const peerId = "peer-linux-box";
+  const devices = [
+    {
+      device_id: "self-mac",
+      device_name: "MacBook Pro",
+      os: "macos",
+      is_self: true,
+      scanned_at: new Date(NOW - 60_000).toISOString(),
+      total_tokens: 202,
+      total_cost: null,
+      engines: ["claude", "codex"],
+    },
+    {
+      device_id: peerId,
+      device_name: "Studio Workstation",
+      os: "linux",
+      is_self: false,
+      scanned_at: new Date(NOW - 10 * 60_000).toISOString(),
+      total_tokens: 500,
+      total_cost: 1.5,
+      engines: ["claude"],
+    },
+  ];
+  vi.mocked(api.usage).mockImplementation(async (_days, _signal, device) => {
+    if (device === peerId) {
+      return report({
+        host_id: peerId,
+        selected_device: peerId,
+        devices,
+        engines: [
+          {
+            engine: "claude",
+            status: "scanned",
+            files_scanned: 5,
+            files_skipped: 0,
+            history_path: null,
+            models: [
+              {
+                model: "peer-opus",
+                input_tokens: 500,
+                output_tokens: 0,
+                cache_read_tokens: 0,
+                cache_write_tokens: 0,
+                estimated_cost: 1.5,
+                cost_split: null,
+                tiers: [{ tier: "standard", tokens: 500, estimated_cost: 1.5 }],
+                unpriced_tokens: 0,
+                days: [],
+              },
+            ],
+            days: [],
+          },
+        ],
+      });
+    }
+    return report({ devices, selected_device: "all" });
+  });
+
+  try {
+    render(<UsagePage />);
+    const line = await screen.findByRole("group", { name: "Scan status" });
+    expect(line).toHaveTextContent(/All 2 computers · Scanned this computer at .* · 412 files read/);
+    const picker = screen.getByRole("button", { name: "Environment" });
+    expect(picker).toHaveTextContent("All computers");
+
+    await userEvent.click(picker);
+    const menu = screen.getByRole("menu", { name: "Environment" });
+    expect(within(menu).getByRole("menuitem", { name: /All computers.*2 PCs/ })).toBeVisible();
+    expect(within(menu).getByRole("menuitem", { name: /This computer.*macOS/ })).toBeVisible();
+    await userEvent.click(within(menu).getByRole("menuitem", { name: /Studio Workstation.*Linux/ }));
+
+    expect(api.usage).toHaveBeenCalledWith(30, expect.any(AbortSignal), peerId);
+    expect(await screen.findByRole("row", { name: /peer-opus/ })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Environment" })).toHaveTextContent("Studio Workstation");
+    expect(screen.getByRole("group", { name: "Scan status" })).toHaveTextContent(
+      "Synced from Studio Workstation (10m ago) · 5 files read",
+    );
+  } finally {
+    localStorage.removeItem("orbyn.usage.v1");
+  }
+});
+
+it("usage-env-filter: the provider filter lists all 11 canonical providers plus custom ACP engines with No activity on inactive ones", async () => {
+  const data = report();
+  data.engines.push({ engine: "custom-acp", status: "no_history", files_scanned: 0, files_skipped: 0, history_path: null, models: [], days: [] });
+  vi.mocked(api.usage).mockResolvedValue(data);
   render(<UsagePage />);
   await screen.findByRole("button", { name: "Scan again" });
   await userEvent.click(screen.getByRole("button", { name: /All providers/ }));
   const menu = screen.getByRole("menu", { name: "Providers" });
-  expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["All providers", "claude", "codex"]);
+  expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
+    "All providers",
+    "Claude",
+    "Codex",
+    "MuseNo activity",
+    "PiNo activity",
+    "OpenCodeNo activity",
+    "CursorNo activity",
+    "KiroNo activity",
+    "FXNo activity",
+    "ACPNo activity",
+    "AntigravityNo activity",
+    "GrokNo activity",
+    "custom-acpNo activity",
+  ]);
 });
 
 it("usage-env-filter: one line under the filters says when this computer was scanned, files read and unreadable", async () => {
@@ -142,10 +242,10 @@ it("usage-env-filter: Details expands one line per engine by display name, probl
   expect(toggle).toHaveAttribute("aria-expanded", "true");
   const lines = within(screen.getByRole("list", { name: "Scan details" })).getAllByRole("listitem").map((item) => item.textContent);
   expect(lines).toEqual([
-    "codex: 3 files could not be read.",
+    "Codex: 3 files could not be read.",
     "gemini: 1 file could not be read.",
-    "cursor: no history on this computer.",
-    "claude: 412 files read.",
+    "Cursor: no history on this computer.",
+    "Claude: 412 files read.",
   ]);
 });
 
@@ -225,11 +325,26 @@ it("usage-env-details: Details lists each engine's folder, read count, unreadabl
   const line = await screen.findByRole("group", { name: "Scan status" });
   expect(line).toHaveTextContent(/Scanned this computer at .* · 412 files read · 3 unreadable/);
   expect(screen.getByRole("region", { name: "Totals" })).toHaveTextContent("18.4M");
-  expect(screen.queryByText("OpenCode")).toBeNull();
+  const summary = screen.getByRole("heading", { name: "Providers" }).closest(".usage-summary") as HTMLElement;
+  expect(summary.querySelectorAll(".usage-engine")).toHaveLength(2);
+  expect(within(summary).getByRole("button", { name: /OpenCode/ })).toHaveTextContent("OpenCode0");
 
   await userEvent.click(screen.getByRole("button", { name: /All providers/ }));
   const menu = screen.getByRole("menu", { name: "Providers" });
-  expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["All providers", "Claude Code", "Codex"]);
+  expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
+    "All providers",
+    "Claude Code",
+    "Codex",
+    "MuseNo activity",
+    "PiNo activity",
+    "OpenCodeNo activity",
+    "CursorNo activity",
+    "KiroNo activity",
+    "FXNo activity",
+    "ACPNo activity",
+    "AntigravityNo activity",
+    "GrokNo activity",
+  ]);
   await userEvent.keyboard("{Escape}");
 
   const toggle = screen.getByRole("button", { name: "Details" });

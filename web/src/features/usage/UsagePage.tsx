@@ -16,7 +16,7 @@ import { PageBar } from "../../product/ui/PageBar";
 import { ErrorState, Loading } from "../../product/ui/states";
 import { useUsageReport } from "./useUsageReport";
 import { useUsageScan } from "./useUsageScan";
-import { USAGE_PERIODS, type UsageDays, type UsageMetric } from "./usageModel";
+import { USAGE_PERIODS, defaultProviderLabel, formatOsLabel, orderedProviderIds, type UsageDays, type UsageMetric } from "./usageModel";
 import { UsageView } from "./UsageView";
 import { Segment } from "./UsageParts";
 import { ScanLine, foundEngines, isStale } from "./UsageEnv";
@@ -37,9 +37,10 @@ const METRICS: { id: "cost" | "tokens"; label: string }[] = [
 
 /** What agents used, by day, provider and model, and the limits that matter most. */
 export function UsagePage() {
-  const saved = readJson<{ days?: UsageDays; metric?: UsageMetric }>(PREFS_KEY);
+  const saved = readJson<{ days?: UsageDays; metric?: UsageMetric; device?: string }>(PREFS_KEY);
   const [days, setDays] = useState<UsageDays>(saved?.days ?? 30);
   const [metric, setMetric] = useState<UsageMetric>(saved?.metric ?? "tokens");
+  const [device, setDevice] = useState<string>(saved?.device ?? "all");
   const [only, setOnly] = useState<string | null>(null);
   const tabsId = useId();
   const lastMetric = useRef<"cost" | "tokens">(saved?.metric && saved.metric !== "limits" ? saved.metric : "tokens");
@@ -47,9 +48,9 @@ export function UsagePage() {
   const [envMenu, setEnvMenu] = useState<{ x: number; y: number } | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const engines = useWorkspace((state) => state.engines.data);
-  const nameOf = (id: string) => engines?.find((engine) => engine.id === id)?.name ?? id;
+  const nameOf = (id: string) => engines?.find((engine) => engine.id === id)?.name ?? defaultProviderLabel(id);
 
-  const usage = useUsageReport(days);
+  const usage = useUsageReport(days, device);
   const scanProgress = useUsageScan(usage.pending && usage.data !== null);
   const [firstVisit] = useState(() => readJson<boolean>(SEEN_KEY) !== true);
   useEffect(() => {
@@ -77,8 +78,8 @@ export function UsagePage() {
 
   useEffect(() => {
     if (metric !== "limits") lastMetric.current = metric;
-    writeJson(PREFS_KEY, { days, metric });
-  }, [days, metric]);
+    writeJson(PREFS_KEY, { days, metric, device });
+  }, [days, metric, device]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -125,9 +126,19 @@ export function UsagePage() {
     await Promise.all([useWorkspace.getState().refreshEngines(), refresh()]);
   };
 
-  const providers = foundEngines(usage.data);
   const now = Date.now();
   const stale = usage.data !== null && isStale(usage.data, now);
+  const devices = usage.data?.devices ?? [];
+  const peers = devices.filter((entry) => !entry.is_self);
+  const selfDevice = devices.find((entry) => entry.is_self);
+  const activePeer = peers.find((entry) => entry.device_id === device);
+  const envLabel = activePeer
+    ? activePeer.device_name
+    : device === "local" || (selfDevice !== undefined && device === selfDevice.device_id) || peers.length === 0
+      ? "This computer"
+      : "All computers";
+  const activeIds = new Set(foundEngines(usage.data).map((entry) => entry.engine));
+  const providerIds = orderedProviderIds(usage.data?.engines ?? []);
 
   return (
     <section className="usage-page" aria-label="Usage">
@@ -178,7 +189,7 @@ export function UsagePage() {
               setEnvMenu({ x: rect.left, y: rect.bottom + 4 });
             }}
           >
-            This computer
+            {envLabel}
             <ChevronDown size={14} aria-hidden />
           </button>
           <Segment
@@ -239,18 +250,53 @@ export function UsagePage() {
         ) : (
           <div className="usage-history" data-refreshing={dimmed || undefined} data-stale={stale || undefined}>
             {usage.pending && usage.data ? <p className="usage-refresh-status" role="status">Refreshing usage…</p> : null}
-            {usage.data ? <ScanLine report={usage.data} stale={stale} now={now} pending={usage.pending} progress={scanProgress} nameOf={nameOf} onScan={() => void usage.refresh()} /> : null}
-            {usage.error ? (
-              <ErrorState
-                title={usage.data ? "Couldn't refresh usage" : "Couldn't load usage"}
-                failure={usage.error}
-                onRetry={usage.data ? usage.refresh : usage.reload}
+            {usage.data ? (
+              <ScanLine
+                report={usage.data}
+                stale={stale}
+                now={now}
+                pending={usage.pending}
+                progress={scanProgress}
+                selectedDevice={device}
+                devices={devices}
+                nameOf={nameOf}
+                onScan={() => void usage.refresh()}
               />
+            ) : null}
+            {usage.error ? (
+              <>
+                <ErrorState
+                  title={usage.data ? "Couldn't refresh usage" : "Couldn't load usage"}
+                  failure={usage.error}
+                  onRetry={usage.data ? usage.refresh : usage.reload}
+                />
+                {usage.error.status === 404 && device !== "all" ? (
+                  <div className="usage-body">
+                    <p className="usage-note" role="status">
+                      That computer is no longer available.{" "}
+                      <Button small onClick={() => setDevice("all")}>
+                        Show all computers
+                      </Button>
+                    </p>
+                  </div>
+                ) : null}
+              </>
             ) : null}
             <div aria-busy={usage.pending}>
               {usage.data ? (
                 <div className="usage-data" data-reveal={revealed || undefined}>
-                  <UsageView report={usage.data} metric={metric} days={days} only={only} nameOf={nameOf} onSaved={() => void usage.reload()} />
+                  <UsageView
+                    report={usage.data}
+                    metric={metric}
+                    days={days}
+                    only={only}
+                    selectedDevice={device}
+                    now={now}
+                    nameOf={nameOf}
+                    onSaved={() => void usage.reload()}
+                    onSelectDevice={setDevice}
+                    onSelectProvider={setOnly}
+                  />
                 </div>
               ) : usage.pending && firstVisit && skeletonShown ? (
                 // The first scan reads the whole history, which takes a while and happens once (usage-first-load).
@@ -270,11 +316,38 @@ export function UsagePage() {
           {...envMenu}
           label="Environment"
           onClose={() => setEnvMenu(null)}
-          items={[
-            { label: "This computer", selected: true, leadCheck: true, heading: "Environment", onSelect: () => undefined },
-            // Usage is read from this computer's agent history only; the item says so instead of hiding.
-            { label: "Other computers", disabled: true, shortcut: "Not in the beta" },
-          ]}
+          items={
+            peers.length > 0
+              ? [
+                  {
+                    label: "All computers",
+                    selected: device === "all",
+                    leadCheck: true,
+                    heading: "Environment",
+                    shortcut: `${devices.length} PCs`,
+                    onSelect: () => setDevice("all"),
+                  },
+                  {
+                    label: "This computer",
+                    selected: device === "local",
+                    leadCheck: true,
+                    shortcut: selfDevice ? formatOsLabel(selfDevice.os) : undefined,
+                    onSelect: () => setDevice("local"),
+                  },
+                  ...peers.map((peer, index) => ({
+                    label: peer.device_name,
+                    selected: device === peer.device_id,
+                    leadCheck: true,
+                    ...(index === 0 ? { heading: "Synced computers" } : {}),
+                    shortcut: formatOsLabel(peer.os),
+                    onSelect: () => setDevice(peer.device_id),
+                  })),
+                ]
+              : [
+                  { label: "This computer", selected: true, leadCheck: true, heading: "Environment", onSelect: () => setDevice("local") },
+                  { label: "No other computers synced", disabled: true, shortcut: "Relay ready" },
+                ]
+          }
         />
       ) : null}</Presence>
       <Presence>{menu ? (
@@ -284,10 +357,11 @@ export function UsagePage() {
           onClose={() => setMenu(null)}
           items={[
             { label: "All providers", selected: only === null, onSelect: () => setOnly(null) },
-            ...providers.map((provider) => ({
-              label: nameOf(provider.engine),
-              selected: only === provider.engine,
-              onSelect: () => setOnly(provider.engine),
+            ...providerIds.map((id) => ({
+              label: nameOf(id),
+              selected: only === id,
+              shortcut: activeIds.has(id) ? undefined : "No activity",
+              onSelect: () => setOnly(id),
             })),
           ]}
         />

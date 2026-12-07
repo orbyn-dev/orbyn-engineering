@@ -178,7 +178,54 @@ describe("usage-env-narrow", () => {
     await userEvent.click(env);
     const menu = screen.getByRole("menu", { name: "Environment" });
     expect(within(menu).getByRole("menuitem", { name: /This computer/ })).toBeVisible();
-    expect(within(menu).getByRole("menuitem", { name: /Other computers/ })).toBeDisabled();
+    const noPeers = within(menu).getByRole("menuitem", { name: /No other computers synced/ });
+    expect(noPeers).toBeDisabled();
+    expect(noPeers).toHaveTextContent("Relay ready");
+    expectNoInlineWidthPast(container, 640);
+  });
+
+  it("usage-env-narrow: renders multi-PC Connected computers and all 11 canonical providers at 640 px without inline overflow", async () => {
+    setViewportWidth(640);
+    const now = Date.now();
+    const base = usageReport();
+    vi.mocked(api.usage).mockResolvedValue({
+      ...base,
+      selected_device: "all",
+      devices: [
+        {
+          device_id: "self-mac",
+          device_name: "MacBook Pro",
+          os: "macos",
+          is_self: true,
+          scanned_at: new Date(now - 60_000).toISOString(),
+          total_tokens: 18_400_000,
+          total_cost: null,
+          engines: ["claude", "codex"],
+        },
+        {
+          device_id: "peer-win",
+          device_name: "Desktop PC",
+          os: "windows",
+          is_self: false,
+          scanned_at: new Date(now - 5 * 60_000).toISOString(),
+          total_tokens: 4_200_000,
+          total_cost: null,
+          engines: ["opencode"],
+        },
+      ],
+    });
+    useWorkspace.setState({
+      engines: { data: [engine("claude", "Claude Code"), engine("codex", "Codex")], error: null, loading: false },
+    });
+    const { container } = render(<UsagePage />);
+    await screen.findByRole("table", { name: "Connected computers" });
+    expect(screen.getByRole("button", { name: "Environment" })).toHaveTextContent("All computers");
+    expect(screen.getByRole("button", { name: "MacBook Pro" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Desktop PC" })).toBeVisible();
+    expect(screen.getByText("Other supported providers with no usage in this period")).toBeVisible();
+    for (const label of ["Muse", "Pi", "OpenCode", "Cursor", "Kiro", "FX", "ACP", "Antigravity", "Grok"]) {
+      expect(screen.getByRole("button", { name: new RegExp(`^${label}`) })).toBeVisible();
+    }
     expectNoInlineWidthPast(container, 640);
   });
 

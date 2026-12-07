@@ -392,9 +392,10 @@ export const api = {
   attachmentSource: (id: string, source: AttachmentSource) =>
     request<void>("PUT", `/api/attachments/${q(id)}/source`, source),
 
-  usage: (days: number, signal?: AbortSignal) =>
-    request<UsageReport>("GET", `/api/usage?days=${days}`, undefined, signal),
-  refreshUsage: (days: number) => request<UsageReport>("POST", `/api/usage/refresh?days=${days}`),
+  usage: (days: number, signal?: AbortSignal, device?: string) =>
+    request<UsageReport>("GET", `/api/usage?days=${days}${device && device !== "all" ? `&device=${q(device)}` : ""}`, undefined, signal),
+  refreshUsage: (days: number, device?: string) =>
+    request<UsageReport>("POST", `/api/usage/refresh?days=${days}${device && device !== "all" ? `&device=${q(device)}` : ""}`),
   /** Files done against files total per engine while a usage scan runs (a refresh during a scan joins it). */
   usageScan: (signal?: AbortSignal) => request<UsageScanProgress>("GET", "/api/usage/scan", undefined, signal),
   engineLimits: (engine: string, force: boolean, signal?: AbortSignal) =>
