@@ -791,6 +791,12 @@ button.folder-row:hover {
     width: 140px !important;
   }
 }
+
+@media (min-width: 600px) and (max-width: 640px) {
+  .settings-side {
+    max-height: 156px;
+  }
+}
 .segment {
   display: inline-flex;
   gap: 2px;

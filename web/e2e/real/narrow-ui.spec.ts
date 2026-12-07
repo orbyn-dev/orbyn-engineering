@@ -199,7 +199,7 @@ test("welcome-agents-narrow: at 640 px agents and recent projects fit without ho
   await expectFitsInside(recentRow, 640);
 });
 
-test("redact-settings-narrow: secrets rows, formats, and pattern columns adapt cleanly across 640, 520, and 320 px", async ({ page }) => {
+test("redact-settings-narrow: secrets rows, formats, and pattern columns adapt cleanly across 768, 640, 520, and 320 px", async ({ page }) => {
   test.setTimeout(60_000);
   const created = await service.api<{ patterns: { id: string; name: string }[] }>("POST", "/api/settings/secrets/patterns", {
     name: "Narrow token pattern",
@@ -211,22 +211,34 @@ test("redact-settings-narrow: secrets rows, formats, and pattern columns adapt c
   expect(patternId).toBeTruthy();
 
   try {
-    await page.setViewportSize({ width: 640, height: 900 });
+    await page.setViewportSize({ width: 768, height: 900 });
     await page.goto(`${service.page}#/settings/secrets`);
     await expect(page.getByRole("heading", { name: "Where values are hidden" })).toBeVisible({ timeout: 30_000 });
     const table = page.getByRole("table", { name: "Your patterns" });
     await expect(table).toBeVisible();
 
-    // 640 px: settings sidebar + body sit in 2 columns and all pattern columns show.
+    // 768 px (> 640): settings sidebar + body sit in 2 columns and all pattern columns show.
     await noPageHorizontalOverflow(page);
     expect(await page.locator(".settings-page").evaluate((el) => getComputedStyle(el).gridTemplateColumns.split(" ").length)).toBe(2);
     await expect(table.getByRole("columnheader", { name: "Type" })).toBeVisible();
     await expect(table.getByRole("columnheader", { name: "Applies to" })).toBeVisible();
     for (const line of await page.locator(".setting-line").all()) {
+      await expectFitsInside(line, 768);
+    }
+
+    // 640 px (<= 640): settings nav becomes a horizontal strip, pattern table drops Type/Applies to, and Add a pattern stacks .secrets-two.
+    await page.setViewportSize({ width: 640, height: 900 });
+    await noPageHorizontalOverflow(page);
+    expect(await page.locator(".settings-page").evaluate((el) => getComputedStyle(el).gridTemplateColumns.split(" ").length)).toBe(1);
+    expect(await page.locator(".settings-nav").evaluate((el) => getComputedStyle(el).flexDirection)).toBe("row");
+    await expect(table.getByRole("columnheader", { name: "Type" })).toBeHidden();
+    await expect(table.getByRole("columnheader", { name: "Applies to" })).toBeHidden();
+    await expectFitsInside(table, 640);
+    for (const line of await page.locator(".setting-line").all()) {
       await expectFitsInside(line, 640);
     }
 
-    // 520 px (<= 560 and <= 599): settings nav becomes a horizontal strip, pattern table drops Type/Applies to, and Add a pattern stacks .secrets-two.
+    // 520 px (<= 640): stacked settings nav + pattern table without Type/Applies to, and Add a pattern stacks .secrets-two.
     await page.setViewportSize({ width: 520, height: 900 });
     await noPageHorizontalOverflow(page);
     expect(await page.locator(".settings-page").evaluate((el) => getComputedStyle(el).gridTemplateColumns.split(" ").length)).toBe(1);

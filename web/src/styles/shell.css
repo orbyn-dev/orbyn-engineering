@@ -70,7 +70,7 @@
   padding-right: max(28px, calc(var(--bar-end-w, 0px) + 14px + 12px));
 }
 @media (max-width: 640px) {
-  .shell .settings-head {
+  .shell:has(> .titlebar[data-bar="float"]) .settings-head {
     padding-right: max(16px, calc(var(--bar-end-w, 0px) + 14px + 12px));
   }
 }

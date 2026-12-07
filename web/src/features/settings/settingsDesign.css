@@ -1372,7 +1372,8 @@ html[data-inspecting] .main-view[hidden] { display: contents !important; }
 .set-licences-tbl .set-tr {
   grid-template-columns: minmax(0, 1fr) 110px 110px;
 }
-:is(.set-archive-tbl, .set-requests-tbl, .set-licences-tbl) .set-tr > :first-child {
+:is(.set-archive-tbl, .set-requests-tbl) .set-tr > :first-child,
+.set-licences-tbl .set-tr > * {
   min-width: 0;
   overflow-wrap: anywhere;
 }
