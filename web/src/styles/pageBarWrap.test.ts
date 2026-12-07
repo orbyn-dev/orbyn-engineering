@@ -31,3 +31,10 @@ it("shows the meta in full and puts the state pill on its own row under it", () 
   expect(item).toMatch(/white-space:\s*normal/);
   expect(body(".page-bar .crumbs .page-sub-item.iss-state")).toMatch(/flex:\s*0 0 100%/);
 });
+
+it("drops vertical padding on single-line PageBars at 640 px and under so 44 px hit targets stay inside the 44 px topbar", () => {
+  const narrowBlock = css.match(/@media \(max-width: 640px\), \(pointer: coarse\) \{([\s\S]*?)\n\}\n/)?.[1] ?? "";
+  expect(narrowBlock).not.toBe("");
+  expect(narrowBlock).toMatch(/\.topbar\.page-bar\s*\{[^}]*padding-top:\s*0;[^}]*padding-bottom:\s*0;/s);
+  expect(narrowBlock).toMatch(/\.topbar\.page-bar:has\(\.page-sub,\s*\.pull-sub\)\s*\{[^}]*padding-top:\s*7px;[^}]*padding-bottom:\s*7px;/s);
+});

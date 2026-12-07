@@ -22,8 +22,10 @@
 .iss-tabs button { padding: 4px 10px; border: 0; border-radius: 6px; background: none; color: var(--color-muted); font: inherit; font-size: var(--text-meta); cursor: pointer; }
 .iss-tabs button[aria-pressed="true"] { background: var(--color-rowHover); color: var(--color-text); font-weight: 600; }
 .iss-search { display: flex; flex: 1; align-items: center; gap: 6px; min-width: 160px; max-width: 420px; padding: 0 8px; height: 28px; border: 1px solid var(--color-divider); border-radius: 6px; }
+.iss-search:focus-within { outline: 2px solid var(--color-focus); outline-offset: 1px; }
 .iss-search input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; color: inherit; font: inherit; font-size: var(--text-meta); }
 .iss-search kbd { color: var(--color-muted); font-size: var(--text-label); }
+.iss-ctls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; max-width: 100%; }
 .iss-ctl { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 9px; border: 1px solid var(--color-divider); border-radius: 6px; background: none; color: inherit; font: inherit; font-size: var(--text-meta); cursor: pointer; }
 .iss-ctl[aria-expanded="true"] { background: var(--color-rowHover); }
 .iss-chips { display: flex; flex-basis: 100%; flex-wrap: wrap; align-items: center; gap: 6px; }

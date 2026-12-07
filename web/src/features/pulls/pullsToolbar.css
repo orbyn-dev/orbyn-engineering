@@ -652,6 +652,19 @@
   }
 }
 
+/* Below 769 px, selectors can wrap onto their own row under the pills; left-align them instead of floating right. */
+@media (max-width: 768px) {
+  .pulls-tbp {
+    flex-wrap: wrap;
+    max-width: 100%;
+  }
+  .pulls-sels {
+    flex-wrap: wrap;
+    max-width: 100%;
+    margin-left: 0;
+  }
+}
+
 /* Phone: search first, then the pills in one scrolling row, then the three selectors. */
 @media (max-width: 599px) {
   .pulls-tb {
