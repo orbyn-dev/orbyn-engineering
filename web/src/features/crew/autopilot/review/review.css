@@ -106,7 +106,7 @@
   border-radius: var(--radius-9);
   background: var(--color-sunken);
   max-width: 100%;
-  overflow: hidden;
+  overflow: visible;
 }
 .crew-seg button {
   height: 24px;
@@ -273,12 +273,7 @@ button.crew-risk {
   border: 1.6px solid var(--color-borderStrong);
   border-top-color: var(--color-textSoft);
   border-radius: 50%;
-  animation: crew-spin 0.9s linear infinite;
-}
-@keyframes crew-spin {
-  to {
-    transform: rotate(360deg);
-  }
+  animation: spin 900ms linear infinite;
 }
 @media (prefers-reduced-motion: reduce) {
   .crew-spin {

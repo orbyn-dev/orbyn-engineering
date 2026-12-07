@@ -753,15 +753,21 @@ input[type="checkbox"][role="switch"][aria-readonly="true"] {
   background: currentColor;
 }
 .collapsible-panel {
-  height: var(--collapsible-panel-height, auto);
-  overflow: clip;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: 1fr;
   transition:
-    height var(--m-base) var(--m-out),
+    grid-template-rows var(--m-base) var(--m-out),
     opacity var(--m-base) var(--m-out);
 }
 .collapsible-panel[data-collapsed] {
-  height: 0;
+  grid-template-rows: 0fr;
   opacity: 0;
+}
+.collapsible-panel > .collapsible-panel-inner {
+  min-width: 0;
+  min-height: 0;
+  overflow: clip;
 }
 .popup-menu {
   position: fixed;
@@ -1224,7 +1230,7 @@ input[type="checkbox"][role="switch"][aria-readonly="true"] {
    and scales are not in the transition list, so they jump to their end state and the
    element simply fades; the spinner and every other keyframe stop (the spinner then shows
    as a static ring beside its label). Hold-to-quit is the one exception, because its fill
-   is progress: .quit-progress restores its own linear width transition. */
+   is progress: .quit-progress restores its own linear scaleX transition. */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

@@ -94,15 +94,21 @@ describe("motion rules (wave 3)", () => {
     expect(declarationValue(reducedError, "translate")).toBe("none");
   });
 
-  it("eases .collapsible-panel height and opacity with --m-base --m-out", () => {
+  it("eases .collapsible-panel grid-template-rows and opacity with --m-base --m-out", () => {
     const panelBody = rulesMatching(topBlocks, ".collapsible-panel").join("; ");
+    expect(declarationValue(panelBody, "grid-template-columns")).toBe("minmax(0, 1fr)");
+    expect(declarationValue(panelBody, "grid-template-rows")).toBe("1fr");
     expect(declarationValue(panelBody, "transition")).toBe(
-      "height var(--m-base) var(--m-out), opacity var(--m-base) var(--m-out)",
+      "grid-template-rows var(--m-base) var(--m-out), opacity var(--m-base) var(--m-out)",
     );
 
     const collapsedBody = rulesMatching(topBlocks, ".collapsible-panel[data-collapsed]").join("; ");
-    expect(declarationValue(collapsedBody, "height")).toBe("0");
+    expect(declarationValue(collapsedBody, "grid-template-rows")).toBe("0fr");
     expect(declarationValue(collapsedBody, "opacity")).toBe("0");
+
+    const innerBody = rulesMatching(topBlocks, ".collapsible-panel > .collapsible-panel-inner").join("; ");
+    expect(declarationValue(innerBody, "min-width")).toBe("0");
+    expect(declarationValue(innerBody, "min-height")).toBe("0");
   });
 
   it("keeps color and opacity fades under prefers-reduced-motion: reduce while dropping transform, translate, and height transitions", () => {

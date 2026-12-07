@@ -742,10 +742,10 @@ li[data-highlight] .thread-row {
 .folder-chev {
   position: absolute;
   top: 50%;
-  left: -4px;
+  left: 0;
   margin-top: -6px;
   opacity: 0;
-  transition: opacity var(--m-fast), transform var(--m-fast) var(--m-io);
+  transition: opacity var(--m-fast) var(--m-io), transform var(--m-fast) var(--m-io);
 }
 .folder-toggle:hover .folder-chev,
 .folder-toggle:focus-visible .folder-chev {
@@ -973,7 +973,7 @@ details[open] > summary > .chev {
   width: 2px;
   background: var(--color-focus);
   opacity: 0;
-  transition: opacity var(--m-fast);
+  transition: opacity var(--m-fast) var(--m-io);
 }
 .sidebar-rail:hover::after,
 .sidebar-rail:focus-visible::after,
@@ -1465,30 +1465,29 @@ li[data-file-over] .thread-row {
   border-radius: var(--radius-pill);
   background: var(--color-borderStrong);
 }
-.quit-progress::after {
-  content: "";
+.quit-progress-fill {
   display: block;
-  width: 0;
+  width: 100%;
   height: 100%;
   border-radius: var(--radius-pill);
   background: var(--color-text);
+  transform: scaleX(0);
+  transform-origin: 0 50%;
+  transition: transform var(--m-fast) var(--m-out);
 }
 /* Progress, not decoration: the fill runs linearly for the whole hold, and a release resets
    it over --m-fast. It keeps this timing under reduced motion. */
-.quit-progress::after {
-  transition: width var(--m-fast) var(--m-out);
-}
-.quit-progress[data-holding]::after {
-  width: 100%;
-  transition: width var(--hold-ms) linear;
+.quit-progress[data-holding] .quit-progress-fill {
+  transform: scaleX(1);
+  transition: transform var(--hold-ms) linear;
 }
 @media (prefers-reduced-motion: reduce) {
-  .quit-progress::after {
-    transition-property: width !important;
+  .quit-progress-fill {
+    transition-property: transform !important;
     transition-duration: var(--m-fast) !important;
     transition-timing-function: var(--m-out) !important;
   }
-  .quit-progress[data-holding]::after {
+  .quit-progress[data-holding] .quit-progress-fill {
     transition-duration: var(--hold-ms) !important;
     transition-timing-function: linear !important;
   }

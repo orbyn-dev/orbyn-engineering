@@ -1,6 +1,7 @@
 import { Eye, Loader2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiFailure } from "../../../api/client";
+import { useWaited } from "../../../lib/motion";
 import { Button, Pill } from "../../../ui/controls";
 import { plain } from "../model";
 import { deviceToolsApi, useDeviceToolsApiVersion, type DeviceElement, type DeviceElements } from "../toolsApi";
@@ -53,6 +54,7 @@ function ElementsList({ deviceId }: { deviceId: string }) {
   const [error, setError] = useState("");
   const running = useRef(false);
   const controller = useRef<AbortController | null>(null);
+  const waited = useWaited(reading);
 
   // A different device is a different screen: drop the list and stop any read still out for the old one.
   useEffect(() => {
@@ -106,7 +108,7 @@ function ElementsList({ deviceId }: { deviceId: string }) {
       {reading ? (
         <div className="dt-row">
           <div className="dt-row-label">
-            <b><Loader2 size={13} className="spin dt-spin" aria-hidden />Reading the screen…</b>
+            <b>{waited ? <Loader2 size={13} className="spin dt-spin" aria-hidden /> : null}Reading the screen…</b>
             <small>Asking the device what it shows</small>
           </div>
         </div>

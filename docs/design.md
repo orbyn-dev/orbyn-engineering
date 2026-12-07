@@ -64,9 +64,9 @@ weight, never bold. Sizes stay on the scale in `tokens.css`.
 
 ## Frame
 
-The window is a 40px title bar over two columns: the sidebar and the main sheet. Tokens:
-`--titlebar-h` 40px, `--sidebar-w` 224px, `--context-w` 380px, `--rail-w` 300px (Ledger
-details), `--drawer-w` 360px (Reading panel), `--lights-w` 78px. The sizes 13px
+The window is a 44px title bar over two columns: the sidebar and the main sheet. Tokens:
+`--titlebar-h` 44px, `--sidebar-w` 224px, `--context-w` 380px, `--rail-w` 300px (Ledger
+details), `--drawer-w` 360px (Reading panel), `--lights-w` 64px. The sizes 13px
 (`--text-nav`), 11.5px (`--text-label`) and 22px (`--text-page`) joined the type scale.
 
 - Title bar (`app/TitleBar.tsx`): 13px muted text with the sidebar toggle, "Orbyn"

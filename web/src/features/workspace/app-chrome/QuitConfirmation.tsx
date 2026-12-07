@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { MOTION } from "../../../lib/motion";
 import { useCommand } from "../../../product/shell/shortcuts";
 import { api, readPreferences } from "../api";
 import { inDesktopApp, readShellStatus } from "../api";
@@ -73,7 +74,7 @@ export function QuitConfirmation() {
   // stay for the short reset, so the bar visibly runs back to empty.
   const holding = state.prompt === "hold";
   const [fill, setFill] = useState<"idle" | "holding" | "releasing">("idle");
-  const bar = useRef<HTMLSpanElement>(null);
+  const fillBar = useRef<HTMLSpanElement>(null);
   useEffect(() => {
     if (!holding) {
       setFill((current) => (current === "holding" ? "releasing" : "idle"));
@@ -84,8 +85,10 @@ export function QuitConfirmation() {
   }, [holding]);
   useEffect(() => {
     if (fill !== "releasing") return;
-    const seconds = bar.current ? Number.parseFloat(getComputedStyle(bar.current).transitionDuration) : 0;
-    const timer = setTimeout(() => setFill("idle"), Number.isFinite(seconds) ? seconds * 1000 : 0);
+    const raw = fillBar.current ? getComputedStyle(fillBar.current).transitionDuration : "";
+    const seconds = Number.parseFloat(raw);
+    const ms = Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : MOTION.fast;
+    const timer = setTimeout(() => setFill("idle"), ms);
     return () => clearTimeout(timer);
   }, [fill]);
 
@@ -102,12 +105,13 @@ export function QuitConfirmation() {
           <b>Hold to quit</b>
           <span className="quit-note">{holdNote}</span>
           <span
-            ref={bar}
             className="quit-progress"
             data-holding={fill === "holding" || undefined}
             style={{ "--hold-ms": `${HOLD_MS}ms` } as CSSProperties}
             aria-hidden
-          />
+          >
+            <span ref={fillBar} className="quit-progress-fill" />
+          </span>
         </>
       ) : (
         <>

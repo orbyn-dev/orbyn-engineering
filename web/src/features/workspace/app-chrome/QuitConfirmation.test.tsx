@@ -60,6 +60,34 @@ it("quit: Hold ⌘Q draws the key, the title, the working-agent note and the fil
   expect(within(status).getByText("Hold to quit")).toBeInTheDocument();
   expect(within(status).getByText("2 agents are working. Keep holding ⌘Q.")).toBeInTheDocument();
   expect(container.querySelector(".quit-progress")).not.toBeNull();
+  expect(container.querySelector(".quit-progress .quit-progress-fill")).not.toBeNull();
+});
+
+it("keeps the inner fill meter alive during early-release reset using a safe duration fallback", async () => {
+  setMode("hold");
+  const { container } = render(<QuitConfirmation />);
+  await press();
+  await waitFor(() => expect(container.querySelector(".quit-progress")).toHaveAttribute("data-holding", "true"));
+  vi.useFakeTimers();
+  try {
+    act(() => {
+      fireEvent.keyUp(window, { key: "q" });
+    });
+    const track = container.querySelector(".quit-progress");
+    expect(track).not.toBeNull();
+    expect(track).not.toHaveAttribute("data-holding");
+    expect(container.querySelector(".quit-progress-fill")).not.toBeNull();
+    act(() => {
+      vi.advanceTimersByTime(149);
+    });
+    expect(container.querySelector(".quit-progress")).not.toBeNull();
+    act(() => {
+      vi.advanceTimersByTime(2);
+    });
+    expect(container.querySelector(".quit-progress")).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it("quit-twice: Press ⌘Q twice draws the key, the title and the stop note, with no meter", async () => {

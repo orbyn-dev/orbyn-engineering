@@ -10,7 +10,7 @@
 .mp-split { display: flex; gap: 16px; align-items: flex-start; min-width: 0; }
 .mp-canvas, .mp-col { flex: 1 1 0; min-width: 0; }
 /* The shared board sits in the design's 330 px column beside the lanes. */
-.mp-board { flex: 0 0 330px; width: 330px; min-width: 0; }
+.mp-board { flex: 0 0 330px; width: 330px; max-width: 100%; min-width: 0; }
 .mp-canvas { display: flex; flex-direction: column; gap: 4px; overflow-x: auto; }
 .mp-map { position: relative; flex: none; }
 .mp-ed { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
@@ -31,7 +31,7 @@
 .mp-outcome { flex-basis: 100%; color: var(--color-text); font-size: 13px; line-height: 1.35; }
 .mp-meta { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 2px 12px; color: var(--color-muted); font-size: 11.5px; }
 .mp-node { position: absolute; margin: 0; }
-.mp-card { display: flex; flex-direction: column; gap: 4px; width: 100%; height: 130px; min-width: 0; overflow: hidden; padding: 10px 12px; border: 0; border-radius: var(--radius-lg); background: var(--color-surface); box-shadow: 0 0 0 1px var(--color-borderStrong); color: var(--color-textSoft); font: inherit; font-size: var(--text-meta); text-align: left; cursor: pointer; }
+.mp-card { display: flex; flex-direction: column; gap: 4px; width: 100%; min-height: 130px; min-width: 0; overflow: visible; padding: 10px 12px; border: 0; border-radius: var(--radius-lg); background: var(--color-surface); box-shadow: 0 0 0 1px var(--color-borderStrong); color: var(--color-textSoft); font: inherit; font-size: var(--text-meta); text-align: left; cursor: pointer; }
 .mp-node:not([data-worker]) .mp-card { box-shadow: 0 0 0 1px var(--color-borderHover); }
 .mp-card[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--color-text); }
 .mp-card-needs { box-shadow: 0 0 0 1px var(--color-warnBorder); background: var(--color-warnSoft); }

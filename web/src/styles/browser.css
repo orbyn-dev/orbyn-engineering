@@ -520,10 +520,12 @@ div.browser-bridge-row {
 /* Agent input remains a viewer cue; it cannot intercept a person's page input. */
 .browser-agent-cursor {
   position: absolute;
+  top: 0;
+  left: 0;
   z-index: 2;
   pointer-events: none;
   color: var(--color-primary);
-  transition: left var(--m-page) var(--m-io), top var(--m-page) var(--m-io);
+  transition: transform var(--m-page) var(--m-io);
 }
 .browser-agent-cursor svg {
   fill: var(--color-raised);

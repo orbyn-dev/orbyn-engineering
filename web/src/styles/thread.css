@@ -457,7 +457,7 @@
 .code-actions {
   display: flex;
   opacity: 0;
-  transition: opacity var(--m-fast);
+  transition: opacity var(--m-fast) var(--m-io);
 }
 .code-card:hover .code-actions,
 .code-card:focus-within .code-actions {

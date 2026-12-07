@@ -1,10 +1,10 @@
 import { Loader2, Square } from "lucide-react";
-import { useEffect, useState } from "react";
 import type { PreviewTab } from "../../../api/types";
+import { MOTION, useWaited } from "../../../lib/motion";
 import { Button, IconButton } from "../../../ui/controls";
 
 /** A load shorter than this draws nothing, so a quick page does not flash an indicator. */
-export const LOADING_AFTER_MS = 400;
+export const LOADING_AFTER_MS = MOTION.wait;
 
 const hostOf = (url: string) => {
   try {
@@ -14,23 +14,9 @@ const hostOf = (url: string) => {
   }
 };
 
-/** True once the page has been loading for `LOADING_AFTER_MS`; any end of the load puts it off. */
-function useLoadingFor(loading: boolean) {
-  const [late, setLate] = useState(false);
-  useEffect(() => {
-    if (!loading) {
-      setLate(false);
-      return;
-    }
-    const timer = setTimeout(() => setLate(true), LOADING_AFTER_MS);
-    return () => clearTimeout(timer);
-  }, [loading]);
-  return loading && late;
-}
-
 /** The page is still coming: a spinner, the address and Stop. */
 export function LoadingBar({ tab, onStop }: { tab: PreviewTab; onStop(): void }) {
-  const late = useLoadingFor(tab.load === "loading");
+  const late = useWaited(tab.load === "loading", LOADING_AFTER_MS);
   if (!late) return null;
   return (
     <div className="browser-load">

@@ -4,7 +4,7 @@ import { useOpenState } from "./openState";
 const DURATION_MS = 200;
 
 /**
- * A 200 ms height disclosure driven by `--collapsible-panel-height`. Native
+ * A 200 ms grid-row disclosure (`grid-template-rows: 0fr -> 1fr`). Native
  * <details> can't animate on WebKit, which the desktop shell uses. The content
  * stays mounted while closed, so its state and scroll survive.
  */
@@ -42,6 +42,7 @@ export function Collapsible({
   const root = useRef<HTMLDivElement>(null);
   const first = useRef(true);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const frame = useRef<number | undefined>(undefined);
 
   useLayoutEffect(() => {
     const element = panel.current;
@@ -52,20 +53,31 @@ export function Collapsible({
       return;
     }
     clearTimeout(timer.current);
-    element.hidden = false;
-    const height = `${element.scrollHeight}px`;
-    element.style.setProperty("--collapsible-panel-height", height);
-    element.toggleAttribute("data-collapsed", open);
-    void element.offsetHeight;
-    element.toggleAttribute("data-collapsed", !open);
+    if (frame.current !== undefined) cancelAnimationFrame(frame.current);
+    if (open) {
+      element.hidden = false;
+      element.setAttribute("data-collapsed", "");
+      void getComputedStyle(element).gridTemplateRows;
+      frame.current = requestAnimationFrame(() => {
+        frame.current = undefined;
+        element.removeAttribute("data-collapsed");
+      });
+      return;
+    }
+    element.setAttribute("data-collapsed", "");
+    const raw = getComputedStyle(element).transitionDuration;
+    const parsed = Number.parseFloat(raw);
+    const ms = Number.isFinite(parsed) && parsed > 0 ? parsed * 1000 : DURATION_MS;
     timer.current = setTimeout(() => {
-      element.style.removeProperty("--collapsible-panel-height");
       element.removeAttribute("data-collapsed");
-      element.hidden = !open;
-    }, DURATION_MS);
+      element.hidden = true;
+    }, ms);
   }, [open]);
 
-  useEffect(() => () => clearTimeout(timer.current), []);
+  useEffect(() => () => {
+    clearTimeout(timer.current);
+    if (frame.current !== undefined) cancelAnimationFrame(frame.current);
+  }, []);
 
   useEffect(() => {
     const element = root.current;
@@ -90,7 +102,7 @@ export function Collapsible({
         {summary}
       </button>
       <div ref={panel} id={panelId} className={`collapsible-panel ${panelClassName ?? ""}`}>
-        {children}
+        <div className="collapsible-panel-inner">{children}</div>
       </div>
     </div>
   );

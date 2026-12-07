@@ -1,5 +1,6 @@
 import { ArrowLeft, Loader2 } from "lucide-react";
 import { useState } from "react";
+import { useWaited } from "../../../lib/motion";
 import { useAsync } from "../../../lib/useAsync";
 import { Button, Pill } from "../../../ui/controls";
 import { plain } from "../model";
@@ -22,6 +23,7 @@ export function ToolVersions({ onBack, initialOpenSteps = [] }: { onBack(): void
   const planned = read.status === "ready" && versions === null;
   const compared = versions?.tools.some((tool) => tool.latest !== null) ?? false;
   const checking = read.status === "loading" || read.refreshing;
+  const waited = useWaited(checking);
 
   return (
     <div className="dev-versions">
@@ -40,7 +42,7 @@ export function ToolVersions({ onBack, initialOpenSteps = [] }: { onBack(): void
           <Button small tone="quiet" onClick={read.reloadNow}>Try again</Button>
         </div>
       ) : null}
-      {checking ? <p className="dev-note" role="status"><Loader2 size={14} className="spin" aria-hidden /> Checking…</p> : null}
+      {checking ? <p className="dev-note" role="status">{waited ? <Loader2 size={14} className="spin" aria-hidden /> : null} Checking…</p> : null}
       {planned ? (
         <p className="dev-planned-line" role="status"><Pill>Planned</Pill> <span>Tool versions are not available on this service yet. Orbyn shows the versions it finds once the service has a check; it never downloads or installs a toolchain.</span></p>
       ) : null}

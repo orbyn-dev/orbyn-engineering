@@ -163,7 +163,7 @@ export function HistoryImportStep({
       </p>
       <div className="welcome-import-prog">
         <span className="welcome-import-bar" role="progressbar" aria-label="Import progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}>
-          <i style={{ width: `${percent}%` }} />
+          <i style={{ transform: `scaleX(${percent / 100})` }} />
         </span>
         <small>
           <span>{complete ? (failed > 0 ? "Done, with some left" : "Done") : "Importing…"}</span>
