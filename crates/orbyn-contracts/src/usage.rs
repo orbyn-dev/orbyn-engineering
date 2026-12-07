@@ -74,11 +74,31 @@ pub struct EngineUsage {
 }
 
 wire! {
+pub struct DeviceUsageSummary {
+    pub device_id: String,
+    pub device_name: String,
+    pub os: String,
+    pub is_self: bool,
+    pub scanned_at: String,
+    pub total_tokens: u64,
+    pub total_cost: Option<f64>,
+    #[serde(default)]
+    pub engines: Vec<String>,
+}
+}
+
+wire! {
 pub struct UsageReport {
     /// Stable for this machine.
     pub host_id: String,
     pub scanned_at: String,
     pub engines: Vec<EngineUsage>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<DeviceUsageSummary>>")]
+    pub devices: Vec<DeviceUsageSummary>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub selected_device: Option<String>,
 }
 }
 

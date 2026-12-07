@@ -1191,3 +1191,821 @@ impl ThreadTokenAcc {
         self.sum
     }
 }
+
+/// Aggregated token usage from stored run usage records, grouped by engine, day, model, and tier.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RunUsageTotal {
+    pub engine: String,
+    pub day: String,
+    pub model: String,
+    pub tier: String,
+    pub input: u64,
+    pub output: u64,
+    pub cache_read: u64,
+    pub cache_write: u64,
+}
+
+#[derive(Clone, Debug)]
+struct RunUsageRow {
+    engine: String,
+    day: String,
+    model: String,
+    tier: String,
+    input: u64,
+    output: u64,
+    cache_read: u64,
+    cache_write: u64,
+}
+
+fn resolve_usage_engine(raw_engine: &str, instance_drivers: &BTreeMap<String, String>) -> String {
+    if raw_engine == "_local_acp" {
+        "acp".to_owned()
+    } else if let Some(driver) = instance_drivers.get(raw_engine) {
+        driver.clone()
+    } else {
+        raw_engine.to_owned()
+    }
+}
+
+fn normalize_tier(raw: &Value, sub: Option<&Value>) -> String {
+    let speed = raw
+        .get("speed")
+        .and_then(Value::as_str)
+        .or_else(|| sub.and_then(|obj| obj.get("speed")).and_then(Value::as_str));
+    if speed.map(str::trim) == Some("fast") {
+        return "fast".to_owned();
+    }
+    let name = raw
+        .get("service_tier")
+        .or_else(|| raw.get("serviceTier"))
+        .and_then(Value::as_str)
+        .or_else(|| {
+            sub.and_then(|obj| obj.get("service_tier").or_else(|| obj.get("serviceTier")))
+                .and_then(Value::as_str)
+        })
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    match name {
+        None | Some("default" | "auto") => "standard".to_owned(),
+        Some(tier @ ("standard" | "fast" | "priority" | "batch" | "flex")) => tier.to_owned(),
+        Some(_) => "other".to_owned(),
+    }
+}
+
+fn non_empty_str(value: Option<&Value>) -> Option<&str> {
+    value
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+}
+
+fn extract_usage_model(raw: &Value, thread_model: Option<&str>) -> String {
+    non_empty_str(raw.get("model"))
+        .or_else(|| non_empty_str(raw.get("modelId")))
+        .or_else(|| non_empty_str(raw.get("model_id")))
+        .or_else(|| non_empty_str(raw.pointer("/model/id")))
+        .or_else(|| non_empty_str(raw.get("model/id")))
+        .or_else(|| thread_model.map(str::trim).filter(|text| !text.is_empty()))
+        .unwrap_or("unknown")
+        .to_owned()
+}
+
+fn extract_usage_counters(
+    raw: &Value,
+    total_tokens: Option<u64>,
+    codex_obj: Option<&Value>,
+) -> (u64, u64, u64, u64) {
+    let (mut input, output, cache_read, cache_write) = if let Some(obj) = codex_obj {
+        let raw_in = obj.get("inputTokens").and_then(Value::as_u64).unwrap_or(0);
+        let cached = obj
+            .get("cachedInputTokens")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        let output = obj.get("outputTokens").and_then(Value::as_u64).unwrap_or(0);
+        let cache_write = obj
+            .get("cacheWriteTokens")
+            .or_else(|| obj.get("cache_write_input_tokens"))
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        (raw_in.saturating_sub(cached), output, cached, cache_write)
+    } else if raw.get("input_tokens").is_some()
+        || raw.get("output_tokens").is_some()
+        || raw.get("cache_read_input_tokens").is_some()
+        || raw.get("cache_creation_input_tokens").is_some()
+    {
+        (
+            raw.get("input_tokens").and_then(Value::as_u64).unwrap_or(0),
+            raw.get("output_tokens")
+                .and_then(Value::as_u64)
+                .unwrap_or(0),
+            raw.get("cache_read_input_tokens")
+                .and_then(Value::as_u64)
+                .unwrap_or(0),
+            raw.get("cache_creation_input_tokens")
+                .and_then(Value::as_u64)
+                .unwrap_or(0),
+        )
+    } else if raw.get("inputTokens").is_some()
+        || raw.get("outputTokens").is_some()
+        || raw.get("cacheReadTokens").is_some()
+        || raw.get("cachedInputTokens").is_some()
+        || raw.get("cacheWriteTokens").is_some()
+    {
+        (
+            raw.get("inputTokens").and_then(Value::as_u64).unwrap_or(0),
+            raw.get("outputTokens").and_then(Value::as_u64).unwrap_or(0),
+            raw.get("cacheReadTokens")
+                .or_else(|| raw.get("cachedInputTokens"))
+                .and_then(Value::as_u64)
+                .unwrap_or(0),
+            raw.get("cacheWriteTokens")
+                .and_then(Value::as_u64)
+                .unwrap_or(0),
+        )
+    } else {
+        (0, 0, 0, 0)
+    };
+
+    if input == 0 && output == 0 && cache_read == 0 && cache_write == 0 {
+        let fallback = raw
+            .get("used")
+            .and_then(Value::as_u64)
+            .filter(|&count| count > 0)
+            .or_else(|| total_tokens.filter(|&count| count > 0));
+        if let Some(total) = fallback {
+            input = total;
+        }
+    }
+
+    (input, output, cache_read, cache_write)
+}
+
+impl Store {
+    /// Aggregates per-run token usage across stored runs, deduplicating Codex cumulative
+    /// snapshots per `(thread_id, engine_session)` and mapping provider instances back to their
+    /// base driver.
+    pub fn run_usage_totals(&self, since: Option<&str>) -> Result<Vec<RunUsageTotal>> {
+        let conn = self.reader();
+        let instance_drivers: BTreeMap<String, String> = conn
+            .query_row(
+                "SELECT value FROM settings WHERE key = 'pref:provider_instances'",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()?
+            .and_then(|text| {
+                serde_json::from_str::<Vec<orbyn_contracts::ProviderInstance>>(&text).ok()
+            })
+            .unwrap_or_default()
+            .into_iter()
+            .map(|inst| {
+                let driver = if inst.driver == "_local_acp" {
+                    "acp".to_owned()
+                } else {
+                    inst.driver
+                };
+                (inst.id, driver)
+            })
+            .collect();
+
+        let mut statement = conn.prepare(
+            "SELECT r.thread_id, r.engine, r.engine_session, COALESCE(r.ended_at, r.started_at) AS at,
+                    r.usage, t.model
+             FROM runs r
+             LEFT JOIN threads t ON t.id = r.thread_id
+             WHERE r.usage IS NOT NULL
+             ORDER BY r.rowid ASC",
+        )?;
+        let raw_rows = statement.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, Option<String>>(2)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, String>(4)?,
+                row.get::<_, Option<String>>(5)?,
+            ))
+        })?;
+
+        let mut direct_rows: Vec<RunUsageRow> = Vec::new();
+        let mut codex_by_session: BTreeMap<(String, String), RunUsageRow> = BTreeMap::new();
+        let mut codex_sessionless_latest: BTreeMap<String, RunUsageRow> = BTreeMap::new();
+
+        for row in raw_rows {
+            let (thread_id, raw_engine, engine_session, at, usage_text, thread_model) = row?;
+            let Ok(usage) = serde_json::from_str::<ThreadUsage>(&usage_text) else {
+                continue;
+            };
+            let engine = resolve_usage_engine(&raw_engine, &instance_drivers);
+            let day = at.get(..10).unwrap_or("unknown").to_owned();
+            let model = extract_usage_model(&usage.raw, thread_model.as_deref());
+
+            let codex_total = if engine == "codex" {
+                usage.raw.pointer("/total")
+            } else {
+                None
+            };
+            let codex_last = if engine == "codex" {
+                usage.raw.pointer("/last")
+            } else {
+                None
+            };
+
+            let (codex_obj, dedup_mode) = if engine == "codex" {
+                if engine_session.is_some() && codex_total.is_some() {
+                    (codex_total, Some(true))
+                } else if codex_last.is_some() {
+                    (codex_last, None)
+                } else if codex_total.is_some() {
+                    (codex_total, Some(false))
+                } else {
+                    (None, None)
+                }
+            } else {
+                (None, None)
+            };
+
+            let tier = normalize_tier(&usage.raw, codex_obj);
+            let (input, output, cache_read, cache_write) =
+                extract_usage_counters(&usage.raw, usage.total_tokens, codex_obj);
+            if input == 0 && output == 0 && cache_read == 0 && cache_write == 0 {
+                continue;
+            }
+
+            let parsed = RunUsageRow {
+                engine,
+                day,
+                model,
+                tier,
+                input,
+                output,
+                cache_read,
+                cache_write,
+            };
+            match dedup_mode {
+                Some(true) => {
+                    if let Some(session) = engine_session {
+                        codex_by_session.insert((thread_id, session), parsed);
+                    }
+                }
+                Some(false) => {
+                    codex_sessionless_latest.insert(thread_id, parsed);
+                }
+                None => {
+                    direct_rows.push(parsed);
+                }
+            }
+        }
+
+        type RunUsageKey = (String, String, String, String);
+        type TokenTuple = (u64, u64, u64, u64);
+        let mut aggregated: BTreeMap<RunUsageKey, TokenTuple> = BTreeMap::new();
+        for row in direct_rows
+            .into_iter()
+            .chain(codex_by_session.into_values())
+            .chain(codex_sessionless_latest.into_values())
+        {
+            if since.is_some_and(|start| row.day.as_str() < start) {
+                continue;
+            }
+            let entry = aggregated
+                .entry((row.engine, row.day, row.model, row.tier))
+                .or_insert((0, 0, 0, 0));
+            entry.0 = entry.0.saturating_add(row.input);
+            entry.1 = entry.1.saturating_add(row.output);
+            entry.2 = entry.2.saturating_add(row.cache_read);
+            entry.3 = entry.3.saturating_add(row.cache_write);
+        }
+
+        Ok(aggregated
+            .into_iter()
+            .map(
+                |((engine, day, model, tier), (input, output, cache_read, cache_write))| {
+                    RunUsageTotal {
+                        engine,
+                        day,
+                        model,
+                        tier,
+                        input,
+                        output,
+                        cache_read,
+                        cache_write,
+                    }
+                },
+            )
+            .collect())
+    }
+
+    /// Inserts a completed run with `usage` at a caller-supplied timestamp for tests.
+    #[cfg(test)]
+    pub(crate) fn insert_completed_run_usage(
+        &self,
+        thread_id: &str,
+        engine: &str,
+        engine_session: Option<&str>,
+        ended_at: &str,
+        usage: &ThreadUsage,
+    ) {
+        let id = new_id();
+        let usage_json = serde_json::to_string(usage).unwrap();
+        self.writer()
+            .execute(
+                "INSERT INTO runs (id, thread_id, engine, engine_session, state, owner_epoch, started_at, ended_at, usage)
+                 VALUES (?1, ?2, ?3, ?4, 'completed', ?5, ?6, ?6, ?7)",
+                params![id, thread_id, engine, engine_session, self.epoch, ended_at, usage_json],
+            )
+            .unwrap();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use orbyn_contracts::{ProviderInstance, ThreadUsage};
+    use serde_json::json;
+
+    use super::*;
+    use crate::store::NewThread;
+    use crate::testing::TempDir;
+
+    fn open() -> (TempDir, Store, String) {
+        let dir = TempDir::new();
+        let store = Store::open(&dir.path().join("orbyn.sqlite3"), "epoch-a").unwrap();
+        let project = store
+            .add_project(crate::store::NewProject {
+                path: "/repo",
+                name: "repo",
+                is_git: true,
+                managed: false,
+                scratch: false,
+            })
+            .unwrap();
+        store.trust_project(&project.id, "tester").unwrap();
+        (dir, store, project.id)
+    }
+
+    fn thread(store: &Store, project_id: &str, engine: &str, model: Option<&str>) -> String {
+        store
+            .create_thread(NewThread {
+                project_id: project_id.to_owned(),
+                title: engine.to_owned(),
+                engine: engine.to_owned(),
+                model: model.map(str::to_owned),
+                cwd: "/repo".into(),
+                worktree: None,
+                skill_profile: None,
+                parent_thread_id: None,
+                relation: None,
+                scratch: false,
+            })
+            .unwrap()
+            .id
+    }
+
+    fn record_running_at(store: &Store, thread_id: &str, started_at: &str, usage: &ThreadUsage) {
+        let run = store
+            .admit_run(Admission {
+                thread_id,
+                prompt: "hi",
+                actor: "tester",
+            })
+            .unwrap();
+        store.mark_starting(&run.id).unwrap();
+        store.mark_running(&run.id).unwrap();
+        store.record_usage(&run.id, usage).unwrap();
+        store
+            .writer()
+            .execute(
+                "UPDATE runs SET started_at = ?2 WHERE id = ?1",
+                params![run.id, started_at],
+            )
+            .unwrap();
+    }
+
+    fn insert_run_at(
+        store: &Store,
+        thread_id: &str,
+        engine: &str,
+        engine_session: Option<&str>,
+        ended_at: &str,
+        usage: &ThreadUsage,
+    ) {
+        let id = new_id();
+        let usage_json = serde_json::to_string(usage).unwrap();
+        store
+            .writer()
+            .execute(
+                "INSERT INTO runs (id, thread_id, engine, engine_session, state, owner_epoch, started_at, ended_at, usage)
+                 VALUES (?1, ?2, ?3, ?4, 'completed', 'epoch-a', ?5, ?5, ?6)",
+                params![id, thread_id, engine, engine_session, ended_at, usage_json],
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn run_usage_totals_handles_codex_dedup_claude_camel_acp_instances_and_since() {
+        let (_dir, store, project_id) = open();
+
+        // Configure provider instances:
+        // - `codex-work` -> `codex`
+        // - `claude-fast` -> `claude`
+        // - `local-acp-inst` -> `_local_acp` (mapped to `acp`)
+        let instances = vec![
+            ProviderInstance {
+                id: "codex-work".into(),
+                driver: "codex".into(),
+                name: Some("Codex Work".into()),
+                accent: None,
+                enabled: true,
+                program: None,
+                args: vec![],
+                auto_compact_window: None,
+            },
+            ProviderInstance {
+                id: "claude-fast".into(),
+                driver: "claude".into(),
+                name: Some("Claude Fast".into()),
+                accent: None,
+                enabled: true,
+                program: None,
+                args: vec![],
+                auto_compact_window: None,
+            },
+            ProviderInstance {
+                id: "local-acp-inst".into(),
+                driver: "_local_acp".into(),
+                name: Some("Local ACP".into()),
+                accent: None,
+                enabled: true,
+                program: Some("my-acp".into()),
+                args: vec![],
+                auto_compact_window: None,
+            },
+        ];
+        store
+            .set_setting(
+                "pref:provider_instances",
+                &serde_json::to_string(&instances).unwrap(),
+            )
+            .unwrap();
+
+        // 1. Codex cumulative session dedup + cachedInputTokens separation + `/last` fallback.
+        let codex_t = thread(&store, &project_id, "codex", Some("gpt-5"));
+        // Turn 1 in sess-1 (cumulative 120): should be superseded by Turn 2.
+        insert_run_at(
+            &store,
+            &codex_t,
+            "codex",
+            Some("sess-1"),
+            "2026-12-03T10:00:00Z",
+            &ThreadUsage {
+                total_tokens: Some(120),
+                context_window: None,
+                raw: json!({
+                    "total": { "inputTokens": 100, "cachedInputTokens": 40, "outputTokens": 20, "totalTokens": 120 },
+                    "last": { "inputTokens": 100, "cachedInputTokens": 40, "outputTokens": 20, "totalTokens": 120 }
+                }),
+            },
+        );
+        // Turn 2 in sess-1 (cumulative 300): input=250-80=170, cache_read=80, output=50.
+        insert_run_at(
+            &store,
+            &codex_t,
+            "codex",
+            Some("sess-1"),
+            "2026-12-04T10:00:00Z",
+            &ThreadUsage {
+                total_tokens: Some(300),
+                context_window: None,
+                raw: json!({
+                    "total": { "inputTokens": 250, "cachedInputTokens": 80, "outputTokens": 50, "totalTokens": 300 },
+                    "last": { "inputTokens": 150, "cachedInputTokens": 40, "outputTokens": 30, "totalTokens": 180 }
+                }),
+            },
+        );
+        // Sessionless `/last` turns sum directly.
+        insert_run_at(
+            &store,
+            &codex_t,
+            "codex",
+            None,
+            "2026-12-04T11:00:00Z",
+            &ThreadUsage {
+                total_tokens: Some(30),
+                context_window: None,
+                raw: json!({
+                    "total": { "inputTokens": 999, "outputTokens": 999 },
+                    "last": { "inputTokens": 20, "cachedInputTokens": 5, "outputTokens": 10 }
+                }),
+            },
+        );
+        // Codex provider instance maps to `codex` and also deduplicates by session.
+        let codex_inst_t = thread(&store, &project_id, "codex-work", Some("gpt-5"));
+        insert_run_at(
+            &store,
+            &codex_inst_t,
+            "codex-work",
+            Some("sess-inst"),
+            "2026-12-04T12:00:00Z",
+            &ThreadUsage {
+                total_tokens: Some(60),
+                context_window: None,
+                raw: json!({
+                    "total": { "inputTokens": 50, "cachedInputTokens": 10, "outputTokens": 10 }
+                }),
+            },
+        );
+
+        // 2. Claude snake_case + fast tier + provider instance mapping.
+        let claude_t = thread(&store, &project_id, "claude-fast", Some("claude-sonnet-4"));
+        insert_run_at(
+            &store,
+            &claude_t,
+            "claude-fast",
+            None,
+            "2026-12-04T09:00:00Z",
+            &ThreadUsage {
+                total_tokens: Some(180),
+                context_window: None,
+                raw: json!({
+                    "input_tokens": 100,
+                    "output_tokens": 30,
+                    "cache_read_input_tokens": 40,
+                    "cache_creation_input_tokens": 10,
+                    "speed": "fast",
+                    "service_tier": "standard"
+                }),
+            },
+        );
+        // Older Claude run (for `since` filtering test) with `"default"` tier -> `"standard"`.
+        insert_run_at(
+            &store,
+            &claude_t,
+            "claude",
+            None,
+            "2026-12-01T08:00:00Z",
+            &ThreadUsage {
+                total_tokens: Some(70),
+                context_window: None,
+                raw: json!({
+                    "input_tokens": 50,
+                    "output_tokens": 20,
+                    "service_tier": "default",
+                    "model": "claude-opus-4"
+                }),
+            },
+        );
+
+        // 3. camelCase engines (kiro, fx, pi, antigravity, grok).
+        for (engine, model_key, tier_val) in [
+            ("kiro", "modelId", "priority"),
+            ("fx", "model_id", "auto"),
+            ("pi", "model", "batch"),
+            ("antigravity", "modelId", "flex"),
+            ("grok", "model", "turbo"),
+        ] {
+            let t = thread(&store, &project_id, engine, None);
+            let mut raw = json!({
+                "inputTokens": 10,
+                "outputTokens": 5,
+                "cacheReadTokens": 3,
+                "cacheWriteTokens": 2,
+                "serviceTier": tier_val
+            });
+            raw[model_key] = json!(format!("{engine}-m1"));
+            insert_run_at(
+                &store,
+                &t,
+                engine,
+                None,
+                "2026-12-04T15:00:00Z",
+                &ThreadUsage {
+                    total_tokens: Some(20),
+                    context_window: None,
+                    raw,
+                },
+            );
+        }
+
+        // 4. ACP fallback (`used` or `usage.total_tokens` -> `input` only when all 4 counters == 0)
+        //    plus `_local_acp` -> `"acp"`, `local-acp-inst` -> `"acp"`, and custom ACP ID preservation.
+        let local_acp_t = thread(&store, &project_id, "_local_acp", Some("acp-m1"));
+        insert_run_at(
+            &store,
+            &local_acp_t,
+            "_local_acp",
+            None,
+            "2026-12-04T16:00:00Z",
+            &ThreadUsage {
+                total_tokens: None,
+                context_window: None,
+                raw: json!({ "used": 250 }),
+            },
+        );
+        let inst_acp_t = thread(&store, &project_id, "local-acp-inst", None);
+        insert_run_at(
+            &store,
+            &inst_acp_t,
+            "local-acp-inst",
+            None,
+            "2026-12-04T16:30:00Z",
+            &ThreadUsage {
+                total_tokens: Some(150),
+                context_window: None,
+                raw: json!({ "model": { "id": "acp-m1" } }),
+            },
+        );
+        let custom_acp_t = thread(&store, &project_id, "kimi", None);
+        insert_run_at(
+            &store,
+            &custom_acp_t,
+            "kimi",
+            None,
+            "2026-12-04T17:00:00Z",
+            &ThreadUsage {
+                total_tokens: Some(90),
+                context_window: None,
+                raw: json!({ "tokens": 90 }),
+            },
+        );
+        // Zero-token run should be skipped completely.
+        insert_run_at(
+            &store,
+            &custom_acp_t,
+            "kimi",
+            None,
+            "2026-12-04T17:30:00Z",
+            &ThreadUsage {
+                total_tokens: Some(0),
+                context_window: None,
+                raw: json!({}),
+            },
+        );
+        // Running run without ended_at uses started_at.
+        let running_t = thread(&store, &project_id, "pi", Some("pi-live"));
+        record_running_at(
+            &store,
+            &running_t,
+            "2026-12-04T18:00:00Z",
+            &ThreadUsage {
+                total_tokens: Some(12),
+                context_window: None,
+                raw: json!({ "inputTokens": 8, "outputTokens": 4 }),
+            },
+        );
+        // ACP `used` / `total_tokens` fallback must NOT trigger when any of the 4 counters > 0.
+        let non_fallback_t = thread(&store, &project_id, "pi", Some("pi-counted"));
+        insert_run_at(
+            &store,
+            &non_fallback_t,
+            "pi",
+            None,
+            "2026-12-04T18:30:00Z",
+            &ThreadUsage {
+                total_tokens: Some(999),
+                context_window: None,
+                raw: json!({ "inputTokens": 12, "used": 999 }),
+            },
+        );
+
+        let expected_since_dec04 = vec![
+            RunUsageTotal {
+                engine: "acp".into(),
+                day: "2026-12-04".into(),
+                model: "acp-m1".into(),
+                tier: "standard".into(),
+                input: 400,
+                output: 0,
+                cache_read: 0,
+                cache_write: 0,
+            },
+            RunUsageTotal {
+                engine: "antigravity".into(),
+                day: "2026-12-04".into(),
+                model: "antigravity-m1".into(),
+                tier: "flex".into(),
+                input: 10,
+                output: 5,
+                cache_read: 3,
+                cache_write: 2,
+            },
+            RunUsageTotal {
+                engine: "claude".into(),
+                day: "2026-12-04".into(),
+                model: "claude-sonnet-4".into(),
+                tier: "fast".into(),
+                input: 100,
+                output: 30,
+                cache_read: 40,
+                cache_write: 10,
+            },
+            RunUsageTotal {
+                engine: "codex".into(),
+                day: "2026-12-04".into(),
+                model: "gpt-5".into(),
+                tier: "standard".into(),
+                // sess-1: (250-80, 50, 80, 0) + last: (20-5, 10, 5, 0) + sess-inst: (50-10, 10, 10, 0)
+                input: 170 + 15 + 40,
+                output: 50 + 10 + 10,
+                cache_read: 80 + 5 + 10,
+                cache_write: 0,
+            },
+            RunUsageTotal {
+                engine: "fx".into(),
+                day: "2026-12-04".into(),
+                model: "fx-m1".into(),
+                tier: "standard".into(),
+                input: 10,
+                output: 5,
+                cache_read: 3,
+                cache_write: 2,
+            },
+            RunUsageTotal {
+                engine: "grok".into(),
+                day: "2026-12-04".into(),
+                model: "grok-m1".into(),
+                tier: "other".into(),
+                input: 10,
+                output: 5,
+                cache_read: 3,
+                cache_write: 2,
+            },
+            RunUsageTotal {
+                engine: "kimi".into(),
+                day: "2026-12-04".into(),
+                model: "unknown".into(),
+                tier: "standard".into(),
+                input: 90,
+                output: 0,
+                cache_read: 0,
+                cache_write: 0,
+            },
+            RunUsageTotal {
+                engine: "kiro".into(),
+                day: "2026-12-04".into(),
+                model: "kiro-m1".into(),
+                tier: "priority".into(),
+                input: 10,
+                output: 5,
+                cache_read: 3,
+                cache_write: 2,
+            },
+            RunUsageTotal {
+                engine: "pi".into(),
+                day: "2026-12-04".into(),
+                model: "pi-counted".into(),
+                tier: "standard".into(),
+                input: 12,
+                output: 0,
+                cache_read: 0,
+                cache_write: 0,
+            },
+            RunUsageTotal {
+                engine: "pi".into(),
+                day: "2026-12-04".into(),
+                model: "pi-live".into(),
+                tier: "standard".into(),
+                input: 8,
+                output: 4,
+                cache_read: 0,
+                cache_write: 0,
+            },
+            RunUsageTotal {
+                engine: "pi".into(),
+                day: "2026-12-04".into(),
+                model: "pi-m1".into(),
+                tier: "batch".into(),
+                input: 10,
+                output: 5,
+                cache_read: 3,
+                cache_write: 2,
+            },
+        ];
+
+        let mut expected_all = expected_since_dec04.clone();
+        expected_all.insert(
+            2,
+            RunUsageTotal {
+                engine: "claude".into(),
+                day: "2026-12-01".into(),
+                model: "claude-opus-4".into(),
+                tier: "standard".into(),
+                input: 50,
+                output: 20,
+                cache_read: 0,
+                cache_write: 0,
+            },
+        );
+
+        assert_eq!(store.run_usage_totals(None).unwrap(), expected_all);
+        assert_eq!(
+            store.run_usage_totals(Some("2026-12-04")).unwrap(),
+            expected_since_dec04
+        );
+        assert!(
+            store
+                .run_usage_totals(Some("2026-12-05"))
+                .unwrap()
+                .is_empty()
+        );
+    }
+}

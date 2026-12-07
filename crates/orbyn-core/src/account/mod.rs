@@ -6,7 +6,7 @@
 //! [threat model](../../../../docs/account-threat-model.md).
 
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::error::{CoreError, Result};
 use crate::store::{Store, SyncConflict};
@@ -25,11 +25,12 @@ pub mod policy;
 pub mod settings_record;
 pub mod status;
 pub mod sync;
+pub mod usage_record;
 
 #[cfg(any(test, debug_assertions))]
 mod dev;
 #[cfg(any(test, debug_assertions))]
-mod fake;
+pub(crate) mod fake;
 #[cfg(test)]
 mod tests;
 
@@ -124,6 +125,8 @@ pub struct AccountCenter {
     /// Whether the person has been told the service ended their session, and whether they ended
     /// it themselves everywhere. In memory only, and reset by the next sign-in.
     ended: Mutex<flow::Ended>,
+    host_id: OnceLock<String>,
+    active_api: Arc<Mutex<Option<Arc<dyn DeviceApi>>>>,
     /// The nonce the last confirmation answered with, so a test can play the window that typed it.
     #[cfg(test)]
     last_nonce: Mutex<String>,
@@ -176,6 +179,8 @@ impl AccountCenter {
             confirmed: Mutex::new(None),
             approval_life: Mutex::new(flow::APPROVAL_LIFETIME),
             ended: Mutex::new(flow::Ended::default()),
+            host_id: OnceLock::new(),
+            active_api: Arc::new(Mutex::new(None)),
             #[cfg(test)]
             last_nonce: Mutex::new(String::new()),
         }
@@ -218,6 +223,54 @@ impl AccountCenter {
 
     pub fn gate(&self) -> AccountGate {
         self.gate
+    }
+
+    pub fn set_host_id(&self, host_id: &str) {
+        let _ = self.host_id.set(host_id.to_owned());
+    }
+
+    fn host_id_or(&self, fallback: &str) -> String {
+        self.host_id
+            .get()
+            .filter(|id| !id.trim().is_empty())
+            .cloned()
+            .unwrap_or_else(|| fallback.to_owned())
+    }
+
+    fn active_api(&self) -> Option<Arc<dyn DeviceApi>> {
+        self.active_api
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    pub fn is_usage_sync_active(&self) -> bool {
+        self.gate != AccountGate::Off && self.active_api().is_some()
+    }
+
+    pub async fn sync_usage_snapshot(
+        &self,
+        local: &usage_record::UsageDeviceSnapshot,
+    ) -> Result<usize> {
+        if self.gate == AccountGate::Off {
+            return Err(CoreError::AccountDisabled);
+        }
+        let Some(api) = self.active_api() else {
+            return Ok(0);
+        };
+        let self_id = self.host_id_or(&local.device_id);
+        sync::sync_usage_with_api(&self.store, api.as_ref(), Some(local), &self_id).await
+    }
+
+    pub async fn pull_peer_usage(&self) -> Result<usize> {
+        if self.gate == AccountGate::Off {
+            return Err(CoreError::AccountDisabled);
+        }
+        let Some(api) = self.active_api() else {
+            return Ok(0);
+        };
+        let self_id = self.host_id.get().cloned().unwrap_or_default();
+        sync::sync_usage_with_api(&self.store, api.as_ref(), None, &self_id).await
     }
 
     /// Lets status changes reach the windows over the shell event stream.
@@ -279,14 +332,22 @@ impl AccountCenter {
             first == FirstSync::UseDevice,
             api.device_tag().as_deref(),
         )?;
-        Ok(sync::spawn(sync::ZoneWorker {
-            zone: settings_record::ZONE,
-            store: self.store.clone(),
-            api,
-            status: self.status.clone(),
-            keybindings: self.keybindings.clone(),
-            timing,
-        }))
+        *self
+            .active_api
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(api.clone());
+        let self_device_id = self.host_id.get().cloned().unwrap_or_default();
+        Ok(sync::spawn(
+            sync::ZoneWorker {
+                zone: settings_record::ZONE,
+                store: self.store.clone(),
+                api,
+                status: self.status.clone(),
+                keybindings: self.keybindings.clone(),
+                timing,
+            },
+            self_device_id,
+        ))
     }
 
     /// Whether this computer has settings of its own to join to the account's.

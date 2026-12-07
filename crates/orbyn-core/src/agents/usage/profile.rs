@@ -78,6 +78,7 @@ impl HistoryEnv {
             Engine::Muse => self
                 .base(self.xdg_data_home.as_deref(), ".local/share")
                 .map(|root| root.join("muse").join("sessions")),
+            Engine::Pi => self.pi_root(),
         }
     }
 
@@ -186,11 +187,12 @@ mod tests {
         }
     }
 
-    fn engines() -> [(&'static str, Engine); 3] {
+    fn engines() -> [(&'static str, Engine); 4] {
         [
             ("Claude", Engine::Claude),
             ("Codex", Engine::Codex),
             ("Muse", Engine::Muse),
+            ("Pi", Engine::Pi),
         ]
     }
 
@@ -223,6 +225,10 @@ mod tests {
             env.root(Engine::Muse),
             Some(PathBuf::from("/people/ana/.local/share/muse/sessions"))
         );
+        assert_eq!(
+            env.root(Engine::Pi),
+            Some(PathBuf::from("/people/ana/.pi/agent/sessions"))
+        );
         // The negative case: no engine reads a path the harness owns.
         let sandbox = env.sandbox.clone().expect("the smoke's sandbox");
         for (name, engine) in engines() {
@@ -246,6 +252,10 @@ mod tests {
         assert_eq!(
             env.root(Engine::Muse),
             Some(PathBuf::from("/smoke/root/home/.local/share/muse/sessions"))
+        );
+        assert_eq!(
+            env.root(Engine::Pi),
+            Some(PathBuf::from("/smoke/root/home/.pi/agent/sessions"))
         );
         // The same environment resolves to a different path per profile.
         let personal = inherited_smoke_env();

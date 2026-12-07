@@ -51,30 +51,70 @@ impl<T, S, C> Drop for EngineZones<T, S, C> {
     }
 }
 
-/// The Engine's record as the app's.
+/// Converts raw Engine fields to the app's `Record` without settings filtering.
+fn fields_to_app(fields: &dc::Fields) -> Record {
+    fields
+        .0
+        .iter()
+        .filter(|(name, _)| !name.starts_with('_'))
+        .map(|(name, field)| {
+            (
+                name.clone(),
+                Field {
+                    value: field.value.clone(),
+                    stamp: Stamp {
+                        wall_ms: i64::try_from(field.stamp.millis).unwrap_or(i64::MAX),
+                        counter: field.stamp.counter,
+                        device: format!("{:016x}", field.stamp.device),
+                    },
+                },
+            )
+        })
+        .collect()
+}
+
+/// Converts the app's `Record` into raw Engine fields without settings filtering.
+/// Fields whose `value` and `stamp` already match `ours` are omitted unless staging
+/// fresh local ticks via `tick_now`.
+fn fields_from_app(
+    record: &Record,
+    ours: Option<&dc::Fields>,
+    engine: &mut dc::Engine,
+    tick_now: Option<u64>,
+) -> dc::Fields {
+    let mut changes = dc::Fields::default();
+    for (name, field) in record {
+        if name.starts_with('_') {
+            continue;
+        }
+        if let Some(now) = tick_now {
+            let same = ours
+                .and_then(|fields| fields.0.get(name))
+                .is_some_and(|held| held.value == field.value);
+            if !same {
+                let stamp = engine.tick(now);
+                changes.set(name, field.value.clone(), stamp);
+            }
+        } else {
+            let stamp = to_engine(&field.stamp);
+            let same = ours
+                .and_then(|fields| fields.0.get(name))
+                .is_some_and(|held| held.value == field.value && held.stamp == stamp);
+            if !same {
+                changes.set(name, field.value.clone(), stamp);
+            }
+        }
+    }
+    changes
+}
+
+/// The Engine's settings record as the app's.
 fn to_app(fields: Option<&dc::Fields>) -> Record {
     fields
         .map(|fields| {
             // `Settings` keeps the settings that never leave a device out, whatever arrives.
             let settings = dc::Settings::from_fields(fields.clone()).into_fields();
-            settings
-                .0
-                .iter()
-                .filter(|(name, _)| !name.starts_with('_'))
-                .map(|(name, field)| {
-                    (
-                        name.clone(),
-                        Field {
-                            value: field.value.clone(),
-                            stamp: Stamp {
-                                wall_ms: i64::try_from(field.stamp.millis).unwrap_or(i64::MAX),
-                                counter: field.stamp.counter,
-                                device: format!("{:016x}", field.stamp.device),
-                            },
-                        },
-                    )
-                })
-                .collect()
+            fields_to_app(&settings)
         })
         .unwrap_or_default()
 }
@@ -179,14 +219,8 @@ where
         }
     }
 
-    /// One pass over the account, with this device's record staged first when there is one. The
-    /// Engine's state is kept after it, whatever it ended in.
-    async fn pass(&self, stage: Option<&Record>) -> Result<Record, DeviceError> {
-        self.start_bridges();
-        let mut guard = self.shared.engine().await?;
-        let Some(engine) = guard.as_mut() else {
-            return Err(DeviceError::Unauthorized);
-        };
+    /// Sends zone keys owed to newly approved trusted devices across all known zones.
+    async fn share_owed_keys(&self, engine: &mut dc::Engine) -> Result<(), DeviceError> {
         if self.shared.owes_keys()
             && let Ok(devices) = self.shared.client.devices().await
         {
@@ -213,23 +247,24 @@ where
                 }
             }
         }
+        Ok(())
+    }
+
+    /// One pass over the account, with this device's record staged first when there is one. The
+    /// Engine's state is kept after it, whatever it ended in.
+    async fn pass(&self, stage: Option<&Record>) -> Result<Record, DeviceError> {
+        self.start_bridges();
+        let mut guard = self.shared.engine().await?;
+        let Some(engine) = guard.as_mut() else {
+            return Err(DeviceError::Unauthorized);
+        };
+        self.share_owed_keys(engine).await?;
         if let Some(record) = stage {
-            let ours = engine.record(ZONE, RECORD_ID);
-            let mut changes = dc::Fields::default();
-            let mut any = false;
-            for (name, field) in record {
-                let stamp = to_engine(&field.stamp);
-                let same = ours
-                    .and_then(|fields| fields.0.get(name))
-                    .is_some_and(|held| held.value == field.value && held.stamp == stamp);
-                if !same {
-                    changes.set(name, field.value.clone(), stamp);
-                    any = true;
-                }
-            }
+            let ours = engine.record(ZONE, RECORD_ID).cloned();
+            let changes = fields_from_app(record, ours.as_ref(), engine, None);
             // The Engine's settings type drops what never syncs before anything is staged.
             let changes = dc::Settings::from_fields(changes).into_fields();
-            if any && !changes.0.is_empty() {
+            if !changes.0.is_empty() {
                 engine
                     .stage(ZONE, RECORD_TYPE, RECORD_ID, &changes)
                     .map_err(|_| DeviceError::Server { retryable: false })?;
@@ -323,6 +358,60 @@ where
             }));
         }
         Ok(version)
+    }
+
+    async fn pull_records(&self, zone: &str) -> Result<Vec<(String, Record)>, DeviceError> {
+        if zone == ZONE {
+            return Ok(Vec::new());
+        }
+        self.start_bridges();
+        let mut guard = self.shared.engine().await?;
+        let Some(engine) = guard.as_mut() else {
+            return Err(DeviceError::Unauthorized);
+        };
+        self.share_owed_keys(engine).await?;
+        let result = self.shared.client.sync_all(engine).await;
+        self.shared.save(engine);
+        result.map_err(map)?;
+        let records = engine
+            .records(zone)
+            .filter(|(_, local)| !local.deleted && !local.fields.0.is_empty())
+            .filter_map(|(id, local)| {
+                let record = fields_to_app(&local.fields);
+                (!record.is_empty()).then(|| (id.to_owned(), record))
+            })
+            .collect();
+        Ok(records)
+    }
+
+    async fn push_record(
+        &self,
+        zone: &str,
+        record_type: &str,
+        record_id: &str,
+        record: &Record,
+    ) -> Result<(), DeviceError> {
+        if zone == ZONE {
+            return Err(DeviceError::InvalidKey);
+        }
+        self.start_bridges();
+        let mut guard = self.shared.engine().await?;
+        let Some(engine) = guard.as_mut() else {
+            return Err(DeviceError::Unauthorized);
+        };
+        self.share_owed_keys(engine).await?;
+        let now = u64::try_from(crate::util::unix_now_ms()).unwrap_or(0);
+        let ours = engine.record(zone, record_id).cloned();
+        let changes = fields_from_app(record, ours.as_ref(), engine, Some(now));
+        if !changes.0.is_empty() {
+            engine
+                .stage(zone, record_type, record_id, &changes)
+                .map_err(|_| DeviceError::Server { retryable: false })?;
+        }
+        let result = self.shared.client.sync_all(engine).await;
+        self.shared.save(engine);
+        result.map_err(map)?;
+        Ok(())
     }
 
     fn status(&self) -> watch::Receiver<DeviceStatus> {

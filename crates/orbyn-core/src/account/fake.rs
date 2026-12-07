@@ -16,6 +16,7 @@ use super::merge::{Field, Record, Stamp, merge_records};
 #[derive(Default)]
 struct Inner {
     zones: BTreeMap<String, ZoneSnapshot>,
+    zone_records: BTreeMap<String, BTreeMap<String, Record>>,
     offline: bool,
     cut_next_push: bool,
     lose_next_answer: bool,
@@ -111,6 +112,20 @@ impl FakeDeviceApi {
         self.notices.send_modify(|count| *count += 1);
     }
 
+    /// Another device uploads one record in a multi-record zone, and the live notice fires.
+    #[cfg(test)]
+    pub fn peer_write_record(&self, zone: &str, record_id: &str, record: Record) {
+        {
+            let mut inner = self.lock();
+            inner
+                .zone_records
+                .entry(zone.to_owned())
+                .or_default()
+                .insert(record_id.to_owned(), record);
+        }
+        self.notices.send_modify(|count| *count += 1);
+    }
+
     pub fn zone(&self, zone: &str) -> Option<ZoneSnapshot> {
         self.lock().zones.get(zone).cloned()
     }
@@ -197,6 +212,61 @@ impl DeviceApi for FakeDeviceApi {
             return Err(DeviceError::Offline);
         }
         Ok(version)
+    }
+
+    async fn pull_records(&self, zone: &str) -> Result<Vec<(String, Record)>, DeviceError> {
+        let inner = self.lock();
+        if let Some(error) = inner.error.clone() {
+            return Err(error);
+        }
+        if inner.offline {
+            return Err(DeviceError::Offline);
+        }
+        Ok(inner
+            .zone_records
+            .get(zone)
+            .map(|records| {
+                records
+                    .iter()
+                    .map(|(id, record)| (id.clone(), record.clone()))
+                    .collect()
+            })
+            .unwrap_or_default())
+    }
+
+    async fn push_record(
+        &self,
+        zone: &str,
+        _record_type: &str,
+        record_id: &str,
+        record: &Record,
+    ) -> Result<(), DeviceError> {
+        let mut inner = self.lock();
+        if let Some(error) = inner.error.clone() {
+            return Err(error);
+        }
+        if inner.cut_next_push {
+            inner.cut_next_push = false;
+            inner.offline = true;
+            self.status
+                .send_replace(DeviceStatus::Offline { since_unix: 1 });
+            return Err(DeviceError::Offline);
+        }
+        if inner.offline {
+            return Err(DeviceError::Offline);
+        }
+        inner
+            .zone_records
+            .entry(zone.to_owned())
+            .or_default()
+            .insert(record_id.to_owned(), record.clone());
+        // A live notice to every device, the pusher included.
+        self.notices.send_modify(|count| *count += 1);
+        if inner.lose_next_answer {
+            inner.lose_next_answer = false;
+            return Err(DeviceError::Offline);
+        }
+        Ok(())
     }
 
     fn status(&self) -> watch::Receiver<DeviceStatus> {
