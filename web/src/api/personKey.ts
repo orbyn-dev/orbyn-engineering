@@ -134,6 +134,7 @@ export const PERSON_ROUTES: readonly (readonly [method: string, pattern: string]
   ["DELETE", "/api/engines/custom/{id}"],
   ["POST", "/api/engines/probe-binary"],
   ["POST", "/api/engines/update-all"],
+  ["POST", "/api/engines/{id}/install"],
   ["POST", "/api/engines/{id}/install-recommended"],
   ["POST", "/api/engines/{id}/native-sessions/delete"],
   ["POST", "/api/engines/{id}/update"],

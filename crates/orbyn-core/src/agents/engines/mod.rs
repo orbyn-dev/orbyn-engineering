@@ -4,6 +4,7 @@
 pub mod catalog_cache;
 mod escapes;
 pub mod host_status;
+pub mod install;
 pub mod instances;
 pub mod known;
 pub mod maintenance;
@@ -1064,6 +1065,16 @@ impl EngineManager {
         })
     }
 
+    /// The official non-interactive install command for `id`, when the engine is
+    /// missing and an automated installer exists on this platform.
+    pub async fn install_command(&self, id: &str) -> Option<String> {
+        if known_engine(id).is_some() && self.known_engine_for(id).is_none() {
+            return None;
+        }
+        let command = install::install_command(id)?;
+        (!self.status(id).await.is_ok_and(|status| status.installed)).then_some(command)
+    }
+
     /// Each step of every update from now on: the installer's command, the lines
     /// it prints, then how it ended.
     pub fn update_events(&self) -> tokio::sync::broadcast::Receiver<EngineUpdateProgress> {
@@ -1306,12 +1317,148 @@ impl EngineManager {
         })
     }
 
+    /// Installs a missing engine using its official non-interactive installer, then
+    /// re-probes immediately so newly installed engines become available.
+    pub async fn install_engine(&self, id: &str, actor: &str) -> Result<EngineStatus> {
+        if known_engine(id).is_some() && self.known_engine_for(id).is_none() {
+            return Err(CoreError::UpdateUnavailable(format!(
+                "{id} is not available in this configuration."
+            )));
+        }
+        self.install_with_plan(id, actor, install::install_plan(id))
+            .await
+    }
+
+    pub(crate) async fn install_with_plan(
+        &self,
+        id: &str,
+        actor: &str,
+        plan: Option<install::InstallPlan>,
+    ) -> Result<EngineStatus> {
+        let plan = plan.ok_or_else(|| {
+            CoreError::UpdateUnavailable(format!(
+                "No automatic installer is available for {id} on this platform."
+            ))
+        })?;
+        let _marker = self.begin_update(id)?;
+        let installer_lock = self.installer_lock(&plan.lock_key);
+        let _installer = installer_lock.lock().await;
+        self.emit(EngineUpdateProgress::Started {
+            engine: id.to_owned(),
+            command: outcomes::hide(&plan.display_command),
+        });
+        let attempt = Attempt::begin(id, InstallKind::Install, Some(&plan.display_command), None);
+        let mut finish = Finish {
+            engines: self,
+            id: id.to_owned(),
+            attempt: Some(attempt),
+            sent: false,
+        };
+        let mut ran = Ran::default();
+        let result = self.apply_install(id, &plan, actor, &mut ran).await;
+        finish.sent = true;
+        if let Some(attempt) = finish.attempt.take() {
+            self.keep_outcome(&attempt.finish(
+                &ran,
+                result.as_ref().err(),
+                result.as_ref().ok().and_then(|after| after.version.clone()),
+            ));
+        }
+        self.emit(EngineUpdateProgress::Finished {
+            engine: id.to_owned(),
+            version: result.as_ref().ok().and_then(|after| after.version.clone()),
+            error: result
+                .as_ref()
+                .err()
+                .map(|error| outcomes::hide(&error.to_string())),
+        });
+        result
+    }
+
+    /// Runs the install command, records its audit rows, and immediately re-probes
+    /// so newly installed known engines are discovered.
+    async fn apply_install(
+        &self,
+        id: &str,
+        plan: &install::InstallPlan,
+        actor: &str,
+        ran: &mut Ran,
+    ) -> Result<EngineStatus> {
+        self.store.append_audit(&AuditRecord {
+            actor: actor.to_owned(),
+            action: "engine.install".into(),
+            target: outcomes::hide(&plan.display_command),
+            decision: None,
+            source: "user".into(),
+            thread_id: None,
+            run_id: None,
+            detail: json!({ "engine": id }),
+        })?;
+        let result = self
+            .run_plan_command(id, &plan.program, &plan.args, "install", ran)
+            .await;
+        let outcome = match result {
+            Ok(output) => {
+                self.invalidate().await;
+                match self.statuses(true).await {
+                    Ok(statuses) => match statuses
+                        .into_iter()
+                        .find(|status| status.id == id && status.installed)
+                    {
+                        Some(mut status) => {
+                            status.updating = false;
+                            Ok((status, output))
+                        }
+                        None => Err(CoreError::UpdateFailed(format!(
+                            "The install ran, but {id} was not found."
+                        ))),
+                    },
+                    Err(error) => Err(error),
+                }
+            }
+            Err(error) => Err(error),
+        };
+        self.store.append_audit(&AuditRecord {
+            actor: "system:install".into(),
+            action: "engine.install.result".into(),
+            target: id.to_owned(),
+            decision: None,
+            source: "system".into(),
+            thread_id: None,
+            run_id: None,
+            detail: json!({
+                "ok": outcome.is_ok(),
+                "to": outcome
+                    .as_ref()
+                    .ok()
+                    .and_then(|(status, _)| status.version.as_deref()),
+                "output": outcomes::hide(&outcome.as_ref().map_or_else(
+                    |error| error.to_string(),
+                    |(_, output)| output.clone(),
+                )),
+            }),
+        })?;
+        outcome.map(|(status, _)| status)
+    }
+
     /// Runs the installer to the end, sending each line it prints as progress. It is
     /// never stopped partway by a person: that could leave a half-written engine.
     async fn run_update(&self, id: &str, plan: &UpdatePlan, ran: &mut Ran) -> Result<String> {
-        let command = resolve(&plan.program)
-            .ok_or_else(|| CoreError::UpdateFailed(format!("{} was not found.", plan.program)))?;
-        let args: Vec<std::ffi::OsString> = plan.args.iter().map(Into::into).collect();
+        self.run_plan_command(id, &plan.program, &plan.args, "update", ran)
+            .await
+    }
+
+    async fn run_plan_command(
+        &self,
+        id: &str,
+        program: &str,
+        args: &[String],
+        verb: &str,
+        ran: &mut Ran,
+    ) -> Result<String> {
+        let command = resolve(program)
+            .ok_or_else(|| CoreError::UpdateFailed(format!("{program} was not found.")))?;
+        let args: Vec<std::ffi::OsString> = args.iter().map(Into::into).collect();
         let mut builder = engine_command(&command, &args, &std::env::temp_dir());
         builder.stdin(Stdio::null());
         let mut child = ManagedChild::spawn(builder)?;
@@ -1342,9 +1489,9 @@ impl EngineManager {
         );
         ran.output = tail(&text, 4096);
         let Ok(status) = outcome else {
-            return Err(CoreError::UpdateFailed(
-                "The update did not finish in time and was stopped.".into(),
-            ));
+            return Err(CoreError::UpdateFailed(format!(
+                "The {verb} did not finish in time and was stopped."
+            )));
         };
         ran.exit = status
             .as_ref()

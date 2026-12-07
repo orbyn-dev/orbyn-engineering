@@ -1,10 +1,11 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { EngineStatus } from "../../../api/types";
-import type { EngineInstalls } from "../../../generated/EngineInstalls";
+import type { EngineInstalls, EngineStatus } from "../../../api/types";
 import type { InstallOutcome } from "../../../generated/InstallOutcome";
 import { installMockFetch } from "../../../test-support";
+import { holdFetch } from "../../../wire.test-support";
+import { useConnection } from "../../../product/state/connection";
 import { useWorkspace } from "../../../product/state/workspace";
 import { useEngineUpdates } from "./engineUpdates";
 import { ProviderDetail } from "./ProviderDetail";
@@ -34,7 +35,11 @@ function serve(answer: Partial<EngineInstalls>) {
 
 const open = (engine: EngineStatus = codex) => render(<ProviderDetail engine={engine} store={store} onBack={() => undefined} onEdit={() => undefined} />);
 
-beforeEach(() => { useWorkspace.setState({ threads: {} }); useEngineUpdates.setState({ running: {}, said: {}, logs: {}, ended: {} }); });
+beforeEach(() => {
+  useConnection.setState({ offline: false, remote: false });
+  useWorkspace.setState({ threads: {} });
+  useEngineUpdates.setState({ running: {}, said: {}, logs: {}, ended: {} });
+});
 afterEach(() => { vi.unstubAllGlobals(); });
 
 it("install-running: shows the running installer's command and lines, says it cannot be stopped and offers no cancel", async () => {
@@ -150,5 +155,81 @@ it("tries a failed registry install again through the registry", async () => {
   open({ ...codex, id: "acp-pal", name: "Pal Agent", tier: "acp", update_command: null });
   await user.click(await screen.findByRole("button", { name: "Try again" }));
   await waitFor(() => expect(fetch).toHaveBeenCalledWith("/api/acp/registry/pal", expect.objectContaining({ method: "POST" })));
+  expect(fetch).not.toHaveBeenCalledWith(expect.stringContaining("install-recommended"), expect.anything());
+});
+
+it("renders a primary Install button next to Check again when install_command is present, shows progress and errors, and refreshes on success", async () => {
+  const user = userEvent.setup();
+  const command = "curl -fsSL https://antigravity.google/cli/install.sh | bash";
+  const { mock } = serve({
+    vendor_page: { url: "https://antigravity.google/cli", domain: "antigravity.google" },
+    install_command: command,
+  });
+  const missingAgy: EngineStatus = {
+    ...codex,
+    id: "antigravity",
+    name: "Antigravity",
+    tier: "acp",
+    installed: false,
+    version: null,
+    latest: null,
+    path: null,
+    update_command: null,
+  };
+  mock.setEngines([missingAgy]);
+  mock.fail("/api/engines/antigravity/install", 1, 500, "install_failed", "Installer failed.", "POST");
+
+  open(missingAgy);
+
+  const installBtn = await screen.findByRole("button", { name: "Install Antigravity" });
+  expect(installBtn).toHaveClass("btn-primary");
+  expect(installBtn).toHaveAttribute("title", command);
+  expect(screen.getByRole("button", { name: "Check again" })).toBeVisible();
+  expect(screen.getByRole("link", { name: "Open Antigravity’s instructions · antigravity.google" })).toBeVisible();
+
+  await user.click(installBtn);
+  expect(await screen.findByRole("alert")).toHaveTextContent("Installer failed.");
+  expect(screen.getByRole("button", { name: "Install Antigravity" })).toBeEnabled();
+
+  const held = holdFetch("POST", "/api/engines/antigravity/install", { times: 1 });
+  const prevRefresh = useWorkspace.getState().refreshEngines;
+  const refreshEngines = vi.fn(async () => undefined);
+  useWorkspace.setState({ refreshEngines });
+
+  try {
+    await user.click(screen.getByRole("button", { name: "Install Antigravity" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Install Antigravity" })).toBeDisabled());
+    expect(screen.getByRole("button", { name: "Install Antigravity" })).toHaveTextContent("Installing…");
+
+    held.release();
+
+    await waitFor(() => expect(refreshEngines).toHaveBeenCalled());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Install Antigravity" })).toBeEnabled());
+  } finally {
+    useWorkspace.setState({ refreshEngines: prevRefresh });
+  }
+});
+
+it("retries a failed missing-provider install via /api/engines/{id}/install rather than install-recommended", async () => {
+  const user = userEvent.setup();
+  const command = "curl -fsSL https://opencode.ai/install | bash";
+  const { fetch } = serve({
+    install_command: command,
+    outcomes: [outcome({ engine: "opencode", kind: "install", ok: false, from_version: undefined, command, reason: "Curl failed.", output: [] })],
+  });
+  open({
+    ...codex,
+    id: "opencode",
+    name: "OpenCode",
+    tier: "acp",
+    installed: false,
+    version: null,
+    latest: null,
+    path: null,
+    update_command: null,
+    install_command: command,
+  });
+  await user.click(await screen.findByRole("button", { name: "Try again" }));
+  await waitFor(() => expect(fetch).toHaveBeenCalledWith("/api/engines/opencode/install", expect.objectContaining({ method: "POST" })));
   expect(fetch).not.toHaveBeenCalledWith(expect.stringContaining("install-recommended"), expect.anything());
 });

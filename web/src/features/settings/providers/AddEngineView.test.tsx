@@ -2,13 +2,11 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../mock/api";
-import type { AcpRegistryEntry, EngineStatus } from "../../../api/types";
-import type { ProviderEntry } from "../../../generated/ProviderEntry";
-import type { ProviderList } from "../../../generated/ProviderList";
+import type { AcpRegistryEntry, EngineStatus, ProviderEntry, ProviderList } from "../../../api/types";
 import { useConnection } from "../../../product/state/connection";
 import { useWorkspace } from "../../../product/state/workspace";
 import { installMockFetch } from "../../../test-support";
-import { wireWrites } from "../../../wire.test-support";
+import { holdFetch, wireWrites } from "../../../wire.test-support";
 import { AddProviderView } from "./AddEngineView";
 import { ProvidersSection } from "./Providers";
 
@@ -16,7 +14,7 @@ let mock: MockApi;
 
 beforeEach(() => {
   mock = installMockFetch();
-  useConnection.setState({ offline: false });
+  useConnection.setState({ offline: false, remote: false });
   window.location.hash = "";
 });
 
@@ -275,5 +273,94 @@ describe("engine-new-list: Settings › Providers › Add provider", () => {
     expect(within(table).queryByText("Future Engine", { selector: ".name" })).toBeNull();
     expect(within(table).queryByRole("rowgroup", { name: "Not built yet" })).toBeNull();
     expect(within(table).queryByText("Planned")).toBeNull();
+  });
+
+  it("installs missing providers with install_command inline, shows progress and errors, and hides Install without install_command", async () => {
+    const user = userEvent.setup();
+    const claude = makeEngine({ id: "claude", name: "Claude Code" });
+    mock.setEngines([claude]);
+    useWorkspace.setState({ engines: { data: [claude], error: null, loading: false } });
+    stubRegistry([]);
+
+    const agyCmd = "curl -fsSL https://antigravity.google/cli/install.sh | bash";
+    const opencodeCmd = "curl -fsSL https://opencode.ai/install | bash";
+    const catalog: ProviderList = {
+      providers: [
+        makeEntry({ id: "claude", name: "Claude Code", group: "in_use", labels: [], openable: true }),
+        makeEntry({
+          id: "antigravity",
+          name: "Antigravity",
+          group: "not_found",
+          labels: ["not_found"],
+          registered: false,
+          openable: false,
+          install_command: agyCmd,
+        }),
+        makeEntry({
+          id: "opencode",
+          name: "OpenCode",
+          group: "not_found",
+          labels: ["not_found"],
+          registered: false,
+          openable: false,
+          install_command: opencodeCmd,
+        }),
+        makeEntry({
+          id: "muse",
+          name: "Muse",
+          group: "not_found",
+          labels: ["not_found"],
+          registered: false,
+          openable: false,
+        }),
+        makeEntry({
+          id: "grok",
+          name: "Grok",
+          group: "not_found",
+          labels: ["not_found"],
+          registered: false,
+          openable: false,
+        }),
+      ],
+    };
+
+    const held = holdFetch("POST", "/api/engines/antigravity/install", { times: 1 });
+    render(<AddProviderView onBack={() => undefined} onOpen={() => undefined} catalogOverride={catalog} />);
+
+    const table = await screen.findByRole("table", { name: "Add provider" });
+    const providersGroup = within(table).getByRole("rowgroup", { name: "Providers" });
+    const rowOf = (name: string) => within(providersGroup).getByText(name, { selector: ".name" }).closest("[role=row]") as HTMLElement;
+
+    const agyRow = rowOf("Antigravity");
+    const agyInstall = within(agyRow).getByRole("button", { name: "Install Antigravity" });
+    expect(agyInstall).toBeEnabled();
+    expect(agyInstall).toHaveAttribute("title", agyCmd);
+
+    const opencodeRow = rowOf("OpenCode");
+    const opencodeInstall = within(opencodeRow).getByRole("button", { name: "Install OpenCode" });
+    expect(opencodeInstall).toBeEnabled();
+    expect(opencodeInstall).toHaveAttribute("title", opencodeCmd);
+
+    expect(within(rowOf("Muse")).queryByRole("button", { name: /^Install/ })).toBeNull();
+    expect(within(rowOf("Grok")).queryByRole("button", { name: /^Install/ })).toBeNull();
+
+    await user.click(agyInstall);
+
+    await waitFor(() => expect(within(agyRow).getByRole("button", { name: "Install Antigravity" })).toBeDisabled());
+    expect(within(agyRow).getByRole("button", { name: "Install Antigravity" })).toHaveTextContent("Installing…");
+    expect(within(opencodeRow).getByRole("button", { name: "Install OpenCode" })).toBeDisabled();
+
+    held.release();
+
+    await waitFor(() => expect(within(rowOf("Antigravity")).getByText("Found", { selector: ".set-pill" })).toBeVisible());
+    expect(wireWrites()).toContainEqual({ method: "POST", path: "/api/engines/antigravity/install" });
+    expect(within(rowOf("OpenCode")).getByRole("button", { name: "Install OpenCode" })).toBeEnabled();
+
+    mock.fail("/api/engines/opencode/install", 1, 500, "install_failed", "Installer exited with status 1.", "POST");
+    await user.click(within(rowOf("OpenCode")).getByRole("button", { name: "Install OpenCode" }));
+
+    expect(await within(rowOf("OpenCode")).findByRole("alert")).toHaveTextContent("Installer exited with status 1.");
+    expect(within(rowOf("OpenCode")).getByText("Error", { selector: ".set-pill" })).toBeVisible();
+    expect(within(rowOf("OpenCode")).getByRole("button", { name: "Install OpenCode" })).toBeEnabled();
   });
 });

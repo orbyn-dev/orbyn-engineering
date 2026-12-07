@@ -16,7 +16,7 @@ use orbyn_contracts::{
 use orbyn_core::CoreError;
 use orbyn_core::agents::driver::host::{ControlError, Refusal};
 use orbyn_core::agents::engines::host_status::HostControlFailure;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::http::{ApiFailure, ApiJson, ApiResult, AppState, LOCAL_USER, to_the_end};
 
@@ -78,6 +78,7 @@ pub fn routes(state: AppState) -> Router<AppState> {
         .route("/api/engines/custom/{id}", delete(delete_custom_engine))
         .route("/api/engines/update-all", post(update_all_engines))
         .route("/api/engines/{id}/update", post(update_engine))
+        .route("/api/engines/{id}/install", post(install_engine))
         .route("/api/engines/{id}/installs", get(engine_installs))
         .route(
             "/api/engines/{id}/install-recommended",
@@ -242,8 +243,83 @@ async fn delete_native_session(
     Ok(StatusCode::NO_CONTENT)
 }
 
+#[derive(Serialize)]
+struct EngineStatusWire {
+    #[serde(flatten)]
+    status: orbyn_contracts::EngineStatus,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    install_command: Option<String>,
+}
+
+impl From<orbyn_contracts::EngineStatus> for EngineStatusWire {
+    fn from(status: orbyn_contracts::EngineStatus) -> Self {
+        let install_command = (!status.installed && status.instance_of.is_none())
+            .then(|| orbyn_core::agents::engines::install::install_command(&status.id))
+            .flatten();
+        Self {
+            status,
+            install_command,
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct ProviderEntryWire {
+    #[serde(flatten)]
+    entry: orbyn_contracts::ProviderEntry,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    install_command: Option<String>,
+}
+
+impl From<orbyn_contracts::ProviderEntry> for ProviderEntryWire {
+    fn from(entry: orbyn_contracts::ProviderEntry) -> Self {
+        let install_command = entry
+            .labels
+            .contains(&orbyn_contracts::ProviderLabel::NotFound)
+            .then(|| orbyn_core::agents::engines::install::install_command(&entry.id))
+            .flatten();
+        Self {
+            entry,
+            install_command,
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct ProviderListWire {
+    providers: Vec<ProviderEntryWire>,
+}
+
+impl From<orbyn_contracts::ProviderList> for ProviderListWire {
+    fn from(list: orbyn_contracts::ProviderList) -> Self {
+        Self {
+            providers: list
+                .providers
+                .into_iter()
+                .map(ProviderEntryWire::from)
+                .collect(),
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct EngineInstallsWire {
+    #[serde(flatten)]
+    installs: orbyn_contracts::EngineInstalls,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    install_command: Option<String>,
+}
+
 async fn list_engines(State(state): State<AppState>) -> ApiResult<impl IntoResponse> {
-    Ok(Json(state.core.engines.statuses(false).await?))
+    let statuses: Vec<EngineStatusWire> = state
+        .core
+        .engines
+        .statuses(false)
+        .await?
+        .into_iter()
+        .map(EngineStatusWire::from)
+        .collect();
+    Ok(Json(statuses))
 }
 
 /// Each family's engine host: state, version, restarts and the last crash. A plain read.
@@ -348,11 +424,21 @@ async fn restart_engine_host(
 
 /// The grouped Providers list, with the labels the crew router's filters give the same engines.
 async fn list_providers(State(state): State<AppState>) -> ApiResult<impl IntoResponse> {
-    Ok(Json(state.core.engines.provider_list().await?))
+    Ok(Json(ProviderListWire::from(
+        state.core.engines.provider_list().await?,
+    )))
 }
 
 async fn refresh_engines(State(state): State<AppState>) -> ApiResult<impl IntoResponse> {
-    Ok(Json(state.core.engines.statuses(true).await?))
+    let statuses: Vec<EngineStatusWire> = state
+        .core
+        .engines
+        .statuses(true)
+        .await?
+        .into_iter()
+        .map(EngineStatusWire::from)
+        .collect();
+    Ok(Json(statuses))
 }
 
 /// Updates every engine with a newer version, through the installer that owns each.
@@ -368,9 +454,18 @@ async fn update_engine(
     Path(id): Path<String>,
 ) -> ApiResult<impl IntoResponse> {
     let engines = state.core.engines.clone();
-    Ok(Json(
-        to_the_end(async move { engines.update(&id, LOCAL_USER).await }).await?,
-    ))
+    let status = to_the_end(async move { engines.update(&id, LOCAL_USER).await }).await?;
+    Ok(Json(EngineStatusWire::from(status)))
+}
+
+/// Installs a missing engine using its official non-interactive installer.
+async fn install_engine(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<impl IntoResponse> {
+    let core = state.core.clone();
+    let status = to_the_end(async move { core.install_engine(&id, LOCAL_USER).await }).await?;
+    Ok(Json(EngineStatusWire::from(status)))
 }
 
 /// What installs, updates and removals of one engine did, and the vendor's install page
@@ -379,7 +474,12 @@ async fn engine_installs(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> ApiResult<impl IntoResponse> {
-    Ok(Json(state.core.engines.installs(&id).await?))
+    let installs = state.core.engines.installs(&id).await?;
+    let install_command = state.core.engines.install_command(&id).await;
+    Ok(Json(EngineInstallsWire {
+        installs,
+        install_command,
+    }))
 }
 
 /// Installs the version the signed manifest recommends, through the installer
@@ -389,9 +489,9 @@ async fn install_recommended_engine(
     Path(id): Path<String>,
 ) -> ApiResult<impl IntoResponse> {
     let engines = state.core.engines.clone();
-    Ok(Json(
-        to_the_end(async move { engines.install_recommended(&id, LOCAL_USER).await }).await?,
-    ))
+    let status =
+        to_the_end(async move { engines.install_recommended(&id, LOCAL_USER).await }).await?;
+    Ok(Json(EngineStatusWire::from(status)))
 }
 
 async fn add_custom_engine(
@@ -403,7 +503,9 @@ async fn add_custom_engine(
     state.core.engines.invalidate().await;
     Ok((
         StatusCode::CREATED,
-        Json(state.core.engines.status(&engine.id).await?),
+        Json(EngineStatusWire::from(
+            state.core.engines.status(&engine.id).await?,
+        )),
     ))
 }
 
@@ -446,4 +548,108 @@ async fn delete_custom_engine(
 ) -> ApiResult<StatusCode> {
     state.core.remove_custom_engine(&id, LOCAL_USER).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use orbyn_contracts::{
+        EngineCapabilities, EngineInstalls, EngineStatus, EngineTier, PermissionMode,
+        ProviderEntry, ProviderGroup, ProviderLabel, ProviderList,
+    };
+
+    #[test]
+    fn provider_entry_wire_serializes_install_command_only_when_not_found_and_stays_compatible() {
+        let list = ProviderList {
+            providers: vec![
+                ProviderEntry {
+                    id: "claude".into(),
+                    name: "Claude Code".into(),
+                    group: ProviderGroup::NotFound,
+                    labels: vec![ProviderLabel::NotFound],
+                    note: None,
+                    registered: true,
+                    openable: true,
+                },
+                ProviderEntry {
+                    id: "codex".into(),
+                    name: "Codex".into(),
+                    group: ProviderGroup::InUse,
+                    labels: Vec::new(),
+                    note: None,
+                    registered: true,
+                    openable: true,
+                },
+            ],
+        };
+        let wire = ProviderListWire::from(list.clone());
+        let json = serde_json::to_value(&wire).unwrap();
+        assert_eq!(
+            json["providers"][0]["install_command"].as_str(),
+            orbyn_core::agents::engines::install::install_command("claude").as_deref()
+        );
+        assert!(json["providers"][1].get("install_command").is_none());
+
+        let roundtrip: ProviderList = serde_json::from_value(json).unwrap();
+        assert_eq!(roundtrip, list);
+    }
+
+    #[test]
+    fn engine_status_and_installs_wire_stay_backward_compatible() {
+        let status: EngineStatus = serde_json::from_value(serde_json::json!({
+            "id": "claude",
+            "name": "Claude Code",
+            "tier": EngineTier::Native,
+            "capabilities": EngineCapabilities {
+                streaming: true,
+                approvals: true,
+                resume: true,
+                mcp: true,
+                sandbox: false,
+                managed: true,
+                skill_delivery: Vec::new(),
+                goal_control: false,
+                decline_feedback: false,
+                permission_modes: vec![PermissionMode::Supervised],
+            },
+            "installed": false,
+            "path": null,
+            "version": null,
+            "auth": "unknown",
+            "installer": "unknown",
+            "latest": null,
+            "support": "unknown",
+            "update_command": null,
+            "manual_hint": null,
+            "sign_in_command": null,
+            "updating": false,
+            "problem": null
+        }))
+        .unwrap();
+        let wire = EngineStatusWire::from(status.clone());
+        let status_json = serde_json::to_value(&wire).unwrap();
+        assert_eq!(
+            status_json["install_command"].as_str(),
+            orbyn_core::agents::engines::install::install_command("claude").as_deref()
+        );
+        let parsed_status: EngineStatus = serde_json::from_value(status_json).unwrap();
+        assert_eq!(parsed_status, status);
+
+        let installs = EngineInstalls {
+            engine: "opencode".into(),
+            vendor_page: orbyn_core::agents::engines::vendor_pages::vendor_page("opencode"),
+            outcomes: Vec::new(),
+        };
+        let installs_wire = EngineInstallsWire {
+            installs: installs.clone(),
+            install_command: orbyn_core::agents::engines::install::install_command("opencode"),
+        };
+        let installs_json = serde_json::to_value(&installs_wire).unwrap();
+        assert_eq!(
+            installs_json["install_command"].as_str(),
+            orbyn_core::agents::engines::install::install_command("opencode").as_deref()
+        );
+        let parsed_installs: EngineInstalls = serde_json::from_value(installs_json).unwrap();
+        assert_eq!(parsed_installs, installs);
+    }
 }

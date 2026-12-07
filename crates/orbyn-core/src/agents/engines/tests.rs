@@ -1736,3 +1736,183 @@ async fn antigravity_instance_program_override_recomputes_launch_args() {
     let _ = cli_driver.models().await;
     assert_eq!(std::fs::read_to_string(&cli_args_file).unwrap(), "acp\n");
 }
+
+#[tokio::test]
+async fn install_engine_refuses_unsupported_and_unknown_engines_without_recording_outcome() {
+    let dir = TempDir::new();
+    let engines = manager(&dir);
+    for id in ["grok", "muse", "cline", "nobody"] {
+        let err = engines.install_engine(id, "test").await.unwrap_err();
+        assert!(
+            matches!(err, CoreError::UpdateUnavailable(_)),
+            "expected UpdateUnavailable for {id}, got {err:?}"
+        );
+        assert!(
+            engines.installs(id).await.unwrap().outcomes.is_empty(),
+            "refused install for {id} must not record an outcome"
+        );
+    }
+}
+
+#[tokio::test]
+async fn install_with_plan_fails_cleanly_when_installer_exits_nonzero() {
+    let dir = TempDir::new();
+    let engines = manager(&dir);
+    let plan = install::InstallPlan {
+        program: "node".into(),
+        args: vec!["-e".into(), FAILING_INSTALLER.into()],
+        display_command: "node -e fail".into(),
+        lock_key: "test-fail".into(),
+    };
+    let err = engines
+        .install_with_plan("opencode", "test", Some(plan))
+        .await
+        .unwrap_err();
+    assert!(!err.to_string().contains("ghp_abcdefghijklmnop"), "{err}");
+    let kept = engines.installs("opencode").await.unwrap().outcomes;
+    assert_eq!(kept.len(), 1);
+    let outcome = &kept[0];
+    assert!(!outcome.ok);
+    assert_eq!(outcome.kind, orbyn_contracts::InstallKind::Install);
+    assert_eq!(outcome.exit_status, Some(243));
+    assert_eq!(
+        outcome.reason.as_deref(),
+        Some("The installer stopped with an error (exit status 243).")
+    );
+    assert_eq!(
+        outcome.output.last().map(String::as_str),
+        Some("npm error last line")
+    );
+}
+
+#[tokio::test]
+async fn install_command_returns_command_only_when_missing() {
+    let dir = TempDir::new();
+    let missing_claude = dir.path().join("no-claude");
+    let mut config = EngineConfig {
+        claude_program: missing_claude.to_string_lossy().into_owned(),
+        lookup_latest: false,
+        ..EngineConfig::default()
+    };
+    let engines = EngineManager::new(
+        Arc::new(Store::open(&dir.path().join("store1.sqlite3"), "test").unwrap()),
+        Arc::new(TerminalManager::default()),
+        reqwest::Client::new(),
+        config.clone(),
+    );
+    assert_eq!(
+        engines.install_command("claude").await,
+        install::install_command("claude")
+    );
+    assert_eq!(engines.install_command("grok").await, None);
+    // `manager` has no engine_host, so host-only `pi` is unavailable and suppressed.
+    assert_eq!(engines.install_command("pi").await, None);
+    assert!(matches!(
+        engines.install_engine("pi", "test").await,
+        Err(CoreError::UpdateUnavailable(_))
+    ));
+
+    #[cfg(unix)]
+    {
+        let installed_claude = write_probe_script(
+            dir.path(),
+            "claude",
+            "if [ \"$1\" = --version ]; then echo '2.1.150 (Claude Code)'; exit 0; fi\nexit 1\n",
+        );
+        config.claude_program = installed_claude;
+        let present = EngineManager::new(
+            Arc::new(Store::open(&dir.path().join("store2.sqlite3"), "test").unwrap()),
+            Arc::new(TerminalManager::default()),
+            reqwest::Client::new(),
+            config,
+        );
+        assert_eq!(present.install_command("claude").await, None);
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn install_with_plan_emits_sse_records_outcome_and_reprobes_installed_engine() {
+    let dir = TempDir::new();
+    let target = dir.path().join("claude");
+    let config = EngineConfig {
+        claude_program: target.to_string_lossy().into_owned(),
+        codex_program: dir.path().join("no-codex").to_string_lossy().into_owned(),
+        known_engine_ids: Some(Vec::new()),
+        lookup_latest: false,
+        ..EngineConfig::default()
+    };
+    let engines = Arc::new(EngineManager::new(
+        Arc::new(Store::open(&dir.path().join("store.sqlite3"), "test").unwrap()),
+        Arc::new(TerminalManager::default()),
+        reqwest::Client::new(),
+        config,
+    ));
+    assert!(!engines.status("claude").await.unwrap().installed);
+
+    let script = format!(
+        "printf 'downloading\\n'\n\
+         cat <<'EOF' > '{}'\n\
+         #!/bin/sh\n\
+         if [ \"$1\" = --version ]; then echo '2.1.150 (Claude Code)'; exit 0; fi\n\
+         exit 1\n\
+         EOF\n\
+         chmod 755 '{}'\n\
+         printf 'installed\\n'\n",
+        target.display(),
+        target.display()
+    );
+    let plan = install::InstallPlan {
+        program: "/bin/sh".into(),
+        args: vec!["-c".into(), script],
+        display_command: "curl -fsSL https://claude.ai/install.sh | bash".into(),
+        lock_key: "install:claude".into(),
+    };
+    let mut events = engines.update_events();
+    let status = engines
+        .install_with_plan("claude", "person", Some(plan))
+        .await
+        .unwrap();
+    assert!(status.installed);
+    assert!(!status.updating);
+    assert_eq!(status.version.as_deref(), Some("2.1.150"));
+    assert_eq!(engines.install_command("claude").await, None);
+
+    let EngineUpdateProgress::Started { engine, command } = next(&mut events).await else {
+        panic!("expected Started event first");
+    };
+    assert_eq!(engine, "claude");
+    assert_eq!(command, "curl -fsSL https://claude.ai/install.sh | bash");
+    let mut outputs = Vec::new();
+    loop {
+        match next(&mut events).await {
+            EngineUpdateProgress::Output { engine, line } => {
+                assert_eq!(engine, "claude");
+                outputs.push(line);
+            }
+            EngineUpdateProgress::Finished {
+                engine,
+                version,
+                error,
+            } => {
+                assert_eq!(engine, "claude");
+                assert_eq!(version.as_deref(), Some("2.1.150"));
+                assert_eq!(error, None);
+                break;
+            }
+            other => panic!("unexpected event {other:?}"),
+        }
+    }
+    assert_eq!(outputs, ["downloading", "installed"]);
+
+    let kept = engines.installs("claude").await.unwrap().outcomes;
+    assert_eq!(kept.len(), 1);
+    assert!(kept[0].ok);
+    assert_eq!(kept[0].kind, orbyn_contracts::InstallKind::Install);
+    assert_eq!(kept[0].to_version.as_deref(), Some("2.1.150"));
+
+    let audit = engines.store.list_audit(None, 20).unwrap();
+    let actions: Vec<&str> = audit.iter().map(|row| row.action.as_str()).collect();
+    assert!(actions.contains(&"engine.install"));
+    assert!(actions.contains(&"engine.install.result"));
+}

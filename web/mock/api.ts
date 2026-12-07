@@ -1715,6 +1715,72 @@ export function createMockApi(options: MockOptions = {}) {
         nativeDeleted.add(`${seg[2]}:${String(data.session_id)}`);
         return { status: 204 };
       }
+      if (seg[1] === "engines" && seg[3] === "install") {
+        const id = seg[2] ?? "";
+        const supported: Record<string, { name: string; tier: EngineStatus["tier"]; command: string }> = {
+          claude: { name: "Claude Code", tier: "native", command: "curl -fsSL https://claude.ai/install.sh | bash" },
+          codex: { name: "Codex", tier: "native", command: "curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 sh" },
+          antigravity: { name: "Antigravity", tier: "acp", command: "curl -fsSL https://antigravity.google/cli/install.sh | bash" },
+          opencode: { name: "OpenCode", tier: "acp", command: "curl -fsSL https://opencode.ai/install | bash" },
+          kiro: { name: "Kiro", tier: "acp", command: "curl -fsSL https://cli.kiro.dev/install | bash" },
+          pi: { name: "Pi", tier: "acp", command: "npm install -g --ignore-scripts @earendil-works/pi-coding-agent" },
+          fx: { name: "FX", tier: "acp", command: "curl -fsSL https://fx.sh/setup.sh | bash" },
+          cursor: { name: "Cursor", tier: "acp", command: "curl -fsSL https://cursor.com/install | bash" },
+        };
+        const plan = supported[id];
+        if (!plan) return err(422, "update_unavailable", `No automatic installer is available for ${id} on this platform.`);
+        let engine = engines.find((e) => e.id === id);
+        if (engine) {
+          engine.installed = true;
+          engine.path = engine.path ?? `/usr/local/bin/${id}`;
+          engine.version = engine.version ?? "1.0.0";
+          engine.install_command = null;
+        } else {
+          engine = {
+            id,
+            name: plan.name,
+            tier: plan.tier,
+            capabilities: {
+              streaming: true,
+              goal_control: plan.tier === "native",
+              decline_feedback: false,
+              permission_modes: ["supervised", "auto_edits", "auto", "full_access"],
+              approvals: plan.tier === "native",
+              resume: plan.tier === "native",
+              mcp: plan.tier === "native",
+              sandbox: plan.tier === "native",
+              managed: plan.tier === "native",
+              skill_delivery: [],
+            },
+            installed: true,
+            path: `/usr/local/bin/${id}`,
+            version: "1.0.0",
+            auth: "not_applicable",
+            installer: "unknown",
+            latest: null,
+            support: "tested",
+            update_command: null,
+            manual_hint: null,
+            sign_in_command: null,
+            updating: false,
+            problem: null,
+          };
+          engines = [...engines, engine];
+        }
+        const started = now();
+        keepInstall({
+          id: `${id}-${started}`,
+          engine: id,
+          kind: "install",
+          started_at: started,
+          finished_at: now(),
+          ok: true,
+          command: plan.command,
+          exit_status: 0,
+          output: ["installed"],
+        });
+        return { status: 200, body: engine };
+      }
       if (seg[1] === "engines" && seg[3] === "install-recommended") {
         const engine = engines.find((e) => e.id === seg[2]);
         if (!engine) return err(404, "not_found", "Engine not found.");

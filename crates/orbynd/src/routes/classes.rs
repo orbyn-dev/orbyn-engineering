@@ -162,6 +162,7 @@ pub const ENFORCED: &[(&str, &str)] = &[
     ("DELETE", "/api/engines/custom/{id}"),
     ("POST", "/api/engines/probe-binary"),
     ("POST", "/api/engines/update-all"),
+    ("POST", "/api/engines/{id}/install"),
     ("POST", "/api/engines/{id}/install-recommended"),
     ("POST", "/api/engines/{id}/native-sessions/delete"),
     ("POST", "/api/engines/{id}/update"),
@@ -929,6 +930,11 @@ pub const PERSON: &[(&str, &str, &str)] = &[
         "POST",
         "/api/engines/update-all",
         "updates all engine software",
+    ),
+    (
+        "POST",
+        "/api/engines/{id}/install",
+        "installs engine software",
     ),
     (
         "POST",

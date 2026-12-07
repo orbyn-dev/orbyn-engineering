@@ -1,14 +1,16 @@
 // The one door this feature uses to reach the API client. Named operations and
 // hooks live here; no file in the feature calls the transport directly.
-import { request } from "../../api/client";
+import { api, request } from "../../api/client";
 import { notifyRedactionChanged, readRedactionLedger, readSecrets } from "../../api/redaction";
 import type {
   AcpRegistryEntry,
   CleanupReport,
   Diagnostics,
+  EngineInstalls,
   ForgeStatus,
   KeybindingsView,
   OtlpResult,
+  ProviderList,
   ScheduledTask,
   Thread,
 } from "../../api/types";
@@ -16,12 +18,10 @@ import type { BrowserProfile } from "../../generated/BrowserProfile";
 import type { AcpNativeSessionImported } from "../../generated/AcpNativeSessionImported";
 import type { AcpNativeSessionPage } from "../../generated/AcpNativeSessionPage";
 import type { AcpSessionCapabilities } from "../../generated/AcpSessionCapabilities";
-import type { EngineInstalls } from "../../generated/EngineInstalls";
 import type { HistoryScan } from "../../generated/HistoryScan";
 import type { HistorySessionImported } from "../../generated/HistorySessionImported";
 import type { KeybindingReset } from "../../generated/KeybindingReset";
 import type { ProjectScopeCatalog } from "../../generated/ProjectScopeCatalog";
-import type { ProviderList } from "../../generated/ProviderList";
 import type { RecentRequests } from "../../generated/RecentRequests";
 import type { RedactionPatternDetail } from "../../generated/RedactionPatternDetail";
 import type { RedactionPatternInput } from "../../generated/RedactionPatternInput";
@@ -139,6 +139,11 @@ export function listRegistry(query: string, signal?: AbortSignal) {
 /** What installs, updates and removals of one engine did, and the vendor's install page while it is missing. */
 export function engineInstalls(engineId: string, signal?: AbortSignal) {
   return request<EngineInstalls>("GET", `/api/engines/${q(engineId)}/installs`, undefined, signal);
+}
+
+/** Installs a missing engine using its official non-interactive installer. */
+export function installEngine(engineId: string) {
+  return api.installEngine(engineId);
 }
 
 export function addRegistryEntry(id: string, distribution: string | undefined) {
