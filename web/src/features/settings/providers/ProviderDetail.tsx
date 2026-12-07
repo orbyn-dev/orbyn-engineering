@@ -179,7 +179,7 @@ export function ProviderDetail({ engine, store, onBack, onEdit }: {
           {engine.auth === "logged_out" ? <Button small busy={checking} onClick={() => void recheck()}>Check again</Button> : null}
         </SettingRow>
         <KeyStorageRow engineId={engine.id} />
-        <SettingRow title="Location"><code className="set-path">{engine.path ?? "Not found"}</code></SettingRow>
+        <SettingRow title="Location"><code className="set-path" title={engine.path ?? undefined}>{engine.path ?? "Not found"}</code></SettingRow>
         {claudePath ? <ClaudePathSettings /> : null}
       </SettingGroup>
       {claudePath ? null : <EngineHostCard engineId={family} />}

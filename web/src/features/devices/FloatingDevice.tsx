@@ -150,6 +150,6 @@ function FloatStage({ device }: { device: Device }) {
   }
   if (live) return <img className="dev-shot dev-live-shot" src={live.src} alt={`Live screen of ${plain(device.name, 40)}`} draggable={false} />;
   if (listed === true) return <p className="dev-note">Starting the live screen…</p>;
-  if (listed === false) return <p className="dev-note">No screenshot yet. The live screen is Planned.</p>;
+  if (listed === false) return <p className="dev-note">No screenshot yet. Live screen is unavailable.</p>;
   return <p className="dev-note">Reading the device…</p>;
 }

@@ -34,7 +34,7 @@ it("reads while the list loads and says the screenshot is not there yet for a ru
   expect(float).toHaveStyle({ left: "50px", top: "60px", width: "400px" });
   expect(within(float).getByText("Reading…")).toBeVisible();
   expect(within(float).getByText("Reading the device…")).toBeVisible();
-  expect(await within(float).findByText("No screenshot yet. The live screen is Planned.")).toBeVisible();
+  expect(await within(float).findByText("No screenshot yet. Live screen is unavailable.")).toBeVisible();
   expect(within(float).getByText("Running")).toBeVisible();
 });
 

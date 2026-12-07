@@ -2,7 +2,7 @@ import { Camera, ChevronLeft, FoldHorizontal, House, Loader2, Power, RotateCw, S
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ApiFailure } from "../../api/client";
 import { useAsync } from "../../lib/useAsync";
-import { Button, IconButton, Pill } from "../../ui/controls";
+import { Button, IconButton } from "../../ui/controls";
 import { Dialog } from "../../ui/Dialog";
 import { devicesApi, useApiVersion } from "./api";
 import { HINGE_MAX, HINGE_MIN, type ButtonName, type Device, type DeviceAction, type HingePreset } from "./contract";
@@ -10,16 +10,10 @@ import { useDeviceAgent } from "./agent/useDeviceAgent";
 import { clampAngle, controlsFor, crashedNumbers, frozenSentence, hingeLabel, nextOrientation, orientationLabel, plain, postureLabel, screenshotSrc, stateLabel } from "./model";
 import { whenLiveIdle } from "./liveStream";
 import { fraction, useLiveScreen } from "./useLiveScreen";
-import { devicesLivePlannedApi, liveScreenIsReal, restartLabel, usePlannedApiVersion, type DeviceAgentState, type DevicePoint, type DevicePointerInput } from "./planned";
+import { devicesLivePlannedApi, restartLabel, usePlannedApiVersion, type DeviceAgentState, type DevicePoint, type DevicePointerInput } from "./planned";
 import { DeviceToolsButton } from "./tools/DeviceTools";
 
 const PRESETS: readonly { preset: HingePreset; label: string }[] = [{ preset: "closed", label: "Closed" }, { preset: "half_open", label: "Half open" }, { preset: "open", label: "Open" }];
-/**
- * The frames' Planned pills: Record is the only one with no code behind it. The live screen leaves the list once its
- * production stream answers, and `Type text` leaves whenever `streaming` is active because the live `Type text` button
- * is built (H22/H23). The tools drawer (H26) is not in this list: it reads its real route.
- */
-const PLANNED = ["Live screen", "Record", "Type text"];
 /** The live screen is a device pixel stream; a press shorter than this fraction of the screen is a tap, not a swipe. */
 const TAP_SLOP = 0.02;
 
@@ -224,7 +218,7 @@ export function DeviceView({ device, onChanged, onGone, onRestart, initialTyping
       }
       const state = await devicesLivePlannedApi().agentState(device.id, change);
       if (state) setAgent(state);
-      else setTypingFailure("Handing the device to an agent is Planned. The service has no such action yet.");
+      else setTypingFailure("Handing the device to an agent is not available on this service yet.");
     } catch (error) {
       setTypingFailure(error instanceof ApiFailure ? plain(error.message, 200) : "Something went wrong.");
     } finally {
@@ -331,7 +325,7 @@ export function DeviceView({ device, onChanged, onGone, onRestart, initialTyping
             {ring ? <span key={ring.id} className="dev-touch-ring" style={{ left: `${ring.x * 100}%`, top: `${ring.y * 100}%` }} aria-hidden /> : null}
           </div>
         ) : (
-          <p className="dev-note">{waitingForFrame ? "Starting the live screen…" : device.state === "booted" ? "No screenshot yet. The live screen is Planned." : "The live screen is Planned."}</p>
+          <p className="dev-note">{waitingForFrame ? "Starting the live screen…" : device.state === "booted" ? "No screenshot yet. Live screen is unavailable." : "Live screen is unavailable."}</p>
         )}
         {agentDriving || agentGranted || agentPaused ? (
           <div className="dev-agent" data-status={agent?.status} role="status">
@@ -371,7 +365,7 @@ export function DeviceView({ device, onChanged, onGone, onRestart, initialTyping
         <div className="dev-rail" data-agent={agentDriving ? "driving" : undefined} role="toolbar" aria-label="Device controls">
           {controls.buttons ? <>{tool("Back", <ChevronLeft size={16} aria-hidden />, () => press("back"))}{tool("Home", <House size={16} aria-hidden />, () => press("home"))}{tool("Recents", <Square size={16} aria-hidden />, () => press("recents"))}</> : null}
           {controls.rotate ? tool("Rotate", <RotateCw size={16} aria-hidden />, rotate) : null}
-          {controls.planned.map((name) => <IconButton key={name} label={`${name} (Planned)`} disabled>{name === "Rotate" ? <RotateCw size={16} aria-hidden /> : <House size={16} aria-hidden />}</IconButton>)}
+          {controls.planned.map((name) => <IconButton key={name} label={`${name} (Unavailable)`} disabled>{name === "Rotate" ? <RotateCw size={16} aria-hidden /> : <House size={16} aria-hidden />}</IconButton>)}
           {controls.screenshot ? tool("Screenshot", <Camera size={16} aria-hidden />, () => void run({ type: "screenshot" }, "take a screenshot of")) : null}
           {controls.powerOff ? tool("Power off", <Power size={16} aria-hidden />, () => void run({ type: "power_off" }, "power off")) : null}
           {controls.fold ? <span className="dev-sep" aria-hidden /> : null}
@@ -396,7 +390,7 @@ export function DeviceView({ device, onChanged, onGone, onRestart, initialTyping
       {failure ? (
         <div className="dev-fail" role="alert"><span>{failure.text}</span><Button small tone="quiet" disabled={busy} onClick={failure.again}>Try again</Button></div>
       ) : null}
-      <p className="dev-planned">{PLANNED.filter((name) => !(streaming && (name === "Type text" || (name === "Live screen" && liveScreenIsReal())))).map((name) => <Pill key={name}>{name} · Planned</Pill>)}<DeviceToolsButton device={device} live={streaming} /></p>
+      <p className="dev-planned"><DeviceToolsButton device={device} live={streaming} /></p>
       {confirming ? (
         <Dialog
           title="Restart this device?"

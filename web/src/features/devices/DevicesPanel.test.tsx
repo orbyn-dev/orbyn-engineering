@@ -66,15 +66,15 @@ it("shows the platform message when no device is listed and a platform is unavai
   expect(screen.getByText("No devices are listed.")).toBeVisible();
 });
 
-it("offers only screenshot and power off on iOS, marks Rotate and Home Planned, and has no fold or hinge control", async () => {
+it("offers only screenshot and power off on iOS, marks Rotate and Home Unavailable, and has no fold or hinge control", async () => {
   setDevicesApi(createDevicesMock());
   render(<DevicesPanel />);
   await open(/iPhone 17 Pro/);
   const bar = await toolbar();
   expect(within(bar).getByRole("button", { name: "Power off" })).toBeEnabled();
   expect(within(bar).getByRole("button", { name: "Screenshot" })).toBeEnabled();
-  expect(within(bar).getByRole("button", { name: "Rotate (Planned)" })).toBeDisabled();
-  expect(within(bar).getByRole("button", { name: "Home (Planned)" })).toBeDisabled();
+  expect(within(bar).getByRole("button", { name: "Rotate (Unavailable)" })).toBeDisabled();
+  expect(within(bar).getByRole("button", { name: "Home (Unavailable)" })).toBeDisabled();
   for (const name of ["Back", "Recents", "Fold", "Unfold", "Hinge angle"]) expect(screen.queryByRole("button", { name })).toBeNull();
 });
 

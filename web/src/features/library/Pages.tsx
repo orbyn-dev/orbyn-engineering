@@ -201,7 +201,7 @@ export function EnvSetPage({ set, repo, threadId, hasThread, onChanged, onEdit, 
 
   return (
     <div className="lib-page">
-      <h3 className="lib-h">{plain(set.name, 60)}{stored && set.status === "planned" ? <Pill>Planned</Pill> : null}</h3>
+      <h3 className="lib-h">{plain(set.name, 60)}{stored && set.status === "planned" ? <Pill>Names only</Pill> : null}</h3>
       {set.description ? <p className="field-hint">{plain(set.description, 200)}</p> : null}
       <div className="field">
         <span className="lib-label">Variables · {names.length}</span>

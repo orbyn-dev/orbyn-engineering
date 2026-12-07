@@ -65,7 +65,7 @@ test("the set is Planned in the list and on its page, and nothing claims a value
   // The row says Planned, and the service really reads it that way.
   await library.getByRole("tab", { name: /^Personal/ }).click();
   const row = library.getByRole("button", { name: /^work-laptop/ });
-  await expect(row).toContainText("2 variables · Planned");
+  await expect(row).toContainText("2 variables · Names only");
   const read = await service.api<{ status: string; keychain: string; keys: { name: string; present: boolean }[] }>("GET", `/api/library/env-sets/${setId}`);
   expect(read).toMatchObject({
     status: "planned",
@@ -75,7 +75,7 @@ test("the set is Planned in the list and on its page, and nothing claims a value
 
   // The set's own page: the Planned pill, the page's own words, and every key saying it holds no value.
   await row.click();
-  await expect(library.getByRole("heading", { name: /work-laptop/ })).toContainText("Planned");
+  await expect(library.getByRole("heading", { name: /work-laptop/ })).toContainText("Names only");
   await expect(library.getByRole("note")).toHaveText(PLANNED_NOTE);
   const variables = library.getByRole("list", { name: "Variables" });
   await expect(variables.getByRole("listitem")).toHaveCount(2);

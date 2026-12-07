@@ -277,7 +277,7 @@ it("marks a Planned set, keeps names only and offers no value controls", async (
   const { user } = await mount(createLibraryMock({ platform: "planned" }));
   await personal(user);
   await pickItem(user, "work-laptop");
-  expect(screen.getByText("Planned")).toBeVisible();
+  expect(screen.getByText("Names only")).toBeVisible();
   expect(screen.getByText(/Values are not stored on this computer yet/)).toBeVisible();
   expect(screen.queryByRole("button", { name: "Add value" })).toBeNull();
 });

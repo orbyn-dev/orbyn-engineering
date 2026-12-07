@@ -2,7 +2,7 @@ import { ArrowLeft, Loader2 } from "lucide-react";
 import { useState } from "react";
 import { useWaited } from "../../../lib/motion";
 import { useAsync } from "../../../lib/useAsync";
-import { Button, Pill } from "../../../ui/controls";
+import { Button } from "../../../ui/controls";
 import { plain } from "../model";
 import { devicesPlannedApi, usePlannedApiVersion } from "../planned";
 import { ToolRow, ToolStepsView } from "./ToolRow";
@@ -44,7 +44,7 @@ export function ToolVersions({ onBack, initialOpenSteps = [] }: { onBack(): void
       ) : null}
       {checking ? <p className="dev-note" role="status">{waited ? <Loader2 size={14} className="spin" aria-hidden /> : null} Checking…</p> : null}
       {planned ? (
-        <p className="dev-planned-line" role="status"><Pill>Planned</Pill> <span>Tool versions are not available on this service yet. Orbyn shows the versions it finds once the service has a check; it never downloads or installs a toolchain.</span></p>
+        <p className="dev-planned-line" role="status"><span>Tool versions are not available on this service yet. Orbyn shows the versions it finds once the service has a check; it never downloads or installs a toolchain.</span></p>
       ) : null}
       {versions?.offline ? <p className="dev-setup-message" role="status">Could not check for updates. You are offline, so these are the versions found on this computer.</p> : null}
       {versions && !versions.offline && compared && versions.tools.some((tool) => tool.state === "update") ? (

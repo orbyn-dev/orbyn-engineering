@@ -37,7 +37,8 @@ it("draws the push frame on Android with Send disabled", async () => {
 it("draws the unavailable note for an older service with no tools route", async () => {
   render(<DevicesToolsPreview frame="device-tools-unavailable" />);
   const drawer = await screen.findByRole("region", { name: "Device tools" });
-  expect(await within(drawer).findByText(/Device tools are Planned/)).toBeVisible();
+  expect(await within(drawer).findByText(/Device tools are not available on this service yet/)).toBeVisible();
+  expect(within(drawer).queryByText("Planned")).toBeNull();
   expect(within(drawer).queryByRole("switch")).toBeNull();
 });
 

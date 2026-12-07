@@ -79,7 +79,7 @@ export function AgentAccessSetting() {
         ) : null}
       </div>
       <p className="ag-status" role="status">
-        {planned ? <><Pill>Planned</Pill> <span>{PLANNED}</span></> : <span>{status}</span>}
+        {planned ? <><Pill>Unavailable</Pill> <span>{PLANNED}</span></> : <span>{status}</span>}
       </p>
       {notice ? <p className="ag-error" role="alert">{notice}</p> : null}
     </section>
@@ -108,7 +108,7 @@ export function AgentPermissionCard({ request, onAnswer, planned = false, busy =
       {mirrored ? <p className="ag-mirror">Same request · mirrored in thread</p> : null}
       <p className="ag-why">It can open the device, tap, type and take screenshots. It cannot install apps without asking again.</p>
       <div className="ag-actions">
-        {planned ? <Pill>Planned</Pill> : null}
+        {planned ? <Pill>Unavailable</Pill> : null}
         {canWrite ? (
           <>
             <button type="button" className="ag-ghost" disabled={planned || busy} onClick={() => onAnswer("deny")}>Deny</button>

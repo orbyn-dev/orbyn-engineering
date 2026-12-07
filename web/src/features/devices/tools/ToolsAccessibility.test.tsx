@@ -117,11 +117,11 @@ it.each([
   expect(within(drawer).queryByRole("alert")).toBeNull();
 });
 
-it("device-tools-accessibility-ios: one disabled Show elements row with a Planned chip and its reason, and no service call", async () => {
+it("device-tools-accessibility-ios: one disabled Show elements row with an Unavailable chip and its reason, and no service call", async () => {
   const { tools, drawer } = await openElements("ios");
   expect(await within(drawer).findByText("Show elements")).toBeVisible();
   expect(within(drawer).getByText("iOS has no command that reads the element tree.")).toBeVisible();
-  expect(within(drawer).getByText("Planned")).toBeVisible();
+  expect(within(drawer).getByText("Unavailable")).toBeVisible();
   const toggle = within(drawer).getByRole("switch", { name: "Show elements" });
   expect(toggle).toBeDisabled();
   expect(toggle).toHaveAttribute("aria-checked", "false");

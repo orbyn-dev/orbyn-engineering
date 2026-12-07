@@ -82,7 +82,9 @@ it("s-x-provider-detail: one provider's page shows Version, Login with the accou
   expect(screen.getByText("Login")).toBeVisible();
   expect(screen.getByText("Signed in as sam@example.com")).toBeVisible();
   expect(screen.getByText("Location")).toBeVisible();
-  expect(screen.getByText("/opt/homebrew/bin/claude")).toBeVisible();
+  const locationPath = screen.getByText("/opt/homebrew/bin/claude");
+  expect(locationPath).toBeVisible();
+  expect(locationPath).toHaveAttribute("title", "/opt/homebrew/bin/claude");
   expect(screen.getByText("Models", { selector: "p" })).toBeVisible();
   await screen.findByRole("switch", { name: "Show sonnet-5-5-1m" });
   expect(screen.getAllByText("Custom")).toHaveLength(2);

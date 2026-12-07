@@ -24,7 +24,7 @@ describe("the Code Mode switch of an engine", () => {
     await waitFor(() => expect(toggle).toBeEnabled());
     expect(toggle).not.toBeChecked();
     expect(screen.queryByText("Planned")).toBeNull();
-    expect(screen.getByText("Off by default. The three tools are not listed to this engine.")).toBeInTheDocument();
+    expect(screen.getByText("Off by default.")).toBeInTheDocument();
     expect(screen.getByText(/Every call in the script still asks as usual\./)).toBeInTheDocument();
     expect(puts()).toHaveLength(0);
     expect(mock.codeMode.writes).toHaveLength(0);

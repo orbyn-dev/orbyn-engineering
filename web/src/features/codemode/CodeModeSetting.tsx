@@ -100,7 +100,7 @@ export function CodeModeSetting({ engine }: { engine: EngineStatus }) {
                     Listed to this engine: <span className="mono">orbyn_code_search</span>, <span className="mono">orbyn_code_describe</span> and <span className="mono">orbyn_code_run</span>. Approvals, rules and Autopilot work as for any other call.
                   </>
                 ) : (
-                  "Off by default. The three tools are not listed to this engine."
+                  "Off by default."
                 )}
               </span>
             </div>

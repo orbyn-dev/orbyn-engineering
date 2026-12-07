@@ -69,7 +69,7 @@ it("device-float: draws the polled frame in place and asks again 400 ms after ea
   await flush(1);
   expect(frames(calls)).toBe(2);
   expect(calls[1]!.at - answered[0]!).toBe(400);
-  expect(within(floatWindow()).queryByText("No screenshot yet. The live screen is Planned.")).toBeNull();
+  expect(within(floatWindow()).queryByText("No screenshot yet. Live screen is unavailable.")).toBeNull();
 });
 
 it("device-float: is view only, with no taps, typing or toolbar of its own, and Dock stays", async () => {
@@ -189,11 +189,11 @@ it("device-float-stopped: a terminal service answer stops it at once", async () 
   expect(frames(calls)).toBe(1);
 });
 
-it("device-float-no-frame: a booted device without the frame action keeps the Planned sentence and asks nothing", async () => {
+it("device-float-no-frame: a booted device without the frame action keeps the unavailable sentence and asks nothing", async () => {
   const { calls } = install({ actions: ["screenshot", "power_off"] });
   open();
   await flush();
-  expect(within(floatWindow()).getByText("No screenshot yet. The live screen is Planned.")).toBeVisible();
+  expect(within(floatWindow()).getByText("No screenshot yet. Live screen is unavailable.")).toBeVisible();
   expect(within(floatWindow()).queryByText("Starting the live screen…")).toBeNull();
   await flush(5000);
   expect(calls).toEqual([]);

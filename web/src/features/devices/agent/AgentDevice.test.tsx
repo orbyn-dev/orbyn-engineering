@@ -87,13 +87,13 @@ it("reads off with the install sentence when the service has the switch on but n
   expect(screen.getByText("Off. Agents cannot use devices.")).toBeVisible();
 });
 
-it("keeps the existing Planned note when the read is a 404", async () => {
+it("keeps the unavailable note and Unavailable pill when the read is a 404", async () => {
   const api = createAgentDeviceApiMock();
   api.failNextRead("not_found");
   setAgentApi(api);
   render(<AgentAccessSetting />);
   expect(await screen.findByText(/not available on this service yet/i)).toBeVisible();
-  expect(screen.getByText(/Planned/)).toBeVisible();
+  expect(screen.getByText("Unavailable")).toBeVisible();
   const toggle = screen.getByRole("switch", { name: "Let agents use devices" });
   expect(toggle).toBeDisabled();
   expect(toggle).toHaveAttribute("aria-checked", "false");
@@ -152,11 +152,11 @@ it("hides the three answers in a browser tab with no person key", () => {
   expect(screen.queryByRole("button", { name: "Allow for this thread" })).toBeNull();
 });
 
-it("takes no choice while the Planned state keeps the answers disabled", async () => {
+it("takes no choice while the unavailable state keeps the answers disabled", async () => {
   const user = userEvent.setup();
   const onAnswer = vi.fn();
   render(<AgentPermissionCard request={request} onAnswer={onAnswer} planned />);
-  expect(screen.getByText(/Planned/)).toBeVisible();
+  expect(screen.getByText("Unavailable")).toBeVisible();
   expect(screen.getByRole("button", { name: "Allow once" })).toBeDisabled();
   await user.click(screen.getByRole("button", { name: "Allow once" }));
   expect(onAnswer).not.toHaveBeenCalled();

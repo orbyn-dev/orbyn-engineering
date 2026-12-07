@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { ApiFailure } from "../../../api/client";
 import { useWaited } from "../../../lib/motion";
 import { useAsync } from "../../../lib/useAsync";
-import { Button, Pill } from "../../../ui/controls";
+import { Button } from "../../../ui/controls";
 import { devicesApi, useApiVersion } from "../api";
 import type { Device, DeviceToolRow, Platform, PlatformStatus } from "../contract";
 import { plain } from "../model";
@@ -149,7 +149,7 @@ export function SetupHub({ platforms, deviceToOpen, initialStep = 1, initialPlat
     const reread = live.reloadNow();
     try {
       const answer = await devicesPlannedApi().check(platform);
-      if (answer === null) { if (!fromService) setCheckError("Tool checks are Planned. The service has no such route yet."); }
+      if (answer === null) { if (!fromService) setCheckError("Tool checks are not available on this service yet."); }
       else read.setData(answer);
     } catch (error) {
       setCheckError(error instanceof Error ? plain(error.message, 200) : "Couldn’t check the tools.");
@@ -255,7 +255,7 @@ export function SetupHub({ platforms, deviceToOpen, initialStep = 1, initialPlat
           {platformMessage ? <p className="dev-setup-message">{platformMessage}</p> : null}
           {loading ? <p className="dev-note" role="status">{waited ? <Loader2 size={14} className="spin" aria-hidden /> : null} Checking the tools…</p> : null}
           {planned ? (
-            <p className="dev-planned-line" role="status"><Pill>Planned</Pill> <span>Tool checks and setup are not available on this service yet. Orbyn installs no toolchain; a missing tool is fixed with the vendor’s own installer.</span></p>
+            <p className="dev-planned-line" role="status"><span>Tool checks and setup are not available on this service yet. Orbyn installs no toolchain; a missing tool is fixed with the vendor’s own installer.</span></p>
           ) : null}
           {failed ? <p className="field-error" role="alert">{failed}</p> : null}
           {checkError ? <p className="field-error" role="alert">{checkError}</p> : null}

@@ -71,8 +71,6 @@ function StateChip({ chip }: { chip: Chip }) {
   );
 }
 
-const SetupPill = () => <span className="set-pill">Behind a setting</span>;
-
 /** The one hidden field and its two buttons. The value is read once, on Save key, and the field is emptied at that moment. */
 function KeyDialog({ title, lead, label, busy, error, onCancel, onSave }: {
   title: string; lead: string; label: string; busy: boolean; error: string | null; onCancel(): void; onSave(key: string): void;
@@ -257,7 +255,7 @@ export function KeyStorageGroup() {
   if (!rows || rows.length === 0) return null;
   return (
     <>
-      <div className="set-grp">API key storage <SetupPill /></div>
+      <div className="set-grp">API key storage</div>
       <p className="setting-line-desc eh-caption">Saved per engine in your system keychain and never shown again.</p>
       <div className="set-tbl eh-table" role="table" aria-label="API key storage">
         {rows.map((row) => <GroupRow key={row.engine_id} row={row} replace={replace} />)}
@@ -271,11 +269,11 @@ function DetailRow({ row, replace }: { row: KeyStorage; replace(next: KeyStorage
   return (
     <>
       {entry.banner ? <Banner text={entry.banner.text} onRetry={entry.banner.retry ? entry.retry : null} busy={entry.busy} label={entry.banner.label} /> : null}
-      <SettingRow title="API key" tag={<SetupPill />} description={line(entry.name, entry.choice, "detail")}>
+      <SettingRow title="API key" description={line(entry.name, entry.choice, "detail")}>
         <StateChip chip={chipOf(entry.choice)} />{entry.actions("detail")}
       </SettingRow>
       {entry.notice ? <p className="setting-line-desc" role="status">{entry.notice}</p> : null}
-      <p className="setting-line-desc eh-caption">Built behind a setting, off until you turn it on.</p>
+      <p className="setting-line-desc eh-caption">Saved per engine in your system keychain when enabled.</p>
       {entry.dialogs}
     </>
   );
