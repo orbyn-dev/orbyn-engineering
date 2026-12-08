@@ -17,8 +17,12 @@ const UNVERIFIED: Record<string, { program: string; own?: string }> = {
   "mistral-vibe": { program: "vibe-acp" },
   omp: { program: "omp" },
 };
-/** The only families with a provider detail page in the beta (provider_list.rs, BETA_DETAIL). */
-const BETA_DETAIL = ["claude", "codex", "opencode"];
+/**
+ * The first-class families with a page of their own (`provider_list.rs`, BETA_DETAIL). The service
+ * answers `openable` for these and for every engine whose tier is not native, so in practice every
+ * registered engine opens a page — Kimi Code and a named instance included.
+ */
+const FIRST_CLASS = ["claude", "codex", "opencode", "cursor", "pi", "kiro", "muse", "fx", "antigravity", "grok"];
 
 const planned = (id: string, name: string, note: string): ProviderEntry =>
   ({ id, name, group: "planned", labels: ["planned"], note, registered: false, openable: false });
@@ -35,7 +39,8 @@ export function providerList(engines: EngineStatus[]): ProviderList {
     if (engine.installed && engine.compatibility && !broken) labels.push("limited_support");
     if (unverified) labels.push("not_verified");
     const group: ProviderEntry["group"] = !engine.installed ? "not_found" : broken ? "cant_start" : unverified ? (unverified.own ? "found" : "more") : "in_use";
-    return { id: engine.id, name: engine.name, group, labels, registered: true, openable: BETA_DETAIL.includes(family),
+    return { id: engine.id, name: engine.name, group, labels, registered: true,
+      openable: FIRST_CLASS.includes(family) || engine.tier !== "native",
       note: unverified ? unverified.own ?? unverified.program : engine.compatibility?.message };
   });
   // The fixed rows ride with the full fixture set, so a scenario that keeps two engines shows only those.

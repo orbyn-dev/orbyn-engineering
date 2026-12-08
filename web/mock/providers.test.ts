@@ -26,26 +26,35 @@ const acp = (id: string, name: string, installed = true, managed = false) => {
 
 it("writes the program alone as an ACP row's line, with Unmanaged and Not verified", () => {
   const row = providerList([acp("kiro", "Kiro")]).providers.find((entry) => entry.id === "kiro");
-  expect(row).toMatchObject({ group: "more", labels: ["unmanaged", "not_verified"], note: "kiro-cli", openable: false });
+  expect(row).toMatchObject({ group: "more", labels: ["unmanaged", "not_verified"], note: "kiro-cli", openable: true });
 });
 
 it("leaves Kimi Code without Unmanaged, because it asks before it acts", () => {
   const row = providerList([acp("kimi", "Kimi Code", true, true)]).providers.find((entry) => entry.id === "kimi");
-  expect(row).toMatchObject({ group: "more", labels: ["not_verified"], note: "kimi", openable: false });
+  expect(row).toMatchObject({ group: "more", labels: ["not_verified"], note: "kimi", openable: true });
 });
 
 it("gives a missing ACP engine only Not found, and no program line to open", () => {
   const row = providerList([acp("kiro", "Kiro", false)]).providers.find((entry) => entry.id === "kiro");
-  expect(row).toMatchObject({ group: "not_found", labels: ["not_found"], openable: false });
+  expect(row).toMatchObject({ group: "not_found", labels: ["not_found"], openable: true });
   expect(row?.note).toBeUndefined();
 });
 
-it("opens a detail page only for the beta families", () => {
+it("answers openable as the service does: the first-class families, and any engine whose tier is not native", () => {
   const cursor = engines.find((engine) => engine.id === "cursor")!;
   const opencode = { ...cursor, id: "opencode", name: "OpenCode", installed: true };
   const rows = providerList([acp("kimi", "Kimi Code", true, true), opencode]).providers;
-  expect(rows.find((entry) => entry.id === "kimi")?.openable).toBe(false);
+  expect(rows.find((entry) => entry.id === "kimi")?.openable).toBe(true);
   expect(rows.find((entry) => entry.id === "opencode")?.openable).toBe(true);
   expect(providerList(engines).providers.find((entry) => entry.id === "claude")?.openable).toBe(true);
   expect(providerList(engines).providers.find((entry) => entry.id === "codex")?.openable).toBe(true);
+});
+
+it("opens the first-class families the page is built for, not only the three the beta cut left", () => {
+  // The mock used to answer the old three-family beta cut, so the dev app refused the pages the app
+  // builds: Cursor, Pi, Kiro, Muse, fx, Antigravity and Grok. The service answers every first-class
+  // family, installed or not (provider_list.rs, BETA_DETAIL).
+  for (const id of ["cursor", "pi", "kiro", "muse", "fx", "antigravity", "grok"]) {
+    expect(providerList([acp(id, id, false)]).providers.find((entry) => entry.id === id)?.openable, id).toBe(true);
+  }
 });
