@@ -403,6 +403,7 @@ fn a_database_without_crew_tables_gets_them_in_30_to_39() {
         [
             "crew_acp_tier_revision",
             "crew_acp_tiers",
+            "crew_added_lanes",
             "crew_answer_keys",
             "crew_area_events",
             "crew_area_modes",
