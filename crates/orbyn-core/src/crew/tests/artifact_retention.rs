@@ -17,6 +17,7 @@ use crate::crew::browser::{BrowserHost, HostFailure, PageReport, PageRequest};
 use crate::crew::{DEFAULT_ARTIFACT_RETENTION_DAYS, Stamper};
 use crate::error::CoreError;
 use crate::store::{CrewFix, CrewReview};
+#[cfg(unix)]
 use crate::testing::TempDir;
 
 fn png(shade: u8) -> Vec<u8> {

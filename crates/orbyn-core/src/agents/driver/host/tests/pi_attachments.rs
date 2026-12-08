@@ -3,13 +3,19 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+#[cfg(unix)]
 use orbyn_contracts::{CustomEngine, EngineTier};
 use serde_json::{Value, json};
 
 use super::{driver_on_node, fast, node, standin_family, start};
+#[cfg(unix)]
+use crate::agents::driver::EngineDriver;
 use crate::agents::driver::acp::AcpDriver;
-use crate::agents::driver::host::{HostDriver, HostSpec, Pool};
-use crate::agents::driver::{EngineDriver, EngineOutcome, RunKind, RunSpec};
+use crate::agents::driver::host::HostDriver;
+#[cfg(unix)]
+use crate::agents::driver::host::{HostSpec, Pool};
+use crate::agents::driver::{EngineOutcome, RunKind, RunSpec};
+#[cfg(unix)]
 use crate::testing::TempDir;
 
 fn pi_driver(rig: &super::Rig) -> HostDriver {
