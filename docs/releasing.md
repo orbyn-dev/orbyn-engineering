@@ -16,13 +16,13 @@ How a release is built today. Nothing here publishes: a person reviews and promo
 
 | Platform | State |
 | --- | --- |
-| macOS, `APPLE_*` secrets present | Tauri signs with them; `scripts/verify-macos-release.sh` checks notarization for a Developer ID identity. |
+| macOS, `APPLE_SIGNING_IDENTITY` or `APPLE_CERTIFICATE` set | Refused on purpose: the job fails before it builds (`Refuse a Developer ID build` in `release.yml`). Tauri alone would sign the engine host with no entitlements, so it would crash at launch (#877), and `scripts/verify-macos-release.sh` would pass it because the seal and the ticket are valid. The split in [#2418](https://github.com/orbyn-dev/orbyn-engineering/issues/2418) has to land first. |
 | macOS, no secrets (today) | Ad-hoc signed (`-`), whole bundle. Not notarized. |
 | Windows | Not signed. The Azure step only reports that. No Authenticode signing exists yet. |
 
 A local build is ad-hoc signed the same way by `scripts/sign-adhoc-macos.sh` (run it after `npm run build` in `desktop/`; it signs the whole `.app` with `-`, no hardened runtime, and verifies it). Without it a local bundle fails `codesign --verify --deep --strict` ("code has no resources but signature indicates they must be present"), because Tauri does not sign a bundle when it has no identity.
 
-`scripts/sign-macos-release.sh` is the per-binary release signer (the host with `engine-host/entitlements.plist`, everything else with none); no release job runs it yet. The desktop build runs the signer's and the check's tests on the macOS leg, and `scripts/macos-signing-config.test.mjs` guards the per-binary config on every platform.
+`scripts/sign-macos-release.sh` is the per-binary release signer (the host with `engine-host/entitlements.plist`, everything else with none); no release job runs it yet, and `release.yml` fails a run that has the Apple secrets rather than build one without it (`Refuse a Developer ID build`, pinned by `scripts/macos-signing-config.test.mjs`). The desktop build runs the signer's and the check's tests on the macOS leg, and `scripts/macos-signing-config.test.mjs` guards the per-binary config on every platform.
 
 Do not wire the signer between Tauri builds. With the pinned Tauri CLI (`@tauri-apps/cli` in `desktop/package.json`), `tauri build --bundles app,dmg` and a later `tauri bundle --bundles dmg` each recreate and re-sign the `.app`, with no entitlements. A `scripts/sign-macos-release.sh` step between them, or after a single `app,dmg` build, is silently undone: the seal verifies, but the engine host has no entitlements and crashes at launch. `scripts/macos-signing-config.test.mjs` fails if `release.yml` has that shape. The split that avoids it (steps 1-6 in [#2418](https://github.com/orbyn-dev/orbyn-engineering/issues/2418); background in [#877](https://github.com/orbyn-dev/orbyn-engineering/issues/877)) has not been run: it needs a macOS runner, a Developer ID and Apple credentials. The Tauri behavior above comes from reading the dependency's source (#2418), not from a run.
 
@@ -32,7 +32,7 @@ There is no Apple Developer account, so no Developer ID and no notarization. Exp
 
 ## Not built
 
-- The hardened-runtime, `get-task-allow` and `disable-library-validation` release check that [the sign-in gate](account.md#sign-in-gate) relies on, run against a real Developer ID build: `scripts/sign-macos-release.sh` ends with `scripts/check-macos-entitlements.sh --release`, but no release job runs that signer, so CI only runs their tests on ad hoc signed stand-in bundles. Ad-hoc builds set no hardened runtime.
+- The hardened-runtime, `get-task-allow` and `disable-library-validation` release check that [the sign-in gate](account.md#sign-in-gate) relies on, run against a real Developer ID build: `scripts/sign-macos-release.sh` ends with `scripts/check-macos-entitlements.sh --release`, but no release job runs that signer, so CI only runs their tests on ad hoc signed stand-in bundles. Ad-hoc builds set no hardened runtime. A release run with the Apple secrets therefore fails before it builds; it does not fall through to a Developer ID build.
 - Windows signing, notarization, an MSI or MSIX.
 
 ## Updates

@@ -8,8 +8,10 @@
 # The order is inside-out: the engine SDK native files, then the other sidecars, then the host, then the bundle itself.
 # The bundle seal is made last because it hashes every binary it covers; signing one after it would break the bundle.
 #
-# Run it after `tauri build` and BEFORE the dmg and the updater archive are made from the bundle, so both are made from
-# the signed bundle. No release job calls it yet: Developer ID signing is not available (#876, docs/releasing.md).
+# Run it on the app build, BEFORE the dmg and the updater archive are made from that app, so both are made from the
+# signed bundle. That order cannot be a release step with the pinned Tauri CLI: the dmg bundler deletes and re-signs the
+# app, so this script's work is silently undone (#2418). No release job calls it yet; a release run with the Apple
+# secrets is refused instead (release.yml, docs/releasing.md).
 #
 # Usage: scripts/sign-macos-release.sh [--identity <name>] <path/to/App.app>
 set -euo pipefail

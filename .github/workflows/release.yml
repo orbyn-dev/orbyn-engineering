@@ -48,6 +48,20 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # A Developer ID build is refused until the packaging split in #2418 lands (#877). The per-binary
+      # signer (scripts/sign-macos-release.sh) cannot be wired here: with the pinned Tauri CLI the dmg and
+      # the updater archive are made by a bundler that deletes and re-signs the .app, so a signing step is
+      # silently undone (docs/releasing.md). Without it, Tauri signs every binary from
+      # bundle.macOS.entitlements, which tauri.conf.json no longer sets since #877, so the engine host would
+      # have no entitlements: it crashes at launch and the notarization check still passes, because the seal
+      # and the ticket are both valid. Failing here costs seconds; shipping that build looks green and is
+      # broken. Delete this step when the split lands.
+      - name: Refuse a Developer ID build
+        if: runner.os == 'macOS' && (env.APPLE_SIGNING_IDENTITY != '' || env.APPLE_CERTIFICATE != '')
+        shell: bash
+        run: |
+          echo "::error::Apple signing secrets are set, but no step here signs the engine host with its own entitlements: Tauri alone gives it none, so it crashes at launch (#877). Split the packaging first (#2418) and then remove this step, or unset the Apple secrets to build an ad-hoc bundle as before."
+          exit 1
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           targets: ${{ matrix.target }}

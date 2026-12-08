@@ -169,7 +169,7 @@ Desktop bundles are built manually via [`.github/workflows/release.yml`](../.git
   - Bundled `resources`: `build/ui` -> `ui`, `build/library` (pinned by `scripts/library.lock`) -> `library`, `build/sdk` -> `sdk`.
   - Release artifacts include CLI tarballs (`scripts/pack-cli.mjs`), checksums/inventory (`scripts/release-evidence.mjs`), and Syft `v1.57.2` BOM scans (`scripts/installer-scan.mjs`).
 - **Signing & updater:**
-  - **macOS:** Uses `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`, `APPLE_ID`, `APPLE_PASSWORD`, and `APPLE_TEAM_ID` when present (verified by `scripts/verify-macos-release.sh`); otherwise ad-hoc signed (`"-"`, `hardenedRuntime: false`) and verified with `codesign --verify --deep --strict`.
+  - **macOS:** With `APPLE_SIGNING_IDENTITY` or `APPLE_CERTIFICATE` set (and the certificate password with the certificate), the release job fails before it builds (`Refuse a Developer ID build`): Tauri alone would sign the engine host with no entitlements and it crashes at launch (#877), so the packaging split in #2418 has to land first. Without them it is ad-hoc signed (`"-"`, `hardenedRuntime: false`) and verified with `codesign --verify --deep --strict`.
   - **Windows:** NSIS (`-setup.exe`) installer is currently unsigned (no Authenticode signing step).
   - **Updater:** Compile-time variables `ORBYN_UPDATE_PUBKEY` and `ORBYN_UPDATE_ENDPOINT` (read via `option_env!` in `desktop/src-tauri/src/app_update.rs`), paired with `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` in `release.yml`. `createUpdaterArtifacts` is enabled only when both `ORBYN_UPDATE_PUBKEY` and `TAURI_SIGNING_PRIVATE_KEY` are set, and `tauri.conf.json` enforces `requireSignedVersion: true`.
 
