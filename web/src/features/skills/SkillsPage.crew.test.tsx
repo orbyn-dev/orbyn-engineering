@@ -197,8 +197,8 @@ it("draws one skill added from lessons on its own page with approval time, sourc
     "href",
     "#/settings/crew/lessons/lesson?repo=p-app&id=les-returnto",
   );
-  expect(within(sourceList).getByRole("link", { name: "Task 5b2d8a3" })).toHaveAttribute("href", "#/crew/flow/task/5b2d8a3");
-  expect(within(sourceList).getByRole("link", { name: "Task 8c1d4f6" })).toHaveAttribute("href", "#/crew/flow/task/8c1d4f6");
+  expect(within(sourceList).getByRole("link", { name: "Task 5b2d8a3" })).toHaveAttribute("href", "#/crew/activity?task=5b2d8a3");
+  expect(within(sourceList).getByRole("link", { name: "Task 8c1d4f6" })).toHaveAttribute("href", "#/crew/activity?task=8c1d4f6");
 
   const files = screen.getByRole("region", { name: "Files" });
   expect(within(files).getByRole("heading", { name: "Files" })).toBeInTheDocument();

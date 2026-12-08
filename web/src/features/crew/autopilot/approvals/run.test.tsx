@@ -124,7 +124,7 @@ describe("a background run's own page", () => {
     expect(facts["Ended"]).toBe("—");
     expect(facts["State"]).toBe("Running");
     expect(facts["Review waiting"]).toBe("No");
-    expect(within(run).getByRole("link", { name: "Open in Flow" })).toHaveAttribute("href", "#/crew/flow/task/task-main-1");
+    expect(within(run).getByRole("link", { name: "Open in Flow" })).toHaveAttribute("href", "#/crew/activity?task=task-main-1");
   });
 
   it("draws nothing of a run the read does not have, and the list stays", async () => {

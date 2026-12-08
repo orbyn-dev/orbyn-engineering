@@ -1,15 +1,44 @@
-import { useCallback, useState, type RefCallback, type ReactNode } from "react";
+import { useCallback, useState, type MouseEvent, type ReactNode, type RefCallback } from "react";
+import { useUi } from "../../../product/state/ui";
 import { Button } from "../../../ui/controls";
 import { UNAVAILABLE_REASON, unavailable } from "../autopilot/review/Parts";
+import { BotFace, type BotRole } from "../bot-faces";
+import {
+  PLAIN_STATUS,
+  botStateForPlainStatus,
+  friendlyBotName,
+  inferCanonicalBotRole,
+  type PlainStatusKey,
+} from "../home/crewFormat";
 import { KIND_ONE, type NeedsAction, type NeedsItem, type NeedsKind, type NeedsView } from "./model";
 import "./needsyou.css";
 
 const RISK_WORD = { high: "High", medium: "Medium", low: "Low" } as const;
 const UNDO_WORD = { easy: "Easy to undo", hard: "Hard to undo" } as const;
+const FAILED_KINDS: ReadonlySet<NeedsKind> = new Set(["could_not_start", "could_not_stop", "stopped", "main", "denied"]);
+const RAW_BOT_SEGMENT = /^(?:worker|builder|reviewer|designer|researcher|qa|chief(?:_of_staff)?)-[0-9a-f]{4,}$/i;
+
+function statusKeyOf(kind: NeedsKind): PlainStatusKey {
+  return FAILED_KINDS.has(kind) ? "failed" : "waiting";
+}
+
+function botRoleOf(item: NeedsItem): BotRole {
+  return inferCanonicalBotRole(item.workerRole ?? item.from ?? item.engine ?? item.kind, "builder");
+}
+
+function scrubFrom(raw: string, fallbackRole: BotRole): string {
+  return raw
+    .split(" · ")
+    .map((part) => {
+      const trimmed = part.trim();
+      return RAW_BOT_SEGMENT.test(trimmed) || /^sha256:/i.test(trimmed) ? friendlyBotName(trimmed, fallbackRole) : part;
+    })
+    .join(" · ");
+}
 
 /** What an item's action does, and why it cannot yet. With no `act`, every control is disabled with the one reason. */
 export interface NeedsActions {
-  act?(item: NeedsItem, action: NeedsAction, anchor: HTMLElement): void;
+  act?(item: NeedsItem, action: NeedsAction, anchor: HTMLElement, event?: MouseEvent<HTMLButtonElement>): void;
   /** Why this action is off right now, or null when it is on. */
   off?(item: NeedsItem, action: NeedsAction): string | null;
   /** Submits an inline reply to a `crew_ask` question (`item.questionId`). Resolves true on success. */
@@ -27,7 +56,7 @@ function InlineQuestionReply({ item, handlers }: { item: NeedsItem; handlers: Ne
   const blocked = disabledReason !== null || busy;
   const trimmed = reply.trim();
   const submitDisabled = blocked || trimmed.length === 0;
-  const who = item.workerRole ?? item.from;
+  const who = friendlyBotName(item.workerRole ?? item.from, "builder");
   return (
     <form
       className="ny-reply"
@@ -78,7 +107,7 @@ function ActionButton({ item, action, handlers }: { item: NeedsItem; action: Nee
       small
       tone={action.primary ? "primary" : "quiet"}
       aria-label={`${action.label}: ${item.title}`}
-      onClick={(event) => handlers.act?.(item, action, event.currentTarget)}
+      onClick={(event) => handlers.act?.(item, action, event.currentTarget, event)}
       {...(!handlers.act ? unavailable : reason ? { title: reason, "aria-description": reason } : {})}
       disabled={off}
     >
@@ -87,17 +116,22 @@ function ActionButton({ item, action, handlers }: { item: NeedsItem; action: Nee
   );
 }
 
-/** One item of the inbox as a row: rank, what it is, who asked, the risk in words, what waiting costs, and its actions. */
-export function NeedsRow({ item, rank, handlers }: { item: NeedsItem; rank: number; handlers: NeedsActions }) {
+/** One item of the inbox as a row: bot face, status, what it is, who asked, the risk in words, what waiting costs, and its actions. */
+export function NeedsRow({ item, handlers }: { item: NeedsItem; rank?: number; handlers: NeedsActions }) {
+  const animated = useUi((state) => state.botAnimations);
+  const statusKey = statusKeyOf(item.kind);
+  const botRole = botRoleOf(item);
+  const fromText = scrubFrom(item.from, botRole);
   return (
     <li className="ny-item" data-kind={item.kind} data-tone={item.lowDisk ? "amber" : undefined} data-low-disk={item.lowDisk ? "true" : undefined}>
-      <span className="ny-rk" aria-hidden>{rank}</span>
+      <BotFace role={botRole} state={botStateForPlainStatus(statusKey)} size={24} halo animated={animated} />
       <div className="ny-tt">
         <b>{item.kind === "could_not_start" ? KIND_ONE[item.kind] : item.kind === "could_not_stop" ? `${KIND_ONE[item.kind]}: ${item.title}` : item.title}</b>
         <div className="ny-m">
+          <span className="ny-status-pill" data-tone={statusKey}>{PLAIN_STATUS[statusKey].label}</span>
           {item.kind === "review" && item.risk ? <span className="ny-tag" data-tone={item.risk === "high" || item.overdue ? "amber" : item.risk === "low" ? "lo" : undefined}>Risk · {RISK_WORD[item.risk]}</span> : null}
           {item.kind === "review" && item.undo ? <span className="ny-tag" data-tone="lo">{UNDO_WORD[item.undo]}</span> : null}
-          <span>{item.from}</span>
+          <span>{fromText}</span>
         </div>
         {item.cost ? <div className="ny-cost">{item.cost}</div> : null}
         {item.hint ? <div className="ny-m">{item.hint}</div> : null}
@@ -113,17 +147,23 @@ export function NeedsRow({ item, rank, handlers }: { item: NeedsItem; rank: numb
   );
 }
 
-/** The 320 px panel's card: kind, risk and reversibility, the title, who asked, what waiting costs, and the actions. */
+/** The 320 px panel's card: kind, status, risk and reversibility, the title, who asked, what waiting costs, and the actions. */
 export function NeedsCard({ item, handlers }: { item: NeedsItem; handlers: NeedsActions }) {
+  const statusKey = statusKeyOf(item.kind);
+  const botRole = botRoleOf(item);
+  const fromText = scrubFrom(item.engine ?? item.from, botRole);
   // A chip is drawn only for a review item, whose data has a risk and a reversibility.
   const chips = item.kind === "review";
   const kind = [KIND_ONE[item.kind], chips && item.risk ? RISK_WORD[item.risk] : null, chips && item.undo === "hard" ? "hard to undo" : null].filter(Boolean).join(" · ");
   return (
     <li className="ny-card" data-kind={item.kind} data-tone={item.lowDisk ? "amber" : undefined} data-low-disk={item.lowDisk ? "true" : undefined}>
-      <span className="ny-k">{kind}</span>
+      <div className="ny-card-head">
+        <span className="ny-k">{kind}</span>
+        <span className="ny-status-pill" data-tone={statusKey}>{PLAIN_STATUS[statusKey].label}</span>
+      </div>
       <span className="ny-t">{item.title}</span>
       {/* A task that could not start is named by its title, and its reason is the line below: the engine does not take the name's place. */}
-      {item.kind === "could_not_start" ? null : <span className="ny-e">{item.engine ?? item.from}</span>}
+      {item.kind === "could_not_start" ? null : <span className="ny-e">{fromText}</span>}
       {item.cost ? <span className="ny-ln">{item.cost}</span> : null}
       {item.hint ? <span className="ny-k">{item.hint}</span> : null}
       <InlineQuestionReply item={item} handlers={handlers} />

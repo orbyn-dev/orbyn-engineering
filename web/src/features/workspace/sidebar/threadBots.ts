@@ -68,6 +68,16 @@ function subscribeAdapter(listener: () => void): () => void {
   };
 }
 
+const CHIEF_OF_STAFF_PATTERN = /^(?:chief|chief[_\s-]of[_\s-]staff)$/;
+
+export function isChiefOfStaffBot(entry: { role: BotRole; id?: string; name?: string }): boolean {
+  if (entry.role === "chief_of_staff") return true;
+  const id = entry.id?.trim().toLowerCase() ?? "";
+  if (CHIEF_OF_STAFF_PATTERN.test(id)) return true;
+  const name = entry.name?.trim().toLowerCase() ?? "";
+  return CHIEF_OF_STAFF_PATTERN.test(name);
+}
+
 export function inferBotRole(text: string): BotRole {
   const normalized = text.toLowerCase().replace(/[_-]+/g, " ");
   if (/\b(?:chief|lead(?:er)?)\b/.test(normalized)) return "chief_of_staff";
@@ -204,6 +214,8 @@ function buildSubagentSnapshot(threads: readonly Thread[]): ThreadBotsSnapshot {
     if (!isNestedSubagentThread(thread, parentIds)) continue;
     const parentId = thread.lifecycle!.parent_thread_id!;
     const role = inferBotRole(thread.title || thread.skill_profile || "");
+    const name = thread.title || role;
+    if (isChiefOfStaffBot({ role, id: thread.id, name })) continue;
     const state = mapThreadToBotState(thread);
     const status = statusFromThread(thread, role, state);
     const entry: DelegatedBotSummary = {
@@ -211,7 +223,7 @@ function buildSubagentSnapshot(threads: readonly Thread[]): ThreadBotsSnapshot {
       parentThreadId: parentId,
       threadId: thread.id,
       role,
-      name: thread.title || role,
+      name,
       state,
       statusLabel: status.label,
       muted: status.muted,
@@ -354,6 +366,7 @@ function appendUniqueBot(
   parentId: string,
   entry: DelegatedBotSummary,
 ): void {
+  if (isChiefOfStaffBot(entry)) return;
   const list = byThread.get(parentId);
   if (!list) {
     byThread.set(parentId, [entry]);
@@ -444,6 +457,7 @@ function mergeSnapshots(base: ThreadBotsSnapshot, overlay: ThreadBotsSnapshot): 
     const seenIds = new Set<string>();
     const seenThreads = new Set<string>();
     for (const item of [...overlayItems, ...baseItems]) {
+      if (isChiefOfStaffBot(item)) continue;
       if (seenIds.has(item.id)) continue;
       if (item.threadId && item.threadId !== parentId && seenThreads.has(item.threadId)) continue;
       seenIds.add(item.id);

@@ -1,6 +1,6 @@
 import { act, waitFor } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { closeSettings, navigate, parseRoute, routeHref, type Route } from "./route";
+import { canonicalCrewRoute, closeSettings, CREW_HOME_TABS, navigate, parseRoute, routeHref, type Route } from "./route";
 
 describe("routes", () => {
   it.each<Route>([
@@ -9,8 +9,9 @@ describe("routes", () => {
     { name: "memory" },
     { name: "gate" },
     { name: "welcome" },
-    { name: "crew", tab: "flow", task: `sha256:${"a".repeat(64)}` },
-    { name: "crew", tab: "flow", task: "task_1-a.b" },
+    { name: "crew", tab: "activity", task: `sha256:${"a".repeat(64)}` },
+    { name: "crew", tab: "activity", task: "task_1-a.b" },
+    { name: "crew", tab: "activity", filter: "reviewer", task: "task-1", repo: "p/app" },
     { name: "skills" },
     { name: "skills", skill: "a/b x?#" },
     { name: "pulls" },
@@ -51,13 +52,6 @@ describe("routes", () => {
     { name: "crew", tab: "inbox" },
     { name: "crew", tab: "setup" },
     { name: "crew", tab: "setup", repo: "p/app" },
-    { name: "crew", tab: "review" },
-    { name: "crew", tab: "review", view: "merge-queue" },
-    { name: "crew", tab: "review", view: "digest" },
-    { name: "crew", tab: "review", view: "dashboard" },
-    { name: "crew", tab: "review", view: "dashboard", repo: "p/app" },
-    { name: "crew", tab: "review", view: "dashboard", days: 30 },
-    { name: "crew", tab: "review", view: "dashboard", repo: "p/app", days: 90 },
     { name: "settings", section: "crew", crewPage: "escapes" },
     { name: "settings", section: "crew", crewPage: "escapes", repo: "p/app" },
     { name: "settings", section: "crew", crewPage: "possible", repo: "p/app" },
@@ -99,51 +93,65 @@ describe("routes", () => {
     expect(parseRoute("#/settings/crew/escapes?id=x")).toEqual({ name: "settings", section: "crew", crewPage: "escapes" });
   });
 
-  it("defaults #/crew to team and keeps #/crew/setup?project= round-tripping", () => {
+  it("defaults #/crew to team, keeps #/crew/setup?project= round-tripping, and canonicalizes activity params", () => {
+    expect(CREW_HOME_TABS).toEqual(["team", "activity", "inbox"]);
     expect(parseRoute("#/crew")).toEqual({ name: "crew", tab: "team" });
     expect(parseRoute("#/crew/unknown")).toEqual({ name: "crew", tab: "team" });
     expect(routeHref({ name: "crew", tab: "team" })).toBe("#/crew/team");
+    expect(routeHref({ name: "crew", tab: "inbox" })).toBe("#/crew/inbox");
     expect(routeHref({ name: "crew", tab: "activity" })).toBe("#/crew/activity");
     expect(routeHref({ name: "crew", tab: "activity", filter: "reviewer" })).toBe("#/crew/activity?filter=reviewer");
+    expect(routeHref({ name: "crew", tab: "activity", task: "task-1", repo: "p/app" })).toBe("#/crew/activity?task=task-1&project=p%2Fapp");
     expect(parseRoute("#/crew/activity?filter=reviewer")).toEqual({ name: "crew", tab: "activity", filter: "reviewer" });
-    expect(parseRoute("#/crew/activity?role=reviewer")).toEqual({ name: "crew", tab: "activity", filter: "reviewer" });
+    expect(parseRoute("#/crew/activity?role=reviewer&task=task-1&project=p%2Fapp")).toEqual({ name: "crew", tab: "activity", filter: "reviewer", task: "task-1", repo: "p/app" });
+    expect(parseRoute("#/crew/activity?repo=p%2Fapp&task=bad/id")).toEqual({ name: "crew", tab: "activity", repo: "p/app" });
     expect(parseRoute("#/crew/review-gate")).toEqual({ name: "crew", tab: "activity", filter: "reviewer" });
+    expect(parseRoute("#/crew/review_gate")).toEqual({ name: "crew", tab: "activity", filter: "reviewer" });
     expect(routeHref({ name: "crew", tab: "setup" })).toBe("#/crew/setup");
     expect(routeHref({ name: "crew", tab: "setup", repo: "p/app" })).toBe("#/crew/setup?project=p%2Fapp");
     expect(parseRoute("#/crew/setup?project=p%2Fapp")).toEqual({ name: "crew", tab: "setup", repo: "p/app" });
     expect(parseRoute("#/crew/setup?project=")).toEqual({ name: "crew", tab: "setup" });
   });
 
-  it("keeps the Dashboard in the Review tab, where the designs draw it, and sends an old Settings address there", () => {
-    expect(routeHref({ name: "crew", tab: "review" })).toBe("#/crew/review");
-    expect(routeHref({ name: "crew", tab: "review", view: "dashboard" })).toBe("#/crew/review/dashboard");
-    expect(routeHref({ name: "crew", tab: "review", view: "dashboard", repo: "p/app" })).toBe("#/crew/review/dashboard?repo=p%2Fapp");
-    expect(routeHref({ name: "crew", tab: "review", view: "dashboard", repo: "p/app", days: 30 })).toBe("#/crew/review/dashboard?repo=p%2Fapp&days=30");
-    expect(routeHref({ name: "crew", tab: "review", view: "dashboard", days: 90 })).toBe("#/crew/review/dashboard?days=90");
-    expect(parseRoute("#/crew/review/dashboard?repo=p%2Fapp&days=30")).toEqual({ name: "crew", tab: "review", view: "dashboard", repo: "p/app", days: 30 });
-    expect(parseRoute("#/crew/review/dashboard?repo=p%2Fapp&days=45")).toEqual({ name: "crew", tab: "review", view: "dashboard", repo: "p/app" });
-    expect(parseRoute("#/crew/review/dashboard?repo=p%2Fapp")).toEqual({ name: "crew", tab: "review", view: "dashboard", repo: "p/app" });
-    expect(parseRoute("#/settings/crew/dashboard?repo=p%2Fapp&days=90")).toEqual({ name: "crew", tab: "review", view: "dashboard", repo: "p/app", days: 90 });
-    expect(parseRoute("#/crew/review/dashboard")).toEqual({ name: "crew", tab: "review", view: "dashboard" });
-    expect(parseRoute("#/crew/review")).toEqual({ name: "crew", tab: "review" });
-    // The Merge queue and the Digest are the tab's other two built sub-views.
-    expect(routeHref({ name: "crew", tab: "review", view: "merge-queue" })).toBe("#/crew/review/merge-queue");
-    expect(routeHref({ name: "crew", tab: "review", view: "digest" })).toBe("#/crew/review/digest");
-    expect(parseRoute("#/crew/review/merge-queue")).toEqual({ name: "crew", tab: "review", view: "merge-queue" });
-    expect(parseRoute("#/crew/review/digest")).toEqual({ name: "crew", tab: "review", view: "digest" });
-    // A sub-view belongs only to the tab that holds it.
-    expect(parseRoute("#/crew/board/dashboard")).toEqual({ name: "crew", tab: "board" });
-    expect(parseRoute("#/crew/board/merge-queue")).toEqual({ name: "crew", tab: "board" });
-    expect(parseRoute("#/crew/review/nope")).toEqual({ name: "crew", tab: "review" });
-    // The Dashboard left Settings: the page is gone, and its old address opens the sub-view with the project it named.
-    expect(parseRoute("#/settings/crew/dashboard?repo=p%2Fapp")).toEqual({ name: "crew", tab: "review", view: "dashboard", repo: "p/app" });
-    expect(parseRoute("#/settings/crew/dashboard")).toEqual({ name: "crew", tab: "review", view: "dashboard" });
+  it("canonicalizes legacy 9-tab Crew routes and Settings dashboard links to the 3-tab Crew home", () => {
+    expect(canonicalCrewRoute({ name: "crew", tab: "trust" })).toEqual({ name: "crew", tab: "team" });
+    expect(canonicalCrewRoute({ name: "crew", tab: "approvals" })).toEqual({ name: "crew", tab: "inbox" });
+    expect(canonicalCrewRoute({ name: "crew", tab: "review", repo: "p/app" })).toEqual({ name: "crew", tab: "activity", filter: "reviewer", repo: "p/app" });
+    expect(canonicalCrewRoute({ name: "crew", tab: "flow", task: "task-1" })).toEqual({ name: "crew", tab: "activity", task: "task-1" });
+    expect(canonicalCrewRoute({ name: "crew", tab: "background", task: "bad/id" })).toEqual({ name: "crew", tab: "activity" });
+
+    expect(routeHref({ name: "crew", tab: "trust" })).toBe("#/crew/team");
+    expect(routeHref({ name: "crew", tab: "approvals" })).toBe("#/crew/inbox");
+    expect(routeHref({ name: "crew", tab: "approvals", task: "task-1" })).toBe("#/crew/inbox");
+    expect(routeHref({ name: "crew", tab: "review" })).toBe("#/crew/activity?filter=reviewer");
+    expect(routeHref({ name: "crew", tab: "review", view: "dashboard", repo: "p/app", days: 30 })).toBe("#/crew/activity?filter=reviewer&project=p%2Fapp");
+    expect(routeHref({ name: "crew", tab: "flow", task: "task-1" })).toBe("#/crew/activity?task=task-1");
+
+    expect(parseRoute("#/crew/trust")).toEqual({ name: "crew", tab: "team" });
+    expect(parseRoute("#/crew/approvals")).toEqual({ name: "crew", tab: "inbox" });
+    expect(parseRoute("#/crew/flow")).toEqual({ name: "crew", tab: "activity" });
+    expect(parseRoute("#/crew/flow/task/task-1")).toEqual({ name: "crew", tab: "activity", task: "task-1" });
+    expect(parseRoute("#/crew/board")).toEqual({ name: "crew", tab: "activity" });
+    expect(parseRoute("#/crew/board/dashboard")).toEqual({ name: "crew", tab: "activity" });
+    expect(parseRoute("#/crew/board/merge-queue")).toEqual({ name: "crew", tab: "activity" });
+    expect(parseRoute("#/crew/map")).toEqual({ name: "crew", tab: "activity" });
+    expect(parseRoute("#/crew/lanes")).toEqual({ name: "crew", tab: "activity" });
+    expect(parseRoute("#/crew/background")).toEqual({ name: "crew", tab: "activity" });
+    expect(parseRoute("#/crew/review")).toEqual({ name: "crew", tab: "activity", filter: "reviewer" });
+    expect(parseRoute("#/crew/review/merge-queue")).toEqual({ name: "crew", tab: "activity", filter: "reviewer" });
+    expect(parseRoute("#/crew/review/digest")).toEqual({ name: "crew", tab: "activity", filter: "reviewer" });
+    expect(parseRoute("#/crew/review/dashboard?repo=p%2Fapp&days=30")).toEqual({ name: "crew", tab: "activity", filter: "reviewer", repo: "p/app" });
+    expect(parseRoute("#/crew/review/dashboard?project=p%2Fapp")).toEqual({ name: "crew", tab: "activity", filter: "reviewer", repo: "p/app" });
+    expect(parseRoute("#/crew/review/dashboard?repo=")).toEqual({ name: "crew", tab: "activity", filter: "reviewer" });
+
+    // The old Settings Dashboard addresses redirect to Crew Activity filtered to Reviewer.
+    expect(parseRoute("#/settings/crew/dashboard?repo=p%2Fapp&days=90")).toEqual({ name: "crew", tab: "activity", filter: "reviewer", repo: "p/app" });
+    expect(parseRoute("#/settings/crew/dashboard?repo=%20%20")).toEqual({ name: "crew", tab: "activity", filter: "reviewer" });
+    expect(parseRoute("#/settings/crew/dashboard")).toEqual({ name: "crew", tab: "activity", filter: "reviewer" });
     expect(parseRoute("#/settings/crew/dashboard/xyz")).toEqual({ name: "settings", section: "crew" });
-    // The old parser dropped empty segments, so an address it normalized still names the Dashboard rather than Settings.
-    expect(parseRoute("#/settings/crew/dashboard/?repo=p%2Fapp")).toEqual({ name: "crew", tab: "review", view: "dashboard", repo: "p/app" });
-    expect(parseRoute("#/settings//crew/dashboard/")).toEqual({ name: "crew", tab: "review", view: "dashboard" });
-    // The segments are decoded the way the parser decoded them before the page moved, so an escaped legacy address still names it.
-    expect(parseRoute("#/settings/crew/%64ashboard?repo=p%2Fapp")).toEqual({ name: "crew", tab: "review", view: "dashboard", repo: "p/app" });
+    expect(parseRoute("#/settings/crew/dashboard/?repo=p%2Fapp")).toEqual({ name: "crew", tab: "activity", filter: "reviewer", repo: "p/app" });
+    expect(parseRoute("#/settings//crew/dashboard/")).toEqual({ name: "crew", tab: "activity", filter: "reviewer" });
+    expect(parseRoute("#/settings/crew/%64ashboard?repo=p%2Fapp")).toEqual({ name: "crew", tab: "activity", filter: "reviewer", repo: "p/app" });
   });
 
   it("names the new escape pages and where the coverage map was opened from, and nothing else", () => {
@@ -219,7 +227,8 @@ describe("routes", () => {
     }
     expect(parseRoute("#/crew/flow/task/")).toEqual({ name: "not-found", path: "crew/flow/task/" });
     expect(routeHref({name:"crew",tab:"flow",task:"a/b"})).toBe("#/");
-    expect(routeHref({name:"crew",tab:"approvals",task:"task-1"})).toBe("#/");
+    expect(routeHref({name:"crew",tab:"activity",task:"a/b"})).toBe("#/");
+    expect(routeHref({name:"crew",tab:"approvals",task:"task-1"})).toBe("#/crew/inbox");
   });
 
   it("preserves explicit malformed IDs and selection across settings navigation", () => {

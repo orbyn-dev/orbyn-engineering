@@ -74,10 +74,10 @@ describe("a task whose worker could not be stopped (kc2-close-lead-could-not-sto
     expect(within(list).getByRole("button", { name: `Stop again: ${TITLE}` })).toBeEnabled();
   });
 
-  it("Open task opens the task on the Flow view", async () => {
+  it("Open task opens the task on Activity", async () => {
     const { user, row } = await open("crew-could-not-stop");
     await user.click(within(row).getByRole("button", { name: `Open task: ${TITLE}` }));
-    expect(window.location.hash).toBe("#/crew/flow/task/b-verifying");
+    expect(window.location.hash).toBe("#/crew/activity?task=b-verifying");
   });
 
   it("keeps Stop again off from another computer, with the reason", async () => {

@@ -60,10 +60,10 @@ describe("a task held on a check only a person can make (manual_check)", () => {
     expect(row.querySelector(".ny-tag")).toBeNull();
   });
 
-  it("Open the check goes to the task page and writes nothing", async () => {
+  it("Open the check goes to Activity for the task and writes nothing", async () => {
     const { user, row } = await open();
     await user.click(within(row).getByRole("button", { name: /Open the check/ }));
-    expect(window.location.hash).toBe("#/crew/flow/task/task-9c41");
+    expect(window.location.hash).toBe("#/crew/activity?task=task-9c41");
     expect(posts()).toHaveLength(0);
   });
 });

@@ -10,7 +10,6 @@ import { useConnection } from "../../product/state/connection";
 import { useWorkspace } from "../../product/state/workspace";
 import { installMockFetch, setViewportWidth } from "../../test-support";
 import { PullDetail } from "../pulls/detail/PullDetail";
-import { BoardView } from "./board/BoardView";
 import { LiveCapacity } from "./capacity/live/LiveCapacity";
 import { LiveEscapes } from "./escape/live/LiveEscapes";
 import { LessonCard } from "./lessons/LessonCard";
@@ -32,8 +31,7 @@ const project = {
   id: "p-app", name: "orbyn-engineering-app", path: "/fixture/app", trusted: true, is_git: true,
   managed: false, scratch: false, created_at: "2026-11-01T00:00:00Z",
 } as Project;
-const RESUMED = "Resumed after a restart from its last verified round.";
-const RESUMED_INBOX_NOTE = "Resumed tasks are running again; see Board.";
+const RESUMED_INBOX_NOTE = "Resumed tasks are running again; see Activity.";
 const SHARED = stylesheet("src/features/crew/shared/design.css");
 
 /** The CSS with its comments stripped, so a rule match cannot land inside one. */
@@ -91,67 +89,12 @@ function measuredWidth(width: number) {
   );
 }
 
-/** Adds the resumed field to the mock Board's running card, as the service sends it for kc8. */
-function resumedRunningCard() {
-  const real = vi.mocked(fetch).getMockImplementation()!;
-  vi.mocked(fetch).mockImplementation(async (input, init) => {
-    const response = await real(input, init);
-    if ((init?.method ?? "GET") !== "GET" || !String(input).includes("/api/crew/flow/board")) return response;
-    const body = (await response.json()) as { columns?: Array<{ cards?: Array<{ id: string; resumed?: boolean }> }> };
-    for (const column of body.columns ?? []) {
-      for (const card of column.cards ?? []) if (card.id === "b-running") card.resumed = true;
-    }
-    return new Response(JSON.stringify(body), { status: response.status });
-  });
-}
-
 beforeEach(() => {
   mock = installMockFetch();
   useConnection.setState({ remote: false });
   useWorkspace.setState({ projects: { data: [project], loading: false, error: null } });
   window.location.hash = "";
   window.localStorage.clear();
-});
-
-describe("kc8-resumed-card-narrow", () => {
-  it.each([320, 520, 640])("keeps the resumed line on the Running card at %i px", async (width) => {
-    measuredWidth(width);
-    setViewportWidth(width);
-    mock.reset("crew");
-    resumedRunningCard();
-    const { container } = render(<BoardView />);
-
-    const queued = await screen.findByRole("region", { name: /^Queued/ });
-    const running = screen.getByRole("region", { name: /^Running/ });
-    expect(within(running).getByRole("button", { name: /Running/ })).toHaveAttribute("aria-expanded", "true");
-    const card = running.querySelector<HTMLElement>('[data-task="b-running"]')!;
-    expect(card).toHaveTextContent("Use next in the auth redirect when it points inside the app");
-    expect(card.querySelector(".bd-resumed")).toHaveTextContent(`↻ ${RESUMED}`);
-    expect(card.querySelector(".bd-amber")).toBeNull();
-    expect(card).not.toHaveAttribute("data-needs");
-    // The board's own narrow switch is below 640 px; the CSS container rule is written at max-width 640, so exactly
-    // 640 keeps the JS layout wide and is the one width where the two boundaries disagree (asserted in the CSS test).
-    const body = container.querySelector(".bd-body")!;
-    if (width < 640) {
-      expect(body).toHaveAttribute("data-narrow");
-      expect(within(running).getByRole("button", { name: /Running/ })).toHaveAttribute("aria-expanded", "true");
-      expect(within(queued).getByRole("button", { name: /Queued/ })).toHaveAttribute("aria-expanded", "false");
-    } else {
-      expect(body).not.toHaveAttribute("data-narrow");
-      expect(within(queued).getByRole("button", { name: /Queued/ })).toHaveAttribute("aria-expanded", "true");
-    }
-    expectNoInlineWidthPast(container, width);
-  });
-
-  it("declares the board's max-width 640 px list rule, its query container and the resumed line's own wrap", () => {
-    const css = stylesheet("src/features/crew/board/board.css");
-    const narrow = narrowBlock(css, "@container (max-width: 640px)", ".bd-cols");
-    expect(narrow).toMatch(/\.bd-cols\s*\{[^}]*flex-direction: column;[^}]*overflow-x: visible;/);
-    expect(narrow).toMatch(/\.bd-col,\s*\.bd-col\[data-rail\]\s*\{[^}]*flex: none;[^}]*min-width: 0;[^}]*width: 100%;/);
-    // A container query only applies inside a container; without this declaration the list rule is inert.
-    expect(css).toMatch(/\.bd-body\s*\{[^}]*container-type:\s*inline-size/s);
-    expect(css).toMatch(/\.bd-resumed\s*\{[^}]*overflow-wrap: anywhere;/s);
-  });
 });
 
 describe("kc8-resumed-inbox-narrow", () => {
@@ -184,7 +127,8 @@ describe("kc8-resumed-inbox-narrow", () => {
     } else {
       expect(list).toHaveClass("ny-list");
       expect(item).toHaveClass("ny-item");
-      expect(item.querySelector(".ny-rk")).toHaveTextContent("1");
+      expect(item.querySelector(".ny-rk")).toBeNull();
+      expect(item.querySelector(".bf-root")).not.toBeNull();
     }
     expectNoInlineWidthPast(container, width);
   });
@@ -429,19 +373,6 @@ describe("capacity-coverage and capacity-coverage-area narrow layout", () => {
     expect(mediaRule).toMatch(/\.cx-cov-narrow\s*\{\s*display:\s*block;/);
     expect(css).toMatch(/\.cx-t14pg \.cx-flcr\s*\{[^}]*flex-wrap:\s*wrap;/s);
     expect(css).toMatch(/\.cx-t14pg \.cx-flcr b\s*\{[^}]*min-width:\s*0;[^}]*overflow-wrap:\s*anywhere;/s);
-  });
-});
-
-describe("capacity-paused-board narrow layout", () => {
-  it.each([320, 520, 640])("keeps the capacity banner and held items readable at %i px", async (width) => {
-    measuredWidth(width);
-    setViewportWidth(width);
-    mock.reset("crew-capacity-over");
-    const { container } = render(<BoardView />);
-    expect(await screen.findByText("New low-priority starts are paused: your review queue is over its limit.")).toBeVisible();
-    expect(screen.getByRole("region", { name: "Queued, 3" })).toBeVisible();
-    expect(screen.getAllByText("Waiting for capacity")).toHaveLength(2);
-    expectNoInlineWidthPast(container, width);
   });
 });
 

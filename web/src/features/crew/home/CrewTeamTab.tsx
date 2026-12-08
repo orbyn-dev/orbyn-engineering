@@ -4,6 +4,7 @@ import { useUi } from "../../../product/state/ui";
 import { Button } from "../../../ui/controls";
 import { BotFace, BotStatusPill, type BotState } from "../bot-faces";
 import { toCanonicalBotRole } from "./botRole";
+import { friendlyTaskTitle } from "./crewFormat";
 import {
   useCrewProfiles,
   type CrewRoleConfig,
@@ -25,13 +26,16 @@ function cardPresence(
   activeCrewsCount: number,
   activeLabel?: string,
 ): { state: BotState; pillLabel: string; taskLine: string } {
+  const safeLabel = activeLabel
+    ? friendlyTaskTitle(activeLabel, "Active team run")
+    : undefined;
   if (activeCrewsCount > 0) {
     if (role.role === "chief") {
       return {
         state: "thinking",
         pillLabel: "Planning",
-        taskLine: activeLabel
-          ? `Coordinating ${activeLabel}`
+        taskLine: safeLabel
+          ? `Coordinating ${safeLabel}`
           : role.responsibility,
       };
     }
@@ -39,8 +43,8 @@ function cardPresence(
       return {
         state: "working",
         pillLabel: "Building",
-        taskLine: activeLabel
-          ? `${activeLabel}${role.isolatedWorktree ? " · isolated worktree" : ""}`
+        taskLine: safeLabel
+          ? `${safeLabel}${role.isolatedWorktree ? " · isolated worktree" : ""}`
           : role.responsibility,
       };
     }

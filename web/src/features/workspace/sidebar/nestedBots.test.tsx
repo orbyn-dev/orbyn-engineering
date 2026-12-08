@@ -14,6 +14,7 @@ import {
   deriveChiefState,
   excludeNestedSubagents,
   inferBotRole,
+  isChiefOfStaffBot,
   isNestedSubagentThread,
   mapThreadToBotState,
   mapWireBotRole,
@@ -490,6 +491,9 @@ describe("sidebar nested bots and Chief of Staff rows", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn((input: string, init?: RequestInit) => {
+        if (input.startsWith("/api/crew/threads/")) {
+          return Promise.resolve(new Response(JSON.stringify({ code: "not_found" }), { status: 404 }));
+        }
         if (input.startsWith("/api/crew/flow/crews")) {
           crewCalls += 1;
           if (crewCalls === 1) {
@@ -1055,5 +1059,145 @@ describe("sidebar nested bots and Chief of Staff rows", () => {
       expect(botCalls).toBe(4);
       expect(crewCalls).toBe(2);
     });
+  });
+
+  it("excludes chief_of_staff subagent threads, adapter entries, and Chief of Staff wire bots from nested child rows while keeping specialist roles", async () => {
+    expect(inferBotRole("Chief coordinator")).toBe("chief_of_staff");
+    expect(isChiefOfStaffBot({ role: "chief_of_staff", id: "x", name: "Coord" })).toBe(true);
+    expect(isChiefOfStaffBot({ role: "custom", id: "chief", name: "Lead" })).toBe(true);
+    expect(isChiefOfStaffBot({ role: "custom", id: "x", name: " Chief_of_Staff " })).toBe(true);
+    expect(isChiefOfStaffBot({ role: "builder", id: "b1", name: "Builder" })).toBe(false);
+
+    // 1. Subagent threads + adapter entries
+    setThreadBotsAdapter({
+      read: () => ({
+        byThread: new Map([
+          [
+            "parent",
+            [
+              {
+                id: "chief-adapter",
+                parentThreadId: "parent",
+                role: "chief_of_staff",
+                name: "Chief of Staff",
+                state: "working",
+                statusLabel: "Coordinating",
+              },
+              {
+                id: "custom-chief",
+                parentThreadId: "parent",
+                role: "custom",
+                name: "chief-of-staff",
+                state: "idle",
+                statusLabel: "Idle",
+              },
+              {
+                id: "bot-research",
+                parentThreadId: "parent",
+                role: "researcher",
+                name: "Researcher",
+                state: "working",
+                statusLabel: "Researching",
+              },
+              {
+                id: "bot-design",
+                parentThreadId: "parent",
+                role: "designer",
+                name: "Designer",
+                state: "working",
+                statusLabel: "Designing",
+              },
+              {
+                id: "bot-qa",
+                parentThreadId: "parent",
+                role: "qa",
+                name: "QA",
+                state: "working",
+                statusLabel: "Testing",
+              },
+            ],
+          ],
+        ]),
+        unconfiguredProjects: new Set(),
+      }),
+    });
+
+    load([
+      thread("parent", "Fix login redirect"),
+      thread("sub-chief", "Chief coordinator", {}, { relation: "subagent", parent_thread_id: "parent" }),
+      thread("sub-build", "Builder", {}, { relation: "subagent", parent_thread_id: "parent" }),
+      thread("sub-review", "Reviewer", {}, { relation: "subagent", parent_thread_id: "parent" }),
+    ]);
+
+    const view = render(<Sidebar route={{ name: "home" }} />);
+    const parentItem = document.querySelector<HTMLElement>('li[data-thread-item="parent"]')!;
+    const nestedGroup = await within(parentItem).findByRole("group", { name: "Delegated bots for Fix login redirect" });
+    expect(within(nestedGroup).queryByRole("link", { name: /Chief/ })).toBeNull();
+    for (const label of [/Builder/, /Reviewer/, /Researcher/, /Designer/, /QA/]) {
+      expect(within(nestedGroup).getByRole("link", { name: label })).toBeVisible();
+    }
+    view.unmount();
+
+    // 2. Wire bots from /api/crew/threads/{id}/bots
+    setThreadBotsAdapter(null);
+    const baseFetch = globalThis.fetch;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: string, init?: RequestInit) => {
+        if (input === "/api/crew/threads/parent/bots") {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                thread_id: "parent",
+                state: "dispatched",
+                bots: [
+                  {
+                    thread_id: "parent",
+                    bot_id: "chief",
+                    bot_name: "Chief of Staff",
+                    role: "custom",
+                    face_shape: "squircle",
+                    face_color: "#64748b",
+                    state: "executing",
+                    status_label: "Coordinating",
+                    active_task_id: null,
+                    queue_depth: 0,
+                  },
+                  {
+                    thread_id: "parent",
+                    bot_id: "bot-build-wire",
+                    bot_name: "Builder",
+                    role: "builder",
+                    face_shape: "pill",
+                    face_color: "#2563eb",
+                    state: "executing",
+                    status_label: "Building",
+                    active_task_id: null,
+                    queue_depth: 0,
+                  },
+                ],
+              }),
+              { status: 200, headers: { "content-type": "application/json" } },
+            ),
+          );
+        }
+        if (input.startsWith("/api/crew/flow/crews")) {
+          return Promise.resolve(
+            new Response(JSON.stringify({ crews: [], next_offset: null }), {
+              status: 200,
+              headers: { "content-type": "application/json" },
+            }),
+          );
+        }
+        return baseFetch(input, init);
+      }),
+    );
+
+    useConnection.setState({ crewPreview: true });
+    load([thread("parent", "Fix login redirect")]);
+    render(<Sidebar route={{ name: "home" }} />);
+    const liveGroup = await screen.findByRole("group", { name: "Delegated bots for Fix login redirect" });
+    expect(within(liveGroup).queryByRole("link", { name: /Chief/ })).toBeNull();
+    expect(within(liveGroup).getByRole("link", { name: /Builder/ })).toBeVisible();
   });
 });

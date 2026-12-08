@@ -147,7 +147,7 @@ export function CrewSummaryCard({
     nowMs,
   });
 
-  const crewTarget = model.primaryTaskId ? { name: "crew" as const, tab: "flow" as const, task: model.primaryTaskId } : { name: "crew" as const, tab: "flow" as const };
+  const crewTarget = model.primaryTaskId ? { name: "crew" as const, tab: "activity" as const, task: model.primaryTaskId } : { name: "crew" as const, tab: "activity" as const };
   const crewHref = routeHref(crewTarget);
   const openCrewLink = (
     <a

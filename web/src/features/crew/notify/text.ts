@@ -8,11 +8,11 @@ import type { Route } from "../../../product/state/route";
 /** The Needs you inbox: where a notice goes when its item carries no thread of its own. */
 export const NEEDS_YOU_INBOX: Route = { name: "crew", tab: "inbox" };
 
-/** The Approvals tab: the one screen where a held command is approved, denied or dismissed. */
-export const APPROVALS: Route = { name: "crew", tab: "approvals" };
+/** The Crew inbox: where a held command is approved, denied or dismissed. */
+export const APPROVALS: Route = { name: "crew", tab: "inbox" };
 
-/** The Review queue the inbox's review rows open (the Approvals tab). */
-export const REVIEW_QUEUE: Route = { name: "crew", tab: "approvals" };
+/** The Reviewer-filtered Activity view the inbox's review rows open. */
+export const REVIEW_QUEUE: Route = { name: "crew", tab: "activity", filter: "reviewer" };
 
 /** The longest line a system card is given. */
 export const NOTICE_LINE_MAX = 120;
@@ -89,9 +89,9 @@ export function noticeOf(item: NeedsYouItem): Notice {
     case "merge_waiting":
       return { title: "The merge waits for you", lines: reasonLines(item), target: NEEDS_YOU_INBOX };
     case "merge_gate_waiting":
-      // The Inbox draws a Merges row for this kind (merge-gate-waiting). The notification opens the task's Flow line
-      // instead, where its Merge cell says "Needs you".
-      return { title: "A merge waits for your release", lines: reasonLines(item), target: { name: "crew", tab: "flow", task: item.id } };
+      // The Inbox draws a Merges row for this kind (merge-gate-waiting). The notification opens the task's Activity detail
+      // instead, where its Merge status says "Needs you".
+      return { title: "A merge waits for your release", lines: reasonLines(item), target: { name: "crew", tab: "activity", task: item.id } };
     case "command_approval":
       return { title: "A command waits for your approval", lines: reasonLines(item), target: APPROVALS };
     case "background_review":

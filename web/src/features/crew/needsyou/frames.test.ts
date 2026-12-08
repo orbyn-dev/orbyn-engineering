@@ -40,11 +40,14 @@ describe("the frames of the group", () => {
     if (name !== "needsyou-inbox-off" && name !== "needsyou-approval" && name !== "needsyou-many") expect(container.querySelector(".ny-tag")).toBeNull();
   });
 
-  it("draws the source error as an unnumbered row above the rows, which keep their numbers", async () => {
+  it("draws the source error as an unnumbered row above the item rows", async () => {
     const { openFrame } = await import("../shared/test-support");
     const { container } = await openFrame("needsyou-source-error");
     const rows = [...container.querySelectorAll(".ny-item")];
-    expect(rows.map((row) => row.querySelector(".ny-rk")?.textContent)).toEqual(["", "1", "2"]);
+    expect(rows).toHaveLength(3);
+    expect(rows[0]!.querySelector(".ny-rk")?.textContent).toBe("");
+    expect(rows[0]!.querySelector(".bf-root")).toBeNull();
+    expect(rows.slice(1).every((row) => row.querySelector(".bf-root") !== null)).toBe(true);
     expect(rows[0]).toHaveTextContent("Can’t read held commands. The rest is shown.");
   });
 

@@ -101,3 +101,19 @@ test("watch on main: a failed main is red, and an unsure Crew asks with its opti
   await open(page, "watch-reverted");
   await expect(page.getByText("Main is healthy again at 15:34.")).toBeVisible();
 });
+
+test("legacy #/crew/review redirects to #/crew/activity?filter=reviewer with Reviewer ledger and plain Activity rows", async ({ page }) => {
+  await page.goto("/__mock/scenario/crew");
+  await page.goto("/#/crew/review");
+  await expect(page).toHaveURL(/#\/crew\/activity\?filter=reviewer$/);
+  const tabs = page.getByRole("tablist", { name: "Crew" });
+  await expect(tabs.getByRole("tab", { name: /^Activity/ })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("button", { name: "Reviewer", exact: true })).toHaveAttribute("aria-pressed", "true");
+  const ledger = page.getByRole("region", { name: "Reviewer ledger" });
+  await expect(ledger).toBeVisible();
+  await expect(ledger).toContainText("Passed");
+  await expect(ledger).toContainText("Blocked");
+  await expect(ledger).toContainText("Needs attention");
+  await expect(page.getByRole("list", { name: "Merges to review" })).toHaveCount(0);
+  await expect(page.getByRole("list", { name: "Crew activity" }).getByRole("listitem").first()).toBeVisible();
+});

@@ -243,19 +243,19 @@ describe("each source becomes one inbox row", () => {
     expect(items[0]).toMatchObject({
       id: `question:task-ask:${q1}`,
       kind: "questions",
-      from: "worker-3cda9f10 · Pick the redirect target",
+      from: "Builder · Pick the redirect target",
       cost: longQuestion,
       questionId: q1,
-      workerRole: "worker-3cda9f10",
+      workerRole: "Builder",
       actions: [{ key: "open-thread", label: "Open thread" }],
     });
     expect(items[0]?.actions[0]?.primary).toBeUndefined();
     expect(items[1]).toMatchObject({
       id: `question:task-ask:${q2}`,
-      from: "reviewer-89ab1234",
+      from: "Reviewer",
       cost: "Second question?",
       questionId: q2,
-      workerRole: "reviewer-89ab1234",
+      workerRole: "Reviewer",
       actions: [],
     });
   });
@@ -408,7 +408,7 @@ describe("a merge that landed and waits for the person's review (merge_waiting)"
     ...over,
   });
 
-  it("is a Merges row named by the Review queue's own merge, with the design's line and Open in the Review queue alone", () => {
+  it("is a Merges row named by the Review queue's own merge, with the design's line and Open in Activity alone", () => {
     const row = mergeWaitItems({ items: [wait()] }, [review({ task_id: "task-merge", candidate: "crew/next-redirect", risk: "medium", needs_person: null })]);
     expect(row).toHaveLength(1);
     expect(row[0]).toMatchObject({
@@ -423,7 +423,7 @@ describe("a merge that landed and waits for the person's review (merge_waiting)"
       project: "p-app",
       // The queue's own risk is the row's risk, so the Inbox ranks the merge by what the queue states.
       risk: "medium",
-      actions: [{ key: "open-review", label: "Open in the Review queue", primary: true }],
+      actions: [{ key: "open-review", label: "Open in Activity", primary: true }],
     });
     // The risk word the frame draws on the row's own line; the field's item carries no name, engine or model.
     expect(row[0]!.from).toBe("Medium risk");
@@ -486,5 +486,18 @@ describe("no row title or line is a raw id", () => {
     expect(rows.filter((row) => row.title === "Rotate the signing key").length).toBe(5);
     expect(rows.filter((row) => row.from === "Rotate the signing key").length).toBe(4);
     for (const row of rows) expect(`${row.title} ${row.from}`).not.toMatch(/sha256:/);
+  });
+
+  it("scrubs raw worker, crew, and task IDs from title and from across inbox builders", () => {
+    const bg = backgroundItems([{ crew: { id: "crew-99aa11bb", name: "crew-99aa11bb", reviews_waiting: 1 } as BackgroundCrew, runs: [bgRun()] }]);
+    const watches = watchItems({
+      items: [{ id: "w-1", kind: "watch_failing", project_id: "p", crew_id: "crew-88bb22cc", since: "2026-11-07T14:02:00Z", dismissible: false, reason: "Failing.", question_hidden: false }],
+      names: { "crew-88bb22cc": "crew-88bb22cc" },
+    });
+    const stuck = couldNotStopItems({ items: [stuckItem({ name: "task-77cc33dd", engine: "worker-1122aabb", model: null })] });
+    for (const row of [...bg, ...watches, ...stuck]) {
+      expect(row.title).not.toMatch(/(?:crew|task|worker)-[0-9a-f]{4,}/i);
+      expect(row.from).not.toMatch(/(?:crew|task|worker)-[0-9a-f]{4,}/i);
+    }
   });
 });

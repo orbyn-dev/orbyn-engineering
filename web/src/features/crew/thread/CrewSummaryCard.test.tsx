@@ -234,9 +234,9 @@ describe("CrewSummaryCard", () => {
     expect(within(card).getByText("“Login still works in the browser” has no check behind it")).toBeVisible();
 
     const openLink = within(card).getByRole("link", { name: "Open in Crew" });
-    expect(openLink).toHaveAttribute("href", "#/crew/flow/task/task-1");
+    expect(openLink).toHaveAttribute("href", "#/crew/activity?task=task-1");
     await user.click(openLink);
-    expect(window.location.hash).toBe("#/crew/flow/task/task-1");
+    expect(window.location.hash).toBe("#/crew/activity?task=task-1");
   });
 
   it("summary-crew-running: shows in-progress counts and ACP next-turn delivery", async () => {
@@ -428,7 +428,7 @@ describe("CrewSummaryCard", () => {
     expect(card).toHaveAttribute("data-state", "empty");
     expect(within(card).getByText("The crew has not started a task yet.")).toBeVisible();
     const openLink = within(card).getByRole("link", { name: "Open in Crew" });
-    expect(openLink).toHaveAttribute("href", "#/crew/flow");
+    expect(openLink).toHaveAttribute("href", "#/crew/activity");
   });
 
   it("resets expanded state when switching to a different thread id", async () => {

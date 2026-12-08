@@ -60,13 +60,13 @@ describe("Tools in the left rail", () => {
     expect(fetchCalls.some((url) => url.startsWith("/api/crew/"))).toBe(false);
   });
 
-  it("redirects #/gate to #/crew/review when crewPreview is true", async () => {
+  it("redirects #/gate to #/crew/activity?filter=reviewer when crewPreview is true", async () => {
     useConnection.setState({ remote: false, crewPreview: true });
     window.history.replaceState(null, "", "#/gate");
 
     render(<RouteView route={parseRoute("#/gate") as PageRoute} needsProject={false} onScreen={() => undefined} />);
 
-    await waitFor(() => expect(window.location.hash).toBe("#/crew/review"));
+    await waitFor(() => expect(window.location.hash).toBe("#/crew/activity?filter=reviewer"));
     expect(screen.queryByRole("heading", { name: "Review gate" })).toBeNull();
   });
 });

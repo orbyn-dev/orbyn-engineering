@@ -12,6 +12,7 @@ import type { ApprovalRow, Risk } from "../autopilot/approvals/model";
 import type { NeedsYouItem } from "../../../generated/NeedsYouItem";
 import { SECRET_WHY, type TerminalWait } from "../../../product/state/terminalWaits";
 import { whenLong } from "../autopilot/approvals/when";
+import { friendlyBotName, looksLikeInternalId } from "../home/crewFormat";
 import { couldNotStartItems, lowDiskNeedsItems, NEVER_RAN, type CouldNotStartCard } from "./lowDisk";
 import { type NeedsItem } from "./model";
 export { only, rank, viewOf } from "./rank";
@@ -36,10 +37,12 @@ const readable = (text?: string | null): string | null => {
   return t && !/^sha256:/.test(t) && !/^[0-9a-f]{40,64}$/i.test(t) ? t : null;
 };
 
+const RAW_ID_TOKEN = /^(?:worker|crew|task|run|bg|thread)[-_][0-9a-z-]{4,}$/i;
+
 /** An item's own title, trimmed; null when the service sent none or only an id. */
 const nameOf = (item: { name?: string | null; id: string }): string | null => {
   const name = item.name?.trim();
-  return name && name !== item.id && !/^sha256:/.test(name) ? name : null;
+  return name && name !== item.id && !/^sha256:/.test(name) && !looksLikeInternalId(name) ? name : null;
 };
 
 /** Existing approval-one-vendor frame, pinned to design Git a582a9ba4fb9.
@@ -93,7 +96,9 @@ export function couldNotStopItems(read: { items: NeedsYouItem[] }): NeedsItem[] 
     .filter((item) => item.kind === "could_not_stop")
     .map((item) => {
       const name = nameOf(item) ?? A_TASK;
-      const engine = [item.engine, item.model].filter(Boolean).join(" · ");
+      const engine = [item.engine, item.model]
+        .filter((part): part is string => Boolean(part?.trim() && !/^sha256:/i.test(part.trim()) && !RAW_ID_TOKEN.test(part.trim())))
+        .join(" · ");
       return {
         id: `stuck:${item.id}`,
         kind: "could_not_stop" as const,
@@ -249,7 +254,7 @@ export function mergeWaitItems(read: { items: NeedsYouItem[] }, queue: Autopilot
         since: time(item.since),
         ...(merge?.engine ? { engine: merge.engine } : {}),
         ...shared(item),
-        actions: [{ key: "open-review" as const, label: "Open in the Review queue", primary: true }],
+        actions: [{ key: "open-review" as const, label: "Open in Activity", primary: true }],
         ref: item.id,
         ...(item.project_id ? { project: item.project_id } : {}),
       };
@@ -306,7 +311,8 @@ export function questionItems(read: { items: NeedsYouItem[] }): NeedsItem[] {
     .filter((item) => item.kind === "task_needs_person")
     .map((item) => {
       const questionId = item.question_id?.trim() || undefined;
-      const workerRole = item.worker_role?.trim() || undefined;
+      const rawRole = item.worker_role?.trim() || "";
+      const workerRole = rawRole ? friendlyBotName(rawRole, "builder") : undefined;
       const taskName = nameOf(item);
       const from = workerRole && taskName ? `${workerRole} · ${taskName}` : workerRole ?? taskName ?? A_TASK;
       const cost = questionId
@@ -435,6 +441,8 @@ export function backgroundItems(runs: { crew: BackgroundCrew; runs: BackgroundRu
     list
       .filter((run) => run.review_waiting)
       .map((run) => {
+        const rawCrewName = crew.name?.trim();
+        const safeCrewName = rawCrewName && rawCrewName !== crew.id && !looksLikeInternalId(rawCrewName) ? rawCrewName : "A crew";
         const reason = run.review_reason?.trim() ?? "";
         const daily = run.stop_reason === "budget" && DAILY_STOP.test(reason);
         const reset = daily ? RESET_AT.exec(reason)?.[1] : undefined;
@@ -445,7 +453,7 @@ export function backgroundItems(runs: { crew: BackgroundCrew; runs: BackgroundRu
           title: run.stop_reason === "budget" ? "Paused: budget reached" : "Needs approval",
           risk: null,
           undo: null,
-          from: `Background crew · ${crew.name}`,
+          from: `Background crew · ${safeCrewName}`,
           // A daily stop shows the core's sentence as read; the lifetime budget stop keeps the line for a budget that cannot be raised.
           cost: daily
             ? reason
@@ -477,7 +485,9 @@ const STREAK = /^(\d+) checks? in a row/;
  */
 export function watchItems(read: { items: NeedsYouItem[]; names: Record<string, string> }): NeedsItem[] {
   return read.items.map((item) => {
-    const name = read.names[item.crew_id ?? item.id] ?? "A watch";
+    const crewKey = item.crew_id ?? item.id;
+    const rawName = read.names[crewKey]?.trim();
+    const name = rawName && rawName !== crewKey && !looksLikeInternalId(rawName) ? rawName : "A watch";
     const reason = item.reason?.trim() || (item.kind === "watch_failing" ? "The watch’s command is failing." : "Checks in a row could not run.");
     const streak = item.kind === "watch_could_not_run" ? STREAK.exec(reason)?.[1] : undefined;
     const failing = item.kind === "watch_failing";
