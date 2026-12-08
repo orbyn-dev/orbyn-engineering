@@ -1,8 +1,9 @@
-import { File, FolderPlus, GitPullRequest, MessageSquare, RotateCcw, Search, Settings, Sparkles, SquarePen, SunMoon, TextSearch, TriangleAlert } from "lucide-react";
+import { Activity, File, FolderPlus, GitPullRequest, Inbox, MessageSquare, RotateCcw, Search, Settings, ShieldCheck, SlidersHorizontal, Sparkles, SquarePen, SunMoon, TextSearch, TriangleAlert, Users } from "lucide-react";
 import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { api, pullsApi } from "../api";
 import { compactAge } from "../../../lib/format";
 import { toFailure, useAsync } from "../../../lib/useAsync";
+import { useConnection } from "../../../product/state/connection";
 import { navigate, parseRoute, SETTINGS_SECTIONS, type Route } from "../../../product/state/route";
 import { useUi, type PaletteStart } from "../../../product/state/ui";
 import { useVisibleProjects, useWorkspace } from "../../../product/state/workspace";
@@ -195,6 +196,7 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
   const { found: fileFound, retry: retrySearch } = useCheckoutSearch(start, query);
   const messages = useMessageSearch(query, !searchTitle[start] && !newIn);
   const accountOn = useAccountAvailable();
+  const crewPreview = useConnection((state) => state.crewPreview);
   const welcome = useWelcomeProgress();
   const { pulls, status: pullStatus, retry: retryPulls } = usePullSearch(query, !searchTitle[start] && !newIn);
   const [book, setBook] = useState(() => loadFrecency());
@@ -229,12 +231,62 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
             { key: "restart", group: "Actions", label: "Restart agent session", icon: <RotateCcw size={16} aria-hidden />, route: "restart-session" as const },
           ]
         : []),
-      ...SETTINGS_SECTIONS.filter((section) => section !== "account" || accountOn).map((section) => ({
+      ...(crewPreview
+        ? [
+            {
+              key: "crew:team",
+              group: "Crew",
+              label: "Crew · Team",
+              meta: "Your project bot team",
+              search: "crew bots team chief of staff builder reviewer researcher",
+              icon: <Users size={16} aria-hidden />,
+              route: { name: "crew", tab: "team" } as Route,
+            },
+            {
+              key: "crew:activity",
+              group: "Crew",
+              label: "Crew · Activity",
+              meta: "Active runs and delegations",
+              search: "crew activity runs delegations",
+              icon: <Activity size={16} aria-hidden />,
+              route: { name: "crew", tab: "activity" } as Route,
+            },
+            {
+              key: "crew:reviewer-ledger",
+              group: "Crew",
+              label: "Crew · Reviewer ledger",
+              meta: "Review gate passes and blockers",
+              search: "crew reviewer ledger review gate blockers",
+              icon: <ShieldCheck size={16} aria-hidden />,
+              route: { name: "crew", tab: "activity", filter: "reviewer" } as Route,
+            },
+            {
+              key: "crew:inbox",
+              group: "Crew",
+              label: "Crew · Inbox",
+              meta: "Questions and held commands",
+              search: "crew inbox needs you approvals",
+              icon: <Inbox size={16} aria-hidden />,
+              route: { name: "crew", tab: "inbox" } as Route,
+            },
+            {
+              key: "crew:setup",
+              group: "Crew",
+              label: "Crew · Project setup",
+              meta: "Configure roles with Chief of Staff",
+              search: "crew project setup roles chief of staff",
+              icon: <SlidersHorizontal size={16} aria-hidden />,
+              route: { name: "crew", tab: "setup" } as Route,
+            },
+          ]
+        : []),
+      ...SETTINGS_SECTIONS.filter((section) => (section !== "account" || accountOn) && (section !== "crew" || crewPreview)).map((section) => ({
         key: `settings:${section}`,
         group: "Settings",
-        label: title(section),
+        label: section === "crew" ? "Settings · Crew" : title(section),
+        ...(section === "crew" ? { meta: "Team defaults and per-project overrides" } : {}),
         // The group's own word finds these, so "sett" and "settings" list the Settings pages.
-        search: "settings preferences",
+        search: section === "crew" ? "settings preferences crew bots team" : "settings preferences",
         icon: <Settings size={16} aria-hidden />,
         route: { name: "settings", section } as Route,
       })),
@@ -288,7 +340,7 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
         }));
     const matching = needle ? [...all, ...inPulls].filter(found) : all;
     return [...rankEntries(matching, query, book, Date.now()).slice(0, 50), ...inMessages];
-  }, [threads, query, newIn, projects, allProjects, fileFound, start, messages, accountOn, pulls, book]);
+  }, [threads, query, newIn, projects, allProjects, fileFound, start, messages, accountOn, crewPreview, pulls, book]);
 
   const choose = (entry: Entry | undefined) => {
     if (!entry) return;

@@ -7,6 +7,7 @@ import type { SkillPackStatus } from "../../generated/SkillPackStatus";
 import { useWorkspace } from "../../product/state/workspace";
 import { moment, PROPOSED_GROUP_NOTE } from "../crew";
 import { SkillsPage } from "./SkillsPage";
+import { CREW_BOT_ROLES, crewBotRoleLabel, inferSkillBotRoles } from "./crewSkills";
 import { resetSkillsStore } from "./skillsStore";
 
 /** The design's sample SKILL.md, as the proposal read carries it. */
@@ -305,4 +306,31 @@ it("draws no added-skill line while a proposal waits", async () => {
   render(<SkillsPage />);
   expect(await screen.findByRole("heading", { name: /^Proposed/ })).toBeInTheDocument();
   expect(screen.queryByText(/Nothing added from lessons yet\./)).toBeNull();
+});
+
+it("defines the 6 persistent Crew Bot roles in canonical order with labels", () => {
+  expect(CREW_BOT_ROLES).toEqual([
+    { id: "chief", label: "Chief of Staff" },
+    { id: "build", label: "Builder" },
+    { id: "design", label: "UI/UX Designer" },
+    { id: "review", label: "Reviewer" },
+    { id: "qa", label: "QA / Release" },
+    { id: "research", label: "Researcher" },
+  ]);
+  for (const role of CREW_BOT_ROLES) {
+    expect(crewBotRoleLabel(role.id)).toBe(role.label);
+  }
+});
+
+it("maps skills deterministically to persistent Crew Bot roles and defaults to Builder", () => {
+  expect(inferSkillBotRoles({ name: "architect", description: "Shape contracts and workflow" })).toEqual(["chief"]);
+  expect(inferSkillBotRoles({ name: "redirect-checks", description: "Keep redirects inside the app" })).toEqual(["build"]);
+  expect(inferSkillBotRoles({ name: "orbyn-ui-design", category: "Product design", description: "Craft UX flows" })).toEqual(["design"]);
+  expect(inferSkillBotRoles({ name: "interrogate", description: "Security audit and review" })).toEqual(["review"]);
+  expect(inferSkillBotRoles({ name: "tdd", description: "Verify CI and release tests" })).toEqual(["qa"]);
+  expect(inferSkillBotRoles({ name: "how", description: "Investigate why a subsystem behaves this way" })).toEqual(["research"]);
+  expect(inferSkillBotRoles({ name: "why", description: "Trace design rationale" })).toEqual(["design", "research"]);
+  expect(inferSkillBotRoles({ name: "redirect-checks", skillText: SKILL_TEXT })).toEqual(["build"]);
+  expect(inferSkillBotRoles({ name: "design-review", category: "Product design", description: "Inspect interfaces" })).toEqual(["design", "review"]);
+  expect(inferSkillBotRoles({ name: "custom-helper", description: "General notes on how and why this repository works" })).toEqual(["build"]);
 });

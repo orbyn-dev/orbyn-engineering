@@ -23,9 +23,9 @@ import "./crewSettings.css";
 const TURN_LIMIT_OPTIONS = [12, 24, 40, 60] as const;
 const EFFORT_OPTIONS: readonly CrewRoleConfig["effort"][] = ["Low", "Medium", "High"];
 
-function SettingLine({ title, description, children }: { title: string; description: string; children: ReactNode }) {
+function SettingLine({ id, title, description, children }: { id?: string; title: string; description: string; children: ReactNode }) {
   return (
-    <div className="crew-setting-row">
+    <div id={id} tabIndex={id ? -1 : undefined} className="crew-setting-row">
       <div className="crew-setting-text">
         <span className="crew-setting-title">{title}</span>
         <span className="crew-setting-desc">{description}</span>
@@ -220,7 +220,7 @@ export function CrewSettingsPage() {
       </section>
 
       <div className="crew-basics-list">
-        <SettingLine title="Default new thread mode" description="Start every new thread with your project team, or chat with a single model.">
+        <SettingLine id="crew-default-new-thread-mode" title="Default new thread mode" description="Start every new thread with your project team, or chat with a single model.">
           <CrewSegmented<CrewThreadMode>
             label="Default new thread mode"
             value={global.defaultThreadMode}
@@ -229,14 +229,14 @@ export function CrewSettingsPage() {
           />
         </SettingLine>
 
-        <SettingLine title="Auto-setup new projects" description="Let Chief of Staff detect installed providers and propose a team when a project isn't set up yet.">
+        <SettingLine id="crew-auto-setup-new-projects" title="Auto-setup new projects" description="Let Chief of Staff detect installed providers and propose a team when a project isn't set up yet.">
           <div className="crew-switch-wrap">
             <span className="crew-switch-label">{global.autoSetupProjects ? "On" : "Off"}</span>
             <input type="checkbox" role="switch" aria-label="Auto-setup new projects" checked={global.autoSetupProjects} onChange={(event) => setGlobal({ autoSetupProjects: event.target.checked })} />
           </div>
         </SettingLine>
 
-        <SettingLine title="Bot face animations" description="Always respects your system Reduced Motion setting.">
+        <SettingLine id="crew-bot-face-animations" title="Bot face animations" description="Always respects your system Reduced Motion setting.">
           <CrewSegmented<BotAnimMode>
             label="Bot face animations"
             value={global.botAnimations}
@@ -246,7 +246,7 @@ export function CrewSettingsPage() {
         </SettingLine>
       </div>
 
-      <section className="crew-block" aria-labelledby="crew-template-heading">
+      <section id="crew-default-team-template" tabIndex={-1} className="crew-block" aria-labelledby="crew-template-heading">
         <div className="crew-block-head">
           <div className="crew-block-titles">
             <h2 id="crew-template-heading" className="crew-block-title">Default team template</h2>
@@ -325,7 +325,7 @@ export function CrewSettingsPage() {
         </div>
       </section>
 
-      <section className="crew-block" aria-labelledby="crew-projects-heading">
+      <section id="crew-per-project-teams" tabIndex={-1} className="crew-block" aria-labelledby="crew-projects-heading">
         <div className="crew-block-head">
           <div className="crew-block-titles">
             <h2 id="crew-projects-heading" className="crew-block-title">Per-project teams</h2>
@@ -404,7 +404,7 @@ export function CrewSettingsPage() {
 
       <CrewAdvancedGroup id="crew-advanced" label="Advanced" summary="Concurrency, turn limits, worktree cleanup, and delegation depth">
         <div className="crew-basics-list">
-          <SettingLine title="Max parallel bots" description="How many bots can work at the same time in one repository.">
+          <SettingLine id="crew-max-parallel-bots" title="Max parallel bots" description="How many bots can work at the same time in one repository.">
             <div className="crew-stepper" role="group" aria-label="Max parallel bots">
               <button type="button" className="crew-stepper-btn" aria-label="Decrease max parallel bots" disabled={maxParallelBots <= 1} onClick={() => setMaxParallelBots(maxParallelBots - 1)}>−</button>
               <span className="crew-stepper-val" aria-live="polite">{maxParallelBots}</span>
@@ -412,13 +412,13 @@ export function CrewSettingsPage() {
             </div>
           </SettingLine>
 
-          <SettingLine title="Turn limit per task" description="Pause and ask you before a bot runs past this limit.">
+          <SettingLine id="crew-turn-limit-per-task" title="Turn limit per task" description="Pause and ask you before a bot runs past this limit.">
             <select aria-label="Turn limit per task" value={String(global.turnLimit)} onChange={(event) => setGlobal({ turnLimit: Number(event.target.value) })}>
               {turnLimits.map((turns) => <option key={turns} value={String(turns)}>{turns} turns</option>)}
             </select>
           </SettingLine>
 
-          <SettingLine title="Clean up bot worktrees" description="Remove temporary worktree folders automatically after work finishes.">
+          <SettingLine id="crew-clean-up-bot-worktrees" title="Clean up bot worktrees" description="Remove temporary worktree folders automatically after work finishes.">
             <select aria-label="Clean up bot worktrees" value={global.worktreeCleanup} onChange={(event) => setGlobal({ worktreeCleanup: event.target.value as WorktreeCleanup })}>
               <option value="on_archive">When thread is archived</option>
               <option value="on_complete">When task finishes</option>
@@ -426,7 +426,7 @@ export function CrewSettingsPage() {
             </select>
           </SettingLine>
 
-          <SettingLine title="Sub-bot delegation" description="Workers finish their assigned slice and never spawn nested teams.">
+          <SettingLine id="crew-sub-bot-delegation" title="Sub-bot delegation" description="Workers finish their assigned slice and never spawn nested teams.">
             <span className="crew-lock-badge">
               <Lock size={12} aria-hidden />
               <span>1 level (Chief of Staff only)</span>
