@@ -6,6 +6,7 @@ import { BotFace, useBotSessionFocus, useCrewFlag, useCrewProfiles } from "../..
 import { api } from "../api";
 import { botFaceRoleOf, botFaceStateOf } from "./botMapping";
 import { BotSessionPanel } from "./BotSessionPanel";
+import { isBotActiveState } from "./botSessionTypes";
 
 /**
  * Connects Crew bot sessions on a thread to native `bot:<botId>` tabs in `PanelHost`,
@@ -17,11 +18,13 @@ export function useThreadBotPanelTabs({
   thread,
   bots,
   onRefreshThread,
+  onRefreshBots,
 }: {
   threadId: string;
   thread: Thread | undefined;
   bots: readonly DelegatedBotSummary[];
   onRefreshThread: (id: string) => Promise<void>;
+  onRefreshBots?: () => void;
 }) {
   const panelOpen = useUi((state) => state.panelOpen);
   const panelTab = useUi((state) => state.panelTab);
@@ -31,9 +34,28 @@ export function useThreadBotPanelTabs({
   const crewEnabled = useCrewFlag();
   const animated = useCrewProfiles((state) => state.global.botAnimations !== "off");
   const consumedFocusRef = useRef<typeof focusedBot>(null);
+  const lastRefreshKeyRef = useRef<string | null>(null);
 
   const activeBotId = panelOpen && panelTab ? parseBotTab(panelTab) : null;
+  const activeBot = activeBotId ? bots.find((entry) => entry.bot_id === activeBotId) : undefined;
   const hasFocusedBot = focusedBot ? bots.some((entry) => entry.bot_id === focusedBot.id) : false;
+
+  useEffect(() => {
+    if (!activeBotId || !onRefreshBots) {
+      lastRefreshKeyRef.current = null;
+      return;
+    }
+    const needsRefresh =
+      !activeBot || (!activeBot.worker_thread_id && isBotActiveState(activeBot.state));
+    if (!needsRefresh) {
+      lastRefreshKeyRef.current = null;
+      return;
+    }
+    const refreshKey = `${threadId}:${activeBotId}:${activeBot ? activeBot.state : "missing"}`;
+    if (lastRefreshKeyRef.current === refreshKey) return;
+    lastRefreshKeyRef.current = refreshKey;
+    onRefreshBots();
+  }, [activeBotId, activeBot, threadId, onRefreshBots]);
 
   useEffect(() => {
     if (!focusedBot || !focusedBot.id) {
@@ -114,7 +136,10 @@ export function useThreadBotPanelTabs({
         return (
           <div className="crew-bpanel" role="region" aria-label="Bot session">
             <div className="crew-dbody">
-              <p className="crew-chat-empty">Loading bot session…</p>
+              <div className="crew-bskel" role="status" aria-busy="true" aria-label="Loading bot session">
+                <span className="crew-bskel-line" aria-hidden="true" />
+                <span className="crew-bskel-line crew-bskel-line-short" aria-hidden="true" />
+              </div>
             </div>
           </div>
         );

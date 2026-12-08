@@ -350,6 +350,7 @@ export function ThreadView({ id }: { id: string }) {
     thread,
     bots: crewChannel.bots,
     onRefreshThread: refreshThread,
+    onRefreshBots: crewChannel.refresh,
   });
   useProactivePanels(id, thread?.active_run?.id ?? null);
   const lastVisit = useVisit(id, thread?.lifecycle?.visited_at ?? null, thread?.updated_at);

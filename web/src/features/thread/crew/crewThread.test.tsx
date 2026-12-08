@@ -304,6 +304,50 @@ describe("Chief-of-Staff thread Crew components", () => {
     unmount();
   });
 
+  it("useThreadBotPanelTabs triggers onRefreshBots and renders calm skeleton when active bot tab is not yet in bots", () => {
+    useConnection.setState({ crewPreview: true });
+    useUi.getState().setLayoutKey(DRAFT_LAYOUT);
+    useUi.setState({
+      layouts: {},
+      panelOpen: true,
+      panelTab: botTabId("build"),
+      panelTabOrder: [...RIGHT_TAB_IDS, botTabId("build")],
+      panelTabsClosed: [...RIGHT_TAB_IDS],
+    });
+    const onRefreshBots = vi.fn();
+    const thread: Thread = {
+      id: "t-1",
+      project_id: "proj-1",
+      title: "Fix bug",
+      engine: "claude",
+      model: "sonnet-4-6",
+      cwd: "/repo",
+      worktree: null,
+      skill_profile: null,
+      scratch: false,
+      created_at: "2026-12-08T00:00:00Z",
+      updated_at: "2026-12-08T00:00:00Z",
+      active_run: null,
+      last_run_state: null,
+    };
+
+    const { result, unmount } = renderHook(() =>
+      useThreadBotPanelTabs({
+        threadId: "t-1",
+        thread,
+        bots: [],
+        onRefreshThread: async () => undefined,
+        onRefreshBots,
+      }),
+    );
+
+    expect(onRefreshBots).toHaveBeenCalledTimes(1);
+    const { container } = render(<>{result.current.renderBotTab("build")}</>);
+    expect(screen.getByRole("status", { name: "Loading bot session" })).toBeInTheDocument();
+    expect(container.querySelector(".crew-bskel")).not.toBeNull();
+    unmount();
+  });
+
   it("ThreadModeToggle switches between Team and Solo", async () => {
     const user = userEvent.setup();
     const onChange = vi.fn();

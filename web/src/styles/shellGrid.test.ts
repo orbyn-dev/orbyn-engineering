@@ -108,7 +108,8 @@ describe("the right panel overlay, bounds, and reading drawer", () => {
 
     const tabs = stripCss.match(/\.ctx-tabs\s*\{([^}]*)\}/)?.[1] ?? "";
     expect(tabs).toMatch(/align-self:\s*flex-end;/);
-    expect(tabs).toMatch(/height:\s*clamp\(26px,\s*calc\(var\(--topbar-h\)\s*-\s*8px\),\s*36px\);/);
+    expect(tabs).toMatch(/height:\s*100%;/);
+    expect(tabs).toMatch(/padding-top:\s*6px;/);
 
     const tab = stripCss.match(/\.ctx-tab\s*\{([^}]*)\}/)?.[1] ?? "";
     expect(tab).toMatch(/height:\s*clamp\(26px,\s*calc\(var\(--topbar-h\)\s*-\s*8px\),\s*36px\);/);

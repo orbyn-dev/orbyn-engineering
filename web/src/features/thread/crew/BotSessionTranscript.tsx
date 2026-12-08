@@ -1,17 +1,27 @@
 import { AlertCircle, Eye, FileEdit, Terminal } from "lucide-react";
-import { useEffect, useRef } from "react";
-import { Button } from "../../../ui/controls";
-import type { BotTranscriptEntry, DelegatedBotSummaryExt } from "./botSessionTypes";
+import { memo, useEffect, useRef } from "react";
+import type { TimelineEntry } from "../../../product/timeline/timeline";
+import type { ToolItem } from "../../../product/timeline/types";
+import { OpenStateScope } from "../../../ui/openState";
+import { Markdown } from "../../content";
+import { TimelineRow } from "../items";
+import { ThreadScope } from "../MessageActions";
+import { TimelineThread } from "../timelineThread";
+import type { BotToolCallItem, DelegatedBotSummaryExt } from "./botSessionTypes";
 
 export interface BotSessionTranscriptProps {
   bot: DelegatedBotSummaryExt;
-  entries: readonly BotTranscriptEntry[];
-  decidingApprovalIds: Readonly<Record<string, boolean>>;
-  approvalErrors: Readonly<Record<string, string>>;
-  onDecideApproval: (approvalId: string, allow: boolean) => void;
+  entries: readonly TimelineEntry[];
+  runningTools: ToolItem[];
+  live: boolean;
+  loading: boolean;
+  fallbackToolCalls: readonly BotToolCallItem[];
+  fallbackSummary: string | null;
+  fallbackError: string | null;
 }
 
 const STICKY_BOTTOM_THRESHOLD_PX = 32;
+const MemoTimelineRow = memo(TimelineRow);
 
 function emptyStateCopyOf(bot: DelegatedBotSummaryExt): string {
   if ((bot.state === "queued" || bot.state === "dormant") && bot.queue_depth > 0) {
@@ -22,15 +32,19 @@ function emptyStateCopyOf(bot: DelegatedBotSummaryExt): string {
 }
 
 /**
- * Live scrollable `(thread, bot)` transcript body for `BotSessionDrawer`.
- * Auto-scrolls to bottom on new entries unless the user scrolled up.
+ * Live scrollable `(thread, bot)` transcript body for `BotSessionPanel`.
+ * Uses the native Chief-of-Staff `TimelineRow` primitives for Markdown, reasoning,
+ * tool trails, and inline approvals, and auto-scrolls to bottom unless scrolled up.
  */
 export function BotSessionTranscript({
   bot,
   entries,
-  decidingApprovalIds,
-  approvalErrors,
-  onDecideApproval,
+  runningTools,
+  live,
+  loading,
+  fallbackToolCalls,
+  fallbackSummary,
+  fallbackError,
 }: BotSessionTranscriptProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const stickToBottomRef = useRef(true);
@@ -50,7 +64,14 @@ export function BotSessionTranscript({
     const el = scrollRef.current;
     if (!el || !stickToBottomRef.current) return;
     el.scrollTop = el.scrollHeight;
-  }, [entries]);
+  }, [entries, fallbackToolCalls, fallbackSummary, fallbackError]);
+
+  const workerThreadId = bot.worker_thread_id ?? null;
+  const hasContent =
+    entries.length > 0 ||
+    fallbackToolCalls.length > 0 ||
+    Boolean(fallbackSummary) ||
+    Boolean(fallbackError);
 
   return (
     <div
@@ -61,102 +82,60 @@ export function BotSessionTranscript({
       aria-label={`${bot.bot_name} session transcript`}
       onScroll={handleScroll}
     >
-      {entries.length === 0 ? (
+      {loading && !hasContent ? (
+        <div
+          className="crew-bskel"
+          role="status"
+          aria-busy="true"
+          aria-label={`Loading ${bot.bot_name} session`}
+        >
+          <span className="crew-bskel-line" aria-hidden="true" />
+          <span className="crew-bskel-line crew-bskel-line-short" aria-hidden="true" />
+        </div>
+      ) : !hasContent ? (
         <p className="crew-chat-empty">{emptyStateCopyOf(bot)}</p>
       ) : (
-        <div className="crew-chat">
-          {entries.map((entry) => {
-            if (entry.kind === "message") {
-              const isUser = entry.role === "user";
-              return (
-                <div
-                  key={entry.id}
-                  className={isUser ? "crew-chat-msg crew-chat-msg-user" : "crew-chat-msg crew-chat-msg-bot"}
-                >
-                  <span className="crew-chat-msg-role">{isUser ? "You" : bot.bot_name}</span>
-                  <div className="crew-chat-msg-text">{entry.text}</div>
+        <TimelineThread.Provider value={workerThreadId}>
+          <ThreadScope.Provider value={workerThreadId}>
+            <OpenStateScope.Provider value={`bot-panel:${workerThreadId ?? bot.bot_id}`}>
+            <div className="crew-chat">
+              {entries.map((entry) => (
+                <div key={entry.key} className={`item item-${entry.kind}`} data-entry={entry.key}>
+                  <MemoTimelineRow entry={entry} live={live} tools={runningTools} />
                 </div>
-              );
-            }
-            if (entry.kind === "reasoning") {
-              return (
-                <details key={entry.id} className="crew-chat-reason">
-                  <summary className="crew-chat-reason-sum">
-                    {entry.done ? "Thought process" : "Thinking…"}
-                  </summary>
-                  <div className="crew-chat-reason-body">{entry.text}</div>
-                </details>
-              );
-            }
-            if (entry.kind === "tool") {
-              return (
-                <div key={entry.id} className="crew-tc crew-tc-standalone">
-                  {entry.running ? (
+              ))}
+              {fallbackToolCalls.map((call) => (
+                <div key={call.id} className="crew-tc crew-tc-standalone">
+                  {call.running ? (
                     <span className="crew-spin-sm" aria-hidden="true" />
-                  ) : entry.toolKind === "edit" ? (
+                  ) : call.kind === "edit" ? (
                     <FileEdit size={13} aria-hidden />
-                  ) : entry.toolKind === "read" ? (
+                  ) : call.kind === "read" ? (
                     <Eye size={13} aria-hidden />
                   ) : (
                     <Terminal size={13} aria-hidden />
                   )}
-                  <code className="crew-tc-code">{entry.label}</code>
+                  <code className="crew-tc-code">{call.label}</code>
                 </div>
-              );
-            }
-            if (entry.kind === "approval") {
-              const pending = entry.approval.state === "pending";
-              const deciding = Boolean(decidingApprovalIds[entry.approval.id]);
-              const approvalError = approvalErrors[entry.approval.id];
-              return (
-                <div key={entry.id} className="crew-chat-approval">
-                  <div className="crew-chat-approval-head">{entry.approval.summary}</div>
-                  {approvalError ? (
-                    <div className="crew-chat-approval-err" role="alert">
-                      {approvalError}
-                    </div>
-                  ) : null}
-                  {pending ? (
-                    <div className="crew-chat-approval-acts">
-                      <Button
-                        tone="primary"
-                        small
-                        busy={deciding}
-                        onClick={() => onDecideApproval(entry.approval.id, true)}
-                      >
-                        Allow
-                      </Button>
-                      <Button
-                        tone="secondary"
-                        small
-                        disabled={deciding}
-                        onClick={() => onDecideApproval(entry.approval.id, false)}
-                      >
-                        Deny
-                      </Button>
-                    </div>
-                  ) : (
-                    <span className="crew-chat-msg-role">{entry.approval.state}</span>
-                  )}
-                </div>
-              );
-            }
-            if (entry.kind === "summary") {
-              return (
-                <div key={entry.id} className="crew-chat-summary">
+              ))}
+              {fallbackSummary ? (
+                <div className="crew-chat-summary">
                   <span className="crew-chat-msg-role">Summary</span>
-                  <div className="crew-chat-msg-text">{entry.text}</div>
+                  <div className="msg-assistant">
+                    <Markdown text={fallbackSummary} />
+                  </div>
                 </div>
-              );
-            }
-            return (
-              <div key={entry.id} className="crew-chat-error" role="alert">
-                <AlertCircle size={14} aria-hidden />
-                <span>{entry.text}</span>
-              </div>
-            );
-          })}
-        </div>
+              ) : null}
+              {fallbackError ? (
+                <div className="crew-chat-error" role="alert">
+                  <AlertCircle size={14} aria-hidden />
+                  <span>{fallbackError}</span>
+                </div>
+              ) : null}
+            </div>
+            </OpenStateScope.Provider>
+          </ThreadScope.Provider>
+        </TimelineThread.Provider>
       )}
     </div>
   );

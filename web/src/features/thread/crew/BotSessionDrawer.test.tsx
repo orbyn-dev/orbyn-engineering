@@ -1,13 +1,17 @@
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api, ApiFailure } from "../../../api/client";
 import * as sse from "../../../api/sse";
 import type { Thread, WireThreadEvent } from "../../../api/types";
+import { useWorkspace } from "../../../product/state/workspace";
 import * as crewFeature from "../../crew";
 import { BotSessionPanel } from "./BotSessionPanel";
 import type { DelegatedBotSummaryExt } from "./botSessionTypes";
-import { stripDelegationPreamble } from "./useBotSessionTranscript";
+import {
+  clearBotTranscriptCacheForTest,
+  stripDelegationPreamble,
+} from "./useBotSessionTranscript";
 
 const ACTIVE_BOT: DelegatedBotSummaryExt = {
   thread_id: "thread-main",
@@ -50,6 +54,8 @@ function wire(seq: number, event: WireThreadEvent["event"]): WireThreadEvent {
 
 describe("Interactive BotSessionPanel", () => {
   afterEach(() => {
+    clearBotTranscriptCacheForTest();
+    useWorkspace.setState({ receipts: {} });
     vi.restoreAllMocks();
   });
 
@@ -355,8 +361,12 @@ describe("Interactive BotSessionPanel", () => {
 
     const log = screen.getByRole("log", { name: "Builder session transcript" });
     expect(within(log).getByText("Fix the login redirect")).toBeInTheDocument();
-    expect(within(log).getByText("Edit src/auth.ts")).toBeInTheDocument();
     expect(within(log).getByText("Redirect loop is fixed.")).toBeInTheDocument();
+    // Finished turn work folds into the native Chief-of-Staff TurnFold button; opening reveals the tool row.
+    const foldBtn = within(log).getByRole("button", { name: /1 tool call/i });
+    expect(foldBtn).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(foldBtn);
+    expect(within(log).getAllByText(/src\/auth\.ts/).length).toBeGreaterThan(0);
 
     unmount();
     expect(stopSpy).toHaveBeenCalledTimes(1);
@@ -438,10 +448,10 @@ describe("Interactive BotSessionPanel", () => {
     expect(alert).toHaveTextContent("Approval already expired");
     expect(within(log).getByRole("button", { name: "Allow" })).toBeInTheDocument();
 
-    // Retry succeeds -> error clears and card immediately reflects "allowed" receipt.
+    // Retry succeeds -> error clears and native ApprovalCard immediately reflects "Approved" receipt.
     await user.click(within(log).getByRole("button", { name: "Allow" }));
     await waitFor(() => {
-      expect(within(log).getByText("allowed")).toBeInTheDocument();
+      expect(within(log).getByText("Approved")).toBeInTheDocument();
     });
     expect(within(log).queryByRole("alert")).toBeNull();
     expect(within(log).queryByRole("button", { name: "Allow" })).toBeNull();
@@ -539,5 +549,129 @@ describe("Interactive BotSessionPanel", () => {
 
     expect(within(log).getByText("@Builder continue")).toBeInTheDocument();
     expect(within(log).getAllByText("continue")).toHaveLength(1);
+  });
+
+  it("renders Chief-of-Staff Markdown (bold, code block, GFM table) and collapsible Thought/tool blocks via TimelineRow", async () => {
+    const user = userEvent.setup();
+    let capturedHandlers: sse.StreamHandlers | null = null;
+    vi.spyOn(sse, "followThread").mockImplementation((_id, handlers) => {
+      capturedHandlers = handlers;
+      handlers.onStatus("live");
+      return () => undefined;
+    });
+    vi.spyOn(api, "thread").mockResolvedValueOnce({
+      id: "worker-md-1",
+      project_id: "proj-1",
+      title: "Builder worker",
+      engine: "claude",
+      model: "sonnet-4-6",
+      cwd: "/repo",
+      worktree: null,
+      skill_profile: null,
+      scratch: false,
+      created_at: "2026-12-08T00:00:00Z",
+      updated_at: "2026-12-08T00:00:00Z",
+      active_run: null,
+      last_run_state: null,
+    });
+
+    render(
+      <BotSessionPanel
+        bot={{ ...ACTIVE_BOT, worker_thread_id: "worker-md-1" }}
+        threadId="thread-main"
+        projectId="proj-1"
+      />,
+    );
+
+    act(() => {
+      capturedHandlers?.onEvents([
+        wire(1, { type: "RUN_STARTED", threadId: "worker-md-1", runId: "run-1" }),
+        wire(2, { type: "TEXT_MESSAGE_START", messageId: "u1", role: "user" }),
+        wire(3, {
+          type: "TEXT_MESSAGE_CONTENT",
+          messageId: "u1",
+          delta: "You are Crew bot **Builder** (`@builder`, role: Builder) executing delegated task `t-9`.\n\nTask:\nSummarize status",
+        }),
+        wire(4, { type: "TEXT_MESSAGE_END", messageId: "u1" }),
+        wire(5, { type: "REASONING_MESSAGE_START", messageId: "r1", role: "reasoning" }),
+        wire(6, { type: "REASONING_MESSAGE_CONTENT", messageId: "r1", delta: "Checking test matrix first." }),
+        wire(7, { type: "REASONING_MESSAGE_END", messageId: "r1" }),
+        wire(8, { type: "TOOL_CALL_START", toolCallId: "tc-1", toolCallName: "run_command" }),
+        wire(9, { type: "TOOL_CALL_ARGS", toolCallId: "tc-1", delta: '{"command":"npm test"}' }),
+        wire(10, { type: "TOOL_CALL_END", toolCallId: "tc-1" }),
+        wire(11, { type: "TEXT_MESSAGE_START", messageId: "a1", role: "assistant" }),
+        wire(12, {
+          type: "TEXT_MESSAGE_CONTENT",
+          messageId: "a1",
+          delta: "**All checks green**\n\n| Suite | Status |\n| --- | --- |\n| unit | pass |\n\n```ts\nconst ok = true;\n```",
+        }),
+        wire(13, { type: "TEXT_MESSAGE_END", messageId: "a1" }),
+      ]);
+    });
+
+    const log = screen.getByRole("log", { name: "Builder session transcript" });
+    // User bubble strips delegation preamble.
+    expect(within(log).getByText("Summarize status")).toBeInTheDocument();
+    expect(within(log).queryByText(/You are Crew bot/)).toBeNull();
+
+    // Collapsible Thought block from TimelineRow.
+    const thoughtBtn = within(log).getByRole("button", { name: /Thought/i });
+    expect(thoughtBtn).toHaveAttribute("aria-expanded", "false");
+    await user.click(thoughtBtn);
+    expect(within(log).getByText("Checking test matrix first.")).toBeInTheDocument();
+
+    // Markdown bold, GFM table, and fenced code block rendered inside assistant message.
+    const strong = within(log).getByText("All checks green");
+    expect(strong.tagName).toBe("STRONG");
+    expect(within(log).getByRole("table")).toBeInTheDocument();
+    expect(within(log).getByText("unit")).toBeInTheDocument();
+    expect(within(log).getByText(/const ok = true;/)).toBeInTheDocument();
+  });
+
+  it("renders cached transcript synchronously on tab re-open and shows calm skeleton while cold-loading", () => {
+    let capturedHandlers: sse.StreamHandlers | null = null;
+    vi.spyOn(sse, "followThread").mockImplementation((_id, handlers) => {
+      capturedHandlers = handlers;
+      // Stay in connecting state initially to verify skeleton & stale-while-revalidate.
+      handlers.onStatus("connecting");
+      return () => undefined;
+    });
+    vi.spyOn(api, "thread").mockImplementation(() => new Promise(() => undefined));
+
+    const { unmount } = render(
+      <BotSessionPanel
+        bot={{ ...ACTIVE_BOT, worker_thread_id: "worker-cache-1" }}
+        threadId="thread-main"
+        projectId="proj-1"
+      />,
+    );
+
+    const log1 = screen.getByRole("log", { name: "Builder session transcript" });
+    // Cold load shows calm skeleton and does NOT flash "No messages yet".
+    expect(within(log1).getByRole("status", { name: "Loading Builder session" })).toBeInTheDocument();
+    expect(within(log1).queryByText(/No messages yet/)).toBeNull();
+
+    // Populate transcript and cache.
+    act(() => {
+      capturedHandlers?.onEvents([
+        wire(1, { type: "TEXT_MESSAGE_START", messageId: "a-cached", role: "assistant" }),
+        wire(2, { type: "TEXT_MESSAGE_CONTENT", messageId: "a-cached", delta: "Cached reply ready." }),
+        wire(3, { type: "TEXT_MESSAGE_END", messageId: "a-cached" }),
+      ]);
+    });
+    expect(within(log1).getByText("Cached reply ready.")).toBeInTheDocument();
+    unmount();
+
+    // Re-open tab: cached reply renders IMMEDIATELY before background refresh resolves, with zero skeleton.
+    render(
+      <BotSessionPanel
+        bot={{ ...ACTIVE_BOT, worker_thread_id: "worker-cache-1" }}
+        threadId="thread-main"
+        projectId="proj-1"
+      />,
+    );
+    const log2 = screen.getByRole("log", { name: "Builder session transcript" });
+    expect(within(log2).getByText("Cached reply ready.")).toBeInTheDocument();
+    expect(within(log2).queryByRole("status", { name: "Loading Builder session" })).toBeNull();
   });
 });

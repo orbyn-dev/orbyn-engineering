@@ -198,9 +198,12 @@ export function BotSessionPanel({
       <BotSessionTranscript
         bot={bot}
         entries={transcript.entries}
-        decidingApprovalIds={transcript.decidingApprovalIds}
-        approvalErrors={transcript.approvalErrors}
-        onDecideApproval={(id, allow) => void transcript.decideApproval(id, allow)}
+        runningTools={transcript.runningTools}
+        live={transcript.live}
+        loading={transcript.loading}
+        fallbackToolCalls={transcript.fallbackToolCalls}
+        fallbackSummary={transcript.fallbackSummary}
+        fallbackError={transcript.fallbackError}
       />
 
       <BotSessionComposer
