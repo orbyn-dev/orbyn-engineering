@@ -342,4 +342,67 @@ mod tests {
         let expected = std::env::current_dir().unwrap().join("history/projects");
         assert_eq!(shown, expected.to_string_lossy());
     }
+
+    /// `%USERPROFILE%\.pi\agent` is Pi's default agent folder on Windows. The literal in
+    /// `pi_root` is `.pi/agent`, whose forward slash Windows reads as a separator, so it is
+    /// the same folder as the backslash spelling.
+    #[cfg(windows)]
+    #[test]
+    fn a_windows_home_puts_pis_sessions_under_the_user_profile() {
+        let mut env = inherited_smoke_env();
+        env.sandbox = None;
+        env.home = Some(PathBuf::from(r"C:\Users\ana"));
+        env.account_home = None;
+        env.pi_agent_dir = None;
+        assert_eq!(
+            env.pi_root(),
+            Some(PathBuf::from(r"C:\Users\ana\.pi\agent\sessions"))
+        );
+        assert_eq!(
+            env.pi_root(),
+            env.own_home()
+                .map(|home| home.join(".pi").join("agent").join("sessions"))
+        );
+    }
+
+    /// A Windows `PI_CODING_AGENT_DIR` names the agent folder outright, on any drive, and
+    /// either separator writes the same path.
+    #[cfg(windows)]
+    #[test]
+    fn a_windows_named_agent_folder_is_read_as_given() {
+        let mut env = inherited_smoke_env();
+        env.sandbox = None;
+        env.account_home = None;
+        env.pi_agent_dir = Some(PathBuf::from(r"D:\pi-agent"));
+        assert_eq!(env.pi_root(), Some(PathBuf::from(r"D:\pi-agent\sessions")));
+        env.pi_agent_dir = Some(PathBuf::from("C:/Users/ana/pi agent"));
+        assert_eq!(
+            env.pi_root(),
+            Some(PathBuf::from(r"C:\Users\ana\pi agent\sessions"))
+        );
+    }
+
+    /// The sandbox check compares path components on Windows: a directory inside the
+    /// sandbox is refused, while a sibling that only starts with the same text
+    /// (`C:\smoke\rootkit`) is elsewhere.
+    #[cfg(windows)]
+    #[test]
+    fn a_windows_sandbox_is_matched_by_component_not_by_text() {
+        let sandbox = PathBuf::from(r"C:\smoke\root");
+        let mut env = inherited_smoke_env();
+        env.profile = HistoryProfile::Personal;
+        env.sandbox = Some(sandbox.clone());
+        env.home = Some(sandbox.join("home"));
+        env.account_home = Some(PathBuf::from(r"C:\Users\ana"));
+        env.pi_agent_dir = Some(sandbox.join("home").join(".pi").join("agent"));
+        assert_eq!(
+            env.pi_root(),
+            Some(PathBuf::from(r"C:\Users\ana\.pi\agent\sessions"))
+        );
+        env.pi_agent_dir = Some(PathBuf::from(r"C:\smoke\rootkit\pi"));
+        assert_eq!(
+            env.pi_root(),
+            Some(PathBuf::from(r"C:\smoke\rootkit\pi\sessions"))
+        );
+    }
 }
