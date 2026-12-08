@@ -546,6 +546,26 @@
 .md blockquote > * {
   margin: 0;
 }
+.md blockquote > * + * {
+  margin-top: 0.5rem;
+}
+.md kbd {
+  padding: 0.1em 0.4em;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-xs);
+  background: var(--color-chip);
+  color: var(--color-text);
+  font-family: var(--font-mono);
+  font-size: 0.8em;
+}
+.md sup,
+.md sub {
+  font-size: 0.75em;
+  line-height: 0;
+}
+.md del {
+  text-decoration: line-through;
+}
 .md hr {
   width: 100%;
   border: 0;

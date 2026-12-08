@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { markdownText, parseBlocks } from "./markdown";
+import { markdownText, parseBlocks, parseInline } from "./markdown";
+import { decodeHtmlEntities } from "./markdownHtml";
 
 const parse = (source: string) => parseBlocks(source.split("\n"));
 
@@ -130,6 +131,239 @@ describe("parseBlocks", () => {
       { type: "paragraph", text: "b" },
     ]);
   });
+
+  it("interrupts a paragraph without a blank line when a pipe table follows", () => {
+    const blocks = parse(
+      "**What failed**\n| Attempt | Engine | Result | Timing |\n|---|---|---|---|\n| Docs task | opencode / deepseek | `cancelled`, 0 attempts | 10s |",
+    );
+    expect(blocks).toEqual([
+      { type: "paragraph", text: "**What failed**" },
+      {
+        type: "table",
+        head: ["Attempt", "Engine", "Result", "Timing"],
+        rows: [["Docs task", "opencode / deepseek", "`cancelled`, 0 attempts", "10s"]],
+        aligns: [null, null, null, null],
+      },
+    ]);
+  });
+
+  it("does not parse a multi-cell pipe line followed by --- as a table", () => {
+    expect(parse("a | b\n---")).toEqual([
+      { type: "paragraph", text: "a | b" },
+      { type: "rule" },
+    ]);
+  });
+
+  it("parses a full Dependabot PR body with nested HTML blocks", () => {
+    const dependabot = [
+      "Bumps [taiki-e/install-action](https://github.com/taiki-e/install-action) from 2.89.0 to 2.90.13.",
+      "<details>",
+      "<summary>Release notes</summary>",
+      '<p><em>Sourced from <a href="https://github.com/taiki-e/install-action/releases">taiki-e/install-action\'s releases</a>.</em></p>',
+      "<blockquote>",
+      "<h2>2.90.13</h2>",
+      "<ul>",
+      "<li><p>Update <code>wasm-tools@latest</code> to 1.246.1.</p></li>",
+      "</ul>",
+      "</blockquote>",
+      "</details>",
+    ].join("\n");
+    const blocks = parse(dependabot);
+    expect(blocks).toHaveLength(2);
+    expect(blocks[0]).toEqual({
+      type: "paragraph",
+      text: "Bumps [taiki-e/install-action](https://github.com/taiki-e/install-action) from 2.89.0 to 2.90.13.",
+    });
+    expect(blocks[1]).toMatchObject({
+      type: "details",
+      summary: "Release notes",
+      blocks: [
+        {
+          type: "paragraph",
+          text: '<em>Sourced from <a href="https://github.com/taiki-e/install-action/releases">taiki-e/install-action\'s releases</a>.</em>',
+        },
+        {
+          type: "quote",
+          blocks: [
+            { type: "heading", level: 2, text: "2.90.13" },
+            {
+              type: "list",
+              ordered: false,
+              start: 1,
+              tasks: [null],
+              items: [[{ type: "paragraph", text: "Update <code>wasm-tools@latest</code> to 1.246.1." }]],
+            },
+          ],
+        },
+      ],
+    });
+  });
+
+  it("handles nested details, details open, comments, and consecutive same-line blocks", () => {
+    const source = [
+      "<!-- leading comment -->",
+      "<details open>",
+      "<summary>Outer</summary>",
+      "<details>",
+      "<summary>Inner</summary>",
+      "<p>One</p><p>Two</p>",
+      "</details>",
+      "</details>",
+      "<!-- unclosed comment",
+      "stays literal",
+    ].join("\n");
+    const blocks = parse(source);
+    expect(blocks).toEqual([
+      {
+        type: "details",
+        summary: "Outer",
+        open: true,
+        blocks: [
+          {
+            type: "details",
+            summary: "Inner",
+            blocks: [
+              { type: "paragraph", text: "One" },
+              { type: "paragraph", text: "Two" },
+            ],
+          },
+        ],
+      },
+      { type: "paragraph", text: "<!-- unclosed comment\nstays literal" },
+    ]);
+  });
+
+  it("parses HTML headings, rules, ordered lists with start, pre/code, and HTML tables", () => {
+    const source = [
+      "<h1>H1</h1><h6>H6</h6>",
+      "<hr />",
+      '<ol start="3"><li>First</li><li>Second<ul><li>Sub</li></ul></li></ol>',
+      "<pre><code>const x = 1 &lt; 2;\n  const y = 3;</code></pre>",
+      '<table><thead><tr><th align="center">Name</th><th>Qty</th></tr></thead><tbody><tr><td>a</td><td>42</td></tr></tbody></table>',
+      "<table><tr><td>x</td><td>y</td></tr></table>",
+    ].join("\n");
+    const blocks = parse(source);
+    expect(blocks).toEqual([
+      { type: "heading", level: 1, text: "H1" },
+      { type: "heading", level: 4, text: "H6" },
+      { type: "rule" },
+      {
+        type: "list",
+        ordered: true,
+        start: 3,
+        tasks: [null, null],
+        items: [
+          [{ type: "paragraph", text: "First" }],
+          [
+            { type: "paragraph", text: "Second" },
+            { type: "list", ordered: false, start: 1, tasks: [null], items: [[{ type: "paragraph", text: "Sub" }]] },
+          ],
+        ],
+      },
+      { type: "code", lang: "", text: "const x = 1 < 2;\n  const y = 3;" },
+      { type: "table", head: ["Name", "Qty"], rows: [["a", "42"]], aligns: ["center", "right"] },
+      { type: "table", head: [], rows: [["x", "y"]], aligns: [null, null] },
+    ]);
+  });
+
+  it("parses allowlisted inline HTML tags and leaves disallowed tags or unclosed inline tags literal", () => {
+    expect(parseInline("<del>old</del> H<sub>2</sub>O x<sup>2</sup> <kbd>Esc</kbd> a<br />b")).toEqual([
+      { type: "del", children: [{ type: "text", text: "old" }] },
+      { type: "text", text: " H" },
+      { type: "sub", children: [{ type: "text", text: "2" }] },
+      { type: "text", text: "O x" },
+      { type: "sup", children: [{ type: "text", text: "2" }] },
+      { type: "text", text: " " },
+      { type: "kbd", children: [{ type: "text", text: "Esc" }] },
+      { type: "text", text: " a" },
+      { type: "break" },
+      { type: "text", text: "b" },
+    ]);
+    expect(parseInline("<strong>unclosed *em*")).toEqual([
+      { type: "text", text: "<strong>unclosed " },
+      { type: "em", children: [{ type: "text", text: "em" }] },
+    ]);
+    expect(parseInline("<script>x</script> <b>y</b>")).toEqual([
+      { type: "text", text: "<script>x</script> <b>y</b>" },
+    ]);
+  });
+
+  it("decodes HTML entities safely without re-parsing or decoding plain Markdown", () => {
+    expect(decodeHtmlEntities("&amp;&lt;&gt;&quot;&#39;&apos;&#65;&#x42;&#0;&#xD800;&#9999999;")).toBe(
+      "&<>\"''AB&#0;&#xD800;&#9999999;",
+    );
+    expect(parseInline("&lt;script&gt;alert(1)&lt;/script&gt;", true)).toEqual([
+      { type: "text", text: "<script>alert(1)</script>" },
+    ]);
+    expect(parseInline("`&amp;` &amp;", true)).toEqual([
+      { type: "code", text: "&amp;" },
+      { type: "text", text: " &" },
+    ]);
+    expect(parseInline("plain &amp; text", false)).toEqual([{ type: "text", text: "plain &amp; text" }]);
+  });
+
+  it("caps HTML nesting depth at 32", () => {
+    const deep = "<blockquote>".repeat(40) + "leaf" + "</blockquote>".repeat(40);
+    const blocks = parse(deep);
+    let cur = blocks[0];
+    let depth = 0;
+    while (cur && cur.type === "quote") {
+      depth += 1;
+      cur = cur.blocks[0];
+    }
+    expect(depth).toBe(32);
+
+    const deepInline = "<em>".repeat(33) + "x" + "</em>".repeat(33);
+    let nodes = parseInline(deepInline);
+    let inlineDepth = 0;
+    while (nodes[0]?.type === "em") {
+      inlineDepth += 1;
+      nodes = nodes[0].children;
+    }
+    expect(inlineDepth).toBe(32);
+    expect(nodes).toEqual([{ type: "text", text: "<em>x</em>" }]);
+  });
+
+  it("handles unwrapCellParagraphs edge cases, table aligns, ol start=0, unclosed li, and container entities", () => {
+    expect(parse("<table><tr><td><p>a</p><pre>b</pre></td><td><p>a</p><p unclosed</td></tr></table>")).toEqual([
+      { type: "table", head: [], rows: [["a<br /><pre>b</pre>", "a<br /><p unclosed"]], aligns: [null, null] },
+    ]);
+    expect(parse("<table><tr><td><p>One</p><p>Two</p></td></tr></table>")).toEqual([
+      { type: "table", head: [], rows: [["One<br />Two"]], aligns: [null] },
+    ]);
+    expect(parse('<table><tr><th align="center">A</th><th align="right">B</th></tr><tr><td>x</td><td>y</td></tr></table>')).toEqual([
+      { type: "table", head: ["A", "B"], rows: [["x", "y"]], aligns: ["center", "right"] },
+    ]);
+    expect(parse("<ol start=\"0\"><li>z</li></ol>")).toEqual([
+      { type: "list", ordered: true, start: 1, tasks: [null], items: [[{ type: "paragraph", text: "z" }]] },
+    ]);
+    expect(parse("<ul><li>a<li>b</ul>")).toEqual([
+      {
+        type: "list",
+        ordered: false,
+        start: 1,
+        tasks: [null, null],
+        items: [[{ type: "paragraph", text: "a" }], [{ type: "paragraph", text: "b" }]],
+      },
+    ]);
+    expect(markdownText("<blockquote>A &amp; B <!-- hidden --></blockquote>").trim()).toBe("A & B");
+    expect(markdownText("<details><summary>S</summary>A &amp; B</details>")).toBe("S\nA & B");
+  });
+
+  it("prevents nested links in parseInline while flattening invalid outer links", () => {
+    expect(parseInline('<a href="https://a.example"><a href="https://b.example">in</a></a>')).toEqual([
+      { type: "link", href: "https://a.example/", children: [{ type: "text", text: "in" }], fallback: '<a href="https://b.example">in</a>', htmlOnly: true },
+    ]);
+    expect(parseInline('<a href="https://a.example">[m](https://b.example)</a>')).toEqual([
+      { type: "link", href: "https://a.example/", children: [{ type: "text", text: "m" }], fallback: "[m](https://b.example)", htmlOnly: true },
+    ]);
+    expect(parseInline('<a href="https://a.example">https://b.example</a>')).toEqual([
+      { type: "link", href: "https://a.example/", children: [{ type: "text", text: "https://b.example" }], fallback: "https://b.example", htmlOnly: true },
+    ]);
+    expect(parseInline('<a href="javascript:alert(1)">[m](https://b.example)</a>')).toEqual([
+      { type: "link", href: "https://b.example", children: [{ type: "text", text: "m" }], fallback: "[m](https://b.example)" },
+    ]);
+  });
 });
 
 describe("markdownText", () => {
@@ -188,5 +422,33 @@ describe("markdownText", () => {
 
   it("answers an empty string for empty source", () => {
     expect(markdownText("")).toBe("");
+  });
+
+  it("extracts visible text from Dependabot HTML and no-blank-line tables", () => {
+    const dependabot = [
+      "Bumps [taiki-e/install-action](https://github.com/taiki-e/install-action) from 2.89.0 to 2.90.13.",
+      "<details>",
+      "<summary>Release notes</summary>",
+      '<p><em>Sourced from <a href="https://github.com/taiki-e/install-action/releases">taiki-e/install-action\'s releases</a>.</em></p>',
+      "<blockquote>",
+      "<h2>2.90.13</h2>",
+      "<ul>",
+      "<li><p>Update <code>wasm-tools@latest</code> to 1.246.1.</p></li>",
+      "</ul>",
+      "</blockquote>",
+      "</details>",
+    ].join("\n");
+    expect(markdownText(dependabot)).toBe(
+      [
+        "Bumps taiki-e/install-action from 2.89.0 to 2.90.13.",
+        "Release notes",
+        "Sourced from taiki-e/install-action's releases.",
+        "2.90.13",
+        "Update wasm-tools@latest to 1.246.1.",
+      ].join("\n"),
+    );
+
+    const table = "**What failed**\n| Attempt | Engine | Result |\n|---|---|---|\n| Docs | opencode | `cancelled` |";
+    expect(markdownText(table)).toBe("What failed\nAttempt\nEngine\nResult\nDocs\nopencode\ncancelled");
   });
 });
