@@ -22,6 +22,10 @@ let mock: MockApi;
 const stored = (key: string) =>
   (mock.handle("POST", "/api/settings/preferences/query", { scope: {}, keys: [key] }).body as ScopedPreferencesResult).rows[0]?.value;
 
+async function openAdvanced(user = userEvent.setup()) {
+  await user.click(screen.getByRole("button", { name: /^Advanced/ }));
+}
+
 async function typeInto(name: string, text: string) {
   const user = userEvent.setup();
   const field = await screen.findByRole("spinbutton", { name });
@@ -40,6 +44,7 @@ beforeEach(() => {
 it("under Saver the interval rows keep the stored 5 and the hint says Saver waits 3 times longer", async () => {
   const user = userEvent.setup();
   render(<GeneralSection />);
+  await openAdvanced(user);
   const git = await screen.findByRole("spinbutton", { name: GIT });
   const health = screen.getByRole("spinbutton", { name: HEALTH });
   expect(git).toHaveValue(5);
@@ -60,6 +65,7 @@ it("under Saver the interval rows keep the stored 5 and the hint says Saver wait
 
 it("a typed interval is saved exactly as typed, in one write, for each row", async () => {
   render(<GeneralSection />);
+  await openAdvanced();
   await typeInto(GIT, "12");
   await waitFor(() => expect(stored("automatic_git_fetch_minutes")).toBe(12));
   await typeInto(HEALTH, "30");
@@ -72,6 +78,7 @@ it("a typed interval is saved exactly as typed, in one write, for each row", asy
 
 it("a value below the minimum, and 0, are raised to 1 before the one write, never sent as typed", async () => {
   render(<GeneralSection />);
+  await openAdvanced();
   const git = await typeInto(GIT, "-5");
   expect(git).toHaveValue(1);
   await waitFor(() => expect(stored("automatic_git_fetch_minutes")).toBe(1));
@@ -88,6 +95,7 @@ it("a value below the minimum, and 0, are raised to 1 before the one write, neve
 
 it("a non-number or an emptied field sends nothing and shows the stored value again", async () => {
   render(<GeneralSection />);
+  await openAdvanced();
   const git = await typeInto(GIT, "abc");
   expect(git).toHaveValue(5);
   const health = await typeInto(HEALTH, "");
@@ -100,6 +108,7 @@ it("a non-number or an emptied field sends nothing and shows the stored value ag
 it("a typed value the service refuses is not kept: the row says why and the stored value stays", async () => {
   render(<GeneralSection />);
   const user = userEvent.setup();
+  await openAdvanced(user);
   const git = await screen.findByRole("spinbutton", { name: GIT });
   await user.clear(git);
   await user.type(git, "9");

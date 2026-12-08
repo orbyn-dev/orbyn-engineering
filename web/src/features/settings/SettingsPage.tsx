@@ -6,7 +6,7 @@ import { api } from "./api";
 import { onShellChange } from "./api";
 import { useAsync } from "../../lib/useAsync";
 import { navigate, useRoute } from "../../product/state/route";
-import { Info, Search } from "lucide-react";
+import { ChevronRight, Info, Search } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNarrowPage } from "./useNarrowPage";
 import { SettingsCrumbs } from "./SettingsCrumbs";
@@ -62,12 +62,15 @@ export const labels: Record<SettingsSection, string> = {
 };
 
 /** The reference product's order. Sections without a backend here stay out. */
-const groups: { label: string | null; sections: SettingsSection[] }[] = [
-  { label: null, sections: ["general", "account", "connections", "appearance", "chat", "diffs", "keybindings"] },
-  { label: "Agents", sections: ["providers", "tools", "threads", "tasks", "crew", "secrets"] },
-  { label: "Code", sections: ["projects", "source-control", "worktrees", "browser"] },
-  { label: null, sections: ["maintenance", "labs", "about", "archive"] },
+const groups: { label: string; collapsible?: boolean; sections: SettingsSection[] }[] = [
+  { label: "Basics", sections: ["general", "account", "appearance", "providers", "chat"] },
+  { label: "Workspace", sections: ["projects", "browser", "source-control", "tools", "keybindings"] },
+  { label: "Advanced", collapsible: true, sections: ["connections", "diffs", "threads", "tasks", "crew", "secrets", "worktrees", "maintenance", "labs", "about", "archive"] },
 ];
+
+const ADVANCED_SECTIONS = new Set<SettingsSection>([
+  "connections", "diffs", "threads", "tasks", "crew", "secrets", "worktrees", "maintenance", "labs", "about", "archive",
+]);
 
 const views: Record<SettingsSection, () => React.JSX.Element | null> = {
   general: GeneralSection,
@@ -140,6 +143,10 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
   const View = views[current];
   // A sub-page belongs to its own page only.
   const open = sub && SUBPAGES[sub].parent === current ? sub : null;
+  const [advancedOpen, setAdvancedOpen] = useState(() => ADVANCED_SECTIONS.has(current));
+  useEffect(() => {
+    if (ADVANCED_SECTIONS.has(current)) setAdvancedOpen(true);
+  }, [current]);
 
   // Escape closes settings from anywhere, unless a dialog, menu or field is handling its own.
   useEffect(() => {
@@ -228,6 +235,7 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
 
   // The section list scrolls (down on a short window, sideways on a narrow one), so the open section is kept in view.
   const searching = Boolean(query.trim());
+  const activeInExpandedAdvanced = advancedOpen && ADVANCED_SECTIONS.has(current);
   useEffect(() => {
     if (searching) return;
     const scrollActive = () => {
@@ -246,7 +254,7 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
     if (!narrow) return;
     const frame = requestAnimationFrame(scrollActive);
     return () => cancelAnimationFrame(frame);
-  }, [current, searching, narrow]);
+  }, [current, searching, narrow, activeInExpandedAdvanced]);
 
   return (
     <section
@@ -293,10 +301,10 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
             if (event.target instanceof HTMLElement) event.target.scrollIntoView?.({ block: "nearest", inline: "nearest" });
           }}
         >
-          {groups.map((group) => (
-            <div key={group.label ?? group.sections[0]} className="settings-group-list">
-              {group.label ? <p className="settings-group">{group.label}</p> : null}
-              {group.sections.filter((entry) => (entry !== "account" || accountOn) && (entry !== "crew" || crewOn)).map((entry) => (
+          {groups.map((group) => {
+            const links = group.sections
+              .filter((entry) => (entry !== "account" || accountOn) && (entry !== "crew" || crewOn))
+              .map((entry) => (
                 <a
                   key={entry}
                   onClick={() => setTarget(null)}
@@ -305,9 +313,35 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
                 >
                   {labels[entry]}
                 </a>
-              ))}
-            </div>
-          ))}
+              ));
+            if (group.collapsible) {
+              return (
+                <div key={group.label} className="settings-group-list">
+                  <button
+                    type="button"
+                    className="settings-group-toggle"
+                    aria-expanded={advancedOpen}
+                    aria-controls={advancedOpen ? "settings-nav-advanced" : undefined}
+                    onClick={() => setAdvancedOpen((was) => !was)}
+                  >
+                    <ChevronRight size={12} aria-hidden className="settings-group-chevron" data-open={advancedOpen || undefined} />
+                    <span>{group.label}</span>
+                  </button>
+                  {advancedOpen ? (
+                    <div id="settings-nav-advanced" className="settings-group-items">
+                      {links}
+                    </div>
+                  ) : null}
+                </div>
+              );
+            }
+            return (
+              <div key={group.label} className="settings-group-list">
+                <p className="settings-group">{group.label}</p>
+                {links}
+              </div>
+            );
+          })}
         </nav>
       </div>
       <div className="settings-main">

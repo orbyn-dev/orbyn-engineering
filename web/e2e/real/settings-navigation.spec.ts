@@ -2,8 +2,8 @@ import { expect, test, type Page } from "@playwright/test";
 import { startProject, type Service } from "./service";
 
 /**
- * K55: Settings navigation against the real service, in a real browser: the sidebar lists the pages in four groups (20 here:
- * Crew is on by default and Account stays out while its gate is off), each page has its own address that opens it, a sub-page shows the
+ * K55: Settings navigation against the real service, in a real browser: the sidebar lists the pages in three groups (20 here:
+ * Crew is on by default and Account stays out while its gate is off; Basics and Workspace show 9 initially and Advanced expands to all 20), each page has its own address that opens it, a sub-page shows the
  * breadcrumb Settings › Page › Sub-page, an unknown page opens General with its own note, a page that is off opens General with
  * the "off on this device" note, and an address that names a row scrolls it to the middle, focuses it and rings it.
  */
@@ -21,9 +21,11 @@ test("the sidebar lists the 20 pages and every address opens its page", async ({
   await page.goto(`${service.page}#/settings/general`);
   await expect(nav(page)).toBeVisible({ timeout: 30_000 });
   const links = nav(page).getByRole("link");
+  await expect(links).toHaveCount(9);
+  await nav(page).getByRole("button", { name: "Advanced", exact: true }).click();
   await expect(links).toHaveCount(20);
   const hrefs = await links.evaluateAll((els) => els.map((el) => (el as HTMLAnchorElement).getAttribute("href") ?? ""));
-  // Four groups: the first holds General first, Connections is ungated, Crew is default-on, and Account is not offered.
+  // Three groups: Basics holds General first, Workspace follows, and Advanced holds Connections (ungated) and Crew (default-on); Account is not offered.
   expect(hrefs.some((href) => href.endsWith("/connections"))).toBe(true);
   expect(hrefs.some((href) => href.endsWith("/crew"))).toBe(true);
   expect(hrefs.some((href) => href.endsWith("/account"))).toBe(false);

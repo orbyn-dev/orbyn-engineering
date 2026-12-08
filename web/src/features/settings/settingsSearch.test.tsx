@@ -77,3 +77,49 @@ it("navigates from an exact result to an asynchronously loaded row", async () =>
   await user.type(screen.getByRole("searchbox", { name: "Search settings" }), "unmatched setting");
   expect(screen.getByRole("status")).toHaveTextContent("No settings found");
 });
+
+it("finds settings using plain-English keywords without adding false matches", () => {
+  expect(searchSettings("cookies", false).map((item) => item.id)).toEqual(["browser-profiles"]);
+  expect(searchSettings("sleep power", false).map((item) => item.id)).toEqual(["general-keep-the-computer-awake-during-runs"]);
+  expect(searchSettings("Worktree location", true)).toEqual([]);
+});
+
+it("auto-expands the Advanced disclosure in General when navigating from search to Crew turn budget", async () => {
+  const user = userEvent.setup();
+  installMockFetch();
+  window.location.hash = "#/settings/general";
+  function Harness() {
+    const route = useRoute();
+    return <SettingsPage section={route.name === "settings" ? route.section : null} onClose={() => undefined} />;
+  }
+  render(<Harness />);
+  await user.type(screen.getByRole("searchbox", { name: "Search settings" }), "Crew turn budget");
+  await user.click(screen.getByRole("link", { name: "Crew turn budget · General" }));
+  const row = await waitFor(() => {
+    const element = document.getElementById("general-crew-turn-budget");
+    expect(element).not.toBeNull();
+    return element!;
+  });
+  await waitFor(() => {
+    const advButton = row.closest(".set-adv")?.querySelector("button[aria-expanded]");
+    expect(advButton).toHaveAttribute("aria-expanded", "true");
+    expect(row).toHaveFocus();
+  });
+});
+
+it("auto-expands the Advanced toggle in .settings-nav when navigating from search to Branch prefix", async () => {
+  const user = userEvent.setup();
+  installMockFetch();
+  window.location.hash = "#/settings/general";
+  function Harness() {
+    const route = useRoute();
+    return <SettingsPage section={route.name === "settings" ? route.section : null} onClose={() => undefined} />;
+  }
+  render(<Harness />);
+  await user.type(screen.getByRole("searchbox", { name: "Search settings" }), "Branch prefix");
+  await user.click(screen.getByRole("link", { name: "Branch prefix · Worktrees" }));
+  await waitFor(() => {
+    const navToggle = document.querySelector(".settings-nav button[aria-expanded]");
+    expect(navToggle).toHaveAttribute("aria-expanded", "true");
+  });
+});

@@ -145,6 +145,8 @@ test("the phone chip row keeps a tabbed chip's focus ring inside its scroller", 
   const fits = (one: Measured) =>
     one.ring.left >= one.box.left - 0.01 && one.ring.top >= one.box.top - 0.01 &&
     one.ring.right <= one.box.right + 0.01 && one.ring.bottom <= one.box.bottom + 0.01;
+  // Expand Advanced so keyboard Tab reaches through to the last section chip.
+  await page.getByRole("navigation", { name: "Settings sections" }).getByRole("button", { name: "Advanced", exact: true }).click();
   // Start from the search field: the section row is its next sibling in the tab order, so the first Tab reaches a chip
   // whichever element the route left focused.
   await page.getByRole("searchbox", { name: "Search settings" }).focus();

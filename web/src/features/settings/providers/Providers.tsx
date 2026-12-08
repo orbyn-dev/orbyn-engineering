@@ -9,6 +9,7 @@ import { useWorkspace } from "../../../product/state/workspace";
 import { Button } from "../../../ui/controls";
 import { ConfirmDialog } from "../../../ui/Dialog";
 import { SettingRow } from "../rows/SettingRow";
+import { AdvancedGroup } from "../rows/AdvancedGroup";
 import { ErrorState, Loading } from "../../../product/ui/states";
 import { InstanceEditor, useProviderInstances } from "./ProviderInstances";
 import { ProviderDetail } from "./ProviderDetail";
@@ -47,7 +48,7 @@ function NativeSessionsRow({ engines, onReview }: { engines: EngineStatus[]; onR
   const total = counts.data.reduce((sum, entry) => sum + entry.count, 0);
   if (total === 0) return null;
   return (
-    <SettingRow title="Native sessions" description="Provider sessions this computer keeps">
+    <SettingRow title="Native sessions" description="Past conversations stored on this computer.">
       <Button small onClick={onReview}>Review {total}{counts.data.some((entry) => entry.truncated) ? "+" : ""}</Button>
     </SettingRow>
   );
@@ -186,20 +187,22 @@ export function ProvidersSection() {
         </div>
       ) : (<>
         <SettingsBanner role="note" tone="info" icon={<Info size={16} aria-hidden />}>
-          Installed engines are listed below. Labels show verified features; “Not verified” is unconfirmed.
+          Installed providers appear below. Badges show verified features; “Not verified” isn’t confirmed yet.
         </SettingsBanner>
         <NeedsAttentionGroup engines={base} onOpen={(id) => setView({ page: "detail", id })} />
         <ProviderTable engines={engines.data} catalog={catalog} store={store} onOpen={(id) => setView({ page: "detail", id })} onEdit={setEditing} />
         <ProviderListActions onAdd={() => setView({ page: "add-provider" })} onRecheck={() => void recheck()} checking={refreshing} />
-        <SettingRow title="Agent history import" description="Import past local agent sessions as threads without changing original history.">
-          <Button small onClick={() => setView({ page: "history" })}>Import…</Button>
-        </SettingRow>
-        <NativeSessionsRow engines={engines.data} onReview={() => setView({ page: "history" })} />
-        <SettingRow title="ACP registry" description="Add other agents that speak ACP">
-          <Button small onClick={() => setView({ page: "registry" })}>Browse</Button>
-        </SettingRow>
-        <EngineHostGroup />
-        <KeyStorageGroup />
+        <AdvancedGroup id="providers-advanced" label="Advanced" summary="History import, ACP registry, engine host, and key storage">
+          <SettingRow title="Agent history import" description="Import past local agent sessions without changing original files.">
+            <Button small onClick={() => setView({ page: "history" })}>Import…</Button>
+          </SettingRow>
+          <NativeSessionsRow engines={engines.data} onReview={() => setView({ page: "history" })} />
+          <SettingRow title="ACP registry" description="Install extra agents that support the Agent Client Protocol.">
+            <Button small onClick={() => setView({ page: "registry" })}>Browse</Button>
+          </SettingRow>
+          <EngineHostGroup />
+          <KeyStorageGroup />
+        </AdvancedGroup>
       </>)}
       {editInstance ? <InstanceEditor store={store} engines={base} instance={editInstance} onClose={() => setEditing(null)} /> : null}
       {createModal}

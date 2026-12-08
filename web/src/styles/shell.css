@@ -255,16 +255,16 @@
 .search-trigger {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   width: 100%;
   min-width: 0;
-  height: 28px;
-  padding: 0 9px;
-  border: 1px solid var(--color-outline);
-  border-radius: var(--radius-sm);
+  height: 32px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-9);
   background: var(--color-raised);
   color: var(--color-muted);
-  font-size: 12.5px;
+  font-size: var(--text-nav);
   text-align: left;
   cursor: pointer;
 }
@@ -278,8 +278,12 @@
 .search-trigger kbd {
   flex: none;
   margin-left: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-muted);
   font-family: var(--font-mono);
-  font-size: var(--text-caption);
+  font-size: var(--text-kbd);
 }
 .search-trigger > span, .undo-notice > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sidebar-nav {

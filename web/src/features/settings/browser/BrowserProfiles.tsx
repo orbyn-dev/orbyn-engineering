@@ -148,7 +148,7 @@ export function BrowserProfilesSection() {
 
   return (
     <>
-      <p className="setting-line-desc">Profiles keep cookies and storage across Browser tabs (one tab at a time). Tabs without one start clean.</p>
+      <p className="setting-line-desc">Profiles keep cookies and sign-ins across Browser tabs, one tab at a time. Tabs without a profile start fresh.</p>
       {refused ? (
         <div className="set-banner err" role="alert"><div>{refused}</div>
           <div className="set-banner-end"><Button small onClick={() => setRefused(null)}>Dismiss</Button></div></div>

@@ -11,7 +11,9 @@ beforeEach(() => {
 });
 
 it("shows the two terminal-agent settings in General with the service's values", async () => {
+  const user = userEvent.setup();
   render(<GeneralSection />);
+  await user.click(screen.getByRole("button", { name: /^Advanced/ }));
   expect(await screen.findByText("Terminal agents waiting for you")).toBeVisible();
   const quiet = await screen.findByLabelText("Quiet time before it counts as waiting");
   expect(quiet).toHaveValue(20);
@@ -22,6 +24,7 @@ it("shows the two terminal-agent settings in General with the service's values",
 it("saves the switch under its own key", async () => {
   const user = userEvent.setup();
   render(<GeneralSection />);
+  await user.click(screen.getByRole("button", { name: /^Advanced/ }));
   await user.click(await screen.findByRole("switch", { name: "Terminal agents waiting for you" }));
   await waitFor(() => expect(sentEdits()).toEqual([{ terminal_attention_enabled: { op: "set", value: false } }]));
 });
@@ -29,6 +32,7 @@ it("saves the switch under its own key", async () => {
 it.each([["5", 10], ["500", 120], ["45", 45]])("saves the quiet time %s seconds as %i, clamped to 10 to 120", async (typed, saved) => {
   const user = userEvent.setup();
   render(<GeneralSection />);
+  await user.click(screen.getByRole("button", { name: /^Advanced/ }));
   const field = await screen.findByLabelText("Quiet time before it counts as waiting");
   await user.clear(field);
   await user.type(field, typed);

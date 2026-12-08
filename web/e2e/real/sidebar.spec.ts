@@ -296,6 +296,7 @@ test("every settings section loads from the real service", async ({ page }) => {
   });
   await page.goto(`${service.page}#/settings/general`);
   const nav = page.getByRole("navigation", { name: "Settings sections" });
+  await nav.getByRole("button", { name: "Advanced", exact: true }).click();
   for (const name of ["Chat", "Diffs & pull requests", "Keybindings", "Scheduled tasks", "Source control", "Worktrees", "Maintenance", "Labs", "About", "Archive"]) {
     await nav.getByRole("link", { name, exact: true }).click();
     await expect(page.locator(".settings-head")).toContainText(name);

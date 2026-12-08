@@ -154,7 +154,7 @@ function ThemeChoiceRow() {
     applyTheme(next);
   };
   return (
-    <SettingRow title={settingsLabel("appearance-theme")}>
+    <SettingRow title={settingsLabel("appearance-theme")} description="Match your device, or pick a fixed look.">
       <Segmented label="Theme" value={value} options={LOOKS} onChange={choose} />
     </SettingRow>
   );
@@ -414,7 +414,7 @@ export function AppearanceSection() {
       <SettingGroup>
         <PresetRow scheme="light" />
         <PresetRow scheme="dark" />
-        <SettingRow title={settingsLabel("appearance-contrast")}>
+        <SettingRow title={settingsLabel("appearance-contrast")} description="Stronger borders and text contrast.">
           <Segmented
             label="Contrast"
             value={contrast}

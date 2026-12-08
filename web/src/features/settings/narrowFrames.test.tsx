@@ -307,6 +307,7 @@ describe("redact-settings-narrow", () => {
 
 describe("providers-narrow", () => {
   it.each([320, 520, 640])("keeps Providers table rows, EngineHost and KeyStorage reachable with zero horizontal overflow at %i px", async (width) => {
+    const user = userEvent.setup();
     setViewportWidth(width);
     setEngineHostApi(createEngineHostMock());
     await useWorkspace.getState().refreshEngines();
@@ -314,6 +315,8 @@ describe("providers-narrow", () => {
 
     const provTable = await screen.findByRole("table", { name: "Providers" });
     expect(provTable).toHaveClass("set-tbl", "prov");
+    const main = container.querySelector(".settings-main") as HTMLElement;
+    await user.click(await within(main).findByRole("button", { name: /^Advanced/ }));
     expect(await screen.findByRole("table", { name: "Engine host" })).toBeVisible();
     expect(await screen.findByRole("table", { name: "API key storage" })).toBeVisible();
 
@@ -346,6 +349,8 @@ describe("enginehost-keychain-list-narrow", () => {
     setEngineHostApi(createEngineHostMock());
     await useWorkspace.getState().refreshEngines();
     const providers = render(<SettingsPage section="providers" onClose={() => undefined} />);
+    const main = providers.container.querySelector(".settings-main") as HTMLElement;
+    await user.click(await within(main).findByRole("button", { name: /^Advanced/ }));
     const hostTable = await screen.findByRole("table", { name: "Engine host" });
     const keyTable = await screen.findByRole("table", { name: "API key storage" });
     expect(within(keyTable).getByText("Cursor", { selector: ".name" })).toBeVisible();

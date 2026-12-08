@@ -21,15 +21,19 @@ beforeEach(async () => {
 afterEach(() => setEngineHostApi(null));
 
 it("shows neither group on the Providers page while the service reports no engine host data", async () => {
+  const user = userEvent.setup();
   render(<ProvidersSection />);
+  await user.click(await screen.findByRole("button", { name: /^Advanced/ }));
   expect(await screen.findByText("ACP registry")).toBeVisible();
   expect(screen.queryByText("Engine host")).toBeNull();
   expect(screen.queryByText("API key storage")).toBeNull();
 });
 
 it("shows the Engine host and API key storage groups at the end of the Providers page once the service reports them", async () => {
+  const user = userEvent.setup();
   setEngineHostApi(createEngineHostMock());
   render(<ProvidersSection />);
+  await user.click(await screen.findByRole("button", { name: /^Advanced/ }));
   expect(await screen.findByRole("table", { name: "Engine host" })).toBeVisible();
   expect(await screen.findByRole("table", { name: "API key storage" })).toBeVisible();
 });
@@ -50,7 +54,7 @@ it("changes nothing on a detail page while no host is reported", () => {
 
 it("draws the provider-list banner, which is a note rather than a live status", async () => {
   render(<ProvidersSection />);
-  const banner = await screen.findByText(/Installed engines are listed below\./);
+  const banner = await screen.findByText(/Installed providers appear below\./);
   expect(banner.closest("[role=note]")).not.toBeNull();
   expect(banner.closest("[role=status]")).toBeNull();
 });

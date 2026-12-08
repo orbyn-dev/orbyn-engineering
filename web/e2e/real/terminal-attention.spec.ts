@@ -217,6 +217,7 @@ test("both terminal-agent settings rows follow the service, and the switch stops
     await page.addInitScript(() => localStorage.setItem("orbyn.prefs.v1", JSON.stringify({ terminalOpen: false })));
     await page.setViewportSize({ width: 1400, height: 900 });
     await page.goto(`${service.page}#/settings/general`);
+    await page.locator(".settings-main").getByRole("button", { name: /^Advanced/ }).click();
     const on = page.getByRole("switch", { name: "Terminal agents waiting for you" });
     // The row's own field, not its Reset button, whose label carries the row's title too.
     const quiet = page.getByRole("spinbutton", { name: "Quiet time before it counts as waiting" });
@@ -244,6 +245,7 @@ test("both terminal-agent settings rows follow the service, and the switch stops
     // With the switch off the console stays quiet past the quiet time and no item is made. The quiet-time row follows the switch.
     // A plain click, then the service's answer: the row is controlled, so it re-reads the stored value rather than flipping at once.
     await page.goto(`${service.page}#/settings/general`);
+    await page.locator(".settings-main").getByRole("button", { name: /^Advanced/ }).click();
     await on.click();
     await expect.poll(async () => (await preferences(service))["terminal_attention_enabled"]).toBe(false);
     await expect(on).not.toBeChecked();

@@ -173,9 +173,10 @@ test("files preview by kind, keep the source, and save safely", async ({ page })
 
 test("settings rows for background work and providers save", async ({ page }) => {
   await page.goto(`${service.page}#/settings/general`);
-  await page.getByRole("radio", { name: "Saver", exact: true }).click();
   await page.getByRole("textbox", { name: "Base directory" }).fill("/tmp/projects");
   await page.getByRole("textbox", { name: "Base directory" }).blur();
+  await page.locator(".settings-main").getByRole("button", { name: /^Advanced/ }).click();
+  await page.getByRole("radio", { name: "Saver", exact: true }).click();
   await expect
     .poll(async () => {
       const prefs = await service.api<{ key: string; value: unknown }[]>("GET", "/api/preferences");

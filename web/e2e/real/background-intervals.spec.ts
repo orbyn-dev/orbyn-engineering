@@ -94,9 +94,15 @@ const rowOf = (page: Page, title: string) =>
 
 async function openGeneral(page: Page) {
   await page.goto(`${service.page}#/settings/general`);
+  await page.locator(".settings-main").getByRole("button", { name: /^Advanced/ }).click();
   await expect(profileGroup(page)).toBeVisible({ timeout: PAGE_READY });
   await expect(intervalField(page, GIT)).toBeVisible();
   await expect(intervalField(page, HEALTH)).toBeVisible();
+}
+
+async function reloadGeneral(page: Page) {
+  await page.reload();
+  await page.locator(".settings-main").getByRole("button", { name: /^Advanced/ }).click();
 }
 
 async function storedRow(key: SettingKey) {
@@ -148,7 +154,7 @@ test("choosing Activity profile shows the cadence hint, reveals Reset, reports t
     profile: "saver",
   });
 
-  await page.reload();
+  await reloadGeneral(page);
   await expect(profileRadio(page, "Saver")).toBeChecked({ timeout: PAGE_READY });
   await expect(resetButton(page, ACTIVITY)).toBeVisible();
   await expect(page.getByText(CADENCE, { exact: true })).toBeVisible();
@@ -163,7 +169,7 @@ test("choosing Activity profile shows the cadence hint, reveals Reset, reports t
   await expect(resetButton(page, ACTIVITY)).toBeVisible();
   expect((await service.api<ShellStatus>("GET", "/api/shell")).background.profile).toBe("performance");
 
-  await page.reload();
+  await reloadGeneral(page);
   await expect(profileRadio(page, "Performance")).toBeChecked({ timeout: PAGE_READY });
   await expect(resetButton(page, ACTIVITY)).toBeVisible();
 
@@ -179,7 +185,7 @@ test("choosing Activity profile shows the cadence hint, reveals Reset, reports t
   await expect(resetButton(page, ACTIVITY)).toHaveCount(0);
   expect((await storedRow("background_activity_profile")).environment.source).toBe("default");
 
-  await page.reload();
+  await reloadGeneral(page);
   await expect(profileRadio(page, "Balanced")).toBeChecked({ timeout: PAGE_READY });
   await expect(resetButton(page, ACTIVITY)).toHaveCount(0);
 });
@@ -209,7 +215,7 @@ test("typed Git fetch and Provider health intervals write once per row, keep sto
   expect((await storedRow("automatic_git_fetch_minutes")).value).toBe(12);
   expect((await storedRow("provider_health_refresh_minutes")).value).toBe(30);
 
-  await page.reload();
+  await reloadGeneral(page);
   await expect(profileRadio(page, "Saver")).toBeChecked({ timeout: PAGE_READY });
   await expect(page.getByText(CADENCE, { exact: true })).toBeVisible();
   await expect(intervalField(page, GIT)).toHaveValue("12");
@@ -234,7 +240,7 @@ test("typed Git fetch and Provider health intervals write once per row, keep sto
   await expect(intervalField(page, GIT)).toHaveValue("5");
   await expect(intervalField(page, HEALTH)).toHaveValue("5");
 
-  await page.reload();
+  await reloadGeneral(page);
   await expect(profileRadio(page, "Balanced")).toBeChecked({ timeout: PAGE_READY });
   await expect(intervalField(page, GIT)).toHaveValue("5");
   await expect(intervalField(page, HEALTH)).toHaveValue("5");
@@ -278,7 +284,7 @@ test("0 and below-minimum inputs clamp to 1 before writing, while non-number and
     { provider_health_refresh_minutes: { op: "set", value: 1 } },
   ]);
 
-  await page.reload();
+  await reloadGeneral(page);
   await expect(intervalField(page, GIT)).toHaveValue("1", { timeout: PAGE_READY });
   await expect(intervalField(page, HEALTH)).toHaveValue("1");
 });

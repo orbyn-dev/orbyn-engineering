@@ -557,7 +557,9 @@ describe("App against the mock API", () => {
     const user = userEvent.setup();
     go("#/settings/maintenance");
     render(<App />);
-    await user.click(await screen.findByText("Advanced"));
+    await screen.findByRole("button", { name: "Review update" });
+    const advanced = await screen.findAllByText("Advanced");
+    await user.click(advanced.at(-1)!);
     await user.click(await screen.findByRole("button", { name: "Use this folder" }));
     await waitFor(() => expect(screen.getByRole("button", { name: "Use this folder" })).toBeEnabled(), { timeout: 3000 });
     expect(screen.queryByRole("alert")).toBeNull();

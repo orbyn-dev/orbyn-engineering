@@ -67,6 +67,42 @@
   flex-direction: column;
   gap: 2px;
 }
+.settings-group-toggle {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  margin: 0;
+  padding: 12px 8px 4px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--color-muted);
+  font: inherit;
+  font-size: var(--text-label);
+  font-weight: 400;
+  text-align: left;
+  cursor: pointer;
+}
+.settings-group-toggle:hover {
+  color: var(--color-textSoft);
+}
+.settings-group-toggle:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 1px;
+}
+.settings-group-chevron {
+  flex-shrink: 0;
+  transition: transform var(--m-fast) var(--m-io);
+}
+.settings-group-chevron[data-open="true"] {
+  transform: rotate(90deg);
+}
+.settings-group-items {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
 .settings-nav a {
   display: flex;
   align-items: center;
@@ -785,6 +821,20 @@ button.folder-row:hover {
   .settings-group-list {
     flex: none;
     flex-direction: row;
+  }
+  .settings-group-toggle {
+    flex: none;
+    width: auto;
+    height: 28px;
+    padding: 0 8px;
+    font-size: var(--text-nav);
+    color: var(--color-textSoft);
+    white-space: nowrap;
+  }
+  .settings-group-items {
+    flex: none;
+    flex-direction: row;
+    gap: 2px;
   }
   .settings-nav[data-searching="true"] {
     flex-direction: column;

@@ -24,6 +24,7 @@ const revParse = (cwd: string, ref: string) =>
 async function openGeneral(page: Page, service: Service) {
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto(`${service.page}#/settings/general`);
+  await page.locator(".settings-main").getByRole("button", { name: /^Advanced/ }).click();
   await expect(page.getByRole("radiogroup", { name: "Activity profile", exact: true })).toBeVisible({ timeout: 30_000 });
 }
 
@@ -104,6 +105,7 @@ test("Settings › General persists typed intervals, clamps 0 to 1, updates /api
     await expect(saver).toBeChecked();
 
     await page.reload();
+    await page.locator(".settings-main").getByRole("button", { name: /^Advanced/ }).click();
     await expect(saver).toBeChecked({ timeout: 30_000 });
     await expect(gitInterval).toHaveValue("12");
     await expect(healthInterval).toHaveValue("30");

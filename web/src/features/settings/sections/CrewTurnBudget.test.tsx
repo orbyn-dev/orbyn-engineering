@@ -23,6 +23,7 @@ const sentBudget = () => {
 it("shows the crew turn budget in General with 0 as no budget, and saves whole turns", async () => {
   const user = userEvent.setup();
   render(<GeneralSection />);
+  await user.click(screen.getByRole("button", { name: /^Advanced/ }));
   const field = await screen.findByLabelText("Crew turn budget");
   expect(field).toHaveValue(0);
   expect(field).toHaveAttribute("min", "0");
@@ -37,6 +38,7 @@ it("shows the crew turn budget in General with 0 as no budget, and saves whole t
 it("keeps the entered turns and shows the service's refusal on its row, and saves nothing", async () => {
   const user = userEvent.setup();
   render(<GeneralSection />);
+  await user.click(screen.getByRole("button", { name: /^Advanced/ }));
   const field = await screen.findByLabelText("Crew turn budget");
   await user.clear(field);
   await user.type(field, "12");
