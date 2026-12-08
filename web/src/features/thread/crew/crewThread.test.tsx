@@ -114,6 +114,7 @@ describe("Chief-of-Staff thread Crew components", () => {
     render(
       <BotSessionDrawer
         bot={SAMPLE_BOTS[1]!}
+        threadId="t-1"
         projectId="proj-1"
         worktree="wt/fix-login"
         contextPercent={42}
@@ -127,11 +128,18 @@ describe("Chief-of-Staff thread Crew components", () => {
 
     const drawer = screen.getByRole("complementary", { name: "Builder bot session drawer" });
     expect(within(drawer).getByText("wt/fix-login")).toBeInTheDocument();
-    expect(within(drawer).getByText("42%")).toBeInTheDocument();
-    expect(within(drawer).getByText("Sub-workers (max depth 1)")).toBeInTheDocument();
+    expect(within(drawer).getByText("Context 42%")).toBeInTheDocument();
     expect(within(drawer).getByText("Edit auth/redirect.ts (+12 -4)")).toBeInTheDocument();
 
-    await user.click(within(drawer).getByRole("button", { name: "Stop" }));
+    // Expand details via Info toggle to inspect full metadata and bounded sub-workers.
+    const infoBtn = within(drawer).getByRole("button", { name: "Toggle session details" });
+    expect(infoBtn).toHaveAttribute("aria-expanded", "false");
+    await user.click(infoBtn);
+    expect(infoBtn).toHaveAttribute("aria-expanded", "true");
+    expect(within(drawer).getByText("42%")).toBeInTheDocument();
+    expect(within(drawer).getByText("Sub-workers (max depth 1)")).toBeInTheDocument();
+
+    await user.click(within(drawer).getByRole("button", { name: "Stop bot" }));
     expect(onStop).toHaveBeenCalledWith("build");
 
     await user.click(within(drawer).getByRole("button", { name: "View diff" }));
@@ -141,7 +149,8 @@ describe("Chief-of-Staff thread Crew components", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it("BotSessionDrawer omits fake context percentages when telemetry is absent", () => {
+  it("BotSessionDrawer omits fake context percentages when telemetry is absent", async () => {
+    const user = userEvent.setup();
     const queuedBot: DelegatedBotSummary = {
       ...SAMPLE_BOTS[1]!,
       bot_id: "queued-bot",
@@ -174,12 +183,14 @@ describe("Chief-of-Staff thread Crew components", () => {
     );
 
     const activeDrawer = screen.getByRole("complementary", { name: "Builder bot session drawer" });
+    await user.click(within(activeDrawer).getByRole("button", { name: "Toggle session details" }));
     expect(within(activeDrawer).getByText("Not reported yet")).toBeInTheDocument();
     expect(within(activeDrawer).queryByText("42%")).toBeNull();
     expect(within(activeDrawer).queryByRole("progressbar")).toBeNull();
   });
 
-  it("BotSessionDrawer renders progressbar when explicit contextPercent is provided", () => {
+  it("BotSessionDrawer renders progressbar when explicit contextPercent is provided", async () => {
+    const user = userEvent.setup();
     render(
       <BotSessionDrawer
         bot={SAMPLE_BOTS[1]!}
@@ -190,6 +201,8 @@ describe("Chief-of-Staff thread Crew components", () => {
     );
 
     const drawer = screen.getByRole("complementary", { name: "Builder bot session drawer" });
+    expect(within(drawer).getByText("Context 68%")).toBeInTheDocument();
+    await user.click(within(drawer).getByRole("button", { name: "Toggle session details" }));
     expect(within(drawer).getByText("68%")).toBeInTheDocument();
     const progressbar = within(drawer).getByRole("progressbar", { name: "Context usage" });
     expect(progressbar).toHaveAttribute("aria-valuenow", "68");
