@@ -1,5 +1,6 @@
 import {
   Activity,
+  Bot,
   Brain,
   CircleDot,
   FileDiff,
@@ -18,7 +19,7 @@ import {
   Workflow,
   type LucideIcon,
 } from "lucide-react";
-import { defaultOrder, fileName, issueTabLabel, parseFileTab, type BuiltinTab, type RightTab } from "../../../product/state/ui";
+import { defaultOrder, fileName, issueTabLabel, parseBotTab, parseFileTab, type BuiltinTab, type RightTab } from "../../../product/state/ui";
 
 /** Tabs whose body fills `.tabpanel` edge-to-edge with its own internal padding. */
 export const FLUSH_TABS: ReadonlySet<RightTab> = new Set([
@@ -79,6 +80,8 @@ export const NEEDS_NETWORK: readonly RightTab[] = ["browser", "side"];
 
 /** `repoName` names the repository of a file tab that has one, so two files of the same name in two repositories are told apart; without a name the tab is its file's name alone. */
 export function tabOf(id: RightTab, repoName?: (repoId: string) => string | undefined): { id: RightTab; label: string; icon: LucideIcon } {
+  const botId = parseBotTab(id);
+  if (botId !== null) return { id, label: botId, icon: Bot };
   const file = parseFileTab(id);
   if (file?.kind === "issue") return { id, label: issueTabLabel(file.key), icon: CircleDot };
   if (file?.kind === "worktree") return { id, label: "Worktree", icon: GitBranch };

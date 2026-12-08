@@ -5,7 +5,7 @@ import {
   DRAFT_LAYOUT,
   RIGHT_TAB_IDS,
   defaultOrder,
-  isFileTab,
+  isDynamicTab,
   withTab,
   type ContextTab,
   type PaletteStart,
@@ -250,14 +250,14 @@ export const useUi = create<UiState>((set, get) => {
     },
     closePanelTab(tab) {
       const { panelTabOrder, panelTabsClosed, panelTab } = get();
-      const row = panelTabOrder.filter((id) => isFileTab(id) || !panelTabsClosed.includes(id));
+      const row = panelTabOrder.filter((id) => isDynamicTab(id) || !panelTabsClosed.includes(id));
       if (!row.includes(tab)) return;
       const at = row.indexOf(tab);
       const shown = panelTab && row.includes(panelTab) ? panelTab : row[0];
       rememberClosed(get().layoutKey, [tab]);
       set({
-        // A surface of the panel's own stays in the order, closed; a file tab is simply gone.
-        ...(isFileTab(tab)
+        // A surface of the panel's own stays in the order, closed; a dynamic tab (file or bot) is simply gone.
+        ...(isDynamicTab(tab)
           ? { panelTabOrder: panelTabOrder.filter((id) => id !== tab) }
           : { panelTabsClosed: [...panelTabsClosed, tab] }),
         ...(shown === tab ? { panelTab: row[at + 1] ?? row[at - 1] ?? null } : {}),
@@ -266,19 +266,19 @@ export const useUi = create<UiState>((set, get) => {
     },
     closeOtherPanelTabs(tab) {
       const { panelTabOrder, panelTabsClosed } = get();
-      if (!isFileTab(tab) && panelTabsClosed.includes(tab)) return;
-      rememberClosed(get().layoutKey, panelTabOrder.filter((id) => id !== tab && (isFileTab(id) || !panelTabsClosed.includes(id))));
+      if (!isDynamicTab(tab) && panelTabsClosed.includes(tab)) return;
+      rememberClosed(get().layoutKey, panelTabOrder.filter((id) => id !== tab && (isDynamicTab(id) || !panelTabsClosed.includes(id))));
       set({
         panelTabsClosed: RIGHT_TAB_IDS.filter((id) => id !== tab),
-        panelTabOrder: panelTabOrder.filter((id) => !isFileTab(id) || id === tab),
+        panelTabOrder: panelTabOrder.filter((id) => !isDynamicTab(id) || id === tab),
         panelTab: tab,
       });
       savePrefs();
     },
     closeAllPanelTabs() {
       const { panelTabOrder, panelTabsClosed } = get();
-      rememberClosed(get().layoutKey, panelTabOrder.filter((id) => isFileTab(id) || !panelTabsClosed.includes(id)));
-      set({ panelTabsClosed: [...RIGHT_TAB_IDS], panelTabOrder: get().panelTabOrder.filter((id) => !isFileTab(id)), panelTab: null });
+      rememberClosed(get().layoutKey, panelTabOrder.filter((id) => isDynamicTab(id) || !panelTabsClosed.includes(id)));
+      set({ panelTabsClosed: [...RIGHT_TAB_IDS], panelTabOrder: get().panelTabOrder.filter((id) => !isDynamicTab(id)), panelTab: null });
       savePrefs();
     },
     openPanelTab(tab) {
@@ -294,7 +294,7 @@ export const useUi = create<UiState>((set, get) => {
       while (stack.length > 0) {
         const tab = stack.pop()!;
         const { panelTabOrder, panelTabsClosed } = get();
-        if (isFileTab(tab) ? panelTabOrder.includes(tab) : !panelTabsClosed.includes(tab)) continue;
+        if (isDynamicTab(tab) ? panelTabOrder.includes(tab) : !panelTabsClosed.includes(tab)) continue;
         get().reopenPanelTab(tab);
         return true;
       }

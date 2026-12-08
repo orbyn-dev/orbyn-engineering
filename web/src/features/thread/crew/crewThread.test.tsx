@@ -5,15 +5,17 @@ import { ApiFailure } from "../../../api/client";
 import type { Thread } from "../../../api/types";
 import type { DelegatedBotSummary } from "../../../generated/DelegatedBotSummary";
 import { useConnection } from "../../../product/state/connection";
+import { botTabId, DRAFT_LAYOUT, RIGHT_TAB_IDS, useUi } from "../../../product/state/ui";
 import * as crewFeature from "../../crew";
 import { MentionMenu } from "../composer/MentionMenu";
 import { crewBotSuggestions } from "../composer/suggestions";
-import { BotSessionDrawer } from "./BotSessionDrawer";
+import { BotSessionPanel } from "./BotSessionPanel";
 import { SetupTeamBanner } from "./SetupTeamBanner";
 import { ThreadBotStrip } from "./ThreadBotStrip";
 import { ThreadDelegationCard } from "./ThreadDelegationCard";
 import { ThreadModeToggle } from "./ThreadModeToggle";
 import { useComposerCrew } from "./useComposerCrew";
+import { useThreadBotPanelTabs } from "./useThreadBotPanelTabs";
 import { useThreadCrewChannel } from "./useThreadCrewChannel";
 
 const SAMPLE_BOTS: DelegatedBotSummary[] = [
@@ -105,14 +107,13 @@ describe("Chief-of-Staff thread Crew components", () => {
     expect(onSelectBot).toHaveBeenCalledWith("build");
   });
 
-  it("BotSessionDrawer renders meta, bounded sub-workers, tool calls, actions, and closes on Escape", async () => {
+  it("BotSessionPanel renders flush right-panel body with meta, bounded sub-workers, tool calls, and actions", async () => {
     const user = userEvent.setup();
-    const onClose = vi.fn();
     const onStop = vi.fn();
     const onViewDiff = vi.fn();
 
-    render(
-      <BotSessionDrawer
+    const { container } = render(
+      <BotSessionPanel
         bot={SAMPLE_BOTS[1]!}
         threadId="t-1"
         projectId="proj-1"
@@ -120,36 +121,34 @@ describe("Chief-of-Staff thread Crew components", () => {
         contextPercent={42}
         subWorkers={[{ id: "sub-1", label: "Trace redirect tests", status: "Running", depth: 1 }]}
         toolCalls={[{ id: "tc-1", kind: "edit", label: "Edit auth/redirect.ts (+12 -4)" }]}
-        onClose={onClose}
         onStop={onStop}
         onViewDiff={onViewDiff}
       />,
     );
 
-    const drawer = screen.getByRole("complementary", { name: "Builder bot session drawer" });
-    expect(within(drawer).getByText("wt/fix-login")).toBeInTheDocument();
-    expect(within(drawer).getByText("Context 42%")).toBeInTheDocument();
-    expect(within(drawer).getByText("Edit auth/redirect.ts (+12 -4)")).toBeInTheDocument();
+    const panel = screen.getByRole("region", { name: "Builder bot session" });
+    expect(panel).toHaveClass("crew-bpanel");
+    expect(container.querySelector(".crew-drawer-scrim")).toBeNull();
+    expect(within(panel).getByText("wt/fix-login")).toBeInTheDocument();
+    expect(within(panel).getByText("Context 42%")).toBeInTheDocument();
+    expect(within(panel).getByText("Edit auth/redirect.ts (+12 -4)")).toBeInTheDocument();
 
     // Expand details via Info toggle to inspect full metadata and bounded sub-workers.
-    const infoBtn = within(drawer).getByRole("button", { name: "Toggle session details" });
+    const infoBtn = within(panel).getByRole("button", { name: "Toggle session details" });
     expect(infoBtn).toHaveAttribute("aria-expanded", "false");
     await user.click(infoBtn);
     expect(infoBtn).toHaveAttribute("aria-expanded", "true");
-    expect(within(drawer).getByText("42%")).toBeInTheDocument();
-    expect(within(drawer).getByText("Sub-workers (max depth 1)")).toBeInTheDocument();
+    expect(within(panel).getByText("42%")).toBeInTheDocument();
+    expect(within(panel).getByText("Sub-workers (max depth 1)")).toBeInTheDocument();
 
-    await user.click(within(drawer).getByRole("button", { name: "Stop bot" }));
+    await user.click(within(panel).getByRole("button", { name: "Stop bot" }));
     expect(onStop).toHaveBeenCalledWith("build");
 
-    await user.click(within(drawer).getByRole("button", { name: "View diff" }));
+    await user.click(within(panel).getByRole("button", { name: "View diff" }));
     expect(onViewDiff).toHaveBeenCalledTimes(1);
-
-    await user.keyboard("{Escape}");
-    expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it("BotSessionDrawer omits fake context percentages when telemetry is absent", async () => {
+  it("BotSessionPanel omits fake context percentages when telemetry is absent", async () => {
     const user = userEvent.setup();
     const queuedBot: DelegatedBotSummary = {
       ...SAMPLE_BOTS[1]!,
@@ -162,72 +161,147 @@ describe("Chief-of-Staff thread Crew components", () => {
     };
 
     const { rerender } = render(
-      <BotSessionDrawer
+      <BotSessionPanel
         bot={queuedBot}
         projectId="proj-1"
-        onClose={() => undefined}
       />,
     );
 
-    const drawer = screen.getByRole("complementary", { name: "Queued Builder bot session drawer" });
-    expect(within(drawer).getByText("Waiting to start")).toBeInTheDocument();
-    expect(within(drawer).queryByText("12%")).toBeNull();
-    expect(within(drawer).queryByRole("progressbar")).toBeNull();
+    const panel = screen.getByRole("region", { name: "Queued Builder bot session" });
+    expect(within(panel).getByText("Waiting to start")).toBeInTheDocument();
+    expect(within(panel).queryByText("12%")).toBeNull();
+    expect(within(panel).queryByRole("progressbar")).toBeNull();
 
     rerender(
-      <BotSessionDrawer
+      <BotSessionPanel
         bot={SAMPLE_BOTS[1]!}
         projectId="proj-1"
-        onClose={() => undefined}
       />,
     );
 
-    const activeDrawer = screen.getByRole("complementary", { name: "Builder bot session drawer" });
-    await user.click(within(activeDrawer).getByRole("button", { name: "Toggle session details" }));
-    expect(within(activeDrawer).getByText("Not reported yet")).toBeInTheDocument();
-    expect(within(activeDrawer).queryByText("42%")).toBeNull();
-    expect(within(activeDrawer).queryByRole("progressbar")).toBeNull();
+    const activePanel = screen.getByRole("region", { name: "Builder bot session" });
+    await user.click(within(activePanel).getByRole("button", { name: "Toggle session details" }));
+    expect(within(activePanel).getByText("Not reported yet")).toBeInTheDocument();
+    expect(within(activePanel).queryByText("42%")).toBeNull();
+    expect(within(activePanel).queryByRole("progressbar")).toBeNull();
   });
 
-  it("BotSessionDrawer renders progressbar when explicit contextPercent is provided", async () => {
+  it("BotSessionPanel renders progressbar when explicit contextPercent is provided", async () => {
     const user = userEvent.setup();
     render(
-      <BotSessionDrawer
+      <BotSessionPanel
         bot={SAMPLE_BOTS[1]!}
         projectId="proj-1"
         contextPercent={68}
-        onClose={() => undefined}
       />,
     );
 
-    const drawer = screen.getByRole("complementary", { name: "Builder bot session drawer" });
-    expect(within(drawer).getByText("Context 68%")).toBeInTheDocument();
-    await user.click(within(drawer).getByRole("button", { name: "Toggle session details" }));
-    expect(within(drawer).getByText("68%")).toBeInTheDocument();
-    const progressbar = within(drawer).getByRole("progressbar", { name: "Context usage" });
+    const panel = screen.getByRole("region", { name: "Builder bot session" });
+    expect(within(panel).getByText("Context 68%")).toBeInTheDocument();
+    await user.click(within(panel).getByRole("button", { name: "Toggle session details" }));
+    expect(within(panel).getByText("68%")).toBeInTheDocument();
+    const progressbar = within(panel).getByRole("progressbar", { name: "Context usage" });
     expect(progressbar).toHaveAttribute("aria-valuenow", "68");
   });
 
-  it("BotSessionDrawer renders overlay class and clickable scrim when overlay is true", async () => {
-    const user = userEvent.setup();
-    const onClose = vi.fn();
+  it("useThreadBotPanelTabs opens bot:<botId> panel tab on sidebar useBotSessionFocus and clears focus on close or tab switch", () => {
+    useConnection.setState({ crewPreview: true });
+    useUi.getState().setLayoutKey(DRAFT_LAYOUT);
+    useUi.setState({
+      layouts: {},
+      panelOpen: false,
+      panelTab: null,
+      panelTabOrder: [...RIGHT_TAB_IDS],
+      panelTabsClosed: [...RIGHT_TAB_IDS],
+    });
+    crewFeature.useBotSessionFocus.getState().clear();
 
-    const { container } = render(
-      <BotSessionDrawer
-        bot={SAMPLE_BOTS[1]!}
-        projectId="proj-1"
-        overlay
-        onClose={onClose}
-      />,
+    const { unmount } = renderHook(() =>
+      useThreadBotPanelTabs({
+        threadId: "t-1",
+        thread: undefined,
+        bots: SAMPLE_BOTS,
+        onRefreshThread: async () => undefined,
+      }),
     );
 
-    const drawer = screen.getByRole("complementary", { name: "Builder bot session drawer" });
-    expect(drawer).toHaveClass("crew-drawer", "crew-drawer-overlay");
+    act(() => {
+      crewFeature.useBotSessionFocus.getState().focus({
+        id: "build",
+        role: "builder",
+        label: "Builder",
+        threadId: "t-1",
+        state: "working",
+      });
+    });
 
-    const scrim = container.querySelector<HTMLButtonElement>(".crew-drawer-scrim");
-    expect(scrim).not.toBeNull();
-    await user.click(scrim!);
-    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(useUi.getState().panelOpen).toBe(true);
+    expect(useUi.getState().panelTab).toBe(botTabId("build"));
+    expect(crewFeature.useBotSessionFocus.getState().focused?.id).toBe("build");
+
+    // Closing the bot tab clears sidebar focus so highlight stays in sync.
+    act(() => {
+      useUi.getState().closePanelTab(botTabId("build"));
+    });
+    expect(crewFeature.useBotSessionFocus.getState().focused).toBeNull();
+
+    // Re-focusing and switching away to another tab (e.g. diff) also clears sidebar focus.
+    act(() => {
+      crewFeature.useBotSessionFocus.getState().focus({
+        id: "build",
+        role: "builder",
+        label: "Builder",
+        threadId: "t-1",
+        state: "working",
+      });
+    });
+    expect(useUi.getState().panelTab).toBe(botTabId("build"));
+    expect(crewFeature.useBotSessionFocus.getState().focused?.id).toBe("build");
+
+    act(() => {
+      useUi.getState().openPanelTab("diff");
+    });
+    expect(useUi.getState().panelTab).toBe("diff");
+    expect(crewFeature.useBotSessionFocus.getState().focused).toBeNull();
+
+    unmount();
+  });
+
+  it("useThreadBotPanelTabs does not open a bot tab from useBotSessionFocus when crewPreview is disabled", () => {
+    useConnection.setState({ crewPreview: false });
+    useUi.getState().setLayoutKey(DRAFT_LAYOUT);
+    useUi.setState({
+      layouts: {},
+      panelOpen: false,
+      panelTab: null,
+      panelTabOrder: [...RIGHT_TAB_IDS],
+      panelTabsClosed: [...RIGHT_TAB_IDS],
+    });
+    crewFeature.useBotSessionFocus.getState().clear();
+
+    const { unmount } = renderHook(() =>
+      useThreadBotPanelTabs({
+        threadId: "t-1",
+        thread: undefined,
+        bots: [],
+        onRefreshThread: async () => undefined,
+      }),
+    );
+
+    act(() => {
+      crewFeature.useBotSessionFocus.getState().focus({
+        id: "subagent-1",
+        role: "builder",
+        label: "Subagent",
+        threadId: "t-1",
+        state: "working",
+      });
+    });
+
+    expect(useUi.getState().panelOpen).toBe(false);
+    expect(useUi.getState().panelTab).toBeNull();
+    crewFeature.useBotSessionFocus.getState().clear();
+    unmount();
   });
 
   it("ThreadModeToggle switches between Team and Solo", async () => {
