@@ -1,13 +1,14 @@
 import { useEffect, useId, useState } from "react";
-import { CREW_TABS as TABS, routeHref, type CrewTab } from "../../../../product/state/route";
+import { routeHref, type CrewTab } from "../../../../product/state/route";
 import { PageBar } from "../../../../product/ui/PageBar";
 import { BoardView } from "../../board/BoardView";
 import { useBoardFocus } from "../../board/focus";
+import { CrewHome } from "../../home/CrewHome";
+import { CrewProjectSetup } from "../../home/CrewProjectSetup";
 import { LanesView } from "../../map/LanesView";
 import { MapView } from "../../map/MapView";
 import { CrewTabs } from "../../flow/live/CrewTabs";
 import { FlowView } from "../../flow/live/FlowView";
-import { NeedsYouInbox } from "../../needsyou/NeedsYouInbox";
 import { ReviewTab } from "../review/ReviewTab";
 import { ApprovalsTab } from "./ApprovalsTab";
 import { BackgroundTab } from "./Background";
@@ -16,8 +17,19 @@ import { useRunFocus } from "./runFocus";
 import { TrustTab } from "./Trust";
 import { useCrewPreview } from "./useCrew";
 
-const LABEL: Record<CrewTab, string> = { approvals: "Approvals", trust: "Trust", background: "Background", inbox: "Inbox", review: "Review", flow: "Flow", board: "Board", map: "Map", lanes: "Lanes" };
-export const CREW_TABS: { id: CrewTab; label: string }[] = TABS.map((id) => ({ id, label: LABEL[id] }));
+const LEGACY_TABS = ["approvals", "trust", "background", "inbox", "review", "flow", "board", "map", "lanes"] as const;
+const LABEL: Record<(typeof LEGACY_TABS)[number], string> = {
+  approvals: "Approvals",
+  trust: "Trust",
+  background: "Background",
+  inbox: "Inbox",
+  review: "Review",
+  flow: "Flow",
+  board: "Board",
+  map: "Map",
+  lanes: "Lanes",
+};
+export const CREW_TABS: { id: CrewTab; label: string }[] = LEGACY_TABS.map((id) => ({ id, label: LABEL[id] }));
 
 /**
  * The Crew screens this slice owns: the approval log, trust and background crews. Nothing is drawn while
@@ -50,15 +62,21 @@ export function CrewSurface({ tab: opened, task }: { tab: CrewTab; task?: string
     if (wantsRun) select("background");
   }, [wantsRun]);
   if (!on) return null;
+  if (tab === "team" || tab === "activity" || tab === "inbox") {
+    return <CrewHome initialTab={tab} />;
+  }
+  if (tab === "setup") {
+    return <CrewProjectSetup />;
+  }
   return (
     <div className="ap-surface">
-      <PageBar>
+      <PageBar actions={<a className="back-link ch-legacy-bar" href={routeHref({ name: "crew", tab: "team" })}>Crew home</a>}>
         <h1>Crew</h1>
       </PageBar>
       <FirstRunBanner />
       <CrewTabs tabs={CREW_TABS} active={tab} onSelect={select} base={id} />
       <div className="ap-panel" role="tabpanel" id={`${id}-panel`} aria-labelledby={`${id}-${tab}`}>
-        {tab === "approvals" ? <ApprovalsTab /> : tab === "trust" ? <TrustTab /> : tab === "inbox" ? <NeedsYouInbox /> : tab === "review" ? <ReviewTab /> : tab === "flow" ? <FlowView key={locatedTask ?? "list"} task={locatedTask} /> : tab === "board" ? <BoardView /> : tab === "map" ? <MapView /> : tab === "lanes" ? <LanesView /> : <BackgroundTab />}
+        {tab === "approvals" ? <ApprovalsTab /> : tab === "trust" ? <TrustTab /> : tab === "review" ? <ReviewTab /> : tab === "flow" ? <FlowView key={locatedTask ?? "list"} task={locatedTask} /> : tab === "board" ? <BoardView /> : tab === "map" ? <MapView /> : tab === "lanes" ? <LanesView /> : <BackgroundTab />}
       </div>
     </div>
   );

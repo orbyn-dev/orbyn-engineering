@@ -34,7 +34,7 @@ export type SettingsSubPage = "theme-editor";
 const ROW_KEY = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 /** The Crew screens built so far; the rest join as they land. */
-export const CREW_TABS = ["approvals", "trust", "background", "inbox", "review", "flow", "board", "map", "lanes"] as const;
+export const CREW_TABS = ["team", "activity", "inbox", "setup", "approvals", "trust", "background", "review", "flow", "board", "map", "lanes"] as const;
 export type CrewTab = (typeof CREW_TABS)[number];
 
 /**
@@ -99,8 +99,8 @@ export type Route =
   | { name: "tasks" }
   | { name: "memory" }
   | { name: "gate" }
-  /** Crew Preview: drawn only while the service says Crew is on. `view` is a sub-view of the tab it sits in, and `repo` the project a sub-view that picks its own opens for. */
-  | { name: "crew"; tab: CrewTab; task?: string; view?: CrewReviewView; repo?: string; days?: 30 | 60 | 90 }
+  /** Crew Preview: drawn only while the service says Crew is on. `view` is a sub-view of the tab it sits in, `repo` the project a sub-view or setup opens for, and `filter` narrows Activity (e.g. `reviewer`). */
+  | { name: "crew"; tab: CrewTab; task?: string; view?: CrewReviewView; repo?: string; days?: 30 | 60 | 90; filter?: "reviewer" }
   /** The list, or one pull request of one project, or a branch that has no pull request yet (the `pr-detail-none` page of issue 506, read through `GET /api/projects/{id}/branches/detail`). `number` and `branch` are mutually exclusive. `run` names the tab the way in asked for (`?run=1`): the list's Crew run marker opens the pull request on its Run page. */
   /** A pull request is a project's and a number's; `repo` names which of the project's repositories it is in, absent for the project's own. */
   | { name: "pulls"; project?: string; number?: number; branch?: string; run?: boolean; repo?: string }
@@ -168,6 +168,12 @@ export function routeHref(route: Route): string {
     case "crew": {
       if (route.task !== undefined) return route.tab === "flow" && isCrewTaskId(route.task) ? `#/crew/flow/task/${enc(route.task)}` : "#/";
       const base = route.view !== undefined ? `#/crew/${route.tab}/${route.view}` : `#/crew/${route.tab}`;
+      if (route.tab === "setup") {
+        return route.repo !== undefined && route.repo !== "" ? `${base}?project=${enc(route.repo)}` : base;
+      }
+      if (route.tab === "activity" && route.filter === "reviewer") {
+        return `${base}?filter=reviewer`;
+      }
       if (route.tab === "review" && route.view === "dashboard") {
         const query = [
           ...(route.repo !== undefined ? [`repo=${enc(route.repo)}`] : []),
@@ -291,7 +297,18 @@ export function parseRoute(hash: string): Route {
     case "gate":
       return { name: "gate" };
     case "crew": {
-      const tab = CREW_TABS.find((entry) => entry === first) ?? "approvals";
+      if (first === "review-gate" || first === "review_gate") {
+        return { name: "crew", tab: "activity", filter: "reviewer" };
+      }
+      const tab = CREW_TABS.find((entry) => entry === first) ?? "team";
+      if (tab === "setup") {
+        const rawProject = params.get("project") ?? params.get("repo");
+        return rawProject ? { name: "crew", tab, repo: rawProject } : { name: "crew", tab };
+      }
+      if (tab === "activity") {
+        const filterParam = params.get("filter") ?? params.get("role");
+        return filterParam === "reviewer" ? { name: "crew", tab, filter: "reviewer" } : { name: "crew", tab };
+      }
       // A sub-view names a view of the tab it belongs to; a second segment under any other tab names nothing.
       const view = tab === "review" ? CREW_REVIEW_VIEWS.find((entry) => entry === second) : undefined;
       if (view === undefined) return { name: "crew", tab };

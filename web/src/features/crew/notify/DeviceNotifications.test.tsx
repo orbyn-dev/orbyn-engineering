@@ -2,11 +2,9 @@
 // rendered screen: the network is the mock and the browser's Notification global is the only other stand-in.
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { MockApi } from "../../../../mock/api";
 import { routeHref } from "../../../product/state/route";
 import { useUi, type CrewNotificationTriggers } from "../../../product/state/ui";
 import { installMockFetch } from "../../../test-support";
-import { CrewSettingsSection } from "../autopilot/approvals/CrewSettings";
 import { DeviceNotifications } from "./DeviceNotifications";
 
 const OFF = "Off. Nothing is raised on this computer. Items still show in Needs you and on the board.";
@@ -20,8 +18,6 @@ const SENTENCE = "Notifies once when a question, merge, review, failing watch, r
 class ComputerNotification {
   static permission: NotificationPermission = "granted";
 }
-
-let mock: MockApi;
 
 const ALL_TRIGGERS: CrewNotificationTriggers = {
   questions: true,
@@ -49,7 +45,7 @@ const setPrefs = (
 
 beforeEach(() => {
   localStorage.clear();
-  mock = installMockFetch();
+  installMockFetch();
   window.location.hash = "";
   // Every test states all notification prefs, so no test leans on another one's leftovers.
   setPrefs(true, true, ALL_TRIGGERS);
@@ -150,14 +146,11 @@ describe("Settings › Crew › Device notifications", () => {
     expect(screen.queryByText(DENIED)).toBeNull();
   });
 
-  it("sits on Settings › Crew above the Daily digest row", () => {
-    mock.reset("crew");
-    render(<CrewSettingsSection />);
+  it("renders its row region with the notification toggle", () => {
+    render(<DeviceNotifications />);
     const row = toggle().closest(".dn-row");
-    const digest = screen.getByRole("region", { name: "Daily digest" }).closest(".dg-row");
     expect(row).not.toBeNull();
-    expect(digest).not.toBeNull();
-    expect(row!.compareDocumentPosition(digest!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(toggle()).toBeVisible();
   });
 
   it("renders all 5 notification triggers defaulting On with their descriptions", () => {

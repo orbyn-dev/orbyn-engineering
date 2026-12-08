@@ -40,7 +40,9 @@ const open = (hash: string) => {
 describe("Settings › Crew: the four entry rows (settings-crew, entry-crew-settings-narrow-window)", () => {
   it("draws Review capacity, Escapes, Independent oracle and Reviewer backtest in that order, and reads nothing", async () => {
     mock.reset("crew-escapes");
+    const user = userEvent.setup();
     render(<SettingsPage section="crew" onClose={() => undefined} />);
+    await user.click(await screen.findByRole("button", { name: "Advanced", description: /Concurrency, turn limits/ }));
     const rows = await screen.findAllByRole("region", { name: /Review capacity|Escapes|Independent oracle|Reviewer backtest/ });
     expect(rows.map((row) => within(row).getByRole("button").textContent)).toEqual(["Open Review capacity", "Open", "Open Independent oracle", "Open Reviewer backtest"]);
     expect(reads("/api/crew/escapes")).toHaveLength(0);
@@ -52,6 +54,7 @@ describe("Settings › Crew: the four entry rows (settings-crew, entry-crew-sett
     mock.reset("crew-escapes");
     const user = userEvent.setup();
     render(<SettingsPage section="crew" onClose={() => undefined} />);
+    await user.click(await screen.findByRole("button", { name: "Advanced", description: /Concurrency, turn limits/ }));
     const row = await screen.findByRole("region", { name: "Escapes" });
     expect(within(row).getByText(/Every revert, and every bug found after a merge that you don’t revert, is a possible escape/)).toBeInTheDocument();
     expect(within(row).queryByText("Defaults")).toBeNull();
@@ -67,6 +70,7 @@ describe("Settings › Crew: the four entry rows (settings-crew, entry-crew-sett
     mock.reset("crew-oracle");
     const user = userEvent.setup();
     render(<SettingsPage section="crew" onClose={() => undefined} />);
+    await user.click(await screen.findByRole("button", { name: "Advanced", description: /Concurrency, turn limits/ }));
     const row = await screen.findByRole("region", { name: "Independent oracle" });
     expect(within(row).queryByText("Planned")).toBeNull();
     const button = within(row).getByRole("button", { name: "Open Independent oracle" });
@@ -80,6 +84,7 @@ describe("Settings › Crew: the four entry rows (settings-crew, entry-crew-sett
     mock.reset("crew-backtest");
     const user = userEvent.setup();
     render(<SettingsPage section="crew" onClose={() => undefined} />);
+    await user.click(await screen.findByRole("button", { name: "Advanced", description: /Concurrency, turn limits/ }));
     const row = await screen.findByRole("region", { name: "Reviewer backtest" });
     expect(within(row).getByText(/The live runner is not approved, so a backtest can’t start yet\./)).toBeInTheDocument();
     expect(within(row).queryByText("Budget not set")).toBeNull();

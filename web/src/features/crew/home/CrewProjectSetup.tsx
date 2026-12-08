@@ -1,0 +1,500 @@
+import { X } from "lucide-react";
+import { useMemo, useRef, useState, type JSX, type KeyboardEvent } from "react";
+import { navigate, routeHref, useRoute } from "../../../product/state/route";
+import { useVisibleProjects, useWorkspace } from "../../../product/state/workspace";
+import { Button } from "../../../ui/controls";
+import { BotFace, type BotRole } from "./BotFaceShim";
+import {
+  CREW_PROVIDERS,
+  buildProposedProfile,
+  modelsForProvider,
+  normalizeProviderName,
+  useCrewProfiles,
+  type CrewRoleConfig,
+  type CrewWorkMode,
+  type ProjectCrewProfile,
+} from "./crewProfileStore";
+import "./crewHome.css";
+
+const EFFORT_OPTIONS: readonly CrewRoleConfig["effort"][] = ["Low", "Medium", "High"];
+const ROLE_CYCLE: readonly BotRole[] = ["build", "review", "research", "chief"];
+
+export function CrewProjectSetup({
+  projectId: propProjectId,
+}: {
+  projectId?: string;
+} = {}): JSX.Element {
+  const route = useRoute();
+  const routeProjectId = route.name === "crew" ? route.repo : undefined;
+
+  const visibleProjects = useVisibleProjects();
+  const rawProjects = useWorkspace((state) => state.projects.data);
+  const projects = useMemo(
+    () =>
+      visibleProjects ??
+      rawProjects?.filter((project) => !project.library && !project.scratch) ??
+      [],
+    [visibleProjects, rawProjects],
+  );
+
+  const requestedId = propProjectId ?? routeProjectId;
+  const matchedProject =
+    (requestedId
+      ? projects.find((project) => project.id === requestedId)
+      : undefined) ??
+    projects.find((project) => project.is_git) ??
+    projects[0];
+
+  const effectiveProjectId = matchedProject?.id ?? requestedId ?? "default";
+  const projectName = matchedProject?.name ?? requestedId ?? "Project";
+
+  return (
+    <CrewProjectSetupForm
+      key={effectiveProjectId}
+      effectiveProjectId={effectiveProjectId}
+      projectName={projectName}
+    />
+  );
+}
+
+function CrewProjectSetupForm({
+  effectiveProjectId,
+  projectName,
+}: {
+  effectiveProjectId: string;
+  projectName: string;
+}): JSX.Element {
+  const engines = useWorkspace((state) => state.engines.data);
+  const global = useCrewProfiles((state) => state.global);
+  const storedProject = useCrewProfiles(
+    (state) => state.projects[effectiveProjectId],
+  );
+  const saveProjectProfile = useCrewProfiles((state) => state.saveProjectProfile);
+
+  const [draft, setDraft] = useState<ProjectCrewProfile>(() => {
+    if (storedProject && storedProject.status === "ready") {
+      return {
+        ...storedProject,
+        checks: [...storedProject.checks],
+        roles: storedProject.roles.map((role) => ({ ...role })),
+      };
+    }
+    return buildProposedProfile(
+      effectiveProjectId,
+      storedProject,
+      global,
+      engines ?? undefined,
+    );
+  });
+  const [addingCheck, setAddingCheck] = useState(false);
+  const [checkDraft, setCheckDraft] = useState("");
+  const workModeRef = useRef<HTMLDivElement>(null);
+
+  const installedProviders = useMemo(() => {
+    const detected = (engines ?? [])
+      .filter((engine) => engine.installed)
+      .map((engine) => normalizeProviderName(engine));
+    const unique = [...new Set(detected)];
+    return unique.length > 0 ? unique : [...CREW_PROVIDERS.slice(0, 3)];
+  }, [engines]);
+
+  const providerOptions = useMemo(() => {
+    const merged = new Set<string>([...installedProviders, ...CREW_PROVIDERS]);
+    for (const role of draft.roles) merged.add(role.provider);
+    return [...merged];
+  }, [installedProviders, draft.roles]);
+
+  const animated = global.botAnimations !== "off";
+
+  const updateRole = (id: string, patch: Partial<CrewRoleConfig>) => {
+    setDraft((current) => ({
+      ...current,
+      roles: current.roles.map((role) =>
+        role.id === id ? { ...role, ...patch } : role,
+      ),
+    }));
+  };
+
+  const handleAddRole = () => {
+    setDraft((current) => {
+      const index = current.roles.length + 1;
+      const botRole = ROLE_CYCLE[(index - 1) % ROLE_CYCLE.length] ?? "build";
+      const provider = installedProviders[0] ?? "Claude SDK";
+      const model = modelsForProvider(provider)[0] ?? "Sonnet 4.6";
+      const next: CrewRoleConfig = {
+        id: `role-${Date.now()}-${index}`,
+        role: botRole,
+        name: `Specialist ${index}`,
+        responsibility: "Handles focused project tasks",
+        provider,
+        model,
+        effort: "Medium",
+        isolatedWorktree: botRole === "build",
+        enabled: true,
+      };
+      return {
+        ...current,
+        roles: [...current.roles, next],
+      };
+    });
+  };
+
+  const handleProviderChange = (role: CrewRoleConfig, provider: string) => {
+    const availableModels = modelsForProvider(provider);
+    const nextModel = availableModels.includes(role.model)
+      ? role.model
+      : (availableModels[0] ?? role.model);
+    updateRole(role.id, { provider, model: nextModel });
+  };
+
+  const setWorkMode = (workMode: CrewWorkMode) => {
+    setDraft((current) => ({ ...current, workMode }));
+  };
+
+  const onWorkModeKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (
+      event.key !== "ArrowLeft" &&
+      event.key !== "ArrowRight" &&
+      event.key !== "ArrowUp" &&
+      event.key !== "ArrowDown"
+    ) {
+      return;
+    }
+    event.preventDefault();
+    const next: CrewWorkMode =
+      draft.workMode === "isolated" ? "parallel" : "isolated";
+    setWorkMode(next);
+    requestAnimationFrame(() => {
+      workModeRef.current
+        ?.querySelector<HTMLElement>(`[data-mode="${next}"]`)
+        ?.focus();
+    });
+  };
+
+  const stepParallelBots = (delta: number) => {
+    setDraft((current) => ({
+      ...current,
+      maxParallelBots: Math.min(8, Math.max(1, current.maxParallelBots + delta)),
+    }));
+  };
+
+  const removeCheck = (command: string) => {
+    setDraft((current) => ({
+      ...current,
+      checks: current.checks.filter((item) => item !== command),
+    }));
+  };
+
+  const submitCheck = () => {
+    const trimmed = checkDraft.trim();
+    if (trimmed && !draft.checks.includes(trimmed)) {
+      setDraft((current) => ({
+        ...current,
+        checks: [...current.checks, trimmed],
+      }));
+    }
+    setCheckDraft("");
+    setAddingCheck(false);
+  };
+
+  const handleRescan = () => {
+    const proposed = buildProposedProfile(
+      effectiveProjectId,
+      draft,
+      global,
+      engines ?? undefined,
+    );
+    setDraft(proposed);
+  };
+
+  const handleSave = () => {
+    saveProjectProfile(effectiveProjectId, {
+      ...draft,
+      projectId: effectiveProjectId,
+      status: "ready",
+      useGlobalDefaults: false,
+    });
+    navigate({ name: "crew", tab: "team" });
+  };
+
+  return (
+    <div className="ch-root">
+      <header className="topbar ch-header">
+        <div className="ch-crumbs">
+          <a
+            className="ch-crumb-link"
+            href={routeHref({ name: "crew", tab: "team" })}
+          >
+            Crew
+          </a>
+          <span className="ch-crumb-sep" aria-hidden="true">
+            /
+          </span>
+          <span>{projectName}</span>
+          <span className="ch-crumb-sep" aria-hidden="true">
+            /
+          </span>
+          <span>Team setup</span>
+        </div>
+        <div className="ch-header-actions">
+          <Button
+            tone="quiet"
+            small
+            onClick={() => navigate({ name: "crew", tab: "team" })}
+          >
+            Cancel
+          </Button>
+        </div>
+      </header>
+
+      <div className="ch-body">
+        <section
+          className="ch-proposal-banner"
+          aria-label="Chief of Staff proposal"
+        >
+          <BotFace
+            role="chief"
+            state="thinking"
+            size={32}
+            halo={40}
+            animated={animated}
+          />
+          <div className="ch-banner-copy">
+            <strong>Chief of Staff proposal</strong>
+            <span>
+              Detected {installedProviders.join(", ")} on this device. Review
+              the suggested roles for {projectName}.
+            </span>
+          </div>
+          <div className="ch-banner-actions">
+            <Button tone="secondary" small onClick={handleRescan}>
+              Re-scan
+            </Button>
+            <Button tone="primary" small onClick={handleSave}>
+              Save team setup
+            </Button>
+          </div>
+        </section>
+
+        <section className="ch-section-card" aria-label="Role mapping">
+          <div className="ch-section-head">
+            <h2>Team roles</h2>
+            <Button tone="quiet" small onClick={handleAddRole}>
+              + Add role
+            </Button>
+          </div>
+          <table className="ch-role-table">
+            <thead>
+              <tr>
+                <th scope="col">Role</th>
+                <th scope="col">Responsibility</th>
+                <th scope="col">Provider</th>
+                <th scope="col">Model</th>
+                <th scope="col">Effort</th>
+              </tr>
+            </thead>
+            <tbody>
+              {draft.roles.map((role) => {
+                const models = modelsForProvider(role.provider, role.model);
+                return (
+                  <tr key={role.id}>
+                    <td>
+                      <div className="ch-role-cell">
+                        <BotFace
+                          role={role.role}
+                          state="idle"
+                          size={32}
+                          halo={40}
+                          animated={animated}
+                        />
+                        <b>{role.name}</b>
+                      </div>
+                    </td>
+                    <td>{role.responsibility}</td>
+                    <td>
+                      <select
+                        aria-label={`${role.name} provider`}
+                        className="ch-role-select"
+                        value={role.provider}
+                        onChange={(event) =>
+                          handleProviderChange(role, event.target.value)
+                        }
+                      >
+                        {providerOptions.map((provider) => (
+                          <option key={provider} value={provider}>
+                            {provider}
+                          </option>
+                        ))}
+                      </select>
+                    </td>
+                    <td>
+                      <select
+                        aria-label={`${role.name} model`}
+                        className="ch-role-select"
+                        value={role.model}
+                        onChange={(event) =>
+                          updateRole(role.id, { model: event.target.value })
+                        }
+                      >
+                        {models.map((model) => (
+                          <option key={model} value={model}>
+                            {model}
+                          </option>
+                        ))}
+                      </select>
+                    </td>
+                    <td>
+                      <select
+                        aria-label={`${role.name} effort`}
+                        className="ch-role-select"
+                        value={role.effort}
+                        onChange={(event) =>
+                          updateRole(role.id, {
+                            effort: event.target.value as CrewRoleConfig["effort"],
+                          })
+                        }
+                      >
+                        {EFFORT_OPTIONS.map((effort) => (
+                          <option key={effort} value={effort}>
+                            {effort}
+                          </option>
+                        ))}
+                      </select>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </section>
+
+        <section className="ch-section-card" aria-label="Workspace rules">
+          <div className="ch-rules-list">
+            <div className="ch-rule-row">
+              <div className="ch-rule-copy">
+                <b>Work mode</b>
+                <small>
+                  Keep each bot in its own worktree or share one checkout
+                </small>
+              </div>
+              <div
+                ref={workModeRef}
+                className="segmented"
+                role="radiogroup"
+                aria-label="Work mode"
+                onKeyDown={onWorkModeKeyDown}
+              >
+                <button
+                  type="button"
+                  role="radio"
+                  data-mode="isolated"
+                  aria-checked={draft.workMode === "isolated"}
+                  tabIndex={draft.workMode === "isolated" ? 0 : -1}
+                  onClick={() => setWorkMode("isolated")}
+                >
+                  Isolated
+                </button>
+                <button
+                  type="button"
+                  role="radio"
+                  data-mode="parallel"
+                  aria-checked={draft.workMode === "parallel"}
+                  tabIndex={draft.workMode === "parallel" ? 0 : -1}
+                  onClick={() => setWorkMode("parallel")}
+                >
+                  Parallel
+                </button>
+              </div>
+            </div>
+
+            <div className="ch-rule-row">
+              <div className="ch-rule-copy">
+                <b>Max parallel bots</b>
+                <small>Concurrent workers allowed in this repository</small>
+              </div>
+              <div className="ch-stepper" role="group" aria-label="Max parallel bots">
+                <button
+                  type="button"
+                  className="ch-stepper-btn"
+                  aria-label="Decrease max parallel bots"
+                  disabled={draft.maxParallelBots <= 1}
+                  onClick={() => stepParallelBots(-1)}
+                >
+                  −
+                </button>
+                <span className="ch-stepper-val">{draft.maxParallelBots}</span>
+                <button
+                  type="button"
+                  className="ch-stepper-btn"
+                  aria-label="Increase max parallel bots"
+                  disabled={draft.maxParallelBots >= 8}
+                  onClick={() => stepParallelBots(1)}
+                >
+                  +
+                </button>
+              </div>
+            </div>
+
+            <div className="ch-rule-row">
+              <div className="ch-rule-copy">
+                <b>Checks before closing</b>
+                <small>Commands bots must pass before finishing</small>
+              </div>
+              <div className="ch-checks-wrap">
+                {draft.checks.map((check) => (
+                  <span key={check} className="ch-check-pill">
+                    <span>{check}</span>
+                    <button
+                      type="button"
+                      className="ch-check-remove"
+                      aria-label={`Remove ${check}`}
+                      onClick={() => removeCheck(check)}
+                    >
+                      <X size={12} aria-hidden="true" />
+                    </button>
+                  </span>
+                ))}
+                {addingCheck ? (
+                  <form
+                    className="ch-check-form"
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      submitCheck();
+                    }}
+                  >
+                    <input
+                      type="text"
+                      className="ch-check-input"
+                      aria-label="New check command"
+                      placeholder="e.g. npm run lint"
+                      value={checkDraft}
+                      onChange={(event) => setCheckDraft(event.target.value)}
+                      onKeyDown={(event) => {
+                        if (event.key === "Escape") {
+                          setCheckDraft("");
+                          setAddingCheck(false);
+                        }
+                      }}
+                      autoFocus
+                    />
+                    <Button type="submit" tone="secondary" small>
+                      Add
+                    </Button>
+                  </form>
+                ) : (
+                  <Button
+                    tone="quiet"
+                    small
+                    onClick={() => setAddingCheck(true)}
+                  >
+                    + Add check
+                  </Button>
+                )}
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+  );
+}

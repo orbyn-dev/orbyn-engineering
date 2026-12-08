@@ -45,6 +45,12 @@ describe("routes", () => {
     { name: "settings", section: "crew", crewPage: "coverage", repo: "p/app", from: "capacity", area: "web/auth" },
     { name: "settings", section: "crew", crewPage: "coverage", from: "escapes" },
     { name: "settings", section: "crew", crewPage: "capacity", repo: "p/app" },
+    { name: "crew", tab: "team" },
+    { name: "crew", tab: "activity" },
+    { name: "crew", tab: "activity", filter: "reviewer" },
+    { name: "crew", tab: "inbox" },
+    { name: "crew", tab: "setup" },
+    { name: "crew", tab: "setup", repo: "p/app" },
     { name: "crew", tab: "review" },
     { name: "crew", tab: "review", view: "merge-queue" },
     { name: "crew", tab: "review", view: "digest" },
@@ -91,6 +97,21 @@ describe("routes", () => {
     expect(parseRoute("#/settings/crew/nope")).toEqual({ name: "settings", section: "crew" });
     // An id belongs only to the pages that name one.
     expect(parseRoute("#/settings/crew/escapes?id=x")).toEqual({ name: "settings", section: "crew", crewPage: "escapes" });
+  });
+
+  it("defaults #/crew to team and keeps #/crew/setup?project= round-tripping", () => {
+    expect(parseRoute("#/crew")).toEqual({ name: "crew", tab: "team" });
+    expect(parseRoute("#/crew/unknown")).toEqual({ name: "crew", tab: "team" });
+    expect(routeHref({ name: "crew", tab: "team" })).toBe("#/crew/team");
+    expect(routeHref({ name: "crew", tab: "activity" })).toBe("#/crew/activity");
+    expect(routeHref({ name: "crew", tab: "activity", filter: "reviewer" })).toBe("#/crew/activity?filter=reviewer");
+    expect(parseRoute("#/crew/activity?filter=reviewer")).toEqual({ name: "crew", tab: "activity", filter: "reviewer" });
+    expect(parseRoute("#/crew/activity?role=reviewer")).toEqual({ name: "crew", tab: "activity", filter: "reviewer" });
+    expect(parseRoute("#/crew/review-gate")).toEqual({ name: "crew", tab: "activity", filter: "reviewer" });
+    expect(routeHref({ name: "crew", tab: "setup" })).toBe("#/crew/setup");
+    expect(routeHref({ name: "crew", tab: "setup", repo: "p/app" })).toBe("#/crew/setup?project=p%2Fapp");
+    expect(parseRoute("#/crew/setup?project=p%2Fapp")).toEqual({ name: "crew", tab: "setup", repo: "p/app" });
+    expect(parseRoute("#/crew/setup?project=")).toEqual({ name: "crew", tab: "setup" });
   });
 
   it("keeps the Dashboard in the Review tab, where the designs draw it, and sends an old Settings address there", () => {

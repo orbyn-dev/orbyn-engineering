@@ -64,12 +64,12 @@ export const labels: Record<SettingsSection, string> = {
 /** The reference product's order. Sections without a backend here stay out. */
 const groups: { label: string; collapsible?: boolean; sections: SettingsSection[] }[] = [
   { label: "Basics", sections: ["general", "account", "appearance", "providers", "chat"] },
-  { label: "Workspace", sections: ["projects", "browser", "source-control", "tools", "keybindings"] },
-  { label: "Advanced", collapsible: true, sections: ["connections", "diffs", "threads", "tasks", "crew", "secrets", "worktrees", "maintenance", "labs", "about", "archive"] },
+  { label: "Workspace", sections: ["projects", "crew", "browser", "source-control", "tools", "keybindings"] },
+  { label: "Advanced", collapsible: true, sections: ["connections", "diffs", "threads", "tasks", "secrets", "worktrees", "maintenance", "labs", "about", "archive"] },
 ];
 
 const ADVANCED_SECTIONS = new Set<SettingsSection>([
-  "connections", "diffs", "threads", "tasks", "crew", "secrets", "worktrees", "maintenance", "labs", "about", "archive",
+  "connections", "diffs", "threads", "tasks", "secrets", "worktrees", "maintenance", "labs", "about", "archive",
 ]);
 
 const views: Record<SettingsSection, () => React.JSX.Element | null> = {
