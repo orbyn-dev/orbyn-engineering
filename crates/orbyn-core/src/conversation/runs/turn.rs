@@ -186,6 +186,14 @@ impl RunManager {
         // The engine reads an attached text file itself, so it is given a masked copy in the run's
         // own folder; the person's file stays as uploaded (docs/attachments-transcripts.md).
         let files = self.masked_attachment_copies(&thread.project_id, &files, run_dir)?;
+        let kind = RunKind::parse(&prompt);
+        let crew = self.crew.get().and_then(std::sync::Weak::upgrade);
+        let crew_coordinator = if kind == RunKind::Turn {
+            crew.as_ref()
+                .and_then(|core| core.chief_of_staff_context(thread))
+        } else {
+            None
+        };
         let mut context = run_context(&RunContext {
             library: &root,
             revision: &revision,
@@ -200,8 +208,8 @@ impl RunManager {
             skill_tools: descriptor.capabilities.mcp,
             files: &files,
             handoff: handoff.as_deref(),
+            crew_coordinator: crew_coordinator.as_deref(),
         });
-        let kind = RunKind::parse(&prompt);
         // What the engine reads is masked once, here, for every engine; the person's own
         // message, the queue and the timeline keep the text as typed. A `/goal` is kept as typed.
         let sent_prompt = self.mask_for_engine(&thread.project_id, &prompt)?;
@@ -251,7 +259,6 @@ impl RunManager {
         }
         // Crew messages are engine context, never part of the person's queued prompt.
         // The claim also keeps an engine's early MCP inbox read from taking them twice.
-        let crew = self.crew.get().and_then(std::sync::Weak::upgrade);
         // Only an ordinary turn takes them: a `/compact` or a goal command is not sent with the extra context by every driver, so
         // the messages would be marked delivered without the engine seeing them.
         let held = match &crew {
@@ -342,6 +349,11 @@ impl RunManager {
             return Ok(chosen);
         }
         let catalog = self.engines.models(&thread.engine, false).await?;
+        let is_crew_worker = self
+            .crew
+            .get()
+            .and_then(std::sync::Weak::upgrade)
+            .is_some_and(|core| core.is_crew_worker_thread(&thread.id));
         let chosen = if self.store.is_preparation_retry(run)? {
             crate::project::project_setup::check_captured_selection(
                 &self.store,
@@ -349,6 +361,8 @@ impl RunManager {
                 &chosen,
                 &catalog,
             )?;
+            chosen
+        } else if is_crew_worker {
             chosen
         } else {
             self.fall_back_if_gone(thread, chosen, &catalog)?
@@ -460,14 +474,16 @@ impl RunManager {
         {
             tracing::debug!(?outcome, "could not record an app note");
         }
+        let crew = self.crew.get().and_then(std::sync::Weak::upgrade);
         let early_outcome = if is_compact {
-            let err = self.write_events(
-                scope,
-                vec![AgUiEvent::Custom {
-                    name: "context.compacting".into(),
-                    value: json!({ "trigger": "manual" }),
-                }],
-            );
+            let compacting = AgUiEvent::Custom {
+                name: "context.compacting".into(),
+                value: json!({ "trigger": "manual" }),
+            };
+            if let Some(core) = &crew {
+                core.crew_channel_observe_event(&scope.thread_id, &compacting);
+            }
+            let err = self.write_events(scope, vec![compacting]);
             if err.is_none() {
                 emitted_compacting = true;
             }
@@ -551,6 +567,19 @@ impl RunManager {
                                 if own_turn && request.is_some() {
                                     answer.observe(&event);
                                 }
+                                if let Some(core) = &crew {
+                                    core.crew_channel_observe_event(&scope.thread_id, &event);
+                                    if own_turn
+                                        && matches!(
+                                            &event,
+                                            AgUiEvent::ToolCallStart { .. }
+                                                | AgUiEvent::ToolCallEnd { .. }
+                                                | AgUiEvent::TextMessageContent { .. }
+                                        )
+                                    {
+                                        core.crew_channel_observe_approval(&scope.thread_id, false);
+                                    }
+                                }
                                 match &event {
                                     AgUiEvent::Custom { name, .. } if name == "context.compacting" => {
                                         if emitted_compacting {
@@ -593,6 +622,12 @@ impl RunManager {
                                                 "could not update thread usage after compaction"
                                             );
                                         }
+                                        if let Some(core) = &crew {
+                                            core.crew_channel_observe_usage(
+                                                &scope.thread_id,
+                                                next_usage.as_ref(),
+                                            );
+                                        }
                                         let usage_value =
                                             serde_json::to_value(&next_usage).unwrap_or(Value::Null);
                                         if let Some(outcome) = self.write_events(
@@ -630,7 +665,7 @@ impl RunManager {
                                 // If the crew bus handed this text live, its record is corrected now:
                                 // the text really goes with the next turn. A steer the bus did not hand
                                 // over writes no delivery row.
-                                if let Some(core) = self.crew.get().and_then(std::sync::Weak::upgrade) {
+                                if let Some(core) = &crew {
                                     core.crew_steer_failed(&scope.thread_id, &steer);
                                 }
                             }
@@ -653,7 +688,7 @@ impl RunManager {
                                 }
                                 // A guarded Crew command the engine reports finished gets its exit status in the ledger.
                                 if item.exit_code.is_some()
-                                    && let Some(core) = self.crew.get().and_then(std::sync::Weak::upgrade)
+                                    && let Some(core) = &crew
                                 {
                                     core.guard_exit_seen(&scope.thread_id, &item);
                                 }
@@ -681,6 +716,12 @@ impl RunManager {
                                         tracing::debug!(
                                             %error,
                                             "could not update thread usage after compaction"
+                                        );
+                                    }
+                                    if let Some(core) = &crew {
+                                        core.crew_channel_observe_usage(
+                                            &scope.thread_id,
+                                            Some(&usage),
                                         );
                                     }
                                     if let Some(outcome) = self.write_events(
@@ -721,6 +762,12 @@ impl RunManager {
                                                 "could not update thread usage with context window"
                                             );
                                         }
+                                        if let Some(core) = &crew {
+                                            core.crew_channel_observe_usage(
+                                                &scope.thread_id,
+                                                Some(&next_usage),
+                                            );
+                                        }
                                         if let Some(outcome) = self.write_events(
                                             scope,
                                             vec![AgUiEvent::Custom {
@@ -740,6 +787,12 @@ impl RunManager {
                                     if let Err(error) = self.store.record_usage(&scope.run_id, &usage)
                                     {
                                         tracing::debug!(%error, "could not keep usage");
+                                    }
+                                    if let Some(core) = &crew {
+                                        core.crew_channel_observe_usage(
+                                            &scope.thread_id,
+                                            Some(&usage),
+                                        );
                                     }
                                     if let Some(outcome) = self.write_events(
                                         scope,
@@ -770,6 +823,9 @@ impl RunManager {
                                 });
                             }
                             EngineEvent::Permission(request) => {
+                                if let Some(core) = &crew {
+                                    core.crew_channel_observe_approval(&scope.thread_id, true);
+                                }
                                 self.answer(scope, request);
                             }
                             EngineEvent::McpApp(app) => {
@@ -802,15 +858,19 @@ impl RunManager {
             && !compacted
             && !compaction_failed
         {
-            let _ = self.write_events(
-                scope,
-                vec![AgUiEvent::Custom {
-                    name: "context.compacted".into(),
-                    value: json!({ "trigger": "manual" }),
-                }],
-            );
+            let compacted_event = AgUiEvent::Custom {
+                name: "context.compacted".into(),
+                value: json!({ "trigger": "manual" }),
+            };
+            if let Some(core) = &crew {
+                core.crew_channel_observe_event(&scope.thread_id, &compacted_event);
+            }
+            let _ = self.write_events(scope, vec![compacted_event]);
             if let Err(error) = self.store.set_thread_usage(&thread.id, None) {
                 tracing::debug!(%error, "could not clear thread usage after compaction");
+            }
+            if let Some(core) = &crew {
+                core.crew_channel_observe_usage(&scope.thread_id, None);
             }
             let _ = self.write_events(
                 scope,
@@ -826,17 +886,18 @@ impl RunManager {
         {
             let cancelled = matches!(outcome, EngineOutcome::Cancelled);
             let message = compaction_failure_message(&outcome);
-            let _ = self.write_events(
-                scope,
-                vec![AgUiEvent::Custom {
-                    name: "context.compaction_failed".into(),
-                    value: json!({
-                        "trigger": if is_compact { "manual" } else { "auto" },
-                        "message": message,
-                        "cancelled": cancelled,
-                    }),
-                }],
-            );
+            let failed_event = AgUiEvent::Custom {
+                name: "context.compaction_failed".into(),
+                value: json!({
+                    "trigger": if is_compact { "manual" } else { "auto" },
+                    "message": message,
+                    "cancelled": cancelled,
+                }),
+            };
+            if let Some(core) = &crew {
+                core.crew_channel_observe_event(&scope.thread_id, &failed_event);
+            }
+            let _ = self.write_events(scope, vec![failed_event]);
         }
         if let Some(request) = &request
             && matches!(outcome, EngineOutcome::Completed)

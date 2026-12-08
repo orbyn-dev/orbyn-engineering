@@ -19,13 +19,22 @@ use crate::tools::mcp::McpBinding;
 
 pub const ROUTE_TOOL: &str = "crew_route";
 pub const START_TOOL: &str = "crew_start";
+pub const DELEGATE_TOOL: &str = "crew_delegate";
 pub const REPORT_TOOL: &str = "crew_report";
 pub const RESUME_TOOL: &str = "crew_resume";
 pub const STOP_TOOL: &str = "crew_stop";
 
 /// Whether `name` is a Crew tool.
 pub fn is_tool(name: &str) -> bool {
-    [ROUTE_TOOL, START_TOOL, REPORT_TOOL, RESUME_TOOL, STOP_TOOL].contains(&name)
+    [
+        ROUTE_TOOL,
+        START_TOOL,
+        DELEGATE_TOOL,
+        REPORT_TOOL,
+        RESUME_TOOL,
+        STOP_TOOL,
+    ]
+    .contains(&name)
         || super::LEASE_TOOLS.contains(&name)
         || super::BUS_TOOLS.contains(&name)
         || super::REVIEW_TOOLS.contains(&name)
@@ -50,6 +59,25 @@ pub fn tool_specs() -> Vec<Value> {
                     "answer_key": super::draft::answer_key_schema(),
                 },
                 "required": ["brief", "answer_key"],
+            },
+        }),
+        json!({
+            "name": DELEGATE_TOOL,
+            "description": "Preview, Chief of Staff / Task Lead: delegate a focused task to a configured Crew bot in this project. \
+                `bot` is the bot id or name. `prompt` is the clear task brief. `owned_paths` is an optional list of relative \
+                path prefixes/globs for parallel write-lease scoping.",
+            "inputSchema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                    "bot": { "type": "string" },
+                    "prompt": { "type": "string" },
+                    "owned_paths": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                    },
+                },
+                "required": ["bot", "prompt"],
             },
         }),
         json!({
@@ -179,6 +207,7 @@ impl Core {
         }
         let answer = match tool {
             START_TOOL => self.crew_start_tool(binding, args).await,
+            DELEGATE_TOOL => self.crew_delegate_tool(binding, args).await,
             REPORT_TOOL => self.crew_report_tool(binding, args).await,
             RESUME_TOOL => self.crew_resume_tool(binding, args).await,
             STOP_TOOL => self.crew_stop_tool(binding, args).await,

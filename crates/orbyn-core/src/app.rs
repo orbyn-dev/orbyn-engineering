@@ -288,6 +288,10 @@ pub struct Core {
     pub(crate) crew_bot_drain: Arc<crate::crew::bot_drain::BotDrainScheduler>,
     /// Crew Preview: Chief of Staff thread channel router & delegated bot summaries (Region B).
     pub(crate) crew_channels: Arc<crate::crew::channel_router::ThreadChannelService>,
+    /// Crew Preview: serialises draining queued channel bot sessions per project.
+    pub(crate) crew_drain_lock: tokio::sync::Mutex<()>,
+    /// Crew Preview: tracks active and reusable persistent child threads for channel bots.
+    pub(crate) crew_channel_runs: std::sync::Mutex<crate::crew::channel_runner::ChannelRunRegistry>,
     /// Engine API keys, kept in the OS keychain only (`credentials`).
     pub(crate) credentials: crate::credentials::Credentials,
     /// Personal-library environment-set values, kept in the OS keychain only, in their own service (`credentials::env_sets`).
@@ -500,6 +504,8 @@ impl Core {
             crew_oracle: Default::default(),
             crew_bot_drain,
             crew_channels,
+            crew_drain_lock: tokio::sync::Mutex::new(()),
+            crew_channel_runs: std::sync::Mutex::new(Default::default()),
             credentials: Self::system_credentials(),
             env_sets: Self::issue_env_sets(),
             _lock: lock,

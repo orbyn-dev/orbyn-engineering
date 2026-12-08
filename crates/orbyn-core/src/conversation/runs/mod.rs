@@ -132,6 +132,7 @@ struct RunContext<'a> {
     skill_tools: bool,
     files: &'a [PathBuf],
     handoff: Option<&'a str>,
+    pub crew_coordinator: Option<&'a str>,
 }
 
 /// The short bootstrap in front of each run's prompt. It leads with what the engine
@@ -212,6 +213,12 @@ fn run_context(context: &RunContext<'_>) -> String {
         text.push_str("Earlier conversation, carried over from another session:\n");
         text.push_str(handoff);
         text.push('\n');
+    }
+    if let Some(coordinator) = context.crew_coordinator {
+        text.push_str(coordinator);
+        if !coordinator.ends_with('\n') {
+            text.push('\n');
+        }
     }
     text.push_str("</orbyn_context>");
     text
@@ -412,6 +419,11 @@ impl RunManager {
     pub(crate) fn bind_crew(&self, core: &Arc<crate::app::Core>) {
         let _ = self.crew.set(Arc::downgrade(core));
         core.recover_crew_tasks_soon();
+    }
+
+    /// Binds the Crew core handle if not already bound, without scheduling startup recovery.
+    pub(crate) fn ensure_crew_bound(&self, core: &Arc<crate::app::Core>) {
+        let _ = self.crew.set(Arc::downgrade(core));
     }
 
     /// Tells the Crew group that a run ended. It looks the thread up itself and does nothing

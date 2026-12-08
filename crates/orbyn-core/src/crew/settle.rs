@@ -576,7 +576,11 @@ impl Core {
         // check runs, and so cannot edit a protected file a check has read or be read out of `ps` while one runs
         // (#436, box 4). Every path below runs a check or ends the task, so the kill comes first.
         super::worker_process::kill_left_behind(&thread_id, &run_id);
-        let Ok(Some((task, run))) = self.store.crew_task_for_worker(&thread_id) else {
+        let Ok(worker_task) = self.store.crew_task_for_worker(&thread_id) else {
+            return;
+        };
+        let Some((task, run)) = worker_task else {
+            self.crew_channel_run_ended(&thread_id, &run_id).await;
             return;
         };
         let Ok(ended) = self.store.run(&run_id) else {

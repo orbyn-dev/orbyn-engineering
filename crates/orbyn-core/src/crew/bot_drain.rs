@@ -681,6 +681,130 @@ impl BotDrainScheduler {
         out.sort_by(|a, b| a.bot_id.cmp(&b.bot_id));
         out
     }
+
+    /// Returns `(thread_id, bot_id)` keys for queued non-empty sessions in `project_id`,
+    /// deterministically sorted by `(earliest_enqueued_at, thread_id, bot_id)`.
+    pub fn queued_sessions_for_project(&self, project_id: &str) -> Vec<(String, String)> {
+        let sessions = self.sessions.lock().expect("bot_drain mutex poisoned");
+        let mut entries: Vec<(String, String, String)> = sessions
+            .values()
+            .filter(|s| {
+                s.project_id == project_id
+                    && s.state == BotSessionState::Queued
+                    && !s.queue.is_empty()
+            })
+            .map(|s| {
+                let earliest = s
+                    .queue
+                    .iter()
+                    .map(|item| item.enqueued_at.as_str())
+                    .min()
+                    .unwrap_or("")
+                    .to_owned();
+                (earliest, s.thread_id.clone(), s.bot_id.clone())
+            })
+            .collect();
+        entries.sort();
+        entries
+            .into_iter()
+            .map(|(_, thread_id, bot_id)| (thread_id, bot_id))
+            .collect()
+    }
+
+    /// Clones the currently active queue item for `(thread_id, bot_id)`, if any.
+    pub fn peek_active_item(&self, thread_id: &str, bot_id: &str) -> Option<BotQueueItem> {
+        let sessions = self.sessions.lock().expect("bot_drain mutex poisoned");
+        sessions
+            .get(&(thread_id.to_owned(), bot_id.to_owned()))
+            .and_then(|s| s.active_item.clone())
+    }
+
+    /// Updates `active_item.worktree_path` while the session is in `Acquiring` state.
+    pub fn set_active_worktree(
+        &self,
+        thread_id: &str,
+        bot_id: &str,
+        worktree_path: Option<String>,
+    ) -> Result<()> {
+        let mut sessions = self.sessions.lock().expect("bot_drain mutex poisoned");
+        let session = sessions
+            .get_mut(&(thread_id.to_owned(), bot_id.to_owned()))
+            .ok_or_else(|| CoreError::NotFound(format!("bot session ({thread_id}, {bot_id})")))?;
+        if session.state != BotSessionState::Acquiring {
+            return Err(CoreError::Invalid(format!(
+                "cannot set active worktree from state {:?}; expected Acquiring",
+                session.state
+            )));
+        }
+        let item = session
+            .active_item
+            .as_mut()
+            .ok_or_else(|| CoreError::Invalid("acquiring session has no active item".into()))?;
+        item.worktree_path = worktree_path;
+        Ok(())
+    }
+
+    /// Aborts a session in `Acquiring` state, clearing `active_item`, marking the active task
+    /// `Failed`, and transitioning to `Queued` (if items remain) or `Dormant`.
+    pub fn abort_acquiring(&self, thread_id: &str, bot_id: &str) -> Result<BotDrainSnapshot> {
+        let mut sessions = self.sessions.lock().expect("bot_drain mutex poisoned");
+        let session = sessions
+            .get_mut(&(thread_id.to_owned(), bot_id.to_owned()))
+            .ok_or_else(|| CoreError::NotFound(format!("bot session ({thread_id}, {bot_id})")))?;
+        if session.state != BotSessionState::Acquiring {
+            return Err(CoreError::Invalid(format!(
+                "cannot abort acquiring from state {:?}",
+                session.state
+            )));
+        }
+        session.active_item = None;
+        session.active_task_state = Some(DelegatedTaskState::Failed);
+        session.state = if session.queue.is_empty() {
+            BotSessionState::Dormant
+        } else {
+            BotSessionState::Queued
+        };
+        Ok(session.snapshot())
+    }
+
+    /// Settles an interrupted turn from `Acquiring`, `Executing`, `Compacting`, or `Paused`,
+    /// clearing `active_item`, marking the task `Failed` or `Stopped`, and transitioning to
+    /// `Queued` (if items remain) or `Dormant`.
+    pub fn settle_interrupted_turn(
+        &self,
+        thread_id: &str,
+        bot_id: &str,
+        failed: bool,
+    ) -> Result<BotDrainSnapshot> {
+        let mut sessions = self.sessions.lock().expect("bot_drain mutex poisoned");
+        let session = sessions
+            .get_mut(&(thread_id.to_owned(), bot_id.to_owned()))
+            .ok_or_else(|| CoreError::NotFound(format!("bot session ({thread_id}, {bot_id})")))?;
+        if !matches!(
+            session.state,
+            BotSessionState::Acquiring
+                | BotSessionState::Executing
+                | BotSessionState::Compacting
+                | BotSessionState::Paused
+        ) {
+            return Err(CoreError::Invalid(format!(
+                "cannot settle interrupted turn from state {:?}",
+                session.state
+            )));
+        }
+        session.active_item = None;
+        session.active_task_state = Some(if failed {
+            DelegatedTaskState::Failed
+        } else {
+            DelegatedTaskState::Stopped
+        });
+        session.state = if session.queue.is_empty() {
+            BotSessionState::Dormant
+        } else {
+            BotSessionState::Queued
+        };
+        Ok(session.snapshot())
+    }
 }
 
 #[cfg(test)]
@@ -1028,5 +1152,174 @@ mod tests {
         sched.grant_execution("th-1", "rev").unwrap();
         let err = sched.resume("th-1", "b1", 1).unwrap_err();
         assert!(err.to_string().contains("max_parallel_bots"));
+    }
+
+    #[test]
+    fn queued_sessions_for_project_orders_deterministically_and_filters_state() {
+        let sched = BotDrainScheduler::new();
+
+        let mut i1 = item("t-1", "th-b", "proj-1", "bot-b", false, vec![], None);
+        i1.enqueued_at = "2026-12-08T00:00:05Z".to_owned();
+        let mut i2 = item("t-2", "th-a", "proj-1", "bot-z", false, vec![], None);
+        i2.enqueued_at = "2026-12-08T00:00:05Z".to_owned();
+        let mut i3 = item("t-3", "th-a", "proj-1", "bot-a", false, vec![], None);
+        i3.enqueued_at = "2026-12-08T00:00:05Z".to_owned();
+        let mut i4 = item("t-4", "th-c", "proj-1", "bot-early", false, vec![], None);
+        i4.enqueued_at = "2026-12-08T00:00:01Z".to_owned();
+        let mut i_other_proj = item("t-5", "th-d", "proj-2", "bot-x", false, vec![], None);
+        i_other_proj.enqueued_at = "2026-12-08T00:00:00Z".to_owned();
+
+        sched.enqueue(i1).unwrap();
+        sched.enqueue(i2).unwrap();
+        sched.enqueue(i3).unwrap();
+        sched.enqueue(i4).unwrap();
+        sched.enqueue(i_other_proj).unwrap();
+
+        // Acquire bot-z so it leaves Queued state and is excluded.
+        sched.try_acquire("th-a", "bot-z", 4).unwrap();
+
+        let ordered = sched.queued_sessions_for_project("proj-1");
+        assert_eq!(
+            ordered,
+            vec![
+                ("th-c".to_owned(), "bot-early".to_owned()),
+                ("th-a".to_owned(), "bot-a".to_owned()),
+                ("th-b".to_owned(), "bot-b".to_owned()),
+            ]
+        );
+    }
+
+    #[test]
+    fn set_active_worktree_and_abort_acquiring_handle_empty_and_non_empty_fifo() {
+        let sched = BotDrainScheduler::new();
+
+        // Cannot set_active_worktree before Acquiring.
+        sched
+            .enqueue(item("t-1", "th-1", "proj-1", "b1", true, vec![], None))
+            .unwrap();
+        assert!(
+            sched
+                .set_active_worktree("th-1", "b1", Some("/wt/b1".to_owned()))
+                .is_err()
+        );
+
+        // Enqueue a second item so FIFO stays non-empty on first abort.
+        sched
+            .enqueue(item("t-2", "th-1", "proj-1", "b1", true, vec![], None))
+            .unwrap();
+
+        sched.try_acquire("th-1", "b1", 2).unwrap();
+        assert_eq!(sched.peek_active_item("th-1", "b1").unwrap().task_id, "t-1");
+        sched
+            .set_active_worktree("th-1", "b1", Some("/wt/b1".to_owned()))
+            .unwrap();
+        assert_eq!(
+            sched
+                .peek_active_item("th-1", "b1")
+                .unwrap()
+                .worktree_path
+                .as_deref(),
+            Some("/wt/b1")
+        );
+
+        // Abort with remaining queued item -> Queued.
+        let snap = sched.abort_acquiring("th-1", "b1").unwrap();
+        assert_eq!(snap.state, BotSessionState::Queued);
+        assert_eq!(snap.active_task_id, None);
+        assert_eq!(snap.active_task_state, Some(DelegatedTaskState::Failed));
+        assert_eq!(snap.queued_task_ids, vec!["t-2"]);
+        assert!(sched.peek_active_item("th-1", "b1").is_none());
+
+        // Acquire t-2 and abort with empty queue -> Dormant.
+        sched.try_acquire("th-1", "b1", 2).unwrap();
+        let snap = sched.abort_acquiring("th-1", "b1").unwrap();
+        assert_eq!(snap.state, BotSessionState::Dormant);
+        assert_eq!(snap.active_task_id, None);
+        assert_eq!(snap.active_task_state, Some(DelegatedTaskState::Failed));
+        assert!(snap.queued_task_ids.is_empty());
+    }
+
+    #[test]
+    fn settle_interrupted_turn_handles_compacting_waiting_approval_and_paused() {
+        let sched = BotDrainScheduler::new();
+
+        // 1. From Compacting with queued follow-up -> Queued, Stopped
+        sched
+            .enqueue(item(
+                "t-1",
+                "th-1",
+                "proj-1",
+                "b1",
+                true,
+                vec!["a.rs"],
+                Some("/wt/1"),
+            ))
+            .unwrap();
+        sched
+            .enqueue(item(
+                "t-2",
+                "th-1",
+                "proj-1",
+                "b1",
+                true,
+                vec!["a.rs"],
+                Some("/wt/1"),
+            ))
+            .unwrap();
+        sched.try_acquire("th-1", "b1", 2).unwrap();
+        sched.grant_execution("th-1", "b1").unwrap();
+        sched.begin_compacting("th-1", "b1").unwrap();
+
+        let snap = sched.settle_interrupted_turn("th-1", "b1", false).unwrap();
+        assert_eq!(snap.state, BotSessionState::Queued);
+        assert_eq!(snap.active_task_id, None);
+        assert_eq!(snap.active_task_state, Some(DelegatedTaskState::Stopped));
+        assert_eq!(snap.queued_task_ids, vec!["t-2"]);
+
+        // 2. From WaitingApproval with empty queue -> Dormant, Failed
+        sched.try_acquire("th-1", "b1", 2).unwrap();
+        sched.grant_execution("th-1", "b1").unwrap();
+        sched.mark_waiting_approval("th-1", "b1").unwrap();
+
+        let snap = sched.settle_interrupted_turn("th-1", "b1", true).unwrap();
+        assert_eq!(snap.state, BotSessionState::Dormant);
+        assert_eq!(snap.active_task_id, None);
+        assert_eq!(snap.active_task_state, Some(DelegatedTaskState::Failed));
+
+        // 3. From Paused -> Dormant, Stopped (and releases write lease)
+        sched
+            .enqueue(item(
+                "t-3",
+                "th-1",
+                "proj-1",
+                "b1",
+                true,
+                vec!["a.rs"],
+                Some("/wt/1"),
+            ))
+            .unwrap();
+        sched.try_acquire("th-1", "b1", 2).unwrap();
+        sched.grant_execution("th-1", "b1").unwrap();
+        sched.pause("th-1", "b1").unwrap();
+
+        let snap = sched.settle_interrupted_turn("th-1", "b1", false).unwrap();
+        assert_eq!(snap.state, BotSessionState::Dormant);
+        assert_eq!(snap.active_task_state, Some(DelegatedTaskState::Stopped));
+
+        // Write lease was released so another writer can acquire & execute on a.rs.
+        sched
+            .enqueue(item(
+                "t-4",
+                "th-1",
+                "proj-1",
+                "b2",
+                true,
+                vec!["a.rs"],
+                Some("/wt/2"),
+            ))
+            .unwrap();
+        sched.try_acquire("th-1", "b2", 2).unwrap();
+        let snap2 = sched.grant_execution("th-1", "b2").unwrap();
+        assert_eq!(snap2.state, BotSessionState::Executing);
     }
 }

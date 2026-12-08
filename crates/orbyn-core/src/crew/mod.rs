@@ -19,6 +19,7 @@ pub(crate) mod capacity;
 pub mod changes;
 mod channel_api;
 pub mod channel_router;
+pub(crate) mod channel_runner;
 mod checks;
 mod classes;
 mod close_lead;
@@ -126,7 +127,9 @@ pub use router::{RouteFailure, RouteInput, RouteRefusal, route};
 pub use score::{EvalHistory, SEED_PASS_PERMILLE};
 pub use stamp::Stamper;
 pub use tiers::{AcpTierAssignment, RouterConfig, TierWords, WorkerProvider, tier_model};
-pub use tool::{REPORT_TOOL, RESUME_TOOL, ROUTE_TOOL, START_TOOL, STOP_TOOL, is_tool, tool_specs};
+pub use tool::{
+    DELEGATE_TOOL, REPORT_TOOL, RESUME_TOOL, ROUTE_TOOL, START_TOOL, STOP_TOOL, is_tool, tool_specs,
+};
 pub use verify::Judgement;
 pub use view::EngineView;
 
