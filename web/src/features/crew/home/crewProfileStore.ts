@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import { persist, type PersistStorage, type StorageValue } from "zustand/middleware";
 import type { EngineStatus } from "../../../api/types";
-import type { BotRole } from "./BotFaceShim";
+import type { HomeBotRole as BotRole } from "./botRole";
 
 export type CrewThreadMode = "team" | "solo";
 export type BotAnimMode = "subtle" | "expressive" | "off";

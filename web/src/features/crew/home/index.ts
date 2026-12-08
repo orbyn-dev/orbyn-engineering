@@ -1,4 +1,5 @@
-export { BotFace, type BotRole, type BotState } from "./BotFaceShim";
+export { BotFace, BotStatusPill, type BotState } from "../bot-faces";
+export { toCanonicalBotRole, type HomeBotRole as BotRole } from "./botRole";
 export {
   CREW_PROFILES_STORAGE_KEY,
   CREW_PROVIDERS,

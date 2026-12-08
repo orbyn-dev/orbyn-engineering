@@ -4,6 +4,7 @@ import type { BackgroundRun } from "../../../generated/BackgroundRun";
 import type { BackgroundStopReason } from "../../../generated/BackgroundStopReason";
 import type { FlowCrewRow } from "../../../generated/FlowCrewRow";
 import { navigate, routeHref, useRoute } from "../../../product/state/route";
+import { useUi } from "../../../product/state/ui";
 import { Empty, Loading } from "../../../product/ui/states";
 import { Button } from "../../../ui/controls";
 import type { BackgroundRead } from "../autopilot/approvals/backgroundModel";
@@ -11,7 +12,8 @@ import { useBackground } from "../autopilot/approvals/useBackground";
 import { when } from "../flow/live/model";
 import { useFlowCrews } from "../flow/live/useFlow";
 import { runWrite, useWrites } from "../writes/store";
-import { BotFace, type BotRole, type BotState } from "./BotFaceShim";
+import { BotFace, type BotState } from "../bot-faces";
+import { toCanonicalBotRole, type HomeBotRole as BotRole } from "./botRole";
 import { useCrewProfiles } from "./crewProfileStore";
 
 export type ActivityFilter = "all" | "reviewer";
@@ -182,8 +184,9 @@ function CrewActivityContent({
   const [internalBg, setInternalBg] = useState<BackgroundRead | null>(null);
   const bgRead = providedBgRead !== undefined ? providedBgRead : internalBg;
   const botAnimations = useCrewProfiles((state) => state.global.botAnimations);
+  const uiAnimations = useUi((state) => state.botAnimations);
   const ops = useWrites((state) => state.ops);
-  const animated = botAnimations !== "off";
+  const animated = uiAnimations && botAnimations !== "off";
 
   const items = useMemo(
     () => buildActivityItems(flowCrews.data, bgRead),
@@ -246,7 +249,7 @@ function CrewActivityContent({
 
       <section className="ch-reviewer-ledger" aria-label="Reviewer ledger">
         <div className="ch-ledger-head">
-          <BotFace role="review" state={attentionCount > 0 ? "waiting" : "idle"} size={24} halo={28} animated={animated} />
+          <BotFace role="reviewer" state={attentionCount > 0 ? "waiting" : "idle"} size={24} halo animated={animated} />
           <strong>Reviewer ledger</strong>
         </div>
         <div className="ch-ledger-counts">
@@ -286,10 +289,10 @@ function CrewActivityContent({
             return (
               <article key={item.id} className="ch-pv-row" role="listitem">
                 <BotFace
-                  role={item.role}
+                  role={toCanonicalBotRole(item.role)}
                   state={item.botState}
                   size={24}
-                  halo={28}
+                  halo
                   animated={animated}
                 />
                 <div className="ch-pv-main">

@@ -1,12 +1,13 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Project, Thread } from "../../../api/types";
+import type { DelegatedBotSummary as WireDelegatedBotSummary } from "../../../generated/DelegatedBotSummary";
 import type { ThreadLifecycle } from "../../../generated/ThreadLifecycle";
 import { useConnection } from "../../../product/state/connection";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { installMockFetch } from "../../../test-support";
-import { useBotSessionFocus } from "../../crew";
+import { readCrewThreadBotsSafe, useBotSessionFocus } from "../../crew";
 import { Sidebar } from "./Sidebar";
 import { renderHook } from "@testing-library/react";
 import {
@@ -15,6 +16,10 @@ import {
   inferBotRole,
   isNestedSubagentThread,
   mapThreadToBotState,
+  mapWireBotRole,
+  mapWireBotSessionState,
+  mapWireBotShape,
+  mapWireDelegatedBot,
   setThreadBotsAdapter,
   useThreadBots,
   visibleParentIdsOf,
@@ -576,6 +581,412 @@ describe("sidebar nested bots and Chief of Staff rows", () => {
     await waitFor(() => {
       const crewCalls = vi.mocked(fetch).mock.calls.filter(([url]) => String(url).includes("/api/crew"));
       expect(crewCalls).toHaveLength(0);
+    });
+    expect(await readCrewThreadBotsSafe("t1")).toEqual({ status: "unavailable" });
+    expect(vi.mocked(fetch).mock.calls.filter(([url]) => String(url).includes("/api/crew"))).toHaveLength(0);
+  });
+
+  it("maps wire roles, shapes, session states, and DelegatedBotSummary records", () => {
+    expect(mapWireBotRole("builder")).toBe("builder");
+    expect(mapWireBotRole("reviewer")).toBe("reviewer");
+    expect(mapWireBotRole("designer")).toBe("designer");
+    expect(mapWireBotRole("tester")).toBe("qa");
+    expect(mapWireBotRole("researcher")).toBe("researcher");
+    expect(mapWireBotRole("architect")).toBe("custom");
+    expect(mapWireBotRole("custom")).toBe("custom");
+
+    expect(mapWireBotShape("diamond")).toBe("diamond");
+    expect(mapWireBotShape("hex")).toBe("hex");
+    expect(mapWireBotShape("squircle")).toBe("squircle");
+    expect(mapWireBotShape("arch")).toBe("shield");
+    expect(mapWireBotShape("pill")).toBe("block");
+    expect(mapWireBotShape("circle")).toBe("cloud");
+
+    expect(mapWireBotSessionState("executing")).toEqual({ state: "working", muted: false });
+    expect(mapWireBotSessionState("acquiring")).toEqual({ state: "thinking", muted: false });
+    expect(mapWireBotSessionState("compacting")).toEqual({ state: "compacting", muted: false });
+    expect(mapWireBotSessionState("paused")).toEqual({ state: "waiting", muted: false });
+    expect(mapWireBotSessionState("queued")).toEqual({ state: "idle", muted: true });
+    expect(mapWireBotSessionState("dormant")).toEqual({ state: "idle", muted: true });
+    expect(mapWireBotSessionState("retired")).toBeNull();
+
+    const makeWire = (patch: Partial<WireDelegatedBotSummary>): WireDelegatedBotSummary => ({
+      thread_id: "t1",
+      bot_id: "bot-1",
+      bot_name: "Builder",
+      role: "builder",
+      face_shape: "pill",
+      face_color: "#2563eb",
+      state: "executing",
+      status_label: "Building",
+      active_task_id: null,
+      queue_depth: 0,
+      ...patch,
+    });
+
+    const qaBot = mapWireDelegatedBot("t1", makeWire({ bot_id: "bot-qa", bot_name: "QA", role: "tester", state: "paused", status_label: "Waiting on you" }));
+    expect(qaBot).toEqual({
+      id: "bot-qa",
+      parentThreadId: "t1",
+      threadId: "t1",
+      role: "qa",
+      name: "QA",
+      state: "waiting",
+      statusLabel: "Waiting on you",
+      muted: false,
+    });
+    expect(qaBot?.shape).toBeUndefined();
+    expect(qaBot?.color).toBeUndefined();
+
+    const architectBot = mapWireDelegatedBot(
+      "t1",
+      makeWire({
+        bot_id: "bot-arch",
+        bot_name: " ",
+        role: "architect",
+        face_shape: "arch",
+        face_color: " #0ea5e9 ",
+        state: "queued",
+        status_label: "",
+      }),
+    );
+    expect(architectBot).toEqual({
+      id: "bot-arch",
+      parentThreadId: "t1",
+      threadId: "t1",
+      role: "custom",
+      name: "custom",
+      state: "idle",
+      statusLabel: "Queued",
+      muted: true,
+      shape: "shield",
+      color: "#0ea5e9",
+    });
+
+    const customBot = mapWireDelegatedBot(
+      "t1",
+      makeWire({
+        bot_id: "bot-custom",
+        bot_name: "SecOps",
+        role: "custom",
+        face_shape: "circle",
+        face_color: "#ef4444",
+        state: "dormant",
+        status_label: "",
+        thread_id: "",
+      }),
+    );
+    expect(customBot).toEqual({
+      id: "bot-custom",
+      parentThreadId: "t1",
+      threadId: null,
+      role: "custom",
+      name: "SecOps",
+      state: "idle",
+      statusLabel: "Idle",
+      muted: true,
+      shape: "cloud",
+      color: "#ef4444",
+    });
+
+    expect(mapWireDelegatedBot("t1", makeWire({ state: "retired" }))).toBeNull();
+  });
+
+  it("renders live GET /api/crew/threads/{id}/bots responses with status_label, custom shape/color, and setup_gate", async () => {
+    const baseFetch = globalThis.fetch;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: string, init?: RequestInit) => {
+        if (input === "/api/crew/threads/t1/bots") {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                thread_id: "t1",
+                state: "setup_gate",
+                bots: [
+                  {
+                    thread_id: "t1",
+                    bot_id: "bot-build",
+                    bot_name: "Builder",
+                    role: "builder",
+                    face_shape: "pill",
+                    face_color: "#2563eb",
+                    state: "executing",
+                    status_label: "Patching API",
+                    active_task_id: "task-1",
+                    queue_depth: 0,
+                  },
+                  {
+                    thread_id: "t1",
+                    bot_id: "bot-arch",
+                    bot_name: "Architect",
+                    role: "architect",
+                    face_shape: "arch",
+                    face_color: "#8b5cf6",
+                    state: "acquiring",
+                    status_label: "Planning schema",
+                    active_task_id: null,
+                    queue_depth: 1,
+                  },
+                  {
+                    thread_id: "t1",
+                    bot_id: "bot-old",
+                    bot_name: "Retired",
+                    role: "reviewer",
+                    face_shape: "squircle",
+                    face_color: "#10b981",
+                    state: "retired",
+                    status_label: "Retired",
+                    active_task_id: null,
+                    queue_depth: 0,
+                  },
+                ],
+              }),
+              { status: 200, headers: { "content-type": "application/json" } },
+            ),
+          );
+        }
+        if (input.startsWith("/api/crew/flow/crews")) {
+          return Promise.resolve(
+            new Response(JSON.stringify({ crews: [], next_offset: null }), {
+              status: 200,
+              headers: { "content-type": "application/json" },
+            }),
+          );
+        }
+        return baseFetch(input, init);
+      }),
+    );
+
+    useUi.setState({ projectFolders: true });
+    useConnection.setState({ crewPreview: true });
+    load([thread("t1", "Fix login redirect")], [project("p1", "orbyn-planner")]);
+
+    render(<Sidebar route={{ name: "home" }} />);
+
+    const builderLink = await screen.findByRole("link", { name: /Builder/ });
+    expect(builderLink).toHaveTextContent("Patching API");
+    expect(builderLink.querySelector(".bf-root")).not.toHaveStyle({ "--bf-color": "#2563eb" });
+
+    const archLink = screen.getByRole("link", { name: /Architect/ });
+    expect(archLink).toHaveTextContent("Planning schema");
+    expect(archLink.querySelector(".bf-root")).toHaveAttribute("style", expect.stringContaining("--bf-color: #8b5cf6"));
+
+    expect(screen.queryByRole("link", { name: /Retired/ })).toBeNull();
+    const setup = await screen.findByRole("link", { name: "Set up team for orbyn-planner" });
+    expect(setup).toHaveAttribute("href", "#/settings/crew");
+  });
+
+  it("deduplicates by bot.id preferring live channel bot over matching subagent entry", async () => {
+    const baseFetch = globalThis.fetch;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: string, init?: RequestInit) => {
+        if (input === "/api/crew/threads/parent/bots") {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                thread_id: "parent",
+                state: "dispatched",
+                bots: [
+                  {
+                    thread_id: "parent",
+                    bot_id: "sub-build",
+                    bot_name: "Live Builder",
+                    role: "builder",
+                    face_shape: "pill",
+                    face_color: "#2563eb",
+                    state: "paused",
+                    status_label: "Waiting on review",
+                    active_task_id: null,
+                    queue_depth: 0,
+                  },
+                ],
+              }),
+              { status: 200, headers: { "content-type": "application/json" } },
+            ),
+          );
+        }
+        if (input.startsWith("/api/crew/flow/crews")) {
+          return Promise.resolve(
+            new Response(JSON.stringify({ crews: [], next_offset: null }), {
+              status: 200,
+              headers: { "content-type": "application/json" },
+            }),
+          );
+        }
+        return baseFetch(input, init);
+      }),
+    );
+
+    useConnection.setState({ crewPreview: true });
+    const items = [
+      thread("parent", "Fix login redirect"),
+      thread("sub-build", "Stale Subagent", {}, { relation: "subagent", parent_thread_id: "parent" }),
+      thread("sub-qa", "QA Subagent", {}, { relation: "subagent", parent_thread_id: "parent" }),
+    ];
+
+    const { result } = renderHook(() => useThreadBots(items, true));
+
+    await waitFor(() => {
+      expect(result.current.byThread.get("parent")?.map((b) => b.name)).toEqual(["Live Builder", "QA Subagent"]);
+    });
+    expect(result.current.byThread.get("parent")?.[0]?.statusLabel).toBe("Waiting on review");
+  });
+
+  it("stops probing /api/crew/threads/*/bots on 404 after 1 request and falls back to subagent/Flow bots", async () => {
+    const botCalls: string[] = [];
+    const baseFetch = globalThis.fetch;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: string, init?: RequestInit) => {
+        if (/^\/api\/crew\/threads\/[^/]+\/bots$/.test(input)) {
+          botCalls.push(input);
+          return Promise.resolve(new Response(JSON.stringify({ code: "not_found", message: "Not found" }), { status: 404 }));
+        }
+        if (input.startsWith("/api/crew/flow/crews")) {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                crews: [{ id: "t1", label: "Flow Reviewer", tasks: 1, finished: 0, updated_at: iso(0) }],
+                next_offset: null,
+              }),
+              { status: 200, headers: { "content-type": "application/json" } },
+            ),
+          );
+        }
+        return baseFetch(input, init);
+      }),
+    );
+
+    useConnection.setState({ crewPreview: true });
+    const items = [
+      thread("t1", "Thread 1", { updated_at: iso(-1000) }),
+      thread("t2", "Thread 2", { updated_at: iso(-2000) }),
+      thread("t3", "Thread 3", { updated_at: iso(-3000) }),
+      thread("s3", "Sub Builder", {}, { relation: "subagent", parent_thread_id: "t3" }),
+    ];
+
+    const { result } = renderHook(() => useThreadBots(items, true));
+
+    await waitFor(() => {
+      expect(result.current.byThread.get("t1")?.map((b) => b.name)).toEqual(["Flow Reviewer"]);
+    });
+    expect(result.current.byThread.get("t3")?.map((b) => b.name)).toEqual(["Sub Builder"]);
+    expect(botCalls).toHaveLength(1);
+  });
+
+  it("caps live bot requests at 12 and prioritizes active_run threads", async () => {
+    const botCalls: string[] = [];
+    const baseFetch = globalThis.fetch;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: string, init?: RequestInit) => {
+        const match = /^\/api\/crew\/threads\/([^/]+)\/bots$/.exec(input);
+        if (match) {
+          const id = decodeURIComponent(match[1]!);
+          botCalls.push(id);
+          return Promise.resolve(
+            new Response(JSON.stringify({ thread_id: id, state: "idle", bots: [] }), {
+              status: 200,
+              headers: { "content-type": "application/json" },
+            }),
+          );
+        }
+        if (input.startsWith("/api/crew/flow/crews")) {
+          return Promise.resolve(
+            new Response(JSON.stringify({ crews: [], next_offset: null }), {
+              status: 200,
+              headers: { "content-type": "application/json" },
+            }),
+          );
+        }
+        return baseFetch(input, init);
+      }),
+    );
+
+    useConnection.setState({ crewPreview: true });
+    const items: Thread[] = Array.from({ length: 15 }, (_, i) => {
+      const id = `t${i + 1}`;
+      const isActive = i >= 12; // older updated_at, but active_run !== null so must be prioritized
+      return thread(id, `Thread ${i + 1}`, {
+        updated_at: iso(-i * 10_000),
+        active_run: isActive
+          ? {
+              id: `run-${id}`,
+              thread_id: id,
+              state: "running",
+              error: null,
+              started_at: iso(-1000),
+              ended_at: null,
+            }
+          : null,
+      });
+    });
+
+    renderHook(() => useThreadBots(items, true));
+
+    await waitFor(() => {
+      expect(botCalls).toHaveLength(12);
+    });
+    expect(botCalls).toContain("t13");
+    expect(botCalls).toContain("t14");
+    expect(botCalls).toContain("t15");
+    expect(botCalls).not.toContain("t10");
+    expect(botCalls).not.toContain("t11");
+    expect(botCalls).not.toContain("t12");
+  });
+
+  it("skips numeric-task Flow fallback rows when live /api/crew/threads/{id}/bots entries exist", async () => {
+    const baseFetch = globalThis.fetch;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: string, init?: RequestInit) => {
+        if (input === "/api/crew/threads/t1/bots") {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                thread_id: "t1",
+                state: "dispatched",
+                bots: [
+                  {
+                    thread_id: "t1",
+                    bot_id: "bot-build",
+                    bot_name: "Builder",
+                    role: "builder",
+                    face_shape: "pill",
+                    face_color: "#2563eb",
+                    state: "executing",
+                    status_label: "Building",
+                    active_task_id: null,
+                    queue_depth: 0,
+                  },
+                ],
+              }),
+              { status: 200, headers: { "content-type": "application/json" } },
+            ),
+          );
+        }
+        if (input.startsWith("/api/crew/flow/crews")) {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                crews: [{ id: "t1", label: "Crew Builder", tasks: 2, finished: 0, updated_at: iso(0) }],
+                next_offset: null,
+              }),
+              { status: 200, headers: { "content-type": "application/json" } },
+            ),
+          );
+        }
+        return baseFetch(input, init);
+      }),
+    );
+
+    useConnection.setState({ crewPreview: true });
+    const { result } = renderHook(() => useThreadBots([thread("t1", "Build OAuth")], true));
+
+    await waitFor(() => {
+      expect(result.current.byThread.get("t1")?.map((b) => b.id)).toEqual(["bot-build"]);
     });
   });
 });

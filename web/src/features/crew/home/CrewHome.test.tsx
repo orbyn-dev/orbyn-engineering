@@ -7,7 +7,7 @@ import { useConnection } from "../../../product/state/connection";
 import { useWorkspace } from "../../../product/state/workspace";
 import { installMockFetch } from "../../../test-support";
 import type { BackgroundRead } from "../autopilot/approvals/backgroundModel";
-import { BotFace } from "./BotFaceShim";
+import { BotFace, BotStatusPill, toCanonicalBotRole } from "./index";
 import { CrewActivityTab } from "./CrewActivityTab";
 import { CrewHome } from "./CrewHome";
 import {
@@ -46,21 +46,29 @@ beforeEach(() => {
   });
 });
 
-describe("BotFaceShim", () => {
-  it("renders all four role shapes, halo, and floating pillLabel", () => {
+describe("canonical BotFace & BotStatusPill", () => {
+  it("maps home roles and renders canonical BotFace, halo, and BotStatusPill", () => {
+    expect(toCanonicalBotRole("chief")).toBe("chief_of_staff");
+    expect(toCanonicalBotRole("build")).toBe("builder");
+    expect(toCanonicalBotRole("review")).toBe("reviewer");
+    expect(toCanonicalBotRole("research")).toBe("researcher");
+    expect(toCanonicalBotRole("designer")).toBe("designer");
+
     const { container } = render(
       <div>
-        <BotFace role="chief" state="thinking" size={56} halo={72} pillLabel="Planning" />
-        <BotFace role="build" state="working" size={32} halo={40} pillLabel="Building" />
-        <BotFace role="review" state="waiting" size={24} halo={28} />
-        <BotFace role="research" state="failed" size={16} animated={false} />
+        <BotStatusPill role={toCanonicalBotRole("chief")} state="thinking" label="Planning" />
+        <BotFace role={toCanonicalBotRole("chief")} state="thinking" size={56} halo />
+        <BotStatusPill role={toCanonicalBotRole("build")} state="working" label="Building" />
+        <BotFace role={toCanonicalBotRole("build")} state="working" size={28} halo />
+        <BotFace role={toCanonicalBotRole("review")} state="waiting" size={24} halo />
+        <BotFace role={toCanonicalBotRole("research")} state="failed" size={16} animated={false} />
       </div>,
     );
-    expect(container.querySelectorAll("svg.ch-bot-svg")).toHaveLength(4);
+    expect(container.querySelectorAll(".bf-root svg")).toHaveLength(4);
     expect(screen.getByText("Planning")).toBeVisible();
     expect(screen.getByText("Building")).toBeVisible();
-    expect(container.querySelector('[data-role="chief"]')).toHaveAttribute("data-state", "thinking");
-    expect(container.querySelector('[data-role="research"]')).not.toHaveClass("ch-bot-animated");
+    expect(container.querySelector('.bf-root[data-role="chief_of_staff"]')).toHaveAttribute("data-state", "thinking");
+    expect(container.querySelector('.bf-root[data-role="researcher"]')).toHaveAttribute("data-animated", "false");
   });
 });
 

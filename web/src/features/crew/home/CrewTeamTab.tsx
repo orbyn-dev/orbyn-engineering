@@ -1,7 +1,9 @@
 import type { JSX } from "react";
 import type { Project } from "../../../api/types";
+import { useUi } from "../../../product/state/ui";
 import { Button } from "../../../ui/controls";
-import { BotFace, type BotState } from "./BotFaceShim";
+import { BotFace, BotStatusPill, type BotState } from "../bot-faces";
+import { toCanonicalBotRole } from "./botRole";
 import {
   useCrewProfiles,
   type CrewRoleConfig,
@@ -68,7 +70,8 @@ export function CrewTeamTab({
       ? activeProfile.roles
       : global.roles;
   const roles = resolvedRoles.filter((role) => role.enabled);
-  const animated = global.botAnimations !== "off";
+  const uiAnimations = useUi((state) => state.botAnimations);
+  const animated = uiAnimations && global.botAnimations !== "off";
 
   const statusOf = (id: string): ProjectSetupStatus =>
     storedProjects[id]?.status ?? "unconfigured";
@@ -98,13 +101,19 @@ export function CrewTeamTab({
               aria-label={role.name}
             >
               <div className="ch-bot-avatar">
+                <BotStatusPill
+                  className="ch-bot-floating-pill"
+                  role={toCanonicalBotRole(role.role)}
+                  state={presence.state}
+                  label={presence.pillLabel}
+                  animated={animated}
+                />
                 <BotFace
-                  role={role.role}
+                  role={toCanonicalBotRole(role.role)}
                   state={presence.state}
                   size={56}
-                  halo={72}
+                  halo
                   animated={animated}
-                  pillLabel={presence.pillLabel}
                 />
               </div>
               <h2 className="ch-card-title">{role.name}</h2>
@@ -136,10 +145,10 @@ export function CrewTeamTab({
       {bannerProject ? (
         <section className="ch-setup-banner" aria-label="Project team setup">
           <BotFace
-            role="chief"
+            role="chief_of_staff"
             state="thinking"
-            size={32}
-            halo={40}
+            size={28}
+            halo
             animated={animated}
           />
           <div className="ch-banner-copy">

@@ -269,19 +269,19 @@
 }
 
 .crew-role-dot[data-role="chief"] {
-  background: var(--crew-bot-chief);
+  background: var(--bot-chief);
 }
 
 .crew-role-dot[data-role="build"] {
-  background: var(--crew-bot-build);
+  background: var(--bot-build);
 }
 
 .crew-role-dot[data-role="review"] {
-  background: var(--crew-bot-review);
+  background: var(--bot-review);
 }
 
 .crew-role-dot[data-role="research"] {
-  background: var(--crew-bot-research);
+  background: var(--bot-research);
 }
 
 .crew-settings .crew-role-cell .crew-role-name-input {

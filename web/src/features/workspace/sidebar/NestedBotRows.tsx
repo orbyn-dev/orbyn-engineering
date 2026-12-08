@@ -31,7 +31,14 @@ export function NestedBotRows({ threadTitle, bots, focusedBotId, onSelect }: Nes
                 onSelect(bot);
               }}
             >
-              <BotFace role={bot.role} state={bot.state} size={16} halo={false} />
+              <BotFace
+                role={bot.role}
+                state={bot.state}
+                size={16}
+                shape={bot.role === "custom" ? bot.shape : undefined}
+                color={bot.role === "custom" ? bot.color : undefined}
+                halo={false}
+              />
               <span className="sb-nbot-name">{bot.name}</span>
               <BotStatusPill
                 compact
