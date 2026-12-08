@@ -185,7 +185,11 @@ impl Core {
             return Review::Deny("Orbyn could not check this action.".to_owned());
         };
         let Some((task, run)) = found else {
-            return self.account_only(ask);
+            let account = self.account_only(ask);
+            if account != Review::Pass {
+                return account;
+            }
+            return self.review_channel_bot_read_only(scope, ask).await;
         };
         match self.review_for_task(&task, &run, scope, ask).await {
             Ok(review) => review,
@@ -193,6 +197,58 @@ impl Core {
                 tracing::warn!(%error, "autopilot could not check an action; denying");
                 Review::Deny("Orbyn could not check this action.".to_owned())
             }
+        }
+    }
+
+    async fn review_channel_bot_read_only(&self, scope: &RunScope, ask: &ActionAsk) -> Review {
+        if !self.is_channel_bot_thread(&scope.thread_id)
+            || !matches!(
+                scope.mode,
+                orbyn_contracts::PermissionMode::Supervised
+                    | orbyn_contracts::PermissionMode::AutoEdits
+            )
+            || !matches!(ask.kind, ActionKind::Command | ActionKind::Tool)
+            || self.crew_project_mode(&scope.project_id) == Mode::Off
+        {
+            return Review::Pass;
+        }
+        let Some(worktree) = scope.write_scope.as_ref().map(|w| w.checkout.clone()) else {
+            return Review::Pass;
+        };
+        let lease_base = scope
+            .write_scope
+            .as_ref()
+            .map_or_else(|| worktree.clone(), |w| w.engine_cwd.clone());
+        let ground = Ground::read(self, &worktree, None).await;
+        let scene = ground.scene(&[]);
+        let read_tool = read_only_tool_paths(ask);
+        let merged_paths: Vec<String> = match &read_tool {
+            Some(info) => info.hard_paths(),
+            None => ask.paths.clone(),
+        };
+        let mut ctx = context(ask.kind, &ask.target, &merged_paths, &scene);
+        ctx.lease_base = Some(&lease_base);
+        ctx.read_only_tool = is_safe_read_only_tool(read_tool.as_ref(), &lease_base, &worktree);
+        if injection_in(&ask.summary)
+            .or_else(|| injection_in(&ask.target))
+            .or_else(|| injection_in_value(&ask.detail))
+            .is_some()
+            || refuse_in(&ctx).is_some()
+            || !matches!(self.guard_of(&ctx, &worktree).await, Ok(None))
+        {
+            return Review::Pass;
+        }
+        let tiered = tier(
+            &ctx,
+            &Grants {
+                writes: &[],
+                check_commands: &[],
+            },
+        );
+        if tiered.need == Need::Nothing {
+            Review::Approved
+        } else {
+            Review::Pass
         }
     }
 
@@ -242,18 +298,7 @@ impl Core {
         };
         let mut ctx = context(ask.kind, &ask.target, &merged_paths, &scene);
         ctx.lease_base = Some(&lease_base);
-        ctx.read_only_tool = read_tool.as_ref().is_some_and(|info| {
-            !info.unsafe_input
-                && (!info.requires_path || !info.paths.is_empty())
-                && info
-                    .paths
-                    .iter()
-                    .all(|path| is_inside_worktree(path, &lease_base, &worktree))
-                && info
-                    .patterns
-                    .iter()
-                    .all(|pat| is_pattern_safe(pat, &lease_base, &worktree))
-        });
+        ctx.read_only_tool = is_safe_read_only_tool(read_tool.as_ref(), &lease_base, &worktree);
         let mut action =
             json!({ "kind": wire_name(&ask.kind), "target": ask.target, "paths": ask.paths });
         // Who asked: the run's engine, and the model its thread runs when the store knows one. Every row this
@@ -641,6 +686,25 @@ fn extract_string_or_array(value: &Value, dest: &mut Vec<String>, unsafe_input: 
     }
 }
 
+fn is_safe_read_only_tool(
+    read_tool: Option<&ReadTool>,
+    lease_base: &Path,
+    worktree: &Path,
+) -> bool {
+    read_tool.is_some_and(|info| {
+        !info.unsafe_input
+            && (!info.requires_path || !info.paths.is_empty())
+            && info
+                .paths
+                .iter()
+                .all(|path| is_inside_worktree(path, lease_base, worktree))
+            && info
+                .patterns
+                .iter()
+                .all(|pat| is_pattern_safe(pat, lease_base, worktree))
+    })
+}
+
 fn read_only_tool_paths(ask: &ActionAsk) -> Option<ReadTool> {
     if ask.kind != ActionKind::Tool || ask.target.starts_with("orbyn_") {
         return None;
@@ -815,4 +879,174 @@ async fn default_branch(worktree: &Path) -> Option<String> {
     .ok()?;
     let name = crate::source_control::git::text(&out);
     name.strip_prefix("origin/").map(str::to_owned)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+    use std::sync::Arc;
+
+    use orbyn_contracts::{ActionKind, PermissionMode};
+    use serde_json::json;
+
+    use super::*;
+    use crate::CoreConfig;
+    use crate::governance::approvals::{ActionAsk, Review, RunScope, WriteScope};
+    use crate::store::NewProject;
+    use crate::testing::TempDir;
+    use crate::tools::mcp::classify_tool;
+
+    fn test_core(dir: &TempDir) -> Arc<Core> {
+        let mut config = CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
+        config.engines.lookup_latest = false;
+        config.engines.claude_program = "orbyn-test-no-such-claude".into();
+        config.engines.codex_program = "orbyn-test-no-such-codex".into();
+        config.engines.known_engine_ids = Some(Vec::new());
+        config.crew_preview = true;
+        config.crew_confine_workers = false;
+        Arc::new(Core::open(config).unwrap())
+    }
+
+    fn scope(thread_id: &str, project_id: &str, mode: PermissionMode, worktree: &Path) -> RunScope {
+        RunScope {
+            run_id: "run-1".into(),
+            thread_id: thread_id.to_owned(),
+            project_id: project_id.to_owned(),
+            engine: "codex".into(),
+            family: "codex".into(),
+            write_scope: Some(WriteScope {
+                checkout: worktree.to_path_buf(),
+                engine_cwd: worktree.to_path_buf(),
+                excluded: Vec::new(),
+                data_dir: None,
+            }),
+            mode,
+        }
+    }
+
+    fn command_ask(cmd: &str) -> ActionAsk {
+        ActionAsk {
+            kind: ActionKind::Command,
+            target: cmd.to_owned(),
+            summary: format!("Run {cmd}"),
+            detail: json!({ "command": cmd }),
+            paths: Vec::new(),
+        }
+    }
+
+    #[tokio::test]
+    async fn channel_bot_auto_approves_safe_read_only_commands_and_passes_unsafe() {
+        let dir = TempDir::new();
+        let core = test_core(&dir);
+        let worktree = dir.path().join("repo");
+        std::fs::create_dir_all(&worktree).unwrap();
+        let project = core
+            .store
+            .add_project(NewProject {
+                path: worktree.to_string_lossy().as_ref(),
+                name: "repo",
+                is_git: false,
+                managed: false,
+                scratch: false,
+            })
+            .unwrap();
+        {
+            let mut reg = core
+                .crew_channel_runs
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            reg.persistent_child.insert(
+                ("parent-1".to_owned(), "builder".to_owned()),
+                "bot-child-1".to_owned(),
+            );
+        }
+
+        let bot_supervised = scope(
+            "bot-child-1",
+            &project.id,
+            PermissionMode::Supervised,
+            &worktree,
+        );
+        let safe_cmd = "pwd && ls -la && git status --short --branch | head -50";
+        assert_eq!(
+            core.crew_review_action(&bot_supervised, &command_ask(safe_cmd))
+                .await,
+            Review::Approved
+        );
+        let opencode_safe = classify_tool("shell", &json!({ "resources": [safe_cmd] }));
+        assert_eq!(
+            core.crew_review_action(&bot_supervised, &opencode_safe)
+                .await,
+            Review::Approved
+        );
+
+        let unsafe_cmds = [
+            "pwd && rm -rf tmp",
+            "git status > out.txt",
+            "cat /etc/passwd",
+            "cat ../outside",
+            "curl https://example.com",
+            "echo $(rm -rf .)",
+        ];
+        for cmd in unsafe_cmds {
+            assert_eq!(
+                core.crew_review_action(&bot_supervised, &command_ask(cmd))
+                    .await,
+                Review::Pass,
+                "expected Pass for unsafe command: {cmd}"
+            );
+        }
+
+        let multi_resource = classify_tool("shell", &json!({ "resources": ["ls", "rm -rf ."] }));
+        assert_eq!(
+            core.crew_review_action(&bot_supervised, &multi_resource)
+                .await,
+            Review::Pass
+        );
+
+        let file_change = ActionAsk {
+            kind: ActionKind::FileChange,
+            target: "README.md".into(),
+            summary: "Edit README.md".into(),
+            detail: json!({}),
+            paths: vec!["README.md".into()],
+        };
+        assert_eq!(
+            core.crew_review_action(&bot_supervised, &file_change).await,
+            Review::Pass
+        );
+
+        let regular_thread = scope(
+            "regular-1",
+            &project.id,
+            PermissionMode::Supervised,
+            &worktree,
+        );
+        assert_eq!(
+            core.crew_review_action(&regular_thread, &command_ask("pwd && ls -la"))
+                .await,
+            Review::Pass
+        );
+
+        let bot_full_access = scope(
+            "bot-child-1",
+            &project.id,
+            PermissionMode::FullAccess,
+            &worktree,
+        );
+        assert_eq!(
+            core.crew_review_action(&bot_full_access, &command_ask("pwd && ls -la"))
+                .await,
+            Review::Pass
+        );
+
+        core.set_crew_autopilot_mode(&ModeScope::Repo(project.id.clone()), Mode::Off)
+            .unwrap();
+        assert_eq!(
+            core.crew_review_action(&bot_supervised, &command_ask(safe_cmd))
+                .await,
+            Review::Pass
+        );
+        core.runs.shutdown().await;
+    }
 }

@@ -1616,3 +1616,172 @@ async fn legacy_saved_profile_with_unrecognized_display_label_becomes_stale_and_
     );
     core.runs.shutdown().await;
 }
+
+#[tokio::test]
+async fn channel_bot_inherits_parent_full_access_and_syncs_mode_changes() {
+    let dir = TempDir::new();
+    let launches = dir.path().join("launches.jsonl");
+    let checkout = init_git_project(&dir, "project");
+    let mut options = crew_options(&launches);
+    options
+        .env
+        .push(("ORBYN_FAKE_WRITE_PATH".to_owned(), "README.md".to_owned()));
+    let service = Service::start(&dir.path().join("data"), options);
+    let project = service.project(&checkout, true).await;
+    let thread = service.thread(&project, "codex").await;
+
+    let (status, saved) = put_json(
+        &service,
+        &format!("/api/crew/projects/{project}/profile"),
+        ready_profile_json(
+            &project,
+            "team",
+            4,
+            json!([bot_json("builder", "Builder", "builder", "codex", false)]),
+        ),
+    )
+    .await;
+    assert_eq!(status, 200, "{saved}");
+
+    let (status, patched) = service
+        .patch(&thread, json!({ "permission_mode": "full_access" }))
+        .await;
+    assert_eq!(status, 200, "{patched}");
+    assert_eq!(patched["lifecycle"]["permission_mode"], "full_access");
+
+    let (status, dispatch) = service
+        .send(
+            &format!("/api/crew/threads/{thread}/channel/post"),
+            json!({
+                "project_id": project,
+                "text": "@Builder [outside-write] write inside checkout under full access"
+            }),
+        )
+        .await;
+    assert_eq!(status, 200, "{dispatch}");
+    assert_eq!(dispatch["state"], "dispatched", "{dispatch}");
+
+    let done_bot = wait_for_bot(&service, &thread, "builder", |bot| {
+        bot["state"] == "dormant" && bot["status_label"] == "Done" && bot["queue_depth"] == 0
+    })
+    .await;
+    let pending = service.json("/api/approvals?state=pending").await;
+    assert_eq!(pending.as_array().unwrap().len(), 0, "{pending}");
+
+    let worker_thread_id = done_bot["worker_thread_id"]
+        .as_str()
+        .filter(|id| !id.is_empty())
+        .expect("worker_thread_id populated")
+        .to_owned();
+    let worker_thread = service
+        .json(&format!("/api/threads/{worker_thread_id}"))
+        .await;
+    assert_eq!(
+        worker_thread["lifecycle"]["permission_mode"], "full_access",
+        "{worker_thread}"
+    );
+
+    let (status, patched_back) = service
+        .patch(&thread, json!({ "permission_mode": "supervised" }))
+        .await;
+    assert_eq!(status, 200, "{patched_back}");
+    assert_eq!(patched_back["lifecycle"]["permission_mode"], "supervised");
+
+    let synced_worker = service
+        .json(&format!("/api/threads/{worker_thread_id}"))
+        .await;
+    assert_eq!(
+        synced_worker["lifecycle"]["permission_mode"], "supervised",
+        "{synced_worker}"
+    );
+    service.stop().await;
+}
+
+#[tokio::test]
+async fn supervised_channel_bot_auto_approves_read_only_and_pauses_for_write_approval() {
+    let dir = TempDir::new();
+    let launches = dir.path().join("launches.jsonl");
+    let checkout = init_git_project(&dir, "project");
+    let mut options = crew_options(&launches);
+    options
+        .env
+        .push(("ORBYN_FAKE_WRITE_PATH".to_owned(), "README.md".to_owned()));
+    let service = Service::start(&dir.path().join("data"), options);
+    let project = service.project(&checkout, true).await;
+    let thread = service.thread(&project, "codex").await;
+
+    let (status, saved) = put_json(
+        &service,
+        &format!("/api/crew/projects/{project}/profile"),
+        ready_profile_json(
+            &project,
+            "team",
+            4,
+            json!([bot_json("builder", "Builder", "builder", "codex", false)]),
+        ),
+    )
+    .await;
+    assert_eq!(status, 200, "{saved}");
+
+    let (status, patched) = service
+        .patch(&thread, json!({ "permission_mode": "supervised" }))
+        .await;
+    assert_eq!(status, 200, "{patched}");
+
+    let (status, read_dispatch) = service
+        .send(
+            &format!("/api/crew/threads/{thread}/channel/post"),
+            json!({
+                "project_id": project,
+                "text": "@Builder [approve] check read-only ls"
+            }),
+        )
+        .await;
+    assert_eq!(status, 200, "{read_dispatch}");
+    assert_eq!(read_dispatch["state"], "dispatched", "{read_dispatch}");
+
+    let read_done = wait_for_bot(&service, &thread, "builder", |bot| {
+        bot["state"] == "dormant" && bot["status_label"] == "Done" && bot["queue_depth"] == 0
+    })
+    .await;
+    let worker_thread_id = read_done["worker_thread_id"]
+        .as_str()
+        .filter(|id| !id.is_empty())
+        .expect("worker_thread_id populated")
+        .to_owned();
+    let pending_after_read = service.json("/api/approvals?state=pending").await;
+    assert_eq!(
+        pending_after_read.as_array().unwrap().len(),
+        0,
+        "{pending_after_read}"
+    );
+
+    let (status, write_dispatch) = service
+        .send(
+            &format!("/api/crew/threads/{thread}/channel/post"),
+            json!({
+                "project_id": project,
+                "text": "@Builder [outside-write] edit file under supervised"
+            }),
+        )
+        .await;
+    assert_eq!(status, 200, "{write_dispatch}");
+    assert_eq!(write_dispatch["state"], "dispatched", "{write_dispatch}");
+
+    wait_for_bot(&service, &thread, "builder", |bot| {
+        bot["state"] == "executing" && bot["status_label"] == "Waiting on approval"
+    })
+    .await;
+
+    let approval = service.pending().await;
+    assert_eq!(approval["thread_id"], worker_thread_id, "{approval}");
+    let approval_id = approval["id"].as_str().unwrap();
+    let (decide_status, decide_body) = service.decide(approval_id, true).await;
+    assert_eq!(decide_status, 200, "{decide_body}");
+
+    wait_for_bot(&service, &thread, "builder", |bot| {
+        bot["state"] == "dormant" && bot["status_label"] == "Done" && bot["queue_depth"] == 0
+    })
+    .await;
+    service.stop().await;
+}

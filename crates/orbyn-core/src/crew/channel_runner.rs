@@ -8,7 +8,7 @@
 //! - `NoSidebarSpam`: child bot threads are tracked in `ChannelRunRegistry` and outcomes are
 //!   surfaced back onto `parent_thread_id` (`crew.bot_result` + assistant message + SSE)
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 use orbyn_contracts::{
@@ -24,7 +24,7 @@ use super::profile::{
 };
 use super::tool::invalid;
 use crate::agents::driver::EngineDriver;
-use crate::agents::permission_modes::never_asks;
+use crate::agents::permission_modes::{effective, never_asks};
 use crate::agents::provider_facts::{ProviderFacts, Unavailable};
 use crate::agents::selection::is_default_model_sentinel;
 use crate::app::Core;
@@ -54,6 +54,22 @@ pub(crate) struct ActiveChannelBotRun {
 pub(crate) struct ChannelRunRegistry {
     pub active_by_child: HashMap<String, ActiveChannelBotRun>,
     pub persistent_child: HashMap<(String, String), String>,
+}
+
+/// Computes the child bot thread's effective [`PermissionMode`] from its parent thread's
+/// saved mode and the bot driver's offered permission modes.
+pub(crate) fn inherited_bot_permission_mode(
+    parent: &Thread,
+    offered_modes: &[PermissionMode],
+) -> PermissionMode {
+    if never_asks(offered_modes) {
+        return PermissionMode::NoApprovals;
+    }
+    let parent_mode = parent
+        .lifecycle
+        .as_ref()
+        .map_or(PermissionMode::Supervised, |l| l.permission_mode);
+    effective(offered_modes, parent_mode)
 }
 
 fn unavailable_reason(reason: &Unavailable) -> String {
@@ -142,6 +158,59 @@ impl Core {
                 .ok()
                 .flatten()
                 .is_some()
+    }
+
+    /// Propagates a parent thread's updated `permission_mode` to any persistent or active
+    /// channel bot child threads owned by `parent_thread_id`.
+    pub(crate) fn sync_channel_bot_permission_modes(
+        &self,
+        parent_thread_id: &str,
+        parent: &Thread,
+        actor: &str,
+    ) {
+        let child_ids: BTreeSet<String> = {
+            let reg = self
+                .crew_channel_runs
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            reg.persistent_child
+                .iter()
+                .filter(|(k, _)| k.0 == parent_thread_id)
+                .map(|(_, v)| v.clone())
+                .chain(
+                    reg.active_by_child
+                        .iter()
+                        .filter(|(_, v)| v.parent_thread_id == parent_thread_id)
+                        .map(|(k, _)| k.clone()),
+                )
+                .collect()
+        };
+        for child_id in child_ids {
+            let Ok(child) = self.store.thread(&child_id) else {
+                continue;
+            };
+            let Ok(driver) = self.engines.driver(&child.engine) else {
+                continue;
+            };
+            let desired = inherited_bot_permission_mode(
+                parent,
+                &driver.descriptor().capabilities.permission_modes,
+            );
+            if child
+                .lifecycle
+                .as_ref()
+                .is_none_or(|l| l.permission_mode != desired)
+            {
+                let _ = self.store.update_thread(
+                    &child.id,
+                    &UpdateThread {
+                        permission_mode: Some(desired),
+                        ..Default::default()
+                    },
+                    actor,
+                );
+            }
+        }
     }
 
     fn active_channel_bot_key(&self, child_thread_id: &str) -> Option<(String, String)> {
@@ -532,7 +601,10 @@ impl Core {
 
             let worker_prompt =
                 build_worker_prompt(bot_cfg, &item.task_id, item.depth, &item.prompt);
-            let needs_no_approvals = never_asks(&driver.descriptor().capabilities.permission_modes);
+            let desired_mode = inherited_bot_permission_mode(
+                &parent_thread,
+                &driver.descriptor().capabilities.permission_modes,
+            );
             let expected_cwd = worktree_path
                 .as_deref()
                 .unwrap_or(&parent_thread.cwd)
@@ -556,17 +628,16 @@ impl Core {
 
             let start_result: CoreResult<String> = if let Some(child_thread) = reusable_child {
                 let child_id = child_thread.id.clone();
-                let prep = if needs_no_approvals
-                    && child_thread
-                        .lifecycle
-                        .as_ref()
-                        .is_none_or(|l| l.permission_mode != PermissionMode::NoApprovals)
+                let prep = if child_thread
+                    .lifecycle
+                    .as_ref()
+                    .is_none_or(|l| l.permission_mode != desired_mode)
                 {
                     self.store
                         .update_thread(
                             &child_id,
                             &UpdateThread {
-                                permission_mode: Some(PermissionMode::NoApprovals),
+                                permission_mode: Some(desired_mode),
                                 ..Default::default()
                             },
                             "crew",
@@ -620,16 +691,15 @@ impl Core {
                     options: Default::default(),
                 };
                 let before_start = |child: &Thread| -> CoreResult<()> {
-                    if needs_no_approvals
-                        && child
-                            .lifecycle
-                            .as_ref()
-                            .is_none_or(|l| l.permission_mode != PermissionMode::NoApprovals)
+                    if child
+                        .lifecycle
+                        .as_ref()
+                        .is_none_or(|l| l.permission_mode != desired_mode)
                     {
                         self.store.update_thread(
                             &child.id,
                             &UpdateThread {
-                                permission_mode: Some(PermissionMode::NoApprovals),
+                                permission_mode: Some(desired_mode),
                                 ..Default::default()
                             },
                             "crew",
@@ -1560,6 +1630,123 @@ mod tests {
                 .as_deref()
                 .is_some_and(|msg| msg.contains("Effort")),
             "{last_error:?}"
+        );
+        core.runs.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn inherited_bot_permission_mode_clamps_to_driver_capabilities() {
+        use orbyn_contracts::UpdateThread;
+
+        use super::inherited_bot_permission_mode;
+        use crate::agents::permission_modes::offered;
+
+        let dir = TempDir::new();
+        let core = stub_core(&dir, Vec::new());
+        let project = core
+            .store
+            .add_project(NewProject {
+                path: "/project",
+                name: "project",
+                is_git: false,
+                managed: false,
+                scratch: false,
+            })
+            .unwrap();
+        let mut parent = core
+            .store
+            .create_thread(NewThread {
+                project_id: project.id.clone(),
+                title: "lead".into(),
+                engine: "alpha".into(),
+                model: None,
+                cwd: "/project".into(),
+                worktree: None,
+                skill_profile: None,
+                parent_thread_id: None,
+                relation: None,
+                scratch: false,
+            })
+            .unwrap();
+
+        let all_modes = PermissionMode::ALL;
+        let opencode_modes = offered("opencode");
+        let kiro_modes = offered("kiro");
+
+        let cases = [
+            (
+                PermissionMode::FullAccess,
+                PermissionMode::FullAccess,
+                PermissionMode::FullAccess,
+                PermissionMode::NoApprovals,
+            ),
+            (
+                PermissionMode::Auto,
+                PermissionMode::Auto,
+                PermissionMode::Supervised,
+                PermissionMode::NoApprovals,
+            ),
+            (
+                PermissionMode::AutoEdits,
+                PermissionMode::AutoEdits,
+                PermissionMode::AutoEdits,
+                PermissionMode::NoApprovals,
+            ),
+            (
+                PermissionMode::Supervised,
+                PermissionMode::Supervised,
+                PermissionMode::Supervised,
+                PermissionMode::NoApprovals,
+            ),
+            (
+                PermissionMode::NoApprovals,
+                PermissionMode::Supervised,
+                PermissionMode::Supervised,
+                PermissionMode::NoApprovals,
+            ),
+        ];
+
+        for (parent_mode, expected_all, expected_opencode, expected_kiro) in cases {
+            let updated = core
+                .store
+                .update_thread(
+                    &parent.id,
+                    &UpdateThread {
+                        permission_mode: Some(parent_mode),
+                        ..Default::default()
+                    },
+                    "test",
+                )
+                .unwrap();
+            assert_eq!(
+                inherited_bot_permission_mode(&updated, &all_modes),
+                expected_all,
+                "ALL for {parent_mode:?}"
+            );
+            assert_eq!(
+                inherited_bot_permission_mode(&updated, &opencode_modes),
+                expected_opencode,
+                "opencode for {parent_mode:?}"
+            );
+            assert_eq!(
+                inherited_bot_permission_mode(&updated, &kiro_modes),
+                expected_kiro,
+                "kiro for {parent_mode:?}"
+            );
+        }
+
+        parent.lifecycle = None;
+        assert_eq!(
+            inherited_bot_permission_mode(&parent, &all_modes),
+            PermissionMode::Supervised
+        );
+        assert_eq!(
+            inherited_bot_permission_mode(&parent, &opencode_modes),
+            PermissionMode::Supervised
+        );
+        assert_eq!(
+            inherited_bot_permission_mode(&parent, &kiro_modes),
+            PermissionMode::NoApprovals
         );
         core.runs.shutdown().await;
     }
