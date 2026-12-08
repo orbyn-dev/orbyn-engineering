@@ -78,10 +78,10 @@ describe("the Crew tab body", () => {
     await screen.findByRole("list", { name: "Background crews" });
 
     await user.click(screen.getByRole("button", { name: "Open in Crew" }));
-    expect(window.location.hash).toBe("#/crew/background");
+    expect(window.location.hash).toBe("#/crew/activity");
 
     await user.click(screen.getByRole("button", { name: /^Fix failing CI/ }));
-    expect(window.location.hash).toBe("#/crew/background");
+    expect(window.location.hash).toBe("#/crew/activity");
     expect(crewWrites()).toEqual([]);
     expect(vi.mocked(fetch).mock.calls.every(([, init]) => (init?.method ?? "GET") === "GET")).toBe(true);
   });
@@ -93,7 +93,7 @@ describe("the Crew tab body", () => {
     const list = await screen.findByRole("list", { name: "Background crews" });
     await user.click(within(list).getByText("Docs links").closest("button")!);
     expect(useWatchFocus.getState()).toMatchObject({ id: "bg-watch-docs", project: "p-app" });
-    expect(window.location.hash).toBe("#/crew/background");
+    expect(window.location.hash).toBe("#/crew/activity");
     expect(crewWrites()).toEqual([]);
   });
 
@@ -134,11 +134,11 @@ describe("the Crew tab body", () => {
     expect(screen.queryByRole("region", { name: "Merging is code" })).toBeNull();
 
     await user.click(screen.getByRole("button", { name: "Open in Crew" }));
-    expect(window.location.hash).toBe("#/crew/review/merge-queue");
+    expect(window.location.hash).toBe("#/crew/activity?filter=reviewer");
 
     window.location.hash = "";
     await user.click(within(queue).getByText("task-redirect").closest("button")!);
-    expect(window.location.hash).toBe("#/crew/review/merge-queue");
+    expect(window.location.hash).toBe("#/crew/activity?filter=reviewer");
     expect(crewWrites()).toEqual([]);
 
     mqTab.focus();
@@ -302,7 +302,7 @@ describe("the Crew tab body", () => {
       expect(window.location.hash).toBe("");
 
       await user.click(screen.getByRole("button", { name: "Open in Crew" }));
-      expect(window.location.hash).toBe("#/crew/review/dashboard?repo=p-planner&days=30");
+      expect(window.location.hash).toBe("#/crew/activity?filter=reviewer&project=p-planner");
       expect(crewWrites()).toEqual([]);
     } finally {
       vi.unstubAllGlobals();
@@ -403,9 +403,9 @@ describe("the Crew tab body", () => {
       expect(within(panel).queryByRole("switch")).toBeNull();
 
       expect(within(panel).getByRole("link", { name: "Limit settings" })).toHaveAttribute("href", "#/settings/crew/capacity?repo=p-app");
-      expect(within(panel).getByRole("link", { name: "Open in Crew" })).toHaveAttribute("href", "#/crew/review");
+      expect(within(panel).getByRole("link", { name: "Open in Crew" })).toHaveAttribute("href", "#/crew/activity?filter=reviewer");
       await user.click(screen.getByRole("button", { name: "Open in Crew" }));
-      expect(window.location.hash).toBe("#/crew/review");
+      expect(window.location.hash).toBe("#/crew/activity?filter=reviewer");
       expect(crewWrites()).toEqual([]);
       first.unmount();
 
@@ -590,7 +590,7 @@ describe("the Crew tab body", () => {
       const first = render(<CrewPanelTab />);
       expect(await screen.findByText("71%")).toBeVisible();
       await user.click(screen.getByRole("button", { name: "Open in Crew" }));
-      expect(window.location.hash).toBe("#/crew/review/dashboard?repo=p-app&days=60");
+      expect(window.location.hash).toBe("#/crew/activity?filter=reviewer&project=p-app");
       first.unmount();
 
       window.location.hash = "";
@@ -613,7 +613,7 @@ describe("the Crew tab body", () => {
       expect(await screen.findByText("86%")).toBeVisible();
       expect(screen.getByRole("radio", { name: "30 days" })).toHaveAttribute("aria-checked", "true");
       await user.click(screen.getByRole("button", { name: "Open in Crew" }));
-      expect(window.location.hash).toBe("#/crew/review/dashboard?repo=p-planner&days=30");
+      expect(window.location.hash).toBe("#/crew/activity?filter=reviewer&project=p-planner");
     } finally {
       vi.restoreAllMocks();
       vi.unstubAllGlobals();

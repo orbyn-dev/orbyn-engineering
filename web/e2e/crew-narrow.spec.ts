@@ -130,38 +130,22 @@ for (const { name, route, scenario, wideColumns, wraps, oneRowWide } of PAGES) {
 }
 
 /**
- * The dashboard is not a Settings page: it is the Dashboard sub-view of the Crew Review tab, so at a 640 px window it has the whole
- * page instead of the Settings sheet's ~324 px, and its own narrow frame draws it that way ("Below 640 px the tiles are two across,
- * then one column", Crew Designs "23. Dashboard", dash-narrow-window). One column at 640 px was the Settings container's rule, so
- * this measures the tab's own drawing: the tile rows two across at 640 px, every row one column below it.
+ * Legacy `#/crew/review/dashboard` redirects to the 3-tab Crew Home Activity tab filtered to Reviewer;
+ * verify the filter, Reviewer ledger, and zero horizontal overflow across narrow and wide viewports.
  */
-test(`the crew dashboard in the Review tab draws two across at ${NARROW}px and one column below it`, async ({ page }) => {
+test(`legacy #/crew/review/dashboard opens Activity filtered to Reviewer without sideways scroll at ${NARROW}px, 480px, and ${WIDE}px`, async ({ page }) => {
   await page.setViewportSize({ width: NARROW, height: 900 });
   await openCrew(page, "#/crew/review/dashboard?repo=p-app", "crew");
-  await expect(page.locator(".cx-t10g").first()).toBeVisible();
+  await expect(page).toHaveURL(/#\/crew\/activity\?filter=reviewer&project=p-app$/);
+  await expect(page.getByRole("region", { name: "Reviewer ledger" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Reviewer", exact: true })).toHaveAttribute("aria-pressed", "true");
 
-  const columns = async () => {
-    const measured = await boxes(page);
-    expectNoSidewaysScroll(measured);
-    expectHeaders(measured.headers);
-    for (const tile of measured.tiles) {
-      for (const child of tile.children) expect(child.width, "a tile narrower than 150 px").toBeGreaterThanOrEqual(150);
-    }
-    return measured.tiles.map((tile) => new Set(tile.children.map((child) => Math.round(child.left))).size);
-  };
-
-  // The tile rows carry two across at 640 px; the "Right now" row above them stacks, as it draws at every width.
-  const narrow = await columns();
-  expect(Math.max(...narrow), "the tile rows at 640 px").toBe(2);
-
-  await page.setViewportSize({ width: 480, height: 900 });
-  await expect(page.locator(".cx-t10g").first()).toBeVisible();
-  expect(await columns(), "every row below 640 px").toEqual(narrow.map(() => 1));
-
-  // At a wide window the tile rows draw their figures again, with no sideways scroll and the tile floor kept.
-  await page.setViewportSize({ width: WIDE, height: 900 });
-  await expect(page.locator(".cx-t10g").first()).toBeVisible();
-  expect(Math.max(...(await columns())), "the tile rows at 1280 px").toBeGreaterThanOrEqual(2);
+  for (const width of [NARROW, 480, WIDE]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect(page.getByRole("region", { name: "Reviewer ledger" })).toBeVisible();
+    const sideways = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(sideways, `horizontal overflow at ${width}px`).toBeLessThanOrEqual(0);
+  }
 });
 
 test(`a Crew sheet page drops its nested padding at ${NARROW}px and keeps it at ${WIDE}px`, async ({ page }) => {  await page.setViewportSize({ width: NARROW, height: 900 });
@@ -242,21 +226,21 @@ test(`the escape detail stacks into one column, boxes first, at ${NARROW}px and 
   expect(wide.time.left, "the time sits in front of the text").toBeLessThan(wide.text.left);
 });
 
-/** pass 217: the live Review tab holds its cards, chips and the "more wait" line inside 640 and 320 px windows. */
+/** Legacy `#/crew/review` redirects to 3-tab Crew Home Activity (Reviewer filter) inside 640 and 320 px windows. */
 for (const width of [640, 320]) {
-  test(`the Review tab stays inside a ${width} px window`, async ({ page }) => {
+  test(`the redirected Activity Reviewer view stays inside a ${width} px window`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
-    await openCrew(page, "#/crew/review", "crew-review-queue");
-    const list = page.getByRole("list", { name: "Merges to review" });
-    await expect(list).toBeVisible();
-    await expect(page.getByTestId("waiting-elsewhere")).toBeVisible();
-    await expect(page.getByRole("group", { name: "Filter the Review queue" })).toBeVisible();
+    await openCrew(page, "#/crew/review", "crew");
+    await expect(page).toHaveURL(/#\/crew\/activity\?filter=reviewer$/);
+    await expect(page.getByRole("region", { name: "Reviewer ledger" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Reviewer", exact: true })).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByRole("list", { name: "Crew activity" })).toBeVisible();
     const overflow = await page.evaluate(() => ({
       page: document.documentElement.scrollWidth - document.documentElement.clientWidth,
-      cards: [...document.querySelectorAll(".crew-apq")].map((card) => card.getBoundingClientRect().right - window.innerWidth),
+      rows: [...document.querySelectorAll(".ch-pv-row")].map((row) => row.getBoundingClientRect().right - window.innerWidth),
     }));
     expect(overflow.page).toBeLessThanOrEqual(0);
-    for (const right of overflow.cards) expect(right).toBeLessThanOrEqual(0);
+    for (const right of overflow.rows) expect(right).toBeLessThanOrEqual(0);
   });
 }
 

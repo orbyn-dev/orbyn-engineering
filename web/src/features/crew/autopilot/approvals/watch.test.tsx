@@ -98,7 +98,7 @@ describe("watches in the Background list", () => {
     const panel = await screen.findByRole("region", { name: "Main build watch" });
     expect(within(panel).getByText("Failing: started Fix failing CI")).toBeVisible();
     expect(within(panel).getByRole("button", { name: "Open the run" })).toBeVisible();
-    expect(within(panel).getByRole("link", { name: "Open in Flow" })).toHaveAttribute("href", "#/crew/flow/task/task-main-1");
+    expect(within(panel).getByRole("link", { name: "Open in Flow" })).toHaveAttribute("href", "#/crew/activity?task=task-main-1");
   });
 
   it("renders a neutral amber Flaky pill on oscillating watches in the list and on the watch page", async () => {

@@ -1,0 +1,433 @@
+import { X } from "lucide-react";
+import { useCallback, useEffect, useRef, useState, type JSX } from "react";
+import { ApiFailure } from "../../../api/client";
+import type { FlowCell } from "../../../generated/FlowCell";
+import type { FlowStage } from "../../../generated/FlowStage";
+import type { FlowTaskDetail } from "../../../generated/FlowTaskDetail";
+import { useConnection } from "../../../product/state/connection";
+import { navigate, routeHref } from "../../../product/state/route";
+import { useUi } from "../../../product/state/ui";
+import { ErrorState, Loading } from "../../../product/ui/states";
+import { Button, IconButton } from "../../../ui/controls";
+import { BotFace, type BotRole as CanonicalBotRole } from "../bot-faces";
+import { taskFinal } from "../flow/live/model";
+import { useFlowTask } from "../flow/live/useFlow";
+import { ConfirmWrite, WriteStatus } from "../writes/TaskWrite";
+import { runWrite, useWrites } from "../writes/store";
+import {
+  PLAIN_STATUS,
+  botStateForPlainStatus,
+  formatScrubbedError,
+  friendlyBotName,
+  friendlyTaskTitle,
+  inferCanonicalBotRole,
+  type PlainStatusKey,
+} from "./crewFormat";
+import { useCrewProfiles } from "./crewProfileStore";
+
+export interface CrewTaskDetailDrawerProps {
+  taskId: string | null;
+  projectId: string | null;
+  threadId?: string | null;
+  botRole?: CanonicalBotRole;
+  botName?: string;
+  triggerEl?: HTMLElement | null;
+  onClose(): void;
+  onReload?(): void;
+}
+
+const STAGE_LABEL: Record<FlowStage, string> = {
+  brief: "Brief",
+  route: "Route",
+  build: "Build",
+  checks: "Checks",
+  code: "Code review",
+  security: "Security review",
+  finding: "Finding check",
+  merge: "Merge queue",
+  main: "Main",
+  you: "You",
+};
+
+function plainStatusForDetail(detail: FlowTaskDetail): PlainStatusKey {
+  const { row, you } = detail;
+  if (row.state === "failed" || row.state === "stopped" || row.could_not_start) {
+    return "failed";
+  }
+  if (
+    row.state === "needs_person" ||
+    you?.review_state === "waiting" ||
+    row.cells.some((cell) => cell.state === "needs_you" || cell.state === "review_waiting")
+  ) {
+    return "waiting";
+  }
+  if (row.state === "passed" || row.state === "cancelled") {
+    return "done";
+  }
+  return "working";
+}
+
+function stageToneAndCopy(cell: FlowCell): {
+  tone: PlainStatusKey;
+  label: string;
+} {
+  const checksSummary =
+    cell.stage === "checks" && cell.passed != null && cell.of != null
+      ? `${cell.passed} of ${cell.of}`
+      : null;
+  if (cell.state === "failed") {
+    return {
+      tone: "failed",
+      label: checksSummary ? `Failed (${checksSummary})` : "Failed",
+    };
+  }
+  if (cell.state === "needs_you" || cell.state === "review_waiting") {
+    return { tone: "waiting", label: "Waiting on you" };
+  }
+  if (cell.state === "running") {
+    return {
+      tone: "working",
+      label: checksSummary ? `Working (${checksSummary})` : "Working",
+    };
+  }
+  return {
+    tone: "done",
+    label: checksSummary ? `${checksSummary} passed` : "Done",
+  };
+}
+
+function detailNotice(detail: FlowTaskDetail, status: PlainStatusKey): string | null {
+  const needsPerson = formatScrubbedError(detail.you?.needs_person);
+  if (needsPerson) return needsPerson;
+  if (detail.row.stop_detail === "worker_stopped_twice") {
+    return "Worker stopped again after resuming once.";
+  }
+  if (detail.row.could_not_start) {
+    return "Task could not start on the routed engine.";
+  }
+  if (status === "failed") {
+    if (taskFinal(detail.row.state)) {
+      const gateReason = detail.gates.find(
+        (gate) => gate.reason && (gate.decision === "fail" || gate.decision === "confirmed"),
+      )?.reason;
+      const scrubbed = formatScrubbedError(gateReason);
+      if (scrubbed) return scrubbed;
+    }
+    return "Task stopped before completing.";
+  }
+  if (detail.you?.review_state === "waiting") {
+    return "Merged and waiting for your review.";
+  }
+  return null;
+}
+
+export function CrewTaskDetailDrawer({
+  taskId,
+  projectId,
+  threadId,
+  botRole,
+  botName,
+  triggerEl,
+  onClose,
+  onReload,
+}: CrewTaskDetailDrawerProps): JSX.Element | null {
+  const enabled = Boolean(taskId);
+  const read = useFlowTask(taskId ?? "", enabled);
+  const botAnimations = useCrewProfiles((state) => state.global.botAnimations);
+  const uiAnimations = useUi((state) => state.botAnimations);
+  const animated = uiAnimations && botAnimations !== "off";
+  const remote = useConnection((state) => state.remote);
+  const ops = useWrites((state) => state.ops);
+  const [confirmRetry, setConfirmRetry] = useState(false);
+
+  const closeBtnRef = useRef<HTMLButtonElement>(null);
+  const restoreTargetRef = useRef<HTMLElement | null>(null);
+  const wasOpenRef = useRef(false);
+
+  const restoreFocus = useCallback(() => {
+    const target = restoreTargetRef.current;
+    restoreTargetRef.current = null;
+    wasOpenRef.current = false;
+    if (target && target.isConnected) {
+      target.focus();
+    }
+  }, []);
+
+  const handleClose = useCallback(() => {
+    setConfirmRetry(false);
+    restoreFocus();
+    onClose();
+  }, [onClose, restoreFocus]);
+
+  useEffect(() => {
+    if (taskId) {
+      if (!wasOpenRef.current) {
+        wasOpenRef.current = true;
+        restoreTargetRef.current =
+          triggerEl ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
+        closeBtnRef.current?.focus();
+      } else if (triggerEl) {
+        restoreTargetRef.current = triggerEl;
+      }
+      return;
+    }
+    setConfirmRetry(false);
+    if (wasOpenRef.current) {
+      restoreFocus();
+    }
+  }, [taskId, triggerEl, restoreFocus]);
+
+  useEffect(() => {
+    return () => {
+      if (wasOpenRef.current) {
+        restoreFocus();
+      }
+    };
+  }, [restoreFocus]);
+
+  useEffect(() => {
+    if (!taskId) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
+      if (confirmRetry) return;
+      event.preventDefault();
+      handleClose();
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [taskId, confirmRetry, handleClose]);
+
+  if (!taskId) return null;
+
+  const detail = read.data;
+  const missing =
+    read.status === "error" &&
+    read.error instanceof ApiFailure &&
+    read.error.status === 404;
+  const plainStatus: PlainStatusKey =
+    read.status === "error" && missing
+      ? "failed"
+      : detail
+        ? plainStatusForDetail(detail)
+        : read.status === "error"
+          ? "failed"
+          : "working";
+  const statusInfo = PLAIN_STATUS[plainStatus];
+  const resolvedRole: CanonicalBotRole =
+    botRole ??
+    inferCanonicalBotRole(botName ?? detail?.row.owner ?? detail?.row.kind, "builder");
+  const resolvedBotName = friendlyBotName(botName ?? detail?.row.owner, resolvedRole);
+  const title =
+    detail && !(read.status === "error" && missing)
+      ? friendlyTaskTitle(detail.row.name, "Team task")
+      : "Task details";
+
+  const setupHref = routeHref({
+    name: "crew",
+    tab: "setup",
+    ...(projectId ? { repo: projectId } : {}),
+  });
+
+  const op = ops[taskId];
+  const busy = op?.phase === "busy";
+  const isActive = detail
+    ? !["passed", "stopped", "cancelled"].includes(detail.row.state)
+    : false;
+  const canRetry = Boolean(detail?.row.could_not_start);
+
+  const meaningfulCells = detail
+    ? detail.row.cells.filter(
+        (cell) => cell.state !== "pending" && cell.state !== "skipped",
+      )
+    : [];
+
+  const runtimeParts = detail
+    ? [detail.route?.engine ?? detail.row.engine ?? null, detail.route?.model ?? null].filter(
+        (part): part is string => Boolean(part && part.trim()),
+      )
+    : [];
+  const summaryLine = [resolvedBotName, ...runtimeParts].join(" · ");
+  const notice = detail ? detailNotice(detail, plainStatus) : null;
+  const purpose = detail ? formatScrubbedError(detail.brief.purpose) : null;
+  const remoteWhy = remote ? "Not available from another computer" : undefined;
+
+  const triggerReload = () => {
+    void read.reload();
+    onReload?.();
+  };
+
+  return (
+    <div
+      className="ch-drawer-backdrop"
+      onClick={(event) => {
+        if (event.target === event.currentTarget) handleClose();
+      }}
+    >
+      <aside
+        className="ch-drawer"
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+      >
+        <header className="ch-drawer-head">
+          <div className="ch-drawer-title-group">
+            <BotFace
+              role={resolvedRole}
+              state={botStateForPlainStatus(plainStatus)}
+              size={28}
+              halo
+              animated={animated}
+            />
+            <div className="ch-drawer-titles">
+              <h2 className="ch-drawer-title">{title}</h2>
+              <span className="ch-status-pill" data-tone={statusInfo.key}>
+                {statusInfo.label}
+              </span>
+            </div>
+          </div>
+          <IconButton
+            ref={closeBtnRef}
+            label="Close"
+            onClick={handleClose}
+          >
+            <X size={16} aria-hidden />
+          </IconButton>
+        </header>
+
+        <div className="ch-drawer-body">
+          {read.status === "loading" ? (
+            <Loading label="Reading task details" rows={3} />
+          ) : read.status === "error" && (!detail || missing) ? (
+            <div className="ch-drawer-missing">
+              {missing ? (
+                <p className="ch-drawer-empty-copy">
+                  This task is no longer available
+                </p>
+              ) : (
+                <ErrorState
+                  title="Can’t read task details"
+                  failure={read.error}
+                  onRetry={() => void read.reload()}
+                />
+              )}
+              <Button tone="secondary" small onClick={handleClose}>
+                Back to Activity
+              </Button>
+            </div>
+          ) : detail ? (
+            <>
+              <p className="ch-drawer-summary">{summaryLine}</p>
+
+              {purpose ? (
+                <section className="ch-drawer-section" aria-label="Goal">
+                  <h3 className="ch-drawer-label">Goal</h3>
+                  <p className="ch-drawer-copy">{purpose}</p>
+                </section>
+              ) : null}
+
+              {notice ? (
+                <div
+                  className={
+                    plainStatus === "failed" ? "ch-pv-error" : "ch-drawer-notice"
+                  }
+                  role={plainStatus === "failed" ? "alert" : "status"}
+                >
+                  <span>{notice}</span>
+                </div>
+              ) : null}
+
+              {meaningfulCells.length > 0 ? (
+                <section className="ch-drawer-section" aria-label="Progress">
+                  <h3 className="ch-drawer-label">Progress</h3>
+                  <ul className="ch-drawer-stages">
+                    {meaningfulCells.map((cell) => {
+                      const stageInfo = stageToneAndCopy(cell);
+                      return (
+                        <li key={cell.stage} className="ch-drawer-stage">
+                          <span className="ch-drawer-stage-name">
+                            {STAGE_LABEL[cell.stage]}
+                          </span>
+                          <span
+                            className="ch-status-pill"
+                            data-tone={stageInfo.tone}
+                          >
+                            {stageInfo.label}
+                          </span>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </section>
+              ) : null}
+
+              <WriteStatus id={detail.row.id} op={op} />
+
+              <div className="ch-drawer-actions">
+                {threadId ? (
+                  <Button
+                    tone="primary"
+                    small
+                    onClick={() => {
+                      handleClose();
+                      navigate({ name: "thread", id: threadId });
+                    }}
+                  >
+                    Open parent thread
+                  </Button>
+                ) : null}
+                {isActive ? (
+                  <Button
+                    tone="quiet"
+                    small
+                    disabled={busy || remote}
+                    title={remoteWhy}
+                    aria-description={remoteWhy}
+                    onClick={() =>
+                      void runWrite("cancel", detail.row.id, "", triggerReload)
+                    }
+                  >
+                    Stop
+                  </Button>
+                ) : null}
+                {canRetry ? (
+                  <Button
+                    tone="quiet"
+                    small
+                    disabled={busy || remote}
+                    title={remoteWhy}
+                    aria-description={remoteWhy}
+                    onClick={() => setConfirmRetry(true)}
+                  >
+                    Retry
+                  </Button>
+                ) : null}
+                <a className="btn btn-quiet btn-small" href={setupHref}>
+                  Team setup
+                </a>
+              </div>
+
+              <details className="ch-drawer-tech">
+                <summary>Technical details</summary>
+                <p>
+                  Task reference: <code>{taskId}</code>
+                </p>
+              </details>
+            </>
+          ) : null}
+        </div>
+
+        {confirmRetry && detail ? (
+          <ConfirmWrite
+            kind="retry"
+            name={title}
+            onClose={() => setConfirmRetry(false)}
+            onConfirm={(reason) => {
+              setConfirmRetry(false);
+              void runWrite("retry", detail.row.id, reason, triggerReload);
+            }}
+          />
+        ) : null}
+      </aside>
+    </div>
+  );
+}

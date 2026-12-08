@@ -156,7 +156,7 @@ describe("a lesson's card on the real route", () => {
 
   it("links a task to its crew task page and an escape to the Escapes page, and leaves a revert as plain text", async () => {
     const linked = [
-      { evidence: [{ kind: "task", id: "5b2d8a3" }], text: "Task 5b2d8a3", href: "#/crew/flow/task/5b2d8a3" },
+      { evidence: [{ kind: "task", id: "5b2d8a3" }], text: "Task 5b2d8a3", href: "#/crew/activity?task=5b2d8a3" },
       { evidence: [{ kind: "escape", id: "9be4410" }], text: "Escape 9be4410", href: "#/settings/crew/escapes" },
     ] as const;
     for (const one of linked) {

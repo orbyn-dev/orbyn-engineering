@@ -1,9 +1,11 @@
 import { ChevronDown } from "lucide-react";
 import { useEffect, useId, useMemo, useState, type JSX } from "react";
+import type { ApiFailure } from "../../../api/client";
 import { navigate, routeHref } from "../../../product/state/route";
 import { useVisibleProjects, useWorkspace } from "../../../product/state/workspace";
 import { Button } from "../../../ui/controls";
 import type { BackgroundRead } from "../autopilot/approvals/backgroundModel";
+import { useBotSessionFocus } from "../bot-faces";
 import { useFlowCrews } from "../flow/live/useFlow";
 import { NeedsYouInbox } from "../needsyou/NeedsYouInbox";
 import { useSharedNeeds } from "../needsyou/NeedsYouShared";
@@ -12,11 +14,22 @@ import {
   BackgroundActivityReader,
   CrewActivityTab,
   buildActivityItems,
+  type ActivityFilter,
 } from "./CrewActivityTab";
 import { CrewTeamTab } from "./CrewTeamTab";
+import { toCanonicalBotRole } from "./botRole";
+import { friendlyTaskTitle } from "./crewFormat";
+import type { CrewRoleConfig } from "./crewProfileStore";
 import "./crewHome.css";
 
 export type CrewHomeTab = "team" | "activity" | "inbox";
+
+export interface CrewHomeProps {
+  initialTab?: CrewHomeTab;
+  initialFilter?: ActivityFilter;
+  initialTaskId?: string;
+  initialProjectId?: string;
+}
 
 const HOME_TABS: readonly { id: CrewHomeTab; label: string }[] = [
   { id: "team", label: "Team" },
@@ -41,9 +54,10 @@ function AloneNeedsCount({
 
 export function CrewHome({
   initialTab = "team",
-}: {
-  initialTab?: CrewHomeTab;
-}): JSX.Element {
+  initialFilter,
+  initialTaskId,
+  initialProjectId,
+}: CrewHomeProps): JSX.Element {
   const [tab, setTab] = useState<CrewHomeTab>(initialTab);
   useEffect(() => {
     setTab(initialTab);
@@ -51,6 +65,7 @@ export function CrewHome({
 
   const visibleProjects = useVisibleProjects();
   const rawProjects = useWorkspace((state) => state.projects.data);
+  const threadsMap = useWorkspace((state) => state.threads);
   const projects = useMemo(
     () =>
       visibleProjects ??
@@ -59,7 +74,15 @@ export function CrewHome({
     [visibleProjects, rawProjects],
   );
 
-  const [pickedProjectId, setPickedProjectId] = useState<string | null>(null);
+  const [pickedProjectId, setPickedProjectId] = useState<string | null>(
+    initialProjectId ?? null,
+  );
+  useEffect(() => {
+    if (initialProjectId !== undefined) {
+      setPickedProjectId(initialProjectId || null);
+    }
+  }, [initialProjectId]);
+
   const defaultProject =
     projects.find((project) => project.is_git) ?? projects[0] ?? null;
   const selectedProject =
@@ -70,10 +93,16 @@ export function CrewHome({
 
   const flowCrews = useFlowCrews();
   const [bgData, setBgData] = useState<BackgroundRead | null>(null);
+  const [bgError, setBgError] = useState<ApiFailure | null>(null);
   const effectiveBgData = selectedProject?.is_git ? bgData : null;
+  const effectiveBgError = selectedProject?.is_git ? bgError : null;
   useEffect(() => {
-    if (!selectedProject?.is_git) setBgData(null);
+    if (!selectedProject?.is_git) {
+      setBgData(null);
+      setBgError(null);
+    }
   }, [selectedProject?.id, selectedProject?.is_git]);
+
   const activityItems = useMemo(
     () => buildActivityItems(flowCrews.data, effectiveBgData),
     [flowCrews.data, effectiveBgData],
@@ -82,6 +111,9 @@ export function CrewHome({
     () => (flowCrews.data ?? []).filter((crew) => crew.tasks > crew.finished),
     [flowCrews.data],
   );
+  const activeLabel = activeCrews[0]
+    ? friendlyTaskTitle(activeCrews[0].label, "Active team run")
+    : undefined;
 
   const sharedNeeds = useSharedNeeds();
   const [aloneNeedsCount, setAloneNeedsCount] = useState(0);
@@ -122,6 +154,50 @@ export function CrewHome({
     selectTab(target.id);
   };
 
+  const handleOpenSession = (role: CrewRoleConfig) => {
+    const parentThread = selectedProjectId
+      ? Object.values(threadsMap)
+          .filter(
+            (thread) =>
+              thread.project_id === selectedProjectId &&
+              !thread.scratch &&
+              !thread.lifecycle?.archived_at &&
+              !thread.lifecycle?.settled_at &&
+              !thread.lifecycle?.parent_thread_id &&
+              thread.lifecycle?.relation !== "subagent",
+          )
+          .sort((a, b) => {
+            const ta = Date.parse(a.updated_at || a.created_at) || 0;
+            const tb = Date.parse(b.updated_at || b.created_at) || 0;
+            return tb - ta;
+          })[0]
+      : undefined;
+
+    if (parentThread) {
+      if (role.role !== "chief") {
+        useBotSessionFocus.getState().focus({
+          id: role.id,
+          role: toCanonicalBotRole(role.role),
+          parentThreadId: parentThread.id,
+          threadId: parentThread.id,
+          name: role.name,
+          label: role.name,
+        });
+      } else {
+        useBotSessionFocus.getState().clear();
+      }
+      navigate({ name: "thread", id: parentThread.id });
+      return;
+    }
+
+    if (activityItems.length > 0) {
+      selectTab("activity");
+      return;
+    }
+
+    navigate({ name: "new", projectId: selectedProjectId });
+  };
+
   const handleSetup = (projectId: string) => {
     navigate({ name: "crew", tab: "setup", repo: projectId });
   };
@@ -149,6 +225,7 @@ export function CrewHome({
         <BackgroundActivityReader
           projectId={selectedProject.id}
           onData={setBgData}
+          onError={setBgError}
         />
       ) : null}
 
@@ -229,8 +306,8 @@ export function CrewHome({
             projectId={selectedProjectId}
             projects={projects}
             activeCrewsCount={activeCrews.length}
-            activeLabel={activeCrews[0]?.label}
-            onOpenSession={() => navigate({ name: "crew", tab: "flow" })}
+            activeLabel={activeLabel}
+            onOpenSession={handleOpenSession}
             onEditRole={(id) =>
               navigate({
                 name: "crew",
@@ -245,6 +322,9 @@ export function CrewHome({
             project={selectedProject}
             flowCrews={flowCrews}
             bgRead={effectiveBgData}
+            bgError={effectiveBgError}
+            initialFilter={initialFilter}
+            initialTaskId={initialTaskId}
           />
         ) : (
           <NeedsYouInbox />

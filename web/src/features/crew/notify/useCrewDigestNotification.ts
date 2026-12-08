@@ -19,7 +19,7 @@ export const CREW_DIGEST_POLL_MS = 5 * 60_000;
  * The Autopilot digest has no live screen of its own yet (it is drawn only as a preview frame), so a click opens the
  * Crew home route. The first Crew tab is the home the route parser chooses when the address names none.
  */
-const CREW_HOME: Route = { name: "crew", tab: "approvals" };
+const CREW_HOME: Route = { name: "crew", tab: "team" };
 
 /** The card's body: one thing and one still open take the singular; every other count, zero included, the plural. */
 export function digestBody(waited: number, stillOpen: number): string {

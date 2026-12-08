@@ -40,12 +40,12 @@ async function open() {
 
 // needs-one-source-inbox, row 3: a merge that landed and waits for the person's review is a Merges row of the one field.
 describe("a merge that landed and waits for the person's review (merge_waiting)", () => {
-  it("is a Merges row named by the queue's merge, with the design's line and Open in the Review queue alone", async () => {
+  it("is a Merges row named by the queue's merge, with the design's line and Open in Activity alone", async () => {
     const { row } = await open();
     expect(row).toHaveTextContent("Follow the next parameter after sign-in");
     expect(row).toHaveTextContent("claude · Sonnet 5.5 · Medium risk");
     expect(row).toHaveTextContent("The merge waits for you");
-    expect(within(row).getAllByRole("button").map((one) => one.textContent)).toEqual(["Open in the Review queue"]);
+    expect(within(row).getAllByRole("button").map((one) => one.textContent)).toEqual(["Open in Activity"]);
   });
 
   it("counts in the Merges chip and the inbox total", async () => {
@@ -56,10 +56,10 @@ describe("a merge that landed and waits for the person's review (merge_waiting)"
     expect(within(list).getAllByRole("listitem")).toHaveLength(1);
   });
 
-  it("opens the Review queue and sends nothing", async () => {
+  it("opens Activity filtered to Reviewer and sends nothing", async () => {
     const { user, row } = await open();
-    await user.click(within(row).getByRole("button", { name: /Open in the Review queue/ }));
-    expect(window.location.hash).toBe("#/crew/review");
+    await user.click(within(row).getByRole("button", { name: /Open in Activity/ }));
+    expect(window.location.hash).toBe("#/crew/activity?filter=reviewer&task=task-merge");
     expect(posts()).toHaveLength(0);
   });
 });
@@ -83,7 +83,7 @@ describe("a merge that waits and whose break the crew was not certain of", () =>
     expect(rows[0]).toHaveTextContent("The merge waits for you");
     expect(rows[0]).toHaveTextContent("Main broke and the cause isn’t certain");
     expect(rows[0]).toHaveTextContent("Nothing has been reverted");
-    expect(within(rows[0]!).getAllByRole("button").map((one) => one.textContent)).toEqual(["Open in the Review queue"]);
+    expect(within(rows[0]!).getAllByRole("button").map((one) => one.textContent)).toEqual(["Open in Activity"]);
   });
 
   it("counts once in the chips and once in the sidebar's Crew count", async () => {

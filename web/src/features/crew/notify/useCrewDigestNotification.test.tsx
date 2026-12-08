@@ -211,7 +211,7 @@ describe("Crew digest notification", () => {
     const focus = vi.spyOn(window, "focus").mockImplementation(() => undefined);
     await act(async () => sent[0]?.onclick?.());
     expect(focus).toHaveBeenCalled();
-    expect(window.location.hash).toBe("#/crew/approvals");
+    expect(window.location.hash).toBe("#/crew/team");
     expect(sent[0]?.close).toHaveBeenCalled();
   });
 

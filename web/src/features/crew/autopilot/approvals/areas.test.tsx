@@ -467,7 +467,7 @@ describe("autonomy-thresholds", () => {
   it("Open the ledger goes to the approvals tab, the one ledger", async () => {
     const { user } = await open("crew-areas");
     await user.click(screen.getByRole("button", { name: "Open the ledger" }));
-    expect(window.location.hash).toBe("#/crew/approvals");
+    expect(window.location.hash).toBe("#/crew/inbox");
   });
 });
 

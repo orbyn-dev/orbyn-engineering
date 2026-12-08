@@ -103,7 +103,7 @@ export function StartCrewDialog({ project, block, onClose }: {
       pushToast(
         "Crew started.",
         "done",
-        { label: "Open on the board", run: () => navigate({ name: "crew", tab: "flow", task: answer.task_id }) },
+        { label: "Open on the board", run: () => navigate({ name: "crew", tab: "activity", task: answer.task_id }) },
         { durationMs: 12_000 },
       );
     } catch (failure) {

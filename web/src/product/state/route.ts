@@ -33,7 +33,10 @@ export type SettingsSubPage = "theme-editor";
 /** What a row key in an address may be: lower-case words joined by hyphens, short. Anything else names no row. */
 const ROW_KEY = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
-/** The Crew screens built so far; the rest join as they land. */
+/** The Crew home tabs shown in the simplified 3-tab Crew view. */
+export const CREW_HOME_TABS = ["team", "activity", "inbox"] as const;
+
+/** All Crew route tabs (including legacy tabs kept for address compatibility). */
 export const CREW_TABS = ["team", "activity", "inbox", "setup", "approvals", "trust", "background", "review", "flow", "board", "map", "lanes"] as const;
 export type CrewTab = (typeof CREW_TABS)[number];
 
@@ -138,6 +141,47 @@ const CREW_PAGES_WITH_ID: readonly CrewSettingsPage[] = ["escape", "oracle-repor
 // Same grammar as Core Flow valid_id. A locator identifies a read, never an action.
 export const isCrewTaskId = (id: string): boolean => /^[A-Za-z0-9_:-][A-Za-z0-9_.:-]{0,95}$/.test(id);
 
+export function canonicalCrewRoute(
+  route: Extract<Route, { name: "crew" }>,
+): Extract<Route, { name: "crew" }> {
+  const validTask = route.task && isCrewTaskId(route.task) ? route.task : undefined;
+  switch (route.tab) {
+    case "team":
+    case "trust":
+      return { name: "crew", tab: "team" };
+    case "inbox":
+    case "approvals":
+      return { name: "crew", tab: "inbox" };
+    case "setup":
+      return { name: "crew", tab: "setup", ...(route.repo ? { repo: route.repo } : {}) };
+    case "review":
+      return {
+        name: "crew",
+        tab: "activity",
+        filter: "reviewer",
+        ...(route.repo ? { repo: route.repo } : {}),
+      };
+    case "flow":
+    case "board":
+    case "map":
+    case "lanes":
+    case "background":
+      return {
+        name: "crew",
+        tab: "activity",
+        ...(validTask !== undefined ? { task: validTask } : {}),
+      };
+    case "activity":
+      return {
+        name: "crew",
+        tab: "activity",
+        ...(route.filter === "reviewer" ? { filter: "reviewer" } : {}),
+        ...(validTask !== undefined ? { task: validTask } : {}),
+        ...(route.repo ? { repo: route.repo } : {}),
+      };
+  }
+}
+
 export function routeHref(route: Route): string {
   switch (route.name) {
     case "home":
@@ -166,22 +210,25 @@ export function routeHref(route: Route): string {
     case "gate":
       return "#/gate";
     case "crew": {
-      if (route.task !== undefined) return route.tab === "flow" && isCrewTaskId(route.task) ? `#/crew/flow/task/${enc(route.task)}` : "#/";
-      const base = route.view !== undefined ? `#/crew/${route.tab}/${route.view}` : `#/crew/${route.tab}`;
-      if (route.tab === "setup") {
-        return route.repo !== undefined && route.repo !== "" ? `${base}?project=${enc(route.repo)}` : base;
+      if (route.task !== undefined && !isCrewTaskId(route.task)) return "#/";
+      const canonical = canonicalCrewRoute(route);
+      switch (canonical.tab) {
+        case "team":
+          return "#/crew/team";
+        case "inbox":
+          return "#/crew/inbox";
+        case "setup":
+          return canonical.repo ? `#/crew/setup?project=${enc(canonical.repo)}` : "#/crew/setup";
+        case "activity": {
+          const params = new URLSearchParams();
+          if (canonical.filter === "reviewer") params.set("filter", "reviewer");
+          if (canonical.task !== undefined) params.set("task", canonical.task);
+          if (canonical.repo) params.set("project", canonical.repo);
+          return params.size ? `#/crew/activity?${params}` : "#/crew/activity";
+        }
+        default:
+          return "#/crew/team";
       }
-      if (route.tab === "activity" && route.filter === "reviewer") {
-        return `${base}?filter=reviewer`;
-      }
-      if (route.tab === "review" && route.view === "dashboard") {
-        const query = [
-          ...(route.repo !== undefined ? [`repo=${enc(route.repo)}`] : []),
-          ...(route.days !== undefined ? [`days=${route.days}`] : []),
-        ].join("&");
-        return query ? `${base}?${query}` : base;
-      }
-      return route.repo !== undefined && route.view !== undefined ? `${base}?repo=${enc(route.repo)}` : base;
     }
     case "pulls":
       if (route.project !== undefined && route.number !== undefined) {
@@ -240,9 +287,6 @@ function segmentOf(part: string): string {
   }
 }
 
-const parseDays = (raw: string | null): 30 | 60 | 90 | undefined =>
-  raw === "30" ? 30 : raw === "60" ? 60 : raw === "90" ? 90 : undefined;
-
 export function parseRoute(hash: string): Route {
   const separator = hash.indexOf("?");
   const path = separator < 0 ? hash : hash.slice(0, separator);
@@ -253,21 +297,17 @@ export function parseRoute(hash: string): Route {
   if (hash.startsWith("#/crew/flow/task")) {
     const segment = /^#\/crew\/flow\/task\/([^/?#]+)$/.exec(hash)?.[1];
     const task = segment === undefined ? null : segmentOf(segment);
-    return task !== null && isCrewTaskId(task) ? { name: "crew", tab: "flow", task } : { name: "not-found", path: address };
+    return task !== null && isCrewTaskId(task) ? { name: "crew", tab: "activity", task } : { name: "not-found", path: address };
   }
-  // The Dashboard was a Settings page (`#/settings/crew/dashboard?repo=`) before it moved into the Review tab. An old link or a
-  // bookmark opens the sub-view it named, with the project it named, instead of landing on Settings. The segments are compared the
-  // way the parser below reads them, so an address it normalized (a trailing slash, an empty segment) still names the Dashboard,
-  // while an extra nonempty segment names nothing and falls through to Settings.
+  // Legacy Settings › Crew › Dashboard addresses redirect to Crew Activity filtered to Reviewer.
   const legacy = address.split("/").filter(Boolean).map(segmentOf);
   if (legacy.length === 3 && legacy[0] === "settings" && legacy[1] === "crew" && legacy[2] === "dashboard") {
-    const days = parseDays(params.get("days"));
+    const repo = (params.get("repo") ?? "").trim();
     return {
       name: "crew",
-      tab: "review",
-      view: "dashboard",
-      ...(params.has("repo") ? { repo: params.get("repo") ?? "" } : {}),
-      ...(days !== undefined ? { days } : {}),
+      tab: "activity",
+      filter: "reviewer",
+      ...(repo ? { repo } : {}),
     };
   }
   const parts = address
@@ -308,19 +348,23 @@ export function parseRoute(hash: string): Route {
       }
       if (tab === "activity") {
         const filterParam = params.get("filter") ?? params.get("role");
-        return filterParam === "reviewer" ? { name: "crew", tab, filter: "reviewer" } : { name: "crew", tab };
+        const rawTask = params.get("task");
+        const task = rawTask !== null && isCrewTaskId(rawTask) ? rawTask : undefined;
+        const repo = params.get("project")?.trim() || params.get("repo")?.trim() || "";
+        return {
+          name: "crew",
+          tab: "activity",
+          ...(filterParam === "reviewer" ? { filter: "reviewer" } : {}),
+          ...(task !== undefined ? { task } : {}),
+          ...(repo ? { repo } : {}),
+        };
       }
-      // A sub-view names a view of the tab it belongs to; a second segment under any other tab names nothing.
-      const view = tab === "review" ? CREW_REVIEW_VIEWS.find((entry) => entry === second) : undefined;
-      if (view === undefined) return { name: "crew", tab };
-      const days = view === "dashboard" ? parseDays(params.get("days")) : undefined;
-      return {
+      const repo = params.get("project")?.trim() || params.get("repo")?.trim() || "";
+      return canonicalCrewRoute({
         name: "crew",
         tab,
-        view,
-        ...(params.has("repo") ? { repo: params.get("repo") ?? "" } : {}),
-        ...(days !== undefined ? { days } : {}),
-      };
+        ...(tab === "review" && repo ? { repo } : {}),
+      });
     }
     case "pulls": {
       const number = Number(second);

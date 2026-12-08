@@ -6,21 +6,27 @@ import type { Project } from "../../../generated/Project";
 import { useConnection } from "../../../product/state/connection";
 import { useWorkspace } from "../../../product/state/workspace";
 import { installMockFetch } from "../../../test-support";
+import { HELD } from "../autopilot/approvals/copy";
 import { BackgroundTab } from "../autopilot/approvals/Background";
+import { inApp, randomNonce, trustedClick } from "../autopilot/approvals/test-support";
 import { renderPreviewFrame } from "../shared/test-support";
 import { NeedsYouInbox } from "./NeedsYouInbox";
 import { NEEDS_REFRESH_MS } from "./useNeedsYou";
 
 let mock: MockApi;
+const invoke = vi.fn<(command: string, args?: Record<string, unknown>) => unknown>();
 // The frame helper imports App and sets this file's Crew frame deadline (2 × FRAME_LOAD_TIMEOUT) when it loads, so it
 // is a static import here: imported inside the live-frame test it lands after Vitest has fixed that test's 5 s deadline,
 // and the frame's own 15 s wait for the cold app chunk then cannot finish. Every test installs the owned mock in
 // beforeEach, before it renders or reads anything.
-beforeEach(() => {
+beforeEach(async () => {
   mock = installMockFetch();
   useConnection.setState({ remote: false });
   window.location.hash = "";
   window.localStorage.clear();
+  invoke.mockReset();
+  invoke.mockImplementation(async () => randomNonce());
+  await inApp(false);
 });
 
 const calls = (part: string) => vi.mocked(fetch).mock.calls.filter(([url]) => String(url).includes(part));
@@ -88,13 +94,13 @@ describe("the Needs you inbox on live data", () => {
     expect(within(screen.getByRole("list", { name: "Needs you" })).getAllByRole("listitem")).toHaveLength(3);
   });
 
-  it("lists a task a trip wire stopped, and its Open goes to the Approvals tab", async () => {
+  it("lists a task a trip wire stopped, and its Open goes to Activity", async () => {
     const { user } = await open("crew-tripwire");
     const item = (await screen.findByText("Stopped · too many denials")).closest("li") as HTMLElement;
     expect(item).toHaveTextContent("Tighten the redirect allow-list");
     expect(item).not.toHaveTextContent("task-client");
     await user.click(within(item).getByRole("button", { name: /^Open/ }));
-    expect(window.location.hash).toBe("#/crew/approvals");
+    expect(window.location.hash).toBe("#/crew/activity?task=task-client");
   });
 
   it("Dismiss on a stop asks the service, which clears the row; nothing is remembered in this browser", async () => {
@@ -211,11 +217,11 @@ describe("the Needs you inbox on live data", () => {
     await waitFor(() => expect(screen.queryByText(/moved from Full to On/)).toBeNull());
   });
 
-  it("a background run's Open goes to the Background tab; the break on main has no screen to open yet", async () => {
+  it("a background run's Open goes to Activity; the break on main has no screen to open yet", async () => {
     const { user } = await open("crew");
     const run = (await screen.findByText("Paused: budget reached")).closest("li") as HTMLElement;
     await user.click(within(run).getByRole("button", { name: /^Open/ }));
-    expect(window.location.hash).toBe("#/crew/background");
+    expect(window.location.hash).toBe("#/crew/activity");
     const main = screen.getByText("Main broke and the cause isn’t certain").closest("li") as HTMLElement;
     const openMain = within(main).getByRole("button", { name: /^Open/ });
     expect(openMain).toBeDisabled();
@@ -229,10 +235,10 @@ describe("the Needs you inbox on live data", () => {
     expect(screen.queryByRole("list", { name: "Needs you" })).toBeNull();
   });
 
-  it("offers Open the Flow view when nothing needs you, and it only changes the tab", async () => {
+  it("offers View activity when nothing needs you, and it only changes the tab", async () => {
     const { user } = await open("crew-empty");
-    await user.click(await screen.findByRole("button", { name: "Open the Flow view" }));
-    expect(window.location.hash).toBe("#/crew/flow");
+    await user.click(await screen.findByRole("button", { name: "View activity" }));
+    expect(window.location.hash).toBe("#/crew/activity");
     expect(writes()).toHaveLength(0);
   });
 
@@ -296,22 +302,49 @@ describe("answering from the inbox", () => {
     await waitFor(() => expect(screen.queryByText(/DELETE FROM orders/)).toBeNull());
   });
 
-  it("Approve opens the Approvals tab where the approve-once flow runs: no dialog, no request, no inline flow", async () => {
-    const { user } = await open("crew-held-account");
-    await user.click(within(await row(/DELETE FROM orders/)).getByRole("button", { name: /^Approve/ }));
-    expect(window.location.hash).toBe("#/crew/approvals");
-    expect(screen.queryByRole("dialog")).toBeNull();
-    expect(calls("approve-once")).toHaveLength(0);
-    expect(calls("/api/account/confirm")).toHaveLength(0);
-    expect(writes()).toHaveLength(0);
-  });
-
-  it("Approve stays on without an account, since the Approvals tab says what is needed; Deny still works", async () => {
+  it("Approve is disabled in a non-desktop browser tab with the desktop-only reason; Deny still works", async () => {
     const { user } = await open("crew-held");
     const orders = await row(/DELETE FROM orders/);
-    expect(within(orders).getByRole("button", { name: /^Approve/ })).toBeEnabled();
+    const approve = within(orders).getByRole("button", { name: /^Approve/ });
+    expect(approve).toBeDisabled();
+    expect(approve).toHaveAttribute("title", HELD.desktopOnly);
+    expect(approve).toHaveAttribute("aria-description", HELD.desktopOnly);
     await user.click(within(orders).getByRole("button", { name: /^Deny/ }));
     await waitFor(() => expect(calls("/api/crew/approvals/hold-orders/deny")).toHaveLength(1));
+    expect(window.location.hash).toBe("");
+  });
+
+  it("Approve runs inline via askPresence and approveOnce on a trusted click in the desktop app, staying in Inbox", async () => {
+    const nonce = randomNonce();
+    invoke.mockImplementation(async () => nonce);
+    mock.reset("crew-held");
+    await inApp(true, invoke);
+    render(<NeedsYouInbox />);
+    const orders = await row(/DELETE FROM orders/);
+    const approve = within(orders).getByRole("button", { name: /^Approve/ });
+    await waitFor(() => expect(approve).toBeEnabled());
+    await trustedClick(approve);
+    await waitFor(() => expect(calls("/api/crew/approvals/hold-orders/approve-once")).toHaveLength(1));
+    expect(invoke).toHaveBeenCalledWith("crew_presence", { holdId: "hold-orders" });
+    const sent = calls("/api/crew/approvals/hold-orders/approve-once");
+    expect(new Headers(sent[0]?.[1]?.headers).get("x-orbyn-confirm")).toBe(nonce);
+    expect(window.location.hash).toBe("");
+    await waitFor(() => expect(screen.queryByText(/DELETE FROM orders/)).toBeNull());
+  });
+
+  it("renders a refusal alert when desktop presence confirmation is refused", async () => {
+    invoke.mockRejectedValue("timeout");
+    mock.reset("crew-held");
+    await inApp(true, invoke);
+    render(<NeedsYouInbox />);
+    const orders = await row(/DELETE FROM orders/);
+    const approve = within(orders).getByRole("button", { name: /^Approve/ });
+    await waitFor(() => expect(approve).toBeEnabled());
+    await trustedClick(approve);
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(HELD.refused);
+    expect(calls("approve-once")).toHaveLength(0);
+    expect(window.location.hash).toBe("");
   });
 
   it("a row already answered elsewhere keeps its place with Deny off and the reason (409)", async () => {
@@ -333,14 +366,16 @@ describe("answering from the inbox", () => {
     expect(calls("/api/crew/approvals/hold-orders/deny")).toHaveLength(1);
   });
 
-  it("from another computer, Deny is off with the reason; Approve only opens a tab", async () => {
+  it("from another computer, both Deny and Approve are off with the remote reason", async () => {
     useConnection.setState({ remote: true });
     await open("crew-held-account");
     const orders = await row(/DELETE FROM orders/);
     const deny = within(orders).getByRole("button", { name: /^Deny/ });
+    const approve = within(orders).getByRole("button", { name: /^Approve/ });
     expect(deny).toBeDisabled();
-    expect(deny).toHaveAttribute("title", "Do this from the computer the app runs on.");
-    expect(within(orders).getByRole("button", { name: /^Approve/ })).toBeEnabled();
+    expect(deny).toHaveAttribute("title", HELD.remote);
+    expect(approve).toBeDisabled();
+    expect(approve).toHaveAttribute("title", HELD.remote);
   });
 
   it("offers no merge or revert: from an approval only Approve, Deny and Open exist (a demoted area's Override… is person-only)", async () => {
@@ -416,14 +451,14 @@ describe("the live frame", () => {
 });
 
 describe("the Inbox tab of the Crew page", () => {
-  it("is a tab beside Approvals, Trust and Background while Crew Preview is on, and mounts the inbox", async () => {
+  it("is one of the Team, Activity and Inbox tabs while Crew Preview is on, and mounts the inbox", async () => {
     const { CrewSurface } = await import("../autopilot/approvals/CrewSurface");
     mock.reset("crew-held-account");
     const user = userEvent.setup();
     render(<CrewSurface tab="approvals" />);
     const tabs = await screen.findAllByRole("tab");
-    expect(tabs.map((one) => one.textContent)).toEqual(["Approvals", "Trust", "Background", "Inbox", "Review", "Flow", "Board", "Map", "Lanes"]);
-    await user.click(screen.getByRole("tab", { name: "Inbox" }));
+    expect(tabs.map((one) => one.textContent)).toEqual(["Team", "Activity", expect.stringMatching(/^Inbox/)]);
+    await user.click(screen.getByRole("tab", { name: /^Inbox/ }));
     expect(await screen.findByRole("list", { name: "Needs you" })).toBeVisible();
   });
 

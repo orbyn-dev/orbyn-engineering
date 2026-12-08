@@ -575,7 +575,7 @@ describe("Review coverage states and the project picker", () => {
     const { container } = render(<LiveCapacity view="coverage" />);
     expect(await screen.findByText("No agent-written lines are recorded yet")).toBeInTheDocument();
     expect(container.textContent).toContain("No merge in orbyn-engineering since recording began has lines to count, so there is nothing to show.");
-    expect(screen.getByRole("link", { name: "Open the Review queue" })).toHaveAttribute("href", "#/crew/review");
+    expect(screen.getByRole("link", { name: "Open the Review queue" })).toHaveAttribute("href", "#/crew/activity?filter=reviewer");
     expect(screen.queryByText("Planned")).toBeNull();
     expect(container.querySelectorAll(".cx-t15tile")).toHaveLength(0);
   });

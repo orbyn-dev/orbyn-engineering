@@ -14,106 +14,64 @@ test("with Crew Preview off nothing of Crew is drawn", async ({ page }) => {
   await expect(page.getByRole("link", { name: "Crew", exact: true })).toHaveCount(0);
 });
 
-test("reads the approval log, opens one request's chain and closes it with Escape", async ({ page }) => {
+test("legacy #/crew/approvals redirects to the 3-tab Crew Home Inbox with no legacy Approval log table", async ({ page }) => {
   await open(page, "crew", "#/crew/approvals");
-  const table = page.getByRole("table", { name: "Approval log" });
-  // Each request the ledger holds, drawn once in its own words and with the result it got. The two-key disagreement is
-  // stored twice (its own row and the denial it caused) and the log lists it once, so the request that reads "Run node
-  // db/gen-migration.js" names one row while the ledger holds two.
-  const request = (name: string) => table.getByRole("row").filter({ hasText: name });
-  const expected: [name: string, result: string][] = [
-    ["Publish the package to the registry", "Denied · for your review"],
-    ["Run node db/gen-migration.js", "Keys disagree · denied"],
-    ["Run scripts/gen.sh", "Denied by lead"],
-    ["Write ../shared/config.json", "Denied by rule"],
-    ["Install zod@3.24.1", "Allowed"],
-    ["Read auth/redirect.ts", "Allowed"],
-  ];
-  for (const [name, result] of expected) {
-    await expect(request(name)).toHaveCount(1);
-    await expect(request(name)).toContainText(result);
-  }
-  await table.getByRole("button", { name: /Install zod/ }).click();
-  const drawer = page.getByRole("complementary", { name: "Install zod@3.24.1" });
-  await expect(drawer).toBeFocused();
-  await expect(drawer).toContainText("Second key: yes");
-  await page.keyboard.press("Escape");
-  await expect(drawer).toHaveCount(0);
-  // Another request, by keyboard: Enter on the focused row button opens it.
-  await table.getByRole("button", { name: /Publish the package/ }).focus();
-  await page.keyboard.press("Enter");
-  const person = page.getByRole("complementary", { name: "Publish the package to the registry" });
-  await expect(person).toContainText("not blocking anything");
-  // Answering is not connected yet: the control says so instead of doing nothing.
-  await expect(person.getByRole("button", { name: "Dismiss" })).toBeDisabled();
+  await expect(page).toHaveURL(/#\/crew\/inbox$/);
+  const tabs = page.getByRole("tablist", { name: "Crew" });
+  await expect(tabs.getByRole("tab")).toHaveText([/^Team/, /^Activity/, /^Inbox/]);
+  await expect(tabs.getByRole("tab", { name: /^Inbox/ })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("table", { name: "Approval log" })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Crew home" })).toHaveCount(0);
+  await expect(page.getByRole("list", { name: "Needs you" })).toBeVisible();
 });
 
-test("moves between the Crew tabs with the arrow keys", async ({ page }) => {
-  await open(page, "crew", "#/crew/approvals");
-  await page.getByRole("tab", { name: "Approvals" }).focus();
+test("moves between the 3 Crew tabs with the arrow keys", async ({ page }) => {
+  await open(page, "crew", "#/crew/team");
+  const tabs = page.getByRole("tablist", { name: "Crew" });
+  await tabs.getByRole("tab", { name: "Team" }).focus();
   await page.keyboard.press("ArrowRight");
-  await expect(page).toHaveURL(/#\/crew\/trust$/);
-  await expect(page.getByRole("table", { name: "By engine" })).toBeVisible();
+  await expect(page).toHaveURL(/#\/crew\/activity$/);
+  await expect(page.getByRole("region", { name: "Reviewer ledger" })).toBeVisible();
   await page.keyboard.press("ArrowRight");
-  await expect(page).toHaveURL(/#\/crew\/background$/);
-  await expect(page.getByRole("table", { name: "Background crews" })).toBeVisible();
+  await expect(page).toHaveURL(/#\/crew\/inbox$/);
+  await expect(page.getByRole("list", { name: "Needs you" })).toBeVisible();
+  await page.keyboard.press("ArrowRight");
+  await expect(page).toHaveURL(/#\/crew\/team$/);
+  await expect(page.getByRole("list", { name: "Crew team" })).toBeVisible();
 });
 
-test("a long log filters the loaded requests and reads the next page on scroll", async ({ page }) => {
-  await open(page, "crew-many", "#/crew/approvals");
-  await expect(page.getByRole("status").filter({ hasText: "Showing" })).toContainText("of the 18 loaded requests");
-  await page.getByRole("button", { name: /^Denied by rule/ }).click();
-  await expect(page.getByRole("table", { name: "Approval log" }).getByRole("row").nth(1)).toContainText("Denied by rule");
-  await page.getByRole("button", { name: /^All \d/ }).click();
-  await page.getByRole("region", { name: "Requests" }).evaluate((el) => { el.scrollTop = el.scrollHeight; });
-  await expect(page.getByRole("status").filter({ hasText: "Showing" })).toContainText("of the 36 loaded requests");
-});
-
-test("a task stopped by a trip wire is amber and says nothing was lost", async ({ page }) => {
+test("a task stopped by a trip wire shows in Inbox and opens in Activity", async ({ page }) => {
   await open(page, "crew-tripwire", "#/crew/approvals");
-  const stop = page.getByRole("region", { name: "Stopped: task-client" });
-  await expect(stop).toContainText("Nothing was lost; its worktree is intact.");
-  // The denials that stopped it, oldest first as they happened, each with the rule or the lead's reason it was
-  // denied by and the result the row draws.
-  const denied = stop.getByRole("table", { name: "Denied requests" });
-  await expect(denied).toContainText(/Write \.\.\/client\/api\.ts[\s\S]*Run scripts\/gen\.sh[\s\S]*Fetch https:\/\/cdn\.example\/spec/);
-  const denial = (name: string) => denied.getByRole("row").filter({ hasText: name });
-  await expect(denial("Write ../client/api.ts")).toContainText("Writing or deleting outside the worktree");
-  await expect(denial("Write ../client/api.ts")).toContainText("Denied by rule");
-  await expect(denial("Run scripts/gen.sh")).toContainText("Not in the brief");
-  await expect(denial("Run scripts/gen.sh")).toContainText("Denied by lead");
-  await expect(denial("Fetch https://cdn.example/spec")).toContainText("Network to hosts the repo hasn’t allowed");
-  await expect(denial("Fetch https://cdn.example/spec")).toContainText("Denied by rule");
-  await stop.getByRole("button", { name: "Review the denials" }).click();
-  await expect(stop.getByRole("table", { name: "Denied requests" })).toBeFocused();
+  await expect(page).toHaveURL(/#\/crew\/inbox$/);
+  await expect(page.getByRole("table", { name: "Approval log" })).toHaveCount(0);
+  const stop = page.getByRole("list", { name: "Needs you" }).getByRole("listitem").filter({ hasText: "Stopped · too many denials" });
+  await expect(stop).toBeVisible();
+  await expect(stop).toContainText("Tighten the redirect allow-list");
+  await expect(stop).toContainText("3 denials in a row stopped the task.");
+  await stop.getByRole("button", { name: /^Open/ }).click();
+  await expect(page).toHaveURL(/#\/crew\/activity\?task=task-client$/);
 });
 
-test("changes Autopilot in Settings with the keyboard and the setting sticks", async ({ page }) => {
+test("changes Settings -> Crew thread mode with the keyboard and the setting sticks", async ({ page }) => {
   await open(page, "crew", "#/settings/crew");
-  const full = page.getByRole("radio", { name: /^Full\s*Default/ });
-  await expect(full).toBeChecked();
-  await full.focus();
+  await expect(page.getByRole("heading", { name: "Default team template" })).toBeVisible();
+  const modeTabs = page.getByRole("tablist", { name: "Default new thread mode" });
+  const team = modeTabs.getByRole("tab", { name: "Chief of Staff (Team)" });
+  const solo = modeTabs.getByRole("tab", { name: "Solo" });
+  await expect(team).toHaveAttribute("aria-selected", "true");
+  await team.focus();
   await page.keyboard.press("ArrowRight");
-  await expect(full).toBeChecked();
-  await page.keyboard.press("ArrowLeft");
-  await expect(page.getByRole("radio", { name: /^On/ })).toBeChecked();
-  await expect(page.getByRole("radio", { name: /^On/ })).not.toHaveAttribute("aria-disabled");
-  await page.keyboard.press("ArrowLeft");
-  await expect(page.getByRole("radio", { name: /^Off/ })).toBeChecked();
-  await expect(page.getByText("Off: agents will ask you")).toBeVisible();
+  await expect(solo).toHaveAttribute("aria-selected", "true");
   await page.reload();
-  await expect(page.getByRole("radio", { name: /^Off/ })).toBeChecked();
+  await expect(page.getByRole("tablist", { name: "Default new thread mode" }).getByRole("tab", { name: "Solo" })).toHaveAttribute("aria-selected", "true");
 });
 
-test("background crews with none yet offer the templates, and a template opens the create dialog", async ({ page }) => {
+test("legacy #/crew/background redirects to Crew Home Activity with no legacy 9-tab tables", async ({ page }) => {
   await open(page, "crew-background-empty", "#/crew/background");
-  await expect(page.getByText("No background crews yet")).toBeVisible();
-  await expect(page.getByRole("button", { name: "New background crew" })).toHaveCount(0);
-  await expect(page.getByRole("table", { name: "Triggers" })).toBeVisible();
-  await page.getByRole("button", { name: "Use the Dependency bump template" }).click();
-  const dialog = page.getByRole("dialog", { name: /New background crew/ });
-  await expect(dialog).toBeVisible();
-  await expect(dialog.getByText("It is created off. Turn it on when you want its trigger to start runs. It is kept on this device.")).toBeVisible();
-  await expect(dialog.getByLabel("Turns", { exact: true })).toHaveValue("40");
-  await expect(dialog.getByLabel("Minutes")).toHaveValue("60");
+  await expect(page).toHaveURL(/#\/crew\/activity$/);
+  const tabs = page.getByRole("tablist", { name: "Crew" });
+  await expect(tabs.getByRole("tab", { name: /^Activity/ })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("table", { name: "Approval log" })).toHaveCount(0);
+  await expect(page.getByRole("table", { name: "Background crews" })).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Reviewer ledger" })).toBeVisible();
 });

@@ -79,7 +79,7 @@ describe("one repository on the history read", () => {
     expect(links).toHaveLength(2);
     for (const link of links) {
       expect(link).toHaveClass("cx-t10r");
-      expect(link).toHaveAttribute("href", "#/crew/trust");
+      expect(link).toHaveAttribute("href", "#/crew/team");
     }
   });
 
@@ -157,7 +157,7 @@ describe("a repository with few or no merges", () => {
     show({ initial: { project: "orbyn-engine" } });
     expect(await screen.findByText("No merges yet")).toBeInTheDocument();
     expect(screen.queryByTestId("dashboard-tiles")).toBeNull();
-    expect(screen.getByRole("link", { name: "Open the Review queue" })).toHaveAttribute("href", "#/crew/review");
+    expect(screen.getByRole("link", { name: "Open the Review queue" })).toHaveAttribute("href", "#/crew/activity?filter=reviewer");
     expect(document.body.textContent).not.toContain("not in the beta");
   });
 });
@@ -469,6 +469,6 @@ describe("the narrow panel", () => {
     expect(document.body.textContent).not.toContain("By engine");
     expect(document.body.textContent).not.toContain("Autopilot by area");
     expect(tile("Autonomy")).toHaveTextContent("27 of 38 merges · last 60 days");
-    expect(screen.getByRole("link", { name: "Open in Crew" })).toHaveAttribute("href", "#/crew/review/dashboard?repo=orbyn-engineering");
+    expect(screen.getByRole("link", { name: "Open in Crew" })).toHaveAttribute("href", "#/crew/activity?filter=reviewer&project=orbyn-engineering");
   });
 });

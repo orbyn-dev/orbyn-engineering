@@ -198,7 +198,7 @@ describe("the Start a crew dialog", () => {
     expect(toasts[0]?.text).toBe("Crew started.");
     expect(toasts[0]?.action?.label).toBe("Open on the board");
     toasts[0]?.action?.run();
-    expect(window.location.hash).toBe("#/crew/flow/task/task-mock-1");
+    expect(window.location.hash).toBe("#/crew/activity?task=task-mock-1");
   });
 
   it("shows the same toast and link when the answer carries a card", async () => {
@@ -209,7 +209,7 @@ describe("the Start a crew dialog", () => {
     expect(useUi.getState().toasts).toHaveLength(1);
     expect(useUi.getState().toasts[0]?.text).toBe("Crew started.");
     useUi.getState().toasts[0]?.action?.run();
-    expect(window.location.hash).toBe("#/crew/flow/task/task-card-1");
+    expect(window.location.hash).toBe("#/crew/activity?task=task-card-1");
   });
 
   it("keeps what was typed when a start is refused", async () => {

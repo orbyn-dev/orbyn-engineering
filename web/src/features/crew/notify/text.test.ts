@@ -67,7 +67,7 @@ describe("a Crew notification's words", () => {
     expect(noticeOf(item("merge_gate_waiting", { id: "task-merged", reason: "A merge waits for your release." }))).toEqual({
       title: "A merge waits for your release",
       lines: ["A merge waits for your release."],
-      target: { name: "crew", tab: "flow", task: "task-merged" },
+      target: { name: "crew", tab: "activity", task: "task-merged" },
     });
     // A held command is answered only in the Approvals tab, not the Inbox (which draws approvals from the ledger).
     expect(noticeOf(item("command_approval", { reason: "A command waits for your approval." }))).toEqual({
