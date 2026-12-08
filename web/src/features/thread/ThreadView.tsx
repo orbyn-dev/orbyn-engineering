@@ -398,7 +398,7 @@ export function ThreadView({ id }: { id: string }) {
   }, [phone]);
   const panelOpen = panelPref;
   // Over the thread, Escape closes the panel and focus goes back to the header button.
-  useEscapeClose(panelOpen && overlays && !maximized, () => setPanelOpen(false), () =>
+  useEscapeClose(panelOpen && overlays && !maximized && !selectedBot, () => setPanelOpen(false), () =>
     document.querySelector<HTMLElement>("[data-panel-toggle]"),
   );
   // A small window has room for the sidebar drawer or the panel, not both: opening one closes the other.
@@ -553,24 +553,6 @@ export function ThreadView({ id }: { id: string }) {
         </div>
         {panelOpen && panelTab === "terminal" ? null : <TerminalBar threadId={id} onOpen={() => openPanelTab("terminal")} />}
       </section>
-      {selectedBot ? (
-        <BotSessionDrawer
-          key={selectedBot.bot_id}
-          bot={selectedBot}
-          projectId={thread.project_id}
-          worktree={thread.worktree?.branch ?? null}
-          onClose={() => crewChannel.setSelectedBotId(null)}
-          onStop={
-            thread.active_run
-              ? () => {
-                  const runId = thread.active_run?.id;
-                  if (runId) void api.cancelRun(runId).then(() => refreshThread(thread.id)).catch(() => undefined);
-                }
-              : undefined
-          }
-          onViewDiff={() => openPanelTab("diff")}
-        />
-      ) : null}
       {panelPresent ? (
         <PanelHost
           thread={thread}
@@ -590,6 +572,25 @@ export function ThreadView({ id }: { id: string }) {
             setMaximized(false);
             closePanel();
           }}
+        />
+      ) : null}
+      {selectedBot ? (
+        <BotSessionDrawer
+          key={selectedBot.bot_id}
+          bot={selectedBot}
+          projectId={thread.project_id}
+          worktree={thread.worktree?.branch ?? null}
+          overlay={panelPresent}
+          onClose={() => crewChannel.setSelectedBotId(null)}
+          onStop={
+            thread.active_run
+              ? () => {
+                  const runId = thread.active_run?.id;
+                  if (runId) void api.cancelRun(runId).then(() => refreshThread(thread.id)).catch(() => undefined);
+                }
+              : undefined
+          }
+          onViewDiff={() => { crewChannel.setSelectedBotId(null); openPanelTab("diff"); }}
         />
       ) : null}
     </div>
