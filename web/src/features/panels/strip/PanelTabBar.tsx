@@ -6,6 +6,7 @@ import { slotShift, type TabDrag } from "./tabDrag";
 export interface PanelTabMeta {
   label: string;
   icon: LucideIcon;
+  iconNode?: ReactNode;
   ariaLabel?: string;
   dirty?: boolean;
   waiting?: number;
@@ -136,7 +137,7 @@ export function PanelTabBar(props: PanelTabBarProps) {
                 onPointerDown={onStartDrag?.(id)}
                 onClick={() => { if (!wasDrag?.() && !selected) onSelect(id); }}
               >
-                <Icon size={12} aria-hidden />
+                {item.iconNode ?? <Icon size={12} aria-hidden />}
                 <span className="ctx-tab-label">{label}</span>
                 {dirty ? <i className="ctx-dot" aria-hidden /> : null}
                 {waiting !== undefined && waiting > 0 ? <span className="ctx-count" aria-hidden>{waiting}</span> : null}

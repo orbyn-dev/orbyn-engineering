@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import type { Thread } from "../../api/types";
-import { isFileTab, type RightTab } from "../../product/state/ui";
+import { isFileTab, parseBotTab, type RightTab } from "../../product/state/ui";
 import { CrewPanelTab } from "../crew";
 import { DevicesPanel } from "../devices";
 import { LibraryPanel } from "../library";
@@ -20,16 +20,20 @@ export function PanelBody({
   tab,
   thread,
   content,
+  renderBotTab,
   repoName,
   onCloseTab,
 }: {
   tab: RightTab;
   thread: Thread;
   content: { side?: ReactNode; linked?: ReactNode; details?: ReactNode; memory?: ReactNode };
+  renderBotTab?: (botId: string) => ReactNode;
   /** The repository's name for a tab of another repository's file. */
   repoName?: string;
   onCloseTab?(tab: RightTab): void;
 }) {
+  const botId = parseBotTab(tab);
+  if (botId !== null) return renderBotTab?.(botId) ?? null;
   if (tab === "browser") return <BrowserPanel threadId={thread.id} />;
   if (tab === "diff") return <DiffPanel threadId={thread.id} />;
   if (isFileTab(tab)) return <FileTab key={tab} id={tab} threadId={thread.id} {...(repoName === undefined ? {} : { repoName })} />;

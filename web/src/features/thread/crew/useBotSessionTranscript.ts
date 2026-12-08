@@ -79,17 +79,50 @@ function formatToolLabel(item: ToolItem): string {
   return item.name || verb;
 }
 
+const DELEGATION_PREAMBLE_RE = /^You are Crew bot\b[\s\S]*?\n\s*Task:\s*\n/i;
+const BOILERPLATE_SUMMARY_RE = /^(?:user:\s*|You are Crew bot\b)/i;
+
+/** Strips internal Crew delegation boilerplate so user messages show only the delegated task text. */
+export function stripDelegationPreamble(text: string): string {
+  return text.replace(DELEGATION_PREAMBLE_RE, "").trim();
+}
+
+function isGenuineAssistantSummary(
+  summary: string,
+  entries: readonly BotTranscriptEntry[],
+  hasError: boolean,
+): boolean {
+  if (BOILERPLATE_SUMMARY_RE.test(summary)) return false;
+  const cleaned = stripDelegationPreamble(summary);
+  if (!cleaned) return false;
+  const hasAssistantReply = entries.some(
+    (entry) => entry.kind === "message" && entry.role === "assistant" && entry.text.trim().length > 0,
+  );
+  if (hasError && !hasAssistantReply) {
+    const echoesUser = entries.some(
+      (entry) =>
+        entry.kind === "message" &&
+        entry.role === "user" &&
+        (entry.text.trim() === summary || entry.text.trim() === cleaned),
+    );
+    if (echoesUser) return false;
+  }
+  return true;
+}
+
 function mapThreadItems(items: readonly ThreadItem[]): BotTranscriptEntry[] {
   const out: BotTranscriptEntry[] = [];
   for (const item of items) {
     if (item.kind === "message") {
-      const text = item.text.trim();
+      const isUser = item.role === "user";
+      const displayText = isUser ? stripDelegationPreamble(item.text) : item.text;
+      const text = displayText.trim();
       if (!text && item.done) continue;
       out.push({
         kind: "message",
         id: item.key,
-        role: item.role === "user" ? "user" : "assistant",
-        text: item.text,
+        role: isUser ? "user" : "assistant",
+        text: displayText,
         done: item.done,
       });
     } else if (item.kind === "reasoning") {
@@ -307,9 +340,11 @@ export function useBotSessionTranscript(
       }
     }
 
-    // Include last_summary when present and not already shown as the latest assistant message.
+    // Include last_summary only when it contains genuine assistant output (not user boilerplate)
+    // and is not already shown as the latest assistant message.
     const summary = bot.last_summary?.trim();
-    if (summary) {
+    const lastError = bot.last_error?.trim();
+    if (summary && isGenuineAssistantSummary(summary, mapped, Boolean(lastError))) {
       const lastAssistant = [...mapped]
         .reverse()
         .find(
@@ -326,7 +361,6 @@ export function useBotSessionTranscript(
     }
 
     // Include last_error when present and not already shown as the latest error notice.
-    const lastError = bot.last_error?.trim();
     if (lastError) {
       const hasSameError = mapped.some(
         (entry) => entry.kind === "error" && entry.text.trim() === lastError,

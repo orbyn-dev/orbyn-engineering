@@ -2,9 +2,9 @@ import { CloudOff, FolderOpen, Maximize2, Minimize2, MoreHorizontal, RefreshCw, 
 import type { KeyboardEvent, ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { captureFocusReturn } from "../../ui/focusReturn";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import type { Thread } from "../../api/types";
-import { isFileTab, parseFileTab, useUi, type BuiltinTab, type RightTab } from "../../product/state/ui";
+import { isBotTab, isDynamicTab, isFileTab, parseBotTab, parseFileTab, useUi, type BuiltinTab, type RightTab } from "../../product/state/ui";
 import { Button, IconButton } from "../../ui/controls";
 import { PanelBody } from "./PanelBody";
 import { EditorTitleExtras } from "./editor/EditorTitleExtras";
@@ -18,12 +18,13 @@ import { useAsync } from "../../lib/useAsync";
 import { closeTabShortcut, commandShortcut, formatShortcut } from "../../product/shell/shortcuts";
 import { usePanelShortcuts } from "./usePanelShortcuts";
 import { PanelEmpty } from "./strip/PanelEmpty";
+import { PanelResizer } from "./strip/PanelResizer";
 import { PanelTabBar } from "./strip/PanelTabBar";
 import { crewViewsItem, deviceLauncherItem } from "./strip/launcher";
 import { moveIndex, useTabDrag } from "./strip/tabDrag";
 import { repoLabel, useThreadRepos } from "../repos";
 import { FLUSH_TABS, LAUNCHER_COMMANDS, NEEDS_NETWORK, PRIMARY_TAB_IDS, RIGHT_TABS, WAITING_LINE, orderChanged, tabOf, tabSlots, visibleTabs } from "./strip/tabs";
-import { clampPanelWidth, dragPanelWidth, PANEL_DEFAULT, snapPoints } from "./strip/panelWidth";
+import { PANEL_DEFAULT } from "./strip/panelWidth";
 import { useConnectionKind } from "../../product/state/connection";
 import { useLayoutWidth } from "../../lib/useLayout";
 import { Menu, type MenuItem } from "../../ui/Menu";
@@ -32,122 +33,12 @@ import { useAgentWaiting, useDevicesEntry } from "../devices";
 import { useLibraryOffered } from "../library";
 import { useCrewPanelFocus, useCrewPreview } from "../crew";
 import { useGateOffered } from "./gate";
-import { setPageResizing, type PanelDrag } from "./strip/panelDrag";
+
+export { PanelResizer };
 /** The strip's side padding (8 px each side), and the width of the "..." menu. */
 const STRIP_PAD = 16;
 const MORE_MENU_WIDTH = 190;
 const SECONDARY_ORDER: readonly BuiltinTab[] = ["activity", "side", "tools", "linked", "library", "gate"];
-/**
- * The panel's left edge. Dragging it resizes the panel, snapping to 380, 520 or 720 px within 12 px
- * and staying between 320 px and 60% of the window; a pill shows the width and faint ticks mark the
- * snap points while it moves. Double click returns to 380 px. The width is saved when the drag ends.
- */
-export function PanelResizer({ drawer = false }: { drawer?: boolean }) {
-  const setWidth = useUi((state) => state.setPanelWidth);
-  const layoutKey = useUi((state) => state.layoutKey);
-  const [dragging, setDragging] = useState<number | null>(null);
-  const drag = useRef<PanelDrag | null>(null);
-  // What the panel renders for a thread's width: the same rule as its style, so a restore never differs from a render.
-  const widthOf = (panelWidth: number | null) => {
-    const width = panelWidth ?? (drawer ? undefined : PANEL_DEFAULT);
-    return width === undefined ? "" : `${width}px`;
-  };
-  const widthOfRef = useRef(widthOf);
-  widthOfRef.current = widthOf;
-
-  /** Lets go of the pointer and clears the drag's marks on the page and the panel. */
-  const release = (active: PanelDrag) => {
-    drag.current = null;
-    delete active.panel.dataset.resizing;
-    setPageResizing(false);
-    if (active.handle.hasPointerCapture?.(active.pointerId)) active.handle.releasePointerCapture(active.pointerId);
-  };
-
-  // A drag cut short by the handle unmounting or the thread changing must not keep selection,
-  // capture or a width that belongs to another thread's layout.
-  useEffect(() => () => {
-    const active = drag.current;
-    if (!active) return;
-    release(active);
-    setDragging(null);
-    const current = useUi.getState();
-    if (current.layoutKey !== active.layoutKey) {
-      active.panel.style.width = widthOfRef.current(current.panelWidth);
-    } else if (active.writtenWidth !== null && active.panel.style.width === active.writtenWidth) {
-      active.panel.style.width = active.startWidth;
-    }
-  }, [layoutKey]);
-
-  const stop = (pointerId: number) => {
-    const active = drag.current;
-    if (!active || active.pointerId !== pointerId) return;
-    release(active);
-    setDragging(null);
-    const current = useUi.getState();
-    if (current.layoutKey === active.layoutKey) setWidth(active.current);
-    else active.panel.style.width = widthOfRef.current(current.panelWidth);
-  };
-
-  return (
-    <>
-      <div
-        className="panel-resizer"
-        role="separator"
-        aria-orientation="vertical"
-        aria-label="Resize panel"
-        title="Drag to resize"
-        onDoubleClick={() => setWidth(PANEL_DEFAULT)}
-        onPointerDown={(event) => {
-          if (event.button !== 0 || drag.current) return;
-          const panel = event.currentTarget.parentElement;
-          if (!panel) return;
-          // Without this the drag selects the text it passes over.
-          event.preventDefault();
-          event.currentTarget.setPointerCapture(event.pointerId);
-          setPageResizing(true);
-          const current = clampPanelWidth(panel.getBoundingClientRect().width, window.innerWidth);
-          panel.dataset.resizing = "";
-          drag.current = {
-            panel,
-            handle: event.currentTarget,
-            pointerId: event.pointerId,
-            right: panel.getBoundingClientRect().right,
-            layoutKey,
-            startWidth: panel.style.width,
-            writtenWidth: null,
-            current,
-          };
-          setDragging(current);
-        }}
-        onPointerMove={(event) => {
-          const active = drag.current;
-          if (!active || active.pointerId !== event.pointerId || useUi.getState().layoutKey !== active.layoutKey) return;
-          active.current = dragPanelWidth(active.right - event.clientX, window.innerWidth);
-          active.writtenWidth = `${active.current}px`;
-          active.panel.style.width = active.writtenWidth;
-          setDragging(active.current);
-        }}
-        onPointerUp={(event) => stop(event.pointerId)}
-        onPointerCancel={(event) => stop(event.pointerId)}
-        onLostPointerCapture={(event) => stop(event.pointerId)}
-      />
-      {dragging === null ? null : (
-        <>
-          {snapPoints(window.innerWidth)
-            .filter((point) => point !== dragging)
-            .map((point) => (
-              <span key={point} className="panel-tick" style={{ right: point }} aria-hidden>
-                <i>{point}</i>
-              </span>
-            ))}
-          <span className="panel-width" role="status">
-            {dragging} px
-          </span>
-        </>
-      )}
-    </>
-  );
-}
 
 /**
  * How the panel sits in the window: "docked" beside the thread, "overlay" over its right side under
@@ -155,8 +46,9 @@ export function PanelResizer({ drawer = false }: { drawer?: boolean }) {
  */
 export type PanelMode = "docked" | "overlay" | "sheet";
 const TAB_ID = "context-tab-";
-/** A tab's DOM id: a file tab's own id holds a path, which an id (and a selector) cannot. */
-const domId = (id: RightTab) => (isFileTab(id) ? `f${[...id].reduce((hash, char) => (hash * 31 + char.charCodeAt(0)) >>> 0, 7).toString(36)}` : id);
+/** A tab's DOM id: dynamic tabs (files, bots) can hold arbitrary characters that an id cannot. */
+const domId = (id: RightTab) =>
+  isDynamicTab(id) ? `${isBotTab(id) ? "b" : "f"}${[...id].reduce((hash, char) => (hash * 31 + char.charCodeAt(0)) >>> 0, 7).toString(36)}` : id;
 const tabSelector = (id: RightTab) => `[data-tab="${CSS.escape(id)}"] [role="tab"]`;
 
 export function PanelHost({
@@ -166,6 +58,8 @@ export function PanelHost({
   moves,
   maximized,
   content = {},
+  botTabMeta,
+  renderBotTab,
   onToggleMaximize,
   onReturn,
 }: {
@@ -176,6 +70,8 @@ export function PanelHost({
   moves: boolean;
   maximized: boolean;
   content?: { side?: ReactNode; linked?: ReactNode; details?: ReactNode; memory?: ReactNode };
+  botTabMeta?: (botId: string) => { label: string; icon: ReactNode } | null;
+  renderBotTab?: (botId: string) => ReactNode;
   onToggleMaximize(): void;
   onReturn(): void;
 }) {
@@ -187,7 +83,7 @@ export function PanelHost({
   const crewPreview = useCrewPreview();
   const gateOffered = useGateOffered(thread.id);
   const devicesShown = devices.state === "ready" && devices.enabled, waiting = useAgentWaiting(devicesShown);
-  const rowIds = order.filter((id) => isFileTab(id) || (!closedTabs.includes(id) && (id !== "devices" || devicesShown) && (id !== "library" || libraryOffered) && (id !== "crew" || crewPreview) && (id !== "gate" || gateOffered)));
+  const rowIds = order.filter((id) => isDynamicTab(id) || (!closedTabs.includes(id) && (id !== "devices" || devicesShown) && (id !== "library" || libraryOffered) && (id !== "crew" || crewPreview) && (id !== "gate" || gateOffered)));
   // With no surface chosen yet, or the chosen one closed, the panel shows the first in the row; with none open, it is empty.
   const chosen = useUi((state) => state.panelTab);
   const tab: RightTab | null = chosen && rowIds.includes(chosen) ? chosen : (rowIds[0] ?? null);
@@ -283,10 +179,12 @@ export function PanelHost({
   const reset: MenuItem = { label: "Reset tab order", icon: <RefreshCw size={14} aria-hidden />, separatorBefore: true, onSelect: resetTabs };
   // The "..." menu: the tabs that do not fit, by name. The one chosen takes the last visible slot.
   const hiddenTabs: MenuItem[] = hidden.map((id) => {
+    const botId = parseBotTab(id);
+    const custom = botId !== null ? botTabMeta?.(botId) : null;
     const { label, icon: Icon } = tabOf(id, repoName);
     return {
-      label,
-      icon: <Icon size={14} aria-hidden />,
+      label: custom?.label ?? label,
+      icon: custom?.icon ?? <Icon size={14} aria-hidden />,
       onSelect: () => {
         setPromoted(id);
         toggle(id);
@@ -467,12 +365,16 @@ export function PanelHost({
         shown={shown}
         active={tab}
         tabMeta={(id) => {
-          const { label, icon } = tabOf(id, repoName);
+          const botId = parseBotTab(id);
+          const custom = botId !== null ? botTabMeta?.(botId) : null;
+          const fallback = tabOf(id, repoName);
+          const label = custom?.label ?? fallback.label;
           const dirty = isDirty(sessionFor(id));
           const count = id === "devices" && waiting > 0 ? waiting : undefined;
           return {
             label,
-            icon,
+            icon: fallback.icon,
+            iconNode: custom?.icon,
             dirty,
             waiting: count,
             ariaLabel: dirty ? `${label}, unsaved changes` : count ? `${label}, ${count} request${count === 1 ? "" : "s"} waiting` : label,
@@ -548,14 +450,21 @@ export function PanelHost({
         ) : kind === "service-down" && tab !== "browser" ? (
           <div className="conn-wait">
             <b>Waiting for the Orbyn service</b>
-            {isFileTab(tab) ? <span>Files open again as soon as it is back.</span> : WAITING_LINE[tab] ? <span>{WAITING_LINE[tab]}</span> : null}
+            {isFileTab(tab) ? (
+              <span>Files open again as soon as it is back.</span>
+            ) : isBotTab(tab) ? (
+              <span>Bot sessions open again as soon as it is back.</span>
+            ) : WAITING_LINE[tab] ? (
+              <span>{WAITING_LINE[tab]}</span>
+            ) : null}
           </div>
         ) : (
-          <div id={`context-${domId(tab)}`} role="tabpanel" aria-labelledby={`${TAB_ID}${domId(tab)}`} className="tabpanel" data-flush={isFileTab(tab) || FLUSH_TABS.has(tab) || undefined}>
+          <div id={`context-${domId(tab)}`} role="tabpanel" aria-labelledby={`${TAB_ID}${domId(tab)}`} className="tabpanel" data-flush={isDynamicTab(tab) || FLUSH_TABS.has(tab) || undefined}>
             <PanelBody
               tab={tab}
               thread={thread}
               content={content}
+              renderBotTab={renderBotTab}
               repoName={target?.kind === "thread" && target.repoId !== undefined ? threadRepos?.find((repo) => repo.repo_id === target.repoId)?.name : undefined}
               onCloseTab={closeWithFocus}
             />

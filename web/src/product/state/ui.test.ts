@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { DRAFT_LAYOUT, RIGHT_TAB_IDS, fileTabId, parseFileTab, useUi, type BuiltinTab } from "./ui";
+import { DRAFT_LAYOUT, RIGHT_TAB_IDS, botTabId, fileTabId, isBotTab, parseBotTab, parseFileTab, useUi, type BuiltinTab } from "./ui";
 
 const ui = () => useUi.getState();
 const DEFAULT_CLOSED: BuiltinTab[] = ["memory", "details", "terminal", "review", "crew", "tools", "linked", "devices", "library", "gate"];
@@ -363,5 +363,35 @@ describe("panel tab row", () => {
     const fresh = (await import("./ui")).useUi.getState();
     expect(Object.keys(fresh.layouts)).toEqual(["d"]);
     expect(fresh.layouts["d"]?.panelTab).toBe("activity");
+  });
+
+  it("supports bot:<botId> dynamic tabs: open, focus, close, and per-thread isolation", () => {
+    const id = botTabId("research");
+    expect(id).toBe("bot:research");
+    expect(isBotTab(id)).toBe(true);
+    expect(isBotTab("bot:")).toBe(false);
+    expect(isBotTab("diff")).toBe(false);
+    expect(parseBotTab(id)).toBe("research");
+    expect(parseBotTab("diff")).toBeNull();
+
+    ui().setLayoutKey("thread-a");
+    ui().openPanelTab(id);
+    expect(ui().panelOpen).toBe(true);
+    expect(ui().panelTab).toBe(id);
+    expect(ui().panelTabOrder).toContain(id);
+    expect(ui().panelTabsClosed).not.toContain(id);
+
+    // Switching to an unrelated thread does not leak thread-a's bot tab.
+    ui().setLayoutKey("thread-b");
+    expect(ui().panelTab).toBeNull();
+    expect(ui().panelTabOrder).not.toContain(id);
+
+    // Returning to thread-a and closing the bot tab removes it from panelTabOrder cleanly.
+    ui().setLayoutKey("thread-a");
+    expect(ui().panelTab).toBe(id);
+    ui().closePanelTab(id);
+    expect(ui().panelTabOrder).not.toContain(id);
+    expect(ui().panelTabsClosed).not.toContain(id);
+    expect(ui().panelTab).not.toBe(id);
   });
 });

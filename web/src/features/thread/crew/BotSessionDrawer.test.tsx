@@ -5,8 +5,9 @@ import { api, ApiFailure } from "../../../api/client";
 import * as sse from "../../../api/sse";
 import type { Thread, WireThreadEvent } from "../../../api/types";
 import * as crewFeature from "../../crew";
-import { BotSessionDrawer } from "./BotSessionDrawer";
+import { BotSessionPanel } from "./BotSessionPanel";
 import type { DelegatedBotSummaryExt } from "./botSessionTypes";
+import { stripDelegationPreamble } from "./useBotSessionTranscript";
 
 const ACTIVE_BOT: DelegatedBotSummaryExt = {
   thread_id: "thread-main",
@@ -47,124 +48,117 @@ function wire(seq: number, event: WireThreadEvent["event"]): WireThreadEvent {
   };
 }
 
-describe("Interactive BotSessionDrawer", () => {
+describe("Interactive BotSessionPanel", () => {
   afterEach(() => {
     vi.restoreAllMocks();
   });
 
-  it("renders compact header actions, toggles metadata details, and only shows Stop while active", async () => {
+  it("renders compact header actions without duplicate close or scrim, toggles metadata details, and only shows Stop while active", async () => {
     const user = userEvent.setup();
-    const onClose = vi.fn();
     const onStop = vi.fn();
     const onViewDiff = vi.fn();
 
-    const { rerender } = render(
-      <BotSessionDrawer
+    const { container, rerender } = render(
+      <BotSessionPanel
         bot={{ ...ACTIVE_BOT, worktree: "wt/builder", context_percent: 55 }}
         threadId="thread-main"
         projectId="proj-1"
-        onClose={onClose}
         onStop={onStop}
         onViewDiff={onViewDiff}
       />,
     );
 
-    const drawer = screen.getByRole("complementary", { name: "Builder bot session drawer" });
-    const infoBtn = within(drawer).getByRole("button", { name: "Toggle session details" });
+    const panel = screen.getByRole("region", { name: "Builder bot session" });
+    expect(container.querySelector(".crew-drawer-scrim")).toBeNull();
+    expect(within(panel).queryByRole("button", { name: "Close drawer" })).toBeNull();
+
+    const infoBtn = within(panel).getByRole("button", { name: "Toggle session details" });
     expect(infoBtn).toHaveAttribute("aria-expanded", "false");
-    expect(within(drawer).getByText("Context 55%")).toBeInTheDocument();
-    expect(within(drawer).queryByRole("progressbar")).toBeNull();
+    expect(within(panel).getByText("Context 55%")).toBeInTheDocument();
+    expect(within(panel).queryByRole("progressbar")).toBeNull();
 
     await user.click(infoBtn);
     expect(infoBtn).toHaveAttribute("aria-expanded", "true");
-    expect(within(drawer).getByRole("progressbar", { name: "Context usage" })).toHaveAttribute(
+    expect(within(panel).getByRole("progressbar", { name: "Context usage" })).toHaveAttribute(
       "aria-valuenow",
       "55",
     );
 
     await user.click(infoBtn);
     expect(infoBtn).toHaveAttribute("aria-expanded", "false");
-    expect(within(drawer).queryByRole("progressbar")).toBeNull();
+    expect(within(panel).queryByRole("progressbar")).toBeNull();
 
     // Stop button is rendered while executing.
-    const stopBtn = within(drawer).getByRole("button", { name: "Stop bot" });
+    const stopBtn = within(panel).getByRole("button", { name: "Stop bot" });
     await user.click(stopBtn);
     expect(onStop).toHaveBeenCalledWith("builder");
 
-    await user.click(within(drawer).getByRole("button", { name: "View diff" }));
+    await user.click(within(panel).getByRole("button", { name: "View diff" }));
     expect(onViewDiff).toHaveBeenCalledTimes(1);
-
-    await user.click(within(drawer).getByRole("button", { name: "Close drawer" }));
-    expect(onClose).toHaveBeenCalledTimes(1);
 
     // Stop button is hidden when bot is queued or dormant.
     rerender(
-      <BotSessionDrawer
+      <BotSessionPanel
         bot={QUEUED_BOT}
         threadId="thread-main"
         projectId="proj-1"
-        onClose={onClose}
         onStop={onStop}
       />,
     );
-    expect(within(drawer).queryByRole("button", { name: "Stop bot" })).toBeNull();
+    expect(within(panel).queryByRole("button", { name: "Stop bot" })).toBeNull();
 
     rerender(
-      <BotSessionDrawer
+      <BotSessionPanel
         bot={DORMANT_BOT}
         threadId="thread-main"
         projectId="proj-1"
-        onClose={onClose}
         onStop={onStop}
       />,
     );
-    expect(within(drawer).queryByRole("button", { name: "Stop bot" })).toBeNull();
+    expect(within(panel).queryByRole("button", { name: "Stop bot" })).toBeNull();
   });
 
   it("shows calm queued/empty states, zero fake percentages, and surfaces last_summary and last_error", () => {
     const { rerender } = render(
-      <BotSessionDrawer
+      <BotSessionPanel
         bot={QUEUED_BOT}
         threadId="thread-main"
         projectId="proj-1"
-        onClose={() => undefined}
       />,
     );
 
-    const drawer = screen.getByRole("complementary", { name: "Builder bot session drawer" });
-    expect(within(drawer).getByText("Waiting to start")).toBeInTheDocument();
-    expect(within(drawer).queryByText("12%")).toBeNull();
-    expect(within(drawer).queryByText("42%")).toBeNull();
+    const panel = screen.getByRole("region", { name: "Builder bot session" });
+    expect(within(panel).getByText("Waiting to start")).toBeInTheDocument();
+    expect(within(panel).queryByText("12%")).toBeNull();
+    expect(within(panel).queryByText("42%")).toBeNull();
     expect(
-      within(drawer).getByText("Queued behind 2 tasks — or message Builder directly below."),
+      within(panel).getByText("Queued behind 2 tasks — or message Builder directly below."),
     ).toBeInTheDocument();
 
     rerender(
-      <BotSessionDrawer
+      <BotSessionPanel
         bot={{ ...QUEUED_BOT, queue_depth: 1 }}
         threadId="thread-main"
         projectId="proj-1"
-        onClose={() => undefined}
       />,
     );
     expect(
-      within(drawer).getByText("Queued behind 1 task — or message Builder directly below."),
+      within(panel).getByText("Queued behind 1 task — or message Builder directly below."),
     ).toBeInTheDocument();
 
     rerender(
-      <BotSessionDrawer
+      <BotSessionPanel
         bot={DORMANT_BOT}
         threadId="thread-main"
         projectId="proj-1"
-        onClose={() => undefined}
       />,
     );
     expect(
-      within(drawer).getByText("No messages yet — message Builder directly below."),
+      within(panel).getByText("No messages yet — message Builder directly below."),
     ).toBeInTheDocument();
 
     rerender(
-      <BotSessionDrawer
+      <BotSessionPanel
         bot={{
           ...ACTIVE_BOT,
           active_tool_calls: [{ id: "t-1", kind: "read", label: "Read src/app.tsx", running: false }],
@@ -173,13 +167,78 @@ describe("Interactive BotSessionDrawer", () => {
         }}
         threadId="thread-main"
         projectId="proj-1"
-        onClose={() => undefined}
       />,
     );
-    expect(within(drawer).getByText("Read src/app.tsx")).toBeInTheDocument();
-    expect(within(drawer).getByText("Updated routing handler and verified build.")).toBeInTheDocument();
-    const alert = within(drawer).getByRole("alert");
+    expect(within(panel).getByText("Read src/app.tsx")).toBeInTheDocument();
+    expect(within(panel).getByText("Updated routing handler and verified build.")).toBeInTheDocument();
+    const alert = within(panel).getByRole("alert");
     expect(alert).toHaveTextContent("Worktree branch conflict on src/app.tsx");
+  });
+
+  it("strips internal Crew delegation preamble from user messages and suppresses boilerplate Summary on failure", () => {
+    expect(
+      stripDelegationPreamble(
+        "You are Crew bot **Researcher** (`@research`, role: Researcher) executing delegated task `t-1`.\nExecution depth: 1\n\nTask:\nInspect README",
+      ),
+    ).toBe("Inspect README");
+
+    let capturedHandlers: sse.StreamHandlers | null = null;
+    vi.spyOn(sse, "followThread").mockImplementation((_id, handlers) => {
+      capturedHandlers = handlers;
+      handlers.onStatus("live");
+      return () => undefined;
+    });
+    vi.spyOn(api, "thread").mockResolvedValueOnce({
+      id: "worker-t-1",
+      project_id: "proj-1",
+      title: "Researcher worker",
+      engine: "claude",
+      model: "sonnet-4-6",
+      cwd: "/repo",
+      worktree: null,
+      skill_profile: null,
+      scratch: false,
+      created_at: "2026-12-08T00:00:00Z",
+      updated_at: "2026-12-08T00:00:00Z",
+      active_run: null,
+      last_run_state: null,
+    });
+
+    render(
+      <BotSessionPanel
+        bot={{
+          ...ACTIVE_BOT,
+          bot_id: "research",
+          bot_name: "Researcher",
+          role: "researcher",
+          worker_thread_id: "worker-t-1",
+          last_summary:
+            "user: You are Crew bot **Researcher** (`@research`, role: Researcher) executing delegated task\n\nTask:\nInspect README",
+          last_error: "Provider session expired",
+        }}
+        threadId="thread-main"
+        projectId="proj-1"
+      />,
+    );
+
+    act(() => {
+      capturedHandlers?.onEvents([
+        wire(1, { type: "TEXT_MESSAGE_START", messageId: "u1", role: "user" }),
+        wire(2, {
+          type: "TEXT_MESSAGE_CONTENT",
+          messageId: "u1",
+          delta:
+            "You are Crew bot **Researcher** (`@research`, role: Researcher) executing delegated task\nExecution depth: 1\n\nTask:\nInspect README",
+        }),
+        wire(3, { type: "TEXT_MESSAGE_END", messageId: "u1" }),
+      ]);
+    });
+
+    const log = screen.getByRole("log", { name: "Researcher session transcript" });
+    expect(within(log).getByText("Inspect README")).toBeInTheDocument();
+    expect(within(log).queryByText(/You are Crew bot/)).toBeNull();
+    expect(within(log).queryByText("Summary")).toBeNull();
+    expect(within(log).getByRole("alert")).toHaveTextContent("Provider session expired");
   });
 
   it("direct composer sends via postThreadChannel with target_bot_id, supports Shift+Enter, appends optimistic message, and preserves draft on error", async () => {
@@ -194,11 +253,10 @@ describe("Interactive BotSessionDrawer", () => {
     });
 
     render(
-      <BotSessionDrawer
+      <BotSessionPanel
         bot={ACTIVE_BOT}
         threadId="thread-main"
         projectId="proj-1"
-        onClose={() => undefined}
       />,
     );
 
@@ -267,11 +325,10 @@ describe("Interactive BotSessionDrawer", () => {
     const threadSpy = vi.spyOn(api, "thread").mockResolvedValueOnce(workerThread);
 
     const { unmount } = render(
-      <BotSessionDrawer
+      <BotSessionPanel
         bot={{ ...DORMANT_BOT, worker_thread_id: "worker-t-1" }}
         threadId="thread-main"
         projectId="proj-1"
-        onClose={() => undefined}
       />,
     );
 
@@ -347,11 +404,10 @@ describe("Interactive BotSessionDrawer", () => {
       });
 
     render(
-      <BotSessionDrawer
+      <BotSessionPanel
         bot={{ ...ACTIVE_BOT, worker_thread_id: "worker-t-1" }}
         threadId="thread-main"
         projectId="proj-1"
-        onClose={() => undefined}
       />,
     );
 
@@ -404,11 +460,10 @@ describe("Interactive BotSessionDrawer", () => {
     });
 
     render(
-      <BotSessionDrawer
+      <BotSessionPanel
         bot={ACTIVE_BOT}
         threadId="thread-main"
         projectId="proj-1"
-        onClose={() => undefined}
       />,
     );
 
@@ -457,11 +512,10 @@ describe("Interactive BotSessionDrawer", () => {
     });
 
     render(
-      <BotSessionDrawer
+      <BotSessionPanel
         bot={{ ...ACTIVE_BOT, worker_thread_id: "worker-t-1" }}
         threadId="thread-main"
         projectId="proj-1"
-        onClose={() => undefined}
       />,
     );
 

@@ -35,7 +35,9 @@ export type BuiltinTab =
   | "gate";
 /** A file tab's id: `file:` and an encoded target (see `features/panels/files/fileTab.ts`). */
 export type FileTabId = `file:${string}`;
-export type RightTab = BuiltinTab | FileTabId;
+/** A Crew bot session tab's id: `bot:` and the bot's id. */
+export type BotTab = `bot:${string}`;
+export type RightTab = BuiltinTab | FileTabId | BotTab;
 /** The panel's surfaces in their default order, the launcher's order: Pass 582 primary tabs first, then secondary tabs. */
 export const RIGHT_TAB_IDS: readonly BuiltinTab[] = [
   "diff", "memory", "details", "terminal", "browser", "review",
@@ -43,19 +45,23 @@ export const RIGHT_TAB_IDS: readonly BuiltinTab[] = [
 ];
 
 export const isFileTab = (id: unknown): id is FileTabId => typeof id === "string" && id.length > 5 && id.startsWith("file:");
-export const isPanelTab = (id: unknown): id is RightTab => isFileTab(id) || RIGHT_TAB_IDS.includes(id as BuiltinTab);
+export const isBotTab = (id: unknown): id is BotTab => typeof id === "string" && id.length > 4 && id.startsWith("bot:");
+export const botTabId = (botId: string): BotTab => `bot:${botId}`;
+export const parseBotTab = (id: string): string | null => (isBotTab(id) ? id.slice(4) : null);
+export const isDynamicTab = (id: unknown): id is FileTabId | BotTab => isFileTab(id) || isBotTab(id);
+export const isPanelTab = (id: unknown): id is RightTab => isDynamicTab(id) || RIGHT_TAB_IDS.includes(id as BuiltinTab);
 
 /**
  * A saved order or closed set may be stale: unknown and repeated ids go (a Files tab saved before the left-bar
  * explorer goes with them), and missing surfaces return at the end, closed, except Crew, which a row saved before
- * it existed gets after Side chat where the designs put it. A file tab in the order is open:
- * only a surface of the panel's own is ever "closed", a closed file tab is simply gone.
+ * it existed gets after Side chat where the designs put it. A dynamic tab (file or bot) in the order is open:
+ * only a surface of the panel's own is ever "closed", a closed dynamic tab is simply gone.
  */
 export function cleanTabs(order: unknown, closed: unknown): { order: RightTab[]; closed: BuiltinTab[] } {
   const valid = (list: unknown): RightTab[] =>
     (Array.isArray(list) ? list : []).filter((id, at, all): id is RightTab => isPanelTab(id) && all.indexOf(id) === at);
   const saved = valid(order);
-  const shut = valid(closed).filter((id): id is BuiltinTab => !isFileTab(id));
+  const shut = valid(closed).filter((id): id is BuiltinTab => !isDynamicTab(id));
   // Every tab starts closed, so a thread's side panel starts with none; a saved row from before a tab existed has not seen it, so it starts closed too.
   for (const id of RIGHT_TAB_IDS) if (!saved.includes(id) && !shut.includes(id)) shut.push(id);
   // A saved row from before Crew existed keeps it after Side chat, where the designs put it; the rest join at the end.
@@ -65,11 +71,11 @@ export function cleanTabs(order: unknown, closed: unknown): { order: RightTab[];
   return { order: merged, closed: shut };
 }
 export type LeftBarView = "threads" | "files";
-/** The order with `tab` in it: a file tab not yet open joins the end. */
+/** The order with `tab` in it: a dynamic tab not yet open joins the end. */
 export const withTab = (order: readonly RightTab[], tab: RightTab): RightTab[] => (order.includes(tab) ? [...order] : [...order, tab]);
 
-/** The default order: the panel's own surfaces as listed, then the open files as they were. */
-export const defaultOrder = (order: readonly RightTab[]): RightTab[] => [...RIGHT_TAB_IDS, ...order.filter(isFileTab)];
+/** The default order: the panel's own surfaces as listed, then the open dynamic tabs as they were. */
+export const defaultOrder = (order: readonly RightTab[]): RightTab[] => [...RIGHT_TAB_IDS, ...order.filter(isDynamicTab)];
 
 /** Per-person Devices state: the open per-device tabs, the last device, the person's labels and one floating window. */
 export interface DevicesPrefs {
