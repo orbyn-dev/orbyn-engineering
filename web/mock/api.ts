@@ -782,6 +782,12 @@ export function createMockApi(options: MockOptions = {}) {
     return scopedPreferences(scope, Object.keys(preferenceDefaults)).rows.map((row) => row.members[0]?.view ?? row.environment);
   }
 
+  /** The first key in `keys` the service will not store for a project, or null: preferences.rs `set_preferences`
+   * refuses a key whose definition is not project-scoped with "{key} is not set per project." */
+  function refusedForProject(keys: string[]): string | null {
+    return keys.find((key) => Object.hasOwn(preferenceDefaults, key) && !projectPreferenceKeys.has(key)) ?? null;
+  }
+
   /** The direct preferences routes merge a top-level object key (the text generator map) and replace the rest. */
   function writePreferences(projectId: string | null, values: Record<string, JsonValue>) {
     const target = projectId === null ? preferenceValues : (preferenceOverrides[projectId] ??= {});
@@ -1101,7 +1107,10 @@ export function createMockApi(options: MockOptions = {}) {
         if (seg[3] !== "preferences") break;
         const projectId = seg[2] ?? "";
         if (!projects.some((project) => project.id === projectId)) return err(404, "not_found", "Project not found.");
-        writePreferences(projectId, (data.values ?? {}) as Record<string, JsonValue>);
+        const values = (data.values ?? {}) as Record<string, JsonValue>;
+        const refused = refusedForProject(Object.keys(values));
+        if (refused) return err(400, "invalid_input", `${refused} is not set per project.`);
+        writePreferences(projectId, values);
         return { status: 200, body: preferenceViews({ selection: { kind: "checkout", group_key: groupKeyOf(projectId), project_id: projectId } }) };
       }
       case "POST /api/settings":
@@ -1206,6 +1215,11 @@ export function createMockApi(options: MockOptions = {}) {
           if (before.catalog.selection.kind === "unavailable") return err(409, "settings_scope_unavailable", "Choose an available scope.");
           if (change.membership_version !== before.catalog.version || before.rows.some((row) => change.if_match[row.key] !== row.revision)) {
             return err(409, "settings_conflict", "Settings changed. Reload before saving.");
+          }
+          // A project scope stores only the keys the service allows per project; the environment scope stores any.
+          if (before.catalog.selection.kind !== "all_projects") {
+            const refused = refusedForProject(Object.keys(change.edits));
+            if (refused) return err(400, "invalid_input", `${refused} is not set per project.`);
           }
           for (const row of before.rows) {
             const edit = change.edits[row.key];
