@@ -17,6 +17,7 @@ export interface ThreadCrewChannel {
   selectedBotId: string | null;
   setSelectedBotId: (botId: string | null) => void;
   postToChannel: (body: ThreadPostRequest) => Promise<ThreadPostDecision>;
+  refresh: () => void;
   waitingCount: number;
 }
 
@@ -42,6 +43,7 @@ export function useThreadCrewChannel(
   const [channelState, setChannelState] = useState<ThreadChannelState>("idle");
   const [selectedBotId, setSelectedBotId] = useState<string | null>(null);
   const lastPausedRef = useRef<string>("");
+  const refreshAbortRef = useRef<AbortController | null>(null);
 
   const applyBots = useCallback((nextBots: DelegatedBotSummary[], nextState: ThreadChannelState) => {
     const nextPaused = pausedIdsOf(nextBots);
@@ -53,9 +55,23 @@ export function useThreadCrewChannel(
     setChannelState(nextState);
   }, []);
 
+  const refresh = useCallback(() => {
+    if (!enabled) return;
+    refreshAbortRef.current?.abort();
+    const abort = new AbortController();
+    refreshAbortRef.current = abort;
+    void getThreadBots(threadId, abort.signal)
+      .then((res) => {
+        if (!abort.signal.aborted) applyBots(res.bots, res.state);
+      })
+      .catch(() => undefined);
+  }, [enabled, threadId, applyBots]);
+
   useEffect(() => {
     setSelectedBotId(null);
     lastPausedRef.current = "";
+    refreshAbortRef.current?.abort();
+    refreshAbortRef.current = null;
     if (!enabled) {
       setBots([]);
       setChannelState("idle");
@@ -76,6 +92,8 @@ export function useThreadCrewChannel(
 
     return () => {
       abort.abort();
+      refreshAbortRef.current?.abort();
+      refreshAbortRef.current = null;
       stop();
     };
   }, [threadId, enabled, applyBots]);
@@ -100,6 +118,7 @@ export function useThreadCrewChannel(
     selectedBotId,
     setSelectedBotId,
     postToChannel,
+    refresh,
     waitingCount,
   };
 }
