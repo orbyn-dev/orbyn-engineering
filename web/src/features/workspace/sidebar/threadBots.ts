@@ -21,6 +21,7 @@ export interface DelegatedBotSummary {
   id: string;
   parentThreadId: string;
   threadId?: string | null;
+  workerThreadId?: string | null;
   role: BotRole;
   name: string;
   state: BotState;
@@ -57,15 +58,11 @@ export function setThreadBotsAdapter(adapter: ThreadBotsAdapter | null): void {
   for (const listener of adapterListeners) listener();
 }
 
-export function getThreadBotsAdapter(): ThreadBotsAdapter | null {
-  return currentAdapter;
-}
+export const getThreadBotsAdapter = (): ThreadBotsAdapter | null => currentAdapter;
 
 function subscribeAdapter(listener: () => void): () => void {
   adapterListeners.add(listener);
-  return () => {
-    adapterListeners.delete(listener);
-  };
+  return () => void adapterListeners.delete(listener);
 }
 
 const CHIEF_OF_STAFF_PATTERN = /^(?:chief|chief[_\s-]of[_\s-]staff)$/;
@@ -78,7 +75,7 @@ export function isChiefOfStaffBot(entry: { role: BotRole; id?: string; name?: st
   return CHIEF_OF_STAFF_PATTERN.test(name);
 }
 
-export function inferBotRole(text: string): BotRole {
+function explicitBotRole(text: string): BotRole | null {
   const normalized = text.toLowerCase().replace(/[_-]+/g, " ");
   if (/\b(?:chief|lead(?:er)?)\b/.test(normalized)) return "chief_of_staff";
   if (/\b(?:review\w*|gate\w*|audit\w*)/.test(normalized)) return "reviewer";
@@ -86,7 +83,11 @@ export function inferBotRole(text: string): BotRole {
   if (/\b(?:qa|test\w*|release\w*|verif\w*)/.test(normalized)) return "qa";
   if (/\b(?:research\w*|search\w*|investigat\w*)/.test(normalized)) return "researcher";
   if (/\b(?:build\w*|impl\w*|code\w*)/.test(normalized)) return "builder";
-  return "builder";
+  return null;
+}
+
+export function inferBotRole(text: string): BotRole {
+  return explicitBotRole(text) ?? "builder";
 }
 
 export function mapThreadToBotState(thread: Thread): BotState {
@@ -154,25 +155,17 @@ export function excludeNestedSubagents(sections: ThreadSections, threads: readon
   };
 }
 
-function activeLabelForRole(role: BotRole): string {
-  switch (role) {
-    case "builder":
-      return "Building";
-    case "reviewer":
-      return "Reviewing";
-    case "designer":
-      return "Designing";
-    case "qa":
-      return "Testing";
-    case "researcher":
-      return "Researching";
-    case "chief_of_staff":
-      return "Coordinating";
-    case "custom":
-    default:
-      return "Working";
-  }
-}
+const ACTIVE_ROLE_LABELS: Record<BotRole, string> = {
+  builder: "Building",
+  reviewer: "Reviewing",
+  designer: "Designing",
+  qa: "Testing",
+  researcher: "Researching",
+  chief_of_staff: "Coordinating",
+  custom: "Working",
+};
+
+const activeLabelForRole = (role: BotRole): string => ACTIVE_ROLE_LABELS[role] ?? "Working";
 
 function statusFromThread(thread: Thread, role: BotRole, state: BotState): { label: string; muted: boolean } {
   if (thread.active_run?.state === "admitted") return { label: "Queued", muted: true };
@@ -245,9 +238,7 @@ const WIRE_ROLE_MAP: Record<CrewBotRole, BotRole> = {
   custom: "custom",
 };
 
-export function mapWireBotRole(role: CrewBotRole): BotRole {
-  return WIRE_ROLE_MAP[role] ?? "custom";
-}
+export const mapWireBotRole = (role: CrewBotRole): BotRole => WIRE_ROLE_MAP[role] ?? "custom";
 
 const WIRE_SHAPE_MAP: Record<BotFaceShape, BotShape> = {
   diamond: "diamond",
@@ -258,9 +249,7 @@ const WIRE_SHAPE_MAP: Record<BotFaceShape, BotShape> = {
   circle: "cloud",
 };
 
-export function mapWireBotShape(shape: BotFaceShape): BotShape {
-  return WIRE_SHAPE_MAP[shape] ?? "squircle";
-}
+export const mapWireBotShape = (shape: BotFaceShape): BotShape => WIRE_SHAPE_MAP[shape] ?? "squircle";
 
 const WIRE_SESSION_STATE_MAP: Record<BotSessionState, { state: BotState; muted: boolean } | null> = {
   executing: { state: "working", muted: false },
@@ -272,11 +261,8 @@ const WIRE_SESSION_STATE_MAP: Record<BotSessionState, { state: BotState; muted: 
   retired: null,
 };
 
-export function mapWireBotSessionState(
-  state: BotSessionState,
-): { state: BotState; muted: boolean } | null {
-  return WIRE_SESSION_STATE_MAP[state] ?? null;
-}
+export const mapWireBotSessionState = (state: BotSessionState): { state: BotState; muted: boolean } | null =>
+  WIRE_SESSION_STATE_MAP[state] ?? null;
 
 export function mapWireDelegatedBot(
   parentThreadId: string,
@@ -289,16 +275,19 @@ export function mapWireDelegatedBot(
   const trimmedLabel = wire.status_label.trim();
   const statusLabel =
     trimmedLabel || (wire.state === "queued" ? "Queued" : DEFAULT_BOT_STATUS_LABEL[mapped.state]);
+  const failedDormant = mapped.state === "idle" && /^(?:failed|error)\b/i.test(trimmedLabel);
+  const workerThreadId = wire.worker_thread_id?.trim();
   const summary: DelegatedBotSummary = {
     id: wire.bot_id,
     parentThreadId,
     threadId: wire.thread_id || null,
     role,
     name,
-    state: mapped.state,
+    state: failedDormant ? "failed" : mapped.state,
     statusLabel,
-    muted: mapped.muted,
+    muted: failedDormant ? false : mapped.muted,
   };
+  if (workerThreadId) summary.workerThreadId = workerThreadId;
   if (role === "custom") {
     summary.shape = mapWireBotShape(wire.face_shape);
     summary.color = wire.face_color.trim() || undefined;
@@ -361,6 +350,13 @@ async function readLiveThreadBots(
   return responses;
 }
 
+function entryThreadIds(entry: DelegatedBotSummary, parentId: string): string[] {
+  const ids: string[] = [];
+  if (entry.threadId && entry.threadId !== parentId) ids.push(entry.threadId);
+  if (entry.workerThreadId && entry.workerThreadId !== parentId) ids.push(entry.workerThreadId);
+  return ids;
+}
+
 function appendUniqueBot(
   byThread: Map<string, DelegatedBotSummary[]>,
   parentId: string,
@@ -373,7 +369,8 @@ function appendUniqueBot(
     return;
   }
   if (list.some((b) => b.id === entry.id)) return;
-  if (entry.threadId && entry.threadId !== parentId && list.some((b) => b.threadId === entry.threadId)) return;
+  const incoming = entryThreadIds(entry, parentId);
+  if (incoming.length > 0 && list.some((b) => entryThreadIds(b, parentId).some((id) => incoming.includes(id)))) return;
   list.push(entry);
 }
 
@@ -446,6 +443,24 @@ function appendFlowCrewBots(
   }
 }
 
+const CREW_MENTION_RE = /^crew\s+@([\w-]+)$/i;
+
+function isCrewMentionRepresented(item: DelegatedBotSummary, liveItems: readonly DelegatedBotSummary[]): boolean {
+  if (item.threadId == null || item.threadId !== item.id) return false;
+  const match = CREW_MENTION_RE.exec(item.name.trim());
+  if (!match) return false;
+  const token = match[1]!.toLowerCase();
+  const explicitRole = explicitBotRole(token);
+  return liveItems.some((live) => {
+    if (live.id === item.parentThreadId && live.threadId === item.parentThreadId) return false;
+    return (
+      live.name.trim().toLowerCase() === token ||
+      live.id.trim().toLowerCase() === token ||
+      (explicitRole !== null && live.role === explicitRole)
+    );
+  });
+}
+
 function mergeSnapshots(base: ThreadBotsSnapshot, overlay: ThreadBotsSnapshot): ThreadBotsSnapshot {
   if (overlay.byThread.size === 0 && overlay.unconfiguredProjects.size === 0) return base;
   const merged = new Map<string, DelegatedBotSummary[]>();
@@ -456,13 +471,17 @@ function mergeSnapshots(base: ThreadBotsSnapshot, overlay: ThreadBotsSnapshot): 
     const next: DelegatedBotSummary[] = [];
     const seenIds = new Set<string>();
     const seenThreads = new Set<string>();
-    for (const item of [...overlayItems, ...baseItems]) {
-      if (isChiefOfStaffBot(item)) continue;
-      if (seenIds.has(item.id)) continue;
-      if (item.threadId && item.threadId !== parentId && seenThreads.has(item.threadId)) continue;
-      seenIds.add(item.id);
-      if (item.threadId && item.threadId !== parentId) seenThreads.add(item.threadId);
-      next.push(item);
+    for (const [isBase, items] of [[false, overlayItems], [true, baseItems]] as const) {
+      const liveItems = isBase && next.length > 0 ? next.slice() : null;
+      for (const item of items) {
+        if (isChiefOfStaffBot(item) || seenIds.has(item.id)) continue;
+        if (liveItems && isCrewMentionRepresented(item, liveItems)) continue;
+        const threads = entryThreadIds(item, parentId);
+        if (threads.some((id) => seenThreads.has(id))) continue;
+        seenIds.add(item.id);
+        for (const id of threads) seenThreads.add(id);
+        next.push(item);
+      }
     }
     if (next.length > 0) merged.set(parentId, next);
   }
@@ -558,10 +577,7 @@ export function useThreadBots(threads: readonly Thread[], crewPreview: boolean):
           }
         }
         appendFlowCrewBots(byThread, crews, byId, parentIds);
-        setOverlayState({
-          key: requestKey,
-          snapshot: { byThread, unconfiguredProjects },
-        });
+        setOverlayState({ key: requestKey, snapshot: { byThread, unconfiguredProjects } });
       },
       () => undefined,
     );

@@ -694,6 +694,46 @@ describe("sidebar nested bots and Chief of Staff rows", () => {
     });
 
     expect(mapWireDelegatedBot("t1", makeWire({ state: "retired" }))).toBeNull();
+
+    const withWorker = mapWireDelegatedBot("t1", makeWire({ worker_thread_id: " w-123 " }));
+    expect(withWorker?.workerThreadId).toBe("w-123");
+    const withExactWorker = mapWireDelegatedBot("t1", makeWire({ worker_thread_id: "w-123" }));
+    expect(withExactWorker?.workerThreadId).toBe("w-123");
+    for (const blank of [undefined, null, "", "   "] as const) {
+      const bot = mapWireDelegatedBot("t1", makeWire({ worker_thread_id: blank }));
+      expect(bot).not.toBeNull();
+      expect("workerThreadId" in bot!).toBe(false);
+    }
+  });
+
+  it("maps wire dormant state with Failed/Error status_label to failed and unmuted, preserving idle for Done", () => {
+    const base: WireDelegatedBotSummary = {
+      thread_id: "t1",
+      bot_id: "bot-research",
+      bot_name: "Researcher",
+      role: "researcher",
+      face_shape: "diamond",
+      face_color: "#0ea5e9",
+      state: "dormant",
+      status_label: "Failed",
+      active_task_id: null,
+      queue_depth: 0,
+    };
+    expect(mapWireDelegatedBot("t1", base)).toMatchObject({
+      state: "failed",
+      muted: false,
+      statusLabel: "Failed",
+    });
+    expect(mapWireDelegatedBot("t1", { ...base, status_label: "Error: timeout" })).toMatchObject({
+      state: "failed",
+      muted: false,
+      statusLabel: "Error: timeout",
+    });
+    expect(mapWireDelegatedBot("t1", { ...base, status_label: "Done" })).toMatchObject({
+      state: "idle",
+      muted: true,
+      statusLabel: "Done",
+    });
   });
 
   it("renders live GET /api/crew/threads/{id}/bots responses with status_label, custom shape/color, and setup_gate", async () => {
@@ -836,6 +876,308 @@ describe("sidebar nested bots and Chief of Staff rows", () => {
       expect(result.current.byThread.get("parent")?.map((b) => b.name)).toEqual(["Live Builder", "QA Subagent"]);
     });
     expect(result.current.byThread.get("parent")?.[0]?.statusLabel).toBe("Waiting on review");
+  });
+
+  it("deduplicates live delegated bot with worker_thread_id against matching subagent child thread in sidebar", async () => {
+    const baseFetch = globalThis.fetch;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: string, init?: RequestInit) => {
+        if (input === "/api/crew/threads/parent/bots") {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                thread_id: "parent",
+                state: "dispatched",
+                bots: [
+                  {
+                    thread_id: "parent",
+                    bot_id: "bot-research",
+                    bot_name: "Researcher",
+                    role: "researcher",
+                    face_shape: "diamond",
+                    face_color: "#0ea5e9",
+                    state: "dormant",
+                    status_label: "Failed",
+                    active_task_id: null,
+                    queue_depth: 0,
+                    worker_thread_id: "t-child",
+                  },
+                ],
+              }),
+              { status: 200, headers: { "content-type": "application/json" } },
+            ),
+          );
+        }
+        if (input.startsWith("/api/crew/flow/crews")) {
+          return Promise.resolve(
+            new Response(JSON.stringify({ crews: [], next_offset: null }), {
+              status: 200,
+              headers: { "content-type": "application/json" },
+            }),
+          );
+        }
+        return baseFetch(input, init);
+      }),
+    );
+
+    useConnection.setState({ crewPreview: true });
+    load([
+      thread("parent", "Crew run"),
+      thread("t-child", "Crew @research", { last_run_state: "failed" }, { relation: "subagent", parent_thread_id: "parent" }),
+    ]);
+
+    render(<Sidebar route={{ name: "home" }} />);
+
+    const nestedGroup = await screen.findByRole("group", { name: "Delegated bots for Crew run" });
+    await waitFor(() => {
+      expect(within(nestedGroup).getAllByRole("link")).toHaveLength(1);
+    });
+    const researcherLink = within(nestedGroup).getByRole("link", { name: /Researcher/ });
+    expect(researcherLink).toBeVisible();
+    expect(researcherLink).toHaveAttribute("data-state", "failed");
+    expect(researcherLink.querySelector(".bf-root")).toHaveAttribute("data-state", "failed");
+    const pill = researcherLink.querySelector(".bf-pill");
+    expect(pill).toHaveAttribute("data-state", "failed");
+    expect(pill).toHaveAttribute("data-muted", "false");
+    expect(within(nestedGroup).queryByRole("link", { name: /Crew @research/ })).toBeNull();
+    const parentRow = document.querySelector<HTMLElement>('li[data-thread-item="parent"] > a.thread-row')!;
+    expect(parentRow.querySelector(".sb-bot-face .bf-root")).toHaveAttribute("data-state", "failed");
+    expect(document.getElementById("thread-row-details-parent")).toHaveTextContent("Delegated bot failed");
+  });
+
+  it("deduplicates live delegated bot without worker_thread_id against Crew @mention subagent of matching explicit role", async () => {
+    const baseFetch = globalThis.fetch;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: string, init?: RequestInit) => {
+        if (input === "/api/crew/threads/parent/bots") {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                thread_id: "parent",
+                state: "dispatched",
+                bots: [
+                  {
+                    thread_id: "parent",
+                    bot_id: "bot-research",
+                    bot_name: "Researcher",
+                    role: "researcher",
+                    face_shape: "diamond",
+                    face_color: "#0ea5e9",
+                    state: "dormant",
+                    status_label: "Failed",
+                    active_task_id: null,
+                    queue_depth: 0,
+                    worker_thread_id: null,
+                  },
+                ],
+              }),
+              { status: 200, headers: { "content-type": "application/json" } },
+            ),
+          );
+        }
+        if (input.startsWith("/api/crew/flow/crews")) {
+          return Promise.resolve(
+            new Response(JSON.stringify({ crews: [], next_offset: null }), {
+              status: 200,
+              headers: { "content-type": "application/json" },
+            }),
+          );
+        }
+        return baseFetch(input, init);
+      }),
+    );
+
+    useConnection.setState({ crewPreview: true });
+    load([
+      thread("parent", "Crew run"),
+      thread("t-child", "Crew @research", { last_run_state: "failed" }, { relation: "subagent", parent_thread_id: "parent" }),
+    ]);
+
+    render(<Sidebar route={{ name: "home" }} />);
+
+    const nestedGroup = await screen.findByRole("group", { name: "Delegated bots for Crew run" });
+    await waitFor(() => {
+      expect(within(nestedGroup).getAllByRole("link")).toHaveLength(1);
+    });
+    expect(within(nestedGroup).getByRole("link", { name: /Researcher/ })).toBeVisible();
+    expect(within(nestedGroup).queryByRole("link", { name: /Crew @research/ })).toBeNull();
+  });
+
+  it("does not suppress unrecognized Crew @custom mention subagent behind a Builder live bot", async () => {
+    const baseFetch = globalThis.fetch;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: string, init?: RequestInit) => {
+        if (input === "/api/crew/threads/parent/bots") {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                thread_id: "parent",
+                state: "dispatched",
+                bots: [
+                  {
+                    thread_id: "parent",
+                    bot_id: "bot-build",
+                    bot_name: "Builder",
+                    role: "builder",
+                    face_shape: "pill",
+                    face_color: "#2563eb",
+                    state: "executing",
+                    status_label: "Building",
+                    active_task_id: null,
+                    queue_depth: 0,
+                  },
+                ],
+              }),
+              { status: 200, headers: { "content-type": "application/json" } },
+            ),
+          );
+        }
+        if (input.startsWith("/api/crew/flow/crews")) {
+          return Promise.resolve(
+            new Response(JSON.stringify({ crews: [], next_offset: null }), {
+              status: 200,
+              headers: { "content-type": "application/json" },
+            }),
+          );
+        }
+        return baseFetch(input, init);
+      }),
+    );
+
+    useConnection.setState({ crewPreview: true });
+    load([
+      thread("parent", "Crew run"),
+      thread("t-custom", "Crew @secops", { last_run_state: "failed" }, { relation: "subagent", parent_thread_id: "parent" }),
+    ]);
+
+    render(<Sidebar route={{ name: "home" }} />);
+
+    const nestedGroup = await screen.findByRole("group", { name: "Delegated bots for Crew run" });
+    await waitFor(() => {
+      expect(within(nestedGroup).getByRole("link", { name: /Builder/ })).toBeVisible();
+    });
+    expect(within(nestedGroup).getAllByRole("link")).toHaveLength(2);
+    expect(within(nestedGroup).getByRole("link", { name: /Crew @secops/ })).toBeVisible();
+  });
+
+  it("keeps Crew @research subagent visible when live delegated bots endpoint returns empty", async () => {
+    let botsCalled = 0;
+    const baseFetch = globalThis.fetch;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: string, init?: RequestInit) => {
+        if (input === "/api/crew/threads/parent/bots") {
+          botsCalled += 1;
+          return Promise.resolve(
+            new Response(JSON.stringify({ thread_id: "parent", state: "idle", bots: [] }), {
+              status: 200,
+              headers: { "content-type": "application/json" },
+            }),
+          );
+        }
+        if (input.startsWith("/api/crew/flow/crews")) {
+          return Promise.resolve(
+            new Response(JSON.stringify({ crews: [], next_offset: null }), {
+              status: 200,
+              headers: { "content-type": "application/json" },
+            }),
+          );
+        }
+        return baseFetch(input, init);
+      }),
+    );
+
+    useConnection.setState({ crewPreview: true });
+    load([
+      thread("parent", "Crew run"),
+      thread("t-child", "Crew @research", { last_run_state: "failed" }, { relation: "subagent", parent_thread_id: "parent" }),
+    ]);
+
+    render(<Sidebar route={{ name: "home" }} />);
+
+    await waitFor(() => {
+      expect(botsCalled).toBe(1);
+    });
+    const nestedGroup = await screen.findByRole("group", { name: "Delegated bots for Crew run" });
+    expect(within(nestedGroup).getAllByRole("link")).toHaveLength(1);
+    expect(within(nestedGroup).getByRole("link", { name: /Crew @research/ })).toBeVisible();
+  });
+
+  it("does not let sibling subagents or numeric FlowCrewRow placeholders suppress Crew @mention subagents", async () => {
+    const baseFetch = globalThis.fetch;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: string, init?: RequestInit) => {
+        if (input === "/api/crew/threads/p1/bots") {
+          return Promise.resolve(
+            new Response(JSON.stringify({ thread_id: "p1", state: "idle", bots: [] }), {
+              status: 200,
+              headers: { "content-type": "application/json" },
+            }),
+          );
+        }
+        if (input === "/api/crew/threads/p2/bots") {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                thread_id: "p2",
+                state: "dispatched",
+                bots: [
+                  {
+                    thread_id: "p2",
+                    bot_id: "bot-build",
+                    bot_name: "Builder",
+                    role: "builder",
+                    face_shape: "pill",
+                    face_color: "#2563eb",
+                    state: "executing",
+                    status_label: "Building",
+                    active_task_id: null,
+                    queue_depth: 0,
+                  },
+                ],
+              }),
+              { status: 200, headers: { "content-type": "application/json" } },
+            ),
+          );
+        }
+        if (input.startsWith("/api/crew/flow/crews")) {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                crews: [{ id: "p1", label: "Crew Builder", tasks: 1, finished: 0, updated_at: iso(0) }],
+                next_offset: null,
+              }),
+              { status: 200, headers: { "content-type": "application/json" } },
+            ),
+          );
+        }
+        return baseFetch(input, init);
+      }),
+    );
+
+    useConnection.setState({ crewPreview: true });
+    load([
+      thread("p1", "Thread One"),
+      thread("sub1", "Research auth", {}, { relation: "subagent", parent_thread_id: "p1" }),
+      thread("sub2", "Crew @research", {}, { relation: "subagent", parent_thread_id: "p1" }),
+      thread("sub3", "Crew @build", {}, { relation: "subagent", parent_thread_id: "p1" }),
+      thread("p2", "Thread Two"),
+    ]);
+
+    render(<Sidebar route={{ name: "home" }} />);
+
+    const p2Group = await screen.findByRole("group", { name: "Delegated bots for Thread Two" });
+    await waitFor(() => {
+      expect(within(p2Group).getByRole("link", { name: /Builder/ })).toBeVisible();
+    });
+    const p1Group = screen.getByRole("group", { name: "Delegated bots for Thread One" });
+    expect(within(p1Group).getByRole("link", { name: /Research auth/ })).toBeVisible();
+    expect(within(p1Group).getByRole("link", { name: /Crew @research/ })).toBeVisible();
+    expect(within(p1Group).getByRole("link", { name: /Crew @build/ })).toBeVisible();
   });
 
   it("stops probing /api/crew/threads/*/bots on 404 after 1 request and falls back to subagent/Flow bots", async () => {
