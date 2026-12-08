@@ -560,6 +560,7 @@ export function ThreadView({ id }: { id: string }) {
         <BotSessionDrawer
           key={selectedBot.bot_id}
           bot={selectedBot}
+          threadId={thread.id}
           projectId={thread.project_id}
           worktree={thread.worktree?.branch ?? null}
           overlay={panelPresent}
