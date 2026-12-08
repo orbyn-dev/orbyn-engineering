@@ -8,10 +8,10 @@ comment is historical and must not be used to claim a batch.
 
 ## Current pickup check
 
-Checked 7 December 2026 UTC against `origin/main`
-[`410aac19b`](https://github.com/orbyn-dev/orbyn-engineering/commit/410aac19b)
-(earlier snapshots: 21 Nov `c4f264c40` with the parity truth pass that unticked I14, J19 and K52; 22 Nov `164d068b` with K52, B41, B42 and R6 re-ticked).
-After the re-pin to T3 `9168ca73d` and subsequent Wave 1/2 work, `python3 scripts/count-parity.py` reports 748 rows; 473 source checkboxes ticked; 563 included (421 declared checked, 95 partial, 41 open, 6 not doable); 185 excluded; 0 unresolved. These are checklist declarations, not fresh runtime qualification.
+Checked 8 December 2026 UTC against `origin/main`
+[`5c2d6eaf3`](https://github.com/orbyn-dev/orbyn-engineering/commit/5c2d6eaf3)
+(earlier snapshots: 21 Nov `c4f264c40` with the parity truth pass that unticked I14, J19 and K52; 22 Nov `164d068b` with K52, B41, B42 and R6 re-ticked; 7 Dec `410aac19b` after the re-pin to T3 `9168ca73d` and Wave 1/2 work).
+After the re-pin to T3 `9168ca73d` and subsequent Wave 1–4 and Crew Redesign updates (`#3052`–`#3074` on `5c2d6eaf3`), `python3 scripts/count-parity.py` reports 748 rows; 473 source checkboxes ticked; 563 included (421 declared checked, 97 partial, 39 open, 6 not doable); 185 excluded; 0 unresolved. These are checklist declarations, not fresh runtime qualification.
 
 The four successor issues named in the historical pickup paragraph now stand as follows:
 
@@ -52,7 +52,7 @@ claims below remain the 7 November snapshot, not the current pickup queue.
 
 [Parity rows](parity.md) retain the exact `remaining:`, scope and refusal notes.
 `python3 scripts/count-parity.py` reports 748 rows, 473 source checkboxes ticked,
-and 563 included rows: 421 declared checked, 95 partial, 41 open and 6 not doable.
+and 563 included rows: 421 declared checked, 97 partial, 39 open and 6 not doable.
 There are 185 excluded and zero unresolved-scope rows. Issue closure changes none
 of those declarations and supplies no new runtime evidence.
 
