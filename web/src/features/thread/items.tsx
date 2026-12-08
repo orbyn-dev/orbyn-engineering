@@ -35,6 +35,7 @@ import {
   type WorkingRow,
   type WorkItem,
 } from "../../product/timeline/timeline";
+import { CompactionDivider, compactionActivityProps } from "./CompactionDivider";
 import { useThreadLogs } from "../../product/state/threadLogs";
 import { turnOutcomeText, workSegments } from "./toolCalls";
 import { PlanRow } from "./trail/PlanRow";
@@ -172,6 +173,10 @@ function DiffSummary({ item }: { item: DiffSummaryItem }) {
 }
 
 function Activity({ item }: { item: ActivityItem }) {
+  if (item.activityType === "context-compaction") {
+    const { text, state } = compactionActivityProps(item.content);
+    return <CompactionDivider text={text} minimapKey={item.key} state={state} />;
+  }
   return (
     <Collapsible
       className="trace"
@@ -234,6 +239,12 @@ function Notice({ item }: { item: NoticeItem }) {
         <span aria-hidden />
       </div>
     );
+  }
+  if (item.code === "context.compacted" || item.code === "context.compaction_stopped") {
+    return <CompactionDivider text={item.text} minimapKey={item.key} tone="neutral" />;
+  }
+  if (item.code === "context.compaction_failed") {
+    return <CompactionDivider text={item.text} minimapKey={item.key} tone="error" />;
   }
   if (item.tone === "neutral") {
     return <p className="notice">{item.text}</p>;

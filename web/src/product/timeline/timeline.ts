@@ -1,4 +1,5 @@
 import type { ReasoningItem, RunSpan, ThreadItem, ToolItem } from "./types";
+import { isCompactionNoticeCode } from "./compaction";
 import { summarizeWork } from "./toolTrace";
 import { workDuration } from "../../lib/format";
 
@@ -87,7 +88,9 @@ const staysVisible = (item: ThreadItem): boolean => {
     case "approval":
       return item.approval.state === "pending";
     case "notice":
-      return item.tone === "error" || item.code === "run_stopped";
+      return item.tone === "error" || item.code === "run_stopped" || isCompactionNoticeCode(item.code);
+    case "activity":
+      return item.activityType === "context-compaction";
     case "diff":
       return true;
     case "stopped":

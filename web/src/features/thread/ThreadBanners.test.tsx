@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { ApiFailure, api } from "../../api/client";
@@ -209,12 +209,15 @@ describe("ContextFullBanner (frame banners)", () => {
     expect(container).toBeEmptyDOMElement();
   });
 
-  it("says how full the context is and offers Compact now (frame banners)", async () => {
+  it("says how full the context is and offers Compact now with a single icon (frame banners)", async () => {
     setUsage({ total_tokens: 9200, context_window: 10000 });
     render(<ContextFullBanner thread={idle} />);
     const banner = await screen.findByRole("status");
     expect(banner).toHaveTextContent("Context 92% full.");
-    expect(within(banner).getByRole("button", { name: "Compact now" })).toBeVisible();
+    const button = within(banner).getByRole("button", { name: "Compact now" });
+    expect(button).toBeVisible();
+    expect(button.querySelector("svg")).toBeNull();
+    expect(banner.querySelectorAll("svg")).toHaveLength(1);
   });
 
   it("runs the existing /compact command and refreshes the thread on press (frame banners)", async () => {
@@ -228,7 +231,7 @@ describe("ContextFullBanner (frame banners)", () => {
     await waitFor(() => expect(refresh).toHaveBeenCalledWith("t"));
   });
 
-  it("sends one /compact for a double click, shows the button busy, then takes the next press after it settles (frame banners)", async () => {
+  it("sends one /compact for a double click, enters Compacting conversation… without a clickable button, then restores when idle (frame banners)", async () => {
     setUsage({ total_tokens: 9500, context_window: 10000 });
     let settle: (value: Run) => void = () => undefined;
     const run = vi.spyOn(api, "startRun").mockImplementation(() => new Promise<Run>((resolve) => { settle = resolve; }));
@@ -238,21 +241,57 @@ describe("ContextFullBanner (frame banners)", () => {
     const button = await screen.findByRole("button", { name: "Compact now" });
     await user.dblClick(button);
     expect(run).toHaveBeenCalledExactlyOnceWith("t", "/compact");
-    expect(button).toBeDisabled();
-    expect(button).toHaveAttribute("aria-busy", "true");
+    expect(screen.getByRole("status")).toHaveTextContent("Compacting conversation…");
+    expect(screen.queryByRole("button", { name: "Compact now" })).toBeNull();
     settle({} as Run);
-    await waitFor(() => expect(button).toBeEnabled());
-    await user.click(button);
+    const restored = await screen.findByRole("button", { name: "Compact now" });
+    await user.click(restored);
     expect(run).toHaveBeenCalledTimes(2);
   });
 
-  it("says why when a compact is refused (frame banners)", async () => {
+  it("stays in progress while a compaction run is active and clears once usage resets", async () => {
+    const compactedLog = applyEvents("t", emptyLog, [
+      wire(1, { type: "CUSTOM", name: "usage", value: { total_tokens: 9500, context_window: 10000 } }),
+    ]);
+    useThreadLogs.setState({
+      logs: { t: compactedLog },
+      prompts: { t: [{ runId: "r-cmp", text: "/compact" }] },
+    });
+    const compactingThread: Thread = { ...idle, active_run: { id: "r-cmp", thread_id: "t", state: "running" } as never };
+    const view = render(<ContextFullBanner thread={compactingThread} />);
+    const banner = await screen.findByRole("status");
+    expect(banner).toHaveTextContent("Compacting conversation…");
+    expect(within(banner).queryByRole("button")).toBeNull();
+
+    const afterLog = applyEvents("t", compactedLog, [
+      wire(2, { type: "CUSTOM", name: "context.compacted", value: null }),
+    ]);
+    act(() => {
+      useThreadLogs.setState({ logs: { t: afterLog } });
+    });
+    view.rerender(<ContextFullBanner thread={idle} />);
+    expect(view.container).toBeEmptyDOMElement();
+  });
+
+  it("shows inline error with Try again and Dismiss when compact fails (frame banners)", async () => {
     setUsage({ total_tokens: 9500, context_window: 10000 });
-    vi.spyOn(api, "startRun").mockRejectedValueOnce(new ApiFailure("busy", "Stop the run first.", 409));
+    const start = vi.spyOn(api, "startRun")
+      .mockRejectedValueOnce(new ApiFailure("busy", "Stop the run first.", 409))
+      .mockResolvedValueOnce({} as Run);
+    vi.spyOn(useWorkspace.getState(), "refreshThread").mockResolvedValue(undefined as never);
     const user = userEvent.setup();
-    render(<ContextFullBanner thread={idle} />);
+    const view = render(<ContextFullBanner thread={idle} />);
     await user.click(await screen.findByRole("button", { name: "Compact now" }));
-    expect(await screen.findByText("Couldn't compact. Stop the run first.")).toBeVisible();
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Couldn't compact. Stop the run first.");
+    await user.click(within(alert).getByRole("button", { name: "Try again" }));
+    expect(start).toHaveBeenCalledTimes(2);
+
+    start.mockRejectedValueOnce(new ApiFailure("busy", "Still busy.", 409));
+    await user.click(await screen.findByRole("button", { name: "Compact now" }));
+    const secondAlert = await screen.findByRole("alert");
+    await user.click(within(secondAlert).getByRole("button", { name: "Dismiss" }));
+    expect(view.container).toBeEmptyDOMElement();
   });
 
   it("stays hidden without the compact command or during an active run (frame banners)", async () => {
@@ -274,5 +313,26 @@ describe("ContextFullBanner (frame banners)", () => {
     expect(isContextNearlyFull({ total_tokens: 8900, context_window: 10000 }, false)).toBe(false);
     expect(isContextNearlyFull({ total_tokens: 9000, context_window: 10000 }, true)).toBe(false);
     expect(isContextNearlyFull({ total_tokens: 9000, context_window: 10000 }, false)).toBe(true);
+  });
+
+  it("ignores stale compact rejections after switching threads", async () => {
+    let rejectRun: (reason?: unknown) => void = () => undefined;
+    vi.spyOn(api, "startRun").mockImplementation(() => new Promise<Run>((_, reject) => { rejectRun = reject; }));
+    const t2: Thread = { ...idle, id: "t2" };
+    useWorkspace.setState({ threads: { t: idle, t2 } });
+    useThreadLogs.setState({
+      logs: {
+        t: { ...emptyLog, usage: { total_tokens: 9500, context_window: 10000 } },
+        t2: { ...emptyLog, usage: { total_tokens: 9500, context_window: 10000 } },
+      },
+    });
+    const user = userEvent.setup();
+    const view = render(<ContextFullBanner thread={idle} />);
+    await user.click(await screen.findByRole("button", { name: "Compact now" }));
+    view.rerender(<ContextFullBanner thread={t2} />);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Compact now" })).toBeEnabled());
+    await act(async () => rejectRun(new ApiFailure("busy", "Stale error.", 409)));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByRole("status")).toHaveTextContent("Context 95% full.");
   });
 });

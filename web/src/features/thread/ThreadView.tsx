@@ -493,8 +493,7 @@ export function ThreadView({ id }: { id: string }) {
           {thread.worktree ? <WorktreeSetupCard thread={thread} /> : null}
           <ThreadErrorBanner thread={thread} />
           <LimitBanner thread={thread} />
-          {isContextNearlyFull(usage, thread.active_run !== null) ? <ContextFullBanner thread={thread} /> : null}
-          <CompactingStep thread={thread} />
+          {isContextNearlyFull(usage, false) ? <ContextFullBanner thread={thread} /> : <CompactingStep thread={thread} />}
           <TaskGateBar key={id} threadId={id} />
           <ServiceDownBanner />
           <div className="composer-lane">

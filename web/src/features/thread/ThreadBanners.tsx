@@ -1,7 +1,7 @@
 import "./ThreadBanners.css";
 import { useNow } from "../../lib/useNow";
-import { CircleAlert, Clock, Gauge, Minimize2, RotateCcw, X } from "lucide-react";
-import { useRef, useState } from "react";
+import { CircleAlert, Clock, Gauge, Loader2, Minimize2, RotateCcw, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import type { Thread, UpdateThread } from "../../api/types";
 import { waitLeft } from "../../lib/format";
@@ -12,6 +12,7 @@ import { useUi } from "../../product/state/ui";
 import { useWorkspace } from "../../product/state/workspace";
 import { Button, IconButton } from "../../ui/controls";
 import { usageShare } from "./composer/ComposerExtras";
+import { useCompacting } from "./useCompacting";
 import { failureWantsResend } from "./runFailures";
 import { isClaudeEngine } from "../../product/engines/claudePath";
 
@@ -113,33 +114,104 @@ export function isContextNearlyFull(usage: Parameters<typeof usageShare>[0], act
  */
 export function ContextFullBanner({ thread }: { thread: Thread }) {
   const usage = useThreadLogs((state) => state.logs[thread.id]?.usage);
-  const commands = useAsync(`context-full-commands:${thread.id}`, (signal) => api.commands(thread.id, signal), { refreshOn: topics("models", `models:${thread.engine}`) });
+  const compacting = useCompacting(thread);
+  const commands = useAsync(`context-full-commands:${thread.id}`, (signal) => api.commands(thread.id, signal), {
+    refreshOn: topics("models", `models:${thread.engine}`),
+  });
   const [error, setError] = useState<string | null>(null);
+  const [dismissed, setDismissed] = useState(false);
   // One compact at a time: a second press before active_run catches up sends nothing, so a rejected resend can't overwrite the banner while the first run is in flight.
+  const activeThreadId = useRef(thread.id);
+  activeThreadId.current = thread.id;
   const pending = useRef(false);
   const [busy, setBusy] = useState(false);
   const share = usageShare(usage);
-  if (!share || thread.active_run) return null;
-  const percent = Math.min((share.used / share.window) * 100, 100);
-  if (percent < CONTEXT_FULL_PERCENT) return null;
+  const percent = share ? Math.min((share.used / share.window) * 100, 100) : 0;
+  const nearlyFull = share !== null && percent >= CONTEXT_FULL_PERCENT;
+  const inProgress = busy || compacting;
+
+  useEffect(() => {
+    activeThreadId.current = thread.id;
+    pending.current = false;
+    setBusy(false);
+    setError(null);
+    setDismissed(false);
+  }, [thread.id]);
+
+  useEffect(() => {
+    if (!nearlyFull && !inProgress) {
+      setError(null);
+      setDismissed(false);
+    } else if (thread.active_run !== null && !inProgress) {
+      setError(null);
+    }
+  }, [nearlyFull, inProgress, thread.active_run]);
+
+  if (dismissed) return null;
+  if (!inProgress && !error && (!nearlyFull || thread.active_run !== null)) return null;
+  if (thread.active_run !== null && !inProgress) return null;
   if (!commands.data?.some((command) => command.name === "compact")) return null;
+
   const compact = () => {
     if (pending.current) return;
+    const targetThreadId = thread.id;
     pending.current = true;
     setBusy(true);
     setError(null);
-    api.startRun(thread.id, "/compact").then(
-      () => void useWorkspace.getState().refreshThread(thread.id),
-      (failure: unknown) => setError(`Couldn't compact. ${toFailure(failure).message}`),
-    ).finally(() => { pending.current = false; setBusy(false); });
+    api.startRun(targetThreadId, "/compact").then(
+      (run) => {
+        if (run?.id) useThreadLogs.getState().addPrompt(targetThreadId, { runId: run.id, text: "/compact" });
+        void useWorkspace.getState().refreshThread(targetThreadId);
+      },
+      (failure: unknown) => {
+        if (activeThreadId.current === targetThreadId) {
+          setError(`Couldn't compact. ${toFailure(failure).message}`);
+        }
+      },
+    ).finally(() => {
+      if (activeThreadId.current === targetThreadId) {
+        pending.current = false;
+        setBusy(false);
+      }
+    });
   };
+
+  const label = inProgress
+    ? "Compacting conversation…"
+    : error ?? `Context ${Math.round(percent)}% full.`;
+
   return (
-    <div className="thread-error thread-context-full" role="status">
-      <Minimize2 size={14} aria-hidden />
-      <span>{error ?? `Context ${Math.round(percent)}% full.`}</span>
-      <Button small tone="quiet" busy={busy} icon={<Minimize2 size={12} aria-hidden />} onClick={compact}>
-        Compact now
-      </Button>
+    <div
+      className="thread-error thread-context-full"
+      role={error && !inProgress ? "alert" : "status"}
+      data-error={error && !inProgress ? "" : undefined}
+    >
+      {inProgress ? (
+        <Loader2 size={14} className="spin" aria-hidden />
+      ) : error ? (
+        <CircleAlert size={14} aria-hidden />
+      ) : (
+        <Minimize2 size={14} aria-hidden />
+      )}
+      <span className="thread-context-full-text">{label}</span>
+      {!inProgress ? (
+        <div className="thread-context-full-actions">
+          <Button small tone="quiet" onClick={compact}>
+            {error ? "Try again" : "Compact now"}
+          </Button>
+          {error ? (
+            <IconButton
+              label="Dismiss"
+              onClick={() => {
+                setDismissed(true);
+                setError(null);
+              }}
+            >
+              <X size={14} aria-hidden />
+            </IconButton>
+          ) : null}
+        </div>
+      ) : null}
     </div>
   );
 }

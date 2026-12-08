@@ -176,3 +176,116 @@ it("thread-background-stopped-many, thread-background-stopped-many-narrow: lists
   ]);
   expect(screen.getAllByText("Stopped when the run ended")).toHaveLength(1);
 });
+
+it("detects compaction via local prompts, /compact with instructions, running activities, and settles on context.compacted", () => {
+  const seen: boolean[] = [];
+  function Probe({ value }: { value: Thread }) {
+    seen.push(useCompacting(value));
+    return null;
+  }
+
+  // Local prompt before log echoes user message
+  useThreadLogs.setState({ logs: { t: { ...emptyLog, items: [{ ...user("earlier"), runId: "r0" }] } }, prompts: { t: [{ runId: "r1", text: "/compact" }] } });
+  const first = render(<Probe value={{ ...thread, active_run: running }} />);
+  first.unmount();
+
+  // Cross-run isolation: an older /compact run must not mark a newer active run as compacting
+  useThreadLogs.setState({ logs: { t: { ...emptyLog, items: [{ ...user("/compact"), runId: "r0" }] } }, prompts: {} });
+  const crossRun = render(<Probe value={{ ...thread, active_run: running }} />);
+  crossRun.unmount();
+
+  // /compact with instructions
+  useThreadLogs.setState({ logs: { t: { ...emptyLog, items: [user("/compact focus on auth")] } }, prompts: {} });
+  const second = render(<Probe value={{ ...thread, active_run: running }} />);
+  second.unmount();
+
+  // Settles once context.compacted arrives after the prompt
+  const compactedNotice: ThreadItem = {
+    kind: "notice",
+    key: "n-compact",
+    seq: 2,
+    runId: "r1",
+    ts: "",
+    tone: "neutral",
+    text: "Conversation compacted",
+    code: "context.compacted",
+  };
+  useThreadLogs.setState({ logs: { t: { ...emptyLog, items: [user("/compact"), compactedNotice] } }, prompts: {} });
+  const third = render(<Probe value={{ ...thread, active_run: running }} />);
+  third.unmount();
+
+  // Active context-compaction activity even without active_run
+  const runningActivity: ThreadItem = {
+    kind: "activity",
+    key: "act-cmp",
+    seq: 3,
+    runId: "r1",
+    ts: "",
+    activityType: "context-compaction",
+    content: { status: "running" },
+  };
+  useThreadLogs.setState({ logs: { t: { ...emptyLog, items: [runningActivity] } }, prompts: {} });
+  const fourth = render(<Probe value={thread} />);
+  fourth.unmount();
+
+  expect(seen).toEqual([true, false, true, false, true]);
+});
+
+it("renders context.compacted notices and context-compaction activities as horizontal dividers", () => {
+  const compacted: ThreadItem = {
+    kind: "notice",
+    key: "n-c",
+    seq: 1,
+    runId: "r1",
+    ts: "",
+    tone: "neutral",
+    text: "Conversation compacted · 180,000 → 40,000 tokens",
+    code: "context.compacted",
+  };
+  const view1 = render(<TimelineRow entry={compacted} live={false} tools={[]} />);
+  expect(screen.getByRole("separator", { name: "Conversation compacted · 180,000 → 40,000 tokens" })).toBeVisible();
+  view1.unmount();
+
+  const runningAct: ThreadItem = {
+    kind: "activity",
+    key: "a-run",
+    seq: 2,
+    runId: "r1",
+    ts: "",
+    activityType: "context-compaction",
+    content: { status: "running" },
+  };
+  const view2 = render(<TimelineRow entry={runningAct} live={true} tools={[]} />);
+  const runningSep = screen.getByRole("separator", { name: "Compacting conversation…" });
+  expect(runningSep).toBeVisible();
+  expect(runningSep.querySelector(".spin")).not.toBeNull();
+  view2.unmount();
+
+  for (const status of ["stopped", "cancelled", "canceled"]) {
+    const stoppedAct: ThreadItem = {
+      kind: "activity",
+      key: `a-${status}`,
+      seq: 3,
+      runId: "r1",
+      ts: "",
+      activityType: "context-compaction",
+      content: { status },
+    };
+    const stoppedView = render(<TimelineRow entry={stoppedAct} live={false} tools={[]} />);
+    expect(screen.getByRole("separator", { name: "Compaction stopped" })).toBeVisible();
+    stoppedView.unmount();
+  }
+
+  const failedAct: ThreadItem = {
+    kind: "activity",
+    key: "a-fail",
+    seq: 4,
+    runId: "r1",
+    ts: "",
+    activityType: "context-compaction",
+    content: { status: "failed", error: "Context limit" },
+  };
+  render(<TimelineRow entry={failedAct} live={false} tools={[]} />);
+  const sep = screen.getByRole("separator", { name: "Compaction failed · Context limit" });
+  expect(sep).toHaveAttribute("data-state", "error");
+});

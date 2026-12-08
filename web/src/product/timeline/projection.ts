@@ -1,3 +1,4 @@
+import { compactedUsage, compactingActivity, compactionSettledNotice, isRunningCompactionActivity } from "./compaction";
 import { readMcpAppMarker } from "./mcpAppBridge";
 import { readPiNotify } from "./piNotify";
 import type { DiffSummaryItem, PlanStep, RunSpan, SentAttachment, SubagentActivity, ThreadItem, ThreadLog, TimelineEntry, WorkflowState } from "./types";
@@ -37,20 +38,8 @@ function isWireSource(value: JsonValue | undefined): boolean {
     && typeof source.window_title === "string";
 }
 
-const ACTION_KINDS: readonly string[] = [
-  "command",
-  "file_change",
-  "tool",
-  "computer",
-  "browser",
-  "network",
-] satisfies ActionKind[];
-const APPROVAL_STATES: readonly string[] = [
-  "pending",
-  "allowed",
-  "denied",
-  "expired",
-] satisfies ApprovalState[];
+const ACTION_KINDS: readonly string[] = ["command", "file_change", "tool", "computer", "browser", "network"] satisfies ActionKind[];
+const APPROVAL_STATES: readonly string[] = ["pending", "allowed", "denied", "expired"] satisfies ApprovalState[];
 
 /** Reads an approval from an activity snapshot; null when it isn't one. */
 export function approvalFromContent(
@@ -160,7 +149,6 @@ const LIFECYCLE_NOTES: Record<string, LifecycleNote> = {
   "engine.session_restarted": "Agent session restarted.",
   "engine.session_lost": "The engine lost this conversation, so it continues in a new session.",
   "engine.switched": "Continued on another engine.",
-  "context.compacted": "Context compacted.",
   "thread.rewound": (value, engineName) => {
     const engine = engineLabel(engineName);
     // Only a native rollback may say the engine went back: every other rewind hands over text.
@@ -468,6 +456,18 @@ function applyEvent(fold: Fold, wire: WireThreadEvent, engineName: string | null
           const next = { id, tool: text("tool"), status: text("status"), agentPath: text("agentPath") };
           fold.subagents = [...fold.subagents.filter((agent) => agent.id !== id), next];
         }
+      } else if (event.name === "context.compacting") {
+        const { key, content } = compactingActivity(event.value, wire.run_id);
+        put(fold, { ...base, key, kind: "activity", activityType: "context-compaction", content });
+      } else if (event.name === "context.compacted" || event.name === "context.compaction_failed") {
+        if (fold.items.some(isRunningCompactionActivity)) {
+          fold.items = fold.items.filter((item) => !isRunningCompactionActivity(item));
+          fold.index = new Map(fold.items.map((item, at) => [item.key, at]));
+        }
+        const notice = compactionSettledNotice(event.name, event.value);
+        put(fold, { ...base, key: `notice:${wire.seq}`, kind: "notice", ...notice });
+        if (event.name === "context.compacted") fold.usage = compactedUsage(event.value, fold.usage);
+        log(notice.text, null, notice.tone === "error" ? "error" : "neutral");
       } else if (event.name === "usage") {
         fold.usage = event.value;
       } else if (event.name === "background.stopped") {

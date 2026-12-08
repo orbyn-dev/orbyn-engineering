@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { AgUiEvent, JsonValue, WireThreadEvent } from "../../api/types";
 import { applyEvents, emptyLog } from "./projection";
+import { isCompactingThread } from "./compaction";
 import { arrangeTimeline } from "./timeline";
 
 const ev = (seq: number, event: AgUiEvent): WireThreadEvent => ({
@@ -445,5 +446,213 @@ describe("pi.notify", () => {
     ]);
     expect(log.items).toHaveLength(0);
     expect(log.timeline).toHaveLength(0);
+  });
+});
+
+describe("context.compacted", () => {
+  it("preserves code context.compacted, formats token deltas, and resets stale usage", () => {
+    const log = applyEvents("t", emptyLog, [
+      ev(1, { type: "CUSTOM", name: "usage", value: { total_tokens: 185_000, context_window: 200_000 } }),
+      ev(2, { type: "CUSTOM", name: "context.compacted", value: null }),
+    ]);
+    expect(log.items).toEqual([
+      {
+        key: "notice:2",
+        seq: 2,
+        ts: "2026-10-31T10:00:00Z",
+        runId: "r",
+        kind: "notice",
+        tone: "neutral",
+        text: "Conversation compacted",
+        code: "context.compacted",
+      },
+    ]);
+    expect(log.usage).toBeNull();
+
+    const withCounts = applyEvents("t", emptyLog, [
+      ev(1, { type: "CUSTOM", name: "usage", value: { total_tokens: 185_000, context_window: 200_000 } }),
+      ev(2, { type: "CUSTOM", name: "context.compacted", value: { before_tokens: 180_000, after_tokens: 40_000 } }),
+    ]);
+    expect(withCounts.items[0]).toMatchObject({
+      kind: "notice",
+      code: "context.compacted",
+      text: "Conversation compacted · 180,000 → 40,000 tokens",
+    });
+    expect(withCounts.usage).toEqual({ total_tokens: 40_000, context_window: 200_000 });
+
+    const camelCounts = applyEvents("t", emptyLog, [
+      ev(1, { type: "CUSTOM", name: "usage", value: { total_tokens: 150_000, context_window: 200_000 } }),
+      ev(2, { type: "CUSTOM", name: "context.compacted", value: { beforeTokenCount: 150_000, afterTokenCount: 25_000 } }),
+    ]);
+    expect(camelCounts.items[0]).toMatchObject({
+      kind: "notice",
+      code: "context.compacted",
+      text: "Conversation compacted · 150,000 → 25,000 tokens",
+    });
+    expect(camelCounts.usage).toEqual({ total_tokens: 25_000, context_window: 200_000 });
+  });
+
+  it("keeps context.compacted notices and context-compaction activities visible outside collapsed folds", () => {
+    const log = applyEvents("t", emptyLog, [
+      ev(1, { type: "RUN_STARTED", threadId: "t", runId: "r" }),
+      ev(2, { type: "TEXT_MESSAGE_START", messageId: "u1", role: "user" }),
+      ev(3, { type: "TEXT_MESSAGE_CONTENT", messageId: "u1", delta: "Continue" }),
+      ev(4, { type: "TEXT_MESSAGE_END", messageId: "u1" }),
+      ev(5, { type: "TOOL_CALL_START", toolCallId: "c1", toolCallName: "Read" }),
+      ev(6, { type: "TOOL_CALL_END", toolCallId: "c1" }),
+      ev(7, { type: "CUSTOM", name: "context.compacted", value: null }),
+      ev(8, {
+        type: "ACTIVITY_SNAPSHOT",
+        messageId: "cmp1",
+        activityType: "context-compaction",
+        content: { status: "completed", before_tokens: 120_000, after_tokens: 30_000 },
+        replace: true,
+      }),
+      ev(9, { type: "TEXT_MESSAGE_START", messageId: "a1", role: "assistant" }),
+      ev(10, { type: "TEXT_MESSAGE_CONTENT", messageId: "a1", delta: "Done" }),
+      ev(11, { type: "TEXT_MESSAGE_END", messageId: "a1" }),
+      ev(12, { type: "RUN_FINISHED", threadId: "t", runId: "r", outcome: { type: "success" } }),
+    ]);
+    const entries = arrangeTimeline(log.items, log.runs, null);
+    expect(entries.map((entry) => entry.kind)).toEqual(["message", "fold", "notice", "activity", "message"]);
+    const fold = entries[1];
+    expect(fold?.kind === "fold" ? fold.entries.some((entry) => entry.kind === "notice" || entry.kind === "activity") : true).toBe(false);
+  });
+
+  it("projects context.compacting -> context.compacted with beforeTokens/afterTokens, resets usage, and removes the running placeholder", () => {
+    const initial = applyEvents("t", emptyLog, [
+      ev(1, { type: "CUSTOM", name: "usage", value: { total_tokens: 184_000, context_window: 200_000 } }),
+      ev(2, { type: "CUSTOM", name: "context.compacting", value: { trigger: "auto", compactionId: "cmp-1" } }),
+    ]);
+
+    expect(initial.items).toEqual([
+      {
+        key: "compacting:r:cmp-1",
+        seq: 2,
+        ts: "2026-10-31T10:00:00Z",
+        runId: "r",
+        kind: "activity",
+        activityType: "context-compaction",
+        content: { status: "running", trigger: "auto", compactionId: "cmp-1" },
+      },
+    ]);
+    expect(isCompactingThread(null, initial.items, undefined)).toBe(true);
+
+    const settled = applyEvents("t", initial, [
+      ev(3, {
+        type: "CUSTOM",
+        name: "context.compacted",
+        value: { trigger: "auto", beforeTokens: 184_000, afterTokens: 19_000 },
+      }),
+    ]);
+
+    expect(settled.items).toEqual([
+      {
+        key: "notice:3",
+        seq: 3,
+        ts: "2026-10-31T10:00:00Z",
+        runId: "r",
+        kind: "notice",
+        tone: "neutral",
+        text: "Conversation compacted · 184,000 → 19,000 tokens",
+        code: "context.compacted",
+      },
+    ]);
+    expect(settled.usage).toEqual({ total_tokens: 19_000, context_window: 200_000 });
+    expect(isCompactingThread(null, settled.items, undefined)).toBe(false);
+
+    const clearedUsage = applyEvents("t", initial, [
+      ev(3, {
+        type: "CUSTOM",
+        name: "context.compacted",
+        value: { trigger: "manual", beforeTokens: null, afterTokens: null, summary: null },
+      }),
+    ]);
+    expect(clearedUsage.items).toHaveLength(1);
+    expect(clearedUsage.items[0]).toMatchObject({ kind: "notice", code: "context.compacted", text: "Conversation compacted" });
+    expect(clearedUsage.usage).toBeNull();
+  });
+
+  it("projects context.compacting -> context.compaction_failed, preserves usage, removes the running placeholder, and settles manual/auto compaction", () => {
+    const baseEvents: WireThreadEvent[] = [
+      ev(1, { type: "RUN_STARTED", threadId: "t", runId: "r" }),
+      ev(2, { type: "TEXT_MESSAGE_START", messageId: "u1", role: "user" }),
+      ev(3, { type: "TEXT_MESSAGE_CONTENT", messageId: "u1", delta: "/compact" }),
+      ev(4, { type: "TEXT_MESSAGE_END", messageId: "u1" }),
+      ev(5, { type: "CUSTOM", name: "usage", value: { total_tokens: 184_000, context_window: 200_000 } }),
+      ev(6, { type: "CUSTOM", name: "context.compacting", value: { trigger: "manual" } }),
+    ];
+    const compacting = applyEvents("t", emptyLog, baseEvents);
+    expect(isCompactingThread({ id: "r" }, compacting.items, undefined)).toBe(true);
+    expect(isCompactingThread(null, compacting.items, undefined)).toBe(true);
+
+    const failed = applyEvents("t", compacting, [
+      ev(7, { type: "CUSTOM", name: "context.compaction_failed", value: { trigger: "manual", message: "timed out", cancelled: false } }),
+      ev(8, { type: "RUN_FINISHED", threadId: "t", runId: "r", outcome: { type: "success" } }),
+    ]);
+
+    expect(failed.items.filter((item) => item.kind === "activity")).toHaveLength(0);
+    expect(failed.items.filter((item) => item.kind === "notice")).toEqual([
+      {
+        key: "notice:7",
+        seq: 7,
+        ts: "2026-10-31T10:00:00Z",
+        runId: "r",
+        kind: "notice",
+        tone: "error",
+        text: "Context compaction failed · timed out",
+        code: "context.compaction_failed",
+      },
+    ]);
+    expect(failed.usage).toEqual({ total_tokens: 184_000, context_window: 200_000 });
+    expect(isCompactingThread({ id: "r" }, failed.items, undefined)).toBe(false);
+    expect(arrangeTimeline(failed.items, failed.runs, null).map((entry) => entry.kind)).toEqual(["message", "notice"]);
+
+    const stopped = applyEvents("t", compacting, [
+      ev(7, { type: "CUSTOM", name: "context.compaction_failed", value: { trigger: "manual", message: "", cancelled: true } }),
+      ev(8, { type: "RUN_FINISHED", threadId: "t", runId: "r", outcome: { type: "success" } }),
+    ]);
+
+    expect(stopped.items.filter((item) => item.kind === "activity")).toHaveLength(0);
+    expect(stopped.items.filter((item) => item.kind === "notice")).toEqual([
+      {
+        key: "notice:7",
+        seq: 7,
+        ts: "2026-10-31T10:00:00Z",
+        runId: "r",
+        kind: "notice",
+        tone: "neutral",
+        text: "Compaction stopped",
+        code: "context.compaction_stopped",
+      },
+    ]);
+    expect(stopped.usage).toEqual({ total_tokens: 184_000, context_window: 200_000 });
+    expect(isCompactingThread({ id: "r" }, stopped.items, undefined)).toBe(false);
+    expect(arrangeTimeline(stopped.items, stopped.runs, null).map((entry) => entry.kind)).toEqual(["message", "notice"]);
+
+    const failedNoMsg = applyEvents("t", compacting, [
+      ev(7, { type: "CUSTOM", name: "context.compaction_failed", value: { trigger: "auto" } }),
+    ]);
+    expect(failedNoMsg.items.at(-1)).toMatchObject({
+      kind: "notice",
+      tone: "error",
+      code: "context.compaction_failed",
+      text: "Context compaction failed",
+    });
+    expect(failedNoMsg.usage).toEqual({ total_tokens: 184_000, context_window: 200_000 });
+
+    const foldedTurn = applyEvents("t", emptyLog, [
+      ev(1, { type: "RUN_STARTED", threadId: "t", runId: "r" }),
+      ev(2, { type: "TEXT_MESSAGE_START", messageId: "u1", role: "user" }),
+      ev(3, { type: "TEXT_MESSAGE_CONTENT", messageId: "u1", delta: "Continue" }),
+      ev(4, { type: "TEXT_MESSAGE_END", messageId: "u1" }),
+      ev(5, { type: "TOOL_CALL_START", toolCallId: "c1", toolCallName: "Read" }),
+      ev(6, { type: "TOOL_CALL_END", toolCallId: "c1" }),
+      ev(7, { type: "CUSTOM", name: "context.compaction_failed", value: { trigger: "auto", message: "timed out", cancelled: false } }),
+      ev(8, { type: "CUSTOM", name: "context.compaction_failed", value: { trigger: "auto", message: "", cancelled: true } }),
+      ev(9, { type: "RUN_FINISHED", threadId: "t", runId: "r", outcome: { type: "success" } }),
+    ]);
+    const foldedEntries = arrangeTimeline(foldedTurn.items, foldedTurn.runs, null);
+    expect(foldedEntries.map((entry) => entry.kind)).toEqual(["message", "fold", "notice", "notice"]);
   });
 });

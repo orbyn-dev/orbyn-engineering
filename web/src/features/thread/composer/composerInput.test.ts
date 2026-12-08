@@ -3,6 +3,7 @@ import type { ThreadItem } from "../../../product/timeline/types";
 import {
   continueListLine,
   indentListLine,
+  isBareCompactPrompt,
   localCommand,
   promptHistory,
   recallStep,
@@ -62,6 +63,30 @@ describe("promptHistory", () => {
     const items = [message("first", "user"), message("reply", "assistant")];
     const first = promptHistory(items);
     expect(promptHistory(items)).toBe(first);
+  });
+
+  it("drops bare /compact prompts while keeping /compact with arguments or attachments", () => {
+    const withAttachment: ThreadItem = {
+      ...(message("/compact", "user") as Extract<ThreadItem, { kind: "message" }>),
+      attachments: [{ id: "a1", name: "notes.txt", mime: "text/plain", size: 4 }],
+    };
+    expect(promptHistory([
+      message("first question", "user"),
+      message("/compact", "user"),
+      message("  /COMPACT  ", "user"),
+      message("/compact focus on auth", "user"),
+      withAttachment,
+    ])).toEqual(["first question", "/compact focus on auth", "/compact"]);
+  });
+});
+
+describe("isBareCompactPrompt", () => {
+  it("matches only bare /compact without attachments or extra instructions", () => {
+    expect(isBareCompactPrompt("/compact")).toBe(true);
+    expect(isBareCompactPrompt("  /COMPACT \n", 0)).toBe(true);
+    expect(isBareCompactPrompt("/compact", 1)).toBe(false);
+    expect(isBareCompactPrompt("/compact focus on auth", 0)).toBe(false);
+    expect(isBareCompactPrompt("please /compact", 0)).toBe(false);
   });
 });
 
