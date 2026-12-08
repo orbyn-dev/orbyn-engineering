@@ -9,16 +9,16 @@ const mount = () => render(<SettingGroup><SearchEngineRows /></SettingGroup>);
 const engine = () => screen.getByRole("combobox", { name: "Search engine" });
 
 beforeEach(() => {
-  useUi.getState().setPrefs({ previewSearchEngine: "duckduckgo", previewSearchAddress: "" });
+  useUi.getState().setPrefs({ previewSearchEngine: "google", previewSearchAddress: "" });
 });
 
 it("keeps the six engines and adds Custom after them, with no address row until it is chosen", () => {
   mount();
-  expect([...engine().querySelectorAll("option")].map((option) => option.textContent)).toEqual(["DuckDuckGo", "Google", "Bing", "Brave", "Kagi", "Startpage", "Custom…"]);
+  expect([...engine().querySelectorAll("option")].map((option) => option.textContent)).toEqual(["Google", "DuckDuckGo", "Bing", "Brave", "Kagi", "Startpage", "Custom…"]);
   expect(screen.queryByRole("textbox", { name: "Search address" })).toBeNull();
 });
 
-it("shows an empty address with a placeholder, no error, and says DuckDuckGo is used", async () => {
+it("shows an empty address with a placeholder, no error, and says Google is used", async () => {
   const user = userEvent.setup();
   mount();
   await user.selectOptions(engine(), "custom");
@@ -26,7 +26,7 @@ it("shows an empty address with a placeholder, no error, and says DuckDuckGo is 
   expect(field).toHaveValue("");
   expect(field).toHaveAttribute("placeholder", "https://example.com/search?q=%s");
   expect(screen.queryByRole("alert")).toBeNull();
-  expect(screen.getByText("Not used yet. Searches use DuckDuckGo until an address is added.")).toBeVisible();
+  expect(screen.getByText("Not used yet. Searches use Google until an address is added.")).toBeVisible();
 });
 
 it("saves a valid address as it is typed and previews what the words open", async () => {
@@ -49,7 +49,7 @@ it("says what to add when there is no %s, saves nothing, and names the engine us
   expect(screen.getByRole("alert")).toHaveTextContent("Add %s where the search words go.");
   expect(field).toHaveAttribute("aria-invalid", "true");
   expect(useUi.getState().previewSearchAddress).toBe("");
-  expect(screen.getByText("Not used yet. Searches use DuckDuckGo until this is fixed.")).toBeVisible();
+  expect(screen.getByText("Not used yet. Searches use Google until this is fixed.")).toBeVisible();
 });
 
 it("refuses a bare host with the scheme sentence", async () => {

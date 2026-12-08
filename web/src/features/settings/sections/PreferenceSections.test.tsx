@@ -87,8 +87,8 @@ it("s-x-chat-links: draws the search engine, where links open, links from other 
   vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
   render(<ChatSection />);
   const engine = await screen.findByRole("combobox", { name: "Search engine" });
-  expect(engine).toHaveValue("duckduckgo");
-  expect([...engine.querySelectorAll("option")].map((option) => option.textContent)).toEqual(["DuckDuckGo", "Google", "Bing", "Brave", "Kagi", "Startpage", "Custom…"]);
+  expect(engine).toHaveValue("google");
+  expect([...engine.querySelectorAll("option")].map((option) => option.textContent)).toEqual(["Google", "DuckDuckGo", "Bing", "Brave", "Kagi", "Startpage", "Custom…"]);
   expect(screen.getByText("For the Browser panel’s address bar")).toBeVisible();
   const links = screen.getByRole("radiogroup", { name: "Open links in" });
   expect(within(links).getAllByRole("radio").map((radio) => radio.textContent)).toEqual(["System browser", "Browser panel"]);
