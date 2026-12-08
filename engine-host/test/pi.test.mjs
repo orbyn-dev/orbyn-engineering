@@ -34,16 +34,26 @@ function boot({ spawn, ...familyOptions }) {
     for (const w of [...waiters]) w();
   });
   runHost({ family: piFamily({ spawn, ...familyOptions }), input, output });
+  // A frame can depend on a timer the host unrefs (the settle fallback after agent_end, the cancel grace):
+  // a sidecar must be able to exit when it is idle, so those timers never hold the loop open. A test that
+  // awaits such a frame would let the loop drain and Node would cancel the test ("Promise resolution is
+  // still pending but the event loop has already resolved") instead of reporting a verdict. Hold the loop
+  // open while waiting, and fail with a message when the frame never comes rather than hanging.
   const until = (pred) =>
     new Promise((resolve) => {
-      const check = () => {
-        const found = all.find(pred);
-        if (found === undefined) return false;
+      const keepAlive = setInterval(() => {}, 1_000);
+      function stop() {
+        clearInterval(keepAlive);
         const at = waiters.indexOf(check);
         if (at >= 0) waiters.splice(at, 1);
+      }
+      function check() {
+        const found = all.find(pred);
+        if (found === undefined) return false;
+        stop();
         resolve(found);
         return true;
-      };
+      }
       if (!check()) waiters.push(check);
     });
   const send = (f) => input.write(`${JSON.stringify(f)}\n`);
