@@ -44,6 +44,40 @@ fn purpose(member: &CrewMember) -> Result<String, CrewError> {
     Ok(name)
 }
 
+/// Builds a valid `<repo>-wt/` worktree purpose and branch name (`crew-bot-<slug>`) for a
+/// channel-delegated bot, truncating cleanly to `git::MAX_PURPOSE_CHARS` without a trailing `-`.
+fn bot_worktree_purpose(bot_id: &str) -> std::result::Result<String, String> {
+    const PREFIX: &str = "crew-bot-";
+    let mut slug = String::new();
+    let mut prev_dash = false;
+    for ch in bot_id.chars() {
+        if ch.is_ascii_alphanumeric() {
+            slug.push(ch.to_ascii_lowercase());
+            prev_dash = false;
+        } else if !slug.is_empty() && !prev_dash {
+            slug.push('-');
+            prev_dash = true;
+        }
+    }
+    while slug.ends_with('-') {
+        slug.pop();
+    }
+    if slug.is_empty() {
+        slug.push_str("bot");
+    }
+    let mut purpose = format!("{PREFIX}{slug}");
+    if purpose.len() > git::MAX_PURPOSE_CHARS {
+        purpose.truncate(git::MAX_PURPOSE_CHARS);
+    }
+    while purpose.ends_with('-') {
+        purpose.pop();
+    }
+    if !git::valid_purpose(&purpose) {
+        return Err(format!("invalid bot worktree purpose: {purpose}"));
+    }
+    Ok(purpose)
+}
+
 impl Core {
     /// Whether this start gives its worker a checkout of its own (issue #436): a brief whose lease
     /// writes something, under the flag, and not a correction review, which keeps the checkout it
@@ -54,6 +88,31 @@ impl Core {
         self.config.crew_writer_worktrees
             && correction.is_none()
             && brief.write_paths().next().is_some()
+    }
+
+    /// Creates or reuses a worktree under sibling `<repo>-wt/` for a channel-delegated Crew bot.
+    /// Returns `Ok(None)` when the project folder is not a Git repository (e.g. non-git temp dir).
+    pub(super) async fn crew_bot_worktree(
+        &self,
+        project_id: &str,
+        bot_id: &str,
+    ) -> std::result::Result<Option<Worktree>, String> {
+        let project = self
+            .store
+            .project(project_id)
+            .map_err(|e| e.public_message())?;
+        let repo = PathBuf::from(&project.path);
+        if !repo.join(".git").exists() {
+            return Ok(None);
+        }
+        let Ok(primary) = git::primary_checkout(&repo).await else {
+            return Ok(None);
+        };
+        let purpose = bot_worktree_purpose(bot_id)?;
+        self.ensure_crew_worktree(&project.id, &repo, &primary, &purpose, None)
+            .await
+            .map(|wt| Some(wt.worktree))
+            .map_err(|e| e.message)
     }
 
     /// The worktree a writing worker runs in, or `None` for a brief whose lease writes nothing,
@@ -75,22 +134,35 @@ impl Core {
         let repo = PathBuf::from(&project.path);
         let purpose = purpose(member)?;
         let primary = git::primary_checkout(&repo).await.map_err(internal)?;
-        let target = git::worktree_path(&primary, &purpose).map_err(internal)?;
-        let root = git::worktree_root(&primary).map_err(internal)?;
+        self.ensure_crew_worktree(&project.id, &repo, &primary, &purpose, base)
+            .await
+            .map(Some)
+    }
+
+    async fn ensure_crew_worktree(
+        &self,
+        project_id: &str,
+        repo: &Path,
+        primary: &Path,
+        purpose: &str,
+        base: Option<&str>,
+    ) -> Result<WriterWorktree, CrewError> {
+        let target = git::worktree_path(primary, purpose).map_err(internal)?;
+        let root = git::worktree_root(primary).map_err(internal)?;
         // A folder a person deleted by hand keeps its registration, and git then refuses any add at
         // that path ("missing but already registered worktree"), so every retry would fail the same
         // way. Only this member's stale registration goes; a folder that still exists, and a locked
         // registration, are left as they are.
-        git::clear_missing_worktree(&repo, &target).await;
+        git::clear_missing_worktree(repo, &target).await;
         let options = self
-            .worktree_options_for(&project.id, base, None)
+            .worktree_options_for(project_id, base, None)
             .map_err(internal)?;
         // Git keeps one checkout for each branch, so a checkout that holds the member's branch is the
         // worker's wherever it is: it is reused where it is and keeps what it holds, and a start that
         // fails leaves it alone.
-        let branch = branch_exists(&repo, &purpose).await.map_err(internal)?;
+        let branch = branch_exists(repo, purpose).await.map_err(internal)?;
         let checkout = match branch {
-            true => checkout_of(&repo, &purpose).await.map_err(internal)?,
+            true => checkout_of(repo, purpose).await.map_err(internal)?,
             false => None,
         };
         if let Some(checkout) = &checkout
@@ -98,30 +170,30 @@ impl Core {
         {
             // Git lists its own registration, not what is in the folder: a checkout of another
             // repository placed at the path is not this member's, and the worker would write there.
-            if !points_at_this_repository(&repo, &checkout.path).await {
+            if !points_at_this_repository(repo, &checkout.path).await {
                 return Err(invalid(format!(
                     "The checkout that holds this member's branch is not this repository's: {}; \
                      move or remove it yourself.",
                     checkout.path.display()
                 )));
             }
-            let start = self.member_base(&repo, &purpose, base).await?;
-            return Ok(Some(WriterWorktree {
+            let start = self.member_base(repo, purpose, base).await?;
+            return Ok(WriterWorktree {
                 worktree: Worktree {
                     path: checkout.path.to_string_lossy().into_owned(),
-                    branch: purpose,
+                    branch: purpose.to_owned(),
                     base: start,
                 },
                 created: false,
-            }));
+            });
         }
         // Pause creating any new worktree folder when free space falls below crew_min_free_gb.
-        self.refuse_low_disk_at(&root, Some(&repo)).await?;
+        self.refuse_low_disk_at(&root, Some(repo)).await?;
         // A folder git no longer lists is cleared only when Orbyn's own record says it made one here.
         // Without that record the folder can hold a person's work, so it is kept and the start says
         // what is in the way instead of deleting it.
-        if target.exists() && !listed(&repo, &target).await.map_err(internal)? {
-            if !made_by_orbyn(&root, &purpose) || !points_at_this_repository(&repo, &target).await {
+        if target.exists() && !listed(repo, &target).await.map_err(internal)? {
+            if !made_by_orbyn(&root, purpose) || !points_at_this_repository(repo, &target).await {
                 return Err(invalid(format!(
                     "The folder {} is in the way of the worker's worktree, and Orbyn did not make it \
                      or it is no longer this clone's checkout; move or remove it yourself.",
@@ -136,28 +208,28 @@ impl Core {
         }
         let path = target.to_string_lossy().into_owned();
         if branch {
-            let start = self.member_base(&repo, &purpose, base).await?;
+            let start = self.member_base(repo, purpose, base).await?;
             // The member's branch is no checkout's, because a person removed the folder by hand and
             // git kept the registration it calls prunable: that registration goes, and the branch is
             // taken back here instead of refused.
             if let Some(checkout) = &checkout {
-                git::clear_missing_worktree(&repo, &checkout.path).await;
+                git::clear_missing_worktree(repo, &checkout.path).await;
             }
-            record_made(&root, &purpose, &target)?;
-            if let Err(error) = git::git(&repo, &["worktree", "add", &path, &purpose]).await {
-                forget_made(&root, &purpose);
+            record_made(&root, purpose, &target)?;
+            if let Err(error) = git::git(repo, &["worktree", "add", &path, purpose]).await {
+                forget_made(&root, purpose);
                 return Err(internal(error));
             }
             // A recovered checkout is populated like a new one, so a worker in it sees the same files.
             git::populate_submodules(&target, &options.submodules).await;
-            return Ok(Some(WriterWorktree {
+            return Ok(WriterWorktree {
                 worktree: Worktree {
                     path,
-                    branch: purpose,
+                    branch: purpose.to_owned(),
                     base: start,
                 },
                 created: true,
-            }));
+            });
         }
         // No branch of its own yet, so the folder must be free: one git still lists here is another
         // checkout on another branch, and it is never taken for the worker's.
@@ -169,10 +241,10 @@ impl Core {
         }
         // A worker's branch is the crew's own: `crew-<member>`, never the person's
         // `branch_name_prefix`, and never the mode that reads a person's title.
-        let start = match git::worktree_start(&repo, &options).await {
+        let start = match git::worktree_start(repo, &options).await {
             Some(start) => start,
             None => text(
-                &git::git(&repo, &["rev-parse", "HEAD"])
+                &git::git(repo, &["rev-parse", "HEAD"])
                     .await
                     .map_err(internal)?,
             ),
@@ -184,22 +256,21 @@ impl Core {
                 ))
             })?;
         }
-        record_made(&root, &purpose, &target)?;
-        if let Err(error) =
-            git::git(&repo, &["worktree", "add", "-b", &purpose, &path, &start]).await
+        record_made(&root, purpose, &target)?;
+        if let Err(error) = git::git(repo, &["worktree", "add", "-b", purpose, &path, &start]).await
         {
-            forget_made(&root, &purpose);
+            forget_made(&root, purpose);
             return Err(internal(error));
         }
         git::populate_submodules(&target, &options.submodules).await;
-        Ok(Some(WriterWorktree {
+        Ok(WriterWorktree {
             worktree: Worktree {
                 path,
-                branch: purpose,
+                branch: purpose.to_owned(),
                 base: start,
             },
             created: true,
-        }))
+        })
     }
 
     /// The base a run records for a member's checkout when this start admitted no commit of its own:

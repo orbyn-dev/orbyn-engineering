@@ -12,4 +12,8 @@ run_solo_once: boolean,
 /**
  * Optional hint for small clear edit classification (`<= 2` files, no new test).
  */
-estimated_files?: number | null, requires_new_test: boolean, };
+estimated_files?: number | null, requires_new_test: boolean, 
+/**
+ * Optional explicit target bot id or name for direct drawer replies (steers live or enqueues without `@mention`).
+ */
+target_bot_id?: string | null, };

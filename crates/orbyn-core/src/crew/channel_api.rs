@@ -2,14 +2,17 @@
 //! ThreadChannelService routing, and per-thread delegated bot summaries / SSE subscriptions.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use orbyn_contracts::{
-    CrewBotConfig, CrewGlobalSettings, ProjectCrewProfile, SetupProbeProposal, ThreadBotsResponse,
-    ThreadChannelEvent, ThreadPostDecision, ThreadPostRequest,
+    CrewBotConfig, CrewGlobalSettings, CrewThreadMode, ProjectCrewProfile, ProjectCrewProfileState,
+    SetupProbeProposal, ThreadBotsResponse, ThreadChannelEvent, ThreadChannelState,
+    ThreadPostDecision, ThreadPostRequest, ThreadRouteTarget,
 };
 use tokio::sync::broadcast;
 
 use crate::app::Core;
+use crate::crew::channel_router::is_continue_command;
 use crate::crew::profile::{ProjectCrewStore, ReviewerSetupError, resolve_reviewer_bot};
 use crate::error::{CoreError, Result};
 
@@ -116,7 +119,7 @@ impl Core {
     }
 
     pub async fn crew_post_thread_channel(
-        &self,
+        self: &Arc<Self>,
         thread_id: &str,
         request: &ThreadPostRequest,
     ) -> Result<ThreadPostDecision> {
@@ -124,12 +127,48 @@ impl Core {
         require_non_empty_id("thread_id", thread_id)?;
         require_non_empty_id("project_id", &request.project_id)?;
         self.store.project(&request.project_id)?;
+        self.runs.ensure_crew_bound(self);
         let global = self.project_crew_store().global_settings()?;
         let statuses = self.engines.statuses(false).await?;
         let profile = self
             .project_crew_store()
             .profile_with_staleness(&request.project_id, &statuses)?;
-        self.crew_channels
-            .post(thread_id, request, &profile, &global)
+        let effective_mode = request
+            .mode
+            .or(profile.default_thread_mode)
+            .unwrap_or(global.default_thread_mode);
+        if let Some(target) = request
+            .target_bot_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            && !request.text.trim().is_empty()
+            && !request.run_solo_once
+            && effective_mode == CrewThreadMode::Team
+            && profile.state == ProjectCrewProfileState::Ready
+            && !is_continue_command(&request.text)
+            && profile.roster.iter().any(|b| {
+                b.enabled
+                    && (b.id.eq_ignore_ascii_case(target) || b.name.eq_ignore_ascii_case(target))
+            })
+            && let Some(bot_id) = self.try_steer_channel_bot(thread_id, target, &request.text)?
+        {
+            let current = self.crew_channels.thread_bots(thread_id);
+            return Ok(ThreadPostDecision {
+                thread_id: thread_id.to_owned(),
+                state: current.state,
+                target: ThreadRouteTarget::DirectBot { bot_id },
+                llm_routing_calls: 0,
+                stale_reasons: Vec::new(),
+                delegated_bots: current.bots,
+            });
+        }
+        let decision = self
+            .crew_channels
+            .post(thread_id, request, &profile, &global)?;
+        if decision.state == ThreadChannelState::Dispatched {
+            self.kick_channel_drain(request.project_id.clone());
+        }
+        Ok(decision)
     }
 }

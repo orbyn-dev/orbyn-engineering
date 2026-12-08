@@ -61,6 +61,32 @@ pub struct ThreadPostRequest {
     pub estimated_files: Option<u32>,
     #[serde(default)]
     pub requires_new_test: bool,
+    /// Optional explicit target bot id or name for direct drawer replies (steers live or enqueues without `@mention`).
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub target_bot_id: Option<String>,
+}
+}
+
+wire_enum! {
+/// Category of an active Crew bot tool call shown in the Bot Session drawer.
+#[derive(Default)]
+pub enum BotToolCallKind {
+    Read,
+    Edit,
+    #[default]
+    Run,
+}
+}
+
+wire! {
+/// Summary of a live or recent tool call made by a delegated Crew bot.
+pub struct BotToolCallSummary {
+    pub id: String,
+    pub kind: BotToolCallKind,
+    pub label: String,
+    #[serde(default)]
+    pub running: bool,
 }
 }
 
@@ -79,6 +105,27 @@ pub struct DelegatedBotSummary {
     #[ts(optional = nullable)]
     pub active_task_id: Option<String>,
     pub queue_depth: u32,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub worker_thread_id: Option<String>,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub worktree: Option<String>,
+    #[serde(default)]
+    #[ts(optional, as = "Option<Vec<String>>")]
+    pub owned_paths: Vec<String>,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub context_percent: Option<u8>,
+    #[serde(default)]
+    #[ts(optional, as = "Option<Vec<BotToolCallSummary>>")]
+    pub active_tool_calls: Vec<BotToolCallSummary>,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub last_error: Option<String>,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub last_summary: Option<String>,
 }
 }
 
