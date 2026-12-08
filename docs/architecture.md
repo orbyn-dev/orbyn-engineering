@@ -4446,7 +4446,7 @@ zero or unusable limit defaulting to 100. `?since_minutes=` keeps the `TraceDiag
 ## Typed turn result
 
 A send (`POST /api/threads/{id}/runs`) may carry `result_schema`, a JSON Schema object (draft 2020-12, at most 16 KiB, nesting at
-most 32, local `#/` references only, no `$dynamicRef`; otherwise `400 invalid`, "The result schema is not valid."), or
+most 32, local `#/` references only, no `$dynamicRef`; otherwise `400 invalid_input`, "The result schema is not valid."), or
 `purpose: "terminal_proposal"` where Orbyn supplies the schema; the two are exclusive, and a send without approvals takes neither.
 The core adds one fixed instruction after the person's text asking the engine to end its final message with a fenced `json` block. When
 the run completes it takes the last such block of the final assistant message (or the whole message if it is JSON), checks it against

@@ -1153,7 +1153,7 @@ impl Core {
     /// Creates one issue (docs/issues.md, "Create, comment, react") and answers it as the tracker stored it. One
     /// call creates one issue: a call whose outcome is unknown answers `tracker_unavailable` saying the issue was
     /// possibly created, and nothing here retries. A template id is looked up in the tracker's templates: a missing
-    /// body is filled from the named template and an unknown id is `400 invalid`.
+    /// body is filled from the named template and an unknown id is `400 invalid_input`.
     pub async fn create_issue(&self, input: CreateIssue) -> Result<IssueDetail> {
         self.require_connected(input.tracker).await?;
         self.check_issue_scope(input.tracker, &input.scope).await?;
@@ -1237,7 +1237,7 @@ impl Core {
 
     /// Writes the present fields of one issue (docs/issues.md, "Issue writes and list controls") and answers the
     /// issue as the tracker stored it. A field that is absent is not written; `labels` and `assignees` are the
-    /// whole new set, so an empty list clears them. A body with none of the four present is `400 invalid`, and
+    /// whole new set, so an empty list clears them. A body with none of the four present is `400 invalid_input`, and
     /// every field is checked before the tracker is sent anything.
     pub async fn update_issue(&self, input: IssueUpdateInput) -> Result<IssueDetail> {
         self.require_connected(input.tracker).await?;
@@ -1379,7 +1379,7 @@ impl Core {
 
     /// Binds a project to the connected tracker and scope its issues come from, or unbinds it (docs/issues.md,
     /// "Create, comment, react, templates and project binding"). `Ok(None)` is the unbind. A tracker that is not
-    /// connected and a scope outside the connection are `400 invalid`; nothing about the connection, the project or
+    /// connected and a scope outside the connection are `400 invalid_input`; nothing about the connection, the project or
     /// any issue changes. A bind writes one audit row with ids and names only, never a token; unbinding writes none
     /// and answers the same way when there was nothing bound (it is idempotent).
     pub async fn bind_project_issue_tracker(

@@ -328,7 +328,7 @@ pub struct CreateIssue {
     pub labels: Vec<String>,
     #[serde(default)]
     pub assignees: Vec<String>,
-    /// The id of one of the tracker's templates for this scope; an id the tracker does not report is `400 invalid`.
+    /// The id of one of the tracker's templates for this scope; an id the tracker does not report is `400 invalid_input`.
     #[serde(default)]
     #[ts(optional = nullable)]
     pub template: Option<String>,
@@ -364,7 +364,7 @@ pub struct ReactIssue {
 wire! {
 /// One issue write's new values (docs/issues.md, "Issue writes and list controls"). Every field is optional and
 /// only the present ones are written; `labels` (at most 50 names) and `assignees` (at most 25 candidate `id`s)
-/// are the whole new set, so an empty list clears them. A body with none of the four present is `400 invalid`.
+/// are the whole new set, so an empty list clears them. A body with none of the four present is `400 invalid_input`.
 pub struct IssueUpdateInput {
     pub tracker: TrackerKind,
     pub scope: String,

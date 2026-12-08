@@ -4,7 +4,7 @@ import type { TrackerKind } from "./TrackerKind";
 /**
  * One issue write's new values (docs/issues.md, "Issue writes and list controls"). Every field is optional and
  * only the present ones are written; `labels` (at most 50 names) and `assignees` (at most 25 candidate `id`s)
- * are the whole new set, so an empty list clears them. A body with none of the four present is `400 invalid`.
+ * are the whole new set, so an empty list clears them. A body with none of the four present is `400 invalid_input`.
  */
 export type IssueUpdateInput = { tracker: TrackerKind, scope: string, key: string, 
 /**
