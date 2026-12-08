@@ -284,6 +284,10 @@ pub struct Core {
     pub(crate) crew_backtest: crate::crew::backtest::Slot,
     /// Crew Preview: optional test hook for independent oracle probing and execution.
     pub(crate) crew_oracle: crate::crew::oracle::Slot,
+    /// Crew Preview: per-(thread, bot) FIFO drain scheduler (Region D).
+    pub(crate) crew_bot_drain: Arc<crate::crew::bot_drain::BotDrainScheduler>,
+    /// Crew Preview: Chief of Staff thread channel router & delegated bot summaries (Region B).
+    pub(crate) crew_channels: Arc<crate::crew::channel_router::ThreadChannelService>,
     /// Engine API keys, kept in the OS keychain only (`credentials`).
     pub(crate) credentials: crate::credentials::Credentials,
     /// Personal-library environment-set values, kept in the OS keychain only, in their own service (`credentials::env_sets`).
@@ -411,6 +415,10 @@ impl Core {
             keybinding_writer.clone(),
         ));
         account.set_host_id(usage.host_id());
+        let crew_bot_drain = Arc::new(crate::crew::bot_drain::BotDrainScheduler::new());
+        let crew_channels = Arc::new(crate::crew::channel_router::ThreadChannelService::new(
+            crew_bot_drain.clone(),
+        ));
         let core = Self {
             config,
             timings,
@@ -490,6 +498,8 @@ impl Core {
             crew_bisect: std::sync::Mutex::new(None),
             crew_backtest: Default::default(),
             crew_oracle: Default::default(),
+            crew_bot_drain,
+            crew_channels,
             credentials: Self::system_credentials(),
             env_sets: Self::issue_env_sets(),
             _lock: lock,

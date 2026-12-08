@@ -1,0 +1,986 @@
+//! Region A — Project Crew Profile (`ProjectCrewStore` + `SetupProber`).
+//!
+//! Enforces explicit Region A transitions (`Unconfigured -> Probing -> Proposed -> Ready -> Stale`,
+//! `Stale -> Probing`, `Ready -> Probing`), `StrictDepthOne` (`max_depth == 1`), and
+//! `NoSilentModelSwap` (stale/unavailable providers transition `Ready -> Stale` with explicit
+//! `stale_reasons` and never silently substitute another provider/model).
+
+use std::collections::HashSet;
+use std::path::Path;
+use std::sync::Arc;
+
+use orbyn_contracts::{
+    BotEffort, BotFaceShape, CREW_MAX_DEPTH, CrewBotConfig, CrewBotRole, CrewGlobalSettings,
+    EngineStatus, ProjectCrewProfile, ProjectCrewProfileState, SetupProbeProposal,
+};
+use serde_json::Value;
+
+use crate::agents::provider_facts::{ProviderFacts, Unavailable};
+use crate::conversation::automations::rfc3339;
+use crate::error::{CoreError, Result};
+use crate::store::Store;
+use crate::util::unix_now;
+
+/// Validates Region A state transitions for `ProjectCrewProfile`.
+pub fn validate_profile_transition(
+    from: ProjectCrewProfileState,
+    to: ProjectCrewProfileState,
+) -> Result<()> {
+    use ProjectCrewProfileState::*;
+    let allowed = matches!(
+        (from, to),
+        (Unconfigured, Probing)
+            | (Probing, Proposed)
+            | (Proposed, Ready)
+            | (Ready, Stale)
+            | (Stale, Probing)
+            | (Ready, Probing)
+    );
+    if allowed {
+        Ok(())
+    } else {
+        Err(CoreError::InvalidTransition {
+            from: format!("{from:?}"),
+            to: format!("{to:?}"),
+        })
+    }
+}
+
+fn validate_bot_roster(roster: &[CrewBotConfig]) -> Result<()> {
+    let mut seen_ids = HashSet::new();
+    for bot in roster {
+        if bot.id.trim().is_empty() {
+            return Err(CoreError::Invalid("bot id must not be empty".into()));
+        }
+        if !seen_ids.insert(bot.id.to_ascii_lowercase()) {
+            return Err(CoreError::Invalid(format!("duplicate bot id '{}'", bot.id)));
+        }
+        if bot.name.trim().is_empty() {
+            return Err(CoreError::Invalid(format!(
+                "bot '{}' name must not be empty",
+                bot.id
+            )));
+        }
+        if bot.enabled && bot.provider.trim().is_empty() {
+            return Err(CoreError::Invalid(format!(
+                "enabled bot '{}' must specify a provider",
+                bot.name
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn validate_global_settings(settings: &CrewGlobalSettings) -> Result<()> {
+    if settings.max_parallel_bots == 0 {
+        return Err(CoreError::Invalid(
+            "max_parallel_bots must be at least 1".into(),
+        ));
+    }
+    if settings.turn_budget == 0 {
+        return Err(CoreError::Invalid("turn_budget must be at least 1".into()));
+    }
+    validate_bot_roster(&settings.default_roster)
+}
+
+fn unavailable_reason(reason: &Unavailable) -> String {
+    match reason {
+        Unavailable::NotInstalled => "not installed".to_owned(),
+        Unavailable::SignedOut => "signed out".to_owned(),
+        Unavailable::SignInUnconfirmed => "sign-in unconfirmed".to_owned(),
+        Unavailable::Broken(note) => format!("incompatible version: {note}"),
+    }
+}
+
+/// Structured error returned when resolving the project's single-source-of-truth `Reviewer` bot.
+/// Enforces `NoSilentModelSwap` and always points the caller to Project Crew Setup.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ReviewerSetupError {
+    /// The project's Crew profile is not yet `Ready` (`Unconfigured`, `Probing`, or `Proposed`).
+    ProfileNotReady {
+        state: ProjectCrewProfileState,
+        action: String,
+    },
+    /// The project's Crew profile has no enabled `Reviewer` bot.
+    MissingReviewerBot { action: String },
+    /// The profile or the `Reviewer` bot's provider is `Stale` (signed out, missing, or broken).
+    Stale {
+        stale_reasons: Vec<String>,
+        action: String,
+    },
+}
+
+impl std::fmt::Display for ReviewerSetupError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::ProfileNotReady { state, action } => write!(
+                f,
+                "Project Crew profile is {state:?} and not ready for review. {action}"
+            ),
+            Self::MissingReviewerBot { action } => {
+                write!(f, "No enabled Reviewer bot is configured. {action}")
+            }
+            Self::Stale {
+                stale_reasons,
+                action,
+            } => write!(
+                f,
+                "Reviewer bot configuration is stale ({}). {action}",
+                stale_reasons.join("; ")
+            ),
+        }
+    }
+}
+
+impl std::error::Error for ReviewerSetupError {}
+
+impl From<ReviewerSetupError> for CoreError {
+    fn from(err: ReviewerSetupError) -> Self {
+        match err {
+            ReviewerSetupError::Stale { .. } => CoreError::Stale(err.to_string()),
+            ReviewerSetupError::ProfileNotReady { .. }
+            | ReviewerSetupError::MissingReviewerBot { .. } => CoreError::Invalid(err.to_string()),
+        }
+    }
+}
+
+/// Resolves the enabled `Reviewer` bot from `profile` as the single source of truth for
+/// pre-PR / independent review, enforcing `NoSilentModelSwap`.
+pub fn resolve_reviewer_bot(
+    profile: &ProjectCrewProfile,
+    engines: &[EngineStatus],
+) -> std::result::Result<CrewBotConfig, ReviewerSetupError> {
+    const SETUP_ACTION: &str =
+        "Open Project Crew Setup to configure or reconnect your Reviewer bot's provider.";
+
+    if profile.state == ProjectCrewProfileState::Stale {
+        let reasons = if profile.stale_reasons.is_empty() {
+            vec!["project crew profile is stale".to_owned()]
+        } else {
+            profile.stale_reasons.clone()
+        };
+        return Err(ReviewerSetupError::Stale {
+            stale_reasons: reasons,
+            action: SETUP_ACTION.to_owned(),
+        });
+    }
+
+    if profile.state != ProjectCrewProfileState::Ready {
+        return Err(ReviewerSetupError::ProfileNotReady {
+            state: profile.state,
+            action: SETUP_ACTION.to_owned(),
+        });
+    }
+
+    let Some(reviewer) = profile
+        .roster
+        .iter()
+        .find(|b| b.enabled && b.role == CrewBotRole::Reviewer)
+    else {
+        return Err(ReviewerSetupError::MissingReviewerBot {
+            action: SETUP_ACTION.to_owned(),
+        });
+    };
+
+    match engines.iter().find(|s| s.id == reviewer.provider) {
+        None => Err(ReviewerSetupError::Stale {
+            stale_reasons: vec![format!(
+                "bot '{}' provider '{}' is not installed or was removed",
+                reviewer.name, reviewer.provider
+            )],
+            action: SETUP_ACTION.to_owned(),
+        }),
+        Some(status) => {
+            if let Some(unavail) = ProviderFacts::of(status).unavailable() {
+                Err(ReviewerSetupError::Stale {
+                    stale_reasons: vec![format!(
+                        "bot '{}' provider '{}' is unavailable ({})",
+                        reviewer.name,
+                        reviewer.provider,
+                        unavailable_reason(&unavail)
+                    )],
+                    action: SETUP_ACTION.to_owned(),
+                })
+            } else {
+                Ok(reviewer.clone())
+            }
+        }
+    }
+}
+
+/// Pure repository & provider prober for `ProjectCrewProfile`.
+pub struct SetupProber;
+
+impl SetupProber {
+    /// Inspects `repo_root` with pure filesystem reads (cross-platform) to detect stack & checks.
+    pub fn detect_repo_stack_and_checks(repo_root: &Path) -> (Vec<String>, Vec<String>) {
+        let mut stack = Vec::new();
+        let mut checks = Vec::new();
+
+        if repo_root.join("Cargo.toml").is_file() {
+            stack.push("rust".to_owned());
+            checks.push("cargo test".to_owned());
+        }
+
+        let package_json_path = repo_root.join("package.json");
+        if package_json_path.is_file() {
+            if repo_root.join("tsconfig.json").is_file() {
+                stack.push("typescript".to_owned());
+            } else {
+                stack.push("node".to_owned());
+            }
+            if let Ok(raw) = std::fs::read_to_string(&package_json_path)
+                && let Ok(parsed) = serde_json::from_str::<Value>(&raw)
+                && let Some(scripts) = parsed.get("scripts").and_then(Value::as_object)
+            {
+                if scripts.contains_key("test") {
+                    checks.push("npm test".to_owned());
+                }
+                if scripts.contains_key("typecheck") {
+                    checks.push("npm run typecheck".to_owned());
+                } else if scripts.contains_key("check") {
+                    checks.push("npm run check".to_owned());
+                }
+                if scripts.contains_key("lint") {
+                    checks.push("npm run lint".to_owned());
+                }
+            } else {
+                checks.push("npm test".to_owned());
+            }
+        }
+
+        if repo_root.join("pyproject.toml").is_file() || repo_root.join("pytest.ini").is_file() {
+            stack.push("python".to_owned());
+            checks.push("pytest".to_owned());
+        }
+
+        if repo_root.join("go.mod").is_file() {
+            stack.push("go".to_owned());
+            checks.push("go test ./...".to_owned());
+        }
+
+        (stack, checks)
+    }
+
+    /// Probes available/signed-in providers and repo stack to propose a `Proposed` profile.
+    /// Uses ONLY available providers (`ProviderFacts::of(&status).unavailable().is_none()`).
+    pub fn probe_with_statuses(
+        project_id: &str,
+        repo_root: Option<&Path>,
+        statuses: &[EngineStatus],
+        defaults: &CrewGlobalSettings,
+    ) -> SetupProbeProposal {
+        let mut available: Vec<&EngineStatus> = statuses
+            .iter()
+            .filter(|s| ProviderFacts::of(s).unavailable().is_none())
+            .collect();
+        // Deterministic ordering by engine id.
+        available.sort_by(|a, b| a.id.cmp(&b.id));
+
+        let available_providers: Vec<String> = available.iter().map(|s| s.id.clone()).collect();
+        let (detected_stack, detected_checks) = repo_root
+            .filter(|path| path.is_dir())
+            .map(Self::detect_repo_stack_and_checks)
+            .unwrap_or_default();
+
+        let mut warnings = Vec::new();
+        let roster = if available.is_empty() {
+            warnings.push(
+                "No installed and signed-in providers were detected. Sign in to at least one provider before confirming Crew setup."
+                    .to_owned(),
+            );
+            Vec::new()
+        } else {
+            let writer_provider = available
+                .iter()
+                .find(|s| ProviderFacts::of(s).write_block().is_none())
+                .copied()
+                .unwrap_or_else(|| {
+                    warnings.push(
+                        "No managed provider with approvals was detected; using the first available provider."
+                            .to_owned(),
+                    );
+                    available[0]
+                });
+
+            // Prefer a distinct second available provider for independent review when available.
+            let reviewer_provider = available
+                .iter()
+                .find(|s| s.id != writer_provider.id)
+                .copied()
+                .unwrap_or(writer_provider);
+
+            if !defaults.default_roster.is_empty() {
+                defaults
+                    .default_roster
+                    .iter()
+                    .cloned()
+                    .map(|mut bot| {
+                        let keep = available_providers.iter().any(|p| p == &bot.provider);
+                        if !keep {
+                            bot.provider = if bot.role == CrewBotRole::Reviewer {
+                                reviewer_provider.id.clone()
+                            } else {
+                                writer_provider.id.clone()
+                            };
+                        }
+                        bot
+                    })
+                    .collect()
+            } else {
+                vec![
+                    CrewBotConfig {
+                        id: "builder".to_owned(),
+                        name: "Builder".to_owned(),
+                        role: CrewBotRole::Builder,
+                        face_shape: BotFaceShape::Squircle,
+                        face_color: "#4F8EF7".to_owned(),
+                        provider: writer_provider.id.clone(),
+                        model: "default".to_owned(),
+                        effort: BotEffort::High,
+                        worktree_isolated: true,
+                        enabled: true,
+                    },
+                    CrewBotConfig {
+                        id: "reviewer".to_owned(),
+                        name: "Reviewer".to_owned(),
+                        role: CrewBotRole::Reviewer,
+                        face_shape: BotFaceShape::Hex,
+                        face_color: "#22C55E".to_owned(),
+                        provider: reviewer_provider.id.clone(),
+                        model: "default".to_owned(),
+                        effort: BotEffort::High,
+                        worktree_isolated: false,
+                        enabled: true,
+                    },
+                    CrewBotConfig {
+                        id: "designer".to_owned(),
+                        name: "Designer".to_owned(),
+                        role: CrewBotRole::Designer,
+                        face_shape: BotFaceShape::Circle,
+                        face_color: "#A855F7".to_owned(),
+                        provider: writer_provider.id.clone(),
+                        model: "default".to_owned(),
+                        effort: BotEffort::Medium,
+                        worktree_isolated: true,
+                        enabled: true,
+                    },
+                ]
+            }
+        };
+
+        let profile = ProjectCrewProfile {
+            project_id: project_id.to_owned(),
+            state: ProjectCrewProfileState::Proposed,
+            stale_reasons: Vec::new(),
+            default_thread_mode: None,
+            roster,
+            max_parallel_bots: defaults.max_parallel_bots.max(1),
+            turn_budget: defaults.turn_budget.max(1),
+            cleanup_worktrees: defaults.cleanup_worktrees,
+            max_depth: CREW_MAX_DEPTH,
+            checks: detected_checks.clone(),
+            detected_stack: detected_stack.clone(),
+            updated_at: rfc3339(unix_now()),
+        };
+
+        SetupProbeProposal {
+            profile,
+            available_providers,
+            detected_stack,
+            detected_checks,
+            warnings,
+        }
+    }
+
+    /// Evaluates whether any enabled bot's configured provider is unavailable/signed-out/removed.
+    ///
+    /// Enforces `NoSilentModelSwap`: never modifies any bot's `provider` or `model`. If any enabled
+    /// bot's provider is unavailable and the profile is `Ready`, transitions `Ready -> Stale` and
+    /// populates `stale_reasons`.
+    pub fn evaluate_staleness(
+        profile: &mut ProjectCrewProfile,
+        statuses: &[EngineStatus],
+    ) -> Vec<String> {
+        let mut reasons = Vec::new();
+        for bot in profile.roster.iter().filter(|b| b.enabled) {
+            match statuses.iter().find(|s| s.id == bot.provider) {
+                None => reasons.push(format!(
+                    "bot '{}' provider '{}' is not installed or was removed",
+                    bot.name, bot.provider
+                )),
+                Some(status) => {
+                    if let Some(unavail) = ProviderFacts::of(status).unavailable() {
+                        reasons.push(format!(
+                            "bot '{}' provider '{}' is unavailable ({})",
+                            bot.name,
+                            bot.provider,
+                            unavailable_reason(&unavail)
+                        ));
+                    }
+                }
+            }
+        }
+
+        if !reasons.is_empty() {
+            if profile.state == ProjectCrewProfileState::Ready {
+                profile.state = ProjectCrewProfileState::Stale;
+            }
+            profile.stale_reasons = reasons.clone();
+        } else if profile.state == ProjectCrewProfileState::Ready {
+            profile.stale_reasons.clear();
+        }
+        reasons
+    }
+}
+
+/// Owner of Region A (`ProjectCrewProfile` and global `CrewGlobalSettings`).
+pub struct ProjectCrewStore {
+    store: Arc<Store>,
+}
+
+impl ProjectCrewStore {
+    pub fn new(store: Arc<Store>) -> Self {
+        Self { store }
+    }
+
+    pub fn global_settings(&self) -> Result<CrewGlobalSettings> {
+        self.store.crew_global_settings()
+    }
+
+    pub fn save_global_settings(
+        &self,
+        settings: &CrewGlobalSettings,
+        actor: &str,
+    ) -> Result<CrewGlobalSettings> {
+        validate_global_settings(settings)?;
+        self.store.save_crew_global_settings(settings, actor)?;
+        Ok(settings.clone())
+    }
+
+    /// Reads the stored profile or returns a fresh `Unconfigured` profile.
+    pub fn profile(&self, project_id: &str) -> Result<ProjectCrewProfile> {
+        if project_id.trim().is_empty() {
+            return Err(CoreError::Invalid("project_id must not be empty".into()));
+        }
+        Ok(self
+            .store
+            .project_crew_profile(project_id)?
+            .unwrap_or_else(|| ProjectCrewProfile::unconfigured(project_id)))
+    }
+
+    /// Reads the profile and evaluates staleness against live engine statuses atomically.
+    /// If a `Ready` profile becomes `Stale`, persists the `Stale` state durably inside the same transaction.
+    pub fn profile_with_staleness(
+        &self,
+        project_id: &str,
+        statuses: &[EngineStatus],
+    ) -> Result<ProjectCrewProfile> {
+        if project_id.trim().is_empty() {
+            return Err(CoreError::Invalid("project_id must not be empty".into()));
+        }
+        self.store
+            .update_project_crew_profile(project_id, "system:staleness", |mut profile| {
+                let prev_state = profile.state;
+                let prev_reasons = profile.stale_reasons.clone();
+                SetupProber::evaluate_staleness(&mut profile, statuses);
+                let changed = profile.state != prev_state || profile.stale_reasons != prev_reasons;
+                if changed {
+                    profile.updated_at = rfc3339(unix_now());
+                }
+                Ok((profile, changed))
+            })
+    }
+
+    /// Explicitly transitions a project's profile state atomically, rejecting invalid Region A transitions.
+    pub fn transition_state(
+        &self,
+        project_id: &str,
+        to: ProjectCrewProfileState,
+        actor: &str,
+    ) -> Result<ProjectCrewProfile> {
+        if project_id.trim().is_empty() {
+            return Err(CoreError::Invalid("project_id must not be empty".into()));
+        }
+        self.store
+            .update_project_crew_profile(project_id, actor, |mut profile| {
+                validate_profile_transition(profile.state, to)?;
+                profile.state = to;
+                if to != ProjectCrewProfileState::Stale {
+                    profile.stale_reasons.clear();
+                }
+                profile.max_depth = CREW_MAX_DEPTH;
+                profile.updated_at = rfc3339(unix_now());
+                Ok((profile, true))
+            })
+    }
+
+    /// Runs `SetupProber`, transitions atomically through `Probing -> Proposed`, and persists the proposal.
+    pub fn probe_and_propose(
+        &self,
+        project_id: &str,
+        repo_root: Option<&Path>,
+        statuses: &[EngineStatus],
+        actor: &str,
+    ) -> Result<SetupProbeProposal> {
+        if project_id.trim().is_empty() {
+            return Err(CoreError::Invalid("project_id must not be empty".into()));
+        }
+        let defaults = self.global_settings()?;
+        let mut proposal_out = None;
+        self.store
+            .update_project_crew_profile(project_id, actor, |current| {
+                if !matches!(
+                    current.state,
+                    ProjectCrewProfileState::Probing | ProjectCrewProfileState::Proposed
+                ) {
+                    validate_profile_transition(current.state, ProjectCrewProfileState::Probing)?;
+                }
+                validate_profile_transition(
+                    ProjectCrewProfileState::Probing,
+                    ProjectCrewProfileState::Proposed,
+                )?;
+                let proposal =
+                    SetupProber::probe_with_statuses(project_id, repo_root, statuses, &defaults);
+                let next = proposal.profile.clone();
+                proposal_out = Some(proposal);
+                Ok((next, true))
+            })?;
+        Ok(proposal_out.expect("closure always sets proposal"))
+    }
+
+    /// Saves/confirms a project's Crew profile atomically, enforcing `max_depth == 1`,
+    /// non-empty enabled roster on `Ready`, matching `project_id`, and valid Region A transitions.
+    pub fn save_profile(
+        &self,
+        project_id: &str,
+        mut profile: ProjectCrewProfile,
+        statuses: Option<&[EngineStatus]>,
+        actor: &str,
+    ) -> Result<ProjectCrewProfile> {
+        if project_id.trim().is_empty() {
+            return Err(CoreError::Invalid("project_id must not be empty".into()));
+        }
+        if !profile.project_id.trim().is_empty() && profile.project_id != project_id {
+            return Err(CoreError::Invalid(format!(
+                "profile project_id '{}' does not match path project_id '{project_id}'",
+                profile.project_id
+            )));
+        }
+        profile.project_id = project_id.to_owned();
+        if profile.max_parallel_bots == 0 {
+            return Err(CoreError::Invalid(
+                "max_parallel_bots must be at least 1".into(),
+            ));
+        }
+        if profile.turn_budget == 0 {
+            return Err(CoreError::Invalid("turn_budget must be at least 1".into()));
+        }
+        // Enforce StrictDepthOne.
+        profile.max_depth = CREW_MAX_DEPTH;
+        validate_bot_roster(&profile.roster)?;
+
+        if profile.state == ProjectCrewProfileState::Ready
+            && !profile.roster.iter().any(|b| b.enabled)
+        {
+            return Err(CoreError::Invalid(
+                "cannot confirm profile as ready with zero enabled bots".into(),
+            ));
+        }
+
+        self.store
+            .update_project_crew_profile(project_id, actor, |current| {
+                // Reject forbidden transitions like Unconfigured -> Stale or Proposed -> Stale.
+                if profile.state != current.state
+                    && !matches!(
+                        (current.state, profile.state),
+                        // Manual setup save directly to Ready from Unconfigured/Proposed/Stale.
+                        (
+                            ProjectCrewProfileState::Unconfigured
+                                | ProjectCrewProfileState::Proposed
+                                | ProjectCrewProfileState::Stale,
+                            ProjectCrewProfileState::Ready
+                        )
+                    )
+                {
+                    validate_profile_transition(current.state, profile.state)?;
+                }
+
+                if let Some(live_statuses) = statuses
+                    && profile.state == ProjectCrewProfileState::Ready
+                {
+                    let stale = SetupProber::evaluate_staleness(&mut profile, live_statuses);
+                    if !stale.is_empty() {
+                        return Err(CoreError::Invalid(format!(
+                            "cannot confirm profile as ready with unavailable providers: {}",
+                            stale.join("; ")
+                        )));
+                    }
+                }
+
+                if profile.state == ProjectCrewProfileState::Ready {
+                    profile.stale_reasons.clear();
+                }
+                profile.updated_at = rfc3339(unix_now());
+                Ok((profile, true))
+            })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use orbyn_contracts::{
+        AuthState, CompatibilityStatus, EngineCapabilities, EngineCompatibility, EngineCrewRole,
+        EngineTier, InstallerKind, VersionSupport,
+    };
+
+    fn fake_engine(id: &str, installed: bool, auth: AuthState, managed: bool) -> EngineStatus {
+        EngineStatus {
+            id: id.to_owned(),
+            name: id.to_owned(),
+            tier: EngineTier::Native,
+            capabilities: EngineCapabilities {
+                streaming: true,
+                approvals: managed,
+                resume: true,
+                mcp: true,
+                sandbox: true,
+                managed,
+                skill_delivery: Vec::new(),
+                goal_control: false,
+                decline_feedback: false,
+                permission_modes: Vec::new(),
+            },
+            installed,
+            path: installed.then(|| format!("/usr/bin/{id}")),
+            version: installed.then(|| "1.0.0".to_owned()),
+            auth,
+            installer: InstallerKind::Npm,
+            latest: None,
+            support: VersionSupport::Tested,
+            compatibility: None,
+            update_command: None,
+            manual_hint: None,
+            sign_in_command: None,
+            updating: false,
+            problem: None,
+            inherited_credentials: Vec::new(),
+            endpoint_origin: None,
+            instance_of: None,
+            accent: None,
+            account: None,
+            start_issue: None,
+            crew_role: EngineCrewRole::Any,
+            crew_role_reason: None,
+        }
+    }
+
+    #[test]
+    fn region_a_transitions_enforce_valid_edges_only() {
+        use ProjectCrewProfileState::*;
+        assert!(validate_profile_transition(Unconfigured, Probing).is_ok());
+        assert!(validate_profile_transition(Probing, Proposed).is_ok());
+        assert!(validate_profile_transition(Proposed, Ready).is_ok());
+        assert!(validate_profile_transition(Ready, Stale).is_ok());
+        assert!(validate_profile_transition(Stale, Probing).is_ok());
+        assert!(validate_profile_transition(Ready, Probing).is_ok());
+
+        // Forbidden transitions
+        assert!(validate_profile_transition(Unconfigured, Ready).is_err());
+        assert!(validate_profile_transition(Unconfigured, Stale).is_err());
+        assert!(validate_profile_transition(Probing, Ready).is_err());
+        assert!(validate_profile_transition(Proposed, Stale).is_err());
+        assert!(validate_profile_transition(Stale, Ready).is_err());
+    }
+
+    #[test]
+    fn setup_prober_uses_only_available_providers_and_detects_stack() {
+        let dir = std::env::temp_dir().join(format!("orbyn-probe-test-{}", crate::util::new_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("Cargo.toml"), "[package]\nname = \"demo\"\n").unwrap();
+        std::fs::write(
+            dir.join("package.json"),
+            r#"{"scripts":{"test":"vitest","typecheck":"tsc --noEmit"}}"#,
+        )
+        .unwrap();
+        std::fs::write(dir.join("tsconfig.json"), "{}").unwrap();
+
+        let statuses = vec![
+            fake_engine("codex", true, AuthState::LoggedIn, true),
+            fake_engine("claude", true, AuthState::LoggedOut, true),
+            fake_engine("gemini", false, AuthState::LoggedIn, true),
+            fake_engine("opencode", true, AuthState::LoggedIn, true),
+        ];
+
+        let proposal = SetupProber::probe_with_statuses(
+            "proj-1",
+            Some(&dir),
+            &statuses,
+            &CrewGlobalSettings::default(),
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+
+        assert_eq!(proposal.profile.state, ProjectCrewProfileState::Proposed);
+        assert_eq!(proposal.profile.max_depth, 1);
+        assert_eq!(proposal.available_providers, vec!["codex", "opencode"]);
+        assert!(proposal.detected_stack.contains(&"rust".to_owned()));
+        assert!(proposal.detected_stack.contains(&"typescript".to_owned()));
+        assert!(proposal.detected_checks.contains(&"cargo test".to_owned()));
+        assert!(proposal.detected_checks.contains(&"npm test".to_owned()));
+        assert!(
+            proposal
+                .detected_checks
+                .contains(&"npm run typecheck".to_owned())
+        );
+        assert!(!proposal.profile.roster.is_empty());
+        for bot in &proposal.profile.roster {
+            assert!(
+                proposal.available_providers.contains(&bot.provider),
+                "bot {} used unavailable provider {}",
+                bot.name,
+                bot.provider
+            );
+        }
+    }
+
+    #[test]
+    fn no_silent_model_swap_marks_ready_profile_stale_without_mutating_provider() {
+        let statuses_initial = vec![
+            fake_engine("claude", true, AuthState::LoggedIn, true),
+            fake_engine("codex", true, AuthState::LoggedIn, true),
+        ];
+        let mut proposal = SetupProber::probe_with_statuses(
+            "proj-2",
+            None,
+            &statuses_initial,
+            &CrewGlobalSettings::default(),
+        );
+        proposal.profile.state = ProjectCrewProfileState::Ready;
+        let original_providers: Vec<(String, String)> = proposal
+            .profile
+            .roster
+            .iter()
+            .map(|b| (b.id.clone(), b.provider.clone()))
+            .collect();
+
+        // Now `claude` signs out and `codex` is broken.
+        let mut broken_codex = fake_engine("codex", true, AuthState::LoggedIn, true);
+        broken_codex.compatibility = Some(EngineCompatibility {
+            status: CompatibilityStatus::Broken,
+            message: "0.0.1 is broken".to_owned(),
+            recommended_version: None,
+            recommended_command: None,
+        });
+        let statuses_after = vec![
+            fake_engine("claude", true, AuthState::LoggedOut, true),
+            broken_codex,
+            fake_engine("opencode", true, AuthState::LoggedIn, true),
+        ];
+
+        let reasons = SetupProber::evaluate_staleness(&mut proposal.profile, &statuses_after);
+        assert!(!reasons.is_empty());
+        assert_eq!(proposal.profile.state, ProjectCrewProfileState::Stale);
+        assert_eq!(proposal.profile.stale_reasons, reasons);
+
+        // Invariant: NoSilentModelSwap — providers were NOT swapped to opencode.
+        let after_providers: Vec<(String, String)> = proposal
+            .profile
+            .roster
+            .iter()
+            .map(|b| (b.id.clone(), b.provider.clone()))
+            .collect();
+        assert_eq!(original_providers, after_providers);
+    }
+
+    #[test]
+    fn store_persists_global_settings_and_project_profile_with_audit() {
+        let dir = std::env::temp_dir().join(format!("orbyn-profile-db-{}", crate::util::new_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = Arc::new(Store::open(&dir.join("state.db"), "test-epoch").unwrap());
+        let project = store
+            .add_project(crate::store::NewProject {
+                path: &dir.to_string_lossy(),
+                name: "Demo",
+                is_git: false,
+                managed: false,
+                scratch: false,
+            })
+            .unwrap();
+
+        let crew_store = ProjectCrewStore::new(store.clone());
+        let mut settings = crew_store.global_settings().unwrap();
+        assert_eq!(settings.max_parallel_bots, 4);
+        assert_eq!(settings.turn_budget, 20);
+        settings.max_parallel_bots = 6;
+        settings.turn_budget = 25;
+        crew_store
+            .save_global_settings(&settings, "person")
+            .unwrap();
+        assert_eq!(crew_store.global_settings().unwrap().max_parallel_bots, 6);
+
+        let statuses = vec![fake_engine("codex", true, AuthState::LoggedIn, true)];
+        let proposal = crew_store
+            .probe_and_propose(&project.id, Some(&dir), &statuses, "person")
+            .unwrap();
+        assert_eq!(proposal.profile.state, ProjectCrewProfileState::Proposed);
+
+        let mut confirmed = proposal.profile;
+        confirmed.state = ProjectCrewProfileState::Ready;
+        confirmed.max_depth = 9; // Must be clamped/enforced to 1.
+        let saved = crew_store
+            .save_profile(&project.id, confirmed, Some(&statuses), "person")
+            .unwrap();
+        assert_eq!(saved.state, ProjectCrewProfileState::Ready);
+        assert_eq!(saved.max_depth, 1);
+
+        // Now mark codex signed out -> profile_with_staleness transitions Ready -> Stale durably.
+        let signed_out = vec![fake_engine("codex", true, AuthState::LoggedOut, true)];
+        let stale = crew_store
+            .profile_with_staleness(&project.id, &signed_out)
+            .unwrap();
+        assert_eq!(stale.state, ProjectCrewProfileState::Stale);
+        assert!(!stale.stale_reasons.is_empty());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn resolve_reviewer_bot_returns_single_source_of_truth_and_refuses_stale_without_swapping() {
+        let statuses_ok = vec![
+            fake_engine("codex", true, AuthState::LoggedIn, true),
+            fake_engine("claude", true, AuthState::LoggedIn, true),
+        ];
+
+        // Unconfigured -> ProfileNotReady with setup action
+        let unconfigured = ProjectCrewProfile::unconfigured("proj-r");
+        let err = resolve_reviewer_bot(&unconfigured, &statuses_ok).unwrap_err();
+        assert!(matches!(
+            err,
+            ReviewerSetupError::ProfileNotReady {
+                state: ProjectCrewProfileState::Unconfigured,
+                ..
+            }
+        ));
+        assert!(err.to_string().contains("Project Crew Setup"));
+
+        // Ready with valid reviewer provider -> returns Reviewer bot config
+        let mut profile = SetupProber::probe_with_statuses(
+            "proj-r",
+            None,
+            &statuses_ok,
+            &CrewGlobalSettings::default(),
+        )
+        .profile;
+        profile.state = ProjectCrewProfileState::Ready;
+        let reviewer = resolve_reviewer_bot(&profile, &statuses_ok).unwrap();
+        assert_eq!(reviewer.role, CrewBotRole::Reviewer);
+        let configured_provider = reviewer.provider.clone();
+
+        // Reviewer's provider signs out (while another provider stays logged in) -> Stale, NO silent swap!
+        let statuses_signed_out = vec![
+            fake_engine(&configured_provider, true, AuthState::LoggedOut, true),
+            fake_engine("opencode", true, AuthState::LoggedIn, true),
+        ];
+        let err = resolve_reviewer_bot(&profile, &statuses_signed_out).unwrap_err();
+        match err {
+            ReviewerSetupError::Stale {
+                stale_reasons,
+                action,
+            } => {
+                assert!(
+                    stale_reasons
+                        .iter()
+                        .any(|r| r.contains(&configured_provider) && r.contains("signed out"))
+                );
+                assert!(action.contains("Project Crew Setup"));
+            }
+            other => panic!("expected Stale error, got {other:?}"),
+        }
+
+        // Missing provider -> Stale, and converts to CoreError::Stale (409)
+        let err = resolve_reviewer_bot(&profile, &[]).unwrap_err();
+        assert!(matches!(err, ReviewerSetupError::Stale { .. }));
+        let core_err: CoreError = err.into();
+        assert!(matches!(core_err, CoreError::Stale(_)));
+        assert_eq!(core_err.status(), 409);
+    }
+
+    #[test]
+    fn save_profile_rejects_empty_ready_roster_mismatched_project_id_and_corrupted_json() {
+        let dir =
+            std::env::temp_dir().join(format!("orbyn-profile-hard-{}", crate::util::new_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = Arc::new(Store::open(&dir.join("state.db"), "test-epoch").unwrap());
+        let project = store
+            .add_project(crate::store::NewProject {
+                path: &dir.to_string_lossy(),
+                name: "Hard",
+                is_git: false,
+                managed: false,
+                scratch: false,
+            })
+            .unwrap();
+        let crew_store = ProjectCrewStore::new(store.clone());
+
+        // 1. Empty enabled roster cannot be confirmed Ready.
+        let mut empty_ready = ProjectCrewProfile::unconfigured(&project.id);
+        empty_ready.state = ProjectCrewProfileState::Ready;
+        assert!(
+            crew_store
+                .save_profile(&project.id, empty_ready, Some(&[]), "person")
+                .is_err()
+        );
+
+        // 2. Mismatched body.project_id is rejected.
+        let mut mismatched = ProjectCrewProfile::unconfigured("other-project");
+        mismatched.state = ProjectCrewProfileState::Proposed;
+        assert!(
+            crew_store
+                .save_profile(&project.id, mismatched, None, "person")
+                .is_err()
+        );
+
+        // 3. Invalid Region A transition returns CoreError::InvalidTransition (409).
+        let err = validate_profile_transition(
+            ProjectCrewProfileState::Unconfigured,
+            ProjectCrewProfileState::Ready,
+        )
+        .unwrap_err();
+        assert!(matches!(err, CoreError::InvalidTransition { .. }));
+        assert_eq!(err.status(), 409);
+
+        // 4. Corrupted JSON in settings / project_preferences fails closed with StoredDataDamaged.
+        store
+            .set_setting("crew_global_settings", "{not valid json")
+            .unwrap();
+        assert!(matches!(
+            crew_store.global_settings(),
+            Err(CoreError::StoredDataDamaged(_))
+        ));
+
+        // 5. SetupProber respects defaults.default_roster.
+        let defaults = CrewGlobalSettings {
+            default_roster: vec![CrewBotConfig {
+                id: "custom-builder".to_owned(),
+                name: "CustomBuilder".to_owned(),
+                role: CrewBotRole::Builder,
+                face_shape: BotFaceShape::Diamond,
+                face_color: "#112233".to_owned(),
+                provider: "missing-provider".to_owned(),
+                model: "default".to_owned(),
+                effort: BotEffort::Max,
+                worktree_isolated: true,
+                enabled: true,
+            }],
+            ..CrewGlobalSettings::default()
+        };
+        let statuses = vec![fake_engine("codex", true, AuthState::LoggedIn, true)];
+        let proposal = SetupProber::probe_with_statuses(&project.id, None, &statuses, &defaults);
+        assert_eq!(proposal.profile.roster.len(), 1);
+        assert_eq!(proposal.profile.roster[0].id, "custom-builder");
+        assert_eq!(proposal.profile.roster[0].provider, "codex");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

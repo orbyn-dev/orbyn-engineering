@@ -1,0 +1,119 @@
+//! Thread & Chief of Staff channel router wire types (Region B).
+
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+use super::bot_drain::BotSessionState;
+use super::profile::{BotFaceShape, CrewBotRole, CrewThreadMode};
+
+wire_enum! {
+/// Region B state of a Chief of Staff thread channel.
+#[derive(Default)]
+pub enum ThreadChannelState {
+    #[default]
+    Idle,
+    SetupGate,
+    Routing,
+    #[serde(rename = "cos_direct")]
+    CoSDirect,
+    #[serde(rename = "cos_plan")]
+    CoSPlan,
+    Dispatched,
+    Reviewing,
+    Verifying,
+}
+}
+
+wire! {
+/// Where a posted thread message was routed.
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ThreadRouteTarget {
+    DirectBot { bot_id: String },
+    DirectBots { bot_ids: Vec<String> },
+    Everyone { bot_ids: Vec<String> },
+    ReplyToTask { task_id: String, bot_id: String },
+    Continue { task_id: String, bot_id: String },
+    #[serde(rename = "cos_direct")]
+    CoSDirect,
+    #[serde(rename = "cos_plan")]
+    CoSPlan,
+    SetupGate,
+}
+}
+
+wire! {
+/// Request body for `POST /api/crew/threads/{id}/channel/post`.
+pub struct ThreadPostRequest {
+    pub project_id: String,
+    pub text: String,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub mode: Option<CrewThreadMode>,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub reply_to_task_id: Option<String>,
+    /// Explicit user choice from `SetupGate` to run Solo once without mutating the project profile.
+    #[serde(default)]
+    pub run_solo_once: bool,
+    /// Optional hint for small clear edit classification (`<= 2` files, no new test).
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub estimated_files: Option<u32>,
+    #[serde(default)]
+    pub requires_new_test: bool,
+}
+}
+
+wire! {
+/// Nested sidebar & strip summary of one delegated bot session under its parent thread (`NoSidebarSpam`).
+pub struct DelegatedBotSummary {
+    pub thread_id: String,
+    pub bot_id: String,
+    pub bot_name: String,
+    pub role: CrewBotRole,
+    pub face_shape: BotFaceShape,
+    pub face_color: String,
+    pub state: BotSessionState,
+    pub status_label: String,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub active_task_id: Option<String>,
+    pub queue_depth: u32,
+}
+}
+
+wire! {
+/// Routing decision returned by `ThreadChannelService::post`.
+pub struct ThreadPostDecision {
+    pub thread_id: String,
+    pub state: ThreadChannelState,
+    pub target: ThreadRouteTarget,
+    /// Always `0` for deterministic routes (`DeterministicFirst`).
+    pub llm_routing_calls: u32,
+    #[serde(default)]
+    pub stale_reasons: Vec<String>,
+    #[serde(default)]
+    pub delegated_bots: Vec<DelegatedBotSummary>,
+}
+}
+
+wire! {
+/// Response for `GET /api/crew/threads/{id}/bots`.
+pub struct ThreadBotsResponse {
+    pub thread_id: String,
+    pub state: ThreadChannelState,
+    #[serde(default)]
+    pub bots: Vec<DelegatedBotSummary>,
+}
+}
+
+wire! {
+/// Live SSE event emitted by `GET /api/crew/threads/{id}/channel/stream`.
+pub struct ThreadChannelEvent {
+    pub thread_id: String,
+    pub state: ThreadChannelState,
+    #[serde(default)]
+    pub bots: Vec<DelegatedBotSummary>,
+    pub timestamp: String,
+}
+}

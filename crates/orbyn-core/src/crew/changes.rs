@@ -89,6 +89,10 @@ pub const STATE_CHANGING: &[(&str, &str)] = &[
     ("POST", "/api/crew/projects/{id}/pinned-ref/reset"),
     ("POST", "/api/crew/projects/{id}/worker-provider/set"),
     ("POST", "/api/crew/profile/apply"),
+    ("PUT", "/api/crew/settings"),
+    ("PUT", "/api/crew/projects/{id}/profile"),
+    ("POST", "/api/crew/projects/{id}/profile/probe"),
+    ("POST", "/api/crew/threads/{id}/channel/post"),
 ];
 
 /// Reads confer no action authority. The notice projection may record observed
@@ -166,6 +170,10 @@ pub const READS: &[(&str, &str)] = &[
     ("GET", "/api/crew/flow/tasks/{id}/run"),
     ("GET", "/api/crew/tasks/{id}/ledger"),
     ("GET", "/api/crew/tasks/{id}/samples"),
+    ("GET", "/api/crew/settings"),
+    ("GET", "/api/crew/projects/{id}/profile"),
+    ("GET", "/api/crew/threads/{id}/bots"),
+    ("GET", "/api/crew/threads/{id}/channel/stream"),
 ];
 
 const PREFIX: &str = "/api/crew";

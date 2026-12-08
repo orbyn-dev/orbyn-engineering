@@ -121,6 +121,10 @@ pub const ENFORCED: &[(&str, &str)] = &[
     ("POST", "/api/crew/projects/{id}/pinned-ref/confirm"),
     ("POST", "/api/crew/projects/{id}/pinned-ref/reset"),
     ("POST", "/api/crew/projects/{id}/worker-provider/set"),
+    ("PUT", "/api/crew/settings"),
+    ("PUT", "/api/crew/projects/{id}/profile"),
+    ("POST", "/api/crew/projects/{id}/profile/probe"),
+    ("POST", "/api/crew/threads/{id}/channel/post"),
     ("POST", "/api/crew/flow/tasks/{id}/lanes"),
     ("POST", "/api/crew/flow/tasks/{id}/lanes/cancel"),
     ("POST", "/api/crew/review/{task_id}/consent"),
@@ -795,6 +799,26 @@ pub const PERSON: &[(&str, &str, &str)] = &[
         "POST",
         "/api/crew/projects/{id}/worker-provider/set",
         "Crew write behind local_only: the person chooses whether a project's workers stay on the lead's provider or may go to any allowed one",
+    ),
+    (
+        "PUT",
+        "/api/crew/settings",
+        "Crew write behind local_only: the person updates global Crew defaults and default bot roster",
+    ),
+    (
+        "PUT",
+        "/api/crew/projects/{id}/profile",
+        "Crew write behind local_only: the person confirms or updates a project's Crew profile and bot roster",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/profile/probe",
+        "Crew write behind local_only: the person triggers SetupProber to propose a project's Crew profile",
+    ),
+    (
+        "POST",
+        "/api/crew/threads/{id}/channel/post",
+        "Crew write behind local_only: the person posts and routes a message through a Chief of Staff thread channel",
     ),
     (
         "POST",

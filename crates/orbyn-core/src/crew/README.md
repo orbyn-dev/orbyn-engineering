@@ -186,6 +186,13 @@ measures each and guards a budget with 25% headroom. Re-measure with
   run (docs/crew.md, "Verification without limits").
 - Tier words match whole words in a model's id or label; they are defaults to check against real ids.
 
+## Chief of Staff Channel & Persistent Crew Profiles
+
+- `profile.rs` (`ProjectCrewStore`, `SetupProber`): owns Region A (`Unconfigured -> Probing -> Proposed -> Ready -> Stale`, `Stale -> Probing`, `Ready -> Probing`), persists global `CrewGlobalSettings` (`settings` key `"crew_global_settings"`) and per-project `ProjectCrewProfile` (`project_preferences` key `"crew_profile"`) with audit rows in the same SQLite transaction, probes installed/signed-in providers via `ProviderFacts` and repo stack/checks via filesystem reads, and enforces `NoSilentModelSwap` and `StrictDepthOne` (`max_depth = 1`).
+- `channel_router.rs` (`ThreadChannelService`): owns Region B (`Idle`, `SetupGate`, `Routing`, `CoSDirect`, `CoSPlan`, `Dispatched`, `Reviewing`, `Verifying`), enforces `SetupGate`, `DeterministicFirst` (`@Name`, `@everyone`, `reply_to_task_id`, `"continue"` with `llm_routing_calls == 0`), `IndependentReviewGate` (independent `Reviewer` `APPROVE` + passing `AnswerKey` checks before closing substantial Builder diffs), `NoSidebarSpam` (per-thread `DelegatedBotSummary`), and broadcasts live `ThreadChannelEvent`s for SSE subscribers.
+- `bot_drain.rs` (`BotDrainScheduler`): owns Region D (`Dormant`, `Queued`, `Acquiring`, `Executing`, `Compacting`, `Paused`, `Retired`) with Region C task lifecycle integration, per-`(thread_id, bot_id)` FIFO queues, `max_parallel_bots` slot gating, `SingleWriteLease` (non-overlapping `owned_paths` and distinct write worktrees for active writer bots), and `StrictDepthOne` (`max_depth = 1`, no sub-worker recursion).
+- `channel_api.rs`: `Core` facade methods backing `crates/orbynd/src/routes/crew_channel.rs`.
+
 ## How it is tested
 
 Fake engines (`tests/fake.rs`) stand in for the registry, so each filter, each score, the

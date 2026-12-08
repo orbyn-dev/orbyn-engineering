@@ -29,8 +29,10 @@ macro_rules! crew_object {
 
 mod answer_key;
 mod board;
+mod bot_drain;
 mod brief;
 mod canonical;
+mod channel;
 mod check;
 mod common;
 mod evidence;
@@ -43,6 +45,7 @@ mod lease;
 mod message;
 mod needs_you;
 mod person_start;
+mod profile;
 mod report;
 mod result;
 mod review;
@@ -51,8 +54,10 @@ mod text;
 
 pub use answer_key::*;
 pub use board::*;
+pub use bot_drain::*;
 pub use brief::*;
 pub use canonical::{canonical_json, object_id};
+pub use channel::*;
 pub use check::*;
 pub use common::{CrewAuthor, CrewError, CrewRole, ErrorCode, Verdict, reject_floats};
 pub use evidence::*;
@@ -65,6 +70,7 @@ pub use lease::*;
 pub use message::*;
 pub use needs_you::*;
 pub use person_start::*;
+pub use profile::*;
 pub use report::*;
 pub use result::*;
 pub use review::*;
