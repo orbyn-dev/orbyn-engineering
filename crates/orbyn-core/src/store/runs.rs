@@ -344,6 +344,71 @@ impl Store {
         })
     }
 
+    /// Updates only `threads.usage`, leaving `runs.usage` untouched.
+    pub fn set_thread_usage(&self, thread_id: &str, usage: Option<&ThreadUsage>) -> Result<()> {
+        let text = usage.map(serde_json::to_string).transpose()?;
+        self.commit(|tx, _| {
+            let changed = tx.execute(
+                "UPDATE threads SET usage = ?2 WHERE id = ?1",
+                params![thread_id, text],
+            )?;
+            if changed == 0 {
+                return Err(CoreError::NotFound("thread".into()));
+            }
+            Ok(())
+        })
+    }
+
+    /// Records `usage` on the run row only, leaving `threads.usage` untouched.
+    pub fn record_run_usage_only(&self, run_id: &str, usage: &ThreadUsage) -> Result<()> {
+        let text = serde_json::to_string(usage)?;
+        self.commit(|tx, _| {
+            guard_active(tx, &self.epoch, run_id)?;
+            tx.execute(
+                "UPDATE runs SET usage = ?2 WHERE id = ?1",
+                params![run_id, text],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// Returns `true` when `thread_id` has an engine session or at least one run
+    /// (in any state) whose prompt does not parse as `RunKind::Compact`.
+    pub fn has_compactable_history(&self, thread_id: &str) -> Result<bool> {
+        let conn = self.reader();
+        let has_session: bool = conn
+            .query_row(
+                "SELECT engine_session IS NOT NULL FROM threads WHERE id = ?1",
+                [thread_id],
+                |row| row.get(0),
+            )
+            .optional()?
+            .ok_or_else(|| CoreError::NotFound("thread".into()))?;
+        if has_session {
+            return Ok(true);
+        }
+        let mut statement = conn.prepare(
+            "SELECT tm.text
+             FROM runs r
+             LEFT JOIN thread_messages tm
+               ON tm.thread_id = r.thread_id
+              AND tm.run_key = r.id
+              AND tm.message_id = r.id || ':prompt'
+             WHERE r.thread_id = ?1",
+        )?;
+        let mut rows = statement.query([thread_id])?;
+        while let Some(row) = rows.next()? {
+            let prompt: Option<String> = row.get(0)?;
+            if prompt.as_deref().is_some_and(|text| {
+                crate::agents::driver::RunKind::parse(text)
+                    != crate::agents::driver::RunKind::Compact
+            }) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// Cumulative token counts across all runs on `thread_id` that recorded usage.
     pub fn thread_cumulative_tokens(&self, thread_id: &str) -> Result<CumulativeTokens> {
         let conn = self.reader();
@@ -1045,9 +1110,10 @@ fn extract_run_tokens(engine: &str, usage: &ThreadUsage) -> CumulativeTokens {
             tokens_cached: raw
                 .pointer("/total/cachedInputTokens")
                 .and_then(Value::as_u64),
-            tokens_total: usage
-                .total_tokens
-                .or_else(|| raw.pointer("/total/totalTokens").and_then(Value::as_u64)),
+            tokens_total: raw
+                .pointer("/total/totalTokens")
+                .and_then(Value::as_u64)
+                .or(usage.total_tokens),
         };
     }
     if raw.get("input_tokens").is_some() || raw.get("output_tokens").is_some() {
@@ -2007,5 +2073,183 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn codex_cumulative_tokens_prefer_raw_total_when_usage_total_holds_last_fill() {
+        let (_dir, store, project_id) = open();
+        let codex_t = thread(&store, &project_id, "codex", Some("gpt-5"));
+        let run = store
+            .admit_run(Admission {
+                thread_id: &codex_t,
+                prompt: "hi",
+                actor: "tester",
+            })
+            .unwrap();
+        store.mark_starting(&run.id).unwrap();
+        store.mark_running(&run.id).unwrap();
+        store.set_engine_session(&run.id, "sess-codex").unwrap();
+        // `usage.total_tokens` holds `/last/totalTokens` (current context fill = 180),
+        // while `/total/totalTokens` holds cumulative session total = 950.
+        store
+            .record_usage(
+                &run.id,
+                &ThreadUsage {
+                    total_tokens: Some(180),
+                    context_window: Some(200_000),
+                    raw: json!({
+                        "total": {
+                            "inputTokens": 700,
+                            "cachedInputTokens": 200,
+                            "outputTokens": 250,
+                            "totalTokens": 950
+                        },
+                        "last": {
+                            "inputTokens": 150,
+                            "cachedInputTokens": 50,
+                            "outputTokens": 30,
+                            "totalTokens": 180
+                        }
+                    }),
+                },
+            )
+            .unwrap();
+        store
+            .finish_run(&run.id, RunState::Completed, None)
+            .unwrap();
+
+        let cumulative = store.thread_cumulative_tokens(&codex_t).unwrap();
+        assert_eq!(
+            cumulative,
+            CumulativeTokens {
+                tokens_in: Some(700),
+                tokens_out: Some(250),
+                tokens_cached: Some(200),
+                tokens_total: Some(950),
+            }
+        );
+    }
+
+    #[test]
+    fn set_thread_usage_and_record_run_usage_only_separate_context_and_billing() {
+        let (_dir, store, project_id) = open();
+        let tid = thread(&store, &project_id, "claude", Some("claude-sonnet-4"));
+        let r1 = store
+            .admit_run(Admission {
+                thread_id: &tid,
+                prompt: "hello",
+                actor: "tester",
+            })
+            .unwrap();
+        store.mark_starting(&r1.id).unwrap();
+        store.mark_running(&r1.id).unwrap();
+        store
+            .record_usage(
+                &r1.id,
+                &ThreadUsage {
+                    total_tokens: Some(1000),
+                    context_window: Some(200_000),
+                    raw: json!({ "input_tokens": 800, "output_tokens": 200 }),
+                },
+            )
+            .unwrap();
+        store.finish_run(&r1.id, RunState::Completed, None).unwrap();
+
+        // Clear thread context usage without losing cumulative billing tokens.
+        store.set_thread_usage(&tid, None).unwrap();
+        assert_eq!(store.usage(&tid).unwrap(), None);
+        assert_eq!(
+            store.thread_cumulative_tokens(&tid).unwrap().tokens_total,
+            Some(1000)
+        );
+
+        // Set post-compaction thread context usage without altering cumulative billing tokens.
+        let after = ThreadUsage {
+            total_tokens: Some(120),
+            context_window: Some(200_000),
+            raw: json!({ "compacted": true, "afterTokens": 120 }),
+        };
+        store.set_thread_usage(&tid, Some(&after)).unwrap();
+        assert_eq!(store.usage(&tid).unwrap(), Some(after.clone()));
+        assert_eq!(
+            store.thread_cumulative_tokens(&tid).unwrap().tokens_total,
+            Some(1000)
+        );
+
+        // Record run-only billing usage on a second run without touching threads.usage.
+        let r2 = store
+            .admit_run(Admission {
+                thread_id: &tid,
+                prompt: "/compact",
+                actor: "tester",
+            })
+            .unwrap();
+        store.mark_starting(&r2.id).unwrap();
+        store.mark_running(&r2.id).unwrap();
+        store
+            .record_run_usage_only(
+                &r2.id,
+                &ThreadUsage {
+                    total_tokens: Some(400),
+                    context_window: Some(200_000),
+                    raw: json!({ "input_tokens": 300, "output_tokens": 100 }),
+                },
+            )
+            .unwrap();
+        assert_eq!(store.usage(&tid).unwrap(), Some(after));
+        assert_eq!(
+            store.thread_cumulative_tokens(&tid).unwrap().tokens_total,
+            Some(1400)
+        );
+    }
+
+    #[test]
+    fn has_compactable_history_checks_sessions_and_non_compact_runs() {
+        let (_dir, store, project_id) = open();
+
+        // 1. Empty thread has no compactable history.
+        let empty = thread(&store, &project_id, "codex", None);
+        assert!(!store.has_compactable_history(&empty).unwrap());
+
+        // 2. Thread with only a /compact run has no compactable history.
+        let compact_only = thread(&store, &project_id, "codex", None);
+        let c_run = store
+            .admit_run(Admission {
+                thread_id: &compact_only,
+                prompt: "/compact",
+                actor: "tester",
+            })
+            .unwrap();
+        store.mark_starting(&c_run.id).unwrap();
+        store.mark_running(&c_run.id).unwrap();
+        store
+            .finish_run(&c_run.id, RunState::Completed, None)
+            .unwrap();
+        assert!(!store.has_compactable_history(&compact_only).unwrap());
+
+        // 3. Thread with a cancelled non-compact run has compactable history.
+        let cancelled = thread(&store, &project_id, "codex", None);
+        let k_run = store
+            .admit_run(Admission {
+                thread_id: &cancelled,
+                prompt: "explain this",
+                actor: "tester",
+            })
+            .unwrap();
+        store
+            .finish_run(&k_run.id, RunState::Cancelled, None)
+            .unwrap();
+        assert!(store.has_compactable_history(&cancelled).unwrap());
+
+        // 4. Thread with engine_session set has compactable history even without runs.
+        let resumed = thread(&store, &project_id, "codex", None);
+        store
+            .writer()
+            .execute(
+                "UPDATE threads SET engine_session = 'sess-imported' WHERE id = ?1",
+                [&resumed],
+            )
+            .unwrap();
+        assert!(store.has_compactable_history(&resumed).unwrap());
     }
 }

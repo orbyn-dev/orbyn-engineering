@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use orbyn_contracts::AgUiEvent;
+use orbyn_contracts::{AgUiEvent, ThreadUsage};
 use serde_json::{Value, json};
 
 use crate::agents::driver::EngineEvent;
@@ -20,6 +20,16 @@ pub(crate) struct UpdateMapper {
     /// Text already shown for each version 2 `messageId`, so a whole-message
     /// update adds only what a chunk or an earlier update has not.
     shown: HashMap<String, String>,
+    /// True once a live `usage_update` (or Kiro `context_usage`) arrived during the run.
+    pub(crate) saw_usage_update: bool,
+    /// Accumulated `compaction_summary_chunk` deltas keyed by `compactionId`.
+    compaction_summaries: HashMap<String, String>,
+    /// True once `context.compacted` was emitted for the current compaction.
+    compacted_emitted: bool,
+    /// Non-empty `compactionId`s that already emitted `context.compacted`.
+    compacted_ids: HashSet<String>,
+    /// Prompt/run-end usage fallback, emitted in `close` only if no live `usage_update` arrived.
+    result_usage: Option<Value>,
 }
 
 impl UpdateMapper {
@@ -27,6 +37,15 @@ impl UpdateMapper {
         Self {
             historical_id: Some(0),
             ..Self::default()
+        }
+    }
+
+    /// Records prompt/run-end usage as a fallback when no live `usage_update` arrived.
+    pub(crate) fn note_result_usage(&mut self, usage: Option<&Value>) {
+        if !self.saw_usage_update
+            && let Some(usage) = usage
+        {
+            self.result_usage = Some(usage.clone());
         }
     }
     fn note_shown(&mut self, update: &Value) {
@@ -254,9 +273,210 @@ impl UpdateMapper {
                     .into(),
                 );
             }
+            Some("usage_update") => {
+                let used = update.get("used").and_then(Value::as_u64);
+                let size = update.get("size").and_then(Value::as_u64);
+                self.saw_usage_update = true;
+                events.push(EngineEvent::Usage(ThreadUsage {
+                    total_tokens: used,
+                    context_window: size,
+                    raw: update.clone(),
+                }));
+            }
+            Some("compaction_summary_chunk") => {
+                let id = update
+                    .get("compactionId")
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                let chunk = compaction_chunk_text(update);
+                if !chunk.is_empty() {
+                    self.compaction_summaries
+                        .entry(id.to_owned())
+                        .or_default()
+                        .push_str(&chunk);
+                }
+            }
+            Some("compaction_update") => self.map_compaction_update(update, &mut events),
+            Some("session_info_update") => self.map_session_info_update(update, &mut events),
             _ => {}
         }
         events
+    }
+
+    fn map_compaction_update(&mut self, update: &Value, events: &mut Vec<EngineEvent>) {
+        let id = update
+            .get("compactionId")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let status = update.get("status").and_then(Value::as_str);
+        let trigger = compaction_trigger(update).unwrap_or("auto");
+        let before_tokens = update
+            .get("beforeTokens")
+            .or_else(|| update.get("before_tokens"))
+            .and_then(Value::as_u64);
+        let after_tokens = update
+            .get("afterTokens")
+            .or_else(|| update.get("after_tokens"))
+            .and_then(Value::as_u64);
+        match status {
+            Some("pending" | "in_progress" | "running") => {
+                self.compacted_emitted = false;
+                let mut payload = serde_json::Map::new();
+                payload.insert("trigger".into(), json!(trigger));
+                if !id.is_empty() {
+                    payload.insert("compactionId".into(), json!(id));
+                }
+                if let Some(before) = before_tokens {
+                    payload.insert("beforeTokens".into(), json!(before));
+                }
+                events.push(
+                    AgUiEvent::Custom {
+                        name: "context.compacting".into(),
+                        value: Value::Object(payload),
+                    }
+                    .into(),
+                );
+            }
+            Some("completed") => {
+                let accumulated = self
+                    .compaction_summaries
+                    .remove(id)
+                    .filter(|s| !s.is_empty());
+                let summary = compaction_summary(update).or(accumulated);
+                let duplicate = if id.is_empty() {
+                    self.compacted_emitted
+                } else {
+                    !self.compacted_ids.insert(id.to_owned())
+                };
+                if duplicate {
+                    return;
+                }
+                self.compacted_emitted = true;
+                let mut payload = serde_json::Map::new();
+                payload.insert("trigger".into(), json!(trigger));
+                if !id.is_empty() {
+                    payload.insert("compactionId".into(), json!(id));
+                }
+                if let Some(before) = before_tokens {
+                    payload.insert("beforeTokens".into(), json!(before));
+                }
+                if let Some(after) = after_tokens {
+                    payload.insert("afterTokens".into(), json!(after));
+                }
+                if let Some(summary) = summary {
+                    payload.insert("summary".into(), json!(summary));
+                }
+                events.push(
+                    AgUiEvent::Custom {
+                        name: "context.compacted".into(),
+                        value: Value::Object(payload),
+                    }
+                    .into(),
+                );
+            }
+            Some("failed" | "cancelled") => {
+                self.compaction_summaries.remove(id);
+                let cancelled = status == Some("cancelled");
+                let message = update
+                    .get("error")
+                    .and_then(|err| {
+                        err.as_str()
+                            .or_else(|| err.get("message").and_then(Value::as_str))
+                    })
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(if cancelled {
+                        "Context compaction was cancelled."
+                    } else {
+                        "Context compaction failed."
+                    });
+                let mut payload = serde_json::Map::new();
+                payload.insert("trigger".into(), json!(trigger));
+                payload.insert("cancelled".into(), json!(cancelled));
+                payload.insert("message".into(), json!(message));
+                if !id.is_empty() {
+                    payload.insert("compactionId".into(), json!(id));
+                }
+                events.push(
+                    AgUiEvent::Custom {
+                        name: "context.compaction_failed".into(),
+                        value: Value::Object(payload),
+                    }
+                    .into(),
+                );
+            }
+            _ => {}
+        }
+    }
+
+    fn map_session_info_update(&mut self, update: &Value, events: &mut Vec<EngineEvent>) {
+        let Some(kiro) = update.pointer("/_meta/kiro") else {
+            return;
+        };
+        match kiro.get("kind").and_then(Value::as_str) {
+            Some("summarization_completed") => {
+                let trigger = compaction_trigger(update)
+                    .or_else(|| kiro.get("trigger").and_then(Value::as_str))
+                    .unwrap_or("auto");
+                let status = kiro
+                    .pointer("/summarization/status")
+                    .and_then(Value::as_str);
+                if matches!(status, Some("failed" | "cancelled")) {
+                    let cancelled = status == Some("cancelled");
+                    let message = kiro
+                        .pointer("/summarization/error")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or(if cancelled {
+                            "Context compaction was cancelled."
+                        } else {
+                            "Context compaction failed."
+                        });
+                    events.push(
+                        AgUiEvent::Custom {
+                            name: "context.compaction_failed".into(),
+                            value: json!({
+                                "trigger": trigger,
+                                "cancelled": cancelled,
+                                "message": message,
+                            }),
+                        }
+                        .into(),
+                    );
+                    return;
+                }
+                if self.compacted_emitted {
+                    return;
+                }
+                self.compacted_emitted = true;
+                let summary = kiro
+                    .get("conversationSummary")
+                    .or_else(|| kiro.pointer("/summarization/summary/conversationSummary"))
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty());
+                let mut payload = serde_json::Map::new();
+                payload.insert("trigger".into(), json!(trigger));
+                if let Some(summary) = summary {
+                    payload.insert("summary".into(), json!(summary));
+                }
+                events.push(
+                    AgUiEvent::Custom {
+                        name: "context.compacted".into(),
+                        value: Value::Object(payload),
+                    }
+                    .into(),
+                );
+            }
+            Some("context_usage") => {
+                if let Some(usage) = kiro_context_usage(kiro, update) {
+                    self.saw_usage_update = true;
+                    events.push(EngineEvent::Usage(usage));
+                }
+            }
+            _ => {}
+        }
     }
 
     fn close_text(&mut self, events: &mut Vec<EngineEvent>) {
@@ -280,6 +500,12 @@ impl UpdateMapper {
         self.close_reasoning(&mut events);
         for id in self.tools.drain() {
             events.push(AgUiEvent::ToolCallEnd { tool_call_id: id }.into());
+        }
+        if !self.saw_usage_update
+            && let Some(usage) = self.result_usage.take()
+            && let Some(parsed) = acp_result_usage(&usage)
+        {
+            events.push(EngineEvent::Usage(parsed));
         }
         events
     }
@@ -322,4 +548,137 @@ fn tool_output(update: &Value) -> String {
                 .join("\n")
         })
         .unwrap_or_default()
+}
+
+fn compaction_trigger(update: &Value) -> Option<&str> {
+    update
+        .get("trigger")
+        .or_else(|| update.pointer("/_meta/trigger"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+}
+
+fn content_block_text(block: &Value) -> Option<&str> {
+    block
+        .as_str()
+        .or_else(|| block.get("text").and_then(Value::as_str))
+        .or_else(|| block.pointer("/content/text").and_then(Value::as_str))
+        .filter(|s| !s.is_empty())
+}
+
+fn compaction_chunk_text(update: &Value) -> String {
+    if let Some(content) = update.get("content") {
+        if let Some(text) = content_block_text(content) {
+            return text.to_owned();
+        }
+        if let Some(blocks) = content.as_array() {
+            return blocks
+                .iter()
+                .filter_map(content_block_text)
+                .collect::<Vec<_>>()
+                .join("");
+        }
+    }
+    update
+        .get("delta")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned()
+}
+
+fn compaction_summary(update: &Value) -> Option<String> {
+    let raw = update.get("summary")?;
+    if let Some(text) = raw.as_str() {
+        let trimmed = text.trim();
+        return (!trimmed.is_empty()).then(|| trimmed.to_owned());
+    }
+    if let Some(blocks) = raw.as_array() {
+        let joined = blocks
+            .iter()
+            .filter_map(content_block_text)
+            .collect::<Vec<_>>()
+            .join("\n");
+        let trimmed = joined.trim();
+        return (!trimmed.is_empty()).then(|| trimmed.to_owned());
+    }
+    None
+}
+
+fn kiro_context_usage(kiro: &Value, raw_update: &Value) -> Option<ThreadUsage> {
+    let direct_total = kiro
+        .pointer("/contextUsage/usedTokens")
+        .or_else(|| kiro.pointer("/contextUsage/totalTokens"))
+        .or_else(|| kiro.pointer("/contextUsage/tokens"))
+        .or_else(|| kiro.get("usedTokens"))
+        .or_else(|| kiro.get("totalTokens"))
+        .or_else(|| kiro.get("tokens"))
+        .and_then(Value::as_u64);
+    let breakdown_total = if direct_total.is_some() {
+        None
+    } else if let Some(breakdown) = kiro.get("breakdown").and_then(Value::as_object) {
+        let mut saw_numeric = false;
+        let mut sum = 0u64;
+        for entry in breakdown.values() {
+            if let Some(tokens) = entry.get("tokens").and_then(Value::as_u64) {
+                saw_numeric = true;
+                sum = sum.saturating_add(tokens);
+            }
+        }
+        (saw_numeric && sum > 0).then_some(sum)
+    } else {
+        None
+    };
+    let total_tokens = direct_total.or(breakdown_total);
+    let context_window = kiro
+        .pointer("/contextUsage/contextWindow")
+        .or_else(|| kiro.pointer("/contextUsage/maxTokens"))
+        .or_else(|| kiro.get("contextWindow"))
+        .or_else(|| kiro.get("maxTokens"))
+        .and_then(Value::as_u64)
+        .filter(|&w| w > 0);
+    if total_tokens.is_none() && context_window.is_none() {
+        return None;
+    }
+    Some(ThreadUsage {
+        total_tokens,
+        context_window,
+        raw: raw_update.clone(),
+    })
+}
+
+fn acp_result_usage(usage: &Value) -> Option<ThreadUsage> {
+    let in_t = usage
+        .get("inputTokens")
+        .or_else(|| usage.get("input_tokens"))
+        .and_then(Value::as_u64);
+    let out_t = usage
+        .get("outputTokens")
+        .or_else(|| usage.get("output_tokens"))
+        .and_then(Value::as_u64);
+    let total_tokens = usage
+        .get("totalTokens")
+        .or_else(|| usage.get("total_tokens"))
+        .or_else(|| usage.get("tokens"))
+        .and_then(Value::as_u64)
+        .or_else(|| match (in_t, out_t) {
+            (Some(i), Some(o)) => Some(i.saturating_add(o)),
+            (Some(i), None) => Some(i),
+            (None, Some(o)) => Some(o),
+            (None, None) => None,
+        });
+    let context_window = usage
+        .get("contextWindow")
+        .or_else(|| usage.get("context_window"))
+        .or_else(|| usage.get("maxTokens"))
+        .and_then(Value::as_u64)
+        .filter(|&w| w > 0);
+    if !total_tokens.is_some_and(|t| t > 0) && context_window.is_none() {
+        return None;
+    }
+    Some(ThreadUsage {
+        total_tokens,
+        context_window,
+        raw: usage.clone(),
+    })
 }

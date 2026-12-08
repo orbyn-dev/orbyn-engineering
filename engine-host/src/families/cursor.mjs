@@ -79,6 +79,16 @@ function protocolError(name, message, kind) {
   return Object.assign(new Error(message), { name, kind });
 }
 
+/** `/compact` and `/compact <instructions>` trigger `agent.summarize()`. */
+export function parseCompactCommand(value) {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  const match = /^\/compact(?:\s+([\s\S]*))?$/i.exec(trimmed);
+  if (!match) return null;
+  const instructions = match[1]?.trim() ?? "";
+  return instructions === "" ? {} : { customInstructions: instructions };
+}
+
 export function cursorFamily({ loadSdk, env = process.env, fetch: fetchImpl = globalThis.fetch }) {
   let probed;
   return {
@@ -134,11 +144,20 @@ export function cursorFamily({ loadSdk, env = process.env, fetch: fetchImpl = gl
         }
       };
 
+      const emitDelta = (run, update) => {
+        if (run.ready) ctx.send({ type: "delta", sendId: run.sendId, update });
+        else run.pending.push(update);
+      };
+
       const settle = (session, run, result) => {
         const status = result?.status;
         // The SDK's own result usage wins; without it (a cancel, the no-progress error) the turn-ended totals stand in.
         result = { ...result, usage: result?.usage ?? run.usage };
         if (status === "finished") {
+          if (run.compact && !run.sawSummaryCompleted) {
+            run.sawSummaryCompleted = true;
+            emitDelta(run, { type: "summary-completed", trigger: "manual" });
+          }
           return finish(session, run, { ok: true, result: { reason: "completed", threadDisposition: "reusable", usage: result.usage } });
         }
         if (status === "cancelled") {
@@ -147,6 +166,10 @@ export function cursorFamily({ loadSdk, env = process.env, fetch: fetchImpl = gl
         const text = String(get(result?.error, "message") ?? "");
         // Cursor ends a run with this error after the answer was already delivered (T3 adapter rule).
         if (status === "error" && run.turnEnded && text === NO_PROGRESS) {
+          if (run.compact && !run.sawSummaryCompleted) {
+            run.sawSummaryCompleted = true;
+            emitDelta(run, { type: "summary-completed", trigger: "manual" });
+          }
           return finish(session, run, { ok: true, result: { reason: "completed", threadDisposition: "reusable", usage: result.usage } });
         }
         return failRun(session, run, result?.error ?? new Error(`Cursor ended the run with status ${status ?? "unknown"}.`));
@@ -221,30 +244,55 @@ export function cursorFamily({ loadSdk, env = process.env, fetch: fetchImpl = gl
               if (session.run) throw protocolError("RunInProgress", "a run is already open on this session", "invalid_request");
               const message = request.message;
               const text = typeof message === "string" ? message : message?.text;
+              const compact = typeof text === "string" ? parseCompactCommand(text) : null;
               if (typeof message === "object" && message !== null && (message.attachments?.length ?? 0) > 0) {
+                if (compact !== null) throw protocolError("InvalidAttachment", "/compact takes no attachments.", "invalid_request");
                 throw protocolError("UnsupportedRequest", "Cursor attachments are not supported yet.", "unsupported");
               }
               if (typeof text !== "string" || text.trim() === "") throw protocolError("InvalidRequest", "send needs message text", "invalid_request");
+              if (compact !== null && typeof session.agent.summarize !== "function") {
+                throw protocolError("UnsupportedRequest", "This Cursor SDK version does not support /compact. Start a new thread to continue with a fresh context.", "unsupported");
+              }
               const { apiKey: _ignored, onDelta: _ignoredDelta, ...sendOptions } = request.options ?? {};
               const sendId = request.id;
-              const run = { sendId, done: false, ready: false, pending: [], handle: null, turnEnded: false, usage: undefined };
+              const run = { sendId, done: false, ready: false, pending: [], handle: null, turnEnded: false, usage: undefined, compact: compact !== null, sawSummaryCompleted: false };
               const emit = (update) => ctx.send({ type: "delta", sendId, update });
               session.run = run;
               runs.set(sendId, session);
               starting.add(sendId);
+              let waitPromise;
               try {
-                run.handle = await session.agent.send(text, {
-                  ...sendOptions,
-                  onDelta: async ({ update }) => {
-                    if (run.done) return;
-                    if (update?.type === "turn-ended") {
-                      run.turnEnded = true;
-                      run.usage = addUsage(run.usage, update.usage);
-                    }
-                    if (run.ready) emit(update);
-                    else run.pending.push(update);
-                  },
-                });
+                if (compact !== null) {
+                  run.pending.push({ type: "summary-started", trigger: "manual" });
+                  const returned = await session.agent.summarize();
+                  if (returned && typeof returned.wait === "function") {
+                    run.handle = returned;
+                    waitPromise = Promise.resolve(returned.wait()).then((res) =>
+                      res && typeof res === "object" && typeof res.status === "string" ? res : { status: "finished" },
+                    );
+                  } else {
+                    waitPromise = Promise.resolve(
+                      returned && typeof returned === "object" && typeof returned.status === "string" ? returned : { status: "finished" },
+                    );
+                  }
+                } else {
+                  run.handle = await session.agent.send(text, {
+                    ...sendOptions,
+                    onDelta: async ({ update }) => {
+                      if (run.done) return;
+                      if (update?.type === "turn-ended") {
+                        run.turnEnded = true;
+                        run.usage = addUsage(run.usage, update.usage);
+                      }
+                      if (update?.type === "summary-completed") {
+                        run.sawSummaryCompleted = true;
+                      }
+                      if (run.ready) emit(update);
+                      else run.pending.push(update);
+                    },
+                  });
+                  waitPromise = Promise.resolve(run.handle.wait());
+                }
               } catch (cause) {
                 if (session.run === run) session.run = null;
                 runs.delete(sendId);
@@ -267,16 +315,16 @@ export function cursorFamily({ loadSdk, env = process.env, fetch: fetchImpl = gl
                   resolve();
                 }),
               );
-              Promise.resolve(run.handle.wait()).then(
+              waitPromise.then(
                 (result) => ready.then(() => settle(session, run, result)),
                 (cause) => ready.then(() => failRun(session, run, cause)),
               );
-              return { runId: run.handle.id ?? run.handle.runId, engineSessionId: session.agent.agentId };
+              return { runId: run.handle?.id ?? run.handle?.runId ?? `run-${sendId}`, engineSessionId: session.agent.agentId };
             }
             case "steer": {
               const session = runs.get(request.sendId);
               const run = session?.run;
-              if (!run?.handle?.steer) return { outcome: "rejected", messageId: request.messageId };
+              if (!run?.handle?.steer || run.compact) return { outcome: "rejected", messageId: request.messageId };
               if (typeof request.text !== "string" || request.text.trim() === "") throw protocolError("InvalidRequest", "steer needs text", "invalid_request");
               const outcome = await run.handle.steer(request.text).catch(fail);
               // Anything but a delivered steer (the SDK's "revert_to_followup") is declined; the core sends a follow-up.
@@ -318,7 +366,7 @@ export function cursorFamily({ loadSdk, env = process.env, fetch: fetchImpl = gl
               if (!session) return null;
               sessions.delete(request.sessionId);
               const run = session.run;
-              if (run && !run.handle) {
+              if (run && starting.has(run.sendId)) {
                 run.done = true; // still starting: the send fails as cancelled, no runDone
               } else if (run) {
                 await cancelRun(run).catch(() => {});

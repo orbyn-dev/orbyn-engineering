@@ -26,7 +26,7 @@ pub(crate) struct PiMapper {
     /// Open tool calls in start order, for a run that ends mid-tool.
     tools: Vec<String>,
     completed: BTreeSet<String>,
-    result_usage: Option<(u64, u64)>,
+    result_usage: Option<Value>,
 }
 
 fn field<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
@@ -85,8 +85,7 @@ impl PiMapper {
     /// The host's `runDone.result.usage`: the run total, summed over its assistant messages.
     pub(crate) fn note_result_usage(&mut self, usage: Option<&Value>) {
         if let Some(usage) = usage {
-            let count = |key: &str| usage.get(key).and_then(Value::as_u64).unwrap_or(0);
-            self.result_usage = Some((count("inputTokens"), count("outputTokens")));
+            self.result_usage = Some(usage.clone());
         }
     }
 
@@ -101,6 +100,8 @@ impl PiMapper {
             Some("tool_execution_start") => self.tool_start(update, &mut events),
             Some("tool_execution_end") => self.tool_end(update, &mut events),
             Some("extension_ui_request") => self.extension_ui(update, &mut events),
+            Some("compaction_start") => self.compaction_start(update, &mut events),
+            Some("compaction_end") => self.compaction_end(update, &mut events),
             Some("turn_end" | "agent_end") => self.close_turn(&mut events),
             _ => {}
         }
@@ -140,17 +141,43 @@ impl PiMapper {
                 .into(),
             );
         }
-        if let Some((in_t, out_t)) = self.result_usage.take() {
-            let total = in_t.saturating_add(out_t);
-            if total > 0 {
+        if let Some(usage) = self.result_usage.take() {
+            let in_t = usage
+                .get("inputTokens")
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
+            let out_t = usage
+                .get("outputTokens")
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
+            let total = usage
+                .get("totalTokens")
+                .or_else(|| usage.get("tokens"))
+                .and_then(Value::as_u64)
+                .unwrap_or_else(|| in_t.saturating_add(out_t));
+            let context_window = usage
+                .get("contextWindow")
+                .or_else(|| usage.get("context_window"))
+                .and_then(Value::as_u64)
+                .filter(|&w| w > 0);
+            if total > 0 || context_window.is_some() {
+                let mut raw = json!({
+                    "inputTokens": in_t,
+                    "outputTokens": out_t,
+                    "tokens": total,
+                });
+                if let (Some(obj), Some(w)) = (raw.as_object_mut(), context_window) {
+                    obj.insert("contextWindow".into(), json!(w));
+                }
+                if usage.get("compacted").and_then(Value::as_bool) == Some(true)
+                    && let Some(obj) = raw.as_object_mut()
+                {
+                    obj.insert("compacted".into(), json!(true));
+                }
                 events.push(EngineEvent::Usage(ThreadUsage {
-                    total_tokens: Some(total),
-                    context_window: None,
-                    raw: json!({
-                        "inputTokens": in_t,
-                        "outputTokens": out_t,
-                        "tokens": total,
-                    }),
+                    total_tokens: (total > 0).then_some(total),
+                    context_window,
+                    raw,
                 }));
             }
         }
@@ -377,6 +404,81 @@ impl PiMapper {
         events.push(
             AgUiEvent::Custom {
                 name: "pi.notify".into(),
+                value: Value::Object(payload),
+            }
+            .into(),
+        );
+    }
+
+    fn compaction_start(&self, update: &Value, events: &mut Vec<EngineEvent>) {
+        let trigger = field(update, "reason")
+            .or_else(|| field(update, "trigger"))
+            .unwrap_or("auto");
+        events.push(
+            AgUiEvent::Custom {
+                name: "context.compacting".into(),
+                value: json!({ "trigger": trigger }),
+            }
+            .into(),
+        );
+    }
+
+    fn compaction_end(&self, update: &Value, events: &mut Vec<EngineEvent>) {
+        let trigger = field(update, "reason")
+            .or_else(|| field(update, "trigger"))
+            .unwrap_or("auto");
+        let aborted = update.get("aborted").and_then(Value::as_bool) == Some(true);
+        let error_message = field(update, "errorMessage")
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        if aborted || error_message.is_some() {
+            let message = error_message.unwrap_or(if aborted {
+                "Context compaction was aborted."
+            } else {
+                "Context compaction failed."
+            });
+            events.push(
+                AgUiEvent::Custom {
+                    name: "context.compaction_failed".into(),
+                    value: json!({
+                        "trigger": trigger,
+                        "cancelled": aborted,
+                        "message": message,
+                    }),
+                }
+                .into(),
+            );
+            return;
+        }
+        let result = update.get("result");
+        let before_tokens = result
+            .and_then(|r| r.get("tokensBefore"))
+            .and_then(Value::as_u64);
+        let after_tokens = result
+            .and_then(|r| {
+                r.get("estimatedTokensAfter")
+                    .or_else(|| r.get("tokensAfter"))
+            })
+            .and_then(Value::as_u64);
+        let summary = result
+            .and_then(|r| field(r, "summary"))
+            .or_else(|| field(update, "summary"))
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let mut payload = serde_json::Map::new();
+        payload.insert("trigger".into(), json!(trigger));
+        if let Some(before) = before_tokens {
+            payload.insert("beforeTokens".into(), json!(before));
+        }
+        if let Some(after) = after_tokens {
+            payload.insert("afterTokens".into(), json!(after));
+        }
+        if let Some(summary) = summary {
+            payload.insert("summary".into(), json!(summary));
+        }
+        events.push(
+            AgUiEvent::Custom {
+                name: "context.compacted".into(),
                 value: Value::Object(payload),
             }
             .into(),
@@ -625,5 +727,67 @@ mod tests {
             count(&ended, |e| matches!(e, AgUiEvent::TextMessageEnd { .. })),
             1
         );
+    }
+
+    #[test]
+    fn compaction_events_and_context_window_map_cleanly() {
+        let mut mapper = PiMapper::default();
+        let start = mapper.map(&json!({
+            "type": "compaction_start",
+            "reason": "manual"
+        }));
+        assert!(matches!(
+            start.as_slice(),
+            [EngineEvent::Agui(AgUiEvent::Custom { name, value })]
+                if name == "context.compacting" && value["trigger"] == "manual"
+        ));
+
+        let end = mapper.map(&json!({
+            "type": "compaction_end",
+            "reason": "manual",
+            "aborted": false,
+            "result": {
+                "summary": "Kept decisions.",
+                "tokensBefore": 4000,
+                "estimatedTokensAfter": 1200
+            }
+        }));
+        assert!(matches!(
+            end.as_slice(),
+            [EngineEvent::Agui(AgUiEvent::Custom { name, value })]
+                if name == "context.compacted"
+                    && value["trigger"] == "manual"
+                    && value["beforeTokens"] == 4000
+                    && value["afterTokens"] == 1200
+                    && value["summary"] == "Kept decisions."
+        ));
+
+        let failed = mapper.map(&json!({
+            "type": "compaction_end",
+            "reason": "auto",
+            "aborted": true,
+            "errorMessage": "Stopped"
+        }));
+        assert!(matches!(
+            failed.as_slice(),
+            [EngineEvent::Agui(AgUiEvent::Custom { name, value })]
+                if name == "context.compaction_failed"
+                    && value["trigger"] == "auto"
+                    && value["cancelled"] == true
+                    && value["message"] == "Stopped"
+        ));
+
+        mapper.note_result_usage(Some(&json!({
+            "compacted": true,
+            "totalTokens": 1200,
+            "contextWindow": 1_048_576
+        })));
+        let finished = mapper.finish();
+        assert!(matches!(
+            finished.as_slice(),
+            [EngineEvent::Usage(usage)]
+                if usage.total_tokens == Some(1200)
+                    && usage.context_window == Some(1_048_576)
+        ));
     }
 }

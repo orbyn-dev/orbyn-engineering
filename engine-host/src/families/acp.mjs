@@ -739,6 +739,10 @@ function wellFormedUpdate(update) {
     case "agent_thought_chunk":
     case "user_message_chunk":
       return isRecord(update.content);
+    case "compaction_update":
+    case "compaction_summary_chunk":
+    case "session_info_update":
+      return true;
     default:
       return true;
   }
@@ -911,7 +915,15 @@ const modeStateOf = (setup) => {
 };
 
 const isKiro = (session) => session.agent?.id === "kiro";
-const isKiroCompactCommand = (value) => /^\/compact(?:\s|$)/.test(value.trim());
+const isFx = (session) => session.agent?.id === "fx";
+export function parseCompactCommand(value) {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  const match = /^\/compact(?:\s+([\s\S]*))?$/i.exec(trimmed);
+  if (!match) return null;
+  const instructions = match[1]?.trim() ?? "";
+  return instructions === "" ? {} : { customInstructions: instructions };
+}
 const kiroExtensionMethods = (session) =>
   Array.isArray(session.init?.agentCapabilities?._meta?.kiro?.extensionMethods)
     ? session.init.agentCapabilities._meta.kiro.extensionMethods.filter((method) => typeof method === "string")
@@ -1013,6 +1025,18 @@ export function acpFamily({ spawn = spawnAcpAgent, startTimeoutMs = START_TIMEOU
         const delegated = { end_turn: { ok: true, reason: "completed" }, cancelled: { ok: true, reason: "cancelled" } }[stopReason];
         const failed = stopReason === "max_tokens" || stopReason === "max_turn_requests" ? "maxTurns" : stopReason === "refusal" ? "refused" : undefined;
         if (delegated) {
+          if (run.compact && delegated.reason === "completed" && !run.sawCompactionCompleted && !run.sawCompactionFailed) {
+            emit(run, {
+              type: "delta",
+              sendId: run.sendId,
+              update: {
+                sessionUpdate: "compaction_update",
+                ...(run.compactId === undefined ? {} : { compactionId: run.compactId }),
+                status: "completed",
+                _meta: { trigger: "manual" },
+              },
+            });
+          }
           finish(session, run, { ok: true, result: { reason: delegated.reason, threadDisposition: "reusable", ...(usage ? { usage } : {}) } });
           return;
         }
@@ -1047,7 +1071,10 @@ export function acpFamily({ spawn = spawnAcpAgent, startTimeoutMs = START_TIMEOU
           if (excerpt !== "") error = hostError("AcpExited", `${error.message} ${excerpt}`, "engine");
         }
         const broken = error.kind === "session_lost" || session.broken || session.processGone;
-        if (error.kind === "session_lost" || session.processGone) session.broken = true;
+        if (error.kind === "session_lost" || session.processGone) {
+          session.broken = true;
+          resolveCommandsWaiters(session);
+        }
         finish(session, run, failureFrame(error, { broken }));
       };
 
@@ -1364,6 +1391,7 @@ export function acpFamily({ spawn = spawnAcpAgent, startTimeoutMs = START_TIMEOU
           },
           onExit: () => {
             session.processGone = true;
+            resolveCommandsWaiters(session);
           },
         });
         child.onStderr((chunk) => {
@@ -1372,6 +1400,7 @@ export function acpFamily({ spawn = spawnAcpAgent, startTimeoutMs = START_TIMEOU
         void session.connection.closed.then((exit) => {
           if (session.closing) return;
           session.processGone = true;
+          resolveCommandsWaiters(session);
           const message = `The agent process exited (${exit?.code ?? exit?.signal ?? "unknown"}).`;
           const excerpt = acpStderrExcerpt(session.stderrTail);
           const error = hostError("AcpExited", excerpt ? `${message} ${excerpt}` : message, "engine");
@@ -1436,6 +1465,11 @@ export function acpFamily({ spawn = spawnAcpAgent, startTimeoutMs = START_TIMEOU
         };
         const adoptSetup = (result, engineSessionId) => {
           session.engineSessionId = engineSessionId;
+          if (session.availableCommands === null && session.pendingCommands?.has(engineSessionId)) {
+            session.availableCommands = session.pendingCommands.get(engineSessionId);
+            resolveCommandsWaiters(session);
+          }
+          session.pendingCommands?.clear();
           session.modelState = isRecord(result?.models) ? result.models : null;
           session.configOptions = normalizeConfigOptions(result?.configOptions) ?? [];
           session.modes = modeStateOf(result);
@@ -1477,6 +1511,39 @@ export function acpFamily({ spawn = spawnAcpAgent, startTimeoutMs = START_TIMEOU
         }
       };
 
+      const resolveCommandsWaiters = (session) => {
+        if (!session?.commandsWaiters) return;
+        for (const waiter of [...session.commandsWaiters]) waiter();
+      };
+
+      const waitForAvailableCommands = (session, timeoutMs) => {
+        if (session.availableCommands !== null || session.closing || session.broken || session.processGone) {
+          return Promise.resolve();
+        }
+        return new Promise((resolve) => {
+          let timer;
+          const done = () => {
+            if (timer !== undefined) clearTimeout(timer);
+            session.commandsWaiters.delete(done);
+            resolve();
+          };
+          session.commandsWaiters.add(done);
+          timer = setTimeout(done, timeoutMs);
+          timer.unref?.();
+        });
+      };
+
+      const parseAvailableCommands = (update) => {
+        const names = new Set();
+        if (Array.isArray(update.availableCommands)) {
+          for (const command of update.availableCommands) {
+            const name = text(command?.name);
+            if (name !== undefined) names.add(name);
+          }
+        }
+        return names;
+      };
+
       const dropCloudConfig = makeCloudConfigFilter();
       const kiroSteeringNotes = makeSteeringNoteFilter();
 
@@ -1486,14 +1553,23 @@ export function acpFamily({ spawn = spawnAcpAgent, startTimeoutMs = START_TIMEOU
           return;
         }
         const paramsSession = params.sessionId;
-        if (typeof paramsSession === "string" && paramsSession !== session.engineSessionId) return;
         const update = params.update;
         if (!wellFormedUpdate(update)) {
           ctx.log({ type: "malformedSessionUpdate", method: "session/update" });
           return;
         }
+        if (typeof paramsSession === "string" && session.engineSessionId === undefined && update.sessionUpdate === "available_commands_update") {
+          session.pendingCommands ??= new Map();
+          session.pendingCommands.set(paramsSession, parseAvailableCommands(update));
+          return;
+        }
+        if (typeof paramsSession === "string" && paramsSession !== session.engineSessionId) return;
         // Kiro's startup cloud-config fetch is its own business, never a tool call of the person's turn.
         if (isKiro(session) && dropCloudConfig(session.id, update)) return;
+        if (update.sessionUpdate === "available_commands_update") {
+          session.availableCommands = parseAvailableCommands(update);
+          resolveCommandsWaiters(session);
+        }
         if (update.sessionUpdate === "config_option_update") {
           refreshConfig(session, update.configOptions);
           if (isKiro(session)) {
@@ -1519,6 +1595,21 @@ export function acpFamily({ spawn = spawnAcpAgent, startTimeoutMs = START_TIMEOU
         if (!run || run.done) {
           ctx.log({ type: "updateWithoutRun", sessionId: session.id, sessionUpdate: String(shownUpdate.sessionUpdate) });
           return;
+        }
+        if (run.compact) {
+          if (
+            (shownUpdate.sessionUpdate === "compaction_update" || shownUpdate.sessionUpdate === "compaction_summary_chunk") &&
+            typeof shownUpdate.compactionId === "string" &&
+            shownUpdate.compactionId.length > 0
+          ) {
+            run.compactId ??= shownUpdate.compactionId;
+          }
+          if (shownUpdate.sessionUpdate === "compaction_update") {
+            if (shownUpdate.status === "completed") run.sawCompactionCompleted = true;
+            else if (shownUpdate.status === "failed" || shownUpdate.status === "cancelled") run.sawCompactionFailed = true;
+          } else if (shownUpdate.sessionUpdate === "session_info_update" && shownUpdate._meta?.kiro?.kind === "summarization_completed") {
+            run.sawCompactionCompleted = true;
+          }
         }
         // Kiro's `[STEERING ...]` note ends a steered reply; it is cut out of the streamed text.
         for (const shown of isKiro(session) ? kiroSteeringNotes.apply(session.id, shownUpdate) : [shownUpdate]) {
@@ -1756,6 +1847,8 @@ export function acpFamily({ spawn = spawnAcpAgent, startTimeoutMs = START_TIMEOU
           modelState: null,
           configOptions: [],
           configWaiters: new Map(),
+          availableCommands: null,
+          commandsWaiters: new Set(),
           autopilotWrite: false,
           modelEfforts: new Map(),
           models: { models: [] },
@@ -1784,6 +1877,7 @@ export function acpFamily({ spawn = spawnAcpAgent, startTimeoutMs = START_TIMEOU
           await enforceKiroAutopilot(session);
         } catch (cause) {
           session.closing = true;
+          resolveCommandsWaiters(session);
           session.connection?.failAll(acpError(cause));
           await Promise.resolve(session.child?.close()).catch(() => {});
           throw acpError(cause);
@@ -1801,6 +1895,9 @@ export function acpFamily({ spawn = spawnAcpAgent, startTimeoutMs = START_TIMEOU
           generation: 0,
           prompt: undefined,
           compact: false,
+          compactId: undefined,
+          sawCompactionCompleted: false,
+          sawCompactionFailed: false,
           settledResolve: undefined,
           settled: undefined,
         };
@@ -1829,6 +1926,7 @@ export function acpFamily({ spawn = spawnAcpAgent, startTimeoutMs = START_TIMEOU
       const sendKiroCompact = async (session, request) => {
         const run = beginRun(session, request);
         run.compact = true;
+        run.compactId = `compact-${request.id}`;
         let promise;
         try {
           promise = session.connection.request(KIRO_COMPACT_METHOD, { sessionId: session.engineSessionId }, { timeoutMs: 0 });
@@ -1844,32 +1942,39 @@ export function acpFamily({ spawn = spawnAcpAgent, startTimeoutMs = START_TIMEOU
               failRun(session, run, hostError("KiroCompact", "Kiro could not compact the conversation.", "engine"));
               return;
             }
+            if (!run.sawCompactionCompleted && !run.sawCompactionFailed) {
+              emit(run, {
+                type: "delta",
+                sendId: run.sendId,
+                update: {
+                  sessionUpdate: "compaction_update",
+                  compactionId: run.compactId,
+                  status: "completed",
+                  _meta: { trigger: "manual" },
+                },
+              });
+            }
             finish(session, run, { ok: true, result: { reason: "completed", threadDisposition: "reusable" } });
           },
           (cause) => failRun(session, run, cause),
         );
         openRun(run);
+        emit(run, {
+          type: "delta",
+          sendId: run.sendId,
+          update: {
+            sessionUpdate: "compaction_update",
+            compactionId: run.compactId,
+            status: "in_progress",
+            _meta: { trigger: "manual" },
+          },
+        });
         return acceptedRun(session, request);
       };
 
-      const send = async (request) => {
-        const session = sessionOf(request.sessionId);
-        if (session.broken || session.processGone) throw hostError("AcpSessionLost", "The agent lost this conversation.", "session_lost");
-        if (session.run) throw hostError("RunInProgress", "a run is already open on this session", "invalid_request");
-        const textValue = messageText(request.message);
-        if (
-          isKiro(session) &&
-          isKiroCompactCommand(textValue) &&
-          attachmentList(request.message).length === 0 &&
-          kiroAdvertises(session, KIRO_COMPACT_METHOD)
-        ) {
-          await enforceKiroAutopilot(session);
-          return sendKiroCompact(session, request);
-        }
-        await applySelection(session, request.options ?? {});
-        await enforceKiroAutopilot(session);
-        const blocks = await promptBlocks(session, textValue, request.message);
+      const startPromptRun = (session, request, blocks, { compact = false } = {}) => {
         const run = beginRun(session, request);
+        run.compact = compact;
         let promise;
         try {
           run.generation += 1;
@@ -1885,12 +1990,53 @@ export function acpFamily({ spawn = spawnAcpAgent, startTimeoutMs = START_TIMEOU
         return acceptedRun(session, request);
       };
 
+      const send = async (request) => {
+        const session = sessionOf(request.sessionId);
+        if (session.broken || session.processGone) throw hostError("AcpSessionLost", "The agent lost this conversation.", "session_lost");
+        if (session.run) throw hostError("RunInProgress", "a run is already open on this session", "invalid_request");
+        const textValue = messageText(request.message);
+        const compact = parseCompactCommand(textValue);
+        if (compact !== null) {
+          if (attachmentList(request.message).length > 0) {
+            throw hostError("InvalidAttachment", "/compact takes no attachments.", "invalid_request");
+          }
+          if (isFx(session)) {
+            throw hostError("UnsupportedCompact", "Fx does not support /compact. Start a new thread to continue with a fresh context.", "unsupported");
+          }
+          if (isKiro(session)) {
+            if (!kiroAdvertises(session, KIRO_COMPACT_METHOD)) {
+              throw hostError("UnsupportedCompact", "This version of Kiro does not support /compact. Start a new thread to continue with a fresh context.", "unsupported");
+            }
+            await enforceKiroAutopilot(session);
+            return sendKiroCompact(session, request);
+          }
+          if (session.availableCommands === null) {
+            await waitForAvailableCommands(session, session.options.commandsWaitMs ?? 2000);
+            if (session.closing || session.broken || session.processGone) {
+              throw hostError("AcpSessionLost", "The agent lost this conversation.", "session_lost");
+            }
+            if (session.run) throw hostError("RunInProgress", "a run is already open on this session", "invalid_request");
+          }
+          if (!session.availableCommands?.has("compact")) {
+            throw hostError("UnsupportedCompact", "This provider does not support /compact. Start a new thread to continue with a fresh context.", "unsupported");
+          }
+          await applySelection(session, request.options ?? {});
+          const blocks = await promptBlocks(session, textValue, undefined);
+          return startPromptRun(session, request, blocks, { compact: true });
+        }
+        await applySelection(session, request.options ?? {});
+        await enforceKiroAutopilot(session);
+        const blocks = await promptBlocks(session, textValue, request.message);
+        return startPromptRun(session, request, blocks);
+      };
+
       const steer = async (request) => {
         const session = runOf(request.sendId);
         if (!session || session.broken || session.run?.done) return { outcome: "rejected", messageId: request.messageId };
         if (typeof request.text !== "string") throw hostError("InvalidMessage", "steer.text must be text.", "invalid_request");
         const run = session.run;
-        if (isKiro(session) && run.compact !== true) {
+        if (run.compact === true) return { outcome: "rejected", messageId: request.messageId };
+        if (isKiro(session)) {
           // Kiro's native steer queues the message for the running turn; it waits for the tool
           // in flight and never cancels it (T3's KiroSteering). The prompt's own reply ends the run.
           try {
@@ -1984,6 +2130,7 @@ export function acpFamily({ spawn = spawnAcpAgent, startTimeoutMs = START_TIMEOU
         const session = sessions.get(request.sessionId);
         if (!session) return null;
         session.closing = true;
+        resolveCommandsWaiters(session);
         const run = session.run;
         if (run) {
           refuseAsks(session, run);
@@ -2029,6 +2176,8 @@ export function acpFamily({ spawn = spawnAcpAgent, startTimeoutMs = START_TIMEOU
           modelState: null,
           configOptions: [],
           configWaiters: new Map(),
+          availableCommands: null,
+          commandsWaiters: new Set(),
           autopilotWrite: false,
           modelEfforts: new Map(),
           modes: undefined,
@@ -2090,6 +2239,7 @@ export function acpFamily({ spawn = spawnAcpAgent, startTimeoutMs = START_TIMEOU
         async close() {
           for (const session of sessions.values()) {
             session.closing = true;
+            resolveCommandsWaiters(session);
             session.connection?.failAll(hostError("AcpClosed", "The host is closing.", "engine"));
             if (session.run && !session.run.done) {
               const run = session.run;

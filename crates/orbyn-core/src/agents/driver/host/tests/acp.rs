@@ -646,3 +646,163 @@ fn leftover_texts(events: &[EngineEvent]) -> String {
         })
         .collect()
 }
+
+#[test]
+fn delta_mapper_acp_suppresses_result_usage_after_live_usage_update() {
+    use crate::agents::driver::host::delta::DeltaMapper;
+
+    let mut live = DeltaMapper::for_family("acp").expect("acp mapper");
+    let mapped = live.map(&json!({
+        "sessionUpdate": "usage_update",
+        "used": 1500,
+        "size": 100_000
+    }));
+    assert!(matches!(
+        mapped.as_slice(),
+        [EngineEvent::Usage(u)]
+            if u.total_tokens == Some(1500) && u.context_window == Some(100_000)
+    ));
+    live.note_result_usage(Some(&json!({ "inputTokens": 9999, "outputTokens": 111 })));
+    assert!(live.finish().is_empty());
+
+    let mut fallback = DeltaMapper::for_family("acp").expect("acp mapper");
+    fallback.note_result_usage(Some(&json!({ "inputTokens": 20, "outputTokens": 5 })));
+    let finished = fallback.finish();
+    assert!(matches!(
+        finished.as_slice(),
+        [EngineEvent::Usage(u)] if u.total_tokens == Some(25)
+    ));
+}
+
+async fn run_send_failure(
+    family: &str,
+    error_name: &str,
+    error_kind: &str,
+    error_message: &str,
+    resume: Option<&str>,
+) -> Option<(CoreError, Vec<serde_json::Value>)> {
+    let program = node()?;
+    let dir = TempDir::new();
+    let script = dir.path().join("send_fail_host.mjs");
+    let log_path = dir.path().join("requests.log");
+    let body = format!(
+        r#"import {{ appendFileSync }} from "node:fs";
+import {{ createInterface }} from "node:readline";
+const write = (frame) => process.stdout.write(`${{JSON.stringify(frame)}}\n`);
+const logPath = {log_path};
+write({{ type: "hello", protocol: 1, host: "9.9.9", family: {family}, sdk: {{ name: "test", version: "0" }}, capabilities: ["steer", "models"] }});
+createInterface({{ input: process.stdin }}).on("line", (line) => {{
+  const r = JSON.parse(line);
+  appendFileSync(logPath, `${{JSON.stringify(r)}}\n`);
+  if (r.type === "init") return write({{ type: "response", id: r.id, ok: true, result: {{ ready: true }} }});
+  if (r.type === "open") return write({{ type: "response", id: r.id, ok: true, result: {{ engineSessionId: "s-1" }} }});
+  if (r.type === "send") return write({{
+    type: "response",
+    id: r.id,
+    ok: false,
+    error: {{ method: "send", cause: {{ name: {error_name}, message: {error_message}, kind: {error_kind} }} }},
+  }});
+  if (r.type === "close") {{
+    write({{ type: "response", id: r.id, ok: true, result: null }});
+    return setImmediate(() => process.exit(0));
+  }}
+  write({{ type: "response", id: r.id, ok: true, result: null }});
+}});
+process.stdin.on("close", () => process.exit(0));
+"#,
+        log_path = serde_json::to_string(&log_path.to_string_lossy().into_owned()).unwrap(),
+        family = serde_json::to_string(family).unwrap(),
+        error_name = serde_json::to_string(error_name).unwrap(),
+        error_kind = serde_json::to_string(error_kind).unwrap(),
+        error_message = serde_json::to_string(error_message).unwrap(),
+    );
+    std::fs::write(&script, body).unwrap();
+    let pool = Pool::new(
+        family,
+        HostSpec {
+            program,
+            args: vec![script.into_os_string()],
+            env: Vec::new(),
+            instance: "test".into(),
+        },
+        fast(),
+        None,
+    );
+    let driver = if family == "acp" {
+        HostDriver::for_acp(inner("opencode"), pool.clone(), agent())
+    } else {
+        HostDriver::new(inner(family), pool.clone(), "cursor".into())
+    };
+    let mut run_spec = acp_spec("/compact");
+    run_spec.resume = resume.map(str::to_owned);
+    let error = start(&driver, run_spec)
+        .await
+        .err()
+        .expect("send error must fail start_run");
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let log = std::fs::read_to_string(&log_path)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| serde_json::from_str(line).ok())
+        .collect();
+    pool.shutdown().await;
+    Some((error, log))
+}
+
+#[tokio::test]
+async fn send_unsupported_with_resume_preserves_message_and_closes_session() {
+    let msg = "This provider does not support /compact. Start a new thread to continue with a fresh context.";
+    let Some((error, log)) = run_send_failure(
+        "acp",
+        "UnsupportedCompact",
+        "unsupported",
+        msg,
+        Some("saved-session"),
+    )
+    .await
+    else {
+        return;
+    };
+    assert!(
+        matches!(error, CoreError::Unsupported(ref text) if text == msg),
+        "expected CoreError::Unsupported preserving message, got {error:?}"
+    );
+    assert!(
+        log.iter().any(|entry| entry["type"] == "closeSession"),
+        "open succeeded before send failed, so closeSession must be fired: {log:?}"
+    );
+
+    let cursor_msg = "This Cursor SDK version does not support /compact. Start a new thread to continue with a fresh context.";
+    let Some((cursor_err, _)) = run_send_failure(
+        "cursor",
+        "UnsupportedRequest",
+        "unsupported",
+        cursor_msg,
+        None,
+    )
+    .await
+    else {
+        return;
+    };
+    assert!(
+        matches!(cursor_err, CoreError::Unsupported(ref text) if text == cursor_msg),
+        "expected Cursor CoreError::Unsupported preserving message, got {cursor_err:?}"
+    );
+
+    let invalid_msg = "/compact takes no attachments.";
+    let Some((invalid_err, _)) = run_send_failure(
+        "acp",
+        "InvalidAttachment",
+        "invalid_request",
+        invalid_msg,
+        None,
+    )
+    .await
+    else {
+        return;
+    };
+    assert!(
+        matches!(invalid_err, CoreError::Invalid(ref text) if text == invalid_msg),
+        "expected CoreError::Invalid preserving message, got {invalid_err:?}"
+    );
+}

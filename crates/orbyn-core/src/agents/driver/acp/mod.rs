@@ -9,37 +9,39 @@ mod replay;
 mod sessions;
 mod sign_in;
 
+use std::collections::HashSet;
 use std::ffi::OsString;
 use std::time::Duration;
 
 use async_trait::async_trait;
 use orbyn_contracts::{
-    AuthState, CustomEngine, EngineCapabilities, EngineStartIssueKind, EngineTier, ModelOption,
-    ModelOptionValue, SkillDelivery,
+    AgUiEvent, AuthState, CustomEngine, EngineCapabilities, EngineStartIssueKind, EngineTier,
+    ModelOption, ModelOptionValue, SkillDelivery,
 };
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use super::pipes::{
-    EngineProcess, exit_message, resolve_engine, spawn_engine_confined, spawn_engine_with,
-    track_worker_tree,
+    EngineProcess, StderrTail, exit_message, resolve_engine, spawn_engine_confined,
+    spawn_engine_with, track_worker_tree,
 };
 use super::rpc::{Inbound, RpcCallError, RpcClient};
 use super::worker_identity::{with_identity, worker_env};
 use super::{
     EngineDescriptor, EngineDriver, EngineEvent, EngineOutcome, EngineProbe, MCP_SERVER_NAME,
-    ModelCatalog, ProbeDir, RunHandle, RunSpec,
+    ModelCatalog, ProbeDir, RunHandle, RunKind, RunSpec,
 };
 use crate::agents::engines::start_issue::{clear_start_issue, note_start_issue};
 use crate::agents::selection::MODE;
 use crate::error::{CoreError, Result};
+use crate::host::process::ManagedChild;
 pub(crate) use events::UpdateMapper;
 use models::{
     delete_probe_session, enforce_kiro_autopilot, parse_models, parse_session_options,
     probe_model_options, require_offered, select_model,
 };
-use permissions::{answer_request, stop_outcome_after};
+use permissions::{answer_request, stop_outcome_for};
 use replay::{RestoreFailure, resume_without_replay};
 use sign_in::SignInSlot;
 pub use sign_in::known_sign_in;
@@ -56,6 +58,7 @@ const FX_NEEDS_SIGN_IN: &str = "fx needs access to Vercel AI Gateway.";
 const MAX_PROBED_MODELS: usize = 24;
 const PROBE_TIMEOUT: Duration = Duration::from_secs(15);
 const PROMPT_TIMEOUT: Duration = Duration::from_secs(24 * 60 * 60);
+const COMPACT_COMMANDS_WAIT: Duration = Duration::from_millis(500);
 const CANCEL_GRACE: Duration = Duration::from_secs(5);
 const METHOD_NOT_FOUND: i64 = -32601;
 /// Prefix of a `ModelOption` id that names one of the agent's config options.
@@ -565,20 +568,20 @@ async fn run_protocol(
         () = cancel.cancelled() => Err(StartFailure::core(CoreError::RunClosed)),
         result = open_session(&rpc, &mut inbound, &spec, &slot, &family) => result,
     };
-    let session = match opened {
-        Ok((session, persistent, agent, v2_wire)) => {
-            async_turns = v2_wire;
+    let (session, init) = match opened {
+        Ok(opened) => {
+            async_turns = opened.v2_wire;
             notes.started();
-            agent_label = agent_label_for(&agent, &path);
-            if persistent
+            agent_label = agent_label_for(&opened.agent, &path);
+            if opened.persistent
                 && events
-                    .send(EngineEvent::Session(session.clone()))
+                    .send(EngineEvent::Session(opened.id.clone()))
                     .await
                     .is_err()
             {
                 return;
             }
-            session
+            (opened.id, opened.init)
         }
         Err(failure) => {
             if !cancel.is_cancelled() {
@@ -597,14 +600,130 @@ async fn run_protocol(
             return;
         }
     };
+    let mut mapper = UpdateMapper::default();
+    let mut sent = 0usize;
+    if spec.kind == RunKind::Compact {
+        if family == KIRO_ENGINE_ID {
+            if !kiro_advertises_compact(&init) {
+                let outcome = if cancel.is_cancelled() {
+                    EngineOutcome::Cancelled
+                } else {
+                    EngineOutcome::Failed(
+                        "This version of Kiro does not support /compact. Start a new thread to continue with a fresh context."
+                            .into(),
+                    )
+                };
+                let _ = events.send(EngineEvent::Finished(outcome)).await;
+                return;
+            }
+            run_kiro_compact(
+                &rpc,
+                &mut inbound,
+                &mut process.child,
+                &process.stderr,
+                &session,
+                &events,
+                &cancel,
+            )
+            .await;
+            return;
+        }
+        let mut available_commands = drain_available_commands(
+            &rpc,
+            &mut inbound,
+            &session,
+            &events,
+            &cancel,
+            &mut mapper,
+            &mut sent,
+        )
+        .await;
+        if available_commands.is_none() {
+            let deadline = tokio::time::Instant::now() + COMPACT_COMMANDS_WAIT;
+            while available_commands.is_none() {
+                tokio::select! {
+                    biased;
+                    () = cancel.cancelled() => {
+                        for event in mapper.close() {
+                            let _ = events.send(event).await;
+                        }
+                        let _ = events
+                            .send(EngineEvent::Finished(EngineOutcome::Cancelled))
+                            .await;
+                        return;
+                    }
+                    () = tokio::time::sleep_until(deadline) => break,
+                    message = inbound.recv() => {
+                        match message {
+                            Some(message) => {
+                                if !handle_pre_compact_inbound(
+                                    &rpc,
+                                    message,
+                                    &session,
+                                    &events,
+                                    &cancel,
+                                    &mut mapper,
+                                    &mut sent,
+                                    &mut available_commands,
+                                )
+                                .await
+                                {
+                                    return;
+                                }
+                            }
+                            None => {
+                                for event in mapper.close() {
+                                    let _ = events.send(event).await;
+                                }
+                                let outcome = if cancel.is_cancelled() {
+                                    EngineOutcome::Cancelled
+                                } else {
+                                    let status =
+                                        tokio::time::timeout(CANCEL_GRACE, process.child.wait())
+                                            .await;
+                                    let status = status.ok().and_then(Result::ok);
+                                    EngineOutcome::Failed(
+                                        exit_message(status, &process.stderr).await,
+                                    )
+                                };
+                                let _ = events.send(EngineEvent::Finished(outcome)).await;
+                                return;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let supports_compact = available_commands
+            .as_ref()
+            .is_some_and(|cmds| cmds.contains("compact"));
+        if !supports_compact {
+            for event in mapper.close() {
+                let _ = events.send(event).await;
+            }
+            let outcome = if cancel.is_cancelled() {
+                EngineOutcome::Cancelled
+            } else {
+                EngineOutcome::Failed(
+                    "This provider does not support /compact. Start a new thread to continue with a fresh context."
+                        .into(),
+                )
+            };
+            let _ = events.send(EngineEvent::Finished(outcome)).await;
+            return;
+        }
+    }
+    let prompt_text = if spec.kind == RunKind::Compact {
+        &spec.user_prompt
+    } else {
+        &spec.prompt
+    };
     let prompt_call = rpc.call(
         "session/prompt",
-        json!({ "sessionId": session, "prompt": [{ "type": "text", "text": spec.prompt }] }),
+        json!({ "sessionId": session, "prompt": [{ "type": "text", "text": prompt_text }] }),
         PROMPT_TIMEOUT,
     );
     tokio::pin!(prompt_call);
-    let mut mapper = UpdateMapper::default();
-    let mut sent = 0usize;
     let mut cancel_sent = false;
     // Version 2: `session/prompt` answers when the prompt is accepted, and the turn ends on
     // the idle `state_update` that follows. `accepted` is the first, `idle` the second.
@@ -618,7 +737,8 @@ async fn run_protocol(
             if let Some(correction) = correction.take() {
                 let _ = tokio::time::timeout(KIRO_CORRECTION_TIMEOUT, correction).await;
             }
-            break stop_outcome_after(update, sent, &agent_label);
+            mapper.note_result_usage(update.get("usage"));
+            break stop_outcome_for(update, sent, &agent_label, spec.kind.clone());
         }
         tokio::select! {
             biased;
@@ -703,6 +823,9 @@ async fn run_protocol(
                 // does) has ended the turn there.
                 if async_turns && result.as_ref().is_ok_and(|reply| reply.get("stopReason").is_none()) {
                     // Accepted: the turn's end is the idle update, now or later.
+                    if let Ok(reply) = &result {
+                        mapper.note_result_usage(reply.get("usage"));
+                    }
                     accepted = true;
                     continue;
                 }
@@ -713,7 +836,227 @@ async fn run_protocol(
                     let _ = tokio::time::timeout(KIRO_CORRECTION_TIMEOUT, correction).await;
                 }
                 break match result {
-                    Ok(reply) => stop_outcome_after(&reply, sent, &agent_label),
+                    Ok(reply) => {
+                        mapper.note_result_usage(reply.get("usage"));
+                        stop_outcome_for(&reply, sent, &agent_label, spec.kind.clone())
+                    }
+                    Err(error) => EngineOutcome::Failed(
+                        crate::agents::driver::diagnostics::outward(&error.to_string()),
+                    ),
+                };
+            }
+        }
+    };
+    for event in mapper.close() {
+        let _ = events.send(event).await;
+    }
+    let outcome = if cancel.is_cancelled() {
+        EngineOutcome::Cancelled
+    } else {
+        outcome
+    };
+    let _ = events.send(EngineEvent::Finished(outcome)).await;
+}
+
+/// An ACP session opened by `open_session`, carrying the normalized `initialize` payload.
+struct OpenedSession {
+    id: String,
+    persistent: bool,
+    agent: (String, String),
+    v2_wire: bool,
+    init: Value,
+}
+
+fn kiro_advertises_compact(init: &Value) -> bool {
+    init.pointer("/agentCapabilities/_meta/kiro/extensionMethods")
+        .or_else(|| init.pointer("/_meta/kiro/extensionMethods"))
+        .and_then(Value::as_array)
+        .is_some_and(|methods| {
+            methods
+                .iter()
+                .filter_map(Value::as_str)
+                .any(|method| method == "_kiro/session/compact")
+        })
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn handle_pre_compact_inbound(
+    rpc: &RpcClient,
+    message: Inbound,
+    session: &str,
+    events: &mpsc::Sender<EngineEvent>,
+    cancel: &CancellationToken,
+    mapper: &mut UpdateMapper,
+    sent: &mut usize,
+    available_commands: &mut Option<HashSet<String>>,
+) -> bool {
+    match message {
+        Inbound::Notification { method, params } => {
+            if method == "session/update" && about_session(&params, session) {
+                let update = params.get("update").unwrap_or(&Value::Null);
+                for event in mapper.on_update(update) {
+                    if let EngineEvent::Commands(ref cmds) = event {
+                        *available_commands =
+                            Some(cmds.iter().map(|(name, _)| name.clone()).collect());
+                    }
+                    if events.send(event).await.is_err() {
+                        return false;
+                    }
+                    *sent += 1;
+                }
+            }
+        }
+        Inbound::Request { id, method, params } => {
+            answer_request(rpc, events, cancel, id, method, params);
+        }
+    }
+    true
+}
+
+async fn drain_available_commands(
+    rpc: &RpcClient,
+    inbound: &mut mpsc::Receiver<Inbound>,
+    session: &str,
+    events: &mpsc::Sender<EngineEvent>,
+    cancel: &CancellationToken,
+    mapper: &mut UpdateMapper,
+    sent: &mut usize,
+) -> Option<HashSet<String>> {
+    let mut available_commands = None;
+    while let Ok(message) = inbound.try_recv() {
+        if !handle_pre_compact_inbound(
+            rpc,
+            message,
+            session,
+            events,
+            cancel,
+            mapper,
+            sent,
+            &mut available_commands,
+        )
+        .await
+        {
+            break;
+        }
+    }
+    available_commands
+}
+
+async fn run_kiro_compact(
+    rpc: &RpcClient,
+    inbound: &mut mpsc::Receiver<Inbound>,
+    child: &mut ManagedChild,
+    stderr: &StderrTail,
+    session: &str,
+    events: &mpsc::Sender<EngineEvent>,
+    cancel: &CancellationToken,
+) {
+    if events
+        .send(
+            AgUiEvent::Custom {
+                name: "context.compacting".into(),
+                value: json!({ "trigger": "manual" }),
+            }
+            .into(),
+        )
+        .await
+        .is_err()
+    {
+        return;
+    }
+    let compact_call = rpc.call(
+        "_kiro/session/compact",
+        json!({ "sessionId": session }),
+        PROMPT_TIMEOUT,
+    );
+    tokio::pin!(compact_call);
+    let mut mapper = UpdateMapper::default();
+    let mut cancel_sent = false;
+    let mut saw_compacted = false;
+    let mut saw_compaction_failed = false;
+    let outcome = loop {
+        tokio::select! {
+            biased;
+            () = cancel.cancelled(), if !cancel_sent => {
+                cancel_sent = true;
+                let _ = rpc
+                    .notify("session/cancel", Some(json!({ "sessionId": session })))
+                    .await;
+            }
+            () = tokio::time::sleep(CANCEL_GRACE), if cancel_sent => {
+                break EngineOutcome::Cancelled;
+            }
+            message = inbound.recv() => {
+                match message {
+                    Some(Inbound::Notification { method, params }) => {
+                        if method == "session/update" && about_session(&params, session) {
+                            let update = params.get("update").unwrap_or(&Value::Null);
+                            for event in mapper.on_update(update) {
+                                if let EngineEvent::Agui(AgUiEvent::Custom { ref name, .. }) = event {
+                                    if name == "context.compacted" {
+                                        saw_compacted = true;
+                                    } else if name == "context.compaction_failed" {
+                                        saw_compaction_failed = true;
+                                    }
+                                }
+                                if events.send(event).await.is_err() {
+                                    return;
+                                }
+                            }
+                        }
+                    }
+                    Some(Inbound::Request { id, method, params }) => {
+                        answer_request(rpc, events, cancel, id, method, params);
+                    }
+                    None => {
+                        if cancel.is_cancelled() {
+                            break EngineOutcome::Cancelled;
+                        }
+                        let status = tokio::time::timeout(CANCEL_GRACE, child.wait()).await;
+                        let status = status.ok().and_then(Result::ok);
+                        break EngineOutcome::Failed(exit_message(status, stderr).await);
+                    }
+                }
+            }
+            result = &mut compact_call => {
+                while let Ok(message) = inbound.try_recv() {
+                    if let Inbound::Request { id, method, params } = message {
+                        answer_request(rpc, events, cancel, id, method, params);
+                        continue;
+                    }
+                    if let Inbound::Notification { method, params } = message
+                        && method == "session/update"
+                        && about_session(&params, session)
+                    {
+                        let update = params.get("update").unwrap_or(&Value::Null);
+                        for event in mapper.on_update(update) {
+                            if let EngineEvent::Agui(AgUiEvent::Custom { ref name, .. }) = event {
+                                if name == "context.compacted" {
+                                    saw_compacted = true;
+                                } else if name == "context.compaction_failed" {
+                                    saw_compaction_failed = true;
+                                }
+                            }
+                            let _ = events.send(event).await;
+                        }
+                    }
+                }
+                break match result {
+                    Ok(reply) if reply.get("success") == Some(&Value::Bool(true)) => {
+                        if !saw_compacted && !saw_compaction_failed {
+                            let _ = events
+                                .send(
+                                    AgUiEvent::Custom {
+                                        name: "context.compacted".into(),
+                                        value: json!({ "trigger": "manual" }),
+                                    }
+                                    .into(),
+                                )
+                                .await;
+                        }
+                        EngineOutcome::Completed
+                    }
+                    Ok(_) => EngineOutcome::Failed("Kiro could not compact the conversation.".into()),
                     Err(error) => EngineOutcome::Failed(
                         crate::agents::driver::diagnostics::outward(&error.to_string()),
                     ),
@@ -805,7 +1148,7 @@ async fn open_session(
     spec: &RunSpec,
     slot: &SignInSlot,
     family: &str,
-) -> std::result::Result<(String, bool, (String, String), bool), StartFailure> {
+) -> std::result::Result<OpenedSession, StartFailure> {
     if spec
         .resume
         .as_deref()
@@ -890,12 +1233,13 @@ async fn open_session(
         .map_err(|error| {
             StartFailure::core_at(error, "the agent did not take the supervised setting")
         })?;
-    Ok((
+    Ok(OpenedSession {
         id,
         persistent,
-        agent_info(&init),
-        sessions::is_v2_wire(&init),
-    ))
+        agent: agent_info(&init),
+        v2_wire: sessions::is_v2_wire(&init),
+        init,
+    })
 }
 
 /// Initializes and opens a session, returning its id and the agent's whole reply.

@@ -508,6 +508,8 @@ async fn compact_and_goal_use_the_engines_own_commands() {
         .json(&format!("/api/threads/{thread}/commands"))
         .await;
     assert_eq!(commands[0]["name"], "compact");
+    service.admit(&thread, "hello").await;
+    assert_eq!(service.finished(&thread).await, "completed");
     service.admit(&thread, "/compact").await;
     assert_eq!(service.finished(&thread).await, "completed");
     service.admit(&thread, "/goal tests pass").await;
@@ -529,10 +531,59 @@ async fn claude_gets_slash_commands_bare() {
         ..Options::default()
     };
     let (service, thread) = setup(&dir, options, "claude").await;
+    service.admit(&thread, "hello").await;
+    assert_eq!(service.finished(&thread).await, "completed");
     service.admit(&thread, "/compact").await;
     service.finished(&thread).await;
     let log = std::fs::read_to_string(&file).unwrap();
     assert!(log.contains(r#""args":["/compact"]"#), "{log}");
+}
+
+#[tokio::test]
+async fn compact_rejects_empty_history_and_attachments() {
+    let dir = TempDir::new();
+    let (service, thread) = setup(&dir, Options::default(), "codex").await;
+
+    let (code, body) = service
+        .send(
+            &format!("/api/threads/{thread}/runs"),
+            json!({ "prompt": "/compact" }),
+        )
+        .await;
+    assert_eq!(code, 400, "{body}");
+    assert_eq!(body["code"], "invalid_input", "{body}");
+    assert!(
+        body["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("Start a conversation")),
+        "{body}"
+    );
+
+    let (upload_code, attachment) =
+        upload(&service, &thread, "note.txt", "text/plain", b"hi".to_vec()).await;
+    assert_eq!(upload_code, 201, "{attachment}");
+    let attachment_id = attachment["id"].as_str().unwrap();
+
+    let (code, body) = service
+        .send(
+            &format!("/api/threads/{thread}/runs"),
+            json!({ "prompt": "/compact", "attachment_ids": [attachment_id] }),
+        )
+        .await;
+    assert_eq!(code, 400, "{body}");
+    assert_eq!(body["code"], "invalid_input", "{body}");
+
+    service.admit(&thread, "hello").await;
+    assert_eq!(service.finished(&thread).await, "completed");
+
+    let (code, body) = service
+        .send(
+            &format!("/api/threads/{thread}/runs"),
+            json!({ "prompt": "/compact", "attachment_ids": [attachment_id] }),
+        )
+        .await;
+    assert_eq!(code, 400, "{body}");
+    assert_eq!(body["code"], "invalid_input", "{body}");
 }
 
 fn write_skill(root: &Path, name: &str, description: &str) {

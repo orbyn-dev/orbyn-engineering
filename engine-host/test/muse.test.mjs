@@ -4,7 +4,7 @@ import { PassThrough } from "node:stream";
 import { createInterface } from "node:readline";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { museFamily, museLaunch, programMissing, museLimits, museModels, museSubscription, SDK_VERSION, verbatimPath } from "../src/families/muse.mjs";
+import { museFamily, museLaunch, programMissing, museLimits, museModels, museSubscription, parseCompactCommand, SDK_VERSION, verbatimPath } from "../src/families/muse.mjs";
 import { runHost } from "../src/host.mjs";
 import { replayMuse } from "./replayMuse.mjs";
 
@@ -655,4 +655,69 @@ test("museSubscription, museLimits and museModels guard their input", () => {
   assert.equal(museLimits(museSubscription({ ...REPORT, tier: "  " })).authLabel, undefined);
   assert.deepEqual(museModels({ providerId: "meta", models: [{ modelId: "m", providerId: "meta", variants: [] }] }).models[0].efforts, []);
   assert.throws(() => museModels({ providerId: "x" }), /another provider/);
+});
+
+test("muse: /compact dispatches session/compact, handles accepted/noop/failure, and rejects steer/attachments", async () => {
+  assert.deepEqual(parseCompactCommand("/compact"), {});
+  assert.deepEqual(parseCompactCommand(" /COMPACT now "), { customInstructions: "now" });
+  assert.equal(parseCompactCommand("/compacting"), null);
+
+  let compactResponse = { status: "accepted" };
+  const commands = [];
+  const state = { handlers: [] };
+  const spawn = () => ({
+    async initialize() {
+      const connection = {
+        onNotification: (fn) => state.handlers.push(fn),
+        onProtocolError() {},
+        onServerRequest() {},
+        closed: new Promise(() => {}),
+        mintCommandId: () => "cmd-compact-1",
+        async request() { return {}; },
+        async command(method, params) {
+          commands.push([method, params]);
+          if (method === "session/compact") return compactResponse;
+          return { session: { sessionId: "cmd-compact-1" } };
+        },
+      };
+      return { connection, initializeResult: { schema: { version: 1 } }, exited: new Promise(() => {}), close: async () => {} };
+    },
+    async close() {},
+  });
+  const h = boot({ spawn });
+  await handshake(h);
+  await open(h);
+
+  h.send({ id: 3, type: "send", sessionId: "s", message: { text: "/compact", attachments: [{ path: "/tmp/a.txt" }] } });
+  const badAttach = await h.next((f) => f.id === 3);
+  assert.equal(badAttach.ok, false);
+  assert.equal(badAttach.error.cause.name, "InvalidAttachment");
+
+  compactResponse = { status: "noop", reason: "nothing to compact" };
+  h.send({ id: 4, type: "send", sessionId: "s", message: "/compact" });
+  const noopRes = await h.next((f) => f.id === 4);
+  assert.equal(noopRes.ok, false);
+  assert.match(noopRes.error.cause.message, /nothing to compact/);
+
+  compactResponse = { status: "accepted" };
+  h.send({ id: 5, type: "send", sessionId: "s", message: "/compact" });
+  const accepted = await h.next((f) => f.id === 5);
+  assert.equal(accepted.ok, true);
+  assert.ok(commands.some(([m]) => m === "session/compact"));
+
+  h.send({ id: 6, type: "steer", sendId: 5, messageId: "m-1", text: "hi" });
+  assert.deepEqual((await h.next((f) => f.id === 6)).result, { outcome: "rejected", messageId: "m-1" });
+
+  state.handlers[0]({ method: "item/started", params: { sessionId: "cmd-compact-1", item: { kind: "compaction", itemId: "cmp-1", status: "inProgress" } } });
+  state.handlers[0]({ method: "item/completed", params: { sessionId: "cmd-compact-1", item: { kind: "compaction", itemId: "cmp-1", status: "completed", outcome: "compacted", text: "summary" } } });
+  const done = await h.next((f) => f.type === "runDone" && f.sendId === 5);
+  assert.equal(done.ok, true);
+  assert.equal(done.result.reason, "completed");
+
+  h.send({ id: 7, type: "send", sessionId: "s", message: "/compact" });
+  assert.equal((await h.next((f) => f.id === 7)).ok, true);
+  state.handlers[0]({ method: "item/completed", params: { sessionId: "cmd-compact-1", item: { kind: "compaction", itemId: "cmp-2", status: "completed", outcome: "skipped", reason: "too small" } } });
+  const failed = await h.next((f) => f.type === "runDone" && f.sendId === 7);
+  assert.equal(failed.ok, false);
+  assert.match(failed.error.cause.message, /too small/);
 });

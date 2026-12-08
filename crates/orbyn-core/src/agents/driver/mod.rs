@@ -340,10 +340,23 @@ pub enum GoalAction {
     Resume,
 }
 
+fn compact_remainder(text: &str) -> Option<&str> {
+    let prefix = text.get(..8)?;
+    if !prefix.eq_ignore_ascii_case("/compact") {
+        return None;
+    }
+    let rest = &text[8..];
+    if rest.is_empty() || rest.starts_with(char::is_whitespace) {
+        Some(rest)
+    } else {
+        None
+    }
+}
+
 impl RunKind {
     pub fn parse(prompt: &str) -> Self {
         let text = prompt.trim();
-        if text == "/compact" {
+        if compact_remainder(text).is_some() {
             return Self::Compact;
         }
         match text.strip_prefix("/goal ").map(str::trim) {
@@ -355,6 +368,12 @@ impl RunKind {
             }
             _ => Self::Turn,
         }
+    }
+
+    /// Returns the trimmed non-empty remainder after `/compact` when `prompt` parses as `Self::Compact`.
+    pub fn compact_instructions(prompt: &str) -> Option<&str> {
+        let rest = compact_remainder(prompt.trim())?.trim();
+        (!rest.is_empty()).then_some(rest)
     }
 }
 
@@ -928,7 +947,15 @@ mod tests {
 
     #[test]
     fn slash_commands_are_recognized_only_when_exact() {
+        assert_eq!(RunKind::parse("/compact"), RunKind::Compact);
         assert_eq!(RunKind::parse(" /compact "), RunKind::Compact);
+        assert_eq!(RunKind::parse("/COMPACT"), RunKind::Compact);
+        assert_eq!(RunKind::parse("/Compact"), RunKind::Compact);
+        assert_eq!(RunKind::parse("/compact keep errors"), RunKind::Compact);
+        assert_eq!(
+            RunKind::parse("/COMPACT\n  keep errors  "),
+            RunKind::Compact
+        );
         assert_eq!(
             RunKind::parse("/goal tests pass"),
             RunKind::Goal(GoalAction::Set("tests pass".into()))
@@ -946,8 +973,28 @@ mod tests {
             RunKind::Goal(GoalAction::Resume)
         );
         assert_eq!(RunKind::parse("/goal"), RunKind::Turn);
+        assert_eq!(RunKind::parse("/compaction"), RunKind::Turn);
+        assert_eq!(RunKind::parse("/compactfoo"), RunKind::Turn);
         assert_eq!(RunKind::parse("/compactly please"), RunKind::Turn);
         assert_eq!(RunKind::parse("please /compact"), RunKind::Turn);
+        assert_eq!(RunKind::parse("é"), RunKind::Turn);
+    }
+
+    #[test]
+    fn compact_instructions_returns_trimmed_non_empty_remainder() {
+        assert_eq!(RunKind::compact_instructions("/compact"), None);
+        assert_eq!(RunKind::compact_instructions("  /COMPACT  "), None);
+        assert_eq!(
+            RunKind::compact_instructions("/compact keep errors"),
+            Some("keep errors")
+        );
+        assert_eq!(
+            RunKind::compact_instructions("  /Compact\t keep\nerrors  "),
+            Some("keep\nerrors")
+        );
+        assert_eq!(RunKind::compact_instructions("/compaction foo"), None);
+        assert_eq!(RunKind::compact_instructions("/compactfoo bar"), None);
+        assert_eq!(RunKind::compact_instructions("please /compact foo"), None);
     }
 
     #[test]

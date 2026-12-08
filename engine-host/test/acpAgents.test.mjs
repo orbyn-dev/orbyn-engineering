@@ -1004,3 +1004,90 @@ test("grok: defaultModelSentinel skips writing 'default' model", async () => {
     [],
   );
 });
+
+test("fx: /compact is refused with UnsupportedCompact", async () => {
+  const agent = scriptedAcp({
+    onSessionNew: () => ({ sessionId: "fx-compact", configOptions: [] }),
+  });
+  const h = boot({ spawn: agent.spawn });
+  await handshake(h);
+  h.send({
+    id: 2,
+    type: "open",
+    operation: "create",
+    sessionId: "s-fx",
+    cwd: WORKSPACE,
+    options: { agent: { command: "fx", args: [], env: {}, id: "fx" } },
+  });
+  assert.equal((await h.next((f) => f.id === 2)).ok, true);
+  h.send({ id: 3, type: "send", sessionId: "s-fx", message: "/compact" });
+  const refused = await h.next((f) => f.id === 3);
+  assert.equal(refused.ok, false);
+  assert.equal(refused.error.cause.name, "UnsupportedCompact");
+  assert.equal(refused.error.cause.kind, "unsupported");
+});
+
+test("kiro: /compact without advertised extension is UnsupportedCompact; with extension emits compaction lifecycle and rejects steer", async () => {
+  const olderKiro = kiroAgent({ extensions: [] });
+  const hOld = boot({ spawn: olderKiro.spawn });
+  await handshake(hOld);
+  await openKiro(hOld, olderKiro);
+  hOld.send({ id: 3, type: "send", sessionId: "s", message: "/compact" });
+  const refused = await hOld.next((f) => f.id === 3);
+  assert.equal(refused.ok, false);
+  assert.equal(refused.error.cause.name, "UnsupportedCompact");
+  assert.equal(refused.error.cause.kind, "unsupported");
+
+  // Delayed Kiro compact that emits session_info_update summarization_completed suppresses fallback completed delta.
+  let compactId;
+  let line;
+  const kiroWithSummary = {
+    state: { written: [], closed: 0 },
+    spawn() {
+      return {
+        write(text) {
+          const frame = JSON.parse(text);
+          kiroWithSummary.state.written.push(frame);
+          if (frame.method === "initialize") {
+            line(JSON.stringify({ jsonrpc: "2.0", id: frame.id, result: { protocolVersion: 1, agentCapabilities: { _meta: { kiro: { extensionMethods: [KIRO_COMPACT_METHOD] } } }, authMethods: [] } }));
+          } else if (frame.method === "session/new") {
+            line(JSON.stringify({ jsonrpc: "2.0", id: frame.id, result: { sessionId: "k-sum", configOptions: [] } }));
+          } else if (frame.method === KIRO_COMPACT_METHOD) {
+            compactId = frame.id;
+          }
+        },
+        onLine: (fn) => { line = fn; },
+        onStderr() {},
+        onError() {},
+        exited: new Promise(() => {}),
+        close: async () => { kiroWithSummary.state.closed++; },
+      };
+    },
+  };
+  const h = boot({ spawn: kiroWithSummary.spawn });
+  await handshake(h);
+  h.send({ id: 2, type: "open", operation: "create", sessionId: "s", cwd: WORKSPACE, options: { agent: { command: "kiro-cli", args: [], env: {}, id: "kiro" } } });
+  assert.equal((await h.next((f) => f.id === 2)).ok, true);
+  h.send({ id: 3, type: "send", sessionId: "s", message: "/compact" });
+  assert.equal((await h.next((f) => f.id === 3)).ok, true);
+
+  h.send({ id: 4, type: "steer", sendId: 3, messageId: "m-1", text: "steer during compact" });
+  assert.deepEqual((await h.next((f) => f.id === 4)).result, { outcome: "rejected", messageId: "m-1" });
+
+  line(JSON.stringify({
+    jsonrpc: "2.0",
+    method: "session/update",
+    params: {
+      sessionId: "k-sum",
+      update: { sessionUpdate: "session_info_update", _meta: { kiro: { kind: "summarization_completed", conversationSummary: "kept" } } },
+    },
+  }));
+  line(JSON.stringify({ jsonrpc: "2.0", id: compactId, result: { success: true } }));
+  const done = await h.next((f) => f.type === "runDone" && f.sendId === 3);
+  assert.deepEqual(done.result, { reason: "completed", threadDisposition: "reusable" });
+  const updates = h.all.filter((f) => f.type === "delta" && f.sendId === 3).map((f) => f.update);
+  assert.equal(updates[0].sessionUpdate, "compaction_update");
+  assert.equal(updates[0].status, "in_progress");
+  assert.equal(updates.filter((u) => u.sessionUpdate === "compaction_update" && u.status === "completed").length, 0);
+  assert.ok(updates.some((u) => u.sessionUpdate === "session_info_update" && u._meta?.kiro?.kind === "summarization_completed"));
+});

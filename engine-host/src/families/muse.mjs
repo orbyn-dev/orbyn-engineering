@@ -196,6 +196,16 @@ export function museModels(catalog) {
 
 const requirementKey = (approval) => JSON.stringify(approval?.currentRequirementId ?? null);
 
+/** `/compact` and `/compact <instructions>` run Muse's `session/compact`. */
+export function parseCompactCommand(value) {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  const match = /^\/compact(?:\s+([\s\S]*))?$/i.exec(trimmed);
+  if (!match) return null;
+  const instructions = match[1]?.trim() ?? "";
+  return instructions === "" ? {} : { customInstructions: instructions };
+}
+
 export function museFamily({ loadSdk, startTimeoutMs = START_TIMEOUT_MS, requestTimeoutMs = REQUEST_TIMEOUT_MS, wakeGraceMs = WAKE_GRACE_MS }) {
   return {
     name: "muse",
@@ -368,10 +378,23 @@ export function museFamily({ loadSdk, startTimeoutMs = START_TIMEOUT_MS, request
         }
         if (method === "turn/started" && params.turnId !== run.turnId) clearTimeout(run.grace);
         emit(run, { type: "delta", sendId: run.sendId, update: { method, params } });
+        if (run.compact && method === "item/completed" && params.item?.kind === "compaction" && params.item?.status !== "inProgress") {
+          const item = params.item;
+          const outcome = item.outcome;
+          if (item.status === "cancelled") {
+            finish(session, { ok: true, result: { reason: "cancelled", threadDisposition: "reusable" } });
+          } else if ((item.status === undefined || item.status === "completed") && (!outcome || outcome === "compacted")) {
+            finish(session, { ok: true, result: { reason: "completed", threadDisposition: "reusable", ...(run.usage ? { usage: run.usage } : {}) } });
+          } else {
+            const reason = item.failureReason ?? item.reason ?? outcome ?? "Muse compaction failed.";
+            finish(session, failFrame(hostError("MuseCompactError", String(reason), "engine")));
+          }
+          return;
+        }
         if (method === "turn/completed") settleTurn(session, run, params);
       };
 
-      // Notifications that arrive before turn/start has answered cannot be matched to the run's turn yet.
+      // Notifications that arrive before turn/start or session/compact has answered cannot be matched yet.
       const onNotification = (session, notification) => {
         // usage/changed is account-wide and carries no session id: keep the latest, never forward it.
         if (notification.method === "usage/changed") {
@@ -380,7 +403,7 @@ export function museFamily({ loadSdk, startTimeoutMs = START_TIMEOUT_MS, request
           return;
         }
         const run = session.run;
-        if (run && run.turnId === undefined && !run.done) return void run.early.push(notification);
+        if (run && !run.admitted && !run.done) return void run.early.push(notification);
         handleNotification(session, notification);
       };
 
@@ -504,9 +527,34 @@ export function museFamily({ loadSdk, startTimeoutMs = START_TIMEOUT_MS, request
               const message = request.message;
               const text = typeof message === "string" ? message : message?.text;
               if (typeof text !== "string") throw hostError("InvalidMessage", "message must be text.", "invalid_request");
-              if (Array.isArray(message?.attachments) && message.attachments.length > 0) throw hostError("UnsupportedAttachment", "Attachments are not supported for Muse yet.", "unsupported");
-              const run = { sendId: request.id, open: false, buffer: [], early: [], done: false, turnId: undefined, held: false };
+              const compact = parseCompactCommand(text);
+              if (Array.isArray(message?.attachments) && message.attachments.length > 0) {
+                if (compact) throw hostError("InvalidAttachment", "/compact takes no attachments.", "invalid_request");
+                throw hostError("UnsupportedAttachment", "Attachments are not supported for Muse yet.", "unsupported");
+              }
+              const run = { sendId: request.id, open: false, buffer: [], early: [], done: false, admitted: false, turnId: undefined, held: false, compact: compact !== null };
               session.run = run;
+              if (compact !== null) {
+                try {
+                  const result = await call(session, "session/compact", {}, { maxAttempts: 1 });
+                  if (result?.status === "noop") {
+                    throw hostError("MuseCompactNoop", result.reason ?? "Muse has no context to compact.", "engine");
+                  }
+                  if (result?.status !== "accepted") {
+                    throw hostError("MuseCompact", `Muse returned an unexpected compaction status: ${String(result?.status ?? "unknown")}.`, "engine");
+                  }
+                } catch (cause) {
+                  if (session.run === run) session.run = null;
+                  throw museError(cause);
+                }
+                run.admitted = true;
+                for (const n of run.early.splice(0)) handleNotification(session, n);
+                setImmediate(() => {
+                  run.open = true;
+                  for (const frame of run.buffer.splice(0)) ctx.send(frame);
+                });
+                return { runId: `run-${request.id}`, engineSessionId: session.engineSessionId };
+              }
               const effort = request.options?.effort ?? session.options.effort;
               let accepted;
               try {
@@ -515,6 +563,7 @@ export function museFamily({ loadSdk, startTimeoutMs = START_TIMEOUT_MS, request
                 if (session.run === run) session.run = null;
                 throw museError(cause);
               }
+              run.admitted = true;
               run.turnId = accepted.turnId;
               for (const n of run.early.splice(0)) handleNotification(session, n);
               setImmediate(() => {
@@ -525,7 +574,7 @@ export function museFamily({ loadSdk, startTimeoutMs = START_TIMEOUT_MS, request
             }
             case "steer": {
               const session = runOf(request.sendId);
-              if (!session || session.broken || session.run.held) return { outcome: "rejected", messageId: request.messageId };
+              if (!session || session.broken || session.run.held || session.run.compact) return { outcome: "rejected", messageId: request.messageId };
               try {
                 await call(session, "turn/steer", { expectedTurnId: session.run.turnId, input: [{ type: "text", text: request.text }] });
                 return { outcome: "accepted", messageId: request.messageId };
@@ -541,6 +590,10 @@ export function museFamily({ loadSdk, startTimeoutMs = START_TIMEOUT_MS, request
               if (run.held) {
                 // The turn is over; a running workflow is not stopped by an interrupt (stopTask is Planned).
                 ctx.log({ type: "cancelHeld", workflows: [...session.workflows].filter(([, w]) => w.running).map(([id]) => id) });
+                finish(session, { ok: true, result: { reason: "cancelled", threadDisposition: "reusable" } });
+                return { cancelled: true };
+              }
+              if (run.turnId === undefined) {
                 finish(session, { ok: true, result: { reason: "cancelled", threadDisposition: "reusable" } });
                 return { cancelled: true };
               }

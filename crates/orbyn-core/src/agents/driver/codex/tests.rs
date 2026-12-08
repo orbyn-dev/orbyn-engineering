@@ -1381,3 +1381,122 @@ fn a_result_schema_goes_to_codex_with_the_turn_and_only_then() {
     let asked = turn_params(&spec, "workspace-write", "s", &thread).unwrap();
     assert_eq!(asked["outputSchema"], schema);
 }
+
+#[test]
+fn token_usage_prefers_last_total_tokens_and_emits_only_engine_usage() {
+    let mut mapper = mapper();
+    let step = mapper.on_notification(
+        "thread/tokenUsage/updated",
+        &json!({
+            "threadId": "thread",
+            "tokenUsage": {
+                "total": { "totalTokens": 120 },
+                "last": { "totalTokens": 24 },
+                "modelContextWindow": 1000,
+            },
+        }),
+    );
+    assert_eq!(step.events.len(), 1);
+    assert!(matches!(
+        &step.events[0],
+        EngineEvent::Usage(usage)
+            if usage.total_tokens == Some(24) && usage.context_window == Some(1000)
+    ));
+}
+
+#[test]
+fn context_compaction_events_emit_and_deduplicate_across_item_and_thread_compacted() {
+    let mut mapper = mapper();
+
+    let started = mapper.on_notification(
+        "item/started",
+        &json!({
+            "threadId": "thread",
+            "item": { "type": "contextCompaction", "id": "cmp-1" },
+        }),
+    );
+    assert!(matches!(
+        &started.events[..],
+        [EngineEvent::Agui(AgUiEvent::Custom { name, value })]
+            if name == "context.compacting" && *value == json!({ "trigger": "auto" })
+    ));
+
+    let completed = mapper.on_notification(
+        "item/completed",
+        &json!({
+            "threadId": "thread",
+            "item": {
+                "type": "contextCompaction",
+                "id": "cmp-1",
+                "summary": "Compacted earlier messages",
+            },
+        }),
+    );
+    assert!(completed.events.iter().any(|event| matches!(
+        event,
+        EngineEvent::Agui(AgUiEvent::Custom { name, value })
+            if name == "context.compacted"
+                && *value == json!({ "trigger": "auto", "summary": "Compacted earlier messages" })
+    )));
+
+    // A duplicate thread/compacted for the same compaction is suppressed.
+    let duplicate = mapper.on_notification("thread/compacted", &json!({ "threadId": "thread" }));
+    assert!(duplicate.events.is_empty());
+
+    // Starting a new compaction item or completing the turn resets deduplication.
+    mapper.on_notification(
+        "turn/completed",
+        &json!({ "threadId": "thread", "turn": { "status": "completed" } }),
+    );
+    let manual = mapper.on_notification("thread/compacted", &json!({ "threadId": "thread" }));
+    assert!(matches!(
+        &manual.events[..],
+        [EngineEvent::Agui(AgUiEvent::Custom { name, value })]
+            if name == "context.compacted" && *value == json!({ "trigger": "manual" })
+    ));
+
+    // If thread/compacted arrived first, a trailing item/completed contextCompaction is deduplicated.
+    let trailing = mapper.on_notification(
+        "item/completed",
+        &json!({
+            "threadId": "thread",
+            "item": {
+                "type": "contextCompaction",
+                "id": "cmp-2",
+                "text": "Fallback summary",
+            },
+        }),
+    );
+    assert!(
+        !trailing
+            .events
+            .iter()
+            .any(|event| matches!(event, EngineEvent::Agui(_)))
+    );
+
+    // A fresh item/started contextCompaction resets the flag for the next item/completed.
+    mapper.on_notification(
+        "item/started",
+        &json!({
+            "threadId": "thread",
+            "item": { "type": "contextCompaction", "id": "cmp-3" },
+        }),
+    );
+    let next = mapper.on_notification(
+        "item/completed",
+        &json!({
+            "threadId": "thread",
+            "item": {
+                "type": "contextCompaction",
+                "id": "cmp-3",
+                "text": "Next summary",
+            },
+        }),
+    );
+    assert!(next.events.iter().any(|event| matches!(
+        event,
+        EngineEvent::Agui(AgUiEvent::Custom { name, value })
+            if name == "context.compacted"
+                && *value == json!({ "trigger": "auto", "summary": "Next summary" })
+    )));
+}

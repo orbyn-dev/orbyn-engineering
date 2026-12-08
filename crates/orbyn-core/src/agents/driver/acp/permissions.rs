@@ -42,6 +42,20 @@ pub(super) fn stop_outcome_after(reply: &Value, sent: usize, agent: &str) -> Eng
     }
 }
 
+/// Like `stop_outcome_after`, except `/compact` may legitimately finish silently with `end_turn`.
+pub(super) fn stop_outcome_for(
+    reply: &Value,
+    sent: usize,
+    agent: &str,
+    kind: crate::agents::driver::RunKind,
+) -> EngineOutcome {
+    if kind == crate::agents::driver::RunKind::Compact {
+        stop_outcome(reply)
+    } else {
+        stop_outcome_after(reply, sent, agent)
+    }
+}
+
 fn stopped(why: &str) -> EngineOutcome {
     EngineOutcome::Failed(format!("The agent stopped before finishing: {why}."))
 }

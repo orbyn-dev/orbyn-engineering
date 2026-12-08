@@ -456,6 +456,45 @@ fn begin_failed(family: &str, resume: bool, engine_id: &str, error: RequestError
     refused(error)
 }
 
+enum BeginError {
+    Open(RequestError),
+    Send(RequestError),
+}
+
+impl BeginError {
+    fn sdk_missing(&self) -> bool {
+        match self {
+            Self::Open(error) | Self::Send(error) => error.sdk_missing(),
+        }
+    }
+}
+
+/// A `send` that failed, as the error `start_run` returns.
+fn send_failed(family: &str, engine_id: &str, error: RequestError) -> CoreError {
+    if let RequestError::Failed(host_error) = &error {
+        match host_error.effective_kind() {
+            ErrorKind::Unsupported => {
+                return CoreError::Unsupported(
+                    host_error
+                        .message_text()
+                        .unwrap_or("This provider does not support this request.")
+                        .to_owned(),
+                );
+            }
+            ErrorKind::InvalidRequest => {
+                return CoreError::Invalid(
+                    host_error
+                        .message_text()
+                        .unwrap_or("Invalid request.")
+                        .to_owned(),
+                );
+            }
+            _ => {}
+        }
+    }
+    begin_failed(family, false, engine_id, error)
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn begin(
     connection: &Arc<Connection>,
@@ -466,7 +505,7 @@ async fn begin(
     send_id: u64,
     message_id: &str,
     resume_at: Option<&str>,
-) -> std::result::Result<(Value, Value), RequestError> {
+) -> std::result::Result<(Value, Value), BeginError> {
     let operation = if spec.resume.is_some() {
         "resume"
     } else {
@@ -492,7 +531,10 @@ async fn begin(
     if let Some(confinement) = confinement {
         open["confinement"] = confinement;
     }
-    let opened = connection.request("open", open).await?;
+    let opened = connection
+        .request("open", open)
+        .await
+        .map_err(BeginError::Open)?;
     let text = HostDriver::message(family, spec);
     let message = if family == "pi" && !spec.attachments.is_empty() {
         let attachments: Vec<String> = spec
@@ -519,7 +561,8 @@ async fn begin(
             }),
             send_id,
         )
-        .await?;
+        .await
+        .map_err(BeginError::Send)?;
     Ok((opened, accepted))
 }
 
@@ -749,7 +792,12 @@ impl EngineDriver for HostDriver {
                 if sdk_missing {
                     self.pool.note_sdk_missing();
                 }
-                let error = begin_failed(&family, spec.resume.is_some(), &engine, error);
+                let error = match error {
+                    BeginError::Open(err) => {
+                        begin_failed(&family, spec.resume.is_some(), &engine, err)
+                    }
+                    BeginError::Send(err) => send_failed(&family, &engine, err),
+                };
                 connection.fire("closeSession", json!({ "sessionId": spec.run_id }));
                 if sdk_missing {
                     // Say what is wrong: the SDK is not in this build, not that the run could not be restricted.

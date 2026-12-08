@@ -36,6 +36,8 @@ pub(super) struct TurnMapper {
     limit_reset: Option<i64>,
     /// The turn started for the person's prompt, once known.
     turn: Option<String>,
+    /// Whether `context.compacted` has already been emitted for the current compaction/turn.
+    compacted_emitted: bool,
 }
 
 impl TurnMapper {
@@ -48,6 +50,7 @@ impl TurnMapper {
             last_error: None,
             limit_reset: None,
             turn: None,
+            compacted_emitted: false,
         }
     }
 
@@ -164,17 +167,13 @@ impl TurnMapper {
             "thread/tokenUsage/updated" => {
                 let usage = params.get("tokenUsage").cloned().unwrap_or(Value::Null);
                 let report = ThreadUsage {
-                    total_tokens: usage.pointer("/total/totalTokens").and_then(Value::as_u64),
+                    total_tokens: usage
+                        .pointer("/last/totalTokens")
+                        .or_else(|| usage.pointer("/total/totalTokens"))
+                        .and_then(Value::as_u64),
                     context_window: usage.get("modelContextWindow").and_then(Value::as_u64),
                     raw: usage,
                 };
-                step.events.push(
-                    AgUiEvent::Custom {
-                        name: "usage".into(),
-                        value: json!(report),
-                    }
-                    .into(),
-                );
                 step.events.push(EngineEvent::Usage(report));
             }
             "thread/goal/updated" => {
@@ -182,13 +181,18 @@ impl TurnMapper {
                     .push(EngineEvent::Goal(params.get("goal").map(parse_goal)));
             }
             "thread/goal/cleared" => step.events.push(EngineEvent::Goal(None)),
-            "thread/compacted" => step.events.push(
-                AgUiEvent::Custom {
-                    name: "context.compacted".into(),
-                    value: Value::Null,
+            "thread/compacted" => {
+                if !self.compacted_emitted {
+                    self.compacted_emitted = true;
+                    step.events.push(
+                        AgUiEvent::Custom {
+                            name: "context.compacted".into(),
+                            value: json!({ "trigger": "manual" }),
+                        }
+                        .into(),
+                    );
                 }
-                .into(),
-            ),
+            }
             "warning" => {
                 step.events.push(
                     AgUiEvent::Custom {
@@ -215,6 +219,7 @@ impl TurnMapper {
                     tracing::debug!(theirs, "ignored a completed turn that is not this run's");
                     return step;
                 }
+                self.compacted_emitted = false;
                 step.outcome = Some(match turn.get("status").and_then(Value::as_str) {
                     Some("completed") => EngineOutcome::Completed,
                     Some("interrupted") => EngineOutcome::Cancelled,
@@ -295,6 +300,17 @@ impl TurnMapper {
     }
 
     fn item_started(&mut self, item: &Value, events: &mut Vec<EngineEvent>) {
+        if item.get("type").and_then(Value::as_str) == Some("contextCompaction") {
+            self.compacted_emitted = false;
+            events.push(
+                AgUiEvent::Custom {
+                    name: "context.compacting".into(),
+                    value: json!({ "trigger": "auto" }),
+                }
+                .into(),
+            );
+            return;
+        }
         let Some(id) = item.get("id").and_then(Value::as_str) else {
             return;
         };
@@ -329,17 +345,38 @@ impl TurnMapper {
     }
 
     fn item_completed(&mut self, item: &Value, events: &mut Vec<EngineEvent>) {
-        let Some(id) = item.get("id").and_then(Value::as_str) else {
-            return;
-        };
         let kind = item.get("type").and_then(Value::as_str).unwrap_or("item");
         let exit_code = item.get("exitCode").and_then(Value::as_i64);
-        events.push(EngineEvent::Item(ItemRecord {
-            id: id.to_owned(),
-            kind: kind.to_owned(),
-            raw: item.clone(),
-            exit_code,
-        }));
+        let id = item.get("id").and_then(Value::as_str);
+        if let Some(id) = id {
+            events.push(EngineEvent::Item(ItemRecord {
+                id: id.to_owned(),
+                kind: kind.to_owned(),
+                raw: item.clone(),
+                exit_code,
+            }));
+        } else if kind != "contextCompaction" {
+            return;
+        }
+        if kind == "contextCompaction" {
+            if !self.compacted_emitted {
+                self.compacted_emitted = true;
+                events.push(
+                    AgUiEvent::Custom {
+                        name: "context.compacted".into(),
+                        value: json!({
+                            "trigger": "auto",
+                            "summary": text(item, "summary").or_else(|| text(item, "text")),
+                        }),
+                    }
+                    .into(),
+                );
+            }
+            return;
+        }
+        let Some(id) = id else {
+            return;
+        };
         if kind == "fileChange" {
             events.push(EngineEvent::Files(change_paths(item)));
         }

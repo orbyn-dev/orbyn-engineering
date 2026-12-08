@@ -415,6 +415,11 @@ async fn a_delegated_run_that_says_nothing_is_judged_by_its_work() {
 async fn a_slash_command_or_goal_on_a_crew_lead_thread_may_say_nothing() {
     let w = world(true, Arc::new(|_, _| Turn::Silent)).await;
     let _task = lead_of_a_task(&w, "commands");
+    let seed = w.core.runs.admit(&w.lead, "hello", "user").unwrap();
+    w.until("the seed turn ends", |w| {
+        w.core.store.run(&seed.id).unwrap().state.is_terminal()
+    })
+    .await;
     for prompt in ["/compact", "/goal ship the release"] {
         let run = w.core.runs.admit(&w.lead, prompt, "user").unwrap();
         w.until("the run ends", |w| {

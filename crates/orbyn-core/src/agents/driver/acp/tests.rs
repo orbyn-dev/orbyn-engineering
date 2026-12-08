@@ -1001,3 +1001,423 @@ async fn a_named_kiro_instance_enforces_autopilot_off_on_start_and_readvert() {
         assert_eq!(write["params"]["value"], json!("off"));
     }
 }
+
+#[test]
+fn usage_update_and_result_usage_fallback_respect_saw_usage_update() {
+    let mut live = UpdateMapper::default();
+    let events = live.on_update(&json!({
+        "sessionUpdate": "usage_update",
+        "used": 1200,
+        "size": 200_000,
+    }));
+    assert!(live.saw_usage_update);
+    assert!(matches!(
+        events.as_slice(),
+        [EngineEvent::Usage(usage)]
+            if usage.total_tokens == Some(1200)
+                && usage.context_window == Some(200_000)
+    ));
+    live.note_result_usage(Some(&json!({ "inputTokens": 9999, "outputTokens": 500 })));
+    assert!(
+        live.close().is_empty(),
+        "prompt-end usage must not override live usage_update"
+    );
+
+    let mut fallback = UpdateMapper::default();
+    fallback.note_result_usage(Some(&json!({ "inputTokens": 40, "outputTokens": 15 })));
+    let closed = fallback.close();
+    assert!(matches!(
+        closed.as_slice(),
+        [EngineEvent::Usage(usage)]
+            if usage.total_tokens == Some(55) && usage.context_window.is_none()
+    ));
+}
+
+#[test]
+fn compaction_updates_and_summary_chunks_map_without_assistant_text() {
+    let mut mapper = UpdateMapper::default();
+    assert!(
+        mapper
+            .on_update(&json!({
+                "sessionUpdate": "compaction_summary_chunk",
+                "compactionId": "c1",
+                "content": { "type": "text", "text": "Part 1. " }
+            }))
+            .is_empty()
+    );
+    assert!(
+        mapper
+            .on_update(&json!({
+                "sessionUpdate": "compaction_summary_chunk",
+                "compactionId": "c1",
+                "content": { "type": "text", "text": "Part 2." }
+            }))
+            .is_empty()
+    );
+    let starting = mapper.on_update(&json!({
+        "sessionUpdate": "compaction_update",
+        "compactionId": "c1",
+        "status": "in_progress",
+        "beforeTokens": 4000,
+        "_meta": { "trigger": "manual" }
+    }));
+    assert!(matches!(
+        starting.as_slice(),
+        [EngineEvent::Agui(AgUiEvent::Custom { name, value })]
+            if name == "context.compacting"
+                && value["trigger"] == "manual"
+                && value["beforeTokens"] == 4000
+    ));
+    let completed = mapper.on_update(&json!({
+        "sessionUpdate": "compaction_update",
+        "compactionId": "c1",
+        "status": "completed",
+        "afterTokens": 900,
+        "_meta": { "trigger": "manual" }
+    }));
+    assert!(matches!(
+        completed.as_slice(),
+        [EngineEvent::Agui(AgUiEvent::Custom { name, value })]
+            if name == "context.compacted"
+                && value["trigger"] == "manual"
+                && value["afterTokens"] == 900
+                && value["summary"] == "Part 1. Part 2."
+    ));
+    assert!(
+        mapper
+            .on_update(&json!({
+                "sessionUpdate": "compaction_update",
+                "compactionId": "c1",
+                "status": "completed"
+            }))
+            .is_empty(),
+        "duplicate completion for the same compactionId is suppressed"
+    );
+
+    let failed = mapper.on_update(&json!({
+        "sessionUpdate": "compaction_update",
+        "compactionId": "c2",
+        "status": "cancelled",
+        "error": "User stopped"
+    }));
+    assert!(matches!(
+        failed.as_slice(),
+        [EngineEvent::Agui(AgUiEvent::Custom { name, value })]
+            if name == "context.compaction_failed"
+                && value["cancelled"] == true
+                && value["message"] == "User stopped"
+    ));
+}
+
+#[test]
+fn kiro_session_info_update_maps_summarization_and_context_usage() {
+    let mut mapper = UpdateMapper::default();
+    let compacted = mapper.on_update(&json!({
+        "sessionUpdate": "session_info_update",
+        "_meta": {
+            "kiro": {
+                "kind": "summarization_completed",
+                "conversationSummary": "Kiro summary"
+            }
+        }
+    }));
+    assert!(matches!(
+        compacted.as_slice(),
+        [EngineEvent::Agui(AgUiEvent::Custom { name, value })]
+            if name == "context.compacted"
+                && value["trigger"] == "auto"
+                && value["summary"] == "Kiro summary"
+    ));
+
+    // Percentage-only context_usage emits no Usage when no numeric tokens are present.
+    assert!(
+        mapper
+            .on_update(&json!({
+                "sessionUpdate": "session_info_update",
+                "_meta": { "kiro": { "kind": "context_usage", "usagePercentage": 9.3 } }
+            }))
+            .is_empty()
+    );
+
+    // Breakdown tokens emit Usage and mark saw_usage_update.
+    let usage = mapper.on_update(&json!({
+        "sessionUpdate": "session_info_update",
+        "_meta": {
+            "kiro": {
+                "kind": "context_usage",
+                "breakdown": {
+                    "tools": { "tokens": 5000, "percent": 0.5 },
+                    "yourPrompts": { "tokens": 450, "percent": 0.4 }
+                }
+            }
+        }
+    }));
+    assert!(mapper.saw_usage_update);
+    assert!(matches!(
+        usage.as_slice(),
+        [EngineEvent::Usage(u)] if u.total_tokens == Some(5450)
+    ));
+}
+
+#[test]
+fn stop_outcome_for_allows_silent_end_turn_on_compact() {
+    use super::permissions::{stop_outcome_after, stop_outcome_for};
+    use crate::agents::driver::RunKind;
+
+    let silent = json!({ "stopReason": "end_turn" });
+    assert!(matches!(
+        stop_outcome_after(&silent, 0, "agent"),
+        EngineOutcome::Failed(_)
+    ));
+    assert_eq!(
+        stop_outcome_for(&silent, 0, "agent", RunKind::Compact),
+        EngineOutcome::Completed
+    );
+}
+
+async fn run_compact_peer(scenario: &str, kiro: bool) -> (Vec<EngineEvent>, Vec<Value>) {
+    use crate::agents::driver::{EngineDriver, RunKind, RunSpec};
+    use crate::agents::engines::known::known_engine;
+    use orbyn_contracts::PermissionMode;
+    use std::collections::BTreeMap;
+
+    let dir = ProbeDir::new().unwrap();
+    let script = dir.path().join("compact_peer.cjs");
+    let record = dir.path().join("calls.jsonl");
+    let cwd = dir.path().join("project");
+    std::fs::create_dir(&cwd).unwrap();
+    let peer_js = r#"
+const fs = require("node:fs");
+const readline = require("node:readline");
+const [scenario, record] = process.argv.slice(2);
+const log = (v) => fs.appendFileSync(record, JSON.stringify(v) + "\n");
+const send = (v) => fs.writeSync(1, JSON.stringify({ jsonrpc: "2.0", ...v }) + "\n");
+readline.createInterface({ input: process.stdin }).on("line", (line) => {
+  const msg = JSON.parse(line);
+  if (!msg.method) return;
+  log(msg);
+  const id = msg.id;
+  if (msg.method === "initialize") {
+    const kiroMeta =
+      scenario === "kiro-supported" || scenario === "kiro-fail"
+        ? { _meta: { kiro: { extensionMethods: ["_kiro/session/compact"] } } }
+        : scenario === "kiro-unsupported"
+          ? { _meta: { kiro: { extensionMethods: [] } } }
+          : {};
+    return send({
+      id,
+      result: {
+        protocolVersion: 1,
+        agentCapabilities: { loadSession: false, ...kiroMeta },
+      },
+    });
+  }
+  if (msg.method === "session/new") {
+    send({ id, result: { sessionId: "s-compact" } });
+    if (scenario === "acp-advertised") {
+      send({
+        method: "session/update",
+        params: {
+          sessionId: "s-compact",
+          update: {
+            sessionUpdate: "available_commands_update",
+            availableCommands: [{ name: "compact", description: "Compact" }],
+          },
+        },
+      });
+    } else if (scenario === "acp-unadvertised") {
+      send({
+        method: "session/update",
+        params: {
+          sessionId: "s-compact",
+          update: {
+            sessionUpdate: "available_commands_update",
+            availableCommands: [{ name: "help", description: "Help" }],
+          },
+        },
+      });
+    }
+    return;
+  }
+  if (msg.method === "_kiro/session/compact") {
+    return send({ id, result: { success: scenario === "kiro-supported" } });
+  }
+  if (msg.method === "session/prompt") {
+    return send({ id, result: { stopReason: "end_turn" } });
+  }
+  send({ id, error: { code: -32601, message: "unsupported" } });
+});
+"#;
+    std::fs::write(&script, peer_js).unwrap();
+    let node = crate::host::process::resolve("node")
+        .expect("Node is required by the repository's protocol fixture");
+    let args = vec![
+        script.to_string_lossy().into_owned(),
+        scenario.to_owned(),
+        record.to_string_lossy().into_owned(),
+    ];
+    let driver = if kiro {
+        let known = known_engine("kiro").unwrap();
+        let mut custom = known.as_custom();
+        custom.id = "kiro-compact-test".into();
+        custom.target = node.path.to_string_lossy().into_owned();
+        custom.args = args;
+        AcpDriver::known(custom, known)
+    } else {
+        AcpDriver::new(CustomEngine {
+            id: "acp-compact-test".into(),
+            name: "ACP Compact Test".into(),
+            tier: EngineTier::Acp,
+            target: node.path.to_string_lossy().into_owned(),
+            args,
+        })
+    };
+    let (tx, mut rx) = tokio::sync::mpsc::channel(32);
+    let spec = RunSpec {
+        run_id: "run".into(),
+        thread_id: "thread".into(),
+        cwd: cwd.clone(),
+        checkout: cwd.clone(),
+        library: cwd,
+        local_skills: None,
+        prompt: "SYSTEM CONTEXT\n\n/compact".into(),
+        user_prompt: "/compact".into(),
+        context: "SYSTEM CONTEXT".into(),
+        kind: RunKind::Compact,
+        mode: PermissionMode::NoApprovals,
+        model: None,
+        effort: None,
+        options: BTreeMap::new(),
+        resume: None,
+        mcp_url: None,
+        run_dir: dir.path().join("run"),
+        confine: None,
+        crew_task: None,
+        result_schema: None,
+        attachments: Vec::new(),
+    };
+    let handle = driver.start_run(spec, tx).await.unwrap();
+    let mut collected = Vec::new();
+    while let Some(event) = tokio::time::timeout(Duration::from_secs(10), rx.recv())
+        .await
+        .unwrap()
+    {
+        let done = matches!(event, EngineEvent::Finished(_));
+        collected.push(event);
+        if done {
+            break;
+        }
+    }
+    handle.task.await.unwrap();
+    let calls = std::fs::read_to_string(&record)
+        .unwrap_or_default()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    (collected, calls)
+}
+
+#[tokio::test]
+async fn compact_gates_acp_commands_and_kiro_extension() {
+    let (events, calls) = run_compact_peer("acp-unadvertised", false).await;
+    assert!(
+        matches!(
+            events.last(),
+            Some(EngineEvent::Finished(EngineOutcome::Failed(msg)))
+                if msg == "This provider does not support /compact. Start a new thread to continue with a fresh context."
+        ),
+        "{events:?}"
+    );
+    assert!(
+        !calls
+            .iter()
+            .any(|c| c.get("method").and_then(Value::as_str) == Some("session/prompt")),
+        "unadvertised agent must not receive session/prompt: {calls:?}"
+    );
+
+    let (events, calls) = run_compact_peer("acp-no-commands", false).await;
+    assert!(
+        matches!(
+            events.last(),
+            Some(EngineEvent::Finished(EngineOutcome::Failed(msg)))
+                if msg == "This provider does not support /compact. Start a new thread to continue with a fresh context."
+        ),
+        "{events:?}"
+    );
+    assert!(
+        !calls
+            .iter()
+            .any(|c| c.get("method").and_then(Value::as_str) == Some("session/prompt")),
+        "agent without available_commands_update must not receive session/prompt: {calls:?}"
+    );
+
+    let (events, calls) = run_compact_peer("acp-advertised", false).await;
+    assert!(
+        matches!(
+            events.last(),
+            Some(EngineEvent::Finished(EngineOutcome::Completed))
+        ),
+        "{events:?}"
+    );
+    let prompt = calls
+        .iter()
+        .find(|c| c.get("method").and_then(Value::as_str) == Some("session/prompt"))
+        .expect("advertised compact should call session/prompt");
+    assert_eq!(prompt["params"]["prompt"][0]["text"], json!("/compact"));
+
+    let (events, calls) = run_compact_peer("kiro-supported", true).await;
+    assert!(
+        matches!(
+            events.last(),
+            Some(EngineEvent::Finished(EngineOutcome::Completed))
+        ),
+        "{events:?}"
+    );
+    assert!(
+        calls
+            .iter()
+            .any(|c| c.get("method").and_then(Value::as_str) == Some("_kiro/session/compact")),
+        "{calls:?}"
+    );
+    assert!(
+        !calls
+            .iter()
+            .any(|c| c.get("method").and_then(Value::as_str) == Some("session/prompt")),
+        "{calls:?}"
+    );
+    assert!(events.iter().any(|e| matches!(
+        e,
+        EngineEvent::Agui(AgUiEvent::Custom { name, value })
+            if name == "context.compacting" && value["trigger"] == "manual"
+    )));
+    assert!(events.iter().any(|e| matches!(
+        e,
+        EngineEvent::Agui(AgUiEvent::Custom { name, value })
+            if name == "context.compacted" && value["trigger"] == "manual"
+    )));
+
+    let (events, _) = run_compact_peer("kiro-fail", true).await;
+    assert!(
+        matches!(
+            events.last(),
+            Some(EngineEvent::Finished(EngineOutcome::Failed(_)))
+        ),
+        "{events:?}"
+    );
+
+    let (events, calls) = run_compact_peer("kiro-unsupported", true).await;
+    assert!(
+        matches!(
+            events.last(),
+            Some(EngineEvent::Finished(EngineOutcome::Failed(msg)))
+                if msg == "This version of Kiro does not support /compact. Start a new thread to continue with a fresh context."
+        ),
+        "{events:?}"
+    );
+    assert!(
+        !calls
+            .iter()
+            .any(|c| c.get("method").and_then(Value::as_str) == Some("_kiro/session/compact")),
+        "{calls:?}"
+    );
+}
