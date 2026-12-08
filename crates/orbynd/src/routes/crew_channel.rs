@@ -1,0 +1,148 @@
+//! Crew settings, per-project profile, SetupProber, thread channel routing, and delegated bot
+//! summaries / SSE stream over HTTP (Crew Redesign Phase 2).
+//!
+//! Reads (`GET`, `Local`):
+//! - `GET /api/crew/settings`
+//! - `GET /api/crew/projects/{id}/profile`
+//! - `GET /api/crew/threads/{id}/bots`
+//! - `GET /api/crew/threads/{id}/channel/stream`
+//!
+//! Writes (`PUT`/`POST`, `Person` + `local_only` + `STATE_CHANGING`):
+//! - `PUT /api/crew/settings`
+//! - `PUT /api/crew/projects/{id}/profile`
+//! - `POST /api/crew/projects/{id}/profile/probe`
+//! - `POST /api/crew/threads/{id}/channel/post`
+
+use std::convert::Infallible;
+use std::time::Duration;
+
+use axum::Json;
+use axum::Router;
+use axum::extract::{Path, State};
+use axum::response::IntoResponse;
+use axum::response::sse::{Event, KeepAlive, Sse};
+use axum::routing::{get, post, put};
+use futures_util::{Stream, stream};
+use orbyn_contracts as wire;
+use tokio::sync::broadcast::error::RecvError;
+
+use crate::http::{ApiJson, ApiResult, AppState};
+
+const KEEP_ALIVE: Duration = Duration::from_secs(15);
+
+pub fn reads() -> Router<AppState> {
+    Router::new()
+        .route("/api/crew/settings", get(get_settings))
+        .route("/api/crew/projects/{id}/profile", get(get_project_profile))
+        .route("/api/crew/threads/{id}/bots", get(get_thread_bots))
+        .route(
+            "/api/crew/threads/{id}/channel/stream",
+            get(stream_thread_channel),
+        )
+}
+
+pub fn writes() -> Router<AppState> {
+    Router::new()
+        .route("/api/crew/settings", put(put_settings))
+        .route("/api/crew/projects/{id}/profile", put(put_project_profile))
+        .route(
+            "/api/crew/projects/{id}/profile/probe",
+            post(probe_project_profile),
+        )
+        .route(
+            "/api/crew/threads/{id}/channel/post",
+            post(post_thread_channel),
+        )
+}
+
+async fn get_settings(State(state): State<AppState>) -> ApiResult<impl IntoResponse> {
+    Ok(Json(state.core.crew_global_settings()?))
+}
+
+async fn put_settings(
+    State(state): State<AppState>,
+    ApiJson(body): ApiJson<wire::CrewGlobalSettings>,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(state.core.crew_save_global_settings(&body)?))
+}
+
+async fn get_project_profile(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(state.core.crew_project_profile(&id).await?))
+}
+
+async fn put_project_profile(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    ApiJson(body): ApiJson<wire::ProjectCrewProfile>,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(state.core.crew_save_project_profile(&id, body).await?))
+}
+
+async fn probe_project_profile(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(state.core.crew_probe_project_profile(&id).await?))
+}
+
+async fn get_thread_bots(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(state.core.crew_thread_bots(&id)?))
+}
+
+async fn post_thread_channel(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    ApiJson(body): ApiJson<wire::ThreadPostRequest>,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(state.core.crew_post_thread_channel(&id, &body).await?))
+}
+
+async fn stream_thread_channel(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<Sse<impl Stream<Item = Result<Event, Infallible>>>> {
+    // Subscribe BEFORE reading the initial snapshot to eliminate the subscribe/snapshot race.
+    let rx = state.core.crew_subscribe_thread_channel()?;
+    let initial_event = state.core.crew_thread_channel_snapshot(&id)?;
+    let initial_frame = Event::default()
+        .event("snapshot")
+        .json_data(&initial_event)
+        .ok()
+        .map(Ok);
+
+    let core = state.core.clone();
+    let thread_id = id;
+    let live = stream::unfold(
+        (rx, core, thread_id),
+        |(mut rx, core, thread_id)| async move {
+            loop {
+                match rx.recv().await {
+                    Ok(event) if event.thread_id == thread_id => {
+                        if let Ok(frame) = Event::default().event("update").json_data(&event) {
+                            return Some((Ok(frame), (rx, core, thread_id)));
+                        }
+                    }
+                    Ok(_) => continue,
+                    Err(RecvError::Lagged(_)) => {
+                        if let Ok(snapshot) = core.crew_thread_channel_snapshot(&thread_id)
+                            && let Ok(frame) =
+                                Event::default().event("snapshot").json_data(&snapshot)
+                        {
+                            return Some((Ok(frame), (rx, core, thread_id)));
+                        }
+                    }
+                    Err(RecvError::Closed) => return None,
+                }
+            }
+        },
+    );
+
+    let combined = futures_util::StreamExt::chain(stream::iter(initial_frame), live);
+    Ok(Sse::new(combined).keep_alive(KeepAlive::new().interval(KEEP_ALIVE)))
+}

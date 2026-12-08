@@ -97,6 +97,7 @@ mod crew_paused_starts_tests;
 mod crew_person_commits;
 #[cfg(test)]
 mod crew_person_commits_tests;
+mod crew_profile;
 mod crew_provenance;
 #[cfg(test)]
 mod crew_provenance_tests;

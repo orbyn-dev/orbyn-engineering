@@ -443,6 +443,26 @@ pub const GUARDS: &[(&str, &str, &str)] = &[
         "/api/crew/lead/{thread_id}/close",
         "core crew_close_lead: Preview; every non-final task the thread leads is cancelled one by one through the audited cancel with a fixed reason, ids only in the answer; one that ended meanwhile is skipped and one that could not be stopped is named and the loop goes on; the thread's own close or archive proceeds either way; no agent tool reaches it; local only",
     ),
+    (
+        "PUT",
+        "/api/crew/settings",
+        "core crew_save_global_settings: Preview, person transport, validates parallel cap, turn budget, and roster, audited in same transaction; local only",
+    ),
+    (
+        "PUT",
+        "/api/crew/projects/{id}/profile",
+        "core crew_save_project_profile: Preview, person transport, known project, enforces Region A transitions, StrictDepthOne max_depth=1, and NoSilentModelSwap, audited in same transaction; local only",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/profile/probe",
+        "core crew_probe_project_profile: Preview, person transport, known project, probes installed/signed-in providers and repo stack into Proposed state, audited in same transaction; local only",
+    ),
+    (
+        "POST",
+        "/api/crew/threads/{id}/channel/post",
+        "core crew_post_thread_channel: Preview, person transport, enforces SetupGate, NoSilentModelSwap, and DeterministicFirst routing; local only",
+    ),
 ];
 
 pub fn routes(state: AppState) -> Router<AppState> {
@@ -531,6 +551,7 @@ pub fn routes(state: AppState) -> Router<AppState> {
         .merge(super::crew_areas::routes())
         .merge(super::crew_backtest::writes())
         .merge(super::crew_capacity::writes())
+        .merge(super::crew_channel::writes())
         .merge(super::crew_escapes::writes())
         .merge(super::crew_lessons::writes())
         .merge(super::crew_oracle::writes())
@@ -624,6 +645,7 @@ pub fn routes(state: AppState) -> Router<AppState> {
         .route("/api/crew/review/{task_id}/controls", get(review_controls))
         .route("/api/crew/settings/engine-tiers", get(engine_tiers))
         .merge(super::crew_capacity::reads())
+        .merge(super::crew_channel::reads())
         .merge(writes)
         .merge(super::crew_backtest::reads())
         .merge(super::crew_tasks::routes())
