@@ -14,7 +14,7 @@ export function CrewNavRow({ route }: { route: Route }) {
   const on = useCrewFlag();
   if (!on) return null;
   return (
-    <a className="nav-row" href={routeHref({ name: "crew", tab: "team" })} aria-current={route.name === "crew" ? "page" : undefined}>
+    <a className="nav-row" href={routeHref({ name: "crew", tab: "team" })} aria-current={route.name === "crew" || route.name === "gate" ? "page" : undefined}>
       <Users size={15} aria-hidden />
       <span className="nav-row-label">Crew</span>
       <NeedsCount />

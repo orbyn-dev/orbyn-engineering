@@ -189,6 +189,8 @@ export interface Prefs {
   crewNotifications: boolean;
   /** Per-trigger switches under Device notifications (`crewNotifications`), all on by default (KC10). */
   crewNotificationTriggers: CrewNotificationTriggers;
+  /** Calm GPU-composited micro-animations on Crew bot faces; respects prefers-reduced-motion. */
+  botAnimations: boolean;
   confirmUnpin: boolean;
   confirmArchive: boolean;
   confirmDelete: boolean;

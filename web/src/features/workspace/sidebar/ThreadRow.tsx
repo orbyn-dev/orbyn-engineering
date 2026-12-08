@@ -1,4 +1,4 @@
-import { AlarmClock, Check, CircleCheck, Clock, GitBranch, Pin, PinOff, X } from "lucide-react";
+import { AlarmClock, Check, ChevronRight, CircleCheck, Clock, GitBranch, Pin, PinOff, X } from "lucide-react";
 import { memo, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { Project, Thread } from "../../../api/types";
@@ -8,15 +8,19 @@ import { runStateLabels } from "../../../product/runs/stateLabels";
 import { routeHref } from "../../../product/state/route";
 import { engineById, useWorkspace } from "../../../product/state/workspace";
 import { EngineGlyph, ProjectBadge } from "../../../product/ui/badges";
+import { BotFace, useBotSessionFocus } from "../../crew";
 import type { DropVerb, SidebarSection } from "./groups";
 import { IssueMark } from "../../issues";
 import { createLongPress } from "./longPress";
+import { NestedBotRows } from "./NestedBotRows";
 import { createSwipeReveal } from "./swipeReveal";
 import { threadRunState } from "./RunState";
+import { deriveChiefState, mapThreadToBotState, type DelegatedBotSummary } from "./threadBots";
 import { useThreadWaiting } from "../../../product/state/waitingThreads";
 import { warmThread } from "../../../product/state/threadLogs";
 
 const HOVER_DELAY_MS = 150;
+const EMPTY_BOTS: readonly DelegatedBotSummary[] = [];
 
 
 const VERB_BADGE: Record<DropVerb, { label: string; icon: ReactNode }> = {
@@ -194,6 +198,11 @@ export const ThreadRow = memo(function ThreadRow({
   verb,
   actions,
   jumpHint,
+  bots = EMPTY_BOTS,
+  botsExpanded = false,
+  focusedBotId = null,
+  onToggleBots,
+  onSelectBot,
 }: {
   /** A row under its project folder: indented, status at the right. */
   nested?: boolean;
@@ -215,6 +224,11 @@ export const ThreadRow = memo(function ThreadRow({
   /** Set during a drag or a press-drag: what letting go does to this row. */
   verb: DropVerb | null;
   actions: RowActions;
+  bots?: readonly DelegatedBotSummary[];
+  botsExpanded?: boolean;
+  focusedBotId?: string | null;
+  onToggleBots?: (id: string) => void;
+  onSelectBot?: (thread: Thread, bot: DelegatedBotSummary) => void;
 }) {
   const project = useWorkspace((state) => state.projects.data?.find((p) => p.id === thread.project_id));
   const engine = useWorkspace((state) => engineById(state.engines.data, thread.engine));
@@ -233,10 +247,19 @@ export const ThreadRow = memo(function ThreadRow({
   const pinned = Boolean(lifecycle?.pinned_at);
   const unread = lifecycle?.unread === true;
   const status = useRowStatus(thread);
+  const hasBots = bots.length > 0;
+  const chiefState = deriveChiefState(thread, bots);
+  const delegatedStatus =
+    hasBots && (chiefState === "waiting" || chiefState === "failed") && chiefState !== mapThreadToBotState(thread)
+      ? chiefState === "waiting"
+        ? "Delegated bot waiting"
+        : "Delegated bot failed"
+      : null;
   const details = [
     projectName,
     branch,
     thread.model ? `${engineName}, ${thread.model}` : engineName,
+    delegatedStatus,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -402,6 +425,7 @@ export const ThreadRow = memo(function ThreadRow({
   ) : null;
 
   const title = <span className="thread-row-title">{thread.title}</span>;
+  const childActive = selected && botsExpanded && focusedBotId !== null && bots.some((bot) => bot.id === focusedBotId);
 
   return (
     <li
@@ -412,6 +436,7 @@ export const ThreadRow = memo(function ThreadRow({
       data-selected={multiSelected || undefined}
       data-highlight={highlighted || undefined}
       data-file-over={fileOver || undefined}
+      data-has-bots={hasBots ? "true" : undefined}
       onDragOver={(event) => {
         if (!event.dataTransfer.types.includes("Files")) return;
         event.preventDefault();
@@ -425,6 +450,22 @@ export const ThreadRow = memo(function ThreadRow({
         actions.onFiles(thread, [...event.dataTransfer.files]);
       }}
     >
+      {hasBots ? (
+        <button
+          type="button"
+          className="sb-thread-chv"
+          tabIndex={-1}
+          aria-expanded={botsExpanded}
+          aria-label={botsExpanded ? `Collapse delegated bots for ${thread.title}` : `Expand delegated bots for ${thread.title}`}
+          onClick={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            onToggleBots?.(thread.id);
+          }}
+        >
+          <ChevronRight size={12} aria-hidden />
+        </button>
+      ) : null}
       <a
         ref={rowEl}
         className="thread-row"
@@ -433,6 +474,7 @@ export const ThreadRow = memo(function ThreadRow({
         data-unread={unread || undefined}
         data-multiline={multiline || undefined}
         data-nested={nested || undefined}
+        data-child-active={childActive ? "true" : undefined}
         href={routeHref({ name: "thread", id: thread.id })}
         aria-current={selected ? "page" : undefined}
         tabIndex={focusable ? 0 : -1}
@@ -448,6 +490,9 @@ export const ThreadRow = memo(function ThreadRow({
             // The press that opened the menu is not a click on the row.
             event.preventDefault();
             return;
+          }
+          if (event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey && event.detail < 2) {
+            useBotSessionFocus.getState().clear();
           }
           actions.onClick(event, thread);
         }}
@@ -496,6 +541,9 @@ export const ThreadRow = memo(function ThreadRow({
           actions.onMenu(event, thread);
         }}
       >
+        <span className="sb-bot-face" aria-hidden="true">
+          <BotFace role="chief_of_staff" size={16} state={chiefState} halo={false} />
+        </span>
         {title}
         {wokeMark}
         {pinMark}
@@ -509,6 +557,14 @@ export const ThreadRow = memo(function ThreadRow({
       <span id={detailsId} className="sr-only">
         {details}
       </span>
+      {hasBots && botsExpanded ? (
+        <NestedBotRows
+          threadTitle={thread.title}
+          bots={bots}
+          focusedBotId={selected ? focusedBotId : null}
+          onSelect={(bot) => onSelectBot?.(thread, bot)}
+        />
+      ) : null}
       {hover && !dragging ? (
         <ThreadHoverCard
           thread={thread}

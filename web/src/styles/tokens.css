@@ -196,6 +196,26 @@
      own red in every theme, because a solid white glyph holds 5.7:1 on both fills. */
   --color-windowCloseHover: #c42b1c;
   --color-windowClosePress: #a82417;
+
+  /* Orbyn Bot Faces (Pass 597): role colors, circular halos, eyes, and floating status pills. */
+  --bot-chief: #f59e0b;
+  --bot-chief-halo: rgba(245, 158, 11, 0.15);
+  --bot-chief-eye: #1c1406;
+  --bot-build: #2563eb;
+  --bot-build-halo: rgba(37, 99, 235, 0.14);
+  --bot-designer: #db2777;
+  --bot-designer-halo: rgba(219, 39, 119, 0.14);
+  --bot-review: #059669;
+  --bot-review-halo: rgba(5, 150, 105, 0.14);
+  --bot-qa: #0891b2;
+  --bot-qa-halo: rgba(8, 145, 178, 0.14);
+  --bot-qa-eye: #ffffff;
+  --bot-research: #7c3aed;
+  --bot-research-halo: rgba(124, 58, 237, 0.14);
+  --bot-eye-light: #ffffff;
+  --bot-pill-bg: #ffffff;
+  --bot-pill-bd: rgba(0, 0, 0, 0.09);
+  --bot-pill-sh: 0 3px 10px rgba(0, 0, 0, 0.08), 0 1px 2px rgba(0, 0, 0, 0.04);
 }
 
 @media (max-width: 640px), (pointer: coarse) {
@@ -310,6 +330,24 @@
   --color-dangerFillHover: #c81e1e;
   --color-dangerFillPress: #b91c1c;
   --color-onDangerFill: #ffffff;
+
+  --bot-chief: #fbbf24;
+  --bot-chief-halo: rgba(251, 191, 36, 0.16);
+  --bot-chief-eye: #1c1406;
+  --bot-build: #3b82f6;
+  --bot-build-halo: rgba(59, 130, 246, 0.16);
+  --bot-designer: #ec4899;
+  --bot-designer-halo: rgba(236, 72, 153, 0.16);
+  --bot-review: #10b981;
+  --bot-review-halo: rgba(16, 185, 129, 0.16);
+  --bot-qa: #22d3ee;
+  --bot-qa-halo: rgba(34, 211, 238, 0.16);
+  --bot-qa-eye: #082f3a;
+  --bot-research: #8b5cf6;
+  --bot-research-halo: rgba(139, 92, 246, 0.16);
+  --bot-pill-bg: #1a1a1a;
+  --bot-pill-bd: rgba(255, 255, 255, 0.16);
+  --bot-pill-sh: 0 4px 12px rgba(0, 0, 0, 0.5);
 }
 
 /* Dim: a neutral dark preset, set by applyTheme on <html data-preset="dim">. It only
@@ -383,6 +421,22 @@
   --color-dangerFillHover: #b8322b;
   --color-dangerFillPress: #a82a24;
   --color-onDangerFill: #ffffff;
+
+  --bot-chief: #fbbf24;
+  --bot-chief-halo: rgba(251, 191, 36, 0.15);
+  --bot-build: #3b82f6;
+  --bot-build-halo: rgba(59, 130, 246, 0.15);
+  --bot-designer: #ec4899;
+  --bot-designer-halo: rgba(236, 72, 153, 0.15);
+  --bot-review: #10b981;
+  --bot-review-halo: rgba(16, 185, 129, 0.15);
+  --bot-qa: #22d3ee;
+  --bot-qa-halo: rgba(34, 211, 238, 0.15);
+  --bot-research: #8b5cf6;
+  --bot-research-halo: rgba(139, 92, 246, 0.15);
+  --bot-pill-bg: #222222;
+  --bot-pill-bd: rgba(255, 255, 255, 0.16);
+  --bot-pill-sh: 0 4px 12px rgba(0, 0, 0, 0.38);
 }
 
 /* Project palette: Tailwind 4.3.3, the frozen reference's dependency.

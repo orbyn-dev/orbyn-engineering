@@ -75,6 +75,7 @@ export const defaults: Prefs = {
     failingWatch: true,
     dailyDigest: true,
   },
+  botAnimations: true,
   confirmUnpin: false,
   confirmArchive: false,
   confirmDelete: true,

@@ -84,6 +84,7 @@ export const prefsOf = (state: Prefs & { desktopPanelOpen?: boolean | null }): P
   taskRunNotifications: state.taskRunNotifications,
   crewNotifications: state.crewNotifications,
   crewNotificationTriggers: state.crewNotificationTriggers,
+  botAnimations: state.botAnimations,
   confirmUnpin: state.confirmUnpin,
   confirmArchive: state.confirmArchive,
   confirmDelete: state.confirmDelete,
@@ -274,6 +275,7 @@ export function savedPrefs(): Partial<Prefs> {
     leftBarView,
     explorerOpen,
     crewNotificationTriggers: cleanCrewNotificationTriggers(saved.crewNotificationTriggers),
+    botAnimations: saved.botAnimations !== false,
   };
 }
 

@@ -295,6 +295,7 @@ export function parseRoute(hash: string): Route {
     case "memory":
       return { name: "memory" };
     case "gate":
+    case "review-gate":
       return { name: "gate" };
     case "crew": {
       if (first === "review-gate" || first === "review_gate") {
