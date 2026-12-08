@@ -25,6 +25,9 @@ const MAX_RESUME_TRIES: i64 = 3;
 impl Core {
     pub fn update_thread(&self, id: &str, patch: &UpdateThread, actor: &str) -> Result<Thread> {
         let thread = self.store.update_thread(id, patch, actor)?;
+        if patch.permission_mode.is_some() {
+            self.sync_channel_bot_permission_modes(id, &thread, actor);
+        }
         if patch.settled == Some(true) || patch.archived == Some(true) {
             self.terminals.close(id);
             self.previews.close_thread(id);
