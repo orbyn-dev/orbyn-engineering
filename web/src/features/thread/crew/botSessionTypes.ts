@@ -18,24 +18,14 @@ export interface BotSubWorkerItem {
 }
 
 /**
- * Structural extension of `DelegatedBotSummary` reading additive backend fields
+ * Structural alias of `DelegatedBotSummary` including the live delegation bridge fields
  * (`worker_thread_id`, `worktree`, `owned_paths`, `context_percent`,
- * `active_tool_calls`, `last_error`, `last_summary`) without mutating generated types.
+ * `active_tool_calls`, `last_error`, `last_summary`).
  */
-export interface DelegatedBotSummaryExt extends DelegatedBotSummary {
-  worker_thread_id?: string | null;
-  worktree?: string | null;
-  owned_paths?: readonly string[];
-  context_percent?: number | null;
-  active_tool_calls?: readonly BotToolCallItem[];
-  last_error?: string | null;
-  last_summary?: string | null;
-}
+export type DelegatedBotSummaryExt = DelegatedBotSummary;
 
 /** Additive direct-bot channel post payload with deterministic `target_bot_id` steering. */
-export interface DirectBotPostRequest extends ThreadPostRequest {
-  target_bot_id?: string | null;
-}
+export type DirectBotPostRequest = ThreadPostRequest;
 
 export type BotTranscriptEntry =
   | {
