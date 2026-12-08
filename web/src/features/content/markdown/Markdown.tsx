@@ -8,15 +8,17 @@ import { Collapsible } from "../../../ui/Collapsible";
 import { CodeBlock } from "../code/CodeBlock";
 import { MarkdownMedia, MarkdownThreadContext } from "./MarkdownMedia";
 import { ExternalLink, FileLink, MarkdownProjectContext, ThreadLink } from "./MarkdownLink";
-import { INLINE, parseBlocks, type Block } from "../../../lib/markdown";
+import { inlineText, parseBlocks, parseInline, type Block, type InlineNode } from "../../../lib/markdown";
 import { fileLinkTarget, safeHref, threadLinkId } from "../../../lib/links";
 import { Mermaid } from "./Mermaid";
 import { Tex } from "./Tex";
 
 /**
- * A small Markdown subset rendered to React elements. There is no HTML path:
- * anything that looks like a tag stays literal text, and links must be
- * http(s) or mailto. Partial input is fine, which is what streaming produces.
+ * A small Markdown subset plus a strict, sanitized GFM HTML allowlist rendered
+ * exclusively to React elements (zero raw HTML injection). Disallowed tags stay
+ * literal text, and HTML links are restricted to http(s) while Markdown links
+ * also support mailto, thread, and repository file targets. Partial input is
+ * fine, which is what streaming produces.
  */
 
 export { safeHref };
@@ -53,64 +55,81 @@ function InlineMedia({ source, alt, fallback }: { source: string; alt: string; f
   return <MarkdownMedia source={source} alt={alt} fallback={fallback} />;
 }
 
-function renderInline(text: string, keyPrefix = ""): ReactNode[] {
-  const out: ReactNode[] = [];
-  let last = 0;
-  let index = 0;
-  for (const match of text.matchAll(INLINE)) {
-    const at = match.index;
-    if (at > last) out.push(text.slice(last, at));
-    const key = `${keyPrefix}${index++}`;
-    const [whole, imageAlt, imageSrc, math, , code, bold1, bold2, em1, em2, strike, linkText, linkHref, bare] = match;
-    if (imageSrc !== undefined) {
-      out.push(<InlineMedia key={key} source={imageSrc} alt={imageAlt ?? ""} fallback={whole} />);
-    } else if (math !== undefined) out.push(<InlineMath key={key} source={math} />);
-    else if (code !== undefined) out.push(<code key={key}>{code}</code>);
-    else if (bold1 !== undefined || bold2 !== undefined)
-      out.push(<strong key={key}>{renderInline(bold1 ?? bold2 ?? "", `${key}-`)}</strong>);
-    else if (em1 !== undefined || em2 !== undefined)
-      out.push(<em key={key}>{renderInline(em1 ?? em2 ?? "", `${key}-`)}</em>);
-    else if (strike !== undefined)
-      out.push(<del key={key}>{renderInline(strike, `${key}-`)}</del>);
-    else if (linkText !== undefined) {
-      out.push(linkFor(key, linkHref ?? "", renderInline(linkText, `${key}-`), whole));
-    } else if (bare !== undefined) {
-      out.push(linkFor(key, bare, bare, bare));
+function renderNodes(nodes: InlineNode[], keyPrefix = ""): ReactNode[] {
+  return nodes.map((node, index) => {
+    const key = `${keyPrefix}${index}`;
+    switch (node.type) {
+      case "text":
+        return node.text;
+      case "break":
+        return <br key={key} />;
+      case "code":
+        return <code key={key}>{node.text}</code>;
+      case "strong":
+        return <strong key={key}>{renderNodes(node.children, `${key}-`)}</strong>;
+      case "em":
+        return <em key={key}>{renderNodes(node.children, `${key}-`)}</em>;
+      case "del":
+        return <del key={key}>{renderNodes(node.children, `${key}-`)}</del>;
+      case "sup":
+        return <sup key={key}>{renderNodes(node.children, `${key}-`)}</sup>;
+      case "sub":
+        return <sub key={key}>{renderNodes(node.children, `${key}-`)}</sub>;
+      case "kbd":
+        return <kbd key={key}>{renderNodes(node.children, `${key}-`)}</kbd>;
+      case "math":
+        return <InlineMath key={key} source={node.source} />;
+      case "image":
+        return <InlineMedia key={key} source={node.src} alt={node.alt} fallback={node.fallback} />;
+      case "link": {
+        const children = renderNodes(node.children, `${key}-`);
+        return node.htmlOnly
+          ? <ExternalLink key={key} href={node.href}>{children}</ExternalLink>
+          : linkFor(key, node.href, children, node.fallback);
+      }
     }
-    last = at + whole.length;
-  }
-  if (last < text.length) out.push(text.slice(last));
-  return out;
+  });
 }
 
-function withBreaks(text: string): ReactNode[] {
+function renderInline(text: string, keyPrefix = "", fromHtml = false): ReactNode[] {
+  return renderNodes(parseInline(text, fromHtml), keyPrefix);
+}
+
+function withBreaks(text: string, fromHtml = false): ReactNode[] {
   const parts = text.split("\n");
   return parts.flatMap((part, at) => {
-    const nodes = renderInline(part, `l${at}-`);
+    const nodes = renderInline(part, `l${at}-`, fromHtml);
     return at < parts.length - 1 ? [...nodes, <br key={`br${at}`} />] : nodes;
   });
 }
 
-function Details({ block, at }: { block: Extract<Block, { type: "details" }>; at: number }) {
+function Details({ block, path }: { block: Extract<Block, { type: "details" }>; path: string }) {
   return (
     <Collapsible
       className="md-details"
-      persistId={`details:${at}:${block.summary}`}
+      persistId={`details:${path}:${block.summary}`}
+      defaultOpen={Boolean(block.open)}
       summaryClassName="trace-summary"
       summary={
         <>
           <ChevronRight size={14} className="chev" aria-hidden />
-          <span className="trace-label">{renderInline(block.summary)}</span>
+          <span className="trace-label">{renderInline(block.summary, "", Boolean(block.fromHtml))}</span>
         </>
       }
     >
-      {block.blocks.map(renderBlock)}
+      {block.blocks.map((child, childIndex) => renderBlock(child, childIndex, `${path}-${childIndex}`))}
     </Collapsible>
   );
 }
 
-const tableText = (block: Extract<Block, { type: "table" }>) =>
-  [block.head, ...block.rows].map((row) => block.head.map((_, at) => row[at] ?? "").join("\t")).join("\n");
+const tableText = (block: Extract<Block, { type: "table" }>) => {
+  const columnCount = Math.max(block.head.length, ...block.rows.map((row) => row.length));
+  const allRows = block.head.length > 0 ? [block.head, ...block.rows] : block.rows;
+  const fromHtml = Boolean(block.fromHtml);
+  return allRows
+    .map((row) => Array.from({ length: columnCount }, (_, at) => inlineText(row[at] ?? "", fromHtml)).join("\t"))
+    .join("\n");
+};
 
 function Table({ block }: { block: Extract<Block, { type: "table" }> }) {
   const [copied, setCopied] = useState(false);
@@ -120,22 +139,26 @@ function Table({ block }: { block: Extract<Block, { type: "table" }> }) {
       setTimeout(() => setCopied(false), 1500);
     }, () => undefined);
   const align = (column: number) => block.aligns[column] ?? undefined;
+  const columnCount = Math.max(block.head.length, ...block.rows.map((row) => row.length));
+  const fromHtml = Boolean(block.fromHtml);
   return (
     <div className="md-table-wrap">
       <div className="md-table" tabIndex={0}>
         <table>
-          <thead>
-            <tr>
-              {block.head.map((cell, at) => (
-                <th key={at} style={{ textAlign: align(at) }}>{renderInline(cell)}</th>
-              ))}
-            </tr>
-          </thead>
+          {block.head.length > 0 ? (
+            <thead>
+              <tr>
+                {Array.from({ length: columnCount }, (_, at) => (
+                  <th key={at} style={{ textAlign: align(at) }}>{renderInline(block.head[at] ?? "", "", fromHtml)}</th>
+                ))}
+              </tr>
+            </thead>
+          ) : null}
           <tbody>
             {block.rows.map((row, at) => (
               <tr key={at}>
-                {block.head.map((_, cell) => (
-                  <td key={cell} style={{ textAlign: align(cell) }}>{renderInline(row[cell] ?? "")}</td>
+                {Array.from({ length: columnCount }, (_, cell) => (
+                  <td key={cell} style={{ textAlign: align(cell) }}>{renderInline(row[cell] ?? "", "", fromHtml)}</td>
                 ))}
               </tr>
             ))}
@@ -151,14 +174,14 @@ function Table({ block }: { block: Extract<Block, { type: "table" }> }) {
   );
 }
 
-function renderBlock(block: Block, key: number): ReactNode {
+function renderBlock(block: Block, key: number, path: string): ReactNode {
   switch (block.type) {
     case "heading": {
       const Tag = `h${block.level + 1}` as "h2" | "h3" | "h4" | "h5";
-      return <Tag key={key} dir="auto">{renderInline(block.text)}</Tag>;
+      return <Tag key={key} dir="auto">{renderInline(block.text, "", Boolean(block.fromHtml))}</Tag>;
     }
     case "paragraph":
-      return <p key={key} dir="auto">{withBreaks(block.text)}</p>;
+      return <p key={key} dir="auto">{withBreaks(block.text, Boolean(block.fromHtml))}</p>;
     case "code":
       return block.lang === "mermaid" ? (
         <Mermaid key={key} code={block.text} />
@@ -166,20 +189,25 @@ function renderBlock(block: Block, key: number): ReactNode {
         <CodeBlock key={key} code={block.text} lang={block.lang} />
       );
     case "quote":
-      return <blockquote key={key} dir="auto">{block.blocks.map(renderBlock)}</blockquote>;
+      return (
+        <blockquote key={key} dir="auto">
+          {block.blocks.map((child, childIndex) => renderBlock(child, childIndex, `${path}-${childIndex}`))}
+        </blockquote>
+      );
     case "math":
       return <MathBlock key={key} source={block.source} />;
     case "details":
-      return <Details key={key} block={block} at={key} />;
+      return <Details key={key} block={block} path={path} />;
     case "list": {
       const children = block.items.map((item, at) => {
         const done = block.tasks[at];
+        const rendered = item.map((child, childIndex) => renderBlock(child, childIndex, `${path}-${at}-${childIndex}`));
         return done === null || done === undefined ? (
-          <li key={at} dir="auto">{item.map(renderBlock)}</li>
+          <li key={at} dir="auto">{rendered}</li>
         ) : (
-          <li key={at} dir="auto" className="md-task" id={`${key}-task-${at}`}>
-            <input type="checkbox" checked={done} disabled aria-labelledby={`${key}-task-${at}`} onChange={() => undefined} />
-            {item.map(renderBlock)}
+          <li key={at} dir="auto" className="md-task" id={`${path}-task-${at}`}>
+            <input type="checkbox" checked={done} disabled aria-labelledby={`${path}-task-${at}`} onChange={() => undefined} />
+            {rendered}
           </li>
         );
       });
@@ -211,7 +239,7 @@ export function Markdown({ text, projectId = null, remoteImages = "render", repo
     <MarkdownProjectContext.Provider value={projectId}>
       <MarkdownThreadContext.Provider value={thread}>
         <RemoteImages.Provider value={remoteImages}>
-          <div className="md">{blocks.map(renderBlock)}</div>
+          <div className="md">{blocks.map((block, at) => renderBlock(block, at, String(at)))}</div>
         </RemoteImages.Provider>
       </MarkdownThreadContext.Provider>
     </MarkdownProjectContext.Provider>

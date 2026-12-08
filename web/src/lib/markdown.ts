@@ -1,17 +1,15 @@
 import { fileLinkTarget, safeHref, threadLinkId } from "./links";
+import {
+  isHtmlBlockStart,
+  parseHtmlBlockAt,
+  parseInline as parseInlineHtml,
+  type Align,
+  type Block,
+  type HtmlBlockResult,
+  type InlineNode,
+} from "./markdownHtml";
 
-export type Block =
-  | { type: "heading"; level: 1 | 2 | 3 | 4; text: string }
-  | { type: "paragraph"; text: string }
-  | { type: "code"; lang: string; text: string }
-  | { type: "quote"; blocks: Block[] }
-  | { type: "list"; ordered: boolean; start: number; items: Block[][]; tasks: (boolean | null)[] }
-  | { type: "table"; head: string[]; rows: string[][]; aligns: Align[] }
-  | { type: "details"; summary: string; blocks: Block[] }
-  | { type: "math"; source: string }
-  | { type: "rule" };
-
-type Align = "left" | "right" | "center" | null;
+export type { Block, InlineNode };
 
 const FENCE = /^ {0,3}(```+|~~~+)\s*([\w+-]*)/;
 const HEADING = /^ {0,3}(#{1,6})\s+(.*?)\s*#*\s*$/;
@@ -47,8 +45,23 @@ const resolveAligns = (aligns: Align[], rows: string[][]): Align[] =>
     return cells.length > 0 && cells.every((cell) => NUMERIC.test(cell)) ? "right" : null;
   });
 
-export function parseBlocks(lines: string[]): Block[] {
+const isTableStart = (lines: string[], at: number): boolean => {
+  const line = lines[at] ?? "";
+  const next = lines[at + 1] ?? "";
+  return line.includes("|") && TABLE_DIVIDER.test(next) && (next.includes("|") || tableCells(line).length === 1);
+};
+
+export function parseBlocks(lines: string[], depth = 0): Block[] {
   const blocks: Block[] = [];
+  const htmlCache = new Map<number, HtmlBlockResult | null>();
+  const getHtmlBlock = (index: number): HtmlBlockResult | null => {
+    if (!isHtmlBlockStart(lines[index] ?? "")) return null;
+    if (htmlCache.has(index)) return htmlCache.get(index) ?? null;
+    const parsed = parseHtmlBlockAt(lines, index, parseBlocks, resolveAligns, depth);
+    htmlCache.set(index, parsed);
+    return parsed;
+  };
+
   let at = 0;
   while (at < lines.length) {
     const line = lines[at] ?? "";
@@ -57,20 +70,11 @@ export function parseBlocks(lines: string[]): Block[] {
       continue;
     }
 
-    // Only this exact shape counts; other tags stay literal text.
-    if (/^\s*<details>\s*$/.test(line)) {
-      const end = lines.findIndex((entry, index) => index > at && /^\s*<\/details>\s*$/.test(entry));
-      if (end !== -1) {
-        const inner = lines.slice(at + 1, end);
-        const heading = /^\s*<summary>(.*)<\/summary>\s*$/.exec(inner[0] ?? "");
-        blocks.push({
-          type: "details",
-          summary: heading?.[1] ?? "Details",
-          blocks: parseBlocks(heading ? inner.slice(1) : inner),
-        });
-        at = end + 1;
-        continue;
-      }
+    const html = getHtmlBlock(at);
+    if (html) {
+      blocks.push(...html.blocks);
+      at = html.nextAt;
+      continue;
     }
 
     if (line.trim().startsWith("$$")) {
@@ -125,7 +129,7 @@ export function parseBlocks(lines: string[]): Block[] {
         body.push(match[1] ?? "");
         at += 1;
       }
-      blocks.push({ type: "quote", blocks: parseBlocks(body) });
+      blocks.push({ type: "quote", blocks: parseBlocks(body, depth) });
       continue;
     }
 
@@ -165,13 +169,13 @@ export function parseBlocks(lines: string[]): Block[] {
           body.push(next.slice(Math.min(indent + 2, next.search(/\S/))));
           at += 1;
         }
-        items.push(parseBlocks(body));
+        items.push(parseBlocks(body, depth));
       }
       blocks.push({ type: "list", ordered, start: ordered ? Number.parseInt(marker, 10) : 1, items, tasks });
       continue;
     }
 
-    if (line.includes("|") && TABLE_DIVIDER.test(lines[at + 1] ?? "")) {
+    if (isTableStart(lines, at)) {
       const head = tableCells(line);
       const aligns = columnAligns(lines[at + 1] ?? "");
       const rows: string[][] = [];
@@ -193,7 +197,8 @@ export function parseBlocks(lines: string[]): Block[] {
         HEADING.test(next) ||
         RULE.test(next) ||
         QUOTE.test(next) ||
-        LIST_ITEM.test(next);
+        LIST_ITEM.test(next) ||
+        (body.length > 0 && (isTableStart(lines, at) || getHtmlBlock(at) !== null));
       if (interrupted && body.length > 0) break;
       body.push(next);
       at += 1;
@@ -206,43 +211,68 @@ export function parseBlocks(lines: string[]): Block[] {
 export const INLINE =
   /!\[([^\]\n]*)\]\(([^()\s]+)\)|(?<![\\$\w])\$(?![\s$])([^$\n]+?)(?<!\s)\$(?![\d$])|(`+)([\s\S]*?[^`])\4(?!`)|\*\*([\s\S]+?)\*\*|__([\s\S]+?)__|\*([^\s*](?:[\s\S]*?[^\s*])?)\*|(?<![\w])_([^\s_](?:[\s\S]*?[^\s_])?)_(?![\w])|~~([\s\S]+?)~~|\[([^\]\n]+)\]\(([^()\s]*(?:\([^()\s]*\)[^()\s]*)*)\)|(https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"])/g;
 
-/** Text of an inline run as the renderer shows it: link targets, code fences and markers are gone. */
-function inlineText(text: string): string {
+export function parseInline(text: string, decodeEntities = false): InlineNode[] {
+  return parseInlineHtml(text, INLINE, decodeEntities);
+}
+
+function nodesToText(nodes: InlineNode[]): string {
   let out = "";
-  let last = 0;
-  for (const match of text.matchAll(INLINE)) {
-    out += text.slice(last, match.index);
-    const [whole, , imageSrc, math, , code, bold1, bold2, em1, em2, strike, linkText, linkHref, bare] = match;
-    if (imageSrc !== undefined) out += "";
-    else if (math !== undefined) out += `$${math}$`;
-    else if (code !== undefined) out += code;
-    else if (bold1 !== undefined || bold2 !== undefined) out += inlineText(bold1 ?? bold2 ?? "");
-    else if (em1 !== undefined || em2 !== undefined) out += inlineText(em1 ?? em2 ?? "");
-    else if (strike !== undefined) out += inlineText(strike);
-    else if (linkText !== undefined) {
-      const href = linkHref ?? "";
-      out += threadLinkId(href) || safeHref(href) || fileLinkTarget(href) ? inlineText(linkText) : whole;
-    } else if (bare !== undefined) out += bare;
-    last = match.index + whole.length;
+  for (const node of nodes) {
+    switch (node.type) {
+      case "text":
+      case "code":
+        out += node.text;
+        break;
+      case "break":
+        out += "\n";
+        break;
+      case "math":
+        out += `$${node.source}$`;
+        break;
+      case "image":
+        break;
+      case "strong":
+      case "em":
+      case "del":
+      case "sup":
+      case "sub":
+      case "kbd":
+        out += nodesToText(node.children);
+        break;
+      case "link":
+        if (node.htmlOnly || threadLinkId(node.href) || safeHref(node.href) || fileLinkTarget(node.href)) {
+          out += nodesToText(node.children);
+        } else {
+          out += node.fallback;
+        }
+        break;
+    }
   }
-  return out + text.slice(last);
+  return out;
+}
+
+/** Text of an inline run as the renderer shows it: link targets, code fences and markers are gone. */
+export function inlineText(text: string, fromHtml = false): string {
+  return nodesToText(parseInline(text, fromHtml));
 }
 
 function blockText(block: Block): string {
   switch (block.type) {
     case "heading":
     case "paragraph":
-      return inlineText(block.text);
+      return inlineText(block.text, Boolean(block.fromHtml));
     case "code":
       return block.text;
     case "quote":
       return block.blocks.map(blockText).join("\n");
     case "list":
       return block.items.map((item) => item.map(blockText).join("\n")).join("\n");
-    case "table":
-      return [...block.head, ...block.rows.flat()].map(inlineText).join("\n");
+    case "table": {
+      const fromHtml = Boolean(block.fromHtml);
+      return [...block.head, ...block.rows.flat()].map((cell) => inlineText(cell, fromHtml)).join("\n");
+    }
     case "details":
-      return [inlineText(block.summary), ...block.blocks.map(blockText)].join("\n");
+      return [inlineText(block.summary, Boolean(block.fromHtml)), ...block.blocks.map(blockText)].join("\n");
     case "math":
       return `$$${block.source}$$`;
     case "rule":
