@@ -24,6 +24,7 @@ describe("Settings › Crew › Review capacity, reached from the app (Crew Desi
     useConnection.setState({ crewPreview: true });
     const user = userEvent.setup();
     render(<SettingsPage section="crew" onClose={() => undefined} />);
+    await user.click(await screen.findByRole("button", { name: "Advanced", description: /Concurrency, turn limits/ }));
     const row = await screen.findByRole("region", { name: "Review capacity" });
     expect(within(row).getByText(/How many High and Medium changes you can have waiting before Crew pauses new Low-priority starts/)).toBeInTheDocument();
     // The row only offers the page: nothing of capacity is read before it is opened.

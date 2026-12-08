@@ -92,10 +92,11 @@ describe("Settings › Crew › Free disk space Crew needs", () => {
     expect(screen.queryByText("Saved")).toBeNull();
   });
 
-  it("is a row of Settings › Crew, before Worker provider", async () => {
+  it("is inside the Advanced disclosure on Settings › Crew", async () => {
+    const user = userEvent.setup();
     render(<CrewSettingsSection />);
+    await user.click(screen.getByRole("button", { name: "Advanced" }));
     const input = await screen.findByRole("textbox", { name: TITLE });
-    const provider = await screen.findByRole("region", { name: "Worker provider" });
-    expect(input.compareDocumentPosition(provider) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(input).toBeVisible();
   });
 });

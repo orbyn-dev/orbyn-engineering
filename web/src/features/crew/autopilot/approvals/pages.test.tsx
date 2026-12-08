@@ -45,7 +45,7 @@ describe("Crew Preview off", () => {
     useConnection.setState({ crewPreview: true });
     render(<SettingsPage section="crew" onClose={() => undefined} />);
     expect(await screen.findByRole("link", { name: "Crew" })).toHaveAttribute("aria-current", "page");
-    expect(await screen.findByRole("heading", { name: "Autopilot" })).toBeVisible();
+    expect(await screen.findByRole("heading", { name: "Default team template" })).toBeVisible();
   });
 
   it("shows its tabs and moves between them with the arrow keys", async () => {
@@ -402,5 +402,28 @@ describe("Background crews", () => {
     await waitFor(() => expect(screen.getByRole("tab", { name: "Background" })).toHaveAttribute("aria-selected", "true"));
     expect(await screen.findByRole("region", { name: "Main build run" })).toBeVisible();
     expect(useRunFocus.getState()).toMatchObject({ id: null, project: null });
+  });
+
+  it("renders the 3-tab Crew Home on team/activity/inbox and 1-screen Project Setup on setup while Preview is on", async () => {
+    on("crew");
+    const { rerender } = render(<CrewSurface tab="team" />);
+    const tabs = await screen.findByRole("tablist", { name: "Crew" });
+    expect(within(tabs).getAllByRole("tab").map((tab) => tab.textContent?.replace(/\d+$/, ""))).toEqual(["Team", "Activity", "Inbox"]);
+    expect(screen.getByRole("tab", { name: "Team" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("list", { name: "Crew team" })).toBeVisible();
+
+    rerender(<CrewSurface tab="activity" />);
+    expect(screen.getByRole("tab", { name: /^Activity/ })).toHaveAttribute("aria-selected", "true");
+
+    rerender(<CrewSurface tab="inbox" />);
+    expect(screen.getByRole("tab", { name: /^Inbox/ })).toHaveAttribute("aria-selected", "true");
+
+    window.location.hash = "#/crew/setup?project=p-app";
+    rerender(<CrewSurface tab="setup" />);
+    expect(await screen.findByRole("region", { name: "Chief of Staff proposal" })).toBeVisible();
+    expect(screen.getByRole("region", { name: "Workspace rules" })).toBeVisible();
+
+    rerender(<CrewSurface tab="approvals" />);
+    expect(screen.getByRole("link", { name: "Crew home" })).toHaveAttribute("href", "#/crew/team");
   });
 });

@@ -529,12 +529,12 @@ describe("Flow on the real routes", () => {
 describe("the Crew row of the left bar", () => {
   beforeEach(() => useConnection.setState({ crewPreview: false }));
 
-  it("shows Crew without a Preview badge and opens the Crew view on Flow while the service says Crew Preview is on", () => {
+  it("shows Crew without a Preview badge and opens Crew Home on Team while the service says Crew Preview is on", () => {
     useConnection.setState({ crewPreview: true });
     render(<CrewNavRow route={{ name: "home" }} />);
     const link = screen.getByRole("link", { name: /Crew/ });
     expect(link).not.toHaveTextContent("Preview");
-    expect(link).toHaveAttribute("href", "#/crew/flow");
+    expect(link).toHaveAttribute("href", "#/crew/team");
     expect(link).not.toHaveAttribute("aria-current");
   });
 

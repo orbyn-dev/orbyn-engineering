@@ -218,12 +218,11 @@ describe("Settings › Crew › Path classes: what is wrong in the file (classes
 });
 
 describe("Settings › Crew", () => {
-  it("shows Autopilot, the guard's lists and the path classes in one page", async () => {
+  it("shows the Crew settings page with Default team template and Per-project teams", async () => {
     mock.reset("crew-classes");
     render(<CrewSettingsSection />);
-    expect(await screen.findByRole("heading", { name: "Autopilot" })).toBeVisible();
-    expect(await screen.findByRole("heading", { name: "Production-linked targets" })).toBeVisible();
-    expect(await screen.findByRole("heading", { name: "Crew › Path classes" })).toBeVisible();
+    expect(await screen.findByRole("heading", { name: "Default team template" })).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Per-project teams" })).toBeVisible();
   });
 });
 

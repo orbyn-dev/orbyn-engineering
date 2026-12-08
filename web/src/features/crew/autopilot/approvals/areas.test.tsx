@@ -5,6 +5,7 @@ import type { MockApi } from "../../../../../mock/api";
 import type { Project } from "../../../../generated/Project";
 import { useWorkspace } from "../../../../product/state/workspace";
 import { installMockFetch } from "../../../../test-support";
+import { AutopilotSettings } from "./AutopilotSettings";
 import { CrewSettingsSection } from "./CrewSettings";
 import { crewApi } from "./api";
 import { stamp } from "./areas";
@@ -471,17 +472,19 @@ describe("autonomy-thresholds", () => {
 });
 
 describe("autonomy-entry", () => {
-  it("Settings › Crew opens Autopilot by area from the row under Autopilot", async () => {
+  it("AutopilotSettings opens Autopilot by area from the row under Autopilot", async () => {
     mock.reset("crew-areas");
     window.location.hash = "#/settings/crew";
     const user = userEvent.setup();
-    render(<CrewSettingsSection />);
+    const view = render(<AutopilotSettings />);
     const row = (await screen.findByText("Autopilot by area")).closest(".ar-set") as HTMLElement;
     expect(row).toHaveAttribute("data-frame", "autonomy-entry");
     expect(row).toHaveTextContent("Each area of the code with the mode it is on now and its record, why it moved, and your override. The Autopilot mode above is the ceiling for every area.");
     expect(within(row).queryByText("Planned")).toBeNull();
     await user.click(within(row).getByRole("button", { name: "Open" }));
     expect(window.location.hash).toBe("#/settings/crew/areas");
+    view.unmount();
+    render(<CrewSettingsSection />);
     expect(await screen.findByRole("heading", { name: "Crew › Autopilot by area" })).toBeVisible();
   });
 });
