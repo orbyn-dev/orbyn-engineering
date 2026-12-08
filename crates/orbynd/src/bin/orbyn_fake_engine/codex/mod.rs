@@ -483,6 +483,24 @@ pub(crate) fn codex() {
 
                 send(&json!({ "id": id, "result": {} }));
 
+                send(&json!({
+                    "method": "thread/compacted",
+                    "params": { "threadId": state.thread, "turnId": state.turn },
+                }));
+
+                send(&json!({
+                    "method": "thread/tokenUsage/updated",
+                    "params": {
+                        "threadId": state.thread,
+                        "turnId": state.turn,
+                        "tokenUsage": {
+                            "total": { "totalTokens": 120 },
+                            "last": { "totalTokens": 10 },
+                            "modelContextWindow": 1000,
+                        },
+                    },
+                }));
+
                 codex_finish(&state, "completed");
             }
 

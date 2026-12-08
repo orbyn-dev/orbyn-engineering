@@ -141,7 +141,7 @@ test("simple: one prompt streams Pi's own events and ends once as completed with
   assert.equal(r.done.ok, true);
   assert.equal(r.done.result.reason, "completed");
   assert.equal(r.done.result.threadDisposition, "reusable");
-  assert.deepEqual(r.done.result.usage, { inputTokens: 1786, outputTokens: 28, cachedInputTokens: 0, reasoningTokens: 22 });
+  assert.deepEqual(r.done.result.usage, { inputTokens: 1786, outputTokens: 28, cachedInputTokens: 0, reasoningTokens: 22, contextWindow: 1048576 });
   assert.match(r.turnId, /^[0-9a-f]{8}$/, "the user message entry is the turn id");
   // The frames go out in order: the response that accepts the run, then the run's own frames, the turn id last before runDone.
   const order = r.frames.map((f) => f.type);
@@ -1809,4 +1809,54 @@ test("extension environment: any other name, a relative path, a non-object and o
     assert.equal(started.length, 0, why);
     void h;
   }
+});
+
+test("compact: compaction_end errorMessage/aborted fails even if RPC resolves success, and completed compact reports usage", async () => {
+  const state = { sessionFile: "/s.jsonl", model: { provider: "p", id: "m", contextWindow: 200_000 } };
+  // Case 1: compaction_end with errorMessage while compact RPC resolves success: true -> failed.
+  const errored = await synth(
+    (frame, p) => {
+      if (frame.type === "compact") {
+        p.push({ type: "compaction_start", reason: "manual" });
+        p.push({ type: "compaction_end", reason: "manual", aborted: false, errorMessage: "Compaction boom" });
+        p.ok(frame, {});
+      }
+    },
+    { state },
+  );
+  const errDone = await run(errored, "/compact");
+  assert.equal(errDone.done.ok, false);
+  assert.equal(errDone.done.result.reason, "failed");
+  assert.match(errDone.done.error.cause.message, /Compaction boom/);
+
+  // Case 2: compaction_end with aborted: true (without cancelling) while compact RPC resolves success: true -> failed.
+  const aborted = await synth(
+    (frame, p) => {
+      if (frame.type === "compact") {
+        p.push({ type: "compaction_start", reason: "manual" });
+        p.push({ type: "compaction_end", reason: "manual", aborted: true });
+        p.ok(frame, {});
+      }
+    },
+    { state },
+  );
+  const abortDone = await run(aborted, "/compact");
+  assert.equal(abortDone.done.ok, false);
+  assert.equal(abortDone.done.result.reason, "failed");
+
+  // Case 3: completed compaction emits compacted usage with estimatedTokensAfter and contextWindow.
+  const okCompact = await synth(
+    (frame, p) => {
+      if (frame.type === "compact") {
+        p.push({ type: "compaction_start", reason: "manual" });
+        p.push({ type: "compaction_end", reason: "manual", aborted: false, result: { summary: "done", tokensBefore: 5000, estimatedTokensAfter: 1200 } });
+        p.ok(frame, { summary: "done", tokensBefore: 5000, estimatedTokensAfter: 1200 });
+      }
+    },
+    { state },
+  );
+  const okDone = await run(okCompact, "/compact");
+  assert.equal(okDone.done.ok, true);
+  assert.equal(okDone.done.result.reason, "completed");
+  assert.deepEqual(okDone.done.result.usage, { compacted: true, totalTokens: 1200, contextWindow: 200_000 });
 });

@@ -1,6 +1,7 @@
 //! Adverse orderings around one run, against a scripted in-process driver.
 //! Wire-format behavior is covered against the fake engine in `orbynd/tests`.
 
+mod compact;
 mod follow_ups;
 mod snapshot;
 #[cfg(unix)]
@@ -61,7 +62,7 @@ impl EngineDriver for ScriptDriver {
         EngineDescriptor {
             id: "script".into(),
             name: "Script".into(),
-            tier: EngineTier::Terminal,
+            tier: EngineTier::Acp,
             capabilities: self.capabilities.clone(),
         }
     }

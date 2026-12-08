@@ -26,6 +26,30 @@ const HISTORY_BUDGET_BYTES = 6 * 1024 * 1024; // under the 8 MiB frame cap, leav
 
 const hostError = (name, message, kind, cause) => Object.assign(new Error(message, cause ? { cause } : undefined), { name, kind });
 
+/** `/compact` and `/compact <instructions>` trigger OpenCode session summarization. */
+export function parseCompactCommand(value) {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  const match = /^\/compact(?:\s+([\s\S]*))?$/i.exec(trimmed);
+  if (!match) return null;
+  const instructions = match[1]?.trim() ?? "";
+  return instructions === "" ? {} : { customInstructions: instructions };
+}
+
+const compactModelParams = (model) => {
+  if (typeof model === "string") {
+    const slash = model.indexOf("/");
+    if (slash > 0 && slash < model.length - 1) return { providerID: model.slice(0, slash), modelID: model.slice(slash + 1) };
+    return undefined;
+  }
+  if (model && typeof model === "object") {
+    const providerID = typeof model.providerID === "string" && model.providerID ? model.providerID : undefined;
+    const modelID = typeof model.modelID === "string" && model.modelID ? model.modelID : typeof model.id === "string" && model.id ? model.id : undefined;
+    if (providerID && modelID) return { providerID, modelID };
+  }
+  return undefined;
+};
+
 function withTimeout(promise, ms, make) {
   let timer;
   return Promise.race([promise, new Promise((_, reject) => (timer = setTimeout(() => reject(make()), ms)))]).finally(() => clearTimeout(timer));
@@ -369,14 +393,15 @@ export function opencodeFamily({ loadSdk, launch = spawnServer, wakeGraceMs = WA
             treeChanged(root);
           }
         }
-        const root = server.sessions.get(data?.sessionID);
-        const node = root ? undefined : server.tree.get(data?.sessionID);
+        const sessionID = data?.sessionID ?? event?.properties?.sessionID;
+        const root = server.sessions.get(sessionID);
+        const node = root ? undefined : server.tree.get(sessionID);
         const session = root ?? node?.root;
         if (!session) return;
         const run = session.run;
         if (type === "permission.asked") {
           const requestId = `p-${++permissionCounter}`;
-          pending.set(requestId, { kind: "permission", sessionId: session.id, engineSessionId: data.sessionID, engineRequestId: data.id });
+          pending.set(requestId, { kind: "permission", sessionId: session.id, engineSessionId: sessionID, engineRequestId: data.id });
           const { id: _id, sessionID: _sid, ...input } = data;
           const frame = { type: "permission", ...(run ? { sendId: run.sendId } : {}), requestId, tool: data.action, input };
           if (run) emit(run, frame);
@@ -393,12 +418,34 @@ export function opencodeFamily({ loadSdk, launch = spawnServer, wakeGraceMs = WA
         if (root) {
           if (type === "session.usage.updated") session.usage = { ...data.tokens, costUsd: data.cost };
           if ((type === "session.step.ended" || type === "session.step.failed") && data.tokens) session.lastStep = tokensOf(data.tokens);
+          if (type === "session.execution.started" && run) run.sawExecutionStarted = true;
           if (type === "session.execution.started" && run?.held) {
             run.waking = true; // the parent's own wake turn for a subagent's report
             clearTimeout(run.grace);
           }
         }
         if (run) emit(run, { type: "delta", sendId: run.sendId, update: event });
+        if (root && run?.compact && type === "session.compaction.failed") {
+          const error = data?.error ?? {};
+          const text = String(error.message ?? data?.message ?? "OpenCode compaction failed.");
+          const kind = kindOfStatus(error.status, text);
+          finish(
+            session,
+            failFrame(
+              Object.assign(new Error(text), {
+                name: "OpenCodeCompactionError",
+                ...(typeof error.status === "number" ? { status: error.status } : {}),
+              }),
+              kind,
+              { retry: retryFor(kind, error.status) },
+            ),
+          );
+          return;
+        }
+        if (root && run?.compact && type === "session.compacted" && !run.sawExecutionStarted) {
+          finish(session, { ok: true, result: { reason: "completed", threadDisposition: "reusable", ...(session.usage ? { usage: session.usage } : {}) } });
+          return;
+        }
         if (node && type === "session.execution.started") {
           node.running = true;
           treeChanged(session);
@@ -526,11 +573,27 @@ export function opencodeFamily({ loadSdk, launch = spawnServer, wakeGraceMs = WA
               if (!session.server) throw hostError("OpenCodeServerLost", "OpenCode stopped. Open the session again.", "session_lost");
               const text = typeof request.message === "string" ? request.message : request.message?.text;
               if (typeof text !== "string") throw hostError("InvalidMessage", "message must be text.", "invalid_request");
-              const run = { sendId: request.id, open: false, buffer: [], done: false };
+              const compact = parseCompactCommand(text);
+              if (compact !== null && Array.isArray(request.message?.attachments) && request.message.attachments.length > 0) {
+                throw hostError("InvalidAttachment", "/compact takes no attachments.", "invalid_request");
+              }
+              const run = { sendId: request.id, open: false, buffer: [], done: false, compact: compact !== null, sawExecutionStarted: false };
               session.run = run;
               let accepted;
               try {
-                accepted = await session.server.client.session.prompt({ sessionID: session.engineSessionId, text });
+                if (compact !== null) {
+                  const api = session.server.client.session;
+                  const model = compactModelParams(request.options?.model ?? session.options?.model);
+                  if (typeof api.summarize === "function") {
+                    accepted = await api.summarize({ sessionID: session.engineSessionId, ...(model ?? {}), auto: false });
+                  } else if (typeof api.compact === "function") {
+                    accepted = await api.compact({ sessionID: session.engineSessionId });
+                  } else {
+                    throw hostError("UnsupportedCompact", "This version of OpenCode does not support /compact.", "unsupported");
+                  }
+                } else {
+                  accepted = await session.server.client.session.prompt({ sessionID: session.engineSessionId, text });
+                }
               } catch (cause) {
                 if (session.run === run) session.run = null;
                 throw clientError(cause);
@@ -544,7 +607,7 @@ export function opencodeFamily({ loadSdk, launch = spawnServer, wakeGraceMs = WA
             }
             case "steer": {
               const session = runOf(request.sendId);
-              if (!session?.server) return { outcome: "rejected", messageId: request.messageId };
+              if (!session?.server || session.run?.compact) return { outcome: "rejected", messageId: request.messageId };
               try {
                 await session.server.client.session.prompt({ sessionID: session.engineSessionId, text: request.text, delivery: "steer" });
                 return { outcome: "queued", messageId: request.messageId };

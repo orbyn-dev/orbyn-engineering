@@ -389,10 +389,21 @@ const summarize = (value) => {
   return text.length > 200 ? `${text.slice(0, 200)}...` : text;
 };
 
-const usageOf = (u) =>
+const usageOf = (u, contextWindow) =>
   isObject(u)
-    ? { inputTokens: num(u, "input"), outputTokens: num(u, "output"), cachedInputTokens: num(u, "cacheRead"), reasoningTokens: num(u, "reasoning") }
+    ? {
+        inputTokens: num(u, "input"),
+        outputTokens: num(u, "output"),
+        cachedInputTokens: num(u, "cacheRead"),
+        reasoningTokens: num(u, "reasoning"),
+        ...(contextWindow !== undefined ? { contextWindow } : {}),
+      }
     : undefined;
+
+const recordContextWindow = (session, candidate) => {
+  const window = num(candidate, "contextWindow");
+  if (window !== undefined && window > 0) session.contextWindow = window;
+};
 
 /** The counters of a `get_session_stats` reply that have the expected type; null when there is none. */
 function piStats(data) {
@@ -549,7 +560,7 @@ export function piFamily({ spawn = defaultSpawn, startTimeoutMs = START_TIMEOUT_
         run.done = true;
         clearTimeout(run.settleTimer);
         session.run = null;
-        const usage = usageOf(run.usage);
+        const usage = run.compactUsage ?? usageOf(run.usage, session.contextWindow);
         const withUsage = usage && frame.result ? { ...frame, result: { ...frame.result, usage } } : frame;
         if (withUsage.result?.usage) session.lastUsage = withUsage.result.usage;
         emit(run, { type: "runDone", sendId: run.sendId, ...withUsage });
@@ -607,7 +618,9 @@ export function piFamily({ spawn = defaultSpawn, startTimeoutMs = START_TIMEOUT_
       const probeState = async (session, run) => {
         for (let attempt = 1; ; attempt += 1) {
           try {
-            return await call(session, { type: "get_state" }, probeTimeoutMs);
+            const state = await call(session, { type: "get_state" }, probeTimeoutMs);
+            recordContextWindow(session, state?.model);
+            return state;
           } catch (cause) {
             if (session.run !== run) return undefined;
             if (attempt >= PROBE_ATTEMPTS) {
@@ -668,6 +681,25 @@ export function piFamily({ spawn = defaultSpawn, startTimeoutMs = START_TIMEOUT_
             lose(session, new Error("Pi started agent work outside a run."));
           }
           return;
+        }
+        if (type === "compaction_end") {
+          const errorMessage = str(event, "errorMessage")?.trim();
+          if (event.aborted === true) {
+            if (run.cancelling) run.nativeAborted = true;
+            else run.failure ??= errorMessage || "Context compaction was aborted.";
+          } else if (errorMessage) {
+            run.failure = errorMessage;
+          } else if (run.kind === "compact") {
+            const afterTokens = num(event.result, "estimatedTokensAfter") ?? num(event.result, "tokensAfter");
+            const compactUsage = {
+              compacted: true,
+              ...(afterTokens !== undefined ? { totalTokens: afterTokens } : {}),
+              ...(session.contextWindow !== undefined ? { contextWindow: session.contextWindow } : {}),
+            };
+            if (compactUsage.totalTokens !== undefined || compactUsage.contextWindow !== undefined) {
+              run.compactUsage = compactUsage;
+            }
+          }
         }
         if (type === "agent_start") {
           run.sawActivity = true;
@@ -822,6 +854,7 @@ export function piFamily({ spawn = defaultSpawn, startTimeoutMs = START_TIMEOUT_
         if (model === undefined && effort === undefined) return;
         if (effort !== undefined && !THINKING_LEVELS.has(effort)) throw hostError("InvalidEffort", `Pi does not know the thinking level '${effort}'.`, "invalid_request");
         const state = known ?? (await call(session, { type: "get_state" }));
+        recordContextWindow(session, state?.model);
         let resetThinking = false;
         if (model !== undefined) {
           const live = `${str(state.model, "provider")}/${str(state.model, "id")}`;
@@ -832,7 +865,8 @@ export function piFamily({ spawn = defaultSpawn, startTimeoutMs = START_TIMEOUT_
               parsed = resolveModelSlug(model, session.models);
             }
             if (parsed === null) throw hostError("InvalidModel", `Pi model '${model}' must use provider/model format.`, "invalid_request");
-            await call(session, { type: "set_model", provider: parsed.provider, modelId: parsed.modelId });
+            const selected = await call(session, { type: "set_model", provider: parsed.provider, modelId: parsed.modelId });
+            recordContextWindow(session, selected);
             resetThinking = true; // Pi resets thinking to the new model's default (T3)
           }
         }
@@ -951,7 +985,7 @@ export function piFamily({ spawn = defaultSpawn, startTimeoutMs = START_TIMEOUT_
               if (operation === "resume" && typeof request.engineSessionId !== "string") throw hostError("InvalidOpen", "resume needs engineSessionId.", "invalid_request");
               const session = {
                 id: sessionId, cwd, options, proc: undefined, pending: new Map(), nextId: 0, engineSessionId: undefined, leaf: undefined, turns: [],
-                run: null, compacting: false, closing: false, broken: false, models: undefined, confinement: request.confinement,
+                run: null, compacting: false, closing: false, broken: false, models: undefined, contextWindow: undefined, confinement: request.confinement,
                 resumeFile: operation === "resume" ? request.engineSessionId : undefined,
               };
               const launched = await verifyLaunch(options); // immediately before the launch
@@ -962,6 +996,7 @@ export function piFamily({ spawn = defaultSpawn, startTimeoutMs = START_TIMEOUT_
               );
               try {
                 const state = await call(session, { type: "get_state" }, startTimeoutMs);
+                recordContextWindow(session, state?.model);
                 const file = str(state, "sessionFile");
                 if (file === undefined) throw hostError("PiSession", "Pi returned no persisted session file.", "engine");
                 if (session.resumeFile !== undefined && resolve(cwd ?? ".", file) !== resolve(cwd ?? ".", session.resumeFile)) {
@@ -1003,7 +1038,20 @@ export function piFamily({ spawn = defaultSpawn, startTimeoutMs = START_TIMEOUT_
                   const record = { type: "compact", ...(compact.customInstructions === undefined ? {} : { customInstructions: compact.customInstructions }) };
                   const pending = call(session, record, COMPACT_TIMEOUT_MS);
                   void pending.then(
-                    () => finalize(session, run),
+                    (data) => {
+                      if (run.failure === null && !run.cancelling && !run.nativeAborted && run.compactUsage === undefined) {
+                        const afterTokens = num(data, "estimatedTokensAfter") ?? num(data, "tokensAfter");
+                        const compactUsage = {
+                          compacted: true,
+                          ...(afterTokens !== undefined ? { totalTokens: afterTokens } : {}),
+                          ...(session.contextWindow !== undefined ? { contextWindow: session.contextWindow } : {}),
+                        };
+                        if (compactUsage.totalTokens !== undefined || compactUsage.contextWindow !== undefined) {
+                          run.compactUsage = compactUsage;
+                        }
+                      }
+                      return finalize(session, run);
+                    },
                     // a cancel that stopped Pi ends the run itself
                     (cause) => (run.stopped ? undefined : finalize(session, run, run.cancelling ? { ok: true, result: { reason: "cancelled", threadDisposition: "reusable" } } : failFrame(cause))),
                   );
@@ -1164,6 +1212,7 @@ export function piFamily({ spawn = defaultSpawn, startTimeoutMs = START_TIMEOUT_
               let stats = null;
               try {
                 stats = piStats(await call(session, { type: "get_session_stats" }, probeTimeoutMs));
+                recordContextWindow(session, stats?.contextUsage);
               } catch (cause) {
                 if (session.broken) throw cause; // a lost Pi is an error; an older Pi without the command, or a slow one, only has no counters
               }

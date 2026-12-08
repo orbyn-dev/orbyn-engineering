@@ -91,6 +91,7 @@ impl DeltaMapper {
     /// The host's `runDone.result.usage`, when it carried one.
     pub fn note_result_usage(&mut self, usage: Option<&Value>) {
         match self {
+            Self::Acp(mapper) => mapper.note_result_usage(usage),
             Self::Cursor(mapper) => mapper.note_result_usage(usage),
             Self::Muse(mapper) => mapper.note_result_usage(usage),
             Self::Pi(mapper) => mapper.note_result_usage(usage),

@@ -65,7 +65,8 @@ async fn items_keep_raw_engine_data_and_usage_is_reported() {
     assert_eq!(item["exit_code"], 0);
     assert_eq!(item["raw"]["aggregatedOutput"], "listing");
     let usage = service.json(&format!("/api/threads/{thread}/usage")).await;
-    assert_eq!(usage["total_tokens"], 120);
+    assert_eq!(usage["total_tokens"], 20);
+    assert_eq!(usage["raw"]["total"]["totalTokens"], 120);
     assert_eq!(usage["context_window"], 1000);
     let events = service.all_events(&thread).await;
     assert!(

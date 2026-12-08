@@ -4,7 +4,7 @@ import { createInterface } from "node:readline";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { runHost } from "../src/host.mjs";
-import { acpFamily, acpLaunch, acpModelCatalog, ACP_PROTOCOL_VERSION, acpStderrExcerpt, deleteEnvKey } from "../src/families/acp.mjs";
+import { acpFamily, acpLaunch, acpModelCatalog, ACP_PROTOCOL_VERSION, acpStderrExcerpt, deleteEnvKey, parseCompactCommand } from "../src/families/acp.mjs";
 import { replayAcp } from "./replayAcp.mjs";
 
 const fixture = (name) => fileURLToPath(new URL(`./fixtures/acp/${name}.ndjson`, import.meta.url));
@@ -1304,3 +1304,138 @@ function scripted({ onRequest } = {}) {
   };
   return api;
 }
+
+test("acp: parseCompactCommand matches case-insensitive /compact and instructions with whitespace boundary", () => {
+  assert.deepEqual(parseCompactCommand("/compact"), {});
+  assert.deepEqual(parseCompactCommand("  /COMPACT  "), {});
+  assert.deepEqual(parseCompactCommand("/Compact   keep marker X  "), { customInstructions: "keep marker X" });
+  assert.equal(parseCompactCommand("/compacting"), null);
+  assert.equal(parseCompactCommand("please /compact"), null);
+});
+
+test("acp: /compact waits for available_commands_update, rejects when unsupported or attached, and rejects steer during compact", async () => {
+  const unsupported = scripted({
+    onRequest(frame, api) {
+      if (frame.method === "initialize") api.respond(frame.id, { protocolVersion: 1, agentCapabilities: {}, authMethods: [] });
+      if (frame.method === "session/new") {
+        api.respond(frame.id, { sessionId: "s-no-compact" });
+        setTimeout(() => api.notify("session/update", { sessionId: "s-no-compact", update: { sessionUpdate: "available_commands_update", availableCommands: [{ name: "help", description: "Help" }] } }), 10);
+      }
+    },
+  });
+  const hUnsupported = boot({ spawn: unsupported.spawn });
+  await handshake(hUnsupported);
+  assert.equal((await open(hUnsupported, { options: { commandsWaitMs: 500 } })).ok, true);
+  hUnsupported.send({ id: 3, type: "send", sessionId: "s", message: "/compact" });
+  const refused = await hUnsupported.next((f) => f.id === 3);
+  assert.equal(refused.ok, false);
+  assert.equal(refused.error.cause.name, "UnsupportedCompact");
+  assert.equal(refused.error.cause.kind, "unsupported");
+
+  // Timeout when agent never sends available_commands_update also refuses cleanly.
+  const silent = scripted({
+    onRequest(frame, api) {
+      if (frame.method === "initialize") api.respond(frame.id, { protocolVersion: 1, agentCapabilities: {}, authMethods: [] });
+      if (frame.method === "session/new") api.respond(frame.id, { sessionId: "s-silent" });
+    },
+  });
+  const hSilent = boot({ spawn: silent.spawn });
+  await handshake(hSilent);
+  assert.equal((await open(hSilent, { options: { commandsWaitMs: 25 } })).ok, true);
+  hSilent.send({ id: 3, type: "send", sessionId: "s", message: "/compact" });
+  const timedOut = await hSilent.next((f) => f.id === 3);
+  assert.equal(timedOut.ok, false);
+  assert.equal(timedOut.error.cause.name, "UnsupportedCompact");
+
+  // Supported agent: waits for available_commands_update, sends bare /compact prompt, rejects steer, emits fallback completed.
+  let promptId;
+  const supported = scripted({
+    onRequest(frame, api) {
+      if (frame.method === "initialize") api.respond(frame.id, { protocolVersion: 1, agentCapabilities: {}, authMethods: [] });
+      if (frame.method === "session/new") {
+        api.respond(frame.id, { sessionId: "s-ok" });
+        setTimeout(() => api.notify("session/update", { sessionId: "s-ok", update: { sessionUpdate: "available_commands_update", availableCommands: [{ name: "compact", description: "Compact" }] } }), 15);
+      }
+      if (frame.method === "session/prompt") {
+        promptId = frame.id;
+        api.notify("session/update", { sessionId: "s-ok", update: { sessionUpdate: "compaction_update", compactionId: "c-1", status: "in_progress" } });
+        api.notify("session/update", { sessionId: "s-ok", update: { sessionUpdate: "compaction_summary_chunk", compactionId: "c-1", content: { type: "text", text: "summary" } } });
+      }
+    },
+  });
+  const h = boot({ spawn: supported.spawn });
+  await handshake(h);
+  assert.equal((await open(h, { options: { commandsWaitMs: 500 } })).ok, true);
+
+  h.send({ id: 3, type: "send", sessionId: "s", message: { text: "/compact", attachments: [{ path: "/tmp/a.txt" }] } });
+  const badAttach = await h.next((f) => f.id === 3);
+  assert.equal(badAttach.ok, false);
+  assert.equal(badAttach.error.cause.name, "InvalidAttachment");
+  assert.equal(badAttach.error.cause.kind, "invalid_request");
+
+  h.send({ id: 4, type: "send", sessionId: "s", message: "/compact keep marker" });
+  const accepted = await h.next((f) => f.id === 4);
+  assert.equal(accepted.ok, true, JSON.stringify(accepted));
+  const promptFrame = supported.state.written.find((f) => f.method === "session/prompt");
+  assert.deepEqual(promptFrame.params.prompt, [{ type: "text", text: "/compact keep marker" }]);
+
+  h.send({ id: 5, type: "steer", sendId: 4, messageId: "m-steer", text: "interrupt" });
+  const steered = await h.next((f) => f.id === 5);
+  assert.deepEqual(steered.result, { outcome: "rejected", messageId: "m-steer" });
+
+  supported.respond(promptId, { stopReason: "end_turn" });
+  const done = await h.next((f) => f.type === "runDone" && f.sendId === 4);
+  assert.equal(done.ok, true);
+  assert.equal(done.result.reason, "completed");
+  const updates = deltas(h, 4).map((f) => f.update);
+  assert.ok(updates.some((u) => u.sessionUpdate === "compaction_summary_chunk" && u.content?.text === "summary"));
+  assert.deepEqual(updates.at(-1), {
+    sessionUpdate: "compaction_update",
+    compactionId: "c-1",
+    status: "completed",
+    _meta: { trigger: "manual" },
+  });
+});
+
+test("acp: /compact avoids duplicate completed update and aborts commands wait on exit", async () => {
+  let promptId;
+  const agent = scripted({
+    onRequest(frame, api) {
+      if (frame.method === "initialize") api.respond(frame.id, { protocolVersion: 1, agentCapabilities: {}, authMethods: [] });
+      if (frame.method === "session/new") {
+        api.respond(frame.id, { sessionId: "s-dup" });
+        api.notify("session/update", { sessionId: "s-dup", update: { sessionUpdate: "available_commands_update", availableCommands: [{ name: "compact", description: "Compact" }] } });
+      }
+      if (frame.method === "session/prompt") {
+        promptId = frame.id;
+        api.notify("session/update", { sessionId: "s-dup", update: { sessionUpdate: "compaction_update", compactionId: "c-2", status: "completed" } });
+      }
+    },
+  });
+  const h = boot({ spawn: agent.spawn });
+  await handshake(h);
+  assert.equal((await open(h)).ok, true);
+  h.send({ id: 3, type: "send", sessionId: "s", message: "/compact" });
+  await h.next((f) => f.id === 3);
+  agent.respond(promptId, { stopReason: "end_turn" });
+  await h.next((f) => f.type === "runDone" && f.sendId === 3);
+  const completedCount = deltas(h, 3).filter((f) => f.update.sessionUpdate === "compaction_update" && f.update.status === "completed").length;
+  assert.equal(completedCount, 1);
+
+  const dying = scripted({
+    onRequest(frame, api) {
+      if (frame.method === "initialize") api.respond(frame.id, { protocolVersion: 1, agentCapabilities: {}, authMethods: [] });
+      if (frame.method === "session/new") api.respond(frame.id, { sessionId: "s-die" });
+    },
+  });
+  const hDie = boot({ spawn: dying.spawn });
+  await handshake(hDie);
+  assert.equal((await open(hDie, { options: { commandsWaitMs: 5_000 } })).ok, true);
+  const startedAt = Date.now();
+  hDie.send({ id: 3, type: "send", sessionId: "s", message: "/compact" });
+  setTimeout(() => dying.exit(1, null), 15);
+  const lost = await hDie.next((f) => f.id === 3);
+  assert.equal(lost.ok, false);
+  assert.equal(lost.error.cause.kind, "session_lost");
+  assert.ok(Date.now() - startedAt < 1_000, "commands wait aborted early on process exit");
+});

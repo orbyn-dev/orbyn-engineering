@@ -843,3 +843,55 @@ test("a request type the host does not know is refused as UnsupportedRequest", a
   assert.equal(res.ok, false);
   assert.equal(res.error.cause.name, "UnsupportedRequest");
 });
+
+test("opencode: /compact dispatches session.summarize, forwards session.compaction events, rejects steer/attachments, and fails on session.compaction.failed", async () => {
+  const summarizeCalls = [];
+  const queue = new AsyncQueue();
+  queue.push({ type: "server.connected", data: {} });
+  const client = {
+    event: { subscribe: () => queue },
+    server: { info: async () => ({}) },
+    session: {
+      create: async () => ({ id: "ses_oc_1" }),
+      prompt: async () => ({ id: "turn_prompt" }),
+      summarize: async (params) => { summarizeCalls.push(params); return { id: "turn_compact" }; },
+      interrupt: async () => ({ interrupted: true }),
+    },
+  };
+  const h = boot({ client });
+  await handshake(h);
+  await open(h);
+
+  h.send({ id: 3, type: "send", sessionId: "s", message: { text: "/compact", attachments: [{ path: "/tmp/a.txt" }] } });
+  const badAttach = await h.next((f) => f.id === 3);
+  assert.equal(badAttach.ok, false);
+  assert.equal(badAttach.error.cause.name, "InvalidAttachment");
+
+  h.send({ id: 4, type: "send", sessionId: "s", message: "/compact" });
+  const accepted = await h.next((f) => f.id === 4);
+  assert.equal(accepted.ok, true);
+  assert.deepEqual(summarizeCalls, [{ sessionID: "ses_oc_1", providerID: "opencode", modelID: "big-pickle", auto: false }]);
+
+  h.send({ id: 5, type: "steer", sendId: 4, messageId: "m-1", text: "steer" });
+  assert.deepEqual((await h.next((f) => f.id === 5)).result, { outcome: "rejected", messageId: "m-1" });
+
+  queue.push({ type: "session.execution.started", data: { sessionID: "ses_oc_1" } });
+  queue.push({ type: "session.compaction.started", data: { sessionID: "ses_oc_1" } });
+  queue.push({ type: "session.compaction.ended", data: { sessionID: "ses_oc_1", text: "summary" } });
+  queue.push({ type: "session.execution.succeeded", data: { sessionID: "ses_oc_1" } });
+  const done = await h.next((f) => f.type === "runDone" && f.sendId === 4);
+  assert.equal(done.ok, true);
+  assert.equal(done.result.reason, "completed");
+  const deltaTypes = h.all.filter((f) => f.type === "delta" && f.sendId === 4).map((f) => f.update.type);
+  assert.ok(deltaTypes.includes("session.compaction.started"));
+  assert.ok(deltaTypes.includes("session.compaction.ended"));
+
+  // session.compaction.failed fails the compact run.
+  h.send({ id: 6, type: "send", sessionId: "s", message: "/compact" });
+  assert.equal((await h.next((f) => f.id === 6)).ok, true);
+  queue.push({ type: "session.compaction.failed", data: { sessionID: "ses_oc_1", error: { message: "overflow" } } });
+  const failed = await h.next((f) => f.type === "runDone" && f.sendId === 6);
+  assert.equal(failed.ok, false);
+  assert.equal(failed.result.reason, "failed");
+  assert.match(failed.error.cause.message, /overflow/);
+});

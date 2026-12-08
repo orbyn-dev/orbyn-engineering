@@ -49,6 +49,12 @@ pub(super) struct StreamMapper {
     /// A task notification came before the prompt's echo: the turn it starts is not the prompt's, so
     /// what it says is not the engine answering.
     pub(super) notified: bool,
+    /// Whether the current turn has compacted at least once.
+    pub(super) compacted_this_turn: bool,
+    /// Post-compaction token count reported by `compact_boundary`.
+    pub(super) post_compact_tokens: Option<u64>,
+    /// Latest assistant step token count observed after compaction in this turn.
+    pub(super) post_compact_step_tokens: Option<u64>,
 }
 
 /// Task types whose work dies with the CLI and finishes with a notification turn, so the run
@@ -243,15 +249,15 @@ impl StreamMapper {
             ],
             Some("rate_limit_event") => rejected_limit(frame).into_iter().collect(),
             Some("system")
-                if frame.get("subtype").and_then(Value::as_str) == Some("compact_boundary") =>
+                if !nested && frame.get("subtype").and_then(Value::as_str) == Some("status") =>
             {
-                vec![
-                    AgUiEvent::Custom {
-                        name: "context.compacted".into(),
-                        value: Value::Null,
-                    }
-                    .into(),
-                ]
+                on_system_status(frame)
+            }
+            Some("system")
+                if !nested
+                    && frame.get("subtype").and_then(Value::as_str) == Some("compact_boundary") =>
+            {
+                self.on_compact_boundary(frame)
             }
             Some("result") if self.awaiting.is_some() && self.leftover => {
                 // The turn the CLI ran for its own leftovers, ahead of the prompt. If the prompt's own
@@ -260,6 +266,9 @@ impl StreamMapper {
                 self.leftover = false;
                 self.held = Some(result_outcome(frame));
                 self.resumed = false;
+                self.compacted_this_turn = false;
+                self.post_compact_tokens = None;
+                self.post_compact_step_tokens = None;
                 session(frame)
             }
             Some("result") => {
@@ -274,7 +283,22 @@ impl StreamMapper {
                     self.outcome = Some(outcome);
                 }
                 let mut events = session(frame);
-                events.extend(frame.get("usage").map(usage_event));
+                let context_window = model_context_window(frame);
+                if let Some(usage) = frame.get("usage") {
+                    events.push(usage_event(usage, context_window));
+                }
+                if self.compacted_this_turn
+                    && let Some(after) = self.post_compact_step_tokens.or(self.post_compact_tokens)
+                {
+                    events.push(EngineEvent::Usage(ThreadUsage {
+                        total_tokens: Some(after),
+                        context_window,
+                        raw: json!({ "compacted": true, "afterTokens": after }),
+                    }));
+                }
+                self.compacted_this_turn = false;
+                self.post_compact_tokens = None;
+                self.post_compact_step_tokens = None;
                 events
             }
             _ => Vec::new(),
@@ -392,7 +416,43 @@ impl StreamMapper {
         }
     }
 
+    fn on_compact_boundary(&mut self, frame: &Value) -> Vec<EngineEvent> {
+        let meta = frame.get("compact_metadata");
+        let trigger = match meta.and_then(|m| m.get("trigger")).and_then(Value::as_str) {
+            Some("manual") => "manual",
+            _ => "auto",
+        };
+        let pre_tokens = meta
+            .and_then(|m| m.get("pre_tokens"))
+            .and_then(Value::as_u64);
+        let post_tokens = meta
+            .and_then(|m| m.get("post_tokens"))
+            .and_then(Value::as_u64);
+        self.compacted_this_turn = true;
+        self.post_compact_tokens = post_tokens;
+        self.post_compact_step_tokens = None;
+        vec![
+            AgUiEvent::Custom {
+                name: "context.compacted".into(),
+                value: json!({
+                    "trigger": trigger,
+                    "beforeTokens": pre_tokens,
+                    "afterTokens": post_tokens,
+                }),
+            }
+            .into(),
+        ]
+    }
+
     fn on_assistant(&mut self, frame: &Value) -> Vec<EngineEvent> {
+        if self.compacted_this_turn
+            && let Some(usage) = frame.pointer("/message/usage")
+        {
+            let step = token_sum(usage);
+            if step > 0 {
+                self.post_compact_step_tokens = Some(step);
+            }
+        }
         let content = frame
             .pointer("/message/content")
             .and_then(Value::as_array)
@@ -421,6 +481,10 @@ impl StreamMapper {
         for block in content {
             match block.get("type").and_then(Value::as_str) {
                 Some("text") => {
+                    let text = text_of(&block, "text").unwrap_or_default();
+                    if is_compaction_stdout_noise(&text) {
+                        continue;
+                    }
                     let id = new_id();
                     events.push(
                         AgUiEvent::TextMessageStart {
@@ -432,7 +496,7 @@ impl StreamMapper {
                     events.push(
                         AgUiEvent::TextMessageContent {
                             message_id: id.clone(),
-                            delta: text_of(&block, "text").unwrap_or_default(),
+                            delta: text,
                         }
                         .into(),
                     );
@@ -682,15 +746,141 @@ fn end_event(block: &Block) -> AgUiEvent {
     }
 }
 
-fn usage_event(usage: &Value) -> EngineEvent {
+fn is_compaction_stdout_noise(text: &str) -> bool {
+    text.trim_start()
+        .starts_with("<local-command-stdout>Compacted")
+}
+
+fn is_compaction_cancelled_text(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    lower.contains("interrupt") || lower.contains("cancel") || lower.contains("abort")
+}
+
+fn is_compaction_failure_text(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    lower.contains("fail")
+        || lower.contains("error")
+        || lower.contains("interrupt")
+        || lower.contains("cancel")
+        || lower.contains("abort")
+}
+
+fn on_system_status(frame: &Value) -> Vec<EngineEvent> {
+    if frame.get("status").and_then(Value::as_str) == Some("compacting") {
+        return vec![
+            AgUiEvent::Custom {
+                name: "context.compacting".into(),
+                value: json!({ "trigger": "auto" }),
+            }
+            .into(),
+        ];
+    }
+    if frame.get("status").is_none_or(Value::is_null)
+        && let Some(event) = compact_failed_event(frame)
+    {
+        return vec![event];
+    }
+    Vec::new()
+}
+
+fn compact_failed_event(frame: &Value) -> Option<EngineEvent> {
+    let result = frame.get("compact_result")?;
+    let (message, cancelled) = match result {
+        Value::String(text) => {
+            if !is_compaction_failure_text(text) {
+                return None;
+            }
+            let trimmed = text.trim();
+            (
+                (!trimmed.is_empty()).then(|| trimmed.to_owned()),
+                is_compaction_cancelled_text(text),
+            )
+        }
+        Value::Object(obj) => {
+            let status = obj.get("status").and_then(Value::as_str);
+            let outcome = obj.get("outcome").and_then(Value::as_str);
+            let msg = obj
+                .get("message")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            let error_val = obj.get("error");
+            let error_msg = error_val
+                .and_then(|v| {
+                    v.as_str()
+                        .or_else(|| v.get("message").and_then(Value::as_str))
+                })
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            let has_error = match error_val {
+                Some(Value::Bool(flag)) => *flag,
+                Some(Value::String(text)) => !text.trim().is_empty(),
+                Some(Value::Object(_)) => true,
+                _ => false,
+            };
+            let explicit_false = obj.get("success").and_then(Value::as_bool) == Some(false)
+                || obj.get("ok").and_then(Value::as_bool) == Some(false);
+            let cancelled_flag = obj.get("cancelled").and_then(Value::as_bool) == Some(true)
+                || obj.get("canceled").and_then(Value::as_bool) == Some(true)
+                || obj.get("interrupted").and_then(Value::as_bool) == Some(true);
+            let status_or_outcome_failed = status.is_some_and(is_compaction_failure_text)
+                || outcome.is_some_and(is_compaction_failure_text);
+            let msg_failed = status.is_none()
+                && outcome.is_none()
+                && msg.is_some_and(is_compaction_failure_text);
+            let failed = has_error
+                || explicit_false
+                || cancelled_flag
+                || status_or_outcome_failed
+                || msg_failed;
+            if !failed {
+                return None;
+            }
+            let cancelled = cancelled_flag
+                || status.is_some_and(is_compaction_cancelled_text)
+                || outcome.is_some_and(is_compaction_cancelled_text)
+                || error_msg.is_some_and(is_compaction_cancelled_text)
+                || msg.is_some_and(is_compaction_cancelled_text);
+            let message = msg.or(error_msg).or(status).or(outcome).map(str::to_owned);
+            (message, cancelled)
+        }
+        _ => return None,
+    };
+    Some(
+        AgUiEvent::Custom {
+            name: "context.compaction_failed".into(),
+            value: json!({
+                "trigger": "auto",
+                "message": message,
+                "cancelled": cancelled,
+            }),
+        }
+        .into(),
+    )
+}
+
+fn model_context_window(frame: &Value) -> Option<u64> {
+    frame
+        .get("modelUsage")?
+        .as_object()?
+        .values()
+        .filter_map(|entry| entry.get("contextWindow").and_then(Value::as_u64))
+        .filter(|&window| window > 0)
+        .max()
+}
+
+fn token_sum(usage: &Value) -> u64 {
     let count = |key: &str| usage.get(key).and_then(Value::as_u64).unwrap_or(0);
-    let total = count("input_tokens")
+    count("input_tokens")
         + count("output_tokens")
         + count("cache_read_input_tokens")
-        + count("cache_creation_input_tokens");
+        + count("cache_creation_input_tokens")
+}
+
+fn usage_event(usage: &Value, context_window: Option<u64>) -> EngineEvent {
     EngineEvent::Usage(ThreadUsage {
-        total_tokens: Some(total),
-        context_window: None,
+        total_tokens: Some(token_sum(usage)),
+        context_window,
         raw: usage.clone(),
     })
 }

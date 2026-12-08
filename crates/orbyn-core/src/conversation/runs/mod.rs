@@ -329,6 +329,7 @@ struct ActiveRun {
     /// Steers sent to the engine, as typed, by message id: the engine got them masked, so a
     /// refused one is queued again from here and the person's text is not lost.
     steers: HashMap<String, String>,
+    is_compact: bool,
 }
 
 /// The `CUSTOM steer.state` marker for one steer, as the timeline reads it.

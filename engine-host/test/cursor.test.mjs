@@ -5,7 +5,7 @@ import { createInterface } from "node:readline";
 import { PassThrough } from "node:stream";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { cursorFamily, errorKind, isBenignSdkRejection } from "../src/families/cursor.mjs";
+import { cursorFamily, errorKind, isBenignSdkRejection, parseCompactCommand } from "../src/families/cursor.mjs";
 import { runHost } from "../src/host.mjs";
 import { replayCursorSdk } from "./replayCursor.mjs";
 
@@ -720,4 +720,79 @@ test("attachments are unsupported, an empty message and a duplicate session are 
   assert.equal(duplicate.response.error.cause.kind, "invalid_request");
   const noThread = await h.call("open", { operation: "resume", sessionId: "b", cwd: "/w", options: basicOptions });
   assert.equal(noThread.response.error.cause.kind, "invalid_request");
+});
+
+test("cursor: /compact calls summarize(), emits summary-started/summary-completed, rejects attachments/steer/missing summarize", async () => {
+  assert.deepEqual(parseCompactCommand("/compact"), {});
+  assert.deepEqual(parseCompactCommand("  /COMPACT focus "), { customInstructions: "focus" });
+  assert.equal(parseCompactCommand("/compacting"), null);
+
+  // Missing summarize() -> UnsupportedRequest
+  const noSummarize = fakeSdk();
+  const hUnsupported = boot(noSummarize.sdk);
+  await hUnsupported.ready;
+  await hUnsupported.call("open", { operation: "create", sessionId: "a", cwd: "/w", options: basicOptions });
+  const badAttach = await hUnsupported.call("send", { sessionId: "a", message: { text: "/compact", attachments: [{ path: "/tmp/a.txt" }] } });
+  assert.equal(badAttach.response.ok, false);
+  assert.equal(badAttach.response.error.cause.name, "InvalidAttachment");
+  const unsupported = await hUnsupported.call("send", { sessionId: "a", message: "/compact" });
+  assert.equal(unsupported.response.ok, false);
+  assert.equal(unsupported.response.error.cause.kind, "unsupported");
+
+  // Handle-returning summarize() + steer rejection during compact.
+  let resolveWait;
+  const withHandle = {
+    Agent: class {
+      constructor() { this.agentId = "cur-1"; }
+      static async create() { return new this(); }
+      async summarize() {
+        return {
+          id: "run-compact-1",
+          steer: async () => "complete_delivered",
+          wait: () => new Promise((r) => { resolveWait = r; }),
+          cancel: async () => {},
+        };
+      }
+      async close() {}
+    },
+  };
+  const h1 = boot(withHandle);
+  await h1.ready;
+  await h1.call("open", { operation: "create", sessionId: "a", cwd: "/w", options: basicOptions });
+  const s1 = await h1.call("send", { sessionId: "a", message: "/compact" });
+  assert.equal(s1.response.ok, true);
+  const steerRes = await h1.call("steer", { sendId: s1.id, messageId: "m-1", text: "hi" });
+  assert.deepEqual(steerRes.response.result, { outcome: "rejected", messageId: "m-1" });
+  resolveWait({ status: "finished" });
+  const done1 = await h1.next((f) => f.type === "runDone" && f.sendId === s1.id);
+  assert.equal(done1.ok, true);
+  assert.equal(done1.result.reason, "completed");
+  const updates1 = h1.all.filter((f) => f.type === "delta" && f.sendId === s1.id).map((f) => f.update);
+  assert.deepEqual(updates1, [
+    { type: "summary-started", trigger: "manual" },
+    { type: "summary-completed", trigger: "manual" },
+  ]);
+
+  // Plain Promise summarize() without wait() handle also completes cleanly.
+  const plainPromise = {
+    Agent: class {
+      constructor() { this.agentId = "cur-2"; }
+      static async create() { return new this(); }
+      async summarize() { return undefined; }
+      async close() {}
+    },
+  };
+  const h2 = boot(plainPromise);
+  await h2.ready;
+  await h2.call("open", { operation: "create", sessionId: "b", cwd: "/w", options: basicOptions });
+  const s2 = await h2.call("send", { sessionId: "b", message: "/compact" });
+  assert.equal(s2.response.ok, true);
+  const done2 = await h2.next((f) => f.type === "runDone" && f.sendId === s2.id);
+  assert.equal(done2.ok, true);
+  assert.equal(done2.result.reason, "completed");
+  const updates2 = h2.all.filter((f) => f.type === "delta" && f.sendId === s2.id).map((f) => f.update);
+  assert.deepEqual(updates2, [
+    { type: "summary-started", trigger: "manual" },
+    { type: "summary-completed", trigger: "manual" },
+  ]);
 });
