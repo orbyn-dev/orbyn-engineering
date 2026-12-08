@@ -242,3 +242,13 @@ export function clearBrowserProfile(id: string) {
 export function deleteBrowserProfile(id: string) {
   return request<void>("DELETE", `/api/browser-profiles/${q(id)}`);
 }
+
+export interface ResetAppResult {
+  reset: boolean;
+  preserved_repos: boolean;
+}
+
+/** Erases local app data (threads, Crew teams, saved settings and caches) without touching code folders on disk. */
+export function resetAppData(confirm: string) {
+  return request<ResetAppResult>("POST", "/api/settings/reset-app", { confirm });
+}

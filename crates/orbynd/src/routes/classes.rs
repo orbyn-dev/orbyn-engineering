@@ -195,6 +195,7 @@ pub const ENFORCED: &[(&str, &str)] = &[
     ("POST", "/api/settings/engine-credentials/{engine}/retry"),
     ("DELETE", "/api/settings/engine-credentials/{engine}/key"),
     ("PUT", "/api/settings/preferences"),
+    ("POST", "/api/settings/reset-app"),
     ("PUT", "/api/settings/secrets/formats/{id}"),
     ("POST", "/api/settings/secrets/patterns"),
     ("GET", "/api/settings/secrets/patterns/{id}"),
@@ -1144,6 +1145,11 @@ pub const PERSON: &[(&str, &str, &str)] = &[
         "PUT",
         "/api/settings/preferences",
         "changes scoped preferences",
+    ),
+    (
+        "POST",
+        "/api/settings/reset-app",
+        "Erases all local Orbyn app data and resets the database; only the person may run a full app reset.",
     ),
     (
         "PUT",

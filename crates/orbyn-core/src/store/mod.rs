@@ -351,6 +351,71 @@ impl Store {
         })
     }
 
+    /// Replaces the on-disk SQLite database at `db_path` with a freshly migrated
+    /// empty database while keeping this `Store` usable in place.
+    pub fn reset_in_place(&self, db_path: &Path) -> Result<()> {
+        // Consistent lock order: write then read.
+        let mut write = self.writer();
+        let mut read = self.reader();
+        // Release all OS file handles to the database, WAL and SHM files before
+        // unlinking (required on Windows as well as clean on Unix).
+        *write = Connection::open_in_memory()?;
+        *read = Connection::open_in_memory()?;
+
+        let reopened: Result<(Connection, Connection)> = (|| {
+            for suffix in ["", "-wal", "-shm"] {
+                let mut os = db_path.as_os_str().to_owned();
+                os.push(suffix);
+                let target = std::path::PathBuf::from(os);
+                match std::fs::remove_file(&target) {
+                    Ok(()) => {}
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(error) => return Err(error.into()),
+                }
+            }
+
+            if let Some(parent) = db_path.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            let mut fresh_write = connect(db_path)?;
+            refuse_newer(&fresh_write)?;
+            fresh_write.pragma_update(None, "journal_mode", "WAL")?;
+            fresh_write.pragma_update(None, "synchronous", "NORMAL")?;
+            let _ = migrate(&mut fresh_write)?;
+            let fresh_read = connect(db_path)?;
+            Ok((fresh_write, fresh_read))
+        })();
+
+        match reopened {
+            Ok((fresh_write, fresh_read)) => {
+                *write = fresh_write;
+                *read = fresh_read;
+            }
+            Err(error) => {
+                // Best-effort reopen so the live daemon does not stay wedged on unmigrated `:memory:` handles.
+                if db_path.exists()
+                    && let (Ok(restored_write), Ok(restored_read)) =
+                        (connect(db_path), connect(db_path))
+                {
+                    *write = restored_write;
+                    *read = restored_read;
+                }
+                return Err(error);
+            }
+        }
+        drop(read);
+        drop(write);
+
+        self.cancels
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
+        self.project_changes.send_modify(|n| *n += 1);
+        self.run_changes.send_modify(|n| *n += 1);
+        self.account_changes.send_modify(|n| *n += 1);
+        Ok(())
+    }
+
     /// The schema versions this start moved an existing database between, if it did.
     /// A new database is created, not upgraded, so it reports nothing.
     pub fn upgrade(&self) -> Option<orbyn_contracts::DatabaseUpgrade> {

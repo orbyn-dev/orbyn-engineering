@@ -88,6 +88,13 @@ it("finds settings using plain-English keywords without adding false matches", (
   expect(searchSettings("Worktree location", true)).toEqual([]);
 });
 
+it("indexes Reset app data under maintenance by reset, wipe, and factory keywords", () => {
+  for (const query of ["reset", "wipe", "factory"]) {
+    const matches = searchSettings(query, false);
+    expect(matches.some((item) => item.id === "maintenance-reset-app-data" && item.section === "maintenance" && item.title === "Reset app data"), query).toBe(true);
+  }
+});
+
 it("auto-expands the Advanced disclosure in General when navigating from search to Crew turn budget", async () => {
   const user = userEvent.setup();
   installMockFetch();

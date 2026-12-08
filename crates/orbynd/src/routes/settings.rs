@@ -9,7 +9,8 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use orbyn_contracts::{
-    KeybindingReset, KeybindingRule, OtlpCheck, ServerInfo, ServerSettings, SetPreferences,
+    KeybindingReset, KeybindingRule, OtlpCheck, ResetAppRequest, ServerInfo, ServerSettings,
+    SetPreferences,
 };
 use serde::Deserialize;
 
@@ -20,6 +21,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/info", get(info))
         .route("/api/network", get(network_requests))
         .route("/api/settings", get(get_settings).put(put_settings))
+        .route("/api/settings/reset-app", post(reset_app))
         .route("/api/settings/preferences/query", post(scoped_preferences))
         .route("/api/settings/preferences", put(change_scoped_preferences))
         .route("/api/preferences", get(preferences).put(set_preferences))
@@ -343,4 +345,18 @@ async fn put_settings(
     state.core.store.save_settings(&settings, LOCAL_USER)?;
     state.core.updates.invalidate_status();
     Ok(Json(settings))
+}
+
+async fn reset_app(
+    State(state): State<AppState>,
+    ApiJson(body): ApiJson<ResetAppRequest>,
+) -> ApiResult<impl IntoResponse> {
+    if body.confirm != "RESET" {
+        return Err(ApiFailure::new(
+            StatusCode::BAD_REQUEST,
+            "invalid_input",
+            "Type RESET to confirm erasing local app data.",
+        ));
+    }
+    Ok(Json(state.core.reset_app_data().await?))
 }

@@ -307,3 +307,18 @@ impl std::fmt::Debug for EngineCredentialKeyInput {
             .finish_non_exhaustive()
     }
 }
+
+wire! {
+/// `POST /api/settings/reset-app`: requires `confirm == "RESET"` to erase local app data.
+pub struct ResetAppRequest {
+    pub confirm: String,
+}
+}
+
+wire! {
+/// `POST /api/settings/reset-app` outcome.
+pub struct ResetAppResult {
+    pub reset: bool,
+    pub preserved_repos: bool,
+}
+}
