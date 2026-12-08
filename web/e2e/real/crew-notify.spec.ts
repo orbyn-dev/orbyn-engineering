@@ -25,7 +25,7 @@ import { libraryReady, startService, type Service } from "./service";
  * the merge is the digest's one merge; a Looks good answer takes the item off the list and the digest read says nothing still
  * waits while the thing that waited stays counted. Covered in a real browser: `useCrewDigestNotification` posts
  * `/api/crew/autopilot/digest/claim`, raises the `"Crew digest"` notification with its waited/open counts, and clicking the card
- * opens Crew home (`#/crew/approvals`).
+ * opens Crew home (`#/crew/team`).
  *
  * Not covered: the OS notification card itself in the packaged desktop app (the browser's `window.Notification` global is
  * observed in headless Chromium with `document.hidden` set to true), a later wait of the same item being announced again (its
@@ -204,9 +204,9 @@ test("useCrewDigestNotification claims the digest in a real browser and clicking
       notes.find((note) => note.tag === "crew-digest")?.triggerClick();
     });
 
-    await expect(page).toHaveURL(/#\/crew\/approvals$/);
+    await expect(page).toHaveURL(/#\/crew\/team$/);
     await expect(page.getByRole("heading", { name: "Crew", exact: true })).toBeVisible({ timeout: 15_000 });
-    await expect(page.getByRole("tab", { name: "Approvals", exact: true })).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByRole("tab", { name: "Team", exact: true })).toHaveAttribute("aria-selected", "true");
     expect((await digestNote())?.closed).toBe(true);
   } finally {
     await digestService.stop();

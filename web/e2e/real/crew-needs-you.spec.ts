@@ -13,13 +13,13 @@ import { startProject, type Service } from "./service";
  * not have, the service stores the task, routes nowhere and leaves it `needs_person`. That is a real `could_not_start` item of
  * `GET /api/crew/needs-you` (dismissible, with the task's own refusal sentence), not a seeded row.
  *
- * Covered, while that item waits: the field lists it once, with its sentence and `dismissible`; the Taskboard's Needs you column
- * draws the card with the same sentence; the Inbox lists one row and the sidebar's Crew count says 1; the Review queue read says
- * `waiting_elsewhere` is `could_not_start` 1 and the Review tab draws "1 more waits for you in the Inbox"; the dashboard read
- * carries it in `live.needs_you` and its Right now row draws "A task that could not start" 1. Then one dismissal through
- * the Inbox row's own Dismiss button (it asks `POST /api/crew/needs-you/dismiss`) and one reload per screen: the field is empty, the column says nothing waits, the Inbox is
- * empty and the sidebar count is gone, the Review line is gone, the dashboard's row reads zero, and the card sits on the Stopped
- * rail with the refusal sentence while the task is still `needs_person` (nothing behind the item was touched).
+ * Covered, while that item waits: the field lists it once, with its sentence and `dismissible`; Crew Activity shows the task
+ * row and its detail drawer opens with the failed start state; the Inbox lists one row and the sidebar's Crew count says 1;
+ * the Review queue read says `waiting_elsewhere` is `could_not_start` 1 and the dashboard read carries it in `live.needs_you`.
+ * Then one dismissal through the Inbox row's own Dismiss button (it asks `POST /api/crew/needs-you/dismiss`) and one reload per
+ * screen: the field is empty, the Inbox is empty and the sidebar count is gone, the Review queue read and dashboard `live.needs_you`
+ * read empty, while Crew Activity's detail drawer still shows the task failed to start and the task is still `needs_person`
+ * (nothing behind the item was touched).
  *
  * Not covered, honestly: a worker stopped by a trip wire or a budget (`tripwire_stop`, the #1913 stop sentences), a task a worker
  * ran, a merge a worker made (`merge_waiting`, `merge_gate_waiting`) and the Map's words all need a real worker, which is macOS
@@ -145,13 +145,29 @@ test("one could-not-start task is the one item every reader draws", async ({
   const sentence = item.reason ?? "";
   expect(sentence.length).toBeGreaterThan(0);
 
-  // The Taskboard's Needs you column reads it.
-  await page.goto(`${service.page}#/crew/board`);
-  const column = page.getByRole("region", { name: /^Needs you, 1/ });
-  const card = column.locator(`[data-task="${task}"]`);
-  await expect(card).toBeVisible({ timeout: PAGE_READY });
-  await expect(card.getByText("Could not start")).toBeVisible();
-  await expect(card).toContainText(sentence);
+  // Crew Activity lists the unstartable task and its detail drawer opens on it.
+  await page.goto(`${service.page}#/crew/activity`);
+  const activityRow = page
+    .getByRole("list", { name: "Crew activity" })
+    .getByRole("listitem")
+    .filter({ hasText: "Write note.txt and commit it." });
+  await expect(activityRow).toHaveCount(1, { timeout: PAGE_READY });
+  await expect(activityRow).toContainText("Failed");
+  await expect(activityRow).toContainText(
+    "Task could not start on the configured engine.",
+  );
+  await activityRow.getByRole("button", { name: "Details" }).click();
+  await expect
+    .poll(() => decodeURIComponent(new URL(page.url()).hash))
+    .toBe(`#/crew/activity?task=${task}`);
+  const drawer = page.getByRole("dialog", {
+    name: "Write note.txt and commit it.",
+  });
+  await expect(drawer).toBeVisible({ timeout: PAGE_READY });
+  await expect(drawer).toContainText("Failed");
+  await expect(drawer).toContainText(
+    "Task could not start on the routed engine.",
+  );
 
   // The Inbox draws one row and the sidebar's Crew count says the same number.
   await page.goto(`${service.page}#/crew/inbox`);
@@ -167,31 +183,25 @@ test("one could-not-start task is the one item every reader draws", async ({
     "1 thing waits for you",
   );
 
-  // The Review queue's own read names the wait it does not answer, and the tab says so.
+  // The Review queue's own read names the wait it does not answer, and Activity's Reviewer filter shows the ledger.
   const queue = await review();
   expect(queue.items).toEqual([]);
   expect(queue.waiting_elsewhere).toEqual([
     { kind: "could_not_start", count: 1 },
   ]);
-  await page.goto(`${service.page}#/crew/review`);
-  await expect(page.getByTestId("waiting-elsewhere")).toHaveText(
-    /^1 more waits for you in the Inbox/,
-    { timeout: PAGE_READY },
-  );
+  await page.goto(`${service.page}#/crew/activity?filter=reviewer`);
+  await expect(
+    page.locator('section[aria-label="Reviewer ledger"]'),
+  ).toBeVisible({ timeout: PAGE_READY });
+  await expect(
+    page.getByText("No Reviewer runs yet", { exact: true }),
+  ).toBeVisible();
 
-  // The dashboard's live row carries it and its Right now row draws it.
+  // The dashboard's live row carries it.
   const history = await dashboard(page);
   expect(history.live.needs_you).toEqual([
     { kind: "could_not_start", count: 1 },
   ]);
-  await page.goto(`${service.page}#/crew/review/dashboard?repo=${projectId}`);
-  const live = page.getByRole("group", { name: "Right now" });
-  await expect(live).toBeVisible({ timeout: PAGE_READY });
-  const tile = live.locator('[data-tile="Needs you"]');
-  await expect(tile).toContainText("A task that could not start");
-  // The tile's own total, apart from the per-kind count beside the kind's name.
-  await expect(tile.locator(".cx-t10b")).toHaveText("1");
-  await expect(tile).not.toContainText("Nothing waits for you.");
 });
 
 test("one dismissal clears every reader on one reload, and touches nothing behind the item", async ({
@@ -231,34 +241,28 @@ test("one dismissal clears every reader on one reload, and touches nothing behin
   ).toBeVisible({ timeout: PAGE_READY });
   await expect(crewCount(page)).toHaveCount(0);
 
-  // Review queue: the read and the tab's line.
+  // Review queue read and Reviewer activity view: cleared together.
   expect((await review()).waiting_elsewhere ?? []).toEqual([]);
-  await page.goto(`${service.page}#/crew/review`);
-  await expect(page.getByText("Nothing to review")).toBeVisible({
-    timeout: PAGE_READY,
-  });
-  await expect(page.getByTestId("waiting-elsewhere")).toHaveCount(0);
+  await page.goto(`${service.page}#/crew/activity?filter=reviewer`);
+  await expect(
+    page.locator('section[aria-label="Reviewer ledger"]'),
+  ).toBeVisible({ timeout: PAGE_READY });
+  await expect(
+    page.getByText("No Reviewer runs yet", { exact: true }),
+  ).toBeVisible();
 
   // Dashboard: the live row reads zero.
   expect((await dashboard(page)).live.needs_you).toEqual([]);
-  await page.goto(`${service.page}#/crew/review/dashboard?repo=${projectId}`);
-  const tile = page
-    .getByRole("group", { name: "Right now" })
-    .locator('[data-tile="Needs you"]');
-  await expect(tile).toContainText("Nothing waits for you.", {
-    timeout: PAGE_READY,
-  });
-  await expect(tile.locator(".cx-t10b")).toHaveText("0");
 
-  // Board: the card leaves Needs you and sits on the Stopped rail with its own sentence; the task itself is untouched.
-  await page.goto(`${service.page}#/crew/board`);
-  await expect(
-    page.getByText("Nothing waits for you.", { exact: true }),
-  ).toBeVisible({ timeout: PAGE_READY });
-  const stopped = page.getByRole("region", { name: /^Stopped · Cancelled, 1/ });
-  await stopped.getByRole("button", { name: /Stopped · Cancelled/ }).click();
-  await expect(stopped.locator(`[data-task="${task}"]`)).toContainText(
-    "Could not start",
+  // Activity detail drawer: the task itself is untouched and still shows its failed start state.
+  await page.goto(`${service.page}#/crew/activity?task=${task}`);
+  const drawer = page.getByRole("dialog", {
+    name: "Write note.txt and commit it.",
+  });
+  await expect(drawer).toBeVisible({ timeout: PAGE_READY });
+  await expect(drawer).toContainText("Failed");
+  await expect(drawer).toContainText(
+    "Task could not start on the routed engine.",
   );
   expect(
     (

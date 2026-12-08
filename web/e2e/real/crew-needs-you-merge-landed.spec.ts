@@ -37,8 +37,8 @@ import { libraryReady, startService, type Service } from "./service";
  * operation is never called.
  *
  * Covered: the field's item (`merge_waiting`, its title, not dismissible), the Inbox's one Merges row, the sidebar's Crew count,
- * the Taskboard's Needs you column, the Review queue's own list, the dashboard's row; the person's Looks good ends the wait on every
- * reader.
+ * Activity's detail drawer, the Review queue's own list, and the dashboard's live row; the person's Looks good ends the wait
+ * on every reader.
  */
 
 const WINDOW = { width: 1500, height: 1000 };
@@ -139,7 +139,6 @@ const dashboard = (page: Page) =>
       ),
     );
 const crewCount = (page: Page) => page.locator(".fv-nav-count");
-const rightNow = (page: Page) => page.getByRole("group", { name: "Right now" });
 const inboxRows = (page: Page) =>
   page.getByRole("list", { name: "Needs you" }).getByRole("listitem");
 
@@ -246,7 +245,7 @@ test("a merge a worker landed that the forge made differently waits for review a
   expect(queue.waiting_elsewhere ?? []).toEqual([]);
 });
 
-test("that merge is one Inbox row, one sidebar count, one board card and one dashboard row", async ({
+test("that merge is one Inbox row, one sidebar count, one Activity drawer and one dashboard read", async ({
   page,
 }) => {
   test.setTimeout(120_000);
@@ -262,31 +261,28 @@ test("that merge is one Inbox row, one sidebar count, one board card and one das
     OUTCOME.split(/\s+/).join(" ").slice(0, 60),
   );
   await expectNoRawId(inboxRows(page), item);
-  await expect(mergeRow.getByRole("button")).toHaveText([
-    "Open in the Review queue",
-  ]);
+  await expect(mergeRow.getByRole("button")).toHaveText(["Open in Activity"]);
   await expect(crewCount(page)).toHaveAttribute(
     "aria-label",
     "1 thing waits for you",
   );
 
-  await page.goto(`${service.page}#/crew/board`);
-  const column = page.getByRole("region", { name: /^Needs you, 1/ });
-  const card = column.locator(`[data-task="${task}"]`);
-  await expect(card).toBeVisible({ timeout: PAGE_READY });
-  await expect(card).toContainText(MERGE_ROW_WORDS);
-
-  await page.goto(`${service.page}#/crew/review`);
-  await expect(page.getByTestId("waiting-elsewhere")).toHaveCount(0);
+  await mergeRow.getByRole("button", { name: "Open in Activity" }).click();
+  await expect
+    .poll(() => decodeURIComponent(new URL(page.url()).hash))
+    .toBe(`#/crew/activity?filter=reviewer&task=${task}`);
+  await expect(
+    page.locator('section[aria-label="Reviewer ledger"]'),
+  ).toBeVisible({ timeout: PAGE_READY });
+  const drawer = page.getByRole("dialog", { name: OUTCOME });
+  await expect(drawer).toBeVisible({ timeout: PAGE_READY });
+  await expect(
+    drawer.getByText("Waiting on you", { exact: true }).first(),
+  ).toBeVisible();
 
   expect((await dashboard(page)).live.needs_you).toEqual([
     { kind: "merge_waiting", count: 1 },
   ]);
-  await page.goto(`${service.page}#/crew/review/dashboard?repo=${projectId}`);
-  await expect(rightNow(page).locator('[data-tile="Needs you"]')).toContainText(
-    "A merge that waits",
-    { timeout: PAGE_READY },
-  );
 });
 
 test("the person's Looks good ends the wait on every reader", async ({

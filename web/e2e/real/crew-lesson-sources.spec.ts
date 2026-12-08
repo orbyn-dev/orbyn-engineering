@@ -32,7 +32,7 @@ import { libraryReady, startService, type Service } from "./service";
  *   is the real escape id and the merge's task id. The list read draws it; its card opens on the real detail read; the
  *   Source row's escape id is a link, clicking it reaches the Escapes page, and the real escape log read there holds
  *   that same escape id.
- * - Revert source: the Review queue's Revert (browser, real git) writes one lesson of source `revert` from the escape
+ * - Revert source: `POST /api/crew/autopilot/review/{id}/revert` (real git) writes one lesson of source `revert` from the escape
  *   the revert logged. Its card draws "Revert" as the source, the escape link goes to Escapes, and the log there holds a
  *   revert-source escape for the same merge.
  * - Merge evidence is plain text by design (no link), read on both cards.
@@ -167,15 +167,6 @@ function read(page: Page, pathname: string) {
   );
 }
 
-function write(page: Page, method: string, pathname: string) {
-  return page.waitForResponse(
-    (response) =>
-      response.request().method() === method &&
-      new URL(response.url()).pathname === pathname,
-    { timeout: READ_TIMEOUT },
-  );
-}
-
 async function answered(
   pending: Promise<Response>,
   label: string,
@@ -293,30 +284,21 @@ test("a person's escape mark writes an escape lesson whose card links its escape
   expect(row.source).not.toBe("revert");
 });
 
-test("a person's Revert in Review writes a revert lesson whose card links its escape to Escapes", async ({
+test("a person's revert writes a revert lesson whose card links its escape to Escapes", async ({
   page,
 }) => {
   test.setTimeout(120_000);
   await page.setViewportSize(WINDOW);
   const before = new Set((await lessons()).lessons.map((one) => one.id));
 
-  await page.goto(`${service.page}#/crew/review`);
-  const card = page.locator(`article[aria-label$="${merges.b.candidate}"]`);
-  await expect(card).toBeVisible({ timeout: PAGE_READY });
-  await card.getByRole("button", { name: "Revert", exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: "Revert this merge" });
-  await expect(dialog).toBeVisible();
-  const reason = dialog.getByRole("textbox");
-  if ((await reason.count()) > 0) await reason.first().fill(REVERT_REASON);
-  const reverting = write(
-    page,
+  await service.api(
     "POST",
     `/api/crew/autopilot/review/${encodeURIComponent(tasks.b)}/revert`,
+    {
+      merge_commit: merges.b.merge,
+      reason: REVERT_REASON,
+    },
   );
-  await dialog
-    .getByRole("button", { name: "Open the revert", exact: true })
-    .click();
-  expect((await reverting).status(), "the real revert answers 200").toBe(200);
   expect(
     git("show", "crew-main:y.txt"),
     "real git moved: y.txt is back at its base",

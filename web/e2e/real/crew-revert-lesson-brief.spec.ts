@@ -26,7 +26,7 @@ import { libraryReady, startService, type Service } from "./service";
 /**
  * M25 & M31 on macOS against the real service, real git, real forge stand-in and real browser (no `seed-merges`):
  * - A real worker-made task passes, lands through Review (`POST /api/crew/tasks/{id}/merge` with `crew-forge-stand-in.ts`),
- *   and is reverted through the Review queue UI (`Open the revert` + corrective PR merge).
+ *   and is reverted via `POST /api/crew/autopilot/review/{id}/revert` (+ corrective PR merge).
  * - Confirming the revert's logged escape in Settings > Crew > Escapes writes one `revert` lesson in `orbyn-core`.
  * - Settings > Crew > Lessons displays that lesson in the repository list and on its Lesson card (with `Escape` and `Revert`
  *   evidence).
@@ -272,11 +272,8 @@ test.afterAll(async () => {
   else process.env.TMPDIR = originalTmpdir;
 });
 
-test("a real worker-made task passes, merges through Review, and is reverted via Review", async ({
-  page,
-}) => {
+test("a real worker-made task passes, merges through Review, and is reverted via the revert API", async () => {
   test.setTimeout(240_000);
-  await page.setViewportSize(WINDOW);
 
   firstTask = await startPassingWorker(leadOne, FIRST_OUTCOME, "docs/note.md");
 
@@ -306,28 +303,14 @@ test("a real worker-made task passes, merges through Review, and is reverted via
   expect(mergedItem.task_id).toBe(firstTask);
   expect(mergedItem.merge_commit).toBe(mergeTip);
 
-  await page.goto(`${service.page}#/crew/review`);
-  const card = page.locator(
-    `article[aria-label$="${mergedItem.candidate}"]`,
-  );
-  await expect(card).toBeVisible({ timeout: PAGE_READY });
-  await card.getByRole("button", { name: "Revert", exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: "Revert this merge" });
-  await expect(dialog).toBeVisible();
-  await dialog.getByRole("textbox").fill(REVERT_REASON);
-
-  const reverting = write(
-    page,
+  await service.api(
     "POST",
     `/api/crew/autopilot/review/${encodeURIComponent(firstTask)}/revert`,
+    {
+      merge_commit: mergedItem.merge_commit,
+      reason: REVERT_REASON,
+    },
   );
-  await dialog
-    .getByRole("button", { name: "Open the revert", exact: true })
-    .click();
-  await answered(reverting, "POST revert");
-  await expect(page.getByText("Revert opened.", { exact: true })).toBeVisible({
-    timeout: PAGE_READY,
-  });
 
   // Process the queued corrective PR so the revert lands on the forge and marks the merge reverted.
   const revertOutcomes = await service.api<unknown[]>(

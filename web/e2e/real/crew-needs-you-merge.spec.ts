@@ -38,12 +38,12 @@ import { libraryReady, startService, type Service } from "./service";
  * - A merge that landed and waits for the person's review (`merge_waiting`). The forge watch sets it only when the repository's
  *   checks fail on the forge's branch: a person pushes a commit that breaks the check (a commit the Crew did not make, so the
  *   watch asks and does not revert), and the person's `watch` operation runs the watch. The item is in the field, the Inbox,
- *   the sidebar count, the Taskboard, the dashboard and the Review queue's own list. The Review queue's `waiting_elsewhere`
- *   does not carry it, by design: that queue answers a landed merge itself. The Inbox draws it as one row.
+ *   the sidebar count, the Activity detail drawer, the dashboard API read and the Review queue's own list. The Review queue's
+ *   `waiting_elsewhere` does not carry it, by design: that queue answers a landed merge itself. The Inbox draws it as one row.
  * - A worker waiting on a check only the person can make (a `manual` check): the task is `needs_person`, the field names it
- *   (`manual_check`), the Map draws the "Needs you" word on that worker's row and the summary counts it. The Inbox draws one
- *   row for it (the task's name, "Task <id>", the service's sentence, one "Open the check" button and no Dismiss), the sidebar's
- *   Crew count includes it, and "Open the check" lands on the task's page.
+ *   (`manual_check`), the Map read carries `needs_person` and `idle: false`, and Crew Activity shows it as "Waiting on you".
+ *   The Inbox draws one row for it (the task's name, "Task <id>", the service's sentence, one "Open the check" button and no
+ *   Dismiss), the sidebar's Crew count includes it, and "Open the check" opens the task's detail drawer in Activity.
  * - The wait ends: the person's "Looks good" drops the merge wait and the person's pass of the check drops the worker's, from
  *   every reader on one load.
  *
@@ -222,15 +222,8 @@ const mergeOp = (task: string, operation: string) =>
     branch: "main",
   });
 const crewCount = (page: Page) => page.locator(".fv-nav-count");
-const rightNow = (page: Page) => page.getByRole("group", { name: "Right now" });
 const inboxRows = (page: Page) =>
   page.getByRole("list", { name: "Needs you" }).getByRole("listitem");
-
-/** The Map's row for one worker, found by the words of its brief. */
-const mapRow = (page: Page, outcome: string) =>
-  page.getByRole("list", { name: "Crew" }).locator("button", {
-    hasText: outcome,
-  });
 
 const MERGE_OUTCOME =
   "Write docs/note.md, commit it and report it. [crew-worker:docs/note.md:the note is committed]";
@@ -288,7 +281,7 @@ test("a worker's merge lands through the forge and, while main is healthy, waits
   expect(queue.items[0]!.watch).toBe("green");
 });
 
-test("a landed merge whose branch then fails the repository's check is one item the field, the Inbox, the sidebar, the board, the Review queue and the dashboard read", async ({
+test("a landed merge whose branch then fails the repository's check is one item the field, the Inbox, the sidebar, Activity, the Review queue read and the dashboard read", async ({
   page,
 }) => {
   test.setTimeout(240_000);
@@ -316,7 +309,7 @@ test("a landed merge whose branch then fails the repository's check is one item 
   // The merge record keeps no pull request title, so the task's own title names the wait.
   expectTitled(item, MERGE_OUTCOME);
 
-  // The Inbox draws the field's row: one Merges row with the field's own line and one action, which opens the Review queue.
+  // The Inbox draws the field's row: one Merges row with the field's own line and one action, which opens Activity.
   await page.goto(`${service.page}#/crew/inbox`);
   const mergeRow = inboxRows(page).and(page.locator('[data-kind="merge"]'));
   await expect(mergeRow).toHaveCount(1, { timeout: PAGE_READY });
@@ -325,16 +318,21 @@ test("a landed merge whose branch then fails the repository's check is one item 
     MERGE_OUTCOME.split(/\s+/).join(" ").slice(0, 60),
   );
   await expectNoRawId(inboxRows(page), item);
-  await expect(mergeRow.getByRole("button")).toHaveText([
-    "Open in the Review queue",
-  ]);
+  await expect(mergeRow.getByRole("button")).toHaveText(["Open in Activity"]);
 
-  // The Taskboard's Needs you column holds the passed task's card, with the field's own words.
-  await page.goto(`${service.page}#/crew/board`);
-  const column = page.getByRole("region", { name: /^Needs you, 1/ });
-  const card = column.locator(`[data-task="${mergeTask}"]`);
-  await expect(card).toBeVisible({ timeout: PAGE_READY });
-  await expect(card).toContainText(MERGE_ROW_WORDS);
+  // Clicking "Open in Activity" opens Activity filtered to Reviewer with the task's detail drawer open.
+  await mergeRow.getByRole("button", { name: "Open in Activity" }).click();
+  await expect
+    .poll(() => decodeURIComponent(new URL(page.url()).hash))
+    .toBe(`#/crew/activity?filter=reviewer&task=${mergeTask}`);
+  await expect(
+    page.locator('section[aria-label="Reviewer ledger"]'),
+  ).toBeVisible({ timeout: PAGE_READY });
+  const mergeDrawer = page.getByRole("dialog", { name: MERGE_OUTCOME });
+  await expect(mergeDrawer).toBeVisible({ timeout: PAGE_READY });
+  await expect(
+    mergeDrawer.getByText("Waiting on you", { exact: true }).first(),
+  ).toBeVisible();
 
   // The Review queue answers this wait itself: its own list carries the merge and the break, and `waiting_elsewhere` leaves it out.
   const queue = await review();
@@ -343,27 +341,15 @@ test("a landed merge whose branch then fails the repository's check is one item 
   expect(queue.items[0]!.watch).toBe("broken");
   expect(queue.items[0]!.needs_person).toBeTruthy();
   expect(queue.waiting_elsewhere ?? []).toEqual([]);
-  await page.goto(`${service.page}#/crew/review`);
-  await expect(page.getByTestId("waiting-elsewhere")).toHaveCount(0);
 
-  // The dashboard's live row names the kind and draws its words.
+  // The dashboard's live row names the kind.
   expect((await dashboard(page)).live.needs_you).toEqual([
     { kind: "merge_waiting", count: 1 },
   ]);
-  await page.goto(`${service.page}#/crew/review/dashboard?repo=${projectId}`);
-  await expect(rightNow(page).locator('[data-tile="Needs you"]')).toContainText(
-    "A merge that waits",
-    { timeout: PAGE_READY },
-  );
 
-  // The Map keeps the merge's task word: Passed. A merge wait is not a worker state.
-  await page.goto(`${service.page}#/crew/map`);
-  await expect(mapRow(page, MERGE_OUTCOME)).toContainText("Passed", {
-    timeout: PAGE_READY,
-  });
-  await expect(page.getByTestId("map-summary")).toHaveText(
-    "1 worker · 0 working · 0 need you",
-  );
+  // Retired legacy hashes redirect into Activity.
+  await page.goto(`${service.page}#/crew/board`);
+  await expect(page).toHaveURL(/#\/crew\/activity$/, { timeout: PAGE_READY });
 });
 
 /** #2705: the field names the wait once, and the Review queue's own read of the same merge draws no second Inbox row, so the count says 1. */
@@ -380,7 +366,7 @@ test("one landed merge that waits is one row in the Inbox and one in the sidebar
   );
 });
 
-test("a worker waiting on a check only the person can make is the Map's Needs you word and counts in its summary", async ({
+test("a worker waiting on a check only the person can make shows Waiting on you in Activity and Open the check opens its drawer", async ({
   page,
 }) => {
   test.setTimeout(240_000);
@@ -413,22 +399,22 @@ test("a worker waiting on a check only the person can make is the Map's Needs yo
     ].sort(),
   );
 
-  // The Map's read says the same before the page draws it: the task's state is the word, and the crew is not idle.
+  // The Map's read says the same before the page draws it: the task's state is needs_person, and the crew is not idle.
   const map = await flowMap();
   expect(map.nodes.find((node) => node.task === askTask)?.state).toBe(
     "needs_person",
   );
   expect(map.idle).toBe(false);
-  await page.goto(`${service.page}#/crew/map`);
-  await expect(page.getByTestId("map-summary")).toHaveText(
-    "2 workers · 0 working · 1 needs you",
-    { timeout: PAGE_READY },
-  );
-  const row = mapRow(page, ASK_OUTCOME);
-  await expect(row).toContainText("Needs you");
-  await expect(row.getByText("Working", { exact: true })).toHaveCount(0);
-  await expect(mapRow(page, MERGE_OUTCOME)).toContainText("Passed");
-  await expect(page.locator(".mp-idle")).toHaveCount(0);
+  await page.goto(`${service.page}#/crew/activity`);
+  const activityList = page.getByRole("list", { name: "Crew activity" });
+  const askActivityRow = activityList
+    .getByRole("listitem")
+    .filter({ hasText: ASK_OUTCOME });
+  await expect(askActivityRow).toBeVisible({ timeout: PAGE_READY });
+  await expect(askActivityRow).toContainText("Waiting on you");
+  await expect(
+    activityList.getByRole("listitem").filter({ hasText: MERGE_OUTCOME }),
+  ).toBeVisible();
 
   // The Inbox draws the check as one row beside the merge's, and the sidebar's Crew count says both.
   const check = list.items.find((item) => item.kind === "manual_check")!;
@@ -465,7 +451,12 @@ test("a worker waiting on a check only the person can make is the Map's Needs yo
   await checkRow.getByRole("button", { name: /^Open the check/ }).click();
   await expect
     .poll(() => decodeURIComponent(new URL(page.url()).hash))
-    .toBe(`#/crew/flow/task/${askTask}`);
+    .toBe(`#/crew/activity?task=${askTask}`);
+  const checkDrawer = page.getByRole("dialog", { name: ASK_OUTCOME });
+  await expect(checkDrawer).toBeVisible({ timeout: PAGE_READY });
+  await expect(
+    checkDrawer.getByText("Waiting on you", { exact: true }).first(),
+  ).toBeVisible();
   // It wrote nothing: the check still waits.
   expect((await needsYou()).items.map((item) => item.kind).sort()).toEqual([
     "manual_check",
@@ -501,12 +492,12 @@ test("the person's answers end both waits, and every reader drops them on one lo
   expect((await needsYou()).items.map((item) => item.kind)).toEqual([
     "merge_waiting",
   ]);
-  await page.goto(`${service.page}#/crew/map`);
-  await expect(page.getByTestId("map-summary")).toHaveText(
-    "2 workers · 0 working · 0 need you",
-    { timeout: PAGE_READY },
-  );
-  await expect(mapRow(page, ASK_OUTCOME)).toContainText("Passed");
+  await page.goto(`${service.page}#/crew/activity?task=${askTask}`);
+  const askDrawer = page.getByRole("dialog", { name: ASK_OUTCOME });
+  await expect(askDrawer).toBeVisible({ timeout: PAGE_READY });
+  await expect(
+    askDrawer.getByText("Done", { exact: true }).first(),
+  ).toBeVisible();
 
   // The person reviews the merge: Looks good ends the wait.
   const queue = await review();
@@ -524,13 +515,10 @@ test("the person's answers end both waits, and every reader drops them on one lo
   await expect(crewCount(page)).toHaveCount(0);
   expect((await review()).items).toEqual([]);
   expect((await dashboard(page)).live.needs_you).toEqual([]);
-  await page.goto(`${service.page}#/crew/review/dashboard?repo=${projectId}`);
-  await expect(rightNow(page).locator('[data-tile="Needs you"]')).toContainText(
-    "Nothing waits for you.",
-    { timeout: PAGE_READY },
-  );
-  await page.goto(`${service.page}#/crew/board`);
+  await page.goto(`${service.page}#/crew/activity?task=${mergeTask}`);
+  const mergeDrawer = page.getByRole("dialog", { name: MERGE_OUTCOME });
+  await expect(mergeDrawer).toBeVisible({ timeout: PAGE_READY });
   await expect(
-    page.getByText("Nothing waits for you.", { exact: true }),
-  ).toBeVisible({ timeout: PAGE_READY });
+    mergeDrawer.getByText("Done", { exact: true }).first(),
+  ).toBeVisible();
 });

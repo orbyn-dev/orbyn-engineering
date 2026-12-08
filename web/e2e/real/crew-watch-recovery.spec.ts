@@ -14,9 +14,9 @@ import { startProject, type Service } from "./service";
  *    change raises one Needs you row, the fail->pass change writes "Passing again" (`action: "resolved"`) and clears
  *    that row, and turning the watch off writes one `turned_off` row.
  * 2. `on_failing: "template"` (macOS-only, stand-in engine): a passing baseline raises nothing and keeps no `run_id`,
- *    the pass->fail change starts the crew's template (`action: "started_template"` with `run_id`), clicking
- *    "Open the run" in the watch panel opens that exact run in the UI, and the fail->pass recovery writes
- *    "Passing again" (`action: "none"`) in both the API history and the UI table.
+ *    the pass->fail change starts the crew's template (`action: "started_template"` with `run_id`), the started run
+ *    is verified via `BackgroundRunDetail` API and Crew Activity, and the fail->pass recovery writes "Passing again"
+ *    (`action: "none"`) in the API history with an empty Crew Inbox.
  *
  * Both tests use the debug-only `watchWindowSecs` (`ORBYN_CREW_WATCH_WINDOW_SECS`) and
  * `devBackgroundWatchIntervalMs` (`ORBYN_DEV_BACKGROUND_WATCH_INTERVAL_MS`) overrides so three windows complete
@@ -163,21 +163,11 @@ test.describe("watch recovery with needs_you", () => {
       if (existsSync(marker)) rmSync(marker);
     }
 
-    // The page draws the recovery row.
-    await page.goto(`${service.page}#/crew/background`);
-    const crews = page.getByRole("table", { name: "Background crews" });
-    await expect(crews).toBeVisible({ timeout: PAGE_READY });
-    await crews
-      .getByRole("row")
-      .filter({ hasText: "Main build" })
-      .getByRole("button", { name: "Open the Main build watch" })
-      .click();
-    const panel = page.getByRole("region", { name: "Main build watch" });
-    await expect(
-      panel
-        .getByRole("table", { name: "Watch changes" })
-        .getByText("Passing again"),
-    ).toBeVisible({ timeout: PAGE_READY });
+    // Crew Inbox reflects the resolved Needs you item.
+    await page.goto(`${service.page}#/crew/inbox`);
+    await expect(page.getByText("Nothing needs you")).toBeVisible({
+      timeout: PAGE_READY,
+    });
 
     // Turning it off writes one more row and no more checks.
     await service.api("POST", `/api/crew/background/${crew.id}/disable`, {});
@@ -234,7 +224,7 @@ test.describe("watch recovery with on_failing: template", () => {
     else process.env.TMPDIR = previousTmpdir;
   });
 
-  test("a failing template watch starts a run, Open the run opens that run_id, and recovery writes Passing again with action none", async ({
+  test("a failing template watch starts a run, verifies it via BackgroundRunDetail and Crew Activity, and recovery writes Passing again with action none", async ({
     page,
   }) => {
     test.setTimeout(180_000);
@@ -287,37 +277,22 @@ test.describe("watch recovery with on_failing: template", () => {
       runId = failed.changes[0]!.run_id!;
       expect(await needs()).toBe(0);
 
-      // 3. Clicking "Open the run" in the watch panel opens that exact run_id in the UI.
-      await page.goto(`${service.page}#/crew/background`);
-      const crews = page.getByRole("table", { name: "Background crews" });
-      await expect(crews).toBeVisible({ timeout: PAGE_READY });
-      await crews
-        .getByRole("row")
-        .filter({ hasText: "Template build" })
-        .getByRole("button", { name: "Open the Template build watch" })
-        .click();
-      const panel = page.getByRole("region", { name: "Template build watch" });
-      const openRun = panel.getByRole("button", { name: "Open the run" });
-      await expect(openRun).toBeVisible({ timeout: PAGE_READY });
-      const runFetch = page.waitForResponse(
-        (response) =>
-          response.request().method() === "GET" &&
-          new URL(response.url()).pathname ===
-            `/api/crew/background/runs/${encodeURIComponent(runId)}`,
+      // 3. The started run is readable via the real API and appears in Crew Activity.
+      const detail = await service.api<BackgroundRunDetail>(
+        "GET",
+        `/api/crew/background/runs/${encodeURIComponent(runId)}`,
       );
-      await openRun.click();
-      const runResponse = await runFetch;
-      expect(runResponse.status()).toBe(200);
-      const detail = (await runResponse.json()) as BackgroundRunDetail;
       expect(detail.run.id).toBe(runId);
       expect(detail.crew_id).toBe(crew.id);
-      const runRegion = page.getByRole("region", {
-        name: "Template build run",
-      });
-      await expect(runRegion).toBeVisible({ timeout: PAGE_READY });
-      await expect(runRegion.getByText(crew.id, { exact: true })).toBeVisible();
 
-      // 4. Removing .watch-broken triggers "Passing again" (kind: "passing", action: "none") in API and UI.
+      await page.goto(`${service.page}#/crew/activity`);
+      const activity = page.getByRole("list", { name: "Crew activity" });
+      await expect(activity).toBeVisible({ timeout: PAGE_READY });
+      await expect(
+        activity.getByRole("listitem").filter({ hasText: "Template build" }).first(),
+      ).toBeVisible({ timeout: PAGE_READY });
+
+      // 4. Removing .watch-broken triggers "Passing again" (kind: "passing", action: "none") in API.
       rmSync(marker);
       await expect
         .poll(async () => (await read()).state, {
@@ -344,22 +319,10 @@ test.describe("watch recovery with on_failing: template", () => {
       });
       expect(await needs()).toBe(0);
 
-      await runRegion.getByRole("button", { name: "Recent runs" }).click();
-      await expect(crews).toBeVisible({ timeout: PAGE_READY });
-      await crews
-        .getByRole("row")
-        .filter({ hasText: "Template build" })
-        .getByRole("button", { name: "Open the Template build watch" })
-        .click();
-      const changesTable = panel.getByRole("table", { name: "Watch changes" });
-      await expect(changesTable.getByText("Passing again")).toBeVisible({
+      await page.goto(`${service.page}#/crew/inbox`);
+      await expect(page.getByText("Nothing needs you")).toBeVisible({
         timeout: PAGE_READY,
       });
-      await expect(
-        changesTable
-          .getByRole("row")
-          .filter({ hasText: "Passing again" }),
-      ).toContainText("Recorded.");
     } finally {
       if (existsSync(marker)) rmSync(marker);
     }

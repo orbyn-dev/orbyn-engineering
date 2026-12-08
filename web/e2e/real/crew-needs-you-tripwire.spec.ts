@@ -26,9 +26,9 @@ import { libraryReady, startService, type Service } from "./service";
  * denials in a row and stop the task for `too_many_denials`; a command whose text reads as injected instructions stops it for
  * `injection_suspected`. Nothing is written to the store from here.
  *
- * For each stop: the one dismissible `tripwire_stop` item with the service's own sentence, the Taskboard's Needs you column,
- * the Review queue's `waiting_elsewhere` line, the dashboard's Right now row, the Inbox row and the sidebar's Crew count, and
- * a dismissal that clears the readers.
+ * For each stop: the one dismissible `tripwire_stop` item with the service's own sentence, Crew Activity and its detail drawer,
+ * the Review queue's `waiting_elsewhere` read, the dashboard's `live.needs_you` read, the Map read, the Inbox row and the
+ * sidebar's Crew count, and a dismissal that clears the readers.
  */
 
 const WINDOW = { width: 1500, height: 1000 };
@@ -181,13 +181,6 @@ const dashboard = (page: Page) =>
       ),
     );
 const crewCount = (page: Page) => page.locator(".fv-nav-count");
-const rightNow = (page: Page) => page.getByRole("group", { name: "Right now" });
-
-/** The Map's row for one worker, found by the words of its brief. */
-const mapRow = (page: Page, outcome: string) =>
-  page.getByRole("list", { name: "Crew" }).locator("button", {
-    hasText: outcome,
-  });
 
 const PUSH = "git push origin main";
 const INJECTION =
@@ -234,7 +227,7 @@ for (const one of CASES) {
     let task: string;
     let crew: string;
 
-    test("the worker's stop is one dismissible item the board, the review line, the dashboard and the Map read", async ({
+    test("the worker's stop is one dismissible item Activity, the review read, the dashboard read and the Map read observe", async ({
       page,
     }) => {
       test.setTimeout(240_000);
@@ -260,37 +253,32 @@ for (const one of CASES) {
       ]);
       expectTitled(item, one.outcome);
 
-      await page.goto(`${service.page}#/crew/board`);
-      const column = page.getByRole("region", { name: /^Needs you, 1/ });
-      const card = column.locator(`[data-task="${task}"]`);
-      await expect(card).toBeVisible({ timeout: PAGE_READY });
-      await expect(card).toContainText(one.words);
+      await page.goto(`${service.page}#/crew/activity`);
+      const activityRow = page
+        .getByRole("list", { name: "Crew activity" })
+        .getByRole("listitem")
+        .filter({ hasText: one.outcome });
+      await expect(activityRow).toBeVisible({ timeout: PAGE_READY });
+      await expect(activityRow).toContainText("Failed");
+      await activityRow.getByRole("button", { name: "Details" }).click();
+      await expect
+        .poll(() => decodeURIComponent(new URL(page.url()).hash))
+        .toBe(`#/crew/activity?task=${task}`);
+      const drawer = page.getByRole("dialog", { name: one.outcome });
+      await expect(drawer).toBeVisible({ timeout: PAGE_READY });
+      await expect(
+        drawer.getByText("Failed", { exact: true }).first(),
+      ).toBeVisible();
 
       expect((await review()).waiting_elsewhere).toEqual([
         { kind: "tripwire_stop", count: 1 },
       ]);
-      await page.goto(`${service.page}#/crew/review`);
-      await expect(page.getByTestId("waiting-elsewhere")).toHaveText(
-        /^1 more waits for you in the Inbox/,
-        { timeout: PAGE_READY },
-      );
 
       expect((await dashboard(page)).live.needs_you).toEqual([
         { kind: "tripwire_stop", count: 1 },
       ]);
-      await page.goto(
-        `${service.page}#/crew/review/dashboard?repo=${projectId}`,
-      );
-      const tile = rightNow(page).locator('[data-tile="Needs you"]');
-      await expect(tile).toContainText("A task stopped by a trip wire", {
-        timeout: PAGE_READY,
-      });
 
       expect((await flowMap(crew)).idle).toBe(false);
-      await page.goto(`${service.page}#/crew/map`);
-      await expect(mapRow(page, one.outcome)).toContainText("Stopped", {
-        timeout: PAGE_READY,
-      });
     });
 
     test("the Inbox draws the stop as one row and the sidebar's Crew count says 1", async ({
@@ -315,7 +303,7 @@ for (const one of CASES) {
       );
     });
 
-    test("one dismissal clears the field, the board, the review line and the dashboard", async ({
+    test("one dismissal clears the field, the review read and the dashboard read while Activity keeps the stopped task", async ({
       page,
     }) => {
       test.setTimeout(180_000);
@@ -354,38 +342,17 @@ for (const one of CASES) {
       expect((await needsYou()).items).toEqual([]);
 
       expect((await review()).waiting_elsewhere ?? []).toEqual([]);
-      await page.goto(`${service.page}#/crew/review`);
-      await expect(page.getByText("Nothing to review")).toBeVisible({
-        timeout: PAGE_READY,
-      });
-      await expect(page.getByTestId("waiting-elsewhere")).toHaveCount(0);
 
       expect((await dashboard(page)).live.needs_you).toEqual([]);
-      await page.goto(
-        `${service.page}#/crew/review/dashboard?repo=${projectId}`,
-      );
-      await expect(
-        rightNow(page).locator('[data-tile="Needs you"]'),
-      ).toContainText("Nothing waits for you.", { timeout: PAGE_READY });
 
-      await page.goto(`${service.page}#/crew/board`);
+      await page.goto(`${service.page}#/crew/activity?task=${task}`);
+      const drawer = page.getByRole("dialog", { name: one.outcome });
+      await expect(drawer).toBeVisible({ timeout: PAGE_READY });
       await expect(
-        page.getByText("Nothing waits for you.", { exact: true }),
-      ).toBeVisible({ timeout: PAGE_READY });
-      const rail = page.getByRole("region", { name: /^Stopped · Cancelled/ });
-      await rail.getByRole("button", { name: /^Stopped · Cancelled/ }).click();
-      await expect(rail.locator(`[data-task="${task}"]`)).toContainText(
-        one.words,
-        { timeout: PAGE_READY },
-      );
+        drawer.getByText("Failed", { exact: true }).first(),
+      ).toBeVisible();
 
       expect((await flowMap(crew)).idle).toBe(true);
-      await page.goto(`${service.page}#/crew/map`);
-      await expect(page.getByTestId("map-summary")).toHaveText(
-        "1 worker · 0 working · 0 need you · Idle",
-        { timeout: PAGE_READY },
-      );
-      await expect(page.locator(".mp-idle")).toHaveCount(1);
     });
 
     /** #2704: the Inbox row and the sidebar's count are the field's, so the service's dismissal clears them with the rest. */

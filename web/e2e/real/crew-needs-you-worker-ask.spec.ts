@@ -23,8 +23,8 @@ import { libraryReady, startService, type Service } from "./service";
  * A worker runs only on macOS, so this spec skips everywhere else. Nothing is written to the store from here.
  *
  * The question is one item of the one needs-you field (`task_needs_person`, the worker's words), read from the live pending
- * question; the Inbox draws the existing "Asked you a question" row, the board, the Review line, the dashboard and the sidebar
- * read the same field, and it leaves with the question: answered in the worker's thread, or when the task is cancelled.
+ * question; the Inbox draws the existing "Asked you a question" row, Crew Activity, the Review queue read, the dashboard read
+ * and the sidebar read the same field, and it leaves with the question: answered in the worker's thread, or when the task is cancelled.
  *
  * The answer is given in the app, in the worker's own thread: the Inbox row carries Open thread only, as every question row does, and
  * the worker's thread draws the existing question card (options and free text) in place of its read-only "Runs on its own" bar
@@ -189,7 +189,6 @@ const askCard = (page: Page) =>
 const bar = (page: Page) =>
   page.getByRole("status").filter({ hasText: "Runs on its own" });
 const crewCount = (page: Page) => page.locator(".fv-nav-count");
-const rightNow = (page: Page) => page.getByRole("group", { name: "Right now" });
 const pending = (thread: string) =>
   service.api<QuestionRequest[]>(
     "GET",
@@ -249,29 +248,23 @@ test("a worker's question is one item every reader draws, and answering it clear
     "1 thing waits for you",
   );
 
-  // The board's Needs you column, the Review queue's line and the dashboard's row read the same field.
-  await page.goto(`${service.page}#/crew/board`);
-  const card = page
-    .getByRole("region", { name: /^Needs you, 1/ })
-    .locator(`[data-task="${started.task}"]`);
-  await expect(card).toBeVisible({ timeout: PAGE_READY });
-  await expect(card).toContainText(ASKED);
+  // Crew Activity lists the running task, its detail drawer opens, and the Review queue and dashboard reads carry the wait.
+  await page.goto(`${service.page}#/crew/activity`);
+  const activityRow = page
+    .getByRole("list", { name: "Crew activity" })
+    .getByRole("listitem")
+    .filter({ hasText: OUTCOME });
+  await expect(activityRow).toBeVisible({ timeout: PAGE_READY });
+  await page.goto(`${service.page}#/crew/activity?task=${started.task}`);
+  await expect(
+    page.getByRole("dialog", { name: OUTCOME }),
+  ).toBeVisible({ timeout: PAGE_READY });
   expect((await review()).waiting_elsewhere).toEqual([
     { kind: "task_needs_person", count: 1 },
   ]);
-  await page.goto(`${service.page}#/crew/review`);
-  await expect(page.getByTestId("waiting-elsewhere")).toHaveText(
-    /^1 more waits for you in the Inbox/,
-    { timeout: PAGE_READY },
-  );
   expect((await dashboard(page)).live.needs_you).toEqual([
     { kind: "task_needs_person", count: 1 },
   ]);
-  await page.goto(`${service.page}#/crew/review/dashboard?repo=${projectId}`);
-  await expect(rightNow(page).locator('[data-tile="Needs you"]')).toContainText(
-    "asked",
-    { timeout: PAGE_READY, ignoreCase: true },
-  );
 
   // Open thread from the Inbox row lands on the worker's thread, where the question card stands in place of the bar.
   await page.goto(`${service.page}#/crew/inbox`);
@@ -463,12 +456,11 @@ test("a worker's hostile question text is drawn as plain text, never as markup",
     .first();
   await expect(row).toContainText(HOSTILE_SENT, { timeout: PAGE_READY });
   await expect(row.locator("img")).toHaveCount(0);
-  await page.goto(`${service.page}#/crew/board`);
-  const card = page
-    .getByRole("region", { name: /^Needs you, 1/ })
-    .locator(`[data-task="${started.task}"]`);
-  await expect(card).toContainText(HOSTILE_SENT, { timeout: PAGE_READY });
-  await expect(card.locator("img")).toHaveCount(0);
+  await page.goto(`${service.page}#/crew/activity?task=${started.task}`);
+  const drawer = page.getByRole("dialog");
+  await expect(drawer).toBeVisible({ timeout: PAGE_READY });
+  await expect(drawer).toContainText("Write ask-d.txt", { timeout: PAGE_READY });
+  await expect(drawer.locator("img")).toHaveCount(0);
   // Close the worker's question so the next spec starts clean.
   await service.api("POST", `/api/crew/tasks/${started.task}/cancel`, {
     reason: "done",

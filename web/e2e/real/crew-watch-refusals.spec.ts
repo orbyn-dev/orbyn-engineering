@@ -12,7 +12,7 @@ import { startProject, type Service } from "./service";
  * KC6 (M26), the refused template start against the real service: a watch with `on_failing` `template` that turns
  * failing asks for a start, the start is refused, and the failing change row keeps the refusal's fixed code and
  * sentence (`reason_code`, `reason`) with action `needs_you`. Each sentence is asserted once, from the real read
- * `GET /api/crew/background/{id}/watch/changes`, and then as the watch page draws it.
+ * `GET /api/crew/background/{id}/watch/changes`, and surfaced in Crew Inbox and Crew Activity where applicable.
  *
  * Reachable on a real service, and how each is produced:
  * - `no_engine`: the default service has no engine installed, so the start says so.
@@ -108,15 +108,25 @@ async function expectRows(watched: Watched[]): Promise<void> {
   }
 }
 
-/** The page draws the same sentence from that row. */
+/** Crew Inbox draws enabled failing watches (`watch_failing`), and Crew Activity draws stopped disk-low template runs. */
 async function expectPages(page: Page, watched: Watched[]): Promise<void> {
-  for (const { service, crew, code, name } of watched) {
-    await page.goto(`${service.page}#/crew/background`);
-    const crews = page.getByRole("table", { name: "Background crews" });
-    await expect(crews).toBeVisible({ timeout: PAGE_READY });
-    await crews.getByRole("row").filter({ hasText: name }).getByRole("button", { name: `Open the ${crew.name} watch` }).click();
-    const panel = page.getByRole("region", { name: `${crew.name} watch` });
-    await expect(panel.getByRole("table", { name: "Watch changes" })).toContainText(SENTENCES[code], { timeout: PAGE_READY });
+  for (const { service, code, name } of watched) {
+    // Disabled watches (`not_allowed`) are intentionally excluded from `watch_raised` in `/api/crew/needs-you`.
+    if (code !== "not_allowed") {
+      const inboxUrl = `${service.page}#/crew/inbox`;
+      if (page.url() === inboxUrl) await page.reload();
+      else await page.goto(inboxUrl);
+      const inbox = page.getByRole("region", { name: "Needs you" });
+      await expect(inbox).toBeVisible({ timeout: PAGE_READY });
+      await expect(inbox).toContainText(`Watch failing: ${name}`, { timeout: PAGE_READY });
+    }
+    if (code === "disk_low") {
+      await page.goto(`${service.page}#/crew/activity`);
+      const activity = page.getByRole("list", { name: "Crew activity" });
+      await expect(activity).toBeVisible({ timeout: PAGE_READY });
+      const row = activity.getByRole("listitem").filter({ hasText: name });
+      await expect(row).toContainText("Failed");
+    }
   }
 }
 

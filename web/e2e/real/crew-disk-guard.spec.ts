@@ -9,7 +9,7 @@ import { startProject, type Service } from "./service";
  * KC4 (M24), the disk guard, against the real service: the person sets the floor in Settings › Crew, so the
  * floor is person-settable; a background crew's start under it is refused with the free space and the floor in
  * the reason, and the refusal keeps one stopped history row (`reason_code` disk_low, no stop reason, nothing
- * spent) that the Background page draws as "Not started · Disk" with the service's own sentence.
+ * spent) that Crew Activity (`#/crew/activity`) draws as `Failed` with the service's own sentence.
  *
  * The guard reads the volume that holds the lead's folder, so the fixture project must sit on a volume smaller than
  * the floor: the floor here is its maximum 500 GB, which no CI runner's disk exceeds, and the spec reads the volume's
@@ -100,12 +100,11 @@ test("a person's disk floor refuses a background start with the free space in th
   expect(detail.name).toBe("Nightly build");
   expect(detail.template).toBe("fix_failing_ci");
 
-  // The web draws that history row from the real read: the chip and the service's own sentence with the free space.
-  await page.goto(`${service.page}#/crew/background`);
-  const runs = page.getByRole("table", { name: "Recent runs" });
-  await expect(runs).toBeVisible({ timeout: PAGE_READY });
-  const row = runs.getByRole("row").filter({ hasText: "Nightly build" });
-  await expect(row).toContainText("Not started · Disk");
-  await expect(row).toContainText(SENTENCE);
-  await expect(row).toContainText("No worker ran. Nothing was removed to make room.");
+  // Crew Activity draws that stopped run from the real read: the name, Failed status, and the service's own sentence.
+  await page.goto(`${service.page}#/crew/activity`);
+  const activity = page.getByRole("list", { name: "Crew activity" });
+  await expect(activity).toBeVisible({ timeout: PAGE_READY });
+  const row = activity.getByRole("listitem").filter({ hasText: "Nightly build" });
+  await expect(row).toContainText("Failed");
+  await expect(row.getByRole("alert")).toContainText(SENTENCE);
 });
