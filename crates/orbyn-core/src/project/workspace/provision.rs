@@ -237,38 +237,37 @@ fn trace_phase(phase: &'static str, stage: &'static str) {
 /// checks, ignored `repo/` and dirty state all come from Git. A machine with no Git
 /// keeps a plain folder, and clones nothing either.
 async fn commit_snapshot(into: &Path, revision: &str) {
-    let steps: [&[&str]; 3] = [
-        &[
-            "-c",
-            CLONE_SYMLINKS,
-            "init",
-            "--quiet",
-            "--template=",
-            "--initial-branch=main",
-        ],
-        &["add", "--all"],
-        &[
-            "-c",
-            "user.name=Orbyn",
-            "-c",
-            "user.email=orbyn@localhost",
-            "-c",
-            "commit.gpgsign=false",
-            "commit",
-            "--quiet",
-            "--no-verify",
-            "-m",
-            revision,
-        ],
+    let init_step: &[&str] = &[
+        "-c",
+        CLONE_SYMLINKS,
+        "init",
+        "--quiet",
+        "--template=",
+        "--initial-branch=main",
     ];
-    for (phase, step) in [
-        "snapshot.git.init",
-        "snapshot.git.add",
-        "snapshot.git.commit",
-    ]
-    .into_iter()
-    .zip(steps)
-    {
+    let config_step: &[&str] = &["config", "--local", "core.symlinks", "true"];
+    let add_step: &[&str] = &["add", "--all"];
+    let commit_step: &[&str] = &[
+        "-c",
+        "user.name=Orbyn",
+        "-c",
+        "user.email=orbyn@localhost",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "--quiet",
+        "--no-verify",
+        "-m",
+        revision,
+    ];
+    let mut steps: Vec<(&'static str, &[&str])> = Vec::with_capacity(4);
+    steps.push(("snapshot.git.init", init_step));
+    if cfg!(unix) {
+        steps.push(("snapshot.git.config", config_step));
+    }
+    steps.push(("snapshot.git.add", add_step));
+    steps.push(("snapshot.git.commit", commit_step));
+    for (phase, step) in steps {
         trace_phase(phase, "begin");
         if let Err(error) = git(into, step).await {
             tracing::debug!(
@@ -364,7 +363,14 @@ impl Workspace {
     async fn settle_state(&self, mut state: WorkspaceState) -> Result<()> {
         if state.snapshot.is_some() && upstream_of(&state.root).await.is_some() {
             state.snapshot = None;
-            self.save(state)?;
+            self.save(state.clone())?;
+        }
+        if let Err(error) = self.repair_managed_skill_links(&state).await {
+            tracing::warn!(
+                root = %state.root.display(),
+                error = %error,
+                "could not repair missing skill symlinks during workspace startup"
+            );
         }
         Ok(())
     }
@@ -424,13 +430,36 @@ impl Workspace {
 
     /// Refuses to replace anything a person changed. `repo/` crosses over, so it is the
     /// one thing allowed; anything else ignored would be lost with the old folder.
-    async fn check_replaceable(&self, root: &Path) -> Result<()> {
+    async fn check_replaceable(&self, state: &WorkspaceState) -> Result<()> {
+        let root = &state.root;
         if !root.join(".git").exists() {
             return Ok(());
         }
+        let is_dirty = |bytes: &[u8]| {
+            String::from_utf8_lossy(bytes)
+                .lines()
+                .any(|line| line != "!! repo/")
+        };
         let status = git(root, &["status", "--porcelain", "--ignored"]).await?;
-        let status = String::from_utf8_lossy(&status);
-        if status.lines().any(|line| line != "!! repo/") {
+        if is_dirty(&status) {
+            if !state.adopted {
+                match self.repair_managed_skill_links(state).await {
+                    Ok(restored) if restored > 0 => {
+                        let rechecked = git(root, &["status", "--porcelain", "--ignored"]).await?;
+                        if !is_dirty(&rechecked) {
+                            return Ok(());
+                        }
+                    }
+                    Ok(_) => {}
+                    Err(error) => {
+                        tracing::warn!(
+                            root = %root.display(),
+                            error = %error,
+                            "could not repair missing skill symlinks before replacing snapshot"
+                        );
+                    }
+                }
+            }
             return Err(CoreError::LibraryDirty(
                 "The library has local edits, so it stays as it is.".into(),
             ));
@@ -456,19 +485,31 @@ impl Workspace {
         if url.starts_with('-') {
             return Err(CoreError::Invalid("That URL is not valid.".into()));
         }
-        self.check_replaceable(&state.root).await?;
+        self.check_replaceable(&state).await?;
         let data = canonicalize(&self.data_dir)?;
         let staging = Staging(data.join(format!("{STAGING}{}", new_id())));
         let target = staging.0.to_string_lossy().into_owned();
-        let args = [
-            "-c",
-            CLONE_SYMLINKS,
-            "clone",
-            "--quiet",
-            "--",
-            &url,
-            &target,
-        ];
+        let args = if cfg!(unix) {
+            [
+                "clone",
+                "-c",
+                CLONE_SYMLINKS,
+                "--quiet",
+                "--",
+                &url,
+                &target,
+            ]
+        } else {
+            [
+                "-c",
+                CLONE_SYMLINKS,
+                "clone",
+                "--quiet",
+                "--",
+                &url,
+                &target,
+            ]
+        };
         match tokio::time::timeout(CLONE_TIMEOUT, git(&data, &args)).await {
             Ok(cloned) => cloned?,
             Err(_) => return Err(CoreError::Git("The clone took too long.".into())),
@@ -478,7 +519,7 @@ impl Workspace {
             #[cfg(test)]
             self.replacement_ready.notify_one();
             let writer = self.library_access.write().await;
-            self.check_replaceable(&state.root).await?;
+            self.check_replaceable(&state).await?;
             let replaced = self.replace_library(&state, &staging.0);
             drop(writer);
             match replaced {
@@ -1241,5 +1282,65 @@ mod tests {
         assert!(link_stays_inside(into, link, Path::new("../../skills/one")));
         assert!(!link_stays_inside(into, link, Path::new("../../../etc")));
         assert!(!link_stays_inside(into, link, Path::new("/etc")));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn snapshot_and_upgraded_clone_persist_core_symlinks_true() {
+        let dir = TempDir::new();
+        let upstream = library(&dir.path().join("upstream"));
+        let url = upstream.to_string_lossy().into_owned();
+        let workspace = workspace(&dir, &url, Some(bundle(&dir)));
+        workspace.provision().await.unwrap();
+        let root = workspace.root().unwrap();
+        assert_eq!(
+            text(
+                &git(&root, &["config", "--local", "--get", "core.symlinks"])
+                    .await
+                    .unwrap()
+            ),
+            "true"
+        );
+        assert!(workspace.upgrade_snapshot(true).await.unwrap());
+        assert_eq!(
+            text(
+                &git(&root, &["config", "--local", "--get", "core.symlinks"])
+                    .await
+                    .unwrap()
+            ),
+            "true"
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn startup_provision_and_snapshot_upgrade_self_heal_missing_skill_links() {
+        let dir = TempDir::new();
+        let upstream = library(&dir.path().join("upstream"));
+        let url = upstream.to_string_lossy().into_owned();
+        let first = workspace(&dir, &url, Some(bundle(&dir)));
+        first.provision().await.unwrap();
+        let root = first.root().unwrap();
+        drop(first);
+
+        // Simulate missing tracked skill symlinks before daemon startup.
+        std::fs::remove_file(root.join(".claude/skills/one")).unwrap();
+        assert!(!root.join(".claude/skills/one").exists());
+
+        let second = workspace(&dir, &url, Some(bundle(&dir)));
+        second.provision().await.unwrap();
+        assert!(
+            std::fs::symlink_metadata(root.join(".claude/skills/one"))
+                .is_ok_and(|meta| meta.file_type().is_symlink()),
+            "startup provision must self-heal missing tracked skill symlinks"
+        );
+
+        // Delete again and verify upgrade_snapshot self-heals instead of failing LibraryDirty.
+        std::fs::remove_file(root.join(".claude/skills/one")).unwrap();
+        assert!(second.upgrade_snapshot(true).await.unwrap());
+        let library = second.compute_status(&[]).await.unwrap().library.unwrap();
+        assert!(!library.snapshot);
+        assert!(!library.dirty, "{:?}", library.dirty_files);
+        assert!(library.native_skills);
     }
 }

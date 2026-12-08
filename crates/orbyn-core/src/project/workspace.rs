@@ -38,6 +38,9 @@ const HOSTS: &[&str] = &[".agents", ".claude", ".cursor"];
 /// Skill link directories that must materialize for native discovery.
 const LINK_ROOTS: &[&str] = &[".claude/skills", ".agents/skills"];
 const CLONE_SYMLINKS: &str = "core.symlinks=true";
+/// Maximum path arguments per Git invocation when verifying or restoring skill links,
+/// staying well below Windows command-line length limits.
+const REPAIR_CHUNK_SIZE: usize = 64;
 /// How long a computed status answers repeat requests before it is read again in the
 /// background. Every Git call behind it is local, but a registered checkout with many
 /// worktrees costs seconds to read, so a request never waits for that read when an
@@ -90,6 +93,9 @@ pub struct Workspace {
     bundle: Option<PathBuf>,
     /// One replacement at a time, whoever started it.
     upgrading: tokio::sync::Mutex<()>,
+    /// Serializes self-healing of missing tracked skill symlinks and library moves
+    /// so concurrent reads and moves never race on `.git/index.lock` or `.git/config.lock`.
+    repairing: tokio::sync::Mutex<()>,
     /// A replacement waits for library readers and their child processes to finish.
     library_access: tokio::sync::RwLock<()>,
     #[cfg(test)]
@@ -312,6 +318,121 @@ async fn dirty_files(root: &Path) -> Result<Vec<String>> {
         .collect())
 }
 
+/// True when `path` is a tracked skill link under a dot-prefixed host directory
+/// such as `.agents/skills/architect`, `.claude/skills/how`, `.junie/skills/tdd`,
+/// or `.kiro/skills/plan`.
+fn is_skill_link_path(path: &str) -> bool {
+    let mut parts = path.split('/');
+    let Some(host) = parts.next() else {
+        return false;
+    };
+    if !host.starts_with('.') || host == "." || host == ".." || host == ".git" {
+        return false;
+    }
+    if parts.next() != Some("skills") {
+        return false;
+    }
+    let mut has_tail = false;
+    for part in parts {
+        if part.is_empty() || part == "." || part == ".." {
+            return false;
+        }
+        has_tail = true;
+    }
+    has_tail
+}
+
+/// Restores tracked `120000` skill symlinks that are missing from the working tree
+/// (`" D"` in `git status --porcelain -z`) in a managed library checkout.
+///
+/// Real user edits (modified files, untracked files, staged deletions, plain files
+/// replacing symlinks on Windows without Developer Mode, or deleted non-symlink files)
+/// are never touched.
+async fn repair_missing_skill_links(root: &Path) -> Result<usize> {
+    if !root.join(".git").exists() {
+        return Ok(0);
+    }
+    let status = git(root, &["status", "--porcelain", "-z"]).await?;
+    let mut candidates = Vec::new();
+    let mut entries = status.split(|&b| b == 0);
+    while let Some(entry) = entries.next() {
+        if entry.len() < 4 || entry[2] != b' ' {
+            continue;
+        }
+        let x = entry[0];
+        let y = entry[1];
+        if matches!(x, b'R' | b'C') || matches!(y, b'R' | b'C') {
+            // Porcelain v1 `-z` emits a second NUL-terminated original path for renames/copies.
+            let _ = entries.next();
+        }
+        if x == b' '
+            && y == b'D'
+            && let Ok(path) = std::str::from_utf8(&entry[3..])
+            && is_skill_link_path(path)
+        {
+            candidates.push(path.to_owned());
+        }
+    }
+    if candidates.is_empty() {
+        return Ok(0);
+    }
+
+    let candidate_set: std::collections::HashSet<&str> =
+        candidates.iter().map(String::as_str).collect();
+    let mut verified = Vec::new();
+    for chunk in candidates.chunks(REPAIR_CHUNK_SIZE) {
+        let mut args = Vec::with_capacity(6 + chunk.len());
+        args.extend(["--literal-pathspecs", "ls-tree", "-r", "-z", "HEAD", "--"]);
+        args.extend(chunk.iter().map(String::as_str));
+        let tree = git(root, &args).await?;
+        for entry in tree.split(|&b| b == 0) {
+            if entry.is_empty() {
+                continue;
+            }
+            let Some(tab) = entry.iter().position(|&b| b == b'\t') else {
+                continue;
+            };
+            let meta = &entry[..tab];
+            let path_bytes = &entry[tab + 1..];
+            if meta.starts_with(b"120000 ")
+                && let Ok(path) = std::str::from_utf8(path_bytes)
+                && candidate_set.contains(path)
+            {
+                verified.push(path.to_owned());
+            }
+        }
+    }
+    if verified.is_empty() {
+        return Ok(0);
+    }
+
+    if cfg!(unix)
+        && let Err(error) = git(root, &["config", "--local", "core.symlinks", "true"]).await
+    {
+        tracing::warn!(
+            root = %root.display(),
+            error = %error,
+            "could not persist core.symlinks=true before repairing skill links"
+        );
+    }
+    for chunk in verified.chunks(REPAIR_CHUNK_SIZE) {
+        let mut args = Vec::with_capacity(7 + chunk.len());
+        args.push("--literal-pathspecs");
+        if cfg!(unix) {
+            args.extend(["-c", CLONE_SYMLINKS]);
+        }
+        args.extend(["checkout", "HEAD", "--"]);
+        args.extend(chunk.iter().map(String::as_str));
+        git(root, &args).await?;
+    }
+    tracing::info!(
+        root = %root.display(),
+        restored = verified.len(),
+        "repaired missing tracked skill symlinks in managed library"
+    );
+    Ok(verified.len())
+}
+
 async fn branch_of(root: &Path) -> Option<String> {
     let name = git(root, &["symbolic-ref", "--short", "-q", "HEAD"])
         .await
@@ -365,6 +486,7 @@ impl Workspace {
             default_url,
             bundle,
             upgrading: tokio::sync::Mutex::new(()),
+            repairing: tokio::sync::Mutex::new(()),
             library_access: tokio::sync::RwLock::new(()),
             #[cfg(test)]
             replacement_ready: tokio::sync::Notify::new(),
@@ -377,6 +499,14 @@ impl Workspace {
             status_reads: crate::util::swr::Swr::new(STATUS_FRESH, STATUS_MAX_AGE, 8),
             library_changes: tokio::sync::watch::channel(0).0,
         })
+    }
+
+    async fn repair_managed_skill_links(&self, state: &WorkspaceState) -> Result<usize> {
+        if state.adopted {
+            return Ok(0);
+        }
+        let _guard = self.repairing.lock().await;
+        repair_missing_skill_links(&state.root).await
     }
 
     fn current(&self) -> Option<WorkspaceState> {
@@ -532,11 +662,12 @@ impl Workspace {
         }
         let staging = data.join(format!(".workspace-{}", new_id()));
         let staging_text = staging.to_string_lossy().into_owned();
-        let cloned = git(
-            &data,
-            &["-c", CLONE_SYMLINKS, "clone", "--", url, &staging_text],
-        )
-        .await;
+        let clone_args = if cfg!(unix) {
+            ["clone", "-c", CLONE_SYMLINKS, "--", url, &staging_text]
+        } else {
+            ["-c", CLONE_SYMLINKS, "clone", "--", url, &staging_text]
+        };
+        let cloned = git(&data, &clone_args).await;
         let checked = match cloned {
             Ok(_) => validate_library(&staging).await.map(|_| ()),
             Err(error) => Err(error),
@@ -571,7 +702,23 @@ impl Workspace {
         let _reader = self.library_access.read().await;
         let state = self.current().ok_or(CoreError::WorkspaceRequired)?;
         let in_git = state.root.join(".git").exists();
-        let dirty = in_git && !dirty_files(&state.root).await?.is_empty();
+        let mut dirty = in_git && !dirty_files(&state.root).await?.is_empty();
+        if dirty && !state.adopted {
+            match self.repair_managed_skill_links(&state).await {
+                Ok(restored) if restored > 0 => {
+                    self.invalidate_status();
+                    dirty = !dirty_files(&state.root).await?.is_empty();
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    tracing::warn!(
+                        root = %state.root.display(),
+                        error = %error,
+                        "could not repair missing skill symlinks while reading library identity"
+                    );
+                }
+            }
+        }
         Ok((revision_of(&state).await?, dirty))
     }
 
@@ -640,8 +787,26 @@ impl Workspace {
     }
 
     /// Takes the library for a move: refuses local edits and any active run.
-    async fn begin_move(&self, root: &Path) -> Result<MoveGuard<'_>> {
-        if !dirty_files(root).await?.is_empty() {
+    async fn begin_move(&self, state: &WorkspaceState) -> Result<MoveGuard<'_>> {
+        let _repairing = self.repairing.lock().await;
+        let root = &state.root;
+        let mut dirty = !dirty_files(root).await?.is_empty();
+        if dirty && !state.adopted {
+            match repair_missing_skill_links(root).await {
+                Ok(restored) if restored > 0 => {
+                    dirty = !dirty_files(root).await?.is_empty();
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    tracing::warn!(
+                        root = %root.display(),
+                        error = %error,
+                        "could not repair missing skill symlinks before moving library"
+                    );
+                }
+            }
+        }
+        if dirty {
             return Err(CoreError::LibraryDirty(
                 "The library has local edits. Commit or move them first.".into(),
             ));
@@ -651,7 +816,10 @@ impl Workspace {
             return Err(CoreError::RunsActive);
         }
         *moving = true;
-        Ok(MoveGuard { workspace: self })
+        Ok(MoveGuard {
+            workspace: self,
+            _repairing,
+        })
     }
 
     /// Fetches only: the merge is a separate, explicit step.
@@ -699,7 +867,7 @@ impl Workspace {
                 incoming: pending,
             });
         }
-        let _guard = self.begin_move(&root).await?;
+        let _guard = self.begin_move(&state).await?;
         let (ahead, _) = ahead_behind(&root).await?;
         if ahead > 0 {
             return Err(CoreError::NotFastForward(
@@ -711,7 +879,19 @@ impl Workspace {
             &root.to_string_lossy(),
             json!({ "from": revision, "incoming": pending.len() }),
         )?;
-        git(&root, &["merge", "--ff-only", "--quiet", "@{upstream}"]).await?;
+        let merge_args: &[&str] = if cfg!(unix) && !state.adopted {
+            &[
+                "-c",
+                CLONE_SYMLINKS,
+                "merge",
+                "--ff-only",
+                "--quiet",
+                "@{upstream}",
+            ]
+        } else {
+            &["merge", "--ff-only", "--quiet", "@{upstream}"]
+        };
+        git(&root, merge_args).await?;
         let updated = head(&root).await?;
         self.audit(
             "workspace.update.result",
@@ -743,7 +923,7 @@ impl Workspace {
             .rollback
             .clone()
             .ok_or_else(|| CoreError::Invalid("There is no update to roll back.".into()))?;
-        let _guard = self.begin_move(&root).await?;
+        let _guard = self.begin_move(&state).await?;
         let revision = head(&root).await?;
         if revision != rollback.to {
             return Err(CoreError::NotFastForward(
@@ -755,7 +935,19 @@ impl Workspace {
             &root.to_string_lossy(),
             json!({ "from": revision, "to": rollback.from }),
         )?;
-        git(&root, &["reset", "--keep", "--quiet", &rollback.from]).await?;
+        let reset_args: &[&str] = if cfg!(unix) && !state.adopted {
+            &[
+                "-c",
+                CLONE_SYMLINKS,
+                "reset",
+                "--keep",
+                "--quiet",
+                &rollback.from,
+            ]
+        } else {
+            &["reset", "--keep", "--quiet", &rollback.from]
+        };
+        git(&root, reset_args).await?;
         let mut state = state;
         state.rollback = None;
         self.save(state)?;
@@ -800,6 +992,15 @@ impl Workspace {
                 targets: Vec::new(),
             });
         };
+        if !state.adopted
+            && let Err(error) = self.repair_managed_skill_links(&state).await
+        {
+            tracing::warn!(
+                root = %state.root.display(),
+                error = %error,
+                "could not repair missing skill symlinks while computing workspace status"
+            );
+        }
         let root = &state.root;
         // Futures are built up front: a closure over the borrowed project would
         // not satisfy the handler's `Send` bound.
@@ -825,6 +1026,7 @@ impl Workspace {
 
 struct MoveGuard<'a> {
     workspace: &'a Workspace,
+    _repairing: tokio::sync::MutexGuard<'a, ()>,
 }
 
 impl Drop for MoveGuard<'_> {
@@ -1541,5 +1743,226 @@ mod tests {
         futures_util::future::join_all(reads).await;
         assert!(most.load(Ordering::SeqCst) <= STATUS_GIT_PROCESSES);
         assert!(most.load(Ordering::SeqCst) > 1, "reads still overlap");
+    }
+
+    #[test]
+    fn skill_link_path_matches_only_host_skill_entries() {
+        for valid in [
+            ".agents/skills/architect",
+            ".claude/skills/how",
+            ".junie/skills/tdd",
+            ".kiro/skills/plan",
+            ".cursor/skills/nested/link",
+        ] {
+            assert!(is_skill_link_path(valid), "expected valid: {valid}");
+        }
+        for invalid in [
+            "",
+            "AGENTS.md",
+            "skills/how",
+            ".agents/skills",
+            ".agents/skills/",
+            ".agents/other/how",
+            ".git/skills/how",
+            "./skills/how",
+            "../skills/how",
+            ".agents/skills/..",
+            ".agents/skills/../how",
+            ".agents/skills/.",
+            ".agents/skills//how",
+        ] {
+            assert!(!is_skill_link_path(invalid), "expected invalid: {invalid}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn fresh_clone_persists_core_symlinks_true() {
+        let dir = TempDir::new();
+        let (workspace, _) = cloned(&dir).await;
+        let root = workspace.root().unwrap();
+        let configured = text(
+            &git(&root, &["config", "--local", "--get", "core.symlinks"])
+                .await
+                .unwrap(),
+        );
+        assert_eq!(configured, "true");
+        assert!(native_skills_available(&root));
+    }
+
+    #[cfg(unix)]
+    fn library_with_four_hosts(root: &Path) -> PathBuf {
+        let root = library(root);
+        for host in [".junie", ".kiro"] {
+            let links = root.join(host).join("skills");
+            std::fs::create_dir_all(&links).unwrap();
+            std::os::unix::fs::symlink("../../skills/how", links.join("how")).unwrap();
+        }
+        run_git(&root, &["add", "."]);
+        run_git(&root, &["commit", "-q", "-m", "extra host skill links"]);
+        root
+    }
+
+    #[cfg(unix)]
+    async fn cloned_four_hosts(dir: &TempDir) -> (Arc<Workspace>, PathBuf) {
+        let upstream = library_with_four_hosts(&dir.path().join("upstream"));
+        let workspace = service(dir).await;
+        workspace
+            .setup(WorkspaceSetup {
+                url: Some(upstream.to_string_lossy().into_owned()),
+                adopt_path: None,
+            })
+            .await
+            .unwrap();
+        (workspace, upstream)
+    }
+
+    #[cfg(unix)]
+    fn remove_host_skill_links(root: &Path) {
+        for host in [".agents", ".claude", ".junie", ".kiro"] {
+            std::fs::remove_file(root.join(host).join("skills/how")).unwrap();
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn deleted_tracked_skill_symlinks_self_heal_across_status_identity_and_update() {
+        let dir = TempDir::new();
+        let (workspace, upstream) = cloned_four_hosts(&dir).await;
+        let root = workspace.root().unwrap();
+
+        // 1. status() self-heals deleted tracked skill symlinks.
+        remove_host_skill_links(&root);
+        assert!(!native_skills_available(&root));
+        workspace.invalidate_status();
+        let status = workspace.status(&[]).await.unwrap().library.unwrap();
+        assert!(status.native_skills);
+        assert!(!status.dirty, "{:?}", status.dirty_files);
+        assert!(status.problem.is_none(), "{:?}", status.problem);
+
+        // 2. identity() self-heals deleted tracked skill symlinks.
+        remove_host_skill_links(&root);
+        let (_, dirty) = workspace.identity().await.unwrap();
+        assert!(!dirty);
+        assert!(native_skills_available(&root));
+
+        // 3. update(true) self-heals deleted tracked skill symlinks and fast-forwards.
+        upstream_commit(&upstream, "incoming.txt");
+        remove_host_skill_links(&root);
+        let result = workspace.update(true).await.unwrap();
+        assert!(result.applied);
+        assert!(root.join("incoming.txt").is_file());
+        assert!(native_skills_available(&root));
+        assert!(dirty_files(&root).await.unwrap().is_empty());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn skill_link_repair_preserves_real_user_edits_and_refuses_update() {
+        let dir = TempDir::new();
+        let upstream = library_with_four_hosts(&dir.path().join("upstream"));
+        // Add a tracked regular file (mode 100644) under .agents/skills/ to verify
+        // only tracked 120000 symlinks are ever restored, and a tracked file sorting
+        // before `.agents/` so we can test staged renames (`R `) in porcelain `-z`.
+        std::fs::write(upstream.join(".agents/skills/README.md"), "keep deleted\n").unwrap();
+        std::fs::write(upstream.join(".a-rename-src"), "rename me\n").unwrap();
+        run_git(&upstream, &["add", "."]);
+        run_git(&upstream, &["commit", "-q", "-m", "regular files"]);
+
+        let workspace = service(&dir).await;
+        workspace
+            .setup(WorkspaceSetup {
+                url: Some(upstream.to_string_lossy().into_owned()),
+                adopt_path: None,
+            })
+            .await
+            .unwrap();
+        let root = workspace.root().unwrap();
+        upstream_commit(&upstream, "incoming.txt");
+
+        // Staged rename (`R `) emits a second NUL-terminated path before `.agents/...`;
+        // the parser must consume it without desyncing subsequent `" D"` entries.
+        run_git(&root, &["mv", ".a-rename-src", ".a-rename-dst"]);
+        // Unstaged deletions of tracked 120000 symlinks.
+        for host in [".agents", ".junie"] {
+            std::fs::remove_file(root.join(host).join("skills/how")).unwrap();
+        }
+        // Tracked skill symlink replaced by a plain file (` T` typechange, as on
+        // Windows without Developer Mode) must NOT be overwritten.
+        let typechange = root.join(".kiro/skills/how");
+        std::fs::remove_file(&typechange).unwrap();
+        std::fs::write(&typechange, "../../skills/how").unwrap();
+        // Staged deletion of a symlink (status "D ") must NOT be undone.
+        run_git(&root, &["rm", "-q", "--cached", ".claude/skills/how"]);
+        std::fs::remove_file(root.join(".claude/skills/how")).unwrap();
+        // Deleted tracked non-symlink (mode 100644) must NOT be restored.
+        std::fs::remove_file(root.join(".agents/skills/README.md")).unwrap();
+        // Modified tracked file and untracked file must stay intact.
+        std::fs::write(root.join("AGENTS.md"), "my real edit\n").unwrap();
+        std::fs::write(root.join("notes.txt"), "untracked note\n").unwrap();
+
+        assert!(matches!(
+            workspace.update(true).await,
+            Err(CoreError::LibraryDirty(_))
+        ));
+
+        // Unstaged 120000 symlinks after the staged rename were restored.
+        for host in [".agents", ".junie"] {
+            assert!(
+                std::fs::symlink_metadata(root.join(host).join("skills/how"))
+                    .is_ok_and(|meta| meta.file_type().is_symlink()),
+                "{host}/skills/how should be restored"
+            );
+        }
+        // Typechanged plain file (` T`) was preserved untouched.
+        assert!(
+            std::fs::symlink_metadata(&typechange).is_ok_and(|meta| meta.file_type().is_file()),
+            ".kiro/skills/how typechange must remain a plain file"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&typechange).unwrap(),
+            "../../skills/how"
+        );
+        // Staged rename, real user edits, and non-symlink / staged deletions were preserved.
+        assert_eq!(
+            std::fs::read_to_string(root.join(".a-rename-dst")).unwrap(),
+            "rename me\n"
+        );
+        assert!(!root.join(".a-rename-src").exists());
+        assert_eq!(
+            std::fs::read_to_string(root.join("AGENTS.md")).unwrap(),
+            "my real edit\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(root.join("notes.txt")).unwrap(),
+            "untracked note\n"
+        );
+        assert!(!root.join(".claude/skills/how").exists());
+        assert!(!root.join(".agents/skills/README.md").exists());
+        assert!(workspace.identity().await.unwrap().1);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn adopted_workspace_is_never_auto_repaired() {
+        let dir = TempDir::new();
+        let path = library(&dir.path().join("mine"));
+        let workspace = service(&dir).await;
+        workspace.setup(adopt(&path)).await.unwrap();
+
+        let link = path.join(".claude/skills/how");
+        std::fs::remove_file(&link).unwrap();
+        workspace.invalidate_status();
+
+        let status = workspace.status(&[]).await.unwrap().library.unwrap();
+        assert!(status.adopted);
+        assert!(status.dirty);
+        assert!(!status.native_skills);
+        assert!(
+            std::fs::symlink_metadata(&link).is_err(),
+            "adopted workspace must never be modified"
+        );
+        assert!(workspace.identity().await.unwrap().1);
+        assert!(std::fs::symlink_metadata(&link).is_err());
     }
 }
