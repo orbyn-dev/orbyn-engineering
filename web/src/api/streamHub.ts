@@ -21,7 +21,7 @@ export interface HubSink {
   /** The payloads that arrived in one network chunk, in order. */
   frames(payloads: unknown[]): void;
   status(status: HubStatus): void;
-  /** The service ended this follow for good (`not_found`, `forbidden`, `refused`), or the stream is not given (`unauthorized`, `forbidden`, `rate_limited`). */
+  /** The service ended this follow for good (`not_found`, `forbidden`, `refused`), or temporarily (`unavailable`), or the stream is not given (`unauthorized`, `forbidden`, `rate_limited`). */
   closed(reason: string): void;
   /** The replay point is gone (another log): forget what is held, the replay starts over from 0. */
   resync?(): void;
@@ -232,11 +232,20 @@ class Hub {
     }
     // 410 says the stream ended; a service from before that answered 404 for it as for a thread that is gone, and only the body told them apart.
     const streamGone = answer.status === 410 || (answer.status === 404 && /\bstream\b/i.test(answer.message));
-    if (answer.status === 0 || answer.status >= 500 || streamGone) {
+    if (answer.status === 0 || streamGone) {
       this.drop();
       return;
     }
-    const reason = answer.status === 404 ? "not_found" : answer.status === 403 ? "forbidden" : answer.status === 401 ? "unauthorized" : "refused";
+    const reason =
+      answer.status >= 500
+        ? "unavailable"
+        : answer.status === 404
+          ? "not_found"
+          : answer.status === 403
+            ? "forbidden"
+            : answer.status === 401
+              ? "unauthorized"
+              : "refused";
     this.topics.delete(topic.topic);
     topic.sinks.forEach((sink) => sink.closed(reason));
     if (this.topics.size === 0 && this.waiting.size === 0) this.close();

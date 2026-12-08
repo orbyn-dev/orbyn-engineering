@@ -357,4 +357,30 @@ describe("the window's single event stream", () => {
     await settle();
     expect(service.posts.map((post) => post.body["topic"])).toEqual(["thread:t1", "thread:t2", "thread:t3"]);
   });
+
+  it("closes only the 503 topic as unavailable while keeping the shared stream and sibling topics live", async () => {
+    const service = standIn({
+      subscribe: (body) =>
+        body["topic"] === "vcs-branch:p1"
+          ? new Response(JSON.stringify({ code: "watch_unavailable", message: "Watch unavailable." }), { status: 503 })
+          : new Response(null, { status: 204 }),
+    });
+    const unavailable = sink();
+    const sibling = sink();
+    const stopA = followTopic("vcs-branch:p1", unavailable.value, () => vi.fn());
+    const stopB = followTopic("thread:t1", sibling.value, () => vi.fn());
+    await settle();
+
+    expect(unavailable.closed).toEqual(["unavailable"]);
+    expect(unavailable.statuses).not.toContain("down");
+    expect(sibling.closed).toEqual([]);
+    expect(sibling.statuses).toContain("live");
+    expect(sibling.statuses).not.toContain("down");
+    expect(service.gets()).toBe(1);
+    expect(openHubStreams()).toBe(1);
+
+    stopA();
+    stopB();
+    expect(openHubStreams()).toBe(0);
+  });
 });

@@ -24,6 +24,10 @@ const OPEN_CHUNK: usize = 64;
 /// Directory-shaped changes rebuild the watched set at most this often. A change that
 /// arrives inside the gap runs once more when it ends, so the last one is never lost.
 const RECONCILE_GAP: Duration = Duration::from_secs(1);
+/// Windows (`ReadDirectoryChangesW`) and macOS (`FSEvents`) watch one recursive root handle
+/// without traversing symlinks outside the root and filter denied paths in `event_allowed`,
+/// whereas Linux (`inotify`) registers one non-recursive watch per directory up to `MAX_DIRECTORIES`.
+const RECURSIVE_ROOT_WATCH: bool = cfg!(any(windows, target_os = "macos"));
 
 pub(super) struct Watches {
     held: Mutex<HashMap<String, Weak<ExplorerWatch>>>,
@@ -177,8 +181,8 @@ struct Pending {
 /// More removed paths than this stand for "everything under the root".
 const MAX_REMOVED: usize = 1024;
 
-/// On Windows one recursive handle covers the tree and events name paths inside it,
-/// including ones the view never shows. They are dropped here, before they announce.
+/// On Windows and macOS one recursive handle covers the tree and events name paths inside
+/// it, including ones the view never shows. They are dropped here, before they announce.
 fn event_allowed(guard: &Guard, root: &Path, event: &Event) -> bool {
     event.paths.is_empty()
         || event.paths.iter().any(|path| {
@@ -341,7 +345,7 @@ fn scan(
         resources.stats.reconciles += 1;
     }
     let marks = std::mem::take(&mut resources.rewatch);
-    if cfg!(windows) {
+    if RECURSIVE_ROOT_WATCH {
         return scan_root(resources, guard, root, cancel, &marks);
     }
     // Free what is gone first: after a large rename the old names would otherwise
@@ -428,9 +432,9 @@ fn scan(
     release(resources, &stale)
 }
 
-/// Windows reads a folder through a handle that blocks renaming or deleting it, so one
-/// handle per folder would block moving any watched ancestor. One recursive handle on
-/// the root covers the tree instead; only the root itself stays locked while watched.
+/// Windows reads a folder through a handle that blocks renaming or deleting it, and macOS
+/// FSEvents restarts the stream for every watched path, so one recursive handle on the root
+/// covers the tree instead of one handle per folder.
 fn scan_root(
     resources: &mut Resources,
     guard: &Guard,
@@ -507,7 +511,7 @@ impl Core {
                         // Reading a folder must not wake its own watcher forever.
                         Ok(event) if matches!(event.kind, EventKind::Access(_)) => return,
                         Ok(event)
-                            if cfg!(windows)
+                            if RECURSIVE_ROOT_WATCH
                                 && !event_allowed(&event_guard, &callback_real, event) =>
                         {
                             return;
@@ -907,7 +911,7 @@ mod tests {
                     .unwrap()
                     .directories
                     .contains_key(&root.join("new folder"))
-                    || cfg!(windows)
+                    || RECURSIVE_ROOT_WATCH
                 {
                     break;
                 }
@@ -959,7 +963,7 @@ mod tests {
         assert_eq!(core.explorer.watches.slots.available_permits(), MAX_WATCHES);
     }
 
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "macos")))]
     #[tokio::test]
     async fn guarded_roots_and_links_are_never_watched_and_directory_count_is_bounded() {
         let dir = TempDir::new();
@@ -1009,7 +1013,7 @@ mod tests {
         assert!(reconcile(&mut resources, &denied, &root.join("data"), &cancel).is_err());
     }
 
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "macos")))]
     #[test]
     fn an_unchanged_tree_costs_no_native_call_and_a_change_costs_one_restart() {
         let dir = TempDir::new();
@@ -1064,7 +1068,7 @@ mod tests {
         assert_eq!(resources.directories.len(), 3);
     }
 
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "macos")))]
     #[test]
     fn a_folder_that_vanished_or_cannot_be_read_is_skipped_but_the_root_is_not() {
         let dir = TempDir::new();
@@ -1141,7 +1145,7 @@ mod tests {
         );
     }
 
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "macos")))]
     #[test]
     fn the_service_wide_directory_budget_caps_every_watch_and_returns_on_release() {
         let dir = TempDir::new();
@@ -1195,7 +1199,7 @@ mod tests {
         assert!(locked(&state.resources).is_none());
     }
 
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "macos")))]
     #[tokio::test]
     async fn a_burst_of_new_folders_rebuilds_at_most_twice_and_loses_no_folder() {
         let dir = TempDir::new();
@@ -1256,7 +1260,7 @@ mod tests {
         assert_eq!(reconciles(&watches[0]), before);
     }
 
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "macos")))]
     #[test]
     fn a_folder_the_backend_reported_removed_is_watched_again_even_with_the_same_identity() {
         let dir = TempDir::new();
@@ -1324,10 +1328,51 @@ mod tests {
             |path: &str| Event::new(EventKind::Modify(ModifyKind::Any)).add_path(root.join(path));
         assert!(event_allowed(&guard, &root, &at("src/a.rs")));
         assert!(event_allowed(&guard, &root, &at(".env")));
-        for denied in [".git/index", "data/token", "repo/x/y", "src/.git/HEAD"] {
+        for denied in [
+            ".git",
+            ".git/index",
+            "data",
+            "data/token",
+            "data/nested/secret",
+            "repo",
+            "repo/x/y",
+            "src/.git/HEAD",
+        ] {
             assert!(!event_allowed(&guard, &root, &at(denied)), "{denied}");
         }
         assert!(event_allowed(&guard, &root, &Event::new(EventKind::Any)));
+    }
+
+    #[cfg(any(windows, target_os = "macos"))]
+    #[tokio::test]
+    async fn watching_many_nested_worktrees_uses_one_directory_permit_per_root() {
+        let dir = TempDir::new();
+        let core = Arc::new(core(&dir).await);
+        let mut pairs = Vec::with_capacity(10);
+        for index in 0..10 {
+            let (project, root) = project(&core, &dir, &format!("app-{index}")).await;
+            for sub in ["src/a/b", "tests/unit/c", "docs/api/d"] {
+                std::fs::create_dir_all(root.join(sub)).unwrap();
+            }
+            let id = main_id(&core, &project).await;
+            pairs.push((project.id, id));
+        }
+        let watches = core.explorer_watch(&pairs).await.unwrap();
+        assert_eq!(watches.len(), 10);
+        assert_eq!(
+            MAX_TOTAL_DIRECTORIES - core.explorer.watches.directories.available_permits(),
+            10
+        );
+        assert_eq!(
+            core.explorer.watches.slots.available_permits(),
+            MAX_WATCHES - 10
+        );
+        drop(watches);
+        assert_eq!(
+            core.explorer.watches.directories.available_permits(),
+            MAX_TOTAL_DIRECTORIES
+        );
+        assert_eq!(core.explorer.watches.slots.available_permits(), MAX_WATCHES);
     }
 
     #[tokio::test]

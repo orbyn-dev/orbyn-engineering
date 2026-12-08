@@ -78,3 +78,170 @@ describe("followThread", () => {
     await vi.waitFor(() => expect(statuses.at(-1)).toBe("failed"));
   });
 });
+
+describe("followThread on the shared stream", () => {
+  beforeEach(() => resetStreamHub());
+  afterEach(() => {
+    resetStreamHub();
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  it("retries only the unavailable topic with backoff and resets attempt when live", async () => {
+    vi.useFakeTimers();
+    const encoder = new TextEncoder();
+    let subscribeCalls = 0;
+    let push: (frame: unknown) => void = () => undefined;
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string, init?: RequestInit) => {
+        if (input === "/api/stream") {
+          const body = new ReadableStream<Uint8Array>({
+            start(controller) {
+              push = (frame) => controller.enqueue(encoder.encode(`data: ${JSON.stringify(frame)}\n\n`));
+              init?.signal?.addEventListener("abort", () => controller.error(new DOMException("Aborted", "AbortError")));
+              push({ stream_id: "st1" });
+            },
+          });
+          return new Response(body, { status: 200 });
+        }
+        if (input === "/api/stream/st1/subscribe") {
+          subscribeCalls += 1;
+          if (subscribeCalls <= 2 || subscribeCalls === 4) {
+            return new Response(JSON.stringify({ code: "watch_unavailable", message: "Watch unavailable" }), { status: 503 });
+          }
+          return new Response(null, { status: 204 });
+        }
+        if (input === "/api/stream/st1/unsubscribe") {
+          return new Response(null, { status: 204 });
+        }
+        throw new Error(`unexpected ${input}`);
+      }),
+    );
+
+    const statuses: StreamStatus[] = [];
+    const failures: number[] = [];
+    const stop = followThread("t1", {
+      onEvents: () => undefined,
+      onStatus: (status, failure) => {
+        statuses.push(status);
+        if (failure) failures.push(failure.status);
+      },
+      lastSeq: () => 0,
+    });
+
+    // 1st subscribe -> 503 -> reconnecting, schedules 500ms retry
+    await vi.advanceTimersByTimeAsync(0);
+    expect(subscribeCalls).toBe(1);
+    expect(statuses).toEqual(["connecting", "reconnecting"]);
+    expect(failures).toEqual([]);
+
+    // Before 500ms elapses, no retry yet; at 500ms -> 2nd subscribe (503) -> schedules 1000ms retry
+    await vi.advanceTimersByTimeAsync(499);
+    expect(subscribeCalls).toBe(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(subscribeCalls).toBe(2);
+
+    // Before 1000ms elapses, no retry; at 1000ms -> 3rd subscribe (204) -> live & attempt resets to 0
+    await vi.advanceTimersByTimeAsync(999);
+    expect(subscribeCalls).toBe(2);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(subscribeCalls).toBe(3);
+    expect(statuses).toEqual(["connecting", "reconnecting", "reconnecting", "live"]);
+
+    // Subsequent control:closed unavailable uses reset backoff (500ms, not 2000ms)
+    push({ topic: "thread:t1", control: "closed", reason: "unavailable" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(statuses).toEqual(["connecting", "reconnecting", "reconnecting", "live", "reconnecting"]);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(subscribeCalls).toBe(4);
+
+    // Stopping cancels any pending retry timer
+    stop();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(subscribeCalls).toBe(4);
+    expect(failures).toEqual([]);
+  });
+
+  it("maps permanent topic refusals (unauthorized, forbidden, not_found, rate_limited, refused) to failed without retrying", async () => {
+    const cases: Array<[number, number]> = [
+      [401, 401],
+      [403, 403],
+      [404, 404],
+      [429, 404],
+    ];
+    for (const [httpStatus, expectedStatus] of cases) {
+      resetStreamHub();
+      let subscribes = 0;
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (input: string, init?: RequestInit) => {
+          if (input === "/api/stream") {
+            const body = new ReadableStream<Uint8Array>({
+              start(controller) {
+                controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify({ stream_id: "st1" })}\n\n`));
+                init?.signal?.addEventListener("abort", () => controller.error(new DOMException("Aborted", "AbortError")));
+              },
+            });
+            return new Response(body, { status: 200 });
+          }
+          if (input === "/api/stream/st1/subscribe") {
+            subscribes += 1;
+            return new Response(JSON.stringify({ message: "refused" }), { status: httpStatus });
+          }
+          return new Response(null, { status: 204 });
+        }),
+      );
+
+      const results: Array<[StreamStatus, number | undefined]> = [];
+      const stop = followThread("t1", {
+        onEvents: () => undefined,
+        onStatus: (status, failure) => results.push([status, failure?.status]),
+        lastSeq: () => 0,
+      });
+      await vi.waitFor(() => expect(results.at(-1)?.[0]).toBe("failed"));
+      expect(results.at(-1)?.[1]).toBe(expectedStatus);
+      expect(subscribes).toBe(1);
+      stop();
+    }
+
+    // Stream control:closed rate_limited maps to 429 failed without retrying
+    resetStreamHub();
+    let pushRateLimited: (frame: unknown) => void = () => undefined;
+    let subscribes = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string, init?: RequestInit) => {
+        if (input === "/api/stream") {
+          const body = new ReadableStream<Uint8Array>({
+            start(controller) {
+              pushRateLimited = (frame) => controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(frame)}\n\n`));
+              init?.signal?.addEventListener("abort", () => controller.error(new DOMException("Aborted", "AbortError")));
+              pushRateLimited({ stream_id: "st1" });
+            },
+          });
+          return new Response(body, { status: 200 });
+        }
+        if (input === "/api/stream/st1/subscribe") {
+          subscribes += 1;
+          return new Response(null, { status: 204 });
+        }
+        return new Response(null, { status: 204 });
+      }),
+    );
+
+    const rateLimitedResults: Array<[StreamStatus, number | undefined]> = [];
+    const stop = followThread("t1", {
+      onEvents: () => undefined,
+      onStatus: (status, failure) => rateLimitedResults.push([status, failure?.status]),
+      lastSeq: () => 0,
+    });
+    await vi.waitFor(() => expect(rateLimitedResults.at(-1)?.[0]).toBe("live"));
+    pushRateLimited({ topic: "thread:t1", control: "closed", reason: "rate_limited" });
+    await vi.waitFor(() => expect(rateLimitedResults.at(-1)?.[0]).toBe("failed"));
+    expect(rateLimitedResults.at(-1)?.[1]).toBe(429);
+    expect(subscribes).toBe(1);
+    stop();
+  });
+});

@@ -63,6 +63,7 @@ import { BotSessionDrawer } from "./crew/BotSessionDrawer";
 import { ThreadBotStrip } from "./crew/ThreadBotStrip";
 import { ThreadDelegationCard } from "./crew/ThreadDelegationCard";
 import { useThreadCrewChannel } from "./crew/useThreadCrewChannel";
+import { useVisit } from "./useVisit";
 
 export function TopBar({
   thread,
@@ -298,31 +299,7 @@ function DraftHero({
   );
 }
 
-const VISIT_MARK_MS = 500;
-
-/** What you had read when you came here, kept while you stay. The service hears both ends. */
-function useVisit(id: string, visitedAt: string | null, updatedAt: string | undefined) {
-  const [seen, setSeen] = useState<string | null | undefined>(() => (updatedAt !== undefined ? visitedAt : undefined));
-  if (updatedAt !== undefined && seen === undefined) setSeen(visitedAt);
-  const shown = useRef(false);
-  shown.current = updatedAt !== undefined;
-  useEffect(() => {
-    const mark = () => {
-      api.patchThread(id, { visited: true }).then(useWorkspace.getState().putThread, () => undefined);
-    };
-    // What arrives while you are here counts as read, even if the window just closes.
-    const timer = shown.current ? setTimeout(mark, VISIT_MARK_MS) : undefined;
-    return () => clearTimeout(timer);
-  }, [id, updatedAt]);
-  useEffect(
-    () => () => {
-      if (!shown.current) return;
-      api.patchThread(id, { visited: true }).then(useWorkspace.getState().putThread, () => undefined);
-    },
-    [id],
-  );
-  return seen ?? null;
-}
+export const RECONNECT_BANNER_GRACE_MS = 1500;
 
 export function ThreadView({ id }: { id: string }) {
   const thread = useWorkspace((state) => state.threads[id]);
@@ -358,8 +335,13 @@ export function ThreadView({ id }: { id: string }) {
   // The thread's own stream is the app's live signal for the service: it only fails to connect when
   // the service, or the network under it, does not answer.
   useEffect(() => {
-    if (stream === "live") markReachable();
-    else if (stream === "reconnecting") markUnreachable();
+    if (stream === "live") {
+      markReachable();
+      return;
+    }
+    if (stream !== "reconnecting") return;
+    const timer = setTimeout(markUnreachable, RECONNECT_BANNER_GRACE_MS);
+    return () => clearTimeout(timer);
   }, [stream]);
   const connection = useConnectionKind();
   const crewChannel = useThreadCrewChannel(id);

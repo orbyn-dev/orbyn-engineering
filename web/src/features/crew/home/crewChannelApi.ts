@@ -109,7 +109,7 @@ export interface ThreadChannelStreamHandlers {
   onError?: (error: unknown) => void;
 }
 
-const STREAM_RETRY_MS = 3000;
+const STREAM_RETRY_BACKOFF_MS = [3000, 6000, 12000, 24000, 60000];
 
 /**
  * Unified SSE frame parser that tracks `event:` and `data:` together per frame,
@@ -159,15 +159,18 @@ export function subscribeThreadChannel(
 ): () => void {
   const controller = new AbortController();
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
+  let attempt = 0;
 
-  const dispatch = (raw: string, kind: ThreadChannelEventKind) => {
+  const dispatch = (raw: string, kind: ThreadChannelEventKind): boolean => {
     try {
       const parsed = JSON.parse(raw) as ThreadChannelEvent;
       if (kind === "snapshot") handlers.onSnapshot?.(parsed);
       else handlers.onUpdate?.(parsed);
       handlers.onEvent?.(parsed, kind);
+      return true;
     } catch {
       // Ignore malformed SSE frames.
+      return false;
     }
   };
 
@@ -182,7 +185,7 @@ export function subscribeThreadChannel(
         },
       );
       if (!response.ok || !response.body) {
-        if (response.status === 404) return;
+        if (response.status === 401 || response.status === 403 || response.status === 404) return;
         throw new Error(`Channel stream unavailable (${response.status})`);
       }
       const parser = new ThreadChannelSseParser();
@@ -191,7 +194,7 @@ export function subscribeThreadChannel(
         const { value, done } = await reader.read();
         if (done) break;
         for (const frame of parser.push(value)) {
-          dispatch(frame.data, frame.kind);
+          if (dispatch(frame.data, frame.kind)) attempt = 0;
         }
       }
     } catch (error) {
@@ -199,7 +202,9 @@ export function subscribeThreadChannel(
       handlers.onError?.(error);
     }
     if (!controller.signal.aborted) {
-      retryTimer = setTimeout(() => void connect(), STREAM_RETRY_MS);
+      const delay = STREAM_RETRY_BACKOFF_MS[Math.min(attempt, STREAM_RETRY_BACKOFF_MS.length - 1)] ?? 60_000;
+      attempt += 1;
+      retryTimer = setTimeout(() => void connect(), delay);
     }
   };
 

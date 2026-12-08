@@ -43,7 +43,7 @@ export function followVcsBranch(pairs: readonly WorktreePair[], onBranch: (branc
         closed: (reason) => {
           stopHub = undefined;
           failures += 1;
-          if (reason !== "gone" || stopped) return;
+          if ((reason !== "gone" && reason !== "unavailable") || stopped) return;
           retry = setTimeout(connect, Math.min(RETRY_BASE_MS * 2 ** (failures - 1), RETRY_MAX_MS));
         },
       },
