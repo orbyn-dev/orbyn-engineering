@@ -42,7 +42,7 @@ export const defaults: Prefs = {
   sendShortcut: "enter",
   followUpBehavior: "queue",
   diffLayout: "stacked",
-  previewSearchEngine: "duckduckgo",
+  previewSearchEngine: "google",
   previewSearchAddress: "",
   proactivePanels: false,
   recentUrls: [],

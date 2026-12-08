@@ -15,16 +15,31 @@ export const q = encodeURIComponent;
 export const VIEWPORT = { width: 1280, height: 800 };
 
 const ENGINES: Record<string, string> = {
-  duckduckgo: "https://duckduckgo.com/?q=",
   google: "https://www.google.com/search?q=",
+  duckduckgo: "https://duckduckgo.com/?q=",
   bing: "https://www.bing.com/search?q=",
   brave: "https://search.brave.com/search?q=",
   kagi: "https://kagi.com/search?q=",
   startpage: "https://www.startpage.com/sp/search?query=",
 };
 
+const ENGINE_LABELS: Record<string, string> = {
+  google: "Google",
+  duckduckgo: "DuckDuckGo",
+  bing: "Bing",
+  brave: "Brave",
+  kagi: "Kagi",
+  startpage: "Startpage",
+};
+
+/** Address bar hint for the chosen search engine. */
+export function addressPlaceholder(engine: string): string {
+  const label = ENGINE_LABELS[engine];
+  return label ? `Search ${label} or enter URL` : "Search or enter URL";
+}
+
 /**
- * A URL, a local address, or words for the chosen search engine. `custom` uses `customAddress` when it is usable, and DuckDuckGo
+ * A URL, a local address, or words for the chosen search engine. `custom` uses `customAddress` when it is usable, and Google
  * otherwise, as for an engine the app does not know.
  */
 export function resolveAddress(input: string, engine: string, customAddress?: string): string {
@@ -36,7 +51,7 @@ export function resolveAddress(input: string, engine: string, customAddress?: st
     const custom = customSearchUrl(customAddress ?? "", text);
     if (custom) return custom;
   }
-  return `${ENGINES[engine] ?? ENGINES.duckduckgo}${q(text)}`;
+  return `${ENGINES[engine] ?? ENGINES.google}${q(text)}`;
 }
 
 export const RESIZE_DELAY_MS = 300;

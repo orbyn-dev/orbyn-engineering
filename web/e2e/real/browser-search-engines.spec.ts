@@ -3,7 +3,7 @@ import { openPanelTab, startProject, type Service } from "./service";
 
 /**
  * H2: the Browser panel's address bar and its search engines in a real browser against the real service: each of the six
- * engines (and a custom address) turns typed words into its own search address, a bad custom address falls back to DuckDuckGo,
+ * engines (and a custom address) turns typed words into its own search address, a bad custom address falls back to Google,
  * a typed address stays an address, and the choice is kept across a reload. The words are typed into the real bar; what is read
  * is the address the bar then shows. Not reached: the packaged app's own window, and a search page loading (the service is offline).
  */
@@ -16,7 +16,7 @@ test.afterAll(() => service.stop());
 
 const WORDS = "orbyn search test";
 const engine = (page: Page, value: string) => page.getByLabel("Search engine", { exact: true }).selectOption(value);
-const bar = (page: Page) => page.getByPlaceholder("Search or enter URL");
+const bar = (page: Page) => page.getByRole("combobox", { name: "Search or enter URL" });
 
 test("each search engine and a custom address turn typed words into its search address", async ({ page }) => {
   test.setTimeout(150_000);
@@ -68,11 +68,11 @@ test("each search engine and a custom address turn typed words into its search a
   await expect(page.getByLabel("Search engine", { exact: true })).toHaveValue("custom");
   await expect(page.getByLabel("Search address", { exact: true })).toHaveValue("https://search.example.test/find?term=%s");
 
-  // An address without %s is refused with its sentence and the bar falls back to DuckDuckGo.
+  // An address without %s is refused with its sentence and the bar falls back to Google.
   await choose("custom", "https://nowhere.example.test/");
   await expect(page.getByRole("alert").filter({ hasText: /%s/ })).toBeVisible();
-  // The last valid address stays in use while the draft is bad; with none saved (a fresh reload of an emptied one) it is DuckDuckGo.
+  // The last valid address stays in use while the draft is bad; with none saved (a fresh reload of an emptied one) it is Google.
   await page.getByLabel("Search address", { exact: true }).fill("");
   await page.evaluate(() => { const key = "orbyn.prefs.v1"; const raw = window.localStorage.getItem(key); if (raw) { const value = JSON.parse(raw); value.previewSearchAddress = ""; window.localStorage.setItem(key, JSON.stringify(value)); } });
-  expect(await search(WORDS)).toMatch(/^https:\/\/duckduckgo\.com\/\?q=orbyn/);
+  expect(await search(WORDS)).toMatch(/^https:\/\/www\.google\.com\/search\?q=orbyn/);
 });

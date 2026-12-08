@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { resolveAddress } from "./browserModel";
+import { addressPlaceholder, resolveAddress } from "./browserModel";
 import { customSearchUrl, checkSearchAddress, SEARCH_PREVIEW_WORDS } from "./searchAddress";
 
 describe("checkSearchAddress", () => {
@@ -47,12 +47,23 @@ describe("resolveAddress with a custom engine", () => {
     expect(resolveAddress("localhost:5173", "custom", address)).toBe("http://localhost:5173");
     expect(resolveAddress("https://a.test/", "custom", address)).toBe("https://a.test/");
   });
-  it("falls back to DuckDuckGo when the saved address is empty or invalid", () => {
-    expect(resolveAddress("hello", "custom", "")).toBe("https://duckduckgo.com/?q=hello");
-    expect(resolveAddress("hello", "custom", "find.example/?q=%s")).toBe("https://duckduckgo.com/?q=hello");
-    expect(resolveAddress("hello", "custom", undefined)).toBe("https://duckduckgo.com/?q=hello");
+  it("falls back to Google when the saved address is empty or invalid", () => {
+    expect(resolveAddress("hello", "custom", "")).toBe("https://www.google.com/search?q=hello");
+    expect(resolveAddress("hello", "custom", "find.example/?q=%s")).toBe("https://www.google.com/search?q=hello");
+    expect(resolveAddress("hello", "custom", undefined)).toBe("https://www.google.com/search?q=hello");
+    expect(resolveAddress("hello", "unknown")).toBe("https://www.google.com/search?q=hello");
   });
   it("leaves the built-in engines unchanged", () => {
     expect(resolveAddress("hello world", "google", address)).toBe("https://www.google.com/search?q=hello%20world");
+    expect(resolveAddress("hello world", "duckduckgo", address)).toBe("https://duckduckgo.com/?q=hello%20world");
+  });
+});
+
+describe("addressPlaceholder", () => {
+  it("names the built-in search engine and uses a neutral prompt otherwise", () => {
+    expect(addressPlaceholder("google")).toBe("Search Google or enter URL");
+    expect(addressPlaceholder("duckduckgo")).toBe("Search DuckDuckGo or enter URL");
+    expect(addressPlaceholder("custom")).toBe("Search or enter URL");
+    expect(addressPlaceholder("unknown")).toBe("Search or enter URL");
   });
 });

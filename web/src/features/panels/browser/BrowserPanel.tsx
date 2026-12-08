@@ -19,7 +19,7 @@ import { PageBridge } from "./PageBridge";
 import { useBrowserPanels } from "./browserPanels";
 import { inDesktopApp } from "../api";
 import { LoadFailed, LoadingBar } from "./LoadState";
-import { DEVICES, TAB_POLL_MS, VIEWPORT, addRecent, isLocalUrl, resolveAddress, stepZoom } from "./browserModel";
+import { DEVICES, TAB_POLL_MS, VIEWPORT, addRecent, addressPlaceholder, isLocalUrl, resolveAddress, stepZoom } from "./browserModel";
 import { PageView } from "./PageView";
 import { ClearPreviewDialog, clearedName, type ClearKind } from "./ClearPreviewDialog";
 import { StartView } from "./StartView";
@@ -410,7 +410,7 @@ export function BrowserView({ threadId, onlyTabId, excludedTabId, onMove, detach
           data-preview-address
           list={`browser-history-${onlyTabId ?? "main"}`}
           aria-label="Search or enter URL"
-          placeholder="Search or enter URL"
+          placeholder={addressPlaceholder(searchEngine)}
           disabled={Boolean(onlyTabId) && !active}
           defaultValue={shown || address}
           onKeyDown={(event) => {
