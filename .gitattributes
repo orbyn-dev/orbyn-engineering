@@ -5,6 +5,12 @@ crates/orbyn-core/src/agents/engines/tested-versions.* -text
 crates/**/fixtures/** text eol=lf
 web/src/generated/** text eol=lf
 
+# ts-rs also exports the `serde_json` shim into the contracts crate's default
+# `bindings/` directory. The exporter writes LF, so an autocrlf checkout that
+# turned the file into CRLF left a fresh export showing up as a whole-file
+# change in `git status` while `git diff` reported nothing.
+crates/orbyn-contracts/bindings/** text eol=lf
+
 # Every tracked shell script is POSIX, and a shebang with a trailing CR is
 # `bad interpreter: /bin/sh^M`. The agent-device shim is compiled in with
 # `include_str!`, so a converted checkout embeds a script no shell can run, and
