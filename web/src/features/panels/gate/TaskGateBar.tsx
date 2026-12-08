@@ -2,7 +2,9 @@ import { Check, Loader2, RotateCw, X } from "lucide-react";
 import { useState } from "react";
 import { navigate } from "../../../product/state/route";
 import { useUi } from "../../../product/state/ui";
+import { useWorkspace } from "../../../product/state/workspace";
 import { Button } from "../../../ui/controls";
+import { BotFace, useCrewFlag, useCrewProfiles } from "../../crew";
 import { gateApi, useThreadGate } from "./gateClient";
 import "./gate.css";
 
@@ -13,12 +15,17 @@ import "./gate.css";
  */
 export function TaskGateBar({ threadId }: { threadId: string }) {
   const { gate, busyAction, actionError, runAction } = useThreadGate(threadId);
+  const crewPreview = useCrewFlag();
+  const animated = useCrewProfiles((state) => state.global.botAnimations !== "off");
+  const projectId = useWorkspace((state) => state.threads[threadId]?.project_id ?? null);
   const [logOpen, setLogOpen] = useState(false);
   const client = gateApi();
 
   if (!gate) return null;
 
   const openPanel = () => useUi.getState().reopenPanelTab("gate");
+  const openReviewerSetup = () =>
+    navigate({ name: "crew", tab: "setup", ...(projectId ? { repo: projectId } : {}) });
 
   if (gate.kind === "running") {
     const activeStep = gate.steps.find((step) => step.status === "running");
@@ -26,6 +33,7 @@ export function TaskGateBar({ threadId }: { threadId: string }) {
       <section className="gate-bar" data-state="running" aria-label="Task gate">
         <div className="gate-bar-row" role="status">
           <span className="gate-bar-main">
+            <BotFace role="reviewer" state="working" size={16} animated={animated} />
             <Loader2 size={14} className="spin" aria-hidden />
             {gate.title}
           </span>
@@ -55,6 +63,7 @@ export function TaskGateBar({ threadId }: { threadId: string }) {
       <section className="gate-bar" data-state="passed" aria-label="Task gate">
         <div className="gate-bar-row" role="status">
           <span className="gate-bar-main">
+            <BotFace role="reviewer" state="idle" size={16} animated={animated} />
             <Check size={14} aria-hidden />
             {gate.title}
           </span>
@@ -85,6 +94,7 @@ export function TaskGateBar({ threadId }: { threadId: string }) {
     return (
       <section className="gate-bar" data-state="selected" aria-label="Task gate">
         <div className="gate-bar-row" role="status">
+          <BotFace role="reviewer" state="idle" size={16} animated={animated} />
           <span className="pill">{gate.statusLabel}</span>
           <span className="gate-bar-detail">{gate.countLabel}</span>
           {selected ? <span className="gate-bar-main">{selected.title}</span> : null}
@@ -119,16 +129,22 @@ export function TaskGateBar({ threadId }: { threadId: string }) {
     <section className="gate-bar" data-state="error" aria-label="Task gate">
       <div className="gate-bar-row" role="alert">
         <span className="gate-bar-main">
+          <BotFace role="reviewer" state="failed" size={16} animated={animated} />
           <X size={14} aria-hidden />
           {gate.title}
         </span>
         {gate.exitCode !== null && gate.exitCode !== undefined ? (
           <span className="gate-exit">exit code {gate.exitCode}</span>
         ) : null}
-        <span className="gate-bar-detail">{gate.message}</span>
+        <span className="gate-bar-detail">{gate.message?.trim() || "Reviewer model failed to run this check."}</span>
         <div className="gate-bar-actions">
+          {crewPreview ? (
+            <Button small tone="primary" disabled={busyAction !== null} onClick={openReviewerSetup}>
+              Fix Reviewer model
+            </Button>
+          ) : null}
           {gate.canOpenProviders !== false ? (
-            <Button small tone="primary" disabled={busyAction !== null} onClick={() => navigate({ name: "settings", section: "providers" })}>
+            <Button small tone={crewPreview ? "quiet" : "primary"} disabled={busyAction !== null} onClick={() => navigate({ name: "settings", section: "providers" })}>
               Open Providers
             </Button>
           ) : null}

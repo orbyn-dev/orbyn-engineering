@@ -1,0 +1,282 @@
+import { act, render, renderHook, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ApiFailure } from "../../../api/client";
+import type { Thread } from "../../../api/types";
+import type { DelegatedBotSummary } from "../../../generated/DelegatedBotSummary";
+import { useConnection } from "../../../product/state/connection";
+import * as crewFeature from "../../crew";
+import { MentionMenu } from "../composer/MentionMenu";
+import { crewBotSuggestions } from "../composer/suggestions";
+import { BotSessionDrawer } from "./BotSessionDrawer";
+import { SetupTeamBanner } from "./SetupTeamBanner";
+import { ThreadBotStrip } from "./ThreadBotStrip";
+import { ThreadDelegationCard } from "./ThreadDelegationCard";
+import { ThreadModeToggle } from "./ThreadModeToggle";
+import { useComposerCrew } from "./useComposerCrew";
+import { useThreadCrewChannel } from "./useThreadCrewChannel";
+
+const SAMPLE_BOTS: DelegatedBotSummary[] = [
+  {
+    thread_id: "t-1",
+    bot_id: "chief",
+    bot_name: "Chief of Staff",
+    role: "architect",
+    face_shape: "diamond",
+    face_color: "amber",
+    state: "acquiring",
+    status_label: "Thinking",
+    active_task_id: null,
+    queue_depth: 0,
+  },
+  {
+    thread_id: "t-1",
+    bot_id: "build",
+    bot_name: "Builder",
+    role: "builder",
+    face_shape: "hex",
+    face_color: "blue",
+    state: "executing",
+    status_label: "Building app",
+    active_task_id: "task-build-1",
+    queue_depth: 2,
+  },
+  {
+    thread_id: "t-1",
+    bot_id: "review",
+    bot_name: "Reviewer",
+    role: "reviewer",
+    face_shape: "arch",
+    face_color: "emerald",
+    state: "paused",
+    status_label: "Waiting on you",
+    active_task_id: "task-review-1",
+    queue_depth: 1,
+  },
+];
+
+describe("Chief-of-Staff thread Crew components", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+  it("ThreadBotStrip renders active bots, selected ring, and toggles drawer selection", async () => {
+    const user = userEvent.setup();
+    const onSelectBot = vi.fn();
+
+    render(
+      <ThreadBotStrip
+        bots={SAMPLE_BOTS}
+        selectedBotId="build"
+        onSelectBot={onSelectBot}
+      />,
+    );
+
+    const group = screen.getByRole("group", { name: "Active bots" });
+    const builderBtn = within(group).getByRole("button", { name: /Builder · Building app/ });
+    expect(builderBtn).toHaveAttribute("aria-pressed", "true");
+    expect(builderBtn.className).toContain("is-selected");
+
+    await user.click(builderBtn);
+    expect(onSelectBot).toHaveBeenCalledWith(null);
+
+    const reviewerBtn = within(group).getByRole("button", { name: /Reviewer · Waiting on you/ });
+    await user.click(reviewerBtn);
+    expect(onSelectBot).toHaveBeenCalledWith("review");
+  });
+
+  it("ThreadDelegationCard shows delegated rows with worktree pill and opens drawer on click", async () => {
+    const user = userEvent.setup();
+    const onSelectBot = vi.fn();
+
+    render(
+      <ThreadDelegationCard
+        bots={SAMPLE_BOTS}
+        worktreeByBotId={{ build: "wt/fix-login" }}
+        onSelectBot={onSelectBot}
+      />,
+    );
+
+    const card = screen.getByRole("region", { name: "Delegated bots" });
+    expect(within(card).queryByText("Chief of Staff")).toBeNull();
+    expect(within(card).getByText("wt/fix-login")).toBeInTheDocument();
+    expect(within(card).getByText("Building app")).toBeInTheDocument();
+
+    await user.click(within(card).getByRole("button", { name: /Builder/ }));
+    expect(onSelectBot).toHaveBeenCalledWith("build");
+  });
+
+  it("BotSessionDrawer renders meta, bounded sub-workers, tool calls, actions, and closes on Escape", async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    const onStop = vi.fn();
+    const onViewDiff = vi.fn();
+
+    render(
+      <BotSessionDrawer
+        bot={SAMPLE_BOTS[1]!}
+        projectId="proj-1"
+        worktree="wt/fix-login"
+        contextPercent={42}
+        subWorkers={[{ id: "sub-1", label: "Trace redirect tests", status: "Running", depth: 1 }]}
+        toolCalls={[{ id: "tc-1", kind: "edit", label: "Edit auth/redirect.ts (+12 -4)" }]}
+        onClose={onClose}
+        onStop={onStop}
+        onViewDiff={onViewDiff}
+      />,
+    );
+
+    const drawer = screen.getByRole("complementary", { name: "Builder bot session drawer" });
+    expect(within(drawer).getByText("wt/fix-login")).toBeInTheDocument();
+    expect(within(drawer).getByText("42%")).toBeInTheDocument();
+    expect(within(drawer).getByText("Sub-workers (max depth 1)")).toBeInTheDocument();
+    expect(within(drawer).getByText("Edit auth/redirect.ts (+12 -4)")).toBeInTheDocument();
+
+    await user.click(within(drawer).getByRole("button", { name: "Stop" }));
+    expect(onStop).toHaveBeenCalledWith("build");
+
+    await user.click(within(drawer).getByRole("button", { name: "View diff" }));
+    expect(onViewDiff).toHaveBeenCalledTimes(1);
+
+    await user.keyboard("{Escape}");
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("ThreadModeToggle switches between Team and Solo", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+
+    render(<ThreadModeToggle mode="team" onChange={onChange} />);
+
+    const tablist = screen.getByRole("tablist", { name: "Reply scope" });
+    const teamTab = within(tablist).getByRole("tab", { name: "Team" });
+    expect(teamTab).toHaveAttribute("aria-selected", "true");
+    teamTab.focus();
+    await user.keyboard("{ArrowRight}");
+    expect(onChange).toHaveBeenCalledWith("solo");
+    await user.click(within(tablist).getByRole("tab", { name: "Solo" }));
+    expect(onChange).toHaveBeenCalledWith("solo");
+  });
+
+  it("@Bot mention suggestions prepend matching enabled bots and @everyone in MentionMenu", () => {
+    const bots = crewBotSuggestions("b", [
+      { id: "build", name: "Builder", role: "builder", statusLabel: "Isolated" },
+      { id: "review", name: "Reviewer", role: "reviewer", statusLabel: "Ready" },
+    ]);
+    expect(bots.map((b) => b.value)).toEqual(["Builder"]);
+
+    const all = crewBotSuggestions("", [
+      { id: "build", name: "Builder", role: "builder", statusLabel: "Isolated" },
+      { id: "review", name: "Reviewer", role: "reviewer", statusLabel: "Ready" },
+      { id: "research", name: "Researcher", role: "researcher", statusLabel: "Ready" },
+    ]);
+    expect(all.map((b) => b.value)).toEqual(["Builder", "Reviewer", "Researcher", "everyone"]);
+
+    render(
+      <MentionMenu
+        matches={all}
+        active={0}
+        marker="@"
+        onPick={() => undefined}
+      />,
+    );
+    expect(screen.getByRole("option", { name: /@Builder/ })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: /@everyone/ })).toBeInTheDocument();
+  });
+
+  it("SetupTeamBanner links to #/crew/setup and offers Run Solo once", async () => {
+    const user = userEvent.setup();
+    const onRunSoloOnce = vi.fn();
+    window.location.hash = "#/threads/t-1";
+
+    render(
+      <SetupTeamBanner
+        projectId="proj-abc"
+        status="stale"
+        staleReasons={["Codex signed out"]}
+        onRunSoloOnce={onRunSoloOnce}
+      />,
+    );
+
+    expect(screen.getByText("Codex signed out")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Set up team" }));
+    expect(window.location.hash).toBe("#/crew/setup?project=proj-abc");
+
+    await user.click(screen.getByRole("button", { name: "Run Solo once" }));
+    expect(onRunSoloOnce).toHaveBeenCalledTimes(1);
+  });
+
+  it("useThreadCrewChannel refreshes NeedsYou when a bot enters paused state", async () => {
+    const refreshSpy = vi.spyOn(crewFeature, "refreshNeedsYou").mockImplementation(() => undefined);
+    vi.spyOn(crewFeature, "getThreadBots").mockResolvedValue({
+      thread_id: "t-pause",
+      state: "dispatched",
+      bots: SAMPLE_BOTS,
+    });
+    vi.spyOn(crewFeature, "subscribeThreadChannel").mockReturnValue(() => undefined);
+
+    const { result } = renderHook(() => useThreadCrewChannel("t-pause", true));
+    await vi.waitFor(() => {
+      expect(result.current.waitingCount).toBe(1);
+    });
+    expect(refreshSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("useComposerCrew enforces SetupGate and NoSilentModelSwap on channel post errors", async () => {
+    useConnection.setState({ crewPreview: true });
+    const thread: Thread = {
+      id: "t-gate-check",
+      project_id: "proj-unconf",
+      title: "Fix bug",
+      engine: "claude",
+      model: "sonnet-4-6",
+      cwd: "/repo",
+      worktree: null,
+      skill_profile: null,
+      scratch: false,
+      created_at: "2026-12-08T00:00:00Z",
+      updated_at: "2026-12-08T00:00:00Z",
+      active_run: null,
+      last_run_state: null,
+    };
+    const setError = vi.fn();
+    vi.spyOn(crewFeature, "postThreadChannel").mockResolvedValueOnce({
+      thread_id: thread.id,
+      state: "setup_gate",
+      target: { kind: "setup_gate" },
+      llm_routing_calls: 0,
+      stale_reasons: ["Reviewer provider signed out"],
+      delegated_bots: [],
+    });
+
+    const { result } = renderHook(() => useComposerCrew(thread, false, false, setError));
+    let allowed = false;
+    await act(async () => {
+      // Plain prompts on unconfigured projects do not deadlock thread creation/runs.
+      allowed = await result.current.routeChannelPost("Fix redirect");
+    });
+    expect(allowed).toBe(true);
+
+    // Explicit @Bot mention or Stale project enforces SetupGate and surfaces stale reasons.
+    await act(async () => {
+      allowed = await result.current.routeChannelPost("@Builder Fix redirect");
+    });
+    expect(allowed).toBe(false);
+    expect(setError).toHaveBeenCalledWith(expect.stringContaining("Reviewer provider signed out"));
+
+    vi.spyOn(crewFeature, "postThreadChannel").mockRejectedValueOnce(
+      new ApiFailure("conflict", "Bot session locked", 409),
+    );
+    await act(async () => {
+      allowed = await result.current.routeChannelPost("@Builder fix redirect");
+    });
+    expect(allowed).toBe(false);
+    expect(setError).toHaveBeenCalledWith("Bot session locked");
+  });
+
+  it("suggestions use @bot.id insert when bot name contains spaces", () => {
+    const bots = crewBotSuggestions("chief", [
+      { id: "chief", name: "Chief of Staff", role: "chief_of_staff", statusLabel: "Ready" },
+    ]);
+    expect(bots[0]?.insert).toBe("@chief");
+  });
+});

@@ -1,7 +1,9 @@
 import { createContext, useContext, type ReactNode } from "react";
 import { useRepo } from "../autopilot/approvals/AutonomyAreas";
 import { useCrewFlag } from "../flow/live/useCrewFlag";
-import { useNeedsYou, type NeedsState } from "./useNeedsYou";
+import { refreshNeedsYou, useNeedsYou, type NeedsState } from "./useNeedsYou";
+
+export { refreshNeedsYou };
 
 /** The one Needs you read of the window, shared by the Inbox and the sidebar's count, so both always show the same number. */
 interface Shared {
