@@ -43,6 +43,8 @@ pub enum Turn {
     Silent,
     /// The engine fails.
     Crash,
+    /// The engine fails with a specific error message.
+    CrashWith(String),
     /// Never ends, so the task stays `running` and keeps its lease.
     Hang,
     /// Calls these tools in order, such as `crew_finding` a few times and then `crew_report`.
@@ -336,6 +338,7 @@ impl EngineDriver for Fake {
                         EngineOutcome::Cancelled
                     }
                     Turn::Crash => EngineOutcome::Failed("the engine crashed".into()),
+                    Turn::CrashWith(why) => EngineOutcome::Failed(why),
                     Turn::Silent => EngineOutcome::Completed,
                     Turn::Report(args) => {
                         send_report(&core, &spec, args, &answers).await;

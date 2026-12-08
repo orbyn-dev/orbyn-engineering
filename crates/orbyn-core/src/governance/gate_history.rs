@@ -62,12 +62,12 @@ mod tests {
     use orbyn_contracts::{
         AnswerKey, Brief, BriefBudget, BriefEffect, BriefKind, CheckKind, CheckOutcome, CrewAuthor,
         CrewCheck, CrewCommit, CrewHash, CrewId, CrewMember, CrewObject, CrewRole, CrewShortText,
-        CrewTimestamp, CrewToken, Evidence, Gate, GateDecider, GateDecision, GateStage,
-        PatternKind, PatternScope, RedactionPatternInput, Worktree,
+        CrewTimestamp, CrewToken, Evidence, Gate, GateDecider, GateDecision, GateHistoryOutcome,
+        GateStage, PatternKind, PatternScope, RedactionPatternInput, RunState, Worktree,
     };
     use serde_json::json;
 
-    use crate::store::{NewProject, NewThread};
+    use crate::store::{Admission, NewProject, NewThread};
     use crate::testing::TempDir;
     use crate::util::unix_now;
     use crate::{Core, CoreConfig};
@@ -311,5 +311,162 @@ mod tests {
         assert!(log.contains("[hidden: GitHub token]"));
         assert!(log.contains("[hidden: Canary]"));
         assert!(log.contains("[check]"));
+    }
+
+    #[test]
+    fn scrubs_secrets_and_answer_keys_from_worker_run_error_log() {
+        let dir = TempDir::new();
+        let core = core(&dir);
+        let stamp = now_ts();
+
+        let api_secret = format!("sk-ant-api03-{}", "a".repeat(24));
+        let secret_check_cmd = "cargo test --hidden-run-error-cmd";
+
+        let repo_dir = dir.path().join("repo-err-scrub");
+        std::fs::create_dir_all(&repo_dir).unwrap();
+        let project = core
+            .store
+            .add_project(NewProject {
+                path: repo_dir.to_str().unwrap(),
+                name: "repo",
+                is_git: true,
+                managed: false,
+                scratch: false,
+            })
+            .unwrap();
+        core.store.trust_project(&project.id, "tester").unwrap();
+        let lead = core
+            .store
+            .create_thread(NewThread {
+                project_id: project.id.clone(),
+                title: "Lead thread".into(),
+                engine: "claude".into(),
+                model: None,
+                cwd: project.path.clone(),
+                worktree: None,
+                skill_profile: None,
+                parent_thread_id: None,
+                relation: None,
+                scratch: false,
+            })
+            .unwrap();
+        let worker = core
+            .store
+            .create_thread(NewThread {
+                project_id: project.id.clone(),
+                title: "Worker thread".into(),
+                engine: "claude".into(),
+                model: None,
+                cwd: project.path.clone(),
+                worktree: None,
+                skill_profile: None,
+                parent_thread_id: Some(lead.id.clone()),
+                relation: None,
+                scratch: false,
+            })
+            .unwrap();
+
+        let crew_id = CrewId::new("crew-err").unwrap();
+        let mut brief = Brief {
+            v: 0,
+            id: hash(11),
+            crew_id: crew_id.clone(),
+            author: CrewAuthor {
+                role: CrewRole::Lead,
+                engine: CrewToken::new("claude").unwrap(),
+                member: Some(CrewMember::new("lead-a").unwrap()),
+            },
+            created_at: stamp.clone(),
+            kind: BriefKind::Implement,
+            outcome: "Check provider failure scrubbing".into(),
+            inputs: vec![],
+            files: vec![],
+            allowed_effects: vec![BriefEffect::ReadRepo, BriefEffect::RunChecks],
+            stop_when: vec![CrewShortText::new("Tests pass").unwrap()],
+            budget: BriefBudget {
+                turns: 10,
+                minutes: 30,
+            },
+            needs: None,
+            engine: None,
+            refs: None,
+        };
+        brief.id = CrewObject::Brief(brief.clone()).computed_id().unwrap();
+
+        let mut key = AnswerKey {
+            v: 0,
+            id: hash(12),
+            crew_id,
+            author: CrewAuthor {
+                role: CrewRole::Lead,
+                engine: CrewToken::new("claude").unwrap(),
+                member: Some(CrewMember::new("lead-a").unwrap()),
+            },
+            created_at: stamp,
+            brief: brief.id.clone(),
+            checks: vec![CrewCheck {
+                id: CrewId::new("chk-err-secret").unwrap(),
+                kind: CheckKind::Command,
+                params: json!({ "run": secret_check_cmd }),
+                proves: CrewShortText::new("Hidden check").unwrap(),
+                does_not_prove: None,
+            }],
+            protected_paths: vec![],
+        };
+        key.id = CrewObject::AnswerKey(key.clone()).computed_id().unwrap();
+
+        let task = core
+            .store
+            .create_crew_task(&brief, &key, "run-err-scrub-1")
+            .unwrap();
+        core.store.move_crew_task(&task.id, "routed", None).unwrap();
+        core.store
+            .move_crew_task(&task.id, "running", None)
+            .unwrap();
+        core.store
+            .add_crew_run(&task.id, &lead.id, "worker-a")
+            .unwrap();
+        core.store
+            .set_crew_worker(&task.id, &worker.id, &project.path, None)
+            .unwrap();
+        core.store
+            .move_crew_task(&task.id, "stopped", Some("engine_error"))
+            .unwrap();
+
+        let worker_run = core
+            .store
+            .admit_run(Admission {
+                thread_id: &worker.id,
+                prompt: "go",
+                actor: "user",
+            })
+            .unwrap();
+        core.store
+            .finish_run(
+                &worker_run.id,
+                RunState::Failed,
+                Some(&format!(
+                    "Engine stopped with {api_secret} while running {secret_check_cmd} ({})",
+                    key.id.as_str()
+                )),
+            )
+            .unwrap();
+
+        let summary = core.gate_history().unwrap();
+        assert_eq!(summary.entries.len(), 1);
+        let entry = &summary.entries[0];
+        assert_eq!(entry.outcome, GateHistoryOutcome::Error);
+        let log = entry.log.as_deref().expect("error log populated");
+        assert!(!log.contains(&api_secret), "api secret leaked: {log}");
+        assert!(
+            !log.contains(secret_check_cmd),
+            "answer key command leaked: {log}"
+        );
+        assert!(
+            !log.contains(key.id.as_str()),
+            "answer key id leaked: {log}"
+        );
+        assert!(log.contains("[hidden: API key]"), "{log}");
+        assert!(log.contains("[check]"), "{log}");
     }
 }

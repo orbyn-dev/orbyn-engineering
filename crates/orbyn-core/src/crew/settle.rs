@@ -592,7 +592,7 @@ impl Core {
         if task.state == "verifying" && reported {
             match ended.state {
                 RunState::Completed => self.verify_crew_task(&task.id).await,
-                _ => self.end_for_run(&task.id, ended.state),
+                _ => self.end_for_run(&task.id, ended.state, ended.error.as_deref()),
             }
             return;
         }
@@ -601,7 +601,7 @@ impl Core {
             return;
         }
         if ended.state != RunState::Completed {
-            self.end_for_run(&task.id, ended.state);
+            self.end_for_run(&task.id, ended.state, ended.error.as_deref());
             return;
         }
         if self
@@ -620,7 +620,12 @@ impl Core {
     }
 
     /// The worker's run was cancelled or failed: the task ends with it.
-    pub(super) fn end_for_run(self: &Arc<Self>, task_id: &str, state: RunState) {
+    pub(super) fn end_for_run(
+        self: &Arc<Self>,
+        task_id: &str,
+        state: RunState,
+        error: Option<&str>,
+    ) {
         if state == RunState::Cancelled {
             if let Some(task) = self.step_crew_task(task_id, "cancelled", None) {
                 // A person's cancel stops the run, so its end is that cancel's: the intent row says so.
@@ -640,14 +645,37 @@ impl Core {
         } else if let Some(task) =
             self.step_crew_task(task_id, "stopped", Some(stop_name(StopReason::EngineError)))
         {
+            let summary = self.engine_error_summary(task_id, error);
             self.end_crew_task(
                 &task,
                 ResultState::Stopped,
                 Some(StopReason::EngineError),
-                "The worker's engine stopped with an error.",
+                &summary,
                 None,
             );
         }
+    }
+
+    fn engine_error_summary(&self, task_id: &str, error: Option<&str>) -> String {
+        let Some(raw) = error.map(str::trim).filter(|s| !s.is_empty()) else {
+            return "The worker's engine stopped with an error.".to_owned();
+        };
+        let needles = match self.store.crew_answer_key(task_id) {
+            Ok(Some(key)) => key_needles(&key),
+            Ok(None) => Vec::new(),
+            Err(err) => {
+                tracing::warn!(%err, task = task_id, "could not read crew answer key for engine error summary; withholding detail");
+                return "The worker's engine stopped with an error.".to_owned();
+            }
+        };
+        let normalized = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+        let redacted = super::guard::redact(&normalized);
+        let detail = super::autopilot::ledger::shown_masked(
+            &redacted,
+            &needles,
+            &crate::redaction::Redactor::default(),
+        );
+        format!("The worker's engine stopped with an error: {detail}")
     }
 
     /// The task's time budget ended while it was running: it stops, and the worker's run with
