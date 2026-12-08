@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { museFamily, museLaunch, programMissing, museLimits, museModels, museSubscription, parseCompactCommand, SDK_VERSION, verbatimPath } from "../src/families/muse.mjs";
 import { runHost } from "../src/host.mjs";
-import { replayMuse } from "./replayMuse.mjs";
+import { replayMuse, sameWorkspaceRoot } from "./replayMuse.mjs";
 
 const fixture = (n) => fileURLToPath(new URL(`./fixtures/muse/${n}.ndjson`, import.meta.url));
 const MODEL = "muse-spark-1.3-contributor";
@@ -547,6 +547,28 @@ test("verbatim paths for Windows turn roots", () => {
   assert.equal(verbatimPath("C:\\work\\p"), "\\\\?\\C:\\work\\p");
   assert.equal(verbatimPath("\\\\srv\\share\\p"), "\\\\?\\UNC\\srv\\share\\p");
   assert.equal(verbatimPath("\\\\?\\C:\\p"), "\\\\?\\C:\\p");
+});
+
+test("workspace roots are compared as directories, not as platform spellings", () => {
+  const same = (recorded, actual, platform) => assert.equal(sameWorkspaceRoot(recorded, actual, { platform }), true, `${recorded} and ${actual} on ${platform}`);
+  const differ = (recorded, actual, platform) => assert.equal(sameWorkspaceRoot(recorded, actual, { platform }), false, `${recorded} and ${actual} on ${platform}`);
+  // One directory: the recorded POSIX spelling, the family's verbatim Windows spelling, separators and case.
+  same("/work/project", "/work/project", "linux");
+  same("/work/project/", "/work/project", "linux");
+  same("/work/project", verbatimPath("C:\\work\\project"), "win32");
+  same("/work/project", "\\\\?\\C:\\work\\project", "win32");
+  same("/work/project", "\\work\\project", "win32");
+  same("/work/project", "/Work/Project", "win32");
+  // A different directory still differs on every platform, so the comparison never passes vacuously.
+  for (const platform of ["darwin", "linux", "win32"]) {
+    differ("/work/project", "/work/other", platform);
+    differ("/work/project", "/work/project/nested", platform);
+    differ("/work/one", "C:\\work\\two", platform);
+    differ("/work/project", "", platform);
+    differ("/work/project", undefined, platform);
+  }
+  differ("/work/project", "/Work/Project", "linux"); // case is significant on POSIX
+  differ("C:\\work\\one", "D:\\work\\one", "win32"); // both name a drive: the drive is part of the directory
 });
 
 // Read-only readers. Shapes follow T3 Code's provider-muse modelCatalog, protocol (MuseSubscriptionUsage) and
