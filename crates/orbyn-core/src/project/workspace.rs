@@ -175,10 +175,14 @@ fn remove_regular_file(path: &Path) -> std::io::Result<()> {
                 let mut perms = meta.permissions();
                 if perms.readonly() {
                     // Clearing the read-only attribute widens write access, which clippy warns
-                    // about. This is the removal fallback: a read-only attribute is what refuses
-                    // the delete on Windows, and the delete below either removes the file or
-                    // returns the error. So the wider mode only outlives this call when the
-                    // delete itself failed, on the file the caller asked to remove.
+                    // about. rustc 1.85 and earlier refused a delete of a read-only file, which
+                    // is what this fallback was written for. From rustc 1.86 (this crate's floor
+                    // is 1.90) `fs::remove_file` deletes a read-only file itself, through the
+                    // platform's ignore-readonly disposition, and leaves the attribute in place.
+                    // Only a delete refused with PermissionDenied for another reason then reaches
+                    // the clear, where it cannot make the retry succeed; a sharing violation is
+                    // Uncategorized and does not match the guard. The wider mode outlives the call
+                    // only when that retry fails, on the file the caller asked to remove.
                     #[allow(clippy::permissions_set_readonly_false)]
                     perms.set_readonly(false);
                     let _ = std::fs::set_permissions(path, perms);
