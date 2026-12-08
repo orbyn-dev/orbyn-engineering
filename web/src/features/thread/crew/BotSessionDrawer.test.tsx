@@ -167,7 +167,7 @@ describe("Interactive BotSessionDrawer", () => {
       <BotSessionDrawer
         bot={{
           ...ACTIVE_BOT,
-          active_tool_calls: [{ id: "t-1", kind: "read", label: "Read src/app.tsx" }],
+          active_tool_calls: [{ id: "t-1", kind: "read", label: "Read src/app.tsx", running: false }],
           last_summary: "Updated routing handler and verified build.",
           last_error: "Worktree branch conflict on src/app.tsx",
         }}
