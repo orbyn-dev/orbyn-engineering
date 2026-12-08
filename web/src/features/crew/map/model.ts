@@ -1,6 +1,7 @@
 // What the map and the lanes show from the routes' answers: the words and tones of Crew Designs and of the service's own wire values.
-// Pure functions. There is no word here for what the routes do not carry (a worker's tokens, a branch, a level, a blocked state, a
-// message's text, a fact's value).
+// Pure functions. The reads now carry a worker's tokens and branch (`FlowNode.tokens`, `FlowNode.branch`, #2962) and a lane's
+// level (`FlowLane.level`, #2962), but no word here renders them; the routes still carry no blocked state, a message's text or a
+// fact's value.
 import { validTaskId } from "../writes/api";
 import type { FlowEdge } from "../../../generated/FlowEdge";
 import type { FlowMessage } from "../../../generated/FlowMessage";
@@ -378,7 +379,8 @@ const laneMid = (y: number): number => y + 15;
 /**
  * The swim lanes' positions and arrows. The time axis starts at the 10-minute mark at or before the earliest message and ends at
  * one at or after the newest, widening its step rather than crowding the axis. A message to everyone is drawn to every other
- * lane and labelled once. The lane's level is not in any read, so nothing here has one.
+ * lane and labelled once. A lane's level comes with the lane read (`FlowLane.level`, #2962), never with the nodes these rows
+ * are drawn from, so nothing here has one.
  */
 export function swimLayout(nodes: FlowNode[], messages: FlowMessage[], now: number = Date.now()): SwimView {
   const rows: SwimRow[] = nodes.map((node, at) => ({ node, y: LANE_TOP + at * LANE_ROW_H }));
