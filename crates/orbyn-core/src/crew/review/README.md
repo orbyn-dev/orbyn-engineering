@@ -10,7 +10,7 @@ its own. Code, not a model, decides whether a finding is true.
 | `decide` | `crew_check_finding`: the finding check, the Evidence it cites and the `finding_check` Gate |
 | `fix` | The fix brief for a confirmed finding, and the loop stop |
 | `ended` | What follows a task that passed: a second run decides, a fix re-runs the lanes, a lane tells the lead |
-| `status` | `crew_review_status`: lanes, rounds, each finding's check and standing. Derived, never stored |
+| `status` | `crew_review_status`: lanes, rounds, each finding's check and standing, and what each run spent (`cost`). Derived, never stored |
 | `rules` | The `lanes` of `.orbyn/crew.json`: a repo rule can only add a lane |
 | `controls` | Person-owned once consent and unlocked required-lane waivers; exact launch admission |
 | `control_view` | Read-only eligibility and receipts view for review controls (`CrewReviewControlView`) |
@@ -110,7 +110,7 @@ records workflow completion, not proof of code correctness. A required-lane waiv
 | --- | --- |
 | Reworded claims and fingerprints | Accepted: fingerprints label reports; blocking and the loop guard retain lane + file. A paraphrase or silent lane cannot clear a confirmed finding. Exact semantic claim identity is not implemented. |
 | Reviewer checkout at the commit | Deferred to #436: shared-checkout lease and byte checks provide no process or filesystem isolation. |
-| Second blind lane cost | Accepted whole-lane, cross-vendor blind confirmation. Anchoring it on the claim changes the independence rule. Cost remains unmeasured. |
+| Second blind lane cost | Accepted whole-lane, cross-vendor blind confirmation. Anchoring it on the claim changes the independence rule. The cost is read, not guessed: each lane run's result stores what it spent (`CrewResult.usage`: turns, minutes, and the tokens the engine reported, written by `settle` from the run's worker thread), and `crew_review_status` reports that per round and totals the second blind lane's own runs under `cost`. No number is recorded here yet: only a real run spends real tokens, and `tokens_reported` says whether an engine told one. |
 | Fix outside original scope | Changed: a confirmed finding outside the reviewed task's own `file_scope` checks now gets no fix brief, and the lead is told a person must authorise a new task; the fix still inherits the original checks. The residual is accepted: no automatic scope expansion, and check-defining manifests remain refused. Test: `a_fix_outside_the_tasks_scope_checks_is_refused`. |
 | Real Claude and Codex yield | Unqualified: only fake engines are tested here. Real provider runs and confirmed-finding yield remain outstanding. |
 | Hidden paths and index flags | Partially changed: all hiding flags refuse admission/fail checks; sparse checkouts with skip-worktree entries are intentionally unsupported. Ignored new files remain an accepted blind spot to preserve ordinary cached checkouts. Crafted index stat data remains a limit above; #436 isolation is still needed. |
@@ -132,5 +132,5 @@ retain their scope fence. Closed/merged PRs may still yield an exact receipt dur
 Focused repair regressions cover Stop at both transaction boundaries, pre-send renewal and closed-PR receipt recovery.
 
 `tests/review.rs` runs fake engines: an unconfirmed finding blocks nothing, a confirmed one sends a fix brief and the re-review shows it fixed, the
-same finding twice stops the loop, a lane added after a pass runs, a review call cut by the tool budget names its lanes (paced by the real timer), repo rules add lanes, a second review confirms by agreement or leaves a finding unconfirmed, and a
-reviewer reads and reports. `tests/review_rules.rs` covers the pure rules.
+same finding twice stops the loop, a lane added after a pass runs, a review call cut by the tool budget names its lanes (paced by the real timer), repo rules add lanes, a second review confirms by agreement or leaves a finding unconfirmed, a
+reviewer reads and reports, and the second blind lane's cost reads back from its own stored result. `tests/review_rules.rs` covers the pure rules.
