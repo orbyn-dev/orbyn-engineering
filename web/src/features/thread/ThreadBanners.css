@@ -74,13 +74,13 @@
 .thread-error.thread-context-full[data-error] > svg:first-child {
   color: var(--color-danger);
 }
-.thread-context-full-text {
+.thread-error.thread-context-full > .thread-context-full-text {
   flex: 1;
   min-width: 0;
   line-height: 1.4;
   overflow-wrap: anywhere;
 }
-.thread-context-full-actions {
+.thread-error.thread-context-full > .thread-context-full-actions {
   display: inline-flex;
   align-items: center;
   gap: 4px;
