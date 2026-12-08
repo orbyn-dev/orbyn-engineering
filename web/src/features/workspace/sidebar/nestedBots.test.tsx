@@ -989,4 +989,71 @@ describe("sidebar nested bots and Chief of Staff rows", () => {
       expect(result.current.byThread.get("t1")?.map((b) => b.id)).toEqual(["bot-build"]);
     });
   });
+
+  it("does not re-fetch /bots or /flow/crews when updated_at bumps on the already-top active thread", async () => {
+    let botCalls = 0;
+    let crewCalls = 0;
+    const baseFetch = globalThis.fetch;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: string, init?: RequestInit) => {
+        if (input === "/api/crew/threads/t1/bots" || input === "/api/crew/threads/t2/bots") {
+          botCalls += 1;
+          return Promise.resolve(
+            new Response(JSON.stringify({ thread_id: "t1", state: "idle", bots: [] }), {
+              status: 200,
+              headers: { "content-type": "application/json" },
+            }),
+          );
+        }
+        if (input.startsWith("/api/crew/flow/crews")) {
+          crewCalls += 1;
+          return Promise.resolve(
+            new Response(JSON.stringify({ crews: [], next_offset: null }), {
+              status: 200,
+              headers: { "content-type": "application/json" },
+            }),
+          );
+        }
+        return baseFetch(input, init);
+      }),
+    );
+
+    const run = {
+      id: "r1",
+      thread_id: "t1",
+      state: "running" as const,
+      error: null,
+      started_at: iso(-5000),
+      ended_at: null,
+    };
+    const t1 = thread("t1", "Active top thread", { active_run: run, updated_at: iso(-4000) });
+    const t2 = thread("t2", "Second thread", { updated_at: iso(-10_000) });
+    useConnection.setState({ crewPreview: true });
+
+    const { rerender } = renderHook(
+      ({ items }: { items: Thread[] }) => useThreadBots(items, true),
+      { initialProps: { items: [t1, t2] } },
+    );
+
+    await waitFor(() => {
+      expect(botCalls).toBe(2);
+      expect(crewCalls).toBe(1);
+    });
+
+    // Streaming updated_at bump on already-top active thread t1 must not re-fire /bots or /flow/crews.
+    rerender({ items: [{ ...t1, updated_at: iso(-1000) }, t2] });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(botCalls).toBe(2);
+    expect(crewCalls).toBe(1);
+
+    // Structural change (title or run state) still refreshes immediately.
+    rerender({ items: [{ ...t1, updated_at: iso(0), title: "Renamed active top thread" }, t2] });
+    await waitFor(() => {
+      expect(botCalls).toBe(4);
+      expect(crewCalls).toBe(2);
+    });
+  });
 });

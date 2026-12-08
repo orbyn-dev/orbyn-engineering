@@ -355,4 +355,90 @@ describe("Chief-of-Staff thread Crew components", () => {
     ]);
     expect(bots[0]?.insert).toBe("@chief");
   });
+
+  it("subscribeThreadChannel uses exponential backoff on transient failures, resets on frame, and stops on 401/403/404", async () => {
+    vi.useFakeTimers();
+    try {
+      const encoder = new TextEncoder();
+      let calls = 0;
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => {
+          calls += 1;
+          if (calls === 1 || calls === 2) {
+            return new Response(null, { status: 503 });
+          }
+          if (calls === 3) {
+            const stream = new ReadableStream<Uint8Array>({
+              start(controller) {
+                controller.enqueue(
+                  encoder.encode(
+                    'event: snapshot\ndata: {"thread_id":"t-backoff","state":"idle","bots":[],"timestamp":"2026-12-08T00:00:00Z"}\n\n',
+                  ),
+                );
+                controller.close();
+              },
+            });
+            return new Response(stream, { status: 200, headers: { "Content-Type": "text/event-stream" } });
+          }
+          return new Response(null, { status: 503 });
+        }),
+      );
+
+      const snapshots: string[] = [];
+      const errors: unknown[] = [];
+      const stop = crewFeature.subscribeThreadChannel("t-backoff", {
+        onSnapshot: (e) => snapshots.push(e.state),
+        onError: (err) => errors.push(err),
+      });
+
+      // Attempt 1 (503) -> schedules 3000ms
+      await vi.advanceTimersByTimeAsync(0);
+      expect(calls).toBe(1);
+      expect(errors).toHaveLength(1);
+
+      await vi.advanceTimersByTimeAsync(2999);
+      expect(calls).toBe(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(calls).toBe(2);
+
+      // Attempt 2 (503) -> schedules 6000ms
+      await vi.advanceTimersByTimeAsync(5999);
+      expect(calls).toBe(2);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(calls).toBe(3);
+
+      // Attempt 3 emits snapshot -> resets attempt to 0 -> stream closes -> next retry is 3000ms
+      await vi.advanceTimersByTimeAsync(0);
+      expect(snapshots).toEqual(["idle"]);
+      await vi.advanceTimersByTimeAsync(2999);
+      expect(calls).toBe(3);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(calls).toBe(4);
+      stop();
+
+      // 401 / 403 / 404 stop retrying without scheduling timers or calling onError
+      for (const status of [401, 403, 404]) {
+        let authCalls = 0;
+        const authErrors: unknown[] = [];
+        vi.stubGlobal(
+          "fetch",
+          vi.fn(async () => {
+            authCalls += 1;
+            return new Response(null, { status });
+          }),
+        );
+        const stopTerminal = crewFeature.subscribeThreadChannel("t-terminal", {
+          onError: (err) => authErrors.push(err),
+        });
+        await vi.advanceTimersByTimeAsync(120_000);
+        expect(authCalls).toBe(1);
+        expect(authErrors).toHaveLength(0);
+        stopTerminal();
+      }
+    } finally {
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  });
 });

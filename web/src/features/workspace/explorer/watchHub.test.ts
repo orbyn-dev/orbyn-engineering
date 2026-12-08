@@ -64,3 +64,20 @@ it("follows nothing when no worktree is unfolded", () => {
   stop = followExplorer("[]");
   expect(followed).toHaveLength(0);
 });
+
+it("retries with exponential backoff when closed as unavailable and resets on live", async () => {
+  stop = followExplorer(pair);
+  followed[0]?.sink.closed("unavailable");
+  expect(followed).toHaveLength(1);
+  await vi.advanceTimersByTimeAsync(3000);
+  expect(followed).toHaveLength(2);
+  followed[1]?.sink.closed("unavailable");
+  await vi.advanceTimersByTimeAsync(5999);
+  expect(followed).toHaveLength(2);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(followed).toHaveLength(3);
+  followed[2]?.sink.status("live");
+  followed[2]?.sink.closed("unavailable");
+  await vi.advanceTimersByTimeAsync(3000);
+  expect(followed).toHaveLength(4);
+});

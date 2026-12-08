@@ -62,7 +62,7 @@ export function followExplorer(worktrees: string): () => void {
         closed: (reason) => {
           stopHub = undefined;
           failures += 1;
-          if (reason !== "gone" || stopped || !active()) return;
+          if ((reason !== "gone" && reason !== "unavailable") || stopped || !active()) return;
           const delay = Math.min(RETRY_BASE_MS * 2 ** Math.max(failures - 1, 0), RETRY_MAX_MS);
           retry = setTimeout(connect, delay);
         },

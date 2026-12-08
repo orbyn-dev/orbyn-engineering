@@ -479,28 +479,30 @@ export function useThreadBots(threads: readonly Thread[], crewPreview: boolean):
     snapshot: ThreadBotsSnapshot;
   } | null>(null);
 
-  const threadsKey = useMemo(
-    () =>
-      threads
-        .map((t) =>
-          [
-            t.id,
-            t.project_id,
-            t.title,
-            t.updated_at,
-            t.active_run?.state ?? "",
-            t.last_run_state ?? "",
-            t.lifecycle?.parent_thread_id ?? "",
-            t.lifecycle?.relation ?? "",
-            t.lifecycle?.archived_at ?? "",
-            t.lifecycle?.settled_at ?? "",
-            t.lifecycle?.snoozed_until ?? "",
-            t.lifecycle?.limit ? JSON.stringify(t.lifecycle.limit) : "",
-          ].join("\0"),
-        )
-        .join("\n"),
-    [threads],
-  );
+  const threadsKey = useMemo(() => {
+    const parentIds = visibleParentIdsOf(threads);
+    const candidateIds = selectCandidateParentThreads(threads, parentIds)
+      .map((t) => t.id)
+      .join("\0");
+    const rows = threads
+      .map((t) =>
+        [
+          t.id,
+          t.project_id,
+          t.title,
+          t.active_run?.state ?? "",
+          t.last_run_state ?? "",
+          t.lifecycle?.parent_thread_id ?? "",
+          t.lifecycle?.relation ?? "",
+          t.lifecycle?.archived_at ?? "",
+          t.lifecycle?.settled_at ?? "",
+          t.lifecycle?.snoozed_until ?? "",
+          t.lifecycle?.limit ? JSON.stringify(t.lifecycle.limit) : "",
+        ].join("\0"),
+      )
+      .join("\n");
+    return `${candidateIds}\n---\n${rows}`;
+  }, [threads]);
   const requestKey = `${revision}:${crewPreview ? 1 : 0}:${threadsKey}`;
 
   useEffect(() => {

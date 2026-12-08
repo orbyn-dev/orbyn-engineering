@@ -27,20 +27,73 @@ const BACKOFF_MS = [500, 1000, 2000, 4000, 8000];
  * across every kind of reconnect. Returns a stop function.
  */
 export function followThread(threadId: string, handlers: StreamHandlers): () => void {
-  return followTopic(
-    `thread:${threadId}`,
-    {
-      frames: (events) => handlers.onEvents(events as WireThreadEvent[]),
-      status: (status) => handlers.onStatus(status === "down" ? "reconnecting" : status),
-      closed: (reason) => {
-        const status = reason === "unauthorized" ? 401 : reason === "forbidden" ? 403 : reason === "rate_limited" ? 429 : 404;
-        handlers.onStatus("failed", new ApiFailure(`http_${status}`, "This thread can't be read.", status));
+  let stopped = false;
+  let attempt = 0;
+  let reconnecting = false;
+  let retryTimer: ReturnType<typeof setTimeout> | undefined;
+  let stopTopic: (() => void) | undefined;
+
+  const connect = () => {
+    if (retryTimer !== undefined) {
+      clearTimeout(retryTimer);
+      retryTimer = undefined;
+    }
+    if (stopped || stopTopic) return;
+    stopTopic = followTopic(
+      `thread:${threadId}`,
+      {
+        frames: (events) => {
+          if (!stopped) handlers.onEvents(events as WireThreadEvent[]);
+        },
+        status: (status) => {
+          if (stopped) return;
+          if (status === "live") {
+            attempt = 0;
+            reconnecting = false;
+            handlers.onStatus("live");
+            return;
+          }
+          if (status === "down") {
+            reconnecting = true;
+            handlers.onStatus("reconnecting");
+            return;
+          }
+          if (!reconnecting) handlers.onStatus("connecting");
+        },
+        closed: (reason) => {
+          stopTopic = undefined;
+          if (stopped) return;
+          if (reason === "unavailable") {
+            reconnecting = true;
+            handlers.onStatus("reconnecting");
+            const delay = BACKOFF_MS[Math.min(attempt, BACKOFF_MS.length - 1)] ?? 8000;
+            attempt += 1;
+            retryTimer = setTimeout(() => {
+              retryTimer = undefined;
+              connect();
+            }, delay);
+            return;
+          }
+          const status = reason === "unauthorized" ? 401 : reason === "forbidden" ? 403 : reason === "rate_limited" ? 429 : 404;
+          handlers.onStatus("failed", new ApiFailure(`http_${status}`, "This thread can't be read.", status));
+        },
+        resync: handlers.onResync,
+        lastSeq: handlers.lastSeq,
       },
-      resync: handlers.onResync,
-      lastSeq: handlers.lastSeq,
-    },
-    () => followThreadOnItsOwn(threadId, handlers),
-  );
+      () => followThreadOnItsOwn(threadId, handlers),
+    );
+  };
+
+  connect();
+  return () => {
+    stopped = true;
+    if (retryTimer !== undefined) {
+      clearTimeout(retryTimer);
+      retryTimer = undefined;
+    }
+    stopTopic?.();
+    stopTopic = undefined;
+  };
 }
 
 /** A thread's own stream, for a service that has no shared stream. */
