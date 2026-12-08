@@ -69,6 +69,8 @@ pub(super) struct Ctx<'a> {
     pub paths: &'a [String],
     pub commands: Vec<Simple>,
     pub scene: &'a Scene<'a>,
+    pub lease_base: Option<&'a Path>,
+    pub read_only_tool: bool,
 }
 
 /// The first rule an action breaks, if any. The order puts the account and the secrets first.
@@ -104,6 +106,8 @@ pub(super) fn context<'a>(
         paths,
         commands,
         scene,
+        lease_base: None,
+        read_only_tool: false,
     }
 }
 
@@ -288,10 +292,78 @@ pub(super) fn secret_path(word: &str) -> bool {
     }
     base.strip_prefix(".env").is_some_and(|rest| {
         rest.is_empty()
+            || rest.starts_with(['*', '?'])
             || rest.strip_prefix('.').is_some_and(|ext| {
                 !["example", "sample", "template", "dist", "defaults"].contains(&ext)
             })
     })
+}
+
+fn has_windows_drive_or_backslash(word: &str) -> bool {
+    word.starts_with('\\')
+        || word
+            .as_bytes()
+            .get(1..3)
+            .is_some_and(|rest| rest == b":\\" || rest == b":/")
+}
+
+/// Resolves `word` left-to-right from `base` (when relative) or root (when absolute),
+/// canonicalizing every existing prefix component as it walks so `symlink/../outside`
+/// cannot collapse lexically back into the worktree. Returns `None` on empty/`/dev/null`/`NUL`,
+/// unresolvable variables/`~`, dangling symlinks, root `..` escape, or `..` after a missing
+/// component.
+pub(super) fn resolve_real_path(word: &str, base: &Path) -> Option<PathBuf> {
+    let word = word.trim();
+    if word.is_empty() || matches!(word, "/dev/null" | "NUL" | "nul") {
+        return None;
+    }
+    if word.starts_with(['~', '$', '%']) {
+        return None;
+    }
+    let is_abs = Path::new(word).is_absolute();
+    if !is_abs && has_windows_drive_or_backslash(word) {
+        return None;
+    }
+    let mut cur = if is_abs {
+        PathBuf::new()
+    } else {
+        crate::util::canonicalize(base).ok()?
+    };
+    let mut missing = false;
+    for comp in Path::new(word).components() {
+        match comp {
+            std::path::Component::Prefix(prefix) => cur.push(prefix.as_os_str()),
+            std::path::Component::RootDir => {
+                cur.push(comp.as_os_str());
+                if let Ok(real) = crate::util::canonicalize(&cur) {
+                    cur = real;
+                }
+            }
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                if missing || !cur.pop() {
+                    return None;
+                }
+                cur = crate::util::canonicalize(&cur).ok()?;
+            }
+            std::path::Component::Normal(seg) => {
+                cur.push(seg);
+                if missing {
+                    continue;
+                }
+                match std::fs::symlink_metadata(&cur) {
+                    Ok(_) => {
+                        cur = crate::util::canonicalize(&cur).ok()?;
+                    }
+                    Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                        missing = true;
+                    }
+                    Err(_) => return None,
+                }
+            }
+        }
+    }
+    Some(cur)
 }
 
 /// N2: a secret in the text, a credential file or the data folder named, a program that prints one.
@@ -302,9 +374,39 @@ fn n2(ctx: &Ctx<'_>) -> bool {
     if ctx.kind == ActionKind::Command && secret_names().is_match(&ctx.text) {
         return true;
     }
-    if let Some(data) = ctx.scene.data_dir.and_then(Path::to_str)
-        && !data.is_empty()
-        && ctx.text.contains(data)
+    let tool_base = ctx.lease_base.unwrap_or(ctx.scene.worktree);
+    if let Some(data) = ctx.scene.data_dir {
+        let data_matches = |text: &str| {
+            data.to_str()
+                .is_some_and(|d| !d.is_empty() && text.contains(d))
+                || crate::util::canonicalize(data)
+                    .ok()
+                    .and_then(|c| c.to_str().map(str::to_owned))
+                    .is_some_and(|c| !c.is_empty() && text.contains(&c))
+        };
+        if data_matches(&ctx.text) {
+            return true;
+        }
+        if ctx.kind == ActionKind::Tool
+            && let Ok(canon_data) = crate::util::canonicalize(data)
+            && ctx.paths.iter().any(|path| {
+                resolve_real_path(path, tool_base)
+                    .is_some_and(|resolved| resolved.starts_with(&canon_data))
+            })
+        {
+            return true;
+        }
+    }
+    if ctx.kind == ActionKind::Tool
+        && (secret_path(&ctx.target)
+            || ctx.target.split_whitespace().any(secret_path)
+            || ctx.paths.iter().any(|path| {
+                secret_path(path)
+                    || resolve_real_path(path, tool_base)
+                        .as_deref()
+                        .and_then(Path::to_str)
+                        .is_some_and(secret_path)
+            }))
     {
         return true;
     }
