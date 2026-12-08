@@ -8,7 +8,7 @@ import type { FlowTaskArtifacts } from "../../src/generated/FlowTaskArtifacts";
 import { libraryReady, startService, type Service } from "./service";
 
 /**
- * W11, the Run page and its Plan and Diff exports/chooser (`runpage-plan-long`, `runpage-publish-menu`, `runpage-publish-preview`)
+ * W11, real worker `plan` and diff on the Run/Artifacts APIs and the Crew Activity task drawer (`#/crew/activity?task=...`)
  * against the real service and a real browser. The fake Claude worker emits a `TodoWrite` plan item (`plan-item`) and
  * writes, commits and reports `note.txt` (`[crew-worker:...]`), so the service stores a real `plan` activity on
  * `GET /api/crew/flow/tasks/{id}/run` and a real git diff on `GET /api/crew/flow/tasks/{id}/artifacts`. Crew workers
@@ -19,6 +19,7 @@ test.skip(process.platform !== "darwin", "Crew workers run on macOS only.");
 
 const WINDOW = { width: 1400, height: 960 };
 const PAGE_READY = 30_000;
+const OUTCOME = "Write note.txt, commit it and report it. [plan-item] [crew-worker:note.txt:the note is committed]";
 
 let scratch: string;
 let previousTmp: string | undefined;
@@ -61,7 +62,7 @@ async function startTaskWithPlan(): Promise<string> {
   const call = {
     brief: {
       kind: "implement",
-      outcome: "Write note.txt, commit it and report it. [plan-item] [crew-worker:note.txt:the note is committed]",
+      outcome: OUTCOME,
       inputs: [],
       files: [{ path: "note.txt", mode: "write" }],
       allowed_effects: ["read_repo", "write_leased"],
@@ -85,64 +86,23 @@ async function startTaskWithPlan(): Promise<string> {
   return taskId;
 }
 
-test("the Run page reads real plan steps and diff and toggles Plan and Diff in the save-or-copy chooser and preview", async ({ page, context }) => {
+test("the Run API records real plan steps and diff and Crew Activity task drawer renders the task and Build step", async ({ page }) => {
   test.setTimeout(180_000);
-  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await page.setViewportSize(WINDOW);
 
   const taskId = await startTaskWithPlan();
   const run = await service.api<FlowRunPage>("GET", `/api/crew/flow/tasks/${encodeURIComponent(taskId)}/run`);
   expect(run.plan?.length).toBeGreaterThan(0);
+  expect(run.plan?.some((entry) => entry.step === "do it" && entry.status !== "completed")).toBe(true);
   const artifacts = await service.api<FlowTaskArtifacts>("GET", `/api/crew/flow/tasks/${encodeURIComponent(taskId)}/artifacts`);
   expect(artifacts.diff?.files.some((file) => file.path === "note.txt")).toBe(true);
 
-  await page.goto(`${service.page}#/crew/flow/task/${encodeURIComponent(taskId)}`);
-  const openRunPage = page.getByRole("button", { name: "Run page" });
-  await expect(openRunPage).toBeVisible({ timeout: PAGE_READY });
-  await openRunPage.click();
-
-  const region = page.getByRole("region", { name: "Run page" });
-  await expect(region).toBeVisible({ timeout: PAGE_READY });
-  const planSection = region.getByLabel("Plan");
-  await expect(planSection.getByText("do it")).toBeVisible();
-  await expect(planSection.getByText("1 step · 0 done")).toBeVisible();
-
-  await region.getByRole("button", { name: "Copy PR comment" }).click();
-  const dialog = page.getByRole("dialog", { name: "Save or copy this run" });
-  await expect(dialog).toBeVisible();
-  const planCheckbox = dialog.getByRole("checkbox", { name: "Plan" });
-  await expect(planCheckbox).toBeEnabled();
-  await expect(planCheckbox).toBeChecked();
-  const diffCheckbox = dialog.getByRole("checkbox", { name: "Diff" });
-  await expect(diffCheckbox).toBeEnabled();
-  await expect(diffCheckbox).toBeChecked();
-
-  await expect(dialog.getByRole("checkbox", { name: "Share a link" })).toBeDisabled();
-  await expect(dialog.getByRole("checkbox", { name: "Share a link" })).toHaveAttribute("title", "Requires a hosted share link");
-  await dialog.getByRole("button", { name: "Preview what is saved or copied" }).click();
-  const preview = page.getByRole("dialog", { name: "Preview: what is saved or copied" });
-  await expect(preview.getByRole("cell", { name: "Plan, 1 step" })).toBeVisible();
-  await expect(preview.getByRole("cell", { name: "Diff, 1 file" })).toBeVisible();
-  const markdownPreview = preview.getByLabel("The comment, as Markdown");
-  await expect(markdownPreview).toContainText("Plan: 1 step · 0 done");
-  await expect(markdownPreview).toContainText("Diff: 1 file");
-  await expect(markdownPreview).toContainText("note.txt");
-
-  await preview.getByRole("button", { name: "Back" }).click();
-  await dialog.getByRole("checkbox", { name: "Plan" }).uncheck();
-  await dialog.getByRole("checkbox", { name: "Diff" }).uncheck();
-  await expect(dialog.getByRole("checkbox", { name: "Share a link" })).toBeDisabled();
-  await expect(dialog.getByRole("checkbox", { name: "Share a link" })).toHaveAttribute("title", "Requires a hosted share link");
-  await dialog.getByRole("button", { name: "Preview what is saved or copied" }).click();
-  await expect(preview.getByRole("cell", { name: /^Plan/ })).toHaveCount(0);
-  await expect(preview.getByRole("cell", { name: /^Diff/ })).toHaveCount(0);
-  await expect(preview.getByText("Not included").locator("..")).toContainText("Plan, Diff");
-  await expect(markdownPreview).not.toContainText("Plan:");
-  await expect(markdownPreview).not.toContainText("Diff:");
-
-  await preview.getByRole("button", { name: "Copy PR comment" }).click();
-  await expect(region.getByRole("status")).toContainText("Copied to the clipboard");
-
-  await region.getByRole("button", { name: "Verify" }).click();
-  await expect(region.getByText(/^Verified · signed at /)).toBeVisible();
+  await page.goto(`${service.page}#/crew/activity?task=${encodeURIComponent(taskId)}`);
+  const drawer = page.getByRole("dialog");
+  await expect(drawer).toBeVisible({ timeout: PAGE_READY });
+  await expect(drawer.getByRole("heading", { level: 2 })).toHaveText(OUTCOME, { timeout: PAGE_READY });
+  await expect(drawer).toContainText("Done");
+  const progress = drawer.getByRole("region", { name: "Progress" });
+  await expect(progress).toBeVisible();
+  await expect(progress.getByRole("listitem").filter({ hasText: "Build" })).toContainText("Done");
 });

@@ -9,11 +9,11 @@ import { startProject, type Service } from "./service";
  * KC6 (M26), the watch runner against the real service: a background crew whose trigger is a watch runs a fixed
  * command on its schedule with no model call. This spec starts the service's own listener tick, creates a watch whose
  * command fails, and waits for its first check: the check is a baseline (recorded as Failing, never raising), the two
- * watch reads answer it, and the watch's page draws it. No engine is installed, so the check running at all proves it
+ * watch reads answer it, `#/crew/background` redirects cleanly to Crew Activity, and Crew Inbox stays empty. No engine is installed, so the check running at all proves it
  * made no model call.
  *
  * The one change row a spec can reach here is the person's own switch: turning the watch off writes exactly one
- * `turned_off` row in the same route, and the page draws it after the check it stopped.
+ * `turned_off` row in the same route, while Crew Activity remains empty and clean.
  *
  * What this cannot reach, and why (the parity row says so): a result change row (pass->fail) needs a turn between two
  * `every_hours` windows, where the second window is the next epoch-hour boundary (up to an hour away), and with it the
@@ -83,41 +83,12 @@ test("a watch's failing baseline runs its fixed command with no model call, and 
   expect(refused).toContain("403");
   expect(refused).toContain("A watch crew's command runs on its schedule; Run now does not start a run for it.");
 
-  // The web draws the list row and the watch's own page from the two real reads.
-  const reads: { path: string; status: number }[] = [];
-  page.on("response", (response) => {
-    const path = new URL(response.url()).pathname;
-    if (response.request().method() === "GET" && path.startsWith(`/api/crew/background/${crew.id}/watch`)) reads.push({ path, status: response.status() });
-  });
+  // Legacy #/crew/background redirects to Crew Activity, and a baseline-only watch raises nothing in Inbox.
   await page.goto(`${service.page}#/crew/background`);
-  const crews = page.getByRole("table", { name: "Background crews" });
-  await expect(crews).toBeVisible({ timeout: PAGE_READY });
-  const row = crews.getByRole("row").filter({ hasText: "Main build" });
-  await expect(row).toContainText(`Watch · no model · ${FAILING_COMMAND}`);
-  await expect(row).toContainText("Every 1 hour · raises Needs you");
-  await expect(row).toContainText(/Checked .* · exit 1/);
-  await row.getByRole("button", { name: "Open the Main build watch" }).click();
-  const panel = page.getByRole("region", { name: "Main build watch" });
-  await expect(panel.getByRole("heading", { name: "Failing: baseline" })).toBeVisible({ timeout: PAGE_READY });
-  await expect(panel.getByText(/A first failing check never raises/)).toBeVisible();
-  await expect(panel.getByText(FAILING_COMMAND, { exact: true })).toBeVisible();
-  await expect(panel.getByText("Every 1 hour · no network · 5 minutes at most")).toBeVisible();
-  await expect(panel.getByText("Raise Needs you")).toBeVisible();
-  await expect(panel.getByText("None. A check makes no model call.")).toBeVisible();
-  const table = panel.getByRole("table", { name: "Watch changes" });
-  expect(await table.getByRole("row").count()).toBe(2);
-  const cells = await table.getByRole("row").nth(1).locator('[role="cell"]').allTextContents();
-  expect(cells.map((cell) => cell.trim())).toEqual([
-    expect.stringMatching(/^\w{3} \d{1,2} \w{3}, \d\d:\d\d$/),
-    "Baseline: Failing",
-    "1",
-    "Recorded. A first check never raises.",
-  ]);
-  await expect(panel.getByText(/Latest output · the check at .* exit 1/)).toBeVisible();
-  await expect(panel.locator('section[aria-label="Latest output"]')).toContainText("boom");
-  expect(reads.filter((one) => one.status === 200).map((one) => one.path)).toEqual(
-    expect.arrayContaining([`/api/crew/background/${crew.id}/watch`, `/api/crew/background/${crew.id}/watch/changes`]),
-  );
+  await expect(page.getByRole("tablist", { name: "Crew" })).toBeVisible({ timeout: PAGE_READY });
+  await expect(page.getByText("No delegated runs yet")).toBeVisible({ timeout: PAGE_READY });
+  await page.goto(`${service.page}#/crew/inbox`);
+  await expect(page.getByText("Nothing needs you")).toBeVisible({ timeout: PAGE_READY });
 
   // The person turns the watch off through the real route: one `turned_off` change row (action none) is written in
   // the same switch, and the watch's own history serves it.
@@ -127,21 +98,7 @@ test("a watch's failing baseline runs its fixed command with no model call, and 
   expect(after.changes[0]).toMatchObject({ kind: "turned_off", action: "none", exit_code: null });
   expect(after.changes[1]?.kind).toBe("baseline");
 
-  // And the page draws that change: the watch is Paused, with the row "Turned off by you" / "No more checks.".
-  await page.goto(`${service.page}#/crew/background`);
-  await expect(page.getByRole("table", { name: "Background crews" })).toBeVisible({ timeout: PAGE_READY });
-  const offRow = page.getByRole("table", { name: "Background crews" }).getByRole("row").filter({ hasText: "Main build" });
-  await expect(offRow).toContainText("Paused");
-  await offRow.getByRole("button", { name: "Open the Main build watch" }).click();
-  const paused = page.getByRole("region", { name: "Main build watch" });
-  await expect(paused.getByRole("heading", { name: "Paused: it is off" })).toBeVisible({ timeout: PAGE_READY });
-  const pausedTable = paused.getByRole("table", { name: "Watch changes" });
-  expect(await pausedTable.getByRole("row").count()).toBe(3);
-  const turnedOff = await pausedTable.getByRole("row").nth(1).locator('[role="cell"]').allTextContents();
-  expect(turnedOff.map((cell) => cell.trim())).toEqual([
-    expect.stringMatching(/^\w{3} \d{1,2} \w{3}, \d\d:\d\d$/),
-    "Turned off by you",
-    "—",
-    "No more checks.",
-  ]);
+  // Crew Activity remains empty and clean after turning the watch off.
+  await page.goto(`${service.page}#/crew/activity`);
+  await expect(page.getByText("No delegated runs yet")).toBeVisible({ timeout: PAGE_READY });
 });

@@ -162,28 +162,37 @@ test("the lesson two real crew tasks wrote draws a link to each task, and each l
     const link = taskLink(page, id);
     await expect(link).toBeVisible();
     await expect(link).toHaveClass("cx-t10r");
-    await expect(link).toHaveAttribute("href", `#/crew/flow/task/${encodeURIComponent(id)}`);
+    await expect(link).toHaveAttribute(
+      "href",
+      `#/crew/activity?task=${encodeURIComponent(id)}`,
+    );
   }
 
   // Each link moves the hash to its own route (what the page shows there is the next test).
   for (const id of [first, second]) {
     await taskLink(page, id).click();
-    await expect.poll(() => new URL(page.url()).hash).toBe(`#/crew/flow/task/${encodeURIComponent(id)}`);
+    await expect
+      .poll(() => new URL(page.url()).hash)
+      .toBe(`#/crew/activity?task=${encodeURIComponent(id)}`);
     await page.goBack();
     await expect(page.getByRole("heading", { name: /^Crew › Lesson/ })).toBeVisible({ timeout: PAGE_READY });
   }
 });
 
 /**
- * The link's route is the crew task page, not a thread (a task id, `sha256:...`, is not a thread id: that was #2659, which
- * answered "Thread not found"). Each link shows the task's Flow page and never the not-found page.
+ * The link's route is Crew Activity with the task drawer open, not a thread (a task id, `sha256:...`, is not a thread
+ * id: that was #2659, which answered "Thread not found"). Legacy `#/crew/flow/task/...` redirects to `#/crew/activity?task=...`.
  */
 test("each task link opens its task, not Thread not found", async ({ page }) => {
   test.setTimeout(120_000);
   await page.setViewportSize(WINDOW);
   for (const id of [first, second]) {
     await page.goto(`${service.page}#/crew/flow/task/${encodeURIComponent(id)}`);
-    await expect(page.getByRole("region", { name: "Flow" })).toBeVisible({ timeout: PAGE_READY });
+    await expect
+      .poll(() => new URL(page.url()).hash, { timeout: PAGE_READY })
+      .toBe(`#/crew/activity?task=${encodeURIComponent(id)}`);
+    await expect(page.getByRole("dialog")).toBeVisible({ timeout: PAGE_READY });
+    await expect(page.getByRole("region", { name: "Flow" })).toHaveCount(0);
     await expect(page.getByText("Thread not found")).toHaveCount(0);
   }
 });

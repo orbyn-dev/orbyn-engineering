@@ -28,11 +28,11 @@ import { libraryReady, startService, type Service } from "./service";
  * Covered here:
  * - Pass: only licences allowed by `.orbyn/crew.json` (`MIT`, `MIT OR GPL-3.0-only` with `MIT` allowed) -> check outcome
  *   `pass`, task reaches `passed`, `not_verified` is empty, lead receives final `CrewResult` with `state: "passed"`, and
- *   the Flow task, Artifacts and Run pages render it.
+ *   `CrewTaskDetailDrawer` (`#/crew/activity?task=...`) and the Run/Artifacts APIs reflect it.
  * - Fail: a disallowed (`GPL-3.0-only`) and an unknown/missing-licence dependency present -> check outcome `fail` with a
  *   retained `log` artifact on `Evidence`, the worker's retry prompt carries the failure reason naming the offending
  *   packages, repeated failure stops the task (`stop_reason: "repeated_failure"`), lead receives final `CrewResult` with
- *   `state: "stopped"`, and the Flow task, Artifacts (including the `log` artifact hash) and Run pages render it.
+ *   `state: "stopped"`, and `CrewTaskDetailDrawer` (`#/crew/activity?task=...`) plus the Run/Artifacts APIs (including the `log` artifact hash) reflect it.
  *
  * The unconfigured case (no `licences.allowed` -> `skipped` / `needs_person`) is covered in `crew-needs-you-mac.spec.ts`.
  * Crew workers run on macOS only, so this spec skips elsewhere.
@@ -254,72 +254,32 @@ async function verifyTaskScreens(
   page: Page,
   task: string,
   opts: {
-    taskState: "passed" | "stopped";
-    runStateWord: "Passed" | "Stopped";
-    stageText: "1 of 1" | "BuildFailed";
-    gateReason: string;
-    checkOutcome: "pass" | "fail";
-    runSummary: "1 of 1 passed" | "No check result yet.";
-    commit: string;
-    expectLogArtifact: boolean;
+    outcome: string;
+    statusLabel: "Done" | "Failed";
+    progressStep: string;
+    progressText: string;
+    gateNotice: string | null;
   },
 ): Promise<void> {
-  await page.goto(`${service.page}#/crew/flow/task/${encodeURIComponent(task)}`);
-  const flow = page.getByRole("region", { name: "Flow" });
+  await page.goto(`${service.page}#/crew/activity?task=${encodeURIComponent(task)}`);
+  const drawer = page.getByRole("dialog");
   try {
-    await expect(flow).toBeVisible({ timeout: 10_000 });
+    await expect(drawer).toBeVisible({ timeout: 10_000 });
   } catch {
     // Under ORBYN_E2E_BUILT_UI=0, Vite can answer 504 (Outdated Optimize Dep) on cold start while re-bundling deps.
     await page.reload();
-    await expect(flow).toBeVisible({ timeout: PAGE_READY });
+    await expect(drawer).toBeVisible({ timeout: PAGE_READY });
   }
-  await expect(flow.locator(".fv-crumb")).toContainText(opts.taskState, {
-    timeout: PAGE_READY,
-  });
-  await expect(
-    flow.getByRole("list", { name: "Stages" }),
-  ).toContainText(opts.stageText);
-  await expect(flow.getByRole("region", { name: "Gates" })).toContainText(
-    opts.gateReason,
-  );
-
-  // Evidence / Check results on the Artifacts screen
-  await flow.getByRole("button", { name: "Artifacts", exact: true }).click();
-  const checkResults = page.getByRole("region", { name: "Check results" });
-  await expect(checkResults).toBeVisible({ timeout: PAGE_READY });
-  await expect(checkResults).toContainText(
-    `licence scan · ${CHECK_ID} · ${opts.checkOutcome}`,
-  );
-  if (opts.expectLogArtifact) {
-    const artifacts = checkResults
-      .getByRole("list", { name: "Artifacts this check named" })
-      .first();
-    await expect(artifacts).toBeVisible();
-    await expect(artifacts).toContainText(/log.*sha256:/);
-  } else {
-    await expect(checkResults).toContainText("No artifact captured");
+  await expect(drawer).toContainText(opts.outcome, { timeout: PAGE_READY });
+  await expect(drawer).toContainText(opts.statusLabel, { timeout: PAGE_READY });
+  await expect(drawer.locator("code")).toHaveText(task);
+  const progress = drawer.getByRole("region", { name: "Progress" });
+  await expect(progress).toBeVisible();
+  await expect(progress).toContainText(opts.progressStep);
+  await expect(progress).toContainText(opts.progressText);
+  if (opts.gateNotice) {
+    await expect(drawer.getByRole("alert")).toContainText(opts.gateNotice);
   }
-
-  // Run page screen
-  await page.getByRole("button", { name: "Task", exact: true }).click();
-  await flow.getByRole("button", { name: "Run page", exact: true }).click();
-  const runPage = page.getByRole("region", { name: "Run page" });
-  await expect(runPage).toBeVisible({ timeout: PAGE_READY });
-  await expect(runPage).toContainText(opts.runStateWord, {
-    timeout: PAGE_READY,
-  });
-  if (opts.runStateWord === "Stopped") {
-    await expect(runPage.getByRole("alert")).toContainText(
-      "Stopped: this run did not pass.",
-    );
-  }
-  await expect(runPage).toContainText(opts.runSummary);
-  await expect(runPage).toContainText(
-    `${opts.checkOutcome} licence_scan: ${CHECK_ID}`,
-  );
-  await expect(runPage).toContainText(`Proves: ${PROVES}`);
-  await expect(runPage).toContainText("Nothing was recorded as not verified.");
-  await expect(runPage).toContainText(opts.commit);
 }
 
 test("licence_scan passes against .orbyn/crew.json licences.allowed and reports Result, Evidence and Run end to end", async ({
@@ -397,14 +357,11 @@ test("licence_scan passes against .orbyn/crew.json licences.allowed and reports 
   expect(samples.samples[0]?.outcome).toBe("passed");
 
   await verifyTaskScreens(page, task, {
-    taskState: "passed",
-    runStateWord: "Passed",
-    stageText: "1 of 1",
-    gateReason: "All 1 runnable checks passed.",
-    checkOutcome: "pass",
-    runSummary: "1 of 1 passed",
-    commit: runPage.commit!,
-    expectLogArtifact: false,
+    outcome,
+    statusLabel: "Done",
+    progressStep: "Checks",
+    progressText: "1 of 1 passed",
+    gateNotice: null,
   });
 });
 
@@ -528,13 +485,10 @@ test("licence_scan fails when a disallowed or unknown licence appears and report
   expect(samples.samples[0]?.stop_reason).toBe("repeated_failure");
 
   await verifyTaskScreens(page, task, {
-    taskState: "stopped",
-    runStateWord: "Stopped",
-    stageText: "BuildFailed",
-    gateReason: "1 of 1 checks did not pass.",
-    checkOutcome: "fail",
-    runSummary: "No check result yet.",
-    commit: runPage.commit!,
-    expectLogArtifact: true,
+    outcome,
+    statusLabel: "Failed",
+    progressStep: "Build",
+    progressText: "Failed",
+    gateNotice: "1 of 1 checks did not pass.",
   });
 });

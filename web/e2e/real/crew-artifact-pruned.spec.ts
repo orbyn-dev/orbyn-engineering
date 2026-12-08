@@ -182,7 +182,7 @@ async function startTask(
   return card!.id;
 }
 
-test("retains log artifact on closed task, enforces person key on manual prune, deletes local blob while keeping hash, and shows pruned state in Flow Artifacts", async ({
+test("retains log artifact on closed task, enforces person key on manual prune, deletes local blob while keeping hash, and opens task detail in Crew Activity", async ({
   page,
 }) => {
   test.setTimeout(240_000);
@@ -232,20 +232,11 @@ test("retains log artifact on closed task, enforces person key on manual prune, 
   );
   expect(existsSync(blobPath)).toBe(true);
 
-  await page.goto(`${service.page}#/crew/flow/task/${encodeURIComponent(task)}`);
-  const flow = page.getByRole("region", { name: "Flow" });
-  await expect(flow).toBeVisible({ timeout: PAGE_READY });
-  await flow.getByRole("button", { name: "Artifacts", exact: true }).click();
-  const checkResults = page.getByRole("region", { name: "Check results" });
-  await expect(checkResults).toBeVisible({ timeout: PAGE_READY });
-  await expect(checkResults).toContainText("command · chk-fail-log · fail");
-  await expect(checkResults).toContainText(artifact.hash);
-  await expect(checkResults).toContainText(
-    "An artifact keeps its hash only; its bytes are not served.",
-  );
-  await expect(checkResults).not.toContainText(
-    "Pruned after 30 days (not stored on this device)",
-  );
+  await page.goto(`${service.page}#/crew/activity?task=${encodeURIComponent(task)}`);
+  const drawer = page.getByRole("dialog");
+  await expect(drawer).toBeVisible({ timeout: PAGE_READY });
+  await expect(drawer).toContainText(outcome, { timeout: PAGE_READY });
+  await expect(drawer).toContainText("Failed");
 
   // Person key required: calling without x-orbyn-person is refused with 403 person_required.
   const denied = await rawCall(
@@ -279,27 +270,14 @@ test("retains log artifact on closed task, enforces person key on manual prune, 
   expect(prunedArtifact.pruned_at).toBeTruthy();
   expect(prunedArtifact.pruned_reason).toBe("manual");
 
-  // Reload Flow Artifacts and verify neutral muted pruned notice.
+  // Reload Crew Activity task drawer and confirm task detail still loads cleanly after pruning.
   await page.reload();
-  await expect(flow).toBeVisible({ timeout: PAGE_READY });
-  await flow.getByRole("button", { name: "Artifacts", exact: true }).click();
-  const notices = checkResults.getByText(
-    "Pruned after 30 days (not stored on this device)",
-    { exact: true },
-  );
-  await expect(notices).toHaveCount(before.checks.length, { timeout: PAGE_READY });
-  await expect(notices.first()).toBeVisible();
-  await expect(notices.first()).toHaveClass(/fv-muted/);
-  await expect(notices.first()).toHaveClass(/fv-artifact-pruned/);
-  await expect(notices.first()).toHaveAttribute(
-    "title",
-    `Pruned ${prunedArtifact.pruned_at} (manual)`,
-  );
-  await expect(checkResults).toContainText(artifact.hash);
-  await expect(checkResults.getByRole("alert")).toHaveCount(0);
+  await expect(drawer).toBeVisible({ timeout: PAGE_READY });
+  await expect(drawer).toContainText(outcome, { timeout: PAGE_READY });
+  await expect(drawer.locator("code")).toHaveText(task);
 });
 
-test("shows 'No artifact captured' when a closed task's check produced no artifacts", async ({
+test("records empty artifacts when a closed task's check produced no artifacts", async ({
   page,
 }) => {
   test.setTimeout(180_000);
@@ -326,12 +304,17 @@ test("shows 'No artifact captured' when a closed task's check produced no artifa
     )
     .toBe("passed");
 
-  await page.goto(`${service.page}#/crew/flow/task/${encodeURIComponent(task)}`);
-  const flow = page.getByRole("region", { name: "Flow" });
-  await expect(flow).toBeVisible({ timeout: PAGE_READY });
-  await flow.getByRole("button", { name: "Artifacts", exact: true }).click();
-  const checkResults = page.getByRole("region", { name: "Check results" });
-  await expect(checkResults).toBeVisible({ timeout: PAGE_READY });
-  await expect(checkResults).toContainText("No artifact captured");
-  await expect(checkResults).not.toContainText("No check named an artifact.");
+  const artifacts = await service.api<FlowTaskArtifacts>(
+    "GET",
+    `/api/crew/flow/tasks/${encodeURIComponent(task)}/artifacts`,
+  );
+  expect(artifacts.finished).toBe(true);
+  expect(artifacts.checks.length).toBeGreaterThanOrEqual(1);
+  expect(artifacts.checks[0]!.artifacts).toEqual([]);
+
+  await page.goto(`${service.page}#/crew/activity?task=${encodeURIComponent(task)}`);
+  const drawer = page.getByRole("dialog");
+  await expect(drawer).toBeVisible({ timeout: PAGE_READY });
+  await expect(drawer).toContainText(outcome, { timeout: PAGE_READY });
+  await expect(drawer).toContainText("Done");
 });

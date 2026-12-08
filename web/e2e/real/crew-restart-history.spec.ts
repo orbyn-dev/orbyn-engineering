@@ -32,7 +32,8 @@ import { expectNoRawId, expectTitled } from "./needs-you-title";
  * - Kill #2 (`SIGKILL`) and restart `orbynd` #3 on the same `--data-dir`: recovery excuses downtime and stops the task
  *   (`already_resumed` / `worker_stopped_twice`).
  * - Assert `GET /api/crew/tasks/{id}/ledger` (200 oldest-first safe fields, 404 `not_found` for unknown task id),
- *   Flow zoom `"Restart history"`, and the Inbox `"Stopped: its worker stopped twice"` row + `Dismiss` persistence.
+ *   the legacy `#/crew/flow/task/{id}` redirect to `#/crew/activity?task={id}` opening `CrewTaskDetailDrawer`, and the
+ *   Inbox `"Stopped: its worker stopped twice"` row + `Dismiss` persistence.
  */
 
 const WEB = resolve(import.meta.dirname, "../..");
@@ -331,7 +332,7 @@ function assertSafeLedgerLine(line: CrewTaskLedgerLine) {
   expect(Number.isNaN(Date.parse(line.at))).toBe(false);
 }
 
-test("real worker resumes once, stops on second restart, renders Restart history, and dismisses worker_stopped_twice", async ({
+test("real worker resumes once, stops on second restart, opens task detail drawer, and dismisses worker_stopped_twice", async ({
   page,
 }) => {
   test.setTimeout(240_000);
@@ -543,29 +544,28 @@ test("real worker resumes once, stops on second restart, renders Restart history
   expect(unknownLedger.status).toBe(404);
   expect(unknownLedger.body).toMatchObject({ code: "not_found" });
 
-  // Open the task's Flow zoom page in real Chromium and verify "Restart history".
+  // Legacy #/crew/flow/task/{id} redirects to #/crew/activity?task={id} and opens CrewTaskDetailDrawer.
   await page.goto(
     `${activeDaemon.page}#/crew/flow/task/${encodeURIComponent(taskId)}`,
   );
-  const history = page.getByRole("region", { name: "Restart history" });
-  await expect(history).toBeVisible({ timeout: PAGE_READY });
-  await expect(history.locator("h3")).toHaveText("Restart history");
-  const historyItems = history.getByRole("listitem");
-  await expect(historyItems).toHaveCount(4);
-  await expect(historyItems.nth(0)).toContainText(
-    "Under a minute of downtime not counted.",
+  await expect
+    .poll(() => new URL(page.url()).hash, { timeout: PAGE_READY })
+    .toBe(`#/crew/activity?task=${encodeURIComponent(taskId)}`);
+  await expect(page.getByRole("region", { name: "Restart history" })).toHaveCount(
+    0,
   );
-  await expect(historyItems.nth(1)).toContainText(
-    "Resumed after a restart from round 1.",
+  const drawer = page.getByRole("dialog");
+  await expect(drawer).toBeVisible({ timeout: PAGE_READY });
+  await expect(drawer.getByRole("alert")).toContainText(
+    "Worker stopped again after resuming once.",
+    { timeout: PAGE_READY },
   );
-  await expect(historyItems.nth(2)).toContainText(
-    "Under a minute of downtime not counted.",
+  await expect(drawer.getByRole("region", { name: "Progress" })).toBeVisible();
+  await expect(drawer.locator("details.ch-drawer-tech")).toHaveJSProperty(
+    "open",
+    false,
   );
-  await expect(historyItems.nth(3)).toContainText(
-    "Stopped after a second restart. A task resumes once.",
-  );
-  await expect(history).not.toContainText(taskId);
-  await expect(history).not.toContainText("worker-");
+  await expect(drawer).not.toContainText("worker-");
 
   // Verify Needs you field and open Crew Inbox.
   const needs = await activeDaemon.api<NeedsYouList>(
@@ -582,18 +582,7 @@ test("real worker resumes once, stops on second restart, renders Restart history
   ]);
   expectTitled(item, OUTCOME);
 
-  // Verify Board Needs you column (not on Stopped rail), Review waiting_elsewhere, and Dashboard before Inbox dismissal.
-  await page.goto(`${activeDaemon.page}#/crew/board`);
-  const needsColumn = page.getByRole("region", { name: /^Needs you, 1/ });
-  const boardCard = needsColumn.locator(`[data-task="${taskId}"]`);
-  await expect(boardCard).toBeVisible({ timeout: PAGE_READY });
-  await expect(boardCard).toContainText("The worker stopped twice.");
-  await expect(
-    page
-      .getByRole("region", { name: /^Stopped · Cancelled/ })
-      .locator(`[data-task="${taskId}"]`),
-  ).toHaveCount(0);
-
+  // Verify Review waiting_elsewhere and Dashboard live.needs_you APIs before Inbox dismissal.
   const reviewBefore = await activeDaemon.api<AutopilotReviewQueue>(
     "GET",
     "/api/crew/autopilot/review?limit=50&offset=0",
@@ -601,11 +590,6 @@ test("real worker resumes once, stops on second restart, renders Restart history
   expect(reviewBefore.waiting_elsewhere).toEqual([
     { kind: "worker_stopped_twice", count: 1 },
   ]);
-  await page.goto(`${activeDaemon.page}#/crew/review`);
-  await expect(page.getByTestId("waiting-elsewhere")).toHaveText(
-    /^1 more waits for you in the Inbox/,
-    { timeout: PAGE_READY },
-  );
 
   const utcOffset = await page.evaluate(() => -new Date().getTimezoneOffset());
   const dashBefore = await activeDaemon.api<CrewDashboard>(
@@ -615,16 +599,6 @@ test("real worker resumes once, stops on second restart, renders Restart history
   expect(dashBefore.live.needs_you).toEqual([
     { kind: "worker_stopped_twice", count: 1 },
   ]);
-  await page.goto(
-    `${activeDaemon.page}#/crew/review/dashboard?repo=${encodeURIComponent(added.id)}`,
-  );
-  const tileBefore = page
-    .getByRole("group", { name: "Right now" })
-    .locator('[data-tile="Needs you"]');
-  await expect(tileBefore).toContainText("A worker that stopped twice", {
-    timeout: PAGE_READY,
-  });
-  await expect(tileBefore).not.toContainText("Nothing waits for you.");
 
   await page.goto(`${activeDaemon.page}#/crew/inbox`);
   const filterBar = page.getByRole("group", { name: "Filter the inbox" });
@@ -646,7 +620,7 @@ test("real worker resumes once, stops on second restart, renders Restart history
   );
   await expectNoRawId(rows, item);
   await expect(
-    page.getByText("Resumed tasks are running again; see Board."),
+    page.getByText("Resumed tasks are running again; see Activity."),
   ).toBeVisible();
   await expect(page.locator(".fv-nav-count")).toHaveAttribute(
     "aria-label",
@@ -689,7 +663,7 @@ test("real worker resumes once, stops on second restart, renders Restart history
     ),
   ).toBeNull();
 
-  // Confirm it stays dismissed across reload, and Review, Dashboard, and Board clear together.
+  // Confirm it stays dismissed across reload, and Review and Dashboard APIs clear together.
   await page.reload();
   await expect(
     page.getByText("Nothing needs you", { exact: true }),
@@ -712,35 +686,10 @@ test("real worker resumes once, stops on second restart, renders Restart history
     "/api/crew/autopilot/review?limit=50&offset=0",
   );
   expect(reviewAfter.waiting_elsewhere ?? []).toEqual([]);
-  await page.goto(`${activeDaemon.page}#/crew/review`);
-  await expect(page.getByText("Nothing to review")).toBeVisible({
-    timeout: PAGE_READY,
-  });
-  await expect(page.getByTestId("waiting-elsewhere")).toHaveCount(0);
 
   const dashAfter = await activeDaemon.api<CrewDashboard>(
     "GET",
     `/api/crew/dashboard?project=${encodeURIComponent(added.id)}&days=60&utc_offset_minutes=${utcOffset}`,
   );
   expect(dashAfter.live.needs_you).toEqual([]);
-  await page.goto(
-    `${activeDaemon.page}#/crew/review/dashboard?repo=${encodeURIComponent(added.id)}`,
-  );
-  await expect(
-    page
-      .getByRole("group", { name: "Right now" })
-      .locator('[data-tile="Needs you"]'),
-  ).toContainText("Nothing waits for you.", { timeout: PAGE_READY });
-
-  await page.goto(`${activeDaemon.page}#/crew/board`);
-  await expect(
-    page.getByText("Nothing waits for you.", { exact: true }),
-  ).toBeVisible({ timeout: PAGE_READY });
-  const rail = page.getByRole("region", { name: /^Stopped · Cancelled/ });
-  await rail.getByRole("button", { name: /^Stopped · Cancelled/ }).click();
-  const stopped = rail.locator(`[data-task="${taskId}"]`);
-  await expect(stopped).toBeVisible();
-  await expect(stopped).toContainText(
-    "The worker’s engine stopped with an error. It had already resumed once, so it did not resume again.",
-  );
 });

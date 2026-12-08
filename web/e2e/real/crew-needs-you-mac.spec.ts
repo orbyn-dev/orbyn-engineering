@@ -29,21 +29,21 @@ import { libraryReady, startService, type Service } from "./service";
  *
  * Covered:
  * - A worker stopped for its budget (`tripwire_stop`, "The task used up its budget, so the worker stopped."): the field, the
- *   Taskboard's Needs you column, the Review queue's `waiting_elsewhere` and its line, the dashboard's Right now row, and the
- *   Map's own words; Inbox UI dismissal clears them (keeping `localStorage` `null`) and the crew reads Idle. The Inbox draws one row for it and the sidebar's
+ *   Review queue's `waiting_elsewhere`, the dashboard's `live.needs_you`, and the Map's `idle: false`; Inbox UI dismissal
+ *   clears them (keeping `localStorage` `null`) and the crew reads Idle. The Inbox draws one row for it and the sidebar's
  *   Crew count says 1 (#2698); its dismissal clears both (#2704).
- * - The Map's Working word and its why line ("Checks running") while a worker's check runs, with the summary counts and the
- *   board's and dashboard's own reads of the same work.
+ * - While a worker's check runs, the Map API reports `working: "verifying"` and `idle: false`, and the dashboard API reads
+ *   `live.working` (`verifying`).
  * - A merge held at the gate (`merge_gate_waiting`, Autopilot Off): a passed worker task queued through the person's route, a
  *   forge-shaped origin with stand-in `gh` and SSH programs, and the person's release that drops the item.
  * - A worker stopped for repeated check failure (`repeated_failure`, "The same check kept failing, so the worker stopped."):
- *   the field, Board Needs you, Inbox + sidebar count 1, Review `waiting_elsewhere`, Dashboard Right now, Inbox UI dismissal
- *   (with `localStorage` staying `null`) clearing all readers, and the `Stopped · Cancelled` rail showing the sentence.
- * - A task stopped by the lead (`lead_stopped`, "The lead stopped this task."): `crew_stop` while `verifying`, verifying
- *   `GET /api/crew/needs-you` and Inbox stay empty, and the `Stopped · Cancelled` rail renders the sentence.
+ *   the field, Inbox + sidebar count 1, Review `waiting_elsewhere`, Dashboard `live.needs_you`, and Inbox UI dismissal
+ *   (with `localStorage` staying `null`) clearing all readers.
+ * - A task stopped by the lead (`lead_stopped`): `crew_stop` while `verifying`, verifying `GET /api/crew/needs-you` and Inbox
+ *   stay empty, and `#/crew/activity?task=<id>` opens its `CrewTaskDetailDrawer`.
  * - A task no check can decide (`task_needs_person`, "No check this version can run decided the task, so a person decides."):
  *   the field with its sentence typed `checks_undecided`, the Inbox's one "Needs your decision" row with Open thread and no Dismiss, the sidebar's
- *   count, the board card, the Review line, the dashboard row, and a refused dismissal.
+ *   count, Review `waiting_elsewhere`, Dashboard `live.needs_you`, and a refused dismissal.
  *
  * Not covered, honestly (see docs/parity.md M23):
  * - A worker stopped by a trip wire (`too_many_denials`, `injection_suspected`). The service stops a task for these only on a
@@ -61,8 +61,6 @@ const WINDOW = { width: 1500, height: 1000 };
 const PAGE_READY = 30_000;
 const BUDGET_WORDS = "The task used up its budget, so the worker stopped.";
 const REPEATED_WORDS = "The same check kept failing, so the worker stopped.";
-const LEAD_STOPPED_WORDS = "The lead stopped this task.";
-const BOARD_EMPTY_NEEDS_YOU = "Nothing waits for you.";
 const DISMISSED_STOPS_KEY = "orbyn.needsyou.dismissedStops";
 const GATE_WORDS = "A merge waits for your release.";
 
@@ -263,13 +261,6 @@ const dashboard = (page: Page) =>
       ),
     );
 const crewCount = (page: Page) => page.locator(".fv-nav-count");
-const rightNow = (page: Page) => page.getByRole("group", { name: "Right now" });
-
-/** The Map's row for one worker, found by the words of its brief. */
-const mapRow = (page: Page, outcome: string) =>
-  page.getByRole("list", { name: "Crew" }).locator("button", {
-    hasText: outcome,
-  });
 
 /** Dismisses the single Inbox row via UI, asserts the service call + null localStorage, and verifies Inbox + sidebar clear together. */
 async function dismissInInbox(page: Page, kind: string, id: string) {
@@ -312,7 +303,7 @@ const BUDGET_OUTCOME =
 let budgetTask: string;
 let budgetCrew: string;
 
-test("a worker stopped for its budget is one item the board, the review line, the dashboard and the Map read", async ({
+test("a worker stopped for its budget is one item the field, review, dashboard and Map APIs read", async ({
   page,
 }) => {
   test.setTimeout(240_000);
@@ -341,43 +332,18 @@ test("a worker stopped for its budget is one item the board, the review line, th
   ]);
   expectTitled(item, BUDGET_OUTCOME);
 
-  // The Taskboard's Needs you column draws the card with the same sentence, not on the Stopped rail.
-  await page.goto(`${service.page}#/crew/board`);
-  const column = page.getByRole("region", { name: /^Needs you, 1/ });
-  const card = column.locator(`[data-task="${budgetTask}"]`);
-  await expect(card).toBeVisible({ timeout: PAGE_READY });
-  await expect(card).toContainText(BUDGET_WORDS);
-
-  // The Review queue's own read names the wait it does not answer, and the tab says so.
+  // The Review queue's own read names the wait it does not answer.
   expect((await review()).waiting_elsewhere).toEqual([
     { kind: "tripwire_stop", count: 1 },
   ]);
-  await page.goto(`${service.page}#/crew/review`);
-  await expect(page.getByTestId("waiting-elsewhere")).toHaveText(
-    /^1 more waits for you in the Inbox/,
-    { timeout: PAGE_READY },
-  );
 
-  // The dashboard's live row carries it and draws it.
+  // The dashboard's live row carries it.
   expect((await dashboard(page)).live.needs_you).toEqual([
     { kind: "tripwire_stop", count: 1 },
   ]);
-  await page.goto(`${service.page}#/crew/review/dashboard?repo=${projectId}`);
-  const tile = rightNow(page).locator('[data-tile="Needs you"]');
-  await expect(tile).toContainText("A task stopped by a trip wire", {
-    timeout: PAGE_READY,
-  });
-  await expect(tile).not.toContainText("Nothing waits for you.");
 
-  // The Map: the worker keeps its own word, Stopped, and the crew is not Idle while the field names a wait for it.
+  // The crew is not Idle while the field names a wait for it.
   expect((await flowMap(budgetCrew)).idle).toBe(false);
-  await page.goto(`${service.page}#/crew/map`);
-  await expect(page.getByTestId("map-summary")).toHaveText(
-    "1 worker · 0 working · 0 need you",
-    { timeout: PAGE_READY },
-  );
-  await expect(mapRow(page, BUDGET_OUTCOME)).toContainText("Stopped");
-  await expect(page.locator(".mp-idle")).toHaveCount(0);
 });
 
 /** #2698: the Inbox's row and the sidebar's Crew count come from the same field, so a budget stop (no ledger row) is one row and a count of 1. */
@@ -402,7 +368,7 @@ test("a worker stopped for its budget is one row in the Inbox and one in the sid
   );
 });
 
-test("one dismissal clears the board, the review line and the dashboard, leaves the card on the Stopped rail and the crew Idle", async ({
+test("one dismissal clears the review, dashboard, and Map APIs while leaving the task stopped and the crew Idle", async ({
   page,
 }) => {
   test.setTimeout(180_000);
@@ -412,39 +378,11 @@ test("one dismissal clears the board, the review line and the dashboard, leaves 
   await dismissInInbox(page, "tripwire_stop", budgetTask);
 
   expect((await review()).waiting_elsewhere ?? []).toEqual([]);
-  await page.goto(`${service.page}#/crew/review`);
-  await expect(page.getByText("Nothing to review")).toBeVisible({
-    timeout: PAGE_READY,
-  });
-  await expect(page.getByTestId("waiting-elsewhere")).toHaveCount(0);
-
   expect((await dashboard(page)).live.needs_you).toEqual([]);
-  await page.goto(`${service.page}#/crew/review/dashboard?repo=${projectId}`);
-  await expect(rightNow(page).locator('[data-tile="Needs you"]')).toContainText(
-    "Nothing waits for you.",
-    { timeout: PAGE_READY },
-  );
-
-  // The card leaves Needs you and sits on the Stopped rail; the task itself is untouched.
-  await page.goto(`${service.page}#/crew/board`);
-  await expect(page.getByText(BOARD_EMPTY_NEEDS_YOU)).toBeVisible({
-    timeout: PAGE_READY,
-  });
-  const rail = page.getByRole("region", { name: /^Stopped · Cancelled/ });
-  await rail.getByRole("button", { name: /^Stopped · Cancelled/ }).click();
-  const stopped = rail.locator(`[data-task="${budgetTask}"]`);
-  await expect(stopped).toBeVisible();
-  await expect(stopped).toContainText(BUDGET_WORDS);
   expect((await run(budgetTask)).state).toBe("stopped");
 
-  // Nothing waits and nothing works: the service says the crew is Idle and the Map draws the word.
+  // Nothing waits and nothing works: the service says the crew is Idle.
   expect((await flowMap(budgetCrew)).idle).toBe(true);
-  await page.goto(`${service.page}#/crew/map`);
-  await expect(page.getByTestId("map-summary")).toHaveText(
-    "1 worker · 0 working · 0 need you · Idle",
-    { timeout: PAGE_READY },
-  );
-  await expect(page.locator(".mp-idle")).toHaveCount(1);
 
   // A dismissed wait is not announced to a window either.
   const claimed = await service.api<unknown>(
@@ -460,7 +398,7 @@ const SLOW_OUTCOME =
 let slowTask: string;
 let slowCrew: string;
 
-test("the Map says Working with its why line while a worker's check runs, and the board and dashboard read the same work", async ({
+test("the Map and dashboard APIs report verifying while a worker's check runs, then passed when it finishes", async ({
   page,
 }) => {
   test.setTimeout(240_000);
@@ -484,44 +422,16 @@ test("the Map says Working with its why line while a worker's check runs, and th
   const map = await flowMap(slowCrew);
   expect(map.idle).toBe(false);
 
-  await page.goto(`${service.page}#/crew/map`);
-  await expect(page.getByTestId("map-summary")).toHaveText(
-    "1 worker · 1 working · 0 need you",
-    { timeout: PAGE_READY },
-  );
-  const row = mapRow(page, SLOW_OUTCOME);
-  await expect(row.getByText("Working", { exact: true })).toBeVisible();
-  await expect(row.getByText("Checks running")).toBeVisible();
-  await expect(row.getByText("Verifying", { exact: true })).toHaveCount(0);
-  await expect(page.locator(".mp-idle")).toHaveCount(0);
-
-  // The board's Working line and the dashboard's Working tile read the same function.
-  await page.goto(`${service.page}#/crew/board`);
-  const card = page.locator(`[data-task="${slowTask}"]`);
-  await expect(card).toContainText("Working · checks running", {
-    timeout: PAGE_READY,
-  });
   const live = (await dashboard(page)).live;
   expect(live.working).toEqual([{ why: "verifying", count: 1 }]);
-  await page.goto(`${service.page}#/crew/review/dashboard?repo=${projectId}`);
-  const working = rightNow(page).locator('[data-tile="Working"]');
-  await expect(working).toBeVisible({ timeout: PAGE_READY });
-  await expect(working).not.toContainText("Nothing is running.");
 
-  // When the check ends the task passes, the worker's word is its task's, and the crew is not working.
+  // When the check ends the task passes.
   await expect
     .poll(async () => (await run(slowTask)).state, { timeout: 90_000 })
     .toBe("passed");
-  await page.goto(`${service.page}#/crew/map`);
-  await expect(mapRow(page, SLOW_OUTCOME)).toContainText("Passed", {
-    timeout: PAGE_READY,
-  });
-  await expect(page.getByTestId("map-summary")).toContainText(
-    "1 worker · 0 working",
-  );
 });
 
-test("a passed worker's merge held at the gate is one item the field, the Inbox, the sidebar, the review line and the dashboard read, and the release drops it", async ({
+test("a passed worker's merge held at the gate is one item the field, the Inbox, the sidebar, the review API and the dashboard API read, and the release drops it", async ({
   page,
 }) => {
   test.setTimeout(240_000);
@@ -562,25 +472,13 @@ test("a passed worker's merge held at the gate is one item the field, the Inbox,
     "1 thing waits for you",
   );
 
-  // The Review queue's read names the wait it does not answer, and the tab says so.
+  // The Review queue's read names the wait it does not answer, and the dashboard's live row carries it.
   expect((await review()).waiting_elsewhere).toEqual([
     { kind: "merge_gate_waiting", count: 1 },
   ]);
-  await page.goto(`${service.page}#/crew/review`);
-  await expect(page.getByTestId("waiting-elsewhere")).toHaveText(
-    /^1 more waits for you in the Inbox/,
-    { timeout: PAGE_READY },
-  );
-
-  // The dashboard's live row draws it.
   expect((await dashboard(page)).live.needs_you).toEqual([
     { kind: "merge_gate_waiting", count: 1 },
   ]);
-  await page.goto(`${service.page}#/crew/review/dashboard?repo=${projectId}`);
-  const tile = rightNow(page).locator('[data-tile="Needs you"]');
-  await expect(tile).toContainText("A merge to release", {
-    timeout: PAGE_READY,
-  });
 
   // Answered by the person's release, not dismissed: the item leaves every reader on one load.
   const released = await service.api<{ released: boolean }>(
@@ -602,7 +500,7 @@ test("a passed worker's merge held at the gate is one item the field, the Inbox,
 const REPEATED_OUTCOME =
   "Write repeated.txt, commit it and report it. [crew-worker:repeated.txt:the repeated note is committed]";
 
-test("a worker stopped for repeated check failure (`repeated_failure`) is one item across the board, review, dashboard, Inbox and sidebar, and Inbox dismissal clears all readers", async ({
+test("a worker stopped for repeated check failure (`repeated_failure`) is one item across Inbox, sidebar, review and dashboard APIs, and Inbox dismissal clears all readers", async ({
   page,
 }) => {
   test.setTimeout(240_000);
@@ -630,17 +528,6 @@ test("a worker stopped for repeated check failure (`repeated_failure`) is one it
   ]);
   expectTitled(item, REPEATED_OUTCOME);
 
-  await page.goto(`${service.page}#/crew/board`);
-  const column = page.getByRole("region", { name: /^Needs you, 1/ });
-  const card = column.locator(`[data-task="${repeatedTask}"]`);
-  await expect(card).toBeVisible({ timeout: PAGE_READY });
-  await expect(card).toContainText(REPEATED_WORDS);
-  await expect(
-    page
-      .getByRole("region", { name: /^Stopped · Cancelled/ })
-      .locator(`[data-task="${repeatedTask}"]`),
-  ).toHaveCount(0);
-
   await page.goto(`${service.page}#/crew/inbox`);
   const rows = page
     .getByRole("list", { name: "Needs you" })
@@ -659,47 +546,14 @@ test("a worker stopped for repeated check failure (`repeated_failure`) is one it
   expect((await review()).waiting_elsewhere).toEqual([
     { kind: "tripwire_stop", count: 1 },
   ]);
-  await page.goto(`${service.page}#/crew/review`);
-  await expect(page.getByTestId("waiting-elsewhere")).toHaveText(
-    /^1 more waits for you in the Inbox/,
-    { timeout: PAGE_READY },
-  );
-
   expect((await dashboard(page)).live.needs_you).toEqual([
     { kind: "tripwire_stop", count: 1 },
   ]);
-  await page.goto(`${service.page}#/crew/review/dashboard?repo=${projectId}`);
-  const tile = rightNow(page).locator('[data-tile="Needs you"]');
-  await expect(tile).toContainText("A task stopped by a trip wire", {
-    timeout: PAGE_READY,
-  });
-  await expect(tile).not.toContainText("Nothing waits for you.");
 
   await dismissInInbox(page, "tripwire_stop", repeatedTask);
 
   expect((await review()).waiting_elsewhere ?? []).toEqual([]);
-  await page.goto(`${service.page}#/crew/review`);
-  await expect(page.getByText("Nothing to review")).toBeVisible({
-    timeout: PAGE_READY,
-  });
-  await expect(page.getByTestId("waiting-elsewhere")).toHaveCount(0);
-
   expect((await dashboard(page)).live.needs_you).toEqual([]);
-  await page.goto(`${service.page}#/crew/review/dashboard?repo=${projectId}`);
-  await expect(rightNow(page).locator('[data-tile="Needs you"]')).toContainText(
-    "Nothing waits for you.",
-    { timeout: PAGE_READY },
-  );
-
-  await page.goto(`${service.page}#/crew/board`);
-  await expect(page.getByText(BOARD_EMPTY_NEEDS_YOU)).toBeVisible({
-    timeout: PAGE_READY,
-  });
-  const rail = page.getByRole("region", { name: /^Stopped · Cancelled/ });
-  await rail.getByRole("button", { name: /^Stopped · Cancelled/ }).click();
-  const stopped = rail.locator(`[data-task="${repeatedTask}"]`);
-  await expect(stopped).toBeVisible();
-  await expect(stopped).toContainText(REPEATED_WORDS);
   expect((await run(repeatedTask)).state).toBe("stopped");
   expect((await flowMap(repeatedCrew)).idle).toBe(true);
 });
@@ -707,7 +561,7 @@ test("a worker stopped for repeated check failure (`repeated_failure`) is one it
 const LEAD_STOP_OUTCOME =
   "Write lead-stop.txt, commit it and report it. [crew-worker:lead-stop.txt:the lead stop note is committed]";
 
-test("a task stopped by the lead (`lead_stopped`) stays out of Needs you and renders its sentence on the Board Stopped rail", async ({
+test("a task stopped by the lead (`lead_stopped`) stays out of Needs you and opens its detail drawer in Activity", async ({
   page,
 }) => {
   test.setTimeout(240_000);
@@ -740,15 +594,12 @@ test("a task stopped by the lead (`lead_stopped`) stays out of Needs you and ren
   ).toBeVisible({ timeout: PAGE_READY });
   await expect(crewCount(page)).toHaveCount(0);
 
-  await page.goto(`${service.page}#/crew/board`);
-  await expect(page.getByText(BOARD_EMPTY_NEEDS_YOU)).toBeVisible({
-    timeout: PAGE_READY,
-  });
-  const rail = page.getByRole("region", { name: /^Stopped · Cancelled/ });
-  await rail.getByRole("button", { name: /^Stopped · Cancelled/ }).click();
-  const stopped = rail.locator(`[data-task="${leadStopTask}"]`);
-  await expect(stopped).toBeVisible();
-  await expect(stopped).toContainText(LEAD_STOPPED_WORDS);
+  await page.goto(
+    `${service.page}#/crew/activity?task=${encodeURIComponent(leadStopTask)}`,
+  );
+  const drawer = page.getByRole("dialog");
+  await expect(drawer).toBeVisible({ timeout: PAGE_READY });
+  await expect(drawer.getByText("Failed", { exact: true }).first()).toBeVisible();
   expect((await needsYou()).items).toEqual([]);
 });
 
@@ -757,7 +608,7 @@ const UNDECIDED_OUTCOME =
 const UNDECIDED_WORDS =
   "No check this version can run decided the task, so a person decides.";
 
-test("a task no check can decide waits for a person (`task_needs_person`): the field, the Inbox's question row, the sidebar, the board and the dashboard read it", async ({
+test("a task no check can decide waits for a person (`task_needs_person`): the field, the Inbox's question row, the sidebar, and the review/dashboard APIs read it", async ({
   page,
 }) => {
   test.setTimeout(240_000);
@@ -815,30 +666,13 @@ test("a task no check can decide waits for a person (`task_needs_person`): the f
     "1 thing waits for you",
   );
 
-  // The Taskboard's Needs you column holds the card, the Review queue's line names the wait it does not answer, and the
-  // dashboard draws it.
-  await page.goto(`${service.page}#/crew/board`);
-  const card = page
-    .getByRole("region", { name: /^Needs you, 1/ })
-    .locator(`[data-task="${started.task}"]`);
-  await expect(card).toBeVisible({ timeout: PAGE_READY });
-  await expect(card).toContainText(UNDECIDED_WORDS);
+  // The Review queue and dashboard APIs report the same wait.
   expect((await review()).waiting_elsewhere).toEqual([
     { kind: "task_needs_person", count: 1 },
   ]);
-  await page.goto(`${service.page}#/crew/review`);
-  await expect(page.getByTestId("waiting-elsewhere")).toHaveText(
-    /^1 more waits for you in the Inbox/,
-    { timeout: PAGE_READY },
-  );
   expect((await dashboard(page)).live.needs_you).toEqual([
     { kind: "task_needs_person", count: 1 },
   ]);
-  await page.goto(`${service.page}#/crew/review/dashboard?repo=${projectId}`);
-  await expect(rightNow(page).locator('[data-tile="Needs you"]')).toContainText(
-    "asked",
-    { timeout: PAGE_READY, ignoreCase: true },
-  );
 
   // Open thread lands on the lead's thread; the row has no dismissal and nothing was written.
   await page.goto(`${service.page}#/crew/inbox`);
