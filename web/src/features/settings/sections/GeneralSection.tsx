@@ -15,6 +15,7 @@ import { DETAIL_ROWS, detailsMenuItems } from "../../../product/ui/details";
 import { DesktopApp } from "./DesktopApp";
 import { QuickLauncherSettingsSection } from "../../launcher";
 import { SnapshotSettingsSection } from "../../snapshot";
+import { AdvancedGroup } from "../rows/AdvancedGroup";
 import { PreferenceGroups } from "../rows/PreferenceRows";
 import { Toggle } from "./parts";
 import { WelcomeStepsRows } from "./WelcomeStepsRows";
@@ -107,6 +108,7 @@ export function GeneralSection() {
       <PreferenceGroups groups={[{ title: "", rows: [{
         key: "default_thread_env_mode",
         title: settingsLabel("general-new-threads-start-in"),
+        description: "Work in your current folder, or in an isolated copy (worktree).",
         options: [
           { value: "local", label: "Current checkout" },
           { value: "worktree", label: "A new worktree" },
@@ -137,14 +139,6 @@ export function GeneralSection() {
           set={(on) => setPrefs({ inAppNotifications: on })}
         />
       </SettingGroup>
-      <PreferenceGroups groups={[{ title: "", rows: [
-        { key: "terminal_attention_enabled", title: settingsLabel("general-terminal-agents-waiting"),
-          description: "Notify when a terminal agent waits for input (applies to new waits)." },
-        { key: "terminal_attention_quiet_seconds", title: settingsLabel("general-terminal-agents-quiet-time"),
-          description: "How long a terminal stays quiet before it counts as waiting",
-          showWhen: (valueOf) => valueOf("terminal_attention_enabled") !== false,
-          render: (value, save, control) => <NumberWithUnit value={value} unit="seconds" min={10} max={120} label={settingsLabel("general-terminal-agents-quiet-time")} save={save} disabled={control.disabled} /> },
-      ] }]} />
       {macos ? (
         <PreferenceGroups groups={[{ title: "", rows: [{
           key: "quit_confirmation",
@@ -158,66 +152,78 @@ export function GeneralSection() {
           ],
         }] }]} />
       ) : null}
-      <SettingGroup>
-        <SettingRow title={settingsLabel("general-project-grouping")} description="How projects in the same repository are shown">
-          <Segmented
-            label="Project grouping"
-            value={projectGrouping}
-            options={[
-              { value: "repository", label: "Repository" },
-              { value: "repository_path", label: "Repository path" },
-              { value: "separate", label: "Separate" },
-            ]}
-            onChange={(value) => setPrefs({ projectGrouping: value as ProjectGroupingMode })}
-          />
-        </SettingRow>
-        <SettingRow title={settingsLabel("general-project-order")}>
-          <Segmented label="Project order" value={projectSort} options={[...order]} onChange={(value) => setPrefs({ projectSort: value })} />
-        </SettingRow>
-        <SettingRow title={settingsLabel("general-thread-order")}>
-          <Segmented label="Thread order" value={threadSort} options={[...order]} onChange={(value) => setPrefs({ threadSort: value })} />
-        </SettingRow>
-        <Toggle
-          title={settingsLabel("general-working-section")}
-          description="Fold working threads into a shelf at the top of the sidebar"
-          on={working}
-          set={(on) => setPrefs({ workingSection: on })}
-        />
-        <SettingRow title={settingsLabel("general-rows")} description="Choose what the Details tab shows. You can also right-click it.">
-          <DetailRowsButton />
-        </SettingRow>
-      </SettingGroup>
-      <BackgroundPauseStatus state={background} />
-      <PreferenceGroups groups={[{ title: "", rows: [{
-        key: "background_activity_profile",
-        title: settingsLabel("general-activity-profile"),
-        description: "How often the app refreshes in the background",
-        segmented: true,
-        options: [
-          { value: "balanced", label: "Balanced" },
-          { value: "saver", label: "Saver" },
-          { value: "performance", label: "Performance" },
-        ],
-      },
-      unitRow("automatic_git_fetch_minutes", settingsLabel("general-git-fetch-interval-minutes"), "Background git fetch period"),
-      unitRow("provider_health_refresh_minutes", settingsLabel("general-provider-health-interval-minutes"), "How often providers are checked"),
-      { key: "crew_turn_budget", title: settingsLabel("general-crew-turn-budget"), description: "Turns each crew may spend. Once spent, no new Crew task starts; running tasks finish. 0 is no budget.",
-        render: (value, save, control) => <NumberWithUnit value={value} unit="turns" min={0} label={settingsLabel("general-crew-turn-budget")} save={save} disabled={control.disabled} /> },
-      { key: "enable_provider_update_checks", title: settingsLabel("general-check-providers-for-updates") },
-      { key: "keep_awake_during_runs", title: settingsLabel("general-keep-the-computer-awake-during-runs"), description: "Desktop app. The display can still sleep." },
-      { key: "add_project_base_directory", title: settingsLabel("general-base-directory"), description: "Where new projects are created",
-        render: (value, save, control) => <BaseDirectory value={value} save={save} disabled={control.disabled} /> },
+      <PreferenceGroups groups={[{ title: "", rows: [
+        { key: "add_project_base_directory", title: settingsLabel("general-base-directory"), description: "Default folder where new projects are created.",
+          render: (value, save, control) => <BaseDirectory value={value} save={save} disabled={control.disabled} /> },
+        { key: "enable_provider_update_checks", title: settingsLabel("general-check-providers-for-updates"), description: "Look for newer versions of installed AI providers." },
+        { key: "keep_awake_during_runs", title: settingsLabel("general-keep-the-computer-awake-during-runs"), description: "Stop the computer sleeping while a task runs. The screen can still sleep." },
       ] }]} />
-      <BackgroundPauseBlock state={background} macos={macos} />
-      <DesktopApp />
-      <QuickLauncherSettingsSection />
-      <SnapshotSettingsSection />
       <p className="set-grp">Ask before</p>
       <SettingGroup>
         <Toggle title={settingsLabel("general-unpin-confirmation")} on={confirmUnpin} set={(on) => setPrefs({ confirmUnpin: on })} />
         <Toggle title={settingsLabel("general-archive-confirmation")} on={confirmArchive} set={(on) => setPrefs({ confirmArchive: on })} />
         <Toggle title={settingsLabel("general-delete-confirmation")} on={confirmDelete} set={(on) => setPrefs({ confirmDelete: on })} />
       </SettingGroup>
+      <AdvancedGroup id="general-advanced" label="Advanced" summary="Sidebar order, terminal waits, background refresh, and desktop tools">
+        <PreferenceGroups groups={[{ title: "", rows: [
+          { key: "terminal_attention_enabled", title: settingsLabel("general-terminal-agents-waiting"),
+            description: "Notify when a terminal agent pauses for your input." },
+          { key: "terminal_attention_quiet_seconds", title: settingsLabel("general-terminal-agents-quiet-time"),
+            description: "Seconds of silence before a terminal counts as waiting.",
+            showWhen: (valueOf) => valueOf("terminal_attention_enabled") !== false,
+            render: (value, save, control) => <NumberWithUnit value={value} unit="seconds" min={10} max={120} label={settingsLabel("general-terminal-agents-quiet-time")} save={save} disabled={control.disabled} /> },
+        ] }]} />
+        <SettingGroup>
+          <SettingRow title={settingsLabel("general-project-grouping")} description="Choose whether checkouts of the same repository share a folder.">
+            <Segmented
+              label="Project grouping"
+              value={projectGrouping}
+              options={[
+                { value: "repository", label: "Repository" },
+                { value: "repository_path", label: "Repository path" },
+                { value: "separate", label: "Separate" },
+              ]}
+              onChange={(value) => setPrefs({ projectGrouping: value as ProjectGroupingMode })}
+            />
+          </SettingRow>
+          <SettingRow title={settingsLabel("general-project-order")}>
+            <Segmented label="Project order" value={projectSort} options={[...order]} onChange={(value) => setPrefs({ projectSort: value })} />
+          </SettingRow>
+          <SettingRow title={settingsLabel("general-thread-order")}>
+            <Segmented label="Thread order" value={threadSort} options={[...order]} onChange={(value) => setPrefs({ threadSort: value })} />
+          </SettingRow>
+          <Toggle
+            title={settingsLabel("general-working-section")}
+            description="Group active threads at the top of the sidebar."
+            on={working}
+            set={(on) => setPrefs({ workingSection: on })}
+          />
+          <SettingRow title={settingsLabel("general-rows")} description="Pick which details show in the Details tab.">
+            <DetailRowsButton />
+          </SettingRow>
+        </SettingGroup>
+        <BackgroundPauseStatus state={background} />
+        <PreferenceGroups groups={[{ title: "", rows: [{
+          key: "background_activity_profile",
+          title: settingsLabel("general-activity-profile"),
+          description: "How often the app refreshes data in the background.",
+          segmented: true,
+          options: [
+            { value: "balanced", label: "Balanced" },
+            { value: "saver", label: "Saver" },
+            { value: "performance", label: "Performance" },
+          ],
+        },
+        unitRow("automatic_git_fetch_minutes", settingsLabel("general-git-fetch-interval-minutes"), "Minutes between automatic background git fetches."),
+        unitRow("provider_health_refresh_minutes", settingsLabel("general-provider-health-interval-minutes"), "Minutes between provider status checks."),
+        { key: "crew_turn_budget", title: settingsLabel("general-crew-turn-budget"), description: "Turns each crew may spend. Once spent, no new Crew task starts; running tasks finish. 0 is no budget.",
+          render: (value, save, control) => <NumberWithUnit value={value} unit="turns" min={0} label={settingsLabel("general-crew-turn-budget")} save={save} disabled={control.disabled} /> },
+        ] }]} />
+        <BackgroundPauseBlock state={background} macos={macos} />
+        <DesktopApp />
+        <QuickLauncherSettingsSection />
+        <SnapshotSettingsSection />
+      </AdvancedGroup>
     </>
   );
 }

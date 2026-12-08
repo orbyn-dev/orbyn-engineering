@@ -57,16 +57,18 @@ it("s-providers: lists each provider with its version and status, an Edit on ins
 });
 
 it("s-providers: the page ends with Add provider, Check again, Agent history import, and the ACP registry row", async () => {
+  const user = userEvent.setup();
   useWorkspace.setState({ engines: { data: [engine({}), engine({ id: "codex", name: "Codex", version: "0.166.0" })], error: null, loading: false } });
   render(<ProvidersSection />);
   expect(await screen.findByRole("button", { name: "Add provider" })).toBeVisible();
   expect(screen.queryByRole("button", { name: "Add engine" })).toBeNull();
   expect(screen.getByRole("button", { name: "Check again" })).toBeVisible();
+  await user.click(screen.getByRole("button", { name: /^Advanced/ }));
   expect(screen.getByText("Agent history import")).toBeVisible();
-  expect(screen.getByText("Import past local agent sessions as threads without changing original history.")).toBeVisible();
+  expect(screen.getByText("Import past local agent sessions without changing original files.")).toBeVisible();
   expect(screen.getByRole("button", { name: "Import…" })).toBeVisible();
   expect(screen.getByText("ACP registry")).toBeVisible();
-  expect(screen.getByText("Add other agents that speak ACP")).toBeVisible();
+  expect(screen.getByText("Install extra agents that support the Agent Client Protocol.")).toBeVisible();
   expect(screen.getByRole("button", { name: "Browse" })).toBeVisible();
 });
 

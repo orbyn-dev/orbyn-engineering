@@ -181,22 +181,27 @@ describe("provider pages", () => {
     mock.setNativeSessionCount("claude", 12);
     mock.setNativeSessionCount("codex", 6);
     render(<ProvidersSection />);
-    expect(await screen.findByText("Provider sessions this computer keeps")).toBeVisible();
+    await user.click(await screen.findByRole("button", { name: /^Advanced/ }));
+    expect(await screen.findByText("Past conversations stored on this computer.")).toBeVisible();
     await user.click(await screen.findByRole("button", { name: "Review 18" }));
     expect(await screen.findByRole("button", { name: "Providers" })).toBeVisible();
   });
   it("marks the count as a lower bound when the history folder was too large to count to the end", async () => {
+    const user = userEvent.setup();
     await report([engine({ id: "claude", name: "Claude Code", tier: "native" }), engine({ id: "codex", name: "Codex", tier: "native" })]);
     mock.setNativeSessionCount("claude", 12, true);
     mock.setNativeSessionCount("codex", 0);
     render(<ProvidersSection />);
+    await user.click(await screen.findByRole("button", { name: /^Advanced/ }));
     expect(await screen.findByRole("button", { name: "Review 12+" })).toBeVisible();
   });
   it("still shows Native sessions when only one engine fails to count", async () => {
+    const user = userEvent.setup();
     await report([engine({ id: "claude", name: "Claude Code", tier: "native" }), engine({ id: "codex", name: "Codex", tier: "native" })]);
     mock.setNativeSessionCount("claude", 12);
     mock.fail("/api/engines/codex/native-sessions/count", 99, 422, "unsupported", "This engine cannot count its sessions.");
     render(<ProvidersSection />);
+    await user.click(await screen.findByRole("button", { name: /^Advanced/ }));
     expect(await screen.findByRole("button", { name: "Review 12" })).toBeVisible();
   });
   it("hides Native sessions when the service has no count to give", async () => {

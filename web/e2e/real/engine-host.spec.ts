@@ -49,6 +49,7 @@ test("stops and restarts a running engine host against the live service", async 
     expect(started.host_version).toMatch(/^\d+\.\d+\.\d+/);
 
     await page.goto(`${service.page}#/settings/providers`);
+    await page.locator(".settings-main").getByRole("button", { name: /^Advanced/ }).click();
     const providers = page.getByRole("table", { name: "Engine host" });
     await expect(providers).toBeVisible();
     const claude = providers.getByRole("row").filter({ hasText: "Claude Code" });
@@ -86,6 +87,7 @@ test("stops and restarts a running engine host against the live service", async 
 
     // The Providers group reads the same status: the host is stopped, and not a process.
     await page.goto(`${service.page}#/settings/providers`);
+    await page.locator(".settings-main").getByRole("button", { name: /^Advanced/ }).click();
     const stoppedRow = page.getByRole("table", { name: "Engine host" }).getByRole("row").filter({ hasText: "Claude Code" });
     await expect(stoppedRow.getByText("Stopped", { exact: true })).toBeVisible();
   } finally {
@@ -110,6 +112,7 @@ test("tries a host again after it gave up, and a fixed fault starts it", async (
       // The fault is fixed, and the person's Try again starts it: the restart route, from the row.
       copyFileSync(HOST, program);
       await page.goto(`${service.page}#/settings/providers`);
+      await page.locator(".settings-main").getByRole("button", { name: /^Advanced/ }).click();
       const claude = page.getByRole("table", { name: "Engine host" }).getByRole("row").filter({ hasText: "Claude Code" });
       await expect(claude.getByText("Can’t start", { exact: true })).toBeVisible();
       await expect(claude).toContainText("The engine host is unavailable after repeated failures");

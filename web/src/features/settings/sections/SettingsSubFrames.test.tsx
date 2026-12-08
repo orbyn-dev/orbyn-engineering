@@ -144,20 +144,22 @@ it("s-x-appearance-env: the environment group says it is published to every view
 });
 
 it("s-x-general-lists: Project grouping, Project order, Thread order, Working section, Rows and Activity profile", async () => {
+  const user = userEvent.setup();
   render(<GeneralSection />);
+  await user.click(await screen.findByRole("button", { name: /^Advanced/ }));
   const grouping = screen.getByRole("radiogroup", { name: "Project grouping" });
   for (const name of ["Repository", "Repository path", "Separate"]) expect(within(grouping).getByRole("radio", { name })).toBeVisible();
-  expect(screen.getByText("How projects in the same repository are shown")).toBeVisible();
+  expect(screen.getByText("Choose whether checkouts of the same repository share a folder.")).toBeVisible();
   for (const label of ["Project order", "Thread order"]) {
     const order = screen.getByRole("radiogroup", { name: label });
     expect(within(order).getByRole("radio", { name: "Last user message" })).toBeVisible();
     expect(within(order).getByRole("radio", { name: "Created" })).toBeVisible();
   }
   expect(screen.getByRole("switch", { name: "Working section" })).toBeVisible();
-  expect(screen.getByText("Fold working threads into a shelf at the top of the sidebar")).toBeVisible();
-  expect(screen.getByText("Choose what the Details tab shows. You can also right-click it.")).toBeVisible();
+  expect(screen.getByText("Group active threads at the top of the sidebar.")).toBeVisible();
+  expect(screen.getByText("Pick which details show in the Details tab.")).toBeVisible();
   expect(screen.getByRole("button", { name: /\d+ of \d+ on$/ })).toBeVisible();
-  expect(await screen.findByText("How often the app refreshes in the background")).toBeVisible();
+  expect(await screen.findByText("How often the app refreshes data in the background.")).toBeVisible();
   const profile = screen.getByRole("radiogroup", { name: "Activity profile" });
   for (const name of ["Balanced", "Saver", "Performance"]) expect(within(profile).getByRole("radio", { name })).toBeVisible();
 });
@@ -166,6 +168,7 @@ it("s-x-general-rows: the Rows button opens a checklist of the Details popover's
   const user = userEvent.setup();
   useUi.getState().setPrefs({ detailsHidden: ["usage"] });
   render(<GeneralSection />);
+  await user.click(await screen.findByRole("button", { name: /^Advanced/ }));
   await user.click(screen.getByRole("button", { name: /\d+ of \d+ on$/ }));
   const menu = await screen.findByRole("menu", { name: "Thread details rows" });
   for (const name of ["Branch", "Changes", "Pull requests", "Automations", "Tools", "Local servers", "Limits", "Usage", "Scripts", "Open in an outside editor"]) {
@@ -177,17 +180,19 @@ it("s-x-general-rows: the Rows button opens a checklist of the Details popover's
 });
 
 it("s-x-general-background: the interval fields, provider-update check, keep-awake, Base directory and the Ask before switches", async () => {
+  const user = userEvent.setup();
   render(<GeneralSection />);
+  await user.click(await screen.findByRole("button", { name: /^Advanced/ }));
   expect(await screen.findByRole("spinbutton", { name: "Git fetch interval" })).toBeVisible();
-  expect(screen.getByText("Background git fetch period")).toBeVisible();
+  expect(screen.getByText("Minutes between automatic background git fetches.")).toBeVisible();
   expect(screen.getByRole("spinbutton", { name: "Provider health interval" })).toBeVisible();
-  expect(screen.getByText("How often providers are checked")).toBeVisible();
+  expect(screen.getByText("Minutes between provider status checks.")).toBeVisible();
   expect(screen.getAllByText("minutes").length).toBeGreaterThanOrEqual(2);
   expect(screen.getByText("Check providers for updates")).toBeVisible();
   expect(screen.getByText("Keep the computer awake during runs")).toBeVisible();
-  expect(screen.getByText("Desktop app. The display can still sleep.")).toBeVisible();
+  expect(screen.getByText("Stop the computer sleeping while a task runs. The screen can still sleep.")).toBeVisible();
   expect(screen.getByText("Base directory")).toBeVisible();
-  expect(screen.getByText("Where new projects are created")).toBeVisible();
+  expect(screen.getByText("Default folder where new projects are created.")).toBeVisible();
   expect(screen.getByRole("button", { name: "Choose…" })).toBeVisible();
   expect(screen.getByText("Ask before")).toBeVisible();
   for (const name of ["Unpin confirmation", "Archive confirmation", "Delete confirmation"]) expect(screen.getByRole("switch", { name })).toBeVisible();
