@@ -1,11 +1,14 @@
 import type { JSX } from "react";
 import type { Project } from "../../../api/types";
+import { useModelStore } from "../../../product/state/modelStore";
 import { useUi } from "../../../product/state/ui";
 import { Button } from "../../../ui/controls";
 import { BotFace, BotStatusPill, type BotState } from "../bot-faces";
 import { toCanonicalBotRole } from "./botRole";
 import { friendlyTaskTitle } from "./crewFormat";
+import { toWireProvider } from "./crewProfileCodec";
 import {
+  formatCrewModelLabel,
   useCrewProfiles,
   type CrewRoleConfig,
   type ProjectSetupStatus,
@@ -67,6 +70,7 @@ export function CrewTeamTab({
 }: CrewTeamTabProps): JSX.Element {
   const global = useCrewProfiles((state) => state.global);
   const storedProjects = useCrewProfiles((state) => state.projects);
+  const byEngine = useModelStore((state) => state.byEngine);
 
   const activeProfile = projectId ? storedProjects[projectId] : undefined;
   const resolvedRoles =
@@ -122,7 +126,7 @@ export function CrewTeamTab({
               </div>
               <h2 className="ch-card-title">{role.name}</h2>
               <span className="ch-model-pill">
-                {role.provider} · {role.model}
+                {role.provider} · {formatCrewModelLabel(role.model, byEngine[toWireProvider(role.provider)]?.models)}
               </span>
               <p className="ch-card-task">{presence.taskLine}</p>
               <div className="ch-card-actions">

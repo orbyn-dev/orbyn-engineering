@@ -128,6 +128,7 @@ export function fromWireProvider(provider: string): string {
 }
 
 export function toWireBot(role: CrewRoleConfig): CrewBotConfig {
+  const trimmed = role.model.trim();
   return {
     id: role.id,
     name: role.name,
@@ -135,7 +136,10 @@ export function toWireBot(role: CrewRoleConfig): CrewBotConfig {
     face_shape: BOT_ROLE_SHAPE[role.role],
     face_color: BOT_ROLE_COLOR[role.role],
     provider: toWireProvider(role.provider),
-    model: role.model,
+    model:
+      !trimmed || trimmed === "Default" || trimmed === "antigravity-default"
+        ? "default"
+        : trimmed,
     effort: toWireEffort(role.effort),
     worktree_isolated: role.isolatedWorktree,
     enabled: role.enabled,

@@ -19,11 +19,14 @@ use orbyn_contracts::{
 use serde_json::{Value, json};
 
 use super::guard::{redact, refuse_secret};
-use super::profile::ProjectCrewStore;
+use super::profile::{
+    ProjectCrewStore, ResolvedBotModel, custom_models_for_engine, resolve_bot_model,
+};
 use super::tool::invalid;
 use crate::agents::driver::EngineDriver;
 use crate::agents::permission_modes::never_asks;
 use crate::agents::provider_facts::{ProviderFacts, Unavailable};
+use crate::agents::selection::is_default_model_sentinel;
 use crate::app::Core;
 use crate::error::Result as CoreResult;
 use crate::tools::mcp::McpBinding;
@@ -85,7 +88,7 @@ trait PipeNonDefault {
 
 impl PipeNonDefault for String {
     fn pipe_non_default(self) -> Option<String> {
-        if self.is_empty() || self == "default" {
+        if self.is_empty() || is_default_model_sentinel(&self) {
             None
         } else {
             Some(self)
@@ -278,6 +281,33 @@ impl Core {
         });
     }
 
+    /// Test-support helper that enqueues one channel bot delegation onto `thread_id`.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn dispatch_bot_delegation_for_test(
+        self: &Arc<Self>,
+        thread_id: &str,
+        profile: &orbyn_contracts::ProjectCrewProfile,
+        bot: &CrewBotConfig,
+        prompt: &str,
+    ) -> CoreResult<String> {
+        self.runs.ensure_crew_bound(self);
+        let (task_id, _, _) = self.crew_channels.dispatch_bot_delegation(
+            thread_id,
+            profile,
+            bot,
+            prompt,
+            Vec::new(),
+            0,
+        )?;
+        Ok(task_id)
+    }
+
+    /// Test-support helper that drains queued channel bot sessions for `project_id`.
+    #[cfg(any(test, feature = "test-support"))]
+    pub async fn drain_project_queues_for_test(self: &Arc<Self>, project_id: &str) {
+        self.drain_project_queues(project_id).await;
+    }
+
     /// Serialises and drains queued channel bot sessions for `project_id`, enforcing
     /// `max_parallel_bots`, `StrictDepthOne`, `NoSilentModelSwap`, `SingleWriteLease`, and
     /// `never_asks` non-interactive execution.
@@ -288,8 +318,13 @@ impl Core {
             return;
         }
         let statuses = self.engines.statuses(false).await.unwrap_or_default();
+        let crew_store = ProjectCrewStore::new(self.store.clone());
+        let Ok(stored) = crew_store.profile(project_id) else {
+            return;
+        };
+        let (models, custom) = self.crew_models_for_roster(&stored.roster, &statuses).await;
         let Ok(profile) =
-            ProjectCrewStore::new(self.store.clone()).profile_with_staleness(project_id, &statuses)
+            crew_store.profile_with_staleness_and_models(project_id, &statuses, &models, &custom)
         else {
             return;
         };
@@ -370,6 +405,34 @@ impl Core {
                         &reason,
                     );
                     continue;
+                }
+            };
+
+            let resolved_model = match resolve_explicit_model(item.model.as_deref(), &bot_cfg.model)
+            {
+                None => None,
+                Some(raw_model) => {
+                    let catalog = self.engines.models(provider, false).await.ok();
+                    let custom_models = custom_models_for_engine(&self.store, provider);
+                    match resolve_bot_model(&raw_model, catalog.as_ref(), &custom_models) {
+                        ResolvedBotModel::Default => None,
+                        ResolvedBotModel::ExactId(id)
+                        | ResolvedBotModel::MatchedLabel { id, .. } => Some(id),
+                        ResolvedBotModel::Unrecognized { configured } => {
+                            self.fail_acquiring(
+                                &thread_id,
+                                project_id,
+                                &bot_id,
+                                &item.task_id,
+                                Some(bot_cfg),
+                                &format!(
+                                    "NoSilentModelSwap: bot '{}' model '{}' is not offered by provider '{}'",
+                                    bot_cfg.name, configured, provider
+                                ),
+                            );
+                            continue;
+                        }
+                    }
                 }
             };
 
@@ -460,7 +523,6 @@ impl Core {
                 }
             };
 
-            let resolved_model = resolve_explicit_model(item.model.as_deref(), &bot_cfg.model);
             let effort_text = effort_wire(item.effort.unwrap_or(bot_cfg.effort)).to_owned();
             let wanted = ModelSelection {
                 model: resolved_model.clone(),
@@ -1151,8 +1213,13 @@ impl Core {
         }
 
         let statuses = self.engines.statuses(false).await.unwrap_or_default();
-        let profile = ProjectCrewStore::new(self.store.clone())
-            .profile_with_staleness(&thread.project_id, &statuses)
+        let crew_store = ProjectCrewStore::new(self.store.clone());
+        let stored = crew_store
+            .profile(&thread.project_id)
+            .map_err(|e| invalid(e.public_message()))?;
+        let (models, custom) = self.crew_models_for_roster(&stored.roster, &statuses).await;
+        let profile = crew_store
+            .profile_with_staleness_and_models(&thread.project_id, &statuses, &models, &custom)
             .map_err(|e| invalid(e.public_message()))?;
         if profile.state != ProjectCrewProfileState::Ready {
             let detail = if profile.stale_reasons.is_empty() {

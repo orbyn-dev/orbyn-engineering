@@ -5,21 +5,111 @@
 //! `NoSilentModelSwap` (stale/unavailable providers transition `Ready -> Stale` with explicit
 //! `stale_reasons` and never silently substitute another provider/model).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 
 use orbyn_contracts::{
     BotEffort, BotFaceShape, CREW_MAX_DEPTH, CrewBotConfig, CrewBotRole, CrewGlobalSettings,
-    EngineStatus, ProjectCrewProfile, ProjectCrewProfileState, SetupProbeProposal,
+    EngineModels, EngineStatus, ProjectCrewProfile, ProjectCrewProfileState, SetupProbeProposal,
 };
 use serde_json::Value;
 
 use crate::agents::provider_facts::{ProviderFacts, Unavailable};
+use crate::agents::selection::is_default_model_sentinel;
 use crate::conversation::automations::rfc3339;
 use crate::error::{CoreError, Result};
 use crate::store::Store;
 use crate::util::unix_now;
+
+/// Returns true when `catalog` is a non-fallback, error-free model list reported directly by
+/// the engine (`source == "engine"`).
+pub(crate) fn is_authoritative_catalog(catalog: &EngineModels) -> bool {
+    catalog.source == "engine"
+        && !catalog.fallback
+        && catalog.error.is_none()
+        && !catalog.models.is_empty()
+}
+
+/// Picks the engine's real default model ID from an authoritative catalog, falling back to
+/// `"default"` when no authoritative catalog is available.
+pub(crate) fn default_model_id(catalog: Option<&EngineModels>) -> String {
+    catalog
+        .filter(|c| is_authoritative_catalog(c))
+        .and_then(|c| {
+            c.models
+                .iter()
+                .find(|m| m.is_default)
+                .or_else(|| c.models.first())
+        })
+        .map(|m| m.id.clone())
+        .unwrap_or_else(|| "default".to_owned())
+}
+
+/// Result of resolving a configured bot model string against an engine's catalog and custom
+/// models list.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum ResolvedBotModel {
+    Default,
+    ExactId(String),
+    MatchedLabel {
+        id: String,
+        #[allow(dead_code)]
+        label: String,
+    },
+    Unrecognized {
+        configured: String,
+    },
+}
+
+/// Resolves `raw` against `custom_models` and an optional `catalog` without silently swapping
+/// to a different model.
+pub(crate) fn resolve_bot_model(
+    raw: &str,
+    catalog: Option<&EngineModels>,
+    custom_models: &[String],
+) -> ResolvedBotModel {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || is_default_model_sentinel(trimmed) {
+        return ResolvedBotModel::Default;
+    }
+    if custom_models.iter().any(|id| id == trimmed) {
+        return ResolvedBotModel::ExactId(trimmed.to_owned());
+    }
+    let Some(cat) = catalog.filter(|c| is_authoritative_catalog(c)) else {
+        return ResolvedBotModel::ExactId(trimmed.to_owned());
+    };
+    if cat.models.iter().any(|m| m.id == trimmed) {
+        return ResolvedBotModel::ExactId(trimmed.to_owned());
+    }
+    let matches: Vec<_> = cat
+        .models
+        .iter()
+        .filter(|m| m.label.trim().eq_ignore_ascii_case(trimmed))
+        .collect();
+    if matches.len() == 1 {
+        ResolvedBotModel::MatchedLabel {
+            id: matches[0].id.clone(),
+            label: matches[0].label.clone(),
+        }
+    } else {
+        ResolvedBotModel::Unrecognized {
+            configured: trimmed.to_owned(),
+        }
+    }
+}
+
+/// Returns the user-configured `custom_models` IDs for `engine` from stored preferences.
+pub(crate) fn custom_models_for_engine(store: &Store, engine: &str) -> Vec<String> {
+    crate::settings::preferences::stored_preference(store, "custom_models", None)
+        .ok()
+        .and_then(|v| v.as_array().cloned())
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|item| item["engine"] == engine)
+        .filter_map(|item| item["id"].as_str().map(str::to_owned))
+        .collect()
+}
 
 /// Validates Region A state transitions for `ProjectCrewProfile`.
 pub fn validate_profile_transition(
@@ -270,6 +360,26 @@ impl SetupProber {
         statuses: &[EngineStatus],
         defaults: &CrewGlobalSettings,
     ) -> SetupProbeProposal {
+        Self::probe_with_models(
+            project_id,
+            repo_root,
+            statuses,
+            &HashMap::new(),
+            &HashMap::new(),
+            defaults,
+        )
+    }
+
+    /// Probes available/signed-in providers, engine model catalogs, and repo stack to propose a
+    /// `Proposed` profile with real default model IDs.
+    pub fn probe_with_models(
+        project_id: &str,
+        repo_root: Option<&Path>,
+        statuses: &[EngineStatus],
+        models_by_engine: &HashMap<String, EngineModels>,
+        custom_models_by_engine: &HashMap<String, Vec<String>>,
+        defaults: &CrewGlobalSettings,
+    ) -> SetupProbeProposal {
         let mut available: Vec<&EngineStatus> = statuses
             .iter()
             .filter(|s| ProviderFacts::of(s).unavailable().is_none())
@@ -323,11 +433,42 @@ impl SetupProber {
                             } else {
                                 writer_provider.id.clone()
                             };
+                            bot.model = default_model_id(models_by_engine.get(&bot.provider));
+                        } else {
+                            let custom = custom_models_by_engine
+                                .get(&bot.provider)
+                                .map(Vec::as_slice)
+                                .unwrap_or(&[]);
+                            match resolve_bot_model(
+                                &bot.model,
+                                models_by_engine.get(&bot.provider),
+                                custom,
+                            ) {
+                                ResolvedBotModel::Default => {
+                                    bot.model =
+                                        default_model_id(models_by_engine.get(&bot.provider));
+                                }
+                                ResolvedBotModel::ExactId(id)
+                                | ResolvedBotModel::MatchedLabel { id, .. } => {
+                                    bot.model = id;
+                                }
+                                ResolvedBotModel::Unrecognized { configured } => {
+                                    let replacement =
+                                        default_model_id(models_by_engine.get(&bot.provider));
+                                    bot.model = replacement;
+                                    warnings.push(format!(
+                                        "bot '{}' model '{}' is not offered by provider '{}'; proposed '{}' instead.",
+                                        bot.name, configured, bot.provider, bot.model
+                                    ));
+                                }
+                            }
                         }
                         bot
                     })
                     .collect()
             } else {
+                let writer_model = default_model_id(models_by_engine.get(&writer_provider.id));
+                let reviewer_model = default_model_id(models_by_engine.get(&reviewer_provider.id));
                 vec![
                     CrewBotConfig {
                         id: "builder".to_owned(),
@@ -336,7 +477,7 @@ impl SetupProber {
                         face_shape: BotFaceShape::Squircle,
                         face_color: "#4F8EF7".to_owned(),
                         provider: writer_provider.id.clone(),
-                        model: "default".to_owned(),
+                        model: writer_model.clone(),
                         effort: BotEffort::High,
                         worktree_isolated: true,
                         enabled: true,
@@ -348,7 +489,7 @@ impl SetupProber {
                         face_shape: BotFaceShape::Hex,
                         face_color: "#22C55E".to_owned(),
                         provider: reviewer_provider.id.clone(),
-                        model: "default".to_owned(),
+                        model: reviewer_model,
                         effort: BotEffort::High,
                         worktree_isolated: false,
                         enabled: true,
@@ -360,7 +501,7 @@ impl SetupProber {
                         face_shape: BotFaceShape::Circle,
                         face_color: "#A855F7".to_owned(),
                         provider: writer_provider.id.clone(),
-                        model: "default".to_owned(),
+                        model: writer_model,
                         effort: BotEffort::Medium,
                         worktree_isolated: true,
                         enabled: true,
@@ -402,6 +543,19 @@ impl SetupProber {
         profile: &mut ProjectCrewProfile,
         statuses: &[EngineStatus],
     ) -> Vec<String> {
+        Self::evaluate_staleness_with_models(profile, statuses, &HashMap::new(), &HashMap::new())
+    }
+
+    /// Evaluates whether any enabled bot's configured provider is unavailable/signed-out/removed or
+    /// its configured explicit model is unrecognized by an authoritative engine catalog.
+    ///
+    /// Enforces `NoSilentModelSwap`: never modifies any bot's `provider` or `model`.
+    pub fn evaluate_staleness_with_models(
+        profile: &mut ProjectCrewProfile,
+        statuses: &[EngineStatus],
+        models_by_engine: &HashMap<String, EngineModels>,
+        custom_models_by_engine: &HashMap<String, Vec<String>>,
+    ) -> Vec<String> {
         let mut reasons = Vec::new();
         for bot in profile.roster.iter().filter(|b| b.enabled) {
             match statuses.iter().find(|s| s.id == bot.provider) {
@@ -417,6 +571,22 @@ impl SetupProber {
                             bot.provider,
                             unavailable_reason(&unavail)
                         ));
+                    } else if let Some(cat) = models_by_engine
+                        .get(&bot.provider)
+                        .filter(|c| is_authoritative_catalog(c))
+                    {
+                        let custom = custom_models_by_engine
+                            .get(&bot.provider)
+                            .map(Vec::as_slice)
+                            .unwrap_or(&[]);
+                        if let ResolvedBotModel::Unrecognized { configured } =
+                            resolve_bot_model(&bot.model, Some(cat), custom)
+                        {
+                            reasons.push(format!(
+                                "bot '{}' model '{}' is not offered by provider '{}'",
+                                bot.name, configured, bot.provider
+                            ));
+                        }
                     }
                 }
             }
@@ -476,6 +646,23 @@ impl ProjectCrewStore {
         project_id: &str,
         statuses: &[EngineStatus],
     ) -> Result<ProjectCrewProfile> {
+        self.profile_with_staleness_and_models(
+            project_id,
+            statuses,
+            &HashMap::new(),
+            &HashMap::new(),
+        )
+    }
+
+    /// Reads the profile and evaluates staleness against live engine statuses and authoritative
+    /// model catalogs atomically. If a `Ready` profile becomes `Stale`, persists `Stale` durably.
+    pub fn profile_with_staleness_and_models(
+        &self,
+        project_id: &str,
+        statuses: &[EngineStatus],
+        models_by_engine: &HashMap<String, EngineModels>,
+        custom_models_by_engine: &HashMap<String, Vec<String>>,
+    ) -> Result<ProjectCrewProfile> {
         if project_id.trim().is_empty() {
             return Err(CoreError::Invalid("project_id must not be empty".into()));
         }
@@ -483,7 +670,12 @@ impl ProjectCrewStore {
             .update_project_crew_profile(project_id, "system:staleness", |mut profile| {
                 let prev_state = profile.state;
                 let prev_reasons = profile.stale_reasons.clone();
-                SetupProber::evaluate_staleness(&mut profile, statuses);
+                SetupProber::evaluate_staleness_with_models(
+                    &mut profile,
+                    statuses,
+                    models_by_engine,
+                    custom_models_by_engine,
+                );
                 let changed = profile.state != prev_state || profile.stale_reasons != prev_reasons;
                 if changed {
                     profile.updated_at = rfc3339(unix_now());
@@ -523,6 +715,27 @@ impl ProjectCrewStore {
         statuses: &[EngineStatus],
         actor: &str,
     ) -> Result<SetupProbeProposal> {
+        self.probe_and_propose_with_models(
+            project_id,
+            repo_root,
+            statuses,
+            &HashMap::new(),
+            &HashMap::new(),
+            actor,
+        )
+    }
+
+    /// Runs `SetupProber` with live engine model catalogs, transitions atomically through
+    /// `Probing -> Proposed`, and persists the proposal.
+    pub fn probe_and_propose_with_models(
+        &self,
+        project_id: &str,
+        repo_root: Option<&Path>,
+        statuses: &[EngineStatus],
+        models_by_engine: &HashMap<String, EngineModels>,
+        custom_models_by_engine: &HashMap<String, Vec<String>>,
+        actor: &str,
+    ) -> Result<SetupProbeProposal> {
         if project_id.trim().is_empty() {
             return Err(CoreError::Invalid("project_id must not be empty".into()));
         }
@@ -540,8 +753,14 @@ impl ProjectCrewStore {
                     ProjectCrewProfileState::Probing,
                     ProjectCrewProfileState::Proposed,
                 )?;
-                let proposal =
-                    SetupProber::probe_with_statuses(project_id, repo_root, statuses, &defaults);
+                let proposal = SetupProber::probe_with_models(
+                    project_id,
+                    repo_root,
+                    statuses,
+                    models_by_engine,
+                    custom_models_by_engine,
+                    &defaults,
+                );
                 let next = proposal.profile.clone();
                 proposal_out = Some(proposal);
                 Ok((next, true))
@@ -554,8 +773,30 @@ impl ProjectCrewStore {
     pub fn save_profile(
         &self,
         project_id: &str,
+        profile: ProjectCrewProfile,
+        statuses: Option<&[EngineStatus]>,
+        actor: &str,
+    ) -> Result<ProjectCrewProfile> {
+        self.save_profile_with_models(
+            project_id,
+            profile,
+            statuses,
+            &HashMap::new(),
+            &HashMap::new(),
+            actor,
+        )
+    }
+
+    /// Saves/confirms a project's Crew profile atomically, normalizing unique display labels to
+    /// canonical model IDs and refusing `Ready` confirmation when an enabled bot's provider is
+    /// unavailable or its explicit model is unrecognized by an authoritative catalog.
+    pub fn save_profile_with_models(
+        &self,
+        project_id: &str,
         mut profile: ProjectCrewProfile,
         statuses: Option<&[EngineStatus]>,
+        models_by_engine: &HashMap<String, EngineModels>,
+        custom_models_by_engine: &HashMap<String, Vec<String>>,
         actor: &str,
     ) -> Result<ProjectCrewProfile> {
         if project_id.trim().is_empty() {
@@ -588,6 +829,23 @@ impl ProjectCrewStore {
             ));
         }
 
+        for bot in profile.roster.iter_mut().filter(|b| b.enabled) {
+            if let Some(cat) = models_by_engine
+                .get(&bot.provider)
+                .filter(|c| is_authoritative_catalog(c))
+            {
+                let custom = custom_models_by_engine
+                    .get(&bot.provider)
+                    .map(Vec::as_slice)
+                    .unwrap_or(&[]);
+                if let ResolvedBotModel::MatchedLabel { id, .. } =
+                    resolve_bot_model(&bot.model, Some(cat), custom)
+                {
+                    bot.model = id;
+                }
+            }
+        }
+
         self.store
             .update_project_crew_profile(project_id, actor, |current| {
                 // Reject forbidden transitions like Unconfigured -> Stale or Proposed -> Stale.
@@ -609,10 +867,15 @@ impl ProjectCrewStore {
                 if let Some(live_statuses) = statuses
                     && profile.state == ProjectCrewProfileState::Ready
                 {
-                    let stale = SetupProber::evaluate_staleness(&mut profile, live_statuses);
+                    let stale = SetupProber::evaluate_staleness_with_models(
+                        &mut profile,
+                        live_statuses,
+                        models_by_engine,
+                        custom_models_by_engine,
+                    );
                     if !stale.is_empty() {
                         return Err(CoreError::Invalid(format!(
-                            "cannot confirm profile as ready with unavailable providers: {}",
+                            "cannot confirm profile as ready: {}",
                             stale.join("; ")
                         )));
                     }
@@ -632,7 +895,7 @@ mod tests {
     use super::*;
     use orbyn_contracts::{
         AuthState, CompatibilityStatus, EngineCapabilities, EngineCompatibility, EngineCrewRole,
-        EngineTier, InstallerKind, VersionSupport,
+        EngineTier, InstallerKind, ModelInfo, VersionSupport,
     };
 
     fn fake_engine(id: &str, installed: bool, auth: AuthState, managed: bool) -> EngineStatus {
@@ -980,6 +1243,346 @@ mod tests {
         assert_eq!(proposal.profile.roster.len(), 1);
         assert_eq!(proposal.profile.roster[0].id, "custom-builder");
         assert_eq!(proposal.profile.roster[0].provider, "codex");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn fake_catalog(engine: &str, models: Vec<ModelInfo>) -> EngineModels {
+        EngineModels {
+            engine: engine.to_owned(),
+            source: "engine".to_owned(),
+            models,
+            error: None,
+            checked_at: "2026-01-01T00:00:00Z".to_owned(),
+            fallback: false,
+            options: Vec::new(),
+            agents: Vec::new(),
+            output_styles: Vec::new(),
+            output_style: None,
+            remembered: None,
+        }
+    }
+
+    fn fake_model(id: &str, label: &str, is_default: bool) -> ModelInfo {
+        ModelInfo {
+            id: id.to_owned(),
+            label: label.to_owned(),
+            description: None,
+            is_default,
+            custom: false,
+            options: Vec::new(),
+            input_modalities: Vec::new(),
+            upgrade: None,
+        }
+    }
+
+    #[test]
+    fn probe_with_models_picks_real_default_model_ids_and_normalizes_display_labels() {
+        let statuses = vec![
+            fake_engine("claude", true, AuthState::LoggedIn, true),
+            fake_engine("codex", true, AuthState::LoggedIn, true),
+        ];
+        let mut models_by_engine = HashMap::new();
+        models_by_engine.insert(
+            "codex".to_owned(),
+            fake_catalog(
+                "codex",
+                vec![
+                    fake_model("fake-big", "Fake Big", true),
+                    fake_model("fake-small", "Fake Small", false),
+                ],
+            ),
+        );
+        // `claude` omitted -> falls back to "default".
+
+        let empty_proposal = SetupProber::probe_with_models(
+            "proj-m1",
+            None,
+            &statuses,
+            &models_by_engine,
+            &HashMap::new(),
+            &CrewGlobalSettings::default(),
+        );
+        let builder = empty_proposal
+            .profile
+            .roster
+            .iter()
+            .find(|b| b.id == "builder")
+            .unwrap();
+        assert_eq!(builder.provider, "claude");
+        assert_eq!(builder.model, "default");
+        let reviewer = empty_proposal
+            .profile
+            .roster
+            .iter()
+            .find(|b| b.id == "reviewer")
+            .unwrap();
+        assert_eq!(reviewer.provider, "codex");
+        assert_eq!(reviewer.model, "fake-big");
+
+        let mut custom_by_engine = HashMap::new();
+        custom_by_engine.insert("codex".to_owned(), vec!["my-custom".to_owned()]);
+        let defaults = CrewGlobalSettings {
+            default_roster: vec![
+                CrewBotConfig {
+                    id: "default-sentinel".to_owned(),
+                    name: "Sentinel".to_owned(),
+                    role: CrewBotRole::Builder,
+                    face_shape: BotFaceShape::Squircle,
+                    face_color: "#4F8EF7".to_owned(),
+                    provider: "codex".to_owned(),
+                    model: "default".to_owned(),
+                    effort: BotEffort::Medium,
+                    worktree_isolated: false,
+                    enabled: true,
+                },
+                CrewBotConfig {
+                    id: "label-bot".to_owned(),
+                    name: "LabelBot".to_owned(),
+                    role: CrewBotRole::Reviewer,
+                    face_shape: BotFaceShape::Hex,
+                    face_color: "#22C55E".to_owned(),
+                    provider: "codex".to_owned(),
+                    model: "Fake Small".to_owned(),
+                    effort: BotEffort::Low,
+                    worktree_isolated: false,
+                    enabled: true,
+                },
+                CrewBotConfig {
+                    id: "custom-bot".to_owned(),
+                    name: "CustomBot".to_owned(),
+                    role: CrewBotRole::Designer,
+                    face_shape: BotFaceShape::Circle,
+                    face_color: "#A855F7".to_owned(),
+                    provider: "codex".to_owned(),
+                    model: "my-custom".to_owned(),
+                    effort: BotEffort::Medium,
+                    worktree_isolated: false,
+                    enabled: true,
+                },
+                CrewBotConfig {
+                    id: "stale-model-bot".to_owned(),
+                    name: "StaleModel".to_owned(),
+                    role: CrewBotRole::Custom,
+                    face_shape: BotFaceShape::Diamond,
+                    face_color: "#F59E0B".to_owned(),
+                    provider: "codex".to_owned(),
+                    model: "DeepSeek V4".to_owned(),
+                    effort: BotEffort::Medium,
+                    worktree_isolated: false,
+                    enabled: true,
+                },
+                CrewBotConfig {
+                    id: "moved-provider-bot".to_owned(),
+                    name: "Moved".to_owned(),
+                    role: CrewBotRole::Reviewer,
+                    face_shape: BotFaceShape::Hex,
+                    face_color: "#22C55E".to_owned(),
+                    provider: "missing".to_owned(),
+                    model: "old-provider-model".to_owned(),
+                    effort: BotEffort::Medium,
+                    worktree_isolated: false,
+                    enabled: true,
+                },
+            ],
+            ..CrewGlobalSettings::default()
+        };
+
+        let proposal = SetupProber::probe_with_models(
+            "proj-m2",
+            None,
+            &statuses,
+            &models_by_engine,
+            &custom_by_engine,
+            &defaults,
+        );
+        let by_id = |id: &str| proposal.profile.roster.iter().find(|b| b.id == id).unwrap();
+        assert_eq!(by_id("default-sentinel").model, "fake-big");
+        assert_eq!(by_id("label-bot").model, "fake-small");
+        assert_eq!(by_id("custom-bot").model, "my-custom");
+        assert_eq!(by_id("stale-model-bot").model, "fake-big");
+        assert!(
+            proposal
+                .warnings
+                .iter()
+                .any(|w| w.contains("DeepSeek V4") && w.contains("fake-big")),
+            "{:?}",
+            proposal.warnings
+        );
+        assert_eq!(by_id("moved-provider-bot").provider, "codex");
+        assert_eq!(by_id("moved-provider-bot").model, "fake-big");
+    }
+
+    #[test]
+    fn evaluate_staleness_with_models_flags_unrecognized_model_without_silent_swap() {
+        let statuses = vec![fake_engine("codex", true, AuthState::LoggedIn, true)];
+        let mut models_by_engine = HashMap::new();
+        models_by_engine.insert(
+            "codex".to_owned(),
+            fake_catalog(
+                "codex",
+                vec![
+                    fake_model("fake-big", "Fake Big", true),
+                    fake_model("fake-a", "Shared Label", false),
+                    fake_model("fake-b", "Shared Label", false),
+                ],
+            ),
+        );
+
+        let mut profile = ProjectCrewProfile {
+            project_id: "proj-stale".to_owned(),
+            state: ProjectCrewProfileState::Ready,
+            stale_reasons: Vec::new(),
+            default_thread_mode: None,
+            roster: vec![
+                CrewBotConfig {
+                    id: "builder".to_owned(),
+                    name: "Builder".to_owned(),
+                    role: CrewBotRole::Builder,
+                    face_shape: BotFaceShape::Squircle,
+                    face_color: "#4F8EF7".to_owned(),
+                    provider: "codex".to_owned(),
+                    model: "DeepSeek V4".to_owned(),
+                    effort: BotEffort::Medium,
+                    worktree_isolated: false,
+                    enabled: true,
+                },
+                CrewBotConfig {
+                    id: "ambig".to_owned(),
+                    name: "Ambig".to_owned(),
+                    role: CrewBotRole::Reviewer,
+                    face_shape: BotFaceShape::Hex,
+                    face_color: "#22C55E".to_owned(),
+                    provider: "codex".to_owned(),
+                    model: "Shared Label".to_owned(),
+                    effort: BotEffort::Medium,
+                    worktree_isolated: false,
+                    enabled: true,
+                },
+            ],
+            max_parallel_bots: 4,
+            turn_budget: 20,
+            cleanup_worktrees: true,
+            max_depth: 1,
+            checks: Vec::new(),
+            detected_stack: Vec::new(),
+            updated_at: None,
+        };
+
+        let reasons = SetupProber::evaluate_staleness_with_models(
+            &mut profile,
+            &statuses,
+            &models_by_engine,
+            &HashMap::new(),
+        );
+        assert_eq!(reasons.len(), 2, "{reasons:?}");
+        assert!(reasons[0].contains("DeepSeek V4") && reasons[0].contains("not offered"));
+        assert!(reasons[1].contains("Shared Label") && reasons[1].contains("not offered"));
+        assert_eq!(profile.state, ProjectCrewProfileState::Stale);
+        assert_eq!(profile.stale_reasons, reasons);
+        // Invariant: NoSilentModelSwap — bot models were NOT mutated.
+        assert_eq!(profile.roster[0].model, "DeepSeek V4");
+        assert_eq!(profile.roster[1].model, "Shared Label");
+    }
+
+    #[test]
+    fn save_profile_with_models_refuses_ready_with_unrecognized_model_and_normalizes_unique_label()
+    {
+        let dir =
+            std::env::temp_dir().join(format!("orbyn-profile-models-{}", crate::util::new_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = Arc::new(Store::open(&dir.join("state.db"), "test-epoch").unwrap());
+        let project = store
+            .add_project(crate::store::NewProject {
+                path: &dir.to_string_lossy(),
+                name: "ModelCheck",
+                is_git: false,
+                managed: false,
+                scratch: false,
+            })
+            .unwrap();
+        let crew_store = ProjectCrewStore::new(store.clone());
+
+        let statuses = vec![fake_engine("codex", true, AuthState::LoggedIn, true)];
+        let mut models_by_engine = HashMap::new();
+        models_by_engine.insert(
+            "codex".to_owned(),
+            fake_catalog(
+                "codex",
+                vec![
+                    fake_model("fake-big", "Fake Big", true),
+                    fake_model("fake-small", "Fake Small", false),
+                ],
+            ),
+        );
+
+        let bot_with_model = |model: &str| CrewBotConfig {
+            id: "builder".to_owned(),
+            name: "Builder".to_owned(),
+            role: CrewBotRole::Builder,
+            face_shape: BotFaceShape::Squircle,
+            face_color: "#4F8EF7".to_owned(),
+            provider: "codex".to_owned(),
+            model: model.to_owned(),
+            effort: BotEffort::Medium,
+            worktree_isolated: false,
+            enabled: true,
+        };
+        let ready_profile = |model: &str| ProjectCrewProfile {
+            project_id: project.id.clone(),
+            state: ProjectCrewProfileState::Ready,
+            stale_reasons: Vec::new(),
+            default_thread_mode: None,
+            roster: vec![bot_with_model(model)],
+            max_parallel_bots: 4,
+            turn_budget: 20,
+            cleanup_worktrees: true,
+            max_depth: 1,
+            checks: Vec::new(),
+            detected_stack: Vec::new(),
+            updated_at: None,
+        };
+
+        let err = crew_store
+            .save_profile_with_models(
+                &project.id,
+                ready_profile("DeepSeek V4"),
+                Some(&statuses),
+                &models_by_engine,
+                &HashMap::new(),
+                "person",
+            )
+            .unwrap_err();
+        assert!(matches!(err, CoreError::Invalid(_)), "{err:?}");
+        assert!(err.to_string().contains("not offered by provider"), "{err}");
+
+        let saved_label = crew_store
+            .save_profile_with_models(
+                &project.id,
+                ready_profile("Fake Small"),
+                Some(&statuses),
+                &models_by_engine,
+                &HashMap::new(),
+                "person",
+            )
+            .unwrap();
+        assert_eq!(saved_label.state, ProjectCrewProfileState::Ready);
+        assert_eq!(saved_label.roster[0].model, "fake-small");
+
+        let mut custom_by_engine = HashMap::new();
+        custom_by_engine.insert("codex".to_owned(), vec!["gone".to_owned()]);
+        let saved_custom = crew_store
+            .save_profile_with_models(
+                &project.id,
+                ready_profile("gone"),
+                Some(&statuses),
+                &models_by_engine,
+                &custom_by_engine,
+                "person",
+            )
+            .unwrap();
+        assert_eq!(saved_custom.state, ProjectCrewProfileState::Ready);
+        assert_eq!(saved_custom.roster[0].model, "gone");
 
         let _ = std::fs::remove_dir_all(&dir);
     }

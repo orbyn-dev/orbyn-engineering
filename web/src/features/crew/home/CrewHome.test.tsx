@@ -9,6 +9,7 @@ import type { FlowTaskDetail } from "../../../generated/FlowTaskDetail";
 import type { FlowTaskRow } from "../../../generated/FlowTaskRow";
 import type { ThreadBotsResponse } from "../../../generated/ThreadBotsResponse";
 import { useConnection } from "../../../product/state/connection";
+import { useModelStore } from "../../../product/state/modelStore";
 import { useWorkspace } from "../../../product/state/workspace";
 import { installMockFetch } from "../../../test-support";
 import type { BackgroundRead } from "../autopilot/approvals/backgroundModel";
@@ -45,7 +46,7 @@ const makeThread = (
   project_id: projectId,
   title,
   engine: "claude",
-  model: "Sonnet 4.6",
+  model: "claude-sonnet-4-6",
   cwd: `/fixture/${projectId}`,
   worktree: null,
   skill_profile: null,
@@ -80,6 +81,7 @@ beforeEach(() => {
   mock.reset("crew");
   window.location.hash = "#/crew/team";
   useConnection.setState({ crewPreview: true, remote: false });
+  useModelStore.setState({ byEngine: {}, loading: {}, errors: {} });
   useBotSessionFocus.getState().clear();
   useCrewProfiles.setState(useCrewProfiles.getInitialState(), true);
   useWorkspace.setState({
@@ -140,10 +142,10 @@ describe("CrewHome", () => {
       "Reviewer",
       "Researcher",
     ]);
-    expect(team).toHaveTextContent("Claude SDK · Sonnet 4.6");
-    expect(team).toHaveTextContent("Codex · GPT-5.4");
-    expect(team).toHaveTextContent("Claude SDK · Opus 4.6");
-    expect(team).toHaveTextContent("OpenCode · Gemini 2.5");
+    expect(within(cards[0]!).getByText("Claude SDK · Default")).toBeVisible();
+    expect(within(cards[1]!).getByText("Codex · Default")).toBeVisible();
+    expect(within(cards[2]!).getByText("Claude SDK · Default")).toBeVisible();
+    expect(within(cards[3]!).getByText("OpenCode · Default")).toBeVisible();
 
     expect(await screen.findByText("Planning")).toBeVisible();
     expect(screen.getByText("Building")).toBeVisible();
@@ -254,15 +256,42 @@ describe("CrewHome", () => {
     second.unmount();
   });
 
-  it("reflects global role updates when a project uses global defaults", () => {
+  it("reflects global role updates and formats model labels from live engine catalogs", () => {
     useCrewProfiles.getState().saveProjectProfile("p-app", {
       status: "ready",
       useGlobalDefaults: true,
     });
-    useCrewProfiles.getState().updateGlobalRole("chief", { model: "Opus 4.6" });
-    render(<CrewHome />);
-    const chiefCard = screen.getByRole("listitem", { name: "Chief of Staff" });
-    expect(chiefCard).toHaveTextContent("Claude SDK · Opus 4.6");
+    useCrewProfiles.getState().updateGlobalRole("chief", { model: "claude-opus-4-6" });
+    const { rerender } = render(<CrewHome />);
+    expect(screen.getByRole("listitem", { name: "Chief of Staff" })).toHaveTextContent(
+      "Claude SDK · claude-opus-4-6",
+    );
+
+    useModelStore.setState({
+      byEngine: {
+        claude: {
+          engine: "claude",
+          source: "engine",
+          fallback: false,
+          error: null,
+          checked_at: "2026-12-08T00:00:00Z",
+          models: [
+            {
+              id: "claude-opus-4-6",
+              label: "Claude Opus 4.6",
+              description: null,
+              is_default: false,
+              custom: false,
+              options: [],
+            },
+          ],
+        },
+      },
+    });
+    rerender(<CrewHome />);
+    expect(screen.getByRole("listitem", { name: "Chief of Staff" })).toHaveTextContent(
+      "Claude SDK · Claude Opus 4.6",
+    );
   });
 
   it("shows the unconfigured banner CTA and navigates to setup without mutating store status", async () => {

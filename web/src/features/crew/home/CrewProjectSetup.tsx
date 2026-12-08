@@ -1,15 +1,21 @@
 import { X } from "lucide-react";
-import { useMemo, useRef, useState, type JSX, type KeyboardEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type JSX, type KeyboardEvent } from "react";
+import { useModelStore } from "../../../product/state/modelStore";
 import { navigate, routeHref, useRoute } from "../../../product/state/route";
 import { useUi } from "../../../product/state/ui";
 import { useVisibleProjects, useWorkspace } from "../../../product/state/workspace";
 import { Button } from "../../../ui/controls";
 import { BotFace } from "../bot-faces";
 import { toCanonicalBotRole, type HomeBotRole as BotRole } from "./botRole";
+import { toWireProvider } from "./crewProfileCodec";
 import {
   CREW_PROVIDERS,
+  DEFAULT_CREW_MODEL,
   buildProposedProfile,
-  modelsForProvider,
+  defaultModelForProvider,
+  isAuthoritativeEngineModels,
+  isDefaultCrewModel,
+  modelOptionsForProvider,
   normalizeProviderName,
   useCrewProfiles,
   type CrewRoleConfig,
@@ -67,11 +73,26 @@ function CrewProjectSetupForm({
   projectName: string;
 }): JSX.Element {
   const engines = useWorkspace((state) => state.engines.data);
+  const byEngine = useModelStore((state) => state.byEngine);
+  const loadModels = useModelStore((state) => state.load);
   const global = useCrewProfiles((state) => state.global);
   const storedProject = useCrewProfiles(
     (state) => state.projects[effectiveProjectId],
   );
   const saveProjectProfile = useCrewProfiles((state) => state.saveProjectProfile);
+
+  useEffect(() => {
+    for (const entry of engines ?? []) {
+      if (entry.installed !== false && !entry.instance_of) {
+        void loadModels(entry.id);
+      }
+    }
+  }, [engines, loadModels]);
+
+  const liveModelsFor = (provider: string) => {
+    const entry = byEngine[toWireProvider(provider)];
+    return isAuthoritativeEngineModels(entry) ? entry.models : undefined;
+  };
 
   const [draft, setDraft] = useState<ProjectCrewProfile>(() => {
     if (storedProject && storedProject.status === "ready") {
@@ -86,6 +107,7 @@ function CrewProjectSetupForm({
       storedProject,
       global,
       engines ?? undefined,
+      byEngine,
     );
   });
   const [addingCheck, setAddingCheck] = useState(false);
@@ -123,7 +145,7 @@ function CrewProjectSetupForm({
       const index = current.roles.length + 1;
       const botRole = ROLE_CYCLE[(index - 1) % ROLE_CYCLE.length] ?? "build";
       const provider = installedProviders[0] ?? "Claude SDK";
-      const model = modelsForProvider(provider)[0] ?? "Sonnet 4.6";
+      const model = defaultModelForProvider(liveModelsFor(provider));
       const next: CrewRoleConfig = {
         id: `role-${Date.now()}-${index}`,
         role: botRole,
@@ -143,10 +165,7 @@ function CrewProjectSetupForm({
   };
 
   const handleProviderChange = (role: CrewRoleConfig, provider: string) => {
-    const availableModels = modelsForProvider(provider);
-    const nextModel = availableModels.includes(role.model)
-      ? role.model
-      : (availableModels[0] ?? role.model);
+    const nextModel = defaultModelForProvider(liveModelsFor(provider));
     updateRole(role.id, { provider, model: nextModel });
   };
 
@@ -206,6 +225,7 @@ function CrewProjectSetupForm({
       draft,
       global,
       engines ?? undefined,
+      byEngine,
     );
     setDraft(proposed);
   };
@@ -298,7 +318,14 @@ function CrewProjectSetupForm({
             </thead>
             <tbody>
               {draft.roles.map((role) => {
-                const models = modelsForProvider(role.provider, role.model);
+                const modelOptions = modelOptionsForProvider(
+                  role.provider,
+                  role.model,
+                  liveModelsFor(role.provider),
+                );
+                const selectedModel = isDefaultCrewModel(role.model)
+                  ? DEFAULT_CREW_MODEL
+                  : role.model.trim();
                 return (
                   <tr key={role.id}>
                     <td>
@@ -334,14 +361,14 @@ function CrewProjectSetupForm({
                       <select
                         aria-label={`${role.name} model`}
                         className="ch-role-select"
-                        value={role.model}
+                        value={selectedModel}
                         onChange={(event) =>
                           updateRole(role.id, { model: event.target.value })
                         }
                       >
-                        {models.map((model) => (
-                          <option key={model} value={model}>
-                            {model}
+                        {modelOptions.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
                           </option>
                         ))}
                       </select>

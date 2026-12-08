@@ -1,12 +1,24 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { EngineModels, ModelInfo } from "../../../api/types";
 import { createCrewChannelMock } from "../../../../mock/crewChannel";
 import {
   subscribeThreadChannel,
   ThreadChannelSseParser,
 } from "./crewChannelApi";
-import { fromWireProvider, toWireProvider } from "./crewProfileCodec";
+import { fromWireProvider, toWireBot, toWireProvider } from "./crewProfileCodec";
 import {
+  CREW_PROFILES_STORAGE_KEY,
   DEFAULT_CREW_GLOBAL,
+  DEFAULT_CREW_MODEL,
+  DEFAULT_CREW_ROLES,
+  PROVIDER_MODELS,
+  buildProposedProfile,
+  defaultModelForProvider,
+  formatCrewModelLabel,
+  isAuthoritativeEngineModels,
+  isDefaultCrewModel,
+  modelOptionsForProvider,
+  modelsForProvider,
   useCrewProfiles,
 } from "./crewProfileStore";
 
@@ -43,7 +55,7 @@ describe("crewProfileStore live API hydration, persistence, and offline fallback
           face_shape: "diamond",
           face_color: "amber",
           provider: "Claude SDK",
-          model: "Opus 4.6",
+          model: "claude-opus-4-6",
           effort: "high",
           worktree_isolated: false,
           enabled: true,
@@ -66,7 +78,7 @@ describe("crewProfileStore live API hydration, persistence, and offline fallback
           face_shape: "arch",
           face_color: "emerald",
           provider: "Claude SDK",
-          model: "Opus 4.6",
+          model: "claude-opus-4-6",
           effort: "high",
           worktree_isolated: false,
           enabled: true,
@@ -206,5 +218,159 @@ describe("crewProfileStore live API hydration, persistence, and offline fallback
       expect(updates).toEqual(["dispatched"]);
     });
     stop();
+  });
+
+  it("uses 'default' for built-in roles, removes fake display labels, and normalizes sentinel defaults on wire", () => {
+    expect(DEFAULT_CREW_ROLES.every((r) => r.model === DEFAULT_CREW_MODEL)).toBe(true);
+    expect(Object.values(PROVIDER_MODELS).every((list) => list.length === 0)).toBe(true);
+
+    expect(isDefaultCrewModel(undefined)).toBe(true);
+    expect(isDefaultCrewModel(null)).toBe(true);
+    expect(isDefaultCrewModel("")).toBe(true);
+    expect(isDefaultCrewModel("   ")).toBe(true);
+    expect(isDefaultCrewModel("default")).toBe(true);
+    expect(isDefaultCrewModel("Default")).toBe(true);
+    expect(isDefaultCrewModel("antigravity-default")).toBe(true);
+    expect(isDefaultCrewModel("claude-sonnet-4-6")).toBe(false);
+
+    const baseRole = DEFAULT_CREW_ROLES[0]!;
+    expect(toWireBot({ ...baseRole, model: "" }).model).toBe("default");
+    expect(toWireBot({ ...baseRole, model: "Default" }).model).toBe("default");
+    expect(toWireBot({ ...baseRole, model: "antigravity-default" }).model).toBe("default");
+    expect(toWireBot({ ...baseRole, model: " claude-opus-4-6 " }).model).toBe("claude-opus-4-6");
+  });
+
+  it("checks authoritative engine catalogs, formats labels, and builds model dropdown options", () => {
+    const liveModels: ModelInfo[] = [
+      { id: "claude-sonnet-4-6", label: "Claude Sonnet 4.6", description: null, is_default: true, custom: false, options: [] },
+      { id: "claude-opus-4-6", label: "Claude Opus 4.6", description: null, is_default: false, custom: false, options: [] },
+    ];
+    const engineEntry: EngineModels = {
+      engine: "claude",
+      source: "engine",
+      models: liveModels,
+      error: null,
+      checked_at: "2026-12-08T00:00:00Z",
+      fallback: false,
+    };
+
+    expect(isAuthoritativeEngineModels(engineEntry)).toBe(true);
+    expect(isAuthoritativeEngineModels({ ...engineEntry, source: "documented" })).toBe(false);
+    expect(isAuthoritativeEngineModels({ ...engineEntry, fallback: true })).toBe(false);
+    expect(isAuthoritativeEngineModels({ ...engineEntry, error: "offline" })).toBe(false);
+    expect(isAuthoritativeEngineModels({ ...engineEntry, models: [] })).toBe(false);
+
+    expect(defaultModelForProvider(undefined)).toBe("default");
+    expect(defaultModelForProvider([])).toBe("default");
+    expect(defaultModelForProvider(liveModels)).toBe("claude-sonnet-4-6");
+    expect(defaultModelForProvider([{ ...liveModels[1]!, is_default: false }])).toBe("claude-opus-4-6");
+
+    expect(modelOptionsForProvider("Claude SDK")).toEqual([
+      { value: "default", label: "Provider default" },
+    ]);
+    expect(modelOptionsForProvider("Claude SDK", "legacy-model")).toEqual([
+      { value: "legacy-model", label: "legacy-model", unrecognized: false },
+      { value: "default", label: "Provider default" },
+    ]);
+    expect(modelOptionsForProvider("Claude SDK", "legacy-model", liveModels)).toEqual([
+      { value: "legacy-model", label: "legacy-model (unrecognized)", unrecognized: true },
+      { value: "default", label: "Provider default" },
+      { value: "claude-sonnet-4-6", label: "Claude Sonnet 4.6" },
+      { value: "claude-opus-4-6", label: "Claude Opus 4.6" },
+    ]);
+    expect(modelsForProvider("Claude SDK", "claude-opus-4-6", liveModels)).toEqual([
+      "default",
+      "claude-sonnet-4-6",
+      "claude-opus-4-6",
+    ]);
+
+    expect(formatCrewModelLabel("default", liveModels)).toBe("Default");
+    expect(formatCrewModelLabel("antigravity-default", liveModels)).toBe("Default");
+    expect(formatCrewModelLabel("claude-opus-4-6", liveModels)).toBe("Claude Opus 4.6");
+    expect(formatCrewModelLabel("claude-opus-4-6")).toBe("claude-opus-4-6");
+  });
+
+  it("buildProposedProfile reconciles defaults, labels, and unrecognized models only against authoritative engine catalogs", () => {
+    const claudeLive: EngineModels = {
+      engine: "claude",
+      source: "engine",
+      fallback: false,
+      error: null,
+      checked_at: "2026-12-08T00:00:00Z",
+      models: [
+        { id: "claude-sonnet-4-6", label: "Claude Sonnet 4.6", description: null, is_default: true, custom: false, options: [] },
+        { id: "claude-opus-4-6", label: "Claude Opus 4.6", description: null, is_default: false, custom: false, options: [] },
+      ],
+    };
+    const opencodeDoc: EngineModels = {
+      engine: "opencode",
+      source: "documented",
+      fallback: false,
+      error: null,
+      checked_at: "2026-12-08T00:00:00Z",
+      models: [
+        { id: "opencode/big-pickle", label: "Big Pickle", description: null, is_default: true, custom: false, options: [] },
+      ],
+    };
+
+    const customRoles = DEFAULT_CREW_ROLES.map((role) => {
+      if (role.id === "chief") return { ...role, model: "default" };
+      if (role.id === "build") return { ...role, provider: "Codex", model: "gpt-5.3-codex" };
+      if (role.id === "review") return { ...role, model: "claude opus 4.6" };
+      return { ...role, model: "DeepSeek V4" };
+    });
+    const customGlobal = { ...DEFAULT_CREW_GLOBAL, roles: customRoles };
+
+    const proposed = buildProposedProfile(
+      "proj-models",
+      undefined,
+      customGlobal,
+      ["Claude SDK", "OpenCode"],
+      { claude: claudeLive, opencode: opencodeDoc },
+    );
+
+    expect(proposed.roles.find((r) => r.id === "chief")?.model).toBe("claude-sonnet-4-6");
+    // Codex not installed -> falls back to installed Claude SDK with authoritative default
+    expect(proposed.roles.find((r) => r.id === "build")).toMatchObject({
+      provider: "Claude SDK",
+      model: "claude-sonnet-4-6",
+    });
+    // Case-insensitive unique label match resolves to real ID
+    expect(proposed.roles.find((r) => r.id === "review")?.model).toBe("claude-opus-4-6");
+    // OpenCode catalog is non-authoritative ("documented") so existing non-default model is preserved
+    expect(proposed.roles.find((r) => r.id === "research")?.model).toBe("DeepSeek V4");
+
+    // When OpenCode catalog is authoritative, unrecognized display label is replaced with live default
+    const proposedAuth = buildProposedProfile(
+      "proj-models-auth",
+      undefined,
+      customGlobal,
+      ["Claude SDK", "OpenCode"],
+      { claude: claudeLive, opencode: { ...opencodeDoc, source: "engine" } },
+    );
+    expect(proposedAuth.roles.find((r) => r.id === "research")?.model).toBe("opencode/big-pickle");
+  });
+
+  it("persist merge preserves saved role models and defaults missing models to 'default'", async () => {
+    window.localStorage.setItem(
+      CREW_PROFILES_STORAGE_KEY,
+      JSON.stringify({
+        state: {
+          global: {
+            ...DEFAULT_CREW_GLOBAL,
+            roles: [
+              { ...DEFAULT_CREW_ROLES[0]!, model: "claude-opus-4-6" },
+              { ...DEFAULT_CREW_ROLES[1]!, model: "" },
+            ],
+          },
+          projects: {},
+        },
+        version: 0,
+      }),
+    );
+    await useCrewProfiles.persist.rehydrate();
+    const roles = useCrewProfiles.getState().global.roles;
+    expect(roles[0]?.model).toBe("claude-opus-4-6");
+    expect(roles[1]?.model).toBe("default");
   });
 });
