@@ -1281,9 +1281,10 @@ Missing or changed scopes and stale revisions return typed 409 errors, never a
 broader write. Group and checkout edits share the same selected-member metadata
 rule: incomplete repository metadata disables either selection unless its physical
 member is explicitly grouped Separately. These full-app routes do not add engine tool capabilities.
-A setting whose permission is not built fails closed: `enable_agent_device_access` resolves
+A setting the build withholds fails closed: `enable_agent_device_access` resolves
 off and a write that turns it on is refused with a plain reason until agent device access
-exists (H27).
+has run on a real device (H27 and H42: the routes, shim and install are built, and this
+build keeps the switch off).
 
 Git and project-file observations precede SQLite. The immediate transaction fences
 registered IDs and paths, the observed catalog membership version, and each key's
@@ -2588,7 +2589,7 @@ More engines, Can't start, Not found, Planned; the page puts a startable engine 
 switch is on) and labels: Not verified (a known engine that has not run on a real install; today
 OpenCode 2.2.5 is the only one that has), Unmanaged (the engine cannot be gated or cannot ask), Limited support (the signed manifest's
 `Unsupported` or `Graceful` version), Can't start (a `Broken` version, or an app with no ACP server), Not found
-and Planned (Pi when `ORBYN_ENGINE_HOST_PI` is off, ZCode, and Cline's effort flag). Not found, Unmanaged and a `Broken` Can't start come
+and Planned (Pi when `ORBYN_ENGINE_HOST_PI` is off, and ZCode). Not found, Unmanaged and a `Broken` Can't start come
 from the same `ProviderFacts` the crew router's hard filters read. The Windows and Linux places an app is looked
 for are not verified on a real install.
 
