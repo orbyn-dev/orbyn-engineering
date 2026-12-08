@@ -8,7 +8,7 @@ use std::time::{Duration, SystemTime};
 
 use orbyn_contracts::{
     CleanupEntry, CleanupGroup, CleanupHeldBy, CleanupPreview, CleanupProject, CleanupReport,
-    DatabaseStorage, Diagnostics, OtlpResult,
+    DatabaseStorage, Diagnostics, OtlpResult, ResetAppResult,
 };
 use serde_json::{Value, json};
 
@@ -183,6 +183,99 @@ impl Core {
             return Err(CoreError::RunsActive);
         }
         self.store.repair_database()
+    }
+
+    /// Erases all Orbyn-owned app data inside `data_dir` (database, managed skills
+    /// library outside `workspace/repo/`, caches, logs, traces, artifacts, local
+    /// settings/state), then re-opens a clean SQLite database and provisions a fresh
+    /// workspace. Never touches external user projects, nested checkouts in
+    /// `workspace/repo/` or `repos/`, or targets of symlinks.
+    pub async fn reset_app_data(&self) -> Result<ResetAppResult> {
+        const CANCEL_SETTLE_BUDGET: Duration = Duration::from_secs(3);
+        const CANCEL_POLL: Duration = Duration::from_millis(50);
+
+        struct InstallHold<'a>(&'a crate::project::workspace::Workspace);
+        impl Drop for InstallHold<'_> {
+            fn drop(&mut self) {
+                self.0.release_install();
+            }
+        }
+
+        let _cleanup = self.cleanup_policy_gate.write().await;
+
+        // Cancel any active runs and wait briefly for them to settle.
+        for run in self.store.active_runs()? {
+            let _ = self.runs.cancel(&run.id);
+        }
+        let deadline = std::time::Instant::now() + CANCEL_SETTLE_BUDGET;
+        while self.runs.active_count() > 0 || !self.store.active_runs()?.is_empty() {
+            if std::time::Instant::now() >= deadline {
+                break;
+            }
+            tokio::time::sleep(CANCEL_POLL).await;
+        }
+
+        // Fence new runs while resetting. Returns `RunsActive` if a run refused to stop.
+        self.workspace.hold_for_install()?;
+        let _hold = InstallHold(&self.workspace);
+
+        // Release the trace log handle so `logs/` can be removed cleanly on Windows too.
+        self.timings.close_for_reset();
+
+        // Wipe Orbyn-owned entries inside `data_dir` while preserving:
+        // - the SQLite DB files (reset in-place by `Store::reset_in_place`)
+        // - `workspace` (reset by `Workspace::reset_for_app_reset` with `repo/` preserved)
+        // - `repos` (user cloned multi-repo checkouts)
+        // - live daemon runtime/lock files (`orbynd.lock`, `service.json`)
+        let mut repos_preserved = false;
+        let data_dir = &self.config.data_dir;
+        if let Ok(entries) = std::fs::read_dir(data_dir) {
+            for entry in entries {
+                let entry = entry?;
+                let name = entry.file_name();
+                let name_str = name.to_string_lossy();
+                if name_str.starts_with(".reset-keep-repo-") {
+                    repos_preserved = true;
+                    continue;
+                }
+                match name_str.as_ref() {
+                    "orbyn.sqlite3" | "orbyn.sqlite3-wal" | "orbyn.sqlite3-shm" | "workspace"
+                    | "orbynd.lock" | "service.json" | "service.log" => continue,
+                    "repos" => {
+                        let path = entry.path();
+                        if let Ok(meta) = std::fs::symlink_metadata(&path)
+                            && meta.file_type().is_dir()
+                            && std::fs::read_dir(&path)
+                                .ok()
+                                .and_then(|mut it| it.next())
+                                .is_some()
+                        {
+                            repos_preserved = true;
+                        }
+                        continue;
+                    }
+                    _ => {}
+                }
+                crate::project::workspace::remove_path_no_follow(&entry.path())?;
+            }
+        }
+
+        let db_path = data_dir.join("orbyn.sqlite3");
+        self.store.reset_in_place(&db_path)?;
+
+        let workspace_preserved = self.workspace.reset_for_app_reset().await?;
+        let preserved_repos = workspace_preserved || repos_preserved;
+
+        self.updates.invalidate_status();
+        self.explorer.invalidate();
+        self.health_reads.invalidate_all();
+        self.project_scope_reads.invalidate_all();
+        self.tool_reads.invalidate_all();
+
+        Ok(ResetAppResult {
+            reset: true,
+            preserved_repos,
+        })
     }
 
     /// Sends an empty export. Any HTTP answer proves the URL is reachable, and a
@@ -1021,5 +1114,110 @@ mod tests {
         drop(held);
         core.auto_cleanup().await;
         assert!(!file.exists(), "the next pass runs once the gate is free");
+    }
+
+    #[tokio::test]
+    async fn reset_app_data_wipes_app_state_preserves_repos_and_never_follows_symlinks() {
+        let dir = TempDir::new();
+        let core = cleanup_core(&dir);
+        core.workspace.provision().await.unwrap();
+
+        // Register an external project directory outside data_dir.
+        let external_repo = dir.path().join("external-user-repo");
+        std::fs::create_dir_all(&external_repo).unwrap();
+        std::fs::write(external_repo.join("README.md"), "precious user code").unwrap();
+        core.store
+            .add_project(crate::store::NewProject {
+                path: external_repo.to_str().unwrap(),
+                name: "external-user-repo",
+                is_git: true,
+                managed: false,
+                scratch: false,
+            })
+            .unwrap();
+        core.store
+            .set_setting("pref:branch_name_prefix", r#""custom""#)
+            .unwrap();
+
+        // Add app-owned files/dirs inside data_dir that must be wiped.
+        let cache_dir = core.config.data_dir.join("model-cache");
+        std::fs::create_dir_all(&cache_dir).unwrap();
+        std::fs::write(cache_dir.join("cached.json"), "{}").unwrap();
+        let log_path = log_file(&core, "old.log");
+
+        // Add a nested user repo inside data_dir/workspace/repo/my-user-repo.
+        let nested_repo = core
+            .config
+            .data_dir
+            .join("workspace")
+            .join("repo")
+            .join("my-user-repo");
+        std::fs::create_dir_all(&nested_repo).unwrap();
+        std::fs::write(nested_repo.join("keep.txt"), "nested user work").unwrap();
+
+        // Add a symlink inside data_dir pointing to an external user folder.
+        let external_target = dir.path().join("external-symlink-target");
+        std::fs::create_dir_all(&external_target).unwrap();
+        std::fs::write(external_target.join("precious.txt"), "do not delete").unwrap();
+        let link_in_data = core.config.data_dir.join("external-link");
+        #[cfg(unix)]
+        let symlink_created = std::os::unix::fs::symlink(&external_target, &link_in_data).is_ok();
+        #[cfg(windows)]
+        let symlink_created =
+            std::os::windows::fs::symlink_dir(&external_target, &link_in_data).is_ok();
+
+        let result = core.reset_app_data().await.unwrap();
+        assert!(result.reset);
+        assert!(result.preserved_repos);
+
+        // Database was reset in-place and is immediately usable.
+        assert!(core.store.list_projects().unwrap().is_empty());
+        assert!(
+            core.store
+                .setting("pref:branch_name_prefix")
+                .unwrap()
+                .is_none()
+        );
+
+        // App caches and logs were wiped.
+        assert!(!cache_dir.exists());
+        assert!(!log_path.exists());
+
+        // External project directory is untouched.
+        assert_eq!(
+            std::fs::read_to_string(external_repo.join("README.md")).unwrap(),
+            "precious user code"
+        );
+
+        // Nested workspace/repo user checkout is preserved in the fresh workspace.
+        assert_eq!(
+            std::fs::read_to_string(nested_repo.join("keep.txt")).unwrap(),
+            "nested user work"
+        );
+        // Workspace itself is valid and has no `.workspace-broken-*` leftovers.
+        assert!(core.workspace.root().is_ok());
+        for entry in std::fs::read_dir(&core.config.data_dir).unwrap().flatten() {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            assert!(
+                !name.starts_with(".workspace-broken-"),
+                "unexpected broken workspace leftover: {name}"
+            );
+            assert!(
+                !name.starts_with(".reset-keep-repo-"),
+                "unexpected reset temp leftover: {name}"
+            );
+        }
+
+        // Symlink was unlinked without touching its external target.
+        if symlink_created {
+            assert!(std::fs::symlink_metadata(&link_in_data).is_err());
+            assert_eq!(
+                std::fs::read_to_string(external_target.join("precious.txt")).unwrap(),
+                "do not delete"
+            );
+        }
+
+        core.shutdown().await;
     }
 }

@@ -76,6 +76,9 @@ impl Writer {
             self.bytes = 0;
         }
         if self.file.is_none() {
+            if let Some(parent) = self.path.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
             self.file = Some(
                 OpenOptions::new()
                     .create(true)
@@ -102,6 +105,17 @@ impl LocalTrace {
             MAX_BYTES,
             BACKUPS,
         )?))))
+    }
+
+    /// Releases the open trace file handle before a full app reset wipes `logs/`.
+    /// Subsequent spans reopen the file on demand.
+    pub fn close_for_reset(&self) {
+        let mut writer = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        writer.file.take();
+        writer.bytes = 0;
     }
 
     /// Names are registered operation labels, never URLs, paths, prompts or errors.

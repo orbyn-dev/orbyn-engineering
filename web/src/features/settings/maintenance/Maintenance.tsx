@@ -26,6 +26,7 @@ import { useHostProcesses } from "../engineHost/HostProcesses";
 import { ProblemLine, mergeProblems, problemReport } from "../engineHost/HostCrashRow";
 import { ServiceProcesses } from "./Processes";
 import { problemTime, RecentRequestsGroup } from "./RecentRequests";
+import { ResetAppGroup } from "./ResetAppGroup";
 import { TelemetryGroup } from "./Telemetry";
 import { UpdateTrack } from "./UpdateTrack";
 
@@ -453,6 +454,7 @@ export function MaintenanceSection() {
           />
         </SettingRow>
       </SettingGroup>
+      <ResetAppGroup />
     </>
   );
 }

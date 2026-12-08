@@ -1114,3 +1114,163 @@ async fn the_settings_write_returns_and_keeps_the_document_and_a_refusal_changes
     assert_eq!(service.json("/api/settings").await, edge);
     service.stop().await;
 }
+
+#[tokio::test]
+async fn reset_app_rejects_missing_or_wrong_confirmation_without_touching_data() {
+    let dir = TempDir::new();
+    let (service, thread) = setup(&dir, fake_engines(), "claude").await;
+    let marker = dir.path().join("data/custom-cache.txt");
+    std::fs::write(&marker, "still here").unwrap();
+
+    for bad_body in [
+        json!({}),
+        json!({ "confirm": "" }),
+        json!({ "confirm": "reset" }),
+        json!({ "confirm": "RESET " }),
+    ] {
+        let (code, body) = service
+            .send("/api/settings/reset-app", bad_body.clone())
+            .await;
+        assert_eq!(code, 400, "body {bad_body} must return 400: {body}");
+        assert_eq!(body["code"], "invalid_input", "{body}");
+    }
+
+    // Database and files remain untouched.
+    assert!(marker.exists());
+    let projects = service.json("/api/projects").await;
+    assert!(!projects.as_array().unwrap().is_empty());
+    let thread_view = service.json(&format!("/api/threads/{thread}")).await;
+    assert_eq!(thread_view["id"], thread);
+    service.stop().await;
+}
+
+#[tokio::test]
+async fn reset_app_requires_person_key_when_enforced() {
+    let dir = TempDir::new();
+    let service = Service::start(
+        &dir.path().join("data"),
+        Options {
+            args: vec!["--parent-stdin".into()],
+            env: vec![("ORBYN_DEV_DISABLE_PERSON_KEY".into(), "0".into())],
+        },
+    );
+
+    // Without x-orbyn-person header, the service token alone is refused with 403.
+    let refused = service
+        .client
+        .post(format!("{}/api/settings/reset-app", service.url))
+        .bearer_auth(&service.token)
+        .json(&json!({ "confirm": "RESET" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(refused.status().as_u16(), 403);
+
+    // With x-orbyn-person header, the reset succeeds.
+    let person_key = service
+        .person_key
+        .as_deref()
+        .expect("desktop launch emits person_key");
+    let ok = service
+        .client
+        .post(format!("{}/api/settings/reset-app", service.url))
+        .bearer_auth(&service.token)
+        .header("x-orbyn-person", person_key)
+        .json(&json!({ "confirm": "RESET" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(ok.status().as_u16(), 200);
+    let body: Value = ok.json().await.unwrap();
+    assert_eq!(body["reset"], true);
+    assert_eq!(body["preserved_repos"], false);
+    service.stop().await;
+}
+
+#[tokio::test]
+async fn reset_app_erases_local_app_data_preserves_user_repos_and_never_follows_symlinks() {
+    let dir = TempDir::new();
+    let (service, thread) = setup(&dir, fake_engines(), "claude").await;
+
+    // External project registered by `setup()`.
+    let thread_view = service.json(&format!("/api/threads/{thread}")).await;
+    let external_project_dir = std::path::PathBuf::from(thread_view["cwd"].as_str().unwrap());
+    let external_file = external_project_dir.join("user-work.txt");
+    std::fs::write(&external_file, "external user repository content").unwrap();
+
+    // Custom preference and app cache/log files in data_dir.
+    let (code, _) = put(
+        &service,
+        "/api/preferences",
+        json!({ "values": { "branch_name_prefix": "custom-before-reset" } }),
+    )
+    .await;
+    assert_eq!(code, 200);
+    let cache_file = dir.path().join("data/model-cache/cached.json");
+    std::fs::create_dir_all(cache_file.parent().unwrap()).unwrap();
+    std::fs::write(&cache_file, "{}").unwrap();
+    let log_file = dir.path().join("data/logs/extra.log");
+    std::fs::create_dir_all(log_file.parent().unwrap()).unwrap();
+    std::fs::write(&log_file, "log line").unwrap();
+
+    // Nested user Git repository inside data_dir/workspace/repo/my-user-repo.
+    let nested_repo = dir.path().join("data/workspace/repo/my-user-repo");
+    std::fs::create_dir_all(&nested_repo).unwrap();
+    run_git(&nested_repo, &["init", "-q", "-b", "main"]);
+    std::fs::write(nested_repo.join("main.rs"), "fn main() {}\n").unwrap();
+
+    // Symlink inside data_dir pointing to an external user folder.
+    let external_symlink_target = dir.path().join("external-linked-folder");
+    std::fs::create_dir_all(&external_symlink_target).unwrap();
+    std::fs::write(external_symlink_target.join("keep.txt"), "must survive").unwrap();
+    let symlink_path = dir.path().join("data/linked-user-dir");
+    #[cfg(unix)]
+    let symlink_created =
+        std::os::unix::fs::symlink(&external_symlink_target, &symlink_path).is_ok();
+    #[cfg(windows)]
+    let symlink_created =
+        std::os::windows::fs::symlink_dir(&external_symlink_target, &symlink_path).is_ok();
+
+    let (code, body) = service
+        .send("/api/settings/reset-app", json!({ "confirm": "RESET" }))
+        .await;
+    assert_eq!(code, 200, "{body}");
+    assert_eq!(body["reset"], true);
+    assert_eq!(body["preserved_repos"], true);
+
+    // Service stays reachable with a clean, empty database and reset preferences.
+    let projects = service.json("/api/projects").await;
+    assert!(projects.as_array().unwrap().is_empty(), "{projects}");
+    let threads = service.json("/api/threads").await;
+    assert!(threads.as_array().unwrap().is_empty(), "{threads}");
+    let prefs = service.json("/api/preferences").await;
+    assert_eq!(value(&prefs, "branch_name_prefix")["source"], "default");
+
+    // App cache and log files were erased.
+    assert!(!cache_file.exists());
+    assert!(!log_file.exists());
+
+    // External registered user project directory was NEVER touched.
+    assert_eq!(
+        std::fs::read_to_string(&external_file).unwrap(),
+        "external user repository content"
+    );
+
+    // Nested user Git repository inside data_dir/workspace/repo was preserved intact.
+    assert_eq!(
+        std::fs::read_to_string(nested_repo.join("main.rs")).unwrap(),
+        "fn main() {}\n"
+    );
+    assert!(nested_repo.join(".git").exists());
+
+    // Symlink in data_dir was removed without following or modifying its target.
+    if symlink_created {
+        assert!(std::fs::symlink_metadata(&symlink_path).is_err());
+        assert_eq!(
+            std::fs::read_to_string(external_symlink_target.join("keep.txt")).unwrap(),
+            "must survive"
+        );
+    }
+
+    service.stop().await;
+}

@@ -1127,6 +1127,18 @@ export function createMockApi(options: MockOptions = {}) {
             ? err(409, "settings_scope_unavailable", "Choose an available scope.")
             : { status: 200, body: result };
         }
+        if (seg[2] === "reset-app") {
+          if ((data as { confirm?: string }).confirm !== "RESET") {
+            return err(400, "invalid_input", "Type RESET to confirm erasing local app data.");
+          }
+          projects = [];
+          threads = [];
+          approvals = [];
+          logs = {};
+          queued = [];
+          settings = fixtures.serverSettings();
+          return { status: 200, body: { reset: true, preserved_repos: false } };
+        }
         break;
       case "GET /api/history": {
         // As the service reads them: a session whose folder was added since sits under that project (importable once it is trusted), and an imported one names its thread.

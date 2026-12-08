@@ -518,6 +518,7 @@
     ["POST","/api/settings/projects/image-search","local"],
     ["POST","/api/settings/projects/image/choose","local"],
     ["POST","/api/settings/projects/rename","local"],
+    ["POST","/api/settings/reset-app","person"],
     ["POST","/api/settings/secrets/patterns","person"],
     ["POST","/api/settings/secrets/patterns/test","local"],
     ["POST","/api/shell/actions","person"],

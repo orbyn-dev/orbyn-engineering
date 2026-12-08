@@ -123,6 +123,71 @@ fn refused(message: impl Into<String>) -> CoreError {
     CoreError::WorkspaceRefused(message.into())
 }
 
+/// Removes a file, symlink, or directory tree without EVER following symlinks.
+/// If `path` or any descendant is a symlink, only the symlink itself is unlinked;
+/// its target is never inspected, traversed, or modified.
+pub(crate) fn remove_path_no_follow(path: &Path) -> std::io::Result<()> {
+    let meta = match std::fs::symlink_metadata(path) {
+        Ok(meta) => meta,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    let kind = meta.file_type();
+    if kind.is_symlink() {
+        return unlink_symlink(path);
+    }
+    if kind.is_dir() {
+        for entry in std::fs::read_dir(path)? {
+            let entry = entry?;
+            remove_path_no_follow(&entry.path())?;
+        }
+        return match std::fs::remove_dir(path) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error),
+        };
+    }
+    remove_regular_file(path)
+}
+
+fn unlink_symlink(path: &Path) -> std::io::Result<()> {
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        #[cfg(windows)]
+        Err(_) => match std::fs::remove_dir(path) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error),
+        },
+        #[cfg(not(windows))]
+        Err(error) => Err(error),
+    }
+}
+
+fn remove_regular_file(path: &Path) -> std::io::Result<()> {
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        #[cfg(windows)]
+        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+            if let Ok(meta) = std::fs::symlink_metadata(path) {
+                let mut perms = meta.permissions();
+                if perms.readonly() {
+                    perms.set_readonly(false);
+                    let _ = std::fs::set_permissions(path, perms);
+                }
+            }
+            match std::fs::remove_file(path) {
+                Ok(()) => Ok(()),
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                Err(err) => Err(err),
+            }
+        }
+        Err(error) => Err(error),
+    }
+}
+
 /// Refuses a path with a symlink anywhere along it.
 pub fn real_path(path: &Path) -> Result<PathBuf> {
     if !path.is_absolute() {
@@ -778,6 +843,79 @@ impl Workspace {
 
     pub fn release_install(&self) {
         self.installing.store(false, Ordering::SeqCst);
+    }
+
+    /// Resets the managed skills library inside `data_dir/workspace` and provisions
+    /// a fresh library in its place. Any non-empty real `workspace/repo/` directory
+    /// is preserved intact across the reset and restored into the fresh library.
+    /// Never follows symlinks and never touches an adopted external workspace.
+    pub(crate) async fn reset_for_app_reset(&self) -> Result<bool> {
+        let _upgrading = self.upgrading.lock().await;
+        let _library = self.library_access.write().await;
+        let _repairing = self.repairing.lock().await;
+
+        *self
+            .state
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+        self.invalidate_status();
+
+        let data = canonicalize(&self.data_dir).unwrap_or_else(|_| self.data_dir.clone());
+        let root = data.join("workspace");
+        let mut preserved_repos = false;
+        let mut held_repo: Option<PathBuf> = None;
+
+        match std::fs::symlink_metadata(&root) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+            Ok(meta) if meta.file_type().is_symlink() || !meta.file_type().is_dir() => {
+                remove_path_no_follow(&root)?;
+            }
+            Ok(_) => {
+                let repo = root.join("repo");
+                if let Ok(repo_meta) = std::fs::symlink_metadata(&repo)
+                    && repo_meta.file_type().is_dir()
+                    && std::fs::read_dir(&repo)?.next().is_some()
+                {
+                    let keep = data.join(format!(".reset-keep-repo-{}", new_id()));
+                    std::fs::rename(&repo, &keep)?;
+                    preserved_repos = true;
+                    held_repo = Some(keep);
+                }
+                if let Err(error) = remove_path_no_follow(&root) {
+                    if let Some(keep) = held_repo {
+                        let _ = std::fs::create_dir_all(&root);
+                        let _ = std::fs::remove_dir(root.join("repo"));
+                        let _ = std::fs::rename(&keep, root.join("repo"));
+                    }
+                    return Err(error.into());
+                }
+            }
+        }
+
+        let provisioned = self.provision().await;
+        if let Some(keep) = held_repo {
+            if provisioned.is_ok() {
+                let new_repo = root.join("repo");
+                match std::fs::remove_dir(&new_repo) {
+                    Ok(()) => {}
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(error) => {
+                        let _ = std::fs::rename(&keep, &new_repo);
+                        return Err(error.into());
+                    }
+                }
+                std::fs::rename(&keep, &new_repo)?;
+            } else {
+                // Best-effort restore so user checkouts are never stranded if provisioning fails.
+                let _ = std::fs::create_dir_all(&root);
+                let _ = std::fs::remove_dir(root.join("repo"));
+                let _ = std::fs::rename(&keep, root.join("repo"));
+            }
+        }
+        provisioned?;
+        self.library_changed();
+        Ok(preserved_repos)
     }
 
     fn moving_lock(&self) -> std::sync::MutexGuard<'_, bool> {
