@@ -4,6 +4,7 @@
 > after the planning workspace is cleaned up. Products Research owns the plan. Decision changes are folded in by
 > later pull requests; until one lands, check with Products Research before relying on a row.
 > Statements about the app's code ("already there", file and line references) are as of commit `aa909eee`.
+> The Phase 2-3 Chief-of-Staff + Persistent Crew Bots architecture as built through `#3068`-`#3072`, `#3074` (`5c2d6eaf3`) is documented under [As built: Chief of Staff and persistent Crew bots](#as-built-chief-of-staff-and-persistent-crew-bots).
 
 Working name. A lead thread on any engine hands tasks to other engines (Claude Code, Codex, OpenCode and other ACP
 agents). The engines talk to each other while they work. Code, not a model, routes the work, carries the messages and
@@ -25,6 +26,7 @@ Contents:
 - [Warp features](#warp-features)
 - [Kiro Crew features](#kiro-crew-features)
 - [Beta cut](#beta-cut)
+- [As built: Chief of Staff and persistent Crew bots](#as-built-chief-of-staff-and-persistent-crew-bots)
 - [Open risks](#open-risks)
 - [Appendices](#appendices)
 
@@ -2441,6 +2443,66 @@ The lead's resume of a held Crew task (Preview, `crew_resume`). Backend only: th
 - **Known limits.** A resume cannot undo work the worker already wrote; it asks the same worker to carry on from it. The worker's
   next turn is an ordinary turn against the task's turns and minutes, so the loop guard and the budget still decide what follows.
   A stopped or cancelled task cannot be resumed: those are final. Fake-engine tests only; no real engine run.
+
+## As built: Chief of Staff and persistent Crew bots
+
+Phase 2-3 (`#3068`-`#3072`, `#3074`, `5c2d6eaf3`) implements the contracts, deterministic routing, per-`(thread, bot)` drain queues, daemon routes, and preview-gated web UI for Chief-of-Staff + Persistent Crew Bots.
+
+### Contracts and project profiles (`#3069`)
+
+- **Contracts (`crates/orbyn-contracts/src/crew/profile.rs`):** defines `CREW_MAX_DEPTH: u8 = 1`, `DEFAULT_MAX_PARALLEL_BOTS: u32 = 4`, `DEFAULT_TURN_BUDGET: u32 = 20`; enums `CrewThreadMode` (`Team` | `Solo`), `BotAnimationMode` (`Full` | `Reduced` | `Off`), `CrewBotRole` (`Builder` | `Reviewer` | `Designer` | `Tester` | `Researcher` | `Architect` | `Custom`), `BotFaceShape` (`Circle` | `Squircle` | `Hex` | `Pill` | `Diamond` | `Arch`), `BotEffort` (`Low` | `Medium` | `High` | `Max`), and `ProjectCrewProfileState` (`Unconfigured` | `Probing` | `Proposed` | `Ready` | `Stale`); and structs `CrewBotConfig`, `CrewGlobalSettings`, `ProjectCrewProfile`, and `SetupProbeProposal`.
+- **Probing and storage (`crates/orbyn-core/src/crew/profile.rs`):** `SetupProber` exposes `detect_repo_stack_and_checks`, `probe_with_statuses`, and `evaluate_staleness`. `validate_profile_transition` checks state transitions, and `resolve_reviewer_bot` returns `ReviewerSetupError::{ProfileNotReady, MissingReviewerBot, Stale}` when an independent reviewer cannot run. `ProjectCrewStore` persists `"crew_global_settings"` and `"crew_profile"` with SQLite audit rows while enforcing `NoSilentModelSwap` and `StrictDepthOne`.
+- **Tests:** 6 unit tests in `crates/orbyn-core/src/crew/profile.rs`.
+
+### Thread channel and deterministic routing (`#3069`)
+
+- **Contracts (`crates/orbyn-contracts/src/crew/channel.rs`):** defines `ThreadChannelState` (`Idle` | `SetupGate` | `Routing` | `CoSDirect` | `CoSPlan` | `Dispatched` | `Reviewing` | `Verifying`), `ThreadRouteTarget` (`DirectBot` | `DirectBots` | `Everyone` | `ReplyToTask` | `Continue` | `CoSDirect` | `CoSPlan` | `SetupGate`), `ThreadPostRequest`, `DelegatedBotSummary`, `ThreadPostDecision`, `ThreadBotsResponse`, and `ThreadChannelEvent`.
+- **Router (`crates/orbyn-core/src/crew/channel_router.rs`):** `ThreadChannelService` (`MAX_REVIEW_ROUNDS = 3`, `ReviewVerdict::{Approve, RequestChanges}`) enforces:
+  - `Solo` mode routes directly to `CoSDirect` (`llm_routing_calls: 0`).
+  - `SetupGate` and `NoSilentModelSwap` block unready or stale `Team` profiles (`run_solo_once` bypasses for one solo turn).
+  - `DeterministicFirst` routes `reply_to_task_id` to `ReplyToTask`, `"continue"` / `"resume"` to `Continue`, `@everyone` to `Everyone`, and `@Name` / `@bot_id` to `DirectBot` / `DirectBots`.
+  - CoS fallback routes `is_question_or_small_edit` to `CoSDirect`; otherwise it dispatches the first enabled `Builder` (`CoSPlan` -> `Dispatched`).
+  - `IndependentReviewGate` guards substantial work via `report_builder_task`, `record_review_verdict`, `record_verification_result`, and `close_substantial_work`.
+  - `NoSidebarSpam` exposes thread-scoped bots and snapshots via `thread_bots` and `snapshot_event`.
+- **Tests:** 3 unit tests in `crates/orbyn-core/src/crew/channel_router.rs`.
+
+### Per-`(thread, bot)` queues, leases, and strict depth-1 (`#3069`)
+
+- **Contracts (`crates/orbyn-contracts/src/crew/bot_drain.rs`):** defines `BotSessionState` (`Dormant` | `Queued` | `Acquiring` | `Executing` | `Compacting` | `Paused` | `Retired`), `DelegatedTaskState` (`Open` | `Running` | `WaitingApproval` | `Stopped` | `Failed` | `Completed`), `BotQueueItem`, and `BotDrainSnapshot`.
+- **Scheduler (`crates/orbyn-core/src/crew/bot_drain.rs`):** `BotDrainScheduler` keeps a `VecDeque<BotQueueItem>` per `(thread_id, bot_id)`. `try_acquire` transitions `Queued -> Acquiring` gated by `max_parallel_bots`, while `grant_execution` enforces `SingleWriteLease` on `Acquiring -> Executing` and rolls `Acquiring -> Queued` back on lease conflict. `SingleWriteLease` (`check_write_lease`, `normalize_lease_path`, `paths_overlap`) prevents overlapping writes. `StrictDepthOne` (`validate_helper_spawn_depth`, `enqueue_helper_from_parent`) caps helpers at depth 1 and inherits `(provider, model, effort)` unless `HelperModelOverride` is provided. Lifecycle controls include `stop_thread` and `retire_session`.
+- **Tests:** 6 unit tests in `crates/orbyn-core/src/crew/bot_drain.rs`.
+
+### Daemon HTTP and SSE routes (`#3069`)
+
+- **Gating (`crates/orbyn-core/src/crew/channel_api.rs`, `crates/orbynd/src/routes/crew_channel.rs`):** all endpoints require `crew_preview_only()`.
+- **`Local` reads:** `GET /api/crew/settings`, `GET /api/crew/projects/{id}/profile`, `GET /api/crew/threads/{id}/bots`, and `GET /api/crew/threads/{id}/channel/stream` (15s keep-alive, subscribe-before-snapshot, lagged recovery).
+- **`Person` + `local_only` + `STATE_CHANGING` writes:** `PUT /api/crew/settings`, `PUT /api/crew/projects/{id}/profile`, `POST /api/crew/projects/{id}/profile/probe`, and `POST /api/crew/threads/{id}/channel/post`.
+- **Tests:** 4 integration tests in `crates/orbynd/src/routes/crew_channel_tests.rs`.
+
+### Bot faces and GPU motion (`#3071`, `#3074`)
+
+- **Components (`web/src/features/crew/bot-faces/`):** `<BotFace />` supports 7 `BotRole` variants (`chief_of_staff` diamond, `builder` block, `designer` squircle, `reviewer` shield, `qa` hex, `researcher` cloud, `custom`), 6 `BotSize` steps (`16 | 24 | 28 | 40 | 56 | 64`), and 6 `BotState` states (`idle | thinking | working | compacting | waiting | failed`). `<BotStatusPill />` provides elevated and compact pills, and `useBotSessionFocus` clears focus on `hashchange` away from the thread.
+- **Styles and motion:** `botFaces.css` defines 9 GPU-only `transform`/`opacity` `@keyframes` with `prefers-reduced-motion: reduce` support, `botFacesPreview.css` isolates preview styles, and `web/src/styles/tokens.css` defines `--bot-*` Light/Dark/Dim tokens. Animations follow `useUi.botAnimations` and Crew `global.botAnimations`.
+- **Safe readers:** `readCrewThreadBotsSafe` and `readCrewFlowCrewsSafe` live in `web/src/features/crew/bot-faces/flowBots.ts`; `BotFaceShim` was removed in `#3074`.
+
+### Nested left sidebar and gate redirect (`#3071`, `#3074`)
+
+- **Sidebar (`web/src/features/workspace/sidebar/`):** `ThreadRow.tsx` renders a 16px `chief_of_staff` face via `deriveChiefState`. `NestedBotRows.tsx` renders `<ul className="sb-nbots">` (22px indent and 1px vertical guide line) with `<a className="sb-nbot">` items that close the mobile drawer via `chooseInNav`, plus `<SetupTeamRow />`. `threadBots.ts` provides `excludeNestedSubagents`, `useSyncFocusedBot`, and `useThreadBots` (queries `GET /api/crew/threads/{id}/bots` up to cap 12, concurrency 4, stops early on a single 404, makes zero `/api/crew/*` calls when `crewPreview === false`, and maps `setup_gate` to `SetupTeamRow`). `treeKeys.ts` maintains sidebar tree keys.
+- **Navigation and gate route (`web/src/features/workspace/sidebar/SidebarChrome.tsx`, `web/src/app/shell/routes.tsx`):** `SidebarChrome.tsx` removes the standalone `Review gate` row (`CrewNavRow` links `#/crew/team`). `GateRouteScreen` in `web/src/app/shell/routes.tsx` redirects `#/gate` and `#/review-gate` to `#/crew/review` when `crewPreview === true`, falling back to `<GateHistoryPage />` when `false`.
+
+### Crew home, setup, settings, and adjacent seams (`#3068`, `#3070`, `#3074`)
+
+- **Crew home (`web/src/features/crew/home/`):** `CrewHome.tsx` (`Team | Activity | Inbox` plus `Setup`, with legacy routes handled via `web/src/features/crew/autopilot/approvals/CrewSurface.tsx`), `CrewTeamTab.tsx`, `CrewActivityTab.tsx` (`All | Reviewer` filter and consolidated `Reviewer ledger`; `#/crew/review-gate` maps to `activity?filter=reviewer`), `CrewProjectSetup.tsx`, `crewChannelApi.ts` (`ThreadChannelSseParser`), and `crewProfileStore.ts` (`orbyn.crew.profiles.v1`).
+- **Settings and adjacent seams:** `web/src/features/crew/settings/CrewSettingsPage.tsx` (`Settings -> Crew`), `web/src/features/panels/gate/` (`GatePanel.tsx`, `TaskGateBar.tsx` with Reviewer Bot face and stale CTA), `web/src/features/workspace/palette/CommandPalette.tsx` (Quick Jump Crew entries), `web/src/features/settings/settingsSearch.ts` (updated row IDs), and `web/src/features/skills/crewSkills.ts` (role mapping).
+
+### Chief-of-Staff thread UI (`#3072`)
+
+- **Thread and composer (`web/src/features/thread/crew/`, `web/src/features/thread/ThreadView.tsx`, `web/src/features/thread/composer/`):** `useThreadCrewChannel`, `ThreadBotStrip`, `ThreadDelegationCard`, `BotSessionDrawer` (`Sub-workers (max depth 1)`, `Stop`, `View diff`, `Escape` focus restore), `ThreadModeToggle` (`Team | Solo`), `SetupTeamBanner`, and `useComposerCrew` (`crewBotSuggestions` in `web/src/features/thread/composer/suggestions.ts` for `@Bot` / `@everyone` in `Composer.tsx`).
+
+### Known gaps and limits
+
+- Crew remains gated behind `crew_preview_only()` and the `crewPreview` flag.
+- Crew home views (`Team | Activity | Inbox` and `Setup`) and `thread_bots` still rely on fake/mock engine paths and Vitest fixtures in places rather than full live multi-bot engine streaming; real end-to-end multi-bot execution remains to be wired and verified in later slices.
 
 ## Open risks
 
