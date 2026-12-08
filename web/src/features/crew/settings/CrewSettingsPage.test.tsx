@@ -1,7 +1,9 @@
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
-import type { Project } from "../../../api/types";
+import type { MockApi } from "../../../../mock/api";
+import type { EngineModels, EngineStatus, Project } from "../../../api/types";
+import { useModelStore } from "../../../product/state/modelStore";
 import { useWorkspace } from "../../../product/state/workspace";
 import { installMockFetch } from "../../../test-support";
 import { buildDefaultProjectProfile, DEFAULT_CREW_GLOBAL, useCrewProfiles } from "../home/crewProfileStore";
@@ -18,8 +20,12 @@ const makeProject = (id: string, name: string): Project => ({
   scratch: false,
 });
 
+let mock: MockApi;
+
 beforeEach(() => {
-  installMockFetch().reset("crew");
+  mock = installMockFetch();
+  mock.reset("crew");
+  useModelStore.setState({ byEngine: {}, loading: {}, errors: {} });
   useCrewProfiles.setState({
     global: {
       ...DEFAULT_CREW_GLOBAL,
@@ -191,5 +197,79 @@ describe("Settings › Crew (CrewSettingsPage)", () => {
 
     expect(screen.getByText("1 level (Chief of Staff only)")).toBeVisible();
     expect(document.getElementById("crew-advanced")).not.toBeNull();
+  });
+
+  it("renders Provider default, live engine model IDs, unrecognized options, and selects live default on provider change", async () => {
+    const user = userEvent.setup();
+    const claudeCatalog: EngineModels = {
+      engine: "claude",
+      source: "engine",
+      fallback: false,
+      error: null,
+      checked_at: "2026-12-08T00:00:00Z",
+      models: [
+        { id: "claude-sonnet-4-6", label: "Claude Sonnet 4.6", description: null, is_default: true, custom: false, options: [] },
+        { id: "claude-opus-4-6", label: "Claude Opus 4.6", description: null, is_default: false, custom: false, options: [] },
+      ],
+    };
+    const codexCatalog: EngineModels = {
+      engine: "codex",
+      source: "engine",
+      fallback: false,
+      error: null,
+      checked_at: "2026-12-08T00:00:00Z",
+      models: [
+        { id: "gpt-5.3-codex", label: "GPT-5.3 Codex", description: null, is_default: true, custom: false, options: [] },
+      ],
+    };
+    mock.setEngineModels("claude", claudeCatalog);
+    mock.setEngineModels("codex", codexCatalog);
+    useModelStore.setState({
+      byEngine: { claude: claudeCatalog, codex: codexCatalog },
+      loading: {},
+      errors: {},
+    });
+    useCrewProfiles.getState().updateGlobalRole("chief", { model: "legacy-display-name" });
+    useWorkspace.setState({
+      engines: {
+        data: [
+          { id: "claude", name: "Claude Code", installed: true } as unknown as EngineStatus,
+          { id: "codex", name: "Codex", installed: true } as unknown as EngineStatus,
+        ],
+        error: null,
+        loading: false,
+      },
+    });
+
+    render(<CrewSettingsPage />);
+
+    const chiefModelSelect = screen.getByRole("combobox", { name: "Model for Chief of Staff" });
+    expect(chiefModelSelect).toHaveValue("legacy-display-name");
+    expect(
+      within(chiefModelSelect).getByRole("option", { name: "legacy-display-name (unrecognized)" }),
+    ).toBeInTheDocument();
+    expect(
+      within(chiefModelSelect).getByRole("option", { name: "Provider default" }),
+    ).toHaveValue("default");
+
+    const builderModelSelect = screen.getByRole("combobox", { name: "Model for Builder" });
+    expect(builderModelSelect).toHaveValue("default");
+
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Provider for Builder" }),
+      "Claude SDK",
+    );
+    expect(useCrewProfiles.getState().global.roles.find((r) => r.id === "build")).toMatchObject({
+      provider: "Claude SDK",
+      model: "claude-sonnet-4-6",
+    });
+
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Model for Chief of Staff" }),
+      "claude-opus-4-6",
+    );
+    expect(useCrewProfiles.getState().global.roles.find((r) => r.id === "chief")?.model).toBe(
+      "claude-opus-4-6",
+    );
   });
 });

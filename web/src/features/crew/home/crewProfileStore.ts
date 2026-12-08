@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { persist, type PersistStorage, type StorageValue } from "zustand/middleware";
-import type { EngineStatus } from "../../../api/types";
+import type { EngineModels, EngineStatus, ModelInfo } from "../../../api/types";
 import type { HomeBotRole as BotRole } from "./botRole";
 import {
   getCrewSettings,
@@ -14,6 +14,7 @@ import {
   fromWireProjectProfile,
   toWireGlobalSettings,
   toWireProjectProfile,
+  toWireProvider,
 } from "./crewProfileCodec";
 import { isRecord, sanitizeGlobal, sanitizeProjects } from "./crewProfileSanitize";
 import type {
@@ -42,19 +43,95 @@ export const CREW_PROFILES_STORAGE_KEY = "orbyn.crew.profiles.v1";
 
 export const DEFAULT_CHECKS: readonly string[] = ["npm test", "cargo test"];
 
+export const DEFAULT_CREW_MODEL = "default";
+
+export interface CrewModelOption {
+  value: string;
+  label: string;
+  unrecognized?: boolean;
+}
+
 export const PROVIDER_MODELS: Record<string, readonly string[]> = {
-  "Claude SDK": ["Sonnet 4.6", "Opus 4.6", "Haiku 4.5"],
-  Codex: ["GPT-5.4", "GPT-5.3 Codex", "o3"],
-  OpenCode: ["Gemini 2.5", "DeepSeek V4", "Qwen 3"],
-  "Gemini CLI": ["Gemini 2.5 Pro", "Gemini 2.5 Flash"],
+  "Claude SDK": [],
+  Codex: [],
+  OpenCode: [],
+  "Gemini CLI": [],
 };
 
 export const CREW_PROVIDERS: readonly string[] = Object.keys(PROVIDER_MODELS);
 
-export function modelsForProvider(provider: string, currentModel?: string): string[] {
-  const known = [...(PROVIDER_MODELS[provider] ?? [])];
-  if (currentModel && !known.includes(currentModel)) known.unshift(currentModel);
-  return known.length > 0 ? known : [currentModel || "Default"];
+export function isDefaultCrewModel(model?: string | null): boolean {
+  if (!model) return true;
+  const trimmed = model.trim();
+  return (
+    trimmed === "" ||
+    trimmed === DEFAULT_CREW_MODEL ||
+    trimmed === "Default" ||
+    trimmed === "antigravity-default"
+  );
+}
+
+export function isAuthoritativeEngineModels(
+  entry?: EngineModels | null,
+): entry is EngineModels {
+  return Boolean(
+    entry &&
+      entry.source === "engine" &&
+      !entry.fallback &&
+      !entry.error &&
+      entry.models.length > 0,
+  );
+}
+
+export function defaultModelForProvider(liveModels?: readonly ModelInfo[]): string {
+  return (liveModels?.find((m) => m.is_default) ?? liveModels?.[0])?.id ?? DEFAULT_CREW_MODEL;
+}
+
+export function modelOptionsForProvider(
+  _provider: string,
+  currentModel?: string,
+  liveModels?: readonly ModelInfo[],
+): CrewModelOption[] {
+  const options: CrewModelOption[] = [
+    { value: DEFAULT_CREW_MODEL, label: "Provider default" },
+  ];
+  const seen = new Set<string>([DEFAULT_CREW_MODEL]);
+  for (const m of liveModels ?? []) {
+    if (!m.id || seen.has(m.id)) continue;
+    seen.add(m.id);
+    options.push({ value: m.id, label: m.label || m.id });
+  }
+  const trimmedCurrent = currentModel?.trim();
+  if (
+    trimmedCurrent &&
+    !isDefaultCrewModel(trimmedCurrent) &&
+    !seen.has(trimmedCurrent)
+  ) {
+    const hasLive = Boolean(liveModels && liveModels.length > 0);
+    options.unshift({
+      value: trimmedCurrent,
+      label: hasLive ? `${trimmedCurrent} (unrecognized)` : trimmedCurrent,
+      unrecognized: hasLive,
+    });
+  }
+  return options;
+}
+
+export function modelsForProvider(
+  provider: string,
+  currentModel?: string,
+  liveModels?: readonly ModelInfo[],
+): string[] {
+  return modelOptionsForProvider(provider, currentModel, liveModels).map((o) => o.value);
+}
+
+export function formatCrewModelLabel(
+  model?: string | null,
+  liveModels?: readonly ModelInfo[],
+): string {
+  if (isDefaultCrewModel(model)) return "Default";
+  const trimmed = model!.trim();
+  return liveModels?.find((m) => m.id === trimmed)?.label || trimmed;
 }
 
 export const DEFAULT_CREW_ROLES: readonly CrewRoleConfig[] = [
@@ -64,7 +141,7 @@ export const DEFAULT_CREW_ROLES: readonly CrewRoleConfig[] = [
     name: "Chief of Staff",
     responsibility: "Plans work, delegates tasks, summarizes results",
     provider: "Claude SDK",
-    model: "Sonnet 4.6",
+    model: DEFAULT_CREW_MODEL,
     effort: "Medium",
     isolatedWorktree: false,
     enabled: true,
@@ -75,7 +152,7 @@ export const DEFAULT_CREW_ROLES: readonly CrewRoleConfig[] = [
     name: "Builder",
     responsibility: "Edits code and runs tests in isolated worktrees",
     provider: "Codex",
-    model: "GPT-5.4",
+    model: DEFAULT_CREW_MODEL,
     effort: "High",
     isolatedWorktree: true,
     enabled: true,
@@ -86,7 +163,7 @@ export const DEFAULT_CREW_ROLES: readonly CrewRoleConfig[] = [
     name: "Reviewer",
     responsibility: "Audits diffs and checks before merge",
     provider: "Claude SDK",
-    model: "Opus 4.6",
+    model: DEFAULT_CREW_MODEL,
     effort: "High",
     isolatedWorktree: false,
     enabled: true,
@@ -97,7 +174,7 @@ export const DEFAULT_CREW_ROLES: readonly CrewRoleConfig[] = [
     name: "Researcher",
     responsibility: "Reads codebases and traces edge cases",
     provider: "OpenCode",
-    model: "Gemini 2.5",
+    model: DEFAULT_CREW_MODEL,
     effort: "Low",
     isolatedWorktree: false,
     enabled: true,
@@ -163,20 +240,42 @@ export function buildProposedProfile(
   current: ProjectCrewProfile | undefined,
   global: CrewGlobalDefaults,
   installedEngines?: readonly EngineProbeInput[],
+  modelsByEngine?: Record<string, EngineModels>,
 ): ProjectCrewProfile {
   const baseRoles =
     current && !current.useGlobalDefaults ? current.roles : global.roles;
   const base =
     current ?? buildDefaultProjectProfile(projectId, global, "proposed");
   const installed = installedProvidersOf(installedEngines);
+  const liveModelsFor = (providerName: string): readonly ModelInfo[] | undefined => {
+    const entry = modelsByEngine?.[toWireProvider(providerName)];
+    return isAuthoritativeEngineModels(entry) ? entry.models : undefined;
+  };
   const roles = cloneRoles(baseRoles).map((role) => {
-    if (installed.length === 0 || installed.includes(role.provider)) return role;
-    const fallbackProvider = installed[0]!;
-    const fallbackModel = modelsForProvider(fallbackProvider)[0] ?? role.model;
+    const nextProvider =
+      installed.length === 0 || installed.includes(role.provider)
+        ? role.provider
+        : installed[0]!;
+    const providerChanged = nextProvider !== role.provider;
+    const live = liveModelsFor(nextProvider);
+    let nextModel: string;
+    if (providerChanged) {
+      nextModel = defaultModelForProvider(live);
+    } else if (!live) {
+      nextModel = isDefaultCrewModel(role.model) ? DEFAULT_CREW_MODEL : role.model;
+    } else if (isDefaultCrewModel(role.model)) {
+      nextModel = defaultModelForProvider(live);
+    } else if (live.some((m) => m.id === role.model)) {
+      nextModel = role.model;
+    } else {
+      const target = role.model.trim().toLowerCase();
+      const matches = live.filter((m) => m.label.trim().toLowerCase() === target);
+      nextModel = matches.length === 1 ? matches[0]!.id : defaultModelForProvider(live);
+    }
     return {
       ...role,
-      provider: fallbackProvider,
-      model: fallbackModel,
+      provider: nextProvider,
+      model: nextModel,
     };
   });
   return {
@@ -236,7 +335,11 @@ export interface CrewProfileStoreState {
   saveProjectProfile(projectId: string, profile: Partial<ProjectCrewProfile>): void;
   applySetupGate(projectId: string, staleReasons: readonly string[]): void;
   resetProjectToDefaults(projectId: string): void;
-  probeProject(projectId: string, installedEngines?: readonly EngineProbeInput[]): ProjectCrewProfile;
+  probeProject(
+    projectId: string,
+    installedEngines?: readonly EngineProbeInput[],
+    modelsByEngine?: Record<string, EngineModels>,
+  ): ProjectCrewProfile;
 }
 
 const ROLE_CYCLE: readonly BotRole[] = ["build", "review", "research", "chief"];
@@ -356,7 +459,7 @@ export const useCrewProfiles = create<CrewProfileStoreState>()(
             name: `Specialist ${index}`,
             responsibility: "Handles focused project tasks",
             provider: "Claude SDK",
-            model: "Sonnet 4.6",
+            model: DEFAULT_CREW_MODEL,
             effort: "Medium",
             isolatedWorktree: botRole === "build",
             enabled: true,
@@ -444,7 +547,7 @@ export const useCrewProfiles = create<CrewProfileStoreState>()(
         }));
       },
 
-      probeProject(projectId, installedEngines) {
+      probeProject(projectId, installedEngines, modelsByEngine) {
         const state = get();
         const seq = nextProjectSeq(projectId);
         const proposed = buildProposedProfile(
@@ -452,6 +555,7 @@ export const useCrewProfiles = create<CrewProfileStoreState>()(
           state.projects[projectId],
           state.global,
           installedEngines,
+          modelsByEngine,
         );
         set((current) => ({
           projects: { ...current.projects, [projectId]: proposed },
@@ -479,7 +583,7 @@ export const useCrewProfiles = create<CrewProfileStoreState>()(
       }),
       merge(persisted, current) {
         if (!isRecord(persisted)) return current;
-        const defaultModelFor = (provider: string) => modelsForProvider(provider)[0] ?? "Sonnet 4.6";
+        const defaultModelFor = () => DEFAULT_CREW_MODEL;
         const global = sanitizeGlobal(persisted.global, current.global, defaultModelFor);
         const projects = sanitizeProjects(persisted.projects, global, DEFAULT_CHECKS, defaultModelFor);
         return {

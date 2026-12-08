@@ -1,12 +1,15 @@
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
-import type { EngineStatus, Project } from "../../../api/types";
+import type { MockApi } from "../../../../mock/api";
+import type { EngineModels, EngineStatus, Project } from "../../../api/types";
+import { useModelStore } from "../../../product/state/modelStore";
 import { useWorkspace } from "../../../product/state/workspace";
 import { installMockFetch } from "../../../test-support";
 import { CrewProjectSetup } from "./CrewProjectSetup";
 import {
   CREW_PROFILES_STORAGE_KEY,
+  DEFAULT_CREW_ROLES,
   useCrewProfiles,
 } from "./crewProfileStore";
 
@@ -41,9 +44,12 @@ const engine = (id: string, name: string, installed = true): EngineStatus =>
     capabilities: {},
   }) as unknown as EngineStatus;
 
+let mock: MockApi;
+
 beforeEach(() => {
-  installMockFetch();
+  mock = installMockFetch();
   window.location.hash = "#/crew/setup?project=p-app";
+  useModelStore.setState({ byEngine: {}, loading: {}, errors: {} });
   useCrewProfiles.setState(useCrewProfiles.getInitialState(), true);
   useWorkspace.setState({
     projects: { data: [project], error: null, loading: false },
@@ -92,11 +98,25 @@ describe("CrewProjectSetup", () => {
 
   it("allows editing roles, adding a role, keyboard work-mode nav, stepper, checks, and saving", async () => {
     const user = userEvent.setup();
+    mock.setEngineModels("claude", {
+      engine: "claude",
+      source: "engine",
+      fallback: false,
+      error: null,
+      checked_at: "2026-12-08T00:00:00Z",
+      models: [
+        { id: "sonnet", label: "Sonnet", description: null, is_default: true, custom: false, options: [] },
+        { id: "opus", label: "Opus", description: null, is_default: false, custom: false, options: [] },
+      ],
+    });
+    await Promise.all(
+      ["claude", "codex", "opencode"].map((id) => useModelStore.getState().reload(id)),
+    );
     render(<CrewProjectSetup projectId="p-app" />);
 
     await user.selectOptions(screen.getByLabelText("Builder provider"), "Claude SDK");
-    expect(screen.getByLabelText("Builder model")).toHaveValue("Sonnet 4.6");
-    await user.selectOptions(screen.getByLabelText("Builder model"), "Opus 4.6");
+    expect(screen.getByLabelText("Builder model")).toHaveValue("sonnet");
+    await user.selectOptions(screen.getByLabelText("Builder model"), "opus");
     await user.selectOptions(screen.getByLabelText("Researcher effort"), "High");
 
     await user.click(screen.getByRole("button", { name: "+ Add role" }));
@@ -132,7 +152,7 @@ describe("CrewProjectSetup", () => {
     expect(saved.roles).toHaveLength(5);
     expect(saved.roles.find((r) => r.id === "build")).toMatchObject({
       provider: "Claude SDK",
-      model: "Opus 4.6",
+      model: "opus",
     });
     expect(saved.roles.find((r) => r.id === "research")?.effort).toBe("High");
     expect(window.localStorage.getItem(CREW_PROFILES_STORAGE_KEY)).toContain('"npm run lint"');
@@ -156,5 +176,55 @@ describe("CrewProjectSetup", () => {
     await user.click(screen.getByRole("button", { name: "Cancel" }));
     expect(window.location.hash).toBe("#/crew/team");
     expect(useCrewProfiles.getState().getProjectProfile("p-app").status).toBe("unconfigured");
+  });
+
+  it("displays Provider default, authoritative live engine IDs, unrecognized options, and reconciles on Re-scan", async () => {
+    const user = userEvent.setup();
+    const claudeCatalog: EngineModels = {
+      engine: "claude",
+      source: "engine",
+      fallback: false,
+      error: null,
+      checked_at: "2026-12-08T00:00:00Z",
+      models: [
+        { id: "claude-sonnet-4-6", label: "Claude Sonnet 4.6", description: null, is_default: true, custom: false, options: [] },
+        { id: "claude-opus-4-6", label: "Claude Opus 4.6", description: null, is_default: false, custom: false, options: [] },
+      ],
+    };
+    mock.setEngineModels("claude", claudeCatalog);
+    useModelStore.setState({ byEngine: { claude: claudeCatalog }, loading: {}, errors: {} });
+    useCrewProfiles.setState({
+      projects: {
+        "p-app": {
+          projectId: "p-app",
+          status: "ready",
+          useGlobalDefaults: false,
+          workMode: "isolated",
+          maxParallelBots: 3,
+          checks: ["npm test"],
+          roles: DEFAULT_CREW_ROLES.map((role) =>
+            role.id === "chief" ? { ...role, model: "legacy-fake-model" } : { ...role },
+          ),
+        },
+      },
+    });
+
+    render(<CrewProjectSetup projectId="p-app" />);
+
+    const chiefModelSelect = screen.getByLabelText("Chief of Staff model");
+    expect(chiefModelSelect).toHaveValue("legacy-fake-model");
+    expect(
+      within(chiefModelSelect).getByRole("option", { name: "legacy-fake-model (unrecognized)" }),
+    ).toBeInTheDocument();
+    expect(
+      within(chiefModelSelect).getByRole("option", { name: "Provider default" }),
+    ).toHaveValue("default");
+    expect(
+      within(chiefModelSelect).getByRole("option", { name: "Claude Opus 4.6" }),
+    ).toHaveValue("claude-opus-4-6");
+
+    await user.click(screen.getByRole("button", { name: "Re-scan" }));
+    expect(screen.getByLabelText("Chief of Staff model")).toHaveValue("claude-sonnet-4-6");
+    expect(screen.getByLabelText("Builder model")).toHaveValue("default");
   });
 });

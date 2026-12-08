@@ -1,5 +1,6 @@
 import { ChevronRight, Lock } from "lucide-react";
 import { type KeyboardEvent, type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useModelStore } from "../../../product/state/modelStore";
 import { routeHref } from "../../../product/state/route";
 import { useWorkspace } from "../../../product/state/workspace";
 import { Button, LinkButton } from "../../../ui/controls";
@@ -9,9 +10,14 @@ import { CapacityEntry } from "../capacity/live/CapacityEntry";
 import { OracleEntry } from "../oracle/live/OracleEntry";
 import { BotFace } from "../bot-faces";
 import { toCanonicalBotRole } from "../home/botRole";
+import { toWireProvider } from "../home/crewProfileCodec";
 import {
   CREW_PROVIDERS,
-  modelsForProvider,
+  DEFAULT_CREW_MODEL,
+  defaultModelForProvider,
+  isAuthoritativeEngineModels,
+  isDefaultCrewModel,
+  modelOptionsForProvider,
   normalizeProviderName,
   useCrewProfiles,
   type BotAnimMode,
@@ -95,6 +101,21 @@ export function CrewSettingsPage() {
   const scopeSelectId = useId();
   const rawProjects = useWorkspace((state) => state.projects.data);
   const engines = useWorkspace((state) => state.engines.data);
+  const byEngine = useModelStore((state) => state.byEngine);
+  const loadModels = useModelStore((state) => state.load);
+
+  useEffect(() => {
+    for (const entry of engines ?? []) {
+      if (entry.installed !== false && !entry.instance_of) {
+        void loadModels(entry.id);
+      }
+    }
+  }, [engines, loadModels]);
+
+  const liveModelsFor = (provider: string) => {
+    const entry = byEngine[toWireProvider(provider)];
+    return isAuthoritativeEngineModels(entry) ? entry.models : undefined;
+  };
 
   const global = useCrewProfiles((state) => state.global);
   const projects = useCrewProfiles((state) => state.projects);
@@ -143,13 +164,14 @@ export function CrewSettingsPage() {
       return;
     }
     const index = activeRoles.length + 1;
+    const provider = providerChoices[0] ?? "Claude SDK";
     const newRole: CrewRoleConfig = {
       id: `role-${Date.now()}-${index}`,
       role: "build",
       name: `Specialist ${index}`,
       responsibility: "Handles focused project tasks",
-      provider: providerChoices[0] ?? "Claude SDK",
-      model: modelsForProvider(providerChoices[0] ?? "Claude SDK")[0] ?? "Sonnet 4.6",
+      provider,
+      model: defaultModelForProvider(liveModelsFor(provider)),
       effort: "Medium",
       isolatedWorktree: true,
       enabled: true,
@@ -269,7 +291,12 @@ export function CrewSettingsPage() {
           {activeRoles.map((roleEntry) => {
             const roleLabel = roleEntry.name || roleEntry.role;
             const providerOptions = providerChoices.includes(roleEntry.provider) ? providerChoices : [roleEntry.provider, ...providerChoices];
-            const modelOptions = modelsForProvider(roleEntry.provider, roleEntry.model);
+            const modelOptions = modelOptionsForProvider(
+              roleEntry.provider,
+              roleEntry.model,
+              liveModelsFor(roleEntry.provider),
+            );
+            const selectedModel = isDefaultCrewModel(roleEntry.model) ? DEFAULT_CREW_MODEL : roleEntry.model.trim();
             const isBuilder = roleEntry.role === "build";
 
             return (
@@ -289,7 +316,7 @@ export function CrewSettingsPage() {
                     value={roleEntry.provider}
                     onChange={(event) => {
                       const nextProvider = event.target.value;
-                      const nextModel = modelsForProvider(nextProvider)[0] ?? roleEntry.model;
+                      const nextModel = defaultModelForProvider(liveModelsFor(nextProvider));
                       handleUpdateRole(roleEntry.id, { provider: nextProvider, model: nextModel });
                     }}
                   >
@@ -298,8 +325,8 @@ export function CrewSettingsPage() {
                 </div>
 
                 <div className="crew-template-cell" role="cell" data-label="Model">
-                  <select className="crew-table-select" aria-label={`Model for ${roleLabel}`} value={roleEntry.model} onChange={(event) => handleUpdateRole(roleEntry.id, { model: event.target.value })}>
-                    {modelOptions.map((modelId) => <option key={modelId} value={modelId}>{modelId}</option>)}
+                  <select className="crew-table-select" aria-label={`Model for ${roleLabel}`} value={selectedModel} onChange={(event) => handleUpdateRole(roleEntry.id, { model: event.target.value })}>
+                    {modelOptions.map((opt) => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
                   </select>
                 </div>
 

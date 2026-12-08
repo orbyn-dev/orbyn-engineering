@@ -1,19 +1,25 @@
 //! `Core` facade methods for Crew global settings, per-project profiles, SetupProber,
 //! ThreadChannelService routing, and per-thread delegated bot summaries / SSE subscriptions.
 
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use orbyn_contracts::{
-    CrewBotConfig, CrewGlobalSettings, CrewThreadMode, ProjectCrewProfile, ProjectCrewProfileState,
-    SetupProbeProposal, ThreadBotsResponse, ThreadChannelEvent, ThreadChannelState,
-    ThreadPostDecision, ThreadPostRequest, ThreadRouteTarget,
+    CrewBotConfig, CrewGlobalSettings, CrewThreadMode, EngineModels, EngineStatus,
+    ProjectCrewProfile, ProjectCrewProfileState, SetupProbeProposal, ThreadBotsResponse,
+    ThreadChannelEvent, ThreadChannelState, ThreadPostDecision, ThreadPostRequest,
+    ThreadRouteTarget,
 };
 use tokio::sync::broadcast;
 
+use crate::agents::provider_facts::ProviderFacts;
+use crate::agents::selection::is_default_model_sentinel;
 use crate::app::Core;
 use crate::crew::channel_router::is_continue_command;
-use crate::crew::profile::{ProjectCrewStore, ReviewerSetupError, resolve_reviewer_bot};
+use crate::crew::profile::{
+    ProjectCrewStore, ReviewerSetupError, custom_models_for_engine, resolve_reviewer_bot,
+};
 use crate::error::{CoreError, Result};
 
 fn require_non_empty_id(field: &str, value: &str) -> Result<()> {
@@ -26,6 +32,66 @@ fn require_non_empty_id(field: &str, value: &str) -> Result<()> {
 impl Core {
     fn project_crew_store(&self) -> ProjectCrewStore {
         ProjectCrewStore::new(self.store.clone())
+    }
+
+    /// Fetches engine model catalogs and custom model IDs for every available provider in `statuses`.
+    pub(crate) async fn crew_models_for_available(
+        &self,
+        statuses: &[EngineStatus],
+    ) -> (HashMap<String, EngineModels>, HashMap<String, Vec<String>>) {
+        let mut models = HashMap::new();
+        let mut custom = HashMap::new();
+        let mut seen = HashSet::new();
+        for status in statuses
+            .iter()
+            .filter(|s| ProviderFacts::of(s).unavailable().is_none())
+        {
+            if !seen.insert(status.id.clone()) {
+                continue;
+            }
+            if let Ok(catalog) = self.engines.models(&status.id, false).await {
+                models.insert(status.id.clone(), catalog);
+            }
+            custom.insert(
+                status.id.clone(),
+                custom_models_for_engine(&self.store, &status.id),
+            );
+        }
+        (models, custom)
+    }
+
+    /// Fetches engine model catalogs and custom model IDs only for available providers whose
+    /// enabled bots configure a non-default explicit model.
+    pub(crate) async fn crew_models_for_roster(
+        &self,
+        roster: &[CrewBotConfig],
+        statuses: &[EngineStatus],
+    ) -> (HashMap<String, EngineModels>, HashMap<String, Vec<String>>) {
+        let mut providers = HashSet::new();
+        for bot in roster.iter().filter(|b| b.enabled) {
+            let trimmed = bot.model.trim();
+            if trimmed.is_empty() || is_default_model_sentinel(trimmed) {
+                continue;
+            }
+            let available = statuses
+                .iter()
+                .any(|s| s.id == bot.provider && ProviderFacts::of(s).unavailable().is_none());
+            if available {
+                providers.insert(bot.provider.clone());
+            }
+        }
+        let mut models = HashMap::new();
+        let mut custom = HashMap::new();
+        for provider in providers {
+            if let Ok(catalog) = self.engines.models(&provider, false).await {
+                models.insert(provider.clone(), catalog);
+            }
+            custom.insert(
+                provider.clone(),
+                custom_models_for_engine(&self.store, &provider),
+            );
+        }
+        (models, custom)
     }
 
     pub fn crew_global_settings(&self) -> Result<CrewGlobalSettings> {
@@ -47,8 +113,10 @@ impl Core {
         require_non_empty_id("project_id", project_id)?;
         self.store.project(project_id)?;
         let statuses = self.engines.statuses(false).await?;
-        self.project_crew_store()
-            .profile_with_staleness(project_id, &statuses)
+        let crew_store = self.project_crew_store();
+        let stored = crew_store.profile(project_id)?;
+        let (models, custom) = self.crew_models_for_roster(&stored.roster, &statuses).await;
+        crew_store.profile_with_staleness_and_models(project_id, &statuses, &models, &custom)
     }
 
     /// Resolves the enabled `Reviewer` bot for `project_id` as the single source of truth
@@ -62,9 +130,11 @@ impl Core {
         require_non_empty_id("project_id", project_id)?;
         self.store.project(project_id)?;
         let statuses = self.engines.statuses(false).await?;
-        let profile = self
-            .project_crew_store()
-            .profile_with_staleness(project_id, &statuses)?;
+        let crew_store = self.project_crew_store();
+        let stored = crew_store.profile(project_id)?;
+        let (models, custom) = self.crew_models_for_roster(&stored.roster, &statuses).await;
+        let profile = crew_store
+            .profile_with_staleness_and_models(project_id, &statuses, &models, &custom)?;
         Ok(resolve_reviewer_bot(&profile, &statuses))
     }
 
@@ -79,8 +149,17 @@ impl Core {
         // Always evaluate against live statuses (even when empty) so Ready cannot be confirmed
         // with nonexistent or unavailable providers.
         let statuses = self.engines.statuses(false).await?;
-        self.project_crew_store()
-            .save_profile(project_id, profile, Some(&statuses), "person")
+        let (models, custom) = self
+            .crew_models_for_roster(&profile.roster, &statuses)
+            .await;
+        self.project_crew_store().save_profile_with_models(
+            project_id,
+            profile,
+            Some(&statuses),
+            &models,
+            &custom,
+            "person",
+        )
     }
 
     pub async fn crew_probe_project_profile(&self, project_id: &str) -> Result<SetupProbeProposal> {
@@ -89,10 +168,13 @@ impl Core {
         let project = self.store.project(project_id)?;
         let repo_root = PathBuf::from(&project.path);
         let statuses = self.engines.statuses(false).await?;
-        self.project_crew_store().probe_and_propose(
+        let (models, custom) = self.crew_models_for_available(&statuses).await;
+        self.project_crew_store().probe_and_propose_with_models(
             project_id,
             Some(repo_root.as_path()),
             &statuses,
+            &models,
+            &custom,
             "person",
         )
     }
@@ -130,9 +212,15 @@ impl Core {
         self.runs.ensure_crew_bound(self);
         let global = self.project_crew_store().global_settings()?;
         let statuses = self.engines.statuses(false).await?;
-        let profile = self
-            .project_crew_store()
-            .profile_with_staleness(&request.project_id, &statuses)?;
+        let crew_store = self.project_crew_store();
+        let stored = crew_store.profile(&request.project_id)?;
+        let (models, custom) = self.crew_models_for_roster(&stored.roster, &statuses).await;
+        let profile = crew_store.profile_with_staleness_and_models(
+            &request.project_id,
+            &statuses,
+            &models,
+            &custom,
+        )?;
         let effective_mode = request
             .mode
             .or(profile.default_thread_mode)
