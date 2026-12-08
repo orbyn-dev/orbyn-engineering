@@ -39,6 +39,7 @@ export {
   DEFAULT_BOT_STATUS_LABEL,
   ROLE_META,
   readCrewFlowCrewsSafe,
+  readCrewThreadBotsSafe,
   useBotSessionFocus,
   type BotFaceProps,
   type BotRole,
@@ -49,4 +50,5 @@ export {
   type BotState,
   type BotStatusPillProps,
   type FocusedBotSession,
+  type ThreadBotsReadResult,
 } from "./bot-faces";

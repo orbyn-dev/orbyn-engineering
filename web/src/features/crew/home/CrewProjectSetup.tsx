@@ -1,9 +1,11 @@
 import { X } from "lucide-react";
 import { useMemo, useRef, useState, type JSX, type KeyboardEvent } from "react";
 import { navigate, routeHref, useRoute } from "../../../product/state/route";
+import { useUi } from "../../../product/state/ui";
 import { useVisibleProjects, useWorkspace } from "../../../product/state/workspace";
 import { Button } from "../../../ui/controls";
-import { BotFace, type BotRole } from "./BotFaceShim";
+import { BotFace } from "../bot-faces";
+import { toCanonicalBotRole, type HomeBotRole as BotRole } from "./botRole";
 import {
   CREW_PROVIDERS,
   buildProposedProfile,
@@ -104,7 +106,8 @@ function CrewProjectSetupForm({
     return [...merged];
   }, [installedProviders, draft.roles]);
 
-  const animated = global.botAnimations !== "off";
+  const uiAnimations = useUi((state) => state.botAnimations);
+  const animated = uiAnimations && global.botAnimations !== "off";
 
   const updateRole = (id: string, patch: Partial<CrewRoleConfig>) => {
     setDraft((current) => ({
@@ -253,10 +256,10 @@ function CrewProjectSetupForm({
           aria-label="Chief of Staff proposal"
         >
           <BotFace
-            role="chief"
+            role="chief_of_staff"
             state="thinking"
-            size={32}
-            halo={40}
+            size={28}
+            halo
             animated={animated}
           />
           <div className="ch-banner-copy">
@@ -301,10 +304,10 @@ function CrewProjectSetupForm({
                     <td>
                       <div className="ch-role-cell">
                         <BotFace
-                          role={role.role}
+                          role={toCanonicalBotRole(role.role)}
                           state="idle"
-                          size={32}
-                          halo={40}
+                          size={28}
+                          halo
                           animated={animated}
                         />
                         <b>{role.name}</b>

@@ -7,7 +7,8 @@ import { CrewDiskFloor } from "../autopilot/approvals/CrewDiskFloor";
 import { BacktestEntry, EscapesEntry } from "../autopilot/approvals/CrewEntries";
 import { CapacityEntry } from "../capacity/live/CapacityEntry";
 import { OracleEntry } from "../oracle/live/OracleEntry";
-import { BotFace } from "../home/BotFaceShim";
+import { BotFace } from "../bot-faces";
+import { toCanonicalBotRole } from "../home/botRole";
 import {
   CREW_PROVIDERS,
   modelsForProvider,
@@ -275,7 +276,7 @@ export function CrewSettingsPage() {
               <div key={roleEntry.id} className="crew-template-row" role="row">
                 <div className="crew-template-cell" role="cell" data-label="Role">
                   <div className="crew-role-cell">
-                    <BotFace role={roleEntry.role} size={24} halo={28} animated={false} />
+                    <BotFace role={toCanonicalBotRole(roleEntry.role)} size={24} halo animated={false} />
                     <span className="crew-role-dot" data-role={roleEntry.role} aria-hidden />
                     <input type="text" className="crew-role-name-input" aria-label={`Role name for ${roleLabel}`} value={roleEntry.name} onChange={(event) => handleUpdateRole(roleEntry.id, { name: event.target.value })} />
                   </div>

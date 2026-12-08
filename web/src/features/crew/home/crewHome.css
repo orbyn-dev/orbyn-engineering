@@ -178,10 +178,20 @@
 }
 
 .ch-bot-avatar {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding-top: 6px;
+  padding-top: 14px;
+}
+
+.ch-bot-floating-pill {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 2;
+  pointer-events: none;
 }
 
 .ch-card-title {

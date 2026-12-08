@@ -1,7 +1,11 @@
 export { BotFace } from "./BotFace";
 export { BotStatusPill } from "./BotStatusPill";
 export { useBotSessionFocus } from "./focusStore";
-export { readCrewFlowCrewsSafe } from "./flowBots";
+export {
+  readCrewFlowCrewsSafe,
+  readCrewThreadBotsSafe,
+  type ThreadBotsReadResult,
+} from "./flowBots";
 export {
   DEFAULT_BOT_STATUS_LABEL,
   ROLE_META,
