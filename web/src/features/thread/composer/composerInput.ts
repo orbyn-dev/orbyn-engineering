@@ -1,4 +1,7 @@
+import { isBareCompactPrompt } from "../../../product/timeline/compaction";
 import type { ThreadItem } from "../../../product/timeline/types";
+
+export { isBareCompactPrompt };
 
 export const LARGE_PASTE_BYTES = 32 * 1024;
 
@@ -17,7 +20,13 @@ export const promptHistory = (items: readonly ThreadItem[]): string[] => {
   if (cached) return cached;
   const out: string[] = [];
   for (const item of items) {
-    if (item.kind === "message" && item.role === "user") out.push(item.text);
+    if (
+      item.kind === "message" &&
+      item.role === "user" &&
+      !isBareCompactPrompt(item.text, item.attachments?.length ?? 0)
+    ) {
+      out.push(item.text);
+    }
   }
   promptHistoryCache.set(items, out);
   return out;

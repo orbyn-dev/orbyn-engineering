@@ -1,6 +1,7 @@
 import { TriangleAlert, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { offerCompact } from "./compactOffer";
+import { useCompacting } from "../useCompacting";
 import type { ThreadItem } from "../../../product/timeline/types";
 import { api } from "../api";
 import type { EngineLimits, EngineStatus, JsonValue } from "../../../api/types";
@@ -34,12 +35,24 @@ export const percentLabel = (value: number) =>
 
 export function ContextMeter({ threadId, disabled }: { threadId: string; disabled: boolean }) {
   const usage = useThreadLogs((state) => state.logs[threadId]?.usage);
+  const thread = useWorkspace((state) => state.threads[threadId]);
+  const compacting = useCompacting(thread);
   const share = usageShare(usage);
   const commands = useAsync(`meter-commands:${threadId}`, (signal) => api.commands(threadId, signal), {
     enabled: share !== null,
     refreshOn: topics("models", `models:${engineOf(threadId)}`),
   });
+  const activeThreadId = useRef(threadId);
+  activeThreadId.current = threadId;
+  const pending = useRef(false);
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    activeThreadId.current = threadId;
+    pending.current = false;
+    setBusy(false);
+    setError(null);
+  }, [threadId]);
   if (!share) return null;
   const percent = Math.min((share.used / share.window) * 100, 100);
   const shown = percentLabel(percent);
@@ -60,16 +73,43 @@ export function ContextMeter({ threadId, disabled }: { threadId: string; disable
       </span>
     );
   }
+  const inProgress = busy || compacting;
   const compact = () => {
+    if (pending.current || disabled || inProgress) return;
+    const targetThreadId = threadId;
+    pending.current = true;
+    setBusy(true);
     setError(null);
-    api.startRun(threadId, "/compact").then(
-      () => void useWorkspace.getState().refreshThread(threadId),
-      (failure: unknown) => setError(`Couldn't compact. ${toFailure(failure).message}`),
-    );
+    api.startRun(targetThreadId, "/compact").then(
+      (run) => {
+        if (run?.id) useThreadLogs.getState().addPrompt(targetThreadId, { runId: run.id, text: "/compact" });
+        void useWorkspace.getState().refreshThread(targetThreadId);
+      },
+      (failure: unknown) => {
+        if (activeThreadId.current === targetThreadId) {
+          setError(`Couldn't compact. ${toFailure(failure).message}`);
+        }
+      },
+    ).finally(() => {
+      if (activeThreadId.current === targetThreadId) {
+        pending.current = false;
+        setBusy(false);
+      }
+    });
   };
-  const action = error ?? `${label}. Compact the conversation`;
+  const action = inProgress
+    ? "Compacting conversation…"
+    : error ?? `${label}. Compact the conversation`;
   return (
-    <button type="button" className="context-meter" aria-label={action} title={action} disabled={disabled} onClick={compact}>
+    <button
+      type="button"
+      className="context-meter"
+      aria-label={action}
+      title={action}
+      aria-busy={inProgress || undefined}
+      disabled={disabled || inProgress}
+      onClick={compact}
+    >
       {ring}
     </button>
   );

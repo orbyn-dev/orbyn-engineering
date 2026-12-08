@@ -902,3 +902,35 @@ describe("Find skips what the cards add around their text", () => {
     expect(findMatches(entries, "output")).toHaveLength(1);
   });
 });
+
+describe("Compaction messages and dividers", () => {
+  it("suppresses bare /compact user bubbles from transcript and minimap while rendering the compaction divider", () => {
+    const items: ThreadItem[] = [
+      message("u0", "user", "First prompt", "r0"),
+      message("a0", "assistant", "First answer", "r0"),
+      message("u1", "user", "/compact", "r1"),
+      {
+        kind: "notice",
+        key: "notice:10",
+        seq: 10,
+        ts: "2026-01-01T00:01:00Z",
+        runId: "r1",
+        tone: "neutral",
+        text: "Conversation compacted · 180,000 → 40,000 tokens",
+        code: "context.compacted",
+      },
+      message("u2", "user", "/compact focus on auth", "r2"),
+      message("a2", "assistant", "Compacted with focus", "r2"),
+    ];
+    useThreadLogs.setState({
+      logs: { "t-cmp": { ...emptyLog, items } },
+      prompts: { "t-cmp": [{ runId: "r3", text: "  /compact  " }] },
+    });
+    render(<Transcript threadId="t-cmp" active={false} />);
+    expect(screen.queryByText("/compact")).toBeNull();
+    expect(screen.getByText("/compact focus on auth")).toBeVisible();
+    expect(screen.getByRole("separator", { name: "Conversation compacted · 180,000 → 40,000 tokens" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: /Go to prompt: \/compact$/ })).toBeNull();
+    expect(screen.getByRole("button", { name: "Go to prompt: /compact focus on auth" })).toBeInTheDocument();
+  });
+});

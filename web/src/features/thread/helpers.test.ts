@@ -225,6 +225,29 @@ describe("withLocalPrompts", () => {
     const echoed = { ...assistant, key: "u", role: "user", text: "q" };
     expect(withLocalPrompts([echoed], [{ runId: "r", text: "q" }])).toHaveLength(1);
   });
+
+  it("suppresses bare /compact prompts while keeping /compact with arguments or attachments", () => {
+    const bareUser = { ...assistant, key: "u-bare", role: "user", text: "/compact", runId: "r1" };
+    const argsUser = { ...assistant, key: "u-args", role: "user", text: "/compact keep auth", runId: "r2" };
+    const attachedUser = {
+      ...assistant,
+      key: "u-att",
+      role: "user",
+      text: "/compact",
+      runId: "r3",
+      attachments: [{ id: "a1", name: "a.txt", mime: "text/plain", size: 1 }],
+    };
+    const merged = withLocalPrompts(
+      [bareUser, argsUser, attachedUser, assistant],
+      [{ runId: "r4", text: "/compact" }, { runId: "r5", text: "/compact focus" }],
+    );
+    expect(merged.map((item) => item.kind === "message" && `${item.role}:${item.text}`)).toEqual([
+      "user:/compact keep auth",
+      "user:/compact",
+      "assistant:hi",
+      "user:/compact focus",
+    ]);
+  });
 });
 
 describe("percentLabel", () => {

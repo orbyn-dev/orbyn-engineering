@@ -15,6 +15,7 @@ import { arrangeTimeline, entryForMessage, entryIndexOf, firstUnread, runningToo
 import { registerTranscript } from "./transcriptRegistry";
 import { registerTimelineScroll, runIdOf } from "../codemode";
 import { OpenStateScope } from "../../ui/openState";
+import { isBareCompactPrompt } from "../../product/timeline/compaction";
 import { isUnmanaged } from "../../product/engines/unmanaged";
 import { engineById, useWorkspace } from "../../product/state/workspace";
 import { UnmanagedFirstAction } from "./UnmanagedFirstAction";
@@ -44,13 +45,20 @@ const turnPromptsCache = new WeakMap<readonly ThreadItem[], MinimapItem[]>();
 const indexByKeyCache = new WeakMap<readonly TimelineEntry[], Map<string, number>>();
 const entryKeysCache = new WeakMap<readonly TimelineEntry[], string[]>();
 
+function isBareCompactItem(item: ThreadItem): boolean {
+  return item.kind === "message" && item.role === "user" && isBareCompactPrompt(item.text, item.attachments?.length ?? 0);
+}
+
 function cachedTurnPrompts(items: readonly ThreadItem[]): MinimapItem[] {
   const cached = turnPromptsCache.get(items);
   if (cached) return cached;
   const out: MinimapItem[] = [];
   for (const item of items) {
-    if (item.kind === "message" && item.role === "user") out.push({ key: item.key, text: item.text, kind: "you" });
-    else if (item.kind === "notice" && item.tone === "error") out.push({ key: item.key, text: item.text, kind: "failed" });
+    if (item.kind === "message" && item.role === "user") {
+      if (!isBareCompactPrompt(item.text, item.attachments?.length ?? 0)) {
+        out.push({ key: item.key, text: item.text, kind: "you" });
+      }
+    } else if (item.kind === "notice" && item.tone === "error") out.push({ key: item.key, text: item.text, kind: "failed" });
     else if (item.kind === "approval" && item.approval.state === "pending") {
       out.push({ key: item.key, text: item.approval.summary, kind: "ask" });
     }
@@ -76,14 +84,16 @@ function cachedEntryKeys(entries: readonly TimelineEntry[]): string[] {
   return keys;
 }
 
-/** Shows accepted prompts the log hasn't echoed, at the start of their run. */
+/** Shows accepted prompts the log hasn't echoed, at the start of their run. Bare `/compact` prompts are omitted. */
 export function withLocalPrompts(
   items: readonly ThreadItem[],
   prompts: readonly LocalPrompt[],
 ): readonly ThreadItem[] {
-  if (prompts.length === 0) return items;
-  let merged = items;
+  const hasBareCompact = items.some(isBareCompactItem);
+  let merged = hasBareCompact ? items.filter((item) => !isBareCompactItem(item)) : items;
+  if (prompts.length === 0) return merged;
   for (const prompt of prompts) {
+    if (isBareCompactPrompt(prompt.text)) continue;
     const echoed = merged.some(
       (item) => item.kind === "message" && item.role === "user" && item.runId === prompt.runId,
     );

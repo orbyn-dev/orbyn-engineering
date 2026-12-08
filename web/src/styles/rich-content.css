@@ -243,6 +243,7 @@
 .context-meter circle + circle {
   stroke: color-mix(in srgb, var(--color-muted) 72%, transparent);
   stroke-linecap: round;
+  transition: stroke-dasharray var(--m-base) var(--m-out);
 }
 .composer-banner {
   display: flex;
