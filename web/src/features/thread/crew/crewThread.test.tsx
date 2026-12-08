@@ -141,6 +141,82 @@ describe("Chief-of-Staff thread Crew components", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
+  it("BotSessionDrawer omits fake context percentages when telemetry is absent", () => {
+    const queuedBot: DelegatedBotSummary = {
+      ...SAMPLE_BOTS[1]!,
+      bot_id: "queued-bot",
+      bot_name: "Queued Builder",
+      state: "queued",
+      status_label: "Queued",
+      active_task_id: null,
+      queue_depth: 1,
+    };
+
+    const { rerender } = render(
+      <BotSessionDrawer
+        bot={queuedBot}
+        projectId="proj-1"
+        onClose={() => undefined}
+      />,
+    );
+
+    const drawer = screen.getByRole("complementary", { name: "Queued Builder bot session drawer" });
+    expect(within(drawer).getByText("Waiting to start")).toBeInTheDocument();
+    expect(within(drawer).queryByText("12%")).toBeNull();
+    expect(within(drawer).queryByRole("progressbar")).toBeNull();
+
+    rerender(
+      <BotSessionDrawer
+        bot={SAMPLE_BOTS[1]!}
+        projectId="proj-1"
+        onClose={() => undefined}
+      />,
+    );
+
+    const activeDrawer = screen.getByRole("complementary", { name: "Builder bot session drawer" });
+    expect(within(activeDrawer).getByText("Not reported yet")).toBeInTheDocument();
+    expect(within(activeDrawer).queryByText("42%")).toBeNull();
+    expect(within(activeDrawer).queryByRole("progressbar")).toBeNull();
+  });
+
+  it("BotSessionDrawer renders progressbar when explicit contextPercent is provided", () => {
+    render(
+      <BotSessionDrawer
+        bot={SAMPLE_BOTS[1]!}
+        projectId="proj-1"
+        contextPercent={68}
+        onClose={() => undefined}
+      />,
+    );
+
+    const drawer = screen.getByRole("complementary", { name: "Builder bot session drawer" });
+    expect(within(drawer).getByText("68%")).toBeInTheDocument();
+    const progressbar = within(drawer).getByRole("progressbar", { name: "Context usage" });
+    expect(progressbar).toHaveAttribute("aria-valuenow", "68");
+  });
+
+  it("BotSessionDrawer renders overlay class and clickable scrim when overlay is true", async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+
+    const { container } = render(
+      <BotSessionDrawer
+        bot={SAMPLE_BOTS[1]!}
+        projectId="proj-1"
+        overlay
+        onClose={onClose}
+      />,
+    );
+
+    const drawer = screen.getByRole("complementary", { name: "Builder bot session drawer" });
+    expect(drawer).toHaveClass("crew-drawer", "crew-drawer-overlay");
+
+    const scrim = container.querySelector<HTMLButtonElement>(".crew-drawer-scrim");
+    expect(scrim).not.toBeNull();
+    await user.click(scrim!);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
   it("ThreadModeToggle switches between Team and Solo", async () => {
     const user = userEvent.setup();
     const onChange = vi.fn();

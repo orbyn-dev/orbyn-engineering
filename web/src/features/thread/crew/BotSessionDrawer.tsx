@@ -36,6 +36,7 @@ export function BotSessionDrawer({
   contextPercent,
   subWorkers,
   toolCalls,
+  overlay = false,
   onClose,
   onStop,
   onViewDiff,
@@ -44,9 +45,10 @@ export function BotSessionDrawer({
   projectId: string;
   worktree?: string | null;
   ownedPaths?: readonly string[];
-  contextPercent?: number;
+  contextPercent?: number | null;
   subWorkers?: readonly BotSubWorkerItem[];
   toolCalls?: readonly BotToolCallItem[];
+  overlay?: boolean;
   onClose: () => void;
   onStop?: (botId: string) => void;
   onViewDiff?: () => void;
@@ -83,7 +85,12 @@ export function BotSessionDrawer({
   const scopeLabel =
     worktree ??
     (ownedPaths && ownedPaths.length > 0 ? ownedPaths.join(", ") : roleConfig?.isolatedWorktree ? "Isolated worktree" : "Shared workspace");
-  const pct = Math.min(100, Math.max(0, Math.round(contextPercent ?? (bot.state === "executing" ? 42 : 12))));
+  const pct =
+    typeof contextPercent === "number" && Number.isFinite(contextPercent)
+      ? Math.min(100, Math.max(0, Math.round(contextPercent)))
+      : null;
+  const contextFallback =
+    bot.state === "queued" || bot.state === "dormant" ? "Waiting to start" : "Not reported yet";
   const calls: readonly BotToolCallItem[] =
     toolCalls && toolCalls.length > 0
       ? toolCalls
@@ -94,7 +101,20 @@ export function BotSessionDrawer({
         : [];
 
   return (
-    <aside className="crew-drawer" aria-label={`${bot.bot_name} bot session drawer`}>
+    <>
+      {overlay ? (
+        <button
+          type="button"
+          className="crew-drawer-scrim"
+          tabIndex={-1}
+          aria-label="Dismiss bot session drawer"
+          onClick={onClose}
+        />
+      ) : null}
+      <aside
+        className={overlay ? "crew-drawer crew-drawer-overlay" : "crew-drawer"}
+        aria-label={`${bot.bot_name} bot session drawer`}
+      >
       <div className="crew-dhd">
         <BotFace role={role} state={state} size={40} halo animated={animated} />
         <span className="crew-dhd-name">{bot.bot_name}</span>
@@ -125,11 +145,13 @@ export function BotSessionDrawer({
           </div>
           <div className="crew-drow">
             <span>Context</span>
-            <span className="crew-drow-val">{pct}%</span>
+            <span className="crew-drow-val">{pct !== null ? `${pct}%` : contextFallback}</span>
           </div>
-          <div className="crew-dmeter" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label="Context usage">
-            <span className="crew-dmeter-bar" style={{ width: `${pct}%` }} />
-          </div>
+          {pct !== null ? (
+            <div className="crew-dmeter" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label="Context usage">
+              <span className="crew-dmeter-bar" style={{ width: `${pct}%` }} />
+            </div>
+          ) : null}
         </div>
 
         {subWorkers && subWorkers.length > 0 ? (
@@ -190,5 +212,6 @@ export function BotSessionDrawer({
         </Button>
       </div>
     </aside>
+    </>
   );
 }
