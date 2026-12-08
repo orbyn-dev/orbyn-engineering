@@ -40,6 +40,7 @@ export function ComposerBar({
   stop,
   setError,
   snapshotButton,
+  modeToggle,
 }: {
   bar: RefObject<HTMLDivElement | null>;
   filePicker: RefObject<HTMLInputElement | null>;
@@ -71,6 +72,8 @@ export function ComposerBar({
   setError(message: string | null): void;
   /** The Snap Shot button, present only when the shell supports the feature and the setting is on. */
   snapshotButton?: ReactNode;
+  /** Team | Solo reply scope toggle when Crew Preview is active. */
+  modeToggle?: ReactNode;
 }) {
   const AccessIcon = ACCESS[access].icon;
   const unmanaged = isUnmanaged(engine);
@@ -91,6 +94,7 @@ export function ComposerBar({
         <Paperclip size={16} aria-hidden />
       </IconButton>
       {snapshotButton}
+      {modeToggle}
       {stashes.length > 0 ? (
         <button
           type="button"

@@ -74,6 +74,7 @@ import { MAX_PROMPT_CHARS, charactersOver, promptWithChips } from "../../../prod
 import { SnapshotCapturingChip } from "../../snapshot";
 import { useProfilePicker } from "../../profiles";
 import { useComposerSnapshot } from "./useComposerSnapshot";
+import { useComposerCrew } from "../crew/useComposerCrew";
 
 /** Commands go to the thread's own composer; a side chat's stays out of their way. */
 const useOwnCommand = (side: boolean, command: string, handler: () => boolean | void) =>
@@ -164,6 +165,7 @@ export function Composer({
       (state.projects.data?.find((project) => project.id === thread.project_id)?.is_git ?? false),
   );
   const busy = thread.active_run !== null;
+  const crew = useComposerCrew(thread, side, busy, setError);
   const gate = useEngineGate(thread, engine, setError);
   const outbound = useMemo(() => promptWithChips(draft, chips), [draft, chips]);
   const overBy = charactersOver(outbound);
@@ -182,8 +184,8 @@ export function Composer({
 
   const trigger = menuDismissed ? null : triggerAt(draft, caret);
   const suggestId = useId();
-  const lookupKey = trigger ? `${thread.id}:${trigger.char}:${trigger.query}` : `${thread.id}:idle`;
-  const lookup = useAsync<Suggestion[]>(lookupKey, (signal) => loadSuggestions(trigger, thread, skillsInSlash, signal), { enabled: trigger !== null });
+  const lookupKey = trigger ? `${thread.id}:${crew.mode}:${trigger.char}:${trigger.query}` : `${thread.id}:idle`;
+  const lookup = useAsync<Suggestion[]>(lookupKey, (signal) => loadSuggestions(trigger, thread, skillsInSlash, signal, crew.mentionBots), { enabled: trigger !== null });
   const matches = useMemo(() => (trigger ? (lookup.data ?? []).slice(0, MENU_ROWS) : []), [trigger, lookup.data]);
   const menuOpen = matches.length > 0;
   const suggestOpen = trigger !== null && (menuOpen || lookup.status === "loading" || lookup.status === "ready" || lookup.status === "error");
@@ -263,6 +265,7 @@ export function Composer({
     setError(null);
     if (!withoutApprovals) gate.clear();
     try {
+      if (!(await crew.routeChannelPost(prompt.trim()))) return false;
       await beforeSend?.();
       // Claude hears a typed reply as the reason it was declined, so nothing is queued.
       if (pendingHere.length > 0 && engine?.capabilities.decline_feedback) {
@@ -471,10 +474,8 @@ export function Composer({
         <StashDrawer entries={stashes} onRestore={restoreStash} onDelete={dropStash} onClose={() => setStashOpen(false)} />
       ) : null}
       {isClaudeEngine(thread.engine, engine?.instance_of) ? <ClaudePathLine engineId={thread.engine} instanceOf={engine?.instance_of} /> : null}
-      <div
-        className="composer-box"
-        {...boxProps}
-      >
+      {crew.setupBanner}
+      <div className="composer-box" {...boxProps}>
         <SuggestionPopover
           listboxId={suggestId}
           trigger={trigger}
@@ -566,6 +567,7 @@ export function Composer({
           stop={stop}
           setError={setError}
           snapshotButton={snapshot.button}
+          modeToggle={crew.modeToggle}
         />
       </div>
       <ComposerContext

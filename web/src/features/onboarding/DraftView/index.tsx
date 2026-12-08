@@ -31,6 +31,7 @@ import { applyDraftProfileToThread, useDraftProfile } from "./DraftProfileContro
 import { SnapshotCapturingChip, SnapshotDraftChip, isSnapShotSource, sourceBodyToSend, useSnapshot, useSnapshotDraftFlow, withoutAccessibleText, type SnapShotSource } from "../../snapshot";
 import { RepoStart } from "./RepoStart";
 import { NamingBranch, useNamingWait } from "./NamingBranch";
+import { useDraftCrewControls } from "./DraftCrewControls";
 import { branchNameSeed, recentWorktreePurposes, uniquePurpose, useThreadList, type ModelChoice, type OpenMenu } from "./draftHelpers";
 
 export { SCRATCH } from "../../../product/state/draftStore";
@@ -124,6 +125,7 @@ export function DraftView({ projectId }: { projectId: string | null }) {
   const naming = useNamingWait(project?.id ?? null, busy && worktree !== null && worktree !== reused);
   const unmanaged = isUnmanaged(engine);
   const draftProfile = useDraftProfile({ scope: project?.id ?? null, unmanaged, modelDefaults, chosenAccess, setAccess });
+  const draftCrew = useDraftCrewControls(project?.id ?? null, busy);
   activeProfileRef.current = draftProfile.hasActiveProfile;
   useEffect(() => {
     const abort = new AbortController();
@@ -324,12 +326,13 @@ export function DraftView({ projectId }: { projectId: string | null }) {
               }}
             >
               <div className="composer-inner">
-                {error || checkoutError || modelDefaults.error ? (
+                  {error || checkoutError || modelDefaults.error ? (
                   <p className="field-error composer-error" role="alert">
                     {error ?? checkoutError ?? modelDefaults.error}
                     {modelDefaults.error ? <button type="button" onClick={modelDefaults.reload}>Retry</button> : null}
                   </p>
                 ) : null}
+                {draftCrew.setupBanner}
                 <div className="composer-box">
                   {snapshot.capturing ? <SnapshotCapturingChip onCancel={snapshot.cancel} /> : null}
                   {snapShots.map((shot) => (
@@ -394,6 +397,7 @@ export function DraftView({ projectId }: { projectId: string | null }) {
                         <Paperclip size={16} aria-hidden />
                       </IconButton>
                       {snapshot.button}
+                      {draftCrew.modeToggle}
                     </span>
                     {draftProfile.chip}
                     {engine ? (

@@ -1,8 +1,10 @@
 import { AlertTriangle, Check, Info, Loader2, RotateCw, X } from "lucide-react";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { navigate } from "../../../product/state/route";
+import { useWorkspace } from "../../../product/state/workspace";
 import { Empty } from "../../../product/ui/states";
 import { Button } from "../../../ui/controls";
+import { BotFace, useCrewFlag, useCrewProfiles } from "../../crew";
 import { gateApi, notifyGateChanged, useThreadGate } from "./gateClient";
 import type { GateFinding, GateFindingSeverity, GateStep, ThreadGateState } from "./gateTypes";
 import "./gate.css";
@@ -105,11 +107,13 @@ function SelectedFindings({
   threadId,
   gate,
   busyAction,
+  animated,
   runAction,
 }: {
   threadId: string;
   gate: Extract<ThreadGateState, { kind: "selected" }>;
   busyAction: string | null;
+  animated: boolean;
   runAction(name: string, fn: (() => Promise<void>) | undefined): Promise<void>;
 }) {
   const [selectedId, setSelectedId] = useState<string | null>(gate.selectedId ?? gate.findings[0]?.id ?? null);
@@ -156,6 +160,7 @@ function SelectedFindings({
   return (
     <>
       <div className="gate-head" role="status">
+        <BotFace role="reviewer" state="idle" size={24} halo animated={animated} />
         <span className="pill">{gate.statusLabel}</span>
         <span className="gate-count">{gate.countLabel}</span>
       </div>
@@ -198,14 +203,43 @@ function SelectedFindings({
 /** Side panel tab body for the thread's review/task gate (`t-gate` and `x-gate-*`). */
 export function GatePanel({ threadId }: { threadId: string }) {
   const { gate, busyAction, actionError, runAction } = useThreadGate(threadId);
+  const crewPreview = useCrewFlag();
+  const projectId = useWorkspace((state) => state.threads[threadId]?.project_id ?? null);
+  const projectProfile = useCrewProfiles((state) => (projectId ? state.projects[projectId] : undefined));
+  const animated = useCrewProfiles((state) => state.global.botAnimations !== "off");
+  const hydrateProject = useCrewProfiles((state) => state.hydrateProject);
+
+  useEffect(() => {
+    if (!crewPreview || !projectId) return;
+    const abort = new AbortController();
+    void hydrateProject(projectId, abort.signal);
+    return () => abort.abort();
+  }, [crewPreview, projectId, hydrateProject]);
+
+  const reviewerStale = crewPreview && projectProfile?.status === "stale";
+  const staleMessage =
+    projectProfile?.staleReasons && projectProfile.staleReasons.length > 0
+      ? projectProfile.staleReasons.join(" · ")
+      : "Reviewer model provider needs attention.";
+  const openReviewerSetup = () =>
+    navigate({ name: "crew", tab: "setup", ...(projectId ? { repo: projectId } : {}) });
   const client = gateApi();
 
   if (!gate) {
     return (
-      <Empty title="No review gate running">
-        <Button small tone="quiet" onClick={() => navigate({ name: "gate" })}>
-          Gate history
-        </Button>
+      <Empty title={reviewerStale ? "Reviewer model needs attention" : "No review gate running"}>
+        <BotFace role="reviewer" state={reviewerStale ? "failed" : "idle"} size={28} halo animated={animated} />
+        {reviewerStale ? <p className="gate-error-msg">{staleMessage}</p> : null}
+        <div className="gate-actions">
+          {reviewerStale ? (
+            <Button small tone="primary" onClick={openReviewerSetup}>
+              Fix Reviewer model
+            </Button>
+          ) : null}
+          <Button small tone="quiet" onClick={() => navigate({ name: "gate" })}>
+            Gate history
+          </Button>
+        </div>
       </Empty>
     );
   }
@@ -221,6 +255,7 @@ export function GatePanel({ threadId }: { threadId: string }) {
       {gate.kind === "running" ? (
         <>
           <div className="gate-head" role="status">
+            <BotFace role="reviewer" state="working" size={24} halo animated={animated} />
             <Loader2 size={14} className="spin" aria-hidden />
             <strong>{gate.title}</strong>
             {gate.elapsedLabel ? <span className="gate-elapsed">{gate.elapsedLabel}</span> : null}
@@ -247,6 +282,7 @@ export function GatePanel({ threadId }: { threadId: string }) {
       {gate.kind === "passed" ? (
         <>
           <div className="gate-head" role="status">
+            <BotFace role="reviewer" state="idle" size={24} halo animated={animated} />
             <Check size={14} aria-hidden />
             <strong>{gate.title}</strong>
             {gate.elapsedLabel ? <span className="gate-elapsed">{gate.elapsedLabel}</span> : null}
@@ -278,22 +314,30 @@ export function GatePanel({ threadId }: { threadId: string }) {
       ) : null}
 
       {gate.kind === "selected" ? (
-        <SelectedFindings threadId={threadId} gate={gate} busyAction={busyAction} runAction={runAction} />
+        <SelectedFindings threadId={threadId} gate={gate} busyAction={busyAction} animated={animated} runAction={runAction} />
       ) : null}
 
       {gate.kind === "error" ? (
         <>
           <div className="gate-error-head" role="alert">
+            <BotFace role="reviewer" state="failed" size={24} halo animated={animated} />
             <X size={14} aria-hidden />
             <span>{gate.title}</span>
             {gate.exitCode !== null && gate.exitCode !== undefined ? (
               <span className="gate-exit">exit code {gate.exitCode}</span>
             ) : null}
           </div>
-          <p className="gate-error-msg">{gate.message}</p>
+          <p className="gate-error-msg">
+            {gate.message?.trim() || (reviewerStale ? staleMessage : "Reviewer model failed to run this check.")}
+          </p>
           <div className="gate-actions">
+            {crewPreview ? (
+              <Button tone="primary" disabled={busyAction !== null} onClick={openReviewerSetup}>
+                Fix Reviewer model
+              </Button>
+            ) : null}
             {gate.canOpenProviders !== false ? (
-              <Button tone="primary" disabled={busyAction !== null} onClick={() => navigate({ name: "settings", section: "providers" })}>
+              <Button tone={crewPreview ? "quiet" : "primary"} disabled={busyAction !== null} onClick={() => navigate({ name: "settings", section: "providers" })}>
                 Open Providers
               </Button>
             ) : null}

@@ -16,6 +16,13 @@ import type { NeedsItem } from "./model";
 /** How often the inbox reads its routes again while the window is shown. Held commands refresh on their own timer. */
 export const NEEDS_REFRESH_MS = 30_000;
 
+const refreshListeners = new Set<() => void>();
+
+/** Triggers an immediate quiet refresh of the shared Needs-you inbox and sidebar badge. */
+export function refreshNeedsYou(): void {
+  for (const listener of refreshListeners) listener();
+}
+
 /** No repository to read the areas of: the read resolves empty, so a repo-less service is not a failed source. */
 const NO_AREAS: AutopilotAreas = { project: "", ceiling: "full", as_of: 0, enforced: true, total: 0, rows: [] };
 
@@ -104,8 +111,7 @@ export function useNeedsYou(project: string | null): NeedsState {
   const reloadHeld = held.reload;
 
   useEffect(() => {
-    const timer = setInterval(() => {
-      if (document.visibilityState === "hidden") return;
+    const refreshNow = () => {
       setClock(Date.now());
       // A read the timer starts keeps the list on screen and never turns a source into an error: only a person's retry does.
       void quietStops();
@@ -115,8 +121,16 @@ export function useNeedsYou(project: string | null): NeedsState {
       void quietNotices();
       void quietRefused();
       void quietAreas();
+    };
+    const timer = setInterval(() => {
+      if (document.visibilityState === "hidden") return;
+      refreshNow();
     }, NEEDS_REFRESH_MS);
-    return () => clearInterval(timer);
+    refreshListeners.add(refreshNow);
+    return () => {
+      clearInterval(timer);
+      refreshListeners.delete(refreshNow);
+    };
   }, [quietStops, quietReview, quietBackground, quietShared, quietNotices, quietRefused, quietAreas]);
 
   const retry = useCallback(() => {

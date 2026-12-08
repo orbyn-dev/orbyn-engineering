@@ -58,6 +58,11 @@ import { ProjectActionShortcuts } from "./ProjectActionShortcuts";
 import { RedactionOffChip } from "./RedactionOffChip";
 import { ThreadEngineMarks } from "./ThreadEngineMarks";
 import { CrewSummaryCard } from "../crew";
+import type { DelegatedBotSummary } from "../../generated/DelegatedBotSummary";
+import { BotSessionDrawer } from "./crew/BotSessionDrawer";
+import { ThreadBotStrip } from "./crew/ThreadBotStrip";
+import { ThreadDelegationCard } from "./crew/ThreadDelegationCard";
+import { useThreadCrewChannel } from "./crew/useThreadCrewChannel";
 
 export function TopBar({
   thread,
@@ -66,6 +71,9 @@ export function TopBar({
   panelShown,
   onToggleDetails,
   onTogglePanel,
+  bots,
+  selectedBotId,
+  onSelectBot,
 }: {
   thread: Thread;
   project: Project | null;
@@ -73,6 +81,9 @@ export function TopBar({
   panelShown: boolean;
   onToggleDetails(): void;
   onTogglePanel(): void;
+  bots?: readonly DelegatedBotSummary[];
+  selectedBotId?: string | null;
+  onSelectBot?: (botId: string | null) => void;
 }) {
   const layout = useLayoutWidth();
   const openPanelTab = useUi((state) => state.openPanelTab);
@@ -118,6 +129,9 @@ export function TopBar({
         <PullChip thread={thread} />
         <FamilyChip thread={thread} />
       </div>
+      {bots && bots.length > 0 && onSelectBot ? (
+        <ThreadBotStrip bots={bots} selectedBotId={selectedBotId ?? null} onSelectBot={onSelectBot} />
+      ) : null}
       <GitActions thread={thread} />
       {branch ? <BranchShortcut thread={thread} /> : null}
       <div className="layout-toggles" role="group" aria-label="Layout">
@@ -348,6 +362,11 @@ export function ThreadView({ id }: { id: string }) {
     else if (stream === "reconnecting") markUnreachable();
   }, [stream]);
   const connection = useConnectionKind();
+  const crewChannel = useThreadCrewChannel(id);
+  const selectedBot = useMemo(
+    () => crewChannel.bots.find((bot) => bot.bot_id === crewChannel.selectedBotId) ?? null,
+    [crewChannel.bots, crewChannel.selectedBotId],
+  );
   useProactivePanels(id, thread?.active_run?.id ?? null);
   const lastVisit = useVisit(id, thread?.lifecycle?.visited_at ?? null, thread?.updated_at);
 
@@ -456,6 +475,9 @@ export function ThreadView({ id }: { id: string }) {
           panelShown={panelOpen && !phone}
           onToggleDetails={() => togglePanel("details")}
           onTogglePanel={() => setPanelOpen(!panelOpen)}
+          bots={crewChannel.bots}
+          selectedBotId={crewChannel.selectedBotId}
+          onSelectBot={crewChannel.setSelectedBotId}
         />
         {finding ? <ThreadFind threadId={id} onClose={() => setFinding(false)} /> : null}
         <div className="thread-stage" data-hero={hero || undefined} data-connection={connection ?? undefined}>
@@ -479,6 +501,10 @@ export function ThreadView({ id }: { id: string }) {
                   <EarlierMessages threadId={id} imported={thread.imported_at !== undefined} />
                   <LedgerPin threadId={id} />
                   <CrewSummaryCard key={thread.id} thread={thread} />
+                  <ThreadDelegationCard
+                    bots={crewChannel.bots}
+                    onSelectBot={(botId) => crewChannel.setSelectedBotId(botId)}
+                  />
                 </>
               }
                 footer={
@@ -527,6 +553,24 @@ export function ThreadView({ id }: { id: string }) {
         </div>
         {panelOpen && panelTab === "terminal" ? null : <TerminalBar threadId={id} onOpen={() => openPanelTab("terminal")} />}
       </section>
+      {selectedBot ? (
+        <BotSessionDrawer
+          key={selectedBot.bot_id}
+          bot={selectedBot}
+          projectId={thread.project_id}
+          worktree={thread.worktree?.branch ?? null}
+          onClose={() => crewChannel.setSelectedBotId(null)}
+          onStop={
+            thread.active_run
+              ? () => {
+                  const runId = thread.active_run?.id;
+                  if (runId) void api.cancelRun(runId).then(() => refreshThread(thread.id)).catch(() => undefined);
+                }
+              : undefined
+          }
+          onViewDiff={() => openPanelTab("diff")}
+        />
+      ) : null}
       {panelPresent ? (
         <PanelHost
           thread={thread}

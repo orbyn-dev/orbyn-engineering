@@ -5,7 +5,27 @@ export { CloseLeadDialog } from "./lead/CloseLeadDialog";
 export { useCrewNotifications } from "./notify/useCrewNotifications";
 export { useCrewDigestNotification } from "./notify/useCrewDigestNotification";
 export * from "./autopilot/approvals";
-export { NeedsYouShared } from "./needsyou/NeedsYouShared";
+export { NeedsYouShared, refreshNeedsYou } from "./needsyou/NeedsYouShared";
+export {
+  useCrewProfiles,
+  type CrewGlobalDefaults,
+  type CrewRoleConfig,
+  type CrewThreadMode,
+  type ProjectCrewProfile,
+  type ProjectSetupStatus,
+} from "./home/crewProfileStore";
+export {
+  getCrewSettings,
+  getProjectCrewProfile,
+  getThreadBots,
+  postThreadChannel,
+  probeProjectCrewProfile,
+  putCrewSettings,
+  putProjectCrewProfile,
+  subscribeThreadChannel,
+  type ThreadChannelEventKind,
+  type ThreadChannelStreamHandlers,
+} from "./home/crewChannelApi";
 export { CrewNavRow } from "./flow/live/CrewNavRow";
 export { useCrewFlag } from "./flow/live/useCrewFlag";
 export { StartCrewDialog } from "./brief/StartCrewDialog";

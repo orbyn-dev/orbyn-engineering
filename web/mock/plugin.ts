@@ -93,6 +93,27 @@ export function mockApi(): Plugin {
           return;
         }
 
+        const crewStream = /^\/api\/crew\/threads\/([^/?]+)\/channel\/stream/.exec(url);
+        if (crewStream) {
+          const threadId = decodeURIComponent(crewStream[1] ?? "");
+          res.writeHead(200, {
+            "Content-Type": "text/event-stream",
+            "Cache-Control": "no-cache",
+            Connection: "keep-alive",
+          });
+          const initial = mock.crewChannel.snapshot(threadId);
+          res.write(`event: snapshot\ndata: ${JSON.stringify(initial)}\n\n`);
+          const stop = mock.crewChannel.subscribe(threadId, (event) => {
+            res.write(`event: update\ndata: ${JSON.stringify(event)}\n\n`);
+          });
+          streams.add(res);
+          req.on("close", () => {
+            stop();
+            streams.delete(res);
+          });
+          return;
+        }
+
         const events = /^\/api\/threads\/([^/?]+)\/events/.exec(url);
         if (events) {
           const failed = mock.handle("GET", "/api/info");

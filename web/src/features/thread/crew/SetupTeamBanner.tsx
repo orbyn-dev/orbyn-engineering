@@ -1,0 +1,49 @@
+import { navigate } from "../../../product/state/route";
+import { Button } from "../../../ui/controls";
+import type { ProjectSetupStatus } from "../../crew";
+import "./crewThread.css";
+
+/** Calm inline prompt shown when Team mode is selected on an unconfigured or stale project profile. */
+export function SetupTeamBanner({
+  projectId,
+  status,
+  staleReasons,
+  onRunSoloOnce,
+}: {
+  projectId: string;
+  status: ProjectSetupStatus;
+  staleReasons?: readonly string[];
+  onRunSoloOnce: () => void;
+}) {
+  if (status !== "unconfigured" && status !== "stale") return null;
+  const stale = status === "stale";
+  const detail =
+    stale && staleReasons && staleReasons.length > 0
+      ? staleReasons.join(" · ")
+      : stale
+        ? "One or more Crew bot providers need attention before delegating."
+        : "Assign your Chief of Staff and specialist bots before running in Team mode.";
+
+  return (
+    <div className="crew-setup-banner" role="status" aria-label="Set up team">
+      <div className="crew-setup-banner-copy">
+        <span className="crew-setup-banner-title">
+          {stale ? "Team setup needs attention" : "Set up team for this project"}
+        </span>
+        <span className="crew-setup-banner-sub">{detail}</span>
+      </div>
+      <div className="crew-setup-banner-acts">
+        <Button
+          small
+          tone="primary"
+          onClick={() => navigate({ name: "crew", tab: "setup", repo: projectId })}
+        >
+          Set up team
+        </Button>
+        <Button small tone="quiet" onClick={onRunSoloOnce}>
+          Run Solo once
+        </Button>
+      </div>
+    </div>
+  );
+}
