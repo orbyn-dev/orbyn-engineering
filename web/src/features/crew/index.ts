@@ -33,3 +33,20 @@ export { EvidenceIds } from "./lessons/LessonParts";
 export { useAllProposals, type AllProposalsRead } from "./lessons/proposals/useAllProposals";
 export { addedProposals, openProposals } from "./lessons/proposals/useProposals";
 export type { SkillProposal, SkillProposalLesson } from "./lessons/proposals/types";
+export {
+  BotFace,
+  BotStatusPill,
+  DEFAULT_BOT_STATUS_LABEL,
+  ROLE_META,
+  readCrewFlowCrewsSafe,
+  useBotSessionFocus,
+  type BotFaceProps,
+  type BotRole,
+  type BotRoleMeta,
+  type BotSessionFocusStore,
+  type BotShape,
+  type BotSize,
+  type BotState,
+  type BotStatusPillProps,
+  type FocusedBotSession,
+} from "./bot-faces";

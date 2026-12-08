@@ -265,6 +265,9 @@ describe("routes", () => {
     expect(parseRoute("#/settings/nope")).toEqual({ name: "settings", section: null, unknown: "nope" });
     expect(routeHref({ name: "gate" })).toBe("#/gate");
     expect(parseRoute("#/gate")).toEqual({ name: "gate" });
+    expect(parseRoute("#/gate/")).toEqual({ name: "gate" });
+    expect(parseRoute("#/review-gate")).toEqual({ name: "gate" });
+    expect(parseRoute("#/review-gate/")).toEqual({ name: "gate" });
   });
 });
 
