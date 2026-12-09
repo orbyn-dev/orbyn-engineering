@@ -1,5 +1,8 @@
 /** The service's preference catalogue: every key with its real default, and the keys a project may override.
- * Mirrors crates/orbyn-core/src/settings/preferences.rs. */
+ * Mirrors crates/orbyn-core/src/settings/preferences.rs: a key is project-scoped only where its DEFINITIONS line
+ * says `project: true`, and the scoped read reports that flag as `project_scoped`. The access mode, show answers
+ * and new-thread start settings are device-only (8c3f1cfc5, "old per-project values are ignored"), so a project
+ * write of one is refused with "… is not set per project." */
 import type { JsonValue } from "../src/api/types.ts";
 
 export const preferenceCatalog: Record<string, JsonValue> = {
@@ -72,11 +75,11 @@ export const preferenceCatalog: Record<string, JsonValue> = {
   crew_digest: { time: "17:00" },
   crew_turn_budget: 0,
   crew_min_free_gb: 5,
+  crew_backtest_settings: {},
   claude_engine_path: "sdk",
 };
 
 export const projectPreferenceKeys: ReadonlySet<string> = new Set([
-  "response_streaming_mode",
   "continue_threads_after_update",
   "enable_agent_browser_access",
   "enable_agent_device_access",
@@ -90,8 +93,6 @@ export const projectPreferenceKeys: ReadonlySet<string> = new Set([
   "default_effort",
   "default_model_options",
   "fallback_model",
-  "default_permission_mode",
-  "default_thread_env_mode",
   "new_worktrees_start_from_origin",
   "worktree_submodules",
   "text_generation_model",
@@ -110,4 +111,5 @@ export const projectPreferenceKeys: ReadonlySet<string> = new Set([
   "storage_cleanup",
   "worktree_cleanup",
   "disabled_engines",
+  "crew_backtest_settings",
 ]);
