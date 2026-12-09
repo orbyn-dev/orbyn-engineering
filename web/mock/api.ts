@@ -1304,9 +1304,14 @@ export function createMockApi(options: MockOptions = {}) {
       case "GET /api/fs": {
         const given = foldersMock.list(query.get("path"));
         if (given) return { status: 200, body: given };
-        const at = query.get("path") ?? "/Users/dev";
+        const rawAt = query.get("path") ?? "/Users/dev";
+        const at = rawAt.length > 1 ? rawAt.replace(/\/+$/, "") : rawAt;
         const node = fixtures.fsTree[at];
-        if (!node) return { status: 200, body: { path: at, parent: fixtures.fsTree[at.split("/").slice(0, -1).join("/")] ? at.split("/").slice(0, -1).join("/") : "/Users/dev", entries: [] } };
+        const fallbackParent = fixtures.fsTree[at.split("/").slice(0, -1).join("/")] ? at.split("/").slice(0, -1).join("/") : "/Users/dev";
+        const parentAt = node ? node.parent : fallbackParent;
+        const leafName = at.split("/").filter(Boolean).pop();
+        const isGit = parentAt ? (fixtures.fsTree[parentAt]?.entries.some((entry) => entry.name === leafName && entry.is_git) ?? false) : false;
+        if (!node) return { status: 200, body: { path: at, parent: fallbackParent, entries: [], is_git: isGit } };
         const join = (name: string) => (at === "/" ? `/${name}` : `${at}/${name}`);
         return {
           status: 200,
@@ -1319,6 +1324,7 @@ export function createMockApi(options: MockOptions = {}) {
               is_dir: true,
               is_git: entry.is_git ?? false,
             })),
+            is_git: isGit,
           },
         };
       }

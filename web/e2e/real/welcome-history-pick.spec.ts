@@ -167,7 +167,7 @@ test("Welcome history picker lists 4 sessions newest-first, defaults to 3, and i
   const folderField = page.getByLabel("Folder path");
   await folderField.fill(activeService.repo);
   await folderField.press("Enter");
-  await expect(page.getByText("Added", { exact: true })).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator(".palette-group", { hasText: "Added" })).toBeVisible({ timeout: 30_000 });
 
   await activeService.api("POST", "/api/projects/add", { path: activeService.folder });
   const projects = await activeService.api<{ id: string; path: string }[]>("GET", "/api/projects");

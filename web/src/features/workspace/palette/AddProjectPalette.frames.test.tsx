@@ -15,7 +15,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it("add-project: filters the typed folder's subfolders with Git or Folder, then New project, Clone a repository and Browse this computer", async () => {
+it("add-project: filters the typed folder's subfolders with short names, Git repo badges, Choose folder… and current-folder Add", async () => {
   const listings: Record<string, FsListing> = {
     "/Users/me": { path: "/Users/me", parent: "/Users", entries: [] },
     "/Users/me/Documents/Github/": {
@@ -35,18 +35,30 @@ it("add-project: filters the typed folder's subfolders with Git or Folder, then 
   const field = await screen.findByRole("textbox", { name: "Folder path" });
   expect(field).toHaveAttribute("placeholder", "Enter a folder path");
   await waitFor(() => expect(field).toHaveValue("~/"));
+  expect(screen.getByRole("button", { name: /Choose folder…/ })).toHaveTextContent(/⌘O|Ctrl O/);
   await user.type(field, "Documents/Github/orb");
   expect(field).toHaveValue("~/Documents/Github/orb");
   expect(await screen.findByText("Folders")).toBeVisible();
-  const row = await screen.findByRole("button", { name: /orbyn-engine/ });
-  expect(row).toHaveTextContent("~/Documents/Github/orbyn-engineGit");
-  expect(screen.getByRole("button", { name: /orbyn-planner/ })).toHaveTextContent("Git");
-  expect(screen.getByRole("button", { name: /orbyn-references/ })).toHaveTextContent("Folder");
+  expect(screen.getByRole("button", { name: /Add [“"]Github[”"]/ })).toBeVisible();
+
+  const row = await screen.findByRole("button", { name: /^orbyn-engine/ });
+  expect(row).toHaveTextContent("orbyn-engine");
+  expect(row).toHaveTextContent("Git repo");
+  expect(row).not.toHaveTextContent("~/Documents/Github/orbyn-engine");
+  expect(screen.getByRole("button", { name: "Add orbyn-engine" })).toBeVisible();
+
+  expect(screen.getByRole("button", { name: /^orbyn-planner/ })).toHaveTextContent("Git repo");
+  expect(screen.getByRole("button", { name: "Add orbyn-planner" })).toBeVisible();
+
+  const plain = screen.getByRole("button", { name: "orbyn-references" });
+  expect(plain).toHaveTextContent("orbyn-references");
+  expect(plain).not.toHaveTextContent("Folder");
+  expect(screen.queryByRole("button", { name: "Add orbyn-references" })).toBeNull();
   expect(screen.queryByRole("button", { name: /other/ })).toBeNull();
+
   expect(screen.getAllByRole("separator").length).toBeGreaterThan(0);
   expect(screen.getByRole("button", { name: /New project/ })).toHaveTextContent("README and first commit");
   expect(screen.getByRole("button", { name: /Clone a repository/ })).toHaveTextContent("Git URL or owner/name");
-  expect(screen.getByRole("button", { name: /Browse this computer/ })).toHaveTextContent(/⌘O|Ctrl O/);
 });
 
 it("add-project-new: names the folder, says where it is created, and offers Cancel and Create project", async () => {

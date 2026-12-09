@@ -73,6 +73,30 @@ async fn browse_sorts_without_case_and_marks_only_git_folders() {
 }
 
 #[tokio::test]
+async fn browse_reports_whether_the_listed_folder_is_git() {
+    let dir = TempDir::new();
+    let service = Service::start(&dir.path().join("data"), Options::default());
+    let plain = dir.path().join("plain");
+    let repo = dir.path().join("repo");
+    std::fs::create_dir_all(&plain).unwrap();
+    std::fs::create_dir_all(&repo).unwrap();
+    let init = Command::new("git")
+        .args(["init", "--quiet"])
+        .arg(&repo)
+        .status()
+        .expect("git runs");
+    assert!(init.success());
+
+    let (status, plain_listing) = browse(&service, &[("path", plain.to_str().unwrap())]).await;
+    assert_eq!(status, 200, "{plain_listing}");
+    assert_eq!(plain_listing["is_git"], false);
+
+    let (status, repo_listing) = browse(&service, &[("path", repo.to_str().unwrap())]).await;
+    assert_eq!(status, 200, "{repo_listing}");
+    assert_eq!(repo_listing["is_git"], true);
+}
+
+#[tokio::test]
 async fn browse_refuses_a_relative_a_missing_and_a_file_path_with_a_plain_400() {
     let dir = TempDir::new();
     let service = Service::start(&dir.path().join("data"), Options::default());
