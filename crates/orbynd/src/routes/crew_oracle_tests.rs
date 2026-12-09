@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use orbyn_core::crew::changes::changes_crew_state;
-use orbyn_core::crew::fixtures;
+use orbyn_core::crew::fixtures::{self, ThreadSeed};
 use orbyn_core::crew::oracle::{GateHook, Language, NOT_INSTALLED_MESSAGE, ScriptedGate};
 use orbyn_core::{Core, CoreConfig};
 use serde_json::{Value, json};
@@ -285,7 +285,6 @@ async fn oracle_writes_require_person_key_and_store_nothing_without_it() {
 #[tokio::test]
 async fn oracle_run_route_succeeds_with_valid_person_key_and_refuses_untrusted_project() {
     use orbyn_contracts as wire;
-    use orbyn_core::store::{NewProject, NewThread};
 
     let app = serve_with(
         "oracle-run",
@@ -301,33 +300,11 @@ async fn oracle_run_route_succeeds_with_valid_person_key_and_refuses_untrusted_p
     fixtures::git(&repo, &["commit", "-q", "-m", "base"]);
     let head = fixtures::git(&repo, &["rev-parse", "HEAD"]);
 
-    let project = app
-        .core
-        .store
-        .add_project(NewProject {
-            path: &repo.to_string_lossy(),
-            name: "oracle-run",
-            is_git: true,
-            managed: false,
-            scratch: false,
-        })
-        .unwrap();
-    let thread = app
-        .core
-        .store
-        .create_thread(NewThread {
-            project_id: project.id.clone(),
-            title: "Lead".into(),
-            engine: "claude".into(),
-            model: None,
-            cwd: repo.to_string_lossy().into_owned(),
-            worktree: None,
-            skill_profile: None,
-            parent_thread_id: None,
-            relation: None,
-            scratch: false,
-        })
-        .unwrap();
+    let project = fixtures::project(&app.core, &repo.to_string_lossy(), "oracle-run", true);
+    let thread = fixtures::thread(
+        &app.core,
+        ThreadSeed::new(&project.id, "Lead", "claude", &repo.to_string_lossy()),
+    );
     let task_id = orbyn_core::crew::rerun::fixtures::task_for_lead(
         &app.core,
         &thread.id,

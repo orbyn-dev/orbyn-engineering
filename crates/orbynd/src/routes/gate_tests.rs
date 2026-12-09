@@ -9,7 +9,7 @@ use orbyn_contracts::{
     CrewTimestamp, CrewToken, Evidence, Gate, GateDecider, GateDecision, GateHistoryOutcome,
     GateHistorySummary, GateStage, Worktree,
 };
-use orbyn_core::store::{NewProject, NewThread};
+use orbyn_core::crew::fixtures::{self, ThreadSeed};
 use orbyn_core::{Core, CoreConfig};
 use serde_json::json;
 use tokio::net::TcpListener;
@@ -97,53 +97,23 @@ async fn gate_history_returns_populated_entries_over_http() {
     let stamp = now_rfc3339();
     let repo_dir = app.dir.join("repo");
     std::fs::create_dir_all(&repo_dir).unwrap();
-    let project = app
-        .core
-        .store
-        .add_project(NewProject {
-            path: repo_dir.to_str().unwrap(),
-            name: "repo",
-            is_git: true,
-            managed: false,
-            scratch: false,
-        })
-        .unwrap();
-    let lead = app
-        .core
-        .store
-        .create_thread(NewThread {
-            project_id: project.id.clone(),
-            title: "Lead".into(),
-            engine: "claude".into(),
-            model: None,
-            cwd: project.path.clone(),
-            worktree: None,
-            skill_profile: None,
-            parent_thread_id: None,
-            relation: None,
-            scratch: false,
-        })
-        .unwrap();
-    let worker = app
-        .core
-        .store
-        .create_thread(NewThread {
-            project_id: project.id.clone(),
-            title: "Worker".into(),
-            engine: "claude".into(),
-            model: None,
-            cwd: project.path.clone(),
+    let project = fixtures::project(&app.core, repo_dir.to_str().unwrap(), "repo", true);
+    let lead = fixtures::thread(
+        &app.core,
+        ThreadSeed::new(&project.id, "Lead", "claude", &project.path),
+    );
+    let worker = fixtures::thread(
+        &app.core,
+        ThreadSeed {
             worktree: Some(Worktree {
                 path: project.path.clone(),
                 branch: "fix/gate-route".into(),
                 base: "main".into(),
             }),
-            skill_profile: None,
-            parent_thread_id: Some(lead.id.clone()),
-            relation: None,
-            scratch: false,
-        })
-        .unwrap();
+            parent_thread_id: Some(&lead.id),
+            ..ThreadSeed::new(&project.id, "Worker", "claude", &project.path)
+        },
+    );
 
     let crew_id = CrewId::new("crew-01").unwrap();
     let mut brief = Brief {

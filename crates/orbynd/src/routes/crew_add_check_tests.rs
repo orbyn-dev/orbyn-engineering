@@ -2,9 +2,8 @@
 //! `folder_untrusted`, non-final task conflict, and persistence in `GET /api/crew/flow/tasks/{id}/run`
 //! without touching `crew_evidence` or `crew_gates`.
 
-use orbyn_core::crew::fixtures::git;
+use orbyn_core::crew::fixtures::{self, ThreadSeed, git};
 use orbyn_core::crew::rerun::fixtures::{task_for_lead, task_in};
-use orbyn_core::store::{NewProject, NewThread};
 use serde_json::{Value, json};
 
 use super::crew_tasks_tests::{serve, serve_with};
@@ -122,34 +121,22 @@ async fn add_check_route_enforces_gates_auth_person_key_and_persists_without_evi
     std::fs::write(untrusted_repo.join("a.txt"), "a\n").unwrap();
     git(&untrusted_repo, &["add", "."]);
     git(&untrusted_repo, &["commit", "-q", "-m", "base"]);
-    let untrusted = app
-        .core
-        .store
-        .add_project(NewProject {
-            path: &untrusted_repo.to_string_lossy(),
-            name: "untrusted",
-            is_git: true,
-            managed: false,
-            scratch: false,
-        })
-        .unwrap();
+    let untrusted = fixtures::project(
+        &app.core,
+        &untrusted_repo.to_string_lossy(),
+        "untrusted",
+        true,
+    );
     assert!(!untrusted.trusted);
-    let untrusted_thread = app
-        .core
-        .store
-        .create_thread(NewThread {
-            project_id: untrusted.id,
-            title: "Lead".into(),
-            engine: "claude".into(),
-            model: None,
-            cwd: untrusted_repo.to_string_lossy().into_owned(),
-            worktree: None,
-            skill_profile: None,
-            parent_thread_id: None,
-            relation: None,
-            scratch: false,
-        })
-        .unwrap();
+    let untrusted_thread = fixtures::thread(
+        &app.core,
+        ThreadSeed::new(
+            &untrusted.id,
+            "Lead",
+            "claude",
+            &untrusted_repo.to_string_lossy(),
+        ),
+    );
     let untrusted_task = task_for_lead(
         &app.core,
         &untrusted_thread.id,

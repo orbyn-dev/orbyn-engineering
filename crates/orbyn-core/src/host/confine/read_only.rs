@@ -53,6 +53,10 @@ fn git_in_home(
 ) -> std::io::Result<std::process::Output> {
     let mut command = Command::new("git");
     command.args(args).current_dir(checkout);
+    // Routed like every other Git spawn, so the service's account material never reaches the Git this starts in the person's
+    // checkout (docs/account-threat-model.md, control 2). The variables removed just below stay removed: this file still decides
+    // which repository Git reads.
+    crate::host::child_env::for_tool(&mut command);
     if let Some(home) = home {
         command.env("HOME", home);
     }
@@ -162,10 +166,15 @@ pub fn close_checkout(
 /// The system config this machine's Git reads when `GIT_CONFIG_SYSTEM` is not set (`git var GIT_CONFIG_SYSTEM`: `/etc/gitconfig`, or
 /// the Homebrew prefix's `etc/gitconfig`). When Git cannot say, `/etc/gitconfig`.
 fn compiled_system_config() -> PathBuf {
-    let asked = Command::new("git")
+    let mut command = Command::new("git");
+    command
         .args(["var", "GIT_CONFIG_SYSTEM"])
         .env_remove("GIT_CONFIG_SYSTEM")
-        .env("LC_ALL", "C")
+        .env("LC_ALL", "C");
+    // Routed like every Git spawn: the answer is one path, but the child still inherits nothing of the account
+    // (docs/account-threat-model.md, control 2).
+    crate::host::child_env::for_tool(&mut command);
+    let asked = command
         .output()
         .ok()
         .filter(|output| output.status.success())

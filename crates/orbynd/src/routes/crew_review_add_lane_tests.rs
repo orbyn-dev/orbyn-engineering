@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use orbyn_contracts as wire;
 use orbyn_core::crew::Stamper;
-use orbyn_core::store::NewProject;
+use orbyn_core::crew::fixtures::{self, ThreadSeed};
 use orbyn_core::{Core, CoreConfig};
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
@@ -75,33 +75,11 @@ impl Served {
     fn seed_work_task(&self) -> String {
         let repo = self.dir.join("repo");
         std::fs::create_dir_all(&repo).unwrap();
-        let project = self
-            .core
-            .store
-            .add_project(NewProject {
-                path: repo.to_str().unwrap(),
-                name: "repo",
-                is_git: true,
-                managed: false,
-                scratch: false,
-            })
-            .unwrap();
-        let thread = self
-            .core
-            .store
-            .create_thread(orbyn_core::store::NewThread {
-                project_id: project.id,
-                title: "lead".into(),
-                engine: "claude".into(),
-                model: None,
-                cwd: repo.to_string_lossy().into_owned(),
-                worktree: None,
-                skill_profile: None,
-                parent_thread_id: None,
-                relation: None,
-                scratch: false,
-            })
-            .unwrap();
+        let project = fixtures::project(&self.core, repo.to_str().unwrap(), "repo", true);
+        let thread = fixtures::thread(
+            &self.core,
+            ThreadSeed::new(&project.id, "lead", "claude", &repo.to_string_lossy()),
+        );
         let stamper = Stamper {
             crew_id: wire::CrewId::new(thread.id.clone()).unwrap(),
             engine: wire::CrewToken::new("claude").unwrap(),

@@ -6,7 +6,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use orbyn_core::crew::fixtures::git;
+use orbyn_core::crew::fixtures::{self, ThreadSeed, git};
 use orbyn_core::crew::rerun::fixtures::task_in;
 use orbyn_core::{Core, CoreConfig};
 use serde_json::{Value, json};
@@ -322,34 +322,12 @@ async fn a_second_request_while_one_runs_is_busy() {
 async fn an_untrusted_project_is_refused_before_anything_runs() {
     let app = serve("untrusted", true, false).await;
     let repo = app.checkout("repo");
-    let untrusted = app
-        .core
-        .store
-        .add_project(orbyn_core::store::NewProject {
-            path: &repo.to_string_lossy(),
-            name: "untrusted",
-            is_git: true,
-            managed: false,
-            scratch: false,
-        })
-        .unwrap();
+    let untrusted = fixtures::project(&app.core, &repo.to_string_lossy(), "untrusted", true);
     assert!(!untrusted.trusted);
-    let thread = app
-        .core
-        .store
-        .create_thread(orbyn_core::store::NewThread {
-            project_id: untrusted.id,
-            title: "Lead".into(),
-            engine: "claude".into(),
-            model: None,
-            cwd: repo.to_string_lossy().into_owned(),
-            worktree: None,
-            skill_profile: None,
-            parent_thread_id: None,
-            relation: None,
-            scratch: false,
-        })
-        .unwrap();
+    let thread = fixtures::thread(
+        &app.core,
+        ThreadSeed::new(&untrusted.id, "Lead", "claude", &repo.to_string_lossy()),
+    );
     let id = orbyn_core::crew::rerun::fixtures::task_for_lead(
         &app.core,
         &thread.id,
