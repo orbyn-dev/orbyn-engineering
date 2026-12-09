@@ -69,6 +69,27 @@ async function ready(name, familyOptions = {}) {
   return { replay, h, opened };
 }
 
+// A stand-in's folder is only removable once the OS has released it. On Windows the host kills
+// the `codex.cmd` wrapper, not the `node.exe` grandchild it started; that grandchild keeps the
+// folder as its working directory until it reads EOF on the stdin the host closed, a few
+// milliseconds later. rmSync's own retries do not cover it: Node's rimraf retries only
+// ENOTEMPTY/EEXIST/EPERM, and a busy folder answers EBUSY, which it throws at once
+// (Node 22 internal/fs/rimraf.js _rmdirSync). Retry the removal, bounded, and rethrow.
+const releasable = new Set(["EBUSY", "EPERM", "ENOTEMPTY"]);
+
+async function removeReleased(dir, budgetMs = 5_000) {
+  const deadline = Date.now() + budgetMs;
+  for (let wait = 10; ; wait = Math.min(wait * 2, 250)) {
+    try {
+      rmSync(dir, { recursive: true, force: true });
+      return;
+    } catch (cause) {
+      if (!releasable.has(cause.code) || Date.now() >= deadline) throw cause;
+      await new Promise((resolve) => setTimeout(resolve, wait));
+    }
+  }
+}
+
 async function send(h, replay, index, id = 3) {
   h.send({ id, type: "send", sessionId: "s", message: replay.promptTexts()[index] });
   const accepted = await h.next((frame) => frame.id === id);
@@ -931,7 +952,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     h.send({ id: 4, type: "close" });
     await h.next((frame) => frame.id === 4);
   } finally {
-    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    await removeReleased(dir);
   }
 });
 
