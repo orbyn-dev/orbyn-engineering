@@ -60,7 +60,7 @@ const DEFAULT_ROSTER: CrewBotConfig[] = [
     face_color: "violet",
     provider: "opencode",
     model: "default",
-    effort: "low",
+    effort: "default",
     worktree_isolated: false,
     enabled: true,
   },

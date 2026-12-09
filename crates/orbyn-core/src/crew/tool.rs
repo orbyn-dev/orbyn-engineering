@@ -563,10 +563,13 @@ impl Core {
             brief: brief.id.clone(),
             engine: decision_engine.clone(),
             model: super::filters::short(model_text),
-            effort: if bot.effort == BotEffort::Low {
-                RouteEffort::Low
-            } else {
-                RouteEffort::Medium
+            effort: match bot.effort {
+                BotEffort::Low => RouteEffort::Low,
+                BotEffort::Default
+                | BotEffort::Medium
+                | BotEffort::High
+                | BotEffort::ExtraHigh
+                | BotEffort::Max => RouteEffort::Medium,
             },
             tier: super::tiers::role_tier(resolved_role, false),
             role: resolved_role,

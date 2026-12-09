@@ -1,3 +1,4 @@
+import type { EngineModels } from "../../../api/types";
 import type { BotAnimationMode } from "../../../generated/BotAnimationMode";
 import type { BotEffort } from "../../../generated/BotEffort";
 import type { BotFaceShape } from "../../../generated/BotFaceShape";
@@ -5,9 +6,11 @@ import type { CrewBotConfig } from "../../../generated/CrewBotConfig";
 import type { CrewBotRole } from "../../../generated/CrewBotRole";
 import type { CrewGlobalSettings } from "../../../generated/CrewGlobalSettings";
 import type { ProjectCrewProfile as WireProjectCrewProfile } from "../../../generated/ProjectCrewProfile";
+import { defaultModel, effortOption } from "../../../product/state/modelStore";
 import type { HomeBotRole as BotRole } from "./botRole";
 import type {
   BotAnimMode,
+  CrewEffort,
   CrewGlobalDefaults,
   CrewRoleConfig,
   ProjectCrewProfile,
@@ -55,21 +58,63 @@ export function fromWireRole(role: CrewBotRole, id?: string): BotRole {
   return "build";
 }
 
-export function toWireEffort(effort: CrewRoleConfig["effort"]): BotEffort {
-  switch (effort) {
-    case "Low":
-      return "low";
-    case "High":
-      return "high";
+export function effortFromModelOptionId(id?: string | null): CrewEffort | null {
+  if (id == null) return null;
+  switch (id.trim().toLowerCase()) {
+    case "":
+    case "default":
+      return "Default";
+    case "low":
+      return "Low";
+    case "medium":
+      return "Medium";
+    case "high":
+      return "High";
+    case "xhigh":
+    case "extra_high":
+    case "extra high":
+      return "Extra high";
+    case "max":
+      return "Max";
     default:
-      return "medium";
+      return null;
   }
 }
 
-export function fromWireEffort(effort: BotEffort): CrewRoleConfig["effort"] {
-  if (effort === "low") return "Low";
-  if (effort === "high" || effort === "max") return "High";
-  return "Medium";
+export function toWireEffort(effort: CrewEffort): BotEffort {
+  switch (effort) {
+    case "Default":
+      return "default";
+    case "Low":
+      return "low";
+    case "Medium":
+      return "medium";
+    case "High":
+      return "high";
+    case "Extra high":
+      return "xhigh";
+    case "Max":
+      return "max";
+  }
+}
+
+export function fromWireEffort(effort: BotEffort): CrewEffort {
+  switch (effort) {
+    case "default":
+      return "Default";
+    case "low":
+      return "Low";
+    case "medium":
+      return "Medium";
+    case "high":
+      return "High";
+    case "xhigh":
+      return "Extra high";
+    case "max":
+      return "Max";
+    default:
+      return "Default";
+  }
 }
 
 export function toWireAnim(mode: BotAnimMode): BotAnimationMode {
@@ -211,6 +256,119 @@ export function toWireProjectProfile(
     detected_stack: [],
     updated_at: null,
   };
+}
+
+export const DEFAULT_CREW_MODEL = "default";
+
+export interface CrewEffortOption {
+  value: CrewEffort;
+  label: string;
+  unsupported?: boolean;
+}
+
+const ALL_CREW_EFFORTS: readonly CrewEffort[] = [
+  "Default",
+  "Low",
+  "Medium",
+  "High",
+  "Extra high",
+  "Max",
+];
+
+const FALLBACK_EFFORTS_BY_PROVIDER: Record<string, readonly CrewEffort[]> = {
+  claude: ["Default", "Low", "Medium", "High", "Extra high", "Max"],
+  codex: ["Default", "Low", "Medium", "High", "Extra high"],
+  opencode: ["Default"],
+};
+
+export function isDefaultCrewModel(model?: string | null): boolean {
+  if (!model) return true;
+  const trimmed = model.trim();
+  return (
+    trimmed === "" ||
+    trimmed === DEFAULT_CREW_MODEL ||
+    trimmed === "Default" ||
+    trimmed === "antigravity-default"
+  );
+}
+
+export function isAuthoritativeEngineModels(
+  entry?: EngineModels | null,
+): entry is EngineModels {
+  return Boolean(
+    entry &&
+      entry.source === "engine" &&
+      !entry.fallback &&
+      !entry.error &&
+      entry.models.length > 0,
+  );
+}
+
+function resolveEffortOption(modelId: string | undefined, entry: EngineModels) {
+  const trimmed = modelId?.trim();
+  const matched = isDefaultCrewModel(trimmed)
+    ? defaultModel(entry.models)
+    : (entry.models.find((m) => m.id === trimmed) ?? null);
+  return matched
+    ? (effortOption(matched) ?? entry.options?.find((o) => o.id === "effort") ?? null)
+    : (entry.options?.find((o) => o.id === "effort") ?? null);
+}
+
+export function effortOptionsForModel(
+  provider: string,
+  modelId?: string,
+  currentEffort?: CrewEffort,
+  entry?: EngineModels | null,
+): CrewEffortOption[] {
+  const options: CrewEffortOption[] = [{ value: "Default", label: "Default" }];
+  const seen = new Set<CrewEffort>(["Default"]);
+  if (isAuthoritativeEngineModels(entry)) {
+    const opt = resolveEffortOption(modelId, entry);
+    for (const val of opt?.values ?? []) {
+      const mapped = effortFromModelOptionId(val.id);
+      if (mapped && !seen.has(mapped)) {
+        seen.add(mapped);
+        options.push({ value: mapped, label: mapped });
+      }
+    }
+  } else {
+    const fallback = FALLBACK_EFFORTS_BY_PROVIDER[toWireProvider(provider)] ?? ALL_CREW_EFFORTS;
+    for (const effort of fallback) {
+      if (!seen.has(effort)) {
+        seen.add(effort);
+        options.push({ value: effort, label: effort });
+      }
+    }
+  }
+  if (currentEffort && !seen.has(currentEffort)) {
+    options.unshift({
+      value: currentEffort,
+      label: `${currentEffort} (unsupported)`,
+      unsupported: true,
+    });
+  }
+  return options;
+}
+
+export function defaultEffortForModel(
+  provider: string,
+  modelId?: string,
+  currentEffort?: CrewEffort,
+  entry?: EngineModels | null,
+): CrewEffort {
+  const supported = effortOptionsForModel(provider, modelId, undefined, entry);
+  if (currentEffort && supported.some((opt) => opt.value === currentEffort)) {
+    return currentEffort;
+  }
+  if (isAuthoritativeEngineModels(entry)) {
+    const opt = resolveEffortOption(modelId, entry);
+    for (const val of opt?.values ?? []) {
+      if (!val.default) continue;
+      const mapped = effortFromModelOptionId(val.id);
+      if (mapped && supported.some((s) => s.value === mapped)) return mapped;
+    }
+  }
+  return "Default";
 }
 
 export function fromWireProjectProfile(

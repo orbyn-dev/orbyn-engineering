@@ -1,4 +1,5 @@
 import type { HomeBotRole as BotRole } from "./botRole";
+import { effortFromModelOptionId } from "./crewProfileCodec";
 import type {
   BotAnimMode,
   CrewGlobalDefaults,
@@ -11,7 +12,6 @@ import type {
 } from "./crewProfileTypes";
 
 const VALID_ROLES = new Set<BotRole>(["chief", "build", "review", "research"]);
-const VALID_EFFORTS = new Set<CrewRoleConfig["effort"]>(["Low", "Medium", "High"]);
 const VALID_THREAD_MODES = new Set<CrewThreadMode>(["team", "solo"]);
 const VALID_ANIM_MODES = new Set<BotAnimMode>(["subtle", "expressive", "off"]);
 const VALID_WORK_MODES = new Set<CrewWorkMode>(["isolated", "parallel"]);
@@ -47,9 +47,9 @@ function sanitizeRole(
     provider,
     model,
     effort:
-      typeof raw.effort === "string" && VALID_EFFORTS.has(raw.effort as CrewRoleConfig["effort"])
-        ? (raw.effort as CrewRoleConfig["effort"])
-        : "Medium",
+      typeof raw.effort === "string"
+        ? (effortFromModelOptionId(raw.effort) ?? "Default")
+        : "Default",
     isolatedWorktree: typeof raw.isolatedWorktree === "boolean" ? raw.isolatedWorktree : raw.role === "build",
     enabled: typeof raw.enabled === "boolean" ? raw.enabled : true,
   };

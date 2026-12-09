@@ -12,19 +12,21 @@ import {
   CREW_PROVIDERS,
   DEFAULT_CREW_MODEL,
   buildProposedProfile,
+  defaultEffortForModel,
   defaultModelForProvider,
+  effortOptionsForModel,
   isAuthoritativeEngineModels,
   isDefaultCrewModel,
   modelOptionsForProvider,
   normalizeProviderName,
   useCrewProfiles,
+  type CrewEffort,
   type CrewRoleConfig,
   type CrewWorkMode,
   type ProjectCrewProfile,
 } from "./crewProfileStore";
 import "./crewHome.css";
 
-const EFFORT_OPTIONS: readonly CrewRoleConfig["effort"][] = ["Low", "Medium", "High"];
 const ROLE_CYCLE: readonly BotRole[] = ["build", "review", "research", "chief"];
 
 export function CrewProjectSetup({
@@ -153,7 +155,12 @@ function CrewProjectSetupForm({
         responsibility: "Handles focused project tasks",
         provider,
         model,
-        effort: "Medium",
+        effort: defaultEffortForModel(
+          provider,
+          model,
+          "Default",
+          byEngine[toWireProvider(provider)],
+        ),
         isolatedWorktree: botRole === "build",
         enabled: true,
       };
@@ -166,7 +173,13 @@ function CrewProjectSetupForm({
 
   const handleProviderChange = (role: CrewRoleConfig, provider: string) => {
     const nextModel = defaultModelForProvider(liveModelsFor(provider));
-    updateRole(role.id, { provider, model: nextModel });
+    const nextEffort = defaultEffortForModel(
+      provider,
+      nextModel,
+      role.effort,
+      byEngine[toWireProvider(provider)],
+    );
+    updateRole(role.id, { provider, model: nextModel, effort: nextEffort });
   };
 
   const setWorkMode = (workMode: CrewWorkMode) => {
@@ -318,6 +331,7 @@ function CrewProjectSetupForm({
             </thead>
             <tbody>
               {draft.roles.map((role) => {
+                const engineEntry = byEngine[toWireProvider(role.provider)];
                 const modelOptions = modelOptionsForProvider(
                   role.provider,
                   role.model,
@@ -326,6 +340,12 @@ function CrewProjectSetupForm({
                 const selectedModel = isDefaultCrewModel(role.model)
                   ? DEFAULT_CREW_MODEL
                   : role.model.trim();
+                const effortOptions = effortOptionsForModel(
+                  role.provider,
+                  selectedModel,
+                  role.effort,
+                  engineEntry,
+                );
                 return (
                   <tr key={role.id}>
                     <td>
@@ -362,9 +382,16 @@ function CrewProjectSetupForm({
                         aria-label={`${role.name} model`}
                         className="ch-role-select"
                         value={selectedModel}
-                        onChange={(event) =>
-                          updateRole(role.id, { model: event.target.value })
-                        }
+                        onChange={(event) => {
+                          const nextModel = event.target.value;
+                          const nextEffort = defaultEffortForModel(
+                            role.provider,
+                            nextModel,
+                            role.effort,
+                            engineEntry,
+                          );
+                          updateRole(role.id, { model: nextModel, effort: nextEffort });
+                        }}
                       >
                         {modelOptions.map((opt) => (
                           <option key={opt.value} value={opt.value}>
@@ -378,15 +405,20 @@ function CrewProjectSetupForm({
                         aria-label={`${role.name} effort`}
                         className="ch-role-select"
                         value={role.effort}
+                        title={
+                          effortOptions.length === 1 && role.effort === "Default"
+                            ? "Uses the model's default reasoning effort"
+                            : undefined
+                        }
                         onChange={(event) =>
                           updateRole(role.id, {
-                            effort: event.target.value as CrewRoleConfig["effort"],
+                            effort: event.target.value as CrewEffort,
                           })
                         }
                       >
-                        {EFFORT_OPTIONS.map((effort) => (
-                          <option key={effort} value={effort}>
-                            {effort}
+                        {effortOptions.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
                           </option>
                         ))}
                       </select>

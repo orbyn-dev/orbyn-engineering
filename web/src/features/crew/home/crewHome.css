@@ -382,18 +382,20 @@
   border-radius: var(--radius-lg);
   border: 1px solid var(--color-borderStrong);
   background: var(--color-surface);
-  overflow: auto;
+  overflow-x: auto;
+  min-width: 0;
 }
 
 .ch-role-table {
   width: 100%;
+  table-layout: fixed;
   border-collapse: collapse;
   font-size: var(--text-meta);
 }
 
 .ch-role-table th {
   text-align: left;
-  padding: 10px 14px;
+  padding: 10px 8px;
   font-weight: 500;
   font-size: var(--text-label);
   color: var(--color-muted);
@@ -402,8 +404,38 @@
   white-space: nowrap;
 }
 
+.ch-role-table th:first-child,
+.ch-role-table td:first-child {
+  padding-left: 14px;
+}
+
+.ch-role-table th:last-child,
+.ch-role-table td:last-child {
+  padding-right: 14px;
+}
+
+.ch-role-table th:nth-child(1) {
+  width: 19%;
+}
+
+.ch-role-table th:nth-child(2) {
+  width: 22%;
+}
+
+.ch-role-table th:nth-child(3) {
+  width: 20%;
+}
+
+.ch-role-table th:nth-child(4) {
+  width: 21%;
+}
+
+.ch-role-table th:nth-child(5) {
+  width: 18%;
+}
+
 .ch-role-table td {
-  padding: 10px 14px;
+  padding: 10px 8px;
   border-top: 1px solid var(--color-border);
   vertical-align: middle;
   color: var(--color-textSoft);
@@ -416,22 +448,35 @@
 .ch-role-cell {
   display: flex;
   align-items: center;
-  gap: 10px;
-  min-width: 140px;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ch-role-cell .bf-root {
+  flex: none;
 }
 
 .ch-role-cell b {
   font-weight: 500;
   color: var(--color-text);
   font-size: var(--text-body);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .ch-role-select {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
   min-height: 32px;
   height: 32px;
-  padding: 0 10px;
+  padding: 0 24px 0 8px;
   font-size: var(--text-meta);
   border-radius: var(--radius-md);
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
 }
 
 .ch-rules-list {

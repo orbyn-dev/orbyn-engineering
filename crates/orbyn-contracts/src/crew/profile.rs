@@ -64,10 +64,13 @@ wire_enum! {
 /// Reasoning effort level assigned to a Crew bot.
 #[derive(Default)]
 pub enum BotEffort {
-    Low,
     #[default]
+    Default,
+    Low,
     Medium,
     High,
+    #[serde(rename = "xhigh", alias = "extra_high")]
+    ExtraHigh,
     Max,
 }
 }
