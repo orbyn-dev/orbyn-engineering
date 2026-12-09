@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { pullNumberOf } from "./pullLink";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
@@ -213,4 +215,41 @@ it("renders task list items as read-only checkboxes and not as literal brackets"
   expect(container).toHaveTextContent("write it");
   expect(container.querySelectorAll("li:not(.md-task)")).toHaveLength(1);
   expect(container.querySelector("ol li.md-task")).toHaveTextContent("numbered");
+});
+
+function cssRuleBlock(css: string, selector: string): string {
+  const clean = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/,\s*/g, ",\\s*");
+  const match = clean.match(new RegExp(`(?:^|\\n)\\s*${escaped}\\s*\\{([^}]*)\\}`));
+  return match?.[1] ?? "";
+}
+
+describe("Markdown table CSS contract", () => {
+  it("prevents narrow table headers from wrapping mid-word while keeping table cells and inline code bounded", () => {
+    const richCss = readFileSync(resolve(import.meta.dirname, "../../../styles/rich-content.css"), "utf8");
+    const threadCss = readFileSync(resolve(import.meta.dirname, "../../../styles/thread.css"), "utf8");
+
+    const wrapRule = cssRuleBlock(richCss, ".md-table-wrap");
+    expect(wrapRule).toMatch(/\bmin-width:\s*0\b/);
+    expect(wrapRule).toMatch(/\bmax-width:\s*100%/);
+
+    const tableWrapRule = cssRuleBlock(threadCss, ".md-table");
+    expect(tableWrapRule).toMatch(/\bmax-width:\s*100%/);
+    expect(tableWrapRule).toMatch(/\boverflow-x:\s*auto\b/);
+
+    const thRule = cssRuleBlock(threadCss, ".md th");
+    expect(thRule).toMatch(/\bwhite-space:\s*nowrap\b/);
+    expect(thRule).toMatch(/\bword-break:\s*normal\b/);
+    expect(thRule).toMatch(/\boverflow-wrap:\s*normal\b/);
+
+    const cellRule = cssRuleBlock(threadCss, ".md th, .md td");
+    expect(cellRule).toMatch(/\bvertical-align:\s*top\b/);
+    expect(cellRule).toMatch(/\bword-break:\s*normal\b/);
+    expect(cellRule).toMatch(/\boverflow-wrap:\s*break-word\b/);
+    expect(cellRule).not.toMatch(/\b(anywhere|break-all)\b/);
+
+    const tableCodeRule = cssRuleBlock(threadCss, ".md table :not(pre) > code");
+    expect(tableCodeRule).toMatch(/\bword-break:\s*normal\b/);
+    expect(tableCodeRule).toMatch(/\boverflow-wrap:\s*break-word\b/);
+  });
 });

@@ -572,22 +572,39 @@
   border-top: 1px solid var(--color-divider);
 }
 .md-table {
+  max-width: 100%;
   overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
 }
 .md table {
   width: 100%;
   border-collapse: collapse;
+  word-break: normal;
+  overflow-wrap: normal;
 }
 .md th,
 .md td {
-  padding: 0.45rem 0.75rem 0.45rem 0;
+  padding: 0.45rem 0.9rem 0.45rem 0;
   border-bottom: 1px solid var(--color-divider);
   text-align: left;
   vertical-align: top;
+  word-break: normal;
+  overflow-wrap: break-word;
+}
+.md th:last-child,
+.md td:last-child {
+  padding-right: 0;
 }
 .md th {
   padding-block: 0.55rem;
   font-weight: 600;
+  white-space: nowrap;
+  word-break: normal;
+  overflow-wrap: normal;
+}
+.md table :not(pre) > code {
+  word-break: normal;
+  overflow-wrap: break-word;
 }
 
 /* Reasoning, tools, other activity */
