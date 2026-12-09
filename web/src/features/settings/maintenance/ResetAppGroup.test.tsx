@@ -5,6 +5,8 @@ import { ResetAppGroup } from "./ResetAppGroup";
 
 afterEach(() => {
   vi.restoreAllMocks();
+  localStorage.clear();
+  sessionStorage.clear();
 });
 
 describe("ResetAppGroup", () => {
@@ -69,6 +71,33 @@ describe("ResetAppGroup", () => {
     expect(JSON.parse(String(init.body))).toEqual({ confirm: "RESET" });
     expect(localStorage.length).toBe(0);
     expect(sessionStorage.length).toBe(0);
+  });
+
+  it("preserves orbyn.token in sessionStorage across reset while wiping localStorage and non-auth sessionStorage keys", async () => {
+    const user = userEvent.setup();
+    const fetchMock = vi.fn(async () =>
+      new Response(JSON.stringify({ reset: true, preserved_repos: false }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    localStorage.setItem("orbyn:theme", "dark");
+    sessionStorage.setItem("orbyn.token", "desktop-session-secret");
+    sessionStorage.setItem("orbyn:draft", "hello");
+    const onAfterReset = vi.fn();
+
+    render(<ResetAppGroup onAfterReset={onAfterReset} />);
+
+    await user.click(screen.getByRole("button", { name: "Reset app data…" }));
+    await user.type(screen.getByLabelText("Type RESET to confirm"), "RESET");
+    await user.click(screen.getByRole("button", { name: "Reset app data" }));
+
+    await waitFor(() => expect(onAfterReset).toHaveBeenCalledTimes(1));
+    expect(localStorage.length).toBe(0);
+    expect(sessionStorage.getItem("orbyn.token")).toBe("desktop-session-secret");
+    expect(sessionStorage.getItem("orbyn:draft")).toBeNull();
+    expect(sessionStorage.length).toBe(1);
   });
 
   it("displays an inline alert on API error without clearing storage or calling onAfterReset", async () => {

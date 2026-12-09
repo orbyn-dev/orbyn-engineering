@@ -8,6 +8,9 @@ import { SettingGroup } from "../rows/SettingRow";
 import { settingsLabel } from "../settingsSearch";
 import "./ResetAppGroup.css";
 
+/** Session keys needed to stay authenticated with the local desktop daemon across reload (`api/token.ts`). */
+const PRESERVED_SESSION_KEYS = ["orbyn.token"] as const;
+
 function defaultAfterReset() {
   window.location.hash = "#/welcome";
   window.location.reload();
@@ -51,7 +54,15 @@ export function ResetAppGroup({ onAfterReset }: { onAfterReset?: () => void } = 
         // Storage may be unavailable in restricted contexts.
       }
       try {
+        const preserved: [string, string][] = [];
+        for (const key of PRESERVED_SESSION_KEYS) {
+          const value = window.sessionStorage.getItem(key);
+          if (value !== null) preserved.push([key, value]);
+        }
         window.sessionStorage.clear();
+        for (const [key, value] of preserved) {
+          window.sessionStorage.setItem(key, value);
+        }
       } catch {
         // Storage may be unavailable in restricted contexts.
       }
