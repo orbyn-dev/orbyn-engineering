@@ -51,8 +51,9 @@ names it; the maintainer adds you here and in CODEOWNERS in the same pull reques
 
 Labels are defined in [.github/labels.json](.github/labels.json). Pull requests
 get area labels from the paths they change, through
-[.github/labeler.yml](.github/labeler.yml). After editing the definitions, a
-maintainer applies them with:
+[.github/labeler.yml](.github/labeler.yml), once the labeler workflow is enabled
+again (it is disabled on GitHub, #2186, so labels are applied by hand at the
+moment). After editing the definitions, a maintainer applies them with:
 
 ```bash
 node scripts/sync-labels.mjs
@@ -226,13 +227,17 @@ cd web && npm run check && npm test
 No status check is required on the current head before a merge: the ruleset on main asks
 for one code-owner approval. On pull requests, [Real-spec smoke](.github/workflows/real-smoke.yml)
 (informational) and [Contributor licence agreement](.github/workflows/cla.yml) are active,
-while `ci.yml`, `pr-title.yml`, `pr-commit-trailers.yml`, `pr-ai-usage.yml` and
-`ui-preview.yml` remain disabled on GitHub. When they run, a pull request reports the light set, `Cheap checks`,
+while `ci.yml`, `pr-title.yml`, `pr-commit-trailers.yml`, `pr-ai-usage.yml`,
+`ui-preview.yml` and the other seven disabled workflows (`account-e2e.yml`,
+`ci-retry.yml`, `ci-timing.yml`, `labeler.yml`, `main-red.yml`, `opengrep.yml`,
+`ui-preview-cleanup.yml`; twelve in all, #2186) remain disabled on GitHub. When they
+run, a pull request reports the light set, `Cheap checks`,
 `Rust (linux)` and `Web`, besides the AI usage section, the commit trailers and the CLA
 from their own workflows; the full suite (browser suite, Rust on macOS and Windows,
 the unsigned desktop builds, the packaged app) runs on every push to main, nightly and on
-manual runs. Add the `full-ci` label to a risky pull request to run the full suite on every
-OS for it, but only once CI is enabled again: a disabled workflow starts nothing, so while
+manual runs once `ci.yml` is enabled again — while it is disabled none of those triggers
+fires and nothing runs the full suite. Add the `full-ci` label to a risky pull request to run the full
+suite on every OS for it, but only once CI is enabled again: a disabled workflow starts nothing, so while
 it is off the label changes nothing; run the local commands above instead. If a merge turns
 main red, the person who merged it fixes or reverts it in the same working session. Never
 weaken a check or merge red.
@@ -241,7 +246,9 @@ With the `full-ci` label the unsigned desktop build on a pull request uses the `
 optimisation, so it builds faster). Main, the nightly run and releases build the real `release`
 profile. `ORBYN_CARGO_PROFILE` (empty or unset means `release`) is read by `scripts/prepare-bundle.mjs`,
 `scripts/smoke-app.mjs` and `ci.yml`; Tauri does not read it, so `ci.yml` passes `--profile` to `tauri build`.
-A job on pushes to main warms the `ci-release` cache, so a new pull request's first desktop build starts warm.
+A job on pushes to main warms the `ci-release` cache, so a new pull request's first desktop build starts warm;
+that job and the desktop build are both in `ci.yml`, disabled on GitHub (#2186), so nothing warms that cache
+while it is off.
 
 With the `full-ci` label (once CI is enabled), a pull request runs everything on every OS, whatever it changes. On main, the Windows Rust tests
 are split into three shards plus a
@@ -280,7 +287,9 @@ included. Force pushes and deleting the branch are blocked.
 
 - No status check is required. On pull requests, `real-smoke.yml` (informational) and
   `cla.yml` are active; `ci.yml`, `pr-title.yml`, `pr-commit-trailers.yml`,
-  `pr-ai-usage.yml` and `ui-preview.yml` remain disabled on GitHub.
+  `pr-ai-usage.yml`, `ui-preview.yml` and the other seven disabled workflows
+  (`account-e2e.yml`, `ci-retry.yml`, `ci-timing.yml`, `labeler.yml`, `main-red.yml`,
+  `opengrep.yml`, `ui-preview-cleanup.yml`) remain disabled on GitHub (#2186).
 - One approval from a code owner is required, and a new push dismisses it. Open
   review conversations must be resolved.
 - Only merge commits are allowed.

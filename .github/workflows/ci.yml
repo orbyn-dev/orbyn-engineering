@@ -22,6 +22,9 @@ name: CI
 # name below gates a merge; the names below are the ones these jobs report, and each passes
 # when its heavy job was left out by design. If a merge turns main red, the person who
 # merged it fixes or reverts it.
+# Disabled on GitHub at the moment (#2186): none of the triggers below fire, so nothing here runs on a
+# pull request, a push to main, the nightly schedule or by hand, and each paragraph above says what it
+# does once it is enabled again. The local commands in CONTRIBUTING.md are the checks in the meantime.
 on:
   push:
     branches: [main]

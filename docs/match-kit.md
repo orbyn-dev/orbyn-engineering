@@ -26,7 +26,7 @@ secrets, every action pinned by commit). It starts the dev server (`vite`, which
 Playwright at 1400x760 in Light, Dark and Dim, publishes the images to the `pr-previews` branch (one folder per pull request, linked with
 `?raw=true`, removed when it closes by `ui-preview-cleanup.yml`) and posts one sticky comment: Light first, Dark and Dim folded, at most 12
 frames, with a link to the run, which keeps every image for 14 days. A render that fails says so in the comment. It is informational, not a
-required check.
+required check, and the workflow is disabled on GitHub at the moment (#2186), so nothing is posted until it is enabled again.
 
 Locally, from `web/` after `npm ci` (Playwright needs a browser: `npx playwright install chromium`, or point `PLAYWRIGHT_BROWSERS_PATH` at one):
 

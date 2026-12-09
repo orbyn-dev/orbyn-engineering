@@ -344,7 +344,9 @@ provider keys, join tokens and any secret (D5).
   checks out the public `orbyn-dev/orbyn-engine` at the tag `crates/orbyn-core/Cargo.toml` pins (`engine-v0.2.4`), runs
   `scripts/local.sh setup` and `up` (Docker only, no secrets), then
   `cargo test -p orbyn-core --features engine-client account::tests::e2e_engine`. It runs only on a pull request that
-  changes `crates/orbyn-core/src/account/**`, that manifest (the pin) or the workflow, and by hand. It is not a required
+  changes `crates/orbyn-core/src/account/**`, that manifest (the pin) or the workflow, and by hand. The workflow
+  is disabled on GitHub at the moment (#2186), so none of those triggers fires; this describes it once it is
+  enabled again. It is not a required
   check and reuses no existing check's name. It has run green on a GitHub-hosted `ubuntu-24.04` runner in about 6 minutes
   (workflow run 44217028818, 2026-11-18), and the Engine image builds there. Whether it becomes a required check is a
   decision for the lead.
