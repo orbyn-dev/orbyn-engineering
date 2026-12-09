@@ -265,7 +265,19 @@ export function Composer({
     setError(null);
     if (!withoutApprovals) gate.clear();
     try {
-      if (!(await crew.routeChannelPost(prompt.trim()))) return false;
+      const routeOutcome = await crew.routeChannelPost(prompt.trim());
+      if (routeOutcome === "blocked") return false;
+      if (routeOutcome === "dispatched") {
+        setAttachments([]);
+        transcripts.consume();
+        consumeChips(thread.id, chips);
+        setRecall(null);
+        const current = useUi.getState().drafts[thread.id] ?? "";
+        setDraft(thread.id, current === typed ? "" : current);
+        void refreshThread(thread.id);
+        recordUserPrompt();
+        return true;
+      }
       await beforeSend?.();
       // Claude hears a typed reply as the reason it was declined, so nothing is queued.
       if (pendingHere.length > 0 && engine?.capabilities.decline_feedback) {

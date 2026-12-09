@@ -254,7 +254,12 @@ impl Core {
         let decision = self
             .crew_channels
             .post(thread_id, request, &profile, &global)?;
-        if decision.state == ThreadChannelState::Dispatched {
+        if decision.state == ThreadChannelState::Dispatched
+            && !matches!(
+                decision.target,
+                ThreadRouteTarget::CoSDirect | ThreadRouteTarget::SetupGate
+            )
+        {
             self.kick_channel_drain(request.project_id.clone());
         }
         Ok(decision)

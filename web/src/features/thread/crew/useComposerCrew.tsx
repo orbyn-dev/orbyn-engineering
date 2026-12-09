@@ -18,6 +18,8 @@ export interface CrewMentionBot {
   statusLabel: string;
 }
 
+export type ChannelRouteOutcome = "admit" | "dispatched" | "blocked";
+
 function setupGateMessage(staleReasons?: readonly string[]): string {
   if (staleReasons && staleReasons.length > 0) {
     return `Team setup needs attention: ${staleReasons.join(" · ")}. Use Set up team or Run Solo once.`;
@@ -113,8 +115,8 @@ export function useComposerCrew(
    * mentions, while letting plain prompts on Unconfigured projects run directly
    * alongside the non-blocking "Set up team" banner.
    */
-  const routeChannelPost = async (text: string): Promise<boolean> => {
-    if (!crewEnabled) return true;
+  const routeChannelPost = async (text: string): Promise<ChannelRouteOutcome> => {
+    if (!crewEnabled) return "admit";
     const hasMention = /(^|\s)@[A-Za-z0-9_-]+/.test(text);
     if (mode === "solo" || soloOnce) {
       if (soloOnce) {
@@ -132,11 +134,11 @@ export function useComposerCrew(
           // Solo-once fallback proceeds directly when channel route is offline/404.
         }
       }
-      return true;
+      return "admit";
     }
 
     if (profileStatus === "unconfigured" && !hasMention) {
-      return true;
+      return "admit";
     }
 
     try {
@@ -149,15 +151,26 @@ export function useComposerCrew(
         estimated_files: null,
         requires_new_test: false,
       });
-      if (decision.target.kind === "setup_gate") {
-        applySetupGate(thread.project_id, decision.stale_reasons);
-        if (decision.stale_reasons.length > 0 || hasMention) {
-          setError(setupGateMessage(decision.stale_reasons));
-          return false;
+      switch (decision.target.kind) {
+        case "setup_gate": {
+          applySetupGate(thread.project_id, decision.stale_reasons);
+          if (decision.stale_reasons.length > 0 || hasMention) {
+            setError(setupGateMessage(decision.stale_reasons));
+            return "blocked";
+          }
+          return "admit";
         }
-        return true;
+        case "direct_bot":
+        case "direct_bots":
+        case "everyone":
+        case "reply_to_task":
+        case "continue":
+          return "dispatched";
+        case "cos_direct":
+        case "cos_plan":
+        default:
+          return "admit";
       }
-      return true;
     } catch (failure) {
       const offlineOrLegacy =
         failure instanceof ApiFailure
@@ -166,12 +179,12 @@ export function useComposerCrew(
       if (offlineOrLegacy) {
         if (profileStatus === "stale" || (profileStatus === "unconfigured" && hasMention)) {
           setError(setupGateMessage(storedProfile?.staleReasons));
-          return false;
+          return "blocked";
         }
-        return true;
+        return "admit";
       }
       setError(failure instanceof ApiFailure ? failure.message : "Couldn't route message through Crew channel.");
-      return false;
+      return "blocked";
     }
   };
 

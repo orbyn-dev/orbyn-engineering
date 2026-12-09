@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiFailure } from "../../../api/client";
 import type { Thread } from "../../../api/types";
 import type { DelegatedBotSummary } from "../../../generated/DelegatedBotSummary";
+import type { ThreadPostDecision } from "../../../generated/ThreadPostDecision";
 import { useConnection } from "../../../product/state/connection";
 import { botTabId, DRAFT_LAYOUT, RIGHT_TAB_IDS, useUi } from "../../../product/state/ui";
 import * as crewFeature from "../../crew";
@@ -14,7 +15,7 @@ import { SetupTeamBanner } from "./SetupTeamBanner";
 import { ThreadBotStrip } from "./ThreadBotStrip";
 import { ThreadDelegationCard } from "./ThreadDelegationCard";
 import { ThreadModeToggle } from "./ThreadModeToggle";
-import { useComposerCrew } from "./useComposerCrew";
+import { useComposerCrew, type ChannelRouteOutcome } from "./useComposerCrew";
 import { useThreadBotPanelTabs } from "./useThreadBotPanelTabs";
 import { useThreadCrewChannel } from "./useThreadCrewChannel";
 
@@ -456,28 +457,101 @@ describe("Chief-of-Staff thread Crew components", () => {
     });
 
     const { result } = renderHook(() => useComposerCrew(thread, false, false, setError));
-    let allowed = false;
+    let outcome: ChannelRouteOutcome = "blocked";
     await act(async () => {
       // Plain prompts on unconfigured projects do not deadlock thread creation/runs.
-      allowed = await result.current.routeChannelPost("Fix redirect");
+      outcome = await result.current.routeChannelPost("Fix redirect");
     });
-    expect(allowed).toBe(true);
+    expect(outcome).toBe("admit");
 
     // Explicit @Bot mention or Stale project enforces SetupGate and surfaces stale reasons.
     await act(async () => {
-      allowed = await result.current.routeChannelPost("@Builder Fix redirect");
+      outcome = await result.current.routeChannelPost("@Builder Fix redirect");
     });
-    expect(allowed).toBe(false);
+    expect(outcome).toBe("blocked");
     expect(setError).toHaveBeenCalledWith(expect.stringContaining("Reviewer provider signed out"));
 
     vi.spyOn(crewFeature, "postThreadChannel").mockRejectedValueOnce(
       new ApiFailure("conflict", "Bot session locked", 409),
     );
     await act(async () => {
-      allowed = await result.current.routeChannelPost("@Builder fix redirect");
+      outcome = await result.current.routeChannelPost("@Builder fix redirect");
     });
-    expect(allowed).toBe(false);
+    expect(outcome).toBe("blocked");
     expect(setError).toHaveBeenCalledWith("Bot session locked");
+  });
+
+  it("useComposerCrew returns dispatched for deterministic channel targets and admit for cos_direct", async () => {
+    useConnection.setState({ crewPreview: true });
+    crewFeature.useCrewProfiles.setState((state) => ({
+      projects: {
+        ...state.projects,
+        "proj-ready": {
+          ...state.getProjectProfile("proj-ready"),
+          status: "ready",
+          defaultThreadMode: "team",
+        },
+      },
+    }));
+    const thread: Thread = {
+      id: "t-dispatch-check",
+      project_id: "proj-ready",
+      title: "Delegate task",
+      engine: "claude",
+      model: "sonnet-4-6",
+      cwd: "/repo",
+      worktree: null,
+      skill_profile: null,
+      scratch: false,
+      created_at: "2026-12-08T00:00:00Z",
+      updated_at: "2026-12-08T00:00:00Z",
+      active_run: null,
+      last_run_state: null,
+    };
+    const setError = vi.fn();
+    const { result } = renderHook(() => useComposerCrew(thread, false, false, setError));
+
+    const dispatchedCases: Array<{
+      prompt: string;
+      target: ThreadPostDecision["target"];
+    }> = [
+      { prompt: "@build inspect auth", target: { kind: "direct_bot", bot_id: "build" } },
+      { prompt: "@build @review inspect auth", target: { kind: "direct_bots", bot_ids: ["build", "review"] } },
+      { prompt: "@everyone sync up", target: { kind: "everyone", bot_ids: ["build", "review"] } },
+      { prompt: "use oauth", target: { kind: "reply_to_task", task_id: "task-1", bot_id: "build" } },
+      { prompt: "continue", target: { kind: "continue", task_id: "task-1", bot_id: "build" } },
+    ];
+
+    for (const testCase of dispatchedCases) {
+      vi.spyOn(crewFeature, "postThreadChannel").mockResolvedValueOnce({
+        thread_id: thread.id,
+        state: "dispatched",
+        target: testCase.target,
+        llm_routing_calls: 0,
+        stale_reasons: [],
+        delegated_bots: [],
+      });
+      let outcome: ChannelRouteOutcome = "admit";
+      await act(async () => {
+        outcome = await result.current.routeChannelPost(testCase.prompt);
+      });
+      expect(outcome).toBe("dispatched");
+    }
+
+    vi.spyOn(crewFeature, "postThreadChannel").mockResolvedValueOnce({
+      thread_id: thread.id,
+      state: "idle",
+      target: { kind: "cos_direct" },
+      llm_routing_calls: 0,
+      stale_reasons: [],
+      delegated_bots: [],
+    });
+    let cosOutcome: ChannelRouteOutcome = "blocked";
+    await act(async () => {
+      cosOutcome = await result.current.routeChannelPost("Proceed");
+    });
+    expect(cosOutcome).toBe("admit");
+    expect(setError).not.toHaveBeenCalled();
   });
 
   it("suggestions use @bot.id insert when bot name contains spaces", () => {
