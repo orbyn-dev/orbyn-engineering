@@ -91,7 +91,10 @@ itself cannot run there; try it by hand in a built app (`npm run dev` in `deskto
 command. A fresh checkout needs `build/ui`, `build/library`, `build/sdk` and placeholder
 `src-tauri/binaries/orbynd-<target>`, `orbyn-<target>` and `orbyn-engine-host-<target>`
 files (all ignored by Git) before it compiles (`tauri.conf.json`,
-`scripts/check-desktop-assets.mjs`); `npm run prepare-bundle` makes the real ones.
+`scripts/check-desktop-assets.mjs`); `npm run prepare-bundle` makes the real ones. On
+Windows the three placeholders end in `.exe` (`orbynd-<target>.exe`, and so on), as
+`scripts/prepare-bundle.mjs` stages them; without the suffix the build stops, reporting
+that `binaries/orbynd-<target>.exe` does not exist.
 
 ### Running the shell unbundled
 
@@ -117,5 +120,7 @@ refused). A loopback redirect, a redirect off this machine and an attachment wer
 ## Known limitations
 
 - `src-tauri` is outside the root Cargo workspace, so the root
-  `cargo test --workspace` does not build it. CI's desktop jobs do, on macOS and
-  Windows.
+  `cargo test --workspace` does not build or test it. `ci.yml`'s desktop jobs would, on
+  macOS and Windows, but that workflow is disabled on GitHub
+  ([CONTRIBUTING.md](../CONTRIBUTING.md#checks)), so nothing runs these tests
+  automatically: run `cargo test` in `src-tauri` yourself.

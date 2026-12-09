@@ -223,6 +223,11 @@ cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings
 cd web && npm run check && npm test
 ```
 
+`cargo test --workspace` cannot reach `desktop/src-tauri`: it is excluded from the root
+workspace (`Cargo.toml`) and keeps its own `Cargo.lock`. When you change the shell, run
+`cargo test` in `desktop/src-tauri` too, after staging the `build/` and `binaries/`
+stand-ins its build script needs ([desktop/README.md](desktop/README.md#testing)).
+
 No status check is required on the current head before a merge: the ruleset on main asks
 for one code-owner approval. On pull requests, [Real-spec smoke](.github/workflows/real-smoke.yml)
 (informational) and [Contributor licence agreement](.github/workflows/cla.yml) are active,
