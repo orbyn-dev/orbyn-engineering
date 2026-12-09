@@ -227,7 +227,7 @@ async fn set_state(
 }
 
 /// What a picker may offer for one scope (docs/issues.md, "Issue writes and list controls"). Both names are
-/// required: the client's not-offered probe sends neither, and `400 invalid` is a read that changes nothing.
+/// required: the client's not-offered probe sends neither, and `400 invalid_input` is a read that changes nothing.
 #[derive(Deserialize)]
 struct CandidatesQuery {
     tracker: Option<TrackerKind>,

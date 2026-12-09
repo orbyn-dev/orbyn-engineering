@@ -646,12 +646,12 @@ goes through the service: one flat list for the whole Issues page, kept as one J
   fields that are present (`labels` and `assignees` are the whole new set, so an empty list clears them), and the
   answer is the issue read back, so it carries the comments, the linked pull requests and the states a detail read
   does. Core checks the title, the body, the labels and the assignees before `gh` runs, and a body with none of the
-  four is `400 invalid` with nothing sent.
+  four is `400 invalid_input` with nothing sent.
 - **`state`** is one `PATCH` of `state` and `state_reason`. GitHub has one closed state with two reasons and the
   detail names them apart, so a closed issue's row reads as the state it is in: `Open`, `Closed` (completed) and
   `Closed as not planned`. Closing uses the reason the chosen name carries, and the answer's
   `IssueState.close_reason` says what GitHub stored. The detail is read before the write, so a name the issue does
-  not offer and a `close_reason` on an open state are `400 invalid` with nothing sent.
+  not offer and a `close_reason` on an open state are `400 invalid_input` with nothing sent.
 - **`candidates`** answers the repository's labels (one `gh label list` page of 200) and its assignable people
   (`repos/{scope}/assignees`, 100 a page, two pages), each text cut as the read cuts it. GitHub addresses a person
   by login, so an assignee candidate's `id` is its login. A full last page may hide more, so `truncated` is set
@@ -667,21 +667,21 @@ goes through the service: one flat list for the whole Issues page, kept as one J
   the fields that are present: `title`, `description` (the body), `labels` as one comma-separated value and
   `assignee_ids` as the whole new set (an empty list clears them). Core checks the title, the body, the labels and
   the assignees before anything is sent. A GitLab label cannot be told apart inside that comma-separated value, so a
-  name with a comma is `400 invalid` with nothing sent. The read cuts a description at 64 KiB and a label name at 200
-  characters without saying so, so a body or a label name at that cut is also `400 invalid` with nothing sent: writing
+  name with a comma is `400 invalid_input` with nothing sent. The read cuts a description at 64 KiB and a label name at 200
+  characters without saying so, so a body or a label name at that cut is also `400 invalid_input` with nothing sent: writing
   the cut form back would shorten the description GitLab holds, or replace a longer label with its cut name. A body
-  write reads the stored description first and is `400 invalid` with nothing written when GitLab holds more than 64 KiB
+  write reads the stored description first and is `400 invalid_input` with nothing written when GitLab holds more than 64 KiB
   of it, because then every copy of the description the app can hold is the cut form, so an edit anywhere in the text
   it shows would drop what lies past the cut; the length check above runs before that read, and a description no longer
   than the cut is written as before. The read also keeps only the first 100 labels and the first 50 assignees of an
-  issue, so a write that replaces either set reads the stored issue the same way and is `400 invalid` with nothing
+  issue, so a write that replaces either set reads the stored issue the same way and is `400 invalid_input` with nothing
   written when it holds more: the set the app can show is only the first page of it, so a replacement built from that
   read — however many entries were removed first — would drop the entries past the cut. The answer is the issue read
   back, so it carries the comments and the states a detail read does.
 - **`state`** is one `PUT` of `state_event` (`close` or `reopen`). GitLab has one closed state and stores no reason
   for it, so the detail offers `Open` and `Closed`; a close reason the person sends is not stored, and the answer's
   `IssueState.close_reason` is `null`, which is what GitLab has. The detail is read before the write, so a name the
-  issue does not offer is `400 invalid` with nothing sent.
+  issue does not offer is `400 invalid_input` with nothing sent.
 - **`candidates`** answers the project's labels (`GET /projects/{path}/labels`, 100 a page) and its members, inherited
   ones included (`GET /projects/{path}/members/all`, 100 a page): at most 200 of each, `truncated` when a full second
   page may have more. A label carries its colour. A label whose name is 200 characters or more is left out rather than
@@ -698,12 +698,12 @@ goes through the service: one flat list for the whole Issues page, kept as one J
 - **`update`** is one `PATCH /api/v1/repos/{owner}/{repo}/issues/{number}` through the connection's own token,
   carrying only the fields present among `title`, `body` and `assignees` (the whole set of logins, so an empty list
   clears them), and one `PUT .../issues/{number}/labels` with the whole set of label ids when labels are present. A
-  label name is resolved against the repository's labels first, so a name the repository lacks is `400 invalid` with
+  label name is resolved against the repository's labels first, so a name the repository lacks is `400 invalid_input` with
   no write sent. The read cuts a body at 64 KiB, a label name at 200 characters, and keeps only the first 100 labels
-  and the first 50 assignees. A body near the 64 KiB cut, or a label name at 200 characters, is `400 invalid`
+  and the first 50 assignees. A body near the 64 KiB cut, or a label name at 200 characters, is `400 invalid_input`
   with nothing sent: writing the cut form back would shorten the body Forgejo holds, or replace a longer label with its
   cut name. A write that replaces the body, the labels or the assignees reads the stored issue first, and a stored body
-  longer than 64 KiB or a stored set of more than 100 labels or 50 assignees is `400 invalid` with nothing written,
+  longer than 64 KiB or a stored set of more than 100 labels or 50 assignees is `400 invalid_input` with nothing written,
   refused with the fixed sentence: "This Forgejo issue is longer than one read, so Orbyn only has part of it: writing
   it back would drop the rest. Change it in Forgejo." The set the app can show is only part of the tracker's, so a
   replacement built from that read — however many entries were removed first — would drop the entries past the cut. The
@@ -711,7 +711,7 @@ goes through the service: one flat list for the whole Issues page, kept as one J
 - **`state`** is one `PATCH` of `state` (`open` or `closed`). Forgejo has one closed state and stores no reason for
   it, so the detail offers `Open` and `Closed`; a close reason the person sends is not stored, and the answer's
   `IssueState.close_reason` is `null`, which is what Forgejo has. The detail is read before the write, so a name the
-  issue does not offer is `400 invalid` with nothing sent.
+  issue does not offer is `400 invalid_input` with nothing sent.
 - **`candidates`** answers the repository's labels (`GET .../labels`) and its assignable people (`GET .../assignees`),
   `page` and `limit=50` as the listing pages: at most 200 of each, `truncated` when a full fourth page may have more.
   A label carries its colour. Forgejo addresses a person by login, so an assignee candidate's `id` is its login, which
@@ -724,12 +724,12 @@ goes through the service: one flat list for the whole Issues page, kept as one J
   own token, with `Content-Type: application/json-patch+json` and one `add` operation per present field:
   `System.Title`, `System.Description` (the body, HTML-escaped as a create sends it), `System.Tags` (the labels
   joined with `; `) and `System.AssignedTo` (the one person). Core checks the title, the body, the labels and the
-  assignees before anything is sent. Azure DevOps has one assignee, so more than one is `400 invalid` with
-  nothing sent, and a label containing a semicolon cannot be told apart inside the tag set, so it is `400 invalid`
+  assignees before anything is sent. Azure DevOps has one assignee, so more than one is `400 invalid_input` with
+  nothing sent, and a label containing a semicolon cannot be told apart inside the tag set, so it is `400 invalid_input`
   with nothing sent too. The read cuts a description at 64 KiB and a label name at 200 characters without saying
-  so, so a body at that cut or a label name of exactly 200 characters is also `400 invalid` with nothing sent:
+  so, so a body at that cut or a label name of exactly 200 characters is also `400 invalid_input` with nothing sent:
   writing the cut form back would shorten the description Azure DevOps holds, or replace a longer label with its
-  cut name. A body or label write reads the stored work item first and is `400 invalid` with nothing written when
+  cut name. A body or label write reads the stored work item first and is `400 invalid_input` with nothing written when
   it holds more than 64 KiB of description or more than 100 labels, because then every copy the app can hold is
   the cut form: an edit anywhere in the description shown, or a replacement built from the read's first 100
   labels, would drop what lies past the cut. The length check above runs before that read, and a description no
@@ -737,7 +737,7 @@ goes through the service: one flat list for the whole Issues page, kept as one J
   empty value. The answer is the work item read back, so it carries the comments and the states a detail read
   does.
 - **`state`** is one `PATCH` of `System.State`. The work item type's states are read before the write, so a name
-  the type does not offer is `400 invalid` with nothing written. Azure DevOps stores no close reason, so a close
+  the type does not offer is `400 invalid_input` with nothing written. Azure DevOps stores no close reason, so a close
   reason the person sends is not stored and the answer's `IssueState.close_reason` is `null`. The answer is the
   work item read back.
 - **`candidates`** answers the project's tags (`GET /{org}/{project}/_apis/wit/tags`) and the people its teams
@@ -816,24 +816,24 @@ user's `gh`, the others through their keychain token); a tracker that needs a ke
 - **`update`** is one `issueUpdate(id, input)` GraphQL mutation through the connection's own token, carrying only the
   fields that are present: `title`, `description` (the body), `labelIds` and `assigneeId`. The issue id is resolved
   from the validated identifier or UUID and checked against the team before the mutation; labels are looked up by
-  name in the team's workspace and sent as their ids, so an unknown name is `400 invalid` with no mutation, and one
+  name in the team's workspace and sent as their ids, so an unknown name is `400 invalid_input` with no mutation, and one
   assignee at most is sent by user id (an empty list clears it). Core checks the title, the body, the labels and the
   assignees before anything is sent. The read cuts a description at 64 KiB and a label name at 200 characters
-  without saying so, so a body or a label name at that cut is also `400 invalid` with nothing sent: writing the cut
+  without saying so, so a body or a label name at that cut is also `400 invalid_input` with nothing sent: writing the cut
   form back would shorten the description Linear holds, or replace a longer label with its cut name. An edit that
   replaces the description or the labels re-reads the stored issue first (`description` and the label page's
-  `hasNextPage`): a description Linear holds more than 64 KiB of is `400 invalid` with nothing written, because then
+  `hasNextPage`): a description Linear holds more than 64 KiB of is `400 invalid_input` with nothing written, because then
   every copy of the description the app can hold is the cut form, so an edit anywhere in the text it shows would
   drop what lies past the cut; the length check above runs before that read, and a description no longer than the
   cut is written as before. The read also keeps only the first 100 labels of an issue, so a stored label page with a
-  next page is `400 invalid` with nothing written: the set the app can show is only the first page of it, so a
+  next page is `400 invalid_input` with nothing written: the set the app can show is only the first page of it, so a
   replacement built from that read — however many entries were removed first — would drop the labels past the
   cut. Linear holds one assignee, not a set, so there is no assignee cut to guard. The answer is the issue read
   back, so it carries the comments and the states a detail read does.
 - **`state`** is one `issueUpdate` of `stateId`. Linear's states are the team's own workflow states, so the detail
   offers all of them: a state whose type is `completed`, `canceled` or `duplicate` is closed and
   every other type is open, and a closed issue reports the same workflow state name the detail offers. The state id
-  is looked up by name in the team's list before the mutation, so a name Linear does not offer is `400 invalid` with
+  is looked up by name in the team's list before the mutation, so a name Linear does not offer is `400 invalid_input` with
   nothing written. Linear keeps no close reason apart from the state type, so a reason the person sends is not stored
   and the answer's `IssueState.close_reason` is `null`.
 - **`candidates`** answers the team's labels (`team.labels`, 100 a page in the team query) and its members
