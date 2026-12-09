@@ -1789,7 +1789,7 @@ async fn install_with_plan_fails_cleanly_when_installer_exits_nonzero() {
 async fn install_command_returns_command_only_when_missing() {
     let dir = TempDir::new();
     let missing_claude = dir.path().join("no-claude");
-    let mut config = EngineConfig {
+    let config = EngineConfig {
         claude_program: missing_claude.to_string_lossy().into_owned(),
         lookup_latest: false,
         ..EngineConfig::default()
@@ -1819,6 +1819,7 @@ async fn install_command_returns_command_only_when_missing() {
             "claude",
             "if [ \"$1\" = --version ]; then echo '2.1.150 (Claude Code)'; exit 0; fi\nexit 1\n",
         );
+        let mut config = config.clone();
         config.claude_program = installed_claude;
         let present = EngineManager::new(
             Arc::new(Store::open(&dir.path().join("store2.sqlite3"), "test").unwrap()),

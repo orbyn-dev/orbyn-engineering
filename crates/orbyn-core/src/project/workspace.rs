@@ -174,6 +174,16 @@ fn remove_regular_file(path: &Path) -> std::io::Result<()> {
             if let Ok(meta) = std::fs::symlink_metadata(path) {
                 let mut perms = meta.permissions();
                 if perms.readonly() {
+                    // Clearing the read-only attribute widens write access, which clippy warns
+                    // about. The attribute is what refuses the delete where the platform has no
+                    // ignore-readonly disposition: on exFAT `fs::remove_file` returns
+                    // PermissionDenied for a read-only file, and clearing the attribute lets the
+                    // retry below remove it (measured on 1.99.1). NTFS is handled by
+                    // `fs::remove_file` itself from rustc 1.86 (this crate's floor is 1.90);
+                    // 1.85 and earlier refused even there. A sharing violation is Uncategorized
+                    // and does not match the guard. The wider mode outlives the call only when
+                    // the delete below fails, on the file the caller asked to remove.
+                    #[allow(clippy::permissions_set_readonly_false)]
                     perms.set_readonly(false);
                     let _ = std::fs::set_permissions(path, perms);
                 }
