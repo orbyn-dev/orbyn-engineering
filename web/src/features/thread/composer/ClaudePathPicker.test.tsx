@@ -4,9 +4,11 @@ import { join } from "node:path";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { EngineModels, EngineStatus } from "../../../api/types";
+import type { ScopedPreferencesResult } from "../../../generated/ScopedPreferencesResult";
 import type { HostRow } from "../../enginehost";
 import { setEngineHostApi } from "../../enginehost";
 import { useModelStore } from "../../../product/state/modelStore";
+import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { createEngineHostMock } from "../../../../mock/engineHost";
 import { installMockFetch } from "../../../test-support";
@@ -36,6 +38,17 @@ const host = (patch: Partial<HostRow>): HostRow => ({ id: "claude", name: "Claud
 let mock: ReturnType<typeof installMockFetch>;
 const putBodies = () => wire().filter((call) => call.method === "PUT" && call.path === "/api/settings/preferences").map((call) => call.body);
 
+function seedClaudePath(value: "sdk" | "cli") {
+  const before = mock.handle("POST", "/api/settings/preferences/query", { scope: {}, keys: ["claude_engine_path"] }).body as ScopedPreferencesResult;
+  const saved = mock.handle("PUT", "/api/settings/preferences", {
+    scope: {},
+    membership_version: before.catalog.version,
+    if_match: { claude_engine_path: before.rows[0]?.revision ?? "" },
+    edits: { claude_engine_path: { op: "set", value } },
+  });
+  if (saved.status !== 200) throw new Error(`Failed to seed claude_engine_path=${value}`);
+}
+
 async function open(selected = { engine: "claude", model: "opus" }, onPick = vi.fn()) {
   const user = userEvent.setup();
   render(<ModelPickerTrigger engines={engines()} selected={selected} onPick={onPick} />);
@@ -47,6 +60,7 @@ async function open(selected = { engine: "claude", model: "opus" }, onPick = vi.
 const group = (picker: HTMLElement, name: string) => within(picker).getByRole("group", { name });
 
 beforeEach(() => {
+  useUi.setState({ preferencesRevision: 0 });
   mock = installMockFetch();
   mock.setEngineModels("claude", claudeCatalog);
   mock.setEngineModels("codex", codexCatalog);
@@ -58,118 +72,99 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("draws Claude (SDK) and Claude (CLI) with their one helper line, and the selected path's model is marked", async () => {
+it("draws a single Claude group without Ready/Running/Not started header chips or SDK/CLI helper notes", async () => {
   setEngineHostApi(createEngineHostMock({ hosts: [host({})] }));
   const { picker } = await open();
   expect(within(picker).getAllByRole("button").filter((button) => button.hasAttribute("aria-pressed")).map((tab) => tab.textContent))
-    .toEqual(["All", "Claude (SDK)", "Claude (CLI)", "Codex"]);
-  expect(within(group(picker, "Claude (SDK)")).getByText(CLAUDE_SDK_NOTE)).toBeVisible();
-  expect(within(group(picker, "Claude (CLI)")).getByText(CLAUDE_CLI_NOTE)).toBeVisible();
-  expect(within(group(picker, "Claude (SDK)")).getByRole("option", { name: /Opus 5.5/ })).toHaveAttribute("aria-selected", "true");
-  expect(within(group(picker, "Claude (CLI)")).getByRole("option", { name: /Opus 5.5/ })).toHaveAttribute("aria-selected", "false");
-  // Both rows are the same installed claude.
-  expect(within(group(picker, "Claude (SDK)")).getByText("Ready")).toBeVisible();
-  expect(within(group(picker, "Claude (CLI)")).getByText("Ready")).toBeVisible();
-  // The SDK row carries the host chip; the CLI row does not.
-  expect(within(group(picker, "Claude (SDK)")).getByText("Running")).toBeVisible();
-  expect(within(group(picker, "Claude (CLI)")).queryByText("Running")).toBeNull();
+    .toEqual(["All", "Claude", "Codex"]);
+  expect(within(picker).getAllByRole("group").map((item) => item.getAttribute("aria-label"))).toEqual(["Claude", "Codex"]);
+  const claudeGroup = group(picker, "Claude");
+  expect(within(claudeGroup).getByRole("option", { name: /Opus 5.5/ })).toHaveAttribute("aria-selected", "true");
+  expect(within(claudeGroup).queryByText(CLAUDE_SDK_NOTE)).toBeNull();
+  expect(within(claudeGroup).queryByText(CLAUDE_CLI_NOTE)).toBeNull();
+  expect(within(claudeGroup).queryByText("Ready")).toBeNull();
+  expect(within(claudeGroup).queryByText("Running")).toBeNull();
+  expect(within(claudeGroup).queryByText("Not started")).toBeNull();
 });
 
-it("picking the CLI row writes claude_engine_path once, with no dialog, and moves the mark", async () => {
+it("uses the standard 380 px / 300 px picker width without has-claude-paths", async () => {
   setEngineHostApi(createEngineHostMock({ hosts: [host({})] }));
-  const { user, picker } = await open();
-  await user.click(within(picker).getByRole("button", { name: "Claude (CLI) path" }));
-  await waitFor(() => expect(putBodies()).toHaveLength(1));
-  expect(putBodies()[0]).toMatchObject({ edits: { claude_engine_path: { op: "set", value: "cli" } } });
-  await waitFor(() => expect(within(group(picker, "Claude (CLI)")).getByRole("option", { name: /Opus 5.5/ })).toHaveAttribute("aria-selected", "true"));
-  expect(within(group(picker, "Claude (SDK)")).getByRole("option", { name: /Opus 5.5/ })).toHaveAttribute("aria-selected", "false");
-  expect(screen.getAllByRole("dialog")).toHaveLength(1);
-});
-
-it("says nothing changed and keeps the old path when the write fails", async () => {
-  setEngineHostApi(createEngineHostMock({ hosts: [host({})] }));
-  const { user, picker } = await open();
-  mock.fail("/api/settings/preferences", 1, 409, "settings_conflict", "Settings changed. Reload before saving.");
-  await user.click(within(picker).getByRole("button", { name: "Claude (CLI) path" }));
-  expect(await within(picker).findByText("Nothing changed. Settings changed. Reload before saving.")).toBeVisible();
-  expect(within(group(picker, "Claude (SDK)")).getByRole("option", { name: /Opus 5.5/ })).toHaveAttribute("aria-selected", "true");
-  expect(putBodies()).toHaveLength(1);
-});
-
-it("writes once when the path row is clicked twice", async () => {
-  setEngineHostApi(createEngineHostMock({ hosts: [host({})] }));
-  const { user, picker } = await open();
-  const row = within(picker).getByRole("button", { name: "Claude (CLI) path" });
-  await user.dblClick(row);
-  await waitFor(() => expect(putBodies()).toHaveLength(1));
-});
-
-it("draws the path picker at the frame's 480 px, and 320 px in a narrow window", () => {
+  const { picker } = await open();
+  expect(picker).not.toHaveClass("has-claude-paths");
   const css = readFileSync(join(process.cwd(), "src/styles/model-picker.css"), "utf8");
-  expect(css).toMatch(/\.model-picker\.has-claude-paths \{[^}]*width: min\(480px, calc\(100vw - 12px\)\)/);
-  expect(css).toMatch(/@media \(max-width: 640px\)[\s\S]*\.model-picker\.has-claude-paths \{[^}]*width: min\(320px, calc\(100vw - 12px\)\)/);
+  expect(css).not.toContain("has-claude-paths");
+  expect(css).toMatch(/\.model-picker \{[^}]*width: min\(380px, calc\(100vw - 12px\)\)/);
+  expect(css).toMatch(/@media \(max-width: 640px\)[\s\S]*\.model-picker \{[^}]*width: min\(300px, calc\(100vw - 12px\)\)/);
 });
 
-it("picks a model on the CLI row while the SDK host is down, writing the path once", async () => {
+it("keeps Claude models pickable under cli even while the SDK host is down", async () => {
+  seedClaudePath("cli");
   setEngineHostApi(createEngineHostMock({ hosts: [host({ state: "cant_start", can_retry: true, detail: "The engine host is unavailable." })] }));
   const pick = vi.fn();
   const { user, picker } = await open(undefined, pick);
-  await user.click(within(group(picker, "Claude (CLI)")).getByRole("option", { name: /Sonnet 5.5/ }));
-  await waitFor(() => expect(putBodies()).toHaveLength(1));
-  expect(putBodies()[0]).toMatchObject({ edits: { claude_engine_path: { op: "set", value: "cli" } } });
+  const claudeGroup = await waitFor(() => {
+    const g = group(picker, "Claude");
+    expect(within(g).getAllByRole("option")).toHaveLength(2);
+    return g;
+  });
+  await user.click(within(claudeGroup).getByRole("option", { name: /Sonnet 5.5/ }));
   expect(pick).toHaveBeenCalledWith({ engine: "claude", model: "sonnet" });
+  expect(putBodies()).toHaveLength(0);
 });
 
-it("shows Not found in the same words on both rows, with the sentence and Check again in place of the models", async () => {
+it("shows Not found with Check again when Claude is not installed", async () => {
   setEngineHostApi(createEngineHostMock({ hosts: [host({})] }));
   const user = userEvent.setup();
   const list = [engine("claude", "Claude Code", { installed: false }), engine("codex", "Codex")];
   render(<ModelPickerTrigger engines={list} selected={{ engine: "claude", model: "opus" }} onPick={vi.fn()} />);
   await user.click(screen.getByRole("button", { name: "Opus 5.5" }));
   const picker = await screen.findByRole("dialog", { name: "Choose a model" });
-  for (const name of ["Claude (SDK)", "Claude (CLI)"]) {
-    const row = group(picker, name);
-    expect(within(row).getByText("Not found")).toBeVisible();
-    expect(within(row).getByText("Not installed")).toBeVisible();
-    expect(within(row).getByText("claude isn’t installed on this computer.")).toBeVisible();
-    expect(within(row).getByRole("button", { name: "Check again" })).toBeVisible();
-    expect(within(row).queryAllByRole("option")).toHaveLength(0);
-  }
-  await user.click(within(group(picker, "Claude (SDK)")).getByRole("button", { name: "Check again" }));
+  const row = group(picker, "Claude");
+  expect(within(row).getByText("Not found")).toBeVisible();
+  expect(within(row).getByText("Not installed")).toBeVisible();
+  expect(within(row).getByText("claude isn’t installed on this computer.")).toBeVisible();
+  expect(within(row).getByRole("button", { name: "Check again" })).toBeVisible();
+  expect(within(row).queryAllByRole("option")).toHaveLength(0);
+  await user.click(within(row).getByRole("button", { name: "Check again" }));
   await waitFor(() => expect(wire().filter((call) => call.method === "POST" && call.path === "/api/engines/refresh")).toHaveLength(1));
 });
 
-it("shows Signed out in the same words on both rows, with no action", async () => {
+it("shows Signed out in the Claude group with no action", async () => {
   setEngineHostApi(createEngineHostMock({ hosts: [host({})] }));
   const user = userEvent.setup();
   render(<ModelPickerTrigger engines={[engine("claude", "Claude Code", { auth: "logged_out" })]} selected={{ engine: "claude", model: "opus" }} onPick={vi.fn()} />);
   await user.click(screen.getByRole("button", { name: "Opus 5.5" }));
   const picker = await screen.findByRole("dialog", { name: "Choose a model" });
-  for (const name of ["Claude (SDK)", "Claude (CLI)"]) {
-    const row = group(picker, name);
-    expect(within(row).getAllByText("Signed out").length).toBeGreaterThan(0);
-    expect(within(row).getByText("Sign in to Claude Code in a terminal, then try again.")).toBeVisible();
-    expect(within(row).queryByRole("button", { name: "Check again" })).toBeNull();
-  }
+  const row = group(picker, "Claude");
+  expect(within(row).getAllByText("Signed out").length).toBeGreaterThan(0);
+  expect(within(row).getByText("Sign in to Claude Code in a terminal, then try again.")).toBeVisible();
+  expect(within(row).queryByRole("button", { name: "Check again" })).toBeNull();
 });
 
-it("shows the service's sentence with Use Claude (CLI) and Try again for a host that can't start, and the CLI row stays pickable", async () => {
+it("shows Use Claude (CLI) and Try again when the SDK host can't start, and Use Claude (CLI) switches to cli and immediately reveals Claude models", async () => {
   const reason = "The engine host is unavailable after repeated failures: the engine host closed its output";
-  const mock = createEngineHostMock({ delayMs: 10, hosts: [host({ state: "cant_start", can_retry: true, detail: reason,
-    last_error: { message: "The engine host closed its output", causes: [] } })] });
-  setEngineHostApi(mock);
+  const hostMock = createEngineHostMock({
+    delayMs: 10,
+    hosts: [host({ state: "cant_start", can_retry: true, detail: reason,
+      last_error: { message: "The engine host closed its output", causes: [] } })],
+  });
+  setEngineHostApi(hostMock);
   const { user, picker } = await open();
-  const sdk = group(picker, "Claude (SDK)");
-  expect(within(sdk).getByText(reason)).toBeVisible();
-  expect(within(sdk).getAllByText("Can’t start")).toHaveLength(2);
-  expect(within(sdk).getByRole("button", { name: "Use Claude (CLI)" })).toBeVisible();
-  expect(within(sdk).getByRole("button", { name: "Try again" })).toBeVisible();
-  // The CLI path is unaffected and can be picked below.
-  expect(within(group(picker, "Claude (CLI)")).getAllByRole("option")).toHaveLength(2);
-  await user.click(within(sdk).getByRole("button", { name: "Use Claude (CLI)" }));
+  const claudeGroup = group(picker, "Claude");
+  expect(within(claudeGroup).getByText(reason)).toBeVisible();
+  expect(within(claudeGroup).getByText("Can’t start")).toBeVisible();
+  expect(within(claudeGroup).getByRole("button", { name: "Use Claude (CLI)" })).toBeVisible();
+  expect(within(claudeGroup).getByRole("button", { name: "Try again" })).toBeVisible();
+  expect(within(claudeGroup).queryAllByRole("option")).toHaveLength(0);
+
+  await user.dblClick(within(claudeGroup).getByRole("button", { name: "Try again" }));
+  await waitFor(() => expect(hostMock.writes).toEqual(["retry:claude"]));
+  await waitFor(() => expect(within(claudeGroup).getByRole("button", { name: "Use Claude (CLI)" })).toBeEnabled());
+
+  await user.click(within(claudeGroup).getByRole("button", { name: "Use Claude (CLI)" }));
   await waitFor(() => expect(putBodies()).toEqual([expect.objectContaining({ edits: { claude_engine_path: { op: "set", value: "cli" } } })]));
-  await user.dblClick(within(sdk).getByRole("button", { name: "Try again" }));
-  await waitFor(() => expect(mock.writes).toEqual(["retry:claude"]));
+  await waitFor(() => expect(within(group(picker, "Claude")).getAllByRole("option")).toHaveLength(2));
+  expect(within(group(picker, "Claude")).queryByRole("button", { name: "Use Claude (CLI)" })).toBeNull();
 });
 
 it("shows Use Claude (CLI) only while the host is restarting", async () => {

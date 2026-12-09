@@ -8,7 +8,6 @@ import { CodeBar } from "./CodeBar";
 import { ComposerContext } from "./ComposerContext";
 import { controlsMenuItems } from "./controlsMenu";
 import {
-  effortButton,
   MENU_LIFT,
   MENU_ROWS,
   NARROW_BAR,
@@ -24,7 +23,7 @@ import { handleComposerPaste } from "./composerPaste";
 import { useAttachments } from "./useAttachments";
 import { ComposerBar } from "./ComposerBar";
 import { ComposerField } from "./ComposerField";
-import { useCommand as useSharedCommand } from "../../../product/shell/shortcuts";
+import { useComposerCommands } from "./useComposerCommands";
 import { useQueueReload } from "./useQueueReload";
 import { ComposerHostLine, ClaudePathLine, useHostLine } from "../../enginehost";
 import { isClaudeEngine } from "../../../product/engines/claudePath";
@@ -72,13 +71,8 @@ import { openFenceAt } from "./composerCodeBlock";
 import { ComposerChipShelf, copyChips } from "./ComposerChips";
 import { MAX_PROMPT_CHARS, charactersOver, promptWithChips } from "../../../product/composer/composerContext";
 import { SnapshotCapturingChip } from "../../snapshot";
-import { useProfilePicker } from "../../profiles";
 import { useComposerSnapshot } from "./useComposerSnapshot";
 import { useComposerCrew } from "../crew/useComposerCrew";
-
-/** Commands go to the thread's own composer; a side chat's stays out of their way. */
-const useOwnCommand = (side: boolean, command: string, handler: () => boolean | void) =>
-  useSharedCommand(command, () => (side ? false : handler()));
 
 export function Composer({
   thread,
@@ -370,26 +364,6 @@ export function Composer({
     setDraft,
   });
 
-  useOwnCommand(side, "composer.focus", () => {
-    field.current?.focus();
-  });
-  useOwnCommand(side, "composer.stash", () => {
-    stash();
-  });
-  useOwnCommand(side, "composer.sendAndNewThread", () => {
-    if (!canSend) return false;
-    void send().then((sent) => {
-      if (sent) navigate({ name: "new", projectId: thread.scratch ? null : thread.project_id });
-    });
-  });
-  useOwnCommand(side, "thread.steerQueuedMessage", () => {
-    const oldest = queue.data?.[0];
-    if (!oldest || !busy) return false;
-    void steerWithMark(thread.id, oldest.prompt)
-      .then(() => api.removeQueued(oldest.id))
-      .then(reloadQueue, (failure: unknown) => setError(`Couldn't steer. ${toFailure(failure).message}`));
-  });
-
   const approvals = useWorkspace((state) => state.approvals.data);
   const pendingHere = useMemo(
     () => (approvals ?? []).filter((approval) => approval.thread_id === thread.id),
@@ -404,38 +378,8 @@ export function Composer({
   const installed = useMemo(() => (allEngines ?? []).filter((entry) => entry.installed), [allEngines]);
   const models = useEngineModels(thread.engine);
   const model = resolveModel(models, thread.model);
-  useOwnCommand(side, "thread.editQueuedMessage", () => {
-    const last = queue.data?.at(-1);
-    if (!last) return false;
-    void api.removeQueued(last.id).then(() => {
-      setDraft(thread.id, last.prompt);
-      reloadQueue();
-    });
-  });
-
-  useOwnCommand(side, "composer.effort", () => {
-    const trigger = effortButton();
-    if (!trigger) return false;
-    traits.openAt(trigger, false);
-  });
-
-  useOwnCommand(side, "composer.mode", () => {
-    const trigger = effortButton();
-    if (!trigger || unmanaged) return false;
-    traits.openAt(trigger, true);
-  });
   const effortLevel = effortValue(model, thread.effort ?? null);
   const effortShown = effortOption(model) !== null;
-  const stepEffort = (step: 1 | -1) => {
-    const values = effortOption(model)?.values ?? [];
-    if (values.length === 0 || busy) return false;
-    const at = values.findIndex((value) => value.id === effortValue(model, thread.effort ?? null)?.id);
-    const next = values[(Math.max(at, 0) + step + values.length) % values.length];
-    if (next) void setEffort(next.id);
-    return true;
-  };
-  useOwnCommand(side, "composer.increaseEffort", () => stepEffort(1));
-  useOwnCommand(side, "composer.decreaseEffort", () => stepEffort(-1));
   const traits = useTraitsMenu({
     model,
     effort: thread.effort ?? null,
@@ -451,7 +395,23 @@ export function Composer({
     },
     onAccess: (mode) => void setAccess(mode),
   });
-  const profiles = useProfilePicker({ thread, enabled: !unmanaged, onError: setError });
+  useComposerCommands({
+    side,
+    thread,
+    model,
+    busy,
+    unmanaged,
+    canSend,
+    field,
+    queued: queue.data,
+    traits,
+    stash,
+    send,
+    reloadQueue,
+    setDraft,
+    setEffort,
+    setError,
+  });
 
   return (
     <form
@@ -571,13 +531,11 @@ export function Composer({
           canSend={canSend}
           serviceDown={serviceDown}
           traits={traits}
-          profiles={profiles}
           upload={upload}
           setStashOpen={setStashOpen}
           openOverflow={openOverflow}
           pickModel={pickModel}
           stop={stop}
-          setError={setError}
           snapshotButton={snapshot.button}
           modeToggle={crew.modeToggle}
         />
@@ -594,14 +552,13 @@ export function Composer({
         traits={traits}
       />
       {traits.menu}
-      {profiles.confirmDialog}
       <Presence>{overflow ? (
         <Menu
           x={overflow.x}
           y={overflow.y}
           label="Composer controls"
           onClose={() => setOverflow(null)}
-          items={controlsMenuItems({ thread, model, engineName, effortShown, effortLevel, busy, unmanaged, access, accessView, traits, profiles })}
+          items={controlsMenuItems({ thread, model, engineName, effortShown, effortLevel, busy, unmanaged, access, accessView, traits })}
         />
       ) : null}</Presence>
       </div>

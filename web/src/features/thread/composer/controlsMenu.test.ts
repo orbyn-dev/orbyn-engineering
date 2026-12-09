@@ -1,7 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { profileFixtures } from "../../../../mock/profiles";
 import type { Thread } from "../../../api/types";
-import { profileMenuItems } from "../../profiles";
 import { controlsMenuItems } from "./controlsMenu";
 
 const thread = {
@@ -34,89 +32,41 @@ const baseInput = () => ({
 });
 
 describe("controlsMenuItems", () => {
-  it("omits Profile when profiles are unavailable, not ready, or thread is unmanaged", () => {
-    expect(controlsMenuItems(baseInput()).map((item) => item.label)).not.toContain("Profile");
-    expect(
-      controlsMenuItems({
-        ...baseInput(),
-        profiles: { ready: false, busy: false, items: () => [] },
-      }).map((item) => item.label),
-    ).not.toContain("Profile");
-    expect(
-      controlsMenuItems({
-        ...baseInput(),
-        unmanaged: true,
-        profiles: { ready: true, busy: false, items: () => [{ label: "No profile" }] },
-      }).map((item) => item.label),
-    ).not.toContain("Profile");
-  });
-
-  it("includes a Profile submenu with No profile, current selection mark, disabled non-startable reason, and apply callback", () => {
-    const onClear = vi.fn();
-    const onSelect = vi.fn();
-    const fixtures = profileFixtures();
+  it("omits any Profile submenu while preserving Model, Effort, Access, and Traits", () => {
+    const openAt = vi.fn();
     const items = controlsMenuItems({
       ...baseInput(),
-      profiles: {
-        ready: true,
-        busy: false,
-        items: (options) =>
-          profileMenuItems({
-            profiles: fixtures,
-            activeId: "builtin:careful",
-            activeName: "Careful",
-            engineName: (id) => (id === null ? "Keep the thread’s engine" : id === "codex" ? "Codex" : "Claude"),
-            includeNoProfile: options?.includeNoProfile,
-            onClear,
-            onSelect,
-          }),
-      },
+      effortShown: true,
+      effortLevel: { label: "High" },
+      traits: { openAt },
     });
 
-    const profileEntry = items.find((item) => item.label === "Profile");
-    expect(profileEntry).toBeDefined();
-    expect(profileEntry?.disabled).toBe(false);
-    const children = profileEntry?.children ?? [];
-    expect(children[0]?.label).toBe("No profile");
-    expect(children[0]?.selected).toBe(false);
-    expect(children[0]?.leadCheck).toBe(true);
+    expect(items.map((item) => item.label)).toEqual([
+      "claude-opus · High",
+      "Effort",
+      "Permissions: Supervised",
+    ]);
+    expect(items.map((item) => item.label)).not.toContain("Profile");
 
-    const careful = children.find((item) => item.label === "Careful");
-    expect(careful?.selected).toBe(true);
-    expect(careful?.leadCheck).toBe(true);
-    expect(careful?.separatorBefore).toBe(true);
-
-    const unavailable = children.find((item) => item.label === "Codex builder");
-    expect(unavailable?.disabled).toBe(true);
-    expect(unavailable?.title).toContain("Codex is not installed.");
-
-    const fast = children.find((item) => item.label === "Fast");
-    fast?.onSelect?.();
-    expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ id: "builtin:fast" }));
-
-    children[0]?.onSelect?.();
-    expect(onClear).toHaveBeenCalledTimes(1);
+    const effortBtn = document.createElement("button");
+    effortBtn.setAttribute("data-effort-trigger", "");
+    document.body.appendChild(effortBtn);
+    try {
+      items[1]?.onSelect?.();
+      expect(openAt).toHaveBeenCalledWith(effortBtn, false);
+      items[2]?.onSelect?.();
+      expect(openAt).toHaveBeenCalledWith(effortBtn, true);
+    } finally {
+      effortBtn.remove();
+    }
   });
 
-  it("marks No profile selected when no profile is applied and disables Profile while busy", () => {
-    const fixtures = profileFixtures();
+  it("omits Effort when effortShown is false and omits Permissions when unmanaged", () => {
     const items = controlsMenuItems({
       ...baseInput(),
-      busy: true,
-      profiles: {
-        ready: true,
-        busy: false,
-        items: (options) =>
-          profileMenuItems({
-            profiles: fixtures,
-            engineName: (id) => id ?? "Keep the thread’s engine",
-            includeNoProfile: options?.includeNoProfile,
-            onSelect: vi.fn(),
-          }),
-      },
+      unmanaged: true,
     });
-    const profileEntry = items.find((item) => item.label === "Profile");
-    expect(profileEntry?.disabled).toBe(true);
-    expect(profileEntry?.children?.[0]).toMatchObject({ label: "No profile", selected: true, leadCheck: true });
+    expect(items.map((item) => item.label)).toEqual(["claude-opus"]);
+    expect(items.map((item) => item.label)).not.toContain("Profile");
   });
 });

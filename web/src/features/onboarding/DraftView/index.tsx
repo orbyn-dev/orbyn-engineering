@@ -17,7 +17,6 @@ import { NoProjects } from "../NoProjects";
 import { IconButton } from "../../../ui/controls";
 import { Menu } from "../../../ui/Menu";
 import { Presence } from "../../../ui/Presence";
-import type { Profile, ProfileGrant } from "../../profiles";
 import { Loading, NarrowBack } from "../../../product/ui/states";
 import { ACCESS, shownAccess } from "../../../product/composer/access";
 import { UnmanagedLabel } from "../../../product/engines/UnmanagedLabel";
@@ -27,7 +26,6 @@ import { DraftProjectPicker } from "../DraftProjectPicker";
 import { DRAFT_KEY, SCRATCH, useDraftStore } from "../../../product/state/draftStore";
 import { DraftHero } from "./DraftHero";
 import { DraftModelControls } from "./DraftModelControls";
-import { applyDraftProfileToThread, useDraftProfile } from "./DraftProfileControls";
 import { SnapshotCapturingChip, SnapshotDraftChip, isSnapShotSource, sourceBodyToSend, useSnapshot, useSnapshotDraftFlow, withoutAccessibleText, type SnapShotSource } from "../../snapshot";
 import { RepoStart } from "./RepoStart";
 import { NamingBranch, useNamingWait } from "./NamingBranch";
@@ -52,7 +50,6 @@ export function DraftView({ projectId }: { projectId: string | null }) {
   const setPrefs = useUi((state) => state.setPrefs);
   const [chosenAccess, setAccess] = useState<PermissionMode>("full_access");
   const accessEditedRef = useRef(false);
-  const activeProfileRef = useRef(false);
   const [optionDraft, setOptionDraft] = useState<{ owner: string; values: Record<string, string> } | null>(null);
   const prompt = useUi((state) => state.drafts[DRAFT_KEY] ?? "");
   const setDraft = useUi((state) => state.setDraft);
@@ -124,14 +121,12 @@ export function DraftView({ projectId }: { projectId: string | null }) {
   const [error, setError] = useState<string | null>(null);
   const naming = useNamingWait(project?.id ?? null, busy && worktree !== null && worktree !== reused);
   const unmanaged = isUnmanaged(engine);
-  const draftProfile = useDraftProfile({ scope: project?.id ?? null, unmanaged, modelDefaults, chosenAccess, setAccess });
   const draftCrew = useDraftCrewControls(project?.id ?? null, busy);
-  activeProfileRef.current = draftProfile.hasActiveProfile;
   useEffect(() => {
     const abort = new AbortController();
     queryPreferences({ scope: {}, keys: ["default_permission_mode"] }, abort.signal).then(
       (result) => {
-        if (abort.signal.aborted || accessEditedRef.current || activeProfileRef.current) return;
+        if (abort.signal.aborted || accessEditedRef.current) return;
         const row = result.rows?.find((entry) => entry.key === "default_permission_mode");
         if (typeof row?.value === "string" && row.value in ACCESS) setAccess(row.value as PermissionMode);
       },
@@ -179,7 +174,7 @@ export function DraftView({ projectId }: { projectId: string | null }) {
   };
 
   /** Creates and starts one thread, leaving the draft and the route alone. */
-  const launch = async (choice: ModelChoice, purpose: string | null, text: string, applyProfile: Profile | null, ackGrants: ProfileGrant[]) => {
+  const launch = async (choice: ModelChoice, purpose: string | null, text: string) => {
     const newWorktree = purpose !== null && purpose !== reused;
     const thread = await api.createThread({
       ...(project ? { project_id: project.id } : {}),
@@ -192,9 +187,6 @@ export function DraftView({ projectId }: { projectId: string | null }) {
       skill_profile: null,
     });
     putThread(thread);
-    const appliedAnswer = applyProfile
-      ? await applyDraftProfileToThread(thread, applyProfile, ackGrants, putThread)
-      : null;
     const attached = await Promise.all(files.map((file) => api.uploadAttachment(thread.id, file)));
     const shots = await Promise.all(snapShots.map(async (shot) => {
       try {
@@ -213,7 +205,7 @@ export function DraftView({ projectId }: { projectId: string | null }) {
       {
         ...(pickedEffort ? { effort: pickedEffort } : {}),
         ...(Object.keys(extras).length > 0 ? { options: extras } : {}),
-        ...(unmanaged || appliedAnswer || access === (thread.lifecycle?.permission_mode ?? "full_access") ? {} : { permission_mode: access }),
+        ...(unmanaged || access === (thread.lifecycle?.permission_mode ?? "full_access") ? {} : { permission_mode: access }),
       },
     );
     addPrompt(thread.id, { runId: run.id, text });
@@ -224,23 +216,19 @@ export function DraftView({ projectId }: { projectId: string | null }) {
   const pickModel = (next: ModelChoice) => {
     const picked = { ...next, effort: engine && next.engine === engine.id && next.model === pickedModel ? pickedEffort : null };
     setExtras({});
-    draftProfile.markModelEdited();
     setChoice(picked);
     setPrefs({ lastModel: picked });
   };
 
   const pickAccess = (mode: PermissionMode) => {
     accessEditedRef.current = true;
-    draftProfile.markAccessEdited();
     setAccess(mode);
   };
 
   /** Starts a thread in the foreground or background; background sends keep the draft open and use unique worktrees. */
-  const submitDraft = async (background: boolean, ackGrants: ProfileGrant[] = []) => {
+  const submitDraft = async (background: boolean) => {
     const text = prompt.trim();
     if (!text || busy || checkoutLoading || checkoutError || modelDefaults.loading || modelDefaults.error || !engine || untrusted()) return;
-    const check = draftProfile.prepareForSend(ackGrants, background);
-    if (!check.proceed) return;
     setBusy(true);
     setError(null);
     try {
@@ -251,7 +239,7 @@ export function DraftView({ projectId }: { projectId: string | null }) {
           : background
             ? uniquePurpose(worktree)
             : slugify(worktree) || uniquePurpose(text);
-      const thread = await launch({ engine: engine.id, model: pickedModel }, purpose, text, check.profile, ackGrants);
+      const thread = await launch({ engine: engine.id, model: pickedModel }, purpose, text);
       setPrompt("");
       setFiles([]);
       setSnapShots([]);
@@ -399,7 +387,6 @@ export function DraftView({ projectId }: { projectId: string | null }) {
                       {snapshot.button}
                       {draftCrew.modeToggle}
                     </span>
-                    {draftProfile.chip}
                     {engine ? (
                       <DraftModelControls
                         engines={installed}
@@ -412,7 +399,6 @@ export function DraftView({ projectId }: { projectId: string | null }) {
                         onModel={pickModel}
                         onEffort={(value) => {
                           const picked = { engine: engine.id, model: pickedModel, effort: value };
-                          draftProfile.markModelEdited();
                           setChoice(picked);
                           setPrefs({ lastModel: picked });
                         }}
@@ -423,7 +409,6 @@ export function DraftView({ projectId }: { projectId: string | null }) {
                       <ModelPickerTrigger engines={installed} selected={{ engine: installed[0]!.id, model: null }}
                         onPick={(next) => {
                           const picked = { ...next, effort: null };
-                          draftProfile.markModelEdited();
                           setChoice(picked); setPrefs({ lastModel: picked });
                         }} />
                     ) : (
@@ -563,7 +548,6 @@ export function DraftView({ projectId }: { projectId: string | null }) {
           ]}
         />
       ) : null}</Presence>
-      {draftProfile.renderOverlays((grants, background) => submitDraft(background, grants))}
       {picker ? (
         <DraftProjectPicker
           projects={projects ?? []}

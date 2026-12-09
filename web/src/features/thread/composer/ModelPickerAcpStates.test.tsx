@@ -138,7 +138,7 @@ it("leaves a signed-out or failed engine that is not ACP alone, and an installed
   expect(picker.getByRole("option", { name: /kimi model/ })).toBeVisible();
 });
 
-/** The engine picker of the engine frames: Claude as two paths, then Codex, OpenCode, a signed-out Grok, Cursor and fx. */
+/** The engine picker of the engine frames: Claude as one group, then Codex, OpenCode, a signed-out Grok, Cursor and fx. */
 async function drawEnginePicker() {
   // The picker loads each engine's models when it opens; answer with the fixture so a late load cannot replace the labels.
   vi.spyOn(api, "models").mockImplementation(async (id: string) => models(id));
@@ -152,20 +152,15 @@ async function drawEnginePicker() {
   const picker = await open([claude, codex, opencode, grok, cursor, fx]);
   const group = (name: string) => picker.getByRole("group", { name });
 
-  // One chip per engine, Claude's as its two paths, and the picker is the wide one while Claude is listed.
-  for (const name of ["All", "Claude (SDK)", "Claude (CLI)", "Codex", "OpenCode", "Grok", "Cursor", "fx (Unmanaged)"]) {
+  // One chip per engine, and the picker stays at its standard width even when Claude is listed.
+  for (const name of ["All", "Claude", "Codex", "OpenCode", "Grok", "Cursor", "fx (Unmanaged)"]) {
     expect(picker.getByRole("button", { name })).toBeVisible();
   }
-  expect(screen.getByRole("dialog", { name: "Choose a model" })).toHaveClass("has-claude-paths");
-  // Claude: a state word and a helper line under each path, and the models carry no Ready line of their own.
-  const sdk = group("Claude (SDK)");
-  expect(within(sdk).getByText("Ready")).toBeVisible();
-  expect(within(sdk).getByText("Runs through Orbyn’s engine host with the Claude Agent SDK, using your own Claude Code. Default.")).toBeVisible();
-  expect(within(sdk).getByRole("option", { name: /claude model/ })).toBeVisible();
-  const cli = group("Claude (CLI)");
-  expect(within(cli).getByText("Ready")).toBeVisible();
-  expect(within(cli).getByText("Runs your Claude Code directly, without the engine host.")).toBeVisible();
-  expect(within(cli).getByRole("option", { name: /claude model/ })).toBeVisible();
+  expect(screen.getByRole("dialog", { name: "Choose a model" })).not.toHaveClass("has-claude-paths");
+  // Claude lists its models cleanly under one heading with no Ready chip or helper note.
+  const claudeGroup = group("Claude");
+  expect(within(claudeGroup).queryByText("Ready")).toBeNull();
+  expect(within(claudeGroup).getByRole("option", { name: /claude model/ })).toBeVisible();
   // The other engines list their models; a signed-out engine shows one state row in place of its models.
   expect(within(group("Codex")).getByRole("option", { name: /codex model/ })).toBeVisible();
   expect(await within(group("OpenCode")).findByRole("option", { name: /opencode model/ })).toBeVisible();
@@ -179,7 +174,7 @@ async function drawEnginePicker() {
   expect(within(group("fx")).getByText("Unmanaged")).toBeVisible();
 }
 
-it("provider-picker: lists every engine with its state, Claude as the SDK and CLI paths, a signed-out engine as one state row", async () => {
+it("provider-picker: lists every engine with its state, Claude as one group, a signed-out engine as one state row", async () => {
   await drawEnginePicker();
 });
 
