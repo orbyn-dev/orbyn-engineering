@@ -98,6 +98,16 @@ describe("CrewProjectSetup", () => {
 
   it("allows editing roles, adding a role, keyboard work-mode nav, stepper, checks, and saving", async () => {
     const user = userEvent.setup();
+    const claudeEffortOption = {
+      id: "effort",
+      label: "Effort",
+      values: [
+        { id: "low", label: "Low", default: false },
+        { id: "medium", label: "Medium", default: true },
+        { id: "high", label: "High", default: false },
+        { id: "max", label: "Max", default: false },
+      ],
+    };
     mock.setEngineModels("claude", {
       engine: "claude",
       source: "engine",
@@ -105,8 +115,18 @@ describe("CrewProjectSetup", () => {
       error: null,
       checked_at: "2026-12-08T00:00:00Z",
       models: [
-        { id: "sonnet", label: "Sonnet", description: null, is_default: true, custom: false, options: [] },
-        { id: "opus", label: "Opus", description: null, is_default: false, custom: false, options: [] },
+        { id: "sonnet", label: "Sonnet", description: null, is_default: true, custom: false, options: [claudeEffortOption] },
+        { id: "opus", label: "Opus", description: null, is_default: false, custom: false, options: [claudeEffortOption] },
+      ],
+    });
+    mock.setEngineModels("opencode", {
+      engine: "opencode",
+      source: "engine",
+      fallback: false,
+      error: null,
+      checked_at: "2026-12-08T00:00:00Z",
+      models: [
+        { id: "opencode/big-pickle", label: "Big Pickle", description: null, is_default: true, custom: false, options: [] },
       ],
     });
     await Promise.all(
@@ -114,10 +134,14 @@ describe("CrewProjectSetup", () => {
     );
     render(<CrewProjectSetup projectId="p-app" />);
 
+    const researcherEffort = screen.getByLabelText("Researcher effort");
+    expect(within(researcherEffort).getAllByRole("option").map((o) => o.textContent)).toEqual(["Default"]);
+    expect(researcherEffort).toHaveValue("Default");
+
     await user.selectOptions(screen.getByLabelText("Builder provider"), "Claude SDK");
     expect(screen.getByLabelText("Builder model")).toHaveValue("sonnet");
     await user.selectOptions(screen.getByLabelText("Builder model"), "opus");
-    await user.selectOptions(screen.getByLabelText("Researcher effort"), "High");
+    await user.selectOptions(screen.getByLabelText("Builder effort"), "Max");
 
     await user.click(screen.getByRole("button", { name: "+ Add role" }));
     expect(within(screen.getByRole("table")).getAllByRole("row")).toHaveLength(6);
@@ -153,8 +177,9 @@ describe("CrewProjectSetup", () => {
     expect(saved.roles.find((r) => r.id === "build")).toMatchObject({
       provider: "Claude SDK",
       model: "opus",
+      effort: "Max",
     });
-    expect(saved.roles.find((r) => r.id === "research")?.effort).toBe("High");
+    expect(saved.roles.find((r) => r.id === "research")?.effort).toBe("Default");
     expect(window.localStorage.getItem(CREW_PROFILES_STORAGE_KEY)).toContain('"npm run lint"');
   });
 
@@ -226,5 +251,95 @@ describe("CrewProjectSetup", () => {
     await user.click(screen.getByRole("button", { name: "Re-scan" }));
     expect(screen.getByLabelText("Chief of Staff model")).toHaveValue("claude-sonnet-4-6");
     expect(screen.getByLabelText("Builder model")).toHaveValue("default");
+  });
+
+  it("resets effort on incompatible provider switch, preserves persisted unsupported effort, and maps Codex xhigh to Extra high", async () => {
+    const user = userEvent.setup();
+    const codexCatalog: EngineModels = {
+      engine: "codex",
+      source: "engine",
+      fallback: false,
+      error: null,
+      checked_at: "2026-12-08T00:00:00Z",
+      models: [
+        {
+          id: "gpt-5.3-codex",
+          label: "GPT-5.3 Codex",
+          description: null,
+          is_default: true,
+          custom: false,
+          options: [
+            {
+              id: "effort",
+              label: "Effort",
+              values: [
+                { id: "low", label: "Low", default: false },
+                { id: "medium", label: "Medium", default: true },
+                { id: "high", label: "High", default: false },
+                { id: "xhigh", label: "Extra high", default: false },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+    const opencodeCatalog: EngineModels = {
+      engine: "opencode",
+      source: "engine",
+      fallback: false,
+      error: null,
+      checked_at: "2026-12-08T00:00:00Z",
+      models: [
+        { id: "opencode/big-pickle", label: "Big Pickle", description: null, is_default: true, custom: false, options: [] },
+      ],
+    };
+    mock.setEngineModels("codex", codexCatalog);
+    mock.setEngineModels("opencode", opencodeCatalog);
+    useModelStore.setState({
+      byEngine: { codex: codexCatalog, opencode: opencodeCatalog },
+      loading: {},
+      errors: {},
+    });
+    useCrewProfiles.setState({
+      projects: {
+        "p-app": {
+          projectId: "p-app",
+          status: "ready",
+          useGlobalDefaults: false,
+          workMode: "isolated",
+          maxParallelBots: 3,
+          checks: ["npm test"],
+          roles: DEFAULT_CREW_ROLES.map((role) =>
+            role.id === "research" ? { ...role, effort: "High" } : { ...role },
+          ),
+        },
+      },
+    });
+
+    render(<CrewProjectSetup projectId="p-app" />);
+
+    const researcherEffort = screen.getByLabelText("Researcher effort");
+    expect(researcherEffort).toHaveValue("High");
+    expect(
+      within(researcherEffort).getAllByRole("option").map((o) => o.textContent),
+    ).toEqual(["High (unsupported)", "Default"]);
+
+    const builderEffort = screen.getByLabelText("Builder effort");
+    expect(within(builderEffort).getAllByRole("option").map((o) => o.textContent)).toEqual([
+      "Default",
+      "Low",
+      "Medium",
+      "High",
+      "Extra high",
+    ]);
+    await user.selectOptions(builderEffort, "Extra high");
+    expect(builderEffort).toHaveValue("Extra high");
+
+    // Switching Builder from Codex (Extra high) to OpenCode (options: []) resets to Default
+    await user.selectOptions(screen.getByLabelText("Builder provider"), "OpenCode");
+    expect(screen.getByLabelText("Builder effort")).toHaveValue("Default");
+    expect(
+      within(screen.getByLabelText("Builder effort")).getAllByRole("option").map((o) => o.textContent),
+    ).toEqual(["Default"]);
   });
 });

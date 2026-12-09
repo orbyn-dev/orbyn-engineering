@@ -272,4 +272,135 @@ describe("Settings › Crew (CrewSettingsPage)", () => {
       "claude-opus-4-6",
     );
   });
+
+  it("renders aligned template headers and model-aware effort options across Claude, Codex, and OpenCode", async () => {
+    const user = userEvent.setup();
+    const claudeCatalog: EngineModels = {
+      engine: "claude",
+      source: "engine",
+      fallback: false,
+      error: null,
+      checked_at: "2026-12-08T00:00:00Z",
+      models: [
+        {
+          id: "claude-opus-4-6",
+          label: "Claude Opus 4.6",
+          description: null,
+          is_default: true,
+          custom: false,
+          options: [
+            {
+              id: "effort",
+              label: "Effort",
+              values: [
+                { id: "low", label: "Low", default: false },
+                { id: "medium", label: "Medium", default: true },
+                { id: "high", label: "High", default: false },
+                { id: "max", label: "Max", default: false },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+    const codexCatalog: EngineModels = {
+      engine: "codex",
+      source: "engine",
+      fallback: false,
+      error: null,
+      checked_at: "2026-12-08T00:00:00Z",
+      models: [
+        {
+          id: "gpt-5.3-codex",
+          label: "GPT-5.3 Codex",
+          description: null,
+          is_default: true,
+          custom: false,
+          options: [
+            {
+              id: "effort",
+              label: "Effort",
+              values: [
+                { id: "low", label: "Low", default: false },
+                { id: "medium", label: "Medium", default: false },
+                { id: "high", label: "High", default: true },
+                { id: "xhigh", label: "Extra high", default: false },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+    const opencodeCatalog: EngineModels = {
+      engine: "opencode",
+      source: "engine",
+      fallback: false,
+      error: null,
+      checked_at: "2026-12-08T00:00:00Z",
+      models: [
+        { id: "opencode/big-pickle", label: "Big Pickle", description: null, is_default: true, custom: false, options: [] },
+      ],
+    };
+    mock.setEngineModels("claude", claudeCatalog);
+    mock.setEngineModels("codex", codexCatalog);
+    mock.setEngineModels("opencode", opencodeCatalog);
+    useModelStore.setState({
+      byEngine: { claude: claudeCatalog, codex: codexCatalog, opencode: opencodeCatalog },
+      loading: {},
+      errors: {},
+    });
+    useCrewProfiles.getState().updateGlobalRole("research", { effort: "High" });
+
+    render(<CrewSettingsPage />);
+
+    const table = screen.getByRole("table", { name: "Default team template" });
+    const headers = within(table).getAllByRole("columnheader");
+    expect(headers.map((h) => h.textContent)).toEqual([
+      "Role",
+      "Provider",
+      "Model",
+      "Effort",
+      "Isolated",
+      "Enabled",
+    ]);
+    expect(headers[4]).toHaveAttribute("data-align", "center");
+    expect(headers[5]).toHaveAttribute("data-align", "end");
+
+    const chiefEffort = screen.getByRole("combobox", { name: "Effort for Chief of Staff" });
+    expect(within(chiefEffort).getAllByRole("option").map((o) => o.textContent)).toEqual([
+      "Default",
+      "Low",
+      "Medium",
+      "High",
+      "Max",
+    ]);
+    await user.selectOptions(chiefEffort, "Max");
+    expect(useCrewProfiles.getState().global.roles.find((r) => r.id === "chief")?.effort).toBe("Max");
+
+    const builderEffort = screen.getByRole("combobox", { name: "Effort for Builder" });
+    expect(within(builderEffort).getAllByRole("option").map((o) => o.textContent)).toEqual([
+      "Default",
+      "Low",
+      "Medium",
+      "High",
+      "Extra high",
+    ]);
+    await user.selectOptions(builderEffort, "Extra high");
+    expect(useCrewProfiles.getState().global.roles.find((r) => r.id === "build")?.effort).toBe("Extra high");
+
+    // Persisted unsupported effort on OpenCode is preserved with "(unsupported)" label until edited
+    const researcherEffort = screen.getByRole("combobox", { name: "Effort for Researcher" });
+    expect(researcherEffort).toHaveValue("High");
+    expect(within(researcherEffort).getAllByRole("option").map((o) => o.textContent)).toEqual([
+      "High (unsupported)",
+      "Default",
+    ]);
+
+    // Switching Reviewer from Claude High to OpenCode resets effort to Default
+    await user.selectOptions(screen.getByRole("combobox", { name: "Provider for Reviewer" }), "OpenCode");
+    expect(useCrewProfiles.getState().global.roles.find((r) => r.id === "review")?.effort).toBe("Default");
+    const reviewerEffort = screen.getByRole("combobox", { name: "Effort for Reviewer" });
+    expect(within(reviewerEffort).getAllByRole("option").map((o) => o.textContent)).toEqual(["Default"]);
+    expect(reviewerEffort).toHaveAttribute("title", "Uses the model's default reasoning effort");
+  });
 });

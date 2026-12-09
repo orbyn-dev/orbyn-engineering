@@ -218,16 +218,21 @@
 .crew-template-table {
   display: flex;
   flex-direction: column;
+  width: 100%;
+  min-width: 0;
+  overflow-x: auto;
   border-top: 1px solid var(--color-border);
 }
 
 .crew-template-row {
   display: grid;
-  grid-template-columns: minmax(170px, 1.3fr) minmax(120px, 1fr) minmax(140px, 1.15fr) 96px 124px 64px;
+  grid-template-columns: minmax(112px, 1.2fr) minmax(88px, 0.9fr) minmax(112px, 1.2fr) minmax(88px, 0.8fr) 68px 48px;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
+  width: 100%;
+  min-width: 556px;
   min-height: 44px;
-  padding: 6px 4px;
+  padding: 6px 2px;
   border-bottom: 1px solid var(--color-border);
 }
 
@@ -236,6 +241,19 @@
   color: var(--color-muted);
   font-size: var(--text-label);
   font-weight: 500;
+}
+
+.crew-template-head [role="columnheader"] {
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.crew-template-head [data-align="center"] {
+  text-align: center;
+}
+
+.crew-template-head [data-align="end"] {
+  text-align: right;
 }
 
 .crew-template-cell {
@@ -255,9 +273,13 @@
 .crew-role-cell {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   min-width: 0;
   width: 100%;
+}
+
+.crew-role-cell .bf-root {
+  flex: none;
 }
 
 .crew-role-dot {
@@ -290,13 +312,15 @@
   width: 100%;
   height: 28px;
   min-height: 28px;
-  padding: 0 8px;
+  padding: 0 4px;
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--color-text);
   font-size: var(--text-small);
   font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .crew-settings .crew-role-cell .crew-role-name-input:hover,
@@ -305,9 +329,15 @@
   background: var(--color-sunken);
 }
 
-.crew-table-select {
+.crew-settings .crew-table-select {
   width: 100%;
   min-width: 0;
+  max-width: 100%;
+  padding: 0 22px 0 7px;
+  background-position: right 6px center;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
 }
 
 .crew-role-readonly {
@@ -331,6 +361,7 @@
     flex-direction: column;
     align-items: stretch;
     gap: 8px;
+    min-width: 0;
     padding: 12px;
     border: 1px solid var(--color-border);
     border-radius: var(--radius-lg);
@@ -358,7 +389,7 @@
     flex: 1;
   }
 
-  .crew-table-select {
+  .crew-settings .crew-table-select {
     max-width: 220px;
   }
 }

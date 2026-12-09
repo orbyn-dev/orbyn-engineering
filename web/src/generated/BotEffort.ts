@@ -3,4 +3,4 @@
 /**
  * Reasoning effort level assigned to a Crew bot.
  */
-export type BotEffort = "low" | "medium" | "high" | "max";
+export type BotEffort = "default" | "low" | "medium" | "high" | "xhigh" | "max";

@@ -14,13 +14,16 @@ import { toWireProvider } from "../home/crewProfileCodec";
 import {
   CREW_PROVIDERS,
   DEFAULT_CREW_MODEL,
+  defaultEffortForModel,
   defaultModelForProvider,
+  effortOptionsForModel,
   isAuthoritativeEngineModels,
   isDefaultCrewModel,
   modelOptionsForProvider,
   normalizeProviderName,
   useCrewProfiles,
   type BotAnimMode,
+  type CrewEffort,
   type CrewRoleConfig,
   type CrewThreadMode,
   type WorktreeCleanup,
@@ -28,7 +31,6 @@ import {
 import "./crewSettings.css";
 
 const TURN_LIMIT_OPTIONS = [12, 24, 40, 60] as const;
-const EFFORT_OPTIONS: readonly CrewRoleConfig["effort"][] = ["Low", "Medium", "High"];
 
 function SettingLine({ id, title, description, children }: { id?: string; title: string; description: string; children: ReactNode }) {
   return (
@@ -165,14 +167,20 @@ export function CrewSettingsPage() {
     }
     const index = activeRoles.length + 1;
     const provider = providerChoices[0] ?? "Claude SDK";
+    const model = defaultModelForProvider(liveModelsFor(provider));
     const newRole: CrewRoleConfig = {
       id: `role-${Date.now()}-${index}`,
       role: "build",
       name: `Specialist ${index}`,
       responsibility: "Handles focused project tasks",
       provider,
-      model: defaultModelForProvider(liveModelsFor(provider)),
-      effort: "Medium",
+      model,
+      effort: defaultEffortForModel(
+        provider,
+        model,
+        "Default",
+        byEngine[toWireProvider(provider)],
+      ),
       isolatedWorktree: true,
       enabled: true,
     };
@@ -284,19 +292,26 @@ export function CrewSettingsPage() {
             <span role="columnheader">Provider</span>
             <span role="columnheader">Model</span>
             <span role="columnheader">Effort</span>
-            <span role="columnheader">Isolated worktree</span>
-            <span role="columnheader">Enabled</span>
+            <span role="columnheader" data-align="center">Isolated</span>
+            <span role="columnheader" data-align="end">Enabled</span>
           </div>
 
           {activeRoles.map((roleEntry) => {
             const roleLabel = roleEntry.name || roleEntry.role;
             const providerOptions = providerChoices.includes(roleEntry.provider) ? providerChoices : [roleEntry.provider, ...providerChoices];
+            const engineEntry = byEngine[toWireProvider(roleEntry.provider)];
             const modelOptions = modelOptionsForProvider(
               roleEntry.provider,
               roleEntry.model,
               liveModelsFor(roleEntry.provider),
             );
             const selectedModel = isDefaultCrewModel(roleEntry.model) ? DEFAULT_CREW_MODEL : roleEntry.model.trim();
+            const effortOptions = effortOptionsForModel(
+              roleEntry.provider,
+              selectedModel,
+              roleEntry.effort,
+              engineEntry,
+            );
             const isBuilder = roleEntry.role === "build";
 
             return (
@@ -317,7 +332,13 @@ export function CrewSettingsPage() {
                     onChange={(event) => {
                       const nextProvider = event.target.value;
                       const nextModel = defaultModelForProvider(liveModelsFor(nextProvider));
-                      handleUpdateRole(roleEntry.id, { provider: nextProvider, model: nextModel });
+                      const nextEffort = defaultEffortForModel(
+                        nextProvider,
+                        nextModel,
+                        roleEntry.effort,
+                        byEngine[toWireProvider(nextProvider)],
+                      );
+                      handleUpdateRole(roleEntry.id, { provider: nextProvider, model: nextModel, effort: nextEffort });
                     }}
                   >
                     {providerOptions.map((provider) => <option key={provider} value={provider}>{provider}</option>)}
@@ -325,14 +346,38 @@ export function CrewSettingsPage() {
                 </div>
 
                 <div className="crew-template-cell" role="cell" data-label="Model">
-                  <select className="crew-table-select" aria-label={`Model for ${roleLabel}`} value={selectedModel} onChange={(event) => handleUpdateRole(roleEntry.id, { model: event.target.value })}>
+                  <select
+                    className="crew-table-select"
+                    aria-label={`Model for ${roleLabel}`}
+                    value={selectedModel}
+                    onChange={(event) => {
+                      const nextModel = event.target.value;
+                      const nextEffort = defaultEffortForModel(
+                        roleEntry.provider,
+                        nextModel,
+                        roleEntry.effort,
+                        engineEntry,
+                      );
+                      handleUpdateRole(roleEntry.id, { model: nextModel, effort: nextEffort });
+                    }}
+                  >
                     {modelOptions.map((opt) => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
                   </select>
                 </div>
 
                 <div className="crew-template-cell" role="cell" data-label="Effort">
-                  <select className="crew-table-select" aria-label={`Effort for ${roleLabel}`} value={roleEntry.effort} onChange={(event) => handleUpdateRole(roleEntry.id, { effort: event.target.value as CrewRoleConfig["effort"] })}>
-                    {EFFORT_OPTIONS.map((effort) => <option key={effort} value={effort}>{effort}</option>)}
+                  <select
+                    className="crew-table-select"
+                    aria-label={`Effort for ${roleLabel}`}
+                    value={roleEntry.effort}
+                    title={
+                      effortOptions.length === 1 && roleEntry.effort === "Default"
+                        ? "Uses the model's default reasoning effort"
+                        : undefined
+                    }
+                    onChange={(event) => handleUpdateRole(roleEntry.id, { effort: event.target.value as CrewEffort })}
+                  >
+                    {effortOptions.map((opt) => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
                   </select>
                 </div>
 

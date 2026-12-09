@@ -10,15 +10,22 @@ import {
   putProjectCrewProfile,
 } from "./crewChannelApi";
 import {
+  DEFAULT_CREW_MODEL,
+  defaultEffortForModel,
+  effortOptionsForModel,
   fromWireGlobalSettings,
   fromWireProjectProfile,
+  isAuthoritativeEngineModels,
+  isDefaultCrewModel,
   toWireGlobalSettings,
   toWireProjectProfile,
   toWireProvider,
+  type CrewEffortOption,
 } from "./crewProfileCodec";
 import { isRecord, sanitizeGlobal, sanitizeProjects } from "./crewProfileSanitize";
 import type {
   BotAnimMode,
+  CrewEffort,
   CrewGlobalDefaults,
   CrewRoleConfig,
   CrewThreadMode,
@@ -28,8 +35,18 @@ import type {
   WorktreeCleanup,
 } from "./crewProfileTypes";
 
+export {
+  DEFAULT_CREW_MODEL,
+  defaultEffortForModel,
+  effortOptionsForModel,
+  isAuthoritativeEngineModels,
+  isDefaultCrewModel,
+  type CrewEffortOption,
+};
+
 export type {
   BotAnimMode,
+  CrewEffort,
   CrewGlobalDefaults,
   CrewRoleConfig,
   CrewThreadMode,
@@ -42,8 +59,6 @@ export type {
 export const CREW_PROFILES_STORAGE_KEY = "orbyn.crew.profiles.v1";
 
 export const DEFAULT_CHECKS: readonly string[] = ["npm test", "cargo test"];
-
-export const DEFAULT_CREW_MODEL = "default";
 
 export interface CrewModelOption {
   value: string;
@@ -59,29 +74,6 @@ export const PROVIDER_MODELS: Record<string, readonly string[]> = {
 };
 
 export const CREW_PROVIDERS: readonly string[] = Object.keys(PROVIDER_MODELS);
-
-export function isDefaultCrewModel(model?: string | null): boolean {
-  if (!model) return true;
-  const trimmed = model.trim();
-  return (
-    trimmed === "" ||
-    trimmed === DEFAULT_CREW_MODEL ||
-    trimmed === "Default" ||
-    trimmed === "antigravity-default"
-  );
-}
-
-export function isAuthoritativeEngineModels(
-  entry?: EngineModels | null,
-): entry is EngineModels {
-  return Boolean(
-    entry &&
-      entry.source === "engine" &&
-      !entry.fallback &&
-      !entry.error &&
-      entry.models.length > 0,
-  );
-}
 
 export function defaultModelForProvider(liveModels?: readonly ModelInfo[]): string {
   return (liveModels?.find((m) => m.is_default) ?? liveModels?.[0])?.id ?? DEFAULT_CREW_MODEL;
@@ -175,7 +167,7 @@ export const DEFAULT_CREW_ROLES: readonly CrewRoleConfig[] = [
     responsibility: "Reads codebases and traces edge cases",
     provider: "OpenCode",
     model: DEFAULT_CREW_MODEL,
-    effort: "Low",
+    effort: "Default",
     isolatedWorktree: false,
     enabled: true,
   },
@@ -247,17 +239,14 @@ export function buildProposedProfile(
   const base =
     current ?? buildDefaultProjectProfile(projectId, global, "proposed");
   const installed = installedProvidersOf(installedEngines);
-  const liveModelsFor = (providerName: string): readonly ModelInfo[] | undefined => {
-    const entry = modelsByEngine?.[toWireProvider(providerName)];
-    return isAuthoritativeEngineModels(entry) ? entry.models : undefined;
-  };
   const roles = cloneRoles(baseRoles).map((role) => {
     const nextProvider =
       installed.length === 0 || installed.includes(role.provider)
         ? role.provider
         : installed[0]!;
     const providerChanged = nextProvider !== role.provider;
-    const live = liveModelsFor(nextProvider);
+    const entry = modelsByEngine?.[toWireProvider(nextProvider)];
+    const live = isAuthoritativeEngineModels(entry) ? entry.models : undefined;
     let nextModel: string;
     if (providerChanged) {
       nextModel = defaultModelForProvider(live);
@@ -272,10 +261,12 @@ export function buildProposedProfile(
       const matches = live.filter((m) => m.label.trim().toLowerCase() === target);
       nextModel = matches.length === 1 ? matches[0]!.id : defaultModelForProvider(live);
     }
+    const nextEffort = defaultEffortForModel(nextProvider, nextModel, role.effort, entry);
     return {
       ...role,
       provider: nextProvider,
       model: nextModel,
+      effort: nextEffort,
     };
   });
   return {
@@ -460,7 +451,7 @@ export const useCrewProfiles = create<CrewProfileStoreState>()(
             responsibility: "Handles focused project tasks",
             provider: "Claude SDK",
             model: DEFAULT_CREW_MODEL,
-            effort: "Medium",
+            effort: "Default",
             isolatedWorktree: botRole === "build",
             enabled: true,
           };

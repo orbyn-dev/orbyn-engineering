@@ -5,7 +5,14 @@ import {
   subscribeThreadChannel,
   ThreadChannelSseParser,
 } from "./crewChannelApi";
-import { fromWireProvider, toWireBot, toWireProvider } from "./crewProfileCodec";
+import {
+  effortFromModelOptionId,
+  fromWireEffort,
+  fromWireProvider,
+  toWireBot,
+  toWireEffort,
+  toWireProvider,
+} from "./crewProfileCodec";
 import {
   CREW_PROFILES_STORAGE_KEY,
   DEFAULT_CREW_GLOBAL,
@@ -13,7 +20,9 @@ import {
   DEFAULT_CREW_ROLES,
   PROVIDER_MODELS,
   buildProposedProfile,
+  defaultEffortForModel,
   defaultModelForProvider,
+  effortOptionsForModel,
   formatCrewModelLabel,
   isAuthoritativeEngineModels,
   isDefaultCrewModel,
@@ -372,5 +381,185 @@ describe("crewProfileStore live API hydration, persistence, and offline fallback
     const roles = useCrewProfiles.getState().global.roles;
     expect(roles[0]?.model).toBe("claude-opus-4-6");
     expect(roles[1]?.model).toBe("default");
+  });
+
+  it("maps effort aliases, round-trips wire efforts, and sanitizes persisted effort values", async () => {
+    expect(DEFAULT_CREW_ROLES.find((r) => r.id === "research")?.effort).toBe("Default");
+
+    expect(effortFromModelOptionId("")).toBe("Default");
+    expect(effortFromModelOptionId("default")).toBe("Default");
+    expect(effortFromModelOptionId("low")).toBe("Low");
+    expect(effortFromModelOptionId("medium")).toBe("Medium");
+    expect(effortFromModelOptionId("high")).toBe("High");
+    expect(effortFromModelOptionId("xhigh")).toBe("Extra high");
+    expect(effortFromModelOptionId("extra_high")).toBe("Extra high");
+    expect(effortFromModelOptionId("extra high")).toBe("Extra high");
+    expect(effortFromModelOptionId("max")).toBe("Max");
+    expect(effortFromModelOptionId("unknown")).toBeNull();
+    expect(effortFromModelOptionId(null)).toBeNull();
+    expect(effortFromModelOptionId(undefined)).toBeNull();
+
+    const pairs = [
+      ["Default", "default"],
+      ["Low", "low"],
+      ["Medium", "medium"],
+      ["High", "high"],
+      ["Extra high", "xhigh"],
+      ["Max", "max"],
+    ] as const;
+    for (const [ui, wire] of pairs) {
+      expect(toWireEffort(ui)).toBe(wire);
+      expect(fromWireEffort(wire as Parameters<typeof fromWireEffort>[0])).toBe(ui);
+    }
+
+    window.localStorage.setItem(
+      CREW_PROFILES_STORAGE_KEY,
+      JSON.stringify({
+        state: {
+          global: {
+            ...DEFAULT_CREW_GLOBAL,
+            roles: [
+              { ...DEFAULT_CREW_ROLES[0]!, effort: "max" },
+              { ...DEFAULT_CREW_ROLES[1]!, effort: "extra_high" },
+              { ...DEFAULT_CREW_ROLES[2]!, effort: "nonsense" },
+              { ...DEFAULT_CREW_ROLES[3]!, effort: 42 },
+            ],
+          },
+          projects: {},
+        },
+        version: 0,
+      }),
+    );
+    await useCrewProfiles.persist.rehydrate();
+    const roles = useCrewProfiles.getState().global.roles;
+    expect(roles.map((r) => r.effort)).toEqual(["Max", "Extra high", "Default", "Default"]);
+  });
+
+  it("derives model-aware effort options, preserves unsupported persisted values, and resets on incompatible switch", () => {
+    const claudeCatalog: EngineModels = {
+      engine: "claude",
+      source: "engine",
+      fallback: false,
+      error: null,
+      checked_at: "2026-12-08T00:00:00Z",
+      models: [
+        {
+          id: "claude-opus-4-6",
+          label: "Claude Opus 4.6",
+          description: null,
+          is_default: true,
+          custom: false,
+          options: [
+            {
+              id: "effort",
+              label: "Effort",
+              values: [
+                { id: "low", label: "Low", default: false },
+                { id: "medium", label: "Medium", default: true },
+                { id: "high", label: "High", default: false },
+                { id: "max", label: "Max", default: false },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+    const codexCatalog: EngineModels = {
+      engine: "codex",
+      source: "engine",
+      fallback: false,
+      error: null,
+      checked_at: "2026-12-08T00:00:00Z",
+      models: [
+        {
+          id: "gpt-5.3-codex",
+          label: "GPT-5.3 Codex",
+          description: null,
+          is_default: true,
+          custom: false,
+          options: [
+            {
+              id: "effort",
+              label: "Effort",
+              values: [
+                { id: "low", label: "Low", default: false },
+                { id: "medium", label: "Medium", default: false },
+                { id: "high", label: "High", default: true },
+                { id: "xhigh", label: "Extra high", default: false },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+    const opencodeCatalog: EngineModels = {
+      engine: "opencode",
+      source: "engine",
+      fallback: false,
+      error: null,
+      checked_at: "2026-12-08T00:00:00Z",
+      models: [
+        {
+          id: "opencode/big-pickle",
+          label: "Big Pickle",
+          description: null,
+          is_default: true,
+          custom: false,
+          options: [],
+        },
+      ],
+    };
+
+    expect(effortOptionsForModel("OpenCode", "opencode/big-pickle", undefined, opencodeCatalog)).toEqual([
+      { value: "Default", label: "Default" },
+    ]);
+    expect(effortOptionsForModel("OpenCode", "opencode/big-pickle", "High", opencodeCatalog)).toEqual([
+      { value: "High", label: "High (unsupported)", unsupported: true },
+      { value: "Default", label: "Default" },
+    ]);
+    expect(effortOptionsForModel("Claude SDK", "default", undefined, claudeCatalog).map((o) => o.value)).toEqual([
+      "Default",
+      "Low",
+      "Medium",
+      "High",
+      "Max",
+    ]);
+    expect(effortOptionsForModel("Codex", "gpt-5.3-codex", undefined, codexCatalog).map((o) => o.value)).toEqual([
+      "Default",
+      "Low",
+      "Medium",
+      "High",
+      "Extra high",
+    ]);
+
+    // Fallback when no authoritative catalog is loaded
+    expect(effortOptionsForModel("OpenCode").map((o) => o.value)).toEqual(["Default"]);
+    expect(effortOptionsForModel("Codex").map((o) => o.value)).toEqual([
+      "Default",
+      "Low",
+      "Medium",
+      "High",
+      "Extra high",
+    ]);
+
+    // defaultEffortForModel keeps supported current effort, else picks model default or "Default"
+    expect(defaultEffortForModel("OpenCode", "opencode/big-pickle", "High", opencodeCatalog)).toBe("Default");
+    expect(defaultEffortForModel("Codex", "gpt-5.3-codex", "Max", codexCatalog)).toBe("High");
+    expect(defaultEffortForModel("Codex", "gpt-5.3-codex", "Extra high", codexCatalog)).toBe("Extra high");
+    expect(defaultEffortForModel("Claude SDK", "claude-opus-4-6", "Max", claudeCatalog)).toBe("Max");
+
+    const proposed = buildProposedProfile(
+      "proj-effort",
+      undefined,
+      {
+        ...DEFAULT_CREW_GLOBAL,
+        roles: DEFAULT_CREW_ROLES.map((r) =>
+          r.id === "research" ? { ...r, effort: "High" } : { ...r },
+        ),
+      },
+      ["Claude SDK", "Codex", "OpenCode"],
+      { claude: claudeCatalog, codex: codexCatalog, opencode: opencodeCatalog },
+    );
+    expect(proposed.roles.find((r) => r.id === "research")?.effort).toBe("Default");
   });
 });

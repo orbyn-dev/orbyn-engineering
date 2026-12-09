@@ -11,12 +11,13 @@ use std::sync::Arc;
 
 use orbyn_contracts::{
     BotEffort, BotFaceShape, CREW_MAX_DEPTH, CrewBotConfig, CrewBotRole, CrewGlobalSettings,
-    EngineModels, EngineStatus, ProjectCrewProfile, ProjectCrewProfileState, SetupProbeProposal,
+    EngineModels, EngineStatus, ModelOption, ProjectCrewProfile, ProjectCrewProfileState,
+    SetupProbeProposal,
 };
 use serde_json::Value;
 
 use crate::agents::provider_facts::{ProviderFacts, Unavailable};
-use crate::agents::selection::is_default_model_sentinel;
+use crate::agents::selection::{EFFORT, explicit_model, is_default_model_sentinel};
 use crate::conversation::automations::rfc3339;
 use crate::error::{CoreError, Result};
 use crate::store::Store;
@@ -29,6 +30,87 @@ pub(crate) fn is_authoritative_catalog(catalog: &EngineModels) -> bool {
         && !catalog.fallback
         && catalog.error.is_none()
         && !catalog.models.is_empty()
+}
+
+/// Maps a [`BotEffort`] to the engine wire override string, omitting overrides for `Default`.
+pub(crate) fn bot_effort_wire(effort: BotEffort) -> Option<&'static str> {
+    match effort {
+        BotEffort::Default => None,
+        BotEffort::Low => Some("low"),
+        BotEffort::Medium => Some("medium"),
+        BotEffort::High => Some("high"),
+        BotEffort::ExtraHigh => Some("xhigh"),
+        BotEffort::Max => Some("max"),
+    }
+}
+
+/// Parses an engine effort wire value (or accepted alias) into a [`BotEffort`].
+pub(crate) fn bot_effort_from_wire(id: &str) -> Option<BotEffort> {
+    match id.trim().to_ascii_lowercase().as_str() {
+        "" | "default" => Some(BotEffort::Default),
+        "low" => Some(BotEffort::Low),
+        "medium" => Some(BotEffort::Medium),
+        "high" => Some(BotEffort::High),
+        "xhigh" | "extra_high" | "extra high" => Some(BotEffort::ExtraHigh),
+        "max" => Some(BotEffort::Max),
+        _ => None,
+    }
+}
+
+fn effort_option_for_model<'a>(
+    catalog: &'a EngineModels,
+    model_id: &str,
+) -> Option<&'a ModelOption> {
+    let model = match explicit_model(Some(model_id)) {
+        Some(id) => catalog.models.iter().find(|model| model.id == id),
+        None => catalog
+            .models
+            .iter()
+            .find(|model| model.is_default)
+            .or_else(|| catalog.models.first()),
+    };
+    model
+        .into_iter()
+        .flat_map(|model| &model.options)
+        .chain(&catalog.options)
+        .find(|option| option.id == EFFORT)
+}
+
+/// Resolves a proposed bot's `effort` against an optional engine catalog without silently
+/// overriding custom models or non-authoritative catalogs.
+pub(crate) fn resolve_proposed_bot_effort(
+    preferred: BotEffort,
+    catalog: Option<&EngineModels>,
+    model_id: &str,
+) -> BotEffort {
+    let Some(cat) = catalog.filter(|c| is_authoritative_catalog(c)) else {
+        return preferred;
+    };
+    let is_custom_unlisted =
+        explicit_model(Some(model_id)).is_some_and(|id| !cat.models.iter().any(|m| m.id == id));
+    let Some(opt) = effort_option_for_model(cat, model_id) else {
+        return if is_custom_unlisted {
+            preferred
+        } else {
+            BotEffort::Default
+        };
+    };
+    if preferred == BotEffort::Default {
+        return BotEffort::Default;
+    }
+    if let Some(wire) = bot_effort_wire(preferred)
+        && opt.values.iter().any(|v| v.id == wire)
+    {
+        return preferred;
+    }
+    if is_custom_unlisted {
+        return BotEffort::Default;
+    }
+    opt.values
+        .iter()
+        .find(|v| v.default)
+        .and_then(|v| bot_effort_from_wire(&v.id))
+        .unwrap_or(BotEffort::Default)
 }
 
 /// Picks the engine's real default model ID from an authoritative catalog, falling back to
@@ -463,12 +545,19 @@ impl SetupProber {
                                 }
                             }
                         }
+                        bot.effort = resolve_proposed_bot_effort(
+                            bot.effort,
+                            models_by_engine.get(&bot.provider),
+                            &bot.model,
+                        );
                         bot
                     })
                     .collect()
             } else {
                 let writer_model = default_model_id(models_by_engine.get(&writer_provider.id));
                 let reviewer_model = default_model_id(models_by_engine.get(&reviewer_provider.id));
+                let writer_catalog = models_by_engine.get(&writer_provider.id);
+                let reviewer_catalog = models_by_engine.get(&reviewer_provider.id);
                 vec![
                     CrewBotConfig {
                         id: "builder".to_owned(),
@@ -478,7 +567,11 @@ impl SetupProber {
                         face_color: "#4F8EF7".to_owned(),
                         provider: writer_provider.id.clone(),
                         model: writer_model.clone(),
-                        effort: BotEffort::High,
+                        effort: resolve_proposed_bot_effort(
+                            BotEffort::High,
+                            writer_catalog,
+                            &writer_model,
+                        ),
                         worktree_isolated: true,
                         enabled: true,
                     },
@@ -489,8 +582,12 @@ impl SetupProber {
                         face_shape: BotFaceShape::Hex,
                         face_color: "#22C55E".to_owned(),
                         provider: reviewer_provider.id.clone(),
-                        model: reviewer_model,
-                        effort: BotEffort::High,
+                        model: reviewer_model.clone(),
+                        effort: resolve_proposed_bot_effort(
+                            BotEffort::High,
+                            reviewer_catalog,
+                            &reviewer_model,
+                        ),
                         worktree_isolated: false,
                         enabled: true,
                     },
@@ -501,8 +598,12 @@ impl SetupProber {
                         face_shape: BotFaceShape::Circle,
                         face_color: "#A855F7".to_owned(),
                         provider: writer_provider.id.clone(),
-                        model: writer_model,
-                        effort: BotEffort::Medium,
+                        model: writer_model.clone(),
+                        effort: resolve_proposed_bot_effort(
+                            BotEffort::Medium,
+                            writer_catalog,
+                            &writer_model,
+                        ),
                         worktree_isolated: true,
                         enabled: true,
                     },
@@ -1585,5 +1686,270 @@ mod tests {
         assert_eq!(saved_custom.roster[0].model, "gone");
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn fake_option(id: &str, values: &[(&str, bool)]) -> orbyn_contracts::ModelOption {
+        orbyn_contracts::ModelOption {
+            id: id.to_owned(),
+            label: id.to_owned(),
+            values: values
+                .iter()
+                .map(|(value_id, default)| orbyn_contracts::ModelOptionValue {
+                    id: (*value_id).to_owned(),
+                    label: (*value_id).to_owned(),
+                    default: *default,
+                    description: None,
+                })
+                .collect(),
+        }
+    }
+
+    fn fake_model_with_options(
+        id: &str,
+        label: &str,
+        is_default: bool,
+        options: Vec<orbyn_contracts::ModelOption>,
+    ) -> ModelInfo {
+        ModelInfo {
+            options,
+            ..fake_model(id, label, is_default)
+        }
+    }
+
+    #[test]
+    fn bot_effort_serde_round_trip_supports_default_and_extra_high_aliases() {
+        assert_eq!(BotEffort::default(), BotEffort::Default);
+        let cases = [
+            (BotEffort::Default, "\"default\""),
+            (BotEffort::Low, "\"low\""),
+            (BotEffort::Medium, "\"medium\""),
+            (BotEffort::High, "\"high\""),
+            (BotEffort::ExtraHigh, "\"xhigh\""),
+            (BotEffort::Max, "\"max\""),
+        ];
+        for (variant, wire) in cases {
+            let encoded = serde_json::to_string(&variant).unwrap();
+            assert_eq!(encoded, wire);
+            let decoded: BotEffort = serde_json::from_str(wire).unwrap();
+            assert_eq!(decoded, variant);
+        }
+        let alias_decoded: BotEffort = serde_json::from_str("\"extra_high\"").unwrap();
+        assert_eq!(alias_decoded, BotEffort::ExtraHigh);
+        assert_eq!(serde_json::to_string(&alias_decoded).unwrap(), "\"xhigh\"");
+    }
+
+    #[test]
+    fn bot_effort_from_wire_is_case_resilient() {
+        assert_eq!(bot_effort_from_wire(" DEFAULT "), Some(BotEffort::Default));
+        assert_eq!(bot_effort_from_wire("Low"), Some(BotEffort::Low));
+        assert_eq!(bot_effort_from_wire("MEDIUM"), Some(BotEffort::Medium));
+        assert_eq!(bot_effort_from_wire("High"), Some(BotEffort::High));
+        assert_eq!(bot_effort_from_wire("XHIGH"), Some(BotEffort::ExtraHigh));
+        assert_eq!(
+            bot_effort_from_wire("Extra_High"),
+            Some(BotEffort::ExtraHigh)
+        );
+        assert_eq!(bot_effort_from_wire("MAX"), Some(BotEffort::Max));
+    }
+
+    #[test]
+    fn resolve_proposed_bot_effort_handles_catalogs_custom_models_and_non_authoritative() {
+        // 1. OpenCode catalog (authoritative, no effort option on model or catalog) -> Default.
+        let opencode = fake_catalog(
+            "opencode",
+            vec![fake_model("opencode/big-pickle", "Big Pickle", true)],
+        );
+        assert_eq!(
+            resolve_proposed_bot_effort(BotEffort::High, Some(&opencode), "opencode/big-pickle"),
+            BotEffort::Default
+        );
+        assert_eq!(
+            resolve_proposed_bot_effort(BotEffort::Medium, Some(&opencode), "default"),
+            BotEffort::Default
+        );
+        assert_eq!(
+            resolve_proposed_bot_effort(BotEffort::Default, Some(&opencode), "opencode/big-pickle"),
+            BotEffort::Default
+        );
+
+        // 2. Claude catalog (low, medium [default], high, max).
+        let claude = fake_catalog(
+            "claude",
+            vec![fake_model_with_options(
+                "claude-sonnet",
+                "Claude Sonnet",
+                true,
+                vec![fake_option(
+                    "effort",
+                    &[
+                        ("low", false),
+                        ("medium", true),
+                        ("high", false),
+                        ("max", false),
+                    ],
+                )],
+            )],
+        );
+        assert_eq!(
+            resolve_proposed_bot_effort(BotEffort::High, Some(&claude), "claude-sonnet"),
+            BotEffort::High
+        );
+        assert_eq!(
+            resolve_proposed_bot_effort(BotEffort::Max, Some(&claude), "claude-sonnet"),
+            BotEffort::Max
+        );
+        assert_eq!(
+            resolve_proposed_bot_effort(BotEffort::ExtraHigh, Some(&claude), "claude-sonnet"),
+            BotEffort::Medium
+        );
+        assert_eq!(
+            resolve_proposed_bot_effort(BotEffort::Default, Some(&claude), "claude-sonnet"),
+            BotEffort::Default
+        );
+
+        // 3. Codex catalog (low, medium [default], high, xhigh).
+        let codex = fake_catalog(
+            "codex",
+            vec![fake_model_with_options(
+                "gpt-5-codex",
+                "GPT-5 Codex",
+                true,
+                vec![fake_option(
+                    "effort",
+                    &[
+                        ("low", false),
+                        ("medium", true),
+                        ("high", false),
+                        ("xhigh", false),
+                    ],
+                )],
+            )],
+        );
+        assert_eq!(
+            resolve_proposed_bot_effort(BotEffort::ExtraHigh, Some(&codex), "gpt-5-codex"),
+            BotEffort::ExtraHigh
+        );
+        assert_eq!(
+            resolve_proposed_bot_effort(BotEffort::Max, Some(&codex), "gpt-5-codex"),
+            BotEffort::Medium
+        );
+        assert_eq!(
+            resolve_proposed_bot_effort(BotEffort::Default, Some(&codex), "gpt-5-codex"),
+            BotEffort::Default
+        );
+
+        // 4. Custom/unlisted model:
+        //    a) catalog.options has no effort option -> keeps preferred.
+        assert_eq!(
+            resolve_proposed_bot_effort(BotEffort::ExtraHigh, Some(&codex), "my-custom"),
+            BotEffort::ExtraHigh
+        );
+        //    b) catalog.options has an effort option -> keeps Default/supported, else Default.
+        let mut codex_with_global_effort = codex.clone();
+        codex_with_global_effort.options =
+            vec![fake_option("effort", &[("low", false), ("high", true)])];
+        assert_eq!(
+            resolve_proposed_bot_effort(
+                BotEffort::High,
+                Some(&codex_with_global_effort),
+                "my-custom"
+            ),
+            BotEffort::High
+        );
+        assert_eq!(
+            resolve_proposed_bot_effort(
+                BotEffort::Default,
+                Some(&codex_with_global_effort),
+                "my-custom"
+            ),
+            BotEffort::Default
+        );
+        assert_eq!(
+            resolve_proposed_bot_effort(
+                BotEffort::Max,
+                Some(&codex_with_global_effort),
+                "my-custom"
+            ),
+            BotEffort::Default
+        );
+
+        // 5. Non-authoritative catalog or None -> keeps preferred.
+        assert_eq!(
+            resolve_proposed_bot_effort(BotEffort::ExtraHigh, None, "gpt-5-codex"),
+            BotEffort::ExtraHigh
+        );
+        let mut fallback_catalog = opencode.clone();
+        fallback_catalog.fallback = true;
+        assert_eq!(
+            resolve_proposed_bot_effort(
+                BotEffort::High,
+                Some(&fallback_catalog),
+                "opencode/big-pickle"
+            ),
+            BotEffort::High
+        );
+        let mut errored_catalog = opencode;
+        errored_catalog.error = Some("probe failed".to_owned());
+        assert_eq!(
+            resolve_proposed_bot_effort(
+                BotEffort::High,
+                Some(&errored_catalog),
+                "opencode/big-pickle"
+            ),
+            BotEffort::High
+        );
+    }
+
+    #[test]
+    fn probe_with_models_proposes_default_effort_for_opencode_without_effort_levels() {
+        let statuses = vec![fake_engine("opencode", true, AuthState::LoggedIn, true)];
+        let mut models_by_engine = HashMap::new();
+        models_by_engine.insert(
+            "opencode".to_owned(),
+            fake_catalog(
+                "opencode",
+                vec![fake_model("opencode/big-pickle", "Big Pickle", true)],
+            ),
+        );
+
+        let fallback_proposal = SetupProber::probe_with_models(
+            "proj-oc-1",
+            None,
+            &statuses,
+            &models_by_engine,
+            &HashMap::new(),
+            &CrewGlobalSettings::default(),
+        );
+        assert_eq!(fallback_proposal.profile.roster.len(), 3);
+        for bot in &fallback_proposal.profile.roster {
+            assert_eq!(bot.provider, "opencode");
+            assert_eq!(bot.model, "opencode/big-pickle");
+            assert_eq!(bot.effort, BotEffort::Default, "bot {} effort", bot.id);
+        }
+
+        let defaults = CrewGlobalSettings {
+            default_roster: vec![CrewBotConfig {
+                id: "custom-builder".to_owned(),
+                name: "CustomBuilder".to_owned(),
+                role: CrewBotRole::Builder,
+                face_shape: BotFaceShape::Squircle,
+                face_color: "#4F8EF7".to_owned(),
+                provider: "opencode".to_owned(),
+                model: "default".to_owned(),
+                effort: BotEffort::High,
+                worktree_isolated: false,
+                enabled: true,
+            }],
+            ..CrewGlobalSettings::default()
+        };
+        let custom_proposal = SetupProber::probe_with_models(
+            "proj-oc-2",
+            None,
+            &statuses,
+            &models_by_engine,
+            &HashMap::new(),
+            &defaults,
+        );
+        assert_eq!(custom_proposal.profile.roster[0].effort, BotEffort::Default);
     }
 }

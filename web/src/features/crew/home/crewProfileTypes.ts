@@ -1,5 +1,6 @@
 import type { HomeBotRole as BotRole } from "./botRole";
 
+export type CrewEffort = "Default" | "Low" | "Medium" | "High" | "Extra high" | "Max";
 export type CrewThreadMode = "team" | "solo";
 export type BotAnimMode = "subtle" | "expressive" | "off";
 export type CrewWorkMode = "isolated" | "parallel";
@@ -13,7 +14,7 @@ export interface CrewRoleConfig {
   responsibility: string;
   provider: string;
   model: string;
-  effort: "Low" | "Medium" | "High";
+  effort: CrewEffort;
   isolatedWorktree: boolean;
   enabled: boolean;
 }
