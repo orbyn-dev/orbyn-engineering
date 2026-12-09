@@ -192,6 +192,9 @@ pub struct FsListing {
     pub parent: Option<String>,
     /// Directories only, sorted by name.
     pub entries: Vec<FsEntry>,
+    #[serde(default)]
+    #[ts(optional, as = "Option<bool>")]
+    pub is_git: bool,
 }
 }
 

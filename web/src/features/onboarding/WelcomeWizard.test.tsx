@@ -237,12 +237,68 @@ it("welcome-add-project, welcome-add-project-added: keeps Continue off until a p
   expect(screen.getByRole("button", { name: "Skip for now" })).toBeEnabled();
   expect(screen.getByText("You can import past agent sessions later in Settings › Providers.")).toBeInTheDocument();
   await user.type(screen.getByLabelText("Folder path"), "{Enter}");
-  expect(await screen.findByText("Added")).toBeInTheDocument();
+  expect(await screen.findByText("Added", { selector: ".palette-group" })).toBeInTheDocument();
   expect(wire().filter((call) => call.path === "/api/projects/add")).toEqual([{ method: "POST", path: "/api/projects/add", body: { path: "/Users/dev" } }]);
   expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled();
   expect(screen.queryByRole("button", { name: "Skip for now" })).toBeNull();
   // Adding does not leave the step: the wizard stays until Continue.
   expect(useUi.getState().welcomeStep).toBe(2);
+});
+
+it("allows clicking into a Git repo, adding it via the current-folder strip, and adding a second project", async () => {
+  const user = userEvent.setup();
+  const service = fetch;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string, init?: RequestInit) => {
+      if (String(url).startsWith("/api/fs")) {
+        const path = new URL(String(url), "http://localhost").searchParams.get("path")?.replace(/\/+$/, "") || "/Users/dev";
+        if (path === "/Users/dev") {
+          return new Response(
+            JSON.stringify({
+              path: "/Users/dev",
+              parent: "/Users",
+              entries: [
+                { name: "orbyn-compute", path: "/Users/dev/orbyn-compute", is_dir: true, is_git: true },
+                { name: "orbyn-planner", path: "/Users/dev/orbyn-planner", is_dir: true, is_git: true },
+              ],
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response(JSON.stringify({ path, parent: "/Users/dev", entries: [], is_git: true }), { status: 200 });
+      }
+      return service(url, init);
+    }),
+  );
+
+  useUi.getState().setWelcomeStep(2);
+  render(<WelcomeWizard onClose={() => undefined} />);
+
+  await user.click(await screen.findByRole("button", { name: /^orbyn-compute/ }));
+  const addStripBtn = await screen.findByRole("button", { name: /Add [“"]orbyn-compute[”"]/ });
+  const strip = addStripBtn.closest(".add-project-current") as HTMLElement;
+  expect(within(strip).getByText("Git repo")).toBeVisible();
+
+  await user.click(addStripBtn);
+  await waitFor(() =>
+    expect(wire().filter((call) => call.path === "/api/projects/add")).toEqual([
+      { method: "POST", path: "/api/projects/add", body: { path: "/Users/dev/orbyn-compute" } },
+    ]),
+  );
+  expect(within(strip).getByText("Added")).toBeVisible();
+  expect(await screen.findByText("Added", { selector: ".palette-group" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Skip for now" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled();
+
+  await user.click(screen.getByRole("button", { name: "Up to dev" }));
+  await user.click(await screen.findByRole("button", { name: "Add orbyn-planner" }));
+  await waitFor(() =>
+    expect(wire().filter((call) => call.path === "/api/projects/add")).toEqual([
+      { method: "POST", path: "/api/projects/add", body: { path: "/Users/dev/orbyn-compute" } },
+      { method: "POST", path: "/api/projects/add", body: { path: "/Users/dev/orbyn-planner" } },
+    ]),
+  );
 });
 
 it("drops Check again once every agent is ready", async () => {

@@ -327,6 +327,7 @@ async fn browse(Query(query): Query<BrowseQuery>) -> ApiResult<Json<FsListing>> 
             .map(std::borrow::Cow::into_owned),
         path: path.to_string_lossy().into_owned(),
         entries,
+        is_git: orbyn_core::source_control::git::is_git_repo(&path),
     }))
 }
 
