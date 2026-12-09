@@ -241,3 +241,286 @@ it("keys 1-9 pick an option, and Enter submits only from the panel itself", asyn
   await user.keyboard("{Enter}");
   expect(settled()).toEqual([{ method: "POST", path: "/api/questions/request%2F1/answer", body: { answers: { choice: ["B"] } } }]);
 });
+
+const choiceQuestion = (id: string, header: string, labels: string[], allowOther = true) => ({
+  id,
+  header,
+  question: `Choose a ${header.toLowerCase()}.`,
+  options: labels.map((label) => ({ label, description: "" })),
+  multi_select: false,
+  allow_other: allowOther,
+  secret: false,
+});
+
+const freeTextQuestion = (id: string, header: string, question = "Type your own answer", secret = false) => ({
+  id,
+  header,
+  question,
+  options: [],
+  multi_select: false,
+  allow_other: true,
+  secret,
+});
+
+it("collapses a live '(other)' companion into its preceding choice question and settles with both keys", async () => {
+  ask.questions = [
+    choiceQuestion("work_mode", "Work mode", ["isolated", "simple", "parallel"], true),
+    freeTextQuestion("work_mode_other", "Work mode (other)"),
+  ];
+  const user = userEvent.setup();
+  const { container } = renderCard();
+
+  const legend = await screen.findByText("Work mode");
+  expect(legend.tagName).toBe("LEGEND");
+  expect([...container.querySelectorAll("fieldset")].map((el) => el.querySelector("legend")?.textContent)).toEqual([
+    "Work mode",
+  ]);
+  expect(screen.getAllByPlaceholderText("Other answer")).toHaveLength(1);
+  expect(screen.getAllByLabelText(/Attach a file to /)).toHaveLength(1);
+  expect(screen.queryByText("Work mode (other)")).toBeNull();
+  expect(screen.queryByText("Type your own answer")).toBeNull();
+
+  const submit = screen.getByRole("button", { name: "Submit answers" });
+  expect(submit).toBeDisabled();
+  await user.click(screen.getByRole("button", { name: /parallel/ }));
+  expect(submit).toBeEnabled();
+
+  await user.click(submit);
+  await waitFor(() => expect(settled()).toHaveLength(1));
+  expect(settled()).toEqual([
+    {
+      method: "POST",
+      path: "/api/questions/request%2F1/answer",
+      body: { answers: { work_mode: ["parallel"], work_mode_other: [] } },
+    },
+  ]);
+  expect(mock.questions.all[0]?.state).toBe("answered");
+});
+
+it("sends custom text and attachment for a collapsed companion when allow_other is true", async () => {
+  ask.questions = [
+    choiceQuestion("work_mode", "Work mode", ["isolated", "simple", "parallel"], true),
+    freeTextQuestion("work_mode_other", "Work mode (other)"),
+  ];
+  const user = userEvent.setup();
+  renderCard();
+
+  const textbox = await screen.findByPlaceholderText("Other answer");
+  const submit = screen.getByRole("button", { name: "Submit answers" });
+  expect(submit).toBeDisabled();
+
+  await user.type(textbox, "custom hybrid");
+  expect(submit).toBeEnabled();
+
+  const file = new File(["notes"], "notes.txt", { type: "text/plain" });
+  await user.upload(screen.getByLabelText("Attach a file to Choose a work mode."), file);
+  expect(await screen.findByText("notes.txt")).toBeVisible();
+
+  await user.click(submit);
+  await waitFor(() => expect(settled()).toHaveLength(1));
+  expect(settled()).toEqual([
+    {
+      method: "POST",
+      path: "/api/questions/request%2F1/answer",
+      body: {
+        answers: { work_mode: ["custom hybrid"], work_mode_other: ["custom hybrid"] },
+        attachments: { work_mode: [expect.stringMatching(/^att-/)] },
+      },
+    },
+  ]);
+  expect(mock.questions.all[0]?.state).toBe("answered");
+});
+
+it("keeps one Other answer box when primary allow_other is false and routes picked vs typed answers", async () => {
+  ask.questions = [
+    choiceQuestion("work_mode", "Work mode", ["isolated", "simple", "parallel"], false),
+    freeTextQuestion("work_mode_other", "Work mode (other)"),
+  ];
+  const user = userEvent.setup();
+  const firstRender = renderCard();
+
+  await screen.findByText("Work mode");
+  expect(screen.getAllByPlaceholderText("Other answer")).toHaveLength(1);
+  await user.click(screen.getByRole("button", { name: /parallel/ }));
+  await user.click(screen.getByRole("button", { name: "Submit answers" }));
+  await waitFor(() => expect(settled()).toHaveLength(1));
+  expect(settled()[0]).toEqual({
+    method: "POST",
+    path: "/api/questions/request%2F1/answer",
+    body: { answers: { work_mode: ["parallel"], work_mode_other: [] } },
+  });
+  firstRender.unmount();
+
+  ask = structuredClone(baseAsk);
+  ask.id = "request/2";
+  ask.questions = [
+    choiceQuestion("work_mode", "Work mode", ["isolated", "simple", "parallel"], false),
+    freeTextQuestion("work_mode_other", "Work mode (other)"),
+  ];
+  mock = installMockFetch();
+  renderCard();
+
+  await user.type(await screen.findByPlaceholderText("Other answer"), "custom hybrid");
+  await user.click(screen.getByRole("button", { name: "Submit answers" }));
+  await waitFor(() => expect(settled()).toHaveLength(1));
+  expect(settled()[0]).toEqual({
+    method: "POST",
+    path: "/api/questions/request%2F2/answer",
+    body: { answers: { work_mode: [], work_mode_other: ["custom hybrid"] } },
+  });
+});
+
+it("collapses multiple companions independently into their respective preceding choice questions", async () => {
+  ask.questions = [
+    choiceQuestion("work_mode", "Work mode", ["isolated", "parallel"], true),
+    freeTextQuestion("work_mode_other", "Work mode (other)"),
+    choiceQuestion("scope", "Scope", ["full", "minimal"], true),
+    freeTextQuestion("scope_other", "Scope (other)"),
+  ];
+  const user = userEvent.setup();
+  const { container } = renderCard();
+
+  await screen.findByText("Work mode");
+  expect([...container.querySelectorAll("fieldset")].map((el) => el.querySelector("legend")?.textContent)).toEqual([
+    "Work mode",
+    "Scope",
+  ]);
+  const submit = screen.getByRole("button", { name: "Submit answers" });
+  expect(submit).toBeDisabled();
+
+  await user.click(screen.getByRole("button", { name: /parallel/ }));
+  expect(submit).toBeDisabled();
+
+  await user.click(screen.getByRole("button", { name: /minimal/ }));
+  expect(submit).toBeEnabled();
+
+  await user.click(submit);
+  await waitFor(() => expect(settled()).toHaveLength(1));
+  expect(settled()[0]).toEqual({
+    method: "POST",
+    path: "/api/questions/request%2F1/answer",
+    body: {
+      answers: {
+        work_mode: ["parallel"],
+        work_mode_other: [],
+        scope: ["minimal"],
+        scope_other: [],
+      },
+    },
+  });
+});
+
+it("collapses id-paired 'Other' and headerless prompt-only companions", async () => {
+  ask.questions = [
+    choiceQuestion("q1", "Mode", ["fast", "safe"], true),
+    freeTextQuestion("q1_other", "Other", "Anything else?"),
+  ];
+  const user = userEvent.setup();
+  const firstRender = renderCard();
+  await screen.findByText("Mode");
+  expect(firstRender.container.querySelectorAll("fieldset")).toHaveLength(1);
+  await user.click(screen.getByRole("button", { name: /fast/ }));
+  await user.click(screen.getByRole("button", { name: "Submit answers" }));
+  await waitFor(() => expect(settled()).toHaveLength(1));
+  expect(settled()[0]).toEqual({
+    method: "POST",
+    path: "/api/questions/request%2F1/answer",
+    body: { answers: { q1: ["fast"], q1_other: [] } },
+  });
+  firstRender.unmount();
+
+  ask = structuredClone(baseAsk);
+  ask.id = "request/2";
+  ask.questions = [
+    choiceQuestion("mode", "Mode", ["fast", "safe"], true),
+    freeTextQuestion("custom_note", "", "Type your own answer"),
+  ];
+  mock = installMockFetch();
+  const secondRender = renderCard();
+  await screen.findByText("Mode");
+  expect(secondRender.container.querySelectorAll("fieldset")).toHaveLength(1);
+  await user.click(screen.getByRole("button", { name: /safe/ }));
+  await user.click(screen.getByRole("button", { name: "Submit answers" }));
+  await waitFor(() => expect(settled()).toHaveLength(1));
+  expect(settled()[0]).toEqual({
+    method: "POST",
+    path: "/api/questions/request%2F2/answer",
+    body: { answers: { mode: ["safe"], custom_note: [] } },
+  });
+});
+
+it("does not collapse prefix traps, genuine follow-ups, extra free-text after a pair, secret inputs, or standalone free-text", async () => {
+  const user = userEvent.setup();
+
+  // 1. Prefix trap ("Work" + "Workspace (other)")
+  ask.questions = [
+    choiceQuestion("work", "Work", ["a", "b"], true),
+    freeTextQuestion("workspace_other", "Workspace (other)"),
+  ];
+  const r1 = renderCard();
+  await screen.findByText("Work");
+  expect([...r1.container.querySelectorAll("fieldset")].map((el) => el.querySelector("legend")?.textContent)).toEqual([
+    "Work",
+    "Workspace (other)",
+  ]);
+  await user.click(within(screen.getByRole("group", { name: "Work" })).getByRole("button", { name: /a/ }));
+  expect(screen.getByRole("button", { name: "Submit answers" })).toBeDisabled();
+  r1.unmount();
+
+  // 2. Genuine follow-up ("Choice" + "Choose **follow-up**.")
+  ask = structuredClone(baseAsk);
+  mock = installMockFetch();
+  const r2 = renderCard();
+  await screen.findByText("Choice");
+  expect([...r2.container.querySelectorAll("fieldset")].map((el) => el.querySelector("legend")?.textContent)).toEqual([
+    "Choice",
+    "Choose **follow-up**.",
+  ]);
+  await user.click(screen.getByRole("button", { name: /A\s*First/ }));
+  expect(screen.getByRole("button", { name: "Submit answers" })).toBeDisabled();
+  r2.unmount();
+
+  // 3. 3rd free-text question after an already-paired (other)
+  ask = structuredClone(baseAsk);
+  ask.questions = [
+    choiceQuestion("work_mode", "Work mode", ["isolated", "parallel"], true),
+    freeTextQuestion("work_mode_other", "Work mode (other)"),
+    freeTextQuestion("extra", "Other", "Type your own answer"),
+  ];
+  mock = installMockFetch();
+  const r3 = renderCard();
+  await screen.findByText("Work mode");
+  expect([...r3.container.querySelectorAll("fieldset")].map((el) => el.querySelector("legend")?.textContent)).toEqual([
+    "Work mode",
+    "Other",
+  ]);
+  await user.click(screen.getByRole("button", { name: /isolated/ }));
+  expect(screen.getByRole("button", { name: "Submit answers" })).toBeDisabled();
+  r3.unmount();
+
+  // 4. Secret follow-up (secret: true)
+  ask = structuredClone(baseAsk);
+  ask.questions = [
+    choiceQuestion("work_mode", "Work mode", ["isolated", "parallel"], true),
+    freeTextQuestion("work_mode_other", "Work mode (other)", "Type your own answer", true),
+  ];
+  mock = installMockFetch();
+  const r4 = renderCard();
+  await screen.findByText("Work mode");
+  expect([...r4.container.querySelectorAll("fieldset")].map((el) => el.querySelector("legend")?.textContent)).toEqual([
+    "Work mode",
+    "Work mode (other)",
+  ]);
+  await user.click(screen.getByRole("button", { name: /isolated/ }));
+  expect(screen.getByRole("button", { name: "Submit answers" })).toBeDisabled();
+  r4.unmount();
+
+  // 5. Standalone free-text "Type your own answer" (no preceding choice question)
+  ask = structuredClone(baseAsk);
+  ask.questions = [freeTextQuestion("solo", "", "Type your own answer")];
+  mock = installMockFetch();
+  const r5 = renderCard();
+  await screen.findByRole("group", { name: "Type your own answer" });
+  expect(r5.container.querySelectorAll("fieldset")).toHaveLength(1);
+  expect(screen.getByRole("button", { name: "Submit answers" })).toBeDisabled();
+});
