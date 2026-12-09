@@ -221,3 +221,82 @@ impl Events for TauriEvents {
         let _ = self.app.emit_to("main", name, payload);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Mutex};
+    use std::thread;
+    use std::time::{Duration, Instant};
+
+    use super::pending::{Capture, PENDING_TTL};
+    use super::*;
+
+    fn capture() -> Capture {
+        Capture::new(
+            b"png bytes".to_vec(),
+            "Notes".to_owned(),
+            "Weekly plan".to_owned(),
+            "com.apple.Notes".to_owned(),
+            "2026-11-22T10:00:00Z".to_owned(),
+        )
+    }
+
+    /// The reaper thread is the only thing that ever drops a capture nobody takes, so it is what
+    /// keeps the promise that captures live in memory only, at most five, each for five minutes.
+    /// A reaper that stops sweeping has no other symptom: `take` and `insert` sweep on their own,
+    /// so the page still sees an expired id as `not_found` while the captured pixels and the
+    /// window's text stay in the process for as long as it runs.
+    #[test]
+    fn the_reaper_drops_the_expired_capture_and_keeps_the_fresh_one() {
+        let snapshot = SnapShot::default();
+        let start = Instant::now();
+        // A hand-cranked clock, so one capture is expired without the test waiting the five real
+        // minutes pending captures are kept for.
+        let now = Arc::new(Mutex::new(start));
+        let (expired, fresh) = {
+            let clock = Arc::clone(&now);
+            let mut pending = snapshot.pending.lock().expect("the pending lock is free");
+            *pending =
+                Pending::with_clock(Arc::new(move || *clock.lock().expect("the test clock")));
+            let expired = pending.insert(capture());
+            // The second capture is a minute younger, and only the first is old enough to expire
+            // once the clock reaches the five-minute mark. Inserting sweeps too, so the two are
+            // placed inside one sweep window rather than one already expired.
+            *now.lock().expect("the test clock") = start + Duration::from_secs(60);
+            let fresh = pending.insert(capture());
+            *now.lock().expect("the test clock") = start + PENDING_TTL;
+            assert_eq!(
+                pending.len(),
+                2,
+                "both captures are pending before the sweep"
+            );
+            (expired, fresh)
+        };
+
+        // Only the reaper's own tick touches the captures from here: no command runs, so a sweep
+        // that never happened would leave both of them in memory.
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while Instant::now() < deadline
+            && snapshot
+                .pending
+                .lock()
+                .expect("the pending lock is free")
+                .len()
+                == 2
+        {
+            thread::sleep(Duration::from_millis(25));
+        }
+
+        let mut pending = snapshot.pending.lock().expect("the pending lock is free");
+        assert_eq!(
+            pending.len(),
+            1,
+            "the reaper drops only the expired capture"
+        );
+        assert!(
+            pending.take(&expired).is_none(),
+            "the expired capture is gone"
+        );
+        assert!(pending.take(&fresh).is_some(), "the fresh capture is kept");
+    }
+}
