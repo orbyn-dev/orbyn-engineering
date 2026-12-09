@@ -12,6 +12,69 @@ const POLL_MS = 1500;
 
 const pending = (threadId: string, signal?: AbortSignal) => pendingQuestions(threadId, signal);
 
+const normalizeLabel = (text: string) => text.trim().toLowerCase().replace(/\s+/g, " ");
+
+function isOtherHeaderOf(prevHeader: string, candHeader: string): boolean {
+  const base = normalizeLabel(prevHeader);
+  const cand = normalizeLabel(candHeader);
+  if (!base || !cand.startsWith(base)) return false;
+  const suffix = cand.slice(base.length).trim();
+  return /^(?:\(\s*other\s*\)|\[\s*other\s*\]|[-–—:]\s*other)$/.test(suffix);
+}
+
+function isOtherIdOf(prevId: string, candId: string): boolean {
+  const base = prevId.trim().toLowerCase();
+  const cand = candId.trim().toLowerCase();
+  return Boolean(base) && (cand === `${base}_other` || cand === `${base}__other` || cand === `${base}-other`);
+}
+
+const OTHER_PROMPT_RE = /^(?:type|enter|write|specify)\s+your\s+own\s+answer\.?$/;
+
+function isCompanionOtherQuestion(prev: Question, candidate: Question): boolean {
+  if (prev.options.length === 0 || prev.secret) return false;
+  if (candidate.options.length > 0 || candidate.secret) return false;
+  if (isOtherHeaderOf(prev.header, candidate.header)) return true;
+  const candHeader = normalizeLabel(candidate.header);
+  if (isOtherIdOf(prev.id, candidate.id) && (candHeader === "" || candHeader === "other")) return true;
+  return (candHeader === "" || candHeader === "other") && OTHER_PROMPT_RE.test(normalizeLabel(candidate.question));
+}
+
+type CollapsedQuestions = {
+  visible: Question[];
+  companionParent: Map<string, Question>;
+  pairedPrimaries: Set<string>;
+};
+
+/**
+ * Collapses a companion "(other)" free-text question into its immediately preceding choice question
+ * while preserving the companion mapping so both question IDs are populated on submission.
+ */
+function collapseCompanionOtherQuestions(questions: readonly Question[]): CollapsedQuestions {
+  const visible: Question[] = [];
+  const companionParent = new Map<string, Question>();
+  const pairedPrimaries = new Set<string>();
+  let pendingPrimary: number | null = null;
+
+  for (const question of questions) {
+    if (pendingPrimary !== null) {
+      const primary = visible[pendingPrimary]!;
+      if (isCompanionOtherQuestion(primary, question)) {
+        companionParent.set(question.id, primary);
+        pairedPrimaries.add(primary.id);
+        if (!primary.allow_other) {
+          visible[pendingPrimary] = { ...primary, allow_other: true };
+        }
+        pendingPrimary = null;
+        continue;
+      }
+    }
+    visible.push(question);
+    pendingPrimary = question.options.length > 0 && !question.secret ? visible.length - 1 : null;
+  }
+
+  return { visible, companionParent, pairedPrimaries };
+}
+
 /** What a crew worker's card says in place of a question the service's secret scan refused to show. */
 export const HIDDEN_QUESTION = "Hidden: it looked like a key or a token.";
 
@@ -165,13 +228,23 @@ export function QuestionCard({ threadId, waiting, worker }: { threadId: string; 
     : first;
   if (!open) return worker ? <>{worker.bar}</> : null;
 
+  const { visible, companionParent, pairedPrimaries } = collapseCompanionOtherQuestions(open.questions);
   const answers = Object.fromEntries(
     open.questions.map((question) => {
+      const parent = companionParent.get(question.id);
+      if (parent) {
+        const typed = others[parent.id]?.trim();
+        return [question.id, typed ? [typed] : []];
+      }
       const typed = others[question.id]?.trim();
-      return [question.id, [...(picked[question.id] ?? []), ...(typed ? [typed] : [])]];
+      const selected = picked[question.id] ?? [];
+      if (typed && !question.allow_other && pairedPrimaries.has(question.id)) {
+        return [question.id, selected];
+      }
+      return [question.id, [...selected, ...(typed ? [typed] : [])]];
     }),
   );
-  const complete = open.questions.every((question) => (answers[question.id]?.length ?? 0) > 0);
+  const complete = visible.every((question) => (picked[question.id]?.length ?? 0) > 0 || Boolean(others[question.id]?.trim()));
   const finish = async (path: string, body?: unknown) => {
     setBusy(true);
     setError(null);
@@ -246,7 +319,7 @@ export function QuestionCard({ threadId, waiting, worker }: { threadId: string; 
         The agent asks
         {more > 0 ? <span className="ask-more"> first (and {more} more)</span> : null}
       </p>
-      {open.questions.map((question) => (
+      {visible.map((question) => (
         <Fragment key={question.id}>
         <QuestionRow
           question={question}
