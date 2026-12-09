@@ -35,7 +35,12 @@ cat > "$tmp/bin/npm" <<'EOF'
 echo "npm $*" >> "$STUB_LOG"
 [ -z "${STUB_NPM_FAIL:-}" ]
 EOF
-chmod +x "$tmp/bin/cargo" "$tmp/bin/npm"
+cat > "$tmp/bin/node" <<'EOF'
+#!/bin/sh
+echo "node $*" >> "$STUB_LOG"
+[ -z "${STUB_NODE_FAIL:-}" ]
+EOF
+chmod +x "$tmp/bin/cargo" "$tmp/bin/npm" "$tmp/bin/node"
 export STUB_LOG="$tmp/calls.log"
 export PATH="$tmp/bin:$PATH"
 
@@ -51,7 +56,8 @@ setup() {
     git config user.email t@example.com; git config user.name t
     mkdir -p .githooks scripts crates/x web/src/generated docs
     cp "$here/.githooks/pre-push" .githooks/pre-push
-    for s in test_check_rust_arch check_rust_arch test_check_ci_required_names check_ci_required_names; do
+    for s in test_check_rust_arch check_rust_arch test_check_ci_required_names check_ci_required_names \
+             test_ci_timing test_main_red; do
       printf 'import os, sys\nsys.exit(int(os.environ.get("STUB_PY_FAIL") == "%s"))\n' "$s" > "scripts/$s.py"
     done
     echo base > crates/x/lib.rs; echo base > web/src/a.ts; echo base > web/src/generated/Device.ts; echo base > docs/a.md
@@ -62,7 +68,7 @@ setup() {
     git checkout -q -b feat
   )
   : > "$STUB_LOG"
-  unset STUB_FMT_FAIL STUB_NPM_FAIL STUB_PY_FAIL STUB_CONTRACTS_FAIL STUB_STALE
+  unset STUB_FMT_FAIL STUB_NPM_FAIL STUB_NODE_FAIL STUB_PY_FAIL STUB_CONTRACTS_FAIL STUB_STALE
 }
 
 # Commits a change to one file on the feature branch and runs the hook as git push would.
@@ -89,6 +95,9 @@ assert "clean push ran cargo fmt" has "cargo fmt --all --check" "$STUB_LOG"
 assert "clean push ran the contracts generation test" has "cargo test -p orbyn-contracts" "$STUB_LOG"
 assert "runs only the contracts test, no other test, build or clippy" test "$(grep -Ec '^cargo (build|clippy|test)' "$STUB_LOG")" -eq 1
 assert "required-names check ran" has "check_ci_required_names" "$tmp/out"
+assert "ci timing tests ran" has "python3 scripts/test_ci_timing.py" "$tmp/out"
+assert "main red tests ran" has "python3 scripts/test_main_red.py" "$tmp/out"
+assert "scripts node:test files ran" has "node --test scripts/host-plan.test.mjs scripts/node-host-check.test.mjs scripts/smoke-app-install.test.mjs" "$STUB_LOG"
 
 setup
 STUB_CONTRACTS_FAIL=1 run_hook crates/x/lib.rs; code=$?
@@ -106,11 +115,22 @@ assert "script check failure blocks" test "$code" -ne 0
 assert "script failure is named" has "FAILED: python3 scripts/test_check_ci_required_names.py" "$tmp/out"
 
 setup
+STUB_PY_FAIL=test_main_red run_hook scripts/x.py; code=$?
+assert "main red test failure blocks" test "$code" -ne 0
+assert "main red test failure is named" has "FAILED: python3 scripts/test_main_red.py" "$tmp/out"
+
+setup
+STUB_NODE_FAIL=1 run_hook scripts/x.py; code=$?
+assert "scripts node:test failure blocks" test "$code" -ne 0
+assert "scripts node:test failure is named" has "FAILED: node --test scripts/host-plan.test.mjs" "$tmp/out"
+
+setup
 run_hook web/src/a.ts; code=$?
 assert "web without node_modules passes" test "$code" -eq 0
 assert "web skip is announced with the reason" has "SKIPPED web check.*node_modules is missing" "$tmp/out"
 assert "web skip does not run npm" lacks "npm" "$STUB_LOG"
 assert "web only change skips rust checks" lacks "cargo" "$STUB_LOG"
+assert "web only change skips the scripts unit tests" lacks "node" "$STUB_LOG"
 
 setup
 mkdir "$tmp/work/web/node_modules"
