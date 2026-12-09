@@ -275,8 +275,10 @@ const openWith = async (spawn, options) => {
 };
 
 // The SDK writes `initialize` before the spawn error arrives, so a missing program really answered `write EPIPE`
-// (Muse Code 1.4.25 with @muse-code/sdk 1.4.6, a bad musePath).
-test("a missing musePath that surfaces as EPIPE is a not-found error naming the path", async () => {
+// (Muse Code 1.4.25 with @muse-code/sdk 1.4.6, a bad musePath). The not-found mapping reads `programMissing`,
+// which is not applied on Windows, so the same guard `programMissing tells a missing path...` uses applies here.
+test("a missing musePath that surfaces as EPIPE is a not-found error naming the path", async (t) => {
+  if (process.platform === "win32") return t.skip("the Windows launcher resolves the name");
   const res = await openWith(failingStart(epipe()), { musePath: "/nonexistent/dir/muse" });
   assert.equal(res.ok, false);
   assert.equal(res.error.cause.kind, "engine");
