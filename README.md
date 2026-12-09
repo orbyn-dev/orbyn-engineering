@@ -143,9 +143,11 @@ cd web && npm run check && npm test
 ```
 
 `Real-spec smoke`, `Contributor licence agreement`, `Release` (manual), `CodeQL` and
-`Dependabot` are active in `.github/workflows/`. The main CI check workflows (`ci.yml`,
-`pr-title.yml`, `pr-commit-trailers.yml`, `pr-ai-usage.yml`, `ui-preview.yml`) are
-currently disabled on GitHub, and no status check is set as required on `main`; `main`
+`Dependabot` are active in `.github/workflows/`. Every other workflow is
+currently disabled on GitHub (`ci.yml`, `pr-title.yml`, `pr-commit-trailers.yml`,
+`pr-ai-usage.yml`, `ui-preview.yml`, `ui-preview-cleanup.yml`, `account-e2e.yml`,
+`ci-retry.yml`, `ci-timing.yml`, `labeler.yml`, `main-red.yml`, `opengrep.yml`; #2186),
+and no status check is set as required on `main`; `main`
 takes changes only through pull requests with one code-owner approval. See
 [CONTRIBUTING.md](CONTRIBUTING.md#protected-main).
 

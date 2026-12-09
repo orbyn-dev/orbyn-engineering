@@ -62,5 +62,5 @@ existing documents give.
 - Control 3: built and tested on macOS paths; the Windows ACL and a hands-on attempt from an engine are not observed.
 - Item 3 and D12: **Planned**: two-factor off and protection change have no route in this app (managed on orbyn.dev), so there is nothing to guard yet; the route-table test fails a new account-changing route that skips the guard (account.md, gate 8).
 - Follow-up 12: the Engine's v3-message and expiry guarantees, taken from the Engine.
-- Two-device sync end to end: `two_devices_of_one_account_follow_each_other_and_merge_after_being_apart` (`tests/e2e_engine.rs`) needs the Engine's local stack and runs in `.github/workflows/account-e2e.yml`, which is not a required check. Not run for this packet.
+- Two-device sync end to end: `two_devices_of_one_account_follow_each_other_and_merge_after_being_apart` (`tests/e2e_engine.rs`) needs the Engine's local stack and runs in `.github/workflows/account-e2e.yml`, which is not a required check and is disabled on GitHub at the moment (#2186). Not run for this packet.
 - Statuses come from reading code and test names at the commit above. The control 3 rows rest on tests that were run when that guard merged (#1157: `cargo test -p orbyn-core`, 3017 tests, one crew test flaky under load and passing alone).
