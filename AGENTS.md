@@ -40,6 +40,9 @@ Product UI/UX Designer before it is built; never invent it. Public files may lin
 
 ## Checks
 
+`engine-host` is a separate npm package: `cd engine-host && npm ci && npm test` runs
+its tests, which neither command below reaches.
+
 ```bash
 cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
 ```

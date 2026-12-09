@@ -213,6 +213,10 @@ a fresh private target for verification; do not use a hard-linked target alongsi
 a writer to the original. The per-worktree convention above works on both
 supported platforms without a cache-copy tool.
 
+One component with tests is outside both commands: `engine-host` is a separate npm
+package, and no CI job runs its suite either. For a host change, run
+`cd engine-host && npm ci && npm test`.
+
 Run the affected checks locally before pushing:
 
 ```bash
