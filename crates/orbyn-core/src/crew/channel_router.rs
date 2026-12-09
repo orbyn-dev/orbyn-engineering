@@ -187,35 +187,6 @@ pub(crate) fn is_continue_command(text: &str) -> bool {
     matches!(normalized.as_str(), "continue" | "resume")
 }
 
-fn is_question_or_small_edit(request: &ThreadPostRequest) -> bool {
-    // Explicit substantial-change hints always force CoSPlan even if phrased as a question.
-    if request.requires_new_test {
-        return false;
-    }
-    if let Some(files) = request.estimated_files {
-        return files <= 2;
-    }
-    let trimmed = request.text.trim();
-    if trimmed.ends_with('?') {
-        return true;
-    }
-    let lower = trimmed.to_ascii_lowercase();
-    const QUESTION_PREFIXES: &[&str] = &[
-        "what ",
-        "why ",
-        "how ",
-        "where ",
-        "when ",
-        "who ",
-        "explain ",
-        "summarize ",
-        "can you explain",
-    ];
-    QUESTION_PREFIXES
-        .iter()
-        .any(|prefix| lower.starts_with(prefix))
-}
-
 fn is_builder_writer(cfg: &CrewBotConfig) -> bool {
     cfg.role == CrewBotRole::Builder || cfg.worktree_isolated
 }
@@ -498,12 +469,10 @@ impl ThreadChannelService {
         }
 
         // 2. DeterministicFirst: "continue" / "resume" (0 LLM calls).
-        if is_continue_command(&request.text) {
-            let (task_id, bot_id, bots) = self
-                .resume_paused_task(thread_id, profile, recorded_mode, None)?
-                .ok_or_else(|| {
-                    CoreError::Invalid("no paused or stopped task to continue".into())
-                })?;
+        if is_continue_command(&request.text)
+            && let Some((task_id, bot_id, bots)) =
+                self.resume_paused_task(thread_id, profile, recorded_mode, None)?
+        {
             self.emit(thread_id, ThreadChannelState::Dispatched, bots.clone());
             return Ok(ThreadPostDecision {
                 thread_id: thread_id.to_owned(),
@@ -577,52 +546,23 @@ impl ThreadChannelService {
             });
         }
 
-        // 4. Non-deterministic prompts: CoS routing (1 LLM routing call).
-        if is_question_or_small_edit(request) {
-            let (state, bots) = {
-                let mut threads = self.threads.lock().expect("channel_router mutex poisoned");
-                let rec = threads.entry(thread_id.to_owned()).or_default();
-                rec.sync_roles_from(profile);
-                rec.last_mode = Some(recorded_mode);
-                if !rec.is_in_active_engineering_flow() {
-                    rec.state = ThreadChannelState::CoSDirect;
-                }
-                (rec.state, rec.sorted_bots())
-            };
-            self.emit(thread_id, state, bots.clone());
-            return Ok(ThreadPostDecision {
-                thread_id: thread_id.to_owned(),
-                state,
-                target: ThreadRouteTarget::CoSDirect,
-                llm_routing_calls: 1,
-                stale_reasons: Vec::new(),
-                delegated_bots: bots,
-            });
-        }
-
-        // Substantial engineering request -> CoSPlan -> Dispatched.
-        let builder_cfg = enabled_bots
-            .iter()
-            .find(|b| b.role == CrewBotRole::Builder)
-            .or_else(|| enabled_bots.first())
-            .copied()
-            .ok_or_else(|| {
-                CoreError::Invalid("no enabled builder bot in project crew profile".into())
-            })?;
-
-        let (_, bots) = self.dispatch_to_bots(
-            thread_id,
-            profile,
-            &[builder_cfg],
-            &request.text,
-            Some(recorded_mode),
-        )?;
-        self.emit(thread_id, ThreadChannelState::Dispatched, bots.clone());
+        // 4. Non-deterministic prompts: CoSDirect (Chief of Staff decides whether to delegate via crew_delegate).
+        let (state, bots) = {
+            let mut threads = self.threads.lock().expect("channel_router mutex poisoned");
+            let rec = threads.entry(thread_id.to_owned()).or_default();
+            rec.sync_roles_from(profile);
+            rec.last_mode = Some(recorded_mode);
+            if !rec.is_in_active_engineering_flow() {
+                rec.state = ThreadChannelState::CoSDirect;
+            }
+            (rec.state, rec.sorted_bots())
+        };
+        self.emit(thread_id, state, bots.clone());
         Ok(ThreadPostDecision {
             thread_id: thread_id.to_owned(),
-            state: ThreadChannelState::Dispatched,
-            target: ThreadRouteTarget::CoSPlan,
-            llm_routing_calls: 1,
+            state,
+            target: ThreadRouteTarget::CoSDirect,
+            llm_routing_calls: 0,
             stale_reasons: Vec::new(),
             delegated_bots: bots,
         })
@@ -1542,11 +1482,13 @@ mod tests {
         assert_eq!(q.target, ThreadRouteTarget::CoSDirect);
         assert_eq!(q.state, ThreadChannelState::Dispatched);
 
-        // Prompt ending in '?' with estimated_files > 2 must NOT route to CoSDirect
+        // Substantial prompts without deterministic @mention still route to CoSDirect
         let mut big_q = post_req("Can you refactor the entire auth layer?");
         big_q.estimated_files = Some(5);
         let d_big = svc.post("th-big", &big_q, &profile, &global).unwrap();
-        assert_eq!(d_big.target, ThreadRouteTarget::CoSPlan);
+        assert_eq!(d_big.target, ThreadRouteTarget::CoSDirect);
+        assert_eq!(d_big.state, ThreadChannelState::CoSDirect);
+        assert!(d_big.delegated_bots.is_empty());
 
         // Report builder task -> Reviewing
         assert_eq!(
@@ -1903,5 +1845,43 @@ mod tests {
             sched.snapshot("th-target", "reviewer").unwrap().state,
             BotSessionState::Paused
         );
+    }
+
+    #[test]
+    fn plain_prompts_and_unpaused_continue_route_to_cos_direct_without_spawning_builder() {
+        let sched = Arc::new(BotDrainScheduler::new());
+        let svc = ThreadChannelService::new(sched.clone());
+        let profile = ready_profile();
+        let global = CrewGlobalSettings::default();
+
+        let mut substantial = post_req("Refactor the entire subsystem across crates");
+        substantial.estimated_files = Some(5);
+        substantial.requires_new_test = true;
+
+        for (idx, req) in [
+            post_req("Proceed"),
+            post_req("retry this"),
+            post_req("continue"),
+            substantial,
+        ]
+        .iter()
+        .enumerate()
+        {
+            let th = format!("th-cos-{idx}");
+            let decision = svc.post(&th, req, &profile, &global).unwrap();
+            assert_eq!(
+                decision.state,
+                ThreadChannelState::CoSDirect,
+                "{decision:?}"
+            );
+            assert_eq!(
+                decision.target,
+                ThreadRouteTarget::CoSDirect,
+                "{decision:?}"
+            );
+            assert!(decision.delegated_bots.is_empty(), "{decision:?}");
+            assert!(svc.active_bots(&th).is_empty());
+            assert!(sched.snapshot(&th, "builder").is_none());
+        }
     }
 }

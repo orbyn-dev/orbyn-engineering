@@ -13,8 +13,8 @@ use std::sync::Arc;
 
 use orbyn_contracts::{
     AgUiEvent, BotEffort, BotSessionState, CREW_MAX_DEPTH, CrewBotConfig, CrewBotRole,
-    CrewThreadMode, DelegateTask, EngineStatus, ModelSelection, PermissionMode,
-    ProjectCrewProfileState, RunState, Thread, ThreadUsage, UpdateThread,
+    CrewGlobalSettings, CrewThreadMode, DelegateTask, EngineStatus, ModelSelection, PermissionMode,
+    ProjectCrewProfile, ProjectCrewProfileState, RunState, Thread, ThreadUsage, UpdateThread,
 };
 use serde_json::{Value, json};
 
@@ -109,6 +109,18 @@ impl PipeNonDefault for String {
         } else {
             Some(self)
         }
+    }
+}
+
+fn role_delegation_guidance(role: CrewBotRole) -> &'static str {
+    match role {
+        CrewBotRole::Reviewer => "code reviews, PR/diff reviews, bug and security audits",
+        CrewBotRole::Researcher => "codebase audits, exploration, investigation, and research",
+        CrewBotRole::Builder => "code edits, feature implementation, and bug fixes",
+        CrewBotRole::Tester => "writing/running tests, QA, and verification",
+        CrewBotRole::Designer => "UI/UX design, layout, and styling",
+        CrewBotRole::Architect => "architecture, module boundaries, and technical design",
+        CrewBotRole::Custom => "specialized project tasks matching this bot's role",
     }
 }
 
@@ -263,6 +275,63 @@ impl Core {
         }
     }
 
+    fn effective_thread_crew_mode(
+        &self,
+        thread_id: &str,
+        profile: &ProjectCrewProfile,
+        global: &CrewGlobalSettings,
+    ) -> CrewThreadMode {
+        let parent_id = {
+            let reg = self
+                .crew_channel_runs
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            reg.active_by_child
+                .get(thread_id)
+                .map(|r| r.parent_thread_id.clone())
+                .or_else(|| {
+                    reg.persistent_child
+                        .iter()
+                        .find(|((_, _), child)| child.as_str() == thread_id)
+                        .map(|((parent, _), _)| parent.clone())
+                })
+        };
+        self.crew_channels
+            .thread_mode(parent_id.as_deref().unwrap_or(thread_id))
+            .or(profile.default_thread_mode)
+            .unwrap_or(global.default_thread_mode)
+    }
+
+    pub(crate) fn ready_team_profile_for_thread(
+        &self,
+        thread: &Thread,
+    ) -> Option<ProjectCrewProfile> {
+        if !self.crew_enabled() {
+            return None;
+        }
+        let crew_store = ProjectCrewStore::new(self.store.clone());
+        let profile = crew_store.profile(&thread.project_id).ok()?;
+        if profile.state != ProjectCrewProfileState::Ready {
+            return None;
+        }
+        let global = crew_store.global_settings().ok()?;
+        if self.effective_thread_crew_mode(&thread.id, &profile, &global) == CrewThreadMode::Solo {
+            return None;
+        }
+        Some(profile)
+    }
+
+    pub(crate) fn should_hide_legacy_crew_route(&self, thread_id: &str) -> bool {
+        if !self.crew_enabled() {
+            return false;
+        }
+        let Ok(thread) = self.store.thread(thread_id) else {
+            return false;
+        };
+        self.ready_team_profile_for_thread(&thread)
+            .is_some_and(|p| p.roster.iter().any(|b| b.enabled))
+    }
+
     /// Returns the `<chief_of_staff_coordinator>` context block for a Team-mode parent thread
     /// when its project Crew profile is `Ready`, or `None` for Solo mode / non-ready profiles /
     /// subagents / Crew workers.
@@ -279,33 +348,24 @@ impl Core {
             return None;
         }
 
-        let crew_store = ProjectCrewStore::new(self.store.clone());
-        let profile = crew_store.profile(&thread.project_id).ok()?;
-        if profile.state != ProjectCrewProfileState::Ready {
-            return None;
-        }
-        let global = crew_store.global_settings().ok()?;
-        let effective_mode = self
-            .crew_channels
-            .thread_mode(&thread.id)
-            .or(profile.default_thread_mode)
-            .unwrap_or(global.default_thread_mode);
-        if effective_mode == CrewThreadMode::Solo {
-            return None;
-        }
+        let profile = self.ready_team_profile_for_thread(thread)?;
 
         let mut text = String::from(
             "<chief_of_staff_coordinator>\n\
              You are the **Chief of Staff (Coordinator)** for this project in **Team** mode.\n\
              Direct vs delegation rule:\n\
-             - Answer quick questions and small clear edits (<= 2 files, no new tests) directly.\n\
-             - For any substantial task (codebase audits, feature implementation, multi-file edits, \
-             research, independent review, QA/release verification), delegate to configured Crew \
-             Bots using `crew_delegate` (or `crew_start` when a formal brief + answer key \
-             verification is needed) instead of executing everything inline yourself.\n\
+             - Quick questions and small clear edits (`<= 2` files, no new tests): handle directly.\n\
+             - For any code review, codebase audit, research, independent review, QA/test verification, \
+             or multi-file implementation/edits, you **MUST delegate via the `crew_delegate` MCP tool** \
+             (`crew_delegate(bot=\"<bot_id>\", prompt=\"...\")`) to one or more of the Enabled Crew Bots below.\n\
+             - Do **NOT** use your engine's built-in internal subagents (`explore`, `task`, `Agent`, etc.) \
+             or execute substantial reviews, audits, research, or multi-file edits inline when an enabled \
+             Crew Bot can handle that role.\n\
+             - Do **NOT** call legacy `crew_route` (or `crew_start`) for Project Crew bots — dispatch directly \
+             via `crew_delegate(bot=\"<bot_id>\", prompt=\"...\")`.\n\
              Constraints: `StrictDepthOne` (`max_depth = 1`) and `NoSilentModelSwap` (configured \
              bot providers/models are never silently substituted).\n\n\
-             Enabled Crew Bots:\n",
+             Enabled Crew Bots (call `crew_delegate` with `bot` set to `<bot_id>`):\n",
         );
 
         let enabled_bots: Vec<&CrewBotConfig> =
@@ -320,8 +380,15 @@ impl Core {
                     bot.model.as_str()
                 };
                 text.push_str(&format!(
-                    "- {} (`@{}`): role={:?}, provider={}, model={}, worktree_isolated={}\n",
-                    bot.name, bot.id, bot.role, bot.provider, model, bot.worktree_isolated
+                    "- {} (`bot`: `{}`, mention: `@{}`): role={:?} — use for {}; provider={}, model={}, worktree_isolated={}\n",
+                    bot.name,
+                    bot.id,
+                    bot.id,
+                    bot.role,
+                    role_delegation_guidance(bot.role),
+                    bot.provider,
+                    model,
+                    bot.worktree_isolated
                 ));
             }
         }
@@ -1748,6 +1815,256 @@ mod tests {
             inherited_bot_permission_mode(&parent, &kiro_modes),
             PermissionMode::NoApprovals
         );
+        core.runs.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn chief_of_staff_context_directs_crew_delegate_and_bans_internal_subagents_and_legacy_route()
+     {
+        let dir = TempDir::new();
+        let core = stub_core(&dir, Vec::new());
+        let project = core
+            .store
+            .add_project(NewProject {
+                path: "/project",
+                name: "project",
+                is_git: false,
+                managed: false,
+                scratch: false,
+            })
+            .unwrap();
+        let thread = core
+            .store
+            .create_thread(NewThread {
+                project_id: project.id.clone(),
+                title: "lead".into(),
+                engine: "alpha".into(),
+                model: None,
+                cwd: "/project".into(),
+                worktree: None,
+                skill_profile: None,
+                parent_thread_id: None,
+                relation: None,
+                scratch: false,
+            })
+            .unwrap();
+
+        let reviewer = CrewBotConfig {
+            id: "review".into(),
+            name: "Review Bot".into(),
+            role: CrewBotRole::Reviewer,
+            face_shape: BotFaceShape::Hex,
+            face_color: "#22C55E".into(),
+            provider: "alpha".into(),
+            model: "default".into(),
+            effort: BotEffort::Medium,
+            worktree_isolated: false,
+            enabled: true,
+        };
+        let researcher = CrewBotConfig {
+            id: "research".into(),
+            name: "Research Bot".into(),
+            role: CrewBotRole::Researcher,
+            face_shape: BotFaceShape::Circle,
+            face_color: "#06B6D4".into(),
+            provider: "alpha".into(),
+            model: "default".into(),
+            effort: BotEffort::Medium,
+            worktree_isolated: false,
+            enabled: true,
+        };
+        let builder = CrewBotConfig {
+            id: "build".into(),
+            name: "Build Bot".into(),
+            role: CrewBotRole::Builder,
+            face_shape: BotFaceShape::Squircle,
+            face_color: "#4F8EF7".into(),
+            provider: "alpha".into(),
+            model: "default".into(),
+            effort: BotEffort::Medium,
+            worktree_isolated: true,
+            enabled: true,
+        };
+        let mut disabled = test_bot(BotEffort::Low);
+        disabled.id = "hidden".into();
+        disabled.name = "Hidden Bot".into();
+        disabled.enabled = false;
+
+        let mut profile = test_profile(&project.id, reviewer);
+        profile.roster.push(researcher);
+        profile.roster.push(builder);
+        profile.roster.push(disabled);
+        core.crew_save_project_profile(&project.id, profile)
+            .await
+            .unwrap();
+
+        let ctx = core
+            .chief_of_staff_context(&thread)
+            .expect("chief of staff context in Ready Team mode");
+        assert!(ctx.contains("<chief_of_staff_coordinator>"), "{ctx}");
+        assert!(ctx.contains("</chief_of_staff_coordinator>"), "{ctx}");
+        assert!(ctx.contains("crew_delegate"), "{ctx}");
+        assert!(
+            ctx.contains("explore") && ctx.contains("task") && ctx.contains("Agent"),
+            "{ctx}"
+        );
+        assert!(ctx.contains("crew_route"), "{ctx}");
+        assert!(
+            ctx.contains("`bot`: `review`") && ctx.contains("`@review`"),
+            "{ctx}"
+        );
+        assert!(
+            ctx.contains("code reviews, PR/diff reviews, bug and security audits"),
+            "{ctx}"
+        );
+        assert!(
+            ctx.contains("`bot`: `research`") && ctx.contains("`@research`"),
+            "{ctx}"
+        );
+        assert!(
+            ctx.contains("codebase audits, exploration, investigation, and research"),
+            "{ctx}"
+        );
+        assert!(
+            ctx.contains("`bot`: `build`") && ctx.contains("`@build`"),
+            "{ctx}"
+        );
+        assert!(
+            ctx.contains("code edits, feature implementation, and bug fixes"),
+            "{ctx}"
+        );
+        assert!(!ctx.contains("Hidden Bot"), "{ctx}");
+        core.runs.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn should_hide_legacy_crew_route_tracks_ready_team_mode_and_enabled_roster() {
+        use orbyn_contracts::ThreadPostRequest;
+
+        let dir = TempDir::new();
+        let core = stub_core(&dir, Vec::new());
+        let project = core
+            .store
+            .add_project(NewProject {
+                path: "/project",
+                name: "project",
+                is_git: false,
+                managed: false,
+                scratch: false,
+            })
+            .unwrap();
+        let thread = core
+            .store
+            .create_thread(NewThread {
+                project_id: project.id.clone(),
+                title: "lead".into(),
+                engine: "alpha".into(),
+                model: None,
+                cwd: "/project".into(),
+                worktree: None,
+                skill_profile: None,
+                parent_thread_id: None,
+                relation: None,
+                scratch: false,
+            })
+            .unwrap();
+
+        // Unconfigured -> false.
+        assert!(!core.should_hide_legacy_crew_route(&thread.id));
+
+        // Ready + Team + enabled bot -> true.
+        let profile = core
+            .crew_save_project_profile(
+                &project.id,
+                test_profile(&project.id, test_bot(BotEffort::Medium)),
+            )
+            .await
+            .unwrap();
+        assert!(core.should_hide_legacy_crew_route(&thread.id));
+
+        // Per-thread Solo -> false.
+        let global = super::ProjectCrewStore::new(core.store.clone())
+            .global_settings()
+            .unwrap();
+        core.crew_channels
+            .post(
+                &thread.id,
+                &ThreadPostRequest {
+                    project_id: project.id.clone(),
+                    text: "quick question".into(),
+                    mode: Some(CrewThreadMode::Solo),
+                    reply_to_task_id: None,
+                    run_solo_once: false,
+                    estimated_files: None,
+                    requires_new_test: false,
+                    target_bot_id: None,
+                },
+                &profile,
+                &global,
+            )
+            .unwrap();
+        assert!(!core.should_hide_legacy_crew_route(&thread.id));
+
+        // Per-thread back to Team -> true.
+        core.crew_channels
+            .post(
+                &thread.id,
+                &ThreadPostRequest {
+                    project_id: project.id.clone(),
+                    text: "back to team".into(),
+                    mode: Some(CrewThreadMode::Team),
+                    reply_to_task_id: None,
+                    run_solo_once: false,
+                    estimated_files: None,
+                    requires_new_test: false,
+                    target_bot_id: None,
+                },
+                &profile,
+                &global,
+            )
+            .unwrap();
+        assert!(core.should_hide_legacy_crew_route(&thread.id));
+
+        // Profile default Solo on a fresh thread -> false.
+        let fresh_thread = core
+            .store
+            .create_thread(NewThread {
+                project_id: project.id.clone(),
+                title: "fresh".into(),
+                engine: "alpha".into(),
+                model: None,
+                cwd: "/project".into(),
+                worktree: None,
+                skill_profile: None,
+                parent_thread_id: None,
+                relation: None,
+                scratch: false,
+            })
+            .unwrap();
+        let mut solo_profile = test_profile(&project.id, test_bot(BotEffort::Medium));
+        solo_profile.default_thread_mode = Some(CrewThreadMode::Solo);
+        core.crew_save_project_profile(&project.id, solo_profile)
+            .await
+            .unwrap();
+        assert!(!core.should_hide_legacy_crew_route(&fresh_thread.id));
+
+        // Stale profile -> false.
+        let mut stale_profile = test_profile(&project.id, test_bot(BotEffort::Medium));
+        stale_profile.state = ProjectCrewProfileState::Stale;
+        core.store
+            .save_project_crew_profile(&stale_profile, "test")
+            .unwrap();
+        assert!(!core.should_hide_legacy_crew_route(&thread.id));
+
+        // Ready + Team with 0 enabled bots -> false.
+        let mut disabled_bot = test_bot(BotEffort::Medium);
+        disabled_bot.enabled = false;
+        let zero_enabled = test_profile(&project.id, disabled_bot);
+        core.store
+            .save_project_crew_profile(&zero_enabled, "test")
+            .unwrap();
+        assert!(!core.should_hide_legacy_crew_route(&thread.id));
+
         core.runs.shutdown().await;
     }
 }

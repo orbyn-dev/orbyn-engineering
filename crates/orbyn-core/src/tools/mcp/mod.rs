@@ -232,7 +232,11 @@ impl McpService {
             "tools/list" => {
                 let mut tools = tool_list(binding.permission_prompt, self.devices_available());
                 if self.crew_enabled() {
-                    tools.extend(crate::crew::tool_specs());
+                    let include_legacy_route =
+                        !self.host.get().and_then(Weak::upgrade).is_some_and(|core| {
+                            core.should_hide_legacy_crew_route(&binding.scope.thread_id)
+                        });
+                    tools.extend(crate::crew::tool_specs_for_thread(include_legacy_route));
                 }
                 if self.code_mode_enabled(&binding.scope.engine) {
                     tools.extend(code::specs());
