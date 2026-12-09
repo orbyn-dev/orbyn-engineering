@@ -56,7 +56,7 @@ test("an update is refused while the engine has an active run, and the installer
   const fixture = await startUpdateFixture();
   try {
     const thread = await fixture.service.api<{ id: string }>("POST", "/api/threads", { project_id: fixture.projectId, engine: "claude", title: "Busy" });
-    await fixture.service.api("POST", `/api/threads/${thread.id}/runs`, { prompt: "[hang]" });
+    const run = await fixture.service.api<{ id: string }>("POST", `/api/threads/${thread.id}/runs`, { prompt: "[hang]" });
     await expect.poll(async () => (await fixture.service.api<{ active_run: { state: string } | null }>("GET", `/api/threads/${thread.id}`)).active_run?.state, { timeout: 30_000 }).toBe("running");
     const dialog = await openUpdateDialog(page, fixture);
     const answered = page.waitForResponse(isUpdate);
@@ -68,7 +68,8 @@ test("an update is refused while the engine has an active run, and the installer
     // Refused before the installer: none of its lines reached the dialog, and the version is unchanged.
     await expect(dialog).not.toContainText(LINES[0]!);
     expect((await fixture.status())?.version).toBe(FROM);
-    await fixture.service.api("POST", `/api/threads/${thread.id}/cancel`, {}).catch(() => undefined);
+    // Ends the hung run before the fixture stops, through the route that exists: a rename now fails the test.
+    await fixture.service.api("POST", `/api/runs/${run.id}/cancel`, {});
   } finally {
     await fixture.stop();
   }
