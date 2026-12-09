@@ -8,10 +8,36 @@ import { AsyncQueue } from "../src/asyncQueue.mjs";
 // against the frames the family writes, emit_inbound entries are fed to the Connection as the server's
 // lines, and the pump blocks at the next expected frame. The Connection mints the recorded command ids
 // (metadata.commandIds), so request ids and ids line up one for one. `<workspace>` is replaced.
-// turn/start is compared on the fields the family owns: T3 wraps the prompt in its own runtime_info.
+// turn/start is compared on the fields the family owns: T3 wraps the prompt in its own runtime_info,
+// and workspaceRoots is compared as a directory rather than as the recording machine's spelling.
 const TURN_START_KEYS = ["sessionId", "commandId", "workspaceRoots", "ifBusy"];
 
 const sub = (value, workspace) => JSON.parse(JSON.stringify(value).replaceAll('"<workspace>"', JSON.stringify(workspace)));
+
+// The recording spells its workspace the way the machine that made it did (`/work`, POSIX). The same
+// directory has other legitimate spellings here: Windows verbatim (`\\?\C:\work`), Windows separators
+// and Windows case. Compare the directory, not the spelling: strip a verbatim prefix, unify the
+// separators, ignore case on Windows, and ignore a volume only when just one side names one (a POSIX
+// recording cannot say which drive its `/` maps to). A genuinely different root still differs.
+const canonicalRoot = (root) =>
+  root
+    .replace(/^\\\\\?\\UNC\\/i, "\\\\")
+    .replace(/^\\\\\?\\/, "")
+    .replace(/\\/g, "/")
+    .replace(/\/{2,}/g, "/")
+    .replace(/\/+$/, "");
+const VOLUME = /^[a-zA-Z]:(?=\/)/;
+
+/** True when a recorded workspace root and the root the family sent name the same directory. */
+export function sameWorkspaceRoot(recorded, actual, { platform = process.platform } = {}) {
+  if (typeof recorded !== "string" || typeof actual !== "string") return false;
+  const left = canonicalRoot(recorded);
+  const right = canonicalRoot(actual);
+  const fold = (root) => (platform === "win32" ? root.toLowerCase() : root);
+  if (fold(left) === fold(right)) return true;
+  if ((VOLUME.test(left)) === (VOLUME.test(right))) return false; // both or neither name a drive: keep it
+  return fold(left.replace(VOLUME, "")) === fold(right.replace(VOLUME, ""));
+}
 
 export function replayMuse(source, { workspace = "/work" } = {}) {
   const entries = (Array.isArray(source) ? source : readFileSync(source, "utf8").trim().split("\n").map((l) => JSON.parse(l)));
@@ -40,7 +66,21 @@ export function replayMuse(source, { workspace = "/work" } = {}) {
     if (expected.result !== undefined) assert.deepEqual(actual.result, expected.result, "reply result");
     if (expected.params === undefined || expected.method === "initialize") return; // clientInfo and requested capabilities are ours
     if (expected.method === "turn/start") {
-      for (const key of TURN_START_KEYS) assert.deepEqual(actual.params[key], expected.params[key], `turn/start.${key}`);
+      for (const key of TURN_START_KEYS) {
+        if (key !== "workspaceRoots") {
+          assert.deepEqual(actual.params[key], expected.params[key], `turn/start.${key}`);
+          continue;
+        }
+        const recorded = expected.params.workspaceRoots ?? [];
+        const sent = actual.params.workspaceRoots ?? [];
+        assert.equal(sent.length, recorded.length, "turn/start.workspaceRoots count");
+        recorded.forEach((root, index) =>
+          assert.ok(
+            sameWorkspaceRoot(root, sent[index]),
+            `turn/start.workspaceRoots[${index}] names a different directory: recorded ${JSON.stringify(root)}, sent ${JSON.stringify(sent[index])}`,
+          ),
+        );
+      }
       assert.deepEqual(actual.params.input.at(-1), expected.params.input.at(-1), "turn/start prompt text");
       return;
     }
