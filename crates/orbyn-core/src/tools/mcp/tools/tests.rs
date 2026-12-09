@@ -27,6 +27,10 @@ use crate::store::{NewProject, NewThread};
 use crate::testing::{TempDir, run_git};
 use crate::tools::mcp::McpBinding;
 
+use self::device_support::{
+    argv_ends_with, device_calls, device_tool_names, device_tools, wait_for_pending_approval,
+};
+
 use super::definitions::TOOLS;
 use super::guide::{
     MAX_FILE_NOTE_CHARS, MAX_GUIDE_PATH_BYTES, MAX_GUIDE_STOPS, MAX_STOP_FILES, MAX_STOP_QUESTIONS,
@@ -3203,14 +3207,6 @@ fn make_crew_worker(core: &Core, thread: &str) {
         .unwrap();
 }
 
-/// The device tool names a machine like this one lists, in the table's order.
-fn device_tool_names(devices: &crate::devices::Devices) -> Vec<String> {
-    tool_specs(devices.tools_available())
-        .filter_map(|spec| spec["name"].as_str().map(str::to_owned))
-        .filter(|name| is_device_tool(name))
-        .collect()
-}
-
 #[test]
 fn the_device_tools_are_listed_only_when_one_platform_has_its_tools() {
     let fake = Fake::new();
@@ -3237,22 +3233,6 @@ fn the_device_tools_are_listed_only_when_one_platform_has_its_tools() {
         assert!(has_effect(name), "{name}");
         assert!(is_tool(name), "{name}");
     }
-}
-
-/// Every device tool, in the table's order, so a test can walk the whole surface.
-fn device_tools() -> [&'static str; 10] {
-    [
-        "orbyn_device_list",
-        "orbyn_device_screenshot",
-        "orbyn_device_fold",
-        "orbyn_device_unfold",
-        "orbyn_device_rotate",
-        "orbyn_device_button",
-        "orbyn_device_hinge",
-        "orbyn_device_hinge_preset",
-        "orbyn_device_power_off",
-        "orbyn_device_open",
-    ]
 }
 
 #[tokio::test]
@@ -3674,51 +3654,6 @@ async fn a_path_like_device_id_never_reaches_the_audit_target() {
         assert!(!serialized.contains("alice"), "{id}: {serialized}");
         assert!(!serialized.contains("private"), "{id}: {serialized}");
     }
-}
-
-/// Every argv the fake platform tool ran, as the words after the tool name.
-fn device_calls(w: &DeviceWorld, tool: &str) -> Vec<Vec<String>> {
-    w.fake
-        .calls()
-        .into_iter()
-        .filter(|call| call["tool"] == tool)
-        .map(|call| {
-            call["args"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|arg| arg.as_str().unwrap().to_owned())
-                .collect()
-        })
-        .collect()
-}
-
-/// Whether an argv ends with exactly these words.
-fn argv_ends_with(argv: &[String], tail: &[&str]) -> bool {
-    argv.len() >= tail.len()
-        && argv[argv.len() - tail.len()..]
-            .iter()
-            .zip(tail)
-            .all(|(word, wanted)| word == wanted)
-}
-
-/// The approvals waiting for a person, once a tool has asked the gate in a mode that asks.
-async fn wait_for_pending_approval(w: &DeviceWorld) -> Vec<orbyn_contracts::Approval> {
-    tokio::time::timeout(std::time::Duration::from_secs(5), async {
-        loop {
-            let pending = w
-                .core
-                .store
-                .list_approvals(Some(orbyn_contracts::ApprovalState::Pending))
-                .unwrap();
-            if !pending.is_empty() {
-                return pending;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-        }
-    })
-    .await
-    .expect("the tool never asked the gate")
 }
 
 #[test]
@@ -4174,3 +4109,4 @@ async fn the_device_action_tools_pass_the_services_refusals_through() {
 
 mod device_actions_late;
 mod device_open;
+mod device_support;
