@@ -172,19 +172,20 @@ test("the composer picks model and effort and sets access", async ({ page }) => 
   await expect(trigger).toBeVisible();
   await trigger.click();
   const picker = page.getByRole("dialog", { name: "Choose a model" });
-  // Read the label from the Claude (SDK) group's own first option: a global index can land in another engine's group.
-  const claudeSdkFirst = picker.getByRole("group", { name: "Claude (SDK)" }).getByRole("option").first();
-  await expect(claudeSdkFirst).toBeVisible({ timeout: 15_000 });
-  const label = (await claudeSdkFirst.locator(".model-row-text b").first().innerText()).trim();
+  // Read the label from the Claude group's own first option: a global index can land in another engine's group.
+  const claudeFirst = picker.getByRole("group", { name: "Claude" }).getByRole("option").first();
+  await expect(claudeFirst).toBeVisible({ timeout: 15_000 });
+  const label = (await claudeFirst.locator(".model-row-text b").first().innerText()).trim();
   // The thread.jump shortcuts are listed in Keybindings and belong to the page: the open picker keeps them off it.
   await picker.getByRole("combobox", { name: "Search models" }).press("ControlOrMeta+2");
   await expect(picker).toBeVisible();
   await expect(page).toHaveURL(new RegExp(`#/threads/${id}$`));
-  // The one installed Claude's catalog is drawn under both of its paths, so each group carries one row for the model.
-  const optionsIn = (group: string) => picker.getByRole("group", { name: group }).getByRole("option").filter({ has: page.locator("b", { hasText: new RegExp(`^${label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`) }) });
-  await expect(optionsIn("Claude (SDK)")).toHaveCount(1);
-  await expect(optionsIn("Claude (CLI)")).toHaveCount(1);
-  await optionsIn("Claude (SDK)").click();
+  const claudeOption = picker
+    .getByRole("group", { name: "Claude" })
+    .getByRole("option")
+    .filter({ has: page.locator("b", { hasText: new RegExp(`^${label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`) }) });
+  await expect(claudeOption).toHaveCount(1);
+  await claudeOption.click();
   await expect.poll(async () => (await thread(id) as unknown as { model: string | null }).model).not.toBeNull();
   await expect(page.getByRole("button", { name: label, exact: true })).toBeVisible();
 

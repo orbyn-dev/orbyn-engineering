@@ -118,22 +118,11 @@ button.composer-control:hover:not(:disabled) {
     0 10px 30px var(--color-shadow),
     0 0 0 1px var(--color-borderStrong);
 }
-/* Two paths with a note and a state each need the frame's 480 px; the list grows to its content and still scrolls. */
-.model-picker.has-claude-paths {
-  width: min(480px, calc(100vw - 12px));
-}
 /* After the wide rule: same specificity, so the later one wins in a phone-width window. */
 @media (max-width: 640px) {
   .model-picker {
     width: min(300px, calc(100vw - 12px));
   }
-  .model-picker.has-claude-paths {
-    width: min(320px, calc(100vw - 12px));
-  }
-}
-.model-picker.has-claude-paths .model-list {
-  height: auto;
-  max-height: calc(100dvh - 190px);
 }
 .model-search {
   display: flex;
@@ -314,59 +303,6 @@ button.composer-control:hover:not(:disabled) {
   color: var(--color-muted);
   font-size: var(--text-small);
   text-align: center;
-}
-/* The Claude paths in the model picker: one heading per path, its one helper line, then its models or the engine's state. */
-.model-path-head {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  width: 100%;
-  padding: 10px 9px 3px;
-  border: 0;
-  background: transparent;
-  color: var(--color-muted);
-  font: inherit;
-  font-size: var(--text-caption);
-  text-align: left;
-  cursor: pointer;
-}
-.model-path-head:hover {
-  color: var(--color-text);
-}
-.model-path-name {
-  font: inherit;
-}
-.model-state {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  color: var(--color-muted);
-  font-size: var(--text-caption);
-  white-space: nowrap;
-}
-.model-state::before {
-  content: "";
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: currentColor;
-}
-.model-state.ok::before {
-  background: var(--color-green);
-}
-.model-state.info::before {
-  background: var(--color-blue);
-}
-.model-state.err::before {
-  background: var(--color-danger);
-}
-.model-path-note {
-  padding: 0 9px 4px;
-  color: var(--color-muted);
-  font-size: var(--text-label);
-  line-height: 1.35;
-  overflow-wrap: anywhere;
 }
 .model-state-row {
   display: flex;

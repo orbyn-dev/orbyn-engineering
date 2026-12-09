@@ -15,7 +15,6 @@ const NOT_FOUND = "That terminal output is no longer available. Remove the attac
 const FOLDER_UNTRUSTED = "Trust this folder before changing files in it.";
 const CREW_OFF = "Crew Preview is off. Turn it on in Settings › Crew to start a crew.";
 const TOO_SOON = "A crew was just started in this project. Wait a few seconds and try again.";
-const REVISION_CONFLICT = "That profile changed. Pick it again before starting.";
 const FALLBACK = "Could not start the crew. Try again.";
 
 export interface CrewBriefProject {
@@ -91,8 +90,6 @@ export interface StartFailure {
   message: string;
   /** The start gap: Start crew stays disabled for five seconds. */
   tooSoon: boolean;
-  /** The chosen profile's revision changed; reload profiles and ask the person to pick again. */
-  revisionConflict?: boolean;
 }
 
 const serviceSentence = (failure: ApiFailure): string => failure.message.trim() || FALLBACK;
@@ -118,8 +115,6 @@ export function failureOf(failure: unknown): StartFailure {
       return { message: serviceSentence(failure), tooSoon: false };
     case "too_soon":
       return { message: TOO_SOON, tooSoon: true };
-    case "revision_conflict":
-      return { message: REVISION_CONFLICT, tooSoon: false, revisionConflict: true };
     default:
       return { message: serviceSentence(failure), tooSoon: false };
   }

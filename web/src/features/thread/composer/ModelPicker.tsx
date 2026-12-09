@@ -9,12 +9,11 @@ import {
   ClaudeHostActions, claudeHostDown, claudeHostSentence, claudeHostWaiting, engineGap, pickerGap, PickerGapRow, useEngineHosts,
   type Gap, type HostRow,
 } from "../../enginehost";
-import { HostStateChip, StateWord } from "./pickerStateWords";
 import { NotVerifiedLabel, notVerifiedId, useNotVerified } from "../../../product/engines/notVerified";
 import { acpStartGap, engineSignedOut } from "./acpPickerStates";
 import { UnmanagedLabel } from "../../../product/engines/UnmanagedLabel";
 import { isUnmanaged } from "../../../product/engines/unmanaged";
-import { CLAUDE_CLI_NOTE, CLAUDE_SDK_NOTE, useClaudeEnginePath, type ClaudeEnginePath } from "../../../product/engines/claudePath";
+import { useClaudeEnginePath, type ClaudeEnginePath } from "../../../product/engines/claudePath";
 import { closingProps, Presence } from "../../../ui/Presence";
 import { usePopover } from "../../../ui/usePopover";
 import {
@@ -115,7 +114,6 @@ interface PickerSection {
   engine: EngineStatus;
   name: string;
   path: ClaudeEnginePath | null;
-  note: string | null;
   host: HostRow | null;
 }
 
@@ -128,17 +126,7 @@ type SectionState =
   | { kind: "gap"; gap: Gap; host: HostRow | null }
   | { kind: "host"; host: HostRow; title: string; sentence: string; waiting: boolean };
 
-const CLAUDE_SDK_KEY = "claude:sdk";
-const CLAUDE_CLI_KEY = "claude:cli";
-
 const signedOut = engineSignedOut;
-
-/** The engine's own state word, the same on both Claude paths because both run the same installed claude. */
-function engineWord(engine: EngineStatus): "Ready" | "Not found" | "Signed out" {
-  if (!engine.installed) return "Not found";
-  if (signedOut(engine)) return "Signed out";
-  return "Ready";
-}
 
 /** What stops the engine itself, whatever path is chosen: not installed, or signed out in its own terminal. */
 function engineState(engine: EngineStatus, host: HostRow | null): Gap | null {
@@ -155,17 +143,14 @@ function engineState(engine: EngineStatus, host: HostRow | null): Gap | null {
   return null;
 }
 
-/** The two Claude path sections, or one section for every other engine. */
-function sectionsOf(engines: readonly EngineStatus[], hosts: HostRow[] | null): PickerSection[] {
-  return engines.flatMap<PickerSection>((engine): PickerSection[] => {
+/** One consolidated Claude section on the active path, or one section for every other engine. */
+function sectionsOf(engines: readonly EngineStatus[], hosts: HostRow[] | null, claudePath: ClaudeEnginePath): PickerSection[] {
+  return engines.map((engine): PickerSection => {
     const host = hosts?.find((row) => row.id === engine.id) ?? null;
     if (engine.id === "claude" && !engine.instance_of) {
-      return [
-        { key: CLAUDE_SDK_KEY, engine, name: "Claude (SDK)", path: "sdk" as const, note: CLAUDE_SDK_NOTE, host },
-        { key: CLAUDE_CLI_KEY, engine, name: "Claude (CLI)", path: "cli" as const, note: CLAUDE_CLI_NOTE, host: null },
-      ];
+      return { key: engine.id, engine, name: "Claude", path: claudePath, host: claudePath === "sdk" ? host : null };
     }
-    return [{ key: engine.id, engine, name: engine.name, path: null, note: null, host }];
+    return { key: engine.id, engine, name: engine.name, path: null, host };
   });
 }
 
@@ -216,7 +201,7 @@ function ModelPopover({
   const order = useUi((state) => state.modelOrder);
   const byEngine = useModelStore((state) => state.byEngine);
   const load = useModelStore((state) => state.load);
-  const { path, choose } = useClaudeEnginePath();
+  const { path } = useClaudeEnginePath();
   const { hosts } = useEngineHosts();
   const notVerified = useNotVerified(engines);
   // The word waits for the service's list and belongs to ACP engines only; the group is described by it, so a screen reader hears it too.
@@ -227,7 +212,6 @@ function ModelPopover({
   const [more, setMore] = useState({ above: false, below: false });
   const [chipsMore, setChipsMore] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
-  const pathPending = useRef(false);
   const listId = useId();
   const input = useRef<HTMLInputElement>(null);
   const chips = useRef<HTMLDivElement>(null);
@@ -254,7 +238,7 @@ function ModelPopover({
     for (const engine of engines) void load(engine.id);
   }, [engines, load]);
 
-  const sections = useMemo(() => sectionsOf(engines, hosts), [engines, hosts]);
+  const sections = useMemo(() => sectionsOf(engines, hosts, path), [engines, hosts, path]);
   const searching = query.trim() !== "";
   // Typing searches every provider, so All is the chip that shows as chosen then.
   const shownChip = searching ? ALL : chip;
@@ -294,19 +278,7 @@ function ModelPopover({
   const indexOf = new Map(ordered.map((entry, at) => [entry, at]));
   const ids = [ALL, ...sections.map((section) => section.key)];
   const pathSection = sections.find((section) => section.key === chip);
-  const writePath = async (next: ClaudeEnginePath): Promise<boolean> => {
-    if (next === path) return true;
-    if (pathPending.current) return false;
-    pathPending.current = true;
-    setActionError(null);
-    const result = await choose(next);
-    pathPending.current = false;
-    if (result.saved) return true;
-    setActionError(`Nothing changed. ${result.error ?? "The Claude path setting is not available yet."}`);
-    return false;
-  };
-  const pick = async (entry: SectionRow) => {
-    if (entry.section.path && !(await writePath(entry.section.path))) return;
+  const pick = (entry: SectionRow) => {
     popover.dismiss("select");
     onPick({ engine: entry.section.engine.id, model: entry.row.model.id });
   };
@@ -334,7 +306,7 @@ function ModelPopover({
     } else if (event.key === "Enter") {
       event.preventDefault();
       const entry = ordered[active];
-      if (entry) void pick(entry);
+      if (entry) pick(entry);
     }
   };
 
@@ -372,14 +344,11 @@ function ModelPopover({
   const failure = !searching && pathSection ? byEngine[pathSection.engine.id]?.error ?? null : null;
   const loading = engines.some((engine) => byEngine[engine.id] === undefined) && ordered.length === 0;
   const isSelected = (entry: SectionRow) =>
-    entry.row.engine === selected.engine && entry.row.model.id === selected.model
-    && (entry.section.path === null || entry.section.path === path);
+    entry.row.engine === selected.engine && entry.row.model.id === selected.model;
   const engineName = (id: string) => engines.find((engine) => engine.id === id)?.name ?? id;
-  // The two Claude paths carry a note and a state each, so their picker is wider, as the frames draw it.
-  const claudePaths = sections.some((section) => section.path !== null);
 
   return (
-    <FloatingPicker anchor={anchor} label="Choose a model" className={`model-picker${claudePaths ? " has-claude-paths" : ""}`} container={portalContainer} closing={closing} panelRef={panel} onKeyDown={keepJumps}>
+    <FloatingPicker anchor={anchor} label="Choose a model" className="model-picker" container={portalContainer} closing={closing} panelRef={panel} onKeyDown={keepJumps}>
       <div ref={search} className="model-search">
         <Search size={14} aria-hidden />
         <input
@@ -453,29 +422,14 @@ function ModelPopover({
         <div ref={list} id={listId} className="model-rows" role="listbox" aria-label="Models" onScroll={measure}>
           {visible.map(({ section, rows: groupRows, state }) => (
             <div key={section.key} role="group" aria-label={section.name} aria-describedby={showNotVerified(section) ? notVerifiedId(section.engine.id) : undefined}>
-              {section.path ? (
-                <button
-                  type="button"
-                  className="model-path-head"
-                  aria-label={`${section.name} path`}
-                  data-selected={section.path === path || undefined}
-                  onClick={() => void writePath(section.path!)}
-                >
-                  <span className="model-path-name">{section.name}</span>
-                  <StateWord word={engineWord(section.engine)} />
-                  {section.path === "sdk" && section.host ? <HostStateChip host={section.host} /> : null}
-                </button>
-              ) : (
-                <div className="model-heading" aria-hidden>
-                  {section.name}
-                  <UnmanagedLabel engine={section.engine} />
-                  <NotVerifiedLabel show={showNotVerified(section)} id={notVerifiedId(section.engine.id)} />
-                </div>
-              )}
-              {section.note ? <div className="model-path-note">{section.note}</div> : null}
+              <div className="model-heading" aria-hidden>
+                {section.name}
+                <UnmanagedLabel engine={section.engine} />
+                <NotVerifiedLabel show={showNotVerified(section)} id={notVerifiedId(section.engine.id)} />
+              </div>
               {state ? (
                 state.kind === "gap" ? (
-                  <PickerGapRow gap={state.gap} host={state.host} showChip={!section.path} />
+                  <PickerGapRow gap={state.gap} host={state.host} showChip />
                 ) : (
                   <div className="model-state-row" data-state={state.waiting ? "waiting" : "failed"}>
                     <span className="model-row-text">
@@ -499,7 +453,7 @@ function ModelPopover({
                     className="model-row"
                     data-active={at === active || undefined}
                     onPointerMove={() => setActive(at)}
-                    onClick={() => void pick(entry)}
+                    onClick={() => pick(entry)}
                   >
                     <span className="model-row-text">
                       <b>{entry.row.model.label}</b>

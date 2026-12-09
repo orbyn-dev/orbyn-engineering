@@ -2,10 +2,9 @@ import { expect, test } from "@playwright/test";
 
 /**
  * The model picker's width at a phone-width window, measured as the browser computes it. The stylesheet has a 640 px rule for
- * the picker with Claude's two paths, and a later rule of the same specificity sets the wide width; only the computed width
- * says which one wins. Not asserted: the list height, or the picker without Claude's two paths (300 px).
+ * the picker (300 px), and a base rule sets the 380 px wide width; only the computed width says which one wins.
  */
-test("the model picker with Claude's two paths is at most 320 px wide in a 600 px window and wider in a 1200 px one", async ({ page }) => {
+test("the model picker is at most 300 px wide in a 600 px window and 380 px in a 1200 px one", async ({ page }) => {
   await page.setViewportSize({ width: 600, height: 800 });
   await page.goto("/__mock/scenario/default?to=/%23/threads/t-done");
   const open = async () => {
@@ -15,11 +14,12 @@ test("the model picker with Claude's two paths is at most 320 px wide in a 600 p
     return picker;
   };
   const picker = await open();
-  await expect(picker).toHaveClass(/has-claude-paths/);
+  await expect(picker).not.toHaveClass(/has-claude-paths/);
   const narrow = await picker.evaluate((element) => element.getBoundingClientRect().width);
-  expect(narrow).toBeLessThanOrEqual(320);
+  expect(narrow).toBeLessThanOrEqual(300);
   await page.keyboard.press("Escape");
   await page.setViewportSize({ width: 1200, height: 800 });
   const wide = await (await open()).evaluate((element) => element.getBoundingClientRect().width);
-  expect(wide).toBeGreaterThan(470);
+  expect(wide).toBeGreaterThan(370);
+  expect(wide).toBeLessThanOrEqual(380);
 });
