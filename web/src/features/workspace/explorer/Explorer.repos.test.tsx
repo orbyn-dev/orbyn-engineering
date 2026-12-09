@@ -457,7 +457,8 @@ it("mutates a secondary repository with its repo_id and repo-relative paths", as
   await waitFor(() => expect(maybeRow(/^notes\.md/)).toBeNull());
 
   // Dragging a secondary file onto another worktree row of the project sends no mutate request.
-  const otherWorktree = await findRow("feat/x").catch(() => null) ?? await findRow("approval-timeout");
+  // The project's other worktree row: the fixture has no "feat/x", so asking for one only timed out into a fallback.
+  const otherWorktree = await findRow("approval-timeout");
   const cross = { dropEffect: "none", setData: vi.fn(), setDragImage: vi.fn() };
   fireEvent.dragStart(await findRow(/^planner\.ts/), { dataTransfer: cross });
   fireEvent.dragOver(otherWorktree, { dataTransfer: cross });
