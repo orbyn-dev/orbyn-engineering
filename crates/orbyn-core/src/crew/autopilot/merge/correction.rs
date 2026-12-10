@@ -444,7 +444,12 @@ impl Core {
         drop(_granting);
         let flags = crate::crew::index_flags::flagged(Path::new(&correction.checkout))
             .await
-            .ok_or_else(|| CoreError::Invalid("the corrective index cannot be read".into()))?;
+            .map_err(|error| {
+                CoreError::Invalid(format!(
+                    "the corrective index cannot be read ({})",
+                    error.public_message()
+                ))
+            })?;
         if !flags.is_empty() {
             return Err(CoreError::Invalid(
                 "the corrective checkout has hidden index entries".into(),

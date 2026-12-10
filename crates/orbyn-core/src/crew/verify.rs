@@ -440,12 +440,17 @@ impl Core {
                     ));
                 }
             }
-            let now = super::index_flags::flagged(worktree).await.ok_or_else(|| {
-                CrewError::new(
-                    ErrorCode::InvalidObject,
-                    "the checkout's git index cannot be listed",
-                )
-            })?;
+            let now = super::index_flags::flagged(worktree)
+                .await
+                .map_err(|error| {
+                    CrewError::new(
+                        ErrorCode::InvalidObject,
+                        format!(
+                            "the checkout's git index could not be read ({})",
+                            error.public_message()
+                        ),
+                    )
+                })?;
             let hidden = now;
             if !hidden.is_empty() {
                 verdict.failures.push(Failed {

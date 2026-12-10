@@ -972,14 +972,24 @@ impl Core {
                 .map_err(internal)?;
         }
         // No hidden entries are admitted, including pre-existing sparse-checkout flags.
-        // The verifier must be able to observe every tracked change.
+        // The verifier must be able to observe every tracked change. Flags and a Git that cannot
+        // list the index are refused for different reasons and say so: a checkout with flags is the
+        // person's to fix, while a Git that did not answer is not, and telling them to remove flags
+        // they never set sends them after nothing.
         let flags = match super::index_flags::flagged(std::path::Path::new(dir)).await {
-            Some(flags) if flags.is_empty() => flags,
-            _ => {
+            Ok(flags) if flags.is_empty() => flags,
+            Ok(_) => {
                 let _ = self.store.move_crew_task(task_id, "needs_person", None);
                 return Err(invalid(
-                    "the checkout's git index cannot be listed or has flags that hide changes; remove assume-unchanged and skip-worktree flags before starting",
+                    "the checkout's git index has flags that hide changes; remove assume-unchanged and skip-worktree flags before starting",
                 ));
+            }
+            Err(error) => {
+                let _ = self.store.move_crew_task(task_id, "needs_person", None);
+                return Err(invalid(format!(
+                    "the checkout's git index could not be read ({}), so what the worker's checks will see cannot be recorded; nothing was started",
+                    error.public_message()
+                )));
             }
         };
         let text = serde_json::to_string(&json!({ "dir": dir, "flags": flags }))

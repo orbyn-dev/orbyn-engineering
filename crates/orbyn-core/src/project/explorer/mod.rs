@@ -55,7 +55,23 @@ pub const LIST_MAX_AGE: Duration = Duration::from_secs(60);
 pub const STATUS_FRESH: Duration = Duration::from_secs(5);
 pub const STATUS_MAX_AGE: Duration = Duration::from_secs(30);
 /// A folder read with no status kept waits this long for Git, then answers without letters.
+/// Production keeps it short: a window draws the files at once and reads them again when the
+/// status lands. A test build waits as long as the read itself may take, so a saturated machine
+/// cannot turn "the read has not landed yet" into "the change was never seen" (#1351's test
+/// clock, tdd 3.7); the answer that parts with the letters while the read goes on is covered by
+/// `util::swr`'s own tests, which control the wait exactly
+/// (`a_cold_read_past_the_wait_answers_none_and_announces_when_it_lands`).
+#[cfg(not(test))]
 const COLD_WAIT: Duration = Duration::from_millis(400);
+#[cfg(test)]
+const COLD_WAIT: Duration = status::DEADLINE;
+
+/// Production's 400 milliseconds are part of the explorer's rule and a test build cannot see them,
+/// so this pins them at compile time: a change fails the build instead of slipping through.
+#[cfg(not(test))]
+const _: () = {
+    assert!(COLD_WAIT.as_millis() == 400);
+};
 /// Worktrees whose status a listing starts reading; the rest show no summary.
 const WARM_LIMIT: usize = 32;
 /// The text of a file the explorer returns. Larger is reported by size only.
@@ -429,7 +445,17 @@ impl Core {
         {
             Ok(Some(snapshot)) => (Some(snapshot), ExplorerChanges::Ready),
             Ok(None) => (None, ExplorerChanges::Pending),
-            Err(_) => (None, ExplorerChanges::Unavailable),
+            Err(error) => {
+                // The tree answers with its files and no letters, as a window needs, but a read that
+                // failed must not pass for "nothing changed" without a trace: the deadline that
+                // expired or Git's own refusal is in the log under the worktree it happened in.
+                tracing::warn!(
+                    worktree = %target.path.display(),
+                    %error,
+                    "the status read failed, so this tree carries no change letters"
+                );
+                (None, ExplorerChanges::Unavailable)
+            }
         }
     }
 
