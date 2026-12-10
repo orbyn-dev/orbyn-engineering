@@ -21,6 +21,11 @@ function show(models: ModelInfo[], hidden: string[] = []) {
   useUi.setState({ modelHidden: hidden, modelOrder: [] });
   return render(<ProviderDetail engine={engine} store={store} onBack={() => undefined} onEdit={() => undefined} />);
 }
+function saveCustom(...ids: string[]) {
+  const read = mock.handle("POST", "/api/settings/preferences/query", { scope: {}, keys: ["custom_models"] }).body as { catalog: { version: string }; rows: { revision: string }[] };
+  mock.handle("PUT", "/api/settings/preferences", { scope: {}, membership_version: read.catalog.version, if_match: { custom_models: read.rows[0]?.revision },
+    edits: { custom_models: { op: "set", value: ids.map((id) => ({ engine: "claude", id, label: id })) } } });
+}
 const switches = () => screen.getAllByRole("switch").map((item) => item.getAttribute("aria-label")).filter((name) => name?.startsWith("Show "));
 const hiddenNow = () => useUi.getState().modelHidden;
 
@@ -48,6 +53,12 @@ it("draws one vendor's list flat, with full labels, keeping search and the All m
   expect(screen.getByText("acme/alpha", { selector: ".setting-line-title" })).toBeVisible();
   expect(screen.getByRole("searchbox", { name: "Search models" })).toBeVisible();
   expect(screen.getByRole("checkbox", { name: "All models" })).toBeChecked();
+});
+
+it("stays flat when one vendor sits beside models that name none", () => {
+  show([model("Sonnet"), model("Opus"), model("acme/alpha")]);
+  expect(document.querySelector(".set-models-vendor")).toBeNull();
+  expect(screen.getByText("acme/alpha", { selector: ".setting-line-title" })).toBeVisible();
 });
 
 it("leaves out the toolbar when the engine lists no models", () => {
@@ -126,39 +137,40 @@ it("changes only the models matching the search, and leaves other engines' keys 
   expect(screen.getByRole("switch", { name: "Show Local model" })).toBeChecked();
 });
 
-it("undoes only the models the bulk change touched, and clears after a single switch", async () => {
+it("undoes only the models the bulk change touched, and keeps the keyboard in place", async () => {
   const user = userEvent.setup();
-  show(mixed, [key("local")]);
+  show(mixed, ["codex:x", key("local")]);
   await user.click(screen.getByRole("checkbox", { name: "All models" }));
-  expect(screen.getByRole("status")).toHaveTextContent("Turned on 1 model");
-  await user.click(screen.getByRole("checkbox", { name: "All models" }));
-  expect(screen.getByRole("status")).toHaveTextContent("Turned off 4 models");
-  // A change made after the bulk one stays when Undo runs.
+  expect(hiddenNow()).toEqual(["codex:x"]);
   await user.click(screen.getByRole("button", { name: "Undo" }));
-  expect(hiddenNow()).toEqual([]);
-  expect(screen.getByRole("status")).toBeEmptyDOMElement();
+  // The three that were already on stay on.
+  expect(hiddenNow().sort()).toEqual(["claude:local", "codex:x"]);
+  expect(screen.getByRole("status")).toHaveTextContent("Change undone");
+  expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+  expect(screen.getByRole("checkbox", { name: "All models" })).toHaveFocus();
+});
+
+it("drops Undo after a single switch", async () => {
+  const user = userEvent.setup();
+  show(mixed);
   await user.click(screen.getByRole("checkbox", { name: "All OpenAI models" }));
   await user.click(screen.getByRole("switch", { name: "Show Local model" }));
   expect(screen.getByRole("status")).toBeEmptyDOMElement();
-  expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
   expect(hiddenNow().sort()).toEqual(["claude:gpt-5", "claude:gpt-5-mini", "claude:local"]);
 });
 
-it("keeps later single changes when Undo puts back the bulk change", async () => {
+it("undoes only the latest of two bulk changes", async () => {
   const user = userEvent.setup();
   show(mixed);
   await user.click(screen.getByRole("checkbox", { name: "All OpenAI models" }));
   await user.click(screen.getByRole("checkbox", { name: "All Anthropic models" }));
-  // Only the Anthropic change is undoable now, and the OpenAI models stay off.
   await user.click(screen.getByRole("button", { name: "Undo" }));
   expect(hiddenNow().sort()).toEqual(["claude:gpt-5", "claude:gpt-5-mini"]);
 });
 
 it("moves a custom model past the next custom model in its own group, and not while searching", async () => {
   const user = userEvent.setup();
-  const read = mock.handle("POST", "/api/settings/preferences/query", { scope: {}, keys: ["custom_models"] }).body as { catalog: { version: string }; rows: { revision: string }[] };
-  mock.handle("PUT", "/api/settings/preferences", { scope: {}, membership_version: read.catalog.version, if_match: { custom_models: read.rows[0]?.revision },
-    edits: { custom_models: { op: "set", value: ["alpha", "zed", "beta"].map((id) => ({ engine: "claude", id, label: id })) } } });
+  saveCustom("alpha", "zed", "beta");
   show([model("acme/one"), model("zeta/two"), model("acme/alpha", "alpha", true), model("zeta/zed", "zed", true), model("acme/beta", "beta", true)]);
   await screen.findByRole("switch", { name: "Show acme/alpha" });
   expect(switches()).toEqual(["Show acme/one", "Show acme/alpha", "Show acme/beta", "Show zeta/two", "Show zeta/zed"]);
@@ -169,4 +181,12 @@ it("moves a custom model past the next custom model in its own group, and not wh
   await user.type(screen.getByRole("searchbox", { name: "Search models" }), "acme");
   expect(screen.queryByRole("button", { name: /^Move / })).toBeNull();
   expect(within(document.body).getAllByRole("button", { name: /^Remove / })).toHaveLength(2);
+});
+
+it("keeps the vendors in place when a move changes which model is listed first", async () => {
+  const user = userEvent.setup();
+  saveCustom("foo1", "bar1", "foo2");
+  show([model("foo/1", "foo1", true), model("bar/1", "bar1", true), model("foo/2", "foo2", true)]);
+  await user.click(await screen.findByRole("button", { name: "Move foo/1 down" }));
+  expect(switches()).toEqual(["Show foo/2", "Show foo/1", "Show bar/1"]);
 });

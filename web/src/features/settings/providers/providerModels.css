@@ -1,10 +1,4 @@
-/* A provider's models: count beside the heading, a find field with the all-models box, and vendor groups. */
-.set-models-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
-}
+/* A provider's models: a find field with the all-models box, the state line, and vendor groups. */
 .set-models-count {
   color: var(--color-muted);
   font-size: var(--text-label);
@@ -16,7 +10,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 16px;
-  padding: 4px 0 8px;
+  padding: 4px 0;
 }
 .set-find.set-models-find {
   flex: 1 1 200px;
@@ -31,19 +25,20 @@
   font-size: var(--text-small);
   white-space: nowrap;
 }
+/* A fixed height, so the list never moves under the pointer when Undo comes and goes. */
+.set-models-state {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 36px;
+  padding-bottom: 4px;
+}
 .set-models-status {
   display: flex;
   align-items: center;
   gap: 8px;
-  color: var(--color-muted);
-  font-size: var(--text-small);
-}
-/* Never display: none, or the live region is not announced when it fills. */
-.set-models-status:not(:empty) {
-  padding-bottom: 8px;
-}
-.set-models-none {
-  margin: 0 0 8px;
+  min-width: 0;
   color: var(--color-muted);
   font-size: var(--text-small);
 }
@@ -65,4 +60,8 @@
 }
 .set-models-group:first-child > .set-models-vendor {
   margin-top: 0;
+}
+/* The next vendor's header already parts the groups. */
+.set-models-group:not(:last-child) > .setting-line:last-child {
+  border-bottom: 0;
 }

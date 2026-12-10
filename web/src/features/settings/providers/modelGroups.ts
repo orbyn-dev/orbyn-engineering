@@ -31,10 +31,14 @@ export function matchesModel(model: ModelInfo, query: string): boolean {
   return words.every((word) => text.includes(word));
 }
 
-/** Vendors in order of first appearance, ignoring case; models with no vendor come last. */
-export function groupModels(models: readonly ModelInfo[]): ModelGroup[] {
+/** Vendors in the order `listed` first names them, ignoring case; models with no vendor come last. Moving a custom model changes `models` but never the vendors' order. */
+export function groupModels(models: readonly ModelInfo[], listed: readonly ModelInfo[]): ModelGroup[] {
   const named = new Map<string, ModelGroup>();
   const other: ModelGroup = { vendor: null, models: [] };
+  for (const model of listed) {
+    const vendor = vendorOf(model);
+    if (vendor !== null && !named.has(vendor.toLowerCase())) named.set(vendor.toLowerCase(), { vendor, models: [] });
+  }
   for (const model of models) {
     const vendor = vendorOf(model);
     if (vendor === null) { other.models.push(model); continue; }
@@ -43,7 +47,7 @@ export function groupModels(models: readonly ModelInfo[]): ModelGroup[] {
     group.models.push(model);
     named.set(id, group);
   }
-  return [...named.values(), ...(other.models.length > 0 ? [other] : [])];
+  return [...named.values(), other].filter((group) => group.models.length > 0);
 }
 
 export interface BulkPlan {

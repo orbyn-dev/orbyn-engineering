@@ -1,5 +1,5 @@
 import { ArrowDown, ArrowUp, Plus, Search } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { EngineStatus, ModelInfo } from "../../../api/types";
 import { arrangeModels, modelKey, useEngineModels, useModelStore } from "../../../product/state/modelStore";
 import { useUi } from "../../../product/state/ui";
@@ -26,14 +26,14 @@ function AddModelDialog({ onClose, add, disabled, error }: { onClose(): void; ad
 }
 
 /** A native tri-state box: checked when every model is on, mixed when only some are. ARIA switches have no mixed state. */
-function BulkBox({ on, total, label, onToggle }: { on: number; total: number; label?: string; onToggle(): void }) {
+function BulkBox({ on, total, label, id, onToggle }: { on: number; total: number; label?: string; id?: string; onToggle(): void }) {
   const box = useRef<HTMLInputElement>(null);
   // `indeterminate` is a property, not an attribute, and a click clears it, so it is set after every render.
   useEffect(() => { if (box.current) box.current.indeterminate = on > 0 && on < total; });
-  return <input ref={box} type="checkbox" aria-label={label} checked={total > 0 && on === total} disabled={total === 0} onChange={onToggle} />;
+  return <input ref={box} id={id} type="checkbox" aria-label={label} checked={total > 0 && on === total} disabled={total === 0} onChange={onToggle} />;
 }
 
-/** What the last bulk change did, so Undo can put back just those models. */
+/** What the last bulk change did, so Undo can put back just those models. No keys: it has been undone. */
 interface BulkUndo { text: string; keys: string[]; wasHidden: boolean }
 
 /** The models list on a provider's page: search, vendor groups, bulk on/off and the person's own models. */
@@ -49,12 +49,15 @@ export function Models({ engine }: { engine: EngineStatus }) {
   const [adding, setAdding] = useState(false);
   const [query, setQuery] = useState("");
   const [undo, setUndo] = useState<BulkUndo | null>(null);
-  const models = arrangeModels(engine.id, listed?.models ?? [], [], order);
-  const searching = query.trim() !== "";
+  const allId = useId();
+  const listedModels = listed?.models ?? [];
+  const models = arrangeModels(engine.id, listedModels, [], order);
+  // With no models there is no search field, so what was typed no longer applies.
+  const searching = models.length > 0 && query.trim() !== "";
   const matches = searching ? models.filter((model) => matchesModel(model, query)) : models;
   // Whether to draw vendor groups depends on the whole list, so a search never flips the layout.
-  const grouped = groupModels(models).length >= 2;
-  const groups = grouped ? groupModels(matches) : [{ vendor: null, models: matches }];
+  const grouped = groupModels(models, listedModels).filter((group) => group.vendor !== null).length >= 2;
+  const groups = grouped ? groupModels(matches, listedModels) : matches.length > 0 ? [{ vendor: null, models: matches }] : [];
   const customIds = new Set(custom.mine.map((model) => model.id));
   const isShown = (model: ModelInfo) => !hidden.includes(modelKey(engine.id, model.id));
   const countOn = (list: readonly ModelInfo[]) => list.filter(isShown).length;
@@ -75,6 +78,12 @@ export function Models({ engine }: { engine: EngineStatus }) {
     setPrefs({ modelHidden: plan.next });
     const count = plan.changed.length;
     setUndo(count === 0 ? null : { text: `Turned ${plan.turnedOn ? "on" : "off"} ${count} ${count === 1 ? "model" : "models"}`, keys: plan.changed, wasHidden: plan.turnedOn });
+  };
+  const undoBulk = ({ keys, wasHidden }: BulkUndo) => {
+    setPrefs({ modelHidden: restoreKeys(hidden, keys, wasHidden) });
+    setUndo({ text: "Change undone", keys: [], wasHidden });
+    // The Undo button goes away, so the keyboard moves to the box that made the change possible.
+    document.getElementById(allId)?.focus();
   };
   const toggleOne = (model: ModelInfo) => {
     const key = modelKey(engine.id, model.id);
@@ -100,10 +109,7 @@ export function Models({ engine }: { engine: EngineStatus }) {
   const allLabel = !searching ? "All models" : matches.length === 0 ? "No matches" : matches.length === 1 ? "1 match" : `All ${matches.length} matches`;
   return (
     <>
-      <div className="set-models-head">
-        <p className="set-grp">Models</p>
-        {models.length > 0 ? <span className="set-models-count">{on} of {models.length} on</span> : null}
-      </div>
+      <p className="set-grp">Models</p>
       {error ? <p className="banner banner-warn" role="status">Couldn't refresh models. {error}{models.length > 0 ? " Showing the last available list." : " Try refreshing again."}</p> : null}
       {models.length > 0 ? (
         <div className="set-models-bar">
@@ -111,18 +117,23 @@ export function Models({ engine }: { engine: EngineStatus }) {
             <Search size={14} aria-hidden />
             <input type="search" placeholder="Search models" aria-label="Search models" autoComplete="off" value={query}
               onChange={(event) => setQuery(event.target.value)}
-              onKeyDown={(event) => { if (event.key === "Escape" && query !== "") { event.preventDefault(); event.stopPropagation(); setQuery(""); } }} />
+              onKeyDown={(event) => { if (event.key === "Escape" && !event.nativeEvent.isComposing && query !== "") { event.preventDefault(); event.stopPropagation(); setQuery(""); } }} />
           </label>
           <label className="set-models-all">
-            <BulkBox on={countOn(matches)} total={matches.length} onToggle={() => bulk(matches)} />
             {allLabel}
+            <BulkBox id={allId} on={countOn(matches)} total={matches.length} onToggle={() => bulk(matches)} />
           </label>
         </div>
       ) : null}
-      <div className="set-models-status" role="status">
-        {undo ? <>{undo.text}<Button small onClick={() => { setPrefs({ modelHidden: restoreKeys(hidden, undo.keys, undo.wasHidden) }); setUndo(null); }}>Undo</Button></> : null}
-      </div>
-      {models.length > 0 && on === 0 && !undo ? <p className="set-models-none">No models on. {engine.name} models won't appear in the model picker.</p> : null}
+      {models.length > 0 ? (
+        <div className="set-models-state">
+          <div className="set-models-status" role="status">
+            {undo ? <>{undo.text}{undo.keys.length > 0 ? <Button small onClick={() => undoBulk(undo)}>Undo</Button> : null}</>
+              : on === 0 ? `No models on. ${engine.name} models won't appear in the model picker.` : null}
+          </div>
+          <span className="set-models-count">{on} of {models.length} on</span>
+        </div>
+      ) : null}
       <SettingGroup>
         {searching && matches.length === 0 ? <SettingRow title="No models match your search" /> : null}
         {groups.map((group) => (
