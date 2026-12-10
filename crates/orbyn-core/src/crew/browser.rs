@@ -377,7 +377,25 @@ impl Core {
 
     /// Where a task's page evidence is kept: under the data directory, one folder per task.
     pub(super) fn crew_page_evidence_dir(&self, task_id: &str) -> PathBuf {
-        self.config.data_dir.join("crew-evidence").join(task_id)
+        self.config
+            .data_dir
+            .join("crew-evidence")
+            .join(evidence_folder_name(task_id))
+    }
+}
+
+/// The folder one task's evidence is kept in. A task is named by its object id (`sha256:<hex>`), and
+/// `:` cannot name a folder on Windows, so Windows encodes it the way a worker home name is encoded
+/// (`host::confine::codex::home_name`); POSIX keeps the id verbatim, so evidence already on disk stays
+/// where this one function looks for it.
+fn evidence_folder_name(task_id: &str) -> String {
+    #[cfg(windows)]
+    {
+        task_id.replace(':', "%3A")
+    }
+    #[cfg(not(windows))]
+    {
+        task_id.to_owned()
     }
 }
 

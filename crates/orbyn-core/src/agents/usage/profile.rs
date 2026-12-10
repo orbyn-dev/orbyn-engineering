@@ -187,6 +187,16 @@ mod tests {
         }
     }
 
+    /// A folder that is absolute on this host. A POSIX literal like `/people/ana` carries no drive,
+    /// so Windows reads it as relative and [`display_path`] resolves it against the working folder.
+    fn absolute(parts: &[&str]) -> PathBuf {
+        let mut path = PathBuf::from(if cfg!(windows) { r"C:\" } else { "/" });
+        for part in parts {
+            path.push(part);
+        }
+        path
+    }
+
     fn engines() -> [(&'static str, Engine); 4] {
         [
             ("Claude", Engine::Claude),
@@ -313,7 +323,7 @@ mod tests {
 
     #[test]
     fn a_folder_under_home_shows_with_a_tilde() {
-        let home = PathBuf::from("/people/ana");
+        let home = absolute(&["people", "ana"]);
         let under = home.join(".claude").join("projects");
         assert_eq!(display_path(&under, Some(&home)), "~/.claude/projects");
         assert_eq!(display_path(&home, Some(&home)), "~");
@@ -321,19 +331,23 @@ mod tests {
 
     #[test]
     fn a_folder_outside_home_or_without_a_home_stays_absolute() {
-        let home = PathBuf::from("/people/ana");
-        let elsewhere = PathBuf::from("/opt/claude/projects");
+        let home = absolute(&["people", "ana"]);
+        let elsewhere = absolute(&["opt", "claude", "projects"]);
+        // A folder outside home is shown as the host spells its absolute path.
         assert_eq!(
             display_path(&elsewhere, Some(&home)),
-            "/opt/claude/projects"
+            elsewhere.to_string_lossy().into_owned()
         );
         // A sibling that only shares a name prefix is not under home.
-        let sibling = PathBuf::from("/people/ana2/.claude/projects");
+        let sibling = absolute(&["people", "ana2", ".claude", "projects"]);
         assert_eq!(
             display_path(&sibling, Some(&home)),
-            "/people/ana2/.claude/projects"
+            sibling.to_string_lossy().into_owned()
         );
-        assert_eq!(display_path(&elsewhere, None), "/opt/claude/projects");
+        assert_eq!(
+            display_path(&elsewhere, None),
+            elsewhere.to_string_lossy().into_owned()
+        );
     }
 
     #[test]

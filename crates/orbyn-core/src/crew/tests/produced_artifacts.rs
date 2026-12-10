@@ -350,13 +350,21 @@ async fn the_pixel_difference_is_recorded_as_a_diff_and_the_capture_as_a_screens
     );
 }
 
+/// Prints the marker and then fails: two steps joined the way each host's shell joins them. The check
+/// runs through [`crate::host::terminal::shell_command`], which is `cmd /C` on Windows, where `;` is
+/// part of the echoed text rather than a separator.
+#[cfg(not(windows))]
+const FAILING_CHECK: &str = "echo check-output-marker; exit 3";
+#[cfg(windows)]
+const FAILING_CHECK: &str = "echo check-output-marker & exit /b 3";
+
 #[tokio::test]
 async fn a_failed_command_keeps_its_redacted_output_as_a_log_artifact() {
     let w = world(true, arc(|_, root| built_noting(root))).await;
     let (reply, error) = w.start(
         brief(json!({ "engine": { "id": "alpha", "assigned_by": "person" } })),
         json!({ "checks": [{ "id": "chk-fail", "kind": "command",
-            "params": { "run": "echo check-output-marker; exit 3" }, "proves": "It exits 0." }], "protected_paths": [] })
+            "params": { "run": FAILING_CHECK }, "proves": "It exits 0." }], "protected_paths": [] })
     ).await;
     assert!(!error, "{reply}");
     let id = reply["task"].as_str().unwrap();

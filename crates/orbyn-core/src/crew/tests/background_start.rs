@@ -1279,6 +1279,56 @@ async fn entries_with(w: &World, names: &[&str]) -> Vec<String> {
         .unwrap()
 }
 
+/// The same, for names no checkout can hold on every host: a Windows folder refuses `:` in a file
+/// name (`InvalidFilename`), yet a background run reads the names from `git ls-tree HEAD`, which
+/// carries a name committed elsewhere. `core.protectNTFS=false` is what lets Git record such a name
+/// on Windows; it is never checked out, so no working-folder file is made.
+async fn entries_named_in_the_tree(w: &World, names: &[&str]) -> Vec<String> {
+    let source = w.repo.join("name-source.txt");
+    std::fs::write(&source, "x\n").unwrap();
+    let blob = std::process::Command::new("git")
+        .args(["hash-object", "-w", "name-source.txt"])
+        .current_dir(&w.repo)
+        .output()
+        .unwrap();
+    assert!(blob.status.success(), "git hash-object");
+    let blob = String::from_utf8(blob.stdout).unwrap().trim().to_owned();
+    std::fs::remove_file(&source).unwrap();
+    for name in names {
+        crate::testing::run_git(
+            &w.repo,
+            &[
+                "-c",
+                "core.protectNTFS=false",
+                "update-index",
+                "--add",
+                "--cacheinfo",
+                &format!("100644,{blob},{name}"),
+            ],
+        );
+    }
+    // No `git add -A` here: it would stage the working folder's missing files as deletions and drop
+    // the names just indexed.
+    crate::testing::run_git(
+        &w.repo,
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.test",
+            "-c",
+            "core.protectNTFS=false",
+            "commit",
+            "-q",
+            "-m",
+            "add names",
+        ],
+    );
+    crate::crew::background_start::write_entries(&w.repo)
+        .await
+        .unwrap()
+}
+
 #[tokio::test]
 async fn a_background_run_keeps_bracketed_file_and_folder_names_as_plain_entries() {
     let w = world(true, good()).await;
@@ -1295,7 +1345,7 @@ async fn a_background_run_keeps_bracketed_file_and_folder_names_as_plain_entries
 #[tokio::test]
 async fn a_name_that_looks_like_a_worker_marker_is_not_a_background_entry() {
     let w = world(true, good()).await;
-    let entries = entries_with(
+    let entries = entries_named_in_the_tree(
         &w,
         &["[crew-worker:x:y]", "[crew-worker-call:t]", "[id].tsx"],
     )
