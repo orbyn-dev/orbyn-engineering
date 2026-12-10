@@ -26,7 +26,7 @@ import { startProject, type Service } from "./service";
  *   (the escape evidence ids); Back to Lessons returns to the card.
  * - Approve: Approve -> "Add to skills-local" -> the real POST answers 200; the page says "Added to skills-local." and
  *   links the skill at `#/skills/<name>`; the card and the "Skill proposals" heading go; the real lessons read marks
- *   every source lesson "Now a skill"; the Skills page lists the skill under "Added from lessons" as "Personal".
+ *   every source lesson "Added as skill"; the Skills page lists the skill under "Added from lessons" as "Personal".
  * - Dismiss: a second area seeds three lessons; Dismiss -> "Dismiss" -> the real POST answers 200; the card and heading
  *   go, the toast says "Proposal dismissed.", the API list has no open proposal, and the source lessons still exist.
  * - Stale sources: a third area seeds three lessons; one source is turned off through the real lessons API behind the
@@ -42,7 +42,7 @@ import { startProject, type Service } from "./service";
  * - No "Don't propose again": the contract has no mute, so Dismiss only answers the proposal and the toast says so.
  * - No Check for updates: the section has no such control, and no read is polled for a newer proposal.
  * - No skill folder content checks: the spec asserts the service and the screens, never the bytes of the SKILL.md the
- *   approval writes under skills-local. Removing that folder and watching "Now a skill" disappear is left out too.
+ *   approval writes under skills-local. Removing that folder and watching "Added as skill" disappear is left out too.
  */
 
 /** The desktop window less its native title bar, as the other real specs use it. */
@@ -316,7 +316,7 @@ test("Approve writes the skill, clears the section, marks its lessons and lists 
 
   await expect(card).toHaveCount(0);
   await expect(proposalsHeading(page)).toHaveCount(0);
-  await expect(page.getByText("Now a skill", { exact: true })).toHaveCount(3);
+  await expect(page.getByText("Added as skill", { exact: true })).toHaveCount(3);
   await expect(page.locator(".cx-lsrow").getByRole("link", { name, exact: true })).toHaveCount(3);
 
   // The Skills page lists it in its own group, from the real proposals read it makes for every visible project.

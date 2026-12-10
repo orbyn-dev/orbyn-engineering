@@ -42,7 +42,7 @@ it("lists the five trackers with the state and the one action that fits each", a
   ] }));
   render(<IssueTrackersSettings />);
   await table();
-  expect(screen.getByText("GitHub uses your gh sign-in. Tokens you add for other trackers are kept in your keychain and never shown again.")).toBeVisible();
+  expect(screen.getByText("GitHub uses gh; other tracker tokens are saved in your keychain and never shown again.")).toBeVisible();
   expect(within(rowOf("GitHub")).getByText("Uses the gh sign-in on this computer")).toBeVisible();
   expect(within(rowOf("GitHub")).getByText("Signed in")).toBeVisible();
   expect(within(rowOf("GitHub")).queryByRole("button")).toBeNull();
@@ -334,6 +334,38 @@ it("saves Linear's token with its one fixed host, and the row says that host", a
   expect(within(rowOf("Linear")).getByText("Saved in your keychain · https://api.linear.app")).toBeVisible();
 });
 
+it("Linear's dialog takes a team key after the token: saved with the token as the scope, uppercased, and a bad key stops Save", async () => {
+  const mock = createIssuesMock({ trackers: none });
+  setIssuesApi(mock);
+  const user = userEvent.setup();
+  render(<IssueTrackersSettings />);
+  await table();
+  await user.click(within(rowOf("Linear")).getByRole("button", { name: "Add token…" }));
+  const dialog = await screen.findByRole("dialog", { name: "Linear API token" });
+  expect(within(dialog).getByText("Linear team key (e.g. ORB).")).toBeVisible();
+  await user.type(within(dialog).getByLabelText("API token"), TOKEN);
+  const key = within(dialog).getByLabelText("Team key");
+  expect(key).toHaveAttribute("placeholder", "ORB");
+  await user.type(key, "or b");
+  expect(within(dialog).getByText("Letters and digits only (e.g. ORB).")).toBeVisible();
+  expect(within(dialog).getByRole("button", { name: "Save token" })).toBeDisabled();
+  await user.clear(key);
+  await user.type(key, "orb");
+  await user.click(within(dialog).getByRole("button", { name: "Save token" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(mock.writes).toEqual(["connect:linear::ORB"]);
+});
+
+it("only Linear's dialog has a Team key field", async () => {
+  setIssuesApi(createIssuesMock({ trackers: none }));
+  const user = userEvent.setup();
+  render(<IssueTrackersSettings />);
+  await table();
+  await user.click(within(rowOf("GitLab")).getByRole("button", { name: "Add token…" }));
+  const dialog = await screen.findByRole("dialog", { name: "GitLab API token" });
+  expect(within(dialog).queryByLabelText("Team key")).toBeNull();
+});
+
 it("a keychain that cannot keep the token says so under the fields, keeps the address and saves nothing", async () => {
   const mock = createIssuesMock({ trackers: none });
   mock.failNext("keychain");
@@ -383,7 +415,7 @@ it("Remove on a stored Forgejo connection asks first with Cancel focused and wri
   await table();
   await user.click(within(rowOf("Forgejo")).getByRole("button", { name: "Remove…" }));
   const dialog = await screen.findByRole("dialog", { name: "Remove Forgejo’s token from the keychain?" });
-  expect(within(dialog).getByText("Orbyn deletes the token it saved. Issues from Forgejo stop showing until you add one again. Linked threads keep their links.")).toBeVisible();
+  expect(within(dialog).getByText("Orbyn deletes the token it saved. Forgejo issues stop showing; linked threads stay.")).toBeVisible();
   expect(within(dialog).getByRole("button", { name: "Cancel" })).toHaveFocus();
 });
 

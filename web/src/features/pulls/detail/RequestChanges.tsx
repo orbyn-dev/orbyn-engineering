@@ -1,6 +1,7 @@
 import { Lock, RefreshCw, TriangleAlert } from "lucide-react";
 import { useState } from "react";
-import { pullsApi } from "../api";
+import { pullsIn } from "../api";
+import { usePullRepo } from "./pullRepo";
 import { toFailure } from "../../../lib/useAsync";
 import { Button } from "../../../ui/controls";
 import { ConfirmDialog } from "../../../ui/Dialog";
@@ -36,6 +37,7 @@ export function RequestChangesCard({
   /** The forge did not answer: the review may have gone through, so the page reads its reviews again. */
   onUnknown(): void;
 }) {
+  const repoId = usePullRepo(), api = pullsIn(repoId);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [discarding, setDiscarding] = useState(false);
@@ -43,7 +45,7 @@ export function RequestChangesCard({
     setBusy(true);
     setError(null);
     try {
-      await pullsApi.review(projectId, number, "request_changes", note.trim());
+      await api.review(projectId, number, "request_changes", note.trim());
       onDone(note.trim());
     } catch (failure) {
       const known = toFailure(failure);

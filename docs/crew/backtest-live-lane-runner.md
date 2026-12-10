@@ -4,7 +4,7 @@ Design note. Status: proposal, nothing built. Today `crew_backtest_start` (`crew
 
 ## 1. Engines and tiers
 
-- A lane runs on an engine a Crew worker may use: `worker_refusal` (`host/confine/mod.rs`) must pass. Today that means Claude, and OpenCode once Settings maps its tier, on macOS only. Codex is refused (`CODEX_WORKERS_ALLOWED = false`), terminal engines are refused, and an engine with no tier mapping never takes a lane.
+- A lane runs on an engine a Crew worker may use: `worker_refusal` (`host/confine/mod.rs`) must pass. Today that means Claude, and OpenCode once Settings maps its tier, on macOS and Linux (`#2971`, Landlock/`bwrap` worker confinement in `host/confine/linux.rs`; Windows and unsupported platforms refuse). Codex is refused (`CODEX_WORKERS_ALLOWED = false`), terminal engines are refused, and an engine with no tier mapping never takes a lane.
 - The tier follows the reviewer lane rules (`crew/router.rs`, `review_lane_tier`): worker tier by default; `security`, `correctness` (`CODE_LANE`) and repo-locked lanes stay on the lead tier, and a model below it is refused, never swapped. Effort is `medium`.
 - The person picks the engine and model per lane in the start request (`LaneSpec`). Not available today: `BacktestRequest::validate` checks names only. The build adds the router's tier check.
 
@@ -12,11 +12,11 @@ Design note. Status: proposal, nothing built. Today `crew_backtest_start` (`crew
 
 - Tokens per engine, set by the person, one entry per engine, never summed, never money: already enforced by `BacktestRequest` and `request_of`. Lanes on one engine share it.
 - At the cap: `replay::execute` checks the engine's spend before each replay, then stops the lane (`LaneState::Stopped`), sets `stop_reason` to "token budget spent: <engine>" and scores what it replayed. One replay can go past the cap, because no engine takes a hard pre-spend limit (see `ApprovalSpec`). The live runner should watch the engine's `Usage` events and end the replay once the engine's remaining budget is spent, and the result should show the overshoot.
-- The estimate today (`crew_backtest_estimate`) gives replays per lane only, no tokens. Proposal: tokens per lane = the median of that lane's past reviews on that engine (`crew_reviews` → `crew_runs.worker_thread_id` → `threads.usage.total_tokens`) × eligible merges. Fewer than 3 past reviews, or `total_tokens` missing: Not measured. Open for PR 1: whether `total_tokens` is tokens spent or context size for each engine.
+- `GET /api/crew/backtest/estimate` now returns per-lane deterministic token estimates (`estimated_tokens`) and `over_budget` against per-project opt-in settings (`GET/POST /api/crew/backtest/settings`, `#2992`); `LiveLaneRunner` itself stays unbuilt, so replays remain disabled. (Open question for `LiveLaneRunner` PR 1: whether `total_tokens` is tokens spent or context size for each engine.)
 
 ## 3. Confinement
 
-- Workers run in the lead's checkout today; per-worker worktrees are planned and not built. Workers are kept out of the data folder but keep the network, the keychain and write access to the project (`docs/crew.md`). That is too much for a replay.
+- Workers run in a project checkout (a writing worker gets its own linked worktree via `crew_writer_worktrees`, and read-only workers use the lead's checkout). Workers are kept out of the data folder but keep the network, the keychain and write access to the project (`docs/crew.md`). That is too much for a replay.
 - The closer precedent is the escape-check proof (`crew/escapes/check_proof.rs`): a tree from `git archive` of one commit in a fresh folder with no `.git`, a scrubbed environment and `wrap_proof` (no network, writes only in its own folder, credential folders denied).
 - A lane gets: the merge commit's tree (`MergeRecord.merge_commit`) and its diff from `before_commit`, read-only; its own run folder for writes; the engine login only. It gets no project checkout, no other secrets and no MCP tools that write. Not available today: `wrap_proof` denies all network, and an engine needs its provider. The build adds a profile that allows only the engine's own traffic, or the lane is refused.
 - Findings go to a backtest sink, never to `crew_findings`. The sink keeps the fingerprint and file list that `ReplayedFinding` carries.
@@ -44,10 +44,10 @@ Design note. Status: proposal, nothing built. Today `crew_backtest_start` (`crew
 3. Secrets: a merge whose diff touches a protected or secret-class path from `.orbyn/crew.json`, or matches the existing secret-pattern check, is skipped and shown as Not measured with a plain reason. It is never sent.
 4. Flaky engines: at most one automatic retry, for a transport error only. An engine failure makes that replay Not measured, never a scored miss.
 5. Tree: replay what the reviewer originally saw, the PR head diff against the merge's first parent. If either cannot be resolved, Not measured.
-6. Engines: Claude on macOS now. Codex stays refused. OpenCode only after Settings maps its tier.
+6. Engines: Claude on macOS and Linux now (`#2971`). Codex stays refused (`CODEX_WORKERS_ALLOWED = false`). OpenCode only after Settings maps its tier.
 
 ## 8. PR split
 
 1. `LiveLaneRunner` over the existing drivers, a backtest finding sink, a cancellation token on `LaneRunner`, the tier check, and per-lane Not measured reasons. Fake-engine tests only. It stays uninstalled.
-2. A replay sandbox: a tree from `git archive`, a scrubbed environment, a profile limited to the engine's own network, refused where it cannot apply. Install the runner at core open on macOS only.
+2. A replay sandbox: a tree from `git archive`, a scrubbed environment, a profile limited to the engine's own network, refused where it cannot apply. Install the runner at core open on macOS and Linux (`#2971`).
 3. Token estimate in `BacktestEstimate`, from past review usage, Not measured below 3 samples. Contracts and `web/src/generated` in the same commit.

@@ -1,15 +1,18 @@
 import "./ThreadBanners.css";
 import { useNow } from "../../lib/useNow";
-import { CircleAlert, Clock, Gauge, RotateCcw, X } from "lucide-react";
-import { useRef, useState } from "react";
+import { CircleAlert, Clock, Gauge, Loader2, Minimize2, RotateCcw, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import type { Thread, UpdateThread } from "../../api/types";
 import { waitLeft } from "../../lib/format";
+import { topics } from "../../lib/dataRefresh";
 import { toFailure, useAsync } from "../../lib/useAsync";
 import { useThreadLogs } from "../../product/state/threadLogs";
 import { useUi } from "../../product/state/ui";
 import { useWorkspace } from "../../product/state/workspace";
 import { Button, IconButton } from "../../ui/controls";
+import { usageShare } from "./composer/ComposerExtras";
+import { useCompacting } from "./useCompacting";
 import { failureWantsResend } from "./runFailures";
 import { isClaudeEngine } from "../../product/engines/claudePath";
 
@@ -93,6 +96,126 @@ export function LimitBanner({ thread }: { thread: Thread }) {
   );
 }
 
+/** Above this share of the context window, the thread is "nearly full" and the banner offers to compact. */
+export const CONTEXT_FULL_PERCENT = 90;
+
+/** Whether the thread's context window is at or above the compact-offer threshold while idle. */
+export function isContextNearlyFull(usage: Parameters<typeof usageShare>[0], active: boolean): boolean {
+  if (active) return false;
+  const share = usageShare(usage);
+  return share !== null && Math.min((share.used / share.window) * 100, 100) >= CONTEXT_FULL_PERCENT;
+}
+
+/**
+ * When the context window is nearly full, the banner says how full and offers
+ * Compact now. It reuses the composer's context-percent source and the same
+ * `/compact` command the context meter runs, so it only appears for a thread
+ * whose engine lists that command and is not mid-run.
+ */
+export function ContextFullBanner({ thread }: { thread: Thread }) {
+  const usage = useThreadLogs((state) => state.logs[thread.id]?.usage);
+  const compacting = useCompacting(thread);
+  const commands = useAsync(`context-full-commands:${thread.id}`, (signal) => api.commands(thread.id, signal), {
+    refreshOn: topics("models", `models:${thread.engine}`),
+  });
+  const [error, setError] = useState<string | null>(null);
+  const [dismissed, setDismissed] = useState(false);
+  // One compact at a time: a second press before active_run catches up sends nothing, so a rejected resend can't overwrite the banner while the first run is in flight.
+  const activeThreadId = useRef(thread.id);
+  activeThreadId.current = thread.id;
+  const pending = useRef(false);
+  const [busy, setBusy] = useState(false);
+  const share = usageShare(usage);
+  const percent = share ? Math.min((share.used / share.window) * 100, 100) : 0;
+  const nearlyFull = share !== null && percent >= CONTEXT_FULL_PERCENT;
+  const inProgress = busy || compacting;
+
+  useEffect(() => {
+    activeThreadId.current = thread.id;
+    pending.current = false;
+    setBusy(false);
+    setError(null);
+    setDismissed(false);
+  }, [thread.id]);
+
+  useEffect(() => {
+    if (!nearlyFull && !inProgress) {
+      setError(null);
+      setDismissed(false);
+    } else if (thread.active_run !== null && !inProgress) {
+      setError(null);
+    }
+  }, [nearlyFull, inProgress, thread.active_run]);
+
+  if (dismissed) return null;
+  if (!inProgress && !error && (!nearlyFull || thread.active_run !== null)) return null;
+  if (thread.active_run !== null && !inProgress) return null;
+  if (!commands.data?.some((command) => command.name === "compact")) return null;
+
+  const compact = () => {
+    if (pending.current) return;
+    const targetThreadId = thread.id;
+    pending.current = true;
+    setBusy(true);
+    setError(null);
+    api.startRun(targetThreadId, "/compact").then(
+      (run) => {
+        if (run?.id) useThreadLogs.getState().addPrompt(targetThreadId, { runId: run.id, text: "/compact" });
+        void useWorkspace.getState().refreshThread(targetThreadId);
+      },
+      (failure: unknown) => {
+        if (activeThreadId.current === targetThreadId) {
+          setError(`Couldn't compact. ${toFailure(failure).message}`);
+        }
+      },
+    ).finally(() => {
+      if (activeThreadId.current === targetThreadId) {
+        pending.current = false;
+        setBusy(false);
+      }
+    });
+  };
+
+  const label = inProgress
+    ? "Compacting conversation…"
+    : error ?? `Context ${Math.round(percent)}% full.`;
+
+  return (
+    <div
+      className="thread-error thread-context-full"
+      role={error && !inProgress ? "alert" : "status"}
+      data-error={error && !inProgress ? "" : undefined}
+    >
+      {inProgress ? (
+        <Loader2 size={14} className="spin" aria-hidden />
+      ) : error ? (
+        <CircleAlert size={14} aria-hidden />
+      ) : (
+        <Minimize2 size={14} aria-hidden />
+      )}
+      <span className="thread-context-full-text">{label}</span>
+      {!inProgress ? (
+        <div className="thread-context-full-actions">
+          <Button small tone="quiet" onClick={compact}>
+            {error ? "Try again" : "Compact now"}
+          </Button>
+          {error ? (
+            <IconButton
+              label="Dismiss"
+              onClick={() => {
+                setDismissed(true);
+                setError(null);
+              }}
+            >
+              <X size={14} aria-hidden />
+            </IconButton>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 /** The latest failure, with a way to send the same prompt again. Dismissal lasts the session. */
 export function ThreadErrorBanner({ thread }: { thread: Thread }) {
   const items = useThreadLogs((state) => state.logs[thread.id]?.items);
@@ -141,7 +264,7 @@ export function ThreadErrorBanner({ thread }: { thread: Thread }) {
 }
 
 /** Sends the person's last message before the failure again, as a new run. Disabled while it sends. */
-export function ResendButton({ threadId, seq }: { threadId: string; seq: number }) {
+export function ResendButton({ threadId, seq, label = "Resend" }: { threadId: string; seq: number; label?: string }) {
   const items = useThreadLogs((state) => state.logs[threadId]?.items);
   const thread = useWorkspace((state) => state.threads[threadId]);
   const refreshThread = useWorkspace((state) => state.refreshThread);
@@ -172,7 +295,7 @@ export function ResendButton({ threadId, seq }: { threadId: string; seq: number 
       icon={<RotateCcw size={12} aria-hidden />}
       onClick={send}
     >
-      Resend
+      {label}
     </Button>
   );
 }
@@ -239,7 +362,7 @@ export function ImportedThreadMarker({ thread }: { thread: Thread }) {
   if (thread.source !== "orbyn-transcript" || !thread.imported_at) return null;
   return (
     <p className="imported-marker" role="note">
-      Imported {importedDate(thread.imported_at)} · new messages start a fresh session
+      Imported {importedDate(thread.imported_at)} · fresh session
     </p>
   );
 }

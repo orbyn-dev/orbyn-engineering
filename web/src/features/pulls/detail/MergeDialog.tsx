@@ -1,6 +1,7 @@
 import { RefreshCw, TriangleAlert } from "lucide-react";
 import { useState } from "react";
-import { pullsApi } from "../api";
+import { pullsApi, pullsIn } from "../api";
+import { PullRepoScope, repoPart, usePullRepo } from "./pullRepo";
 import type { PullRequestDetail } from "../../../api/types";
 import { toFailure, useAsync } from "../../../lib/useAsync";
 import { Button, Field } from "../../../ui/controls";
@@ -31,6 +32,7 @@ export function MergeDialog({
   fixedMethod?: boolean;
 }) {
   const { number } = detail.pull;
+  const repoId = usePullRepo(), api = pullsIn(repoId);
   const [method, setMethod] = useState(initialMethod);
   // The merge menu offers the same two options: they are one state, for this pull request.
   const { auto, setAuto, deleteBranch, setDeleteBranch } = useMergeOptions(projectId, number);
@@ -48,7 +50,7 @@ export function MergeDialog({
     setBusy(true);
     setError(null);
     try {
-      await pullsApi.merge(projectId, number, {
+      await api.merge(projectId, number, {
         method,
         auto,
         delete_branch: deleteBranch,
@@ -166,12 +168,16 @@ export function MergeDialog({
 }
 
 /** The same dialog from a list row: it reads the pull request first, for its message, and the project's merge method. */
-export function RowMergeDialog({ projectId, number, onClose, onMerged, onStale }: { projectId: string; number: number; onClose(): void; onMerged(): void; onStale(): void }) {
-  const detail = useAsync(`pull-merge:${projectId}:${number}`, (signal) => pullsApi.detail(projectId, number, signal));
+export function RowMergeDialog({ projectId, repoId, number, onClose, onMerged, onStale }: { projectId: string; repoId?: string; number: number; onClose(): void; onMerged(): void; onStale(): void }) {
+  const detail = useAsync(`pull-merge:${projectId}${repoPart(repoId)}:${number}`, (signal) => pullsIn(repoId).detail(projectId, number, signal));
   const mergeSetting = useMergeMethodSetting(projectId);
   // The method is part of the form, so the dialog opens once it is known; a failed read leaves the fallback.
   if (detail.data && mergeSetting.status !== "loading") {
-    return <MergeDialog projectId={projectId} detail={detail.data} initialMethod={startMergeMethod(mergeSetting.data)} onClose={onClose} onMerged={onMerged} onStale={onStale} />;
+    return (
+      <PullRepoScope repoId={repoId}>
+        <MergeDialog projectId={projectId} detail={detail.data} initialMethod={startMergeMethod(mergeSetting.data)} onClose={onClose} onMerged={onMerged} onStale={onStale} />
+      </PullRepoScope>
+    );
   }
   return (
     <Dialog

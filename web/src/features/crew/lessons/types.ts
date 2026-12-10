@@ -23,3 +23,6 @@ export type { LessonSettingsView } from "../../../generated/LessonSettingsView";
 
 /** The known sources, used only as the keys of the card's word tables; a read may carry any string. */
 export type LessonSource = "fingerprint" | "escape" | "revert" | "person";
+
+/** The known person correction subtypes, used as keys of the card's word tables; a read may carry any string. */
+export type LessonCorrectionSubtype = "answer" | "override" | "finding_edit";

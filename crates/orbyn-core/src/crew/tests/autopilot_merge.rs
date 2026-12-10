@@ -188,6 +188,8 @@ async fn under_full_a_high_risk_diff_merges_and_goes_to_the_top_of_the_review_qu
     .await;
     let low = passed(&m.w, &["docs/**"], "Write a note.").await;
     let high = passed(&m.w, &["migrations/**"], "Add a migration.").await;
+    let project = m.w.core.store.thread(&m.w.lead).unwrap().project_id;
+    crate::crew::fixtures::promote_area(&m.w.core, &project, "migrations/002_more.sql", NOW);
     assert_eq!(
         m.w.core
             .crew_queue_merge(&low, &m.target, NOW)
@@ -243,17 +245,23 @@ async fn under_full_a_high_risk_diff_merges_and_goes_to_the_top_of_the_review_qu
         .unwrap();
     let revert =
         m.w.core
-            .crew_answer_review(&high, ReviewAnswer::Revert, target, NOW + 3)
+            .crew_answer_review(&high, ReviewAnswer::Revert(None), target, NOW + 3)
             .await
             .unwrap()
             .unwrap();
     assert_eq!(m.tip().await, revert);
-    assert!(
+    // The looked-at merge leaves the queue; the reverted one stays, as reverted.
+    let kept: Vec<_> =
         m.w.core
             .crew_review_queue(NOW + 3)
             .unwrap()
             .merges
-            .is_empty()
+            .into_iter()
+            .map(|item| (item.task_id, item.review_state, item.reverted_commit))
+            .collect();
+    assert_eq!(
+        kept,
+        [(high.clone(), "reverted".to_owned(), Some(revert.clone()))]
     );
     let gone = git(
         &m.w.repo,
@@ -829,13 +837,13 @@ async fn two_reverts_of_one_merge_act_once_and_a_looks_good_cannot_undo_a_revert
     let (first, second) = tokio::join!(
         core.crew_answer_review(
             task_for(&tasks, "c"),
-            ReviewAnswer::Revert,
+            ReviewAnswer::Revert(None),
             target,
             NOW + 20
         ),
         core.crew_answer_review(
             task_for(&tasks, "c"),
-            ReviewAnswer::Revert,
+            ReviewAnswer::Revert(None),
             target,
             NOW + 20
         ),
@@ -854,7 +862,7 @@ async fn two_reverts_of_one_merge_act_once_and_a_looks_good_cannot_undo_a_revert
     let (reverted, good) = tokio::join!(
         core.crew_answer_review(
             task_for(&tasks, "b"),
-            ReviewAnswer::Revert,
+            ReviewAnswer::Revert(None),
             target,
             NOW + 21
         ),
@@ -913,7 +921,7 @@ async fn a_revert_refuses_a_branch_that_no_longer_holds_the_merge_and_a_checked_
     let why = core
         .crew_answer_review(
             task_for(&tasks, "c"),
-            ReviewAnswer::Revert,
+            ReviewAnswer::Revert(None),
             &m.target,
             NOW + 30,
         )
@@ -932,7 +940,7 @@ async fn a_revert_refuses_a_branch_that_no_longer_holds_the_merge_and_a_checked_
     let why = core
         .crew_answer_review(
             task_for(&tasks, "a"),
-            ReviewAnswer::Revert,
+            ReviewAnswer::Revert(None),
             &m.target,
             NOW + 31,
         )

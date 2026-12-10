@@ -23,6 +23,10 @@ builtin: boolean,
  */
 revision: number, created_at: string, updated_at: string, availability: ProfileAvailability, 
 /**
+ * Active (non-archived) threads that currently record this profile as last applied.
+ */
+active_threads: number, 
+/**
  * Only `GET /api/profiles/{id}` and the answers of a create or a change.
  */
 warnings?: Array<ProfileWarning>, };

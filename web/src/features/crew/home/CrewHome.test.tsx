@@ -1,0 +1,981 @@
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { MockApi } from "../../../../mock/api";
+import { ApiFailure } from "../../../api/client";
+import type { Project, Thread } from "../../../api/types";
+import type { FlowCrewRow } from "../../../generated/FlowCrewRow";
+import type { FlowTaskDetail } from "../../../generated/FlowTaskDetail";
+import type { FlowTaskRow } from "../../../generated/FlowTaskRow";
+import type { ThreadBotsResponse } from "../../../generated/ThreadBotsResponse";
+import { useConnection } from "../../../product/state/connection";
+import { useModelStore } from "../../../product/state/modelStore";
+import { useWorkspace } from "../../../product/state/workspace";
+import { installMockFetch } from "../../../test-support";
+import type { BackgroundRead } from "../autopilot/approvals/backgroundModel";
+import { useBotSessionFocus } from "../bot-faces";
+import { useFlowCrews } from "../flow/live/useFlow";
+import { CrewActivityTab, buildActivityItems } from "./CrewActivityTab";
+import { CrewHome } from "./CrewHome";
+import { CrewTaskDetailDrawer } from "./CrewTaskDetailDrawer";
+import {
+  CREW_PROFILES_STORAGE_KEY,
+  DEFAULT_CREW_ROLES,
+  useCrewProfiles,
+} from "./crewProfileStore";
+import { BotFace, BotStatusPill, toCanonicalBotRole } from "./index";
+
+const project = (id: string, name: string, is_git = true): Project => ({
+  id,
+  name,
+  path: `/fixture/${id}`,
+  trusted: true,
+  is_git,
+  managed: false,
+  scratch: false,
+  created_at: "2026-11-01T00:00:00Z",
+});
+
+const makeThread = (
+  id: string,
+  projectId: string,
+  title: string,
+  overrides: Partial<Thread> = {},
+): Thread => ({
+  id,
+  project_id: projectId,
+  title,
+  engine: "claude",
+  model: "claude-sonnet-4-6",
+  cwd: `/fixture/${projectId}`,
+  worktree: null,
+  skill_profile: null,
+  active_run: null,
+  last_run_state: null,
+  created_at: "2026-11-05T10:00:00Z",
+  updated_at: "2026-11-07T14:00:00Z",
+  scratch: false,
+  lifecycle: {
+    pinned_at: null,
+    archived_at: null,
+    settled_at: null,
+    snoozed_until: null,
+    unread: false,
+    auto_settle: null,
+    position: 0,
+    parent_thread_id: null,
+    relation: null,
+    permission_mode: "supervised",
+  },
+  ...overrides,
+});
+
+let mock: MockApi;
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+beforeEach(() => {
+  mock = installMockFetch();
+  mock.reset("crew");
+  window.location.hash = "#/crew/team";
+  useConnection.setState({ crewPreview: true, remote: false });
+  useModelStore.setState({ byEngine: {}, loading: {}, errors: {} });
+  useBotSessionFocus.getState().clear();
+  useCrewProfiles.setState(useCrewProfiles.getInitialState(), true);
+  useWorkspace.setState({
+    projects: {
+      data: [
+        project("p-app", "orbyn-engineering", true),
+        project("p-notes", "local-notes", false),
+      ],
+      error: null,
+      loading: false,
+    },
+    threads: {},
+  });
+});
+
+describe("canonical BotFace & BotStatusPill", () => {
+  it("maps home roles and renders canonical BotFace, halo, and BotStatusPill", () => {
+    expect(toCanonicalBotRole("chief")).toBe("chief_of_staff");
+    expect(toCanonicalBotRole("build")).toBe("builder");
+    expect(toCanonicalBotRole("review")).toBe("reviewer");
+    expect(toCanonicalBotRole("research")).toBe("researcher");
+    expect(toCanonicalBotRole("designer")).toBe("designer");
+
+    const { container } = render(
+      <div>
+        <BotStatusPill role={toCanonicalBotRole("chief")} state="thinking" label="Planning" />
+        <BotFace role={toCanonicalBotRole("chief")} state="thinking" size={56} halo />
+        <BotStatusPill role={toCanonicalBotRole("build")} state="working" label="Building" />
+        <BotFace role={toCanonicalBotRole("build")} state="working" size={28} halo />
+        <BotFace role={toCanonicalBotRole("review")} state="waiting" size={24} halo />
+        <BotFace role={toCanonicalBotRole("research")} state="failed" size={16} animated={false} />
+      </div>,
+    );
+    expect(container.querySelectorAll(".bf-root svg")).toHaveLength(4);
+    expect(screen.getByText("Planning")).toBeVisible();
+    expect(screen.getByText("Building")).toBeVisible();
+    expect(container.querySelector('.bf-root[data-role="chief_of_staff"]')).toHaveAttribute("data-state", "thinking");
+    expect(container.querySelector('.bf-root[data-role="researcher"]')).toHaveAttribute("data-animated", "false");
+  });
+});
+
+describe("CrewHome", () => {
+  it("renders the 3 calm tabs, project picker, 4-card Team grid, and scrubs raw crew IDs", async () => {
+    render(<CrewHome />);
+    const tabs = screen.getByRole("tablist", { name: "Crew" });
+    expect(within(tabs).getAllByRole("tab")).toHaveLength(3);
+    expect(within(tabs).getByRole("tab", { name: "Team" })).toHaveAttribute("aria-selected", "true");
+
+    const picker = screen.getByRole("combobox", { name: "Project" });
+    expect(picker).toHaveValue("p-app");
+
+    const team = screen.getByRole("list", { name: "Crew team" });
+    const cards = within(team).getAllByRole("listitem");
+    expect(cards).toHaveLength(4);
+    expect(cards.map((card) => card.getAttribute("aria-label"))).toEqual([
+      "Chief of Staff",
+      "Builder",
+      "Reviewer",
+      "Researcher",
+    ]);
+    expect(within(cards[0]!).getByText("Claude SDK · Default")).toBeVisible();
+    expect(within(cards[1]!).getByText("Codex · Default")).toBeVisible();
+    expect(within(cards[2]!).getByText("Claude SDK · Default")).toBeVisible();
+    expect(within(cards[3]!).getByText("OpenCode · Default")).toBeVisible();
+
+    expect(await screen.findByText("Planning")).toBeVisible();
+    expect(screen.getByText("Building")).toBeVisible();
+    expect(team).toHaveTextContent("Coordinating Active team run");
+    expect(team).not.toHaveTextContent("crew-redirec");
+  });
+
+  it("syncs initialTab and initialProjectId props cleanly", () => {
+    const { rerender } = render(
+      <CrewHome initialTab="team" initialProjectId="p-app" />,
+    );
+    expect(screen.getByRole("combobox", { name: "Project" })).toHaveValue("p-app");
+    expect(screen.getByRole("tab", { name: "Team" })).toHaveAttribute("aria-selected", "true");
+
+    rerender(<CrewHome initialTab="activity" initialProjectId="p-notes" />);
+    expect(screen.getByRole("combobox", { name: "Project" })).toHaveValue("p-notes");
+    expect(screen.getByRole("tab", { name: /^Activity/ })).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("Open session jumps to recent active parent thread, focusing non-chief roles, and never opens Flow", async () => {
+    const user = userEvent.setup();
+    const olderThread = makeThread("t-old", "p-app", "Older thread", {
+      updated_at: "2026-11-06T10:00:00Z",
+    });
+    const archivedThread = makeThread("t-arch", "p-app", "Archived thread", {
+      updated_at: "2026-11-08T10:00:00Z",
+      lifecycle: {
+        pinned_at: null,
+        archived_at: "2026-11-08T11:00:00Z",
+        settled_at: null,
+        snoozed_until: null,
+        unread: false,
+        auto_settle: null,
+        position: 0,
+        parent_thread_id: null,
+        relation: null,
+        permission_mode: "supervised",
+      },
+    });
+    const subagentThread = makeThread("t-sub", "p-app", "Subagent thread", {
+      updated_at: "2026-11-08T12:00:00Z",
+      lifecycle: {
+        pinned_at: null,
+        archived_at: null,
+        settled_at: null,
+        snoozed_until: null,
+        unread: false,
+        auto_settle: null,
+        position: 0,
+        parent_thread_id: "t-parent",
+        relation: "subagent",
+        permission_mode: "supervised",
+      },
+    });
+    const newestParent = makeThread("t-parent", "p-app", "Redirect allow-list", {
+      updated_at: "2026-11-07T15:00:00Z",
+    });
+
+    useWorkspace.setState({
+      threads: {
+        [olderThread.id]: olderThread,
+        [archivedThread.id]: archivedThread,
+        [subagentThread.id]: subagentThread,
+        [newestParent.id]: newestParent,
+      },
+    });
+
+    render(<CrewHome />);
+    const builderCard = screen.getByRole("listitem", { name: "Builder" });
+    await user.click(within(builderCard).getByRole("button", { name: "Open session" }));
+
+    expect(window.location.hash).toBe("#/threads/t-parent");
+    expect(useBotSessionFocus.getState().focused).toMatchObject({
+      id: "build",
+      role: "builder",
+      threadId: "t-parent",
+      parentThreadId: "t-parent",
+    });
+
+    window.location.hash = "#/crew/team";
+    const chiefCard = screen.getByRole("listitem", { name: "Chief of Staff" });
+    await user.click(within(chiefCard).getByRole("button", { name: "Open session" }));
+    expect(window.location.hash).toBe("#/threads/t-parent");
+    expect(useBotSessionFocus.getState().focused).toBeNull();
+  });
+
+  it("Open session falls back to Activity when runs exist and New when project has no threads or runs", async () => {
+    const user = userEvent.setup();
+    const first = render(<CrewHome />);
+
+    await waitFor(() =>
+      expect(screen.getByRole("tab", { name: /^Activity/ })).toHaveTextContent(/Activity\s*2/),
+    );
+    const builderCard = screen.getByRole("listitem", { name: "Builder" });
+    await user.click(within(builderCard).getByRole("button", { name: "Open session" }));
+    expect(window.location.hash).toBe("#/crew/activity");
+    expect(screen.getByRole("tab", { name: /^Activity/ })).toHaveAttribute("aria-selected", "true");
+    first.unmount();
+
+    mock.reset("crew-empty");
+    const second = render(<CrewHome />);
+    await waitFor(() =>
+      expect(screen.getByRole("listitem", { name: "Builder" })).toBeVisible(),
+    );
+    const emptyBuilder = screen.getByRole("listitem", { name: "Builder" });
+    await user.click(within(emptyBuilder).getByRole("button", { name: "Open session" }));
+    expect(window.location.hash).toBe("#/new/p-app");
+    second.unmount();
+  });
+
+  it("reflects global role updates and formats model labels from live engine catalogs", () => {
+    useCrewProfiles.getState().saveProjectProfile("p-app", {
+      status: "ready",
+      useGlobalDefaults: true,
+    });
+    useCrewProfiles.getState().updateGlobalRole("chief", { model: "claude-opus-4-6" });
+    const { rerender } = render(<CrewHome />);
+    expect(screen.getByRole("listitem", { name: "Chief of Staff" })).toHaveTextContent(
+      "Claude SDK · claude-opus-4-6",
+    );
+
+    useModelStore.setState({
+      byEngine: {
+        claude: {
+          engine: "claude",
+          source: "engine",
+          fallback: false,
+          error: null,
+          checked_at: "2026-12-08T00:00:00Z",
+          models: [
+            {
+              id: "claude-opus-4-6",
+              label: "Claude Opus 4.6",
+              description: null,
+              is_default: false,
+              custom: false,
+              options: [],
+            },
+          ],
+        },
+      },
+    });
+    rerender(<CrewHome />);
+    expect(screen.getByRole("listitem", { name: "Chief of Staff" })).toHaveTextContent(
+      "Claude SDK · Claude Opus 4.6",
+    );
+  });
+
+  it("shows the unconfigured banner CTA and navigates to setup without mutating store status", async () => {
+    const user = userEvent.setup();
+    render(<CrewHome />);
+
+    const banner = screen.getByRole("region", { name: "Project team setup" });
+    expect(banner).toHaveTextContent("orbyn-engineering · New project — not set up yet");
+    expect(banner).toHaveTextContent("Chief of Staff can scan this repository and propose roles.");
+
+    await user.click(within(banner).getByRole("button", { name: "Set up with Chief of Staff" }));
+    expect(window.location.hash).toBe("#/crew/setup?project=p-app");
+    expect(useCrewProfiles.getState().getProjectProfile("p-app").status).toBe("unconfigured");
+  });
+
+  it("hides the setup banner when all projects are ready", () => {
+    useCrewProfiles.getState().saveProjectProfile("p-app", { status: "ready" });
+    useCrewProfiles.getState().saveProjectProfile("p-notes", { status: "ready" });
+    render(<CrewHome />);
+    expect(screen.queryByRole("region", { name: "Project team setup" })).toBeNull();
+  });
+
+  it("navigates to setup on Edit or + Add bot without mutating global roles", async () => {
+    const user = userEvent.setup();
+    render(<CrewHome />);
+    const initialCount = useCrewProfiles.getState().global.roles.length;
+
+    const firstCard = screen.getByRole("listitem", { name: "Chief of Staff" });
+    await user.click(within(firstCard).getByRole("button", { name: "Edit" }));
+    expect(window.location.hash).toBe("#/crew/setup?project=p-app");
+
+    window.location.hash = "#/crew/team";
+    await user.click(screen.getByRole("button", { name: "+ Add bot" }));
+    expect(window.location.hash).toBe("#/crew/setup?project=p-app");
+    expect(useCrewProfiles.getState().global.roles).toHaveLength(initialCount);
+  });
+
+  it("switches to Activity and Inbox tabs, displays plain status pills without raw IDs, and stops real tasks", async () => {
+    const user = userEvent.setup();
+    render(<CrewHome />);
+
+    const activityTab = screen.getByRole("tab", { name: /^Activity/ });
+    await waitFor(() => expect(activityTab).toHaveTextContent(/Activity\s*2/));
+    await user.click(activityTab);
+    expect(window.location.hash).toBe("#/crew/activity");
+
+    const list = await screen.findByRole("list", { name: "Crew activity" });
+    expect(await within(list).findByText("Use next in the auth redirect")).toBeVisible();
+    expect(within(list).getAllByText("Working").length).toBeGreaterThan(0);
+    expect(within(list).getAllByText("Waiting on you").length).toBeGreaterThan(0);
+    expect(within(list).getAllByText("Failed").length).toBeGreaterThan(0);
+    expect(list).not.toHaveTextContent("crew-redirect-0001");
+    expect(list).not.toHaveTextContent("crew-redirec");
+    expect(list).not.toHaveTextContent("task-redirect");
+
+    const stopButtons = within(list).getAllByRole("button", { name: "Stop" });
+    expect(stopButtons.length).toBeGreaterThan(0);
+
+    const inboxTab = screen.getByRole("tab", { name: /^Inbox/ });
+    await user.click(inboxTab);
+    expect(window.location.hash).toBe("#/crew/inbox");
+    expect(inboxTab).toHaveAttribute("aria-selected", "true");
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("list", { name: "Needs you" }) ??
+          screen.queryByText("Nothing needs you"),
+      ).not.toBeNull(),
+    );
+  });
+
+  it("opens CrewTaskDetailDrawer from Activity, supports Escape/Close/404, restores focus, and keeps raw IDs collapsed", async () => {
+    const user = userEvent.setup();
+    render(<CrewHome initialTab="activity" />);
+
+    const list = await screen.findByRole("list", { name: "Crew activity" });
+    const titleBtn = await within(list).findByRole("button", {
+      name: "Use next in the auth redirect",
+    });
+    await user.click(titleBtn);
+
+    const dialog = await screen.findByRole("dialog", {
+      name: "Use next in the auth redirect",
+    });
+    expect(dialog).toBeVisible();
+    expect(await within(dialog).findByText("Use next when it points inside the app")).toBeVisible();
+    expect(within(dialog).getByText("Progress")).toBeVisible();
+    expect(within(dialog).getByText("Checks")).toBeVisible();
+    expect(within(dialog).getByText("Working (2 of 3)")).toBeVisible();
+    expect(within(dialog).getByRole("link", { name: "Team setup" })).toHaveAttribute(
+      "href",
+      "#/crew/setup?project=p-app",
+    );
+    const detailsEl = dialog.querySelector("details");
+    expect(detailsEl).not.toBeNull();
+    expect(detailsEl?.open).toBe(false);
+
+    await user.keyboard("{Escape}");
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).toBeNull(),
+    );
+    expect(titleBtn).toHaveFocus();
+
+    const firstDetailsBtn = within(list).getAllByRole("button", { name: "Details" })[0]!;
+    await user.click(firstDetailsBtn);
+    expect(await screen.findByRole("dialog")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(firstDetailsBtn).toHaveFocus();
+  });
+
+  it("handles 404 in CrewTaskDetailDrawer and makes zero calls when taskId is null", async () => {
+    const user = userEvent.setup();
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    const { rerender } = render(
+      <CrewTaskDetailDrawer
+        taskId={null}
+        projectId="p-app"
+        onClose={() => undefined}
+      />,
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    const onClose = vi.fn();
+    rerender(
+      <CrewTaskDetailDrawer
+        taskId="task-does-not-exist"
+        projectId="p-app"
+        onClose={onClose}
+      />,
+    );
+    const dialog = await screen.findByRole("dialog");
+    expect(await within(dialog).findByText("This task is no longer available")).toBeVisible();
+    await user.click(within(dialog).getByRole("button", { name: "Back to Activity" }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    fetchSpy.mockRestore();
+  });
+
+  it("never calls runWrite cancel with crew.id on fallback crew rows without tasks", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    const crews: FlowCrewRow[] = [
+      {
+        id: "crew-raw-9999",
+        label: "01m98bg098gk",
+        tasks: 2,
+        finished: 0,
+        updated_at: "2026-11-07T14:00:00Z",
+      },
+    ];
+    const items = buildActivityItems(crews, null);
+    expect(items).toHaveLength(1);
+    expect(items[0]!.taskId).toBeNull();
+    expect(items[0]!.title).toBe("Active team run");
+    expect(items[0]!.botName).toBe("Builder");
+    expect(items[0]!.plainStatus).toBe("working");
+
+    const flowCrews = {
+      status: "ready",
+      data: crews,
+      error: null,
+      refreshing: false,
+      reload: vi.fn(),
+      reloadNow: vi.fn(),
+      refreshQuietly: vi.fn(),
+      setData: vi.fn(),
+    } as unknown as ReturnType<typeof useFlowCrews>;
+
+    render(
+      <CrewActivityTab
+        project={project("p-app", "orbyn-engineering", true)}
+        flowCrews={flowCrews}
+        bgRead={null}
+      />,
+    );
+
+    const list = await screen.findByRole("list", { name: "Crew activity" });
+    expect(list).toHaveTextContent("Active team run");
+    expect(list).not.toHaveTextContent("01m98bg098gk");
+    expect(list).not.toHaveTextContent("crew-raw-9999");
+    expect(within(list).queryByRole("button", { name: "Stop" })).toBeNull();
+    expect(
+      fetchSpy.mock.calls.some(([url]) => String(url).includes("/cancel")),
+    ).toBe(false);
+    fetchSpy.mockRestore();
+  });
+
+  it("builds Activity items with 2-arg compatibility and 3-arg flowTasksByCrew + threadBots", () => {
+    const crew: FlowCrewRow = {
+      id: "crew-1",
+      label: "worker-3cda9f10",
+      tasks: 1,
+      finished: 0,
+      updated_at: "2026-11-07T14:00:00Z",
+    };
+    const twoArg = buildActivityItems([crew], null);
+    expect(twoArg[0]).toMatchObject({
+      taskId: null,
+      title: "Active team run",
+      botName: "Builder",
+      statusLabel: "Working",
+    });
+
+    const task: FlowTaskRow = {
+      id: "task-abc",
+      name: "Tighten the redirect allow-list",
+      kind: "implement",
+      engine: "claude",
+      owner: "worker-a369c52f",
+      state: "running",
+      could_not_start: false,
+      resumed: false,
+      round: 1,
+      cells: [],
+      created_at: "2026-11-07T14:00:00Z",
+      updated_at: "2026-11-07T14:05:00Z",
+    };
+    const threeArg = buildActivityItems([crew], null, {
+      flowTasksByCrew: { "crew-1": [task] },
+      threadBots: {
+        "thread-1": [
+          {
+            thread_id: "thread-1",
+            bot_id: "build",
+            bot_name: "Builder",
+            role: "builder",
+            face_shape: "hex",
+            face_color: "blue",
+            state: "executing",
+            status_label: "Building app",
+            active_task_id: "task-abc",
+            queue_depth: 0,
+          },
+          {
+            thread_id: "thread-1",
+            bot_id: "review",
+            bot_name: "worker-3cda9f10",
+            role: "reviewer",
+            face_shape: "arch",
+            face_color: "emerald",
+            state: "queued",
+            status_label: "Queued",
+            active_task_id: null,
+            queue_depth: 1,
+          },
+        ],
+      },
+      threadTitles: { "thread-1": "Auth refactor v2" },
+    });
+
+    expect(threeArg).toHaveLength(2);
+    expect(threeArg[0]).toMatchObject({
+      taskId: "task-abc",
+      threadId: "thread-1",
+      title: "Tighten the redirect allow-list",
+      botName: "Builder",
+      plainStatus: "working",
+      statusLabel: "Working",
+    });
+    expect(threeArg[1]).toMatchObject({
+      taskId: null,
+      threadId: "thread-1",
+      title: "Auth refactor v2",
+      botName: "Builder",
+      plainStatus: "working",
+    });
+  });
+
+  it("early-stops thread bot reads on a single 404", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    const t1 = makeThread("t-1", "p-app", "Thread One", {
+      updated_at: "2026-11-08T10:00:00Z",
+    });
+    const t2 = makeThread("t-2", "p-app", "Thread Two", {
+      updated_at: "2026-11-07T10:00:00Z",
+    });
+    useWorkspace.setState({ threads: { "t-1": t1, "t-2": t2 } });
+
+    mock.fail("/api/crew/threads/t-1/bots", 1, 404, "not_found", "No bots");
+
+    render(
+      <CrewActivityTab
+        project={project("p-app", "orbyn-engineering", true)}
+        bgRead={null}
+      />,
+    );
+
+    await waitFor(() =>
+      expect(
+        fetchSpy.mock.calls.filter(([url]) =>
+          String(url).includes("/api/crew/threads/"),
+        ),
+      ).toHaveLength(1),
+    );
+    fetchSpy.mockRestore();
+  });
+
+  it("renders honest API error state instead of empty state when flowCrews fails, and shows partial error alert when rows exist", async () => {
+    mock.reset("crew-empty");
+    mock.fail("/api/crew/flow/crews", 4, 503, "unavailable", "Flow service unavailable.");
+    const user = userEvent.setup();
+    const { unmount } = render(<CrewHome initialTab="activity" />);
+
+    expect(await screen.findByText("Can’t read crew activity")).toBeVisible();
+    expect(screen.getByText("Flow service unavailable.")).toBeVisible();
+    expect(screen.queryByText("No delegated runs yet")).toBeNull();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeVisible();
+    unmount();
+
+    const failingFlow = {
+      status: "error",
+      data: null,
+      error: new ApiFailure("unavailable", "Flow read failed.", 503),
+      refreshing: false,
+      reload: vi.fn(),
+      reloadNow: vi.fn(),
+      refreshQuietly: vi.fn(),
+      setData: vi.fn(),
+    } as unknown as ReturnType<typeof useFlowCrews>;
+
+    const bgRead: BackgroundRead = {
+      crews: [
+        {
+          id: "bg-rev",
+          project_id: "p-app",
+          name: "PR review gate",
+          template: "fix_failing_ci",
+          trigger: { kind: "ci_failure", workflow: "ci.yml", branch: "main" },
+          budget: { turns: 40, minutes: 60 },
+          daily: { runs: 2, turns: 80 },
+          enabled: true,
+          state: "running",
+          reviews_waiting: 0,
+          daily_budget_reached: false,
+          created_at: "2026-11-01T10:00:00Z",
+          updated_at: "2026-11-07T14:00:00Z",
+        },
+      ],
+      total: 1,
+      runs: {
+        "bg-rev": [
+          {
+            id: "run-1",
+            crew_id: "bg-rev",
+            state: "running",
+            turns_spent: 2,
+            minutes_spent: 3,
+            budget: { turns: 40, minutes: 60 },
+            review_waiting: false,
+            daily_budget_reached: false,
+            started_at: "2026-11-07T14:00:00Z",
+            updated_at: "2026-11-07T14:03:00Z",
+          },
+        ],
+      },
+      watches: {},
+    };
+
+    render(
+      <CrewActivityTab
+        project={project("p-app", "orbyn-engineering", true)}
+        flowCrews={failingFlow}
+        bgRead={bgRead}
+      />,
+    );
+
+    expect(screen.getByText("Flow read failed.")).toBeVisible();
+    expect(screen.getByText("PR review gate")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    expect(failingFlow.reload).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows Reviewer ledger, filters to Reviewer, and surfaces Fix Reviewer model on failed runs", async () => {
+    const user = userEvent.setup();
+    window.location.hash = "#/crew/activity?filter=reviewer";
+    const bgRead: BackgroundRead = {
+      crews: [
+        {
+          id: "bg-rev",
+          project_id: "p-app",
+          name: "PR review gate",
+          template: "fix_failing_ci",
+          trigger: { kind: "ci_failure", workflow: "ci.yml", branch: "main" },
+          budget: { turns: 40, minutes: 60 },
+          daily: { runs: 2, turns: 80 },
+          enabled: true,
+          state: "stopped",
+          reviews_waiting: 1,
+          daily_budget_reached: false,
+          created_at: "2026-11-01T10:00:00Z",
+          updated_at: "2026-11-07T14:00:00Z",
+        },
+      ],
+      total: 1,
+      runs: {
+        "bg-rev": [
+          {
+            id: "run-rev-err",
+            crew_id: "bg-rev",
+            state: "stopped",
+            stop_reason: "engine_error",
+            turns_spent: 1,
+            minutes_spent: 1,
+            budget: { turns: 40, minutes: 60 },
+            review_waiting: false,
+            review_reason: "Reviewer model opus-unknown is not available.",
+            daily_budget_reached: false,
+            started_at: "2026-11-07T14:00:00Z",
+            updated_at: "2026-11-07T14:01:00Z",
+          },
+        ],
+      },
+      watches: {},
+    };
+
+    render(
+      <CrewActivityTab
+        project={project("p-app", "orbyn-engineering", true)}
+        bgRead={bgRead}
+      />,
+    );
+
+    expect(screen.getByRole("button", { name: "Reviewer" })).toHaveAttribute("aria-pressed", "true");
+    const ledger = screen.getByRole("region", { name: "Reviewer ledger" });
+    expect(ledger).toHaveTextContent("Needs attention 1");
+    expect(screen.getByText("Reviewer model opus-unknown is not available.")).toBeVisible();
+    expect(screen.getByRole("link", { name: "Fix Reviewer model" })).toHaveAttribute(
+      "href",
+      "#/crew/setup?project=p-app",
+    );
+
+    await user.click(screen.getByRole("button", { name: "All" }));
+    expect(window.location.hash).toBe("#/crew/activity");
+  });
+
+  it("shows a graceful empty state on Activity when no runs exist", async () => {
+    mock.reset("crew-empty");
+    const user = userEvent.setup();
+    render(<CrewHome />);
+    await user.click(screen.getByRole("tab", { name: "Activity" }));
+    expect(await screen.findByText("No delegated runs yet")).toBeVisible();
+  });
+
+  it("persists crew profile store changes and safely recovers from corrupted storage", async () => {
+    useCrewProfiles.getState().setGlobal({ maxParallelBots: 5 });
+    const raw = window.localStorage.getItem(CREW_PROFILES_STORAGE_KEY);
+    expect(raw).not.toBeNull();
+    expect(raw).toContain('"maxParallelBots":5');
+
+    window.localStorage.setItem(CREW_PROFILES_STORAGE_KEY, "{not valid json");
+    await useCrewProfiles.persist.rehydrate();
+    expect(useCrewProfiles.getState().global.roles).toHaveLength(DEFAULT_CREW_ROLES.length);
+
+    window.localStorage.setItem(
+      CREW_PROFILES_STORAGE_KEY,
+      JSON.stringify({ state: { global: { maxParallelBots: "bad", roles: "invalid" }, projects: null }, version: 0 }),
+    );
+    await useCrewProfiles.persist.rehydrate();
+    expect(useCrewProfiles.getState().global.roles).toHaveLength(DEFAULT_CREW_ROLES.length);
+  });
+
+  it("omits Retry on failed/stopped tasks with could_not_start: false and shows Retry when could_not_start: true", async () => {
+    const failedDetail: FlowTaskDetail = {
+      crew: "crew-1",
+      row: {
+        id: "task-failed-only",
+        name: "Failed build",
+        kind: "implement",
+        engine: "claude",
+        owner: "Builder",
+        state: "failed",
+        could_not_start: false,
+        resumed: false,
+        round: 1,
+        cells: [],
+        created_at: "2026-11-07T10:00:00Z",
+        updated_at: "2026-11-07T10:05:00Z",
+      },
+      brief: { purpose: "Fix tests", files: [], budget_turns: 20, budget_minutes: 15 },
+      lanes: [],
+      findings: [],
+      gates: [],
+      rounds: [],
+      truncated: false,
+    };
+    const refusedDetail: FlowTaskDetail = {
+      ...failedDetail,
+      row: {
+        ...failedDetail.row,
+        id: "task-refused-start",
+        name: "Refused task",
+        state: "needs_person",
+        could_not_start: true,
+      },
+    };
+    const origFetch = globalThis.fetch;
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith("/api/crew/flow/tasks/task-failed-only")) {
+        return new Response(JSON.stringify(failedDetail), { status: 200 });
+      }
+      if (String(input).endsWith("/api/crew/flow/tasks/task-refused-start")) {
+        return new Response(JSON.stringify(refusedDetail), { status: 200 });
+      }
+      return origFetch(input, init);
+    });
+
+    const { rerender } = render(
+      <CrewTaskDetailDrawer
+        taskId="task-failed-only"
+        projectId="p-app"
+        onClose={() => undefined}
+      />,
+    );
+    expect(await screen.findByText("Fix tests")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+
+    rerender(
+      <CrewTaskDetailDrawer
+        taskId="task-refused-start"
+        projectId="p-app"
+        onClose={() => undefined}
+      />,
+    );
+    expect(await screen.findByRole("button", { name: "Retry" })).toBeVisible();
+  });
+
+  it("shows 'This task is no longer available' when reload returns 404 after prior data load", async () => {
+    const user = userEvent.setup();
+    render(
+      <CrewTaskDetailDrawer
+        taskId="task-redirect"
+        projectId="p-app"
+        onClose={() => undefined}
+      />,
+    );
+    const dialog = await screen.findByRole("dialog", { name: "Use next in the auth redirect" });
+    expect(await within(dialog).findByText("Use next when it points inside the app")).toBeVisible();
+
+    mock.fail("/api/crew/flow/tasks/task-redirect", 1, 404, "not_found", "Missing task");
+    await user.click(within(dialog).getByRole("button", { name: "Stop" }));
+
+    expect(await within(dialog).findByText("This task is no longer available")).toBeVisible();
+    expect(within(dialog).queryByText("Use next when it points inside the app")).toBeNull();
+  });
+
+  it("surfaces a partial failure alert when flowApi.tasks fails with 503 while still ignoring 404", async () => {
+    mock.fail("/api/crew/flow/tasks", 2, 503, "unavailable", "Task service unavailable.");
+    const first = render(
+      <CrewActivityTab
+        project={project("p-app", "orbyn-engineering", true)}
+        bgRead={null}
+      />,
+    );
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Task service unavailable.");
+    expect(within(alert).getByRole("button", { name: "Try again" })).toBeVisible();
+    expect((await screen.findAllByText("Active team run")).length).toBeGreaterThan(0);
+    first.unmount();
+
+    mock.reset("crew");
+    mock.fail("/api/crew/flow/tasks", 2, 404, "not_found", "Not found");
+    render(
+      <CrewActivityTab
+        project={project("p-app", "orbyn-engineering", true)}
+        bgRead={null}
+      />,
+    );
+    expect((await screen.findAllByText("Active team run")).length).toBeGreaterThan(0);
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  });
+
+  it("disables Stop and Retry when remote === true with remote tooltip and aria-description", async () => {
+    useConnection.setState({ crewPreview: true, remote: true });
+    const refusedDetail: FlowTaskDetail = {
+      crew: "crew-1",
+      row: {
+        id: "task-remote-test",
+        name: "Remote check",
+        kind: "implement",
+        engine: "claude",
+        owner: "Builder",
+        state: "running",
+        could_not_start: true,
+        resumed: false,
+        round: 1,
+        cells: [],
+        created_at: "2026-11-07T10:00:00Z",
+        updated_at: "2026-11-07T10:05:00Z",
+      },
+      brief: { purpose: "Check remote disable", files: [], budget_turns: 20, budget_minutes: 15 },
+      lanes: [],
+      findings: [],
+      gates: [],
+      rounds: [],
+      truncated: false,
+    };
+    const origFetch = globalThis.fetch;
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith("/api/crew/flow/tasks/task-remote-test")) {
+        return new Response(JSON.stringify(refusedDetail), { status: 200 });
+      }
+      return origFetch(input, init);
+    });
+
+    const tab = render(
+      <CrewActivityTab
+        project={project("p-app", "orbyn-engineering", true)}
+        bgRead={null}
+      />,
+    );
+    const list = await screen.findByRole("list", { name: "Crew activity" });
+    const listStop = (await within(list).findAllByRole("button", { name: "Stop" }))[0]!;
+    expect(listStop).toBeDisabled();
+    expect(listStop).toHaveAttribute("title", "Not available from another computer");
+    expect(listStop).toHaveAttribute("aria-description", "Not available from another computer");
+    tab.unmount();
+
+    render(
+      <CrewTaskDetailDrawer
+        taskId="task-remote-test"
+        projectId="p-app"
+        onClose={() => undefined}
+      />,
+    );
+    const dialog = await screen.findByRole("dialog", { name: "Remote check" });
+    const drawerStop = within(dialog).getByRole("button", { name: "Stop" });
+    const drawerRetry = within(dialog).getByRole("button", { name: "Retry" });
+    expect(drawerStop).toBeDisabled();
+    expect(drawerStop).toHaveAttribute("title", "Not available from another computer");
+    expect(drawerStop).toHaveAttribute("aria-description", "Not available from another computer");
+    expect(drawerRetry).toBeDisabled();
+    expect(drawerRetry).toHaveAttribute("title", "Not available from another computer");
+    expect(drawerRetry).toHaveAttribute("aria-description", "Not available from another computer");
+  });
+
+  it("renders qa and designer BotFace data-role attributes for tester and designer thread bots", async () => {
+    const parent = makeThread("t-bots-1", "p-app", "Design and QA pass");
+    useWorkspace.setState({ threads: { [parent.id]: parent } });
+    const botsPayload: ThreadBotsResponse = {
+      thread_id: parent.id,
+      state: "dispatched",
+      bots: [
+        {
+          thread_id: parent.id,
+          bot_id: "bot-qa",
+          bot_name: "QA",
+          role: "tester",
+          face_shape: "hex",
+          face_color: "teal",
+          state: "executing",
+          status_label: "Running checks",
+          active_task_id: null,
+          queue_depth: 0,
+        },
+        {
+          thread_id: parent.id,
+          bot_id: "bot-des",
+          bot_name: "Designer",
+          role: "designer",
+          face_shape: "squircle",
+          face_color: "pink",
+          state: "executing",
+          status_label: "Polishing layout",
+          active_task_id: null,
+          queue_depth: 0,
+        },
+      ],
+    };
+    const origFetch = globalThis.fetch;
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith(`/api/crew/threads/${parent.id}/bots`)) {
+        return new Response(JSON.stringify(botsPayload), { status: 200 });
+      }
+      return origFetch(input, init);
+    });
+
+    const { container } = render(
+      <CrewActivityTab
+        project={project("p-app", "orbyn-engineering", true)}
+        bgRead={null}
+      />,
+    );
+    await waitFor(() => {
+      expect(container.querySelector('.bf-root[data-role="qa"]')).not.toBeNull();
+      expect(container.querySelector('.bf-root[data-role="designer"]')).not.toBeNull();
+    });
+  });
+});

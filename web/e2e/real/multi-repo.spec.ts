@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { projectSettingsUrl, startProject, threadIdOf, type Service } from "./service";
 
@@ -66,7 +66,8 @@ async function trustRepository(path: string): Promise<RepoRow> {
 }
 
 test.beforeAll(async () => {
-  ({ service, projectId } = await startProject({ multiRepo: true, fakeEngines: true }));
+  // builtUi: false: needs the dev-preview person key, which a production build lacks without a desktop shell (Trust and write actions stay hidden)
+  ({ service, projectId } = await startProject({ multiRepo: true, fakeEngines: true, builtUi: false }));
   const parent = dirname(service.dataDir);
   secondRepo = makeRepo(parent, "second-repo");
   thirdRepo = makeRepo(parent, "third-repo");
@@ -101,7 +102,7 @@ test("the repositories group lists the project's folders with branch and trust, 
   // Trust is its own write, one folder at a time.
   await second.getByRole("button", { name: "Trust…" }).click();
   const trust = page.getByRole("dialog", { name: "Trust second-repo?" });
-  await expect(trust).toContainText("Agents can read files, run commands and edit code in this folder.");
+  await expect(trust).toContainText("Agents can run and edit here. Trust folders you know.");
   await trust.getByRole("button", { name: "Trust folder" }).click();
   await expect(second.getByText("Trusted", { exact: true })).toBeVisible();
 
@@ -201,6 +202,24 @@ test("a thread in two repositories gets one task folder and one branch in each, 
   const joined = await service.api<{ repo_id: string; name: string }[]>("GET", `/api/threads/${threadId}/repos`);
   const third = joined.find((repo) => repo.name === "third-repo");
   if (!third) throw new Error("The third repository did not join the thread.");
+  // First the refusal: a worktree with an uncommitted file stays. The one DELETE is answered with an error, the dialog says
+  // to commit or discard first, and the thread, its task folder and the worktree are all unchanged.
+  const dirty = join(thirdWorktree, "uncommitted.txt");
+  writeFileSync(dirty, "not committed\n");
+  await again.locator(".repos-pop-row").filter({ hasText: "third-repo" }).getByRole("button", { name: "Remove third-repo from this thread" }).click();
+  const refusing = page.getByRole("dialog", { name: "Remove third-repo from this thread?" });
+  await expect(refusing).toBeVisible();
+  const refused = page.waitForResponse((response) => response.request().method() === "DELETE" && new URL(response.url()).pathname === `/api/threads/${threadId}/repos/${encodeURIComponent(third.repo_id)}`);
+  await refusing.getByRole("button", { name: "Remove", exact: true }).click();
+  expect((await refused).status()).toBeGreaterThanOrEqual(400);
+  await expect(refusing).toContainText("Commit or discard its changes first");
+  expect(((await service.api<{ name: string }[]>("GET", `/api/threads/${threadId}/repos`))).map((repo) => repo.name)).toEqual(["my-repo", "second-repo", "third-repo"]);
+  expect(existsSync(thirdWorktree)).toBe(true);
+  expect(existsSync(dirty)).toBe(true);
+  await refusing.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(refusing).toHaveCount(0);
+  rmSync(dirty);
+
   const deletes: string[] = [];
   page.on("request", (request) => { if (request.method() === "DELETE") deletes.push(new URL(request.url()).pathname); });
   await again.locator(".repos-pop-row").filter({ hasText: "third-repo" }).getByRole("button", { name: "Remove third-repo from this thread" }).click();

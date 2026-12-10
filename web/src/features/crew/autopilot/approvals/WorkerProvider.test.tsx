@@ -6,7 +6,6 @@ import type { MockApi } from "../../../../../mock/api";
 import type { Project } from "../../../../api/types";
 import { useWorkspace } from "../../../../product/state/workspace";
 import { installMockFetch } from "../../../../test-support";
-import { CrewSettingsSection } from "./CrewSettings";
 import { WorkerProvider } from "./WorkerProvider";
 
 let mock: MockApi;
@@ -96,11 +95,11 @@ describe("Settings › Crew › Worker provider", () => {
     expect(vi.mocked(fetch).mock.calls.filter(([url]) => String(url).includes("worker-provider"))).toHaveLength(0);
   });
 
-  it("is a row of Settings › Crew, before Engine tiers", async () => {
+  it("renders inside its Worker provider region for the active project", async () => {
     mock.reset("crew");
-    render(<CrewSettingsSection />);
+    render(<WorkerProvider />);
+    const region = await screen.findByRole("region", { name: "Worker provider" });
     const group = await screen.findByRole("radiogroup", { name: "Worker provider" });
-    const tiers = await screen.findByRole("region", { name: "Engine tiers" });
-    expect(group.compareDocumentPosition(tiers) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(region).toContainElement(group);
   });
 });

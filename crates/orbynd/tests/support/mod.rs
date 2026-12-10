@@ -209,12 +209,16 @@ impl Spawned {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        // The runner's own Claude session or task-tool switches must not decide a test: a test that
-        // needs one asks for it through the environment it hands over here.
+        // The runner's own Claude session, task-tool switches, or exported Git identity must not
+        // decide a test: a test that needs one asks for it through the environment it hands over here.
         for name in [
             "CLAUDECODE",
             "ORBYN_CLAUDE_TASK_TOOLS",
             "CLAUDE_CODE_ENABLE_TODO_TOOLS",
+            "GIT_AUTHOR_NAME",
+            "GIT_AUTHOR_EMAIL",
+            "GIT_COMMITTER_NAME",
+            "GIT_COMMITTER_EMAIL",
         ] {
             command.env_remove(name);
         }
@@ -376,14 +380,15 @@ impl Service {
     }
 
     pub async fn patch(&self, thread: &str, body: Value) -> (u16, Value) {
-        let response = self
+        let mut request = self
             .client
             .patch(format!("{}/api/threads/{thread}", self.url))
             .bearer_auth(&self.token)
-            .json(&body)
-            .send()
-            .await
-            .unwrap();
+            .json(&body);
+        if let Some(key) = &self.person_key {
+            request = request.header("x-orbyn-person", key);
+        }
+        let response = request.send().await.unwrap();
         let status = response.status().as_u16();
         (status, response.json().await.unwrap_or(Value::Null))
     }
@@ -609,9 +614,23 @@ impl Service {
         }
     }
 
+    /// Ends the service and everything it started. A killed service runs no cleanup, and its
+    /// preview browser is in a process group of its own, so the descendants are read first
+    /// and ended after: otherwise a browser outlives the test and keeps the box slot busy.
     pub fn kill(&mut self) {
+        let below = descendants(self.child.id());
         let _ = self.child.kill();
         let _ = self.child.wait();
+        for pid in &below {
+            end(*pid);
+        }
+        // `kill` returns before its target is gone, so wait until every one has exited.
+        for _ in 0..500 {
+            if !below.iter().any(|pid| running(*pid)) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 
     /// Kills this process and starts a fresh service on the same data folder with the same
@@ -693,6 +712,76 @@ impl SseReader {
 impl Drop for Service {
     fn drop(&mut self) {
         self.kill();
+    }
+}
+
+/// Every process below `pid`, found from the parent links `ps` reports.
+#[cfg(unix)]
+pub fn descendants(pid: u32) -> Vec<u32> {
+    let out = Command::new("ps")
+        .args(["-A", "-o", "pid=,ppid="])
+        .output()
+        .map(|out| String::from_utf8_lossy(&out.stdout).into_owned())
+        .unwrap_or_default();
+    let pairs: Vec<(u32, u32)> = out
+        .lines()
+        .filter_map(|line| {
+            let mut parts = line.split_whitespace();
+            Some((parts.next()?.parse().ok()?, parts.next()?.parse().ok()?))
+        })
+        .collect();
+    let mut found = vec![pid];
+    let mut next = 0;
+    while next < found.len() {
+        let parent = found[next];
+        next += 1;
+        found.extend(
+            pairs
+                .iter()
+                .filter(|pair| pair.1 == parent)
+                .map(|pair| pair.0),
+        );
+    }
+    found.remove(0);
+    found
+}
+
+#[cfg(not(unix))]
+pub fn descendants(_pid: u32) -> Vec<u32> {
+    Vec::new()
+}
+
+/// Ends one process, if it is still there.
+pub fn end(pid: u32) {
+    #[cfg(unix)]
+    {
+        let _ = Command::new("kill")
+            .args(["-KILL", &pid.to_string()])
+            .status();
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = pid;
+    }
+}
+
+/// Whether the process is still running (a zombie waiting for its parent does not count).
+pub fn running(pid: u32) -> bool {
+    #[cfg(unix)]
+    {
+        Command::new("ps")
+            .args(["-p", &pid.to_string(), "-o", "stat="])
+            .output()
+            .map(|out| {
+                let stat = String::from_utf8_lossy(&out.stdout);
+                !stat.trim().is_empty() && !stat.trim().starts_with('Z')
+            })
+            .unwrap_or(false)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = pid;
+        false
     }
 }
 

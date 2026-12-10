@@ -1,5 +1,5 @@
 import { useCommand } from "../../../product/shell/shortcuts";
-import { Check, ChevronDown, Columns2, Eye, Maximize2, Minimize2, MessageSquare, Play, Plus, RotateCw, Rows2, Square, SquareTerminal, X } from "lucide-react";
+import { Check, ChevronDown, Columns2, Eye, Maximize2, Minimize2, MessageSquare, Play, Plus, RotateCw, Rows2, SlidersHorizontal, Square, SquareTerminal, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import { closeTerminal, listTerminals, listThreadScripts, startConsole, startTerminal } from "../api";
 import type { TerminalInfo } from "../../../api/types";
@@ -49,11 +49,13 @@ function Marker({ terminal }: { terminal: TerminalInfo }) {
 export function TerminalDrawerBody({
   threadId,
   maximized = false,
+  embedded = false,
   onToggleMaximize = () => undefined,
   onClose,
 }: {
   threadId: string;
   maximized?: boolean;
+  embedded?: boolean;
   onToggleMaximize?(): void;
   /** Hides the drawer; what runs keeps running. */
   onClose(): void;
@@ -214,6 +216,10 @@ export function TerminalDrawerBody({
    */
   const focusBack = useRef<ReturnType<typeof captureFocusReturn> | null>(null);
   const rememberFocus = (group: string) => {
+    if (embedded && !mainHidden && tabs.length === 1 && group !== MAIN) {
+      focusBack.current = captureFocusReturn(root.current?.querySelector<HTMLElement>(".padd"));
+      return;
+    }
     const tabsNow = [...(root.current?.querySelectorAll<HTMLElement>(".term-head .ptab") ?? [])];
     const at = tabsNow.findIndex((tab) => tab.dataset.group === group);
     const neighbour = tabsNow[at + 1] ?? tabsNow[at - 1];
@@ -307,7 +313,8 @@ export function TerminalDrawerBody({
       ...(mainHidden ? [{ label: "Show Terminal", onSelect: () => { setMainHidden(false); setActive(MAIN); } }] : []),
       { label: "Clear output", disabled: !there, separatorBefore: true, onSelect: () => keysOf(group).forEach((key) => controlsOf(key)?.clear()) },
       { label: "Copy all output", disabled: !there, onSelect: () => copyAll(group) },
-      ...clearAll.itemsFor(group),
+      // The thread's own shell keeps blocks but the service does not list it as a terminal, so its tab's group is empty: clear `main`.
+      ...clearAll.itemsFor(group.length === 0 ? [{ id: MAIN } as TerminalInfo] : group),
       { label: "Watch only", selected: watching, onSelect: () => setWatching(!watching) },
       ...(first && first.id !== MAIN && group.some((pane) => pane.alive)
         ? [{ label: "End process", icon: <Square size={14} aria-hidden />, destructive: true, separatorBefore: true, onSelect: () => endTab(group) }]
@@ -354,10 +361,16 @@ export function TerminalDrawerBody({
     }
   }, [searching]);
   const searchKey = keyOf(shown?.[0] ?? { id: MAIN } as TerminalInfo);
+  const hideSingleMainTab = embedded && !mainHidden && tabs.length === 0;
   return (
     <div className="terminal-drawer-body" ref={root}>
-      <div className="terminal-tabs term-head" role="tablist" aria-label="Terminals">
-        {mainHidden ? null : (
+      <div
+        className="terminal-tabs term-head"
+        role={hideSingleMainTab ? "toolbar" : "tablist"}
+        aria-label={hideSingleMainTab ? "Terminal actions" : "Terminals"}
+        data-single={hideSingleMainTab ? "true" : undefined}
+      >
+        {mainHidden || hideSingleMainTab ? null : (
           <div className="ptab" data-group={MAIN} data-selected={current === MAIN || undefined} onContextMenu={(event) => onTabMenu(event, mainGroup)} onKeyDown={(event) => onTabKey(event, mainGroup)}>
             <button type="button" role="tab" aria-label="Terminal" aria-selected={current === MAIN} onClick={() => setActive(MAIN)}>
               <SquareTerminal size={14} aria-hidden />
@@ -405,7 +418,9 @@ export function TerminalDrawerBody({
             label="Run a script"
             onClick={(event) => {
               const rect = event.currentTarget.getBoundingClientRect();
-              setMenu({ x: rect.left, y: rect.top - 8 - scriptList.length * 30 });
+              const menuHeight = 8 + scriptList.length * 30;
+              const y = embedded || rect.top < menuHeight + 8 ? Math.max(8, rect.bottom + 4) : rect.top - menuHeight;
+              setMenu({ x: Math.max(8, rect.left), y });
             }}
           >
             <Play size={14} aria-hidden />
@@ -414,12 +429,29 @@ export function TerminalDrawerBody({
         <IconButton label="Split pane" disabled={!canSplit("horizontal")} onClick={() => void split("horizontal")}>
           <Columns2 size={14} aria-hidden />
         </IconButton>
-        <IconButton label={maximized ? "Restore" : "Maximise terminal"} onClick={onToggleMaximize}>
-          {maximized ? <Minimize2 size={14} aria-hidden /> : <Maximize2 size={14} aria-hidden />}
-        </IconButton>
-        <IconButton label="Collapse terminal" onClick={onClose}>
-          <ChevronDown size={14} aria-hidden />
-        </IconButton>
+        {hideSingleMainTab ? (
+          <IconButton
+            label="Terminal menu"
+            aria-haspopup="menu"
+            aria-expanded={tabMenu !== null}
+            onClick={(event) => {
+              const rect = event.currentTarget.getBoundingClientRect();
+              setTabMenu({ x: Math.max(8, rect.right - 220), y: rect.bottom + 4, group: mainGroup });
+            }}
+          >
+            <SlidersHorizontal size={14} aria-hidden />
+          </IconButton>
+        ) : null}
+        {embedded ? null : (
+          <>
+            <IconButton label={maximized ? "Restore" : "Maximise terminal"} onClick={onToggleMaximize}>
+              {maximized ? <Minimize2 size={14} aria-hidden /> : <Maximize2 size={14} aria-hidden />}
+            </IconButton>
+            <IconButton label="Collapse terminal" onClick={onClose}>
+              <ChevronDown size={14} aria-hidden />
+            </IconButton>
+          </>
+        )}
       </div>
       <SilenceStrip threadId={threadId} terminalIds={shown?.map((terminal) => terminal.id) ?? []} />
       {searching && !empty ? <TerminalSearch keyOf={searchKey} focusSignal={searchFocus} onClose={() => setSearching(false)} /> : null}

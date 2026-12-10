@@ -77,9 +77,11 @@ export function Shell() {
   useCrewNotifications();
   useCrewDigestNotification();
   useTerminalAttention(route.name === "thread" ? route.id : null);
-  usePanelMotionRoot(routeKey);
+  // Thread-to-thread switches keep `.sidebar` mounted while `.drawer` and `.context` gate their own
+  // entrance via `data-moves`, so flipping `data-panel-motion` on <html> across thread switches is unnecessary.
+  usePanelMotionRoot(route.name === "thread" ? "thread" : routeKey);
   useClearSelectionOnLeave(routeKey);
-  useToastClearance(`${routeKey}:${threadReady}`);
+  useToastClearance("shell");
 
   useEffect(() => {
     void loadAll();
@@ -102,11 +104,13 @@ export function Shell() {
   if (!overlay) behindSettings.current = route;
   const reading = useUi((state) => state.workspaceLayout === "reading");
   const readingNav = useReadingNav((state) => state.open);
+  const closeReadingNav = useReadingNav((state) => state.close);
   // The sidebar is never docked under 900 px. A small window folds it into a drawer over the thread;
   // the phone (under 600 px, see `phone` above) draws it as its home page, and as a full-screen sheet
   // over any page that is not home (Engineer Designs, "Phone layout (under 600 px)": the sidebar is a
   // full-screen sheet, never docked or overlaid beside the page).
   const small = layout === "small";
+  const navDrawer = small || (overlay && layout === "medium");
   const closeDrawer = useSidebarDrawer((state) => state.close);
   const home = underneath.name === "home" && !needsProject && !overlay;
   // The phone's sheet takes the page's place (it is `hidden` under it), so the new screen only takes
@@ -121,17 +125,17 @@ export function Shell() {
   // opened Settings belongs to that page, whether or not focus has caught up with it yet.
   const coveredKey = routeHref(underneath);
   useRouteFocus(routeKey, route.name, threadReady && !(phone && drawerOpen) && (!waitsForScreen || painted === screenKey), main, coveredKey);
-  const showNav = phone ? home || drawerOpen : small ? drawerOpen : reading ? readingNav : !collapsed;
+  const showNav = phone ? home || drawerOpen : navDrawer ? drawerOpen : reading ? readingNav : !collapsed;
   // A docked sidebar stays mounted while collapsed: showing it again must not rebuild every row.
-  const docked = !small && !phone && !reading;
+  const docked = !navDrawer && !phone;
   const navMounted = showNav || docked;
-  // The overlay form of the sidebar: the drawer on a small window, the sheet on a page that is not
+  // The overlay form of the sidebar: the drawer on a small window (or medium Settings), the sheet on a page that is not
   // the phone's home. Choosing something closes it, the Esc key closes it, and a window that changes
   // layout leaves nothing open behind.
-  const overlaid = drawerOpen && (small || phone);
+  const overlaid = drawerOpen && (navDrawer || phone);
   useEffect(() => {
     closeDrawer();
-  }, [routeKey, small, phone, closeDrawer]);
+  }, [routeKey, navDrawer, phone, closeDrawer]);
   // Settings links are plain addresses, and a browser navigation would push an entry for each one. Sending
   // them through the router keeps Settings on the single entry it holds, so Close goes back to the page
   // instead of leaving entries behind to back out of.
@@ -149,6 +153,7 @@ export function Shell() {
     return () => document.removeEventListener("click", intercept);
   }, []);
   useEscapeClose(overlaid, closeDrawer, () => document.querySelector<HTMLElement>("[data-sidebar-toggle]"));
+  useEscapeClose(reading && readingNav && !overlaid && !navDrawer && !phone, closeReadingNav, () => document.querySelector<HTMLElement>("[data-sidebar-toggle]"));
   const dismissDrawer = () => {
     closeDrawer();
     document.querySelector<HTMLElement>("[data-sidebar-toggle]")?.focus();
@@ -168,10 +173,11 @@ export function Shell() {
     <NeedsYouShared>
     <div
       className="shell"
-      data-nav={showNav && !small && !phone ? "shown" : "hidden"}
+      data-nav={showNav && !navDrawer && !phone && !reading ? "shown" : "hidden"}
+      data-nav-mode={navDrawer ? "drawer" : undefined}
       data-drawer={overlaid ? "open" : undefined}
       data-layout={layout}
-      data-reading-nav={readingNav ? "open" : undefined}
+      data-reading-nav={reading && docked && readingNav ? "open" : undefined}
       data-page={underneath.name}
       style={{ "--sidebar-w": `${sidebarWidth}px` } as CSSProperties}
     >
@@ -181,13 +187,13 @@ export function Shell() {
       }}>
         Skip to content
       </a>
-      <TitleBar layout={layout} navShown={showNav} />
-      {small && drawerOpen ? <div className="drawer-scrim" aria-hidden onClick={dismissDrawer} /> : null}
+      <TitleBar layout={layout} navShown={showNav} drawerNav={navDrawer} />
+      {navDrawer && drawerOpen ? <div className="drawer-scrim" aria-hidden onClick={dismissDrawer} /> : null}
       {navMounted ? (
-        small ? (
+        navDrawer ? (
           // Choosing a thread or page closes the drawer, even one already open.
           <div className="sidebar-drawer" onClick={chooseInNav}>
-            <Sidebar route={route} />
+            <Sidebar route={route} inert={docked && !showNav} />
           </div>
         ) : phone && drawerOpen ? (
           <div ref={sheetNav} className="sidebar-sheet" onClick={chooseInNav}>
@@ -196,10 +202,10 @@ export function Shell() {
                 Close
               </Button>
             </div>
-            <Sidebar route={route} />
+            <Sidebar route={route} inert={docked && !showNav} />
           </div>
         ) : (
-          <Sidebar route={route} />
+          <Sidebar route={route} inert={docked && !showNav} />
         )
       ) : null}
       <BackgroundAnnouncer />

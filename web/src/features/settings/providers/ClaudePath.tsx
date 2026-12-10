@@ -10,7 +10,7 @@ import { SettingRow } from "../rows/SettingRow";
 import { SettingsBanner } from "../rows/SettingsBanner";
 import { HostChip } from "../engineHost/HostParts";
 
-export const CLAUDE_PATH_HELP = "SDK runs Claude through Orbyn’s engine host, using your own Claude Code. CLI runs your Claude Code directly. Both paths use the same transcript files.";
+export const CLAUDE_PATH_HELP = "SDK runs via Orbyn’s engine host; CLI runs your Claude Code directly. Both share transcripts.";
 
 function PathChoice({ value, path, label, defaulted, disabled, choose }: {
   value: ClaudeEnginePath;

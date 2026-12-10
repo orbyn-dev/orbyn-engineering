@@ -79,20 +79,28 @@ describe("one repository on the history read", () => {
     expect(links).toHaveLength(2);
     for (const link of links) {
       expect(link).toHaveClass("cx-t10r");
-      expect(link).toHaveAttribute("href", "#/crew/trust");
+      expect(link).toHaveAttribute("href", "#/crew/team");
     }
   });
 
-  it("shows Autopilot by area: the mode each area is on now and the changes with their reasons", async () => {
+  it("shows Autopilot by area: the mode each area is on now and chronological changes with their reasons", async () => {
     show();
     await screen.findByText("Autopilot by area");
     const changes = await screen.findByTestId("mode-changes");
-    expect(changes).toHaveTextContent("web/auth");
-    expect(changes).toHaveTextContent("Full → On");
-    expect(changes).toHaveTextContent("2 reverts in 14 days, in 9 merges");
+    const items = [...changes.children].slice(1);
+    expect(items).toHaveLength(2);
+    expect(items[0]).toHaveTextContent("docs/guides");
+    expect(items[0]).toHaveTextContent("On → Full");
+    expect(items[0]).toHaveTextContent("10 clean merges in 30 days · 10 merges, 0 reverts, 0 escapes");
+    expect(items[1]).toHaveTextContent("web/auth");
+    expect(items[1]).toHaveTextContent("Full → On");
+    expect(items[1]).toHaveTextContent("Revert in 30 days · 9 merges, 2 reverts, 0 escapes");
     expect(document.body.textContent).toContain("Repo ceiling: Full");
-    expect(document.body.textContent).toContain("Not measured");
-    expect(document.body.textContent).toContain("3 merges, below the 5 needed");
+    expect(document.body.textContent).toContain("Earning Full: 7 of 10 clean merges in 30 days");
+    expect(document.body.textContent).toContain("3 merges, below the 10 needed");
+    expect(document.body.textContent).toContain("confirmed · 30 days");
+    expect(screen.queryByText(/Earning a higher mode/)).toBeNull();
+    expect(screen.queryByText(/Escapes are not measured/)).toBeNull();
     expect(screen.getByRole("link", { name: "Open Autopilot by area" })).toHaveAttribute("href", "#/settings/crew/areas?repo=orbyn-engineering");
   });
 
@@ -148,9 +156,8 @@ describe("a repository with few or no merges", () => {
   it("shows no zeros as results when there are no merges", async () => {
     show({ initial: { project: "orbyn-engine" } });
     expect(await screen.findByText("No merges yet")).toBeInTheDocument();
-    expect(document.body.textContent).toContain("When Crew merges a change in orbyn-engine");
     expect(screen.queryByTestId("dashboard-tiles")).toBeNull();
-    expect(screen.getByRole("link", { name: "Open the Review queue" })).toHaveAttribute("href", "#/crew/review");
+    expect(screen.getByRole("link", { name: "Open the Review queue" })).toHaveAttribute("href", "#/crew/activity?filter=reviewer");
     expect(document.body.textContent).not.toContain("not in the beta");
   });
 });
@@ -462,6 +469,6 @@ describe("the narrow panel", () => {
     expect(document.body.textContent).not.toContain("By engine");
     expect(document.body.textContent).not.toContain("Autopilot by area");
     expect(tile("Autonomy")).toHaveTextContent("27 of 38 merges · last 60 days");
-    expect(screen.getByRole("link", { name: "Open in Crew" })).toHaveAttribute("href", "#/settings/crew/dashboard?repo=orbyn-engineering");
+    expect(screen.getByRole("link", { name: "Open in Crew" })).toHaveAttribute("href", "#/crew/activity?filter=reviewer&project=orbyn-engineering");
   });
 });

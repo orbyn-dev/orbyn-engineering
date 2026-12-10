@@ -7,6 +7,7 @@ import type { Run } from "../../../generated/Run";
 import type { Thread } from "../../../api/types";
 import type { ThreadLifecycle } from "../../../generated/ThreadLifecycle";
 import { useDraftStore } from "../../../product/state/draftStore";
+import { useCommand } from "../../../product/shell/shortcuts";
 import { installMockFetch } from "../../../test-support";
 import { bulkMenuItems, CustomSnoozeDialog, RenameThreadDialog, snoozeChildren, threadMenuItems, type ThreadMenuInput } from "./threadMenu";
 
@@ -160,6 +161,16 @@ describe("the thread menu", () => {
   it("opens the thread's find bar from the row menu", () => {
     menu().items.find((entry) => entry.label === "Find in thread")?.onSelect?.();
     expect(window.location.hash).toBe("#/threads/t-1");
+  });
+
+  it("Find in thread waits for a thread screen that registers chat.find after the click (a lazy route chunk)", async () => {
+    const run = vi.fn();
+    menu().items.find((entry) => entry.label === "Find in thread")?.onSelect?.();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(run).not.toHaveBeenCalled();
+    function LateThread() { useCommand("chat.find", run); return null; }
+    render(<LateThread />);
+    expect(run).toHaveBeenCalledTimes(1);
   });
 
   it("renames the thread and asks the service to regenerate its title", async () => {

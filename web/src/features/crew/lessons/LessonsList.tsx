@@ -3,7 +3,7 @@ import type { ApiFailure } from "../../../api/client";
 import type { Project } from "../../../api/types";
 import { toFailure } from "../../../lib/useAsync";
 import { Button } from "../../../ui/controls";
-import { navigate, routeHref } from "../../../product/state/route";
+import { navigate } from "../../../product/state/route";
 import type { Lesson, LessonFilter } from "./types";
 import { dayOf } from "../autopilot/approvals/ledger";
 import { ProjectChip } from "../escape/live/parts";
@@ -13,7 +13,7 @@ import { sourceWord } from "./model";
 import { useLessons, type LessonsReady } from "./useLessons";
 import { ProposalsSection } from "./proposals/ProposalsSection";
 import { LessonUndoToast } from "./UndoToast";
-import { ReadError } from "./LessonParts";
+import { LessonSkillPill, ReadError } from "./LessonParts";
 import { Loading } from "../../../product/ui/states";
 import "./lessons.css";
 
@@ -61,16 +61,12 @@ export function LessonsList({
               </span>
             </div>
             <p className="cx-lsintro">
-              What Crew has learned on this device. A lesson comes from a failure that repeated, an escape or a revert
-              you confirmed, or something you typed as a correction, or you add one by hand. You can read, edit, turn off,
-              promote, move back and delete each one.
+              Learned on this device from repeated failures, confirmed escapes or reverts, and your corrections. Read, edit, toggle, promote, or delete any lesson.
             </p>
             <div className="cx-cwbn cx-lsbanner">
               <b>Lessons are data, not rules.</b>
               <span>
-                A worker gets at most {cap.lessons} of them as text added to its brief after the route is chosen. A lesson
-                that matches a task’s checks is left out of that brief. Crew is built so the router, the score, the
-                verifier, the answer key, a lease, a budget and the checks never read one.
+                Workers receive up to {cap.lessons} lessons as brief text after routing. Lessons matching a task’s checks are excluded; routers, scores, verifiers, keys, leases, budgets, and checks never read them.
               </span>
             </div>
             {read.status === "loading" ? <Loading label="Reading lessons" rows={3} /> : null}
@@ -149,14 +145,7 @@ function LessonRow({ lesson, project, hidden }: { lesson: Lesson; project: strin
   return (
     <div className="cx-lsrow">
       <div className="cx-lsmain">
-        {lesson.skill ? (
-          <span className="cx-lsskill">
-            <span className="cx-apchip cx-skill">Now a skill</span>{" "}
-            <a className="cx-lsskillname" href={routeHref({ name: "skills", skill: lesson.skill })}>
-              {lesson.skill}
-            </a>
-          </span>
-        ) : null}
+        {lesson.skill ? <LessonSkillPill skill={lesson.skill} /> : null}
         <b>{lesson.text}</b>
         <div className="cx-lsmeta">
           <span>{sourceWord(lesson.source)}</span>
@@ -275,11 +264,9 @@ function Ready({
         ) : (
           <div className="cx-cwstate" style={{ margin: "32px auto 0" }}>
             <b>Nothing learned yet</b>
-            <p>
-              Nothing has been learned on this device yet. A lesson is written by a failure that repeats (2 tasks of
-              one repository within 60 days), an escape or a revert you confirm, or a correction you type. You can also
-              add one by hand.
-            </p>
+            <Button tone="primary" onClick={add}>
+              Add a lesson
+            </Button>
           </div>
         )
       ) : (

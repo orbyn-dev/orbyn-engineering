@@ -12,10 +12,10 @@ function Trace({ count }: { count: number }) {
   return arrangeTimeline(calls.slice(0, count), {}, "r").map((entry) => <TimelineRow key={entry.key} entry={entry} live tools={[]} />);
 }
 
-it("preserves an expanded recent tool and focus when another call arrives", async () => {
+it("preserves an expanded recent tool and focus when another call joins the one running group", async () => {
   const user = userEvent.setup();
   const view = render(<Trace count={43} />);
-  await user.click(screen.getAllByRole("button", { name: "Read 5 files" })[0]!);
+  await user.click(screen.getAllByRole("button", { name: "Read 43 files" })[0]!);
   const tool = screen.getByRole("button", { name: /^Read file15/ });
   await user.click(tool);
   expect(tool).toHaveAttribute("aria-expanded", "true");

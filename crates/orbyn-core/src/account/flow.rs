@@ -156,6 +156,7 @@ impl AccountCenter {
         }
         let mut inner = self.inner.lock().await;
         self.forget(&mut inner).await;
+        let _ = self.store.clear_peer_usage_snapshots();
         self.status.update(|status| {
             status.state = SyncState::SignedOut {
                 reason: Some(reason),
@@ -168,6 +169,10 @@ impl AccountCenter {
         if let Some(handle) = inner.sync.take() {
             handle.stop().await;
         }
+        *self
+            .active_api
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
         *inner = Inner::default();
         self.forget_confirmation();
     }
@@ -604,6 +609,7 @@ impl AccountCenter {
         // The person did this: no "you were signed out" for it.
         self.ended_lock().own = true;
         self.end_session(SignOutReason::SessionEnded).await;
+        let _ = self.store.clear_peer_usage_snapshots();
         Ok(())
     }
 
@@ -614,15 +620,18 @@ impl AccountCenter {
         let backend = self.backend()?.clone();
         // Nothing to end: answering at once keeps a stuck cancel from holding the person up.
         if self.inner.lock().await.session.is_none() {
+            let _ = self.store.clear_peer_usage_snapshots();
             return Ok(());
         }
         let _one_at_a_time = self.cancelling.lock().await;
         let mut inner = self.inner.lock().await;
         if inner.session.is_none() {
+            let _ = self.store.clear_peer_usage_snapshots();
             return Ok(());
         }
         self.forget(&mut inner).await;
         drop(inner);
+        let _ = self.store.clear_peer_usage_snapshots();
         if discard_unsynced {
             self.store.account_discard_outbox(settings_record::ZONE)?;
         }
@@ -647,6 +656,10 @@ impl AccountCenter {
         let mut inner = self.inner.lock().await;
         if let Some(handle) = inner.sync.take() {
             handle.stop().await;
+            *self
+                .active_api
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
             inner.paused = true;
             self.status.update(|s| {
                 s.state = SyncState::Paused {

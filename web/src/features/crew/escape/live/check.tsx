@@ -1,11 +1,9 @@
 import { useState, type ReactNode } from "react";
 import type { EscapeCheckRow } from "../../../../generated/EscapeCheckRow";
 import type { EscapeRow } from "../../../../generated/EscapeRow";
-import { Planned } from "../../capacity/Planned";
 import { Button } from "../../../../ui/controls";
 import { Dialog } from "../../../../ui/Dialog";
-import { Btn } from "../../shared/parts";
-import { checkStateLabel, WHY } from "./model";
+import { checkStateLabel } from "./model";
 import { ProposeAction, type Proposal } from "./propose";
 
 /** The note the service writes when the proven check went into the merge queue (check.rs). */
@@ -200,7 +198,7 @@ function ProposedCard({ check, busy, onAccept, onWithdraw }: { check: EscapeChec
         <button type="button" className="cx-ghost" disabled={busy} onClick={onWithdraw}>Withdraw</button>
       </div>
       <p style={{ marginTop: "8px" }}>
-        Only a confirmed escape with a test gap can have a check. A tooling gap has no proposal <Planned why={WHY.tooling} />.
+        Only a confirmed escape with a test gap can have a check. A tooling gap has no proposal.
       </p>
     </div>
   );
@@ -290,8 +288,6 @@ function ProvenCard({ check, busy, onWithdraw }: { check: EscapeCheckRow; busy: 
         <b>{check.attempts}</b>
       </div>
       <div className="cx-t13row" style={{ marginTop: "8px" }}>
-        <Planned why={WHY.queue} />
-        <Btn className="cx-ghost" reason={`Planned: ${WHY.queue}`}>Open the merge queue</Btn>
         <button type="button" className="cx-ghost" disabled={busy} onClick={onWithdraw}>Withdraw</button>
       </div>
       <p style={{ marginTop: "8px" }}>

@@ -1,11 +1,11 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useWaited } from "../../../lib/motion";
 import { routeHref } from "../../../product/state/route";
 import { AllRepos } from "./AllRepos";
 import { AreaModes } from "./AreaModes";
 import { PeriodChoice, ProjectMenu, type Choosable } from "./Controls";
 import { Failure } from "./Failure";
-import { Bars, Planned, Tile, WHY } from "./parts";
+import { Bars, Tile } from "./parts";
 import { AreaTable, EngineTable } from "./Tables";
 import { Tiles, type Metric } from "./Tiles";
 import { PERIODS, dashboardClient, type DashboardClient, type Period } from "./contract";
@@ -25,6 +25,12 @@ export interface DashboardProps {
   compact?: boolean;
   /** A project the address named. */
   wanted?: string;
+  /** A period the address named. */
+  wantedDays?: Period;
+  /** Called when the person picks a project or period (not in sample mode). */
+  onChoice?: (project: string, days: Period) => void;
+  /** Called when the resolved single-project selection and period change (without writing prefs or redirecting). */
+  onResolved?: (project: string, days: Period) => void;
   /** Where the page starts, for the Preview frames. */
   initial?: { project?: string; metric?: Metric; menu?: boolean };
 }
@@ -101,11 +107,10 @@ function RightNow({ live }: { live: DashLive }) {
   );
 }
 
-function Empty({ name }: { name: string }) {
+function Empty(_: { name: string }) {
   return (
-    <div className="cx-cwstate" style={{ margin: "32px auto" }}>
+    <div className="cx-cwstate">
       <b>No merges yet</b>
-      <p>When Crew merges a change in {name}, this page shows how often it needed you, how long it took, what it cost per engine and whether it was reverted. Each figure appears with the number of merges it rests on.</p>
       <a className="cx-ghost" href={routeHref({ name: "crew", tab: "review" })}>Open the Review queue</a>
     </div>
   );
@@ -134,8 +139,9 @@ function HowToRead({ model }: { model: DashModel }) {
     <div className="cx-fbx">
       <h6 aria-level={4}>How to read this</h6>
       <p>
-        A rate shows from {model.minRate} merges, over the period you pick, per repo, on this device: runs made on other devices are not included. Autonomy counts merges that needed nothing from you after the brief; tasks that were stopped or cancelled are not part of it. Cycle time runs from the brief to the merge, and a median needs {model.minMedian} merges. Cost is shown per engine in its own unit and is never added into one figure.
-        {model.source === "trust" ? " Autonomy, cycle time, cost and the bars by week are Planned: they wait for a read the service does not have yet." : ""}
+        {model.source === "trust"
+          ? `A rate shows from ${model.minRate} merges on this device.`
+          : `A rate shows from ${model.minRate} merges on this device; medians need ${model.minMedian}. Autonomy counts unaided merges. Costs stay per engine and are never added into one figure.`}
       </p>
     </div>
   );
@@ -210,13 +216,11 @@ function ProjectView({ client, id, name, days, compact, metric, onMetric, onWind
       {!compact && model.live ? <RightNow live={model.live} /> : null}
       <Tiles model={model} onOpen={onMetric} compact={compact} />
       {compact ? (
-        <a className="cx-ghost" style={{ alignSelf: "flex-start" }} href={routeHref({ name: "settings", section: "crew", crewPage: "dashboard", repo: id })}>Open in Crew</a>
+        <a className="cx-ghost" style={{ alignSelf: "flex-start" }} href={routeHref({ name: "crew", tab: "review", view: "dashboard", repo: id })}>Open in Crew</a>
       ) : (
         <>
           {few ? <RecentMerges model={model} /> : null}
-          {model.weeks === null ? (
-            <h5 className="cx-t10h5" aria-level={3}>Over time <Planned why={WHY.weeks} /></h5>
-          ) : model.weeks.length > 0 ? (
+          {model.weeks && model.weeks.length > 0 ? (
             <>
               <h5 className="cx-t10h5" aria-level={3}>Over time<span className="cx-t10r" style={{ textDecoration: "none" }}>Autonomy, by week</span></h5>
               <div className="cx-t10c">
@@ -237,16 +241,38 @@ function ProjectView({ client, id, name, days, compact, metric, onMetric, onWind
 
 /**
  * The Crew dashboard (parity W12, Crew Designs "23. Dashboard"): whether Crew is paying off, per repository, over a period. It draws what the reads
- * hold and a Planned mark where they hold nothing: no figure is made up and none is zero for want of data. Every tile says the number of merges it rests
+ * hold and omits unavailable metrics cleanly rather than fabricating zeros. Every tile says the number of merges it rests
  * on, a rate shows only from the minimum sample, and cost stays per engine in its own unit.
  */
-export function Dashboard({ projects, client: given, sample, compact, wanted, initial }: DashboardProps) {
+export function Dashboard({ projects, client: given, sample, compact, wanted, wantedDays, onChoice, onResolved, initial }: DashboardProps) {
   const client = given ?? dashboardClient();
   const [kept] = useState(() => (sample ? { project: null, days: null } : readChoice()));
-  const [project, setProject] = useState<string>(() => [wanted, initial?.project, kept.project].find((id) => known(id, projects)) ?? projects[0]?.id ?? "");
-  const [days, setDays] = useState<Period>(kept.days ?? 60);
+  const valid = (id: string | null | undefined): id is string =>
+    compact ? typeof id === "string" && projects.some((entry) => entry.id === id) : known(id, projects);
+  const [project, setProject] = useState<string>(() => [wanted, initial?.project, kept.project].find(valid) ?? projects[0]?.id ?? "");
+  const [days, setDays] = useState<Period>(wantedDays ?? kept.days ?? 60);
   const [metric, setMetric] = useState<Metric | null>(initial?.metric ?? null);
   const [window_, setWindow] = useState<number | null>(null);
+  const resolvedRef = useRef(onResolved);
+  resolvedRef.current = onResolved;
+  useEffect(() => {
+    if (project !== "" && project !== ALL) resolvedRef.current?.(project, days);
+  }, [project, days]);
+  useEffect(() => {
+    const isWantedValid = compact
+      ? typeof wanted === "string" && projects.some((entry) => entry.id === wanted)
+      : known(wanted, projects);
+    if (isWantedValid && wanted !== undefined) {
+      setProject((prev) => {
+        if (prev === wanted) return prev;
+        setMetric(null);
+        return wanted;
+      });
+    }
+  }, [wanted, projects, compact]);
+  useEffect(() => {
+    if (wantedDays !== undefined) setDays(wantedDays);
+  }, [wantedDays]);
   const fixed = client.history === null || window_ !== null;
   const shown = fixed ? (window_ ?? 60) : days;
   // The counts read only serves the three periods: a window the service reports itself (a trust record's 45 days, say) gets no counts.
@@ -255,7 +281,10 @@ export function Dashboard({ projects, client: given, sample, compact, wanted, in
     setProject(next);
     setDays(period);
     setMetric(null);
-    if (!sample && next !== "") writeChoice({ project: next, days: period });
+    if (!sample && next !== "") {
+      writeChoice({ project: next, days: period });
+      onChoice?.(next, period);
+    }
   };
   const current = projects.find((entry) => entry.id === project);
   return (
@@ -265,13 +294,13 @@ export function Dashboard({ projects, client: given, sample, compact, wanted, in
         {sample ? <span className="cx-rtag cx-lo">Sample data</span> : null}
         <span className="cx-rtag cx-lo">This device only</span>
         <span className="cx-t10sp">
-          <ProjectMenu projects={projects} current={project} days={menuDays} client={client} onPick={(id) => choose(id, days)} open={initial?.menu} />
+          <ProjectMenu projects={projects} current={project} days={menuDays} client={client} onPick={(id) => choose(id, days)} open={initial?.menu} allowAll={!compact} />
           <PeriodChoice days={shown} fixed={fixed} onPick={(period) => choose(project, period)} />
         </span>
       </div>
       {projects.length === 0 ? (
         <small className="cx-t10f">There is no project to show.</small>
-      ) : project === ALL ? (
+      ) : !compact && project === ALL ? (
         <AllRepos client={client} projects={projects} days={PERIODS.find((period) => period === shown) ?? 60} onOpen={(id) => choose(id, days)} />
       ) : (
         <ProjectView

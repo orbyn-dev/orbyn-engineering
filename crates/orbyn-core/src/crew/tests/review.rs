@@ -926,3 +926,189 @@ async fn lane_tier_checks_fail_closed() {
             .await
     );
 }
+
+#[tokio::test]
+async fn dismissing_a_finding_validates_audits_flips_lane_gate_and_later_confirmed_still_blocks() {
+    let w = crew(arc(|n, root| match n {
+        0 => built(root),
+        // Round 1 correctness finding, then round 2 correctness finding at the same place.
+        _ => reviewed(vec![finding(
+            "src/lib.txt",
+            1,
+            "It wraps on a large value.",
+        )]),
+    }))
+    .await;
+    let subject = w.built_work().await;
+    let first_lane = one_lane(w.review(&subject, &["correctness"]).await);
+    w.until_state(&first_lane, "passed").await;
+
+    let review1 = w.core.store.crew_review(&first_lane).unwrap().unwrap();
+    let id1 = w.first_finding(&subject);
+    let stored1 = w.core.store.crew_finding(&id1).unwrap().unwrap();
+    assert_eq!(stored1.finding.commit.as_str(), review1.commit);
+
+    // Validation: bad finding hash, extra keys, multiline/overlong reason, secret, key leak, unknown finding.
+    assert!(
+        w.core
+            .crew_dismiss_finding("not-a-hash", &json!({ "reason": "ok" }))
+            .await
+            .is_err()
+    );
+    assert!(matches!(
+        w.core
+            .crew_dismiss_finding(
+                &format!("sha256:{}", "0".repeat(64)),
+                &json!({ "reason": "missing" })
+            )
+            .await,
+        Err(crate::error::CoreError::NotFound(_))
+    ));
+    for bad in [
+        json!({ "reason": "ok", "actor": "person" }),
+        json!({ "reason": "line1\nline2" }),
+        json!({ "reason": "line1\rline2" }),
+        json!({ "reason": 123 }),
+        json!({ "reason": "x".repeat(201) }),
+        json!({ "reason": "sk-ant-api03-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" }),
+        json!({ "reason": format!("key leak echo {KEY_MARKER}") }),
+    ] {
+        assert!(
+            w.core.crew_dismiss_finding(&id1, &bad).await.is_err(),
+            "expected refusal for {bad}"
+        );
+    }
+    // A finding filed by a `finding_check` second-review run cannot be dismissed.
+    let (pending, error) = w
+        .lead("crew_check_finding", json!({ "finding": id1 }))
+        .await;
+    assert!(!error, "{pending}");
+    let second_task = pending["second_review"]["task"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    w.until_state(&second_task, "passed").await;
+    let second_findings = w.core.store.crew_findings_of_task(&second_task).unwrap();
+    assert!(!second_findings.is_empty());
+    assert!(matches!(
+        w.core
+            .crew_dismiss_finding(
+                second_findings[0].finding.id.as_str(),
+                &json!({ "reason": "cannot dismiss second review" })
+            )
+            .await,
+        Err(crate::error::CoreError::NotFound(_))
+    ));
+
+    // Confirming id1 via the second review above flipped status to blocked, and lane gate is Fail.
+    assert_eq!(w.status(&subject)["blocked"], true);
+    let gate_before = w
+        .core
+        .review_lane_gate(&subject, "correctness", &review1.commit)
+        .unwrap()
+        .unwrap();
+    assert_eq!(gate_before.decision, GateDecision::Fail);
+
+    // Dismissing id1 records an audit row + immutable dismissal, is idempotent, and flips lane gate Fail -> Pass.
+    let dismissed = w
+        .core
+        .crew_dismiss_finding(
+            &id1,
+            &json!({ "reason": "False positive in test fixture." }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(dismissed["finding"], id1.as_str());
+    assert_eq!(dismissed["lane"], "correctness");
+    assert_eq!(
+        dismissed["dismissal"]["reason"],
+        "False positive in test fixture."
+    );
+    let repeated = w
+        .core
+        .crew_dismiss_finding(&id1, &json!({ "reason": "Different reason ignored." }))
+        .await
+        .unwrap();
+    assert_eq!(repeated, dismissed);
+
+    let audit = w.core.store.list_audit(None, 50).unwrap();
+    let audit_rows: Vec<_> = audit
+        .iter()
+        .filter(|e| e.action == "crew.review.dismiss_finding" && e.target == subject)
+        .collect();
+    assert_eq!(
+        audit_rows.len(),
+        1,
+        "idempotent dismiss writes one audit row"
+    );
+    assert_eq!(audit_rows[0].actor, "user");
+    assert_eq!(audit_rows[0].source, "user");
+    assert_eq!(audit_rows[0].detail["finding"], id1.as_str());
+
+    let status_after = w.status(&subject);
+    assert_eq!(status_after["blocked"], false);
+    assert_eq!(finding_row(&status_after, &id1)["blocks"], false);
+    assert_eq!(finding_row(&status_after, &id1)["check"], "confirmed");
+    assert_eq!(finding_row(&status_after, &id1)["status"], "dismissed");
+    assert_eq!(
+        finding_row(&status_after, &id1)["dismissed"]["reason"],
+        "False positive in test fixture."
+    );
+
+    let gate_after = w
+        .core
+        .review_lane_gate(&subject, "correctness", &review1.commit)
+        .unwrap()
+        .unwrap();
+    assert_eq!(gate_after.decision, GateDecision::Pass);
+
+    // A newer non-dismissed confirmed finding at the same (lane, path) STILL blocks,
+    // and can be dismissed with no reason (`{}` or blank).
+    let second_lane = one_lane(w.review(&subject, &["correctness"]).await);
+    w.until_state(&second_lane, "passed").await;
+    let id2 = w
+        .core
+        .store
+        .crew_findings_of_task(&second_lane)
+        .unwrap()
+        .into_iter()
+        .next()
+        .unwrap()
+        .finding
+        .id
+        .as_str()
+        .to_owned();
+    assert_ne!(id1, id2);
+    let (checked2, error2) = w
+        .lead(
+            "crew_check_finding",
+            json!({ "finding": id2, "repro": repro("repro-round-2") }),
+        )
+        .await;
+    assert!(!error2, "{checked2}");
+    assert_eq!(checked2["decision"], "confirmed");
+    let status_round2 = w.status(&subject);
+    assert_eq!(status_round2["blocked"], true);
+    assert_eq!(finding_row(&status_round2, &id1)["blocks"], false);
+    assert_eq!(finding_row(&status_round2, &id2)["blocks"], true);
+    let review2 = w.core.store.crew_review(&second_lane).unwrap().unwrap();
+    let gate_round2 = w
+        .core
+        .review_lane_gate(&subject, "correctness", &review2.commit)
+        .unwrap()
+        .unwrap();
+    assert_eq!(gate_round2.decision, GateDecision::Fail);
+
+    let dismissed2 = w
+        .core
+        .crew_dismiss_finding(&id2, &json!({ "reason": "   " }))
+        .await
+        .unwrap();
+    assert_eq!(dismissed2["dismissal"]["reason"], json!(null));
+    let gate_round2_after = w
+        .core
+        .review_lane_gate(&subject, "correctness", &review2.commit)
+        .unwrap()
+        .unwrap();
+    assert_eq!(gate_round2_after.decision, GateDecision::Pass);
+}

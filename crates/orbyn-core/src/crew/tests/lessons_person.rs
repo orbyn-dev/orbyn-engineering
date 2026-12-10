@@ -104,6 +104,9 @@ fn seed(
             evidence: Vec::new(),
             edited_by_person: source == "person",
             names_path: false,
+            seen_count: None,
+            window_days: None,
+            correction_subtype: None,
         })
         .unwrap()
         .unwrap()
@@ -694,6 +697,9 @@ async fn purging_after_the_window_remembers_the_fingerprint_for_storage() {
             evidence: Vec::new(),
             edited_by_person: false,
             names_path: false,
+            seen_count: None,
+            window_days: None,
+            correction_subtype: None,
         })
         .unwrap();
     assert_eq!(

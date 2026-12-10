@@ -1,5 +1,5 @@
 import { Book, Search, X } from "lucide-react";
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { SkillSummary } from "../../generated/SkillSummary";
 import { useWaited } from "../../lib/motion";
 import { useLayoutWidth } from "../../lib/useLayout";
@@ -9,9 +9,42 @@ import { useUi } from "../../product/state/ui";
 import { Button } from "../../ui/controls";
 import { ErrorState, NarrowBack } from "../../product/ui/states";
 import { useSkills } from "./skillsStore";
-import { useCrewSkills, type AddedSkill, type ProposedSkill } from "./crewSkills";
-import { ADDED_EMPTY_LINE, ADDED_GROUP_NOTE, AVAILABLE, PROPOSED_GROUP_NOTE, lessonsWord, skillText } from "../crew";
+import { useCrewSkills } from "./crewSkills";
+import { ADDED_EMPTY_LINE } from "../crew";
+import { AddedGroup, ProposedGroup } from "./AddedSkillsSection";
+import { PersonalSkillView } from "./PersonalSkillView";
 import "./skills.css";
+
+/**
+ * The card that opened the page a person is on, and where the list stood when they pressed it, kept with
+ * the history entry rather than in this page: the shell's screen boundary is keyed by the address, so a
+ * skill's own address remounts the page, and a ref would forget the card the moment it was opened. Back
+ * then landed on the page title instead of the card, and the list came back at its top.
+ */
+const OPENED_CARD = "orbynSkillsOpenedCard";
+const LIST_SCROLL = "orbynSkillsListScroll";
+
+interface ListMemory {
+  /** The card that was pressed, or null when this entry was not reached by pressing one. */
+  card: string | null;
+  /** Where the list stood when that card was pressed. */
+  scroll: number;
+}
+
+function listMemory(): ListMemory {
+  const state: unknown = window.history.state;
+  const held: Record<string, unknown> = typeof state === "object" && state !== null ? (state as Record<string, unknown>) : {};
+  const card = held[OPENED_CARD];
+  const scroll = held[LIST_SCROLL];
+  return { card: typeof card === "string" ? card : null, scroll: typeof scroll === "number" ? scroll : 0 };
+}
+
+/** Noted at the press, not when the page opens: going back may come before the page has drawn. */
+function rememberOpened(card: string, scroll: number): void {
+  const state: unknown = window.history.state;
+  const held: Record<string, unknown> = typeof state === "object" && state !== null ? (state as Record<string, unknown>) : {};
+  window.history.replaceState({ ...held, [OPENED_CARD]: card, [LIST_SCROLL]: scroll }, "");
+}
 
 /** The categories the library itself defines, in the order its catalog lists them. A skill with none shows only under All. */
 export const categoriesOf = (skills: readonly SkillSummary[]): string[] => [
@@ -36,11 +69,11 @@ export function SkillsPage({ skill }: { skill?: string }) {
   const [category, setCategory] = useState<string>("All");
   const [search, setSearch] = useState("");
   const heading = useRef<HTMLHeadingElement>(null);
-  /** The card that was pressed, so going back lands on it. */
-  const opened = useRef<string | null>(null);
+  // Read once, from the entry this page starts on: the shell remounts the page when the address moves,
+  // which is where the card that opened it is known again.
+  const [opened] = useState(listMemory);
   const grid = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
-  const listScrollTop = useRef(0);
   const entries = result.data?.skills;
   const personal = crew.status === "ready" ? crew.added.find((entry) => entry.name === skill) : undefined;
   const known = entries?.some((entry) => entry.name === skill) || personal !== undefined;
@@ -54,10 +87,10 @@ export function SkillsPage({ skill }: { skill?: string }) {
     window.dispatchEvent(new HashChangeEvent("hashchange"));
   }, [entries, skill, known, crewSettled]);
   // The shell moves focus into every new page after its own effects run, and prefers an element marked
-  // data-autofocus: the card that was opened is marked, so the shell and this page agree on where focus lands.
-  // Focus follows the route, once the library is there: into a skill's heading, or back to the card that was opened.
-  // It does not depend on the library's data itself: a later read of the same library (a slow workspace read changes its
-  // revision) must not pull focus away from where the person is.
+  // data-autofocus: the card this entry remembers is marked, so the shell and this page agree on where focus
+  // lands. Focus follows the route, once the library is there: into a skill's heading, or back to the card
+  // that was pressed. It does not depend on the library's data itself: a later read of the same library
+  // (a slow workspace read changes its revision) must not pull focus away from where the person is.
   const ready = entries !== undefined;
   useEffect(() => {
     if (!ready) return;
@@ -66,11 +99,11 @@ export function SkillsPage({ skill }: { skill?: string }) {
       heading.current?.focus();
       return;
     }
-    const card = opened.current ? grid.current?.querySelector<HTMLElement>(`[data-skill="${CSS.escape(opened.current)}"]`) : null;
+    const card = opened.card ? grid.current?.querySelector<HTMLElement>(`[data-skill="${CSS.escape(opened.card)}"]`) : null;
     (card ?? heading.current)?.focus({ preventScroll: true });
-    if (opened.current && content.current) {
+    if (opened.card && content.current) {
       const scroller = content.current;
-      scroller.scrollTop = listScrollTop.current;
+      scroller.scrollTop = opened.scroll;
       if (card) {
         const bounds = scroller.getBoundingClientRect();
         const target = card.getBoundingClientRect();
@@ -78,7 +111,7 @@ export function SkillsPage({ skill }: { skill?: string }) {
         else if (target.bottom > bounds.bottom) scroller.scrollTop += target.bottom - bounds.bottom;
       }
     }
-  }, [skill, ready, known]);
+  }, [skill, ready, known, opened]);
 
   // The phone has no persistent sidebar: keep a way out even while the catalog cannot load.
   if (phone && !result.data) {
@@ -103,7 +136,19 @@ export function SkillsPage({ skill }: { skill?: string }) {
     ) : null;
   }
   if (!result.data && result.error) {
-    return <ErrorState title="Couldn't load skills" failure={result.error} onRetry={() => void result.reload()} />;
+    return (
+      <section className="skills-page" aria-label={skill === undefined ? "Skills" : "Skill"}>
+        <header className="skills-heading">
+          <NarrowBack to={skill === undefined ? undefined : { name: "skills" }} />
+          <h1 tabIndex={-1} data-page-title>
+            {skill ?? "Skills"}
+          </h1>
+        </header>
+        <div className="skills-content">
+          <ErrorState title="Couldn't load skills" failure={result.error} onRetry={() => void result.reload()} />
+        </div>
+      </section>
+    );
   }
   if (!result.data || !entries) return null;
   const selected = skill === undefined ? undefined : entries.find((entry) => entry.name === skill);
@@ -125,7 +170,7 @@ export function SkillsPage({ skill }: { skill?: string }) {
 
   if (skill !== undefined) {
     if (!selected) {
-      if (personal) return <PersonalSkill skill={personal} heading={heading} />;
+      if (personal) return <PersonalSkillView skill={personal} heading={heading} onStartThread={startThreadWithSkill} />;
       // The address may name a skill added from lessons whose read has not answered yet: wait, do not draw a blank page.
       if (!crewSettled)
         return (
@@ -161,7 +206,7 @@ export function SkillsPage({ skill }: { skill?: string }) {
           ) : null}
         </header>
         {selected.description ? (
-          <div className="skills-detail">
+          <div className="skills-detail skills-detail-one">
             <section>
               <h2>What it does</h2>
               <p>{selected.description}</p>
@@ -208,13 +253,15 @@ export function SkillsPage({ skill }: { skill?: string }) {
         </span>
       </header>
       <div className="skills-filters" role="group" aria-label="Filter skills">
-        {categories.length > 0
-          ? (["All", ...categories] as const).map((value) => (
+        {categories.length > 0 ? (
+          <div className="skills-chip-rail">
+            {(["All", ...categories] as const).map((value) => (
               <button type="button" className="skills-filter" key={value} aria-pressed={category === value} onClick={() => setCategory(value)}>
                 {value}
               </button>
-            ))
-          : null}
+            ))}
+          </div>
+        ) : null}
         <label className="skills-search">
           <Search size={13} aria-hidden />
           <span className="skills-search-field">
@@ -255,137 +302,22 @@ export function SkillsPage({ skill }: { skill?: string }) {
         </div>
         <div className="skills-grid" ref={grid}>
           {shown.map((entry) => (
-            <button type="button" className="skills-card" key={entry.name} data-skill={entry.name} data-autofocus={entry.name === opened.current || undefined} onClick={() => {
-                // Noted at the press, not when the page opens: going back may come before the page has drawn.
-                opened.current = entry.name;
-                listScrollTop.current = content.current?.scrollTop ?? 0;
+            <button type="button" className="skills-card" key={entry.name} data-skill={entry.name} data-autofocus={entry.name === opened.card || undefined} onClick={() => {
+                // The card rides with the history entry, so Back finds it again after the shell has
+                // remounted the page; the list position rides with it, so the row is where it was.
+                rememberOpened(entry.name, content.current?.scrollTop ?? 0);
                 navigate({ name: "skills", skill: entry.name });
               }}>
               <strong>{entry.name}</strong>
               <span className="skills-description">{entry.description}</span>
-              <span className="skills-foot">
-                <span className="skills-status">Built in</span>
-                {entry.category.trim() ? <span className="skills-category">{entry.category.trim()}</span> : null}
-              </span>
+              {entry.category.trim() ? (
+                <span className="skills-foot">
+                  <span className="skills-category">{entry.category.trim()}</span>
+                </span>
+              ) : null}
             </button>
           ))}
         </div>
-      </div>
-    </section>
-  );
-}
-
-/** The proposals that wait for a decision, above the skills themselves (KC9, the design's Proposed group). */
-function ProposedGroup({ items }: { items: ProposedSkill[] }) {
-  return (
-    <div className="skills-group">
-      <h5 className="skills-group-head">
-        Proposed
-        <span className="skills-group-count">{items.length}</span>
-      </h5>
-      <div className="skills-grid">
-        {items.map(({ proposal, repo }) => {
-          const text = skillText(proposal.text);
-          const name = text.name ?? "Proposed skill";
-          return (
-            <div
-              className="skills-card skills-card-static skills-card-proposed"
-              key={proposal.id}
-              role="region"
-              aria-label={`Proposed skill ${name}`}
-            >
-              <strong>{name}</strong>
-              {text.description ? <span className="skills-description">{text.description}</span> : null}
-              <span className="skills-foot skills-foot-col">
-                <span className="skills-status skills-status-proposed">Proposed</span>
-                <span className="skills-source">{`From ${lessonsWord(proposal.lessons.length)} · Personal`}</span>
-              </span>
-              <div>
-                <Button
-                  small
-                  tone="primary"
-                  className="skills-review"
-                  onClick={() => navigate({ name: "settings", section: "crew", crewPage: "skill-proposal", repo: repo.id, id: proposal.id })}
-                >
-                  Review
-                </Button>
-              </div>
-            </div>
-          );
-        })}
-      </div>
-      <p className="skills-group-note">{PROPOSED_GROUP_NOTE}</p>
-    </div>
-  );
-}
-
-/** The skills a person approved from Crew proposals: Personal, and above Built in (KC9, Added from lessons). */
-function AddedGroup({ items }: { items: AddedSkill[] }) {
-  return (
-    <div className="skills-group">
-      <h5 className="skills-group-head">
-        Added from lessons
-        <span className="skills-group-count">{items.length}</span>
-      </h5>
-      <p className="skills-group-note">{ADDED_GROUP_NOTE}</p>
-      <div className="skills-grid">
-        {items.map((skill) => (
-          <div className="skills-card skills-card-static" key={`${skill.repo.id}:${skill.name}`}>
-            <strong>{skill.name}</strong>
-            {skill.description ? <span className="skills-description">{skill.description}</span> : null}
-            <span className="skills-foot skills-foot-col">
-              <span className="skills-status">Personal</span>
-              <span className="skills-source">
-                {`From ${lessonsWord(skill.lessons)} in `}
-                <button
-                  type="button"
-                  onClick={() => navigate({ name: "settings", section: "crew", crewPage: "lessons", repo: skill.repo.id })}
-                >
-                  {skill.repo.name}
-                </button>
-              </span>
-            </span>
-          </div>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-/**
- * One skill approved from Crew proposals, on its own page (KC9): what it does, where it came from, and how a worker gets it.
- * The read behind it carries the skill's name, its one line, the repository and how many lessons it came from; the approval
- * time and the files of skills-local are not in this read, so those rows are left out.
- */
-function PersonalSkill({ skill, heading }: { skill: AddedSkill; heading: RefObject<HTMLHeadingElement | null> }) {
-  const summary: SkillSummary = { name: skill.name, category: "", description: skill.description, enabled: true };
-  return (
-    <section className="skills-page" aria-label="Skill">
-      <header className="skills-heading">
-        <NarrowBack to={{ name: "skills" }} />
-        <h1 ref={heading} tabIndex={-1} data-page-title>
-          {skill.name}
-        </h1>
-        <span className="skills-subtitle">{`Personal · Added from ${lessonsWord(skill.lessons)} · All your projects`}</span>
-        <div className="skills-actions">
-          <Button tone="primary" onClick={() => startThreadWithSkill(summary)}>
-            Use in a new thread
-          </Button>
-        </div>
-      </header>
-      <div className="skills-detail skills-detail-one">
-        <section>
-          <h2>What it does</h2>
-          <p>{skill.description}</p>
-        </section>
-        <section>
-          <h2>Where it came from</h2>
-          <p>Added by you.</p>
-          <p>
-            The lessons stay on the Lessons page, marked Now a skill. While the skill exists they do not go into briefs.{" "}
-            {AVAILABLE}
-          </p>
-        </section>
       </div>
     </section>
   );

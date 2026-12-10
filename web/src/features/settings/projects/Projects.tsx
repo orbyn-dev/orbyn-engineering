@@ -23,6 +23,16 @@ import { RepositoriesSection } from "../../repos";
 
 const short = (revision: string | null) => revision?.slice(0, 8) ?? "Unknown";
 
+const WINDOWS_SYMLINKS_ADVICE =
+  /\s*On Windows, enable Developer Mode and set core\.symlinks to true, then clone again\./;
+
+function libraryProblemText(problem: string): string {
+  if (typeof navigator !== "undefined" && /windows/i.test(navigator.userAgent)) {
+    return problem;
+  }
+  return problem.replace(WINDOWS_SYMLINKS_ADVICE, "").trim();
+}
+
 export function FallbackNotice() {
   return (
     <p className="banner banner-warn">
@@ -42,10 +52,16 @@ export function Library({ library }: { library: LibraryStatus }) {
     (library.dirty ? "The library has local changes. Commit or discard them first." : null);
   const canUpdate = blocked === null && library.behind > 0;
   const refresh = () => Promise.all([refreshManaged({ force: true }), refreshUpdates({ force: true })]).then(() => undefined);
+  const problem = library.problem ? libraryProblemText(library.problem) : null;
 
   return (
-    <>
-      {library.problem ? <p className="banner banner-warn">{library.problem}</p> : null}
+    <div className="set-library-block">
+      {problem ? (
+        <p className="banner banner-warn">
+          <TriangleAlert size={16} aria-hidden />
+          {problem}
+        </p>
+      ) : null}
       <dl className="facts facts-block">
         <div>
           <dt>Skills library</dt>
@@ -140,7 +156,7 @@ export function Library({ library }: { library: LibraryStatus }) {
           </p>
         </ConfirmDialog>
       ) : null}
-    </>
+    </div>
   );
 }
 
@@ -385,6 +401,25 @@ function ProjectSelection() {
         ? "This checkout is no longer available in the selected project and environment."
         : "This project is no longer available."}</p> : !group ?
       <><p className="setting-line-desc">Choose a project to manage its name, icon, checkouts and actions.</p>
+        {catalog.groups.length > 0 ? (
+          <SettingGroup title="Projects">
+            {catalog.groups.map((entry) => {
+              const desc = entry.members.length === 1 ? (entry.members[0]?.path ?? undefined) : `${entry.members.length} checkouts`;
+              return (
+                <SettingRow key={entry.key} title={entry.label} description={desc}>
+                  <Button
+                    small
+                    tone="quiet"
+                    aria-label={`Manage ${entry.label}`}
+                    onClick={() => scope.select({ kind: "project_group", group_key: entry.key })}
+                  >
+                    Manage
+                  </Button>
+                </SettingRow>
+              );
+            })}
+          </SettingGroup>
+        ) : null}
         <ProjectModelDefaults query={scope.query} disabled={blocked} />
         <FallbackModel disabled={blocked} /></> : <>
         <ProjectName query={scope.query} catalog={catalog} group={group} members={members} disabled={blocked} reload={scope.reload}
@@ -397,7 +432,7 @@ function ProjectSelection() {
         </ProjectName>
         {members[0] ? <RepositoriesSection projectId={members[0].project_id} projectName={group.label} disabled={blocked} /> : null}
         <fieldset className="preference-control" disabled={blocked}>
-          <PreferenceGroups groups={[{ title: "", rows: [{ key: "default_project_scripts", title: "Actions", inheritance: true,
+          <PreferenceGroups groups={[{ title: "", rows: [{ key: "default_project_scripts", title: "Actions", stacked: true, inheritance: true,
             render: (value, _save, control) => <ProjectActions value={value} control={control} /> }] }]} />
         </fieldset>
         <ProjectModelDefaults query={scope.query} disabled={blocked} />

@@ -50,7 +50,7 @@ const profiles = () => service.api<Profile[]>("GET", "/api/browser-profiles");
 const workProfile = async (id: string) => (await profiles()).find((one) => one.id === id);
 const browser = (page: Page) => page.getByRole("region", { name: "Browser panel", exact: true });
 const profileSelect = (page: Page) => browser(page).getByLabel("Profile", { exact: true });
-const addressBar = (page: Page) => browser(page).getByPlaceholder("Search or enter URL");
+const addressBar = (page: Page) => browser(page).getByRole("combobox", { name: "Search or enter URL" });
 
 test("a named profile is chosen for a tab, held while it is open and released when it closes", async ({ page }) => {
   test.setTimeout(90_000);

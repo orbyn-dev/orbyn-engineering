@@ -21,7 +21,7 @@ repository and task instructions, and reconcile newer main before acting.
 
 ## Goal
 
-> Superseded: "a working replica of T3 Code" is no longer the goal. The internal design set now defines the screens; see [design.md](design.md).
+> Superseded: "a working replica of T3 Code" is no longer the goal. The [orbyn-designs](https://github.com/orbyn-dev/orbyn-designs) design set now defines the screens (see [design.md](design.md) and the public product-line docs hub at [orbyn-doc](https://github.com/orbyn-dev/orbyn-doc)).
 
 A working replica of T3 Code's desktop and local web experience: its features,
 screens and motion, on our own Rust core and our own code, wrapped around the
@@ -76,9 +76,9 @@ reconciliation.
 
 ## Where things stand now
 
-At product revision `8c7de43`, `python scripts/count-parity.py` reports 713 rows,
-467 source checkboxes ticked and 534 included rows: 396 declared checked,
-101 partial, 33 open and 4 not doable. There are 179 excluded rows and none with
+At product revision `410aac19b` (2026-12-07), `python3 scripts/count-parity.py` reports 748 rows,
+473 source checkboxes ticked and 563 included rows: 421 declared checked,
+95 partial, 41 open and 6 not doable. There are 185 excluded rows and 0 with
 unresolved scope. These are checklist declarations, not fresh runtime evidence.
 
 ### Picking up work

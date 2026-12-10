@@ -16,4 +16,4 @@ daily: BackgroundDailyBudget, enabled: boolean, state: BackgroundState,
 /**
  * Runs of this crew waiting for the person's review.
  */
-reviews_waiting: number, created_at: string, updated_at: string, };
+reviews_waiting: number, daily_budget_reached: boolean, next_window_at?: string | null, created_at: string, updated_at: string, };

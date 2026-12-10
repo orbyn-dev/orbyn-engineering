@@ -51,7 +51,7 @@ const ENGINE_NEVER_SYNC: [&str; 28] = [
 
 /// The catalog keys outside the allowlist that the Engine would accept but the app keeps on the
 /// device anyway. A new catalog key lands in neither list until someone decides which it is.
-const APP_ONLY: [&str; 31] = [
+const APP_ONLY: [&str; 32] = [
     "auto_pull",
     "auto_resume_limited_threads",
     "auto_settle_after_days",
@@ -60,6 +60,7 @@ const APP_ONLY: [&str; 31] = [
     "claude_engine_path",
     "compact_idle_threads",
     "continue_threads_after_update",
+    "crew_backtest_settings",
     "crew_digest",
     "crew_min_free_gb",
     "crew_turn_budget",
@@ -126,8 +127,8 @@ fn every_allowlisted_key_is_one_the_engine_accepts() {
 fn the_non_allowlisted_keys_are_the_named_engine_list_plus_the_named_others() {
     let all: BTreeSet<&str> = not_allowlisted().into_iter().collect();
     let named: BTreeSet<&str> = ENGINE_NEVER_SYNC.into_iter().chain(APP_ONLY).collect();
-    assert_eq!(all.len(), 59);
-    assert_eq!(named.len(), 59, "a key is named twice");
+    assert_eq!(all.len(), 60);
+    assert_eq!(named.len(), 60, "a key is named twice");
     assert_eq!(
         all, named,
         "a new catalog key needs a decision: allowlist, Engine list or app-only"

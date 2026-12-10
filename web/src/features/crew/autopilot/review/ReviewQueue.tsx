@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Button } from "../../../../ui/controls";
 import { Banner } from "./Banner";
 import { CrewFrame } from "./CrewFrame";
@@ -44,13 +44,33 @@ function visible(data: QueueData, filter: QueueFilter): QueueEntry[] {
 export function ReviewQueue({
   data,
   onOpen,
+  onAnswer,
   onLooksGood,
+  onProposeCheck,
+  answering,
+  focusRequest,
 }: {
   data: QueueData;
   onOpen?(entry: QueueEntry, dialog?: OpenDialog): void;
+  onAnswer?(entry: QueueEntry, dialog: OpenDialog): void;
   onLooksGood?(entry: QueueEntry): void | Promise<void>;
+  onProposeCheck?(entry: QueueEntry): void;
+  answering?: boolean;
+  focusRequest?: { id: string; seq: number } | null;
 }) {
   const [filter, setFilter] = useState<QueueFilter>("to-review");
+  useEffect(() => {
+    if (!focusRequest) return;
+    setFilter("to-review");
+    const frame = requestAnimationFrame(() => {
+      const target = [...document.querySelectorAll<HTMLElement>("[data-review-task]")].find(
+        (node) => node.getAttribute("data-review-task") === focusRequest.id,
+      );
+      target?.scrollIntoView?.({ block: "center" });
+      target?.focus();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [focusRequest]);
   const counts = queueCounts(data);
   const list = visible(data, filter);
   return (
@@ -82,7 +102,7 @@ export function ReviewQueue({
       <div className="crew-list" role="list" aria-label="Merges to review">
         {list.map((entry) => (
           <div role="listitem" key={entry.id}>
-            <ReviewCard entry={entry} onOpen={onOpen} onLooksGood={onLooksGood} />
+            <ReviewCard entry={entry} onOpen={onOpen} onAnswer={onAnswer} onLooksGood={onLooksGood} onProposeCheck={onProposeCheck} answering={answering} />
           </div>
         ))}
       </div>

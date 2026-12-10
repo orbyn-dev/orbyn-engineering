@@ -77,31 +77,38 @@ describe("the board's words", () => {
     expect(columnPath({ crew: "c", engine: "codex", kind: "test" }, "running", 8)).toBe("/api/crew/flow/board?crew=c&engine=codex&kind=test&column=running&limit=50&offset=8");
   });
 
-  it("draws Cancel and Re-run checks only for a task they could apply to, enabled by the write state, and the rest inert", () => {
-    const base = { state: "running", can_cancel: false, can_rerun: false, could_not_start: false, engine: "codex" };
+  it("draws Cancel, Re-run checks, Reassign engine, and Add reviewer lane only when applicable and omits unbuilt Planned items", () => {
+    const base = { state: "running", can_cancel: false, can_rerun: false, can_reassign: false, could_not_start: false, engine: "codex" };
     const on = { can: () => ({ enabled: true, why: null }), ask: vi.fn(), reassign: vi.fn() };
     const off = { can: () => ({ enabled: false, why: "Waiting for the answer" }), ask: vi.fn(), reassign: vi.fn() };
-    expect(cardItems(base, on).map((item) => item.label)).toEqual(["Reassign engine", "Message into a lane", "Add reviewer lane", "Propose a check"]);
+    expect(cardItems(base, on).map((item) => item.label)).toEqual(["Reassign engine"]);
     expect(cardItems({ ...base, can_cancel: true }, on).map((item) => item.label)[0]).toBe("Cancel");
     expect(cardItems({ ...base, can_rerun: true }, on).map((item) => item.label)).toContain("Re-run checks");
-    expect(cardItems({ ...base, state: "needs_person" }, on).map((item) => item.label)).toContain("Answer a worker’s question");
-    expect(cardItems({ ...base, state: "running" }, on).map((item) => item.label)).not.toContain("Answer a worker’s question");
+    expect(cardItems({ ...base, state: "needs_person" }, on).map((item) => item.label)).not.toContain("Answer a worker’s question");
+    expect(cardItems(base, on, [], () => {}, () => {}).map((item) => item.label)).toEqual(["Reassign engine", "Add reviewer lane"]);
     // Cancel is a choice only while the write state allows it; choosing it asks, and sends nothing.
     const [cancel] = cardItems({ ...base, can_cancel: true }, on);
     expect(cancel!.disabled).toBeUndefined();
     cancel!.onSelect!();
     expect(on.ask).toHaveBeenCalledWith("cancel");
     expect(cardItems({ ...base, can_cancel: true }, off)[0]).toMatchObject({ label: "Cancel", disabled: true });
-    // Every item that is target design stays inert whatever the state.
-    const inert = cardItems({ ...base, state: "needs_person", can_cancel: true, can_rerun: true }, on).filter((item) => !["Cancel", "Re-run checks"].includes(item.label));
-    expect(inert.map((item) => item.label)).toEqual(["Reassign engine", "Message into a lane", "Add reviewer lane", "Answer a worker’s question", "Propose a check"]);
-    // Reassign is real only for a task that could not start: one item per other engine, each asking first.
-    const [start] = cardItems({ ...base, could_not_start: true }, on, ["codex", "claude"]);
-    expect(start).toMatchObject({ label: "Start on claude" });
-    start!.onSelect!();
-    expect(on.reassign).toHaveBeenCalledWith("claude");
-    expect(cardItems({ ...base, could_not_start: true }, on, ["codex"])[0]).toMatchObject({ label: "Reassign engine", disabled: true });
-    for (const item of inert) {
+    // Unbuilt Planned items are omitted regardless of task state.
+    const withoutAdd = cardItems({ ...base, state: "needs_person", can_cancel: true, can_rerun: true }, on).filter((item) => !["Cancel", "Re-run checks"].includes(item.label));
+    expect(withoutAdd.map((item) => item.label)).toEqual(["Reassign engine"]);
+    // Reassign opens the writer picker for both could-not-start and active non-final tasks when another engine is listed.
+    const pick = vi.fn();
+    for (const card of [{ ...base, could_not_start: true }, { ...base, can_reassign: true }]) {
+      const [reassign] = cardItems(card, on, ["codex", "claude"], pick);
+      expect(reassign).toMatchObject({ label: "Reassign engine" });
+      expect(reassign!.disabled).toBeUndefined();
+      reassign!.onSelect!();
+    }
+    expect(pick).toHaveBeenCalledTimes(2);
+    expect(on.reassign).not.toHaveBeenCalled();
+    expect(cardItems({ ...base, could_not_start: true }, on, ["codex"])[0]).toMatchObject({ label: "Reassign engine", disabled: true, title: "Reassign engine: No other engine is listed" });
+    expect(cardItems({ ...base, state: "passed", can_reassign: false }, on, ["codex", "claude"])[0]).toMatchObject({ label: "Reassign engine", disabled: true, title: "Reassign engine: Task has already finished" });
+    expect(cardItems({ ...base, can_reassign: true }, on, ["codex", "claude"], pick, undefined, true)[0]).toMatchObject({ label: "Reassign engine", disabled: true, title: "Reassign engine: Not available from another computer" });
+    for (const item of withoutAdd) {
       expect(item.disabled).toBe(true);
       expect(item.onSelect).toBeUndefined();
     }

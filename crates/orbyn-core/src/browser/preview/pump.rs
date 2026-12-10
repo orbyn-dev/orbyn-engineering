@@ -2,6 +2,7 @@
 
 use super::crash::{Crashes, bring_back};
 use super::favicon::{FAVICON, favicon_url};
+use super::load;
 use super::lock;
 use super::{
     FRAME_EVERY, FRAME_QUALITY, HISTORY_TICKS, PROFILE_REMOVAL_DEADLINE, PROFILE_REMOVAL_RETRY,
@@ -43,13 +44,67 @@ pub(super) fn decode_base64(text: &str) -> Vec<u8> {
     out
 }
 
+/// The document's own word on loading, and the browser's code when it shows its error page.
+const LOAD_STATE: &str = r"(() => ({
+  ready: document.readyState,
+  at: location.href,
+  code: (document.querySelector('.error-code') || {}).textContent || ''
+}))()";
+
+/// Follows a load the page started itself, such as a link or a script, which no request told this side about.
+/// `loading` is the main frame's own start-to-stop, which is known before the new document commits.
+fn note_load(tab: &Tab, state: &serde_json::Value, loading: bool, destination_known: bool) {
+    let ready = state["ready"].as_str().unwrap_or("complete");
+    let at = state["at"].as_str().unwrap_or_default();
+    let mut info = lock(&tab.info);
+    // A retry of a failed page leaves the browser's error page in place until the new one answers: loading first.
+    if loading {
+        if info.load != load::LOADING {
+            load::set(&mut info, load::LOADING, None);
+        }
+    } else if at.starts_with(load::ERROR_PAGE) {
+        // The code is the browser's. The destination is the tab's address once this poll's history has been
+        // read; without it the failure is published with no address, so the panel offers no Reload that could
+        // go back to the page before.
+        let asked = if destination_known {
+            info.url.clone()
+        } else {
+            String::new()
+        };
+        let current = info.load_error.as_ref().map(|failure| failure.url.as_str());
+        if info.load != load::FAILED || (destination_known && current != Some(asked.as_str())) {
+            let code = state["code"].as_str().unwrap_or_default().trim();
+            let code = if code.is_empty() {
+                "net::ERR_FAILED".to_owned()
+            } else {
+                format!("net::{code}")
+            };
+            load::set(&mut info, load::FAILED, Some(load::error(&asked, &code)));
+        }
+    } else if ready != "complete" {
+        if info.load != load::LOADING {
+            load::set(&mut info, load::LOADING, None);
+        }
+    } else if info.load != load::IDLE {
+        load::set(&mut info, load::IDLE, None);
+    }
+}
+
 async fn refresh_metadata(tab: &Tab) {
     let mut session = tab.session.lock().await;
     let history = session.history_within(READ_TIMEOUT).await;
     let title = session.title_within(READ_TIMEOUT).await;
     let icon = session.read_within(FAVICON, READ_TIMEOUT).await;
+    let state = session.read_within(LOAD_STATE, READ_TIMEOUT).await;
+    let loading = session.main_frame_loading();
+    preview_bridge::settle(&tab.bridge, &mut session, &tab.files).await;
+    let destination_known = history.is_ok();
     if let Ok(history) = history {
         tab.note_history(&history);
+    }
+    // After history, so a failed page is named by the address the tab now shows.
+    if let Ok(state) = state {
+        note_load(tab, &state, loading, destination_known);
     }
     if let Ok(title) = title {
         lock(&tab.info).title = title;

@@ -4,7 +4,7 @@ import { PassThrough } from "node:stream";
 import { createInterface } from "node:readline";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { museFamily, museLaunch, museLimits, museModels, museSubscription, SDK_VERSION, verbatimPath } from "../src/families/muse.mjs";
+import { museFamily, museLaunch, programMissing, museLimits, museModels, museSubscription, parseCompactCommand, SDK_VERSION, verbatimPath } from "../src/families/muse.mjs";
 import { runHost } from "../src/host.mjs";
 import { replayMuse } from "./replayMuse.mjs";
 
@@ -256,6 +256,55 @@ test("a missing muse binary is a plain engine error", async () => {
   assert.equal(res.ok, false);
   assert.equal(res.error.cause.kind, "engine");
   assert.match(res.error.cause.message, /Muse Code is not installed/);
+});
+
+const failingStart = (error) => () => ({
+  child: { stderrTail: [] },
+  exited: new Promise(() => {}),
+  async initialize() {
+    throw error;
+  },
+  async close() {},
+});
+const epipe = () => Object.assign(new Error("write EPIPE"), { code: "EPIPE", syscall: "write", errno: -32 });
+const openWith = async (spawn, options) => {
+  const h = boot({ spawn });
+  await handshake(h);
+  h.send({ id: 2, type: "open", operation: "create", sessionId: "s", cwd: "/work", options });
+  return h.next((f) => f.id === 2);
+};
+
+// The SDK writes `initialize` before the spawn error arrives, so a missing program really answered `write EPIPE`
+// (Muse Code 1.4.25 with @muse-code/sdk 1.4.6, a bad musePath).
+test("a missing musePath that surfaces as EPIPE is a not-found error naming the path", async () => {
+  const res = await openWith(failingStart(epipe()), { musePath: "/nonexistent/dir/muse" });
+  assert.equal(res.ok, false);
+  assert.equal(res.error.cause.kind, "engine");
+  assert.equal(res.error.cause.name, "MuseNotFound");
+  assert.match(res.error.cause.message, /not found at \/nonexistent\/dir\/muse/);
+});
+
+test("an ENOENT start failure with a musePath names the path", async () => {
+  const error = Object.assign(new Error("spawn ENOENT"), { name: "MuseHostStartError", failure: { kind: "spawnFailed", error: { code: "ENOENT" } }, stderrTail: [] });
+  const res = await openWith(failingStart(error), { musePath: "/nonexistent/dir/muse" });
+  assert.equal(res.error.cause.name, "MuseNotFound");
+  assert.match(res.error.cause.message, /\/nonexistent\/dir\/muse/);
+});
+
+test("an EPIPE from a program that exists stays an engine error, not a not-found", async () => {
+  const res = await openWith(failingStart(epipe()), { musePath: process.execPath });
+  assert.equal(res.ok, false);
+  assert.equal(res.error.cause.kind, "engine");
+  assert.notEqual(res.error.cause.name, "MuseNotFound");
+  assert.match(res.error.cause.message, /EPIPE/);
+});
+
+test("programMissing tells a missing path or name from an existing one", async (t) => {
+  if (process.platform === "win32") return t.skip("the Windows launcher resolves the name");
+  assert.equal(await programMissing("/nonexistent/dir/muse"), true);
+  assert.equal(await programMissing(process.execPath), false);
+  assert.equal(await programMissing("no-such-muse-program", { PATH: "/nonexistent/a:/nonexistent/b" }), true);
+  assert.equal(await programMissing("node", { PATH: process.execPath.replace(/\/node$/, "") }), false);
 });
 
 // Synthetic scenarios: the recorded session and turn framing from the permission transcript, then frames
@@ -606,4 +655,69 @@ test("museSubscription, museLimits and museModels guard their input", () => {
   assert.equal(museLimits(museSubscription({ ...REPORT, tier: "  " })).authLabel, undefined);
   assert.deepEqual(museModels({ providerId: "meta", models: [{ modelId: "m", providerId: "meta", variants: [] }] }).models[0].efforts, []);
   assert.throws(() => museModels({ providerId: "x" }), /another provider/);
+});
+
+test("muse: /compact dispatches session/compact, handles accepted/noop/failure, and rejects steer/attachments", async () => {
+  assert.deepEqual(parseCompactCommand("/compact"), {});
+  assert.deepEqual(parseCompactCommand(" /COMPACT now "), { customInstructions: "now" });
+  assert.equal(parseCompactCommand("/compacting"), null);
+
+  let compactResponse = { status: "accepted" };
+  const commands = [];
+  const state = { handlers: [] };
+  const spawn = () => ({
+    async initialize() {
+      const connection = {
+        onNotification: (fn) => state.handlers.push(fn),
+        onProtocolError() {},
+        onServerRequest() {},
+        closed: new Promise(() => {}),
+        mintCommandId: () => "cmd-compact-1",
+        async request() { return {}; },
+        async command(method, params) {
+          commands.push([method, params]);
+          if (method === "session/compact") return compactResponse;
+          return { session: { sessionId: "cmd-compact-1" } };
+        },
+      };
+      return { connection, initializeResult: { schema: { version: 1 } }, exited: new Promise(() => {}), close: async () => {} };
+    },
+    async close() {},
+  });
+  const h = boot({ spawn });
+  await handshake(h);
+  await open(h);
+
+  h.send({ id: 3, type: "send", sessionId: "s", message: { text: "/compact", attachments: [{ path: "/tmp/a.txt" }] } });
+  const badAttach = await h.next((f) => f.id === 3);
+  assert.equal(badAttach.ok, false);
+  assert.equal(badAttach.error.cause.name, "InvalidAttachment");
+
+  compactResponse = { status: "noop", reason: "nothing to compact" };
+  h.send({ id: 4, type: "send", sessionId: "s", message: "/compact" });
+  const noopRes = await h.next((f) => f.id === 4);
+  assert.equal(noopRes.ok, false);
+  assert.match(noopRes.error.cause.message, /nothing to compact/);
+
+  compactResponse = { status: "accepted" };
+  h.send({ id: 5, type: "send", sessionId: "s", message: "/compact" });
+  const accepted = await h.next((f) => f.id === 5);
+  assert.equal(accepted.ok, true);
+  assert.ok(commands.some(([m]) => m === "session/compact"));
+
+  h.send({ id: 6, type: "steer", sendId: 5, messageId: "m-1", text: "hi" });
+  assert.deepEqual((await h.next((f) => f.id === 6)).result, { outcome: "rejected", messageId: "m-1" });
+
+  state.handlers[0]({ method: "item/started", params: { sessionId: "cmd-compact-1", item: { kind: "compaction", itemId: "cmp-1", status: "inProgress" } } });
+  state.handlers[0]({ method: "item/completed", params: { sessionId: "cmd-compact-1", item: { kind: "compaction", itemId: "cmp-1", status: "completed", outcome: "compacted", text: "summary" } } });
+  const done = await h.next((f) => f.type === "runDone" && f.sendId === 5);
+  assert.equal(done.ok, true);
+  assert.equal(done.result.reason, "completed");
+
+  h.send({ id: 7, type: "send", sessionId: "s", message: "/compact" });
+  assert.equal((await h.next((f) => f.id === 7)).ok, true);
+  state.handlers[0]({ method: "item/completed", params: { sessionId: "cmd-compact-1", item: { kind: "compaction", itemId: "cmp-2", status: "completed", outcome: "skipped", reason: "too small" } } });
+  const failed = await h.next((f) => f.type === "runDone" && f.sendId === 7);
+  assert.equal(failed.ok, false);
+  assert.match(failed.error.cause.message, /too small/);
 });

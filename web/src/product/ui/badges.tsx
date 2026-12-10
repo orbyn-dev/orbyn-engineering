@@ -14,7 +14,7 @@ function ProjectImageDisplay({ url, cacheKey, fallback }: { url: string; cacheKe
   return <span className="project-image-display" aria-hidden>
     {!displayed ? fallback : null}
     {urls.map((source) => <span key={source} className={source === displayed ? "badge badge-image" : "badge badge-image project-image-pending"}>
-      <img src={source} alt="" crossOrigin="anonymous" onLoad={() => {
+      <img src={source} alt="" width={16} height={16} crossOrigin="anonymous" onLoad={() => {
         if (current.current === source) setDisplayed(source);
       }} onError={() => {
         rejectProjectImage(cacheKey, source);

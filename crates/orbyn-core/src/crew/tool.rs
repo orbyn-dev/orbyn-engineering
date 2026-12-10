@@ -5,7 +5,10 @@
 //! flag off the tool is neither listed nor callable.
 
 use orbyn_contracts::{
-    CrewError, CrewId, CrewMember, CrewObject, CrewTimestamp, CrewToken, ErrorCode, RouteRole,
+    AuthState, BotEffort, Brief, BriefAssigner, BriefKind, CrewAuthor, CrewBotConfig, CrewBotRole,
+    CrewError, CrewHash, CrewId, CrewMember, CrewObject, CrewRole, CrewTimestamp, CrewToken,
+    ErrorCode, RejectionWhy, RouteAssigner, RouteDecision, RouteEffort, RouteReason,
+    RouteRejection, RouteRequested, RouteRole, RouteScore,
 };
 use serde_json::{Value, json};
 
@@ -19,13 +22,22 @@ use crate::tools::mcp::McpBinding;
 
 pub const ROUTE_TOOL: &str = "crew_route";
 pub const START_TOOL: &str = "crew_start";
+pub const DELEGATE_TOOL: &str = "crew_delegate";
 pub const REPORT_TOOL: &str = "crew_report";
 pub const RESUME_TOOL: &str = "crew_resume";
 pub const STOP_TOOL: &str = "crew_stop";
 
 /// Whether `name` is a Crew tool.
 pub fn is_tool(name: &str) -> bool {
-    [ROUTE_TOOL, START_TOOL, REPORT_TOOL, RESUME_TOOL, STOP_TOOL].contains(&name)
+    [
+        ROUTE_TOOL,
+        START_TOOL,
+        DELEGATE_TOOL,
+        REPORT_TOOL,
+        RESUME_TOOL,
+        STOP_TOOL,
+    ]
+    .contains(&name)
         || super::LEASE_TOOLS.contains(&name)
         || super::BUS_TOOLS.contains(&name)
         || super::REVIEW_TOOLS.contains(&name)
@@ -37,8 +49,15 @@ pub(super) const LEAD_MEMBER: &str = "lead-01";
 
 /// The tool as `tools/list` shows it.
 pub fn tool_specs() -> Vec<Value> {
-    let mut tools = vec![
-        route_spec(),
+    tool_specs_for_thread(true)
+}
+
+pub(crate) fn tool_specs_for_thread(include_legacy_route: bool) -> Vec<Value> {
+    let mut tools = Vec::new();
+    if include_legacy_route {
+        tools.push(route_spec());
+    }
+    tools.extend([
         json!({
             "name": START_TOOL,
             "description": start_description(),
@@ -50,6 +69,26 @@ pub fn tool_specs() -> Vec<Value> {
                     "answer_key": super::draft::answer_key_schema(),
                 },
                 "required": ["brief", "answer_key"],
+            },
+        }),
+        json!({
+            "name": DELEGATE_TOOL,
+            "description": "Preview, Chief of Staff / Task Lead: primary tool to delegate tasks directly to a \
+                configured Project Crew bot in this project (use this instead of built-in engine subagents \
+                or legacy `crew_route`). `bot` is the bot id or name. `prompt` is the clear task brief. \
+                `owned_paths` is an optional list of relative path prefixes/globs for parallel write-lease scoping.",
+            "inputSchema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                    "bot": { "type": "string" },
+                    "prompt": { "type": "string" },
+                    "owned_paths": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                    },
+                },
+                "required": ["bot", "prompt"],
             },
         }),
         json!({
@@ -100,7 +139,7 @@ pub fn tool_specs() -> Vec<Value> {
                 "required": ["task"],
             },
         }),
-    ];
+    ]);
     tools.extend(super::leases::specs());
     tools.extend(super::bus::specs());
     tools.extend(super::review::specs());
@@ -179,6 +218,7 @@ impl Core {
         }
         let answer = match tool {
             START_TOOL => self.crew_start_tool(binding, args).await,
+            DELEGATE_TOOL => self.crew_delegate_tool(binding, args).await,
             REPORT_TOOL => self.crew_report_tool(binding, args).await,
             RESUME_TOOL => self.crew_resume_tool(binding, args).await,
             STOP_TOOL => self.crew_stop_tool(binding, args).await,
@@ -267,6 +307,17 @@ impl Core {
             .crew_machine(Some(&thread.project_id))
             .await
             .map_err(|e| invalid(e.public_message()))?;
+        if let Some(answer) = self.route_from_ready_profile(
+            &thread,
+            &brief,
+            role,
+            lane.as_ref(),
+            &stamper.now,
+            &machine,
+        )? {
+            refuse_secret(&answer)?;
+            return Ok(answer);
+        }
         // The dry run reads the repository's data classes the way a start does, so it never says yes to what a start refuses.
         // A thread with no commit (a fresh `git init`, or a folder that is not a repository) has no file to read, so the dry run says
         // nothing about classes. A start there is refused: it cannot read the rules, and the checks it needs need a commit too.
@@ -332,5 +383,329 @@ impl Core {
         // The answer is made of this machine's engines and models; prove it holds no secret.
         refuse_secret(&answer)?;
         Ok(answer)
+    }
+
+    fn route_from_ready_profile(
+        &self,
+        thread: &orbyn_contracts::Thread,
+        brief: &Brief,
+        role: Option<RouteRole>,
+        lane: Option<&CrewToken>,
+        created_at: &CrewTimestamp,
+        machine: &super::gather::Machine,
+    ) -> Result<Option<Value>, CrewError> {
+        let Some(profile) = self.ready_team_profile_for_thread(thread) else {
+            return Ok(None);
+        };
+        let enabled_bots: Vec<&CrewBotConfig> =
+            profile.roster.iter().filter(|b| b.enabled).collect();
+        let preferred_roles = preferred_bot_roles(role, brief.kind);
+        let mut role_bots: Vec<&CrewBotConfig> = Vec::new();
+        for wanted in preferred_roles {
+            for bot in &enabled_bots {
+                if bot.role == *wanted {
+                    role_bots.push(*bot);
+                }
+            }
+        }
+        if role_bots.is_empty() {
+            for bot in &enabled_bots {
+                if bot.role == CrewBotRole::Custom {
+                    role_bots.push(*bot);
+                }
+            }
+        }
+        if role_bots.is_empty() {
+            return Ok(None);
+        }
+        let requested = brief.engine.as_ref().map(|req| RouteRequested {
+            engine: req.id.clone(),
+            model: req
+                .model
+                .as_ref()
+                .map(|m| super::filters::short(m.as_str())),
+        });
+
+        let (bot, matching_view, model_text) = if let Some(req) = brief.engine.as_ref() {
+            if let Some(matched) = role_bots.iter().copied().find_map(|b| {
+                if !b.provider.eq_ignore_ascii_case(req.id.as_str()) {
+                    return None;
+                }
+                let (view, model_text) = resolve_bot_view_and_model(b, &machine.views);
+                let model_matches = req
+                    .model
+                    .as_ref()
+                    .is_none_or(|m| model_text.eq_ignore_ascii_case(m.as_str()));
+                model_matches.then_some((b, view, model_text))
+            }) {
+                matched
+            } else {
+                let message = if let Some(req_model) = req.model.as_ref() {
+                    format!(
+                        "No enabled Project Crew bot for this role is configured on provider '{}' with model '{}'. Call `{}` with one of the configured bots instead.",
+                        req.id, req_model, DELEGATE_TOOL
+                    )
+                } else {
+                    format!(
+                        "No enabled Project Crew bot for this role is configured on provider '{}'. Call `{}` with one of the configured bots instead.",
+                        req.id, DELEGATE_TOOL
+                    )
+                };
+                return Ok(Some(json!({
+                    "dry_run": true,
+                    "routed": false,
+                    "delegate_tool": DELEGATE_TOOL,
+                    "refusal": {
+                        "message": message,
+                        "requested": requested,
+                        "rejected": [],
+                    },
+                    "left_out": machine.left_out,
+                })));
+            }
+        } else {
+            let Some(first) = role_bots.first().copied() else {
+                return Ok(None);
+            };
+            let (view, model_text) = resolve_bot_view_and_model(first, &machine.views);
+            (first, view, model_text)
+        };
+
+        let Some(view) = matching_view else {
+            let engine = CrewToken::new(bot.provider.to_ascii_lowercase())
+                .unwrap_or_else(|_| CrewToken::new("unknown").expect("fixed token"));
+            let message = format!("{} isn't installed.", bot.provider);
+            return Ok(Some(json!({
+                "dry_run": true,
+                "routed": false,
+                "delegate_tool": DELEGATE_TOOL,
+                "refusal": {
+                    "message": message,
+                    "requested": requested,
+                    "rejected": [RouteRejection {
+                        engine,
+                        why: RejectionWhy::NotInstalled,
+                        text: super::filters::short(message.clone()),
+                    }],
+                },
+                "left_out": machine.left_out,
+            })));
+        };
+
+        let unavailable = if view.turned_off {
+            Some((
+                RejectionWhy::Disabled,
+                format!("{} is turned off in Settings.", view.name),
+            ))
+        } else if !view.installed {
+            Some((
+                RejectionWhy::NotInstalled,
+                format!("{} isn't installed.", view.name),
+            ))
+        } else if matches!(view.auth, AuthState::LoggedOut) {
+            Some((
+                RejectionWhy::NotSignedIn,
+                format!("{} isn't signed in.", view.name),
+            ))
+        } else if matches!(view.auth, AuthState::Unknown) {
+            Some((
+                RejectionWhy::NotSignedIn,
+                format!("{}'s sign-in couldn't be confirmed.", view.name),
+            ))
+        } else {
+            view.broken.as_deref().map(|note| {
+                let cut: String = note.chars().take(300).collect();
+                (
+                    RejectionWhy::CompatibilityBroken,
+                    format!(
+                        "{}'s installed version is known to be broken: {cut}",
+                        view.name
+                    ),
+                )
+            })
+        };
+        if let Some((why, message)) = unavailable {
+            return Ok(Some(json!({
+                "dry_run": true,
+                "routed": false,
+                "delegate_tool": DELEGATE_TOOL,
+                "refusal": {
+                    "message": message,
+                    "requested": requested,
+                    "rejected": [RouteRejection {
+                        engine: view.id.clone(),
+                        why,
+                        text: super::filters::short(message.clone()),
+                    }],
+                },
+                "left_out": machine.left_out,
+            })));
+        }
+
+        let resolved_role = role.unwrap_or_else(|| super::tiers::role_for_kind(brief.kind));
+        let decision_engine = view.id.clone();
+        let assigned_by = match brief.engine.as_ref().map(|r| r.assigned_by) {
+            Some(BriefAssigner::Person) => RouteAssigner::Person,
+            Some(BriefAssigner::Lead) => RouteAssigner::Lead,
+            None => RouteAssigner::Router,
+        };
+        let mut decision = RouteDecision {
+            v: 0,
+            id: CrewHash::new(format!("sha256:{}", "0".repeat(64))).expect("fixed hash"),
+            crew_id: brief.crew_id.clone(),
+            author: CrewAuthor {
+                role: CrewRole::Core,
+                engine: CrewToken::new("orbyn").expect("fixed token"),
+                member: None,
+            },
+            created_at: created_at.clone(),
+            run_id: CrewId::new(crate::util::new_id()).map_err(invalid)?,
+            brief: brief.id.clone(),
+            engine: decision_engine.clone(),
+            model: super::filters::short(model_text),
+            effort: match bot.effort {
+                BotEffort::Low => RouteEffort::Low,
+                BotEffort::Default
+                | BotEffort::Medium
+                | BotEffort::High
+                | BotEffort::ExtraHigh
+                | BotEffort::Max => RouteEffort::Medium,
+            },
+            tier: super::tiers::role_tier(resolved_role, false),
+            role: resolved_role,
+            assigned_by,
+            requested,
+            reasons: vec![RouteReason {
+                code: CrewToken::new("project_crew_profile").expect("fixed token"),
+                text: super::filters::short(format!(
+                    "Project Crew bot '{}' ({:?}) handles this role; call crew_delegate(bot=\"{}\").",
+                    bot.name, bot.role, bot.id
+                )),
+            }],
+            rejected: Vec::new(),
+            scores: vec![RouteScore {
+                engine: decision_engine,
+                score: 1000,
+                used_defaults: true,
+                pass_rate: None,
+            }],
+            lane: if resolved_role == RouteRole::Review {
+                Some(
+                    lane.cloned()
+                        .unwrap_or_else(|| CrewToken::new("review").expect("fixed token")),
+                )
+            } else {
+                None
+            },
+        };
+        decision.id = CrewObject::RouteDecision(decision.clone()).computed_id()?;
+        decision.validate()?;
+
+        Ok(Some(json!({
+            "dry_run": true,
+            "routed": true,
+            "delegate_tool": DELEGATE_TOOL,
+            "recommended_bot": {
+                "bot_id": bot.id,
+                "bot_name": bot.name,
+                "role": bot.role,
+                "provider": bot.provider,
+                "model": model_text,
+            },
+            "note": format!(
+                "This project uses configured Project Crew bots. Call `crew_delegate` with `bot: \"{}\"` directly instead of legacy `crew_route`.",
+                bot.id
+            ),
+            "decision": CrewObject::RouteDecision(decision).to_value(),
+            "alternatives": [],
+            "left_out": machine.left_out,
+        })))
+    }
+}
+
+fn resolve_bot_view_and_model<'a>(
+    bot: &'a CrewBotConfig,
+    views: &'a [super::view::EngineView],
+) -> (Option<&'a super::view::EngineView>, &'a str) {
+    let view = views.iter().find(|view| {
+        view.id.as_str().eq_ignore_ascii_case(&bot.provider)
+            || view.family.eq_ignore_ascii_case(&bot.provider)
+    });
+    let trimmed = bot.model.trim();
+    let model =
+        if trimmed.is_empty() || crate::agents::selection::is_default_model_sentinel(trimmed) {
+            view.and_then(|v| v.models.as_deref())
+                .and_then(|models| {
+                    models
+                        .iter()
+                        .find(|m| m.is_default)
+                        .or_else(|| models.first())
+                })
+                .map_or("default", |m| m.id.as_str())
+        } else {
+            trimmed
+        };
+    (view, model)
+}
+
+fn preferred_bot_roles(role: Option<RouteRole>, kind: BriefKind) -> &'static [CrewBotRole] {
+    match role {
+        Some(
+            RouteRole::CodeReview
+            | RouteRole::SecurityReview
+            | RouteRole::FindingCheck
+            | RouteRole::Review,
+        ) => &[
+            CrewBotRole::Reviewer,
+            CrewBotRole::Researcher,
+            CrewBotRole::Architect,
+            CrewBotRole::Tester,
+        ],
+        Some(RouteRole::SecondKey) => &[
+            CrewBotRole::Reviewer,
+            CrewBotRole::Architect,
+            CrewBotRole::Researcher,
+        ],
+        Some(RouteRole::Scout) => &[
+            CrewBotRole::Researcher,
+            CrewBotRole::Reviewer,
+            CrewBotRole::Architect,
+        ],
+        Some(RouteRole::Builder) => &[
+            CrewBotRole::Builder,
+            CrewBotRole::Designer,
+            CrewBotRole::Tester,
+            CrewBotRole::Architect,
+            CrewBotRole::Custom,
+        ],
+        None => match kind {
+            BriefKind::Review => &[
+                CrewBotRole::Reviewer,
+                CrewBotRole::Researcher,
+                CrewBotRole::Architect,
+                CrewBotRole::Tester,
+            ],
+            BriefKind::Research => &[
+                CrewBotRole::Researcher,
+                CrewBotRole::Reviewer,
+                CrewBotRole::Architect,
+            ],
+            BriefKind::Plan => &[
+                CrewBotRole::Architect,
+                CrewBotRole::Researcher,
+                CrewBotRole::Builder,
+            ],
+            BriefKind::Test => &[
+                CrewBotRole::Tester,
+                CrewBotRole::Reviewer,
+                CrewBotRole::Builder,
+            ],
+            BriefKind::Ui => &[CrewBotRole::Designer, CrewBotRole::Builder],
+            BriefKind::Implement | BriefKind::Docs => &[
+                CrewBotRole::Builder,
+                CrewBotRole::Architect,
+                CrewBotRole::Custom,
+            ],
+        },
     }
 }

@@ -8,6 +8,8 @@ export interface ImportedTranscript {
   id: string;
   title: string;
   message_count: number;
+  /** How many messages the service left out of the file; absent from a client that does not read it. */
+  dropped?: number;
 }
 
 export interface TranscriptsApi {

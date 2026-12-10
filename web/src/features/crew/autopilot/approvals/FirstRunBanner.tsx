@@ -17,7 +17,7 @@ export function FirstRunBanner() {
       <p>
         <b>Autopilot is {name}.</b>{" "}
         {mode === "full"
-          ? "The lead answers agents’ requests, verified work merges by itself, and you review what reached main in the Review tab."
+          ? "Lead answers requests; verified work merges automatically."
           : MODE_COPY[mode].text}
       </p>
       <span className="ap-banner-acts">

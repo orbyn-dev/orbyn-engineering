@@ -7,6 +7,7 @@ import { Menu, type MenuItem } from "../../ui/Menu";
 import { Presence } from "../../ui/Presence";
 import { devicesApi, useApiVersion, useDevices } from "./api";
 import type { Device } from "./contract";
+import { DevicesAgentRequest } from "./agent/AgentRequests";
 import { DeviceTabs } from "./DeviceTabs";
 import { DeviceView } from "./DeviceView";
 import { plain, platformLabel, stateLabel } from "./model";
@@ -22,9 +23,8 @@ const floatPlace = { x: 24, y: 80, width: 360 };
 /**
  * The Devices tab (docs/devices.md, Beta, hidden until the service answers). It holds the list the service gave,
  * the setup hub when no platform is available, per-device tabs (the person's labels live in the UI preferences),
- * the one device's stage and toolbar, and the Planned tool-version page. Device ids come only from the list; the
- * web never types one. Every action is one Person-class write, one at a time. The live screen, typing and the tools
- * drawer are Planned (phase 2/4) and drawn as pills.
+ * the one device's stage and toolbar, and the tool-version page (its latest-tested check is Planned). Device ids come
+ * only from the list; the web never types one. Every action is one Person-class write, one at a time.
  */
 export function DevicesPanel({ threadId = "", initialTabMenu = false }: { threadId?: string; initialTabMenu?: boolean }) {
   const seen = useApiVersion();
@@ -117,7 +117,6 @@ export function DevicesPanel({ threadId = "", initialTabMenu = false }: { thread
   if (list === null && !listError) return settled ? null : <section className="dev" aria-busy="true" aria-label="Devices" />;
   if (list === null) return <section className="dev"><p className="field-error" role="alert">{plain(listError?.message, 200)}</p></section>;
 
-  const planned = view === "setup" || view === "versions";
   const menuItems: MenuItem[] = [
     { label: "Setup and tools…", onSelect: () => openHub(1) },
     { label: "Tool versions…", onSelect: () => setView("versions") },
@@ -130,7 +129,7 @@ export function DevicesPanel({ threadId = "", initialTabMenu = false }: { thread
       <div className="dev-head">
         <div className="dev-head-title">
           <b>Devices</b>
-          {planned ? <Pill>Planned</Pill> : <Pill tone="info">Beta</Pill>}
+          <Pill tone="info">Beta</Pill>
         </div>
         <div className="dev-head-actions">
           {view !== "devices" ? <Button small tone="quiet" onClick={() => setView("devices")}>Back to devices</Button> : null}
@@ -151,6 +150,7 @@ export function DevicesPanel({ threadId = "", initialTabMenu = false }: { thread
         </div>
       </div>
       {menu ? <Presence><Menu x={menu.x} y={menu.y} label="Devices menu" items={menuItems} onClose={() => setMenu(null)} /></Presence> : null}
+      <DevicesAgentRequest deviceName={(id) => devices.find((one) => one.id === id)?.name ?? id} />
 
       {view === "setup" ? (
         <SetupHub

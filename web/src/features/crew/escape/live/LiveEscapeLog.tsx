@@ -7,9 +7,8 @@ import type { EscapeRow } from "../../../../generated/EscapeRow";
 import { useNarrow } from "../../board/useWidth";
 import { Frame } from "../../shared/Frame";
 import { Ic } from "../../shared/parts";
-import { Planned } from "../../capacity/Planned";
 import { useCrewHref } from "../../shared/nav";
-import { asOf, count, dayMoment, ESCAPES_LIMIT, merges, nameOf, sourceLabel, WHY } from "./model";
+import { asOf, count, dayMoment, ESCAPES_LIMIT, merges, nameOf, sourceLabel } from "./model";
 import { LogHead, PanelHead, type LogVariant } from "./LogHead";
 import { EscapeTable, GapChip, StateChip } from "./parts";
 import { useEscapeLog } from "./useEscapes";
@@ -96,25 +95,20 @@ function Tiles({ log }: { log: EscapeLog }) {
         </span>
         <span className="cx-t10s">{count(log.possible)} possible · {count(log.dismissed)} dismissed, counted apart and never added</span>
         <span className="cx-t10f">
-          of {count(log.merges)} merges · last {log.window_days} days{log.low_sample ? " · low sample" : ""} · Rate: Not measured{" "}
-          <Planned why={WHY.report} />
+          of {count(log.merges)} merges · last {log.window_days} days{log.low_sample ? " · low sample" : ""} · Rate: Not measured
         </span>
       </div>
       <div className="cx-t10c">
         <span className="cx-t10l">Why it got through</span>
         <span className="cx-t10b">Not measured</span>
-        <span className="cx-t10s">
-          test gaps and tooling gaps <Planned why={WHY.report} />
-        </span>
-        <span className="cx-t10f">The counts come with the report. Each escape’s own gap is in the table.</span>
+        <span className="cx-t10s">test gaps and tooling gaps</span>
+        <span className="cx-t10f">Each escape’s own gap is in the table.</span>
       </div>
       <div className="cx-t10c">
         <span className="cx-t10l">Checks from escapes</span>
         <span className="cx-t10b">Not measured</span>
-        <span className="cx-t10s">
-          checks added, being written and failed <Planned why={WHY.report} />
-        </span>
-        <span className="cx-t10f">The counts come with the report. A check’s state is on the escape.</span>
+        <span className="cx-t10s">checks added, being written and failed</span>
+        <span className="cx-t10f">A check’s state is on the escape.</span>
       </div>
       <div className="cx-t10c">
         <span className="cx-t10l">Counted against</span>
@@ -142,9 +136,7 @@ function WindowTiles({ log }: { log: EscapeLog }) {
       <div className="cx-t10c">
         <span className="cx-t10l">Rate</span>
         <span className="cx-t10b">Not measured</span>
-        <span className="cx-t10s">
-          None in v1 <Planned why={WHY.report} />
-        </span>
+        <span className="cx-t10s">Not shown yet</span>
         <span className="cx-t10f">Last {log.window_days} days</span>
       </div>
     </div>
@@ -158,7 +150,7 @@ function PanelCountCard({ log }: { log: EscapeLog }) {
       <b>{count(log.confirmed)} confirmed</b>
       <small>
         {count(log.possible)} possible · {count(log.dismissed)} dismissed, counted apart. Of {count(log.merges)} merges ·
-        last {log.window_days} days. No rate: Not measured <Planned why={WHY.report} />
+        last {log.window_days} days. No rate: Not measured
       </small>
     </div>
   );
@@ -201,12 +193,7 @@ function LimitBanner() {
     <div className="cx-cwbn cx-amber" role="status">
       <Ic n="alert" sm />
       <span>
-        This project holds {count(ESCAPES_LIMIT)} escapes, the limit. To make room for a new escape, the oldest dismissed
-        escapes, then the oldest possible ones, are removed. Confirmed escapes and escapes with a check are kept. If every
-        escape is kept, a new one is refused. How many are kept now: Not measured.
-      </span>
-      <span className="cx-acts">
-        <Planned why={WHY.retention} />
+        This project holds {count(ESCAPES_LIMIT)} escapes, the limit. Oldest dismissed, then possible, escapes are removed to make room; confirmed escapes and those with checks stay. Kept count: Not measured.
       </span>
     </div>
   );
@@ -235,20 +222,15 @@ function WhatCounts({ log }: { log: EscapeLog }) {
         <span>A possible escape</span>
         <b>
           Found by Crew and left for you to confirm: a revert (at once), a later fix on a line the merge added, or a
-          repository check that failed on this device after the merge. A forge’s CI status is not read{" "}
-          <Planned why={WHY.forge} />. It is not counted until you confirm it
+          repository check that failed on this device after the merge. A forge’s CI status is not read. It is not counted until you confirm it
         </b>
         <span>A confirmed escape</span>
-        <b>
-          You confirmed a possible escape, or you marked the merge. It is final: there is no undo in v1{" "}
-          <Planned why={WHY.undo} />
-        </b>
+        <b>You confirmed a possible escape, or you marked the merge. Final; cannot be undone</b>
         <span>Dismissed</span>
-        <b>You said it is not an escape. It is not counted and not offered again. It is final too</b>
+        <b>You said it is not an escape. It is not counted and not offered again. Final; cannot be undone</b>
         <span>A rate</span>
         <b>
-          None in v1: the log counts. A rate comes with the report <Planned why={WHY.report} /> , from{" "}
-          {log.min_merges} merges, and counts confirmed escapes only; possible ones stay apart
+          Not shown yet: the log counts only. A rate needs {log.min_merges} merges and counts confirmed escapes only; possible ones stay apart
         </b>
         <span>What it feeds</span>
         <b>Nothing yet: confirmed escapes feed neither the circuit breaker nor the Router</b>
@@ -313,7 +295,7 @@ export function LiveEscapeLog({
                 <div className="cx-cwbn">
                   <Ic n="info" sm />
                   <span>
-                    Fewer than {count(log.min_merges)} merges in the last {log.window_days} days ({count(log.merges)}). The log counts what is there; a rate would mostly say luck, and none is shown in v1 anyway <Planned why={WHY.report} />.
+                    Fewer than {count(log.min_merges)} merges in the last {log.window_days} days ({count(log.merges)}). The log counts what is there; a rate is not shown.
                   </span>
                 </div>
               ) : null}

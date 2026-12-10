@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { openPanelTab, startProject, type PullFixture, type Service } from "./service";
 
@@ -14,17 +14,16 @@ import { openPanelTab, startProject, type PullFixture, type Service } from "./se
  * the second repository's branch and one merged pull request for the primary.
  *
  * Reached here: the header Git menu's repository picker and its Push plan for the primary (no `repo_id`) and
- * for the second repository (`repo_id` on the request, and the branch in that repository's own remote); and the
+ * for the second repository (`repo_id` on the request, and the branch in that repository's own remote); the
  * second repository's per-repository Git menu in Changes, which names its pull request's state word, offers
  * Review and Merge, and merges #7 with that repository's `repo_id` (the stand-in gh log has one `pr merge`, for
- * number 7 only).
+ * number 7 only); Review on that open pull request (`repo_id` on the review route, one approval at the forge); once it is
+ * merged, Create pull request in that menu (`repo_id` in the git action, one `pr create` for the thread's branch); and
+ * the Pull requests screen (`#/pulls`), picking the multi-repository project, filtering to the second repository in the
+ * `Repository` menu, and opening its pull request detail with repository naming (`pull-detail-repo`).
  *
- * Not reached: the header PR chip, its list and its Watch switch read the primary repository only — `PullChip`
- * and its list call `pullsApi.linked` / `refreshLinked` without a `repo_id` (docs/multi-repo.md, "Not done"), so
- * a Watch for another repository is not reachable from the UI today. That is a missing UI route, not a stand-in
- * forge limitation: the real service already takes `repo_id` on the watch routes, and the other repository's
- * pull request is reached from its own Git menu, which this spec drives. A pull request screen per repository
- * is likewise not built, so the second repository's pull request is shown only in that menu.
+ * Not reached here: the header PR chip, its list and its Watch switch (covered in `multi-repo-pr-chip.spec.ts` and
+ * unit tests).
  */
 
 test.setTimeout(120_000);
@@ -253,6 +252,33 @@ test("the header Git menu pushes the picked repository to its own remote, and th
   expect(pushedAt(secondRemote, threadBranch)).not.toBe(primaryHead);
 });
 
+test("Review in the second repository's Git menu reviews that repository's pull request with its repo_id", async ({ page }) => {
+  await page.setViewportSize(WINDOW);
+  await page.goto(`${service.page}#/threads/${threadId}`);
+  const panel = await openPanelTab(page, "Diff");
+  const group = panel.getByRole("group", { name: `${secondName} changes`, exact: true });
+  await expect(group).toBeVisible({ timeout: 30_000 });
+  await group.getByRole("button", { name: `Git actions for ${secondName}`, exact: true }).click();
+  await page.getByRole("menu", { name: `Git menu for ${secondName}`, exact: true }).getByRole("menuitem", { name: /^Review/ }).click();
+  const dialog = page.getByRole("dialog", { name: `Review pull request #${SECOND_PULL} in ${secondName}`, exact: true });
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText(`Reviews pull request #${SECOND_PULL} in ${secondName} only.`);
+  await dialog.getByRole("textbox", { name: "Note" }).fill("Looks right.");
+  const sent = page.waitForRequest((request) => request.method() === "POST" && new URL(request.url()).pathname === `/api/threads/${threadId}/pulls/${SECOND_PULL}/review`);
+  const answered = page.waitForResponse((response) => response.request().method() === "POST" && new URL(response.url()).pathname === `/api/threads/${threadId}/pulls/${SECOND_PULL}/review`);
+  await dialog.getByRole("button", { name: "Submit review", exact: true }).click();
+  const request = await sent;
+  expect(new URL(request.url()).searchParams.get("repo_id")).toBe(secondRepoId);
+  expect(request.postDataJSON()).toMatchObject({ event: "approve", body: "Looks right." });
+  expect((await answered).status()).toBeLessThan(300);
+  await expect(dialog).toHaveCount(0);
+  // The stand-in forge saw one review, an approval with that note, on the second repository's pull request only.
+  const reviews = service.ghCalls().filter((call) => call[0] === "pr" && call[1] === "review");
+  expect(reviews.map((call) => call[2])).toEqual([String(SECOND_PULL)]);
+  expect(service.ghPull(SECOND_PULL)).toMatchObject({ reviewed: "--approve", reviewBody: "Looks right." });
+  expect(service.ghPull(PRIMARY_PULL).reviewed).toBeUndefined();
+});
+
 test("the second repository's Git menu names its open pull request and merges it with that repository's repo_id", async ({ page }) => {
   await page.setViewportSize(WINDOW);
   await page.goto(`${service.page}#/threads/${threadId}`);
@@ -316,4 +342,240 @@ test("the second repository's Git menu names its open pull request and merges it
   const repos = await service.api<ThreadRepoView[]>("GET", `/api/threads/${threadId}/repos`);
   expect(repos.find((repo) => repo.repo_id === secondRepoId)?.pull_request).toMatchObject({ number: SECOND_PULL, state: "merged" });
   expect(repos.find((repo) => repo.repo_id === projectId)?.pull_request).toMatchObject({ number: PRIMARY_PULL, state: "merged" });
+});
+
+test("Create pull request in the second repository's Git menu opens one there with its repo_id once its last pull request is merged", async ({ page }) => {
+  await page.setViewportSize(WINDOW);
+  await page.goto(`${service.page}#/threads/${threadId}`);
+  const panel = await openPanelTab(page, "Diff");
+  const group = panel.getByRole("group", { name: `${secondName} changes`, exact: true });
+  await expect(group).toBeVisible({ timeout: 30_000 });
+  await group.getByRole("button", { name: `Git actions for ${secondName}`, exact: true }).click();
+  const menu = page.getByRole("menu", { name: `Git menu for ${secondName}`, exact: true });
+  // The merged pull request is still named, but only a Create is offered now, not Review or Merge.
+  await expect(menu.getByRole("menuitem", { name: new RegExp(`Pull request #${SECOND_PULL}`) })).toContainText("Merged");
+  await expect(menu.getByRole("menuitem", { name: /^(Review|Merge)/ })).toHaveCount(0);
+  const before = service.ghCalls().filter((call) => call[0] === "pr" && call[1] === "create").length;
+  await menu.getByRole("menuitem", { name: /^Create pull request/ }).click();
+  const dialog = page.getByRole("dialog", { name: `Create a pull request for ${secondName}`, exact: true });
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("textbox", { name: "Title" }).fill("Second repository follow-up");
+  const sent = page.waitForRequest((request) => request.method() === "POST" && new URL(request.url()).pathname === `/api/threads/${threadId}/git/action`);
+  const answered = page.waitForResponse((response) => response.request().method() === "POST" && new URL(response.url()).pathname === `/api/threads/${threadId}/git/action`);
+  const refreshed = page.waitForResponse((response) => response.request().method() === "GET" && new URL(response.url()).pathname === `/api/threads/${threadId}/repos`);
+  await dialog.getByRole("button", { name: "Create pull request", exact: true }).click();
+  const body = (await sent).postDataJSON() as Record<string, unknown>;
+  expect(body.repo_id).toBe(secondRepoId);
+  expect(JSON.stringify(body)).toContain("Second repository follow-up");
+  const response = await answered;
+  expect(response.status()).toBe(200);
+  const result = (await response.json()) as { phases: { name: string; ok: boolean }[] };
+  expect(result.phases.some((phase) => phase.name === "pull_request" && phase.ok)).toBe(true);
+  expect(result.phases.every((phase) => phase.ok)).toBe(true);
+  await expect(dialog).toHaveCount(0);
+  expect((await refreshed).status()).toBe(200);
+  await expect.poll(() => service.ghCalls().filter((call) => call[0] === "pr" && call[1] === "create").length).toBe(before + 1);
+  const created = service.ghCalls().filter((call) => call[0] === "pr" && call[1] === "create").at(-1) ?? [];
+  expect(created).toContain("Second repository follow-up");
+  expect(created[created.indexOf("--head") + 1]).toBe(threadBranch);
+
+  const repos = await service.api<ThreadRepoView[]>("GET", `/api/threads/${threadId}/repos`);
+  const createdPull = repos.find((repo) => repo.repo_id === secondRepoId)?.pull_request;
+  expect(createdPull).toMatchObject({ title: "Second repository follow-up", state: "open", head: threadBranch });
+  if (!createdPull) throw new Error("Expected a created pull request on the second repository.");
+  expect(createdPull.number).not.toBe(SECOND_PULL);
+  expect(repos.find((repo) => repo.repo_id === projectId)?.pull_request).toMatchObject({ number: PRIMARY_PULL, state: "merged" });
+
+  await group.getByRole("button", { name: `Git actions for ${secondName}`, exact: true }).click();
+  const updatedMenu = page.getByRole("menu", { name: `Git menu for ${secondName}`, exact: true });
+  await expect(updatedMenu.getByRole("menuitem", { name: new RegExp(`Pull request #${createdPull.number}`) })).toContainText("Open");
+  await expect(updatedMenu.getByRole("menuitem", { name: /^Create pull request/ })).toHaveCount(0);
+});
+
+const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+test("the Pull requests screen filters a multi-repository project by Repository and opens the second repository's pull request with repository naming", async ({ page }) => {
+  await page.setViewportSize(WINDOW);
+  const repos = await service.api<ThreadRepoView[]>("GET", `/api/threads/${threadId}/repos`);
+  const openPull = repos.find((repo) => repo.repo_id === secondRepoId)?.pull_request;
+  if (!openPull || openPull.state !== "open") {
+    throw new Error("Expected an open pull request on the second repository from the previous test.");
+  }
+
+  await page.goto(`${service.page}#/pulls`);
+  await expect(page.getByRole("heading", { name: "Pull requests", exact: true })).toBeVisible({ timeout: 30_000 });
+
+  await page.getByRole("button", { name: "All projects", exact: true }).click();
+  const projectMenu = page.getByRole("menu", { name: "Project", exact: true });
+  await expect(projectMenu).toBeVisible();
+  const projectItem = projectMenu.getByRole("menuitemradio", { name: new RegExp(`^${escapeRegExp(primaryName)}`) });
+  await expect(projectItem).toBeVisible({ timeout: 30_000 });
+  await projectItem.click();
+
+  const repoBtn = page.getByRole("button", { name: "All repositories", exact: true });
+  await expect(repoBtn).toBeVisible({ timeout: 30_000 });
+  await repoBtn.click();
+  const repoMenu = page.getByRole("menu", { name: "Repository", exact: true });
+  await expect(repoMenu).toBeVisible();
+  await repoMenu.getByRole("menuitemradio", { name: new RegExp(`^${escapeRegExp(secondName)}`) }).click();
+  await expect(page.getByRole("button", { name: secondName, exact: true })).toBeVisible();
+
+  const row = page.locator("ul.pull-rows > li").filter({ hasText: openPull.title });
+  await expect(row).toHaveCount(1, { timeout: 30_000 });
+  const meta = row.locator(".pull-row-meta");
+  await expect(meta).toHaveText(new RegExp(`^#${openPull.number} · ${escapeRegExp(threadBranch)} · [^·]+$`));
+  await expect(meta).not.toContainText(secondName);
+
+  await row.locator(".pull-open").click();
+  await expect(page.locator(".pull-sub")).toContainText(`#${openPull.number} · ${secondName}`, { timeout: 30_000 });
+  const statusRepo = page.locator(".pull-status .pull-kv").filter({ hasText: "Repository" });
+  await expect(statusRepo).toContainText(secondName);
+  await expect(page.locator(".pull-merge-hint")).toContainText(
+    `Merge and Review act on ${secondName} only; the other repositories\u2019 pull requests in this thread are not touched.`,
+  );
+});
+
+function installStandInGlab(binDir: string): void {
+  const script = `#!/usr/bin/env node
+const args = process.argv.slice(2);
+const second = process.cwd().includes("lab-second");
+const title = second ? "Lab second PR" : "Lab primary PR";
+const mr = {
+  iid: 7,
+  title,
+  web_url: "https://gitlab.com/o/lab/-/merge_requests/7",
+  state: "opened",
+  source_branch: second ? "feat-lab-second" : "feat-lab-primary",
+  target_branch: "main",
+  author: { username: "ada" },
+  description: "GitLab merge request",
+  sha: "abc123",
+  diff_refs: { base_sha: "def456" },
+  changes_count: "2",
+  detailed_merge_status: "mergeable",
+};
+if (args[0] === "--version") {
+  console.log("glab version 1.40.0");
+} else if (args[0] === "auth" && args[1] === "status") {
+  console.error("Logged in to gitlab.com as ada");
+} else if (args[0] === "mr" && args[1] === "list") {
+  console.log(JSON.stringify([mr]));
+} else if (args[0] === "mr" && args[1] === "view") {
+  console.log(JSON.stringify(mr));
+} else if (args[0] === "label" && args[1] === "list") {
+  console.log("[]");
+} else if (args[0] === "api") {
+  const joined = args.join(" ");
+  if (joined === "api user") {
+    console.log(JSON.stringify({ username: "ada" }));
+  } else if (joined.includes("/diffs")) {
+    console.log(JSON.stringify([
+      { new_path: "src/shared.ts", old_path: "src/shared.ts", diff: "@@ -1 +1 @@\\n-old\\n+new" },
+      { new_path: "src/other.ts", old_path: "src/other.ts", diff: "@@ -1 +1 @@\\n-a\\n+b" },
+    ]));
+  } else {
+    console.log("[]");
+  }
+} else {
+  console.log("[]");
+}
+`;
+  const target = join(binDir, process.platform === "win32" ? "glab.mjs" : "glab");
+  writeFileSync(target, script, { mode: 0o755 });
+  if (process.platform !== "win32") chmodSync(target, 0o755);
+}
+
+function makeRemoteRepo(parent: string, name: string, remote: string): string {
+  const path = join(parent, name);
+  mkdirSync(path);
+  writeFileSync(join(path, "README.md"), `# ${name}\n`);
+  git(path, "init", "-q", "-b", "main");
+  git(path, "add", ".");
+  git(path, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "First");
+  git(path, "remote", "add", "origin", remote);
+  return path;
+}
+
+test("non-GitHub pull requests keep viewed marks per repository across reloads", async ({ page }) => {
+  await page.setViewportSize(WINDOW);
+  installStandInGlab(service.binDir);
+
+  const run = dirname(service.dataDir);
+  const labPrimaryPath = makeRemoteRepo(run, "lab-primary", "https://gitlab.com/o/lab-primary.git");
+  const labSecondPath = makeRemoteRepo(run, "lab-second", "https://gitlab.com/o/lab-second.git");
+  const labProject = await service.api<{ id: string }>("POST", "/api/projects/add", { path: labPrimaryPath });
+  await service.api("POST", `/api/projects/${labProject.id}/trust`);
+  const labSecond = await service.api<RepoRow>("POST", `/api/projects/${labProject.id}/repos/add-folder`, { path: labSecondPath });
+  await service.api("POST", `/api/projects/${labProject.id}/repos/${encodeURIComponent(labSecond.id)}/trust`);
+
+  // Second repository's #7: mark src/shared.ts viewed and confirm ?repo_id= is sent and persisted across reload.
+  await page.goto(`${service.page}#/pulls/${encodeURIComponent(labProject.id)}/7?repo=${encodeURIComponent(labSecond.id)}`);
+  const secondArticle = page.getByRole("article", { name: "Lab second PR" });
+  await expect(secondArticle).toBeVisible({ timeout: 30_000 });
+  await secondArticle.getByRole("tab", { name: /^Files changed/ }).click();
+  await expect(secondArticle.getByRole("status")).toHaveText("Viewed 0 of 2");
+
+  const markSecondReq = page.waitForRequest(
+    (request) => request.method() === "POST" && new URL(request.url()).pathname === `/api/projects/${labProject.id}/pulls/7/viewed`,
+  );
+  const markSecondRes = page.waitForResponse(
+    (response) => response.request().method() === "POST" && new URL(response.url()).pathname === `/api/projects/${labProject.id}/pulls/7/viewed`,
+  );
+  await secondArticle.getByRole("checkbox", { name: "Viewed src/shared.ts" }).click();
+  const secondReq = await markSecondReq;
+  expect(new URL(secondReq.url()).searchParams.get("repo_id")).toBe(labSecond.id);
+  expect(secondReq.postDataJSON()).toEqual({ paths: ["src/shared.ts"], viewed: true });
+  expect((await markSecondRes).status()).toBe(204);
+  await expect(secondArticle.getByRole("status")).toHaveText("Viewed 1 of 2");
+
+  await page.reload();
+  const reloadedSecond = page.getByRole("article", { name: "Lab second PR" });
+  await expect(reloadedSecond).toBeVisible({ timeout: 30_000 });
+  await reloadedSecond.getByRole("tab", { name: /^Files changed/ }).click();
+  await expect(reloadedSecond.getByRole("status")).toHaveText("Viewed 1 of 2");
+  await expect(reloadedSecond.getByRole("checkbox", { name: "Viewed src/shared.ts" })).toBeChecked();
+
+  // Primary repository's #7 has no viewed marks yet; marking src/other.ts omits repo_id and leaves the second repo alone.
+  await page.goto(`${service.page}#/pulls/${encodeURIComponent(labProject.id)}/7`);
+  const primaryArticle = page.getByRole("article", { name: "Lab primary PR" });
+  await expect(primaryArticle).toBeVisible({ timeout: 30_000 });
+  await primaryArticle.getByRole("tab", { name: /^Files changed/ }).click();
+  await expect(primaryArticle.getByRole("status")).toHaveText("Viewed 0 of 2");
+  await expect(primaryArticle.getByRole("checkbox", { name: "Viewed src/shared.ts" })).not.toBeChecked();
+
+  const markPrimaryReq = page.waitForRequest(
+    (request) => request.method() === "POST" && new URL(request.url()).pathname === `/api/projects/${labProject.id}/pulls/7/viewed`,
+  );
+  const markPrimaryRes = page.waitForResponse(
+    (response) => response.request().method() === "POST" && new URL(response.url()).pathname === `/api/projects/${labProject.id}/pulls/7/viewed`,
+  );
+  await primaryArticle.getByRole("checkbox", { name: "Viewed src/other.ts" }).click();
+  const primaryReq = await markPrimaryReq;
+  expect(new URL(primaryReq.url()).searchParams.get("repo_id")).toBeNull();
+  expect(primaryReq.postDataJSON()).toEqual({ paths: ["src/other.ts"], viewed: true });
+  expect((await markPrimaryRes).status()).toBe(204);
+  await expect(primaryArticle.getByRole("status")).toHaveText("Viewed 1 of 2");
+
+  // Reopening the second repository's #7 shows only its own mark and unmarking leaves the primary's mark intact.
+  await page.goto(`${service.page}#/pulls/${encodeURIComponent(labProject.id)}/7?repo=${encodeURIComponent(labSecond.id)}`);
+  const secondAgain = page.getByRole("article", { name: "Lab second PR" });
+  await expect(secondAgain).toBeVisible({ timeout: 30_000 });
+  await secondAgain.getByRole("tab", { name: /^Files changed/ }).click();
+  await expect(secondAgain.getByRole("status")).toHaveText("Viewed 1 of 2");
+  await expect(secondAgain.getByRole("checkbox", { name: "Viewed src/shared.ts" })).toBeChecked();
+  await expect(secondAgain.getByRole("checkbox", { name: "Viewed src/other.ts" })).not.toBeChecked();
+
+  const unmarkSecondRes = page.waitForResponse(
+    (response) => response.request().method() === "POST" && new URL(response.url()).pathname === `/api/projects/${labProject.id}/pulls/7/viewed`,
+  );
+  await secondAgain.getByRole("checkbox", { name: "Viewed src/shared.ts" }).click();
+  expect((await unmarkSecondRes).status()).toBe(204);
+  await expect(secondAgain.getByRole("status")).toHaveText("Viewed 0 of 2");
+
+  await page.goto(`${service.page}#/pulls/${encodeURIComponent(labProject.id)}/7`);
+  const primaryAgain = page.getByRole("article", { name: "Lab primary PR" });
+  await expect(primaryAgain).toBeVisible({ timeout: 30_000 });
+  await primaryAgain.getByRole("tab", { name: /^Files changed/ }).click();
+  await expect(primaryAgain.getByRole("status")).toHaveText("Viewed 1 of 2");
+  await expect(primaryAgain.getByRole("checkbox", { name: "Viewed src/other.ts" })).toBeChecked();
 });

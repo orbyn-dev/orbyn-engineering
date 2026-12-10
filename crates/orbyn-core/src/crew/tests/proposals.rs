@@ -48,6 +48,9 @@ fn seed_at(
             evidence: Vec::new(),
             edited_by_person: source == "person",
             names_path: false,
+            seen_count: None,
+            window_days: None,
+            correction_subtype: None,
         })
         .unwrap()
         .unwrap();

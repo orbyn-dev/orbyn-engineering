@@ -1,6 +1,5 @@
 import { MoreHorizontal, Plus, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { Pill } from "../../ui/controls";
 import { Menu, type MenuItem } from "../../ui/Menu";
 import { Presence } from "../../ui/Presence";
 import type { Device } from "./contract";
@@ -69,7 +68,6 @@ export function DeviceTabs({ devices, open, active, names, busy, initialMenu = f
   const menuItems: MenuItem[] = chosen ? [
     { label: "Float over chat", onSelect: () => onFloat(chosen.id) },
     { label: "Rename", onSelect: () => { cancelled.current = false; setEditing({ id: chosen.id, value: labelOf(chosen) }); } },
-    { label: "Device tools", disabled: true, title: "The device tools drawer is Planned.", content: <span className="dev-menu-note">Device tools <Pill>Planned</Pill></span> },
     { label: "Setup and tools…", separatorBefore: true, onSelect: onSetup },
     { label: "Agent access…", onSelect: onAgentAccess },
     ...(chosen.state === "booted" ? [{ label: "Shut down", destructive: true, onSelect: () => onShutdown(chosen) }] : []),

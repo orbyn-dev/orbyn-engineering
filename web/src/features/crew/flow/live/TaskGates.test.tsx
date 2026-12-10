@@ -12,16 +12,16 @@ const read = () => Promise.resolve(answer(taskGates()));
 afterEach(() => vi.unstubAllGlobals());
 
 describe("the gates view", () => {
-  it("asks for the task's own read and says it is reading", async () => {
+  it("asks for the task's own gates read and says it is reading", async () => {
     const fetch = vi.fn((_input: RequestInfo | URL, _init?: RequestInit) => new Promise<Response>(() => undefined));
     vi.stubGlobal("fetch", fetch);
     render(<TaskGates id="task-redirect" onBack={() => undefined} />);
     expect(screen.getByRole("status")).toHaveTextContent("Reading the task’s gates");
     await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
-    expect(fetch.mock.calls[0]![0]).toBe("/api/crew/flow/tasks/task-redirect");
+    expect(fetch.mock.calls[0]![0]).toBe("/api/crew/flow/tasks/task-redirect/gates");
   });
 
-  it("draws one card per served gate: its stage and decision, who decided, the lane, the reason and the time", async () => {
+  it("draws one card per served gate provenance row: rule, decider, 7-char monospace commit, lane, reason and time", async () => {
     vi.stubGlobal("fetch", vi.fn(read));
     render(<TaskGates id="task-redirect" name="Use next in the auth redirect" onBack={() => undefined} />);
     const view = await screen.findByRole("region", { name: "Gates" });
@@ -31,17 +31,27 @@ describe("the gates view", () => {
     expect(cards).toHaveLength(4);
     // The design's own card and decided-gate classes carry each card.
     expect(view.querySelectorAll(".cx-fgt.cx-done")).toHaveLength(4);
-    // A card is titled by its served stage and decision, in the design's words.
+    // A card is titled by its served stage and outcome, in the design's words.
     expect(cards[0]).toHaveTextContent("Checks → passed");
     expect(cards[1]).toHaveTextContent("Checks → passed");
     expect(cards[2]).toHaveTextContent("Finding check → confirmed");
     expect(cards[3]).toHaveTextContent("Review → passed");
-    // Who decided it, in the design's words: the code, a confirmed finding or you.
+    // Rule name from provenance read.
+    expect(cards[0]).toHaveTextContent("Rule");
+    expect(cards[0]).toHaveTextContent("Checks");
+    expect(cards[2]).toHaveTextContent("Finding check");
+    expect(cards[3]).toHaveTextContent("Review · security (repo rule, locked)");
+    // Who decided it, in the design's words: code, finding, or person.
     expect(cards[0]).toHaveTextContent("Decided by");
     expect(cards[0]).toHaveTextContent("Code");
     expect(cards[1]).toHaveTextContent("You");
     expect(cards[2]).toHaveTextContent("A confirmed finding");
     expect(cards[3]).toHaveTextContent("Code");
+    // 7-char monospace commit short SHA when recorded.
+    const commit0 = cards[0]!.querySelector("code.fv-path");
+    expect(commit0).toHaveTextContent("a41c9e2");
+    expect(commit0!.textContent).toHaveLength(7);
+    expect(cards[1]!.querySelector("code.fv-path")).toBeNull();
     // The lane only when the gate names one.
     expect(cards[3]).toHaveTextContent("Lane");
     expect(cards[3]).toHaveTextContent("security");
@@ -73,7 +83,7 @@ describe("the gates view", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
-  it("refreshes an open gate view through a transient failure until the task is final", async () => {
+  it("refreshes an open gate view through a transient failure until finished is true", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
     try {
@@ -104,9 +114,10 @@ describe("the gates view", () => {
       await act(async () => { vi.advanceTimersByTime(FLOW_REFRESH_MS); });
       await waitFor(() => expect(fetch).toHaveBeenCalledTimes(4));
       expect(await screen.findByText("3 of 3 checks ran on the commit and passed")).toBeVisible();
-      unmount();
+      // Once finished == true, polling stops even while mounted.
       await act(async () => { vi.advanceTimersByTime(FLOW_REFRESH_MS); });
       expect(fetch).toHaveBeenCalledTimes(4);
+      unmount();
     } finally {
       visibility.mockRestore();
       vi.useRealTimers();
@@ -128,12 +139,13 @@ describe("the gates view", () => {
     expect(await screen.findByRole("note")).toHaveTextContent("A list of this task was cut at its cap; the newest are shown.");
   });
 
-  it("says a service without the read has none, without an error, and keeps the Planned marks", async () => {
+  it("says a service without the read has none, without an error or Planned wording", async () => {
     vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(answer({ code: "not_found", message: "not found" }, 404))));
     render(<TaskGates id="task-redirect" onBack={() => undefined} />);
     expect(await screen.findByText("This service has no gates read")).toBeVisible();
     expect(screen.queryByRole("alert")).toBeNull();
-    expect(screen.getByText(/stay Planned/)).toBeVisible();
+    expect(screen.getByText("Gate decisions are not available for this task.")).toBeVisible();
+    expect(screen.queryByText(/Planned/)).toBeNull();
   });
 
   it("reports any other failure beside the task and Retry reads it again", async () => {
@@ -150,9 +162,9 @@ describe("the gates view", () => {
     expect(fetch).toHaveBeenCalledTimes(2);
   });
 
-  it("puts a hostile stage, decision, decider, lane, reason or time on the page as text", async () => {
+  it("puts a hostile stage, rule, outcome, decider, lane, reason or time on the page as text", async () => {
     const hostile = taskGates({
-      gates: [{ stage: HOSTILE, decision: HOSTILE, decided_by: HOSTILE, lane: HOSTILE, reason: HOSTILE, at: HOSTILE }],
+      gates: [{ stage: HOSTILE, rule: HOSTILE, decider: HOSTILE, outcome: HOSTILE, commit: "1234567890", lane: HOSTILE, reason: HOSTILE, at: HOSTILE }],
     });
     vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(answer(hostile))));
     const { container } = render(<TaskGates id="task-redirect" onBack={() => undefined} />);

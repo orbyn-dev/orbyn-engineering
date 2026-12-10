@@ -8,7 +8,7 @@ import type { ThreadItem } from "../../product/timeline/types";
 import { insertToken, pullToken, threadToken, triggerAt } from "../../product/composer/skillMention";
 import { outputSpans } from "../../lib/ansi";
 import type { ToolItem } from "../../product/timeline/types";
-import { arrangeTimeline, groupWork } from "../../product/timeline/timeline";
+import { arrangeTimeline, firstUnread, groupWork } from "../../product/timeline/timeline";
 import { summarizeWork } from "../../product/timeline/toolTrace";
 import { withLocalPrompts } from "./Transcript";
 
@@ -132,6 +132,23 @@ describe("arrangeTimeline", () => {
     const kinds = arrangeTimeline(items, { r: span }, "r").map((entry) => entry.kind);
     expect(kinds).toEqual(["message", "working", "message", "work", "message"]);
   });
+  it("reuses the arranged timeline when items, runs and activeRunId are unchanged, and recomputes when they change", () => {
+    const runs = { r: { startedAt: at(0), endedAt: at(4), outcome: "success" as const } };
+    const first = arrangeTimeline(items, runs, null);
+    expect(arrangeTimeline(items, runs, null)).toBe(first);
+    expect(arrangeTimeline(items, { ...runs }, null)).not.toBe(first);
+    expect(arrangeTimeline(items, runs, "r")).not.toBe(first);
+  });
+  it("marks the first unread assistant reply after readUpTo, skipping the conversation's opening reply", () => {
+    const replies: ThreadItem[] = [
+      { ...base, ts: at(10), kind: "message", key: "a0", role: "assistant", text: "first", done: true },
+      { ...base, ts: at(20), kind: "message", key: "a1", role: "assistant", text: "second", done: true },
+      { ...base, ts: at(30), kind: "message", key: "a2", role: "assistant", text: "third", done: true },
+    ];
+    expect(firstUnread(replies, at(5), at(25))).toBeNull();
+    expect(firstUnread(replies, at(15), at(25))).toBe("a1");
+    expect(firstUnread(replies, at(25), at(29))).toBeNull();
+  });
 });
 
 describe("summarizeWork", () => {
@@ -208,6 +225,29 @@ describe("withLocalPrompts", () => {
     const echoed = { ...assistant, key: "u", role: "user", text: "q" };
     expect(withLocalPrompts([echoed], [{ runId: "r", text: "q" }])).toHaveLength(1);
   });
+
+  it("suppresses bare /compact prompts while keeping /compact with arguments or attachments", () => {
+    const bareUser = { ...assistant, key: "u-bare", role: "user", text: "/compact", runId: "r1" };
+    const argsUser = { ...assistant, key: "u-args", role: "user", text: "/compact keep auth", runId: "r2" };
+    const attachedUser = {
+      ...assistant,
+      key: "u-att",
+      role: "user",
+      text: "/compact",
+      runId: "r3",
+      attachments: [{ id: "a1", name: "a.txt", mime: "text/plain", size: 1 }],
+    };
+    const merged = withLocalPrompts(
+      [bareUser, argsUser, attachedUser, assistant],
+      [{ runId: "r4", text: "/compact" }, { runId: "r5", text: "/compact focus" }],
+    );
+    expect(merged.map((item) => item.kind === "message" && `${item.role}:${item.text}`)).toEqual([
+      "user:/compact keep auth",
+      "user:/compact",
+      "assistant:hi",
+      "user:/compact focus",
+    ]);
+  });
 });
 
 describe("percentLabel", () => {
@@ -233,4 +273,15 @@ describe("references", () => {
     });
   });
   it("links a thread", () => expect(threadToken("t1", "A title")).toBe("[A title](orbyn://thread/t1)"));
+
+  it("returns null on repeated firstUnread checks once all replies precede readUpTo", () => {
+    const items: ThreadItem[] = [
+      { kind: "message", key: "u0", seq: 1, ts: "2026-01-01T00:00:00Z", runId: "r0", role: "user", text: "hi", done: true },
+      { kind: "message", key: "a0", seq: 2, ts: "2026-01-01T00:00:01Z", runId: "r0", role: "assistant", text: "ok", done: true },
+      { kind: "message", key: "a1", seq: 3, ts: "2026-01-01T00:00:02Z", runId: "r1", role: "assistant", text: "more", done: true },
+    ];
+    expect(firstUnread(items, "2026-01-01T00:00:02Z", "2026-01-01T00:00:05Z")).toBeNull();
+    expect(firstUnread(items, "2026-01-01T00:00:03Z", "2026-01-01T00:00:06Z")).toBeNull();
+    expect(firstUnread(items, "2026-01-01T00:00:01Z", "2026-01-01T00:00:05Z")).toBe("a1");
+  });
 });

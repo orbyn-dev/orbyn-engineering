@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use ts_rs::TS;
 
-use crate::{ProjectScopeCatalog, ProjectScopesQuery, ProjectScript};
+use crate::{ProjectScopeCatalog, ProjectScopesQuery, ProjectScript, UpdateTrack};
 
 wire_enum! {
 pub enum AutoSettleChoice {
@@ -49,6 +49,10 @@ pub struct ServerSettings {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(optional, as = "Option<Vec<ModelAlias>>")]
     pub model_aliases: Vec<ModelAlias>,
+    /// Preferred update track (`stable`, `beta`, `nightly`). Absent means `stable`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub update_track: Option<UpdateTrack>,
 }
 }
 
@@ -302,4 +306,19 @@ impl std::fmt::Debug for EngineCredentialKeyInput {
         f.debug_struct("EngineCredentialKeyInput")
             .finish_non_exhaustive()
     }
+}
+
+wire! {
+/// `POST /api/settings/reset-app`: requires `confirm == "RESET"` to erase local app data.
+pub struct ResetAppRequest {
+    pub confirm: String,
+}
+}
+
+wire! {
+/// `POST /api/settings/reset-app` outcome.
+pub struct ResetAppResult {
+    pub reset: bool,
+    pub preserved_repos: bool,
+}
 }

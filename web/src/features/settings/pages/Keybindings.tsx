@@ -30,11 +30,18 @@ const load = (signal?: AbortSignal) => readKeybindings(signal);
  * collapse to nothing on a narrow window and its label drew over the When column. When
  * wraps inside its own track, and past the room these minimums need, `.kb-scroll` scrolls.
  */
-const COLUMNS = "minmax(150px, 1fr) minmax(120px, 230px) 150px 72px";
+const COLUMNS = "minmax(150px, 1fr) minmax(120px, 230px) 150px minmax(84px, auto)";
 
 /** The service reports a clash under the normalised key (trimmed, lower case); a rule in the file may spell it otherwise. */
 const normalisedKey = (key: string) => key.split("+").map((part) => part.trim().toLowerCase()).join("+");
 const sameKey = (a: string, b: string) => normalisedKey(a) === normalisedKey(b);
+
+/**
+ * A rule the person changed. The service marks a rule written to the file as custom even when it equals the built-in key (what Undo
+ * and Reset on a Not set row save back), so a rule on its own default key is not shown as custom.
+ */
+const isCustom = (rule: KeybindingViewRule) =>
+  rule.custom === true && !(rule.default_keys ?? []).some((key) => sameKey(key, rule.key));
 
 /** The same row: one command in one context. */
 const sameRow = (a: { command: string; when: string | null }, b: { command: string; when: string | null }) =>
@@ -59,7 +66,7 @@ export function KeybindingsSection() {
   // The service stops listing a removed built-in key, so the page keeps the rows it unbound itself, where they were, until the page is left.
   const [unbound, setUnbound] = useState<{ rule: KeybindingViewRule; at: number }[]>([]);
   const menuIsUnbound = menu ? unbound.some((one) => sameRow(one.rule, menu.rule)) : false;
-  const menuReset = menuIsUnbound ? menu?.rule.key : menu?.rule.custom === true ? menu.rule.default_keys?.[0] || undefined : undefined;
+  const menuReset = menuIsUnbound ? menu?.rule.key : menu && isCustom(menu.rule) ? menu.rule.default_keys?.[0] || undefined : undefined;
 
   const resetToDefault = (rule: KeybindingViewRule) => {
     const previous = rule.key;
@@ -188,10 +195,10 @@ export function KeybindingsSection() {
                           : off ? <span className="kb-shortcut"><span className="t3">Not set</span><small className="t3">Default: {formatShortcut(rule.key)}</small></span>
                           : <span className="kb-shortcut">
                               <span className="keycaps" aria-label={formatShortcut(rule.key)}>{keyCaps(rule.key).map((cap, at) => <span key={at} className={clash ? "kc warn" : "kc"} aria-hidden>{cap}</span>)}</span>
-                              {rule.custom === true ? <span className="set-pill">Custom</span> : null}
+                              {isCustom(rule) ? <span className="set-pill">Custom</span> : null}
                             </span>}
                       </span>
-                      <span role="cell">
+                      <span role="cell" className="kb-actions">
                         <IconButton label={`Change shortcut for ${commandLabel(rule.command)}`} onClick={() => setEditing(id)}><Pencil size={13} aria-hidden /></IconButton>
                         <IconButton
                           label={`More for ${commandLabel(rule.command)}`}
@@ -218,7 +225,7 @@ export function KeybindingsSection() {
               items={[{
                 label: "Copy id",
                 onSelect: () => void navigator.clipboard?.writeText(menu.rule.command).then(() => pushToast(`Copied ${menu.rule.command}`)),
-              }, ...(menu.rule.custom === true || menuIsUnbound ? [] : [{
+              }, ...(isCustom(menu.rule) || menuIsUnbound ? [] : [{
                 label: "Remove shortcut",
                 onSelect: () => removeShortcut(menu.rule),
               }]), {

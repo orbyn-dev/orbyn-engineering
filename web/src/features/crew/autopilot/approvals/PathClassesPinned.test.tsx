@@ -57,7 +57,7 @@ describe("pinned default-branch recovery", () => {
     render(<PathClasses />);
     const confirm = await screen.findByRole("button", { name: "Confirm this commit" });
     expect(screen.getByText(reason, { exact: false })).toBeVisible();
-    expect(screen.getByText("Every engine is blocked until a person confirms or resets the remembered default branch.")).toBeVisible();
+    expect(screen.getByText("Every engine is blocked until you confirm or reset the remembered default branch.")).toBeVisible();
     expect(screen.getByRole("region", { name: "Default branch changed" }).textContent).not.toContain("..");
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.getByText(newCommit)).toBeVisible();
@@ -135,7 +135,7 @@ describe("pinned default-branch recovery", () => {
     setup();
     useConnection.setState({ remote: true, crewPreview: true });
     render(<PathClasses />);
-    expect(await screen.findByText("Only a person on this computer can confirm or forget the remembered default branch.")).toBeVisible();
+    expect(await screen.findByText("Only you on this computer can confirm or forget the remembered default branch.")).toBeVisible();
     expect(screen.queryByRole("button", { name: "Forget it" })).toBeNull();
   });
 
@@ -198,7 +198,7 @@ describe("pinned default-branch recovery", () => {
     vi.mocked(readPersonKey).mockResolvedValue(null);
     render(<PathClasses />);
     expect(await screen.findByText(newCommit)).toBeVisible();
-    expect(screen.getByText("Only a person on this computer can confirm or forget the remembered default branch.")).toBeVisible();
+    expect(screen.getByText("Only you on this computer can confirm or forget the remembered default branch.")).toBeVisible();
     expect(screen.queryByRole("button", { name: "Confirm this commit" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Forget it" })).toBeNull();
   });

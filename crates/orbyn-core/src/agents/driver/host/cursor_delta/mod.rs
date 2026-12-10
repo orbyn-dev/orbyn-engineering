@@ -189,10 +189,49 @@ impl CursorMapper {
                 }
             }
             // A compaction summary is not the assistant's answer. Cursor's UI never showed
-            // it as a message and neither does this timeline: only the completed mark
-            // closes the open text, as a context change rather than a sentence.
-            Some("summary" | "summary-started") => {}
-            Some("summary-completed") => self.close_turn(&mut events),
+            // it as a message and neither does this timeline: only the lifecycle marks
+            // emit compaction events and close the open text on completion.
+            Some("summary") => {}
+            Some("summary-started") => {
+                let trigger = field(update, "trigger")
+                    .filter(|t| !t.is_empty())
+                    .unwrap_or_else(|| "auto".into());
+                events.push(
+                    AgUiEvent::Custom {
+                        name: "context.compacting".into(),
+                        value: json!({ "trigger": trigger }),
+                    }
+                    .into(),
+                );
+            }
+            Some("summary-completed") => {
+                self.close_turn(&mut events);
+                let trigger = field(update, "trigger")
+                    .filter(|t| !t.is_empty())
+                    .unwrap_or_else(|| "auto".into());
+                if update.get("failed").and_then(Value::as_bool) == Some(true) {
+                    events.push(
+                        AgUiEvent::Custom {
+                            name: "context.compaction_failed".into(),
+                            value: json!({
+                                "trigger": trigger,
+                                "cancelled": false,
+                                "message": field(update, "error")
+                                    .unwrap_or_else(|| "Context compaction failed.".into()),
+                            }),
+                        }
+                        .into(),
+                    );
+                } else {
+                    events.push(
+                        AgUiEvent::Custom {
+                            name: "context.compacted".into(),
+                            value: json!({ "trigger": trigger }),
+                        }
+                        .into(),
+                    );
+                }
+            }
             Some("shell-output-delta") => self.shell_output(update, &mut events),
             // One model call's usage is the fallback total when `turn-ended` is missing;
             // its inputTokens already include cache reads and writes.

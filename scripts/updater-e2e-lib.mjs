@@ -1,5 +1,5 @@
-// Pure helpers for scripts/updater-e2e-macos.mjs. No builds, files, processes or
-// network: the test file can run on any machine.
+// Pure helpers for scripts/updater-e2e-macos.mjs and scripts/updater-e2e-windows.mjs. No
+// builds, files, processes or network: the test file can run on any machine.
 
 /** The static Tauri updater manifest shape this e2e serves over loopback http. */
 export function latestManifest({ version, notes = "", pubDate, signature, url, target = "darwin-aarch64" }) {
@@ -76,4 +76,48 @@ export function isVersionBindingRejection(message, signed, announced) {
   if (typeof message !== "string") return false;
   const escape = (text) => String(text).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   return new RegExp(`signed for version ${escape(signed)} but the update endpoint announced version ${escape(announced)}`).test(message);
+}
+
+/**
+ * The NSIS setup and the updater artifact a Windows bundle directory holds for one version.
+ *
+ * Tauri names them `<product>_<version>_<arch>-setup.exe` and its `.sig`, but the product name here
+ * is the throwaway one and the arch suffix is Tauri's, so match on what the files are rather than on
+ * a fixed name. A bundler that zips the installer instead (`...-setup.nsis.zip`, the shape earlier
+ * Tauri versions published) is honoured too, so a CLI bump does not break the harness. The
+ * signature's existence is the caller's check, so its message can name the path it expected.
+ */
+export function windowsBundle(names, version) {
+  if (!Array.isArray(names)) throw new Error("windowsBundle needs the bundle directory listing.");
+  if (typeof version !== "string" || !version.trim()) throw new Error("windowsBundle needs a version.");
+  const tagged = names.filter((name) => typeof name === "string" && name.includes(`_${version.trim()}_`));
+  const setup = tagged.filter((name) => name.endsWith("-setup.exe"));
+  const found = names.length ? names.join(", ") : "an empty directory";
+  if (setup.length !== 1) {
+    throw new Error(`expected one NSIS setup for ${version} in ${found}, found ${setup.length}.`);
+  }
+  // Tauri 2 serves the setup itself as the update: the plugin writes raw installer bytes to a temp
+  // `.exe` and runs them, and only unzips when the payload is a zip.
+  const zipped = tagged.filter((name) => name.endsWith(".zip") && name.includes("setup"));
+  if (zipped.length > 1) {
+    throw new Error(`expected at most one zipped updater archive for ${version} in ${found}, found ${zipped.length}.`);
+  }
+  const artifact = zipped[0] ?? setup[0];
+  return { setup: setup[0], artifact, signature: `${artifact}.sig` };
+}
+
+/**
+ * Whether a Windows file version names `version`.
+ *
+ * The PE version resource pads to four numbers, so a 0.1.1 build can report `0.1.1` or `0.1.1.0`:
+ * only the numbers the release states are compared, and trailing zeros are the same version.
+ */
+export function namesVersion(text, version) {
+  if (typeof text !== "string" || typeof version !== "string") return false;
+  const numbers = (value) => value.match(/\d+/g)?.map(Number) ?? [];
+  const reported = numbers(text);
+  const wanted = numbers(version);
+  if (wanted.length === 0 || reported.length < wanted.length) return false;
+  if (wanted.some((part, index) => reported[index] !== part)) return false;
+  return reported.slice(wanted.length).every((part) => part === 0);
 }

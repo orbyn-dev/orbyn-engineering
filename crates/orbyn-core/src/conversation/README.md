@@ -11,9 +11,11 @@ Threads and the runs inside them, from a message being composed to a run settlin
 | `questions` | Questions an engine puts to the person |
 | `checkpoints` | Diffs over checkpoints, rewinding and forking a thread |
 | `file_changes` | What a run changed, kept as bytes |
+| `photo_conversion` | Photo attachment conversion and format handling (JPEG, PNG, WebP) |
 | `automations` | Scheduled tasks, webhooks and delegated threads |
 | `renders` | Pages an agent publishes for a thread |
 | `search` | Finding a message across threads |
 | `scratch` | Threads with no project |
+| `transcripts` | Conversation transcript reads and formatting |
 
 The crate's [group table](../../README.md#groups) lists every group.

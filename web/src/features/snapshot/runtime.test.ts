@@ -339,3 +339,14 @@ describe("the no-thread composer", () => {
     );
   });
 });
+
+describe("the mock's accessibleText option", () => {
+  it("adds the text to the complete default source instead of replacing it", async () => {
+    const plain = createSnapshotMock({ manual: true });
+    const withText = createSnapshotMock({ manual: true, accessibleText: "Email" });
+    const normal = (await plain.invoke("snapshot_take", { id: "a" })) as { source: Record<string, unknown> };
+    const taken = (await withText.invoke("snapshot_take", { id: "a" })) as { source: Record<string, unknown> };
+    expect(taken.source).toEqual({ ...normal.source, accessible_text: "Email" });
+    expect(Object.keys(taken.source)).toContain("app_name");
+  });
+});

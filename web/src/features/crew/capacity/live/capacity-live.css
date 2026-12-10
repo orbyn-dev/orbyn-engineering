@@ -1,0 +1,139 @@
+/* Both the By-area coverage table and the per-area files table stack into single-column cards below 640 px
+   (inside the page container or a narrow viewport). Each numeric cell carries its column label in .cx-cov-narrow
+   so stacked rows never render bare unlabeled numbers when .cx-h hides. */
+.cx-cov-table .cx-cov-narrow {
+  display: none;
+  color: var(--color-muted);
+  font-size: 11.5px;
+  font-weight: 400;
+}
+
+.cx-cov-table > div {
+  overflow-wrap: anywhere;
+}
+
+.cx-t14pg .cx-flcr {
+  flex-wrap: wrap;
+}
+
+.cx-t14pg .cx-flcr b {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+@container (max-width: 639px) {
+  .cx-t14pg .cx-cov-table {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+
+  .cx-t14pg .cx-cov-table > div.cx-h {
+    display: none;
+  }
+
+  .cx-t14pg .cx-cov-table > div[style*="grid-column"] {
+    grid-column: auto !important;
+  }
+
+  .cx-t14pg .cx-cov-table .cx-cov-narrow {
+    display: block;
+  }
+}
+
+@media (max-width: 639px) {
+  .cx-cov-table {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+
+  .cx-cov-table > div.cx-h {
+    display: none;
+  }
+
+  .cx-cov-table > div[style*="grid-column"] {
+    grid-column: auto !important;
+  }
+
+  .cx-cov-table .cx-cov-narrow {
+    display: block;
+  }
+}
+
+.cx-cap-panel,
+.cx-cov-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 10px 12px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.cx-cap-panel .cx-t10hd .cx-t10sp,
+.cx-cov-panel .cx-t10hd .cx-t10sp {
+  margin-left: 0;
+}
+
+.cx-cap-panel a.cx-ghost,
+.cx-cov-panel a.cx-ghost {
+  text-decoration: none;
+}
+
+.cx-cap-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+
+.cx-cap-card {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.cx-cap-card b {
+  font-weight: 500;
+  color: var(--color-text);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.cx-cap-card small {
+  color: var(--color-muted);
+  font-size: 11.5px;
+  line-height: 1.4;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.cx-cap-card-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+  font-size: 11.5px;
+  color: var(--color-muted);
+}
+
+.cx-cap-panel-note {
+  color: var(--color-muted);
+  font-size: 12px;
+  line-height: 1.4;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.cx-cap-panel-acts {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.cx-cov-panel .cx-t14card {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}

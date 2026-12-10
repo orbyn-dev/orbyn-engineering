@@ -132,17 +132,66 @@ const GUARDS: AutopilotGuards = {
 };
 
 const rate = (merges: number, reverts: number) => ({ merges, reverts, revert_permille: merges ? Math.round((reverts * 1000) / merges) : 0, counts: merges >= 10 });
+const rateRow = (name: string, merges: number, reverts: number, reworked = 0) => ({
+  name,
+  rate: rate(merges, reverts),
+  reworked,
+  rework_permille: merges ? Math.round((reworked * 1000) / merges) : 0,
+});
 
 const trust = (young: boolean): AutopilotTrust =>
   young
-    ? { window_days: 60, min_sample: 10, high_revert_permille: 200, total: rate(5, 0), areas: [], engines: [{ name: "claude-code", rate: rate(3, 0) }, { name: "codex", rate: rate(2, 0) }], autonomy_by_area: false, truncated: false }
+    ? {
+        window_days: 60,
+        min_sample: 10,
+        high_revert_permille: 200,
+        total: rate(5, 0),
+        areas: [],
+        engines: [rateRow("claude-code", 3, 0, 1), rateRow("codex", 2, 0, 0)],
+        reviewer_precision: [
+          { name: "correctness · claude", lane: "correctness", engine: "claude", findings: 5, confirmed: 4, unconfirmed: 1, precision_permille: 800, counts: false },
+        ],
+        solo_baseline: {
+          recorded_merges: 3,
+          min_sample: 10,
+          ready: false,
+          solo_total: { merges: 3, reverts: 0, reworked: 0, median_cycle_secs: null, median_tokens: null, counts: false },
+          rows: [],
+        },
+        autonomy_by_area: false,
+        truncated: false,
+      }
     : {
         window_days: 60,
         min_sample: 10,
         high_revert_permille: 200,
         total: rate(53, 6),
-        engines: [{ name: "claude-code", rate: rate(31, 2) }, { name: "codex", rate: rate(18, 1) }, { name: "opencode", rate: rate(4, 0) }],
-        areas: [{ name: "docs/", rate: rate(31, 0) }, { name: "auth/", rate: rate(14, 2) }, { name: "keys/", rate: rate(11, 3) }],
+        engines: [rateRow("claude-code", 31, 2, 4), rateRow("codex", 18, 1, 2), rateRow("opencode", 4, 0, 1)],
+        areas: [rateRow("docs/", 31, 0, 2), rateRow("auth/", 14, 2, 3), rateRow("keys/", 11, 3, 2)],
+        reviewer_precision: [
+          { name: "security · codex", lane: "security", engine: "codex", findings: 12, confirmed: 9, unconfirmed: 3, precision_permille: 750, counts: true },
+          { name: "correctness · claude", lane: "correctness", engine: "claude", findings: 5, confirmed: 4, unconfirmed: 1, precision_permille: 800, counts: false },
+        ],
+        solo_baseline: {
+          recorded_merges: 12,
+          min_sample: 10,
+          ready: true,
+          solo_total: { merges: 12, reverts: 2, reworked: 3, median_cycle_secs: 1860, median_tokens: 60_000, counts: true },
+          rows: [
+            {
+              task_class: "docs/",
+              crew: { merges: 12, reverts: 0, reworked: 1, median_cycle_secs: 1320, median_tokens: 71_000, counts: true },
+              solo: { merges: 10, reverts: 1, reworked: 2, median_cycle_secs: 1860, median_tokens: 60_000, counts: true },
+              summary: "Crew: fewer reverts, less rework, 9 min faster, 11k tokens more",
+            },
+            {
+              task_class: "auth/",
+              crew: { merges: 14, reverts: 2, reworked: 3, median_cycle_secs: 2460, median_tokens: 143_000, counts: true },
+              solo: { merges: 2, reverts: 1, reworked: 1, median_cycle_secs: null, median_tokens: null, counts: false },
+              summary: "Not enough solo runs to say",
+            },
+          ],
+        },
         autonomy_by_area: false,
         truncated: false,
       };
@@ -158,7 +207,16 @@ const holds = (): AutopilotHeld[] => [
 /** The sample's clock, in the machine's own zone, so the dates the screens print do not move with the time zone. */
 const at = (day: number, hour: number, minute: number) => Math.floor(new Date(2026, 10, day, hour, minute).getTime() / 1000);
 
-const THRESHOLDS: AutopilotThresholds = { window_days: 14, min_merges: 5, trip_reverts: 2, recovery_days: 14, recovery_merges: 5, proposed: true };
+const THRESHOLDS: AutopilotThresholds = {
+  window_days: 30,
+  min_merges: 10,
+  trip_reverts: 1,
+  recovery_days: 30,
+  recovery_merges: 10,
+  promote_window_days: 30,
+  promote_merges: 10,
+  proposed: true,
+};
 
 const areaRow = (area: string, merges: number, reverts: number, over: Partial<AutopilotAreaRow> = {}): AutopilotAreaRow => ({
   area,
@@ -187,6 +245,17 @@ function areaScenario(scenario: string): { ceiling: AutopilotAreas["ceiling"]; a
   const full = "full" as const;
   const web = (row: AutopilotAreaRow) => [row, ...rest];
   const restored: AutopilotAreaEvent = { id: 3, kind: "restored", from_mode: "on", to_mode: "full", decided_by: "breaker", cause: `restore:${at(7, 15, 34)}`, record: { merges: 6, reverts: 0, window_days: 14 }, at: at(21, 16, 10) };
+  const promoted: AutopilotAreaEvent = {
+    id: 4,
+    kind: "promoted",
+    from_mode: "on",
+    to_mode: "full",
+    decided_by: "breaker",
+    cause: "promote:10",
+    record: { merges: 10, reverts: 0, escapes: 0, window_days: 30 },
+    reason: "10 clean merges in 30 days",
+    at: at(21, 16, 10),
+  };
   switch (scenario) {
     case "crew-areas-tripped":
       return { ceiling: full, asOf: at(7, 15, 36), rows: web(lowered("demoted", {})), trail: [] };
@@ -205,6 +274,30 @@ function areaScenario(scenario: string): { ceiling: AutopilotAreas["ceiling"]; a
       return { ceiling: full, asOf: at(21, 15, 40), rows: web(lowered("criteria_met", { record: { merges: 6, reverts: 0, window_days: 14 }, recovery: { clean_days: 14, days_needed: 14, merges: 6, merges_needed: 5 } })), trail: [] };
     case "crew-areas-restored":
       return { ceiling: full, asOf: at(21, 16, 10), rows: web(areaRow("web/auth", 6, 0)), trail: [restored] };
+    case "crew-areas-promoted":
+      return { ceiling: full, asOf: at(21, 16, 10), rows: web(areaRow("web/auth", 10, 0, { record: { merges: 10, reverts: 0, escapes: 0, window_days: 30 } })), trail: [promoted] };
+    case "crew-areas-earning":
+      return {
+        ceiling: full,
+        asOf: at(21, 16, 10),
+        rows: [
+          areaRow("web/auth", 6, 0, {
+            now: "on",
+            state: "earning",
+            line: "Earning Full: 6 of 10 clean merges in 30 days.",
+            record: { merges: 6, reverts: 0, escapes: 1, window_days: 30 },
+            promotion: { clean_merges: 6, merges_needed: 10, window_days: 30, total_merges: 6 },
+          }),
+          areaRow("web/new", 0, 0, {
+            now: "on",
+            state: "earning",
+            line: "Started on On · no record yet",
+            record: { merges: 0, reverts: 0, escapes: 0, window_days: 30 },
+            promotion: { clean_merges: 0, merges_needed: 10, window_days: 30, total_merges: 0 },
+          }),
+        ],
+        trail: [],
+      };
     case "crew-areas-lowdata":
       return { ceiling: full, asOf: at(2, 9, 0), rows: [areaRow("web/auth", 3, 0), areaRow("crates/orbyn-core", 4, 0), areaRow("web/app", 2, 0), areaRow(".github/workflows", 3, 0)], trail: [] };
     case "crew-areas-empty":
@@ -297,14 +390,14 @@ const RULES: CrewClassRule[] = [
 ];
 const PROBLEMS = ["Rule 4 (keys): the path pattern **/keys/[ isn’t valid: the bracket isn’t closed.", "Rule 4 (keys): no engine is chosen.", "Rule 5 (billing): the name billing is already used by rule 2."];
 
-/** The file's globs as the service reads them: `/`-separated, `*` inside a part, a part that is `**` for any number of parts, case ignored. */
+/** The file's globs as the service reads them: `/`-separated, `*` inside a part, a part that is `**` for any number of parts, case ignored. The service refuses `? [ ]` in a rule; here one is matched as itself. */
 export function globMatch(pattern: string, path: string): boolean {
   const walk = (p: string[], s: string[]): boolean => {
     if (p.length === 0) return s.length === 0;
     const [head, ...rest] = p;
     if (head === "**") return walk(rest, s) || (s.length > 0 && walk(p, s.slice(1)));
     if (s.length === 0) return false;
-    const re = new RegExp(`^${(head as string).split("*").map((part) => part.replace(/[.+^${}()|\\]/g, "\\$&")).join(".*")}$`, "i");
+    const re = new RegExp(`^${(head as string).split("*").map((part) => part.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*")}$`, "i");
     return re.test(s[0] as string) && walk(rest, s.slice(1));
   };
   return walk(pattern.split("/"), path.split("/"));

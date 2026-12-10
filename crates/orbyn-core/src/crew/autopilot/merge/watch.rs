@@ -241,6 +241,7 @@ pub(super) async fn revert_merge(
     core: &Arc<Core>,
     record: &MergeRecord,
     target: &MergeTarget,
+    reason: Option<&str>,
     now: i64,
 ) -> Result<std::result::Result<String, String>> {
     if let Some(folder) = gitops::checked_out(&target.repo, &target.branch).await? {
@@ -292,7 +293,8 @@ pub(super) async fn revert_merge(
             "the branch moved while the revert was checked; try again".to_owned(),
         ));
     }
-    core.store.set_merge_reverted(&record.task_id, &commit)?;
+    core.store
+        .set_merge_reverted_because(&record.task_id, &commit, reason)?;
     // The circuit breaker records what this revert means for the areas the merge touched. The merge lock is held by both callers, and
     // a failure here never undoes a revert that already moved the branch: it is written to the ledger and retried at the next merge
     // or revert.
@@ -389,14 +391,18 @@ impl Core {
                 culprit,
                 dependents,
                 failing_check,
+                flaky,
             } => {
                 if let Some(task) = &culprit {
                     self.store.set_merge_watch(task, "broken")?;
                     self.store.set_merge_needs_person(task, Some(&why))?;
-                    let body = with_failing_check(
+                    let mut body = with_failing_check(
                         json!({ "why": why, "dependents": dependents, "asks": true }),
                         failing_check.as_ref(),
                     );
+                    if flaky {
+                        body["flaky"] = json!(true);
+                    }
                     self.merge_event(task, "main_broken", &body);
                     self.merge_event(
                         task,
@@ -459,7 +465,7 @@ impl Core {
             .map(|m| m.task_id.clone())
             .collect();
         // `revert_merge` re-checks the tip after the revert, so a later merge that needs this one stops it.
-        match revert_merge(self, record, target, now).await? {
+        match revert_merge(self, record, target, None, now).await? {
             Ok(revert_commit) => {
                 for m in merges.iter().filter(|m| {
                     m.id < record.id && m.watch != "green" && m.review_state != "reverted"
@@ -519,11 +525,13 @@ impl Core {
         let unsure = |why: &str,
                       culprit: Option<String>,
                       dependents: Vec<String>,
-                      failing_check: Option<FailedRun>| Found::Unsure {
+                      failing_check: Option<FailedRun>,
+                      flaky: bool| Found::Unsure {
             why: why.to_owned(),
             culprit,
             dependents,
             failing_check,
+            flaky,
         };
         bisect.begin("checking_boundary");
         if self
@@ -536,6 +544,7 @@ impl Core {
                 None,
                 Vec::new(),
                 tip_failed,
+                false,
             ));
         }
         let commits = gitops::first_parents(repo, boundary, tip).await?;
@@ -545,6 +554,7 @@ impl Core {
                 None,
                 Vec::new(),
                 tip_failed,
+                false,
             ));
         }
         bisect.steps_from(commits.len());
@@ -569,13 +579,28 @@ impl Core {
             bisect.window(Some(after), Some(commits[high].as_str()));
         }
         let culprit = &commits[low];
-        let Some(record) = merges.iter().find(|m| &m.merge_commit == culprit) else {
-            return Ok(unsure(
-                "The commit that broke the checks is not a merge the crew made.",
-                None,
-                Vec::new(),
-                tip_failed,
-            ));
+        let record = match merges.iter().find(|m| &m.merge_commit == culprit) {
+            // An already-reverted merge is never reverted again: the branch already holds its revert, and its row keeps the
+            // commit that revert made, so a second revert would move the branch without a record matching it.
+            Some(merge) if merge.review_state == "reverted" => {
+                return Ok(unsure(
+                    "The commit that broke the checks is a merge the crew already reverted.",
+                    None,
+                    Vec::new(),
+                    tip_failed,
+                    false,
+                ));
+            }
+            Some(merge) => merge,
+            None => {
+                return Ok(unsure(
+                    "The commit that broke the checks is not a merge the crew made.",
+                    None,
+                    Vec::new(),
+                    tip_failed,
+                    false,
+                ));
+            }
         };
         let later: Vec<String> = merges
             .iter()
@@ -609,6 +634,7 @@ impl Core {
                 Some(record.task_id.clone()),
                 later,
                 culprit_failed.or(tip_failed),
+                true,
             ));
         }
         Ok(Found::Certain {
@@ -639,6 +665,7 @@ pub(super) enum Found {
         culprit: Option<String>,
         dependents: Vec<String>,
         failing_check: Option<FailedRun>,
+        flaky: bool,
     },
     Certain {
         record: Box<MergeRecord>,

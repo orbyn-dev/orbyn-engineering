@@ -9,12 +9,12 @@
 //! `tools.rs` carries.
 //!
 //! Two contract limits are recorded here rather than hidden:
-//! - `ToolsText` has no null step. A failed text-size read answers step 3,
-//!   Default, because the contract cannot express Unknown there; every other
-//!   unreadable scalar field is `None`.
-//! - iOS has twelve content-size categories but its default is the fourth, so the
-//!   shared Default-at-step-3 scale cannot be one to one. Step 12 writes the same
-//!   category as step 11 and reads back as step 11; `extra-small` reads as step 1.
+//! - `ToolsText` has no null step. A failed text-size read answers the
+//!   platform's default step (Android 3, iOS 4), because the contract cannot
+//!   express Unknown there; every other unreadable scalar field is `None`.
+//! - iOS has twelve content-size categories and its default (`large`) is the
+//!   fourth, so iOS names step 3 "Medium" and step 4 "Large (Default)". Each
+//!   step still writes and reads back its own category, one to one.
 //!
 //! `permissions` and `push.apps` have no null either: a failed installed-app read
 //! leaves those two lists empty rather than failing or guessing.
@@ -36,8 +36,9 @@
 #[path = "tool_settings_table.rs"]
 mod tool_settings_table;
 
+use std::collections::HashMap;
 use std::path::PathBuf;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use orbyn_contracts::{
     AppearanceMode, DevicePlatform, DeviceState, DeviceToolChange, DeviceToolsState,
@@ -123,8 +124,10 @@ impl Devices {
         Ok(state)
     }
 
-    /// One typed change, written and then read back. A second write for the same
-    /// tool id answers `device_busy`; a read does not take the writer slot.
+    /// One typed change, written and then read back. A write waits (up to five
+    /// seconds, in order) for the frame or action already running on the device,
+    /// and a second write queues behind the first; only a wait that runs out
+    /// answers `device_busy`. A read does not take the writer slot.
     pub async fn change_tool(
         &self,
         id: &str,
@@ -161,8 +164,17 @@ impl Devices {
                 return Err(error);
             }
         };
-        let busy = match self.try_busy(&tool_id) {
+        let busy = match self.write_slot(&tool_id).await {
             Ok(busy) => busy,
+            Err(error) => {
+                log_action("change_tool", &reference.id, None, started.elapsed());
+                return Err(error);
+            }
+        };
+        // The state was read before the wait; a boot that held the slot may have
+        // finished since, so an unbooted read is taken again now the slot is ours.
+        let (device, tool_id) = match self.refresh_unbooted(&reference, device, tool_id).await {
+            Ok(found) => found,
             Err(error) => {
                 log_action("change_tool", &reference.id, None, started.elapsed());
                 return Err(error);
@@ -226,8 +238,15 @@ impl Devices {
                 return Err(error);
             }
         };
-        let busy = match self.try_busy(&tool_id) {
+        let busy = match self.write_slot(&tool_id).await {
             Ok(busy) => busy,
+            Err(error) => {
+                log_action("push", &reference.id, None, started.elapsed());
+                return Err(error);
+            }
+        };
+        let (device, tool_id) = match self.refresh_unbooted(&reference, device, tool_id).await {
+            Ok(found) => found,
             Err(error) => {
                 log_action("push", &reference.id, None, started.elapsed());
                 return Err(error);
@@ -248,7 +267,25 @@ impl Devices {
         result
     }
 
-    async fn resolve_tool_device(&self, reference: &DeviceRef) -> Result<(Device, String)> {
+    /// A device read before a write waited for its slot, read again when it was
+    /// not booted: a boot holds the same slot, so the wait may have outlasted it.
+    /// The tool id comes back too: a booted device may list under another one.
+    async fn refresh_unbooted(
+        &self,
+        reference: &DeviceRef,
+        device: Device,
+        tool_id: String,
+    ) -> Result<(Device, String)> {
+        if device.state == DeviceState::Booted {
+            return Ok((device, tool_id));
+        }
+        self.resolve_tool_device(reference).await
+    }
+
+    pub(super) async fn resolve_tool_device(
+        &self,
+        reference: &DeviceRef,
+    ) -> Result<(Device, String)> {
         let listed = self.listed().await;
         if let Some(error) = unavailable_error(&listed.platforms, reference.platform) {
             return Err(error);
@@ -265,7 +302,7 @@ impl Devices {
         Ok((listed.device, listed.tool_id))
     }
 
-    fn tool_for(&self, device: &Device) -> Option<Tool> {
+    pub(super) fn tool_for(&self, device: &Device) -> Option<Tool> {
         match device.platform {
             DevicePlatform::Android => self.tools.adb.get(),
             DevicePlatform::Ios => self.tools.xcrun.get(),
@@ -300,17 +337,20 @@ impl Devices {
         };
         let text_command = table::text_read(platform, tool_id);
         let text = self.read_value(tool, &text_command, exit).await;
-        // ToolsText has no null step; Default (3) is the one representable answer
-        // when the platform's value is not readable.
+        // ToolsText has no null step; the platform's default step is the one
+        // representable answer when its value is not readable.
         let step = text
             .as_deref()
             .and_then(|text| text_step(platform, text))
-            .unwrap_or(3);
+            .unwrap_or_else(|| table::text_default_step(platform));
         let apps = self
             .read_user_apps(platform, tool, tool_id, exit)
             .await
             .unwrap_or_default();
-        let permissions = permission_rows(platform, &apps);
+        let decisions = self
+            .read_permission_decisions(platform, tool, tool_id, &apps, exit)
+            .await;
+        let permissions = permission_rows(platform, &apps, &decisions);
         let push_apps = if platform == DevicePlatform::Ios {
             apps
         } else {
@@ -325,7 +365,9 @@ impl Devices {
             },
             text: ToolsText {
                 step,
-                name: table::text_name(step).unwrap_or("Default").to_owned(),
+                name: table::text_name(platform, step)
+                    .unwrap_or("Default")
+                    .to_owned(),
                 bold: None,
             },
             location: self.location_state(platform, &reference.id),
@@ -342,10 +384,18 @@ impl Devices {
         argv: &[String],
         exit: &mut Option<i32>,
     ) -> Option<String> {
-        match self
-            .run_tool(tool, argv, self.timeouts.action, STDOUT_CAP)
+        self.read_value_within(tool, argv, self.timeouts.action, exit)
             .await
-        {
+    }
+
+    async fn read_value_within(
+        &self,
+        tool: &Tool,
+        argv: &[String],
+        timeout: Duration,
+        exit: &mut Option<i32>,
+    ) -> Option<String> {
+        match self.run_tool(tool, argv, timeout, STDOUT_CAP).await {
             Ok(output) => {
                 *exit = output.status.code();
                 if output.status.success() {
@@ -374,6 +424,37 @@ impl Devices {
             DevicePlatform::Android => android_apps(&text),
             DevicePlatform::Ios => ios_apps(&text),
         })
+    }
+
+    /// The runtime decision of each app's permissions, for the first 20 apps. Android reads
+    /// `dumpsys package <pkg>` once per app; a failed or unparseable read leaves that app's
+    /// decisions out, so its rows stay Unknown. All the reads share one action timeout, so a
+    /// hung device costs at most that long (the writer slot is held for the read-back); apps
+    /// not reached in time stay Unknown. iOS has no `simctl` read, so it is always empty.
+    async fn read_permission_decisions(
+        &self,
+        platform: DevicePlatform,
+        tool: &Tool,
+        tool_id: &str,
+        apps: &[String],
+        exit: &mut Option<i32>,
+    ) -> HashMap<String, HashMap<String, PermissionDecision>> {
+        let mut decisions = HashMap::new();
+        if platform != DevicePlatform::Android {
+            return decisions;
+        }
+        let deadline = Instant::now() + self.timeouts.action;
+        for app in apps.iter().take(MAX_PERMISSION_APPS) {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                break;
+            }
+            let argv = table::permission_read(tool_id, app);
+            if let Some(text) = self.read_value_within(tool, &argv, remaining, exit).await {
+                let _ = decisions.insert(app.clone(), runtime_decisions(&text));
+            }
+        }
+        decisions
     }
 
     async fn write_change(
@@ -605,7 +686,7 @@ fn prepare(platform: DevicePlatform, change: DeviceToolChange) -> Result<Prepare
             DevicePlatform::Ios => Err(action_unsupported()),
         },
         DeviceToolChange::TextSize { step } => {
-            if table::text_name(step).is_none() {
+            if table::text_name(platform, step).is_none() {
                 return Err(invalid_action());
             }
             Ok(PreparedChange::TextSize { step })
@@ -727,17 +808,76 @@ fn text_step(platform: DevicePlatform, text: &str) -> Option<u8> {
     }
 }
 
-fn permission_rows(platform: DevicePlatform, apps: &[String]) -> Vec<ToolsPermission> {
+/// Apps whose permission rows are listed, and so read.
+const MAX_PERMISSION_APPS: usize = 20;
+
+/// The Android user `pm grant` and `pm revoke` act on: they run without `--user`.
+const WRITE_USER: u32 = 0;
+
+/// The `N` of a `User N: ...` heading line in a `dumpsys package` document.
+fn user_heading(line: &str) -> Option<u32> {
+    let (number, _) = line.strip_prefix("User ")?.split_once(':')?;
+    number.parse().ok()
+}
+
+/// The decision of each runtime permission in a `dumpsys package` document, by permission constant.
+/// Only the `User 0` block counts (the user the writes act on), so another user's decision never
+/// overwrites it, whatever the block order. Only the lines directly under a `runtime permissions:` heading count, and a line that is not
+/// `<name>: granted=true|false` ends the block, so install permissions and other sections never
+/// leak in. `granted=true` is a grant and `granted=false` a revoke; anything else is left out.
+fn runtime_decisions(text: &str) -> HashMap<String, PermissionDecision> {
+    let mut decisions = HashMap::new();
+    let mut inside = false;
+    let mut user = None;
+    for line in text.lines() {
+        let line = line.trim();
+        if let Some(number) = user_heading(line) {
+            user = Some(number);
+            inside = false;
+            continue;
+        }
+        if line == "runtime permissions:" {
+            inside = user == Some(WRITE_USER);
+            continue;
+        }
+        if !inside {
+            continue;
+        }
+        let Some((name, rest)) = line.split_once(": granted=") else {
+            inside = false;
+            continue;
+        };
+        let value = rest.split([',', ' ']).next().unwrap_or_default();
+        let decision = match value {
+            "true" => PermissionDecision::Grant,
+            "false" => PermissionDecision::Revoke,
+            _ => continue,
+        };
+        if !name.contains(char::is_whitespace) {
+            let _ = decisions.insert(name.to_owned(), decision);
+        }
+    }
+    decisions
+}
+
+fn permission_rows(
+    platform: DevicePlatform,
+    apps: &[String],
+    decisions: &HashMap<String, HashMap<String, PermissionDecision>>,
+) -> Vec<ToolsPermission> {
     let fixed = table::permissions(platform);
     let mut rows = Vec::new();
-    for app in apps.iter().take(20) {
+    for app in apps.iter().take(MAX_PERMISSION_APPS) {
         for permission in fixed {
             rows.push(ToolsPermission {
                 id: permission.id.to_owned(),
                 name: permission.name.to_owned(),
                 app: app.as_str().to_owned(),
                 asked_once: None,
-                decision: None,
+                decision: decisions
+                    .get(app)
+                    .and_then(|app| app.get(permission.target))
+                    .copied(),
             });
         }
     }

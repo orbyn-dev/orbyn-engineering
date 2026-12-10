@@ -1,13 +1,17 @@
 import { useAsync } from "../../../../lib/useAsync";
 import type { BacktestRun } from "../../../../generated/BacktestRun";
-import { backtestApi } from "./api";
+import { backtestApi, type EstimateQuery } from "./api";
 
-/** One project's backtest estimate. A read, never a write; a retry reads again. */
-export const useBacktestEstimate = (project: string) =>
-  useAsync(`crew-backtest-estimate:${project}`, (signal) => backtestApi.estimate(project, signal));
+/** One project's backtest estimate. A read, never a write; a retry or parameter change reads again. */
+export const useBacktestEstimate = (project: string, options?: EstimateQuery) => {
+  const days = options?.historyDays ?? "saved";
+  const lanesKey = options?.lanes?.map((l) => `${l.lane}:${l.engine}:${l.model}:${l.kind}`).join(",") ?? "saved";
+  return useAsync(`crew-backtest-estimate:${project}:${days}:${lanesKey}`, (signal) =>
+    backtestApi.estimate(project, options, signal),
+  );
+};
 
-/** One project's start input: the most recent run's lanes, kinds and per-engine budgets, or a null run. A read, and a
- *  retry reads again; the hook's key changes with the project, so a slow older answer never lands on a newer project. */
+/** One project's start input: saved opt-in settings plus the most recent run's lanes and per-engine budgets. */
 export const useBacktestStartView = (project: string) =>
   useAsync(`crew-backtest-start-view:${project}`, (signal) => backtestApi.startView(project, signal));
 

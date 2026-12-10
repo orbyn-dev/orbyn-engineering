@@ -3,18 +3,23 @@
 //! `orbyn-contracts` and their tables in `store`.
 
 mod accessibility;
+mod artifact_retention;
 mod autopilot;
 mod background;
 mod background_daily;
 mod background_listeners;
 mod background_start;
 pub mod backtest;
+pub mod bot_drain;
 mod browser;
 mod budget;
 mod bus;
 mod cancel;
 pub(crate) mod capacity;
 pub mod changes;
+mod channel_api;
+pub mod channel_router;
+pub(crate) mod channel_runner;
 mod checks;
 mod classes;
 mod close_lead;
@@ -22,8 +27,11 @@ mod codex_homes;
 mod dashboard;
 #[cfg(debug_assertions)]
 pub mod dev_seed;
+#[cfg(debug_assertions)]
+pub mod dev_seed_merges;
 mod draft;
 pub mod escapes;
+mod evidence_files;
 mod filters;
 #[cfg(any(test, feature = "test-support"))]
 pub mod fixtures;
@@ -36,6 +44,7 @@ mod leases;
 pub mod lessons;
 mod lessons_person;
 pub mod lessons_view;
+mod licence;
 pub(crate) mod lifecycle;
 mod needs_you;
 pub mod oracle;
@@ -44,8 +53,10 @@ mod persist;
 mod person_check;
 mod person_start;
 mod preview;
+pub mod profile;
 pub mod proposals;
 mod protect;
+mod prove_head;
 mod recover;
 mod report;
 pub mod rerun;
@@ -58,6 +69,7 @@ mod settle;
 mod stamp;
 mod start;
 mod stop;
+mod task_checks;
 mod task_ledger;
 mod tier_settings;
 mod tiers;
@@ -67,6 +79,7 @@ mod verify;
 mod view;
 mod visual;
 mod watch;
+pub(crate) mod worker_process;
 mod workers;
 mod working;
 mod worktree;
@@ -74,8 +87,10 @@ mod worktree;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use flow::scrub::Scrub;
 pub(crate) use workers::worker_refusal;
 
+pub use artifact_retention::DEFAULT_ARTIFACT_RETENTION_DAYS;
 pub(crate) use autopilot::GateReview;
 pub use autopilot::{
     APPROVAL_LIFETIME_SECS, Answer, Answering, Approver, Approvers, Autopilot, COMMENT_MAX,
@@ -112,7 +127,10 @@ pub use router::{RouteFailure, RouteInput, RouteRefusal, route};
 pub use score::{EvalHistory, SEED_PASS_PERMILLE};
 pub use stamp::Stamper;
 pub use tiers::{AcpTierAssignment, RouterConfig, TierWords, WorkerProvider, tier_model};
-pub use tool::{REPORT_TOOL, RESUME_TOOL, ROUTE_TOOL, START_TOOL, STOP_TOOL, is_tool, tool_specs};
+pub(crate) use tool::tool_specs_for_thread;
+pub use tool::{
+    DELEGATE_TOOL, REPORT_TOOL, RESUME_TOOL, ROUTE_TOOL, START_TOOL, STOP_TOOL, is_tool, tool_specs,
+};
 pub use verify::Judgement;
 pub use view::EngineView;
 

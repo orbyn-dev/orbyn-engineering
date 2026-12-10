@@ -1,6 +1,16 @@
 import { canonicalFileTab } from "./fileTab";
 import { readJson } from "../../../lib/storage";
-import { DEFAULT_SIDEBAR_WIDTH, LAYOUT_CHOICES, cleanTabs, isPanelTab, type DevicesPrefs, type LayoutChoice, type Prefs, type ThreadLayout } from "./types";
+import {
+  DEFAULT_SIDEBAR_WIDTH,
+  LAYOUT_CHOICES,
+  cleanTabs,
+  isPanelTab,
+  type CrewNotificationTriggers,
+  type DevicesPrefs,
+  type LayoutChoice,
+  type Prefs,
+  type ThreadLayout,
+} from "./types";
 import { PREFS_KEY, defaults } from "./defaults";
 
 const MIGRATED_KEY = "orbyn.prefs.migrated";
@@ -73,6 +83,8 @@ export const prefsOf = (state: Prefs & { desktopPanelOpen?: boolean | null }): P
   inAppNotifications: state.inAppNotifications,
   taskRunNotifications: state.taskRunNotifications,
   crewNotifications: state.crewNotifications,
+  crewNotificationTriggers: state.crewNotificationTriggers,
+  botAnimations: state.botAnimations,
   confirmUnpin: state.confirmUnpin,
   confirmArchive: state.confirmArchive,
   confirmDelete: state.confirmDelete,
@@ -84,6 +96,8 @@ export const prefsOf = (state: Prefs & { desktopPanelOpen?: boolean | null }): P
   environmentThemeAppliedAt: state.environmentThemeAppliedAt,
   environmentIdentification: state.environmentIdentification,
   welcomeDone: state.welcomeDone,
+  welcomeHistoryDone: state.welcomeHistoryDone,
+  quickLauncherShortcut: state.quickLauncherShortcut,
   snapshotEnabled: state.snapshotEnabled,
   snapshotShortcut: state.snapshotShortcut,
   snapshotIncludeAccessibility: state.snapshotIncludeAccessibility,
@@ -134,11 +148,18 @@ function cleanLayouts(layouts: unknown): Record<string, ThreadLayout> {
       .filter((entry): entry is [string, ThreadLayout] => isPlainObject(entry[1]))
       .map(([key, layout]) => {
         const tabs = cleanTabs(canonicalList(layout.panelTabOrder), layout.panelTabsClosed);
-        const panelTab = isPanelTab(canonicalFileTab(layout.panelTab)) ? (canonicalFileTab(layout.panelTab) as ThreadLayout["panelTab"]) : null;
+        const rawPanelTab = isPanelTab(canonicalFileTab(layout.panelTab))
+          ? (canonicalFileTab(layout.panelTab) as ThreadLayout["panelTab"])
+          : null;
+        const migrateTerminal = layout.terminalOpen === true && rawPanelTab === null;
+        const panelTab = migrateTerminal ? ("terminal" as const) : rawPanelTab;
+        const panelTabsClosed = migrateTerminal
+          ? tabs.closed.filter((id) => id !== "terminal")
+          : tabs.closed;
         // Open or closed is one global choice now; an older per-thread value must not override it.
         // The Details card became a popover that opens from the header button; its old open state is dropped.
         const { panelOpen: _global, detailsOpen: _card, ...rest } = layout as ThreadLayout & { panelOpen?: unknown; detailsOpen?: unknown };
-        return [key, { ...rest, panelTab, panelTabOrder: tabs.order, panelTabsClosed: tabs.closed }];
+        return [key, { ...rest, panelTab, panelTabOrder: tabs.order, panelTabsClosed, terminalOpen: false }];
       }),
   );
 }
@@ -181,6 +202,24 @@ function cleanDevices(value: unknown): DevicesPrefs {
   return { open: open.slice(0, 12), active, names, float: floating };
 }
 
+const CREW_TRIGGER_KEYS: readonly (keyof CrewNotificationTriggers)[] = [
+  "questions",
+  "approvals",
+  "blockedMerges",
+  "failingWatch",
+  "dailyDigest",
+];
+
+/** Per-trigger Crew notification switches: any missing or non-boolean key falls back to true. */
+function cleanCrewNotificationTriggers(value: unknown): CrewNotificationTriggers {
+  const raw = isPlainObject(value) ? value : {};
+  const cleaned: CrewNotificationTriggers = { ...defaults.crewNotificationTriggers };
+  for (const key of CREW_TRIGGER_KEYS) {
+    if (typeof raw[key] === "boolean") cleaned[key] = raw[key];
+  }
+  return cleaned;
+}
+
 /** Saved preferences may predate a field or carry a removed value. */
 export function savedPrefs(): Partial<Prefs> {
   const stored = readJson<unknown>(PREFS_KEY);
@@ -194,8 +233,16 @@ export function savedPrefs(): Partial<Prefs> {
   } catch {
     // Not available here; nothing to remove.
   }
-  const panelTab = isPanelTab(canonicalFileTab(saved.panelTab)) ? (canonicalFileTab(saved.panelTab) as Prefs["panelTab"]) : null;
+  const rawPanelTab = isPanelTab(canonicalFileTab(saved.panelTab))
+    ? (canonicalFileTab(saved.panelTab) as Prefs["panelTab"])
+    : null;
   const tabs = cleanTabs(canonicalList(saved.panelTabOrder), saved.panelTabsClosed);
+  const migrateTerminal = saved.terminalOpen === true && rawPanelTab === null;
+  const panelTab = migrateTerminal ? ("terminal" as const) : rawPanelTab;
+  const panelTabsClosed = migrateTerminal
+    ? tabs.closed.filter((id) => id !== "terminal")
+    : tabs.closed;
+  const panelOpen = saved.panelOpen === true || migrateTerminal;
   const grouping = saved.projectGrouping;
   const projectGrouping =
     grouping === "repository" || grouping === "repository_path" || grouping === "separate"
@@ -211,19 +258,41 @@ export function savedPrefs(): Partial<Prefs> {
     Object.entries(isPlainObject(saved.explorerOpen) ? saved.explorerOpen : {}).filter(([, open]) => typeof open === "boolean"),
   );
   const workspaceLayout = LAYOUT_CHOICES.includes(saved.workspaceLayout as LayoutChoice) ? saved.workspaceLayout : defaults.workspaceLayout;
-  return { ...saved, ...cleanSnapshotPrefs(saved), panelOpen: saved.panelOpen === true, panelTab, panelTabOrder: tabs.order, panelTabsClosed: tabs.closed, devices: cleanDevices(saved.devices), layouts: cleanLayouts(saved.layouts),  projectGrouping, projectGroupingOverrides, workspaceLayout, leftBarView, explorerOpen };
+  return {
+    ...saved,
+    ...cleanSnapshotPrefs(saved),
+    quickLauncherShortcut: cleanChordPref(saved.quickLauncherShortcut, defaults.quickLauncherShortcut),
+    panelOpen,
+    panelTab,
+    panelTabOrder: tabs.order,
+    panelTabsClosed,
+    terminalOpen: false,
+    devices: cleanDevices(saved.devices),
+    layouts: cleanLayouts(saved.layouts),
+    projectGrouping,
+    projectGroupingOverrides,
+    workspaceLayout,
+    leftBarView,
+    explorerOpen,
+    crewNotificationTriggers: cleanCrewNotificationTriggers(saved.crewNotificationTriggers),
+    botAnimations: saved.botAnimations !== false,
+  };
+}
+
+/** Parses a saved keyboard chord pref defensively, falling back to `fallback` when missing or invalid. */
+function cleanChordPref(chord: unknown, fallback: Prefs["snapshotShortcut"]): Prefs["snapshotShortcut"] {
+  return isPlainObject(chord)
+    && chord.kind === "chord" && typeof chord.key === "string" && chord.key !== "" && chord.key.length <= 32
+    && (chord.mod === true || chord.shift === true || chord.alt === true || chord.ctrl === true)
+    ? { kind: "chord" as const, key: chord.key, mod: chord.mod === true, shift: chord.shift === true, alt: chord.alt === true, ctrl: chord.ctrl === true }
+    : fallback;
 }
 
 /** Snap Shot settings from a save that may predate them or carry a damaged value (docs/snapshots.md limits). */
 function cleanSnapshotPrefs(saved: Partial<Prefs>): Pick<Prefs,
   "snapshotEnabled" | "snapshotShortcut" | "snapshotIncludeAccessibility" | "snapshotPlaySound" |
   "snapshotSound" | "snapshotFlash" | "snapshotAnimations" | "snapshotExcludedApps"> {
-  const chord = saved.snapshotShortcut;
-  const shortcut = isPlainObject(chord)
-    && chord.kind === "chord" && typeof chord.key === "string" && chord.key !== "" && chord.key.length <= 32
-    && (chord.mod === true || chord.shift === true || chord.alt === true || chord.ctrl === true)
-    ? { kind: "chord" as const, key: chord.key, mod: chord.mod === true, shift: chord.shift === true, alt: chord.alt === true, ctrl: chord.ctrl === true }
-    : defaults.snapshotShortcut;
+  const shortcut = cleanChordPref(saved.snapshotShortcut, defaults.snapshotShortcut);
   const excluded = Array.isArray(saved.snapshotExcludedApps)
     ? [...new Set(saved.snapshotExcludedApps.filter((id): id is string => typeof id === "string").map((id) => id.trim()).filter((id) => id !== "" && id.length <= 255))].slice(0, 64)
     : [];

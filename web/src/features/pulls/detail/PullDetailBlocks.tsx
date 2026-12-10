@@ -27,7 +27,7 @@ export function PullStateBanner({
   /** The review card is open: the Request changes button stays, pressed. */
   reviewing?: boolean;
   approvalCount?: number;
-  actions: { reopen(): void; ready(): void; approve(): void; requestChanges(): void; deleteBranch(): void };
+  actions: { reopen(): void; ready(): void; approve(): void; requestChanges(): void; deleteBranch(): void; fix?(check?: PullCheck): void };
 }) {
   // The person's own pull request: nobody reviews their own, and Request changes is only pressed while its card is open.
   if (own && ["open", "running", "review", "approved"].includes(state)) {
@@ -101,11 +101,18 @@ export function PullStateBanner({
           tone="err"
           icon={<X size={14} aria-hidden />}
           actions={
-            failed?.url ? (
-              <a className="btn btn-secondary btn-small" href={failed.url} target="_blank" rel="noreferrer">
-                View log
-              </a>
-            ) : null
+            <>
+              {failed?.url ? (
+                <a className="btn btn-secondary btn-small" href={failed.url} target="_blank" rel="noreferrer">
+                  View log
+                </a>
+              ) : null}
+              {actions.fix ? (
+                <Button small onClick={() => actions.fix?.(failed)}>
+                  Fix in a thread
+                </Button>
+              ) : null}
+            </>
           }
         >
           <b>{failed ? `${failed.name} failed` : "A check failed"}</b>

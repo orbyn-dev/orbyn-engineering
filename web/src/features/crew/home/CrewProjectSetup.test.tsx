@@ -1,0 +1,345 @@
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, it } from "vitest";
+import type { MockApi } from "../../../../mock/api";
+import type { EngineModels, EngineStatus, Project } from "../../../api/types";
+import { useModelStore } from "../../../product/state/modelStore";
+import { useWorkspace } from "../../../product/state/workspace";
+import { installMockFetch } from "../../../test-support";
+import { CrewProjectSetup } from "./CrewProjectSetup";
+import {
+  CREW_PROFILES_STORAGE_KEY,
+  DEFAULT_CREW_ROLES,
+  useCrewProfiles,
+} from "./crewProfileStore";
+
+const project: Project = {
+  id: "p-app",
+  name: "orbyn-engineering",
+  path: "/fixture/app",
+  trusted: true,
+  is_git: true,
+  managed: false,
+  scratch: false,
+  created_at: "2026-11-01T00:00:00Z",
+};
+
+const engine = (id: string, name: string, installed = true): EngineStatus =>
+  ({
+    id,
+    name,
+    tier: "cli",
+    installed,
+    path: installed ? `/usr/local/bin/${id}` : null,
+    version: installed ? "1.0.0" : null,
+    auth: "signed_in",
+    installer: "npm",
+    latest: null,
+    support: "supported",
+    update_command: null,
+    manual_hint: null,
+    sign_in_command: null,
+    updating: false,
+    problem: null,
+    capabilities: {},
+  }) as unknown as EngineStatus;
+
+let mock: MockApi;
+
+beforeEach(() => {
+  mock = installMockFetch();
+  window.location.hash = "#/crew/setup?project=p-app";
+  useModelStore.setState({ byEngine: {}, loading: {}, errors: {} });
+  useCrewProfiles.setState(useCrewProfiles.getInitialState(), true);
+  useWorkspace.setState({
+    projects: { data: [project], error: null, loading: false },
+    engines: {
+      data: [
+        engine("claude", "Claude Code", true),
+        engine("codex", "Codex", true),
+        engine("opencode", "OpenCode", true),
+      ],
+      error: null,
+      loading: false,
+    },
+  });
+});
+
+describe("CrewProjectSetup", () => {
+  it("renders breadcrumbs, proposal banner, 4-row role table, and workspace rules", () => {
+    render(<CrewProjectSetup projectId="p-app" />);
+
+    expect(screen.getByRole("link", { name: "Crew" })).toHaveAttribute("href", "#/crew/team");
+    expect(screen.getByText("orbyn-engineering")).toBeVisible();
+    expect(screen.getByText("Team setup")).toBeVisible();
+
+    const banner = screen.getByRole("region", { name: "Chief of Staff proposal" });
+    expect(banner).toHaveTextContent("Chief of Staff proposal");
+    expect(banner).toHaveTextContent("Detected Claude SDK, Codex, OpenCode on this device.");
+    expect(banner).toHaveTextContent("Review the suggested roles for orbyn-engineering.");
+
+    const table = screen.getByRole("table");
+    expect(within(table).getAllByRole("columnheader").map((h) => h.textContent)).toEqual([
+      "Role",
+      "Responsibility",
+      "Provider",
+      "Model",
+      "Effort",
+    ]);
+    expect(within(table).getAllByRole("row")).toHaveLength(5);
+
+    const rules = screen.getByRole("region", { name: "Workspace rules" });
+    expect(within(rules).getByRole("radio", { name: "Isolated" })).toHaveAttribute("aria-checked", "true");
+    expect(within(rules).getByRole("radio", { name: "Parallel" })).toHaveAttribute("aria-checked", "false");
+    expect(within(rules).getByText("3")).toBeVisible();
+    expect(within(rules).getByText("npm test")).toBeVisible();
+    expect(within(rules).getByText("cargo test")).toBeVisible();
+  });
+
+  it("allows editing roles, adding a role, keyboard work-mode nav, stepper, checks, and saving", async () => {
+    const user = userEvent.setup();
+    const claudeEffortOption = {
+      id: "effort",
+      label: "Effort",
+      values: [
+        { id: "low", label: "Low", default: false },
+        { id: "medium", label: "Medium", default: true },
+        { id: "high", label: "High", default: false },
+        { id: "max", label: "Max", default: false },
+      ],
+    };
+    mock.setEngineModels("claude", {
+      engine: "claude",
+      source: "engine",
+      fallback: false,
+      error: null,
+      checked_at: "2026-12-08T00:00:00Z",
+      models: [
+        { id: "sonnet", label: "Sonnet", description: null, is_default: true, custom: false, options: [claudeEffortOption] },
+        { id: "opus", label: "Opus", description: null, is_default: false, custom: false, options: [claudeEffortOption] },
+      ],
+    });
+    mock.setEngineModels("opencode", {
+      engine: "opencode",
+      source: "engine",
+      fallback: false,
+      error: null,
+      checked_at: "2026-12-08T00:00:00Z",
+      models: [
+        { id: "opencode/big-pickle", label: "Big Pickle", description: null, is_default: true, custom: false, options: [] },
+      ],
+    });
+    await Promise.all(
+      ["claude", "codex", "opencode"].map((id) => useModelStore.getState().reload(id)),
+    );
+    render(<CrewProjectSetup projectId="p-app" />);
+
+    const researcherEffort = screen.getByLabelText("Researcher effort");
+    expect(within(researcherEffort).getAllByRole("option").map((o) => o.textContent)).toEqual(["Default"]);
+    expect(researcherEffort).toHaveValue("Default");
+
+    await user.selectOptions(screen.getByLabelText("Builder provider"), "Claude SDK");
+    expect(screen.getByLabelText("Builder model")).toHaveValue("sonnet");
+    await user.selectOptions(screen.getByLabelText("Builder model"), "opus");
+    await user.selectOptions(screen.getByLabelText("Builder effort"), "Max");
+
+    await user.click(screen.getByRole("button", { name: "+ Add role" }));
+    expect(within(screen.getByRole("table")).getAllByRole("row")).toHaveLength(6);
+
+    const isolatedRadio = screen.getByRole("radio", { name: "Isolated" });
+    isolatedRadio.focus();
+    await user.keyboard("{ArrowRight}");
+    const parallelRadio = screen.getByRole("radio", { name: "Parallel" });
+    expect(parallelRadio).toHaveAttribute("aria-checked", "true");
+    expect(parallelRadio).toHaveAttribute("tabindex", "0");
+    expect(isolatedRadio).toHaveAttribute("tabindex", "-1");
+
+    await user.click(screen.getByRole("button", { name: "Increase max parallel bots" }));
+    expect(screen.getByText("4")).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: "Remove cargo test" }));
+    expect(screen.queryByText("cargo test")).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "+ Add check" }));
+    await user.type(screen.getByLabelText("New check command"), "npm run lint{enter}");
+    expect(screen.getByText("npm run lint")).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: "Save team setup" }));
+
+    expect(window.location.hash).toBe("#/crew/team");
+    const saved = useCrewProfiles.getState().getProjectProfile("p-app");
+    expect(saved.status).toBe("ready");
+    expect(saved.useGlobalDefaults).toBe(false);
+    expect(saved.workMode).toBe("parallel");
+    expect(saved.maxParallelBots).toBe(4);
+    expect(saved.checks).toEqual(["npm test", "npm run lint"]);
+    expect(saved.roles).toHaveLength(5);
+    expect(saved.roles.find((r) => r.id === "build")).toMatchObject({
+      provider: "Claude SDK",
+      model: "opus",
+      effort: "Max",
+    });
+    expect(saved.roles.find((r) => r.id === "research")?.effort).toBe("Default");
+    expect(window.localStorage.getItem(CREW_PROFILES_STORAGE_KEY)).toContain('"npm run lint"');
+  });
+
+  it("re-scans purely in local draft and leaves store untouched on Cancel", async () => {
+    const user = userEvent.setup();
+    useWorkspace.setState({
+      engines: {
+        data: [engine("claude", "Claude Code", true)],
+        error: null,
+        loading: false,
+      },
+    });
+    render(<CrewProjectSetup projectId="p-app" />);
+
+    await user.click(screen.getByRole("button", { name: "Re-scan" }));
+    expect(screen.getByLabelText("Builder provider")).toHaveValue("Claude SDK");
+    expect(useCrewProfiles.getState().getProjectProfile("p-app").status).toBe("unconfigured");
+
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(window.location.hash).toBe("#/crew/team");
+    expect(useCrewProfiles.getState().getProjectProfile("p-app").status).toBe("unconfigured");
+  });
+
+  it("displays Provider default, authoritative live engine IDs, unrecognized options, and reconciles on Re-scan", async () => {
+    const user = userEvent.setup();
+    const claudeCatalog: EngineModels = {
+      engine: "claude",
+      source: "engine",
+      fallback: false,
+      error: null,
+      checked_at: "2026-12-08T00:00:00Z",
+      models: [
+        { id: "claude-sonnet-4-6", label: "Claude Sonnet 4.6", description: null, is_default: true, custom: false, options: [] },
+        { id: "claude-opus-4-6", label: "Claude Opus 4.6", description: null, is_default: false, custom: false, options: [] },
+      ],
+    };
+    mock.setEngineModels("claude", claudeCatalog);
+    useModelStore.setState({ byEngine: { claude: claudeCatalog }, loading: {}, errors: {} });
+    useCrewProfiles.setState({
+      projects: {
+        "p-app": {
+          projectId: "p-app",
+          status: "ready",
+          useGlobalDefaults: false,
+          workMode: "isolated",
+          maxParallelBots: 3,
+          checks: ["npm test"],
+          roles: DEFAULT_CREW_ROLES.map((role) =>
+            role.id === "chief" ? { ...role, model: "legacy-fake-model" } : { ...role },
+          ),
+        },
+      },
+    });
+
+    render(<CrewProjectSetup projectId="p-app" />);
+
+    const chiefModelSelect = screen.getByLabelText("Chief of Staff model");
+    expect(chiefModelSelect).toHaveValue("legacy-fake-model");
+    expect(
+      within(chiefModelSelect).getByRole("option", { name: "legacy-fake-model (unrecognized)" }),
+    ).toBeInTheDocument();
+    expect(
+      within(chiefModelSelect).getByRole("option", { name: "Provider default" }),
+    ).toHaveValue("default");
+    expect(
+      within(chiefModelSelect).getByRole("option", { name: "Claude Opus 4.6" }),
+    ).toHaveValue("claude-opus-4-6");
+
+    await user.click(screen.getByRole("button", { name: "Re-scan" }));
+    expect(screen.getByLabelText("Chief of Staff model")).toHaveValue("claude-sonnet-4-6");
+    expect(screen.getByLabelText("Builder model")).toHaveValue("default");
+  });
+
+  it("resets effort on incompatible provider switch, preserves persisted unsupported effort, and maps Codex xhigh to Extra high", async () => {
+    const user = userEvent.setup();
+    const codexCatalog: EngineModels = {
+      engine: "codex",
+      source: "engine",
+      fallback: false,
+      error: null,
+      checked_at: "2026-12-08T00:00:00Z",
+      models: [
+        {
+          id: "gpt-5.3-codex",
+          label: "GPT-5.3 Codex",
+          description: null,
+          is_default: true,
+          custom: false,
+          options: [
+            {
+              id: "effort",
+              label: "Effort",
+              values: [
+                { id: "low", label: "Low", default: false },
+                { id: "medium", label: "Medium", default: true },
+                { id: "high", label: "High", default: false },
+                { id: "xhigh", label: "Extra high", default: false },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+    const opencodeCatalog: EngineModels = {
+      engine: "opencode",
+      source: "engine",
+      fallback: false,
+      error: null,
+      checked_at: "2026-12-08T00:00:00Z",
+      models: [
+        { id: "opencode/big-pickle", label: "Big Pickle", description: null, is_default: true, custom: false, options: [] },
+      ],
+    };
+    mock.setEngineModels("codex", codexCatalog);
+    mock.setEngineModels("opencode", opencodeCatalog);
+    useModelStore.setState({
+      byEngine: { codex: codexCatalog, opencode: opencodeCatalog },
+      loading: {},
+      errors: {},
+    });
+    useCrewProfiles.setState({
+      projects: {
+        "p-app": {
+          projectId: "p-app",
+          status: "ready",
+          useGlobalDefaults: false,
+          workMode: "isolated",
+          maxParallelBots: 3,
+          checks: ["npm test"],
+          roles: DEFAULT_CREW_ROLES.map((role) =>
+            role.id === "research" ? { ...role, effort: "High" } : { ...role },
+          ),
+        },
+      },
+    });
+
+    render(<CrewProjectSetup projectId="p-app" />);
+
+    const researcherEffort = screen.getByLabelText("Researcher effort");
+    expect(researcherEffort).toHaveValue("High");
+    expect(
+      within(researcherEffort).getAllByRole("option").map((o) => o.textContent),
+    ).toEqual(["High (unsupported)", "Default"]);
+
+    const builderEffort = screen.getByLabelText("Builder effort");
+    expect(within(builderEffort).getAllByRole("option").map((o) => o.textContent)).toEqual([
+      "Default",
+      "Low",
+      "Medium",
+      "High",
+      "Extra high",
+    ]);
+    await user.selectOptions(builderEffort, "Extra high");
+    expect(builderEffort).toHaveValue("Extra high");
+
+    // Switching Builder from Codex (Extra high) to OpenCode (options: []) resets to Default
+    await user.selectOptions(screen.getByLabelText("Builder provider"), "OpenCode");
+    expect(screen.getByLabelText("Builder effort")).toHaveValue("Default");
+    expect(
+      within(screen.getByLabelText("Builder effort")).getAllByRole("option").map((o) => o.textContent),
+    ).toEqual(["Default"]);
+  });
+});

@@ -1,5 +1,5 @@
 import { Archive, GitFork, Loader2 } from "lucide-react";
-import { useMemo, type ReactNode } from "react";
+import { type ReactNode } from "react";
 import { api } from "./api";
 import type { Thread } from "../../api/types";
 import { useNow } from "../../lib/useNow";
@@ -10,18 +10,11 @@ import { useWorkspace } from "../../product/state/workspace";
 import { Button } from "../../ui/controls";
 import { unarchiveThread } from "../workspace";
 import { usageShare } from "./composer/ComposerExtras";
+import { useCompacting } from "./useCompacting";
 import { useThreadLogs } from "../../product/state/threadLogs";
 import { waitLeft } from "../../lib/format";
 
-/** A run whose prompt is the compact command, while it runs: the thread is being compacted. */
-export function useCompacting(thread: Thread): boolean {
-  const items = useThreadLogs((state) => state.logs[thread.id]?.items);
-  return useMemo(() => {
-    if (!thread.active_run || !items) return false;
-    const prompt = items.findLast((item) => item.kind === "message" && item.role === "user");
-    return prompt?.kind === "message" && prompt.text.trim() === "/compact";
-  }, [items, thread.active_run]);
-}
+export { useCompacting };
 
 const tokens = (count: number) => (count >= 1000 ? `${Math.round(count / 1000)}k` : String(count));
 
@@ -37,7 +30,6 @@ export function CompactingStep({ thread }: { thread: Thread }) {
         <Loader2 size={14} className="spin" aria-hidden />
         {share ? `Compacting · ${tokens(share.used)} tokens` : "Compacting"}
       </p>
-      <p className="compacting-note">Files, the plan and your messages are kept. Older tool output is summarised.</p>
     </div>
   );
 }

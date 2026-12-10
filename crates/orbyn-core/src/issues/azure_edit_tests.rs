@@ -8,6 +8,7 @@ use crate::issues::{IssueEdit, NewIssue};
 use orbyn_contracts::{IssueCloseReason, IssueStateCategory};
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 /// The method and address of every write the server saw, without the HTTP version.
 fn written_requests(seen: &[Seen]) -> Vec<String> {
@@ -879,4 +880,74 @@ async fn an_edit_of_a_missing_work_item_is_not_found() {
             && !error.to_string().contains("secret-detail"),
         "{error:?}"
     );
+}
+
+#[tokio::test]
+async fn update_and_set_state_timeout_and_drop_without_retrying() {
+    let edit = IssueEdit {
+        title: Some("New title"),
+        body: None,
+        labels: None,
+        assignees: None,
+    };
+    for (kind, timeout, make_reply) in [
+        (
+            "timeout",
+            Duration::from_millis(200),
+            Reply::hang as fn() -> Reply,
+        ),
+        (
+            "drop_connection",
+            Duration::from_secs(5),
+            Reply::drop_connection as fn() -> Reply,
+        ),
+        (
+            "truncated_body",
+            Duration::from_secs(5),
+            Reply::truncated_body as fn() -> Reply,
+        ),
+    ] {
+        for op in ["update", "set_state"] {
+            let server = Server::start(move |req| {
+                let base = base_of(req);
+                let path = req.path();
+                if req.line.starts_with("GET ") && path.ends_with("/states") {
+                    return type_states();
+                }
+                if req.line.starts_with("GET ") {
+                    return Reply::json(&item(&base, 21, "Active"));
+                }
+                make_reply()
+            })
+            .await;
+            let azure = Azure::for_test(&server.base, super::tests::TOKEN, timeout);
+            let error = match op {
+                "update" => azure
+                    .update("org/proj", "21", &edit)
+                    .await
+                    .map(|_| ())
+                    .unwrap_err(),
+                "set_state" => azure
+                    .set_state("org/proj", "21", "Closed", None)
+                    .await
+                    .map(|_| ())
+                    .unwrap_err(),
+                _ => unreachable!(),
+            };
+            assert!(
+                matches!(
+                    &error,
+                    CoreError::TrackerUnavailable(m)
+                        if m == "Azure DevOps did not answer." && !m.contains("possibly created")
+                ),
+                "{kind} {op}: {error:?}"
+            );
+            assert_eq!((error.status(), error.code()), (502, "tracker_unavailable"));
+            assert_eq!(
+                written_requests(&server.seen()).len(),
+                1,
+                "{kind} {op}: one PATCH only"
+            );
+        }
+    }
 }

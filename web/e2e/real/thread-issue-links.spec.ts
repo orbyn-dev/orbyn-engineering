@@ -19,8 +19,8 @@ test.describe.configure({ mode: "serial" });
  *
  * Not covered, and why: a failing tracker is not named under the search because `GET /api/issues/find` answers a plain
  * `IssueRef[]` with no per-tracker failure, and the four token trackers that could fail need a keychain token (an owner
- * action); the Linked threads card's read-failure notice and Retry need `GET /api/issues/links` to fail, but that is the
- * service's own store read and no real-service route can make it fail without a page mock; a real tracker is an owner action.
+ * action); the Linked threads card's read-failure notice and Retry are in `linked-threads-failure.spec.ts`, which makes the
+ * service's own store read fail by damaging its SQLite file from outside (no product route can); a real tracker is an owner action.
  */
 
 test.setTimeout(60_000);

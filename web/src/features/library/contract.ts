@@ -4,6 +4,7 @@
  * is a bare array. Nothing here repeats a generated type; only the client's own views are defined.
  */
 
+import type { ApplyEnvSet } from "../../generated/ApplyEnvSet";
 import type { EnvSet } from "../../generated/EnvSet";
 import type { EnvSetDraft } from "../../generated/EnvSetDraft";
 import type { ImportAnswer } from "../../generated/ImportAnswer";
@@ -12,6 +13,7 @@ import type { LibrarySummary } from "../../generated/LibrarySummary";
 import type { Param } from "../../generated/Param";
 import type { ProfileGrant } from "../../generated/ProfileGrant";
 import type { Prompt } from "../../generated/Prompt";
+import type { RunWorkflowAnswer } from "../../generated/RunWorkflowAnswer";
 import type { PromptDraft } from "../../generated/PromptDraft";
 import type { SuggestedEnvSet } from "../../generated/SuggestedEnvSet";
 import type { SuggestedPrompt } from "../../generated/SuggestedPrompt";
@@ -26,7 +28,7 @@ export type { LibraryLimits } from "../../generated/LibraryLimits";
 export type { LibrarySource } from "../../generated/LibrarySource";
 export type { LibrarySummary } from "../../generated/LibrarySummary";
 export type { ParamKind } from "../../generated/ParamKind";
-export type { ImportAnswer, LibraryDocument, ProfileGrant };
+export type { ApplyEnvSet, ImportAnswer, LibraryDocument, ProfileGrant, RunWorkflowAnswer };
 export type { EnvSet, EnvSetDraft, Param, Prompt, PromptDraft, Suggestions, Workflow, WorkflowDraft };
 
 /** `file` is a path under `.orbyn/` (`workflows.json`, `prompts.json` or `env-sets.json`); the service says it as a string. */
@@ -52,6 +54,17 @@ export const EXPORT_KINDS: readonly ExportKind[] = ["profiles", "workflows", "pr
 
 export const LIMITS = { name: 60, description: 200, command: 4000, body: 32 * 1024, params: 16, defaultValue: 500, choiceText: 60, choiceMin: 2, choiceMax: 20, envSetsPerWorkflow: 4, keysPerSet: 64, value: 8192 } as const;
 
+/** Optional read-only metadata a workflow entry may carry when managed, built-in, or locked by workspace policy. */
+export interface WorkflowReadOnlyMeta {
+  readonly?: boolean;
+  read_only?: boolean;
+  builtin?: boolean;
+  managed?: boolean;
+  read_only_reason?: string;
+}
+
+export type WorkflowEntry = Workflow & WorkflowReadOnlyMeta;
+
 export interface LibraryApi {
   /** `null` when the service has no library route (`404`): the feature is hidden, with no error. */
   summary(signal?: AbortSignal): Promise<LibrarySummary | null>;
@@ -67,9 +80,11 @@ export interface LibraryApi {
   deleteWorkflow(id: string): Promise<void>;
   /**
    * `where` is one of a thread and a project (a project runs in its latest thread). `ackGrants` is exactly the list a `409 confirm_required`
-   * named, never a stored or guessed one; a first run sends none.
+   * named, never a stored or guessed one; a first run sends none. `envSetIds` optionally overrides which env sets apply for this run.
    */
-  runWorkflow(id: string, values: Record<string, string>, where: { thread_id: string } | { project_id: string }, ackGrants?: readonly ProfileGrant[]): Promise<{ terminal_id: string }>;
+  runWorkflow(id: string, values: Record<string, string>, where: { thread_id: string } | { project_id: string }, ackGrants?: readonly ProfileGrant[], envSetIds?: readonly string[]): Promise<RunWorkflowAnswer>;
+  /** Applies an environment set to a new terminal session in the named thread or project. Person-class, never echoes values. */
+  applyEnvSet(id: string, where: { thread_id: string } | { project_id: string }): Promise<RunWorkflowAnswer>;
   createPrompt(draft: PromptDraft): Promise<Prompt>;
   updatePrompt(id: string, draft: PromptDraft, seenRevision: number): Promise<Prompt>;
   deletePrompt(id: string): Promise<void>;

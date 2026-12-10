@@ -1,7 +1,7 @@
 import { RefreshCw, Search, X } from "lucide-react";
 import "../pulls.css";
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { PullList, PullListEntry } from "../../../api/types";
+import type { PullList } from "../../../api/types";
 import { agoWords, relativeTime } from "../../../lib/format";
 import { useWaited } from "../../../lib/motion";
 import { deriveProjectIdentity } from "../../../product/projects/projectIdentity";
@@ -17,11 +17,15 @@ import { checkConnectionNow, useConnectionKind } from "../../../product/state/co
 import { ConfirmDialog } from "../../../ui/Dialog";
 import { PageBar } from "../../../product/ui/PageBar";
 import { ErrorState } from "../../../product/ui/states";
+import { BranchNoPull } from "../detail/BranchNoPull";
 import { PullDetail } from "../detail/PullDetail";
+import { PullRepoScope } from "../detail/pullRepo";
 import { RowMergeDialog } from "../detail/MergeDialog";
 import { PullsToolbar } from "./PullsToolbar";
+import type { ToolbarRepository } from "./toolbarTypes";
 import { PullRows, PullsHead, PullsSkeleton } from "./PullRows";
-import { DetailsBanner, NoPulls, OfflineBanner, RateLimitBanner, SignedOut, Unreachable } from "./PullStates";
+import { DetailsBanner, NoPulls, NoRepoPulls, OfflineBanner, RateLimitBanner, RepoReadFailedBanner, SignedOut, Unreachable } from "./PullStates";
+import { useProjectRepoPulls } from "./useProjectRepoPulls";
 import { usePullDetails } from "../model/usePullDetails";
 import { usePullRuns } from "../model/usePullRuns";
 import {
@@ -38,6 +42,7 @@ import {
   authorsOf,
   type PullData,
   type PullFilters,
+  type PullRowEntry,
   type PullSort,
   emptyColumns,
 } from "../model/pullModel";
@@ -65,20 +70,51 @@ export function PullsPage() {
   const [sort, setSort] = useState<PullSort>(defaultSort);
   const [filters, setFilters] = useState<PullFilters>(noFilters);
   const route = useRoute();
-  const selected = route.name === "pulls" && route.project !== undefined && route.number !== undefined ? { project: route.project, number: route.number } : null;
-  const setSelected = (next: { project: string; number: number } | null) =>
-    navigate(next ? { name: "pulls", project: next.project, number: next.number } : { name: "pulls" });
-  const [picked, setPicked] = useState<PullListEntry[]>([]);
-  const [merging, setMerging] = useState<PullListEntry | null>(null);
-  const [closing, setClosing] = useState<PullListEntry | null>(null);
+  const selected = route.name === "pulls" && route.project !== undefined && route.number !== undefined ? { project: route.project, number: route.number, repo: route.repo } : null;
+  // A row's Crew run marker names the Run tab in the address, because the shell keys the page by that address and the
+  // navigation remounts it: a state held here would be gone by the time the detail page mounts. Every other way in
+  // names no tab, so it opens the page on its first one.
+  const openOnRun = route.name === "pulls" && route.run === true;
+  const setSelected = (next: { project: string; number: number; run?: boolean; repo?: string } | null) =>
+    navigate(next ? { name: "pulls", project: next.project, number: next.number, ...(next.run ? { run: true } : {}), ...(next.repo ? { repo: next.repo } : {}) } : { name: "pulls" });
+  const [picked, setPicked] = useState<PullRowEntry[]>([]);
+  const [merging, setMerging] = useState<PullRowEntry | null>(null);
+  const [closing, setClosing] = useState<PullRowEntry | null>(null);
+  const [repoByProject, setRepoByProject] = useState<Record<string, string | null>>({});
   const pushToast = useUi((state) => state.pushToast);
   const projects = useVisibleProjects();
   const phone = useLayoutWidth() === "phone";
   const connection = useConnectionKind();
-  const asked = statesToAsk(filters.states);
+  const asked = useMemo(() => statesToAsk(filters.states), [filters.states]);
+  const projectReposRead = useAsync(
+    filters.project ? `pulls:project-repos:${filters.project}` : "pulls:project-repos:none",
+    (signal) => (filters.project ? pullsApi.projectRepos(filters.project, signal) : Promise.resolve([])),
+    { keep: true },
+  );
+  const projectRepos = useMemo(
+    () => (filters.project ? (projectReposRead.data ?? []) : []),
+    [filters.project, projectReposRead.data],
+  );
+  const multiRepo = filters.project !== null && projectRepos.length > 1;
+  const selectedRepoId = multiRepo && filters.project ? (repoByProject[filters.project] ?? null) : null;
+  const activeRepo = useMemo(
+    () => (selectedRepoId ? projectRepos.find((entry) => entry.id === selectedRepoId) ?? null : null),
+    [projectRepos, selectedRepoId],
+  );
+  const effectiveRepoId = activeRepo?.id ?? null;
+  const repoPulls = useProjectRepoPulls({
+    projectId: filters.project,
+    repos: projectRepos,
+    states: asked,
+    query: submitted,
+    selectedRepoId: effectiveRepoId,
+  });
   const list = useAsync(`pulls:${[...asked].sort().join("+")}:${submitted}`, (signal, how) => loadPulls(asked, submitted, signal, how), { keep: true, refreshOn: topics("pulls") });
   const forges = useAsync("pulls:forges", (signal) => pullsApi.forges(signal), { refreshOn: topics("forges") });
-  const all = useMemo(() => list.data?.pulls ?? [], [list.data]);
+  const all = useMemo<PullRowEntry[]>(
+    () => (repoPulls.active ? repoPulls.pulls : (list.data?.pulls ?? [])),
+    [repoPulls.active, repoPulls.pulls, list.data],
+  );
   const details = usePullDetails(all);
   // Which rows a crew run made, from the run link read: no marker for a pull request no local ledger names.
   const runs = usePullRuns(all);
@@ -98,7 +134,7 @@ export function PullsPage() {
   }, [details.byKey, viewers]);
   // A filter never runs on missing data: while details are on their way the unfiltered rows stay,
   // and after a failure they stay with a banner.
-  const missing = all.some(({ project_id, pull }) => !details.byKey.has(detailsKey(project_id, pull.number)));
+  const missing = all.some(({ project_id, repo_id, pull }) => !details.byKey.has(detailsKey(project_id, pull.number, repo_id)));
   // The rate limit pausing reviewers is the same as not having them: the filter cannot apply yet.
   // A check at the reset time keeps the pause on screen until its answer says otherwise.
   const rateLimited = details.paused.includes("requested_reviewers");
@@ -107,13 +143,19 @@ export function PullsPage() {
   const paused = blocked && rateLimited;
   const filterWaiting = blocked && !detailsFailed && !paused;
   // Without a creation time the number orders by date, which only means something inside one repository.
-  const oneRepo = has.createdAt || filters.project !== null || new Set(all.map((entry) => entry.project_id)).size <= 1;
+  const oneRepo =
+    has.createdAt ||
+    (filters.project !== null && (!multiRepo || effectiveRepoId !== null)) ||
+    (!repoPulls.active && new Set(all.map((entry) => entry.project_id)).size <= 1);
   const orderBy = oneRepo || sort.by !== "created" ? sort : defaultSort;
   const rows = useMemo(
     () => visiblePulls(all, blocked ? withoutDetailFilters(filters) : filters, tokens, orderBy, viewers, details.byKey),
     [all, blocked, filters, tokens, orderBy, viewers, details.byKey],
   );
-  const refresh = () => void list.reload();
+  const refresh = () => {
+    if (repoPulls.active) repoPulls.reload();
+    else void list.reload();
+  };
   // Coming back from a pull request, by any way, reads the list again: what it did may have changed a row.
   const wasOpen = useRef(false);
   const open = selected !== null;
@@ -123,9 +165,17 @@ export function PullsPage() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
   /** The row may leave the list: focus goes to the row now in its place, or else the heading. */
-  const afterRowAction = (entry: PullListEntry) => {
-    const at = rows.findIndex((one) => one.project_id === entry.project_id && one.pull.number === entry.pull.number);
-    void list.reload().then(() =>
+  const afterRowAction = (entry: PullRowEntry) => {
+    const at = rows.findIndex(
+      (one) =>
+        one.project_id === entry.project_id &&
+        one.pull.number === entry.pull.number &&
+        (one.repo_id ?? null) === (entry.repo_id ?? null),
+    );
+    const reload = repoPulls.active
+      ? Promise.resolve(repoPulls.reload())
+      : list.reload();
+    void reload.then(() =>
       requestAnimationFrame(() => {
         const buttons = document.querySelectorAll<HTMLElement>(".pull-rows .pull-open");
         (buttons[Math.min(Math.max(at, 0), buttons.length - 1)] ?? document.querySelector<HTMLElement>("[data-page-title]"))?.focus();
@@ -134,10 +184,12 @@ export function PullsPage() {
   };
   const refreshByPerson = () => {
     details.markFresh();
-    void list.reloadNow();
+    if (repoPulls.active) repoPulls.reloadNow();
+    else void list.reloadNow();
   };
-  const loading = list.status === "loading";
-  const refreshing = list.status === "ready" && list.refreshing;
+  const loading = repoPulls.active ? repoPulls.loading : list.status === "loading";
+  const partialLoading = repoPulls.active && repoPulls.anyReady && repoPulls.loadingRepos > 0;
+  const refreshing = repoPulls.active ? repoPulls.refreshing : list.status === "ready" && list.refreshing;
   // A load that finishes inside 400 ms shows nothing under the header. A longer one shows the
   // static skeleton, and the rows then fade in as it leaves.
   const skeletonShown = useWaited(loading) || (filterWaiting && details.waited);
@@ -145,7 +197,8 @@ export function PullsPage() {
   useEffect(() => {
     if (loading) setRevealed(skeletonShown);
   }, [loading, skeletonShown]);
-  const loadedAt = useMemo(() => (list.data ? Date.now() : null), [list.data]);
+  const listLoadedAt = useMemo(() => (list.data ? Date.now() : null), [list.data]);
+  const loadedAt = repoPulls.active ? repoPulls.loadedAt : listLoadedAt;
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 30_000);
@@ -162,9 +215,21 @@ export function PullsPage() {
   };
   const closePicked = async () => {
     const byProject = new Map<string, number[]>();
-    for (const { project_id: project, pull } of picked) byProject.set(project, [...(byProject.get(project) ?? []), pull.number]);
+    const scoped: PullRowEntry[] = [];
+    for (const entry of picked) {
+      if (entry.repo_id) scoped.push(entry);
+      else byProject.set(entry.project_id, [...(byProject.get(entry.project_id) ?? []), entry.pull.number]);
+    }
     try {
-      const results = await Promise.all([...byProject].map(([project, numbers]) => pullsApi.closeMany(project, numbers)));
+      const results = await Promise.all([
+        ...[...byProject].map(([project, numbers]) => pullsApi.closeMany(project, numbers)),
+        ...scoped.map((entry) =>
+          pullsApi.action(entry.project_id, entry.pull.number, "close", entry.repo_id).then(
+            () => [{ number: entry.pull.number, ok: true, message: null }],
+            (err: unknown) => [{ number: entry.pull.number, ok: false, message: toFailure(err).message }],
+          ),
+        ),
+      ]);
       const failed = results.flat().filter((result) => !result.ok);
       pushToast(failed.length > 0 ? `Couldn't close ${failed.map((result) => `#${result.number}`).join(", ")}` : `Closed ${picked.length}`);
       setPicked([]);
@@ -174,12 +239,35 @@ export function PullsPage() {
     }
   };
   const nameOf = (id: string) => projects?.find((project) => project.id === id)?.name ?? "";
-  const count = (test: (pull: PullListEntry["pull"]) => boolean) => all.filter(({ pull }) => test(pull)).length;
+  const count = (test: (pull: PullRowEntry["pull"]) => boolean) => all.filter(({ pull }) => test(pull)).length;
+  const toolbarRepositories = useMemo<ToolbarRepository[] | undefined>(
+    () =>
+      !multiRepo
+        ? undefined
+        : projectRepos.map((repo) => ({
+            id: repo.id,
+            name: repo.name,
+            color: deriveProjectIdentity(repo.name).color,
+            count: repoPulls.openCounts[repo.id],
+            error: repoPulls.repoErrors[repo.id],
+          })),
+    [multiRepo, projectRepos, repoPulls.openCounts, repoPulls.repoErrors],
+  );
+  const repoAllCount = useMemo(
+    () =>
+      !multiRepo
+        ? undefined
+        : projectRepos.reduce((sum, repo) => sum + (repoPulls.openCounts[repo.id] ?? 0), 0),
+    [multiRepo, projectRepos, repoPulls.openCounts],
+  );
   const toolbarProjects = (projects ?? []).map((project) => ({
     id: project.id,
     name: project.name,
     color: project.project_icon && project.project_icon.kind !== "emoji" ? project.project_icon.color : deriveProjectIdentity(project.name).color,
-    count: all.filter((entry) => entry.project_id === project.id).length,
+    count:
+      repoPulls.active && filters.project === project.id
+        ? all.length
+        : (list.data?.pulls ?? []).filter((entry) => entry.project_id === project.id).length,
   }));
   const labelCounts = labelsOf(all).map((name) => ({ name, count: count((pull) => pull.labels.includes(name)) }));
   const requesters = useMemo(() => {
@@ -207,19 +295,40 @@ export function PullsPage() {
   );
   const emptyCols = emptyColumns(rows, details.byKey, viewers);
   const env = { status: details.status, waited: details.waited, paused: details.paused, viewers };
-  const failure = list.status === "error" && !list.data;
-  const unreachable = list.status === "ready" && all.length === 0 && list.data.failed.length > 0;
+  const failure = !repoPulls.active && list.status === "error" && !list.data;
+  const unreachable = repoPulls.active
+    ? repoPulls.allFailed
+    : list.status === "ready" && all.length === 0 && list.data.failed.length > 0;
+  const partialRepoFailed =
+    repoPulls.active && effectiveRepoId === null && repoPulls.failedRepos.length > 0 && !unreachable
+      ? repoPulls.failedRepos
+      : [];
+  const emptyPillWord =
+    filters.states.length === 1 && filters.states[0] === "open" && filters.draft === "only"
+      ? "draft"
+      : filters.states.length === 1
+        ? filters.states[0]!
+        : "open";
 
+  if (route.name === "pulls" && route.project !== undefined && route.branch !== undefined) {
+    return (
+      <div className="pulls-page">
+        <BranchNoPull key={`${route.project}:${route.branch}`} projectId={route.project} branch={route.branch} />
+      </div>
+    );
+  }
   if (selected) {
     return (
       <div className="pulls-page">
-        <PullDetail
-          layout="page"
-          key={`${selected.project}:${selected.number}`}
-          projectId={selected.project}
-          number={selected.number}
-          onOpen={(number) => setSelected({ project: selected.project, number })}
-        />
+        <PullRepoScope repoId={selected.repo} key={`${selected.project}:${selected.repo ?? ""}:${selected.number}`}>
+          <PullDetail
+            layout="page"
+            projectId={selected.project}
+            number={selected.number}
+            initialTab={openOnRun ? "run" : undefined}
+            onOpen={(number) => setSelected({ project: selected.project, number, repo: selected.repo })}
+          />
+        </PullRepoScope>
       </div>
     );
   }
@@ -284,7 +393,15 @@ export function PullsPage() {
             onTokens={setTokens}
             onSubmit={setSubmitted}
             projects={toolbarProjects}
-            allCount={all.length}
+            allCount={repoPulls.active ? (repoAllCount ?? all.length) : all.length}
+            repositories={toolbarRepositories}
+            selectedRepo={effectiveRepoId}
+            repoAllCount={repoAllCount}
+            onSelectRepo={(repoId) => {
+              if (!filters.project) return;
+              setPicked([]);
+              setRepoByProject((prev) => ({ ...prev, [filters.project!]: repoId }));
+            }}
             authors={authorsOf(all)}
             labels={labelCounts}
             requesters={requesters}
@@ -303,6 +420,13 @@ export function PullsPage() {
             </p>
           ) : null}
           {paused ? <RateLimitBanner forge={forgeLabel} resumeAt={details.resumeAt} still={details.stillLimited} nextCheckAt={details.nextCheckAt} /> : null}
+          {partialRepoFailed.map((repo) => (
+            <RepoReadFailedBanner
+              key={repo.id}
+              repoName={repo.name}
+              onRetry={() => repoPulls.retryRepo(repo.id)}
+            />
+          ))}
           {detailsFailed ? (
             <DetailsBanner
               onRetry={details.retry}
@@ -341,12 +465,26 @@ export function PullsPage() {
                 forge={forgeLabel}
                 onRetry={refresh}
                 onCopy={() => {
-                  const lines = (list.data?.failed ?? []).map((one) => `${nameOf(one.project_id)}: ${one.message}`).join("\n");
+                  const lines = repoPulls.active
+                    ? repoPulls.failedRepos.map((one) => `${one.name}: ${one.message}`).join("\n")
+                    : (list.data?.failed ?? []).map((one) => `${nameOf(one.project_id)}: ${one.message}`).join("\n");
                   void navigator.clipboard?.writeText(lines).then(
                     () => pushToast("Copied"),
                     () => pushToast("Couldn't copy"),
                   );
                 }}
+              />
+            ) : multiRepo &&
+              activeRepo !== null &&
+              rows.length === 0 &&
+              !partialLoading &&
+              submitted === "" &&
+              tokens.length === 0 &&
+              chips.length === 0 ? (
+              <NoRepoPulls
+                repoName={activeRepo.name}
+                pill={emptyPillWord}
+                showGitHint={filters.states.includes("open")}
               />
             ) : rows.length === 0 && criteria.length > 0 ? (
               <div className="pulls-nomatch">
@@ -354,7 +492,7 @@ export function PullsPage() {
                 <b>{filters.project ? "No pull requests" : "No pull requests match"}</b>
                 <p>
                   {filters.project
-                    ? `No pull requests in ${nameOf(filters.project)} match these filters.`
+                    ? `No pull requests in ${activeRepo ? activeRepo.name : nameOf(filters.project)} match these filters.`
                     : `Nothing in ${sentence(filters.states.map((state) => state[0]!.toUpperCase() + state.slice(1)))} matches ${sentence(criteria)}.`}
                 </p>
                 <Button icon={<X size={14} aria-hidden />} tone="primary" onClick={clearAll}>
@@ -367,6 +505,7 @@ export function PullsPage() {
               <>
                 <PullsHead />
                 <PullRows {...rowProps()} />
+                {partialLoading ? <PullsSkeleton /> : null}
               </>
             )}
           </div>
@@ -374,6 +513,7 @@ export function PullsPage() {
       )}
       {merging ? <RowMergeDialog
           projectId={merging.project_id}
+          repoId={merging.repo_id}
           number={merging.pull.number}
           onClose={() => setMerging(null)}
           onStale={refresh}
@@ -389,7 +529,7 @@ export function PullsPage() {
           tone="danger"
           cancelFocus
           onClose={() => setClosing(null)}
-          onConfirm={() => pullsApi.action(closing.project_id, closing.pull.number, "close").then(() => (pushToast("Closed"), afterRowAction(closing)))}
+          onConfirm={() => pullsApi.action(closing.project_id, closing.pull.number, "close", ...(closing.repo_id ? [closing.repo_id] : [])).then(() => (pushToast("Closed"), afterRowAction(closing)))}
         >
           <p>{closing.pull.title} is closed without merging. It can be reopened.</p>
         </ConfirmDialog>
@@ -407,17 +547,38 @@ export function PullsPage() {
       revealed,
       online: connection !== "offline",
       projectName: nameOf,
-      onPick: (entry: PullListEntry) =>
+      rowLabel: (entry: PullRowEntry) => {
+        if (!repoPulls.active) return nameOf(entry.project_id);
+        return effectiveRepoId !== null ? null : (entry.repo_name ?? nameOf(entry.project_id));
+      },
+      onPick: (entry: PullRowEntry) =>
         setPicked(
-          picked.some((one) => one.project_id === entry.project_id && one.pull.number === entry.pull.number)
-            ? picked.filter((one) => !(one.project_id === entry.project_id && one.pull.number === entry.pull.number))
+          picked.some(
+            (one) =>
+              one.project_id === entry.project_id &&
+              one.pull.number === entry.pull.number &&
+              (one.repo_id ?? null) === (entry.repo_id ?? null),
+          )
+            ? picked.filter(
+                (one) =>
+                  !(
+                    one.project_id === entry.project_id &&
+                    one.pull.number === entry.pull.number &&
+                    (one.repo_id ?? null) === (entry.repo_id ?? null)
+                  ),
+              )
             : [...picked, entry],
         ),
-      onOpen: (entry: PullListEntry) => setSelected({ project: entry.project_id, number: entry.pull.number }),
-      onReopen: (entry: PullListEntry) => quick(pullsApi.action(entry.project_id, entry.pull.number, "reopen"), "Reopened"),
-      onReady: (entry: PullListEntry) => quick(pullsApi.update(entry.project_id, entry.pull.number, { draft: false }), "Ready for review"),
-      onMerge: (entry: PullListEntry) => setMerging(entry),
-      onClose: (entry: PullListEntry) => setClosing(entry),
+      onOpen: (entry: PullRowEntry) =>
+        setSelected({ project: entry.project_id, number: entry.pull.number, repo: entry.repo_id }),
+      onOpenRun: (entry: PullRowEntry) =>
+        setSelected({ project: entry.project_id, number: entry.pull.number, run: true, repo: entry.repo_id }),
+      onReopen: (entry: PullRowEntry) =>
+        quick(pullsApi.action(entry.project_id, entry.pull.number, "reopen", ...(entry.repo_id ? [entry.repo_id] : [])), "Reopened"),
+      onReady: (entry: PullRowEntry) =>
+        quick(pullsApi.update(entry.project_id, entry.pull.number, { draft: false }, ...(entry.repo_id ? [entry.repo_id] : [])), "Ready for review"),
+      onMerge: (entry: PullRowEntry) => setMerging(entry),
+      onClose: (entry: PullRowEntry) => setClosing(entry),
     };
   }
 }

@@ -127,6 +127,9 @@ fn reply_run_id(reply: &Value) -> String {
 async fn an_approved_effect_call_completes_the_run_and_records_an_ok_call() {
     let dir = TempDir::new();
     let (service, thread) = setup(&dir, options(true, true), ENGINE).await;
+    service
+        .patch(&thread, json!({ "permission_mode": "supervised" }))
+        .await;
     enable_code_mode(&service).await;
 
     let script = format!(
@@ -190,6 +193,9 @@ async fn an_approved_effect_call_completes_the_run_and_records_an_ok_call() {
 async fn a_denied_effect_call_ends_the_run_denied_with_the_gate_reason() {
     let dir = TempDir::new();
     let (service, thread) = setup(&dir, options(true, true), ENGINE).await;
+    service
+        .patch(&thread, json!({ "permission_mode": "supervised" }))
+        .await;
     enable_code_mode(&service).await;
 
     let script = format!(
@@ -245,6 +251,9 @@ async fn a_denied_effect_call_ends_the_run_denied_with_the_gate_reason() {
 async fn a_script_with_a_syntax_error_ends_syntax() {
     let dir = TempDir::new();
     let (service, thread) = setup(&dir, options(true, true), ENGINE).await;
+    service
+        .patch(&thread, json!({ "permission_mode": "supervised" }))
+        .await;
     enable_code_mode(&service).await;
 
     admit_code_run(&service, &thread, "const a = 1;\nconst = ;").await;
@@ -270,6 +279,9 @@ async fn a_script_with_a_syntax_error_ends_syntax() {
 async fn a_script_that_throws_ends_runtime_with_its_message() {
     let dir = TempDir::new();
     let (service, thread) = setup(&dir, options(true, true), ENGINE).await;
+    service
+        .patch(&thread, json!({ "permission_mode": "supervised" }))
+        .await;
     enable_code_mode(&service).await;
 
     admit_code_run(&service, &thread, "throw new Error('the script threw');").await;
@@ -303,6 +315,9 @@ async fn a_script_that_throws_ends_runtime_with_its_message() {
 async fn a_script_over_64_kib_is_refused_before_it_runs_and_leaves_no_record() {
     let dir = TempDir::new();
     let (service, thread) = setup(&dir, options(true, true), ENGINE).await;
+    service
+        .patch(&thread, json!({ "permission_mode": "supervised" }))
+        .await;
     enable_code_mode(&service).await;
 
     let script = "x".repeat(64 * 1024 + 1);
@@ -334,6 +349,9 @@ async fn a_script_over_64_kib_is_refused_before_it_runs_and_leaves_no_record() {
 async fn more_than_200_inner_calls_end_the_run_at_the_call_limit() {
     let dir = TempDir::new();
     let (service, thread) = setup(&dir, options(true, true), ENGINE).await;
+    service
+        .patch(&thread, json!({ "permission_mode": "supervised" }))
+        .await;
     enable_code_mode(&service).await;
 
     let script = "for (let i = 0; i < 201; i++) {\n\
@@ -380,6 +398,9 @@ async fn more_than_200_inner_calls_end_the_run_at_the_call_limit() {
 async fn a_heap_bomb_ends_the_run_at_the_heap_limit() {
     let dir = TempDir::new();
     let (service, thread) = setup(&dir, options(true, true), ENGINE).await;
+    service
+        .patch(&thread, json!({ "permission_mode": "supervised" }))
+        .await;
     enable_code_mode(&service).await;
 
     let script = "const a = []; while (true) a.push(\"x\".repeat(1e6));";
@@ -400,6 +421,9 @@ async fn a_heap_bomb_ends_the_run_at_the_heap_limit() {
 async fn more_than_500_log_lines_are_truncated_and_keep_the_newest() {
     let dir = TempDir::new();
     let (service, thread) = setup(&dir, options(true, true), ENGINE).await;
+    service
+        .patch(&thread, json!({ "permission_mode": "supervised" }))
+        .await;
     enable_code_mode(&service).await;
 
     let script = "for (let i = 1; i <= 501; i++) console.log('line-' + i);\n\
@@ -432,6 +456,9 @@ async fn more_than_500_log_lines_are_truncated_and_keep_the_newest() {
 async fn a_restart_marks_a_run_held_on_an_approval_as_lost() {
     let dir = TempDir::new();
     let (mut first, thread) = setup(&dir, options(true, true), ENGINE).await;
+    first
+        .patch(&thread, json!({ "permission_mode": "supervised" }))
+        .await;
     enable_code_mode(&first).await;
 
     let script = format!(

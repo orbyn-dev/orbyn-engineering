@@ -14,6 +14,9 @@ export function ComposerField({
   compacting,
   serviceDown,
   pendingHere,
+  suggestOpen = false,
+  listboxId,
+  activeOptionId,
   setDraft,
   setCaret,
   setHighlight,
@@ -31,6 +34,9 @@ export function ComposerField({
   compacting: boolean;
   serviceDown: boolean;
   pendingHere: readonly unknown[];
+  suggestOpen?: boolean;
+  listboxId?: string;
+  activeOptionId?: string;
   setDraft(threadId: string, text: string): void;
   setCaret(caret: number): void;
   setHighlight(index: number): void;
@@ -70,15 +76,19 @@ export function ComposerField({
       dir="auto"
       aria-label={`Message ${thread.title}`}
       aria-describedby="composer-help"
+      aria-autocomplete="list"
+      aria-expanded={suggestOpen}
+      aria-controls={suggestOpen ? listboxId : undefined}
+      aria-activedescendant={activeOptionId}
       placeholder={
         compacting
           ? "Waiting for compact to finish"
           : serviceDown
-          ? "Your draft is kept. Sending waits for the Orbyn service."
+          ? "Draft saved. Waiting for Orbyn."
           : pendingHere.length > 0
           ? engine?.capabilities.decline_feedback
             ? "Type a reply to decline with feedback"
-            : "Send a message to decline and redirect the agent"
+            : "Reply to decline and redirect"
           : "Ask anything. @ files, $ skills, / commands"
       }
       data-autofocus={layout === "phone" ? undefined : true}

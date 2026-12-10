@@ -6,7 +6,7 @@ import type { AutopilotAreaRecord } from "./AutopilotAreaRecord";
  */
 export type AutopilotAreaEvent = { id: number, 
 /**
- * `demoted`, `recovery_reset`, `restored`, `override_set` or `override_cleared`.
+ * `promoted`, `demoted`, `recovery_reset`, `restored`, `override_set` or `override_cleared`.
  */
 kind: string, from_mode?: string | null, to_mode?: string | null, 
 /**
@@ -14,6 +14,6 @@ kind: string, from_mode?: string | null, to_mode?: string | null,
  */
 decided_by: string, 
 /**
- * The revert commit, `restore:<recovery start>` or `person:<audit id>`.
+ * The revert commit, `promote:<merge id>`, `escape:<id>`, `comment:<merge id>`, `restore:<recovery start>` or `person:<audit id>`.
  */
-cause: string, record: AutopilotAreaRecord, at: number, };
+cause: string, record: AutopilotAreaRecord, reason?: string | null, at: number, };

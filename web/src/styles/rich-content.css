@@ -1,6 +1,8 @@
 /* Rich Markdown */
 .md-table-wrap {
   position: relative;
+  min-width: 0;
+  max-width: 100%;
 }
 .md-table-actions {
   display: flex;
@@ -116,7 +118,7 @@
 .lightbox-stage img {
   max-width: 90%;
   max-height: 90%;
-  transition: transform var(--m-fast) ease;
+  transition: transform var(--m-fast) var(--m-out);
 }
 .lightbox-stage video {
   max-width: 90%;
@@ -243,6 +245,7 @@
 .context-meter circle + circle {
   stroke: color-mix(in srgb, var(--color-muted) 72%, transparent);
   stroke-linecap: round;
+  transition: stroke-dasharray var(--m-base) var(--m-out);
 }
 .composer-banner {
   display: flex;

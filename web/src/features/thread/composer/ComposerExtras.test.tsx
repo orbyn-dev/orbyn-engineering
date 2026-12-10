@@ -127,6 +127,61 @@ describe("ContextMeter", () => {
     const busy = render(<ContextMeter threadId="t" disabled />);
     expect(await within(busy.container).findByRole("button", { name: /Compact the conversation/ })).toBeDisabled();
   });
+
+  it("guards against duplicate clicks while compacting is in flight and disables with Compacting conversation…", async () => {
+    setUsage({ total_tokens: 9000, context_window: 10000 });
+    vi.mocked(api.commands).mockResolvedValue([compactCommand]);
+    const inFlight = deferred<Run>();
+    const start = vi.spyOn(api, "startRun").mockReturnValue(inFlight.promise);
+    render(<ContextMeter threadId="t" disabled={false} />);
+    const meter = await screen.findByRole("button", { name: /Compact the conversation/ });
+    await userEvent.dblClick(meter);
+    expect(start).toHaveBeenCalledTimes(1);
+    expect(meter).toBeDisabled();
+    expect(meter).toHaveAttribute("aria-busy", "true");
+    expect(meter).toHaveAttribute("aria-label", "Compacting conversation…");
+    expect(meter).toHaveAttribute("title", "Compacting conversation…");
+
+    await act(async () => inFlight.resolve({} as Run));
+    await waitFor(() => expect(meter).toBeEnabled());
+    expect(meter).toHaveAccessibleName(/Compact the conversation/);
+  });
+
+  it("disables and shows Compacting conversation… while the thread is actively compacting", async () => {
+    useWorkspace.setState({
+      threads: { t: { ...thread, active_run: { id: "r-cmp", thread_id: "t", state: "running" } as never } },
+    });
+    useThreadLogs.setState({
+      logs: { t: { ...emptyLog, usage: { total_tokens: 9000, context_window: 10000 } } },
+      prompts: { t: [{ runId: "r-cmp", text: "/compact" }] },
+    });
+    vi.mocked(api.commands).mockResolvedValue([compactCommand]);
+    render(<ContextMeter threadId="t" disabled={false} />);
+    const meter = await screen.findByRole("button", { name: "Compacting conversation…" });
+    expect(meter).toBeDisabled();
+    expect(meter).toHaveAttribute("title", "Compacting conversation…");
+  });
+
+  it("ignores stale compact failures after switching threads", async () => {
+    let rejectRun: (reason?: unknown) => void = () => undefined;
+    vi.spyOn(api, "startRun").mockImplementation(() => new Promise<Run>((_, reject) => { rejectRun = reject; }));
+    vi.mocked(api.commands).mockResolvedValue([compactCommand]);
+    useWorkspace.setState({ threads: { t: thread, t2: { ...thread, id: "t2" } } });
+    useThreadLogs.setState({
+      logs: {
+        t: { ...emptyLog, usage: { total_tokens: 9000, context_window: 10000 } },
+        t2: { ...emptyLog, usage: { total_tokens: 9000, context_window: 10000 } },
+      },
+    });
+    const view = render(<ContextMeter threadId="t" disabled={false} />);
+    const meter = await screen.findByRole("button", { name: /Compact the conversation/ });
+    await userEvent.click(meter);
+    view.rerender(<ContextMeter threadId="t2" disabled={false} />);
+    const meter2 = await screen.findByRole("button", { name: /Compact the conversation/ });
+    expect(meter2).toBeEnabled();
+    await act(async () => rejectRun(new ApiFailure("busy", "Stale failure.", 409)));
+    expect(meter2).toHaveAccessibleName(/Compact the conversation/);
+  });
 });
 
 describe("CompactOffer", () => {
@@ -148,7 +203,7 @@ describe("CompactOffer", () => {
     expect(screen.queryByRole("status")).toBeNull();
     await act(async () => read.resolve(null));
     const status = await screen.findByRole("status");
-    expect(status).toHaveTextContent("This thread's prompt cache has expired. Compact it before the next turn?");
+    expect(status).toHaveTextContent("Prompt cache expired. Compact before next turn?");
     await userEvent.click(within(status).getByRole("button", { name: "Dismiss compact offer" }));
     expect(screen.queryByRole("status")).toBeNull();
   });
@@ -224,7 +279,7 @@ describe("StopNotice", () => {
     act(() => vi.advanceTimersByTime(FORCE_STOP_AFTER_MS - 1));
     expect(screen.queryByRole("status")).toBeNull();
     act(() => vi.advanceTimersByTime(1));
-    expect(screen.getByRole("status")).toHaveTextContent("Agent not responding to Stop. Force stop kills its processes.");
+    expect(screen.getByRole("status")).toHaveTextContent("Not responding. Force stop kills processes.");
   });
 
   it("reports a failed force stop and leaves Force stop enabled", async () => {

@@ -4,6 +4,9 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { EngineModels, EngineStatus } from "../../../api/types";
+import { CLAUDE_CLI_NOTE, CLAUDE_SDK_NOTE } from "../../../product/engines/claudePath";
+import { createEngineHostMock } from "../../../../mock/engineHost";
+import { setEngineHostApi } from "../../enginehost";
 import { ModelPickerTrigger } from "./ModelPicker";
 import { useModelStore } from "../../../product/state/modelStore";
 import { installMockFetch, setViewportWidth } from "../../../test-support";
@@ -22,7 +25,10 @@ beforeEach(() => {
   mock = installMockFetch();
   lists({ codex: catalog });
 });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  setEngineHostApi(null);
+  vi.unstubAllGlobals();
+});
 
 it("keeps the actual model picker inside its owning settings dialog and restores focus after choosing", async () => {
   const picked = vi.fn(); const user = userEvent.setup();
@@ -122,17 +128,17 @@ async function openTwo() {
 
 it("builds its chips from the engines it is given: All, then each by its full name", async () => {
   const { picker } = await openTwo();
-  expect(within(picker).getAllByRole("button").filter((button) => button.hasAttribute("aria-pressed")).map((tab) => tab.textContent)).toEqual(["All", "Claude (SDK)", "Claude (CLI)", "Codex"]);
+  expect(within(picker).getAllByRole("button").filter((button) => button.hasAttribute("aria-pressed")).map((tab) => tab.textContent)).toEqual(["All", "Claude", "Codex"]);
   expect(within(picker).getByRole("button", { name: "All" })).toHaveAttribute("aria-pressed", "true");
 });
 
 it("lists every provider under its full name, with the note only where the engine reported one", async () => {
   const { picker } = await openTwo();
   const groups = within(picker).getAllByRole("group");
-  expect(groups.map((group) => group.getAttribute("aria-label"))).toEqual(["Claude (SDK)", "Claude (CLI)", "Codex"]);
-  const sdk = within(picker).getByRole("group", { name: "Claude (SDK)" });
-  expect(within(sdk).getByRole("option", { name: /Opus 5.5/ })).toHaveTextContent("Deepest reasoning.");
-  const bare = within(sdk).getByRole("option", { name: /Sonnet 5.5/ });
+  expect(groups.map((group) => group.getAttribute("aria-label"))).toEqual(["Claude", "Codex"]);
+  const claudeGroup = within(picker).getByRole("group", { name: "Claude" });
+  expect(within(claudeGroup).getByRole("option", { name: /Opus 5.5/ })).toHaveTextContent("Deepest reasoning.");
+  const bare = within(claudeGroup).getByRole("option", { name: /Sonnet 5.5/ });
   expect(bare.querySelector("small")).toBeNull();
   expect(within(picker).getByRole("option", { name: /Small model/ })).toHaveAttribute("aria-selected", "true");
 });
@@ -143,16 +149,16 @@ it("a chip shows only that provider's models, and the arrow keys move between ch
   expect(within(picker).getAllByRole("option").map((option) => option.querySelector("b")?.textContent)).toEqual(["Small model", "Big model"]);
   within(picker).getByRole("button", { name: "Codex" }).focus();
   await user.keyboard("{ArrowLeft}");
-  expect(within(picker).getByRole("button", { name: "Claude (CLI)" })).toHaveFocus();
-  expect(within(picker).getByRole("button", { name: "Claude (CLI)" })).toHaveAttribute("aria-pressed", "true");
+  expect(within(picker).getByRole("button", { name: "Claude" })).toHaveFocus();
+  expect(within(picker).getByRole("button", { name: "Claude" })).toHaveAttribute("aria-pressed", "true");
   await user.keyboard("{Home}");
   expect(within(picker).getByRole("button", { name: "All" })).toHaveAttribute("aria-pressed", "true");
-  expect(within(picker).getAllByRole("option")).toHaveLength(6);
+  expect(within(picker).getAllByRole("option")).toHaveLength(4);
 });
 
 it("typing filters across all providers and drops a heading that has no match", async () => {
   const { user, picker, search } = await openTwo();
-  await user.click(within(picker).getByRole("button", { name: "Claude (SDK)" }));
+  await user.click(within(picker).getByRole("button", { name: "Claude" }));
   await user.type(search, "big");
   expect(within(picker).getAllByRole("option").map((option) => option.querySelector("b")?.textContent)).toEqual(["Big model"]);
   expect(within(picker).getAllByRole("group")).toHaveLength(1);
@@ -174,7 +180,7 @@ it("moves through the rows with the arrow keys, announces the active one, and pi
   const rows = within(picker).getAllByRole("option");
   expect(search).toHaveAttribute("aria-activedescendant", rows[1]!.id);
   await user.keyboard("{ArrowUp}{ArrowUp}");
-  expect(search).toHaveAttribute("aria-activedescendant", rows[5]!.id);
+  expect(search).toHaveAttribute("aria-activedescendant", rows[3]!.id);
   await user.keyboard("{Enter}");
   expect(pick).toHaveBeenCalledWith({ engine: "codex", model: "big" });
 });
@@ -195,7 +201,7 @@ it("keeps its list scrollable to the end: the rows scroll, with room under the l
 it("takes every colour from the theme tokens, so Light, Dark and Dim all follow", () => {
   const css = readFileSync(join(process.cwd(), "src/styles/model-picker.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
   const start = css.indexOf(".model-picker {");
-  const block = css.slice(start, css.indexOf(".traits-menu {\n  width: 304px"));
+  const block = css.slice(start, css.indexOf(".traits-menu {", start));
   expect(block.match(/#[0-9a-fA-F]{3,8}\b|rgba?\(/g) ?? []).toEqual([]);
 });
 
@@ -247,9 +253,42 @@ it("a chip click clears the search and lists that provider's models", async () =
   const { user, picker, search } = await openTwo();
   await user.type(search, "big");
   expect(within(picker).getAllByRole("option")).toHaveLength(1);
-  await user.click(within(picker).getByRole("button", { name: "Claude (SDK)" }));
+  await user.click(within(picker).getByRole("button", { name: "Claude" }));
   expect(search).toHaveValue("");
   expect(within(picker).getAllByRole("option").map((option) => option.querySelector("b")?.textContent)).toEqual(["Opus 5.5", "Sonnet 5.5"]);
+});
+
+it("consolidates Claude into one clean group without state chips/notes and preserves Ollama models under Codex", async () => {
+  setEngineHostApi(createEngineHostMock({
+    hosts: [{ id: "claude", name: "Claude Code", state: "running", can_retry: false }],
+  }));
+  const codexWithOllama: EngineModels = {
+    ...codex,
+    models: [
+      ...codex.models,
+      { id: "qwen3:0.6b", label: "qwen3:0.6b", description: "Ollama model", is_default: false, custom: false, options: [] },
+    ],
+  };
+  const pick = vi.fn();
+  lists({ claude, codex: codexWithOllama });
+  const user = userEvent.setup();
+  render(<ModelPickerTrigger engines={two} selected={{ engine: "codex", model: "small" }} onPick={pick} />);
+  await user.click(screen.getByRole("button", { name: "Small model" }));
+  const picker = await screen.findByRole("dialog", { name: "Choose a model" });
+
+  expect(within(picker).getAllByRole("group").map((group) => group.getAttribute("aria-label"))).toEqual(["Claude", "Codex"]);
+  expect(within(picker).queryByRole("group", { name: "Claude (SDK)" })).toBeNull();
+  expect(within(picker).queryByRole("group", { name: "Claude (CLI)" })).toBeNull();
+  expect(within(picker).queryByText("Ready")).toBeNull();
+  expect(within(picker).queryByText("Not started")).toBeNull();
+  expect(within(picker).queryByText(CLAUDE_SDK_NOTE)).toBeNull();
+  expect(within(picker).queryByText(CLAUDE_CLI_NOTE)).toBeNull();
+
+  const codexGroup = within(picker).getByRole("group", { name: "Codex" });
+  const ollamaOption = within(codexGroup).getByRole("option", { name: /qwen3:0\.6b/ });
+  expect(ollamaOption).toHaveTextContent("Ollama model");
+  await user.click(ollamaOption);
+  expect(pick).toHaveBeenCalledWith({ engine: "codex", model: "qwen3:0.6b" });
 });
 
 const kiro: EngineStatus = {

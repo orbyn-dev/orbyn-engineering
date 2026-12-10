@@ -38,6 +38,9 @@
   border-radius: var(--radius-xl);
   overflow: hidden;
 }
+.cx-frame:has(.cx-dash[data-compact]) {
+  overflow: visible;
+}
 .cx-frame *,
 .cx-frame *::before,
 .cx-frame *::after {
@@ -49,6 +52,12 @@
 }
 .cx-frame.cx-sheetpage {
   padding: 24px 28px;
+}
+/* Beside its base rule, not in design.css: both have the same weight, so only their order in one file decides which wins. 840px, not 520: beside Settings' 320px list a 640px window leaves the page about 320px wide. */
+@media (max-width: 840px) {
+  .cx-frame.cx-sheetpage {
+    padding: 16px 12px;
+  }
 }
 :where(.cx-frame) button {
   margin: 0;
@@ -78,4 +87,11 @@
   .cx-spin {
     animation: none;
   }
+}
+.cx-stage:has(> .cx-frame.cx-live:not(.cx-panel)) {
+  align-items: stretch;
+  padding-bottom: 0;
+}
+.cx-frame.cx-live:not(.cx-panel) {
+  max-width: none;
 }

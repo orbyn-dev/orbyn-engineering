@@ -1,17 +1,27 @@
 # Devices
 
 Local Android AVDs and iOS simulators, the actions each supports now, and one writer
-per tool id. The contract is [docs/devices.md](../../../../docs/devices.md); the routes
-are `GET /api/devices`, `GET /api/devices/{id}`, `POST /api/devices/{id}/actions`,
-`GET /api/devices/tools`, `POST /api/devices/tools/agent-device/install` and
-`GET /api/devices/agent-access`.
+per tool id. The contract is [docs/devices.md](../../../../docs/devices.md); 18 route paths
+are exposed across `routes/devices.rs` (`/api/devices`, `/api/devices/tools`,
+`/api/devices/tools/agent-device/install`, `/api/devices/agent-access`,
+`/api/devices/{id}`, `.../actions`, `.../start`, `.../restart`, `.../shutdown`,
+`.../tools`, `.../elements`, `.../push`) and `routes/agent_device.rs`
+(`/api/devices/agent-access`, `.../grant`, `.../grant/paused`, `.../requests`,
+`.../requests/{id}`, `.../requests/{id}/answer`).
 
 | Module | Owns |
 | --- | --- |
 | `mod` | `Devices`: list, detail, action validation, the busy set, timeouts and fixed errors |
-| `agent_access` | The read-only agent-access state: the setting and install combiner, with no request or grant producer yet |
+| `agent_access` | Agent-access state, setting and install combiner |
+| `agent_requests` | Shim-facing agent-device requests behind the per-run token, answered by stored grants, the Autopilot lead path or a person |
 | `agent_device` | Tool inspection and the one optional install: the pinned tarball, SHA-512 check, safe unpack and Node check |
+| `android_start` | Person-triggered Android emulator start (`emulator -avd <name> -no-snapshot-save`) and restart (`adb emu kill`, wait, start) |
+| `elements` | Android UI element tree (`adb exec-out uiautomator dump /dev/tty`), unverified against real `adb` |
+| `emulator` | Owned Android emulator child tracking, sidecar pid/start-time verification, stop and crash state |
 | `parse` | The tools' text and JSON: `adb devices`, AVDs, device-state names, `SurfaceOrientation`, `wm size`, simctl JSON and AVD `config.ini` |
+| `start` | Start, restart and shutdown of iOS simulators (`simctl boot`/`shutdown`) and Android emulators (`android_start`), with the one-at-a-time guard |
+| `state` | Android boot-completion polling (`sys.boot_completed`) and in-memory unresponsive tracking |
+| `tool_settings` | Device tools drawer state, typed setting changes and iOS push (`tool_settings_table`), unverified against real tools |
 | `tools` | The fixed argv table, including pixel-scaled tap/swipe and the per-run typing argv; no client text becomes a program, subcommand or flag |
 | `versions` | The installed `adb`, `emulator` and `xcrun` versions: fixed version argv under the list timeout, and a regex-free parser that keeps only a version token |
 
@@ -21,7 +31,7 @@ timed-out list is `tool_failed` with fixed copy. Device ids are matched as a who
 against the list from the same call, and only the service's own stored tool id
 reaches argv: an Android id is the AVD name, while its tool id is the booted
 emulator serial (`emulator-5554`); an iOS tool id is the simulator UDID. One action
-per tool id; a second is `device_busy`.
+per tool id; a second is `device_busy`, except a tools write: it waits its turn (up to five seconds, in order), and a queued write makes the `frame` poll skip, so a person's press is never lost to it.
 
 `frame` is the live screen's poll. It reuses the screenshot capture and argv and
 answers the device row the call already listed, with no read-back, so one poll is

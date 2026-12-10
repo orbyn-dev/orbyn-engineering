@@ -180,6 +180,8 @@ struct Document {
     generation: u64,
     /// An `alert`, `confirm` or `prompt` holds the page; its scripts wait on it.
     dialog: bool,
+    /// The main frame has started a navigation or load that has not stopped yet.
+    loading: bool,
     /// The isolated world made for the document of this generation.
     world: Option<(u64, i64)>,
 }
@@ -194,6 +196,18 @@ impl Document {
         match method {
             "Page.javascriptDialogOpening" => self.dialog = true,
             "Page.javascriptDialogClosed" => self.dialog = false,
+            _ => {}
+        }
+        let main =
+            !self.frame.is_empty() && params["frameId"].as_str() == Some(self.frame.as_str());
+        match method {
+            "Page.frameStartedLoading" | "Page.frameStartedNavigating" if main => {
+                self.loading = true
+            }
+            // A change inside the document has no stop of its own.
+            "Page.frameStoppedLoading" | "Page.navigatedWithinDocument" if main => {
+                self.loading = false
+            }
             _ => {}
         }
         let changed =
@@ -226,17 +240,28 @@ pub struct BrowserSession {
     _stderr: Option<BrowserStderr>,
 }
 
-/// The events a preview's bridge reads: a file chooser and a download's progress.
-const KEPT_EVENTS: [&str; 3] = [
+/// The events a preview's bridge reads: file chooser, downloads and console logs.
+const KEPT_EVENTS: [&str; 6] = [
     "Page.fileChooserOpened",
     "Browser.downloadWillBegin",
     "Browser.downloadProgress",
+    "Runtime.consoleAPICalled",
+    "Runtime.exceptionThrown",
+    "Log.entryAdded",
 ];
 /// Bounds the kept events; progress of one download only keeps its latest.
 const MAX_KEPT: usize = 256;
 
 /// Keeps one bridge event. A download's progress replaces its earlier progress, so a
-/// large file cannot fill the list, and past the bound the oldest goes.
+/// large file cannot fill the list, and past the bound the oldest console event goes
+/// first so a console flood cannot evict pending file-chooser or download events.
+fn is_console_event(event: &Value) -> bool {
+    matches!(
+        event.get("method").and_then(Value::as_str),
+        Some("Runtime.consoleAPICalled" | "Runtime.exceptionThrown" | "Log.entryAdded")
+    )
+}
+
 fn keep_event(kept: &mut Vec<Value>, event: Value) {
     let method = event.get("method").and_then(Value::as_str).unwrap_or("");
     if !KEPT_EVENTS.contains(&method) {
@@ -250,7 +275,8 @@ fn keep_event(kept: &mut Vec<Value>, event: Value) {
         });
     }
     if kept.len() >= MAX_KEPT {
-        kept.remove(0);
+        let evict = kept.iter().position(is_console_event).unwrap_or(0);
+        kept.remove(evict);
     }
     kept.push(event);
 }
@@ -370,6 +396,12 @@ impl BrowserSession {
         Ok(session)
     }
 
+    /// True while the main frame is between a navigation starting and its load stopping, which
+    /// the document's own `readyState` cannot say before the new document commits.
+    pub fn main_frame_loading(&self) -> bool {
+        self.connection.client.state().document.loading
+    }
+
     pub fn document_generation(&self) -> u64 {
         self.connection.client.state().document.generation
     }
@@ -453,10 +485,19 @@ impl BrowserSession {
     }
 
     pub async fn navigate(&mut self, url: &str) -> Result<Value> {
+        self.navigate_checked(url).await?.map_err(failed)
+    }
+
+    /// Like `navigate`, but a load the network refused comes back as the browser's own
+    /// code (`net::ERR_CONNECTION_REFUSED`) rather than as a failure of the control.
+    pub async fn navigate_checked(
+        &mut self,
+        url: &str,
+    ) -> Result<std::result::Result<Value, String>> {
         self.connection.client.state().navigation_events.clear();
         let reply = self.call("Page.navigate", json!({ "url": url })).await?;
         if let Some(error) = reply.get("errorText").and_then(Value::as_str) {
-            return Err(failed(error));
+            return Ok(Err(error.to_owned()));
         }
         // A reply without a frame is the main frame.
         let frame = reply.get("frameId").and_then(Value::as_str).map_or_else(
@@ -465,7 +506,12 @@ impl BrowserSession {
         );
         let loader = reply.get("loaderId").and_then(Value::as_str);
         self.wait_for_navigation(&frame, loader).await;
-        Ok(json!({ "url": self.current_url().await? }))
+        Ok(Ok(json!({ "url": self.current_url().await? })))
+    }
+
+    /// Ends a load still in flight. With none, it changes nothing.
+    pub async fn stop_loading(&mut self) -> Result<()> {
+        self.call("Page.stopLoading", json!({})).await.map(|_| ())
     }
 
     /// Correlate readiness with this navigation, including signals received while
@@ -1303,6 +1349,40 @@ mod tests {
             keep_event(&mut kept, json!({ "method": "Page.fileChooserOpened" }));
         }
         assert_eq!(kept.len(), MAX_KEPT);
+        keep_event(
+            &mut kept,
+            json!({ "method": "Runtime.consoleAPICalled", "params": { "type": "error" } }),
+        );
+        assert_eq!(kept.last().unwrap()["method"], "Runtime.consoleAPICalled");
+    }
+
+    #[test]
+    fn console_flood_preserves_pending_chooser_and_download_events() {
+        let mut kept = Vec::new();
+        keep_event(
+            &mut kept,
+            json!({ "method": "Page.fileChooserOpened", "params": { "backendNodeId": 7 } }),
+        );
+        keep_event(
+            &mut kept,
+            json!({ "method": "Browser.downloadWillBegin", "params": { "guid": "d1" } }),
+        );
+        for index in 0..(MAX_KEPT * 2) {
+            keep_event(
+                &mut kept,
+                json!({
+                    "method": "Runtime.consoleAPICalled",
+                    "params": { "type": "log", "args": [{ "type": "number", "value": index }] }
+                }),
+            );
+        }
+        assert_eq!(kept.len(), MAX_KEPT);
+        assert_eq!(kept[0]["method"], "Page.fileChooserOpened");
+        assert_eq!(kept[1]["method"], "Browser.downloadWillBegin");
+        assert_eq!(
+            kept.last().unwrap().pointer("/params/args/0/value"),
+            Some(&json!(MAX_KEPT * 2 - 1))
+        );
     }
 
     #[test]

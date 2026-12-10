@@ -1,6 +1,7 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
+import { routeHref } from "../../../product/state/route";
 import { useWorkspace } from "../../../product/state/workspace";
 import { LessonCardPage } from "./LessonCardPage";
 import { moment } from "./model";
@@ -9,7 +10,7 @@ import { clearLessonUndo, useLessonUndo } from "./undo";
 import { bodyOf, detail, lesson, list, project, stubFetch, writes, type Answer, type Call, type Write } from "./support";
 
 let calls: Call[] = [];
-let answers: { preview?: Answer; projects?: Answer; list?: Answer; detail?: Answer; write?: (one: Write) => Answer };
+let answers: { preview?: Answer; projects?: Answer; list?: Answer; detail?: Answer; write?: (one: Write) => Answer | Promise<Answer> };
 
 const notFound = { status: 404, body: { code: "not_found", message: "No such route." } } as const;
 
@@ -153,9 +154,9 @@ describe("a lesson's card on the real route", () => {
     expect(screen.getByText("Future-kind 7c4e1d9")).toBeInTheDocument();
   });
 
-  it("links a task to its thread and an escape to the Escapes page, and leaves a revert as plain text", async () => {
+  it("links a task to its crew task page and an escape to the Escapes page, and leaves a revert as plain text", async () => {
     const linked = [
-      { evidence: [{ kind: "task", id: "5b2d8a3" }], text: "Task 5b2d8a3", href: "#/threads/5b2d8a3" },
+      { evidence: [{ kind: "task", id: "5b2d8a3" }], text: "Task 5b2d8a3", href: "#/crew/activity?task=5b2d8a3" },
       { evidence: [{ kind: "escape", id: "9be4410" }], text: "Escape 9be4410", href: "#/settings/crew/escapes" },
     ] as const;
     for (const one of linked) {
@@ -226,6 +227,10 @@ describe("a lesson's card on the real route", () => {
     await loaded();
     expect(screen.getByText("On, not in the next brief: it is now a skill.")).toBeInTheDocument();
     expect(screen.queryByText("On: goes into briefs")).toBeNull();
+    const pill = screen.getByText("Added as skill", { selector: ".cx-apchip" });
+    expect(pill).not.toHaveClass("cx-skill");
+    const link = screen.getByRole("link", { name: "Fixture first" });
+    expect(link).toHaveAttribute("href", routeHref({ name: "skills", skill: "Fixture first" }));
   });
 
   it("says a lesson over the five-lesson limit is not in the next brief", async () => {
@@ -364,6 +369,30 @@ describe("a lesson's card on the real route", () => {
     expect(screen.getByText("Ask before changing a test’s expected value.")).toBeInTheDocument();
     expect(writes(calls, "PATCH")).toHaveLength(1);
     expect(bodyOf(writes(calls, "PATCH")[0]?.init)).toEqual({ text: "Ask before changing a test’s expected value.", rev: 1 });
+  });
+
+  it("reads Saving… while the edit is on its way: the field is read only, Save is busy and a second press sends nothing", async () => {
+    let answer: (one: Answer) => void = () => undefined;
+    answers.write = ({ method }) =>
+      method === "PATCH" ? new Promise<Answer>((resolve) => { answer = resolve; }) : notFound;
+    const user = userEvent.setup();
+    open();
+    await loaded();
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    const field = await screen.findByRole("textbox", { name: "Lesson text" });
+    await user.clear(field);
+    await user.type(field, "A held sentence.");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    const saving = await screen.findByRole("button", { name: /Saving…/ });
+    expect(saving).toHaveAttribute("aria-busy", "true");
+    expect(screen.getByText("Saving to this device.")).toBeInTheDocument();
+    expect(screen.queryByText("Nothing is saved until you press Save.")).toBeNull();
+    expect(screen.getByRole("textbox", { name: "Lesson text" })).toHaveAttribute("readonly");
+    await user.click(saving);
+    expect(writes(calls, "PATCH")).toHaveLength(1);
+    answer({ status: 200, body: lesson({ text: "A held sentence.", edited_by_person: true, rev: 2, updated_at: "2026-11-08T09:12:00Z" }) });
+    expect(await screen.findByText("Saved.")).toBeInTheDocument();
+    expect(writes(calls, "PATCH")).toHaveLength(1);
   });
 
   it("does not say briefs get the text when the saved lesson is not in the next brief", async () => {
@@ -644,5 +673,94 @@ describe("a lesson's card on the real route", () => {
     await user.click(screen.getByRole("button", { name: "Retry" }));
     expect(await loaded()).toBeInTheDocument();
     expect(calls.filter(({ url }) => /\/api\/crew\/lessons\/les-1/.test(url))).toHaveLength(2);
+  });
+
+  it("draws muted Seen on N tasks in 60 days when seen_count > 1, and omits it when <= 1 or absent", async () => {
+    answers.detail = {
+      status: 200,
+      body: detail({
+        lesson: lesson({ source: "fingerprint", seen_count: 3, window_days: 60 }),
+      }),
+    };
+    const first = open();
+    await loaded();
+    const seen = screen.getByText("Seen on 3 tasks in 60 days");
+    expect(seen).toBeInTheDocument();
+    expect(seen).toHaveStyle({ color: "var(--color-muted)" });
+    first.unmount();
+
+    // Defaults to 60 days when window_days is absent, and uses window_days when provided.
+    answers.detail = {
+      status: 200,
+      body: detail({
+        lesson: lesson({ source: "fingerprint", seen_count: 4, window_days: null }),
+      }),
+    };
+    const defaulted = open();
+    await loaded();
+    expect(screen.getByText("Seen on 4 tasks in 60 days")).toBeInTheDocument();
+    defaulted.unmount();
+
+    answers.detail = {
+      status: 200,
+      body: detail({
+        lesson: lesson({ source: "fingerprint", seen_count: 5, window_days: 30 }),
+      }),
+    };
+    const custom = open();
+    await loaded();
+    expect(screen.getByText("Seen on 5 tasks in 30 days")).toBeInTheDocument();
+    custom.unmount();
+
+    for (const seen_count of [1, 0, null, undefined]) {
+      answers.detail = {
+        status: 200,
+        body: detail({
+          lesson: lesson({ source: "fingerprint", seen_count }),
+        }),
+      };
+      const { unmount } = open();
+      await loaded();
+      expect(screen.queryByText(/Seen on /)).toBeNull();
+      unmount();
+    }
+  });
+
+  it("draws the muted person correction subtype for answer, override and finding_edit", async () => {
+    const cases = [
+      { subtype: "answer", text: "From your answer" },
+      { subtype: "override", text: "From your override" },
+      { subtype: "finding_edit", text: "From your finding edit" },
+    ] as const;
+    for (const one of cases) {
+      answers.detail = {
+        status: 200,
+        body: detail({
+          lesson: lesson({ source: "person", correction_subtype: one.subtype }),
+          evidence: [{ kind: "task", id: "5d1c8e0" }],
+        }),
+      };
+      const { unmount } = open();
+      await loaded();
+      expect(screen.getByText("Your correction")).toBeInTheDocument();
+      const note = screen.getByText(one.text);
+      expect(note).toBeInTheDocument();
+      expect(note).toHaveStyle({ color: "var(--color-muted)" });
+      unmount();
+    }
+
+    // Omitted when correction_subtype is absent (e.g. added by hand).
+    answers.detail = {
+      status: 200,
+      body: detail({
+        lesson: lesson({ source: "person", correction_subtype: null }),
+        evidence: [],
+      }),
+    };
+    const hand = open();
+    await loaded();
+    expect(screen.getByText("Added by you")).toBeInTheDocument();
+    expect(screen.queryByText(/^From /)).toBeNull();
+    hand.unmount();
   });
 });

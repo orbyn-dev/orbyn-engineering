@@ -18,13 +18,13 @@ afterEach(() => vi.restoreAllMocks());
 const puts = () => vi.mocked(fetch).mock.calls.filter(([, init]) => (init as RequestInit | undefined)?.method === "PUT");
 
 describe("the Code Mode switch of an engine", () => {
-  it("is off by default and says so, and the Planned pill goes once the service has answered", async () => {
+  it("is off by default and says so, with no Planned pill", async () => {
     render(<CodeModeSetting engine={engine()} />);
     const toggle = await screen.findByRole("switch", { name: "Use Code Mode" });
     await waitFor(() => expect(toggle).toBeEnabled());
     expect(toggle).not.toBeChecked();
     expect(screen.queryByText("Planned")).toBeNull();
-    expect(screen.getByText("Off by default. The three tools are not listed to this engine.")).toBeInTheDocument();
+    expect(screen.getByText("Off by default.")).toBeInTheDocument();
     expect(screen.getByText(/Every call in the script still asks as usual\./)).toBeInTheDocument();
     expect(puts()).toHaveLength(0);
     expect(mock.codeMode.writes).toHaveLength(0);
@@ -85,12 +85,12 @@ describe("the Code Mode switch of an engine", () => {
     expect(toggle).toBeChecked();
   });
 
-  it("keeps the Planned pill and a frozen switch until the service has answered the read", async () => {
+  it("draws nothing until the service has answered the read", async () => {
     vi.mocked(fetch).mockImplementation(() => new Promise<Response>(() => undefined));
-    render(<CodeModeSetting engine={engine()} />);
-    const toggle = await screen.findByRole("switch", { name: "Use Code Mode" });
-    expect(screen.getByText("Planned")).toBeInTheDocument();
-    expect(toggle).toBeDisabled();
+    const { container } = render(<CodeModeSetting engine={engine()} />);
+    expect(container).toBeEmptyDOMElement();
+    expect(screen.queryByRole("switch", { name: "Use Code Mode" })).toBeNull();
+    expect(screen.queryByText("Planned")).toBeNull();
   });
 
   it("reads the engine's own route, once, when the page opens", async () => {
@@ -101,30 +101,28 @@ describe("the Code Mode switch of an engine", () => {
     expect((reads[0]?.[1] as RequestInit | undefined)?.method ?? "GET").toBe("GET");
   });
 
-  it("is not offered when the service answers 404: switch off and frozen, Planned stays, no error, nothing written", async () => {
+  it("is not offered when the service answers 404: draws nothing, no error, nothing written", async () => {
     mock.codeMode.setOffered(false);
-    render(<CodeModeSetting engine={engine()} />);
-    const toggle = await screen.findByRole("switch", { name: "Use Code Mode" });
+    const { container } = render(<CodeModeSetting engine={engine()} />);
     await waitFor(() => expect(vi.mocked(fetch)).toHaveBeenCalled());
     // Real wait: asserts that nothing more happens after a pause; there is no event to wait for.
     await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(toggle).not.toBeChecked();
-    expect(toggle).toBeDisabled();
-    expect(screen.getByText("Planned")).toBeInTheDocument();
+    expect(container).toBeEmptyDOMElement();
+    expect(screen.queryByRole("switch", { name: "Use Code Mode" })).toBeNull();
+    expect(screen.queryByText("Planned")).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
-    await userEvent.click(toggle);
     expect(puts()).toHaveLength(0);
   });
 
-  it("goes back to not offered, with no error, when the write itself answers 404", async () => {
-    render(<CodeModeSetting engine={engine()} />);
+  it("hides the setting with no error when the write itself answers 404", async () => {
+    const { container } = render(<CodeModeSetting engine={engine()} />);
     const toggle = await screen.findByRole("switch", { name: "Use Code Mode" });
     await waitFor(() => expect(toggle).toBeEnabled());
     mock.codeMode.setOffered(false);
     await userEvent.click(toggle);
-    await waitFor(() => expect(screen.getByText("Planned")).toBeInTheDocument());
-    expect(toggle).not.toBeChecked();
-    expect(toggle).toBeDisabled();
+    await waitFor(() => expect(container).toBeEmptyDOMElement());
+    expect(screen.queryByRole("switch", { name: "Use Code Mode" })).toBeNull();
+    expect(screen.queryByText("Planned")).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
   });
 

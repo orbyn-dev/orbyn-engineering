@@ -65,7 +65,7 @@ export function EmptyProject({ projectId }: { projectId: string }) {
       <h1 tabIndex={-1} data-page-title>
         No threads yet
       </h1>
-      <p>Start one in {project.name}.</p>
+      <p>{project.name}</p>
       <Button tone="primary" small icon={<Plus size={13} aria-hidden />} onClick={() => navigate({ name: "new", projectId })}>
         New thread
       </Button>

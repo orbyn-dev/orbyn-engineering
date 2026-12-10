@@ -124,7 +124,7 @@ export function EngineTiers() {
         </div>
       </div>;
     })}
-    {readonly ? <p>Only a person on this computer can change engine tiers.</p> : null}
+    {readonly ? <p>Only you on this computer can change engine tiers.</p> : null}
     {editor.phase === "saved" ? <p role="status">Engine tiers saved.</p> : null}
     {editor.refreshFailed && editor.phase === "saved" ? <p role="alert">Couldn’t refresh engines.</p> : null}
     {editor.error ? <p role="alert" className="et-error">{editor.error}</p> : null}

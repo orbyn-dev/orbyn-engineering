@@ -35,6 +35,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::pipes::{
     EngineProcess, one_shot_at, resolve_engine, spawn_engine_confined, spawn_engine_with,
+    track_worker_tree,
 };
 use super::worker_identity::{with_identity, worker_env};
 use super::{
@@ -469,7 +470,10 @@ impl ClaudeDriver {
                 .iter()
                 .map(|(name, value)| (name.as_str(), value.as_str())),
         );
-        spawn_engine_confined(&command, &args, &spec.cwd, &env, spec.confine.as_ref())
+        let process =
+            spawn_engine_confined(&command, &args, &spec.cwd, &env, spec.confine.as_ref())?;
+        track_worker_tree(spec, &process);
+        Ok(process)
     }
 
     /// Reads the CLI's `initialize` response from a process that never gets a
@@ -565,3 +569,5 @@ fn parse_auth_account(stdout: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tools_tests;

@@ -56,7 +56,7 @@ it("never retargets a pending removal when selection changes", async () => {
 it("offers no removal to a remote viewer and never offers one for a locked lane", async () => {
   useConnection.setState({ remote: true }); const send = vi.spyOn(reviewControlApi, "remove");
   render(<RequiredLanes task="remove-remote" name="Task" onChanged={vi.fn()} />);
-  expect(await screen.findByText(/Only a person on this computer/)).toBeVisible(); expect(screen.queryByRole("button", { name: "Remove…" })).toBeNull(); expect(send).not.toHaveBeenCalled();
+  expect(await screen.findByText(/Only you on this computer/)).toBeVisible(); expect(screen.queryByRole("button", { name: "Remove…" })).toBeNull(); expect(send).not.toHaveBeenCalled();
 });
 it("never refreshes a different service when a captured write finishes", async () => {
   let resolve!: (value: CrewLaneRemovalAnswer) => void;

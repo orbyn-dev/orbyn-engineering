@@ -90,10 +90,10 @@
 .dev-access { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 10px 0; border-top: 1px solid var(--color-border); }
 .dev-access p { margin-top: 2px; }
 .dev-access-summary { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; padding: 8px 0; border-top: 1px solid var(--color-border); }
-.dev-switch { position: relative; flex: none; width: 36px; height: 20px; padding: 0; border: 0; border-radius: var(--radius-pill); background: var(--color-borderStrong); cursor: pointer; transition: background var(--m-fast) var(--ease-out); }
+.dev-switch { position: relative; flex: none; width: 36px; height: 20px; padding: 0; border: 0; border-radius: var(--radius-pill); background: var(--color-borderStrong); cursor: pointer; transition: background-color var(--m-fast) var(--m-out); }
 .dev-switch[aria-checked="true"] { background: var(--color-text); }
 .dev-switch:disabled { cursor: default; opacity: 0.6; }
-.dev-switch-knob { position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: var(--radius-pill); background: var(--color-surface); transition: transform var(--m-fast) var(--ease-out); }
+.dev-switch-knob { position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: var(--radius-pill); background: var(--color-surface); transition: transform var(--m-fast) var(--m-out); }
 .dev-switch[aria-checked="true"] .dev-switch-knob { transform: translateX(16px); }
 .dev-versions { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 
@@ -120,7 +120,8 @@
 .dvp-thread { width: 100%; min-height: 600px; padding: 24px; border: 1px dashed var(--color-border); border-radius: var(--radius-lg); }
 
 /* The live screen (H22/H23): the stream frame, the touch ring, the agent's cursor and the typing field. The
-   stream and the input are Planned, so this only comes alive behind the dev-only Planned mock. */
+   stream polls the built `frame` action and the touch and typing send the built actions; the dev-only mock draws
+   the preview's states. */
 .dev-live { position: relative; display: inline-flex; max-width: 100%; max-height: 360px; overflow: hidden; border-radius: var(--radius-sm); cursor: crosshair; touch-action: none; }
 .dev-live-shot { pointer-events: none; user-select: none; -webkit-user-select: none; }
 .dev-touch-ring { position: absolute; width: 34px; height: 34px; margin: -17px 0 0 -17px; border: 1px solid var(--color-text); border-radius: var(--radius-pill); }

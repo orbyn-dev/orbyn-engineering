@@ -43,9 +43,11 @@
   color: var(--color-danger);
 }
 .eh-line {
+  container-type: inline-size;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
+  gap: 8px 10px;
   margin: 0 0 8px;
   padding: 10px 14px;
   border-radius: var(--radius-xl);
@@ -60,6 +62,51 @@
   flex: 1;
   min-width: 0;
   overflow-wrap: anywhere;
+}
+.eh-line > button {
+  flex: none;
+  white-space: nowrap;
+}
+.eh-line-actions {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  max-width: 45%;
+}
+.eh-line-actions:empty {
+  display: none;
+}
+.eh-line-actions > button {
+  flex: none;
+  white-space: nowrap;
+}
+@container (max-width: 359px) {
+  .eh-line > svg {
+    align-self: flex-start;
+    margin-top: 2px;
+  }
+  .eh-line > span {
+    flex: 1 1 calc(100% - 26px);
+    min-width: 0;
+  }
+  .eh-line > button {
+    margin-left: 26px;
+    max-width: calc(100% - 26px);
+    white-space: normal;
+  }
+  .eh-line-actions {
+    flex: 0 1 calc(100% - 26px);
+    margin-left: 26px;
+    justify-content: flex-start;
+    max-width: calc(100% - 26px);
+  }
+  .eh-line-actions > button {
+    max-width: 100%;
+    white-space: normal;
+  }
 }
 /* The quiet Claude path line: the person chose the CLI and the host is fine, so this is not a warning. */
 .eh-cli-line {

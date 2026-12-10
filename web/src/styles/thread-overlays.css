@@ -32,7 +32,7 @@
   z-index: 2;
   width: 20px;
   opacity: 0;
-  transition: opacity var(--m-fast);
+  transition: opacity var(--m-fast) var(--m-io);
 }
 .minimap-zone:hover,
 .minimap-zone:focus-within {
@@ -91,10 +91,10 @@
 }
 .thread-error {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
-  width: 100%;
-  max-width: var(--reading-w);
+  width: min(var(--reading-w), calc(100% - 32px));
   margin: 0 auto 8px;
   padding: 10px 14px;
   border: 0;

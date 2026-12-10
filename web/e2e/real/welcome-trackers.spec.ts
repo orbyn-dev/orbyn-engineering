@@ -61,7 +61,7 @@ test("the section lists the five trackers with the service's state and never ask
   // The section describes credentials; the page never draws the one field that takes a token.
   await expect(page.locator('input[type="password"]')).toHaveCount(0);
   await expect(page.getByRole("textbox", { name: "API token" })).toHaveCount(0);
-  await expect(page.getByText("Issues appear in the left bar once a tracker is connected.")).toBeVisible();
+  await expect(page.getByText("Host and API tokens are kept in your keychain.")).toBeVisible();
 });
 
 test("Add token… on a not-connected tracker goes to Settings › Source control with no token dialog", async ({ page }) => {
@@ -83,7 +83,7 @@ test("Add token… on a not-connected tracker goes to Settings › Source contro
 });
 
 test("a service without Issues draws no Issue trackers section", async ({ page }) => {
-  const plain = await startProject({ fakeEngines: true });
+  const plain = await startProject({ fakeEngines: true, issues: false });
   try {
     const asked = page.waitForResponse((response) => response.request().method() === "GET" && new URL(response.url()).pathname === "/api/issues/trackers");
     await page.goto(`${plain.service.page}#/welcome`);
@@ -92,7 +92,7 @@ test("a service without Issues draws no Issue trackers section", async ({ page }
     await expect(page.getByRole("heading", { name: "Welcome to Orbyn Engineering", level: 1 })).toBeVisible({ timeout: 30_000 });
     await expect(page.getByRole("heading", { name: /Issue trackers/ })).toHaveCount(0);
     await expect(trackerList(page)).toHaveCount(0);
-    await expect(page.getByText("Issues appear in the left bar once a tracker is connected.")).toHaveCount(0);
+    await expect(page.getByText("Host and API tokens are kept in your keychain.")).toHaveCount(0);
   } finally {
     await plain.service.stop();
   }

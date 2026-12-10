@@ -140,7 +140,7 @@ function Row({ thread, row, onOpen }: { thread: Thread; row: PullRow; onOpen(): 
       row?.[step]?.matches(".pr-row") ? row[step]!.querySelector<HTMLElement>(".pr-open") : null;
     const last = (entry.pulls?.length ?? 0) <= 1;
     const target = last
-      ? document.querySelector<HTMLElement>("[data-details-toggle]")
+      ? document.querySelector<HTMLElement>("[data-details-toggle], [aria-label='Thread menu']")
       : (sibling("nextElementSibling") ?? sibling("previousElementSibling") ?? row?.closest(".pr-pop")?.querySelector<HTMLElement>(".pr-link") ?? null);
     // Inside an open list the shared rule would refuse the target, so a row or "Link…" takes focus directly.
     const inside = target !== null && !!target.closest(".pr-pop");
@@ -162,7 +162,7 @@ function Row({ thread, row, onOpen }: { thread: Thread; row: PullRow; onOpen(): 
         aria-label={`${name}${numberLabel(pull)} ${pull.title}`}
         onClick={() => {
           onOpen();
-          navigate({ name: "pulls", project: thread.project_id, number: pull.number });
+          navigate({ name: "pulls", project: thread.project_id, number: pull.number, ...(repoId === undefined ? {} : { repo: repoId }) });
         }}
       >
         <span className="pr-title">

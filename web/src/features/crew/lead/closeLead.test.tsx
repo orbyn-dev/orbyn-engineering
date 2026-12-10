@@ -174,7 +174,7 @@ describe("settling a lead thread with live Crew work", () => {
     expect(toast?.text).toContain("Its worker may still be running. Stop it again from the Crew board.");
     expect(toast?.action?.label).toBe("Open task");
     toast?.action?.run();
-    expect(window.location.hash).toBe("#/crew/flow/task/ct-two");
+    expect(window.location.hash).toBe("#/crew/activity?task=ct-two");
   });
 });
 

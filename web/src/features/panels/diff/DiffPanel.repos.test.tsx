@@ -35,7 +35,7 @@ function setup(files: FileDiff[] = [FILE], only?: string) {
   const branches = vi.spyOn(api, "branches").mockImplementation(async (_t, _s, repoId) => [{ name: repoId === "planner" ? "fix/plan" : "fix/login", current: true, remote: false }, { name: repoId === "planner" ? "develop" : "main", current: false, remote: false }] as never);
   vi.spyOn(pullsApi, "linked").mockResolvedValue([]);
   vi.spyOn(api, "resolveThreadPath").mockResolvedValue({ cwd: "/repo", checkout_path: "auth/redirect.ts", repository_path: "auth/redirect.ts" });
-  const read = vi.spyOn(panelsApi, "readThreadFile").mockResolvedValue({ path: "auth/redirect.ts", content: DISK, revision: "r1", size: DISK.length, binary: false, truncated: false });
+  const read = vi.spyOn(panelsApi, "readThreadFile").mockResolvedValue({ path: "auth/redirect.ts", content: DISK, revision: "r1", size: DISK.length, binary: false, truncated: false, max_bytes: 1048576, read_only: false });
   const save = vi.spyOn(panelsApi, "saveThreadFile").mockResolvedValue({ revision: "r2" } as never);
   useWorkspace.setState({ threads: { t: { id: "t", project_id: "p", cwd: "/repo", active_run: null, worktree: { path: "/repo", branch: "fix/login", base: "main" } } as never } });
   return { diff, commits, branches, read, save };
@@ -211,6 +211,21 @@ it("sums a turn's totals over the trusted repositories, names the one it did not
   expect(turnReads.every((call) => call[3] !== "docs")).toBe(true);
 });
 
+it("says \"2 repos not counted\" when two repositories were left out", async () => {
+  const user = userEvent.setup();
+  const all: ThreadRepo[] = [...repos, { repo_id: "docs", name: "docs", branch: "main", added: 0, deleted: 0, trusted: false, files: null }, { repo_id: "site", name: "site", branch: "main", added: 0, deleted: 0, trusted: false, files: null }];
+  setReposApi(createReposMock({ threads: { t: all } }));
+  const { diff } = setup();
+  vi.spyOn(api, "checkpoints").mockResolvedValue([{ run_id: "r1", start: "s1", end: "e1", created_at: "2026-11-12T14:12:00" }]);
+  diff.mockImplementation(async (_t, _s, scope) => (typeof scope === "string" && scope.startsWith("turn") ? [patchOf(1, 0, "a.ts")] : []));
+  render(<DiffPanel threadId="t" />);
+  await screen.findByRole("button", { name: "Scope: Working tree" });
+  await user.click(screen.getByRole("button", { name: "Scope: Working tree" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Turn" }));
+  const picker = await screen.findByRole("menu", { name: "Turn" });
+  await waitFor(() => expect(within(picker).getByRole("menuitem")).toHaveTextContent("2 repos not counted"));
+});
+
 it("a repository whose turn read fails is not counted as zero changes", async () => {
   const user = userEvent.setup();
   setReposApi(createReposMock({ threads: { t: repos } }));
@@ -294,6 +309,50 @@ it("an ordinary thread's line comment names no repository, as before", async () 
   expect("repoId" in chip!).toBe(false);
   expect("repoName" in chip!).toBe(false);
   expect(chipLabel(chip!)).toBe("auth/redirect.ts:15");
+});
+
+// #1055: a selection names the repository just as a review comment does.
+const sendSelection = async (user: ReturnType<typeof userEvent.setup>) => {
+  const patch = await screen.findByRole("group", { name: "Patch" });
+  await user.pointer([
+    { keys: "[MouseLeft>]", target: within(patch).getByRole("button", { name: "Comment on line 15" }) },
+    { target: within(patch).getByRole("button", { name: "Comment on line 16" }) },
+    { keys: "[/MouseLeft]", target: within(patch).getByRole("button", { name: "Comment on line 16" }) },
+  ]);
+  await user.click(within(await screen.findByRole("toolbar", { name: "Selection" })).getByRole("button", { name: "Send selection to engine" }));
+};
+
+it("sends same-path selections from both repositories with their own identity", async () => {
+  const user = userEvent.setup();
+  useComposerChips.setState({ chips: {}, sent: {} });
+  setReposApi(createReposMock({ threads: { t: repos } }));
+  setup();
+  render(<DiffPanel threadId="t" />);
+  await pickFile(user, "app");
+  await sendSelection(user);
+  await pickFile(user, "orbyn-planner");
+  await sendSelection(user);
+  const chips = useComposerChips.getState().chips.t!;
+  expect(chips).toHaveLength(2);
+  expect(chips[0]).toMatchObject({ kind: "file", path: "auth/redirect.ts", line: 15, endLine: 16, repoName: "app" });
+  expect("repoId" in chips[0]!).toBe(false);
+  expect(chips[1]).toMatchObject({ kind: "file", path: "auth/redirect.ts", line: 15, endLine: 16, repoId: "planner", repoName: "orbyn-planner" });
+  expect(chipPrompt(chips[0]!)).toContain("app/auth/redirect.ts:15");
+  expect(chipPrompt(chips[1]!)).toContain("orbyn-planner/auth/redirect.ts:15");
+});
+
+it("sends an ordinary thread selection without repository metadata", async () => {
+  const user = userEvent.setup();
+  useComposerChips.setState({ chips: {}, sent: {} });
+  setReposApi(createReposMock({ threads: {} }));
+  setup();
+  render(<DiffPanel threadId="t" />);
+  await sendSelection(user);
+  const chip = useComposerChips.getState().chips.t![0]!;
+  expect(chip).toMatchObject({ kind: "file", path: "auth/redirect.ts", line: 15, endLine: 16 });
+  expect("repoId" in chip).toBe(false);
+  expect("repoName" in chip).toBe(false);
+  expect(chipPrompt(chip)).toContain("auth/redirect.ts:15");
 });
 
 // #1060 follow-up: a changed file of the thread's primary repository opens as its tab too, which names the repository

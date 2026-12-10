@@ -12,7 +12,7 @@ import { agentApi, setAgentApi, type AgentDeviceDecision, type AgentDeviceGrant,
 import { AgentDeviceChip, AgentPermissionCard } from "./agent/AgentDevice";
 import { useAgentAccess } from "./agent/useAgentAccess";
 import { DeviceToolsDrawer, DeviceToolsPlatforms, type ToolTab } from "./tools/DeviceTools";
-import { setDeviceToolsApi } from "./toolsApi";
+import { setDeviceToolsApi, type DeviceElements } from "./toolsApi";
 import "./DevicesToolsPreview.css";
 
 /** The preview frames this file owns. `DevicesPreview` adds them to its frame list in one line. */
@@ -20,6 +20,13 @@ export const TOOLS_FRAMES = [
   "device-tools-appearance",
   "device-tools-text",
   "device-tools-accessibility",
+  "device-tools-accessibility-elements",
+  "device-tools-accessibility-loading",
+  "device-tools-accessibility-empty",
+  "device-tools-accessibility-truncated",
+  "device-tools-accessibility-error-refused",
+  "device-tools-accessibility-error-adb",
+  "device-tools-accessibility-error-not-ready",
   "device-tools-location",
   "device-tools-permissions",
   "device-tools-push",
@@ -31,12 +38,35 @@ export const TOOLS_FRAMES = [
   "device-agent-permission-granted",
   "device-agent-permission-revoked",
   "device-agent-off",
+  "device-agent-panel-waiting",
+  "device-agent-panel-waiting-several",
+  "device-agent-panel-answered",
+  "device-agent-panel-lead",
 ] as const;
+
+/**
+ * The Devices-panel frames (H27 step 1) draw the same stage as the thread frames they were cloned from; the panel's own
+ * card or row is the real panel's, and the thread beside it is the Planned one.
+ */
+const PANEL_FRAMES: Record<string, string> = {
+  "device-agent-panel-waiting": "device-agent-permission",
+  "device-agent-panel-waiting-several": "device-agent-permission",
+  "device-agent-panel-answered": "device-agent-permission-granted",
+  "device-agent-panel-lead": "device-agent-permission-lead",
+};
+const baseFrame = (frame: string): string => PANEL_FRAMES[frame] ?? frame;
 
 const TOOL_TABS: Record<string, ToolTab> = {
   "device-tools-appearance": "appearance",
   "device-tools-text": "text",
   "device-tools-accessibility": "accessibility",
+  "device-tools-accessibility-elements": "accessibility",
+  "device-tools-accessibility-loading": "accessibility",
+  "device-tools-accessibility-empty": "accessibility",
+  "device-tools-accessibility-truncated": "accessibility",
+  "device-tools-accessibility-error-refused": "accessibility",
+  "device-tools-accessibility-error-adb": "accessibility",
+  "device-tools-accessibility-error-not-ready": "accessibility",
   "device-tools-location": "location",
   "device-tools-permissions": "permissions",
   "device-tools-push": "push",
@@ -46,15 +76,43 @@ const TOOL_TABS: Record<string, ToolTab> = {
 
 const isAgentFrame = (frame: string): boolean => frame.startsWith("device-agent-");
 
+/** The three mock hooks a frame seeds; the mock itself is only loaded by the dynamic import below. */
+interface ElementsMock {
+  setElements(elements: DeviceElements): void;
+  failNextElements(code: string | null): void;
+  holdNextElements(): () => void;
+}
+
+type ElementsSeed = (tools: ElementsMock, login: DeviceElements) => void;
+
+const ELEMENT_SEEDS: Record<string, ElementsSeed> = {
+  "device-tools-accessibility-loading": (tools) => { void tools.holdNextElements(); },
+  "device-tools-accessibility-empty": (tools) => tools.setElements({ elements: [], truncated: false }),
+  "device-tools-accessibility-truncated": (tools, login) => tools.setElements({
+    elements: Array.from({ length: 500 }, (_, index) => ({ ...login.elements[index % login.elements.length]! })),
+    truncated: true,
+  }),
+  "device-tools-accessibility-error-refused": (tools) => tools.failNextElements("tool_failed"),
+  "device-tools-accessibility-error-adb": (tools) => tools.failNextElements("tool_missing"),
+  "device-tools-accessibility-error-not-ready": (tools) => tools.failNextElements("device_not_booted"),
+};
+
 interface Seed {
   access: boolean;
   request: AgentDeviceRequest | null;
+  requests?: AgentDeviceRequest[];
   grant: AgentDeviceGrant | null;
 }
 
-function agentSeed(frame: string, device: Device): Seed {
+function agentSeed(named: string, device: Device): Seed {
+  const frame = baseFrame(named);
   // These are the frame's own states: the permission frames show a person who has already turned access on. The default
   // mock stays off; drawing a frame seeds the state but never writes, so no render grants anything.
+  if (named === "device-agent-panel-waiting-several") {
+    const first: AgentDeviceRequest = { id: "req-1", agent: "Claude Code", device: device.name, thread: "preview-thread" };
+    const second: AgentDeviceRequest = { id: "req-2", agent: "Claude Code", device: "iPad Pro", thread: "preview-thread-2" };
+    return { access: true, request: second, requests: [first, second], grant: null };
+  }
   if (frame === "device-agent-permission") {
     return { access: true, request: { id: "req-1", agent: "Claude Code", device: device.name, thread: "preview-thread" }, grant: null };
   }
@@ -81,16 +139,21 @@ export function DevicesToolsPreview({ frame }: { frame: string }) {
     setReady(false);
     void import("../../../mock/devices").then((m) => {
       if (!live) return;
-      const chosen = frame === "device-tools-push-android" ? m.stateFixture("booted", "android") : m.stateFixture("booted");
+      // The elements frames are Android only (iOS is the plain device-tools-accessibility frame); the person presses
+      // Read again, so each frame seeds the answer that press will get and never reads by itself.
+      const android = frame === "device-tools-push-android" || frame.startsWith("device-tools-accessibility-");
+      const chosen = android ? m.stateFixture("booted", "android") : m.stateFixture("booted");
       setDevice(chosen);
       setDevicesApi(m.createDevicesMock({ devices: [chosen] }));
       const tools = m.createDeviceToolsApiMock({ platform: chosen.platform });
       if (frame === "device-tools-unavailable") tools.failNextRead("not_found");
+      const seeded = ELEMENT_SEEDS[frame];
+      if (seeded) seeded(tools, m.deviceElementsFixture());
       setDeviceToolsApi(tools);
       setDevicesPlannedApi(m.createDevicesPlannedMock());
       if (isAgentFrame(frame)) {
         const seed = agentSeed(frame, chosen);
-        setAgentApi(m.createAgentDeviceApiMock({ access: seed.access, request: seed.request, grant: seed.grant }));
+        setAgentApi(m.createAgentDeviceApiMock({ access: seed.access, request: seed.request, requests: seed.requests, grant: seed.grant }));
       } else {
         setAgentApi(null);
       }
@@ -152,7 +215,8 @@ function AgentFrame({ frame, device }: { frame: string; device: Device }) {
   );
 }
 
-function AgentThread({ frame, device }: { frame: string; device: Device }) {
+function AgentThread({ frame: named, device }: { frame: string; device: Device }) {
+  const frame = baseFrame(named);
   const read = useAgentAccess(frame);
   const data = read.status === "ready" ? read.data : null;
   const state = data?.state ?? null;

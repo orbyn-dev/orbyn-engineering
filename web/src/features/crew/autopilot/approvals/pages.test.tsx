@@ -1,22 +1,29 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../../mock/api";
+import type { Project } from "../../../../generated/Project";
 import { useConnection } from "../../../../product/state/connection";
+import { useWorkspace } from "../../../../product/state/workspace";
 import { installMockFetch } from "../../../../test-support";
 import { SettingsPage } from "../../../settings/SettingsPage";
+import { useBoardFocus } from "../../board/focus";
+import { ApprovalsTab } from "./ApprovalsTab";
 import { AutopilotSettings } from "./AutopilotSettings";
 import { BackgroundCards, BackgroundPageView, type BackgroundCrew, type BackgroundView } from "./Background";
 import { CrewSurface } from "./CrewSurface";
 import { FirstRunBanner } from "./FirstRunBanner";
 import { StoppedBudgetItem } from "./StoppedItem";
-import { TrustTab } from "./Trust";
+import { TrustPageView, TrustTab } from "./Trust";
 import { crewApi } from "./api";
+import { useRunFocus } from "./runFocus";
 
 let mock: MockApi;
 beforeEach(() => {
   mock = installMockFetch();
   window.location.hash = "";
+  useRunFocus.getState().clear();
+  useBoardFocus.getState().clear();
 });
 
 type Scenario = "crew" | `crew-${string}`;
@@ -41,18 +48,22 @@ describe("Crew Preview off", () => {
     useConnection.setState({ crewPreview: true });
     render(<SettingsPage section="crew" onClose={() => undefined} />);
     expect(await screen.findByRole("link", { name: "Crew" })).toHaveAttribute("aria-current", "page");
-    expect(await screen.findByRole("heading", { name: "Autopilot" })).toBeVisible();
+    expect(await screen.findByRole("heading", { name: "Default team template" })).toBeVisible();
   });
 
   it("shows its tabs and moves between them with the arrow keys", async () => {
     on("crew");
     const user = userEvent.setup();
-    render(<CrewSurface tab="approvals" />);
+    render(<CrewSurface tab="team" />);
     const tabs = await screen.findByRole("tablist", { name: "Crew" });
-    expect(within(tabs).getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Approvals", "Trust", "Background", "Inbox", "Review", "Flow", "Board", "Map", "Lanes"]);
-    within(tabs).getByRole("tab", { name: "Approvals" }).focus();
+    expect(within(tabs).getAllByRole("tab").map((tab) => tab.textContent?.replace(/\d+$/, ""))).toEqual(["Team", "Activity", "Inbox"]);
+    within(tabs).getByRole("tab", { name: "Team" }).focus();
     await user.keyboard("{ArrowRight}");
-    expect(window.location.hash).toBe("#/crew/trust");
+    expect(window.location.hash).toBe("#/crew/activity");
+    await user.keyboard("{ArrowRight}");
+    expect(window.location.hash).toBe("#/crew/inbox");
+    await user.keyboard("{ArrowRight}");
+    expect(window.location.hash).toBe("#/crew/team");
   });
 });
 
@@ -89,7 +100,7 @@ describe("Settings › Crew › Autopilot", () => {
       "Changing account, device or sign-in state",
       "Payments",
     ]);
-    expect(list).toHaveTextContent("Read-only: a person can’t switch one off here");
+    expect(list).toHaveTextContent("Read-only: neither you nor the lead can disable these");
     expect(within(list).queryByRole("switch")).toBeNull();
     expect(within(list).queryByRole("checkbox")).toBeNull();
   });
@@ -170,39 +181,114 @@ describe("Settings › Crew › Autopilot", () => {
     const user = userEvent.setup();
     render(<FirstRunBanner />);
     const banner = await screen.findByRole("region", { name: "Autopilot" });
-    expect(banner).toHaveTextContent("Autopilot is Full. The lead answers agents’ requests, verified work merges by itself, and you review what reached main in the Review tab.");
+    expect(banner).toHaveTextContent("Autopilot is Full. Lead answers requests; verified work merges automatically.");
     expect(within(banner).getByRole("button", { name: "Change" })).toBeVisible();
     await user.click(within(banner).getByRole("button", { name: "Keep Full" }));
     await waitFor(() => expect(screen.queryByRole("region", { name: "Autopilot" })).toBeNull());
   });
+
+  it("omits the duplicate Autopilot Full chip in ApprovalsTab while FirstRunBanner is visible, and restores it once kept", async () => {
+    on("crew-first-run");
+    const user = userEvent.setup();
+    render(
+      <>
+        <FirstRunBanner />
+        <ApprovalsTab />
+      </>,
+    );
+    const banner = await screen.findByRole("region", { name: "Autopilot" });
+    expect(banner).toHaveTextContent("Autopilot is Full.");
+    expect(screen.queryByText(/Autopilot Full · the lead decides/)).toBeNull();
+    expect(screen.queryByText("Preview")).toBeNull();
+    await user.click(within(banner).getByRole("button", { name: "Keep Full" }));
+    expect(await screen.findByText(/Autopilot Full · the lead decides/)).toBeVisible();
+  });
 });
 
 describe("Trust", () => {
-  it("shows the revert rate per engine and area with the sample, and a rate only once the sample counts", async () => {
+  it("shows revert and rework rates, reviewer precision, and crew-vs-solo once the sample counts", async () => {
     on("crew");
     render(<TrustTab />);
     const engines = await screen.findByRole("table", { name: "By engine" });
-    expect(within(engines).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Engine", "Reverted", "Sample"]);
-    expect(engines).toHaveTextContent("claude-code2 of 31reverted · 7%31 merges");
-    expect(engines).toHaveTextContent("codex1 of 18reverted · 6%18 merges");
-    expect(engines).toHaveTextContent("opencode0 of 4too few for a rate4 merges");
-    expect(screen.getByRole("table", { name: "By area" })).toHaveTextContent("keys/3 of 11reverted · 27%11 merges");
+    expect(within(engines).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Engine", "Reverted", "Reworked", "Sample"]);
+    expect(engines).toHaveTextContent("claude-code2 of 31reverted · 7%4 of 31reworked · 13%31 merges");
+    expect(engines).toHaveTextContent("codex1 of 18reverted · 6%2 of 18reworked · 11%18 merges");
+    expect(engines).toHaveTextContent("opencode0 of 4too few for a rate1 of 4too few for a rate4 merges");
+    expect(screen.getByRole("table", { name: "By area" })).toHaveTextContent("keys/3 of 11reverted · 27%2 of 11reworked · 18%11 merges");
     expect(screen.getByText(/It is per repo, on this device, over the last 60 days\./)).toBeVisible();
-    // Rework, reviewers and the solo comparison are not served, so they are not drawn.
-    expect(screen.queryByText("Reworked")).toBeNull();
-    expect(screen.queryByRole("table", { name: "Reviewers" })).toBeNull();
-    expect(screen.queryByRole("table", { name: "Crew vs solo" })).toBeNull();
+
+    const reviewers = screen.getByRole("table", { name: "Reviewers" });
+    expect(within(reviewers).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Reviewer", "Confirmed", "Unconfirmed", "Sample"]);
+    expect(reviewers).toHaveTextContent("security · codex9 of 12confirmed findings were real · 75%3 of 12left unconfirmed by the Finding check12 findings");
+    expect(reviewers).toHaveTextContent("correctness · claude4 of 5confirmed were real · too few for a rate1 of 5unconfirmed5 findings");
+
+    const solo = screen.getByRole("table", { name: "Crew vs solo" });
+    expect(within(solo).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Task class", "Crew", "Solo, one engine", "What it shows"]);
+    expect(solo).toHaveTextContent("docs/12 merges0 reverted · 1 reworked · median 22 min · 71k tokens10 merges1 reverted · 2 reworked · median 31 min · 60k tokensCrew: fewer reverts, less rework, 9 min faster, 11k tokens more");
+    expect(solo).toHaveTextContent("auth/14 merges2 reverted · 3 reworked · median 41 min · 143k tokens2 merges1 reverted · 1 reworked · too few for a rateNot enough solo runs to say");
   });
 
-  it("with few merges says the router uses defaults, and shows no percentage", async () => {
+  it("with few merges and below 10 solo merges shows no rate percentages and renders Not enough solo history yet (N of 10)", async () => {
     on("crew-young");
     render(<TrustTab />);
     const banner = await screen.findByText(/This repo has 5 merges/);
     expect(banner).toHaveTextContent("A rate shows from 10 merges, over the last 60 days, per repo on this device; until then Crew shows the individual results and the router uses defaults.");
     const table = screen.getByRole("table", { name: "By engine" });
-    expect(table).toHaveTextContent("claude-code0 of 3too few for a rate3 merges");
+    expect(table).toHaveTextContent("claude-code0 of 3too few for a rate1 of 3too few for a rate3 merges");
     expect(table).not.toHaveTextContent("%");
     expect(screen.queryByRole("table", { name: "By area" })).toBeNull();
+    const reviewers = screen.getByRole("table", { name: "Reviewers" });
+    expect(reviewers).toHaveTextContent("correctness · claude4 of 5confirmed were real · too few for a rate1 of 5unconfirmed5 findings");
+    expect(reviewers).not.toHaveTextContent("%");
+    expect(screen.getByText("Not enough solo history yet (3 of 10)")).toBeVisible();
+    expect(screen.queryByRole("table", { name: "Crew vs solo" })).toBeNull();
+  });
+
+  it("never invents a solo baseline at 0 or 9 recorded solo merges", () => {
+    const base = {
+      window_days: 60,
+      min_sample: 10,
+      high_revert_permille: 200,
+      total: { merges: 12, reverts: 0, revert_permille: 0, counts: true },
+      areas: [],
+      engines: [{ name: "claude", rate: { merges: 12, reverts: 0, revert_permille: 0, counts: true }, reworked: 0, rework_permille: 0 }],
+      reviewer_precision: [],
+      autonomy_by_area: true,
+      truncated: false,
+    };
+    const { rerender } = render(
+      <TrustPageView
+        view={{
+          ...base,
+          solo_baseline: {
+            recorded_merges: 0,
+            min_sample: 10,
+            ready: false,
+            solo_total: { merges: 0, reverts: 0, reworked: 0, median_cycle_secs: null, median_tokens: null, counts: false },
+            rows: [],
+          },
+        }}
+      />,
+    );
+    expect(screen.getByText("Not enough solo history yet (0 of 10)")).toBeVisible();
+    expect(screen.queryByRole("table", { name: "Crew vs solo" })).toBeNull();
+
+    rerender(
+      <TrustPageView
+        view={{
+          ...base,
+          solo_baseline: {
+            recorded_merges: 9,
+            min_sample: 10,
+            ready: false,
+            solo_total: { merges: 9, reverts: 1, reworked: 1, median_cycle_secs: null, median_tokens: null, counts: false },
+            rows: [],
+          },
+        }}
+      />,
+    );
+    expect(screen.getByText("Not enough solo history yet (9 of 10)")).toBeVisible();
+    expect(screen.queryByRole("table", { name: "Crew vs solo" })).toBeNull();
   });
 });
 
@@ -305,8 +391,77 @@ describe("Background crews", () => {
     expect(item).toHaveTextContent("Checks 2 of 3 · Not verified: 3 · 40 of 40 turns · 31 of 60 min");
     expect(item).toHaveTextContent("Stopped · Budget");
     expect(item).not.toHaveTextContent("$");
+    expect(within(item).queryByText("Planned")).toBeNull();
     expect(within(item).queryByRole("button", { name: /Raise the budget/ })).toBeNull();
     screen.getByRole("button", { name: "Open what it finished" }).click();
     expect(open).toHaveBeenCalled();
+  });
+
+  it("clears useRunFocus and useBoardFocus while mounted and lands on Activity", async () => {
+    on("crew");
+    useWorkspace.setState({ projects: { data: [{ id: "p-app", name: "orbyn-engineering", trusted: true, is_git: true, path: "/fixture/app" } as Project], loading: false, error: null } });
+    const { rerender } = render(<CrewSurface tab="review" />);
+    const activityTab = await screen.findByRole("tab", { name: /^Activity/ });
+    expect(activityTab).toHaveAttribute("aria-selected", "true");
+
+    act(() => {
+      useRunFocus.getState().ask("r-main-1", "p-app");
+    });
+    await waitFor(() => expect(useRunFocus.getState()).toMatchObject({ id: null, project: null }));
+    expect(screen.getByRole("tab", { name: /^Activity/ })).toHaveAttribute("aria-selected", "true");
+
+    act(() => {
+      useBoardFocus.getState().ask("crew-1", "task-1");
+    });
+    await waitFor(() => expect(useBoardFocus.getState()).toMatchObject({ crew: null, task: null }));
+
+    rerender(<CrewSurface tab="team" />);
+    expect(screen.getByRole("tab", { name: "Team" })).toHaveAttribute("aria-selected", "true");
+    act(() => {
+      useRunFocus.getState().ask("r-main-2", "p-app");
+    });
+    await waitFor(() => expect(screen.getByRole("tab", { name: /^Activity/ })).toHaveAttribute("aria-selected", "true"));
+    expect(useRunFocus.getState()).toMatchObject({ id: null, project: null });
+  });
+
+  it("redirects legacy 9-tab Crew routes into the 3-tab Crew Home and 1-screen Project Setup while Preview is on", async () => {
+    on("crew");
+    const { rerender } = render(<CrewSurface tab="team" />);
+    const tabs = await screen.findByRole("tablist", { name: "Crew" });
+    expect(within(tabs).getAllByRole("tab").map((tab) => tab.textContent?.replace(/\d+$/, ""))).toEqual(["Team", "Activity", "Inbox"]);
+    expect(screen.getByRole("tab", { name: "Team" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("list", { name: "Crew team" })).toBeVisible();
+    expect(screen.queryByRole("link", { name: "Crew home" })).toBeNull();
+
+    rerender(<CrewSurface tab="activity" />);
+    expect(screen.getByRole("tab", { name: /^Activity/ })).toHaveAttribute("aria-selected", "true");
+
+    rerender(<CrewSurface tab="inbox" />);
+    expect(screen.getByRole("tab", { name: /^Inbox/ })).toHaveAttribute("aria-selected", "true");
+
+    window.location.hash = "#/crew/setup?project=p-app";
+    rerender(<CrewSurface tab="setup" />);
+    expect(await screen.findByRole("region", { name: "Chief of Staff proposal" })).toBeVisible();
+    expect(screen.getByRole("region", { name: "Workspace rules" })).toBeVisible();
+
+    const legacyCases: readonly { tab: Parameters<typeof CrewSurface>[0]["tab"]; hash: string; expectedHash: string; selected: RegExp }[] = [
+      { tab: "approvals", hash: "#/crew/approvals", expectedHash: "#/crew/inbox", selected: /^Inbox/ },
+      { tab: "trust", hash: "#/crew/trust", expectedHash: "#/crew/team", selected: /^Team/ },
+      { tab: "review", hash: "#/crew/review", expectedHash: "#/crew/activity?filter=reviewer", selected: /^Activity/ },
+      { tab: "flow", hash: "#/crew/flow", expectedHash: "#/crew/activity", selected: /^Activity/ },
+      { tab: "board", hash: "#/crew/board", expectedHash: "#/crew/activity", selected: /^Activity/ },
+      { tab: "map", hash: "#/crew/map", expectedHash: "#/crew/activity", selected: /^Activity/ },
+      { tab: "lanes", hash: "#/crew/lanes", expectedHash: "#/crew/activity", selected: /^Activity/ },
+      { tab: "background", hash: "#/crew/background", expectedHash: "#/crew/activity", selected: /^Activity/ },
+    ];
+    for (const entry of legacyCases) {
+      window.location.hash = entry.hash;
+      rerender(<CrewSurface tab={entry.tab} />);
+      const tablist = await screen.findByRole("tablist", { name: "Crew" });
+      expect(within(tablist).getAllByRole("tab").map((tab) => tab.textContent?.replace(/\d+$/, ""))).toEqual(["Team", "Activity", "Inbox"]);
+      expect(within(tablist).getByRole("tab", { name: entry.selected })).toHaveAttribute("aria-selected", "true");
+      expect(screen.queryByRole("link", { name: "Crew home" })).toBeNull();
+      await waitFor(() => expect(window.location.hash).toBe(entry.expectedHash));
+    }
   });
 });

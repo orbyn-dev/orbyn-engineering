@@ -1,0 +1,314 @@
+import type { CrewBotConfig } from "../src/generated/CrewBotConfig.ts";
+import type { CrewGlobalSettings } from "../src/generated/CrewGlobalSettings.ts";
+import type { DelegatedBotSummary } from "../src/generated/DelegatedBotSummary.ts";
+import type { ProjectCrewProfile } from "../src/generated/ProjectCrewProfile.ts";
+import type { SetupProbeProposal } from "../src/generated/SetupProbeProposal.ts";
+import type { ThreadBotsResponse } from "../src/generated/ThreadBotsResponse.ts";
+import type { ThreadChannelEvent } from "../src/generated/ThreadChannelEvent.ts";
+import type { ThreadChannelState } from "../src/generated/ThreadChannelState.ts";
+import type { ThreadPostDecision } from "../src/generated/ThreadPostDecision.ts";
+import type { ThreadPostRequest } from "../src/generated/ThreadPostRequest.ts";
+import type { ThreadRouteTarget } from "../src/generated/ThreadRouteTarget.ts";
+
+interface MockResponse {
+  status: number;
+  body?: unknown;
+}
+
+const DEFAULT_ROSTER: CrewBotConfig[] = [
+  {
+    id: "chief",
+    name: "Chief of Staff",
+    role: "architect",
+    face_shape: "diamond",
+    face_color: "amber",
+    provider: "claude",
+    model: "default",
+    effort: "medium",
+    worktree_isolated: false,
+    enabled: true,
+  },
+  {
+    id: "build",
+    name: "Builder",
+    role: "builder",
+    face_shape: "hex",
+    face_color: "blue",
+    provider: "codex",
+    model: "default",
+    effort: "high",
+    worktree_isolated: true,
+    enabled: true,
+  },
+  {
+    id: "review",
+    name: "Reviewer",
+    role: "reviewer",
+    face_shape: "arch",
+    face_color: "emerald",
+    provider: "claude",
+    model: "default",
+    effort: "high",
+    worktree_isolated: false,
+    enabled: true,
+  },
+  {
+    id: "research",
+    name: "Researcher",
+    role: "researcher",
+    face_shape: "circle",
+    face_color: "violet",
+    provider: "opencode",
+    model: "default",
+    effort: "default",
+    worktree_isolated: false,
+    enabled: true,
+  },
+];
+
+function defaultGlobalSettings(): CrewGlobalSettings {
+  return {
+    default_thread_mode: "team",
+    auto_setup_new_projects: true,
+    bot_animations: "reduced",
+    default_roster: structuredClone(DEFAULT_ROSTER),
+    max_parallel_bots: 3,
+    turn_budget: 40,
+    cleanup_worktrees: true,
+  };
+}
+
+function defaultProjectProfile(projectId: string, settings: CrewGlobalSettings): ProjectCrewProfile {
+  return {
+    project_id: projectId,
+    state: "ready",
+    stale_reasons: [],
+    default_thread_mode: null,
+    roster: structuredClone(settings.default_roster),
+    max_parallel_bots: settings.max_parallel_bots,
+    turn_budget: settings.turn_budget,
+    cleanup_worktrees: settings.cleanup_worktrees,
+    max_depth: 1,
+    checks: ["npm test", "cargo test"],
+    detected_stack: ["TypeScript", "Rust"],
+    updated_at: new Date().toISOString(),
+  };
+}
+
+function defaultThreadBots(threadId: string): ThreadBotsResponse {
+  const bots: DelegatedBotSummary[] = [
+    {
+      thread_id: threadId,
+      bot_id: "chief",
+      bot_name: "Chief of Staff",
+      role: "architect",
+      face_shape: "diamond",
+      face_color: "amber",
+      state: "acquiring",
+      status_label: "Thinking",
+      active_task_id: null,
+      queue_depth: 0,
+    },
+    {
+      thread_id: threadId,
+      bot_id: "build",
+      bot_name: "Builder",
+      role: "builder",
+      face_shape: "hex",
+      face_color: "blue",
+      state: "executing",
+      status_label: "Building app",
+      active_task_id: "task-build-1",
+      queue_depth: 1,
+    },
+    {
+      thread_id: threadId,
+      bot_id: "review",
+      bot_name: "Reviewer",
+      role: "reviewer",
+      face_shape: "arch",
+      face_color: "emerald",
+      state: "queued",
+      status_label: "Queued",
+      active_task_id: "task-review-1",
+      queue_depth: 1,
+    },
+  ];
+  return { thread_id: threadId, state: "dispatched", bots };
+}
+
+type ChannelListener = (event: ThreadChannelEvent) => void;
+
+export function createCrewChannelMock() {
+  let settings = defaultGlobalSettings();
+  const profiles = new Map<string, ProjectCrewProfile>();
+  const threads = new Map<string, ThreadBotsResponse>();
+  const listeners = new Map<string, Set<ChannelListener>>();
+
+  const getProfile = (projectId: string): ProjectCrewProfile => {
+    const existing = profiles.get(projectId);
+    if (existing) return existing;
+    const created = defaultProjectProfile(projectId, settings);
+    profiles.set(projectId, created);
+    return created;
+  };
+
+  const getThread = (threadId: string): ThreadBotsResponse => {
+    const existing = threads.get(threadId);
+    if (existing) return existing;
+    const created = defaultThreadBots(threadId);
+    threads.set(threadId, created);
+    return created;
+  };
+
+  const emit = (threadId: string, state: ThreadChannelState, bots: DelegatedBotSummary[]) => {
+    const event: ThreadChannelEvent = {
+      thread_id: threadId,
+      state,
+      bots: structuredClone(bots),
+      timestamp: new Date().toISOString(),
+    };
+    const set = listeners.get(threadId);
+    if (!set) return;
+    for (const listener of set) listener(event);
+  };
+
+  return {
+    reset() {
+      settings = defaultGlobalSettings();
+      profiles.clear();
+      threads.clear();
+    },
+
+    snapshot(threadId: string): ThreadChannelEvent {
+      const current = getThread(threadId);
+      return {
+        thread_id: threadId,
+        state: current.state,
+        bots: structuredClone(current.bots),
+        timestamp: new Date().toISOString(),
+      };
+    },
+
+    subscribe(threadId: string, listener: ChannelListener): () => void {
+      let set = listeners.get(threadId);
+      if (!set) {
+        set = new Set();
+        listeners.set(threadId, set);
+      }
+      set.add(listener);
+      return () => {
+        set?.delete(listener);
+      };
+    },
+
+    handle(method: string, path: string, body?: unknown): MockResponse | null {
+      if (path === "/api/crew/settings") {
+        if (method === "GET") return { status: 200, body: structuredClone(settings) };
+        if (method === "PUT" && body && typeof body === "object") {
+          settings = structuredClone(body as CrewGlobalSettings);
+          return { status: 200, body: structuredClone(settings) };
+        }
+      }
+
+      const projectMatch = /^\/api\/crew\/projects\/([^/]+)\/profile(\/probe)?$/.exec(path);
+      if (projectMatch) {
+        const projectId = decodeURIComponent(projectMatch[1] ?? "");
+        const isProbe = Boolean(projectMatch[2]);
+        if (isProbe && method === "POST") {
+          const base = getProfile(projectId);
+          const proposed: ProjectCrewProfile = {
+            ...structuredClone(base),
+            state: "proposed",
+            updated_at: new Date().toISOString(),
+          };
+          profiles.set(projectId, proposed);
+          const proposal: SetupProbeProposal = {
+            profile: structuredClone(proposed),
+            available_providers: ["claude", "codex", "opencode"],
+            detected_stack: ["TypeScript", "Rust"],
+            detected_checks: ["npm test", "cargo test"],
+            warnings: [],
+          };
+          return { status: 200, body: proposal };
+        }
+        if (!isProbe && method === "GET") {
+          return { status: 200, body: structuredClone(getProfile(projectId)) };
+        }
+        if (!isProbe && method === "PUT" && body && typeof body === "object") {
+          const next = {
+            ...(body as ProjectCrewProfile),
+            project_id: projectId,
+            max_depth: 1,
+            updated_at: new Date().toISOString(),
+          };
+          profiles.set(projectId, structuredClone(next));
+          return { status: 200, body: structuredClone(next) };
+        }
+      }
+
+      const botsMatch = /^\/api\/crew\/threads\/([^/]+)\/bots$/.exec(path);
+      if (botsMatch && method === "GET") {
+        const threadId = decodeURIComponent(botsMatch[1] ?? "");
+        return { status: 200, body: structuredClone(getThread(threadId)) };
+      }
+
+      const postMatch = /^\/api\/crew\/threads\/([^/]+)\/channel\/post$/.exec(path);
+      if (postMatch && method === "POST" && body && typeof body === "object") {
+        const threadId = decodeURIComponent(postMatch[1] ?? "");
+        const req = body as ThreadPostRequest;
+        const profile = getProfile(req.project_id);
+        const current = getThread(threadId);
+        const mode = req.mode ?? profile.default_thread_mode ?? settings.default_thread_mode;
+
+        if (mode === "team" && !req.run_solo_once && (profile.state === "unconfigured" || profile.state === "stale")) {
+          const decision: ThreadPostDecision = {
+            thread_id: threadId,
+            state: "setup_gate",
+            target: { kind: "setup_gate" },
+            llm_routing_calls: 0,
+            stale_reasons: [...profile.stale_reasons],
+            delegated_bots: structuredClone(current.bots),
+          };
+          return { status: 200, body: decision };
+        }
+
+        const lower = req.text.toLowerCase();
+        const enabledBots = profile.roster.filter((bot) => bot.enabled);
+        let target: ThreadRouteTarget = { kind: "cos_direct" };
+        let nextState: ThreadChannelState = "cos_direct";
+
+        if (/@everyone\b/.test(lower)) {
+          const ids = enabledBots.filter((b) => b.id !== "chief").map((b) => b.id);
+          target = { kind: "everyone", bot_ids: ids };
+          nextState = "dispatched";
+        } else {
+          const matched = enabledBots.filter((b) =>
+            lower.includes(`@${b.name.toLowerCase()}`) || lower.includes(`@${b.id.toLowerCase()}`),
+          );
+          if (matched.length === 1) {
+            target = { kind: "direct_bot", bot_id: matched[0]!.id };
+            nextState = "dispatched";
+          } else if (matched.length > 1) {
+            target = { kind: "direct_bots", bot_ids: matched.map((b) => b.id) };
+            nextState = "dispatched";
+          }
+        }
+
+        current.state = nextState;
+        emit(threadId, current.state, current.bots);
+        const decision: ThreadPostDecision = {
+          thread_id: threadId,
+          state: nextState,
+          target,
+          llm_routing_calls: 0,
+          stale_reasons: [],
+          delegated_bots: structuredClone(current.bots),
+        };
+        return { status: 200, body: decision };
+      }
+
+      return null;
+    },
+  };
+}

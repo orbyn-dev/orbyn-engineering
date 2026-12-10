@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useUi } from "../../product/state/ui";
 import { Transcript } from "./Transcript";
+import { Minimap } from "./Minimap";
 import { ThreadFind } from "./ThreadFind";
 import type { Approval } from "../../api/types";
 import { forgetOpenState } from "../../ui/openState";
@@ -220,6 +221,20 @@ describe("Transcript windowing", () => {
     expect(screen.getByText("Answer 299")).toBeInTheDocument();
   });
 
+  it("x-chat-long: a very long thread draws one Jump to latest button only away from the end, with no load-earlier row or new count", async () => {
+    load("t-frame-long", turns(300));
+    render(<Transcript threadId="t-frame-long" active={false} />);
+    expect(screen.queryByRole("button", { name: "Jump to latest" })).not.toBeInTheDocument();
+    scrollTo(500);
+    const jump = screen.getByRole("button", { name: "Jump to latest" });
+    expect(screen.getAllByRole("button", { name: /Jump to latest/ })).toHaveLength(1);
+    expect(screen.queryByText(/earlier messages/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/\d+ new/)).not.toBeInTheDocument();
+    await userEvent.click(jump);
+    expect(screen.queryByRole("button", { name: "Jump to latest" })).not.toBeInTheDocument();
+    expect(screen.getByText("Answer 299")).toBeInTheDocument();
+  });
+
   it("keeps the row you are reading in place when rows above it turn out taller", () => {
     load("t-above", turns(300));
     render(<Transcript threadId="t-above" active={false} />);
@@ -318,6 +333,28 @@ describe("Transcript windowing", () => {
     }
   });
 
+  it("skips re-measuring already cached rows when returning to a thread at the same width", () => {
+    load("t-revisit", turns(50));
+    const first = render(<Transcript threadId="t-revisit" active={false} />);
+    first.unmount();
+
+    const rects = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect");
+    const second = render(<Transcript threadId="t-revisit" active={false} />);
+    const rowReads = rects.mock.instances.filter((el) => el instanceof HTMLElement && el.classList.contains("item")).length;
+    expect(rowReads).toBeLessThanOrEqual(1);
+    rects.mockRestore();
+    second.unmount();
+  });
+
+  it("does not attach a scroll listener or locate prompts in Minimap when fewer than two prompts exist", () => {
+    const el = document.createElement("div");
+    const add = vi.spyOn(el, "addEventListener");
+    const locate = vi.fn(() => 0);
+    render(<Minimap items={[{ key: "u0", text: "One", kind: "you" }]} scroller={{ current: el }} locate={locate} goTo={vi.fn()} revision={0} />);
+    expect(add).not.toHaveBeenCalled();
+    expect(locate).not.toHaveBeenCalled();
+  });
+
   it("lets the prompts strip reach a prompt that is not mounted", async () => {
     load("t-mini", turns(400));
     render(<Transcript threadId="t-mini" active={false} />);
@@ -342,7 +379,7 @@ describe("Find in thread", () => {
     fireEvent.change(screen.getByRole("textbox", { name: "Find in thread" }), { target: { value: text } });
   };
 
-  it("counts matches in rows that are not mounted and scrolls to each one", async () => {
+  it("find: counts matches in rows that are not mounted and scrolls to each one", async () => {
     const items = turns(500);
     items[2] = message("a1", "assistant", "Answer 1 mentions zebra", "r1");
     items[998] = message("a499", "assistant", "Answer 499 also zebra", "r499");
@@ -357,10 +394,51 @@ describe("Find in thread", () => {
     expect(screen.queryByText("Answer 1 mentions zebra")).not.toBeInTheDocument();
   });
 
-  it("reports no matches for text that is nowhere in the thread", async () => {
+  it("find: reports no matches for text that is nowhere in the thread", async () => {
     load("t-none", turns(50));
     await find("t-none", "walrus");
     expect(await screen.findByText("0/0")).toBeInTheDocument();
+  });
+
+  it("find: marks your messages, failures and pending decisions on the minimap, and steps or closes find from the keyboard", async () => {
+    const onClose = vi.fn();
+    const ask: ApprovalItem = {
+      kind: "approval",
+      key: "approval:ask1",
+      seq: 0,
+      ts: "2026-01-01T00:00:00Z",
+      runId: "r1",
+      approval: {
+        id: "ask1", thread_id: "t-find-map", run_id: "r1", kind: "tool", summary: "Run deploy?",
+        detail: {}, state: "pending", decided_by: null, decided_at: null, created_at: "",
+      } as Approval,
+    };
+    const items: ThreadItem[] = [
+      message("u0", "user", "Check redirect", "r0"),
+      message("a0", "assistant", "First redirect fix", "r0"),
+      { kind: "notice", key: "n-fail", seq: 0, ts: "2026-01-01T00:00:00Z", runId: "r0", tone: "error", text: "Tests failed", code: null },
+      message("u1", "user", "Check again", "r1"),
+      ask,
+      message("a1", "assistant", "Second redirect fix", "r1"),
+    ];
+    load("t-find-map", items);
+    render(
+      <>
+        <Transcript threadId="t-find-map" active={false} />
+        <ThreadFind threadId="t-find-map" onClose={onClose} />
+      </>,
+    );
+    const minimap = screen.getByRole("navigation", { name: "Prompts in this thread" });
+    expect(minimap.querySelectorAll("button")).toHaveLength(2);
+    expect(minimap.querySelector('.minimap-mark[data-kind="failed"]')).not.toBeNull();
+    expect(minimap.querySelector('.minimap-mark[data-kind="ask"]')).not.toBeNull();
+
+    const input = screen.getByRole("textbox", { name: "Find in thread" });
+    await userEvent.type(input, "redirect{Enter}");
+    expect(await screen.findByText("2/3")).toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
+    expect(onClose).toHaveBeenCalledTimes(1);
+    // Note: ⌘F (chat.find) opens ThreadFind in ThreadView; "Related threads" (threads touching the same files) from the find frame is not built yet.
   });
 });
 
@@ -822,5 +900,37 @@ describe("Find skips what the cards add around their text", () => {
     expect(document.body.textContent).toContain("No output");
     expect(document.body.textContent).toContain("exit 0");
     expect(findMatches(entries, "output")).toHaveLength(1);
+  });
+});
+
+describe("Compaction messages and dividers", () => {
+  it("suppresses bare /compact user bubbles from transcript and minimap while rendering the compaction divider", () => {
+    const items: ThreadItem[] = [
+      message("u0", "user", "First prompt", "r0"),
+      message("a0", "assistant", "First answer", "r0"),
+      message("u1", "user", "/compact", "r1"),
+      {
+        kind: "notice",
+        key: "notice:10",
+        seq: 10,
+        ts: "2026-01-01T00:01:00Z",
+        runId: "r1",
+        tone: "neutral",
+        text: "Conversation compacted · 180,000 → 40,000 tokens",
+        code: "context.compacted",
+      },
+      message("u2", "user", "/compact focus on auth", "r2"),
+      message("a2", "assistant", "Compacted with focus", "r2"),
+    ];
+    useThreadLogs.setState({
+      logs: { "t-cmp": { ...emptyLog, items } },
+      prompts: { "t-cmp": [{ runId: "r3", text: "  /compact  " }] },
+    });
+    render(<Transcript threadId="t-cmp" active={false} />);
+    expect(screen.queryByText("/compact")).toBeNull();
+    expect(screen.getByText("/compact focus on auth")).toBeVisible();
+    expect(screen.getByRole("separator", { name: "Conversation compacted · 180,000 → 40,000 tokens" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: /Go to prompt: \/compact$/ })).toBeNull();
+    expect(screen.getByRole("button", { name: "Go to prompt: /compact focus on auth" })).toBeInTheDocument();
   });
 });

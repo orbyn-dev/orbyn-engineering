@@ -1,6 +1,8 @@
 <!-- Title: `type(scope): summary`, under 72 characters. See CONTRIBUTING.md#titles.
+Public docs hub: https://github.com/orbyn-dev/orbyn-doc
 Keep it short: bullets and fragments, under about 150 words outside AI usage.
-No repair rounds, retries or CI results; GitHub already shows CI. -->
+No repair rounds, retries or pasted results: the check workflows are disabled on GitHub, so
+record in Testing what you ran yourself. -->
 
 ## Summary
 
@@ -14,17 +16,18 @@ Closes #
 
 ## Frames built
 
-<!-- A change to the web app names the screens it draws and the design version, for example:
+<!-- A change to the web app names the screens it draws and the design version from
+https://github.com/orbyn-dev/orbyn-designs, for example:
 Frames built: pr-list-failed, pr-detail-running @ v56
-Ids are in docs/match-kit.md. A change that draws nothing says "Frames built: none". A bot reads this line and posts screenshots of those
-screens (ours only, from the dev mock, Light first, up to 12), so write it; nothing is blocked if you do not. -->
+Ids are in docs/match-kit.md. A change that draws nothing says "Frames built: none". The UI preview
+workflow reads this line and posts screenshots of those screens (ours only, from the dev mock, Light
+first, up to 12); it is disabled on GitHub, so nothing is posted, and nothing is blocked if you leave it out. -->
 
 Frames built:
 
 ## Testing
 
-- CI covers the rest.
-- <!-- only checks CI does not run, with their result: packaged app, real engine, manual -->
+- <!-- what you ran yourself, with its result: local checks, packaged app, real engine, manual -->
 - Not tested: <!-- or "none" -->
 
 ## Co-authors
@@ -33,7 +36,8 @@ none
 
 ## AI usage
 
-<!-- Required and checked. Tick "Written by hand", or fill every line from what ran. -->
+<!-- CONTRIBUTING.md#ai-usage asks for this, and the PR AI usage workflow checks it, but that
+workflow is disabled on GitHub. Tick "Written by hand", or fill every line from what ran. -->
 
 - [ ] Written by hand, with no AI
 - Harness and version: <!-- such as Claude Code 2.1.150 -->
@@ -44,6 +48,6 @@ none
 
 ## Checklist
 
-- [ ] Works on Windows and macOS
+- [ ] Works on Windows and macOS (and Linux for `orbynd` / `orbyn-confine` changes)
 - [ ] `web/src/generated` with any contract change; `docs/architecture.md` with any rule change
 - [ ] No copied source, secrets, credentials or personal data; no AI attribution in commits, title or branch

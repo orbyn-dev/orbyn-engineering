@@ -43,7 +43,7 @@ describe("Settings › Threads › Text generators", () => {
     mock.handle("PUT", "/api/preferences", { values: { text_generation_model: "haiku-5-5", disabled_engines: ["kimi"] } });
     render(<TextGenerators />);
     expect(await screen.findByRole("heading", { name: "Text generators" })).toBeVisible();
-    expect(screen.getByText("One model per engine writes a thread’s title and the text of a commit or pull request you confirm. Automatic uses the engine’s small model.")).toBeVisible();
+    expect(screen.getByText("Generates thread titles and commit/PR text. Automatic uses each engine’s small model.")).toBeVisible();
 
     const claudeRow = rowOf("Claude Code");
     expect(within(claudeRow).getByText("Haiku 5.5 · from Title model")).toBeVisible();

@@ -187,7 +187,7 @@ export const FRAMES = {
   "palette-prs-unreadable": {
     route: "#/threads/t-done",
     pre: [{ route: "**/api/pulls?*", status: 503 }],
-    steps: [click("button", "Search or ask", { prefix: true }), { do: "fill", label: "Search", value: "zz", exact: true }],
+    steps: [click("button", "Quick jump", { prefix: true }), { do: "fill", label: "Search", value: "zz", exact: true }],
     wait: 900,
   },
   "pr-list-filtered": {
@@ -341,8 +341,7 @@ export const FRAMES = {
   "summary-work-group": { route: "#/threads/t-summary-work", steps: [click("button", "Changed 2 files", { prefix: true })] },
   "summary-outcomes": { route: "#/threads/t-summary-outcomes", steps: [click("button", "Ran 1 command", { prefix: true }), click("button", "Ran 4 commands", { prefix: true })] },
   "thread-tools-live": { route: "#/threads/t-tools-live" },
-  "thread-details": { route: "#/threads/t-done", steps: [click("button", "Details")] },
-  "details-popover": { route: "#/threads/t-done", steps: [click("button", "Details")] },
+  "thread-details": { route: "#/threads/t-done", steps: [click("button", "Thread menu"), click("menuitem", "Details")] },
 
   // The side panel: starts with no tab, the + launcher, the tab menu (Engineer Designs v98). panel-tabs-drag is a pointer drag and has no verb here.
   "panel-empty": { route: "#/threads/t-done", steps: [click("button", "Show side panel")] },
@@ -1070,6 +1069,8 @@ export const FRAMES = {
   /** KC3: the Map's Working word, the why line under the task and the summary line (needs-one-source-working-not-idle). */
   "needs-one-source-working-not-idle": { route: "#/crew/map", scenario: "crew-map-working" },
   "kc8-resumed-inbox": { route: "#/crew/inbox", scenario: "crew-worker-stopped-twice" },
+  /** KC3: the live inbox's Merges row for a merge that landed and waits for the review (needs-one-source-inbox row 3). */
+  "kc3-merge-waiting": { route: "#/crew/inbox", scenario: "crew-merge-waiting" },
 
   /** Crew, the escape log (Crew Designs v79), on the real escape routes over the mock's crew-escapes scenarios. A detail
    *  frame names its escape in the hash; escape-gap opens the same escape with its Set-the-gap dialog. */
@@ -1078,6 +1079,8 @@ export const FRAMES = {
   "escape-low-sample": { route: "#/preview/crew/escape-low-sample", scenario: "crew-escapes-low" },
   "escape-error": { route: "#/preview/crew/escape-error", scenario: "crew-escapes-unreadable" },
   "escape-possible": { route: "#/preview/crew/escape-possible", scenario: "crew-escapes" },
+  /** The escape Dashboard on the real report read (Crew Designs v407). */
+  "escape-dashboard": { route: "#/preview/crew/escape-dashboard", scenario: "crew-escapes" },
   "escape-detail": { route: "#/preview/crew/escape-detail?id=esc-returnto", scenario: "crew-escapes" },
   "escape-detail-tooling": { route: "#/preview/crew/escape-detail?id=esc-next", scenario: "crew-escapes" },
   "escape-detail-narrow": { route: "#/preview/crew/escape-detail?id=esc-returnto", scenario: "crew-escapes", width: 640 },
@@ -1118,12 +1121,11 @@ export const FRAMES = {
   "escape-narrow-panel": { route: "#/preview/crew/escape-narrow-panel", scenario: "crew-escapes", width: 320 },
   /** The settings sheet on the real thresholds read (the defaults; `crew-escapes-stored` draws a person's stored values). */
   "escape-settings": { route: "#/preview/crew/escape-settings", scenario: "crew-escapes" },
-  /** Drawn samples with no read behind them, matched to Crew Designs v79: the mark dialog (no Review queue to open it from),
-   *  the dashboard (no report route) and the Route escape counts (no per-area counts route). */
+  /** The Route card's escape counts on the real per-area counts read: the area is named in the address. */
+  "escape-route-counts": { route: "#/preview/crew/escape-route-counts?area=web/auth", scenario: "crew-escapes" },
+  "escape-route-shifted": { route: "#/preview/crew/escape-route-shifted?area=web/app", scenario: "crew-escapes" },
+  /** A drawn sample with no read behind it, matched to Crew Designs v79: the mark dialog (no Review queue to open it from). */
   "escape-report": { route: "#/preview/crew/escape-report" },
-  "escape-dashboard": { route: "#/preview/crew/escape-dashboard" },
-  "escape-route-counts": { route: "#/preview/crew/escape-route-counts" },
-  "escape-route-shifted": { route: "#/preview/crew/escape-route-shifted" },
 
   /** Crew, Settings › Review capacity (Crew Designs v77), on the real capacity and settings routes: the editor that
    *  Change the limit and Set a limit open, that editor in a 640 px window, and a save the service refused for want of

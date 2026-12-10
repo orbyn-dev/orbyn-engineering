@@ -1,14 +1,19 @@
 /* The left bar's explorer (Engineer Designs: explorer-*): Threads | Files switch, project > worktree > file
    tree, rows 24px high with 13px of indent per level. Design variables map to the app's tokens:
    t1 text, t2 textSoft, t3 muted, sel selected, raise rowHover, line border. */
+.sidebar-seg {
+  flex: none;
+  margin: 10px 0 4px;
+}
 .lbsw {
-  display: inline-flex;
-  align-items: center;
-  gap: 1px;
-  height: 22px;
-  padding: 1px;
-  border-radius: var(--radius-md);
-  background: var(--color-selected);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  width: 100%;
+  height: 26px;
+  padding: 2px;
+  gap: 2px;
+  border-radius: var(--radius-sm);
+  background: var(--color-chip);
   color: var(--color-text);
   font-size: var(--text-meta);
   font-weight: 500;
@@ -20,18 +25,21 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  height: 20px;
-  padding: 0 9px;
+  height: 22px;
+  padding: 0 8px;
   border: 0;
-  border-radius: var(--radius-7);
+  border-radius: var(--radius-5);
   background: transparent;
-  color: var(--color-textSoft);
-  font: inherit;
+  color: var(--color-muted);
+  font-size: var(--text-meta);
+  font-weight: 500;
+  font-family: inherit;
+  line-height: 1;
   white-space: nowrap;
   cursor: pointer;
 }
 .lbsw .lbt[aria-selected="true"] {
-  background: var(--color-background);
+  background: var(--color-raised);
   color: var(--color-text);
   box-shadow: 0 0 0 1px var(--color-border);
 }
@@ -44,7 +52,7 @@
   outline-offset: 1px;
 }
 .lbsw[data-narrow] .lbt {
-  width: 26px;
+  width: auto;
   padding: 0;
 }
 .x2scroll {
@@ -63,6 +71,21 @@
   max-width: 100%;
   overflow: hidden;
   white-space: nowrap;
+}
+/* The file filter, under the explorer's title line. */
+.x2filter {
+  flex: none;
+  min-width: 0;
+  padding: 0 8px 4px;
+}
+.x2filter .flf {
+  margin-bottom: 0;
+}
+.x2nomatch {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
 .x2tree {
   display: flex;
@@ -224,7 +247,7 @@
   flex-direction: column;
   align-items: flex-start;
   gap: 4px;
-  margin: 2px 8px 4px calc(8px + var(--d) * 13px + 15px);
+  margin: 2px 8px 4px min(calc(8px + var(--d) * 13px + 15px), 44px);
   padding: 6px 8px 7px;
   border-radius: var(--radius-md);
   background: color-mix(in srgb, var(--color-danger) 4%, transparent);

@@ -1,4 +1,4 @@
-import { ArrowUp, Download, Folder, GitBranch, Plus, Search, SquareCheck } from "lucide-react";
+import { ArrowUp, Folder, FolderOpen, SquareCheck } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { api, readPreferences } from "../api";
 import type { Project } from "../../../api/types";
@@ -8,7 +8,8 @@ import { useWorkspace } from "../../../product/state/workspace";
 import { Button } from "../../../ui/controls";
 import { Dialog } from "../../../ui/Dialog";
 import { FolderBrowser } from "../../../product/ui/FolderBrowser";
-import { dropTrailingSlash, expandHome, homePrefix, pathName, replaceHomePrefix, shortenHome, splitPath, withSlash } from "./pathInput";
+import { dropTrailingSlash, expandHome, homePrefix, pathName, replaceHomePrefix, samePath, shortenHome, shortParentPath, splitPath, withSlash } from "./pathInput";
+import { CurrentFolderStrip, PathBreadcrumbs, SecondaryActionsFooter, SubfolderRow } from "./FolderPickerParts";
 import { trackClone } from "../app-chrome/CloneJobs";
 import { canPickFolder, pickFolder, PublishDialog, type RepoRow } from "../../repos";
 import { checkCloneSource, cloneAddress } from "../../../product/git/cloneSource";
@@ -99,6 +100,10 @@ function Folders({
   const [active, setActive] = useState(-1);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [addingPath, setAddingPath] = useState<string | null>(null);
+  const busyRef = useRef(false);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const knownGitRef = useRef<Map<string, boolean>>(new Map());
 
   useEffect(() => {
     const abort = new AbortController();
@@ -121,6 +126,15 @@ function Folders({
   const listing = useAsync(`palette-browse:${expanded ?? ""}`, (signal) =>
     expanded === null ? Promise.resolve(null) : api.browse(expanded, signal),
   );
+  useEffect(() => {
+    if (!listing.data) return;
+    for (const entry of listing.data.entries) {
+      knownGitRef.current.set(dropTrailingSlash(entry.path), entry.is_git);
+    }
+    if (listing.data.is_git !== undefined) {
+      knownGitRef.current.set(dropTrailingSlash(listing.data.path), listing.data.is_git);
+    }
+  }, [listing.data]);
   const entries = useMemo(() => {
     const needle = leaf.toLowerCase();
     return (listing.data?.entries ?? []).filter((entry) => entry.name.toLowerCase().includes(needle));
@@ -132,7 +146,6 @@ function Folders({
   const actions = [
     { key: "new", run: onNew },
     { key: "clone", run: onClone },
-    { key: "browse", run: () => void browse() },
   ];
   const rows = folderRows + actions.length;
 
@@ -152,20 +165,29 @@ function Folders({
     if (busy) return;
     setError(null);
     try {
-      const chosen = await pickFolder();
-      if (chosen !== null) enter(chosen);
+      const chosen = await pickFolder(expanded);
+      if (chosen !== null) {
+        enter(chosen);
+        inputRef.current?.focus();
+      }
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "The folder dialog did not open. Type the path instead.");
     }
   };
   const add = async (path: string) => {
+    if (busy || busyRef.current) return;
+    busyRef.current = true;
     setBusy(true);
+    setAddingPath(path);
     setError(null);
     try {
       finish(await api.addProject(path));
     } catch (failure) {
       setError(toFailure(failure).message);
+    } finally {
+      busyRef.current = false;
       setBusy(false);
+      setAddingPath(null);
     }
   };
   const addTyped = () => {
@@ -177,12 +199,15 @@ function Folders({
     if (parent && at === 0) return parent;
     return entries[at - (parent ? 1 : 0)]?.path ?? null;
   };
-  const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+  const onWrapKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "o") {
       event.preventDefault();
       event.stopPropagation();
       void browse();
-    } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+    }
+  };
+  const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
       setActive(Math.min(rows - 1, Math.max(-1, active + (event.key === "ArrowDown" ? 1 : -1))));
     } else if (event.key === "Enter") {
@@ -196,94 +221,111 @@ function Folders({
     }
   };
   const isMac = /mac/i.test(navigator.platform);
+  const currentListing = listing.status !== "error" ? listing.data : null;
+  const currentIsGit = currentListing
+    ? (currentListing.is_git ?? knownGitRef.current.get(dropTrailingSlash(currentListing.path)) ?? false)
+    : false;
+  const currentAlreadyAdded = currentListing ? added.some((project) => samePath(project.path, currentListing.path)) : false;
 
   return (
-    <>
-      <div className="palette-search">
-        <Folder size={16} aria-hidden />
-        <input
-          autoFocus
-          className="add-project-path"
-          aria-label="Folder path"
-          placeholder="Enter a folder path"
-          value={value}
-          spellCheck={false}
-          autoCapitalize="off"
-          autoCorrect="off"
-          onChange={(event) => {
-            setValue(replaceHomePrefix(event.target.value));
-            setActive(-1);
-            setError(null);
-          }}
-          onKeyDown={onKeyDown}
-        />
+    <div className="add-project-wrap" onKeyDown={onWrapKeyDown}>
+      <div className="add-project-topbar">
+        <div className="palette-search add-project-search">
+          <Folder size={15} aria-hidden />
+          <input
+            ref={inputRef}
+            autoFocus
+            className="add-project-path"
+            aria-label="Folder path"
+            placeholder="Enter a folder path"
+            value={value}
+            spellCheck={false}
+            autoCapitalize="off"
+            autoCorrect="off"
+            onChange={(event) => {
+              setValue(replaceHomePrefix(event.target.value));
+              setActive(-1);
+              setError(null);
+            }}
+            onKeyDown={onKeyDown}
+          />
+        </div>
+        <button type="button" className="add-project-choose" disabled={busy} onClick={() => void browse()}>
+          <FolderOpen size={15} aria-hidden />
+          <span>Choose folder…</span>
+          <kbd className="add-project-kbd">{isMac ? "⌘O" : "Ctrl O"}</kbd>
+        </button>
       </div>
+      {expanded !== null ? <PathBreadcrumbs dir={expanded} home={home} onSelect={enter} /> : null}
+      {currentListing ? (
+        <CurrentFolderStrip
+          path={currentListing.path}
+          home={home}
+          isGit={currentIsGit}
+          alreadyAdded={currentAlreadyAdded}
+          adding={addingPath !== null && samePath(addingPath, currentListing.path)}
+          busy={busy}
+          onAdd={() => void add(currentListing.path)}
+        />
+      ) : null}
       {error ? (
         <p className="palette-error" role="alert">
           {error}
         </p>
       ) : null}
-      <div className="palette-list">
+      <div className="palette-list add-project-list">
         {listing.status === "error" ? <p className="sidebar-empty">{listing.error.message}</p> : null}
         {added.length > 0 ? (
           <>
             <div className="palette-group">Added</div>
-            {added.map((project) => (
-              <div key={project.id} className="add-project-added">
-                <SquareCheck size={14} aria-hidden />
-                <span className="palette-title add-project-path-row">{home ? shortenHome(project.path, home) : project.path}</span>
-                <span className="add-project-hint">{project.is_git ? "Git" : "Folder"}</span>
-              </div>
-            ))}
+            {added.map((project) => {
+              const parentLabel = shortParentPath(project.path, home);
+              return (
+                <div key={project.id} className="add-project-added">
+                  <SquareCheck size={14} aria-hidden />
+                  <span className="palette-title add-project-added-name">{pathName(project.path)}</span>
+                  {parentLabel ? <span className="add-project-added-parent">{parentLabel}</span> : null}
+                  <span className="add-project-git-badge">{project.is_git ? "Git repo" : "Folder"}</span>
+                </div>
+              );
+            })}
             <div className="add-project-sep" role="separator" />
           </>
         ) : null}
         {folderRows > 0 ? <div className="palette-group">Folders</div> : null}
         {parent ? (
-          <button type="button" data-active={active === 0 || undefined} onMouseMove={() => setActive(0)} onClick={() => enter(parent)}>
-            <ArrowUp size={16} aria-hidden />
-            <span className="palette-title">{pathName(parent)}</span>
+          <button type="button" className="add-project-up" data-active={active === 0 || undefined} onMouseMove={() => setActive(0)} onClick={() => enter(parent)}>
+            <ArrowUp size={14} aria-hidden />
+            <span className="palette-title">Up to {pathName(parent)}</span>
           </button>
         ) : null}
         {noFolders ? <p className="sidebar-empty">{leaf ? "No results" : "No folders here"}</p> : null}
         {entries.map((entry, at) => {
           const row = at + (parent ? 1 : 0);
           return (
-            <button
+            <SubfolderRow
               key={entry.path}
-              type="button"
-              data-active={active === row || undefined}
-              onMouseMove={() => setActive(row)}
-              onClick={() => enter(entry.path)}
-            >
-              {entry.is_git ? <GitBranch size={16} aria-hidden /> : <Folder size={16} aria-hidden />}
-              <span className="palette-title add-project-path-row">{home ? shortenHome(entry.path, home) : entry.path}</span>
-              <span className="add-project-hint" aria-hidden>
-                {entry.is_git ? "Git" : "Folder"}
-              </span>
-            </button>
+              entry={entry}
+              shortPath={home ? shortenHome(entry.path, home) : entry.path}
+              active={active === row}
+              alreadyAdded={added.some((project) => samePath(project.path, entry.path))}
+              adding={addingPath !== null && samePath(addingPath, entry.path)}
+              busy={busy}
+              onHover={() => setActive(row)}
+              onOpen={() => enter(entry.path)}
+              onAdd={() => void add(entry.path)}
+            />
           );
         })}
-        <div className="add-project-sep" role="separator" />
-        {[
-          { icon: <Plus size={16} aria-hidden />, title: "New project", hint: "README and first commit" },
-          { icon: <Download size={16} aria-hidden />, title: "Clone a repository", hint: "Git URL or owner/name" },
-          { icon: <Search size={16} aria-hidden />, title: "Browse this computer", hint: isMac ? "⌘O" : "Ctrl O" },
-        ].map((action, at) => (
-          <button
-            key={action.title}
-            type="button"
-            data-active={active === folderRows + at || undefined}
-            onMouseMove={() => setActive(folderRows + at)}
-            onClick={actions[at]?.run}
-          >
-            {action.icon}
-            <span className="palette-title">{action.title}</span>
-            <span className="add-project-hint add-project-hint-prose">{action.hint}</span>
-          </button>
-        ))}
       </div>
-    </>
+      <SecondaryActionsFooter
+        activeIndex={active}
+        baseIndex={folderRows}
+        onHover={setActive}
+        onNew={onNew}
+        onClone={onClone}
+      />
+    </div>
   );
 }
 
@@ -317,12 +359,13 @@ function AddDialog({
   const [error, setError] = useState<string | null>(null);
   const field = useRef<HTMLInputElement>(null);
   const live = useRef(true);
-  useEffect(
-    () => () => {
+  // Set on every mount: StrictMode runs mount, cleanup, mount, and a guard only cleared on cleanup would stay false.
+  useEffect(() => {
+    live.current = true;
+    return () => {
       live.current = false;
-    },
-    [],
-  );
+    };
+  }, []);
   const send = async () => {
     const text = value.trim();
     // The confirm is disabled while the field is empty, so an empty value never reaches this guard.
@@ -456,7 +499,18 @@ export function AddProjectPalette({
   const cancel = () => (initialView === "folders" ? setView("folders") : onClose());
   return (
     <>
-      <Folders onNew={() => setView("new")} onClone={() => setView("clone")} onBrowse={(from) => { setBrowseFrom(from); setBrowsing(true); }} onClose={onClose} added={added} onAdded={onAdded} />
+      <Folders
+        onNew={() => setView("new")}
+        onClone={() => setView("clone")}
+        onBrowse={(from) => {
+          setBrowseFrom(from);
+          setBrowseError(null);
+          setBrowsing(true);
+        }}
+        onClose={onClose}
+        added={added}
+        onAdded={onAdded}
+      />
       {view === "new" ? (
         <NewProjectDialog
           base={base}
@@ -507,7 +561,14 @@ export function AddProjectPalette({
         />
       ) : null}
       {browsing ? (
-        <Dialog title="Browse this computer" onClose={() => setBrowsing(false)} className="add-project-dialog">
+        <Dialog
+          title="Browse this computer"
+          onClose={() => {
+            setBrowsing(false);
+            setBrowseError(null);
+          }}
+          className="add-project-dialog"
+        >
           {browseError ? (
             <p className="field-error" role="alert">
               {browseError}

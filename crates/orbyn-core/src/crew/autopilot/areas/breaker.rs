@@ -1,39 +1,89 @@
-//! The breaker's writes. A revert that passes through `revert_merge` calls [`Core::area_breaker_after_revert`] under the merge lock;
-//! a merge being recorded or queued calls [`Core::area_restore_check`]. Both are idempotent: the same cause is recorded once.
+//! The breaker's writes: promotes an earning area after 10 consecutive clean merges in 30 days, demotes a promoted area on any
+//! revert, confirmed escape, or requested change, resets recovery on a new incident, and restores a demoted area after 10 clean merges
+//! in 30 days. Every write is idempotent: the same cause is recorded once.
 
+use orbyn_contracts::EscapeState;
 use serde_json::{Value, json};
 
-use super::decide::{Change, Counts, Facts, Stored, count, decide, window_start};
-use super::{RECOVERY_DAYS, WINDOW_DAYS};
+use super::decide::{
+    Change, Counts, Facts, Stored, consecutive_clean, count_with_escapes, decide,
+    promote_window_start, recovery_window_start, window_start,
+};
+use super::{PROMOTE_WINDOW_DAYS, RECOVERY_DAYS, WINDOW_DAYS};
 use crate::app::Core;
 use crate::crew::autopilot::Mode;
 use crate::error::{CoreError, Result};
-use crate::store::{AreaChange, AreaMode, AreaWrite, MergeRecord};
+use crate::store::{AreaChange, AreaMode, AreaWrite, EscapeRecord, MergeRecord};
 
 /// The record an event keeps: the window's counts at that moment.
 pub(super) fn record_json(window: Counts) -> Value {
-    json!({ "merges": window.merges, "reverts": window.reverts, "window_days": WINDOW_DAYS, "escapes": null })
+    json!({
+        "merges": window.merges,
+        "reverts": window.reverts,
+        "escapes": window.escapes,
+        "requested_changes": window.requested_changes,
+        "window_days": WINDOW_DAYS,
+    })
 }
 
-/// What the breaker knows of a stored row.
+/// What the breaker knows of a stored row. Absent or `earning` is `Stored::Earning`.
 pub(super) fn stored_of(row: Option<&AreaMode>) -> Stored {
     match row {
         Some(m) if m.state == "demoted" => Stored::Demoted {
             recovery_since: m.recovery_since.or(m.tripped_at).unwrap_or(m.updated_at),
         },
-        _ => Stored::Follows,
+        Some(m) if m.state == "follows" => Stored::Follows,
+        _ => Stored::Earning,
     }
 }
 
-/// The counts the rule reads for one area at `now`.
-pub(super) fn facts_of(merges: &[MergeRecord], area: &str, stored: Stored, now: i64) -> Facts {
+/// The counts and clean-merge streaks the rule reads for one area at `now`.
+pub(super) fn facts_of(
+    merges: &[MergeRecord],
+    escapes: &[EscapeRecord],
+    area: &str,
+    stored: Stored,
+    now: i64,
+) -> Facts {
+    let window = count_with_escapes(merges, escapes, area, window_start(now));
+    let promote_clean = if stored == Stored::Earning {
+        consecutive_clean(merges, escapes, area, promote_window_start(now))
+    } else {
+        0
+    };
+    let (since_recovery, recovery_clean) = match stored {
+        Stored::Demoted { recovery_since } => {
+            let span_start = recovery_window_start(recovery_since, now);
+            (
+                count_with_escapes(merges, escapes, area, span_start),
+                consecutive_clean(merges, escapes, area, span_start),
+            )
+        }
+        _ => (Counts::default(), 0),
+    };
     Facts {
-        window: count(merges, area, window_start(now)),
-        since_recovery: match stored {
-            Stored::Demoted { recovery_since } => count(merges, area, recovery_since),
-            Stored::Follows => Counts::default(),
-        },
+        window,
+        since_recovery,
+        promote_clean,
+        recovery_clean,
     }
+}
+
+/// Identifies an area and its effective ceiling for a breaker transition.
+#[derive(Clone, Copy)]
+struct AreaTarget<'a> {
+    project: &'a str,
+    area: &'a str,
+    ceiling: Mode,
+}
+
+/// Lowers `area` from the ceiling (`Full`) to `On`, as one event and one mode row.
+struct DemoteContext<'a> {
+    task_id: &'a str,
+    cause: &'a str,
+    rule: &'a str,
+    facts: &'a Facts,
+    now: i64,
 }
 
 impl Core {
@@ -55,59 +105,121 @@ impl Core {
         self.crew_autopilot_mode(project, &record.crew_id)
     }
 
-    /// Lowers `area` from the ceiling (always Full: the rule lowers nothing else) to `On`, as one event and one mode row. Returns
-    /// whether it was recorded (a cause already recorded is not recorded twice).
-    #[allow(clippy::too_many_arguments)]
-    fn demote_area(
+    /// Promotes `area` from `On` (`earning`) to `Full` (`follows`), as one event and one mode row.
+    fn promote_area(
         &self,
         project: &str,
         area: &str,
         record: &MergeRecord,
-        ceiling: Mode,
-        cause: &str,
         facts: &Facts,
         now: i64,
     ) -> Result<bool> {
-        let reason = json!({
-            "rule": "reverts_in_window",
-            "merges": facts.window.merges,
-            "reverts": facts.window.reverts,
-            "window_days": WINDOW_DAYS,
-            "cause": cause,
-            "proposed": true,
-        });
         let kept = record_json(facts.window);
+        let cause = format!("promote:{}", record.id);
         let written = self.store.record_area_change(&AreaWrite {
             project_id: project,
             area,
-            kind: "demoted",
-            from_mode: Some(ceiling.name()),
-            to_mode: Some(Mode::On.name()),
+            kind: "promoted",
+            from_mode: Some(Mode::On.name()),
+            to_mode: Some(Mode::Full.name()),
             decided_by: "breaker",
-            cause,
+            cause: &cause,
             record: &kept,
             at: now,
-            change: AreaChange::Demote {
-                trip_reason: reason.clone(),
-                recovery_since: now,
-            },
+            change: AreaChange::Promote,
         })?;
         if written {
-            // On the task whose revert or merge tripped it, so Flow shows it.
             self.merge_event(
                 &record.task_id,
-                "area_demoted",
-                &json!({ "area": area, "from": ceiling.name(), "to": "on", "reason": reason }),
+                "area_promoted",
+                &json!({
+                    "area": area,
+                    "from": "on",
+                    "to": "full",
+                    "clean_merges": facts.promote_clean,
+                    "window_days": PROMOTE_WINDOW_DAYS,
+                }),
             );
         }
         Ok(written)
     }
 
-    /// A merge was reverted by `revert_commit` at `now`; the record already says so. For each area the merge touched: a lowered area's
-    /// recovery clock restarts (and a person's `keep_ceiling` override ends: this is a new trip), and an area that follows its ceiling
-    /// is lowered when its window trips. Each write is the event and the mode row in one transaction, and a revert already recorded is
-    /// not recorded again. A failure is the caller's to write to the ledger (`area_breaker_failed`), and the revert is retried at the
-    /// next merge or revert; reverts whose breaker failed earlier are looked at first.
+    /// Lowers `target` from `target.ceiling` (`Full`) to `On`, as one event and one mode row.
+    fn demote_area(&self, target: AreaTarget<'_>, ctx: &DemoteContext<'_>) -> Result<bool> {
+        let reason = json!({
+            "rule": ctx.rule,
+            "merges": ctx.facts.window.merges,
+            "reverts": ctx.facts.window.reverts,
+            "escapes": ctx.facts.window.escapes,
+            "requested_changes": ctx.facts.window.requested_changes,
+            "window_days": WINDOW_DAYS,
+            "cause": ctx.cause,
+            "proposed": true,
+        });
+        let kept = record_json(ctx.facts.window);
+        let written = self.store.record_area_change(&AreaWrite {
+            project_id: target.project,
+            area: target.area,
+            kind: "demoted",
+            from_mode: Some(target.ceiling.name()),
+            to_mode: Some(Mode::On.name()),
+            decided_by: "breaker",
+            cause: ctx.cause,
+            record: &kept,
+            at: ctx.now,
+            change: AreaChange::Demote {
+                trip_reason: reason.clone(),
+                recovery_since: ctx.now,
+            },
+        })?;
+        if written {
+            self.merge_event(
+                ctx.task_id,
+                "area_demoted",
+                &json!({ "area": target.area, "from": target.ceiling.name(), "to": "on", "reason": reason }),
+            );
+        }
+        Ok(written)
+    }
+
+    fn reset_demoted_area(
+        &self,
+        target: AreaTarget<'_>,
+        row: Option<&AreaMode>,
+        cause: &str,
+        kept: &Value,
+        now: i64,
+    ) -> Result<()> {
+        if row.and_then(|r| r.person_override.as_deref()) == Some("keep_ceiling") {
+            self.store.record_area_change(&AreaWrite {
+                project_id: target.project,
+                area: target.area,
+                kind: "override_cleared",
+                from_mode: Some(target.ceiling.name()),
+                to_mode: Some(Mode::On.name()),
+                decided_by: "breaker",
+                cause,
+                record: kept,
+                at: now,
+                change: AreaChange::ClearKeepCeiling { since: now },
+            })?;
+        }
+        self.store.record_area_change(&AreaWrite {
+            project_id: target.project,
+            area: target.area,
+            kind: "recovery_reset",
+            from_mode: Some(Mode::On.name()),
+            to_mode: Some(Mode::On.name()),
+            decided_by: "breaker",
+            cause,
+            record: kept,
+            at: now,
+            change: AreaChange::ResetRecovery { since: now },
+        })?;
+        Ok(())
+    }
+
+    /// A merge was reverted by `revert_commit` at `now`; the record already says so.
     pub(crate) fn area_breaker_after_revert(
         &self,
         record: &MergeRecord,
@@ -129,78 +241,176 @@ impl Core {
             return Ok(());
         };
         let merges = self.store.crew_merges_of_project(&project)?;
+        let escapes = self.store.crew_escapes_of_project(&project, 0)?;
         let ceiling = self.ceiling_of(&project, record);
         for area in &record.areas {
             let row = self.store.area_mode(&project, area)?;
             let stored = stored_of(row.as_ref());
-            let facts = facts_of(&merges, area, stored, now);
+            let facts = facts_of(&merges, &escapes, area, stored, now);
+            let target = AreaTarget {
+                project: &project,
+                area,
+                ceiling,
+            };
             match stored {
                 Stored::Demoted { .. } => {
                     let kept = record_json(facts.window);
-                    if row.as_ref().and_then(|r| r.person_override.as_deref())
-                        == Some("keep_ceiling")
-                    {
-                        // A new trip: the person's keep_ceiling ended with the lowering it ignored. Cleared before the clock
-                        // restarts, so a failure in between leaves the area lowered, never kept.
-                        self.store.record_area_change(&AreaWrite {
-                            project_id: &project,
-                            area,
-                            kind: "override_cleared",
-                            from_mode: Some(ceiling.name()),
-                            to_mode: Some(Mode::On.name()),
-                            decided_by: "breaker",
-                            cause: revert_commit,
-                            record: &kept,
-                            at: now,
-                            change: AreaChange::ClearKeepCeiling { since: now },
-                        })?;
-                    }
-                    self.store.record_area_change(&AreaWrite {
-                        project_id: &project,
-                        area,
-                        kind: "recovery_reset",
-                        from_mode: Some(Mode::On.name()),
-                        to_mode: Some(Mode::On.name()),
-                        decided_by: "breaker",
-                        cause: revert_commit,
-                        record: &kept,
-                        at: now,
-                        change: AreaChange::ResetRecovery { since: now },
-                    })?;
+                    self.reset_demoted_area(target, row.as_ref(), revert_commit, &kept, now)?;
                 }
                 Stored::Follows if decide(&facts, stored, ceiling, now) == Change::Demote => {
-                    self.demote_area(&project, area, record, ceiling, revert_commit, &facts, now)?;
+                    self.demote_area(
+                        target,
+                        &DemoteContext {
+                            task_id: &record.task_id,
+                            cause: revert_commit,
+                            rule: "revert",
+                            facts: &facts,
+                            now,
+                        },
+                    )?;
                 }
-                Stored::Follows => {}
+                Stored::Follows | Stored::Earning => {}
             }
         }
         Ok(())
     }
 
-    /// A merge was just recorded (`record` is the stored row, with its id). For each area it touched that follows its ceiling, the trip
-    /// is evaluated again: 3 merges with 2 reverted and then 2 clean ones meet the rule at the fifth merge with no further revert. The
-    /// cause is `merge:<id>`, so a retry records once. Then lowered areas whose way back is met return.
+    /// A merge was just recorded (`record` is the stored row, with its id). Evaluates `Promote` and `Demote`, then checks
+    /// lowered areas for `Restore`.
     pub(crate) fn area_breaker_after_merge(&self, record: &MergeRecord, now: i64) -> Result<()> {
         self.area_breaker_retry(now);
         let Some(project) = self.project_of_task(&record.task_id)? else {
             return Ok(());
         };
         let merges = self.store.crew_merges_of_project(&project)?;
+        let escapes = self.store.crew_escapes_of_project(&project, 0)?;
         let ceiling = self.ceiling_of(&project, record);
         for area in &record.areas {
             let row = self.store.area_mode(&project, area)?;
             let stored = stored_of(row.as_ref());
-            let facts = facts_of(&merges, area, stored, now);
-            if stored == Stored::Follows && decide(&facts, stored, ceiling, now) == Change::Demote {
-                let cause = format!("merge:{}", record.id);
-                self.demote_area(&project, area, record, ceiling, &cause, &facts, now)?;
+            let facts = facts_of(&merges, &escapes, area, stored, now);
+            match decide(&facts, stored, ceiling, now) {
+                Change::Promote => {
+                    self.promote_area(&project, area, record, &facts, now)?;
+                }
+                Change::Demote => {
+                    let cause = format!("merge:{}", record.id);
+                    let rule = if facts.window.reverts > 0 {
+                        "revert"
+                    } else if facts.window.escapes > 0 {
+                        "escape"
+                    } else {
+                        "requested_change"
+                    };
+                    self.demote_area(
+                        AreaTarget {
+                            project: &project,
+                            area,
+                            ceiling,
+                        },
+                        &DemoteContext {
+                            task_id: &record.task_id,
+                            cause: &cause,
+                            rule,
+                            facts: &facts,
+                            now,
+                        },
+                    )?;
+                }
+                Change::Nothing | Change::Restore => {}
             }
         }
         self.area_restore_check(&record.task_id, now)
     }
 
-    /// The restore check at the start of queuing, skipped when the merge lock is held: queuing must not wait for a long check or a
-    /// bisect, and the same check runs when a merge is recorded. Returns whether it ran.
+    /// An escape was confirmed by a person (`escape.state == EscapeState::Confirmed`).
+    /// Demotes `Stored::Follows` under `Full`, or resets recovery for `Stored::Demoted`.
+    pub(crate) fn area_breaker_after_escape(&self, escape: &EscapeRecord, now: i64) -> Result<()> {
+        if escape.state != EscapeState::Confirmed {
+            return Ok(());
+        }
+        let merges = self.store.crew_merges_of_project(&escape.project_id)?;
+        let escapes = self.store.crew_escapes_of_project(&escape.project_id, 0)?;
+        let ceiling = match self.store.crew_merge(&escape.merge_task_id)? {
+            Some(record) => self.ceiling_of(&escape.project_id, &record),
+            None => self.crew_project_mode(&escape.project_id),
+        };
+        let cause = format!("escape:{}", escape.id);
+        for area in &escape.areas {
+            let row = self.store.area_mode(&escape.project_id, area)?;
+            let stored = stored_of(row.as_ref());
+            let facts = facts_of(&merges, &escapes, area, stored, now);
+            let target = AreaTarget {
+                project: &escape.project_id,
+                area,
+                ceiling,
+            };
+            match stored {
+                Stored::Follows if ceiling == Mode::Full => {
+                    self.demote_area(
+                        target,
+                        &DemoteContext {
+                            task_id: &escape.merge_task_id,
+                            cause: &cause,
+                            rule: "escape",
+                            facts: &facts,
+                            now,
+                        },
+                    )?;
+                }
+                Stored::Demoted { .. } => {
+                    let kept = record_json(facts.window);
+                    self.reset_demoted_area(target, row.as_ref(), &cause, &kept, now)?;
+                }
+                Stored::Follows | Stored::Earning => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// A person answered a merge with requested changes (`ReviewAnswer::Comment`).
+    /// Demotes `Stored::Follows` under `Full`, or resets recovery for `Stored::Demoted`.
+    pub(crate) fn area_breaker_after_comment(&self, record: &MergeRecord, now: i64) -> Result<()> {
+        let Some(project) = self.project_of_task(&record.task_id)? else {
+            return Ok(());
+        };
+        let merges = self.store.crew_merges_of_project(&project)?;
+        let escapes = self.store.crew_escapes_of_project(&project, 0)?;
+        let ceiling = self.ceiling_of(&project, record);
+        let cause = format!("comment:{}", record.id);
+        for area in &record.areas {
+            let row = self.store.area_mode(&project, area)?;
+            let stored = stored_of(row.as_ref());
+            let facts = facts_of(&merges, &escapes, area, stored, now);
+            let target = AreaTarget {
+                project: &project,
+                area,
+                ceiling,
+            };
+            match stored {
+                Stored::Follows if ceiling == Mode::Full => {
+                    self.demote_area(
+                        target,
+                        &DemoteContext {
+                            task_id: &record.task_id,
+                            cause: &cause,
+                            rule: "requested_change",
+                            facts: &facts,
+                            now,
+                        },
+                    )?;
+                }
+                Stored::Demoted { .. } => {
+                    let kept = record_json(facts.window);
+                    self.reset_demoted_area(target, row.as_ref(), &cause, &kept, now)?;
+                }
+                Stored::Follows | Stored::Earning => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// The restore check at the start of queuing, skipped when the merge lock is held.
     pub(crate) fn area_restore_if_free(&self, task_id: &str, now: i64) -> Result<bool> {
         let Ok(_free) = self.crew_merges.try_lock() else {
             return Ok(false);
@@ -209,8 +419,8 @@ impl Core {
         Ok(true)
     }
 
-    /// Returns the lowered areas of the task's project that have met the way back: `RECOVERY_DAYS` without a revert and the merges
-    /// since, none reverted. Called when a merge is recorded and when one is queued, so a return waits for at most one merge.
+    /// Returns the lowered areas of the task's project that have met the way back: 10 consecutive clean merges in 30 days
+    /// since `recovery_since` with zero incidents.
     pub(crate) fn area_restore_check(&self, task_id: &str, now: i64) -> Result<()> {
         let Some(project) = self.project_of_task(task_id)? else {
             return Ok(());
@@ -225,10 +435,11 @@ impl Core {
             return Ok(());
         }
         let merges = self.store.crew_merges_of_project(&project)?;
+        let escapes = self.store.crew_escapes_of_project(&project, 0)?;
         let ceiling = self.crew_project_mode(&project);
         for row in &lowered {
             let stored = stored_of(Some(row));
-            let facts = facts_of(&merges, &row.area, stored, now);
+            let facts = facts_of(&merges, &escapes, &row.area, stored, now);
             if decide(&facts, stored, ceiling, now) != Change::Restore {
                 continue;
             }
@@ -238,7 +449,6 @@ impl Core {
             let kept = record_json(facts.window);
             let cause = format!("restore:{recovery_since}");
             if row.person_override.as_deref() == Some("keep_ceiling") {
-                // The lowering the person ignored is over, so their override ends with it: the trail shows how.
                 self.store.record_area_change(&AreaWrite {
                     project_id: &project,
                     area: &row.area,
@@ -278,5 +488,5 @@ pub(super) fn clean_days(recovery_since: i64, now: i64) -> u32 {
 
 /// The days the way back needs, for the views.
 pub(super) fn days_needed() -> u32 {
-    u32::try_from(RECOVERY_DAYS).unwrap_or(14)
+    u32::try_from(RECOVERY_DAYS).unwrap_or(30)
 }

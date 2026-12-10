@@ -2,7 +2,7 @@
 //! on this machine, and its own login stays its own: an agent that is not signed in
 //! says so when it runs. Muse Code has no ACP mode, so only the engine host starts it.
 
-use orbyn_contracts::{CustomEngine, EngineTier};
+use orbyn_contracts::{CustomEngine, EngineTier, PermissionMode};
 
 use super::instances::LOCAL_ACP_DRIVER;
 use crate::error::{CoreError, Result};
@@ -28,7 +28,7 @@ pub const KNOWN_ENGINES: &[KnownEngine] = &[
     KnownEngine {
         id: "antigravity",
         name: "Antigravity",
-        programs: &["agy_acp_server", "agy_acp_server.par"],
+        programs: &["agy", "agy_acp_server", "agy_acp_server.par"],
         args: &[],
         env: &[],
         asks: true,
@@ -104,9 +104,10 @@ pub const KNOWN_ENGINES: &[KnownEngine] = &[
         programs: &["fx"],
         args: &["acp"],
         env: &[],
-        // Its starting mode is unobserved, and its automatic mode writes without
-        // asking, so it stays labelled until a run shows it asks.
-        asks: false,
+        // Plain `acp` starts in the mode fx saved, `auto` unless changed, which writes without asking. `--ask` is
+        // its ask mode, where a write raised `session/request_permission` (fx 0.0.18). Every run states its
+        // mode at launch (`mode_args`), so a saved `full-access` never leaks into a Supervised run.
+        asks: true,
         // The `fx` JSON viewer from npm or Homebrew has the same name.
         not_from: &["node_modules/fx", "Cellar/fx"],
     },
@@ -122,7 +123,7 @@ pub const KNOWN_ENGINES: &[KnownEngine] = &[
     },
     KnownEngine {
         id: "grok",
-        name: "Grok Build",
+        name: "Grok",
         programs: &["grok"],
         // Global flags go before `agent`. Stating the mode outranks a saved `yolo`.
         args: &[
@@ -170,7 +171,7 @@ pub const KNOWN_ENGINES: &[KnownEngine] = &[
         programs: &["kiro-cli"],
         args: &["acp", "--agent-engine=v3", "--auth-method=cli"],
         env: &[],
-        // Kiro starts a session in autopilot, which acts without asking, until a client turns it off; both Orbyn paths write its supervised value now (the ACP driver at session setup and on a later advert, the host family likewise), so this stays labelled only because Kiro asks nothing through ACP. The arguments are T3 Code's (packages/provider-kiro, commit 9168ca73d). `--auth-method=cli` keeps tokens inside Kiro; V3 is the engine T3 Code speaks.
+        // Kiro starts a session in autopilot, which acts without asking, until a client turns it off; both Orbyn paths write its supervised value now (the ACP driver at session setup and on a later advert, the host family likewise). Although T3's recorded Kiro transcripts emit `session/request_permission` when `autopilot` is `off`, Kiro has not yet been verified on a real Orbyn install and Orbyn's safety/crew tests (`never_asks_tests.rs`, `unmanaged.rs`) require `asks: false` until verified end-to-end. The arguments are T3 Code's (packages/provider-kiro, commit 9168ca73d). `--auth-method=cli` keeps tokens inside Kiro; V3 is the engine T3 Code speaks.
         asks: false,
         not_from: &[],
     },
@@ -213,6 +214,18 @@ pub const KNOWN_ENGINES: &[KnownEngine] = &[
         asks: true,
         not_from: &[],
     },
+    KnownEngine {
+        id: "pi",
+        name: "Pi",
+        // Pi speaks its own RPC (`pi --mode rpc`), not ACP, so only the engine host starts it (on by
+        // default; `ORBYN_ENGINE_HOST_PI=0` or `=false` opts out). The person's own program; never bundled.
+        programs: &["pi"],
+        args: &[],
+        env: &[],
+        // Pi has no approval gate, and the host injects none: it runs its tools unattended.
+        asks: false,
+        not_from: &[],
+    },
 ];
 
 impl KnownEngine {
@@ -244,6 +257,18 @@ impl KnownEngine {
         })
     }
 
+    #[cfg(test)]
+    pub(crate) fn program_in(&self, search: &std::ffi::OsStr) -> &'static str {
+        self.programs
+            .iter()
+            .copied()
+            .find(|program| {
+                crate::host::process::resolve_in(program, search)
+                    .is_some_and(|command| !self.is_other(&command))
+            })
+            .unwrap_or(self.programs[0])
+    }
+
     pub(crate) fn is_other(&self, command: &crate::host::process::ResolvedCommand) -> bool {
         let mut files = vec![command.path.clone(), command.program.clone()];
         files.extend(command.prefix.iter().map(std::path::PathBuf::from));
@@ -267,14 +292,36 @@ impl KnownEngine {
     }
 
     pub fn as_custom(&self) -> CustomEngine {
+        self.as_custom_for(self.program())
+    }
+
+    pub(crate) fn as_custom_for(&self, program: &str) -> CustomEngine {
+        let args = if self.id == "antigravity" && is_agy_cli(program) {
+            vec!["acp".to_owned()]
+        } else {
+            self.args.iter().map(|arg| (*arg).to_owned()).collect()
+        };
         CustomEngine {
             id: self.id.to_owned(),
             name: self.name.to_owned(),
             tier: EngineTier::Acp,
-            target: self.program().to_owned(),
-            args: self.args.iter().map(|arg| (*arg).to_owned()).collect(),
+            target: program.to_owned(),
+            args,
         }
     }
+}
+
+fn is_agy_cli(program: &str) -> bool {
+    let base = program
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(program)
+        .to_ascii_lowercase();
+    let stem = base
+        .strip_suffix(".exe")
+        .or_else(|| base.strip_suffix(".cmd"))
+        .unwrap_or(&base);
+    stem == "agy"
 }
 
 /// True when `file` has the components of one of `packages` (an npm scope and name
@@ -290,6 +337,37 @@ fn inside_any(file: &std::path::Path, packages: &[&str]) -> bool {
             .windows(wanted.len())
             .any(|window| window == wanted.as_slice())
     })
+}
+
+/// An agent whose effort is a launch flag rather than an ACP option: the thread's effort, when it is
+/// one of `levels`, becomes `flag level` on that run's command line.
+pub struct EffortLaunch {
+    pub flag: &'static str,
+    pub levels: &'static [&'static str],
+}
+
+/// Cline's `--thinking [none|low|medium|high|xhigh]`, from its npm README (cline 3.0.76). Without the flag
+/// Cline keeps the level the person last chose, so no level here is the default. The real `cline` has not
+/// been observed: the launch is proved with the fake agent only.
+const CLINE_THINKING: EffortLaunch = EffortLaunch {
+    flag: "--thinking",
+    levels: &["none", "low", "medium", "high", "xhigh"],
+};
+
+/// Arguments an agent takes for the run's permission mode, when it chooses its mode on the command line. They
+/// follow the engine's `args`. Stating the mode outranks the one the agent saved for itself.
+pub fn mode_args(id: &str, mode: PermissionMode) -> &'static [&'static str] {
+    match (id, mode) {
+        // `fx acp --permission-mode <ask|auto|full-access>` and its shortcuts (https://fx.sh/docs/using-fx/acp).
+        ("fx", PermissionMode::Supervised) => &["--ask"],
+        ("fx", PermissionMode::Auto) => &["--auto"],
+        ("fx", PermissionMode::FullAccess) => &["--full-access"],
+        _ => &[],
+    }
+}
+
+pub fn effort_launch(id: &str) -> Option<&'static EffortLaunch> {
+    (id == "cline").then_some(&CLINE_THINKING)
 }
 
 pub fn known_engine(id: &str) -> Option<&'static KnownEngine> {
@@ -327,6 +405,9 @@ pub fn prepare_custom_engine(engine: &mut CustomEngine) -> Result<()> {
     }
     if matches!(engine.id.as_str(), "claude" | "codex") || engine.tier == EngineTier::Native {
         return Err(CoreError::Invalid("That engine is built in.".into()));
+    }
+    if engine.id == "pi" {
+        super::pi_args::check(&engine.args)?;
     }
     if engine.tier == EngineTier::Agui
         && !(engine.target.starts_with("http://") || engine.target.starts_with("https://"))
@@ -439,6 +520,21 @@ mod tests {
     }
 
     #[test]
+    fn fx_asks_and_states_its_mode_at_launch() {
+        let fx = known_engine("fx").unwrap();
+        assert!(fx.asks, "fx acp --ask raised session/request_permission");
+        assert_eq!(fx.args, ["acp"]);
+        assert_eq!(mode_args("fx", PermissionMode::Supervised), ["--ask"]);
+        assert_eq!(mode_args("fx", PermissionMode::Auto), ["--auto"]);
+        assert_eq!(
+            mode_args("fx", PermissionMode::FullAccess),
+            ["--full-access"]
+        );
+        assert!(mode_args("fx", PermissionMode::AutoEdits).is_empty());
+        assert!(mode_args("kimi", PermissionMode::Supervised).is_empty());
+    }
+
+    #[test]
     fn only_the_engines_that_may_not_ask_are_marked() {
         let silent: Vec<_> = KNOWN_ENGINES
             .iter()
@@ -450,13 +546,74 @@ mod tests {
             [
                 "deepseek",
                 "droid",
-                "fx",
                 "glm",
                 "kiro",
                 "mistral-vibe",
-                "omp"
+                "omp",
+                "pi"
             ]
         );
+    }
+
+    #[test]
+    fn antigravity_uses_acp_subcommand_for_agy_cli_and_empty_args_for_server() {
+        let agy_engine = known_engine("antigravity").unwrap();
+        assert_eq!(
+            agy_engine.programs,
+            ["agy", "agy_acp_server", "agy_acp_server.par"]
+        );
+        assert!(agy_engine.asks);
+
+        for cli in ["agy", "AGY.EXE", "agy.cmd", "C:\\Antigravity\\agy.exe"] {
+            let custom = agy_engine.as_custom_for(cli);
+            assert_eq!(custom.target, cli);
+            assert_eq!(custom.args, ["acp"], "{cli}");
+        }
+        for server in ["agy_acp_server", "agy_acp_server.par"] {
+            let custom = agy_engine.as_custom_for(server);
+            assert_eq!(custom.target, server);
+            assert!(custom.args.is_empty(), "{server}");
+        }
+
+        let dir = crate::testing::TempDir::new();
+        let server_bin = dir.path().join(if cfg!(windows) {
+            "agy_acp_server.exe"
+        } else {
+            "agy_acp_server"
+        });
+        std::fs::copy(std::env::current_exe().unwrap(), &server_bin).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&server_bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let search = std::env::join_paths([dir.path()]).unwrap();
+        let selected = agy_engine.program_in(&search);
+        assert_eq!(selected, "agy_acp_server");
+        assert!(agy_engine.as_custom_for(selected).args.is_empty());
+
+        let agy_bin = dir
+            .path()
+            .join(if cfg!(windows) { "agy.exe" } else { "agy" });
+        std::fs::copy(std::env::current_exe().unwrap(), &agy_bin).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&agy_bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let selected = agy_engine.program_in(&search);
+        assert_eq!(selected, "agy");
+        assert_eq!(agy_engine.as_custom_for(selected).args, ["acp"]);
+    }
+
+    #[test]
+    fn grok_keeps_its_distinct_name_and_exclusion() {
+        let grok = known_engine("grok").unwrap();
+        assert_eq!(grok.name, "Grok");
+        assert_eq!(grok.not_from, ["@vibe-kit/grok-cli"]);
+        let cursor = known_engine("cursor").unwrap();
+        assert_eq!(cursor.name, "Cursor");
+        assert_ne!(cursor.name, grok.name);
     }
 }
 
@@ -541,5 +698,20 @@ mod custom_engine_tests {
             let mut good = engine("a", "A", EngineTier::Agui, target);
             prepare_custom_engine(&mut good).unwrap();
         }
+    }
+
+    #[test]
+    fn a_custom_pi_engine_validates_launch_arguments() {
+        let mut bad = engine("pi", "Pi", EngineTier::Acp, "pi");
+        bad.args = vec!["--mode".into(), "json".into()];
+        assert!(message(prepare_custom_engine(&mut bad)).contains("controlled by Orbyn"));
+
+        let mut ext = engine("pi", "Pi", EngineTier::Acp, "pi");
+        ext.args = vec!["-e".into(), "/tmp/ext.mjs".into()];
+        assert!(message(prepare_custom_engine(&mut ext)).contains("controlled by Orbyn"));
+
+        let mut good = engine("pi", "Pi", EngineTier::Acp, "pi");
+        good.args = vec!["--account".into(), "work".into(), "--no-extensions".into()];
+        prepare_custom_engine(&mut good).unwrap();
     }
 }

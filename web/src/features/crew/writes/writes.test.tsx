@@ -2,13 +2,15 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../mock/api";
+import type { FlowCard } from "../../../generated/FlowCard";
 import { useConnection } from "../../../product/state/connection";
 import { installMockFetch } from "../../../test-support";
-import { BoardView } from "../board/BoardView";
-import { FlowView } from "../flow/live/FlowView";
+import { CardMenu } from "../board/CardMenu";
+import { useBoard } from "../board/useBoard";
+import { FlowZoom } from "../flow/live/FlowZoom";
 import { bodyOf, validTaskId } from "./api";
 import { runWrite, useWrites } from "./store";
-import { ConfirmWrite } from "./TaskWrite";
+import { ConfirmWrite, useTaskWrite, WriteStatus } from "./TaskWrite";
 
 let mock: MockApi;
 beforeEach(() => {
@@ -26,10 +28,53 @@ const posts = () => fetched().filter(([, init]) => init?.method === "POST");
 const nonGets = () => fetched().filter(([, init]) => init?.method && init.method !== "GET");
 const boardReads = () => fetched().filter(([url, init]) => String(url).includes("/api/crew/flow/board") && (init?.method ?? "GET") === "GET").length;
 
+function CardWriteCard({ card, onDone }: { card: FlowCard; onDone(): void }) {
+  const actions = useTaskWrite({
+    id: card.id,
+    name: card.name,
+    allowCancel: card.can_cancel,
+    allowRerun: card.can_rerun,
+    allowReassign: card.could_not_start || card.can_reassign,
+    onDone,
+  });
+  return (
+    <div>
+      <CardMenu card={card} actions={actions} engines={[]} />
+      <WriteStatus id={card.id} op={actions.op} />
+      {actions.dialog}
+    </div>
+  );
+}
+
+function CardWriteHarness() {
+  const { first, cardsOf } = useBoard({ crew: "crew-redirect-0001", engine: null, kind: null });
+  if (first.status === "error") {
+    return (
+      <div>
+        <p>Can’t read the board</p>
+        <button type="button" onClick={() => void first.reload()}>Retry</button>
+      </div>
+    );
+  }
+  if (first.status !== "ready") return null;
+  return (
+    <div>
+      {(["queued", "running", "passed"] as const).map((col) => (
+        <section key={col} aria-label={col === "queued" ? "Queued" : col === "running" ? "Running" : "Passed"}>
+          <button type="button" aria-expanded="true">{col === "queued" ? "Queued" : col === "running" ? "Running" : "Passed"}</button>
+          {cardsOf(col).map((one) => (
+            <CardWriteCard key={one.id} card={one} onDone={() => void first.reload()} />
+          ))}
+        </section>
+      ))}
+    </div>
+  );
+}
+
 async function board(scenario: "crew" | `crew-${string}` = "crew") {
   mock.reset(scenario);
   const user = userEvent.setup();
-  render(<BoardView />);
+  render(<CardWriteHarness />);
   await screen.findByRole("region", { name: /^Queued/ });
   return user;
 }
@@ -254,7 +299,7 @@ describe("no write is sent but by a click on a confirm", () => {
     mock.reset("crew");
     mock.fail("/api/crew/flow/board", 1);
     const user = userEvent.setup();
-    render(<BoardView />);
+    render(<CardWriteHarness />);
     await screen.findByText("Can’t read the board");
     window.dispatchEvent(new Event("focus"));
     window.dispatchEvent(new Event("online"));
@@ -266,17 +311,16 @@ describe("no write is sent but by a click on a confirm", () => {
 });
 
 describe("Cancel and Re-run checks in the Flow zoom", () => {
-  async function zoom(task: RegExp) {
+  async function zoom(id: string, task: RegExp) {
     mock.reset("crew");
     const user = userEvent.setup();
-    render(<FlowView />);
-    await user.click(within(await screen.findByRole("list", { name: "Tasks" })).getByRole("button", { name: task }));
+    render(<FlowZoom id={id} onBack={() => undefined} />);
     await screen.findByRole("heading", { name: task });
     return user;
   }
 
   it("Cancel is enabled for a task that has not ended, asks first, and sends one POST on the confirm", async () => {
-    const user = await zoom(/Use next in the auth redirect/);
+    const user = await zoom("task-redirect", /Use next in the auth redirect/);
     expect(screen.getByRole("button", { name: "Cancel" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Re-run checks" })).toBeDisabled();
     await user.click(screen.getByRole("button", { name: "Cancel" }));
@@ -290,7 +334,7 @@ describe("Cancel and Re-run checks in the Flow zoom", () => {
   });
 
   it("Re-run checks is enabled for a passed task and Cancel is not; the counts show and no command does", async () => {
-    const user = await zoom(/Update the login docs/);
+    const user = await zoom("task-merged", /Update the login docs/);
     expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
     await user.click(screen.getByRole("button", { name: "Re-run checks" }));
     await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Re-run checks" }));

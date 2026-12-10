@@ -1,8 +1,8 @@
 /* The live Taskboard. Values are the design's own (Crew Designs, the board frames), on the app's tokens. */
-.bd-root { display: flex; flex-direction: column; gap: 12px; padding: 12px 20px 20px; min-width: 0; color: var(--color-textSoft); font-size: var(--text-meta); }
+.bd-root { display: flex; flex-direction: column; gap: 12px; padding: 12px 24px 20px; min-width: 0; color: var(--color-textSoft); font-size: var(--text-meta); }
 .bd-body { display: flex; flex-direction: column; gap: 12px; min-width: 0; container-type: inline-size; }
-.bd-crew { display: flex; align-items: center; gap: 8px; color: var(--color-muted); font-size: 12px; }
-.bd-crew select { height: 26px; max-width: 360px; border: 0; border-radius: 8px; background: var(--color-sunken); color: var(--color-text); font: inherit; font-size: 12px; padding: 0 10px; }
+.bd-crew { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; color: var(--color-muted); font-size: 12px; }
+.bd-crew select { height: 26px; max-width: min(360px, 100%); min-width: 0; border: 0; border-radius: 8px; background: var(--color-sunken); color: var(--color-text); font: inherit; font-size: 12px; padding: 0 10px; }
 .bd-chips { display: flex; flex-wrap: wrap; gap: 8px; }
 .bd-chip { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border: 0; border-radius: 8px; background: var(--color-sunken); color: var(--color-textSoft); font: inherit; font-size: 12px; cursor: pointer; }
 .bd-chip[aria-pressed="true"] { background: var(--color-selected); color: var(--color-text); }
@@ -27,6 +27,8 @@
 .bd-cards { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .bd-card { background: var(--color-surface); border-radius: var(--radius-11); box-shadow: 0 0 0 1px var(--color-borderStrong); padding: 9px 10px; display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--color-textSoft); min-width: 0; overflow-wrap: anywhere; }
 .bd-card[data-needs] { background: var(--color-warnSoft); box-shadow: 0 0 0 1px var(--color-warnBorder); }
+.bd-card-moved, .bd-card[data-moved="true"] { background: var(--color-blueSoft); box-shadow: 0 0 0 2px var(--color-blue); transition: background-color var(--m-base) var(--m-io), box-shadow var(--m-base) var(--m-io); }
+.bd-optimistic { color: var(--color-blue); font-weight: 500; }
 .bd-k { display: flex; align-items: center; gap: 6px; color: var(--color-muted); font-size: 11.5px; }
 .bd-k b { font-weight: 500; color: var(--color-textSoft); }
 .bd-t { color: var(--color-text); line-height: 1.35; font-weight: 500; font-size: 13px; }
@@ -48,3 +50,60 @@
   .bd-col[data-rail] .bd-head { flex-direction: row; width: 100%; }
   .bd-col[data-rail] .bd-st { writing-mode: horizontal-tb; padding: 0 9px; height: 22px; }
 }
+
+/* The Reassign engine writer picker (frames acp-status-crew-writer-picker and -narrow): wraps in a narrow window, nothing is cut. */
+.rp-dialog { width: min(440px, calc(100vw - 32px)); }
+.rp-sub { margin: 0 0 10px; color: var(--color-muted); font-size: 12px; overflow-wrap: anywhere; }
+.rp-search { display: grid; gap: 4px; margin-bottom: 8px; font-size: 12px; color: var(--color-muted); }
+.rp-search input { font: inherit; color: var(--color-text); background: var(--color-surface); border: 1px solid var(--color-border); border-radius: 8px; padding: 6px 8px; }
+.rp-g { margin: 12px 0 4px; color: var(--color-muted); font-size: 11.5px; font-weight: 500; }
+.rp-list { margin: 0; padding: 0; list-style: none; display: grid; gap: 2px; }
+.rp-row { position: relative; display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; padding: 6px 8px; border-radius: 8px; cursor: pointer; color: var(--color-text); }
+.rp-row:hover { background: var(--color-sunken); }
+.rp-row:has(input:checked) { background: var(--color-selected); }
+.rp-row:has(input:focus-visible) { outline: 2px solid var(--color-focus); outline-offset: 1px; }
+.rp-row[data-off] { cursor: default; opacity: 0.7; }
+.rp-row[data-off]:hover { background: none; }
+.rp-row input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.rp-n { display: grid; gap: 1px; min-width: 0; overflow-wrap: anywhere; }
+.rp-n small { color: var(--color-muted); font-size: 11.5px; }
+.rp-n .rp-why { color: var(--color-text); }
+
+/* The Add reviewer lane picker (frames acp-status-crew-reviewer-picker and -narrow): wraps and stacks cleanly in a narrow window. */
+.rv-dialog { width: min(480px, calc(100vw - 32px)); }
+.rv-dialog.rv-narrow { width: min(328px, calc(100vw - 32px)); }
+.rv-note { margin: 0 0 10px; color: var(--color-muted); font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; }
+.rv-main { display: flex; align-items: flex-start; justify-content: space-between; gap: 6px 10px; flex: 1; min-width: 0; }
+.rv-marks { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px; min-width: 0; max-width: 100%; }
+.rv-marks .pill, .rv-marks .ct-role { max-width: 100%; white-space: normal; height: auto; min-height: 22px; overflow-wrap: anywhere; }
+.rv-state { display: inline-flex; align-items: center; min-height: 22px; padding: 0 8px; border-radius: var(--radius-pill); font-size: var(--text-caption); font-weight: 600; line-height: 1.4; background: var(--color-sunken); color: var(--color-textSoft); }
+.rv-state[data-tone="ok"] { background: var(--color-greenSoft); color: var(--color-green); }
+.rv-state[data-tone="warn"] { background: var(--color-warnSoft); color: var(--color-warnText); }
+.rv-dialog.rv-narrow .rv-main { flex-direction: column; align-items: flex-start; }
+.rv-dialog.rv-narrow .rv-marks { justify-content: flex-start; }
+.rv-fields { display: grid; gap: 8px; margin-bottom: 10px; }
+.rv-row-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.rv-field { display: grid; gap: 4px; font-size: 12px; color: var(--color-muted); min-width: 0; }
+.rv-field select,
+.rv-field input,
+.rv-field textarea { width: 100%; box-sizing: border-box; font: inherit; color: var(--color-text); background: var(--color-surface); border: 1px solid var(--color-border); border-radius: 8px; padding: 6px 8px; }
+.rv-field textarea { resize: vertical; font-size: 13px; }
+.rv-field [aria-invalid="true"] { border-color: var(--color-danger); }
+.rv-hint { margin: 0; color: var(--color-muted); font-size: 11.5px; line-height: 1.4; overflow-wrap: anywhere; }
+.rv-dialog .field-error { margin: 4px 0 0; font-size: 12px; color: var(--color-danger); overflow-wrap: anywhere; }
+.rv-dialog.rv-narrow .rv-row-fields { grid-template-columns: 1fr; }
+@media (max-width: 640px) {
+  .rv-dialog .rv-main { flex-direction: column; align-items: flex-start; }
+  .rv-dialog .rv-marks { justify-content: flex-start; }
+  .rv-dialog .rv-row-fields { grid-template-columns: 1fr; }
+}
+
+/* Capacity banner + held/paused cards on the Taskboard */
+.bd-root .crew-bn { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 0; padding: 9px 12px; border-radius: var(--radius-10); background: var(--color-sunken); color: var(--color-text); font-size: var(--text-nav); }
+.bd-root .crew-bn-acts { display: flex; flex-wrap: wrap; gap: 6px; margin-left: auto; }
+.bd-held-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
+.bd-fifo { font-family: var(--font-mono); font-size: 11px; color: var(--color-muted); }
+.bd-ca { display: flex; gap: 6px; margin-top: 2px; }
+.bd-paused-kv { margin: 0; display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: 6px 12px; font-size: 12px; }
+.bd-paused-kv dt { color: var(--color-muted); }
+.bd-paused-kv dd { margin: 0; color: var(--color-text); font-weight: 500; overflow-wrap: anywhere; }

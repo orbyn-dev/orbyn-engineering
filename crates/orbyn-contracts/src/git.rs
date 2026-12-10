@@ -63,6 +63,26 @@ pub struct BranchInfo {
 }
 }
 
+wire_enum! {
+pub enum ProjectPullStatus {
+    /// The branch moved: the pull brought commits in.
+    Pulled,
+    /// The branch was already at its upstream; nothing changed.
+    UpToDate,
+}
+}
+
+wire! {
+/// What `POST /api/projects/{id}/pull` did, so a caller can say it: the project's checkout fast-forwarded or was already current.
+pub struct ProjectPull {
+    pub status: ProjectPullStatus,
+    /// The branch that was pulled.
+    pub branch: String,
+    /// The ref it tracks, such as `origin/main`.
+    pub upstream: String,
+}
+}
+
 wire! {
 /// The checked-out state the VCS `refreshStatus` handler reads now, not from a kept
 /// answer: the branch or detached HEAD, its tracking ref and distance, and the
@@ -71,7 +91,7 @@ pub struct VcsStatus {
     /// The branch HEAD points at; `None` when HEAD is detached.
     pub branch: Option<String>,
     pub detached: bool,
-    /// The abbreviated checked-out commit.
+    /// The abbreviated checked-out commit; empty on a branch with no commit yet.
     pub head: String,
     /// The ref the branch tracks, such as `origin/main`; `None` when it tracks none.
     pub upstream: Option<String>,
@@ -82,6 +102,38 @@ pub struct VcsStatus {
     pub changed: u32,
     pub untracked: u32,
     pub conflicted: u32,
+}
+}
+
+wire! {
+/// What the `vcs-branch:` stream sends for one worktree: where its checkout stands, without the working-tree counts the explorer
+/// already carries. The first frame is the state now; later frames follow a change of branch, HEAD, tracking ref or distance.
+pub struct VcsBranch {
+    pub project_id: String,
+    pub worktree_id: String,
+    /// The branch HEAD points at; `None` when HEAD is detached.
+    pub branch: Option<String>,
+    pub detached: bool,
+    /// The abbreviated checked-out commit; empty on a branch with no commit yet.
+    pub head: String,
+    /// The ref the branch tracks, such as `origin/main`; `None` when it tracks none.
+    pub upstream: Option<String>,
+    /// Commits this checkout has that its upstream does not, and the reverse.
+    pub ahead: u32,
+    pub behind: u32,
+}
+}
+
+wire! {
+/// What the `vcs-status:` stream sends for one worktree: where its checkout stands and its working-tree counts.
+/// The first frame is the state now; later frames follow a change of branch, HEAD, tracking ref, distance or
+/// working-tree counts.
+pub struct VcsStatusUpdate {
+    pub project_id: String,
+    pub worktree_id: String,
+    #[serde(flatten)]
+    #[ts(flatten)]
+    pub status: VcsStatus,
 }
 }
 

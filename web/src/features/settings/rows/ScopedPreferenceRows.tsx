@@ -72,8 +72,8 @@ export function ScopedRows({ groups, query, inheritance }: {
         const hasOverride = value.members.some((member) => member.view.source === "project");
         const description = row.describe?.((key) => result.rows.find((entry) => entry.key === key)?.value) ?? row.description;
         const failure = error?.key === row.key ? error.message : null;
-        return <SettingRow key={row.key} title={row.title} description={description}
-          error={failure === null ? undefined : <>{failure} <button type="button" disabled={busy} onClick={list.reload}>Retry</button></>} actions={
+        return <SettingRow key={row.key} title={row.title} description={description} stacked={row.stacked}
+          error={failure === null ? undefined : <>{failure} <Button small tone="quiet" disabled={busy} onClick={list.reload}>Retry</Button></>} actions={
           <div className="setting-inheritance-actions">
             {showInheritance && (inheritance === true || value.project_scoped) ? <PreferenceInheritance row={row} view={value.members[0]?.view ?? value.environment} global={value.environment}
               members={value.members} mixed={value.mixed} overrides={all ? value.overrides : []} disabled={disabled}

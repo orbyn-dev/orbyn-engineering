@@ -15,15 +15,17 @@ mod guard;
 mod holds;
 mod queue;
 mod recover;
+mod revert_scope;
 mod review_queue;
 mod risk;
+mod solo;
 mod tool;
 mod watch;
 
 pub use api::{
     Answering, COMMENT_MAX, DIGEST_HOURS_MAX, OFFSET_MAX, PAGE_DEFAULT, PAGE_MAX, Page, valid_id,
 };
-pub(crate) use gitops::repo_checks;
+pub(crate) use gitops::{Scratch, clear_scratch, repo_checks};
 pub use guard::{check_words, owed_lanes, sensitive};
 pub use holds::lane_ran;
 pub use queue::{MergeOutcome, MergeTarget};

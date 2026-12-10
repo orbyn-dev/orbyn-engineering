@@ -41,6 +41,10 @@ export function reloadPreview(threadId: string, tabId: string, hard: boolean) {
   return request("POST", `${preview(threadId, tabId)}/reload`, { hard });
 }
 
+export function stopPreview(threadId: string, tabId: string) {
+  return request("POST", `${preview(threadId, tabId)}/stop`, {});
+}
+
 export function clearPreview(threadId: string, tabId: string, what: { cookies?: boolean; cache?: boolean }) {
   return request("POST", `${preview(threadId, tabId)}/clear`, what);
 }
@@ -61,8 +65,12 @@ export function closePreview(threadId: string, tabId: string) {
   return request("DELETE", preview(threadId, tabId));
 }
 
+export function clearPreviewConsole(threadId: string, tabId: string) {
+  return request("DELETE", `${preview(threadId, tabId)}/console`);
+}
+
 export function setPreviewControl(threadId: string, tabId: string, human: boolean) {
-  return request("POST", `${preview(threadId, tabId)}/control`, { human });
+  return request<PreviewTab>("POST", `${preview(threadId, tabId)}/control`, { human });
 }
 
 export function sendPreviewInput(threadId: string, tabId: string, body: PreviewInput) {
@@ -100,14 +108,19 @@ export function stopThreadServer(threadId: string, pid: number) {
   return request<void>("POST", `${thread(threadId)}/servers/${pid}/stop`);
 }
 
-/** `repoId` names the repository of a multi-repository thread whose worktree holds the repo-relative `path`; left out, it is the primary repository (docs/multi-repo.md, "Per-repository Git routes"). */
-export function readThreadFile(threadId: string, path: string, signal?: AbortSignal, repoId?: string) {
-  return request<FileContent>("GET", `${thread(threadId)}/files/content?path=${q(path)}${repoId === undefined ? "" : `&repo_id=${q(repoId)}`}`, undefined, signal);
+/** `repoId` names the repository of a multi-repository thread whose worktree holds the repo-relative `path`; left out, it is the primary repository (docs/multi-repo.md, "Per-repository Git routes"). `full` opens a file past the plain read's cap (`max_bytes`), up to the service's hard limit (`413 file_too_large` above it). */
+export function readThreadFile(threadId: string, path: string, signal?: AbortSignal, repoId?: string, full = false) {
+  return request<FileContent>("GET", `${thread(threadId)}/files/content?path=${q(path)}${repoId === undefined ? "" : `&repo_id=${q(repoId)}`}${full ? "&full=true" : ""}`, undefined, signal);
 }
 
 /** `repo_id` is in the body beside the repo-relative `path`, only for a file of a repository that is not the primary. */
 export function saveThreadFile(threadId: string, body: { path: string; content: string; base_revision: string | null; repo_id?: string }) {
   return request<FileContent>("PUT", `${thread(threadId)}/files/content`, body);
+}
+
+/** Unstages one hunk (single-file unified patch) from the repository index without touching the working tree. */
+export function unstageThreadHunk(threadId: string, body: { path: string; patch: string; repo_id?: string }) {
+  return request<void>("POST", `${thread(threadId)}/diff/unstage`, body);
 }
 
 /** `repoId` resolves `path` in that repository's worktree, including the primary repository. Without it, browser preview resolves `path` in the thread's task folder (docs/multi-repo.md). */

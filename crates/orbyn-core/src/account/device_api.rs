@@ -126,6 +126,22 @@ pub trait DeviceApi: Send + Sync {
         record: &Record,
     ) -> Result<Version, DeviceError>;
 
+    /// All live records in a multi-record zone, as `(record_id, record)` pairs.
+    async fn pull_records(&self, _zone: &str) -> Result<Vec<(String, Record)>, DeviceError> {
+        Ok(Vec::new())
+    }
+
+    /// Uploads one record in a multi-record zone.
+    async fn push_record(
+        &self,
+        _zone: &str,
+        _record_type: &str,
+        _record_id: &str,
+        _record: &Record,
+    ) -> Result<(), DeviceError> {
+        Err(DeviceError::InvalidKey)
+    }
+
     fn status(&self) -> watch::Receiver<DeviceStatus>;
 
     /// Counts live notices that another device changed a zone.

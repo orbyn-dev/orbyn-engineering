@@ -9,6 +9,7 @@ import { useRepo } from "./AutonomyAreas";
 import { BackgroundCreate } from "./BackgroundCreate";
 import { backgroundView, type BackgroundCrew, type BackgroundRun, type BackgroundView } from "./backgroundModel";
 import { RunPanel } from "./RunPanel";
+import { useRunFocus } from "./runFocus";
 import { useWatchFocus } from "./watchFocus";
 import { WatchPanel } from "./WatchPanel";
 
@@ -18,6 +19,7 @@ import { MODE_COPY, TEMPLATES, TRIGGERS } from "./copy";
 import type { Mode, TemplateId, TriggerId } from "./model";
 import { Chip } from "./parts";
 import { useBackground } from "./useBackground";
+import { whenLong } from "./when";
 
 const templateName = (id: TemplateId) => TEMPLATES.find((one) => one.id === id)?.short ?? id;
 /** A crew's state as the design draws it: Needs review, Running, Idle, and a stopped crew with its reason. */
@@ -47,9 +49,22 @@ function CrewRows({ crews, onToggle, onOpenWatch, busy }: { crews: BackgroundCre
             )}
           </span>
           <span role="cell" className="ap-clip">{crew.startsWhen}</span>
-          <span role="cell" className="ap-clip">{crew.lastRun ?? "Never run"}</span>
+          <span role="cell" className="ap-clip">
+            {crew.lastRun ?? "Never run"}
+            {crew.dailyBudgetReached && crew.nextWindowAt && !crew.lastRun?.includes("next window") ? (
+              <small className="ap-muted">Next window {whenLong(crew.nextWindowAt)}</small>
+            ) : null}
+          </span>
           <span role="cell">
-            {crew.watch ? <Chip tone={crew.watch.chip.tone}>{crew.watch.chip.text}</Chip> : crew.status ? <Chip tone={statusTone(crew.status)}>{crew.status}</Chip> : null}
+            {crew.watch ? (
+              <span className="ap-chips">
+                <Chip tone={crew.watch.chip.tone}>{crew.watch.chip.text}</Chip>
+                {crew.watch.flaky ? <Chip tone="am">Flaky</Chip> : null}
+                {crew.dailyBudgetReached ? <Chip tone="dim">Daily budget reached</Chip> : null}
+              </span>
+            ) : crew.status ? (
+              <Chip tone={statusTone(crew.status)}>{crew.status}</Chip>
+            ) : null}
           </span>
           <span role="cell">
             {/* aria-disabled, not disabled: the switch keeps focus while its write is in flight. */}
@@ -71,8 +86,16 @@ export function BackgroundCards({ crews, onOpen }: { crews: BackgroundCrew[]; on
       {crews.map((crew) => (
         <li key={crew.id}>
           <button type="button" className="ap-card" onClick={() => onOpen?.(crew)}>
-            <span className="ap-card-top"><b>{crew.name}</b><Chip tone={crew.status ? statusTone(crew.status) : "plain"}>{crew.status ?? (crew.enabled ? "On" : "Off")}</Chip></span>
+            <span className="ap-card-top">
+              <b>{crew.name}</b>
+              <span className="ap-chips">
+                <Chip tone={crew.status ? statusTone(crew.status) : "plain"}>{crew.status ?? (crew.enabled ? "On" : "Off")}</Chip>
+                {crew.watch?.flaky ? <Chip tone="am">Flaky</Chip> : null}
+                {crew.watch && crew.dailyBudgetReached ? <Chip tone="dim">Daily budget reached</Chip> : null}
+              </span>
+            </span>
             <small>{crew.startsWhen}</small>
+            {crew.dailyBudgetReached && crew.nextWindowAt ? <small>Next window {whenLong(crew.nextWindowAt)}</small> : null}
           </button>
         </li>
       ))}
@@ -193,7 +216,7 @@ export function BackgroundPageView({ view, onToggle, busy, repo, noRepo, notice,
               <p className="ap-bg-note">{watches.length} of 10 watches in this project.</p>
               <section className="ap-box" aria-label="A watch makes no model call">
                 <h4>A watch makes no model call</h4>
-                <p>A watch runs its command on a schedule and does nothing while the result stays the same. It acts once each time the result changes from passing to failing: it raises a row in Needs you, or starts its crew’s template. Three checks in a row that could not run raise one row, not one each.</p>
+                <p>Runs on schedule and acts once when status flips from passing to failing (Needs you row or crew start). Three consecutive errors raise one row.</p>
               </section>
               {notChecked ? (
                 <section className="ap-box" aria-label="The first check is a baseline">
@@ -203,7 +226,6 @@ export function BackgroundPageView({ view, onToggle, busy, repo, noRepo, notice,
               ) : null}
             </>
           ) : null}
-          {hasMode(view.crews) ? null : <p className="ap-bg-note">Per-crew Autopilot is Planned.</p>}
           <section className="ap-box">
             <h4>Each run has a budget</h4>
             <p>A background crew’s budget is set when it is created: a number of turns and a number of minutes for each run. A run that reaches either one is Stopped with the reason Budget.</p>
@@ -221,10 +243,20 @@ export function BackgroundPageView({ view, onToggle, busy, repo, noRepo, notice,
 export function BackgroundTab() {
   const repo = useRepo();
   const visible = useVisibleProjects();
-  // A watch asked for from another project (a Needs you row) opens on that project; the pick outlives the one-shot ask.
-  const asked = useWatchFocus((state) => state.project);
+  // A watch or run asked for from another screen opens on that project; the pick outlives the one-shot ask.
+  const askedWatch = useWatchFocus((state) => state.project);
+  const askedRun = useRunFocus((state) => state.project);
+  const asked = askedRun ?? askedWatch;
   const [picked, setPicked] = useState<string | null>(asked);
   if (asked && asked !== picked) setPicked(asked);
+  // Without a git project, <Background /> never mounts to consume one-shot focuses; clear them once settled on null.
+  const hasRunAsk = useRunFocus((state) => state.id !== null || state.project !== null);
+  const hasWatchAsk = useWatchFocus((state) => state.id !== null || state.project !== null);
+  useEffect(() => {
+    if (repo !== null) return;
+    if (hasRunAsk) useRunFocus.getState().clear();
+    if (hasWatchAsk) useWatchFocus.getState().clear();
+  }, [repo, hasRunAsk, hasWatchAsk]);
   if (repo === "loading") return <Loading label="Reading background crews" rows={4} />;
   if (!repo) return <BackgroundPageView view={{ crews: [], runs: [] }} noRepo />;
   const chosen = picked ? visible?.find((one) => one.id === picked && one.is_git) : undefined;
@@ -243,9 +275,20 @@ function Background({ project, repo }: { project: string; repo: string }) {
   const asked = useWatchFocus((state) => state.id);
   useEffect(() => {
     if (!asked) return;
+    setCreating(null);
     setOpenWatch(asked);
+    setOpenRun(null);
     useWatchFocus.getState().clear();
   }, [asked]);
+  // A Review queue row asked for one background run: open its run page once ready, then clear the ask.
+  const askedRun = useRunFocus((state) => state.id);
+  useEffect(() => {
+    if (!askedRun) return;
+    setCreating(null);
+    setOpenRun(askedRun);
+    setOpenWatch(null);
+    useRunFocus.getState().clear();
+  }, [askedRun]);
   if (read.status === "loading") return <Loading label="Reading background crews" rows={4} />;
   if (!read.data) return <ErrorState title="Can’t read background crews" failure={read.error!} onRetry={() => void read.reload()} />;
   const view = backgroundView(read.data, new Date());
@@ -281,6 +324,7 @@ function Background({ project, repo }: { project: string; repo: string }) {
       <>
         {shared}
         <RunPanel
+          key={openRun}
           runId={openRun}
           onBack={() => {
             setOpenRun(null);
@@ -303,6 +347,7 @@ function Background({ project, repo }: { project: string; repo: string }) {
           onToggle={toggle}
           onOpenNeeds={() => navigate({ name: "crew", tab: "inbox" })}
           onOpenRun={openRunId ? () => setOpenRun(openRunId) : undefined}
+          taskId={startedRun?.task_id ?? null}
         />
       </>
     );

@@ -2,8 +2,11 @@ import { describe, expectTypeOf, expect, it } from "vitest";
 import type { FlowFact } from "../../../generated/FlowFact";
 import type { FlowMessage } from "../../../generated/FlowMessage";
 import type { FlowNode } from "../../../generated/FlowNode";
+import type { FlowNodeTokens } from "../../../generated/FlowNodeTokens";
 import type { FlowEdge } from "../../../generated/FlowEdge";
-import { checkWord, clock, deliveryWord, elapsedWord, engineProblem, engineStatusWord, findingStatusWord, kindLabel, laneFacts, leaseWord, modelWord, ordered, quietWord, stateWord, subagentsWord, swimLayout, treeLayout } from "./model";
+import type { FlowSendMessageBody } from "../../../generated/FlowSendMessageBody";
+import type { FlowSendMessageResult } from "../../../generated/FlowSendMessageResult";
+import { checkWord, clock, deliveryWord, elapsedWord, engineProblem, engineStatusWord, findingLifecycleBadge, findingStatusWord, kindLabel, laneFacts, leaseWord, modelWord, ordered, quietWord, stateWord, subagentsWord, swimLayout, treeLayout } from "./model";
 
 describe("the node's words", () => {
   it("words a task's state, with Needs you the only amber, Failed red and the lead plain", () => {
@@ -73,16 +76,24 @@ describe("the message line", () => {
     expectTypeOf<FlowMessage>().not.toHaveProperty("text");
     expectTypeOf<FlowFact>().not.toHaveProperty("value");
     expectTypeOf<FlowNode>().not.toHaveProperty("thread");
-    expectTypeOf<FlowNode>().not.toHaveProperty("tokens");
+    expectTypeOf<FlowNode["tokens"]>().toEqualTypeOf<FlowNodeTokens | null | undefined>();
+    expectTypeOf<FlowNode["message_delivery"]>().toEqualTypeOf<FlowNode["message_delivery"]>();
     expectTypeOf<FlowNode>().not.toHaveProperty("level");
+    expectTypeOf<FlowSendMessageBody>().toHaveProperty("crew");
+    expectTypeOf<FlowSendMessageResult>().toHaveProperty("expected_delivery");
   });
 });
 
 describe("findings and reviewer lanes", () => {
-  it("uses the wire words: not checked yet for unchecked and pending, unconfirmed, and no Dropped", () => {
+  it("uses the wire words: not checked yet for unchecked and pending, unconfirmed, dismissed, and no Dropped", () => {
     expect(["confirmed", "unconfirmed", "pending", "unchecked"].map(checkWord)).toEqual(["Confirmed", "Unconfirmed", "Not checked yet", "Not checked yet"]);
-    expect(["open", "fixed", "regressed", "superseded", "unreported"].map(findingStatusWord)).toEqual(["Open", "Fixed", "Regressed", "Superseded", "Not reported since"]);
-    expect([...["confirmed", "unconfirmed", "pending", "unchecked"].map(checkWord), ...["open", "fixed", "regressed", "superseded", "unreported"].map(findingStatusWord)]).not.toContain("Dropped");
+    expect(["open", "fixed", "regressed", "superseded", "unreported", "dismissed"].map(findingStatusWord)).toEqual(["Open", "Fixed", "Regressed", "Superseded", "Not reported since", "Dismissed"]);
+    expect([...["confirmed", "unconfirmed", "pending", "unchecked"].map(checkWord), ...["open", "fixed", "regressed", "superseded", "unreported", "dismissed"].map(findingStatusWord)]).not.toContain("Dropped");
+    expect(findingLifecycleBadge({ check: "unconfirmed", status: "open" })).toEqual({ text: "Unconfirmed", tone: "neutral" });
+    expect(findingLifecycleBadge({ check: "confirmed", status: "open" })).toEqual({ text: "Confirmed", tone: "err" });
+    expect(findingLifecycleBadge({ check: "confirmed", status: "dismissed" })).toEqual({ text: "Dismissed", tone: "neutral" });
+    expect(findingLifecycleBadge({ check: "pending", status: "open" })).toEqual({ text: "Not checked yet", tone: "neutral" });
+    expect(findingLifecycleBadge({ check: "unchecked", status: "open" })).toEqual({ text: "Not checked yet", tone: "neutral" });
   });
 
   it("says how a lane ran: its tier, the commit it read and whether it was the author's engine; nothing for what is unknown", () => {
@@ -119,27 +130,23 @@ describe("the wide tree's layout", () => {
     { from: "lead", to: "all", kind: "answer", label: "an answer", count: 2, delivery: null },
   ];
 
-  it("puts the lead in the first column, one worker under another, and each worker's subagent report beside it", () => {
+  it("puts the lead in the first column and stacks workers in the second column", () => {
     const view = treeLayout(nodes, edges);
     expect(view.cards.map((card) => [card.node.member, card.x, card.y])).toEqual([
-      ["lead", 0, 80],
+      ["lead", 0, 79],
       ["implement", 290, 0],
-      ["tests", 290, 160],
+      ["tests", 290, 136],
     ]);
-    expect(view.subs.map((sub) => [sub.node.member, sub.x, sub.y])).toEqual([
-      ["implement", 596, 0],
-      ["tests", 596, 160],
-    ]);
-    expect(view.width).toBe(832);
-    expect(view.height).toBe(290);
+    expect(view.width).toBe(554);
+    expect(view.height).toBe(240);
   });
 
   it("draws a solid line from the lead to each worker it started and a dashed line for each message, with the message's own label at the middle", () => {
     const view = treeLayout(nodes, edges);
-    expect(view.starts.map((path) => path.d)).toEqual(["M232,145 H261 V65 H290", "M232,145 H261 V225 H290"]);
+    expect(view.starts.map((path) => path.d)).toEqual(["M232,120 H261 V52 H290", "M232,120 H261 V188 H290"]);
     const talks = view.talks.filter((edge) => edge.to !== "all");
     expect(talks).toHaveLength(1);
-    expect(talks[0]!.d).toBe("M300,130 V160");
+    expect(talks[0]!.d).toBe("M300,104 V136");
     expect(talks[0]!.label).toBe("a fact");
     expect(talks[0]!.delivery).toBe("live");
     expect(talks[0]!.title).toBe("implement → tests: 1 message, a fact, newest live");

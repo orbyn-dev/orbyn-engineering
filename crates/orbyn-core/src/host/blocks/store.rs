@@ -8,7 +8,7 @@ use orbyn_contracts::{BlockLimits, BlockList, BlockOutputPage, CommandBlock};
 
 use crate::error::{CoreError, Result};
 use crate::host::blocks::parser::{BlockEvent, BlockParser};
-use crate::host::blocks::text::{TextCleaner, clean_command};
+use crate::host::blocks::text::{MAX_COMMAND_CHARS, TextCleaner, clean_command};
 use crate::redaction::{Redactor, Surface, redactor_from};
 use crate::store::Store;
 use crate::util;
@@ -17,6 +17,8 @@ use crate::util;
 pub const MAX_BLOCKS: usize = 500;
 /// Text one block keeps; its top is dropped and counted.
 pub const MAX_BLOCK_BYTES: usize = 1024 * 1024;
+/// The longest working directory a block keeps; it is cut after redaction.
+const MAX_CWD_CHARS: usize = 4096;
 /// Text one terminal keeps across its blocks; the oldest blocks are dropped whole.
 pub const MAX_TOTAL_BYTES: usize = 8 * 1024 * 1024;
 /// One list page.
@@ -135,7 +137,7 @@ impl Block {
             started_at: self.started_at.clone(),
             ended_at: self.ended_at.clone(),
             exit_code: self.exit_code,
-            cwd: self.cwd.clone(),
+            cwd: self.cwd.as_deref().map(|text| redact(redactor, text)),
             output_bytes: self.text.len(),
             truncated: self.truncated,
             dropped_lines: self.dropped_lines,
@@ -390,13 +392,15 @@ impl Inner {
         self.cleaner = TextCleaner::default();
         let mut hidden_head = 0;
         let command = command.and_then(|raw| clean_command(&raw)).map(|line| {
-            hidden_head += redactor.spans(&line).len();
-            redact(redactor, &line)
+            let (stored, hidden) = redacted_head(redactor, &line, MAX_COMMAND_CHARS);
+            hidden_head += hidden;
+            stored
         });
         // The working directory is program-controlled text too (OSC 7, OSC 633;P): redacted like the command.
         let cwd = cwd.map(|dir| {
-            hidden_head += redactor.spans(&dir).len();
-            redact(redactor, &dir)
+            let (stored, hidden) = redacted_head(redactor, &dir, MAX_CWD_CHARS);
+            hidden_head += hidden;
+            stored
         });
         let block = Block {
             seq: self.next_seq,
@@ -598,6 +602,25 @@ fn line_count(text: &str) -> usize {
 /// output page go through here; nothing else calls the Redactor for blocks.
 fn redact(redactor: &Redactor, text: &str) -> String {
     redactor.dotted(text)
+}
+
+/// Redacts `text` whole, cuts the result to `max_chars` characters, and counts
+/// the values hidden at least partly inside the cut. A value wholly past the cut
+/// is not counted; one the cut lands inside is, because its dots are partly kept.
+fn redacted_head(redactor: &Redactor, text: &str, max_chars: usize) -> (String, usize) {
+    let stored: String = redact(redactor, text).chars().take(max_chars).collect();
+    // Redaction swaps each hidden character for one bullet, so both strings have
+    // the same character count; the cut's byte offset comes from the source text.
+    let cut = text
+        .char_indices()
+        .nth(max_chars)
+        .map_or(text.len(), |(at, _)| at);
+    let hidden = redactor
+        .spans(text)
+        .iter()
+        .filter(|span| span.start < cut)
+        .count();
+    (stored, hidden)
 }
 
 fn list_cursor(seq: u64) -> String {
@@ -1139,5 +1162,142 @@ mod tests {
         assert_eq!((failed.status(), failed.code()), (500, "internal"));
         assert_eq!(blocks.count(), 1);
         assert_eq!(lock(&blocks.inner).total_bytes, 4);
+    }
+
+    #[test]
+    fn a_secret_straddling_the_command_cap_is_not_stored_in_part() {
+        let blocks = redacting();
+        let secret = format!("sk-{}", "a1".repeat(12));
+        let command = format!("echo {} {secret}", "a".repeat(4070));
+        assert_eq!(
+            command.find(&secret),
+            Some(4076),
+            "the secret straddles the cut"
+        );
+        push_command(&blocks, Some(&command), "done\n", Some(0));
+        let list = blocks.list(None, 10).unwrap();
+        let stored = list.blocks[0].command.as_deref().expect("a stored command");
+        assert!(!stored.contains("sk-"), "{stored}");
+        assert!(!stored.contains(&secret[..10]), "{stored}");
+        assert!(stored.chars().count() <= MAX_COMMAND_CHARS);
+        assert_eq!(list.blocks[0].hidden_count, Some(1));
+    }
+
+    #[test]
+    fn a_secret_straddling_the_cwd_cap_is_not_stored_in_part() {
+        let blocks = redacting();
+        let secret = format!("sk-{}", "a1".repeat(12));
+        let cwd = format!("/tmp/{}/{secret}", "a".repeat(4080));
+        assert_eq!(
+            cwd.find(&secret),
+            Some(4086),
+            "the secret straddles the cut"
+        );
+        let mut chunk = Vec::new();
+        chunk.extend_from_slice(format!("\x1b]7;file://{cwd}\x07").as_bytes());
+        chunk.extend_from_slice(b"\x1b]133;C\x07out\n\x1b]133;D;0\x07");
+        blocks.push(&chunk);
+        let list = blocks.list(None, 10).unwrap();
+        let stored = list.blocks[0].cwd.as_deref().expect("a stored cwd");
+        assert!(!stored.contains("sk-"), "{stored}");
+        assert!(!stored.contains(&secret[..10]), "{stored}");
+        assert!(stored.chars().count() <= MAX_CWD_CHARS);
+        assert_eq!(list.blocks[0].hidden_count, Some(1));
+    }
+
+    #[test]
+    fn a_stored_cwd_is_redacted_again_when_answered() {
+        let blocks = redacting();
+        let secret = format!("sk-{}", "a1".repeat(12));
+        {
+            let mut inner = lock(&blocks.inner);
+            let seq = inner.next_seq;
+            inner.blocks.push_back(Block {
+                seq,
+                id: format!("block-{seq}"),
+                command: None,
+                started_at: util::now(),
+                ended_at: Some(util::now()),
+                exit_code: Some(0),
+                cwd: Some(format!("/tmp/{secret}")),
+                text: String::new(),
+                pending: String::new(),
+                dropped_bytes: 0,
+                dropped_lines: 0,
+                truncated: false,
+                fullscreen: false,
+                hidden_head: 0,
+                hidden_text: 0,
+            });
+            inner.next_seq = seq + 1;
+        }
+        let list = blocks.list(None, 10).unwrap();
+        let cwd = list.blocks[0].cwd.as_deref().expect("a stored cwd");
+        assert!(!cwd.contains("sk-"), "{cwd}");
+        assert!(cwd.starts_with("/tmp/"), "{cwd}");
+    }
+
+    #[test]
+    fn a_multibyte_command_is_redacted_before_the_cap() {
+        let blocks = redacting();
+        let secret = format!("sk-{}", "a1".repeat(12));
+        let command = format!("echo {} {secret}", "à".repeat(4089));
+        let at = command.find(&secret).expect("the secret");
+        assert_eq!(
+            command[..at].chars().count(),
+            4095,
+            "the secret straddles the cut"
+        );
+        push_command(&blocks, Some(&command), "done\n", Some(0));
+        let list = blocks.list(None, 10).unwrap();
+        let stored = list.blocks[0].command.as_deref().expect("a stored command");
+        assert!(!stored.contains("sk-"), "{stored}");
+        assert!(stored.chars().count() <= MAX_COMMAND_CHARS);
+        assert_eq!(list.blocks[0].hidden_count, Some(1));
+    }
+
+    #[test]
+    fn a_value_starting_at_the_cut_is_not_kept_or_counted() {
+        let blocks = redacting();
+        let secret = format!("sk-{}", "a1".repeat(12));
+        let command = format!("echo {} {secret}", "a".repeat(4090));
+        let at = command.find(&secret).expect("the secret");
+        assert_eq!(command[..at].chars().count(), MAX_COMMAND_CHARS);
+        push_command(&blocks, Some(&command), "done\n", Some(0));
+        let list = blocks.list(None, 10).unwrap();
+        let stored = list.blocks[0].command.as_deref().expect("a stored command");
+        assert!(!stored.contains("sk-"), "{stored}");
+        assert_eq!(stored.chars().count(), MAX_COMMAND_CHARS);
+        assert_eq!(list.blocks[0].hidden_count, None);
+    }
+
+    #[test]
+    fn a_long_command_that_hides_nothing_keeps_its_head() {
+        let blocks = redacting();
+        let command = format!("echo {}", "a".repeat(5000));
+        push_command(&blocks, Some(&command), "done\n", Some(0));
+        let list = blocks.list(None, 10).unwrap();
+        let stored = list.blocks[0].command.as_deref().expect("a stored command");
+        assert_eq!(stored.chars().count(), MAX_COMMAND_CHARS);
+        assert!(stored.starts_with("echo aaaa"), "{stored}");
+        assert_eq!(list.blocks[0].hidden_count, None);
+    }
+
+    #[test]
+    fn a_hidden_value_beyond_the_command_cap_is_not_counted() {
+        let blocks = redacting();
+        let secret = format!("sk-{}", "a1".repeat(12));
+        let command = format!("echo {} {secret}", "a".repeat(5000));
+        assert!(
+            command
+                .find(&secret)
+                .is_some_and(|at| at > MAX_COMMAND_CHARS)
+        );
+        push_command(&blocks, Some(&command), "done\n", Some(0));
+        let list = blocks.list(None, 10).unwrap();
+        let stored = list.blocks[0].command.as_deref().expect("a stored command");
+        assert!(!stored.contains(&secret), "{stored}");
+        assert_eq!(stored.chars().count(), MAX_COMMAND_CHARS);
+        assert_eq!(list.blocks[0].hidden_count, None);
     }
 }

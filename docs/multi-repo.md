@@ -71,8 +71,7 @@ in the query for a `GET`; absent means the primary repository, so a one-reposito
 
 A `repo_id` that is not one of the thread's repositories is `404 not_found`; one whose repository is no longer
 trusted is `409 repo_untrusted`. These routes keep the class they have today (the Person-class ones stay
-Person-class; push stays as the existing route classifies it). Removing a repository from a thread is not in
-the beta: a thread keeps its worktrees, and `.../repos/{repo_id}/remove` above removes it from the project only.
+Person-class; push stays as the existing route classifies it). Removing a non-primary repository from a thread is now built (`DELETE /api/threads/{id}/repos/{repo_id}`, see "As built: pull requests and removal"), while `POST .../repos/{repo_id}/remove` above removes it from the project only.
 
 Repository settings (default branch, setup and cleanup scripts) are not in the beta: they are the project's
 settings today, applied to every repository. Per-repository settings are Planned.
@@ -198,7 +197,7 @@ whatever the page checked.
 
 ## As built: project repositories
 
-Behind `CoreConfig::multi_repo` (`ORBYN_MULTI_REPO=1`): with it off every route below answers `404`. Built: the repository list,
+Behind `CoreConfig::multi_repo` (on by default; `ORBYN_MULTI_REPO=0` or `=false` opts out): with it off every route below answers `404`. Built: the repository list,
 `add-folder`, `create`, `clone`, `cancel`, `trust`, `setup-git`, `remove` and the folder scan with `.code-workspace` import. The
 repository threads, the thread's repository routes, the task folder and `repo_id` on the Git and file routes are built too (see the
 sections below). **Not built:** `publish` (it checks the repository is trusted and then answers `422 unsupported`: "Publishing a
@@ -257,10 +256,8 @@ Thread repositories and `repo_id` on Git and file calls, real against the first 
   and the message the agent receives says `<repo name>/<path>`; two repositories' files of one path keep their own comments.
   The primary repository is the thread's own checkout, which carries no `repo_id` anywhere else either, so a comment on its
   file names it without one and stays the same file as that tab's comments. An ordinary thread's comments name no repository.
-- **`ThreadRepo.files` is `string[] | null`** (null for an untrusted repository); `pull_request` does not exist. The menu on a
-  repository's group therefore offers Commit, Push and Create pull request only (`POST .../git/action` with `repo_id`). Open, Merge
-  and Review pull request are gone until the pull request routes take `repo_id`; they would have acted on the primary repository's
-  pull request number, and a `repo_id` sent to them was ignored.
+- **`ThreadRepo.files` is `string[] | null`** (null for an untrusted repository); `ThreadRepo.pull_request` is now built and carried on the repository (`#2735` / "As built: pull requests and removal" below). The menu on a
+  repository's group offers Commit, Push and Create pull request when no pull request is open, and switches to Review and Merge (`?repo_id=` omitted for the primary) while `ThreadRepo.pull_request` is open; the Pull requests screen (`#/pulls`), header PR chip, and Watch switch also scope by `repo_id`.
 - **Where `repo_id` goes** is as built above: query on the diff, commits, branches and file reads, body on the git action, branch writes
   and file write. `api.diff`, `api.branches`, `api.createBranch` and `api.switchBranch` now take it (they had none).
 - **Hunk revert, undo and line edit** send `repo_id` on the read and the write; the revision of a repository's read goes back on a write
@@ -339,8 +336,8 @@ Thread repositories and `repo_id` on Git and file calls, real against the first 
   acts on. The offer also follows the chosen repository's Git availability: a primary checkout that cannot answer Git questions no
   longer hides Create pull request for another repository that can, and a chosen repository that cannot answer hides the offer. An
   ordinary thread has no choice and no call changes.
-- **Still primary only.** Pull request screens and Publish repository (a quiet disabled item with a title when another repository is
-  chosen) act on the primary repository.
+- **Still primary only.** Publish repository (a quiet disabled item with a title when another repository is
+  chosen) acts on the primary repository (while Pull requests, Review, Merge, and Watch now scope by repository via `repo_id`; see "As built: pull requests and removal" below).
 - **Verified against a live service.** The project repository screens and the thread's repository routes ran against a real
   `orbynd` with `ORBYN_MULTI_REPO=1`: `web/e2e/real/multi-repo.spec.ts`, 3 passed @ app 7734e4991 + spec 3152baf7;
   `web/e2e/real/multi-repo-repositories.spec.ts`, 7 passed @ app f2b539677 + spec f2b539677, 26 Nov 2026; and
@@ -357,10 +354,10 @@ Thread repositories and `repo_id` on Git and file calls, real against the first 
   again on the current head, 30 Nov 2026: 27 passed (7m18s) @ app 56806c22a + spec f66c44f7d (multi-repo 3, repositories 7,
   scan 2, git 4, changes 4 — the two tests above included — file-read 3, foreign-actions 4). That run adds the turn totals
   and the 200-file cap above, and the Changes list's Open in editor opening another repository's file tab with its
-  `files/content?repo_id=` read, so that item leaves the unrun list. Still not run against a live service: per-repository
-  push and pull requests. Neither waits on a service field: `GitAction.repo_id` on the write and `?repo_id=` on the thread
-  pull request routes carry a repository, and `thread_pull_requests` has been keyed by one since migration 70; what the run
-  lacked was a real forge to raise a pull request against.
+  `files/content?repo_id=` read, so that item leaves the unrun list. Per-repository push and pull requests run against a
+  real `orbynd` with `ORBYN_MULTI_REPO=1` and the stand-in `gh` across `web/e2e/real/multi-repo-pulls.spec.ts` (including
+  the `#2735` Pull requests screen test), `web/e2e/real/multi-repo-pr-chip.spec.ts`, and
+  `web/e2e/real/multi-repo-same-number.spec.ts`.
 
 ### As built: web UI (repo threads)
 
@@ -407,8 +404,10 @@ The new-thread dialog, the Repos popover and the client now use the generated `S
   from a changed file — names the repository and keeps the thread's own reads, writes and failures (see "Editor and file tabs of
   a repository's file"), so its Copy path is `<thread folder>/<name>/<path>` and its line comments and chip name the repository
   too. `GET .../files/metadata` still has no web caller: no screen shows a file's metadata. No frame
-  draws this row or the explorer's chip, so both reuse what exists: a worktree row (branch label, Git icon, current dot) and the
-  repository chip the header, Changes and branch dialogs already draw, in the explorer's own header; listed as undrawn for the Designer.
+  draws this row, so it reuses a worktree row (branch label, Git icon, current dot). The explorer's chip is drawn (frame
+  `repo-choice-explorer`, [orbyn-designs](https://github.com/orbyn-dev/orbyn-designs) pass 448): the repository chip the header, Changes and branch dialogs draw, under the
+  Threads | Files switch and above the tree, for a thread in two or more repositories only. It is the same choice as the header's
+  (picking in either changes both; the primary by default), and `e2e/real/multi-repo-explorer-chip.spec.ts` runs it against a real service.
 - **First message and delete.** The new-thread dialog asks for an optional First message; a trimmed non-empty one is sent as `message`
   and the service queues it as the thread's first turn. The delete confirm of one multi-repository thread says every repository's worktree
   stays on disk when it holds changes; several threads, a thread in one repository and a failed repository read keep the existing words
@@ -522,6 +521,10 @@ navigation coordinates.
   repositories can both watch a #12; every watch made before it moved to the thread's own project, which is its primary repository.
   Unlinking a link drops that repository's watch. The watch pass refreshes the open links of each repository of a thread and reads each
   watch in its own repository's worktree.
+- **Viewed-file marks per repository (`#2885`).** Non-GitHub (and fallback) viewed-file marks are stored by `(project, repo_id, number, path)`
+  in `pull_files_viewed` (migration 107; pre-migration marks move to the project's own repository id). `GET /api/projects/{id}/pulls/{number}/files`
+  and `POST /api/projects/{id}/pulls/{number}/viewed` scope viewed marks by `?repo_id=` (omitted or the project's own id means the primary
+  repository), so two non-GitHub repositories with the same pull request number keep independent viewed marks.
 - **`ThreadRepo.pull_request`.** The repository's open pull request with the highest number, else the latest one it has; absent when none.
 - **`FileDiff.repo_id`.** Set on a thread diff of a multi-repository thread: the repository asked for, else the primary. Absent for an
   ordinary thread.
@@ -532,7 +535,7 @@ navigation coordinates.
   rule (`400` with "Commit or discard its changes first" when it holds something), no run in flight, never the primary repository.
   Its pull request links go with it; the branch is kept. `404` for an unknown repository.
 
-Web side of pull requests and removal (mock-tested, not run against a live `orbynd`):
+Web side of pull requests and removal (verified in unit tests and against live `orbynd` + `stand-in-gh` in `web/e2e/real/multi-repo-pulls.spec.ts`, `web/e2e/real/multi-repo-pr-chip.spec.ts`, and `web/e2e/real/multi-repo-same-number.spec.ts`):
 
 - **Repository menu.** Shows the repository's own pull request from `ThreadRepo.pull_request`. While it is open the menu offers Review and Merge
   (`threadReview`, `threadMerge`, `?repo_id=` left out for the primary) in place of Create pull request; a merged or closed one is named and
@@ -540,8 +543,15 @@ Web side of pull requests and removal (mock-tested, not run against a live `orby
 - **Remove from thread.** A button on each non-primary row of the Repos popover, behind a confirm dialog; the service's `400` message is shown as written.
 - **Diff.** The service answers one repository per read, so the Changes panel still reads once per trusted repository; `FileDiff.repo_id` is not needed to group.
 - **Merge dialog.** The "Remove agent credits" switch is the person's choice for that merge and is sent as `remove_agent_credits` (the account setting when untouched).
-- **Not done.** A pull request screen per repository (the pulls page is keyed by project, not repository).
-- **Built, mock-tested (not run against a live `orbynd`).** The header PR chip, its list and its Watch switch read every repository of the
+- **Pull requests screen per repository (`#2735`).** Picking a multi-repository project on `#/pulls` reads `pullsApi.projectRepos`
+  and reveals the `Repository` toolbar selector (`All repositories` plus each repository with its open count, searchable from 7
+  repositories on). Each repository reads `GET /api/projects/{id}/pulls` independently (`?repo_id=` for non-primary repositories,
+  omitted for the primary), so arrived rows render while slower repositories still show skeletons and failures isolate to a
+  per-repository banner with `Retry`. `All repositories` labels rows with their repository name; picking one repository scopes the
+  list, updates `Open`/`Drafts` counts, omits the repository name from row sublines, and shows a repository-named empty state when
+  empty. `usePullDetails` keys rows by `(project_id, repo_id, number)` and sends `repo_id` in `/api/pulls/details`, `RowMergeDialog`
+  wraps `MergeDialog` in `PullRepoScope`, and opening a pull request enters `PullDetail` scoped via `PullRepoScope`, showing `#<number> · <repo>`, `Repository` in the status card, and the `Merge and Review act on <repo> only; the other repositories’ pull requests in this thread are not touched.` note under Merge.
+- **Header PR chip and Watch switch.** The header PR chip, its list and its Watch switch read every repository of the
   thread: the primary with no `repo_id`, and one `?repo_id=` read per other repository (up to 8). The chip counts what they answered.
   The popover is one combined list, each row named by its repository (`orbyn-planner #31`), with a watch kept per (repository, number);
   Watch and Unlink send that row's `repo_id` (none for the primary). A failed repository read names itself in one muted line with Retry,
@@ -562,7 +572,7 @@ repositories at once, and moving a thread between repositories. Each is a later 
 - `trust` on a repository is the only way an untrusted one becomes usable; `add-folder` does not trust.
 - `threadRepos` answering `null` is a `404` from the route.
 - The Changes list and Git actions gain `repo_id`.
-- Web side, adopted as the document defines it: `publish` takes `name` and `visibility` only and answers the `RepoRow`; the `provider`, `remote`, `protocol` and `pushed` the web side had guessed are dropped. The Git actions in ONE repository (commit, push, pull request, merge, review) send the routes in "Per-repository Git routes" with `repo_id`. Not defined here, so the web client has no call and shows no control for them: a git pull, removing a repository from a thread (not in the beta) and `ThreadRepo.pull_request` (shown only when the service sends it). No call spans repositories.
+- Web side, adopted as the document defines it: `publish` takes `name` and `visibility` only and answers the `RepoRow`; the `provider`, `remote`, `protocol` and `pushed` the web side had guessed are dropped. The Git actions in ONE repository (commit, push, pull request, merge, review) send the routes in "Per-repository Git routes" with `repo_id`, and removing a non-primary repository from a thread (`DELETE /api/threads/{id}/repos/{repo_id}`) plus `ThreadRepo.pull_request` are now built (see "As built: pull requests and removal"). A git pull stays unbuilt, and no call spans repositories.
 
 ## Tests
 

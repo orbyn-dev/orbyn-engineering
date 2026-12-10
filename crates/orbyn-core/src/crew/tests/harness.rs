@@ -43,6 +43,8 @@ pub enum Turn {
     Silent,
     /// The engine fails.
     Crash,
+    /// The engine fails with a specific error message.
+    CrashWith(String),
     /// Never ends, so the task stays `running` and keeps its lease.
     Hang,
     /// Calls these tools in order, such as `crew_finding` a few times and then `crew_report`.
@@ -52,6 +54,9 @@ pub enum Turn {
     /// Says something first, as a real engine does, then reports. A background crew's worker must be heard to answer; the other
     /// turns above produce no assistant output at all.
     Say(Value),
+    /// Reports its plan to the engine's event stream as an engine's plan or todo tool does (one `plan` activity each, in
+    /// order), then reports.
+    Plan(Value, Vec<Value>),
 }
 
 /// The worker's work: given the turn number its world hands it and the checkout, do it and say what
@@ -114,6 +119,10 @@ pub struct Fake {
     confines: Arc<Mutex<Vec<Confined>>>,
     /// The crew task each run was started for, none for a run that is not a worker's: `(thread, task)`.
     crew_tasks: CrewTasks,
+    /// Where a worker's turn writes the pid of the process it leaves behind, when the world asks for one.
+    leave_behind: Option<std::path::PathBuf>,
+    /// The owners of the processes a worker's turn left behind, held so they outlive the turn as a real engine's do.
+    leftovers: Arc<Mutex<Vec<crate::host::process::ManagedChild>>>,
 }
 
 /// `(thread, task)` for each run the fake engine started: the task is none for a run that is not a worker's.
@@ -300,6 +309,20 @@ impl EngineDriver for Fake {
             .unwrap()
             .is_some();
         let turn = worker.then(|| self.next_turn(&spec.thread_id));
+        // A worker's turn starts a process of its own, as a real engine's does, and leaves it running when the turn
+        // ends: the group the Crew group must end (#436, box 4).
+        if spec.crew_task.is_some()
+            && let Some(pid_file) = self.leave_behind.as_deref()
+        {
+            let leftover = leftover_process(pid_file);
+            crate::crew::worker_process::track(
+                &spec.thread_id,
+                &spec.run_id,
+                true,
+                leftover.tree(),
+            );
+            self.leftovers.lock().unwrap().push(leftover);
+        }
         let script = self.script.clone();
         let answers = self.answers.clone();
         let cancel = tokio_util::sync::CancellationToken::new();
@@ -315,6 +338,7 @@ impl EngineDriver for Fake {
                         EngineOutcome::Cancelled
                     }
                     Turn::Crash => EngineOutcome::Failed("the engine crashed".into()),
+                    Turn::CrashWith(why) => EngineOutcome::Failed(why),
                     Turn::Silent => EngineOutcome::Completed,
                     Turn::Report(args) => {
                         send_report(&core, &spec, args, &answers).await;
@@ -340,6 +364,19 @@ impl EngineDriver for Fake {
                                 message_id: "say".into(),
                             },
                         ] {
+                            let _ = events.send(event.into()).await;
+                        }
+                        send_report(&core, &spec, args, &answers).await;
+                        EngineOutcome::Completed
+                    }
+                    Turn::Plan(args, plans) => {
+                        for content in plans {
+                            let event = orbyn_contracts::AgUiEvent::ActivitySnapshot {
+                                message_id: "plan-1".into(),
+                                activity_type: "plan".into(),
+                                content,
+                                replace: Some(true),
+                            };
                             let _ = events.send(event.into()).await;
                         }
                         send_report(&core, &spec, args, &answers).await;
@@ -430,6 +467,8 @@ pub struct World {
     pub turns: WorkerTurns,
     /// Every worker run and the turn number its script was handed: `(thread, turn)`.
     pub handed: HandedTurns,
+    /// The processes a worker's turn left behind, held so nothing but the turn's end ends them.
+    pub leftovers: Arc<Mutex<Vec<crate::host::process::ManagedChild>>>,
     /// Last, so the store's connections close before the folder is removed.
     pub _dir: TempDir,
 }
@@ -525,7 +564,7 @@ pub async fn world_confined(script: Script) -> World {
     .await
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 /// `world_confined`, with these fake engines (an id ending in `codex` is of the Codex family).
 pub async fn world_confined_with(script: Script, engines: &[(&str, bool)]) -> World {
     world_full(
@@ -551,6 +590,53 @@ pub async fn world_forge(script: Script) -> World {
         },
     )
     .await
+}
+
+/// `world`, where the fake engine starts, for each of a worker's turns, a process that the turn leaves behind: it writes its
+/// pid to `pid_file` and sleeps well past the turn. The group the Crew group owns is the one that process runs in, so only
+/// ending that group ends it (#436, box 4).
+pub async fn world_with_a_leftover(script: Script, pid_file: std::path::PathBuf) -> World {
+    world_full(
+        true,
+        script,
+        &[("alpha", false)],
+        WorldKnobs {
+            leave_behind: Some(pid_file),
+            ..WorldKnobs::default()
+        },
+    )
+    .await
+}
+
+/// A process a worker's turn leaves running: a sleeper, started in the background of a shell that exits, so nothing but the
+/// process group it inherited (Unix) or the job object it inherited (Windows) still ends it. It writes its own pid to
+/// `pid_file` first.
+pub(super) fn leftover_process(pid_file: &std::path::Path) -> crate::host::process::ManagedChild {
+    #[cfg(unix)]
+    let mut command = {
+        let script = format!("sleep 600 & echo $! > '{}'", pid_file.display());
+        let mut command = tokio::process::Command::new("/bin/sh");
+        command.args(["-c", &script]);
+        command
+    };
+    #[cfg(windows)]
+    let mut command = {
+        let pid_file = pid_file.display().to_string().replace('\\', "/");
+        let script = format!(
+            "$p = Start-Process -FilePath ping -ArgumentList '-n','600','127.0.0.1' -WindowStyle Hidden -PassThru; \
+             Set-Content -LiteralPath '{pid_file}' -Value $p.Id"
+        );
+        let mut command = tokio::process::Command::new("powershell");
+        command.args(["-NoProfile", "-NonInteractive", "-Command", &script]);
+        command
+    };
+    command
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true);
+    crate::host::process::ManagedChild::spawn(command)
+        .expect("a process a worker's turn leaves behind")
 }
 
 pub async fn world_forge_review(script: Script) -> World {
@@ -582,6 +668,21 @@ pub async fn world_own_turns(preview: bool, script: Script) -> World {
     .await
 }
 
+/// `world`, with the crew writer worktrees flag on (#436), as a start reads it from its config.
+/// The test world turns it off by default (like confinement) unless a test asks for it.
+pub async fn world_writer_worktrees(script: Script) -> World {
+    world_full(
+        true,
+        script,
+        &[("alpha", false)],
+        WorldKnobs {
+            writer_worktrees: true,
+            ..WorldKnobs::default()
+        },
+    )
+    .await
+}
+
 /// The rarely changed parts of a test world, so a new one adds a field here and no argument to every call.
 #[derive(Default)]
 struct WorldKnobs {
@@ -591,6 +692,9 @@ struct WorldKnobs {
     approval_timeout: Option<std::time::Duration>,
     refuses_after: Option<usize>,
     own_turns: bool,
+    /// Where the fake engine writes the pid of the process a worker's turn leaves behind, when the world asks for one.
+    leave_behind: Option<std::path::PathBuf>,
+    writer_worktrees: bool,
 }
 
 async fn world_full(
@@ -606,6 +710,8 @@ async fn world_full(
         approval_timeout,
         refuses_after,
         own_turns,
+        leave_behind,
+        writer_worktrees,
     } = knobs;
     let dir = TempDir::new();
     let library = crate::testing::library(&dir.path().join("library"));
@@ -623,6 +729,7 @@ async fn world_full(
     }
     config.crew_merge_required_checks = merge_checks;
     config.crew_confine_workers = confine;
+    config.crew_writer_worktrees = writer_worktrees;
     if tiered {
         let words = crate::crew::TierWords {
             lead: Some("lead".into()),
@@ -657,6 +764,7 @@ async fn world_full(
     let steered = Arc::new(Mutex::new(Vec::new()));
     let confines = Arc::new(Mutex::new(Vec::new()));
     let crew_tasks = Arc::new(Mutex::new(Vec::new()));
+    let leftovers: Arc<Mutex<Vec<crate::host::process::ManagedChild>>> = Arc::default();
     let turns: WorkerTurns = Arc::default();
     let handed: HandedTurns = Arc::default();
     let schedule: Arc<AtomicUsize> = Arc::default();
@@ -683,6 +791,8 @@ async fn world_full(
             answers: answers.clone(),
             confines: confines.clone(),
             crew_tasks: crew_tasks.clone(),
+            leave_behind: leave_behind.clone(),
+            leftovers: leftovers.clone(),
         }));
     }
     cell.set(Arc::downgrade(&core)).unwrap();
@@ -743,6 +853,7 @@ async fn world_full(
         crew_tasks,
         turns,
         handed,
+        leftovers,
     }
 }
 
@@ -894,6 +1005,7 @@ impl World {
             crew_tasks,
             turns,
             handed,
+            leftovers,
             approval_turns,
             approval_specs,
             ..
@@ -929,6 +1041,7 @@ impl World {
             crew_tasks,
             turns,
             handed,
+            leftovers,
         }
     }
 }

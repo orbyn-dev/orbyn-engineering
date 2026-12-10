@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -78,7 +80,7 @@ it("uses the Mac user agent for editor labels when navigator.platform is empty",
   expect(screen.getByRole("button", { name: "Save" })).toHaveAttribute("title", "Save ⌘S");
 });
 
-it("opens a text file as an editor: crumb, text, cursor, language, and Saved (editor-default)", async () => {
+it("editor-default: opens a text file as an editor: crumb, text, cursor, language, and Saved", async () => {
   serve();
   open();
   expect(await editor()).toHaveValue(TEXT);
@@ -93,7 +95,7 @@ it("opens a text file as an editor: crumb, text, cursor, language, and Saved (ed
   expect(screen.queryByRole("button", { name: "Copy contents" })).toBeNull();
 });
 
-it("marks unsaved changes in the header and the status bar, and saves with the revision it started from (editor-unsaved)", async () => {
+it("x-files-edit, editor-unsaved: marks unsaved changes in the header and the status bar, and saves with the revision it started from", async () => {
   const served = serve();
   open();
   const box = await editor();
@@ -123,7 +125,7 @@ it("saves with Ctrl+S in this test window (⌘S on a Mac), and only when there i
   await waitFor(() => expect(served.puts).toHaveLength(1));
 });
 
-it("keeps the text and says why when a save fails, and Try again repeats it (editor-save-error)", async () => {
+it("editor-save-error: keeps the text and says why when a save fails, and Try again repeats it", async () => {
   const served = serve({ put: { status: 500, body: { code: "io", message: "Permission denied (os error 13)" } } });
   open();
   await userEvent.type(await editor(), "x");
@@ -146,7 +148,7 @@ it("says a deleted file was deleted when the service finds nothing to write over
   expect(await screen.findByRole("alert")).toHaveTextContent("The file was deleted.");
 });
 
-it("asks when the file changed on disk: Reload drops mine, Keep mine saves over it (editor-conflict)", async () => {
+it("editor-conflict: asks when the file changed on disk: Reload drops mine, Keep mine saves over it", async () => {
   const served = serve({ put: { status: 409, body: { code: "file_conflict", message: "changed", detail: { revision: "r9" } } } });
   open();
   await userEvent.type(await editor(), "x");
@@ -176,7 +178,7 @@ it("Reload brings back what is on disk and clears the unsaved mark", async () =>
   expect(screen.getByText("Saved")).toBeInTheDocument();
 });
 
-it("finds, counts and steps through matches, and says No matches (editor-find)", async () => {
+it("editor-find: finds, counts and steps through matches, and says No matches", async () => {
   vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
   serve();
   open();
@@ -212,7 +214,7 @@ it("opens Find with Ctrl+F in this test window (⌘F on a Mac) from the code", a
   expect(await screen.findByRole("textbox", { name: "Find in file" })).toBeInTheDocument();
 });
 
-it("goes to a line, says how many there are, and clamps a number outside them (editor-goto)", async () => {
+it("editor-goto: goes to a line, says how many there are, and clamps a number outside them", async () => {
   vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
   serve();
   open();
@@ -234,7 +236,7 @@ it("goes to a line, says how many there are, and clamps a number outside them (e
   expect(box).toBeInTheDocument();
 });
 
-it("shows the wait as grey lines only once it passes 400 ms (editor-loading)", async () => {
+it("editor-loading: shows the wait as grey lines only once it passes 400 ms", async () => {
   vi.useFakeTimers();
   vi.stubGlobal("fetch", vi.fn(() => new Promise(() => undefined)));
   const view = open();
@@ -263,7 +265,7 @@ it("keeps unsaved text when the tab is left and shown again, and drops a clean o
   expect(useEditorSessions.getState().sessions[KEY]).toBeUndefined();
 });
 
-it("asks Save, Don’t save or Cancel, with Save as the default (editor-close-confirm)", async () => {
+it("editor-close-confirm: asks Save, Don’t save or Cancel, with Save as the default", async () => {
   const onSave = vi.fn();
   const onDiscard = vi.fn();
   const onCancel = vi.fn();
@@ -282,7 +284,7 @@ it("asks Save, Don’t save or Cancel, with Save as the default (editor-close-co
 /** Moves the pointer over the gutter at a line (19 px rows under 4 px of padding). */
 const pointAt = (container: HTMLElement, line: number) => fireEvent.mouseMove(container.querySelector(".ed-gutw")!, { clientY: 4 + (line - 1) * 19 + 5 });
 
-it("comments on a line from the gutter's +, as a chip for the next message with the file and line (editor-comment, D19)", async () => {
+it("editor-comment: comments on a line from the gutter's +, as a chip for the next message with the file and line (D19)", async () => {
   serve();
   const view = open();
   await editor();
@@ -503,7 +505,7 @@ it("keeps a CRLF file's line ending: no false unsaved mark, and the save writes 
   expect(served.puts[0]?.content).toBe("one\r\ntwo\r\nx");
 });
 
-it("writes nothing for a locked worktree: the file reads, says Read-only and has no Save", async () => {
+it("x-files-readonly: writes nothing for a locked worktree: the file reads, says Read-only and has no Save", async () => {
   serve();
   render(
     <>
@@ -657,7 +659,7 @@ it("does not trap Tab in the peek card, and closes on an outside click", async (
   expect(dot).toHaveAttribute("aria-expanded", "false");
 });
 
-it("shows a stale comment on its original line with Out of date and Was, and only Remove as its act", async () => {
+it("editor-comment-out-of-date: shows a stale comment on its original line with Out of date and Was, and only Remove as its act", async () => {
   serve();
   const view = open();
   await editor();
@@ -679,4 +681,54 @@ it("shows a stale comment on its original line with Out of date and Was, and onl
   await userEvent.click(within(card).getByRole("button", { name: "Remove comment" }));
   expect(useComposerChips.getState().chips["t"]).toEqual([]);
   expect(screen.queryByRole("dialog", { name: "Comment on line 3" })).toBeNull();
+});
+
+it("editor-narrow: in a narrow panel Save becomes a check icon, crumb drops folders and truncates the name, and the status bar drops metadata to keep cursor and saved state", async () => {
+  serve();
+  const { container } = render(
+    <div style={{ width: "320px" }}>
+      <div className="ctx-title">
+        <b>redirect.ts</b>
+        <EditorTitleExtras threadId="t" tabId="tab" onSave={() => void saveSession(KEY)} />
+      </div>
+      <Viewer threadId="t" tabId="tab" path="auth/redirect.ts" line={null} />
+    </div>,
+  );
+  const box = await editor();
+  expect(container.querySelector(".files-viewer")).toHaveAttribute("data-editor", "true");
+
+  const save = screen.getByRole("button", { name: "Save" });
+  expect(save.querySelector(".ed-save-text")).toHaveTextContent("Save");
+  expect(save.querySelector(".ed-save-check")).not.toBeNull();
+
+  const crumb = container.querySelector<HTMLElement>(".ed-crumb")!;
+  expect(crumb.querySelector(".ed-part")).toHaveTextContent("auth");
+  expect(crumb.querySelector("b")).toHaveTextContent("redirect.ts");
+  expect(crumb.querySelector("b")).toHaveAttribute("title", "auth/redirect.ts");
+  expect(within(crumb).getByRole("button", { name: /^Find/ })).toBeInTheDocument();
+  expect(within(crumb).getByRole("button", { name: /^Go to line/ })).toBeInTheDocument();
+
+  const status = container.querySelector<HTMLElement>(".ed-status")!;
+  expect(within(status).getByText("Ln 1, Col 1")).toBeInTheDocument();
+  expect(status.querySelector(".ed-meta")).toHaveTextContent("TypeScript · UTF-8 · LF · 2 spaces");
+  expect(status.querySelector(".ed-end")).toHaveTextContent("Saved");
+  await userEvent.type(box, "!");
+  expect(status.querySelector(".ed-end")).toHaveTextContent("Unsaved");
+
+  // jsdom cannot evaluate @container queries or layout ellipsis; verify the shipped CSS rules directly.
+  // Note: code lines in .ed-hl / .ed-ta scroll horizontally rather than truncating with text-overflow: ellipsis;
+  // .ed-crumb b truncates the file name with ellipsis.
+  const css = readFileSync(join(process.cwd(), "src/styles/editor.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  expect(css).toMatch(/\.files-viewer\[data-editor\],\s*\.explorer-file \{\s*container:\s*ed \/ inline-size;\s*\}/);
+  expect(css).toMatch(/\.ctx-title \{\s*container:\s*ctx-title \/ inline-size;\s*\}/);
+  expect(css).toMatch(/\.ed-crumb b \{[^}]*overflow:\s*hidden;[^}]*text-overflow:\s*ellipsis;\s*white-space:\s*nowrap;/);
+
+  const edNarrow = /@container ed \(max-width: 380px\) \{([\s\S]*?)\n\}/.exec(css)?.[1] ?? "";
+  expect(edNarrow).toMatch(/\.ed-part \{\s*display:\s*none;\s*\}/);
+  expect(edNarrow).toMatch(/\.ed-crumb > svg:first-child \{\s*display:\s*none;\s*\}/);
+  expect(edNarrow).toMatch(/\.ed-meta \{\s*display:\s*none;\s*\}/);
+
+  const titleNarrow = /@container ctx-title \(max-width: 380px\) \{([\s\S]*?)\n\}/.exec(css)?.[1] ?? "";
+  expect(titleNarrow).toMatch(/\.ed-save-text \{\s*display:\s*none;\s*\}/);
+  expect(titleNarrow).toMatch(/\.ed-save-check \{\s*display:\s*block;\s*\}/);
 });

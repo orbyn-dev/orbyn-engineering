@@ -21,6 +21,8 @@ export interface RecordedRequest {
   query: Record<string, string>;
   /** GraphQL operation name (or first field) for Linear; absent for Azure's REST calls. */
   operation?: string;
+  /** Linear only: the GraphQL variables exactly as the service sent them (never the token, which is a header). */
+  variables?: Record<string, unknown>;
   authorized: boolean;
 }
 
@@ -106,6 +108,8 @@ export interface LinearIssueFixture {
 
 export interface LinearStandInState {
   teamKey: string;
+  /** Every team key `OrbynTeams` lists, in order. Absent: just `teamKey`. */
+  teamKeys?: string[];
   teamId: string;
   teamName: string;
   /** The account the key belongs to; Linear's `viewer.id` and `assignee=me`. */
@@ -648,7 +652,7 @@ export async function linearAnswer(
       return { issue: issue ? linearDetail(state, issue) : null };
     }
     case "OrbynTeams":
-      return { teams: { nodes: [{ key: state.teamKey }] } };
+      return { teams: { nodes: (state.teamKeys ?? [state.teamKey]).map((key) => ({ key })) } };
     case "OrbynTeamId": {
       const key = stringValue(variables.key) ?? "";
       const found = key.toUpperCase() === state.teamKey.toUpperCase();

@@ -33,6 +33,8 @@ export interface ThreadCheckout {
   repoName: string;
   /** The thread's own branch in it, the same name in every repository of the thread. */
   branch: string;
+  /** Whether the chosen repository is trusted; an untrusted repository cannot be mutated. */
+  trusted?: boolean;
 }
 
 /**
@@ -93,6 +95,11 @@ export interface ExplorerInput {
   shown: Record<string, number>;
   explorerOpen: Record<string, boolean>;
   needs: Record<string, number>;
+  /**
+   * The file filter's view: every folder already read is open and shown in full, whatever its fold or page, and a folder
+   * not yet read draws nothing (no loading or error row), since it has no files to match.
+   */
+  searchAll?: boolean;
 }
 
 export const projectKey = (projectId: string) => `p:${projectId}`;
@@ -145,7 +152,7 @@ type LevelOwner = { kind: "worktree"; projectId: string; worktree: ExplorerWorkt
  */
 export function buildRows(input: ExplorerInput): Row[] {
   const { explorerOpen, currentThreadId, currentProjectId } = input;
-  const isOpen = (key: string, fallback: boolean) => explorerOpen[key] ?? fallback;
+  const isOpen = (key: string, fallback: boolean) => input.searchAll === true || (explorerOpen[key] ?? fallback);
   const rows: Row[] = [];
 
   const levelRows = (owner: LevelOwner, path: string, depth: number) => {
@@ -155,6 +162,7 @@ export function buildRows(input: ExplorerInput): Row[] {
       ? { worktreeId: owner.worktree.id, path }
       : { threadId: owner.checkout.threadId, repoId: owner.checkout.readRepoId, path };
     const below = owner.kind === "worktree" ? { worktree: owner.worktree } : { checkout: owner.checkout };
+    if (input.searchAll && !level?.data) return;
     if (!level || (level.loading && !level.data)) {
       rows.push({ key: `loading:${key}`, kind: "loading", depth, projectId: owner.projectId, label: "Loading files", level: at });
       return;
@@ -168,7 +176,7 @@ export function buildRows(input: ExplorerInput): Row[] {
       rows.push({ key: `empty:${key}`, kind: "empty", depth, projectId: owner.projectId, label: "This folder is empty.", level: at });
       return;
     }
-    const limit = input.shown[key] ?? PAGE;
+    const limit = input.searchAll ? entries.length : (input.shown[key] ?? PAGE);
     for (const entry of entries.slice(0, limit)) {
       if (entry.kind === "directory") {
         const dirKey = owner.kind === "worktree" ? folderKey(owner.projectId, owner.worktree.id, entry.path) : checkoutFolderKey(owner.checkout, entry.path);
@@ -349,3 +357,24 @@ export function fileMention(row: Row, thread: Pick<Thread, "cwd"> | null | undef
 
 /** The last parts of a folder path, for a deep row's tooltip. */
 export const crumb = (path: string) => path.split("/").filter(Boolean).join(" › ");
+
+/**
+ * The rows left when the file filter holds a name: each file already read whose name holds it (any case), under the rows
+ * that lead to it. A folder not yet read has no files to match; status rows are not kept.
+ */
+export function filterRows(rows: readonly Row[], query: string): readonly Row[] {
+  const needle = query.trim().toLowerCase();
+  if (needle === "") return rows;
+  const keep = new Set<string>();
+  // One forward pass: `trail` holds the rows that lead to the current row, one per depth, so a match keeps them without a scan back.
+  const trail: Row[] = [];
+  for (const row of rows) {
+    trail.length = Math.min(trail.length, row.depth);
+    if (row.kind === "file" && row.label.toLowerCase().includes(needle)) {
+      keep.add(row.key);
+      for (const above of trail) if (above) keep.add(above.key);
+    }
+    trail[row.depth] = row;
+  }
+  return rows.filter((row) => keep.has(row.key));
+}

@@ -1165,3 +1165,40 @@ fn n1_reads_a_route_spelled_around_its_prefix_across_a_whole_command() {
         None
     );
 }
+
+#[test]
+fn n2_refuses_secret_and_data_paths_on_tool_actions() {
+    assert_eq!(
+        refused(ActionKind::Tool, "/work/tree/.env", &[]),
+        Some("N2")
+    );
+    assert_eq!(
+        refused(ActionKind::Tool, "Read", &["/work/tree/secrets.yml"]),
+        Some("N2")
+    );
+    assert_eq!(
+        refused(ActionKind::Tool, "Read /work/tree/.env", &[]),
+        Some("N2")
+    );
+    assert_eq!(refused(ActionKind::Tool, "Grep", &[".env*"]), Some("N2"));
+    assert_eq!(
+        refused(ActionKind::Tool, "Glob", &["../../.env"]),
+        Some("N2")
+    );
+    assert_eq!(
+        refused(ActionKind::Tool, "/data/orbyn/orbyn.sqlite3", &[]),
+        Some("N2")
+    );
+    assert_eq!(
+        refused(
+            ActionKind::Tool,
+            "/work/tree/.env.example",
+            &["/work/tree/.env.example"]
+        ),
+        None
+    );
+    assert_eq!(
+        refused(ActionKind::Tool, "/work/tree/web/src/README.md", &[]),
+        None
+    );
+}

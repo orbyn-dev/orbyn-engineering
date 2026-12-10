@@ -653,6 +653,7 @@ fn device_tool_summary(name: &str, args: &Value) -> Result<String> {
             format!("Set the hinge preset of device {id} to {preset}")
         }
         "orbyn_device_power_off" => format!("Power off device {}", text(args, "device_id")?),
+        "orbyn_device_open" => format!("Start device {}", text(args, "device_id")?),
         other => return Err(CoreError::NotFound(format!("tool {other}"))),
     })
 }

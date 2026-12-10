@@ -16,14 +16,22 @@ use super::provider_facts::ProviderFacts;
 /// OpenCode 2.2.5 ran real turns through `orbynd` (docs/architecture.md, engines).
 const SEEN_ON_REAL_INSTALL: &[&str] = &["opencode"];
 
-/// Only these families have provider detail pages in the beta.
-const BETA_DETAIL: &[&str] = &["claude", "codex", "opencode"];
+/// First-class families with dedicated provider detail pages.
+const BETA_DETAIL: &[&str] = &[
+    "claude",
+    "codex",
+    "opencode",
+    "cursor",
+    "pi",
+    "muse",
+    "kiro",
+    "fx",
+    "antigravity",
+    "grok",
+];
 
 /// Known engines with a frame of their own. The other unverified ones are listed together.
-const OWN_ROW: &[&str] = &["cursor", "fx", "muse"];
-
-/// What is not built of an engine that otherwise starts, by engine id.
-const PARTLY_NOT_BUILT: &[(&str, &str)] = &[("cline", "its effort flag is not built")];
+const OWN_ROW: &[&str] = &["antigravity", "cursor", "fx", "grok", "kiro", "muse", "pi"];
 
 /// An engine Orbyn has no driver for. Shown so the gap is visible.
 struct Planned {
@@ -32,18 +40,7 @@ struct Planned {
     note: &'static str,
 }
 
-const PLANNED: &[Planned] = &[
-    Planned {
-        id: "pi",
-        name: "Pi",
-        note: "Pi speaks its own protocol, not ACP. Orbyn has no driver for it yet.",
-    },
-    Planned {
-        id: "zcode",
-        name: "ZCode",
-        note: "Uses a private protocol. Not built.",
-    },
-];
+const PLANNED: &[Planned] = &[];
 
 /// An app that is installed but holds no program Orbyn can start as an agent.
 struct AppOnly {
@@ -53,11 +50,7 @@ struct AppOnly {
     paths: &'static [&'static str],
 }
 
-const APP_ONLY: &[AppOnly] = &[AppOnly {
-    id: "antigravity",
-    name: "Antigravity",
-    paths: &["Antigravity.app", "Antigravity/Antigravity.exe"],
-}];
+const APP_ONLY: &[AppOnly] = &[];
 
 /// The folders an app is looked for in, per platform.
 fn app_folders() -> Vec<PathBuf> {
@@ -140,20 +133,21 @@ fn note(status: &EngineStatus, facts: &ProviderFacts, labels: &[ProviderLabel]) 
     if OWN_ROW.contains(&family) {
         return Some(
             match family {
-                "fx" => "Starts over ACP. Its Auto mode is described as writing without asking.",
+                "fx" => "Starts over ACP. Supervised asks through its own ask mode; its Auto and Full access modes write without asking.",
                 "muse" => "Starts through the engine host. Only tried with a test agent.",
+                "pi" => {
+                    "Starts through the engine host. Never run against a real Pi, and it never asks before it acts."
+                }
                 _ => "Starts over ACP. Not verified on a real install.",
             }
             .to_owned(),
         );
     }
-    // The rest read as their program, and what is not built of it.
-    let program = known_engine(family).map_or(family, |known| known.programs[0]);
+    // The rest read as their program.
     Some(
-        match PARTLY_NOT_BUILT.iter().find(|(id, _)| *id == family) {
-            Some((_, part)) => format!("{program} · {part}"),
-            None => program.to_owned(),
-        },
+        known_engine(family)
+            .map_or(family, |known| known.programs[0])
+            .to_owned(),
     )
 }
 
@@ -167,9 +161,6 @@ fn entry_of(status: &EngineStatus) -> ProviderEntry {
         }
         if not_verified(status) {
             labels.push(ProviderLabel::NotVerified);
-        }
-        if PARTLY_NOT_BUILT.iter().any(|(id, _)| *id == family(status)) {
-            labels.push(ProviderLabel::Planned);
         }
     }
     let group = if labels.contains(&ProviderLabel::NotFound) {
@@ -193,7 +184,7 @@ fn entry_of(status: &EngineStatus) -> ProviderEntry {
         labels,
         note,
         registered: true,
-        openable: BETA_DETAIL.contains(&family(status)),
+        openable: BETA_DETAIL.contains(&family(status)) || status.tier != EngineTier::Native,
     }
 }
 
@@ -230,7 +221,7 @@ pub fn list(statuses: &[EngineStatus], apps: &[&str], refused: &[Refused]) -> Pr
                 group: ProviderGroup::NotFound,
                 labels: vec![ProviderLabel::NotFound],
                 note: Some(format!(
-                    "Found a program named {} at {}, but it is not xAI’s Grok CLI. Orbyn does not use it. Get xAI’s own Grok Build from xAI’s official page.",
+                    "Found a program named {} at {}, but it is not xAI’s Grok CLI. Orbyn does not use it. Get xAI’s own Grok CLI from xAI’s official page.",
                     known.programs[0], one.path
                 )),
                 registered: false,
@@ -259,6 +250,10 @@ pub fn list(statuses: &[EngineStatus], apps: &[&str], refused: &[Refused]) -> Pr
         }
     }
     for planned in PLANNED {
+        // A planned engine that is running through the host (its flag is on) is a found one, not a plan.
+        if statuses.iter().any(|status| status.id == planned.id) {
+            continue;
+        }
         providers.push(ProviderEntry {
             id: planned.id.to_owned(),
             name: planned.name.to_owned(),

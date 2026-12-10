@@ -5,10 +5,11 @@ import { IconButton } from "../../../ui/controls";
 import { Menu, type MenuItem } from "../../../ui/Menu";
 import { Presence } from "../../../ui/Presence";
 
-export type DiffSource = "worktree" | "turn" | "thread" | "branch" | "commit";
+export type DiffSource = "worktree" | "staged" | "turn" | "thread" | "branch" | "commit";
 
 export const DIFF_SOURCES: { id: DiffSource; label: string }[] = [
   { id: "worktree", label: "Working tree" },
+  { id: "staged", label: "Staged" },
   { id: "turn", label: "Turn" },
   { id: "thread", label: "Thread" },
   { id: "branch", label: "Branch" },

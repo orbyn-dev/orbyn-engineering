@@ -80,9 +80,9 @@ test.afterAll(() => service.stop());
 
 const prompt = (tool: string, args: Record<string, unknown>) => `[mcp-call:${tool}]${JSON.stringify(args)}[/mcp-call]`;
 
-async function newThread(title: string, permission?: "full_access") {
+async function newThread(title: string, permission: "supervised" | "full_access" = "supervised") {
   const thread = await service.api<{ id: string }>("POST", "/api/threads", { project_id: projectId, engine: "codex", title });
-  if (permission) await service.api("PATCH", `/api/threads/${thread.id}`, { permission_mode: permission });
+  await service.api("PATCH", `/api/threads/${thread.id}`, { permission_mode: permission });
   return thread.id;
 }
 
@@ -195,6 +195,58 @@ test("a supervised write waits for approval, then create, comment and both close
   }
 });
 
+/**
+ * One run of a supervised thread: the run waits for an approval, nothing reaches `gh` until it is decided, then the
+ * decision (`allow`, never remembered) is sent through POST /api/approvals/{id}/decide and the run's tool result is returned.
+ */
+async function runDecided(threadId: string, tool: string, args: Record<string, unknown>, allow: boolean): Promise<string> {
+  const before = (await service.api<{ role: string; text: string }[]>("GET", `/api/threads/${threadId}/messages`)).length;
+  const calls = service.ghCalls().length;
+  await service.api("POST", `/api/threads/${threadId}/runs`, { prompt: prompt(tool, args) });
+  let approvalId = "";
+  await expect.poll(async () => {
+    const pending = await service.api<{ id: string; thread_id: string }[]>("GET", "/api/approvals?state=pending");
+    approvalId = pending.find((approval) => approval.thread_id === threadId)?.id ?? "";
+    return approvalId;
+  }, { timeout: 30_000 }).not.toBe("");
+  expect(service.ghCalls().slice(calls)).toHaveLength(0);
+  await service.api("POST", `/api/approvals/${approvalId}/decide`, { allow, remember: false });
+  await settled(service, threadId);
+  const messages = await service.api<{ role: string; text: string }[]>("GET", `/api/threads/${threadId}/messages`);
+  return messages.slice(before).filter((message) => message.role === "assistant").map((message) => message.text).join("\n");
+}
+
+test("create, comment and set_state each wait for one approval decided through the approvals route", async () => {
+  const thread = await newThread("Issue approvals");
+  const writes = () => service.ghCalls().filter((call) => call.includes("POST") || call.includes("PATCH"));
+  const base = writes().length;
+
+  // A denial sends nothing to the tracker and the tool answers with an error, not an issue.
+  const denied = await runDecided(thread, "orbyn_issue_set_state", { key: "12", state: "Closed" }, false);
+  expect(denied).not.toContain("tool error=false");
+  expect(writes()).toHaveLength(base);
+  expect(forge().issues.find((issue) => issue.number === 12)).toMatchObject({ state: "OPEN" });
+
+  // Allowing once runs that one call; the next call in the same thread asks again.
+  const title = "Approved through the decide route";
+  const made = answered<ToolIssue>(await runDecided(thread, "orbyn_issue_create", { title, body: "approved once" }, true));
+  expect(made.title).toBe(title);
+  expect(writes()).toHaveLength(base + 1);
+  expect(forge().creates?.at(-1)).toMatchObject({ title, body: "approved once" });
+
+  const comment = "Approved comment.";
+  const commented = answered<StoredComment>(await runDecided(thread, "orbyn_issue_comment", { key: "12", body: comment }, true));
+  expect(commented.body).toBe(comment);
+  expect(writes()).toHaveLength(base + 2);
+
+  const closed = answered<ToolIssue>(await runDecided(thread, "orbyn_issue_set_state", { key: "12", state: "Closed" }, true));
+  expect(closed.state).toMatchObject({ category: "closed", close_reason: "completed" });
+  expect(writes()).toHaveLength(base + 3);
+  expect(forge().issues.find((issue) => issue.number === 12)).toMatchObject({ state: "CLOSED", stateReason: "COMPLETED" });
+  // The thread stayed supervised: the decision was per call.
+  expect((await service.api<{ permission_mode: string }>("GET", `/api/threads/${thread}`)).permission_mode).not.toBe("full_access");
+});
+
 test("link_issue links the issue to the thread and unlink_issue removes it", async () => {
   const thread = await newThread("Issue links", "full_access");
 
@@ -235,11 +287,18 @@ test("a blank comment and refused fields send no write to the tracker", async ()
   expect(unknownReason).toContain("close_reason must be completed or not_planned.");
   expect(service.ghCalls().slice(before)).toHaveLength(0);
 
-  // An unknown template id is the one refusal that must read the tracker first: the template list is the source of
-  // the ids. It reads that folder once and sends no create, so no issue is written.
-  const unknownTemplate = await run(thread, "orbyn_issue_create", { title: "Refused", template: "missing" });
+  // An unknown template id is refused by the tracker's template lookup, and no issue is written. A template is one
+  // `.md` file of `.github/ISSUE_TEMPLATE` (docs/issues.md, "As built (#1548, GitHub repository templates)"), so an id
+  // that is not a single `.md` name is no template before a request is sent: not one gh process is spawned.
+  const notAFile = await run(thread, "orbyn_issue_create", { title: "Refused", template: "missing" });
+  expect(notAFile).toContain("tool error=true");
+  expect(notAFile).toContain("Unknown issue template.");
+  expect(service.ghCalls().slice(before)).toHaveLength(0);
+
+  // A well-formed id the folder does not hold is asked of the tracker once: that one file, never the listing.
+  const unknownTemplate = await run(thread, "orbyn_issue_create", { title: "Refused", template: "missing.md" });
   expect(unknownTemplate).toContain("tool error=true");
   expect(unknownTemplate).toContain("Unknown issue template.");
-  expect(service.ghCalls().slice(before)).toEqual([["api", "repos/o/r/contents/.github/ISSUE_TEMPLATE"]]);
+  expect(service.ghCalls().slice(before)).toEqual([["api", "repos/o/r/contents/.github/ISSUE_TEMPLATE/missing.md"]]);
   expect(service.ghCalls().slice(before).filter((call) => call.includes("POST") || call.includes("PATCH"))).toHaveLength(0);
 });

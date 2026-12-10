@@ -7,6 +7,7 @@
 mod azure;
 #[cfg(test)]
 pub(crate) mod fake_http;
+mod find;
 mod forgejo;
 mod frame;
 mod github;
@@ -14,7 +15,8 @@ mod gitlab;
 mod host;
 mod linear;
 mod query;
-
+mod scopes_read;
+mod template;
 #[cfg(test)]
 pub(crate) use azure::Azure;
 #[cfg(test)]
@@ -138,8 +140,9 @@ pub(crate) fn possibly_created(tracker: &str, error: CoreError) -> CoreError {
 
 /// Whether a write's answer leaves one scope's cached listings unable to describe the tracker: the tracker accepted
 /// the write, or its answer does not prove the write failed, so it may have applied it. Only an answer decided from
-/// the request alone proves nothing was stored: every reader checks its fields before it sends anything, so `Invalid`
-/// came back without a request, and `Unsupported` is a reader with no write path at all. A rate limit, a forbidden
+/// the request alone, or the tracker's own answer that it did not accept the input, proves nothing was stored: every
+/// reader checks its fields before it sends anything, so `Invalid` came back without a request (or, for Linear, with
+/// its "invalid input" refusal, which stored nothing), and `Unsupported` is a reader with no write path at all. A rate limit, a forbidden
 /// answer, a `NotFound`, a broken connection, a timeout or an unreadable reply can each come back from the read that
 /// answers a write the tracker already stored (GitHub patches the issue and then reads it back), so none of them
 /// proves the edit was dropped, and each drops the scope's pages too.
@@ -1474,8 +1477,10 @@ impl Core {
         }))
     }
 
-    /// The source that may write for this tracker. A tracker whose own write is not built yet answers the API's
-    /// `422 unsupported` with one fixed sentence that names it (R15 PR1: GitHub only), and nothing is sent.
+    /// The source that may write for this tracker. All five trackers this build reads also write (create, comment and
+    /// react: GitHub in R15 PR1, the rest in R15 PR1b), each tested against its own fake server and none against a real
+    /// tracker. A source that reports it cannot write answers the API's `422 unsupported` with one fixed sentence that
+    /// names it, and nothing is sent.
     fn writing_source(&self, kind: TrackerKind) -> Result<Arc<dyn IssueSource>> {
         let source = self.issue_source(kind)?;
         if source.can_write() {
@@ -1487,8 +1492,10 @@ impl Core {
         )))
     }
 
-    /// The source that may edit an issue and offer candidates for this tracker. A tracker whose edit is not built
-    /// answers the API's `422 unsupported` with one fixed sentence that names it, and nothing is sent.
+    /// The source that may edit an issue and offer candidates for this tracker. All five trackers edit (update, state
+    /// and candidates: GitHub in R15 PR3, GitLab PR4, Forgejo PR5, Azure DevOps PR6, Linear PR7), each with its own
+    /// limits: only GitHub stores a close reason, and Azure DevOps and Linear take one assignee. A source that reports
+    /// it cannot edit answers the API's `422 unsupported` with one fixed sentence that names it, and nothing is sent.
     fn editing_source(&self, kind: TrackerKind) -> Result<Arc<dyn IssueSource>> {
         let source = self.issue_source(kind)?;
         if source.can_edit() {
@@ -1568,77 +1575,6 @@ impl Core {
     /// Every thread's linked issues, oldest link first.
     pub fn issue_links(&self) -> Result<BTreeMap<String, Vec<IssueRef>>> {
         self.store.issue_links()
-    }
-
-    /// A number, words or a pasted issue link, searched over the connected trackers.
-    pub async fn find_issues(&self, input: &str) -> Result<Vec<IssueRef>> {
-        let input = input.trim();
-        if input.is_empty() || input.len() > 300 || input.chars().any(char::is_control) {
-            return Ok(Vec::new());
-        }
-        let number = input.trim_start_matches('#');
-        if let Some(repo_and_key) = input.strip_prefix("https://github.com/").and_then(|rest| {
-            let mut parts = rest.split('/');
-            let (owner, repo, kind, key) =
-                (parts.next()?, parts.next()?, parts.next()?, parts.next()?);
-            let key = key.split(['?', '#']).next()?.to_owned();
-            (kind == "issues").then(|| (format!("{owner}/{repo}"), key))
-        }) {
-            let key = IssueKey {
-                tracker: TrackerKind::Github,
-                scope: repo_and_key.0,
-                key: repo_and_key.1,
-            };
-            return Ok(self
-                .issue(&key)
-                .await
-                .map(|d| vec![Self::issue_ref(&d.summary)])
-                .unwrap_or_default());
-        }
-        if !number.is_empty() && number.chars().all(|c| c.is_ascii_digit()) {
-            let mut found = Vec::new();
-            let stored = self.store.tracker_connections()?;
-            for row in self
-                .issue_trackers()
-                .await?
-                .into_iter()
-                .filter(|r| r.connected)
-            {
-                let connection = stored
-                    .iter()
-                    .find(|c| c.tracker == row.tracker)
-                    .cloned()
-                    .unwrap_or(TrackerConnection {
-                        tracker: row.tracker,
-                        host: None,
-                        scopes: Vec::new(),
-                    });
-                for scope in self.issue_scopes(&connection).await.unwrap_or_default() {
-                    let key = IssueKey {
-                        tracker: row.tracker,
-                        scope,
-                        key: number.to_owned(),
-                    };
-                    if let Ok(detail) = self.issue(&key).await {
-                        found.push(Self::issue_ref(&detail.summary));
-                    }
-                }
-            }
-            return Ok(found);
-        }
-        let query = IssueQuery {
-            state: StateFilter::All,
-            text: input.to_owned(),
-            limit: 10,
-            ..IssueQuery::default()
-        };
-        Ok(self
-            .list_issues(&query)
-            .await?
-            .issues
-            .iter()
-            .map(Self::issue_ref)
-            .collect())
     }
 
     /// Adds a link between a thread and an issue the tracker has.

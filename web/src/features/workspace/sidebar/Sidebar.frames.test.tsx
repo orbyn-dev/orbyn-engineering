@@ -1,0 +1,153 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import type { CSSProperties } from "react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { Project, Thread } from "../../../api/types";
+import { DEFAULT_SIDEBAR_WIDTH, useUi } from "../../../product/state/ui";
+import { useWorkspace } from "../../../product/state/workspace";
+import { installMockFetch } from "../../../test-support";
+import { Sidebar } from "./Sidebar";
+import { SidebarRail } from "./SidebarChrome";
+
+const project = (id: string, name: string): Project => ({
+  id, name, path: `/code/${name}`, trusted: true, is_git: true, created_at: "2026-01-01T00:00:00Z", managed: false, scratch: false,
+});
+const thread = (id: string, title: string, project_id: string): Thread => ({
+  id, project_id, title, engine: "claude", model: null, cwd: `/code/${id}`, worktree: null, skill_profile: null, active_run: null,
+  last_run_state: "completed", created_at: "2026-01-01T00:00:00Z", updated_at: new Date().toISOString(), scratch: false,
+  lifecycle: { pinned_at: null, archived_at: null, settled_at: null, snoozed_until: null, unread: false, auto_settle: null, position: 0,
+    parent_thread_id: null, relation: null, permission_mode: "supervised" },
+});
+
+beforeEach(() => {
+  installMockFetch();
+  document.elementFromPoint = () => null;
+  const threads = [thread("frame-sb-a", "Fix login redirect", "frame-sb-p1"), thread("frame-sb-b", "Usage cost filters", "frame-sb-p1")];
+  useWorkspace.setState({
+    projects: { data: [project("frame-sb-p1", "orbyn-engineering"), project("frame-sb-p2", "orbyn-planner")], error: null, loading: false },
+    threadIds: {
+      "frame-sb-p1": { data: threads.map((entry) => entry.id), error: null, loading: false },
+      "frame-sb-p2": { data: [], error: null, loading: false },
+    },
+    threads: Object.fromEntries(threads.map((entry) => [entry.id, entry])),
+    approvals: { data: [], error: null, loading: false },
+  });
+  useUi.setState({ workspaceLayout: "console", leftBarView: "threads", groups: {}, projectFilter: [], projectFolders: true, sidebarWidth: DEFAULT_SIDEBAR_WIDTH });
+});
+afterEach(cleanup);
+
+it("shell-thread-row-actions: every thread row carries Snooze and Settle after its age, the open row too, and the title keeps its own span", async () => {
+  render(<Sidebar route={{ name: "thread", id: "frame-sb-a" }} />);
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+  const open = screen.getByRole("link", { name: /Fix login redirect/ });
+  expect(open).toHaveAttribute("aria-current", "page");
+  for (const row of [open, screen.getByRole("link", { name: /Usage cost filters/ })]) {
+    expect(within(row).getByText(/Fix login redirect|Usage cost filters/)).toHaveClass("thread-row-title");
+    const rest = row.querySelector(".row-rest")!;
+    const actions = row.querySelector(".row-actions")!;
+    expect(rest.querySelector("time")).not.toBeNull();
+    expect(rest.compareDocumentPosition(actions) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(row).getByRole("button", { name: "Snooze thread" })).toHaveAttribute("title", "Snooze");
+    expect(within(row).getByRole("button", { name: "Settle thread" })).toHaveAttribute("title", "Settle");
+  }
+});
+
+it("shell-project-controls: Projects get filter and add buttons, a chosen-icon or swatch per project, a New thread in project plus, and Quick jump", async () => {
+  render(<Sidebar route={{ name: "thread", id: "frame-sb-a" }} />);
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+  expect(screen.getByRole("button", { name: /Quick jump/ })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Search threads" })).toBeNull();
+  const tools = screen.getByRole("button", { name: "Filter threads by project" }).closest(".side-label-tools")!;
+  expect([...tools.querySelectorAll("button")].map((button) => button.getAttribute("aria-label"))).toEqual([
+    "Filter threads by project", "Add project",
+  ]);
+  const first = screen.getByRole("button", { name: /orbyn-engineering/ }).closest("li")!;
+  expect(first.querySelector(".project-swatch")).not.toBeNull();
+  expect(within(first).getByRole("link", { name: "New thread in orbyn-engineering" })).toHaveAttribute("title", "New thread in orbyn-engineering");
+  const plannerToggle = screen.getByRole("button", { name: /orbyn-planner/ });
+  expect(plannerToggle).toHaveAttribute("aria-expanded", "false");
+  expect(plannerToggle.querySelector(".group-count")).toHaveTextContent("0");
+  expect(screen.queryByText("No threads yet")).toBeNull();
+  const plannerHead = plannerToggle.closest("li")!;
+  expect(within(plannerHead).getByRole("link", { name: "New thread in orbyn-planner" })).toHaveAttribute("title", "New thread in orbyn-planner");
+  fireEvent.click(plannerToggle);
+  expect(plannerToggle).toHaveAttribute("aria-expanded", "true");
+  const emptyItem = plannerHead.nextElementSibling as HTMLElement;
+  expect(emptyItem).toHaveClass("folder-empty");
+  expect(emptyItem).toHaveTextContent("No threads");
+  expect(screen.getByRole("separator", { name: "Resize sidebar" })).toHaveAttribute("aria-valuenow", "224");
+  expect(screen.getByRole("separator", { name: "Resize sidebar" })).toHaveAttribute("aria-valuemin", "180");
+  expect(screen.getByRole("separator", { name: "Resize sidebar" })).toHaveAttribute("aria-valuemax", "420");
+});
+
+it("shell-sidebar-dragging: drags the rail with live preview clamped to 180–420 px, commits on pointer release, double-clicks back to 224 px, and checks shell.css rail rules", () => {
+  const { container } = render(
+    <div className="shell" style={{ "--sidebar-w": `${DEFAULT_SIDEBAR_WIDTH}px` } as CSSProperties}>
+      <SidebarRail />
+    </div>,
+  );
+  const shell = container.querySelector<HTMLElement>(".shell")!;
+  const rail = screen.getByRole("separator", { name: "Resize sidebar" });
+  rail.setPointerCapture = vi.fn();
+
+  expect(rail).not.toHaveAttribute("data-dragging");
+  fireEvent.pointerDown(rail, { pointerId: 1, clientX: 224 });
+  expect(rail.setPointerCapture).toHaveBeenCalledExactlyOnceWith(1);
+  expect(rail).toHaveAttribute("data-dragging", "true");
+
+  fireEvent.pointerMove(rail, { pointerId: 1, clientX: 90 });
+  expect(shell.style.getPropertyValue("--sidebar-w")).toBe("180px");
+  fireEvent.pointerMove(rail, { pointerId: 1, clientX: 600 });
+  expect(shell.style.getPropertyValue("--sidebar-w")).toBe("420px");
+  fireEvent.pointerMove(rail, { pointerId: 1, clientX: 272 });
+  expect(shell.style.getPropertyValue("--sidebar-w")).toBe("272px");
+  // Note: the live width pill (.sbpill) drawn in the shell-sidebar-dragging frame is not built yet.
+  expect(container.querySelector(".sbpill")).toBeNull();
+
+  fireEvent.lostPointerCapture(rail, { pointerId: 1 });
+  expect(rail).not.toHaveAttribute("data-dragging");
+  expect(useUi.getState().sidebarWidth).toBe(272);
+  expect(rail).toHaveAttribute("aria-valuenow", "272");
+
+  fireEvent.dblClick(rail);
+  expect(useUi.getState().sidebarWidth).toBe(224);
+  expect(rail).toHaveAttribute("aria-valuenow", "224");
+
+  const shellCss = readFileSync(join(process.cwd(), "src/styles/shell.css"), "utf8");
+  expect(shellCss).toMatch(/\.shell\s*\{[^}]*grid-template-columns:\s*var\(--sidebar-w\)\s+minmax\(0,\s*1fr\);/s);
+  expect(shellCss).toMatch(/\.sidebar-rail::after\s*\{[^}]*opacity:\s*0;/s);
+  expect(shellCss).toMatch(/\.sidebar-rail\[data-dragging\]::after\s*\{[^}]*opacity:\s*0\.6;/s);
+});
+
+it("keeps sidebar rows contained at narrow widths and prevents hidden folder-new buttons from capturing taps", () => {
+  const shellCss = readFileSync(join(process.cwd(), "src/styles/shell.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  expect(shellCss).toMatch(/\.sidebar-scroll\s*\{[^}]*overflow-x:\s*hidden;/s);
+  expect(shellCss).toMatch(/\.thread-row\s*\{[^}]*min-width:\s*0;[^}]*overflow:\s*hidden;/s);
+  expect(shellCss).toMatch(/@container thread-row \(max-width: 240px\)\s*\{\s*\.thread-row:has\(\.row-woke,\s*\.row-pin\) \.row-trailing\s*\{\s*margin-right:\s*0;/);
+  expect(shellCss).toMatch(/\.folder-toggle\s*\{[^}]*padding:\s*0 28px 0 18px;/s);
+  expect(shellCss).toMatch(/\.folder-head > \.folder-new\s*\{[^}]*opacity:\s*0;[^}]*pointer-events:\s*none;/s);
+  expect(shellCss).toMatch(/@media \(hover: none\)\s*\{\s*\.folder-head > \.folder-new\s*\{\s*opacity:\s*1;\s*pointer-events:\s*auto;/);
+  expect(shellCss).toMatch(/\.update-pill\s*\{[^}]*height:\s*28px;[^}]*white-space:\s*nowrap;/s);
+  expect(shellCss).toMatch(/\.update-pill > span\s*\{[^}]*overflow:\s*hidden;[^}]*text-overflow:\s*ellipsis;[^}]*white-space:\s*nowrap;/s);
+  expect(shellCss).toMatch(/\.thread-row\[data-untrusted\]\s*\{[^}]*height:\s*auto;[^}]*min-height:\s*40px;/s);
+  expect(shellCss).toMatch(/\.empty-project-text\s*\{[^}]*flex-direction:\s*column;/s);
+  expect(shellCss).toMatch(/\.empty-project-text \.row-status\s*\{[^}]*font-size:\s*var\(--text-label\);/s);
+});
+
+it("stacks untrusted empty project status cleanly below the project name in the sidebar", async () => {
+  useWorkspace.setState({
+    projects: { data: [{ ...project("frame-sb-u1", "orbyn-core"), trusted: false }], error: null, loading: false },
+    threadIds: { "frame-sb-u1": { data: [], error: null, loading: false } },
+    threads: {},
+  });
+  render(<Sidebar route={{ name: "home" }} />);
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+  const link = screen.getByRole("link", { name: "Review trust for orbyn-core" });
+  expect(link).toHaveAttribute("data-untrusted", "true");
+  const stack = link.querySelector<HTMLElement>(".empty-project-text");
+  expect(stack).not.toBeNull();
+  expect(within(stack!).getByText("orbyn-core")).toHaveClass("thread-row-title");
+  expect(within(stack!).getByText("Not trusted")).toBeVisible();
+  expect(link.querySelector(".row-status.tone-warn")).not.toBeNull();
+});

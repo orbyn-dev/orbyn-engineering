@@ -318,9 +318,9 @@ what a front door may export (that needs a curated list of API names; this table
 
 ## Closeout
 
-The folder-architecture refactor is complete. Both architecture baselines are empty: web
+The folder-architecture refactor is complete. At closeout, both architecture baselines were empty: web
 `direction`, `tier`, TypeScript and CSS lines; Rust `long_files`, `orbynd_git_spawns` and
-`orbynd_store_refs`. The Rust test double is a folder,
+`orbynd_store_refs`. (Subsequent feature work added entries to `scripts/rust-arch-baseline.json` — currently 8 `long_files`, 12 `orbynd_store_refs`, 4 `unrouted_spawns`, and 0 `orbynd_git_spawns` — while `web/scripts/arch-baseline.json` remains empty.) The Rust test double is a folder,
 `crates/orbynd/src/bin/orbyn_fake_engine/`, split by protocol (main, shared, one_shot,
 claude, codex, acp, agui, pty; `codex/` is a folder, largest `codex/turn.rs`, 493 lines). `orbynd` no longer names an
 `orbyn_core::store` type: `Core::record_user_audit` owns the terminal audit row and the stream
@@ -390,7 +390,7 @@ under W7a.
 ## Done when
 
 - No hand-written source file over the enforced limits: 600 lines for web TypeScript, 1,500 for
-  CSS and 1,500 for Rust; all three baselines are empty.
+  CSS and 1,500 for Rust; all three baselines were empty at closeout (`web/scripts/arch-baseline.json` remains empty; `scripts/rust-arch-baseline.json` tracks current Rust exceptions).
 - No web feature import cycles; the check fails if one returns.
 - Global stylesheets hold only tokens, base and layout, with no class defined twice.
 - `orbynd` holds routing and transport only, with one process-spawn path.

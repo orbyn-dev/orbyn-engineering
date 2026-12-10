@@ -35,11 +35,18 @@ group; a new group adds its own `README.md` and a row here.
 | [redaction](src/redaction/README.md) | Secret redaction: the recognised formats, the person's patterns, per-surface and per-project settings; Crew's fixed rule |
 | [operations](src/operations/README.md) | Diagnostics, local traces, telemetry export, maintenance and updates |
 | [host](src/host/README.md) | Child processes, inherited environment, terminals and the desktop shell bridge |
+| `credentials` | macOS keychain storage for engine API keys (`engine-credentials` feature) |
+| `issues` | Project issue tracker bindings and reads (behind `CoreConfig::issues`) |
+| `library` | Library workflow runs and bindings |
+| `profiles` | Workspace and thread profiles |
+| `repos` | Multi-repository membership and views (behind `CoreConfig::multi_repo`) |
 
-Shared by every group, at the crate root: `app` (assembly), `error`, `store`
-(durable state), `util` (including `util::swr`, the stale-while-revalidate cache that
-slow reads answer from; see [Instant reads](../../docs/architecture.md#instant-reads))
-and `testing` (unit-test helpers).
+Shared by every group, at the crate root: `app` (assembly), `error`, `memory`
+(persistent cross-session memory entries), `store` (durable state), `util` (including
+`util::swr`, the stale-while-revalidate cache that slow reads answer from; see
+[Instant reads](../../docs/architecture.md#instant-reads)) and `testing` (unit-test
+helpers). The crate also builds the `orbyn-confine` binary (`src/bin/orbyn_confine.rs`)
+for Linux Landlock/`bwrap` worker confinement.
 
 Before a group calls into another, check that the decision belongs to the group
 being called, not the caller.

@@ -12,7 +12,8 @@ use crate::agents::driver::SteerMessage;
 
 use super::bus_support::{Duo, duo};
 use super::harness::{
-    Turn, World, brief, key, report, world_refusing_steers, world_refusing_steers_after, world_with,
+    Turn, World, brief, key, report, world, world_refusing_steers, world_refusing_steers_after,
+    world_with,
 };
 
 /// Every kind a lead can send a worker, in the same order as `MessageKind`.
@@ -575,4 +576,293 @@ async fn a_refused_steer_the_bus_did_not_hand_over_writes_no_row() {
             .is_empty(),
         "a refusal of a steer the bus never handed over wrote a delivery row"
     );
+}
+
+#[tokio::test]
+async fn lane_message_from_person_steers_codex_live_and_holds_for_acp_until_next_turn() {
+    use orbyn_contracts::{FlowDeliveryMode, FlowSendMessageBody, MessageKind};
+
+    let d = duo().await;
+    let wa = d.w.worker(&d.a);
+    let wb = d.w.worker(&d.b);
+    let crew = d.w.task(&d.a).crew_id;
+
+    let map = d.w.core.crew_flow_map(&crew).await.unwrap();
+    let alpha_node = map.nodes.iter().find(|n| n.member == d.ma).unwrap();
+    let beta_node = map.nodes.iter().find(|n| n.member == d.mb).unwrap();
+    assert_eq!(
+        alpha_node.message_delivery,
+        Some(FlowDeliveryMode::NextTurn)
+    );
+    assert_eq!(beta_node.message_delivery, Some(FlowDeliveryMode::NextTurn));
+
+    // Built-in Native engines expect Live while ACP engines expect NextTurn.
+    assert_eq!(
+        d.w.core.engine_message_delivery("claude").await.unwrap(),
+        FlowDeliveryMode::Live
+    );
+    assert_eq!(
+        d.w.core.engine_message_delivery("codex").await.unwrap(),
+        FlowDeliveryMode::Live
+    );
+    assert_eq!(
+        d.w.core.engine_message_delivery("beta").await.unwrap(),
+        FlowDeliveryMode::NextTurn
+    );
+
+    // Sending from person delivers live to running steerable worker, records sender = "person",
+    // emits an audit event, and does not hit worker-to-worker HopLimitExceeded.
+    for n in 0..5 {
+        let sent =
+            d.w.core
+                .crew_send_lane_message(
+                    &FlowSendMessageBody {
+                        crew: crew.clone(),
+                        to: d.ma.clone(),
+                        body: format!("  Person note {n}  "),
+                        kind: Some(MessageKind::Handoff),
+                    },
+                    "user",
+                )
+                .await
+                .unwrap();
+        assert_eq!(sent.to, d.ma);
+        assert_eq!(sent.delivery, FlowDeliveryMode::Live);
+        assert_eq!(sent.expected_delivery, FlowDeliveryMode::NextTurn);
+        assert_eq!(sent.label, format!("Person note {n}"));
+    }
+    d.w.until("steers reached alpha turn", |_| {
+        d.steered_to(&wa).len() >= 5
+    })
+    .await;
+    assert!(
+        d.steered_to(&wa)
+            .iter()
+            .any(|s| s.contains("from=\"person\"") && s.contains("Person note 0"))
+    );
+    assert!(queue(&d.w, &wa).is_empty());
+
+    // Sending to non-steerable ACP worker holds for next turn and drains cleanly on next turn.
+    let acp_sent =
+        d.w.core
+            .crew_send_lane_message(
+                &FlowSendMessageBody {
+                    crew: crew.clone(),
+                    to: d.mb.clone(),
+                    body: "Check ACP next turn.".into(),
+                    kind: None,
+                },
+                "user",
+            )
+            .await
+            .unwrap();
+    assert_eq!(acp_sent.to, d.mb);
+    assert_eq!(acp_sent.delivery, FlowDeliveryMode::Held);
+    assert_eq!(acp_sent.expected_delivery, FlowDeliveryMode::NextTurn);
+    assert_eq!(acp_sent.label, "Check ACP next turn.");
+    let acp_deliveries = d.w.core.store.crew_deliveries(&d.b).unwrap();
+    assert_eq!(acp_deliveries.last().unwrap().mode, "held");
+
+    // Verify sender = "person" in crew_flow_messages.
+    let list =
+        d.w.core
+            .crew_flow_messages(&crew, None, crate::crew::Page::new(None, None).unwrap())
+            .unwrap();
+    assert!(
+        list.messages.iter().any(|m| m.from == "person"
+            && m.to == d.ma
+            && m.delivery == Some(FlowDeliveryMode::Live))
+    );
+    assert!(
+        list.messages.iter().any(|m| m.from == "person"
+            && m.to == d.mb
+            && m.delivery == Some(FlowDeliveryMode::Held))
+    );
+
+    // Audit row emitted.
+    let audit_count: i64 =
+        d.w.core
+            .store
+            .reader()
+            .query_row(
+                "SELECT COUNT(*) FROM audit_events WHERE action = 'crew.flow.message.send'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+    assert_eq!(audit_count, 6);
+
+    // ACP worker drains held message via held_for_worker_turn when starting its next turn.
+    let held =
+        d.w.core
+            .held_for_worker_turn(&wb)
+            .unwrap()
+            .expect("held for acp worker");
+    assert_eq!(held.texts.len(), 1);
+    assert!(held.texts[0].contains("from=\"person\""));
+    assert!(held.texts[0].contains("Check ACP next turn."));
+    d.w.core.accept_worker_held(&wb, &held);
+    let acp_deliveries_after = d.w.core.store.crew_deliveries(&d.b).unwrap();
+    assert_eq!(acp_deliveries_after.last().unwrap().mode, "next_turn");
+}
+
+#[tokio::test]
+async fn lane_message_enforces_target_guards_h1_h2_and_h7_final_state() {
+    use orbyn_contracts::{FlowSendMessageBody, MessageKind};
+
+    let off = world(false, Arc::new(|_, _| Turn::Silent)).await;
+    assert!(matches!(
+        off.core
+            .crew_send_lane_message(
+                &FlowSendMessageBody {
+                    crew: "crew-1".into(),
+                    to: "worker-01".into(),
+                    body: "hello".into(),
+                    kind: None,
+                },
+                "user",
+            )
+            .await,
+        Err(crate::error::CoreError::NotFound(_))
+    ));
+
+    let d = duo().await;
+    let crew = d.w.task(&d.a).crew_id;
+
+    // Reserved or invalid targets -> 400 Invalid.
+    for bad_to in ["all", "core", "person", "lead", "", "../x"] {
+        let err =
+            d.w.core
+                .crew_send_lane_message(
+                    &FlowSendMessageBody {
+                        crew: crew.clone(),
+                        to: bad_to.into(),
+                        body: "hello".into(),
+                        kind: None,
+                    },
+                    "user",
+                )
+                .await
+                .unwrap_err();
+        assert!(
+            matches!(err, crate::error::CoreError::Invalid(_)),
+            "{bad_to}: {err:?}"
+        );
+    }
+
+    // Empty / whitespace / oversized body -> 400 Invalid.
+    for bad_body in ["", "   \n  ", &"x".repeat(4001)] {
+        let err =
+            d.w.core
+                .crew_send_lane_message(
+                    &FlowSendMessageBody {
+                        crew: crew.clone(),
+                        to: d.ma.clone(),
+                        body: bad_body.into(),
+                        kind: None,
+                    },
+                    "user",
+                )
+                .await
+                .unwrap_err();
+        assert!(matches!(err, crate::error::CoreError::Invalid(_)));
+    }
+
+    // Answer without in_reply_to -> 400 Invalid.
+    let err =
+        d.w.core
+            .crew_send_lane_message(
+                &FlowSendMessageBody {
+                    crew: crew.clone(),
+                    to: d.ma.clone(),
+                    body: "answer without question".into(),
+                    kind: Some(MessageKind::Answer),
+                },
+                "user",
+            )
+            .await
+            .unwrap_err();
+    assert!(matches!(err, crate::error::CoreError::Invalid(_)));
+
+    // Unknown crew or unknown member -> 404 NotFound.
+    assert!(matches!(
+        d.w.core
+            .crew_send_lane_message(
+                &FlowSendMessageBody {
+                    crew: "no-such-crew".into(),
+                    to: d.ma.clone(),
+                    body: "hello".into(),
+                    kind: None,
+                },
+                "user",
+            )
+            .await,
+        Err(crate::error::CoreError::NotFound(_))
+    ));
+    assert!(matches!(
+        d.w.core
+            .crew_send_lane_message(
+                &FlowSendMessageBody {
+                    crew: crew.clone(),
+                    to: "worker-missing".into(),
+                    body: "hello".into(),
+                    kind: None,
+                },
+                "user",
+            )
+            .await,
+        Err(crate::error::CoreError::NotFound(_))
+    ));
+
+    // H2 secret refusal -> 400 Invalid.
+    let secret_err =
+        d.w.core
+            .crew_send_lane_message(
+                &FlowSendMessageBody {
+                    crew: crew.clone(),
+                    to: d.ma.clone(),
+                    body: "use sk-abcdefghijklmnopqrstuvwxyz0123 here".into(),
+                    kind: None,
+                },
+                "user",
+            )
+            .await
+            .unwrap_err();
+    assert!(matches!(secret_err, crate::error::CoreError::Invalid(_)));
+
+    // H1 answer-key leak refusal -> 400 Invalid.
+    let leak_err =
+        d.w.core
+            .crew_send_lane_message(
+                &FlowSendMessageBody {
+                    crew: crew.clone(),
+                    to: d.ma.clone(),
+                    body: format!("run echo {}", super::harness::KEY_MARKER),
+                    kind: None,
+                },
+                "user",
+            )
+            .await
+            .unwrap_err();
+    assert!(matches!(leak_err, crate::error::CoreError::Invalid(_)));
+
+    // H7 final/ended task -> 409 RunClosed.
+    d.w.core
+        .crew_cancel_task(&d.a, Some("done"), "user")
+        .await
+        .unwrap();
+    let ended_err =
+        d.w.core
+            .crew_send_lane_message(
+                &FlowSendMessageBody {
+                    crew,
+                    to: d.ma.clone(),
+                    body: "too late".into(),
+                    kind: None,
+                },
+                "user",
+            )
+            .await
+            .unwrap_err();
+    assert_eq!(ended_err.status(), 409);
 }

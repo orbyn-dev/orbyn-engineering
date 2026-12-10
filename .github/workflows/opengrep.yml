@@ -34,8 +34,8 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  # Release v2.0.0. Change it only through a reviewed upstream comparison, together with the library's pin file.
-  OPENGREP_COMMIT: 526deafe6f0519c272bbee316fea8df26dd85dfa
+  # Release v2.1.0. Change it only through a reviewed upstream comparison, together with the library's pin file.
+  OPENGREP_COMMIT: 68a00d2db5c33efc871c59524053887280f2cd7c
   OPENGREP_OCAML: 5.5.1
   # alpine:3.22, pinned by digest (a tag can move)
 
@@ -83,7 +83,7 @@ jobs:
         run: |
           set +e
           ~/opengrep-bin/opengrep scan --config .opengrep/rules --exclude .opengrep --exclude node_modules --exclude generated \
-            --timeout 20 --json -o opengrep.json . > opengrep.log 2>&1
+            --enable-interfile --timeout 20 --json -o opengrep.json . > opengrep.log 2>&1
           code=$?
           set -e
           echo "scan exit code: $code"

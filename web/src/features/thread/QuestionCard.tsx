@@ -1,7 +1,9 @@
-import { Paperclip, X } from "lucide-react";
-import { Fragment, useEffect, useState } from "react";
+import { Lock, Paperclip, X } from "lucide-react";
+import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { answerQuestion, api, pendingQuestions } from "./api";
+import { ApiFailure, request } from "../../api/client";
 import type { Question } from "../../api/types";
+import type { NeedsYouList } from "../../generated/NeedsYouList";
 import { toFailure, useAsync } from "../../lib/useAsync";
 import { Button } from "../../ui/controls";
 import { Markdown } from "../content";
@@ -10,23 +12,108 @@ const POLL_MS = 1500;
 
 const pending = (threadId: string, signal?: AbortSignal) => pendingQuestions(threadId, signal);
 
+const normalizeLabel = (text: string) => text.trim().toLowerCase().replace(/\s+/g, " ");
+
+function isOtherHeaderOf(prevHeader: string, candHeader: string): boolean {
+  const base = normalizeLabel(prevHeader);
+  const cand = normalizeLabel(candHeader);
+  if (!base || !cand.startsWith(base)) return false;
+  const suffix = cand.slice(base.length).trim();
+  return /^(?:\(\s*other\s*\)|\[\s*other\s*\]|[-–—:]\s*other)$/.test(suffix);
+}
+
+function isOtherIdOf(prevId: string, candId: string): boolean {
+  const base = prevId.trim().toLowerCase();
+  const cand = candId.trim().toLowerCase();
+  return Boolean(base) && (cand === `${base}_other` || cand === `${base}__other` || cand === `${base}-other`);
+}
+
+const OTHER_PROMPT_RE = /^(?:type|enter|write|specify)\s+your\s+own\s+answer\.?$/;
+
+function isCompanionOtherQuestion(prev: Question, candidate: Question): boolean {
+  if (prev.options.length === 0 || prev.secret) return false;
+  if (candidate.options.length > 0 || candidate.secret) return false;
+  if (isOtherHeaderOf(prev.header, candidate.header)) return true;
+  const candHeader = normalizeLabel(candidate.header);
+  if (isOtherIdOf(prev.id, candidate.id) && (candHeader === "" || candHeader === "other")) return true;
+  return (candHeader === "" || candHeader === "other") && OTHER_PROMPT_RE.test(normalizeLabel(candidate.question));
+}
+
+type CollapsedQuestions = {
+  visible: Question[];
+  companionParent: Map<string, Question>;
+  pairedPrimaries: Set<string>;
+};
+
+/**
+ * Collapses a companion "(other)" free-text question into its immediately preceding choice question
+ * while preserving the companion mapping so both question IDs are populated on submission.
+ */
+function collapseCompanionOtherQuestions(questions: readonly Question[]): CollapsedQuestions {
+  const visible: Question[] = [];
+  const companionParent = new Map<string, Question>();
+  const pairedPrimaries = new Set<string>();
+  let pendingPrimary: number | null = null;
+
+  for (const question of questions) {
+    if (pendingPrimary !== null) {
+      const primary = visible[pendingPrimary]!;
+      if (isCompanionOtherQuestion(primary, question)) {
+        companionParent.set(question.id, primary);
+        pairedPrimaries.add(primary.id);
+        if (!primary.allow_other) {
+          visible[pendingPrimary] = { ...primary, allow_other: true };
+        }
+        pendingPrimary = null;
+        continue;
+      }
+    }
+    visible.push(question);
+    pendingPrimary = question.options.length > 0 && !question.secret ? visible.length - 1 : null;
+  }
+
+  return { visible, companionParent, pairedPrimaries };
+}
+
+/** What a crew worker's card says in place of a question the service's secret scan refused to show. */
+export const HIDDEN_QUESTION = "Hidden: it looked like a key or a token.";
+
+/**
+ * Whether the service hid this worker's question (`question_hidden` on its needs-you item, the one whose `thread_id` is this
+ * thread). A service without Crew answers 404 and has hidden nothing. Any other failure reads as hidden: the text of a
+ * question that could not be checked is never drawn.
+ */
+async function questionHidden(threadId: string, signal: AbortSignal): Promise<boolean> {
+  try {
+    const list = await request<NeedsYouList>("GET", "/api/crew/needs-you", undefined, signal);
+    return list.items.some((item) => item.kind === "task_needs_person" && item.thread_id === threadId && item.question_hidden);
+  } catch (failure) {
+    if (failure instanceof ApiFailure && failure.status === 404) return false;
+    if (signal.aborted) throw failure;
+    return true;
+  }
+}
+
 function QuestionRow({
   question,
   picked,
   other,
+  plain,
   onPick,
   onOther,
 }: {
   question: Question;
   picked: readonly string[];
   other: string;
+  /** The question is another party's text: drawn as plain characters, never as Markdown. */
+  plain: boolean;
   onPick(labels: string[]): void;
   onOther(text: string): void;
 }) {
   return (
     <fieldset className="question">
       <legend className={question.header ? undefined : "sr-only"}>{question.header || question.question}</legend>
-      <Markdown text={question.question} remoteImages="link" />
+      {plain ? <p>{question.question}</p> : <Markdown text={question.question} remoteImages="link" />}
       <div className="question-options">
         {question.options.map((option, at) => {
           const on = picked.includes(option.label);
@@ -56,24 +143,56 @@ function QuestionRow({
         })}
       </div>
       {question.allow_other || question.options.length === 0 ? (
-        <input
-          type={question.secret ? "password" : "text"}
-          aria-label={question.question}
-          placeholder={question.secret ? "Answer, not stored" : "Other answer"}
-          value={other}
-          autoComplete="off"
-          onChange={(event) => onOther(event.target.value)}
-        />
+        question.secret ? (
+          <span className="question-secret">
+            <Lock size={14} aria-hidden />
+            <input
+              type="password"
+              aria-label={question.question}
+              placeholder="Answer, not stored"
+              value={other}
+              autoComplete="off"
+              onChange={(event) => onOther(event.target.value)}
+            />
+          </span>
+        ) : (
+          <input
+            type="text"
+            aria-label={question.question}
+            placeholder="Other answer"
+            value={other}
+            autoComplete="off"
+            onChange={(event) => onOther(event.target.value)}
+          />
+        )
       ) : null}
     </fieldset>
   );
 }
 
-/** The engine is waiting on an answer. Dismissing tells it no answer is coming. */
-export function QuestionCard({ threadId, waiting }: { threadId: string; waiting: boolean }) {
+/**
+ * The engine is waiting on an answer. Dismissing tells it no answer is coming.
+ *
+ * A crew worker's thread passes `worker`: its own bar stands where the card is while nothing is asked, and the question is the
+ * worker's text, so it is drawn as plain characters and, when the service hid it, as one line saying so with a masked answer box.
+ */
+export function QuestionCard({ threadId, waiting, worker }: { threadId: string; waiting: boolean; worker?: { bar: ReactNode } }) {
   const list = useAsync(`questions:${threadId}:${waiting}`, (signal) =>
     waiting ? pending(threadId, signal) : Promise.resolve([]),
   );
+  const first = list.data?.[0];
+  /** What the service said about one request's text; a verdict is only ever read for the request it was asked about. */
+  const [verdict, setVerdict] = useState<{ request: string; hidden: boolean } | null>(null);
+  const checking = worker !== undefined ? first?.id : undefined;
+  useEffect(() => {
+    if (checking === undefined) return;
+    const abort = new AbortController();
+    questionHidden(threadId, abort.signal).then(
+      (hidden) => setVerdict({ request: checking, hidden }),
+      () => undefined,
+    );
+    return () => abort.abort();
+  }, [threadId, checking]);
   const { reload } = list;
   const [picked, setPicked] = useState<Record<string, string[]>>({});
   const [others, setOthers] = useState<Record<string, string>>({});
@@ -89,16 +208,43 @@ export function QuestionCard({ threadId, waiting }: { threadId: string; waiting:
     return () => clearInterval(timer);
   }, [waiting, reload]);
 
-  const open = list.data?.[0];
-  if (!open) return null;
+  const more = (list.data?.length ?? 0) - 1;
+  // A worker's text is held back until the service has said whether it hid it.
+  if (worker && first && verdict?.request !== first.id) return <>{worker.bar}</>;
+  const hidden = worker !== undefined && verdict?.hidden === true;
+  const open = first && hidden
+    ? {
+        ...first,
+        questions: first.questions.map((question) => ({
+          ...question,
+          header: "",
+          question: HIDDEN_QUESTION,
+          options: [],
+          multi_select: false,
+          allow_other: true,
+          secret: true,
+        })),
+      }
+    : first;
+  if (!open) return worker ? <>{worker.bar}</> : null;
 
+  const { visible, companionParent, pairedPrimaries } = collapseCompanionOtherQuestions(open.questions);
   const answers = Object.fromEntries(
     open.questions.map((question) => {
+      const parent = companionParent.get(question.id);
+      if (parent) {
+        const typed = others[parent.id]?.trim();
+        return [question.id, typed ? [typed] : []];
+      }
       const typed = others[question.id]?.trim();
-      return [question.id, [...(picked[question.id] ?? []), ...(typed ? [typed] : [])]];
+      const selected = picked[question.id] ?? [];
+      if (typed && !question.allow_other && pairedPrimaries.has(question.id)) {
+        return [question.id, selected];
+      }
+      return [question.id, [...selected, ...(typed ? [typed] : [])]];
     }),
   );
-  const complete = open.questions.every((question) => (answers[question.id]?.length ?? 0) > 0);
+  const complete = visible.every((question) => (picked[question.id]?.length ?? 0) > 0 || Boolean(others[question.id]?.trim()));
   const finish = async (path: string, body?: unknown) => {
     setBusy(true);
     setError(null);
@@ -171,13 +317,15 @@ export function QuestionCard({ threadId, waiting }: { threadId: string; waiting:
       <p className="ask-label">
         <span className="status-dot" aria-hidden />
         The agent asks
+        {more > 0 ? <span className="ask-more"> first (and {more} more)</span> : null}
       </p>
-      {open.questions.map((question) => (
+      {visible.map((question) => (
         <Fragment key={question.id}>
         <QuestionRow
           question={question}
           picked={picked[question.id] ?? []}
           other={others[question.id] ?? ""}
+          plain={worker !== undefined}
           onPick={(labels) => {
             setPicked((current) => ({ ...current, [question.id]: labels }));
             setOthers((current) => ({ ...current, [question.id]: "" }));

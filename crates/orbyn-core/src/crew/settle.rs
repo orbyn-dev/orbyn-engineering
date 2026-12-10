@@ -22,6 +22,11 @@ use crate::store::{CrewRun, CrewTask};
 /// The most of failure text one prompt carries.
 const REASON_CHARS: usize = 2500;
 
+/// What a task says when its checks ran and none of them could decide it. The needs-you read types such a wait by this exact
+/// sentence (`checks_undecided`), so the Inbox does not title it as a question.
+pub(super) const UNDECIDED_CHECKS: &str =
+    "No check this version can run decided the task, so a person decides.";
+
 fn short(text: &str) -> CrewShortText {
     let cut: String = text.chars().take(1000).collect();
     CrewShortText::new(if cut.trim().is_empty() {
@@ -118,6 +123,10 @@ impl Core {
             u64::try_from((created - at).max(0) / 60).unwrap_or(0)
         });
         let turns = self.store.crew_turns_spent(&task.id).ok();
+        let tokens = match run.worker_thread_id.as_deref() {
+            Some(tid) => self.store.thread_cumulative_tokens(tid).map_err(internal)?,
+            None => crate::store::CumulativeTokens::default(),
+        };
         let mut not_verified: Vec<CrewShortText> = judged
             .map(|j| j.not_verified.iter().map(|s| short(s)).collect())
             .unwrap_or_default();
@@ -148,8 +157,8 @@ impl Core {
             usage: ResultUsage {
                 turns,
                 minutes: Some(minutes),
-                tokens_in: None,
-                tokens_out: None,
+                tokens_in: tokens.tokens_in,
+                tokens_out: tokens.tokens_out,
                 cost_micros: None,
             },
             route,
@@ -160,6 +169,11 @@ impl Core {
         self.store
             .add_crew_object(&task.id, &CrewObject::Result(result.clone()))
             .map_err(internal)?;
+        if result.r#final
+            && let Err(error) = self.sign_run_proof(task, &result)
+        {
+            tracing::warn!(%error, task = %task.id, "could not sign a crew task's final run proof");
+        }
         Ok(result)
     }
 
@@ -311,13 +325,13 @@ impl Core {
                 // A review lane, a second review or a fix that passed has more to do (see `review`).
                 let (core, id) = (self.clone(), task_id.to_owned());
                 tokio::spawn(async move { core.review_task_passed(&id).await });
+                let (core_oracle, oracle_id) = (self.clone(), task_id.to_owned());
+                tokio::spawn(
+                    async move { core_oracle.crew_run_oracle_after_pass(&oracle_id).await },
+                );
             }
         } else if judged.undecided() {
-            self.crew_needs_person(
-                task_id,
-                "No check this version can run decided the task, so a person decides.",
-                true,
-            );
+            self.crew_needs_person(task_id, UNDECIDED_CHECKS, true);
         } else {
             let reasons: Vec<String> = judged
                 .failures
@@ -558,7 +572,15 @@ impl Core {
     /// cannot change files while the checks run. If it never reported, that is a failed
     /// attempt; if the run itself failed or was cancelled, the task ends.
     pub(crate) async fn crew_worker_run_ended(self: Arc<Self>, thread_id: String, run_id: String) {
-        let Ok(Some((task, run))) = self.store.crew_task_for_worker(&thread_id) else {
+        // The turn is over, so everything it started ends with it: a process the worker left behind is gone before any
+        // check runs, and so cannot edit a protected file a check has read or be read out of `ps` while one runs
+        // (#436, box 4). Every path below runs a check or ends the task, so the kill comes first.
+        super::worker_process::kill_left_behind(&thread_id, &run_id);
+        let Ok(worker_task) = self.store.crew_task_for_worker(&thread_id) else {
+            return;
+        };
+        let Some((task, run)) = worker_task else {
+            self.crew_channel_run_ended(&thread_id, &run_id).await;
             return;
         };
         let Ok(ended) = self.store.run(&run_id) else {
@@ -574,7 +596,7 @@ impl Core {
         if task.state == "verifying" && reported {
             match ended.state {
                 RunState::Completed => self.verify_crew_task(&task.id).await,
-                _ => self.end_for_run(&task.id, ended.state),
+                _ => self.end_for_run(&task.id, ended.state, ended.error.as_deref()),
             }
             return;
         }
@@ -583,7 +605,7 @@ impl Core {
             return;
         }
         if ended.state != RunState::Completed {
-            self.end_for_run(&task.id, ended.state);
+            self.end_for_run(&task.id, ended.state, ended.error.as_deref());
             return;
         }
         if self
@@ -602,7 +624,12 @@ impl Core {
     }
 
     /// The worker's run was cancelled or failed: the task ends with it.
-    pub(super) fn end_for_run(self: &Arc<Self>, task_id: &str, state: RunState) {
+    pub(super) fn end_for_run(
+        self: &Arc<Self>,
+        task_id: &str,
+        state: RunState,
+        error: Option<&str>,
+    ) {
         if state == RunState::Cancelled {
             if let Some(task) = self.step_crew_task(task_id, "cancelled", None) {
                 // A person's cancel stops the run, so its end is that cancel's: the intent row says so.
@@ -622,14 +649,37 @@ impl Core {
         } else if let Some(task) =
             self.step_crew_task(task_id, "stopped", Some(stop_name(StopReason::EngineError)))
         {
+            let summary = self.engine_error_summary(task_id, error);
             self.end_crew_task(
                 &task,
                 ResultState::Stopped,
                 Some(StopReason::EngineError),
-                "The worker's engine stopped with an error.",
+                &summary,
                 None,
             );
         }
+    }
+
+    fn engine_error_summary(&self, task_id: &str, error: Option<&str>) -> String {
+        let Some(raw) = error.map(str::trim).filter(|s| !s.is_empty()) else {
+            return "The worker's engine stopped with an error.".to_owned();
+        };
+        let needles = match self.store.crew_answer_key(task_id) {
+            Ok(Some(key)) => key_needles(&key),
+            Ok(None) => Vec::new(),
+            Err(err) => {
+                tracing::warn!(%err, task = task_id, "could not read crew answer key for engine error summary; withholding detail");
+                return "The worker's engine stopped with an error.".to_owned();
+            }
+        };
+        let normalized = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+        let redacted = super::guard::redact(&normalized);
+        let detail = super::autopilot::ledger::shown_masked(
+            &redacted,
+            &needles,
+            &crate::redaction::Redactor::default(),
+        );
+        format!("The worker's engine stopped with an error: {detail}")
     }
 
     /// The task's time budget ended while it was running: it stops, and the worker's run with

@@ -18,11 +18,13 @@ mod crew_areas;
 mod crew_backtest;
 mod crew_board;
 mod crew_capacity;
+mod crew_channel;
 #[cfg(debug_assertions)]
 mod crew_dev;
 mod crew_escapes;
 mod crew_lessons;
 mod crew_map;
+mod crew_oracle;
 mod crew_skill_proposals;
 mod crew_tasks;
 mod devices;
@@ -30,12 +32,14 @@ mod engine_credentials;
 mod engines;
 mod explorer;
 mod files;
+mod gate;
 mod governance;
 mod interactions;
 mod issues;
 mod library;
 mod mcp_apps;
 mod media;
+mod memory;
 mod precompressed;
 mod preview;
 mod profiles;
@@ -51,6 +55,7 @@ mod shell;
 mod skills;
 mod source_control;
 mod stream;
+pub mod stream_mux;
 mod terminal;
 mod text_generators;
 mod threads;
@@ -68,6 +73,8 @@ mod account_logging_tests;
 #[cfg(test)]
 mod account_tests;
 #[cfg(test)]
+mod crew_add_check_tests;
+#[cfg(test)]
 mod crew_areas_tests;
 #[cfg(test)]
 mod crew_background_tests;
@@ -79,6 +86,8 @@ mod crew_board_tests;
 mod crew_cancel_tests;
 #[cfg(test)]
 mod crew_capacity_tests;
+#[cfg(test)]
+mod crew_channel_tests;
 #[cfg(test)]
 mod crew_classes_tests;
 #[cfg(test)]
@@ -103,10 +112,18 @@ mod crew_map_tests;
 mod crew_needs_you_tests;
 #[cfg(test)]
 mod crew_notify_tests;
+#[cfg(test)]
+mod crew_oracle_tests;
+#[cfg(test)]
+mod crew_prove_head_tests;
 #[cfg(all(test, unix))]
 mod crew_rerun_tests;
 #[cfg(test)]
 mod crew_retry_tests;
+#[cfg(test)]
+mod crew_review_add_lane_tests;
+#[cfg(test)]
+mod crew_self_stop_tests;
 #[cfg(test)]
 mod crew_skill_proposals_tests;
 #[cfg(test)]
@@ -121,6 +138,8 @@ mod crew_worker_provider_tests;
 mod engine_credentials_tests;
 #[cfg(test)]
 mod engine_host_tests;
+#[cfg(test)]
+mod gate_tests;
 #[cfg(test)]
 mod governance_tests;
 #[cfg(test)]
@@ -143,6 +162,8 @@ mod snapshot_tests;
 mod tests;
 #[cfg(test)]
 mod transcripts_tests;
+#[cfg(test)]
+mod usage_cursor_tests;
 
 use axum::Router;
 use axum::extract::DefaultBodyLimit;
@@ -177,6 +198,7 @@ pub fn router(state: AppState) -> Router {
         .merge(profiles::routes())
         .merge(repos::routes())
         .merge(library::routes())
+        .merge(memory::routes())
         .merge(explorer::routes())
         .merge(files::routes())
         .merge(raw_files::routes())
@@ -192,8 +214,10 @@ pub fn router(state: AppState) -> Router {
         .merge(runs::routes(state.clone()))
         .merge(interactions::routes())
         .merge(skills::routes())
+        .merge(gate::routes())
         .merge(governance::routes())
         .merge(stream::routes())
+        .merge(stream_mux::routes())
         .merge(terminal::routes())
         .merge(text_generators::routes())
         .route_layer(from_fn_with_state(state.clone(), note_activity))

@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 import { ApiFailure, request } from "../../api/client";
+import { forgetKept } from "../../lib/keptData";
 import { useAsync } from "../../lib/useAsync";
 import { EXPORT_KINDS } from "./contract";
-import type { Copied, EnvSet, LibraryApi, LibraryDocument, LibrarySummary, Prompt, Suggestions, Workflow } from "./contract";
+import type { Copied, EnvSet, LibraryApi, LibraryDocument, LibrarySummary, Prompt, RunWorkflowAnswer, Suggestions, Workflow } from "./contract";
 
 const q = encodeURIComponent;
 const isMissing = (error: unknown) => error instanceof ApiFailure && error.status === 404;
@@ -37,10 +38,16 @@ const http: LibraryApi = {
   deleteWorkflow: async (id) => { await request<unknown>("DELETE", `/api/library/workflows/${q(id)}`); },
   // `ack_grants` is exactly what a `409 confirm_required` named (core compares the sets, an extra code is refused too). The generated
   // type lists it as required, so it is always sent; `[]` for a run that needs none.
-  runWorkflow: async (id, values, where, ackGrants = []) => {
-    const answer = await request<unknown>("POST", `/api/library/workflows/${q(id)}/run`, { values, ...where, ack_grants: [...ackGrants] });
+  runWorkflow: async (id, values, where, ackGrants = [], envSetIds) => {
+    const body = { values, ...where, ack_grants: [...ackGrants], ...(envSetIds !== undefined ? { env_set_ids: [...envSetIds] } : {}) };
+    const answer = await request<unknown>("POST", `/api/library/workflows/${q(id)}/run`, body);
     if (!isObject(answer) || typeof answer.terminal_id !== "string") throw new ApiFailure("bad_answer", "The service answered a run in a shape this app does not know.", 502);
-    return { terminal_id: answer.terminal_id };
+    return { terminal_id: answer.terminal_id } satisfies RunWorkflowAnswer;
+  },
+  applyEnvSet: async (id, where) => {
+    const answer = await request<unknown>("POST", `/api/library/env-sets/${q(id)}/apply`, where);
+    if (!isObject(answer) || typeof answer.terminal_id !== "string") throw new ApiFailure("bad_answer", "The service answered an apply in a shape this app does not know.", 502);
+    return { terminal_id: answer.terminal_id } satisfies RunWorkflowAnswer;
   },
   createPrompt: (draft) => request("POST", "/api/library/prompts", draft),
   updatePrompt: (id, draft, seen) => request("PATCH", `/api/library/prompts/${q(id)}`, { ...draft, seen_revision: seen }),
@@ -57,7 +64,13 @@ const http: LibraryApi = {
   },
   copySuggestion: (projectId, file, index) => request<Copied>("POST", `/api/projects/${q(projectId)}/library/suggestions/copy`, { file, index }),
   // The document is the body (the service reads bytes and refuses over `import_bytes`); `dry_run` is a top-level field beside `format`.
-  importLibrary: (document, dryRun) => request("POST", "/api/library/import", { ...(isObject(document) ? document : {}), dry_run: dryRun }),
+  importLibrary: async (document, dryRun) => {
+    try {
+      return await request("POST", "/api/library/import", { ...(isObject(document) ? document : {}), dry_run: dryRun });
+    } finally {
+      if (!dryRun) forgetKept("profiles:");
+    }
+  },
   // Every kind is asked for explicitly, so the file a person saves holds all four even if the service's default ever narrows.
   async exportLibrary(kinds = EXPORT_KINDS, signal) {
     const query = kinds.length > 0 ? `?kinds=${q(kinds.join(","))}` : "";

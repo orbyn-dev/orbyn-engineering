@@ -5,6 +5,7 @@ import type { ProjectSettingsSelection } from "../../generated/ProjectSettingsSe
 export const SETTINGS_SECTIONS = [
   "general",
   "account",
+  "connections",
   "appearance",
   "chat",
   "diffs",
@@ -32,11 +33,25 @@ export type SettingsSubPage = "theme-editor";
 /** What a row key in an address may be: lower-case words joined by hyphens, short. Anything else names no row. */
 const ROW_KEY = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
-/** The Crew screens built so far; the rest join as they land. */
-export const CREW_TABS = ["approvals", "trust", "background", "inbox", "review", "flow", "board", "map", "lanes"] as const;
+/** The Crew home tabs shown in the simplified 3-tab Crew view. */
+export const CREW_HOME_TABS = ["team", "activity", "inbox"] as const;
+
+/** All Crew route tabs (including legacy tabs kept for address compatibility). */
+export const CREW_TABS = ["team", "activity", "inbox", "setup", "approvals", "trust", "background", "review", "flow", "board", "map", "lanes"] as const;
 export type CrewTab = (typeof CREW_TABS)[number];
 
-export const CREW_SETTINGS_PAGES = ["areas", "thresholds", "capacity", "coverage", "dashboard", "escapes", "possible", "escape-settings", "escape", "backtest", "estimate", "report", "lessons", "lesson", "lesson-add", "skill-proposal"] as const;
+/**
+ * The sub-views of the Review tab (`#/crew/review/dashboard`), the row the designs draw inside that tab (Crew Designs "20. Review
+ * queue" names them; each frame below draws its own). The Merge queue is drawn by the `mergequeue-*` frames, the Digest by
+ * `digest-daily` and `digest-empty`, and the Dashboard by the `dash-*` frames. The Trust and Background sub-views the row also
+ * names have no address yet, for different reasons: the `background-*` frames draw the Crew Background tab, which is built, and
+ * Trust's frames (`trust-scores`, `trust-reviewers`, `trust-low-sample`, `trust-crew-vs-solo`) are drawn but wait on three missing
+ * reads — rework, per-finding reviewer precision and solo runs.
+ */
+export const CREW_REVIEW_VIEWS = ["merge-queue", "digest", "dashboard"] as const;
+export type CrewReviewView = (typeof CREW_REVIEW_VIEWS)[number];
+
+export const CREW_SETTINGS_PAGES = ["areas", "thresholds", "capacity", "coverage", "escapes", "possible", "escape-dashboard", "escape-settings", "escape", "oracle", "oracle-report", "backtest", "estimate", "report", "lessons", "lesson", "lesson-add", "skill-proposal"] as const;
 export type CrewSettingsPage = (typeof CREW_SETTINGS_PAGES)[number];
 
 /** Where the coverage map was opened from. It comes from the address the link carried, never from history: no origin, no way back drawn. */
@@ -68,12 +83,15 @@ export type Route =
       edit?: boolean;
       /**
        * Settings › Crew › Autopilot by area (and its thresholds), for the repository `repo` (the first one when absent), or a
-       * page that picks its own project: Review capacity and its coverage map, the Crew dashboard (`repo` names the project each opens for), the escape log and one escape (`id`), the reviewer backtest, its estimate and one run's report (`id`), and the lessons list, one lesson (`id`) and the add page.
+       * page that picks its own project: Review capacity and its coverage map, the escape log and one escape (`id`), the reviewer
+       * backtest, its estimate and one run's report (`id`), and the lessons list, one lesson (`id`) and the add page.
        */
       crewPage?: CrewSettingsPage;
       repo?: string;
       /** With the coverage page: the page whose link opened it, so it can offer the way back. */
       from?: CrewOrigin;
+      /** With the coverage page: one area selected for per-file drill-down (`?area=`). */
+      area?: string;
       /** The escape, backtest run or lesson an `escape`, `report` or `lesson` page names. */
       id?: string;
     }
@@ -82,10 +100,13 @@ export type Route =
   | { name: "welcome" }
   | { name: "skills"; skill?: string }
   | { name: "tasks" }
-  /** Crew Preview: drawn only while the service says Crew is on. */
-  | { name: "crew"; tab: CrewTab; task?: string }
-  /** The list, or one pull request of one project. */
-  | { name: "pulls"; project?: string; number?: number }
+  | { name: "memory" }
+  | { name: "gate" }
+  /** Crew Preview: drawn only while the service says Crew is on. `view` is a sub-view of the tab it sits in, `repo` the project a sub-view or setup opens for, and `filter` narrows Activity (e.g. `reviewer`). */
+  | { name: "crew"; tab: CrewTab; task?: string; view?: CrewReviewView; repo?: string; days?: 30 | 60 | 90; filter?: "reviewer" }
+  /** The list, or one pull request of one project, or a branch that has no pull request yet (the `pr-detail-none` page of issue 506, read through `GET /api/projects/{id}/branches/detail`). `number` and `branch` are mutually exclusive. `run` names the tab the way in asked for (`?run=1`): the list's Crew run marker opens the pull request on its Run page. */
+  /** A pull request is a project's and a number's; `repo` names which of the project's repositories it is in, absent for the project's own. */
+  | { name: "pulls"; project?: string; number?: number; branch?: string; run?: boolean; repo?: string }
   /** The issues of the connected trackers, or one issue by its tracker, scope and key (a key is unique only within a scope). Drawn only while the service reports issues. */
   | { name: "issues"; tracker?: string; scope?: string; key?: string };
 
@@ -97,11 +118,13 @@ const CREW_PAGE_PATH: Record<CrewSettingsPage, string> = {
   thresholds: "areas/thresholds",
   capacity: "capacity",
   coverage: "capacity/coverage",
-  dashboard: "dashboard",
   escapes: "escapes",
   possible: "escapes/possible",
+  "escape-dashboard": "escapes/dashboard",
   "escape-settings": "escapes/settings",
   escape: "escapes/detail",
+  oracle: "oracle",
+  "oracle-report": "oracle/report",
   backtest: "backtest",
   estimate: "backtest/estimate",
   report: "backtest/report",
@@ -110,12 +133,54 @@ const CREW_PAGE_PATH: Record<CrewSettingsPage, string> = {
   "lesson-add": "lessons/add",
   "skill-proposal": "lessons/proposal",
 };
-const CREW_PAGES_WITH_REPO: readonly CrewSettingsPage[] = ["areas", "thresholds", "capacity", "coverage", "dashboard", "escapes", "possible", "lessons", "lesson", "lesson-add", "skill-proposal"];
+const CREW_PAGES_WITH_REPO: readonly CrewSettingsPage[] = ["areas", "thresholds", "capacity", "coverage", "escapes", "possible", "escape-dashboard", "oracle", "oracle-report", "lessons", "lesson", "lesson-add", "skill-proposal"];
 const CREW_PAGES_WITH_ORIGIN: readonly CrewSettingsPage[] = ["coverage"];
-const CREW_PAGES_WITH_ID: readonly CrewSettingsPage[] = ["escape", "report", "lesson", "skill-proposal"];
+const CREW_PAGES_WITH_AREA: readonly CrewSettingsPage[] = ["coverage"];
+const CREW_PAGES_WITH_ID: readonly CrewSettingsPage[] = ["escape", "oracle-report", "report", "lesson", "skill-proposal"];
 
 // Same grammar as Core Flow valid_id. A locator identifies a read, never an action.
 export const isCrewTaskId = (id: string): boolean => /^[A-Za-z0-9_:-][A-Za-z0-9_.:-]{0,95}$/.test(id);
+
+export function canonicalCrewRoute(
+  route: Extract<Route, { name: "crew" }>,
+): Extract<Route, { name: "crew" }> {
+  const validTask = route.task && isCrewTaskId(route.task) ? route.task : undefined;
+  switch (route.tab) {
+    case "team":
+    case "trust":
+      return { name: "crew", tab: "team" };
+    case "inbox":
+    case "approvals":
+      return { name: "crew", tab: "inbox" };
+    case "setup":
+      return { name: "crew", tab: "setup", ...(route.repo ? { repo: route.repo } : {}) };
+    case "review":
+      return {
+        name: "crew",
+        tab: "activity",
+        filter: "reviewer",
+        ...(route.repo ? { repo: route.repo } : {}),
+      };
+    case "flow":
+    case "board":
+    case "map":
+    case "lanes":
+    case "background":
+      return {
+        name: "crew",
+        tab: "activity",
+        ...(validTask !== undefined ? { task: validTask } : {}),
+      };
+    case "activity":
+      return {
+        name: "crew",
+        tab: "activity",
+        ...(route.filter === "reviewer" ? { filter: "reviewer" } : {}),
+        ...(validTask !== undefined ? { task: validTask } : {}),
+        ...(route.repo ? { repo: route.repo } : {}),
+      };
+  }
+}
 
 export function routeHref(route: Route): string {
   switch (route.name) {
@@ -140,11 +205,39 @@ export function routeHref(route: Route): string {
       return route.skill === undefined ? "#/skills" : `#/skills/${enc(route.skill)}`;
     case "tasks":
       return "#/tasks";
-    case "crew":
-      if (route.task !== undefined) return route.tab === "flow" && isCrewTaskId(route.task) ? `#/crew/flow/task/${enc(route.task)}` : "#/";
-      return `#/crew/${route.tab}`;
+    case "memory":
+      return "#/memory";
+    case "gate":
+      return "#/gate";
+    case "crew": {
+      if (route.task !== undefined && !isCrewTaskId(route.task)) return "#/";
+      const canonical = canonicalCrewRoute(route);
+      switch (canonical.tab) {
+        case "team":
+          return "#/crew/team";
+        case "inbox":
+          return "#/crew/inbox";
+        case "setup":
+          return canonical.repo ? `#/crew/setup?project=${enc(canonical.repo)}` : "#/crew/setup";
+        case "activity": {
+          const params = new URLSearchParams();
+          if (canonical.filter === "reviewer") params.set("filter", "reviewer");
+          if (canonical.task !== undefined) params.set("task", canonical.task);
+          if (canonical.repo) params.set("project", canonical.repo);
+          return params.size ? `#/crew/activity?${params}` : "#/crew/activity";
+        }
+        default:
+          return "#/crew/team";
+      }
+    }
     case "pulls":
-      return route.project !== undefined && route.number !== undefined ? `#/pulls/${enc(route.project)}/${route.number}` : "#/pulls";
+      if (route.project !== undefined && route.number !== undefined) {
+        const query = [...(route.run ? ["run=1"] : []), ...(route.repo ? [`repo=${enc(route.repo)}`] : [])].join("&");
+        return `#/pulls/${enc(route.project)}/${route.number}${query ? `?${query}` : ""}`;
+      }
+      // A branch with no pull request: `branch/<name>` cannot be read as a number, so it never collides with the pull-request form.
+      if (route.project !== undefined && route.branch !== undefined) return `#/pulls/${enc(route.project)}/branch/${enc(route.branch)}`;
+      return "#/pulls";
     case "issues":
       return route.tracker !== undefined && route.scope !== undefined && route.key !== undefined ? `#/issues/${enc(route.tracker)}/${enc(route.scope)}/${enc(route.key)}` : "#/issues";
     case "settings": {
@@ -158,6 +251,7 @@ export function routeHref(route: Route): string {
       if (route.selection?.kind === "checkout") params.set("checkout", route.selection.project_id);
       if (route.repo !== undefined && route.crewPage && CREW_PAGES_WITH_REPO.includes(route.crewPage)) params.set("repo", route.repo);
       if (route.from !== undefined && route.crewPage && CREW_PAGES_WITH_ORIGIN.includes(route.crewPage)) params.set("from", route.from);
+      if (route.area !== undefined && route.area !== "" && route.crewPage && CREW_PAGES_WITH_AREA.includes(route.crewPage)) params.set("area", route.area);
       if (route.id !== undefined && route.crewPage && CREW_PAGES_WITH_ID.includes(route.crewPage)) params.set("id", route.id);
       if (route.task !== undefined) params.set("task", route.task);
       if (route.task !== undefined && route.edit) params.set("edit", "1");
@@ -167,15 +261,18 @@ export function routeHref(route: Route): string {
 }
 
 /** The Settings › Crew page an address names, with the project or id it carries; an unknown page is the Crew page itself. */
-function crewPageOf(second: string | undefined, third: string | undefined, params: URLSearchParams): { crewPage?: CrewSettingsPage; repo?: string; from?: CrewOrigin; id?: string } {
+function crewPageOf(second: string | undefined, third: string | undefined, params: URLSearchParams): { crewPage?: CrewSettingsPage; repo?: string; from?: CrewOrigin; area?: string; id?: string } {
   const both = [second, third].filter(Boolean).join("/");
   // A longer address wins; an unknown sub-page is its parent (`areas/xyz` is Autopilot by area).
   const page = CREW_SETTINGS_PAGES.find((entry) => CREW_PAGE_PATH[entry] === both) ?? CREW_SETTINGS_PAGES.find((entry) => CREW_PAGE_PATH[entry] === second);
   if (!page) return {};
   const origin = CREW_ORIGINS.find((entry) => entry === params.get("from"));
+  const rawArea = params.get("area");
+  const area = rawArea !== null && rawArea !== "" ? rawArea : undefined;
   return {
     crewPage: page,
     ...(CREW_PAGES_WITH_ORIGIN.includes(page) && origin ? { from: origin } : {}),
+    ...(CREW_PAGES_WITH_AREA.includes(page) && area !== undefined ? { area } : {}),
     ...(CREW_PAGES_WITH_REPO.includes(page) && params.has("repo") ? { repo: params.get("repo") ?? "" } : {}),
     ...(CREW_PAGES_WITH_ID.includes(page) && params.has("id") ? { id: params.get("id") ?? "" } : {}),
   };
@@ -200,7 +297,18 @@ export function parseRoute(hash: string): Route {
   if (hash.startsWith("#/crew/flow/task")) {
     const segment = /^#\/crew\/flow\/task\/([^/?#]+)$/.exec(hash)?.[1];
     const task = segment === undefined ? null : segmentOf(segment);
-    return task !== null && isCrewTaskId(task) ? { name: "crew", tab: "flow", task } : { name: "not-found", path: address };
+    return task !== null && isCrewTaskId(task) ? { name: "crew", tab: "activity", task } : { name: "not-found", path: address };
+  }
+  // Legacy Settings › Crew › Dashboard addresses redirect to Crew Activity filtered to Reviewer.
+  const legacy = address.split("/").filter(Boolean).map(segmentOf);
+  if (legacy.length === 3 && legacy[0] === "settings" && legacy[1] === "crew" && legacy[2] === "dashboard") {
+    const repo = (params.get("repo") ?? "").trim();
+    return {
+      name: "crew",
+      tab: "activity",
+      filter: "reviewer",
+      ...(repo ? { repo } : {}),
+    };
   }
   const parts = address
     .split("/")
@@ -224,11 +332,46 @@ export function parseRoute(hash: string): Route {
       return first ? { name: "skills", skill: first } : { name: "skills" };
     case "tasks":
       return { name: "tasks" };
-    case "crew":
-      return { name: "crew", tab: CREW_TABS.find((tab) => tab === first) ?? "approvals" };
+    case "memory":
+      return { name: "memory" };
+    case "gate":
+    case "review-gate":
+      return { name: "gate" };
+    case "crew": {
+      if (first === "review-gate" || first === "review_gate") {
+        return { name: "crew", tab: "activity", filter: "reviewer" };
+      }
+      const tab = CREW_TABS.find((entry) => entry === first) ?? "team";
+      if (tab === "setup") {
+        const rawProject = params.get("project") ?? params.get("repo");
+        return rawProject ? { name: "crew", tab, repo: rawProject } : { name: "crew", tab };
+      }
+      if (tab === "activity") {
+        const filterParam = params.get("filter") ?? params.get("role");
+        const rawTask = params.get("task");
+        const task = rawTask !== null && isCrewTaskId(rawTask) ? rawTask : undefined;
+        const repo = params.get("project")?.trim() || params.get("repo")?.trim() || "";
+        return {
+          name: "crew",
+          tab: "activity",
+          ...(filterParam === "reviewer" ? { filter: "reviewer" } : {}),
+          ...(task !== undefined ? { task } : {}),
+          ...(repo ? { repo } : {}),
+        };
+      }
+      const repo = params.get("project")?.trim() || params.get("repo")?.trim() || "";
+      return canonicalCrewRoute({
+        name: "crew",
+        tab,
+        ...(tab === "review" && repo ? { repo } : {}),
+      });
+    }
     case "pulls": {
       const number = Number(second);
-      return first && Number.isInteger(number) && number > 0 ? { name: "pulls", project: first, number } : { name: "pulls" };
+      if (first && Number.isInteger(number) && number > 0) return { name: "pulls", project: first, number, ...(params.get("run") === "1" ? { run: true } : {}), ...(params.get("repo") ? { repo: params.get("repo")! } : {}) };
+      // `pulls/<project>/branch/<name>`: the branch that has no pull request yet.
+      if (first && second === "branch" && third) return { name: "pulls", project: first, branch: third };
+      return { name: "pulls" };
     }
     case "issues":
       return first && second && third ? { name: "issues", tracker: first, scope: second, key: third } : { name: "issues" };
@@ -323,12 +466,36 @@ export function redirect(route: Route): void {
   window.dispatchEvent(new HashChangeEvent("hashchange"));
 }
 
-const subscribe = (notify: () => void) => {
-  window.addEventListener("hashchange", notify);
-  return () => window.removeEventListener("hashchange", notify);
+const routeListeners = new Set<() => void>();
+let routeListening = false;
+const notifyRoute = () => {
+  for (const listener of routeListeners) listener();
 };
+
+const subscribe = (notify: () => void) => {
+  if (!routeListening) {
+    window.addEventListener("hashchange", notifyRoute);
+    routeListening = true;
+  }
+  routeListeners.add(notify);
+  return () => {
+    routeListeners.delete(notify);
+    if (routeListeners.size === 0) {
+      window.removeEventListener("hashchange", notifyRoute);
+      routeListening = false;
+      lastHash = null;
+      lastRoute = null;
+    }
+  };
+};
+
+let lastHash: string | null = null;
+let lastRoute: Route | null = null;
 
 export function useRoute(): Route {
   const hash = useSyncExternalStore(subscribe, () => navigationSnapshot(window.location.hash));
-  return parseRoute(hash);
+  if (hash === lastHash && lastRoute !== null) return lastRoute;
+  lastHash = hash;
+  lastRoute = parseRoute(hash);
+  return lastRoute;
 }

@@ -113,6 +113,7 @@ async fn history_with(rules: &str, edits: [&[(&'static str, &'static str)]; 4]) 
             comment: None,
             watch: "unknown".into(),
             reverted_commit: None,
+            reverted_reason: None,
             needs_person: None,
         };
         w.core.store.add_crew_merge(&record).unwrap();
@@ -332,6 +333,16 @@ async fn a_certain_break_row_carries_the_run_that_made_it_certain() {
         certain.reason,
         "Bisect found this change as the first failing commit."
     );
+    let watch =
+        h.w.core
+            .autopilot_watch(Page::new(None, None).unwrap())
+            .unwrap();
+    let watch_row = watch
+        .rows
+        .iter()
+        .find(|row| row.task_id == culprit)
+        .unwrap();
+    assert!(!watch_row.flaky, "a certain break is not flaky");
 }
 
 /// A certain break whose revert cannot be applied still names the run that made it certain.
@@ -394,6 +405,19 @@ async fn a_break_that_is_not_certain_carries_no_run() {
     let review = review_queue(&h);
     let item = review_item(&review, &culprit);
     assert!(item.certain_run.is_none(), "{item:?}");
+    let watch =
+        h.w.core
+            .autopilot_watch(Page::new(None, None).unwrap())
+            .unwrap();
+    let watch_row = watch
+        .rows
+        .iter()
+        .find(|row| row.task_id == culprit)
+        .unwrap();
+    assert!(
+        watch_row.flaky,
+        "a non-reproducing bisect marks the watch row flaky"
+    );
 }
 
 /// Slice 4f's last "done when": main breaks at the third merge, and the watch bisects to that merge and reverts it.

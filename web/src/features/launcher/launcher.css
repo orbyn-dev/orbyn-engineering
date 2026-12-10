@@ -1,0 +1,387 @@
+/* Menu-bar popover and quick launcher (Pass 514). */
+
+.menubar-popover {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  width: 340px;
+  max-width: 100vw;
+  max-height: 100dvh;
+  overflow: hidden;
+  padding: 6px;
+  border-radius: var(--radius-lg);
+  background: var(--color-background);
+  color: var(--color-text);
+  box-shadow:
+    0 10px 30px var(--color-shadow),
+    0 0 0 1px var(--color-borderStrong);
+  font-size: 12.5px;
+  box-sizing: border-box;
+}
+
+.menubar-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+.menubar-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 8px 10px 4px;
+}
+
+.menubar-brand {
+  font-size: var(--text-small);
+  font-weight: 600;
+  color: var(--color-text);
+}
+
+.menubar-subtitle {
+  font-size: var(--text-caption);
+  color: var(--color-muted);
+}
+
+.menubar-group-label {
+  padding: 10px 10px 4px;
+  font-size: var(--text-caption);
+  color: var(--color-muted);
+}
+
+.menubar-empty {
+  padding: 14px 10px 10px;
+  font-size: 12.5px;
+  color: var(--color-muted);
+}
+
+.menubar-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  padding: 4px 10px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--color-text);
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.menubar-row:hover,
+.menubar-row:focus-visible {
+  background: var(--color-rowHover);
+}
+
+.menubar-glyph {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 16px;
+  color: var(--color-muted);
+}
+
+.menubar-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--color-warn);
+}
+
+.menubar-row-body {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+}
+
+.menubar-row-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+  color: var(--color-text);
+}
+
+.menubar-row-meta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-caption);
+  color: var(--color-muted);
+}
+
+.menubar-row-age {
+  flex: none;
+  font-size: var(--text-caption);
+  color: var(--color-muted);
+}
+
+.menubar-usage {
+  padding: 0 10px 6px;
+  font-size: var(--text-meta);
+  color: var(--color-muted);
+}
+
+.menubar-divider {
+  height: 1px;
+  margin: 6px 4px;
+  background: var(--color-divider);
+}
+
+.menubar-action {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: 32px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--color-text);
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.menubar-action:hover,
+.menubar-action:focus-visible {
+  background: var(--color-rowHover);
+}
+
+.menubar-shortcut {
+  margin-left: auto;
+  font-size: var(--text-caption);
+  color: var(--color-muted);
+}
+
+/* Quick launcher (P29 / Pass 514): single-column, never scrolls sideways. */
+
+.ql-dialog {
+  display: flex;
+  flex-direction: column;
+  width: min(560px, calc(100vw - 32px));
+  max-width: 100vw;
+  max-height: min(460px, calc(100dvh - 32px));
+  overflow-x: hidden;
+  overflow-y: hidden;
+  border-radius: var(--radius-xl);
+  background: var(--color-background);
+  color: var(--color-text);
+  box-shadow:
+    0 16px 48px var(--color-shadow),
+    0 0 0 1px var(--color-borderStrong);
+  font-size: var(--text-small);
+  box-sizing: border-box;
+}
+
+.ql-search {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+  height: 52px;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--color-divider);
+  color: var(--color-muted);
+}
+
+.ql-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-text);
+  font-size: var(--text-thread);
+  outline: none;
+}
+
+.ql-search input::placeholder {
+  color: var(--color-muted);
+}
+
+.ql-esc {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  color: var(--color-muted);
+}
+
+.ql-list {
+  flex: 1;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding: 6px;
+}
+
+.ql-group {
+  padding: 10px 10px 4px;
+  font-size: var(--text-caption);
+  color: var(--color-muted);
+}
+
+.ql-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  padding: 4px 10px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--color-text);
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ql-row[data-active] {
+  background: var(--color-selected);
+}
+
+.ql-row:hover {
+  background: var(--color-rowHover);
+}
+
+.ql-row[data-active]:hover {
+  background: var(--color-selected);
+}
+
+.ql-row-glyph {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 16px;
+  color: var(--color-textSoft);
+}
+
+.ql-row-body {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+}
+
+.ql-row-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+  color: var(--color-text);
+}
+
+.ql-row-sub {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-caption);
+  color: var(--color-muted);
+}
+
+.ql-row-trail {
+  flex: none;
+  font-size: var(--text-caption);
+  color: var(--color-muted);
+}
+
+.ql-empty {
+  padding: 12px 10px;
+  font-size: 12.5px;
+  color: var(--color-muted);
+}
+
+.ql-foot {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex: none;
+  height: 34px;
+  padding: 0 16px;
+  border-top: 1px solid var(--color-divider);
+  font-size: var(--text-caption);
+  color: var(--color-muted);
+}
+
+/* Window host wrappers for dedicated desktop shell windows */
+
+.launcher-window {
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  min-height: 100dvh;
+  background: transparent;
+}
+
+.launcher-window-menubar {
+  justify-content: flex-start;
+}
+
+/* Settings › General › Quick launcher */
+
+.ql-keys {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.ql-keys kbd {
+  min-width: 22px;
+  padding: 2px 6px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-5);
+  background: var(--color-sunken);
+  color: var(--color-text);
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  text-align: center;
+}
+
+.ql-recorder {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 4px;
+  border-radius: var(--radius-md);
+  outline: none;
+}
+
+.ql-recorder:focus-visible {
+  box-shadow: 0 0 0 2px var(--color-focus);
+}
+
+.ql-recorder-hint {
+  font-size: var(--text-meta);
+  color: var(--color-muted);
+}
+
+.ql-recorder-error {
+  flex-basis: 100%;
+  margin: 0;
+  font-size: var(--text-caption);
+  color: var(--color-danger);
+}
+
+.ql-warn-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 12px;
+  margin-top: 8px;
+  border: 1px solid var(--color-warnBorder);
+  border-radius: var(--radius-md);
+  background: var(--color-warnSoft);
+  color: var(--color-warnText);
+  font-size: var(--text-meta);
+}

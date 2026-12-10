@@ -4,9 +4,12 @@
  */
 import type { Approval as ApprovalWire } from "../generated/Approval";
 import type { Attachment } from "../generated/Attachment";
+import type { EngineInstalls as EngineInstallsWire } from "../generated/EngineInstalls";
 import type { EngineLimits as EngineLimitsWire } from "../generated/EngineLimits";
+import type { EngineStatus as EngineStatusWire } from "../generated/EngineStatus";
 import type { EngineTools as EngineToolsWire } from "../generated/EngineTools";
 import type { EngineUsage as EngineUsageWire } from "../generated/EngineUsage";
+import type { ProviderEntry as ProviderEntryWire } from "../generated/ProviderEntry";
 import type { LimitsOverview as LimitsOverviewWire } from "../generated/LimitsOverview";
 import type { ModelUsage as ModelUsageWire } from "../generated/ModelUsage";
 import type { PullCheck as PullCheckWire } from "../generated/PullCheck";
@@ -36,6 +39,7 @@ import type { NativeSessionCount as NativeSessionCountWire } from "../generated/
 import type { CleanupPreview as CleanupPreviewWire } from "../generated/CleanupPreview";
 import type { ThreadEvent } from "../generated/ThreadEvent";
 import type { UsageReport as UsageReportWire } from "../generated/UsageReport";
+import type { UsageScanProgress as UsageScanProgressWire } from "../generated/UsageScanProgress";
 
 export type { AcpRegistryEntry } from "../generated/AcpRegistryEntry";
 export type { BranchInfo } from "../generated/BranchInfo";
@@ -64,7 +68,10 @@ export type { CustomEngine } from "../generated/CustomEngine";
 export type { EngineFeedbackReceipt } from "../generated/EngineFeedbackReceipt";
 export type { EngineFeedbackRequest } from "../generated/EngineFeedbackRequest";
 export type { EngineModels } from "../generated/EngineModels";
-export type { EngineStatus } from "../generated/EngineStatus";
+export type EngineStatus = EngineStatusWire & { install_command?: string | null };
+export type ProviderEntry = ProviderEntryWire & { install_command?: string | null };
+export type ProviderList = { providers: Array<ProviderEntry>; install_commands?: Record<string, string> };
+export type EngineInstalls = EngineInstallsWire & { install_command?: string | null };
 export type { EngineTier } from "../generated/EngineTier";
 export type { FileDiff } from "../generated/FileDiff";
 export type { FsEntry } from "../generated/FsEntry";
@@ -115,7 +122,19 @@ export type Wired<T> = T extends bigint
       ? { [K in keyof T]: Wired<T[K]> }
       : T;
 
-export type UsageReport = Wired<UsageReportWire>;
+export type DeviceUsageSummary = {
+  device_id: string;
+  device_name: string;
+  os: string;
+  is_self: boolean;
+  scanned_at: string;
+  total_tokens: number;
+  total_cost: number | null;
+  engines: string[];
+};
+
+export type UsageReport = Wired<UsageReportWire> & { devices?: DeviceUsageSummary[]; selected_device?: string };
+export type UsageScanProgress = Wired<UsageScanProgressWire>;
 export type EngineUsage = Wired<EngineUsageWire>;
 export type ModelUsage = Wired<ModelUsageWire>;
 export type LimitsOverview = Wired<LimitsOverviewWire>;
@@ -135,6 +154,7 @@ export type PullDetailsResponse = Wired<PullDetailsResponseWire>;
 export type PullList = Wired<PullListWire>;
 export type PullListEntry = Wired<PullListEntryWire>;
 export type PullCheck = Wired<PullCheckWire>;
+export type { PullCheckLog } from "../generated/PullCheckLog";
 export type PullConversation = Wired<PullConversationWire>;
 export type PullFile = Wired<PullFileWire>;
 export type PullComment = Wired<PullCommentWire>;
@@ -176,7 +196,13 @@ export type { TaskRun } from "../generated/TaskRun";
 export type { WebhookFilter } from "../generated/WebhookFilter";
 export type { KeybindingsView } from "../generated/KeybindingsView";
 export type { CommitInfo } from "../generated/CommitInfo";
+export type { PreviewConsoleEntry } from "../generated/PreviewConsoleEntry";
 export type { PreviewTab } from "../generated/PreviewTab";
 export type { LocalServer } from "../generated/LocalServer";
 export type { KeybindingRule } from "../generated/KeybindingRule";
 export type { PreferenceView } from "../generated/PreferenceView";
+export type { GateHistoryOutcome } from "../generated/GateHistoryOutcome";
+export type { GateHistoryCounts } from "../generated/GateHistoryCounts";
+export type { GateHistoryEntry as GateHistoryEntryWire } from "../generated/GateHistoryEntry";
+export type { GateHistoryErrorNotice } from "../generated/GateHistoryErrorNotice";
+export type { GateHistorySummary as GateHistorySummaryWire } from "../generated/GateHistorySummary";

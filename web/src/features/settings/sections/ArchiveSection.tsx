@@ -18,7 +18,6 @@ export function ArchiveSection() {
   const [threads, setThreads] = useState<Thread[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<Thread | null>(null);
-  const columns = { gridTemplateColumns: "minmax(0, 1fr) 110px 190px" };
   useEffect(() => {
     const abort = new AbortController();
     api.archivedThreads(abort.signal).then(
@@ -57,9 +56,10 @@ export function ArchiveSection() {
           {groups.map((group) => (
               <section key={group.key} aria-label={group.name}>
                 <ArchiveGroupHead name={group.name} removed={group.removed} />
-                <div className="set-tbl" role="table" aria-label={`Archived threads in ${group.name}`}>
-                  {group.owned.map((thread) => (
-                    <div key={thread.id} role="row" className="set-tr" style={columns}>
+                <div className="set-tbl-scroll">
+                  <div className="set-tbl set-archive-tbl" role="table" aria-label={`Archived threads in ${group.name}`}>
+                    {group.owned.map((thread) => (
+                      <div key={thread.id} role="row" className="set-tr">
                       <span role="cell">{thread.title}</span>
                       <span role="cell" className="t3">{new Date(thread.updated_at).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}</span>
                       <span role="cell" className="row-actions">
@@ -83,7 +83,8 @@ export function ArchiveSection() {
                         </Button>
                       </span>
                     </div>
-                  ))}
+                    ))}
+                  </div>
                 </div>
               </section>
           ))}

@@ -126,7 +126,7 @@ export function RepositoriesSection({ projectId, projectName, disabled = false }
         {menu ? <Menu x={menu.x} y={menu.y} label="Repository" items={menu.items} onClose={() => setMenu(null)} /> : null}
       </Presence>
       {open?.kind === "add-folder" ? <AddFolderDialog {...common} /> : null}
-      {open?.kind === "scan" ? <ScanDialog projectId={projectId} mode={open.mode} onClose={() => setOpen(null)} onChanged={reload} /> : null}
+      {open?.kind === "scan" ? <ScanDialog projectId={projectId} projectName={projectName} mode={open.mode} onClose={() => setOpen(null)} onChanged={reload} /> : null}
       {open?.kind === "clone" && shown ? <CloneDialog {...common} projectName={projectName} directory={shown.clone_directory} /> : null}
       {open?.kind === "create" && shown ? <CreateDialog {...common} projectName={projectName} directory={shown.clone_directory} /> : null}
       {open?.kind === "cancel-clone" ? <CancelCloneDialog {...common} repo={open.repo} /> : null}

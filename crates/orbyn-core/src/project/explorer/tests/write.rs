@@ -1,7 +1,7 @@
 use super::*;
 use orbyn_contracts::{ExplorerFileAction as Action, PolicyEffect};
 
-async fn act(core: &Core, project: &Project, id: &str, action: Action) -> Result<()> {
+pub(super) async fn act(core: &Core, project: &Project, id: &str, action: Action) -> Result<()> {
     core.explorer_file_action(&project.id, id, &action, "test")
         .await
 }

@@ -89,10 +89,10 @@ export function PickedCard({ found, custom, onAgain, onReset }: { found: Found; 
         </span>
       </p>
       <p>
-        {`You picked ${part} ${found.name}. It uses ${found.label}`}
+        {`Picked ${part} ${found.name} (${found.label}). `}
         {found.sharedWith > 0
-          ? `, which ${found.sharedWith} other ${found.sharedWith === 1 ? "part" : "parts"} of the app use as well. Changing it changes all of them.`
-          : ". Nothing else uses it. Changing the colour below changes only this."}
+          ? `Shared by ${found.sharedWith} other ${found.sharedWith === 1 ? "part" : "parts"}; edits update all.`
+          : "Used only here."}
       </p>
     </section>
   );

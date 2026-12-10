@@ -1,5 +1,5 @@
-import { useMemo, useState } from "react";
-import { navigate } from "../../../product/state/route";
+import { useMemo, useState, type MouseEvent } from "react";
+import { isCrewTaskId, navigate } from "../../../product/state/route";
 import { ErrorState, Loading } from "../../../product/ui/states";
 import { Button } from "../../../ui/controls";
 import { useAreaOverride } from "../autopilot/approvals/areaOverride";
@@ -10,6 +10,7 @@ import { HELD } from "../autopilot/approvals/copy";
 import { UNAVAILABLE_REASON } from "../autopilot/review/Parts";
 import { runWrite, useWrites } from "../writes/store";
 import { ConfirmWrite, WriteStatus, type Ask } from "../writes/TaskWrite";
+import { useTerminalWaits } from "../../../product/state/terminalWaits";
 import { useConnection } from "../../../product/state/connection";
 import { viewOf, only } from "./assemble";
 import type { NeedsAction, NeedsItem, NeedsKind } from "./model";
@@ -18,10 +19,10 @@ import { useNeedsYou, type NeedsState } from "./useNeedsYou";
 import { useSharedNeeds } from "./NeedsYouShared";
 
 /**
- * The Needs you inbox on live data. Nothing is drawn while Crew Preview is off. Deny goes through the held-command client that
- * already exists. Approve and Open go to the Approvals tab, where the approve-once flow lives; the inbox has no approve flow of
- * its own. A demoted area's Review opens Autopilot by area and its Override… opens the page's own menu; both stay person-only.
- * Nothing here merges, reverts or approves anything.
+ * The Needs you inbox on live data. Nothing is drawn while Crew Preview is off. Held-command Approve and Deny both run
+ * inline through the held-command client (Approve requires the desktop shell's presence confirmation). A demoted area's
+ * Review opens Autopilot by area and its Override… opens the page's own menu; both stay person-only. Other task/merge
+ * items route to Thread or Crew Activity. Nothing here merges or reverts anything.
  */
 export function NeedsYouInbox() {
   // A service with Crew Preview off answers 404, and so does one with no Crew routes: both read as off, and no other route is read.
@@ -57,18 +58,32 @@ function Inbox({ project, state }: { project: string | null; state: NeedsState }
   if (state.status === "error") return <ErrorState title="Can’t read what needs you" failure={state.failure} onRetry={state.retry} />;
 
   const handlers: NeedsActions = {
-    act(item: NeedsItem, action: NeedsAction, anchor: HTMLElement) {
+    act(item: NeedsItem, action: NeedsAction, anchor: HTMLElement, event?: MouseEvent<HTMLButtonElement>) {
       if (item.kind === "questions") {
         // The question was asked in the task's lead thread; the row only opens it.
         if (action.key === "open-thread" && item.thread) navigate({ name: "thread", id: item.thread });
       }
-      else if (item.kind === "could_not_start") setAsking({ id: item.ref, name: item.from, kind: action.key === "retry" ? "retry" : "dismiss" });
-      else if (item.kind === "could_not_stop") {
-        // Stop again is the person's own cancel of the task, as the Board card's Stop again; Open task goes to the task's page.
-        if (action.key === "stop-again") void runWrite("cancel", item.ref, "", state.retry);
-        else navigate({ name: "crew", tab: "flow", task: item.ref });
+      else if (item.kind === "terminal_attention") {
+        // Open terminal goes to the thread and brings the terminal forward and writes nothing; answering stays in the thread.
+        if (action.key === "dismiss") state.dismiss(item.id);
+        else if (item.thread) useTerminalWaits.getState().open({ threadId: item.thread, terminalId: item.ref });
       }
-      else if (item.kind === "merge") navigate({ name: "crew", tab: "flow", task: item.ref });
+      else if (item.kind === "could_not_start" && action.key === "dismiss") state.dismiss(item.id);
+      else if (item.kind === "could_not_start") setAsking({ id: item.ref, name: item.from, kind: "retry" });
+      else if (item.kind === "could_not_stop") {
+        // Stop again is the person's own cancel of the task; Open task goes to Activity.
+        if (action.key === "stop-again") void runWrite("cancel", item.ref, "", state.retry);
+        else navigate({ name: "crew", tab: "activity", ...(isCrewTaskId(item.ref) ? { task: item.ref } : {}) });
+      }
+      else if (item.kind === "manual_check") {
+        navigate({ name: "crew", tab: "activity", ...(isCrewTaskId(item.ref) ? { task: item.ref } : {}) });
+      }
+      else if (item.kind === "merge" && action.key === "open-review") {
+        navigate({ name: "crew", tab: "activity", filter: "reviewer", ...(isCrewTaskId(item.ref) ? { task: item.ref } : {}) });
+      }
+      else if (item.kind === "merge") {
+        navigate({ name: "crew", tab: "activity", ...(isCrewTaskId(item.ref) ? { task: item.ref } : {}) });
+      }
       else if (item.kind === "autonomy") {
         // The demotion's own actions (needsyou-demoted): the row's Review opens the area, Override… the page's menu, Dismiss is remembered here.
         if (action.key === "dismiss") state.dismiss(item.id);
@@ -81,10 +96,20 @@ function Inbox({ project, state }: { project: string | null; state: NeedsState }
       else if (action.key === "dismiss") state.dismiss(item.id);
       else if (action.key === "sign-in") navigate({ name: "settings", section: "providers" });
       else if (action.key === "deny") state.hold(item.ref)?.deny();
-      else if (action.key === "approve" || action.key === "open") {
-        // A watch row opens that watch's own page on the Background tab; a background run opens the list it waits on.
+      else if (item.kind === "approval" && action.key === "approve") {
+        if (event) state.hold(item.ref)?.approve(event);
+      }
+      else if (item.kind === "background") {
         if (item.id.startsWith("watch:")) useWatchFocus.getState().ask(item.ref, item.project);
-        navigate({ name: "crew", tab: item.kind === "background" ? "background" : "approvals" });
+        if (item.thread) navigate({ name: "thread", id: item.thread });
+        else navigate({ name: "crew", tab: "activity" });
+      }
+      else if (item.kind === "stopped") {
+        if (item.thread) navigate({ name: "thread", id: item.thread });
+        else navigate({ name: "crew", tab: "activity", ...(isCrewTaskId(item.ref) ? { task: item.ref } : {}) });
+      }
+      else if (action.key === "open") {
+        navigate({ name: "crew", tab: "activity" });
       }
     },
     off(item, action) {
@@ -101,6 +126,15 @@ function Inbox({ project, state }: { project: string | null; state: NeedsState }
         if (action.key === "retry" && op?.kind === "retry" && op.phase === "failed" && op.code === "task_busy") return op.message;
         return null;
       }
+      if (item.kind === "approval" && action.key === "approve") {
+        const control = state.hold(item.ref);
+        if (!control) return UNAVAILABLE_REASON;
+        if (control.remote) return HELD.remote;
+        if (!control.desktop) return HELD.desktopOnly;
+        if (control.busy || control.asking) return "Waiting for the answer";
+        if (control.closed) return control.closed === "expired" ? HELD.expired : HELD.decided;
+        return null;
+      }
       // A break on main has no screen in this app yet to open.
       if (action.key !== "deny") return item.kind === "main" ? UNAVAILABLE_REASON : null;
       const control = state.hold(item.ref);
@@ -109,16 +143,31 @@ function Inbox({ project, state }: { project: string | null; state: NeedsState }
       if (control.closed) return control.closed === "expired" ? HELD.expired : HELD.decided;
       return control.remote ? HELD.remote : null;
     },
+    answer(item, reply) {
+      if (!item.questionId) return Promise.resolve(false);
+      return state.answer(item.questionId, reply);
+    },
+    replyState(item) {
+      if (!item.questionId) return { busy: false, error: null };
+      const current = state.answering[item.questionId];
+      return {
+        busy: current?.busy ?? false,
+        error: current?.error ?? null,
+        disabled: remote ? "Not available from another computer" : null,
+      };
+    },
   };
   const errors = items.flatMap((item) => {
-    const message = item.kind === "approval" ? state.hold(item.ref)?.error : null;
+    if (item.kind !== "approval") return [];
+    const control = state.hold(item.ref);
+    const message = control?.error ?? (control?.refused ? `${HELD.refused} ${HELD.refusedNote}` : null);
     return message ? [{ id: item.id, message }] : [];
   });
 
   return (
     <section ref={ref} className="ny-root" aria-label="Needs you">
       {items.length === 0 && state.partial.length === 0 ? (
-        <NeedsEmpty title="Nothing needs you" action={<Button small onClick={() => navigate({ name: "crew", tab: "flow" })}>Open the Flow view</Button>}>
+        <NeedsEmpty title="Nothing needs you" action={<Button small onClick={() => navigate({ name: "crew", tab: "activity" })}>View activity</Button>}>
           When something needs you, it appears here.
         </NeedsEmpty>
       ) : (
@@ -126,7 +175,7 @@ function Inbox({ project, state }: { project: string | null; state: NeedsState }
           <NeedsBar<NeedsKind | "all"> chips={kindChips(view, items.length)} active={view.filters.some((one) => one.kind === filter) ? filter : "all"} onPick={setFilter} rule={CHIP_NOTE} />
           <NeedsList items={shown} narrow={narrow} handlers={handlers} errors={state.partial} onRetry={state.retry} />
           {shown.some((item) => item.id.startsWith("twice:")) ? (
-            <p className="ny-note">A task that resumed after a restart is not listed: it is running again. Its card on the Board says so.</p>
+            <p className="ny-note">Resumed tasks are running again; see Activity.</p>
           ) : null}
           {items.filter((item) => item.kind === "could_not_start" || item.kind === "could_not_stop").map((item) => <WriteStatus key={item.id} id={item.ref} op={ops[item.ref]} />)}
           {errors.map((one) => <p key={one.id} className="ny-note" role="alert">{one.message}</p>)}

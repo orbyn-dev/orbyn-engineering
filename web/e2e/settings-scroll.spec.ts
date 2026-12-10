@@ -7,6 +7,7 @@ for (const width of [1024, 375]) {
     await page.goto("/#/settings/keybindings");
     const nav = page.getByRole("navigation", { name: "Settings sections" });
     await expect(nav.getByRole("link", { name: "Keybindings" })).toBeVisible();
+    await nav.getByRole("button", { name: "Advanced", exact: true }).click();
     await nav.getByRole("link", { name: "Maintenance", exact: true }).click();
     await expect(page.locator(".browser")).toBeAttached();
     await nav.getByRole("link", { name: "Keybindings" }).click();
@@ -19,7 +20,7 @@ for (const width of [1024, 375]) {
     try {
       await nav.getByRole("link", { name: "Maintenance", exact: true }).click();
       await expect(page.locator(".browser .sr-only").filter({ hasText: "Loading folders" })).toBeAttached();
-      await page.getByRole("button", { name: "Advanced", exact: true }).click();
+      await page.locator(".settings-main").getByRole("button", { name: "Advanced", exact: true }).click();
       await expect(page.locator(".browser")).toBeVisible();
       const main = page.locator("#main");
       await expect.poll(() => main.evaluate((element) => element.scrollHeight - element.clientHeight)).toBe(0);

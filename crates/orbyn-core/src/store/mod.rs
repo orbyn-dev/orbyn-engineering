@@ -15,6 +15,8 @@ mod catalog;
 mod changes;
 mod checkpoints;
 mod crew;
+mod crew_added_lanes;
+mod crew_artifact_prunes;
 mod crew_autonomy;
 mod crew_autonomy_person;
 #[cfg(test)]
@@ -23,6 +25,9 @@ mod crew_autopilot;
 mod crew_background;
 #[cfg(test)]
 mod crew_background_tests;
+mod crew_background_watch;
+#[cfg(test)]
+mod crew_background_watch_tests;
 mod crew_backtest;
 #[cfg(test)]
 mod crew_backtest_tests;
@@ -52,10 +57,12 @@ mod crew_escapes_tests;
 mod crew_eval_samples;
 #[cfg(test)]
 mod crew_eval_samples_tests;
+mod crew_finding_dismissals;
 mod crew_flow;
 #[cfg(test)]
 mod crew_formats_tests;
 mod crew_guard;
+mod crew_head_proofs;
 #[cfg(test)]
 mod crew_lease_tests;
 mod crew_leases;
@@ -67,6 +74,9 @@ mod crew_merge_forge;
 mod crew_skill_proposals;
 #[cfg(test)]
 mod crew_skill_proposals_tests;
+mod crew_solo_merges;
+#[cfg(test)]
+mod crew_solo_merges_tests;
 pub(crate) use crew_merge_corrections::ForgeCorrection;
 #[cfg(test)]
 mod code_run_waits_tests;
@@ -75,13 +85,19 @@ mod crew_manual_checks;
 #[cfg(test)]
 mod crew_manual_checks_tests;
 mod crew_merges;
+#[cfg(test)]
+mod crew_merges_tests;
 mod crew_needs_you;
+mod crew_oracle;
+#[cfg(test)]
+mod crew_oracle_tests;
 mod crew_paused_starts;
 #[cfg(test)]
 mod crew_paused_starts_tests;
 mod crew_person_commits;
 #[cfg(test)]
 mod crew_person_commits_tests;
+mod crew_profile;
 mod crew_provenance;
 #[cfg(test)]
 mod crew_provenance_tests;
@@ -92,8 +108,10 @@ mod crew_review_controls;
 #[cfg(test)]
 mod crew_review_migration_tests;
 mod crew_review_publications;
+mod crew_run_signatures;
 mod crew_runs;
 mod crew_schema;
+mod crew_task_checks;
 mod crew_task_ledger;
 #[cfg(test)]
 mod crew_tests;
@@ -103,6 +121,7 @@ mod device_grants;
 #[cfg(test)]
 mod device_grants_tests;
 pub use device_grants::{DeviceGrant, DeviceGrantFacts};
+mod gate_history;
 mod hub;
 mod installs;
 mod issues;
@@ -124,7 +143,11 @@ mod native_sessions;
 mod plan_mode_drop_tests;
 mod profiles;
 #[cfg(test)]
+mod pull_guide_repos_tests;
+#[cfg(test)]
 mod pull_repos_tests;
+#[cfg(test)]
+mod pull_viewed_repos_tests;
 #[cfg(test)]
 mod pull_watch_repos_tests;
 pub use profiles::{
@@ -135,11 +158,14 @@ pub use library::{
     EnvSetFields, EnvSetRow, MAX_ENV_SETS, MAX_PROMPTS, MAX_WORKFLOWS, PromptFields, PromptRow,
     WorkflowFields, WorkflowRow, name_key as library_name_key,
 };
+mod memory;
+pub use memory::{MEMORY_UNDO_SECS, MemoryFilter, NewMemory};
 mod project_changes;
 mod project_names;
 mod questions;
 mod queue;
 mod redaction;
+pub use redaction::StoredRedactionLedgerRow;
 mod runs;
 pub(crate) mod scoped_settings;
 #[cfg(feature = "engine-client")]
@@ -148,18 +174,25 @@ pub use account_sync::{MergeReport, SyncConflict};
 mod setup;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod thread_lifecycle_tests;
 mod threads;
+mod usage_snapshots;
 
 pub use billed_events::{AccountRead, BilledEvent, BilledTotal, Recorded, parse_billed_events};
 pub use changes::{KeptChange, Snapshot};
+pub use checkpoints::NativeSessionMove;
 pub use crew::{CrewPinnedRef, CrewTask};
+pub use crew_added_lanes::AddedLane;
 pub use crew_autonomy::{AreaChange, AreaEvent, AreaMode, AreaWrite};
 pub use crew_autonomy_person::{PersonWrite, Seen};
 pub use crew_autopilot::{AutopilotEvent, EVENT_KINDS};
 pub use crew_background::{
-    BackgroundReviewRow, BackgroundRow, BackgroundRunRow, NewBackground, NewWatchChange,
-    PER_PROJECT_MAX as BACKGROUND_PER_PROJECT_MAX, RunEnd, Unwound, WATCHES_PER_PROJECT_MAX,
-    WatchChangeRow, WatchRaisedRow, WatchStateRow,
+    BackgroundReviewRow, BackgroundRow, BackgroundRunRow, NewBackground,
+    PER_PROJECT_MAX as BACKGROUND_PER_PROJECT_MAX, RunEnd, Unwound,
+};
+pub use crew_background_watch::{
+    NewWatchChange, WATCHES_PER_PROJECT_MAX, WatchChangeRow, WatchRaisedRow, WatchStateRow,
 };
 pub use crew_backtest::{
     BacktestLaneRow, BacktestResultRow, BacktestRunRow, BacktestState, LaneState,
@@ -172,18 +205,24 @@ pub use crew_escape_checks::{CheckFinish, CheckProposal, EscapeCheckRecord};
 pub use crew_escape_person::{EVENTS_PER_PROJECT_MAX, EscapeDecision};
 pub use crew_escape_scan::{EscapesAdded, PossibleEscape};
 pub use crew_escapes::{
-    ESCAPES_PER_PROJECT_MAX, EVENTS_PER_ESCAPE_MAX, EscapeEventRecord, EscapeRecord, EscapeTally,
+    ESCAPES_PER_PROJECT_MAX, EVENTS_PER_ESCAPE_MAX, EscapeEventRecord, EscapeRecord,
+    EscapeReportData, EscapeReportMerge, EscapeTally,
 };
 pub use crew_eval_samples::CrewEvalSample;
+pub use crew_finding_dismissals::FindingDismissal;
 #[cfg(test)]
 pub(crate) use crew_flow::last_events_sql;
-pub use crew_flow::{DELIVERY_WINDOW, LIVE_WORKERS_MAX, LiveWorker, MESSAGE_WINDOW, MemberTimes};
+pub use crew_flow::{
+    DELIVERY_WINDOW, LIVE_WORKERS_MAX, LiveWorker, MESSAGE_WINDOW, MemberTimes, SubagentThreadRow,
+};
 pub use crew_guard::ENTRIES_MAX as GUARD_ENTRIES_MAX;
+pub use crew_head_proofs::{HeadProof, ProofOutcome};
 pub use crew_lessons::{CrewLesson, EVIDENCE_MAX, LessonEvidence, NewCrewLesson, UNDO_SECS};
 pub use crew_manual_checks::{ManualCheck, ManualCheckState, NOTE_MAX as MANUAL_CHECK_NOTE_MAX};
-pub use crew_merge_forge::{ForgeMerge, ForgePhase, ForgeResolution};
+pub use crew_merge_forge::{ForgeMerge, ForgePhase, ForgeResolution, usable_pull_url};
 pub use crew_merges::{MergeEntry, MergeRecord, MergeStateMove, OPEN_MERGE_STATES};
 pub use crew_needs_you::{NeedsYouDismissal, NeedsYouTask};
+pub use crew_oracle::{OracleRunRecord, StoredOracleCheck, StoredOracleSurvivor};
 pub use crew_paused_starts::{PAUSED_STARTS_PER_PROJECT, PausedStartRow};
 pub use crew_provenance::StoredHunk;
 pub use crew_resume::ResumeOutcome;
@@ -191,11 +230,14 @@ pub(crate) use crew_resume::{Lane, lane};
 pub use crew_review::{CrewFix, CrewReview, FindingRepro, StoredFinding};
 pub(crate) use crew_review_controls::{ReviewConsent, ReviewControl};
 pub(crate) use crew_review_publications::{Publication, PublicationState};
+pub use crew_run_signatures::CrewRunSignature;
 pub use crew_runs::CrewRun;
 pub use crew_skill_proposals::{
     CrewSkillProposal, NewCrewSkillProposal, PROPOSAL_TEXT_MAX, ReadyLessonGroup,
     proposal_group_key,
 };
+pub use crew_solo_merges::{NewSoloMerge, SoloMergeRecord};
+pub use crew_task_checks::{CrewTaskCheck, MAX_SAVED_CHECKS_PER_TASK, NewCrewTaskCheck};
 
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
@@ -215,10 +257,11 @@ use crate::util::{new_id, now};
 pub use approvals::{NewApproval, RememberRule};
 pub use hub::EventHub;
 pub use queue::{PullGuideWrite, WatchRow, WatchUpdate};
-pub use runs::{Admission, Recovery};
+pub use runs::{Admission, CumulativeTokens, Recovery, RunUsageTotal};
 pub(crate) use setup::{NewSetup, SetupState};
 use threads::thread_family_ids;
 pub use threads::{LifecycleRules, LimitStop, TickReport, default_settings};
+pub use usage_snapshots::StoredPeerUsageSnapshot;
 
 const ACTIVE_STATES: &str = "('admitted', 'starting', 'running', 'awaiting_approval')";
 
@@ -306,6 +349,71 @@ impl Store {
             upgrade,
             cancels: Mutex::default(),
         })
+    }
+
+    /// Replaces the on-disk SQLite database at `db_path` with a freshly migrated
+    /// empty database while keeping this `Store` usable in place.
+    pub fn reset_in_place(&self, db_path: &Path) -> Result<()> {
+        // Consistent lock order: write then read.
+        let mut write = self.writer();
+        let mut read = self.reader();
+        // Release all OS file handles to the database, WAL and SHM files before
+        // unlinking (required on Windows as well as clean on Unix).
+        *write = Connection::open_in_memory()?;
+        *read = Connection::open_in_memory()?;
+
+        let reopened: Result<(Connection, Connection)> = (|| {
+            for suffix in ["", "-wal", "-shm"] {
+                let mut os = db_path.as_os_str().to_owned();
+                os.push(suffix);
+                let target = std::path::PathBuf::from(os);
+                match std::fs::remove_file(&target) {
+                    Ok(()) => {}
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(error) => return Err(error.into()),
+                }
+            }
+
+            if let Some(parent) = db_path.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            let mut fresh_write = connect(db_path)?;
+            refuse_newer(&fresh_write)?;
+            fresh_write.pragma_update(None, "journal_mode", "WAL")?;
+            fresh_write.pragma_update(None, "synchronous", "NORMAL")?;
+            let _ = migrate(&mut fresh_write)?;
+            let fresh_read = connect(db_path)?;
+            Ok((fresh_write, fresh_read))
+        })();
+
+        match reopened {
+            Ok((fresh_write, fresh_read)) => {
+                *write = fresh_write;
+                *read = fresh_read;
+            }
+            Err(error) => {
+                // Best-effort reopen so the live daemon does not stay wedged on unmigrated `:memory:` handles.
+                if db_path.exists()
+                    && let (Ok(restored_write), Ok(restored_read)) =
+                        (connect(db_path), connect(db_path))
+                {
+                    *write = restored_write;
+                    *read = restored_read;
+                }
+                return Err(error);
+            }
+        }
+        drop(read);
+        drop(write);
+
+        self.cancels
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
+        self.project_changes.send_modify(|n| *n += 1);
+        self.run_changes.send_modify(|n| *n += 1);
+        self.account_changes.send_modify(|n| *n += 1);
+        Ok(())
     }
 
     /// The schema versions this start moved an existing database between, if it did.
@@ -545,16 +653,32 @@ impl Store {
         new: NewThread,
         setup: Option<&NewSetup>,
     ) -> Result<Thread> {
+        self.create_registered_thread_with_mode(
+            id,
+            new,
+            setup,
+            orbyn_contracts::PermissionMode::Supervised,
+        )
+    }
+
+    pub(crate) fn create_registered_thread_with_mode(
+        &self,
+        id: &str,
+        new: NewThread,
+        setup: Option<&NewSetup>,
+        permission_mode: orbyn_contracts::PermissionMode,
+    ) -> Result<Thread> {
         let stamp = now();
+        let mode_wire = wire_name(permission_mode)?;
         let worktree = new.worktree.as_ref();
         self.commit(|tx, _| {
             // New threads open at the top of the active list.
             tx.execute(
                 "INSERT INTO threads (id, project_id, title, engine, model, cwd,
                     worktree_path, worktree_branch, worktree_base, skill_profile,
-                    created_at, updated_at, position, parent_thread_id, relation, scratch)
+                    created_at, updated_at, position, parent_thread_id, relation, scratch, permission_mode)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11,
-                    (SELECT COALESCE(MIN(position), 0) - 1 FROM threads), ?12, ?13, ?14)",
+                    (SELECT COALESCE(MIN(position), 0) - 1 FROM threads), ?12, ?13, ?14, ?15)",
                 params![
                     id,
                     new.project_id,
@@ -570,6 +694,7 @@ impl Store {
                     new.parent_thread_id,
                     new.relation,
                     new.scratch,
+                    mode_wire,
                 ],
             )?;
             if let Some(setup) = setup {
@@ -726,16 +851,26 @@ impl Store {
     /// first. A link names its repository, and the project's own repository is the
     /// project, so another repository's number never matches.
     pub fn threads_linked_to_pull(&self, project_id: &str, number: u64) -> Result<Vec<Thread>> {
+        self.threads_linked_to_repo_pull(project_id, project_id, number)
+    }
+
+    /// The same for one repository of the project: `repo_id` is the project's own id for its primary repository.
+    pub fn threads_linked_to_repo_pull(
+        &self,
+        project_id: &str,
+        repo_id: &str,
+        number: u64,
+    ) -> Result<Vec<Thread>> {
         let conn = self.reader();
         let mut statement = conn.prepare(
             "SELECT threads.* FROM threads
              JOIN thread_pull_requests ON thread_pull_requests.thread_id = threads.id
-             WHERE threads.project_id = ?1 AND thread_pull_requests.repo_id = ?1
-               AND thread_pull_requests.number = ?2
+             WHERE threads.project_id = ?1 AND thread_pull_requests.repo_id = ?2
+               AND thread_pull_requests.number = ?3
              ORDER BY threads.updated_at DESC, threads.created_at DESC",
         )?;
         let threads = statement
-            .query_map(params![project_id, number as i64], thread_row)?
+            .query_map(params![project_id, repo_id, number as i64], thread_row)?
             .collect::<Result<Vec<_>, _>>()?;
         threads
             .into_iter()
@@ -1022,6 +1157,7 @@ fn with_run_state(conn: &Connection, mut thread: Thread) -> Result<Thread> {
             |row| row.get(0),
         )?;
     }
+    thread.profile_application = profiles::read_application(conn, "thread", &thread.id)?;
     Ok(thread)
 }
 
@@ -1199,6 +1335,7 @@ fn thread_row(row: &Row<'_>) -> rusqlite::Result<Thread> {
         removed_project_name: row.get("removed_project_name")?,
         source: row.get("source")?,
         imported_at: row.get("imported_at")?,
+        profile_application: None,
         cwd: row.get("cwd")?,
         worktree,
         skill_profile: row.get("skill_profile")?,

@@ -1,23 +1,26 @@
-import { AlarmClock, Check, CircleCheck, CircleDashed, Clock, GitBranch, Pin, PinOff, X } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { AlarmClock, Check, ChevronRight, CircleCheck, Clock, GitBranch, Pin, PinOff, X } from "lucide-react";
+import { memo, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { Project, Thread } from "../../../api/types";
-import { compactAge, elapsed } from "../../../lib/format";
+import { compactAge } from "../../../lib/format";
 import { isUnmanaged, unmanagedReason } from "../../../product/engines/unmanaged";
 import { runStateLabels } from "../../../product/runs/stateLabels";
-import { useNow } from "../../../lib/useNow";
 import { routeHref } from "../../../product/state/route";
 import { engineById, useWorkspace } from "../../../product/state/workspace";
 import { EngineGlyph, ProjectBadge } from "../../../product/ui/badges";
+import { BotFace, useBotSessionFocus } from "../../crew";
 import type { DropVerb, SidebarSection } from "./groups";
 import { IssueMark } from "../../issues";
 import { createLongPress } from "./longPress";
+import { NestedBotRows } from "./NestedBotRows";
 import { createSwipeReveal } from "./swipeReveal";
 import { threadRunState } from "./RunState";
+import { deriveChiefState, mapThreadToBotState, type DelegatedBotSummary } from "./threadBots";
 import { useThreadWaiting } from "../../../product/state/waitingThreads";
+import { warmThread } from "../../../product/state/threadLogs";
 
-const DONE_WINDOW_MS = 5 * 60_000;
 const HOVER_DELAY_MS = 150;
+const EMPTY_BOTS: readonly DelegatedBotSummary[] = [];
 
 
 const VERB_BADGE: Record<DropVerb, { label: string; icon: ReactNode }> = {
@@ -29,9 +32,7 @@ const VERB_BADGE: Record<DropVerb, { label: string; icon: ReactNode }> = {
 };
 
 interface RowStatus {
-  /** Leading 14px glyph: spinner, amber dot or red x. Nothing for idle and settled rows. */
-  glyph: ReactNode;
-  /** Trailing text: a short status word, or the relative age. */
+  /** Trailing text: a short status word, dot, or the relative age. */
   text: ReactNode;
   /** Why the person is needed, for lists that show only that: lower case, or null. */
   reason: "approval" | "question" | "limit" | "terminal" | null;
@@ -40,14 +41,17 @@ interface RowStatus {
 
 function useRowStatus(thread: Thread): RowStatus {
   const active = thread.active_run;
-  const now = useNow(active !== null);
   const approvals = useWorkspace((state) => state.approvals.data);
   const terminalWaits = useThreadWaiting(thread.id);
   if (terminalWaits && active?.state !== "awaiting_approval") {
     // An engine console in a terminal of this thread waits for the person (docs/cli-agent-attention.md).
     return {
-      glyph: <span className="status-dot tone-warn" aria-hidden />,
-      text: <span className="row-status tone-warn">Terminal</span>,
+      text: (
+        <>
+          <span className="status-dot tone-warn" title="Terminal" aria-hidden />
+          <span className="sr-only">Terminal</span>
+        </>
+      ),
       reason: "terminal",
       running: false,
     };
@@ -55,20 +59,25 @@ function useRowStatus(thread: Thread): RowStatus {
   if (active) {
     if (active.state === "awaiting_approval") {
       const asking = approvals && !approvals.some((approval) => approval.thread_id === thread.id);
+      const word = asking ? "Question" : "Approval";
       return {
-        glyph: <span className="status-dot tone-warn" aria-hidden />,
-        text: <span className="row-status tone-warn">{asking ? "Question" : "Approval"}</span>,
+        text: (
+          <>
+            <span className="status-dot tone-warn" title={word} aria-hidden />
+            <span className="sr-only">{word}</span>
+          </>
+        ),
         reason: asking ? "question" : "approval",
         running: false,
       };
     }
     const label = active.state === "admitted" ? "Queued" : thread.goal ? "Goal" : "Working";
     return {
-      glyph: <CircleDashed size={14} className="spin" aria-hidden />,
       text: (
-        <span className="row-status">
-          {label} {elapsed(active.started_at, now)}
-        </span>
+        <>
+          <span className="status-dot tone-ink" title={label} aria-hidden />
+          <span className="sr-only">{label}</span>
+        </>
       ),
       reason: null,
       running: true,
@@ -76,31 +85,29 @@ function useRowStatus(thread: Thread): RowStatus {
   }
   if (thread.lifecycle?.limit) {
     return {
-      glyph: <span className="status-dot tone-warn" aria-hidden />,
-      text: <span className="row-status tone-warn">Limited</span>,
+      text: (
+        <>
+          <span className="status-dot tone-warn" title="Limited" aria-hidden />
+          <span className="sr-only">Limited</span>
+        </>
+      ),
       reason: "limit",
       running: false,
     };
   }
-  const state = thread.last_run_state;
-  if (state === "failed") {
+  if (thread.last_run_state === "failed") {
     return {
-      glyph: <X size={14} className="tone-danger" aria-hidden />,
-      text: <span className="row-status tone-danger">Failed</span>,
+      text: (
+        <>
+          <span className="status-dot tone-danger" title="Failed" aria-hidden />
+          <span className="sr-only">Failed</span>
+        </>
+      ),
       reason: null,
       running: false,
     };
   }
-  if (state === "interrupted") {
-    return { glyph: null, text: <span className="row-status">Interrupted</span>, reason: null, running: false };
-  }
-  const fresh =
-    thread.lifecycle?.unread ?? Date.now() - new Date(thread.updated_at).getTime() < DONE_WINDOW_MS;
-  if (state === "completed" && fresh) {
-    return { glyph: null, text: <span className="row-status">Done</span>, reason: null, running: false };
-  }
   return {
-    glyph: null,
     text: (
       <time className="row-age" dateTime={thread.updated_at}>
         {compactAge(thread.updated_at)}
@@ -175,7 +182,7 @@ export interface RowActions {
   onDismissWoke(thread: Thread): void;
 }
 
-export function ThreadRow({
+export const ThreadRow = memo(function ThreadRow({
   thread,
   section,
   selected,
@@ -191,6 +198,11 @@ export function ThreadRow({
   verb,
   actions,
   jumpHint,
+  bots = EMPTY_BOTS,
+  botsExpanded = false,
+  focusedBotId = null,
+  onToggleBots,
+  onSelectBot,
 }: {
   /** A row under its project folder: indented, status at the right. */
   nested?: boolean;
@@ -212,6 +224,11 @@ export function ThreadRow({
   /** Set during a drag or a press-drag: what letting go does to this row. */
   verb: DropVerb | null;
   actions: RowActions;
+  bots?: readonly DelegatedBotSummary[];
+  botsExpanded?: boolean;
+  focusedBotId?: string | null;
+  onToggleBots?: (id: string) => void;
+  onSelectBot?: (thread: Thread, bot: DelegatedBotSummary) => void;
 }) {
   const project = useWorkspace((state) => state.projects.data?.find((p) => p.id === thread.project_id));
   const engine = useWorkspace((state) => engineById(state.engines.data, thread.engine));
@@ -230,10 +247,19 @@ export function ThreadRow({
   const pinned = Boolean(lifecycle?.pinned_at);
   const unread = lifecycle?.unread === true;
   const status = useRowStatus(thread);
+  const hasBots = bots.length > 0;
+  const chiefState = deriveChiefState(thread, bots);
+  const delegatedStatus =
+    hasBots && (chiefState === "waiting" || chiefState === "failed") && chiefState !== mapThreadToBotState(thread)
+      ? chiefState === "waiting"
+        ? "Delegated bot waiting"
+        : "Delegated bot failed"
+      : null;
   const details = [
     projectName,
     branch,
     thread.model ? `${engineName}, ${thread.model}` : engineName,
+    delegatedStatus,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -399,6 +425,7 @@ export function ThreadRow({
   ) : null;
 
   const title = <span className="thread-row-title">{thread.title}</span>;
+  const childActive = selected && botsExpanded && focusedBotId !== null && bots.some((bot) => bot.id === focusedBotId);
 
   return (
     <li
@@ -409,6 +436,7 @@ export function ThreadRow({
       data-selected={multiSelected || undefined}
       data-highlight={highlighted || undefined}
       data-file-over={fileOver || undefined}
+      data-has-bots={hasBots ? "true" : undefined}
       onDragOver={(event) => {
         if (!event.dataTransfer.types.includes("Files")) return;
         event.preventDefault();
@@ -422,6 +450,22 @@ export function ThreadRow({
         actions.onFiles(thread, [...event.dataTransfer.files]);
       }}
     >
+      {hasBots ? (
+        <button
+          type="button"
+          className="sb-thread-chv"
+          tabIndex={-1}
+          aria-expanded={botsExpanded}
+          aria-label={botsExpanded ? `Collapse delegated bots for ${thread.title}` : `Expand delegated bots for ${thread.title}`}
+          onClick={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            onToggleBots?.(thread.id);
+          }}
+        >
+          <ChevronRight size={12} aria-hidden />
+        </button>
+      ) : null}
       <a
         ref={rowEl}
         className="thread-row"
@@ -430,6 +474,7 @@ export function ThreadRow({
         data-unread={unread || undefined}
         data-multiline={multiline || undefined}
         data-nested={nested || undefined}
+        data-child-active={childActive ? "true" : undefined}
         href={routeHref({ name: "thread", id: thread.id })}
         aria-current={selected ? "page" : undefined}
         tabIndex={focusable ? 0 : -1}
@@ -446,9 +491,13 @@ export function ThreadRow({
             event.preventDefault();
             return;
           }
+          if (event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey && event.detail < 2) {
+            useBotSessionFocus.getState().clear();
+          }
           actions.onClick(event, thread);
         }}
         onPointerDown={(event) => {
+          warmThread(thread.id);
           stopHover();
           longPress.down(event);
           swipe.down(event);
@@ -467,6 +516,7 @@ export function ThreadRow({
           swipe.end();
         }}
         onFocus={(event) => {
+          warmThread(thread.id);
           actions.onRowFocus(thread.id);
           if (!event.currentTarget.matches(":focus-visible")) return;
           startHover(event.currentTarget.getBoundingClientRect());
@@ -477,6 +527,7 @@ export function ThreadRow({
         }}
         onPointerEnter={(event) => {
           if (event.pointerType !== "mouse") return;
+          warmThread(thread.id);
           menuFromRow.current = false;
           startHover(event.currentTarget.getBoundingClientRect());
         }}
@@ -490,7 +541,9 @@ export function ThreadRow({
           actions.onMenu(event, thread);
         }}
       >
-        <span className="row-glyph">{status.glyph}</span>
+        <span className="sb-bot-face" aria-hidden="true">
+          <BotFace role="chief_of_staff" size={16} state={chiefState} halo={false} />
+        </span>
         {title}
         {wokeMark}
         {pinMark}
@@ -504,6 +557,14 @@ export function ThreadRow({
       <span id={detailsId} className="sr-only">
         {details}
       </span>
+      {hasBots && botsExpanded ? (
+        <NestedBotRows
+          threadTitle={thread.title}
+          bots={bots}
+          focusedBotId={selected ? focusedBotId : null}
+          onSelect={(bot) => onSelectBot?.(thread, bot)}
+        />
+      ) : null}
       {hover && !dragging ? (
         <ThreadHoverCard
           thread={thread}
@@ -516,4 +577,4 @@ export function ThreadRow({
       ) : null}
     </li>
   );
-}
+});

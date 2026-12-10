@@ -28,7 +28,7 @@ use crate::store::{
 const DAY_SECS: i64 = 86_400;
 const MOST_NAME_LEN: usize = 128;
 /// Words that make a lane, engine or budget key look like a builder or like money.
-const BUILDER_WORDS: [&str; 4] = ["builder", "implementer", "coder", "author"];
+pub(super) const BUILDER_WORDS: [&str; 4] = ["builder", "implementer", "coder", "author"];
 const MONEY_WORDS: [&str; 12] = [
     "usd", "eur", "gbp", "dollar", "dollars", "cent", "cents", "cost", "price", "money", "spend",
     "currency",
@@ -62,13 +62,13 @@ pub struct BacktestRequest {
     pub budgets: BTreeMap<String, u64>,
 }
 
-fn words(name: &str) -> impl Iterator<Item = String> + '_ {
+pub(super) fn words(name: &str) -> impl Iterator<Item = String> + '_ {
     name.split(|c: char| !c.is_ascii_alphanumeric())
         .filter(|word| !word.is_empty())
         .map(str::to_ascii_lowercase)
 }
 
-fn check_name(what: &str, name: &str) -> Result<()> {
+pub(super) fn check_name(what: &str, name: &str) -> Result<()> {
     if name.trim().is_empty()
         || name.len() > MOST_NAME_LEN
         || name.chars().any(|c| c.is_control() || c == '$')

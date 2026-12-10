@@ -22,22 +22,24 @@ export function Act({
   primary,
   onAct,
   busy,
-  planned,
+  planned: _planned,
+  held,
 }: {
   label: string;
   primary?: boolean;
   onAct?: () => void | Promise<void>;
   busy?: boolean;
-  /** Not built in the app: the frame draws the shared Planned pill after the label. */
+  /** Kept optional for preview frame model compatibility. */
   planned?: boolean;
+  /** Why this write waits for now (another answer is on its way): disabled, with the reason, unlike `unavailable`. */
+  held?: string;
 }) {
-  const content = (
-    <>
-      {label}
-      {planned ? <span className="cx-cwpv">Planned</span> : null}
-    </>
-  );
-  return onAct ? (
+  const content = label;
+  return onAct && held ? (
+    <Button small tone={primary ? "primary" : "secondary"} disabled aria-disabled title={held} aria-description={held}>
+      {content}
+    </Button>
+  ) : onAct ? (
     <Button small tone={primary ? "primary" : "secondary"} onClick={() => void onAct()} busy={busy}>
       {content}
     </Button>
@@ -72,10 +74,10 @@ export function Status({ tone, working, children }: { tone: StatusTone; working?
   );
 }
 
-const TAG_CLASS = { hi: "crew-tag crew-tag-hi", lo: "crew-tag crew-tag-lo" } as const;
+const TAG_CLASS = { hi: "crew-tag crew-tag-hi", lo: "crew-tag crew-tag-lo", am: "crew-tag crew-tag-am" } as const;
 const BOX_CLASS = { amber: "crew-box crew-box-amber", red: "crew-box crew-box-red" } as const;
 
-export function Tag({ children, tone }: { children: ReactNode; tone?: "hi" | "lo" }) {
+export function Tag({ children, tone }: { children: ReactNode; tone?: "hi" | "lo" | "am" }) {
   return <span className={tone ? TAG_CLASS[tone] : "crew-tag"}>{children}</span>;
 }
 
@@ -120,11 +122,11 @@ export function Box({
   );
 }
 
-export function EmptyState({ heading, text, action }: { heading: string; text: string; action?: ReactNode }) {
+export function EmptyState({ heading, text, action }: { heading: string; text?: string; action?: ReactNode }) {
   return (
     <div className="crew-state" role="status">
       <b>{heading}</b>
-      <p>{text}</p>
+      {text ? <p>{text}</p> : null}
       {action}
     </div>
   );

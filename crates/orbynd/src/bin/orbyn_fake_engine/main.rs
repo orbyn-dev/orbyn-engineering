@@ -9,6 +9,9 @@
 //! prompt, `[crew-worker:<file>:<summary>]` writes, commits and reports a file. With
 //! `ORBYN_FAKE_LOSE_SESSION` set, Claude and Codex refuse every resume.
 //!
+//! The ACP agent answers four launch shapes as its first arguments: `acp`, `--acp`,
+//! `--profile acp`, Grok's `--no-auto-update ... agent stdio`, Copilot's `--no-auto-update --acp --stdio` and Droid's `exec --output-format acp`; the launch is recorded as mode `acp` with the arguments as given.
+//!
 //! Copied under the name `git` (or `git.exe`), it also stands in for Git: `version`
 //! answers an old release and every other call runs the real Git named by
 //! `ORBYN_FAKE_GIT_REAL`.
@@ -81,6 +84,15 @@ fn main() {
             codex();
         }
         "-p" if !args.iter().any(|arg| arg == "--input-format") => one_shot(),
+        // Factory Droid: `exec --output-format acp` starts the ACP agent; any other `exec` is a one-shot run.
+        "exec"
+            if args
+                .windows(2)
+                .any(|pair| pair == ["--output-format", "acp"]) =>
+        {
+            record_launch("acp", &args);
+            acp();
+        }
         "exec" => one_shot(),
         "-p" => {
             record_launch("claude", &args);
@@ -92,7 +104,18 @@ fn main() {
             probe_service(&args);
             claude(&args);
         }
-        "acp" => {
+        // `acp` (most engines), `--acp` (Cline) and `--profile acp` (DeepSeek's `dsh`) all start the ACP agent.
+        "acp" | "--acp" => {
+            record_launch("acp", &args);
+            acp();
+        }
+        "--profile" if args.get(1).map(String::as_str) == Some("acp") => {
+            record_launch("acp", &args);
+            acp();
+        }
+        // Grok Build: global flags (`--no-auto-update --permission-mode <mode>`) come before `agent stdio`.
+        // GitHub Copilot: `--no-auto-update --acp --stdio`.
+        "--no-auto-update" if args.iter().any(|arg| arg == "agent" || arg == "--acp") => {
             record_launch("acp", &args);
             acp();
         }

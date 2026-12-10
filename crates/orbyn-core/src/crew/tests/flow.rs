@@ -74,8 +74,13 @@ pub(super) fn crew_rows(w: &super::harness::World) -> Vec<(String, i64)> {
         .collect()
 }
 
-/// Every Flow read for a task and its crew, as one text, so a leak anywhere shows.
-async fn everything(w: &super::harness::World, crew_id: &str, task: &str) -> String {
+/// Every Flow read for a task and its crew, separated into `(non_lane_text, lane_text)`, so a leak anywhere shows while
+/// allowing `FlowLaneDetail` to carry `worker_thread_*` and `lane_thread_*` for `#/threads/{thread_id}` routing (#2893).
+async fn everything_parts(
+    w: &super::harness::World,
+    crew_id: &str,
+    task: &str,
+) -> (String, String) {
     let list = w
         .core
         .crew_flow_tasks(crew_id, None, None, None, page())
@@ -89,13 +94,21 @@ async fn everything(w: &super::harness::World, crew_id: &str, task: &str) -> Str
             serde_json::to_string(&w.core.crew_flow_lane(task, &lane.lane).await.unwrap()).unwrap(),
         );
     }
-    format!(
-        "{} {} {} {}",
-        serde_json::to_string(&list).unwrap(),
-        serde_json::to_string(&detail).unwrap(),
-        serde_json::to_string(&crews).unwrap(),
-        lanes.join(" ")
+    (
+        format!(
+            "{} {} {}",
+            serde_json::to_string(&list).unwrap(),
+            serde_json::to_string(&detail).unwrap(),
+            serde_json::to_string(&crews).unwrap(),
+        ),
+        lanes.join(" "),
     )
+}
+
+/// Every Flow read for a task and its crew, as one text, so a leak anywhere shows.
+async fn everything(w: &super::harness::World, crew_id: &str, task: &str) -> String {
+    let (non_lane, lane_text) = everything_parts(w, crew_id, task).await;
+    format!("{non_lane} {lane_text}")
 }
 
 #[tokio::test]
@@ -162,12 +175,15 @@ async fn the_cells_follow_a_task_through_its_review_and_the_reads_change_nothing
             .into_iter()
             .collect::<Vec<_>>(),
         [
+            "added_after_pass",
+            "added_by_person",
             "commit",
             "confirmed",
             "engine",
             "findings",
             "group",
             "lane",
+            "level",
             "model",
             "round",
             "same_engine",
@@ -179,6 +195,7 @@ async fn the_cells_follow_a_task_through_its_review_and_the_reads_change_nothing
         ]
     );
     assert_eq!(lane.group, "code");
+    assert_eq!(lane.level.as_deref(), Some("reviewer"));
     assert_eq!(
         lane.tier.as_deref(),
         Some("lead"),
@@ -361,11 +378,22 @@ async fn a_lane_read_serves_its_rule_and_the_change_it_read_alone() {
 
     // The security lane: a rule of the repository asks for it, locks it, and names the paths the change must touch.
     let security = w.core.crew_flow_lane(&subject, "security").await.unwrap();
+    assert!(security.given.read_only_checkout);
+    assert!(!security.given.author_transcript_shared);
     assert_eq!(security.rule_absent, None);
     let rule = security.rule.expect("the security lane's rule");
     assert!(rule.by_rule, "a rule of the repository asks for it");
     assert!(rule.locked, "the rule locks the lane");
     assert_eq!(rule.when_paths, Some(vec!["src/**".to_owned()]));
+    assert_eq!(
+        rule.rules,
+        vec![orbyn_contracts::FlowLaneRuleEntry {
+            title: "security".to_owned(),
+            source_path: ".orbyn/crew.json".to_owned(),
+            locked: true,
+            when_paths: Some(vec!["src/**".to_owned()]),
+        }]
+    );
     // The change it read: the builder's committed file, as counts and never a patch, from the commit the work started from.
     assert_eq!(security.given.diff_absent, None);
     let diff = security.given.diff.expect("the change the lane read");
@@ -401,10 +429,13 @@ async fn a_lane_read_serves_its_rule_and_the_change_it_read_alone() {
         .await
         .unwrap();
     assert_eq!(code.rule_absent, None);
+    assert!(code.given.read_only_checkout);
+    assert!(!code.given.author_transcript_shared);
     let code_rule = code.rule.expect("the code lane answers its rule");
     assert!(!code_rule.by_rule, "no rule of the repository names it");
     assert!(!code_rule.locked);
     assert_eq!(code_rule.when_paths, None, "no rule names it at all");
+    assert!(code_rule.rules.is_empty());
     assert_eq!(code.lane.lane, "correctness");
     assert!(code.findings.iter().all(|f| f.lane == "correctness"));
     assert!(security.findings.iter().all(|f| f.lane == "security"));
@@ -514,7 +545,8 @@ async fn the_answer_key_and_a_checks_text_are_never_in_a_read() {
     for check in &key.checks {
         forbidden.push(check.id.as_str().to_owned());
     }
-    let text = everything(&w, &crew_id, &subject).await;
+    let (non_lane_text, lane_text) = everything_parts(&w, &crew_id, &subject).await;
+    let text = format!("{non_lane_text} {lane_text}");
     for (n, needle) in forbidden.iter().filter(|n| n.len() > 3).enumerate() {
         assert!(
             !text.contains(needle.as_str()),
@@ -522,7 +554,10 @@ async fn the_answer_key_and_a_checks_text_are_never_in_a_read() {
         );
     }
     for field in ["worktree", "thread", "protected", "repro", "answer_key"] {
-        assert!(!text.contains(field), "a read names {field}");
+        assert!(!non_lane_text.contains(field), "a read names {field}");
+    }
+    for field in ["worktree", "protected", "repro", "answer_key"] {
+        assert!(!lane_text.contains(field), "a lane read names {field}");
     }
     let worktree = w.core.store.crew_run(&subject).unwrap().unwrap().worktree;
     if let Some(path) = worktree {
@@ -994,4 +1029,397 @@ async fn the_you_cell_reads_the_one_needs_you_field() {
             .all(|item| item.id != id)
     );
     assert_eq!(you_cell(&w, &crew_id, &id), State::Failed);
+}
+
+#[tokio::test]
+async fn a_lane_read_reports_read_only_checkout_rules_and_keeps_h1_withheld() {
+    let command = format!("echo {KEY_MARKER}");
+    let mut draft = finding("src/lib.txt", 1, "It wraps on a large value.");
+    draft["evidence"] = json!(format!("The command {command} triggered a failure."));
+    let w = crew(arc(move |n, root| match n {
+        0 => {
+            let turn = built(root);
+            commit_all(root, "the work");
+            turn
+        }
+        _ => reviewed(vec![draft.clone()]),
+    }))
+    .await;
+    super::review::commit_rules(
+        &w,
+        &json!({ "required": ["checks"], "lanes": [
+            { "lane": "correctness", "locked": false },
+            { "lane": "security", "when": { "paths": ["src/**", &format!("{command}/**")] }, "locked": true },
+        ] })
+        .to_string(),
+    );
+    let subject = w.built_work().await;
+    let lanes = w.review(&subject, &["correctness", "security"]).await;
+    for lane in &lanes {
+        w.until_state(lane, "passed").await;
+    }
+
+    let correctness = w
+        .core
+        .crew_flow_lane(&subject, "correctness")
+        .await
+        .unwrap();
+    assert!(correctness.given.read_only_checkout);
+    assert!(!correctness.given.author_transcript_shared);
+    let c_rule = correctness.rule.as_ref().expect("correctness rule");
+    assert_eq!(c_rule.rules.len(), 1);
+    assert_eq!(c_rule.rules[0].title, "correctness");
+    assert_eq!(c_rule.rules[0].source_path, ".orbyn/crew.json");
+    assert!(!c_rule.rules[0].locked);
+    assert_eq!(c_rule.rules[0].when_paths, None);
+
+    let security = w.core.crew_flow_lane(&subject, "security").await.unwrap();
+    assert!(security.given.read_only_checkout);
+    assert!(!security.given.author_transcript_shared);
+    let s_rule = security.rule.as_ref().expect("security rule");
+    assert_eq!(s_rule.rules.len(), 1);
+    assert_eq!(s_rule.rules[0].title, "security");
+    assert_eq!(s_rule.rules[0].source_path, ".orbyn/crew.json");
+    assert!(s_rule.rules[0].locked);
+    assert!(
+        s_rule.rules[0]
+            .when_paths
+            .as_ref()
+            .is_some_and(|paths| paths.iter().any(|p| p == "src/**"))
+    );
+
+    let key = w.core.store.crew_answer_key(&subject).unwrap().unwrap();
+    let run = w.core.store.crew_run(&subject).unwrap().unwrap();
+    let json = format!(
+        "{} {}",
+        serde_json::to_string(&correctness).unwrap(),
+        serde_json::to_string(&security).unwrap()
+    );
+    assert!(!json.contains(&command), "H1: key command leaked");
+    assert!(!json.contains(KEY_MARKER), "H1: key marker leaked");
+    assert!(!json.contains(key.id.as_str()), "H1: key id leaked");
+    if let Some(worktree) = run.worktree.as_deref() {
+        assert!(!json.contains(worktree), "H1: worktree leaked");
+    }
+    if let Some(thread) = run.worker_thread_id.as_deref() {
+        assert_eq!(correctness.worker_thread_id.as_deref(), Some(thread));
+        assert_eq!(security.worker_thread_id.as_deref(), Some(thread));
+        let task_detail = serde_json::to_string(&w.core.crew_flow_task(&subject).unwrap()).unwrap();
+        assert!(
+            !task_detail.contains(thread),
+            "H1: thread id leaked into task detail"
+        );
+    }
+}
+
+#[tokio::test]
+async fn task_gates_endpoint_returns_provenance_and_withholds_reason_until_final() {
+    let w = crew(arc(|n, root| match n {
+        0 => built(root),
+        _ => reviewed(vec![]),
+    }))
+    .await;
+    let subject = w.built_work().await;
+    let run = w.core.store.crew_run(&subject).unwrap().unwrap();
+    let task = w.task(&subject);
+
+    // Run a review lane so a review gate exists too.
+    let lanes = w.review(&subject, &["correctness"]).await;
+    for lane in &lanes {
+        w.until_state(lane, "passed").await;
+    }
+
+    // Add a ConfirmedFinding gate and a Person gate to cover all three deciders ("code", "finding", "person").
+    let ev = w.core.store.crew_evidence(&subject).unwrap().remove(0);
+    let mut finding_gate = orbyn_contracts::Gate {
+        v: 0,
+        id: ev.id.clone(),
+        crew_id: orbyn_contracts::CrewId::new(&task.crew_id).unwrap(),
+        author: orbyn_contracts::CrewAuthor {
+            engine: orbyn_contracts::CrewToken::new("core").unwrap(),
+            member: None,
+            role: orbyn_contracts::CrewRole::Core,
+        },
+        created_at: orbyn_contracts::CrewTimestamp::new("2026-11-12T10:05:00Z").unwrap(),
+        run_id: orbyn_contracts::CrewId::new(&task.run_id).unwrap(),
+        stage: orbyn_contracts::GateStage::FindingCheck,
+        subject: ev.id.clone(),
+        decision: orbyn_contracts::GateDecision::Confirmed,
+        decided_by: orbyn_contracts::GateDecider::ConfirmedFinding,
+        evidence: vec![ev.id.clone()],
+        reason: orbyn_contracts::CrewShortText::new("Repro confirmed the finding.").unwrap(),
+        lane: None,
+    };
+    finding_gate.id = CrewObject::Gate(finding_gate.clone())
+        .computed_id()
+        .unwrap();
+    w.core
+        .store
+        .add_crew_object(&subject, &CrewObject::Gate(finding_gate))
+        .unwrap();
+
+    let mut person_gate = orbyn_contracts::Gate {
+        v: 0,
+        id: ev.id.clone(),
+        crew_id: orbyn_contracts::CrewId::new(&task.crew_id).unwrap(),
+        author: orbyn_contracts::CrewAuthor {
+            engine: orbyn_contracts::CrewToken::new("person").unwrap(),
+            member: None,
+            role: orbyn_contracts::CrewRole::Person,
+        },
+        created_at: orbyn_contracts::CrewTimestamp::new("2026-11-12T10:10:00Z").unwrap(),
+        run_id: orbyn_contracts::CrewId::new(&task.run_id).unwrap(),
+        stage: orbyn_contracts::GateStage::Checks,
+        subject: ev.id.clone(),
+        decision: orbyn_contracts::GateDecision::Pass,
+        decided_by: orbyn_contracts::GateDecider::Person,
+        evidence: Vec::new(),
+        reason: orbyn_contracts::CrewShortText::new("Verified manually by person.").unwrap(),
+        lane: None,
+    };
+    person_gate.id = CrewObject::Gate(person_gate.clone()).computed_id().unwrap();
+    w.core
+        .store
+        .add_crew_object(&subject, &CrewObject::Gate(person_gate))
+        .unwrap();
+
+    // Finished task: reasons are visible, commits are >=7 chars, deciders map strictly.
+    let finished = w.core.crew_flow_task_gates(&subject).await.unwrap();
+    assert!(finished.finished);
+    assert!(!finished.truncated);
+    assert!(finished.gates.iter().any(|g| g.decider == "code"
+        && g.rule == "Checks"
+        && g.commit.as_deref().is_some_and(|c| c.len() >= 7)
+        && g.reason.is_some()));
+    assert!(finished.gates.iter().any(|g| g.decider == "finding"
+        && g.stage == "finding_check"
+        && g.rule == "Finding check"
+        && g.outcome == "confirmed"
+        && g.commit.as_deref() == Some(ev.commit.as_str())
+        && g.reason.as_deref() == Some("Repro confirmed the finding.")));
+    assert!(finished.gates.iter().any(|g| g.decider == "person"
+        && g.stage == "checks"
+        && g.reason.as_deref() == Some("Verified manually by person.")));
+    assert!(finished.gates.iter().any(|g| g.stage == "review"
+        && g.lane.as_deref() == Some("correctness")
+        && g.rule.starts_with("Review · correctness")
+        && g.commit.as_deref().is_some_and(|c| c.len() >= 7)));
+
+    // Open task: H1 withholds every gate `reason`, while keeping provenance fields.
+    {
+        let conn = w.core.store.reader();
+        conn.execute(
+            "UPDATE crew_tasks SET state = 'verifying' WHERE id = ?1",
+            rusqlite::params![subject],
+        )
+        .unwrap();
+    }
+    let open = w.core.crew_flow_task_gates(&subject).await.unwrap();
+    assert!(!open.finished);
+    assert!(!open.gates.is_empty());
+    assert!(open.gates.iter().all(|g| g.reason.is_none()));
+    let open_json = serde_json::to_string(&open).unwrap();
+    assert!(!open_json.contains("Repro confirmed the finding."));
+    assert!(!open_json.contains("Verified manually by person."));
+    if let Some(wt) = &run.worktree {
+        assert!(!open_json.contains(wt));
+    }
+    if let Some(worker_thread) = &run.worker_thread_id {
+        assert!(!open_json.contains(worker_thread));
+    }
+    if run.lead_thread_id != task.crew_id {
+        assert!(!open_json.contains(&run.lead_thread_id));
+    }
+    assert!(!open_json.contains("thread_id"));
+}
+
+#[tokio::test]
+async fn flow_task_and_lane_expose_route_rejections_titles_branch_and_dismissed_findings() {
+    use orbyn_contracts::{PatternKind, PatternScope, RedactionPatternInput, RejectionWhy};
+
+    let w = crew(arc(|n, root| match n {
+        0 => {
+            std::fs::write(root.join("src/lib.txt"), "fn parse_duration() {}\n").unwrap();
+            Turn::Report(json!({
+                "summary": "done",
+                "branch": "crew/work-branch",
+            }))
+        }
+        _ => reviewed(vec![finding(
+            "src/lib.txt",
+            1,
+            "It wraps on a large value.",
+        )]),
+    }))
+    .await;
+    let subject = w.built_work().await;
+    let crew_id = w.task(&subject).crew_id;
+    let lanes = w.review(&subject, &["correctness", "security"]).await;
+    for lane in &lanes {
+        w.until_state(lane, "passed").await;
+    }
+
+    // Add a synthetic task RouteDecision carrying a rejected engine whose reason quotes key text,
+    // so we verify FlowTaskDetail.route.rejected is mapped and scrubbed.
+    let key = w.core.store.crew_answer_key(&subject).unwrap().unwrap();
+    let check_cmd = key
+        .checks
+        .iter()
+        .find_map(|c| c.command())
+        .unwrap()
+        .to_owned();
+    let mut task_route = CrewObject::RouteDecision(
+        w.core
+            .store
+            .crew_route_decisions(&subject)
+            .unwrap()
+            .pop()
+            .unwrap(),
+    )
+    .to_value();
+    task_route["rejected"] = json!([{
+        "engine": "gamma",
+        "why": "disabled",
+        "text": format!("Skipped because {check_cmd} is disabled.")
+    }]);
+    task_route["id"] = json!(object_id(&task_route).unwrap());
+    w.core
+        .store
+        .add_crew_object(&subject, &CrewObject::parse(&task_route).unwrap())
+        .unwrap();
+
+    // Dismiss the security finding with a reason masked by a personal pattern.
+    let security_finding = w
+        .core
+        .store
+        .crew_findings_of(&subject)
+        .unwrap()
+        .into_iter()
+        .find(|f| f.lane == "security")
+        .unwrap();
+    w.core
+        .crew_dismiss_finding(
+            security_finding.finding.id.as_str(),
+            &json!({
+                "reason": "False positive for secret-token-marker."
+            }),
+        )
+        .await
+        .unwrap();
+    w.core
+        .save_redaction_pattern(
+            "local",
+            None,
+            &RedactionPatternInput {
+                name: "Token marker".into(),
+                pattern: "secret-token-marker".into(),
+                kind: PatternKind::Text,
+                applies_to: PatternScope::Anywhere,
+                accept_broad: None,
+            },
+        )
+        .unwrap();
+
+    let detail = w.core.crew_flow_task(&subject).unwrap();
+    let task_flow_route = detail.route.as_ref().expect("task route");
+    assert_eq!(task_flow_route.rejected.len(), 1);
+    assert_eq!(task_flow_route.rejected[0].engine, "gamma");
+    assert_eq!(task_flow_route.rejected[0].why, RejectionWhy::Disabled);
+    assert!(
+        !task_flow_route.rejected[0].reason.contains(&check_cmd),
+        "task route rejection reason must withhold check text: {}",
+        task_flow_route.rejected[0].reason
+    );
+    assert!(
+        task_flow_route.rejected[0].reason.contains("[check]"),
+        "task route rejection reason should mark withheld text: {}",
+        task_flow_route.rejected[0].reason
+    );
+
+    let sec_finding_view = detail
+        .findings
+        .iter()
+        .find(|f| f.id == security_finding.finding.id.as_str())
+        .expect("security finding in task detail");
+    assert_eq!(
+        sec_finding_view.commit.as_deref(),
+        Some(security_finding.finding.commit.as_str())
+    );
+    assert!(!sec_finding_view.blocks);
+    assert_eq!(sec_finding_view.check, "unchecked");
+    assert_eq!(sec_finding_view.status, "dismissed");
+    let dismissed = sec_finding_view
+        .dismissed
+        .as_ref()
+        .expect("dismissed ruling on finding");
+    let dismissed_reason = dismissed.reason.as_deref().expect("dismissal reason");
+    assert!(!dismissed_reason.contains("secret-token-marker"));
+    assert!(dismissed_reason.contains("Token marker"));
+    assert!(dismissed.at > 0);
+
+    let security_lane = w.core.crew_flow_lane(&subject, "security").await.unwrap();
+    assert_eq!(
+        security_lane.worker_branch.as_deref(),
+        Some("crew/work-branch")
+    );
+    let work_run = w.core.store.crew_run(&subject).unwrap().unwrap();
+    let worker_tid = work_run.worker_thread_id.as_deref().unwrap();
+    let expected_worker_title = w.core.store.thread(worker_tid).unwrap().title;
+    let lane_run = w
+        .core
+        .store
+        .crew_run(&security_lane.lane.task)
+        .unwrap()
+        .unwrap();
+    let lane_tid = lane_run.worker_thread_id.as_deref().unwrap();
+    let expected_lane_title = w.core.store.thread(lane_tid).unwrap().title;
+    assert_eq!(security_lane.worker_thread_id.as_deref(), Some(worker_tid));
+    assert_eq!(
+        security_lane.worker_thread_title.as_deref(),
+        Some(expected_worker_title.as_str())
+    );
+    assert_eq!(security_lane.lane_thread_id.as_deref(), Some(lane_tid));
+    assert_eq!(
+        security_lane.lane_thread_title.as_deref(),
+        Some(expected_lane_title.as_str())
+    );
+    let lane_route = security_lane.route.as_ref().expect("lane route");
+    assert_eq!(lane_route.engine, "beta");
+    assert!(
+        lane_route
+            .rejected
+            .iter()
+            .any(|r| r.engine == "alpha" && r.why == RejectionWhy::SameEngineRefused),
+        "lane route must expose rejected author engine: {:?}",
+        lane_route.rejected
+    );
+    let lane_finding = security_lane
+        .findings
+        .iter()
+        .find(|f| f.id == security_finding.finding.id.as_str())
+        .expect("dismissed finding in lane detail");
+    assert_eq!(
+        lane_finding.commit.as_deref(),
+        Some(security_finding.finding.commit.as_str())
+    );
+    assert_eq!(lane_finding.status, "dismissed");
+    assert!(lane_finding.dismissed.is_some());
+
+    // H1 invariant: list/task/crew reads never carry thread/worktree/protected/repro/answer_key or thread ids;
+    // lane detail never carries worktree/protected/repro/answer_key.
+    let (non_lane_text, lane_text) = everything_parts(&w, &crew_id, &subject).await;
+    for field in ["worktree", "thread", "protected", "repro", "answer_key"] {
+        assert!(!non_lane_text.contains(field), "a read names {field}");
+    }
+    for field in ["worktree", "protected", "repro", "answer_key"] {
+        assert!(!lane_text.contains(field), "a lane read names {field}");
+    }
+    assert!(
+        !non_lane_text.contains(worker_tid),
+        "worker thread id leaked outside lane detail"
+    );
+    assert!(
+        !non_lane_text.contains(lane_tid),
+        "lane thread id leaked outside lane detail"
+    );
 }

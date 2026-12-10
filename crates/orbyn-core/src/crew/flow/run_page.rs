@@ -8,9 +8,10 @@
 //! the same crew that has not ended. Repro and finding evidence is not a check on this page at all. Every other text passes
 //! the ordinary scrub, which withholds a text that still holds a key (H1, H2), and the web cleans it again.
 //!
-//! Still missing, and named in `docs/crew-run-page.md`: the plan (no table, object or read stores a task's plan steps), and
-//! the forge's own pull request URL and the pull request's current head (a crew pull request's publish records neither, so
-//! the page cannot say whether the proof is stale).
+//! The plan is the worker's own: the last plan its engine reported, read from the events the run already stores.
+//!
+//! The pull request carries the forge's address and the head the run published (both recorded at publish); the pull
+//! request's current head is the web's to read, since this read starts no process.
 
 use std::collections::HashMap;
 
@@ -30,6 +31,11 @@ const NOT_VERIFIED_MAX: usize = 20;
 /// The longest prompt, check label and proves line the page shows, in characters.
 const PROMPT_MAX: usize = 2000;
 const CHECK_TEXT_MAX: usize = 200;
+/// The longest pull request address, in characters (the store keeps at most this many).
+const URL_MAX: usize = 300;
+/// The most plan steps one page shows, and the longest step, in characters.
+const PLAN_STEPS_MAX: usize = 30;
+const PLAN_STEP_MAX: usize = 200;
 
 impl Core {
     /// Which Crew task made one pull request: what the pull request page's Run tab reads
@@ -160,38 +166,7 @@ impl Core {
         let show_text = finished && is_final(&round_state);
         let mut checks = Vec::new();
         for evidence in cited.into_iter().skip(skip) {
-            let (label, label_cut) = if show_text {
-                scrub.check_text(evidence.command.as_str(), CHECK_TEXT_MAX)
-            } else {
-                (String::new(), false)
-            };
-            let (proves, proves_cut) = if show_text {
-                scrub.check_text(evidence.proves.as_str(), CHECK_TEXT_MAX)
-            } else {
-                (String::new(), false)
-            };
-            truncated |= label_cut || proves_cut;
-            let outcome = wire_name(&evidence.outcome);
-            let kind = page_kind(&label, evidence.exit_code);
-            let limit = kind
-                .filter(|_| outcome == "skipped")
-                .and_then(|kind| skip_limit(&label, kind));
-            checks.push(wire::FlowRunCheck {
-                label,
-                outcome,
-                exit_code: evidence.exit_code,
-                duration_ms: evidence.duration_ms,
-                proves,
-                commit: evidence.commit.as_str().to_owned(),
-                kind: kind.map(str::to_owned),
-                limit,
-                // Stored text, scrubbed when written; shown only when the label and proves are.
-                page: if show_text {
-                    evidence.page.clone()
-                } else {
-                    None
-                },
-            });
+            checks.push(check_row(evidence, &scrub, show_text, &mut truncated));
         }
         let mut not_verified = Vec::new();
         if show_text && let Some(result) = result {
@@ -213,10 +188,33 @@ impl Core {
             .map(|branch| branch.as_str().to_owned());
 
         // Only the forge intent says Orbyn opened a pull request for this task: no match by branch name or title.
-        let pull = self
-            .store
-            .crew_forge_merge(&facts.task.id)?
-            .map(|forge| pull_of(&forge, branch.as_deref(), commit.as_deref()));
+        let mut pull = self.store.crew_forge_merge(&facts.task.id)?.map(|forge| {
+            let url = shown_url(&forge, &scrub);
+            pull_of(&forge, url, branch.as_deref(), commit.as_deref())
+        });
+        // The newest proof a person stored for a head of this pull request. A stored row only: this read asks the forge nothing,
+        // so it cannot say which head the pull request is at now. The page compares the proof's head with the pull request's own.
+        if let Some(pull) = pull.as_mut().filter(|pull| pull.number.is_some())
+            && let Some(proof) = self.store.crew_head_proof(&facts.task.id)?
+        {
+            pull.proof = Some(proof_of(&proof, &scrub, finished, &mut truncated));
+        }
+
+        let (plan, plan_cut) = self.run_page_plan(&facts.task.id, &scrub)?;
+        truncated |= plan_cut;
+
+        let mut added_checks = Vec::new();
+        if finished {
+            let saved_rows = self.store.crew_task_checks(&facts.task.id)?;
+            truncated |= saved_rows.len() > CHECKS_MAX;
+            for row in saved_rows.into_iter().take(CHECKS_MAX) {
+                if let Some(formatted) =
+                    crate::crew::task_checks::format_added_check(&row, &scrub, &mut truncated)
+                {
+                    added_checks.push(formatted);
+                }
+            }
+        }
 
         Ok(wire::FlowRunPage {
             task: facts.task.id.clone(),
@@ -228,8 +226,32 @@ impl Core {
             not_verified,
             commit,
             pull,
+            plan,
+            added_checks,
             truncated,
         })
+    }
+
+    /// The worker's last plan: what its engine reported through its plan or todo tool, as stored with the worker thread's
+    /// own events. A read. `None` when the task has no worker yet or its engine reported no steps, never a made-up list.
+    /// The words are the worker's, so each passes the same scrub as the page's other texts; the page keeps the first
+    /// [`PLAN_STEPS_MAX`] steps and says when it cut.
+    fn run_page_plan(
+        &self,
+        task: &str,
+        scrub: &Scrub,
+    ) -> Result<(Option<Vec<wire::FlowRunStep>>, bool)> {
+        let Some(thread) = self
+            .store
+            .crew_run(task)?
+            .and_then(|run| run.worker_thread_id)
+        else {
+            return Ok((None, false));
+        };
+        let Some((engine, content)) = self.store.crew_worker_last_plan(&thread)? else {
+            return Ok((None, false));
+        };
+        Ok(plan_steps(&engine, &content, scrub))
     }
 
     /// The round the page shows: the latest fix's checks gate when the fix has one, else a fix that has written a result,
@@ -279,9 +301,148 @@ impl Core {
     }
 }
 
+/// One check as the page shows it: the stored Evidence with its command and proves line scrubbed, and only once `show_text` says
+/// the task is final.
+fn check_row(
+    evidence: &wire::Evidence,
+    scrub: &Scrub,
+    show_text: bool,
+    truncated: &mut bool,
+) -> wire::FlowRunCheck {
+    let (label, label_cut) = if show_text {
+        scrub.check_text(evidence.command.as_str(), CHECK_TEXT_MAX)
+    } else {
+        (String::new(), false)
+    };
+    let (proves, proves_cut) = if show_text {
+        scrub.check_text(evidence.proves.as_str(), CHECK_TEXT_MAX)
+    } else {
+        (String::new(), false)
+    };
+    *truncated |= label_cut || proves_cut;
+    let outcome = wire_name(&evidence.outcome);
+    let kind = page_kind(&label, evidence.exit_code);
+    let limit = kind
+        .filter(|_| outcome == "skipped")
+        .and_then(|kind| skip_limit(&label, kind));
+    wire::FlowRunCheck {
+        label,
+        outcome,
+        exit_code: evidence.exit_code,
+        duration_ms: evidence.duration_ms,
+        proves,
+        commit: evidence.commit.as_str().to_owned(),
+        kind: kind.map(str::to_owned),
+        limit,
+        // Stored text, scrubbed when written; shown only when the label and proves are.
+        page: if show_text {
+            evidence.page.clone()
+        } else {
+            None
+        },
+    }
+}
+
+/// A stored proof as the page reads it: the head it covers, its verdict, when it was stored and its checks, which follow the run's
+/// own text rule (nothing of a command or what it proves until the task is final) and cap.
+fn proof_of(
+    proof: &crate::store::HeadProof,
+    scrub: &Scrub,
+    show_text: bool,
+    truncated: &mut bool,
+) -> wire::FlowRunProof {
+    let skip = proof.evidence.len().saturating_sub(CHECKS_MAX);
+    *truncated |= skip > 0;
+    wire::FlowRunProof {
+        head: proof.head.clone(),
+        outcome: proof.outcome.as_str().to_owned(),
+        at: time::OffsetDateTime::from_unix_timestamp(proof.proved_unix)
+            .ok()
+            .and_then(|at| {
+                at.format(&time::format_description::well_known::Rfc3339)
+                    .ok()
+            })
+            .unwrap_or_default(),
+        checks: proof
+            .evidence
+            .iter()
+            .skip(skip)
+            .map(|evidence| check_row(evidence, scrub, show_text, truncated))
+            .collect(),
+    }
+}
+
+/// The forge's address as the page may show it: a plain web address that the ordinary scrub leaves as it was, else none.
+fn shown_url(forge: &ForgeMerge, scrub: &Scrub) -> Option<String> {
+    forge
+        .pull_url
+        .as_deref()
+        .and_then(crate::store::usable_pull_url)
+        .filter(|url| scrub.text(url, URL_MAX) == *url)
+}
+
+/// The steps of an engine's `plan` activity (`{ steps: [{ title, status }] }`), scrubbed and capped, and whether the page
+/// cut any. A step with no words is not a step; no steps at all is no plan.
+fn plan_steps(
+    engine: &str,
+    content: &serde_json::Value,
+    scrub: &Scrub,
+) -> (Option<Vec<wire::FlowRunStep>>, bool) {
+    let rows: Vec<(&str, &str)> = content
+        .get("steps")
+        .and_then(serde_json::Value::as_array)
+        .map(|steps| {
+            steps
+                .iter()
+                .filter_map(|step| {
+                    let title = step.get("title")?.as_str()?;
+                    let status = step.get("status").and_then(|s| s.as_str()).unwrap_or("");
+                    (!title.trim().is_empty()).then_some((title, status))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    if rows.is_empty() {
+        return (None, false);
+    }
+    let mut cut = rows.len() > PLAN_STEPS_MAX;
+    let steps = rows
+        .into_iter()
+        .take(PLAN_STEPS_MAX)
+        .map(|(title, status)| {
+            cut |= title.trim().chars().count() > PLAN_STEP_MAX;
+            wire::FlowRunStep {
+                step: scrub.text(title, PLAN_STEP_MAX),
+                engine: engine.to_owned(),
+                status: plan_status(status).to_owned(),
+            }
+        })
+        .collect();
+    (Some(steps), cut)
+}
+
+/// The engines' own status words as three: Claude says `in_progress` or `running`, Codex `in_progress`, and a step with no
+/// status is waiting.
+fn plan_status(status: &str) -> &'static str {
+    match status {
+        "completed" => "completed",
+        "in_progress" | "running" => "running",
+        _ => "pending",
+    }
+}
+
 /// The pull request one task made, from its forge intent and what the run published. A run that named no branch still
 /// has the branch the forge intent published, so the page never drops it.
-fn pull_of(forge: &ForgeMerge, branch: Option<&str>, commit: Option<&str>) -> wire::FlowRunPull {
+///
+/// `url` and `head` are what the publish recorded: the forge's address and the head commit pushed. Both exist only once the
+/// forge numbered the pull request; the page compares `head` with the pull request's current head, and a missing one shows
+/// nothing stale.
+fn pull_of(
+    forge: &ForgeMerge,
+    url: Option<String>,
+    branch: Option<&str>,
+    commit: Option<&str>,
+) -> wire::FlowRunPull {
     let branch = branch
         .filter(|branch| !branch.is_empty())
         .map(str::to_owned)
@@ -290,6 +451,9 @@ fn pull_of(forge: &ForgeMerge, branch: Option<&str>, commit: Option<&str>) -> wi
         number: forge.pull.and_then(|n| u32::try_from(n).ok()),
         branch,
         commit: commit.map(str::to_owned),
+        url,
+        head: forge.pull.map(|_| forge.candidate.clone()),
+        proof: None,
     }
 }
 
@@ -355,31 +519,43 @@ mod tests {
             evidence: vec![hash('d')],
             note: None,
             merge_sent: false,
+            pull_url: None,
             revision: 1,
         }
     }
 
     #[test]
     fn the_pull_request_is_the_forges_number_and_what_the_run_published() {
-        let pull = pull_of(&forge(Some(142)), Some("crew/task-1"), Some("aaaa"));
+        let pull = pull_of(&forge(Some(142)), None, Some("crew/task-1"), Some("aaaa"));
         assert_eq!(pull.number, Some(142));
         assert_eq!(pull.branch.as_deref(), Some("crew/task-1"));
         assert_eq!(pull.commit.as_deref(), Some("aaaa"));
     }
 
     #[test]
+    fn the_head_is_the_published_candidate_and_only_once_the_forge_numbered_it() {
+        let url = Some("https://example.invalid/repo/pull/142".to_owned());
+        let pull = pull_of(&forge(Some(142)), url.clone(), None, None);
+        assert_eq!(pull.head, Some("a".repeat(40)));
+        assert_eq!(pull.url, url);
+        let pull = pull_of(&forge(None), None, None, None);
+        assert_eq!(pull.head, None);
+        assert_eq!(pull.url, None);
+    }
+
+    #[test]
     fn an_intent_the_forge_has_not_numbered_yet_names_only_the_branch_and_commit() {
-        let pull = pull_of(&forge(None), Some("crew/task-1"), Some("aaaa"));
+        let pull = pull_of(&forge(None), None, Some("crew/task-1"), Some("aaaa"));
         assert_eq!(pull.number, None);
         assert_eq!(pull.branch.as_deref(), Some("crew/task-1"));
     }
 
     #[test]
     fn a_run_with_no_branch_names_the_forge_intents_source() {
-        let pull = pull_of(&forge(Some(142)), None, Some("aaaa"));
+        let pull = pull_of(&forge(Some(142)), None, None, Some("aaaa"));
         assert_eq!(pull.branch.as_deref(), Some("crew/task-1"));
         // A result may carry the field and leave it empty.
-        let pull = pull_of(&forge(Some(142)), Some(""), Some("aaaa"));
+        let pull = pull_of(&forge(Some(142)), None, Some(""), Some("aaaa"));
         assert_eq!(pull.branch.as_deref(), Some("crew/task-1"));
     }
 

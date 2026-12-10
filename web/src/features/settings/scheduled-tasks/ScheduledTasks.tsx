@@ -418,7 +418,7 @@ function TaskDefaults() {
       <PreferenceGroups groups={[{ title: "", rows: [{
         key: "task_skip_near_limit",
         title: settingsLabel("tasks-skip-near-limit"),
-        description: "Waits until Codex’s limit window has room (90% used or more). Engines that report no window are never held. Applies to scheduled and follow-up runs.",
+        description: "Waits when Codex’s usage window reaches 90%+. Applies to scheduled and follow-up runs.",
       }] }]} />
       <SettingGroup>
         <SettingRow title={title}>

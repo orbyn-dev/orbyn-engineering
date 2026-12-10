@@ -4,6 +4,7 @@ import { afterEach, vi } from "vitest";
 import { resetSharedReadsForTests } from "./api/singleFlight";
 import { forgetKept } from "./lib/keptData";
 import { resetLimitsStore } from "./lib/limitsStore";
+import { resetHistoryImportForTests } from "./features/onboarding/historyImport";
 import { useThreadLogs } from "./product/state/threadLogs";
 import { useConnection } from "./product/state/connection";
 import { useUi } from "./product/state/ui";
@@ -17,6 +18,7 @@ afterEach(() => {
   resetSharedReadsForTests();
   forgetKept();
   resetLimitsStore();
+  resetHistoryImportForTests();
   useWorkspace.setState(useWorkspace.getInitialState(), true);
   useThreadLogs.setState(useThreadLogs.getInitialState(), true);
   useUi.setState(useUi.getInitialState(), true);

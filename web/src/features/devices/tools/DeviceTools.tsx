@@ -4,7 +4,7 @@ import { createPortal } from "react-dom";
 import { ApiFailure } from "../../../api/client";
 import { canSendPersonKey } from "../../../api/personKey";
 import { useAsync } from "../../../lib/useAsync";
-import { IconButton, Pill } from "../../../ui/controls";
+import { IconButton } from "../../../ui/controls";
 import { useEscapeClose } from "../../../ui/useEscapeClose";
 import type { Device } from "../contract";
 import { plain } from "../model";
@@ -56,26 +56,27 @@ const writeMessage = (error: unknown): string => {
 };
 
 /**
- * The Device tools pill (H26). It reads the real `GET /api/devices/{id}/tools` when the drawer opens: once that answers,
- * the pill stops saying Planned. A `404` from the read keeps the Planned label and draws the unavailable note; any other
- * read failure says so and offers Try again. Nothing here touches Orbyn's own appearance.
+ * The Device tools button (H26). It starts with the plain "Device tools" label and reads `GET /api/devices/{id}/tools`
+ * when the drawer opens. Only an actual `404` from that read flips the trigger to "Device tools (unavailable)" and
+ * draws the unavailable note in the drawer; any other read failure says so and offers Try again. Nothing here touches
+ * Orbyn's own appearance.
  */
 export function DeviceToolsButton({ device, live }: { device: Device; live: boolean }) {
   const [open, setOpen] = useState(false);
-  const [planned, setPlanned] = useState(true);
+  const [unavailable, setUnavailable] = useState(false);
   const [host, setHost] = useState<HTMLElement | null>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const close = () => setOpen(false);
   useEscapeClose(open, close, () => trigger.current);
 
-  useEffect(() => { setPlanned(true); }, [device.id]);
+  useEffect(() => { setUnavailable(false); }, [device.id]);
   useEffect(() => {
     if (!open) { setHost(null); return; }
     const panel = trigger.current?.closest(".dev");
     setHost(panel instanceof HTMLElement ? panel : document.body);
   }, [open]);
 
-  const report = useCallback((next: boolean) => setPlanned(next), []);
+  const report = useCallback((next: boolean) => setUnavailable(next), []);
   const drawer = open && host
     ? <DeviceToolsDrawer device={device} live={live} onClose={close} floating={host === document.body} onAvailability={report} />
     : null;
@@ -87,10 +88,10 @@ export function DeviceToolsButton({ device, live }: { device: Device; live: bool
         type="button"
         className="dev-tools-trigger"
         aria-expanded={open}
-        aria-label="Device tools"
+        aria-label={unavailable ? "Device tools (unavailable)" : "Device tools"}
         onClick={() => setOpen((held) => !held)}
       >
-        {planned ? "Device tools · Planned" : "Device tools"}
+        {unavailable ? "Device tools (unavailable)" : "Device tools"}
       </button>
       {drawer && host ? createPortal(drawer, host) : null}
     </>
@@ -112,8 +113,8 @@ export function DeviceToolsDrawer({ device, initialTab = "appearance", onClose, 
   floating?: boolean;
   /** The live screen's presence; kept for the frames that pass it, no longer a write gate. */
   live?: boolean;
-  /** Told whether the pill still says Planned: a 404 read, or a read that has not answered yet. */
-  onAvailability?(planned: boolean): void;
+  /** Told whether `/api/devices/{id}/tools` returned 404 (unavailable). */
+  onAvailability?(unavailable: boolean): void;
 }) {
   const toolsSeen = useDeviceToolsApiVersion();
   const plannedSeen = usePlannedApiVersion();
@@ -132,7 +133,7 @@ export function DeviceToolsDrawer({ device, initialTab = "appearance", onClose, 
 
   useEffect(() => { setTab(initialTab); }, [initialTab, device.id]);
   useEffect(() => { setWriteError(""); }, [tab, device.id]);
-  useEffect(() => { onAvailability?.(reading || unavailable); }, [onAvailability, reading, unavailable]);
+  useEffect(() => { onAvailability?.(unavailable); }, [onAvailability, unavailable]);
 
   const apply = useCallback(async (change: DeviceToolChange) => {
     if (writing.current || !state || !canWrite) return;
@@ -158,7 +159,7 @@ export function DeviceToolsDrawer({ device, initialTab = "appearance", onClose, 
   const panes = state ? (
     tab === "appearance" ? <AppearancePane state={state} platform={device.platform} busy={busy} canWrite={canWrite} onChange={(change) => void apply(change)} />
     : tab === "text" ? <TextPane state={state} platform={device.platform} busy={busy} canWrite={canWrite} onChange={(change) => void apply(change)} />
-    : tab === "accessibility" ? <AccessibilityPane />
+    : tab === "accessibility" ? <AccessibilityPane deviceId={device.id} platform={device.platform} />
     : tab === "location" ? <LocationPane state={state} platform={device.platform} busy={busy} canWrite={canWrite} onChange={(change) => void apply(change)} />
     : tab === "permissions" ? <PermissionsPane state={state} platform={device.platform} busy={busy} canWrite={canWrite} onChange={(change) => void apply(change)} />
     : <PushPaneFor platform={device.platform} state={state} busy={busy} canWrite={canWrite} onChange={(change) => void apply(change)} onSendPush={sendPush} />
@@ -200,8 +201,7 @@ export function DeviceToolsDrawer({ device, initialTab = "appearance", onClose, 
           </div>
         ) : unavailable ? (
           <div className="dt-planned" role="status">
-            <Pill>Planned</Pill>
-            <p>Device tools are Planned. The service has no tools route yet, so Orbyn cannot change this device’s appearance, text, accessibility, location, permissions or push. The Not verified labels stay until that contract exists.</p>
+            <p>Device tools are not available on this service yet, so Orbyn cannot change this device’s appearance, text, accessibility, location, permissions or push.</p>
           </div>
         ) : (
           <>

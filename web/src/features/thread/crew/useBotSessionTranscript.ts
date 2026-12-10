@@ -1,0 +1,314 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { followThread, type StreamStatus } from "../../../api/sse";
+import type { Thread, WireThreadEvent } from "../../../api/types";
+import { applyEvents, emptyLog } from "../../../product/timeline/projection";
+import { arrangeTimeline, runningTools, type TimelineEntry } from "../../../product/timeline/timeline";
+import type { MessageItem, ThreadItem, ThreadLog, ToolItem } from "../../../product/timeline/types";
+import { api } from "../api";
+import {
+  isBotActiveState,
+  type BotToolCallItem,
+  type DelegatedBotSummaryExt,
+} from "./botSessionTypes";
+
+interface OptimisticMessage {
+  id: string;
+  text: string;
+}
+
+export interface BotSessionTranscriptState {
+  entries: TimelineEntry[];
+  runningTools: ToolItem[];
+  live: boolean;
+  loading: boolean;
+  fallbackToolCalls: BotToolCallItem[];
+  fallbackSummary: string | null;
+  fallbackError: string | null;
+  streamStatus: StreamStatus | "idle";
+  threadMeta: Thread | null;
+  addOptimisticMessage: (text: string) => void;
+}
+
+const MAX_TRANSCRIPT_CACHE_ENTRIES = 32;
+const transcriptCache = new Map<string, ThreadLog>();
+
+const NO_TOOLS: ToolItem[] = [];
+const NO_FALLBACK_TOOLS: BotToolCallItem[] = [];
+
+function getCachedTranscript(workerThreadId: string): ThreadLog | undefined {
+  const cached = transcriptCache.get(workerThreadId);
+  if (!cached) return undefined;
+  transcriptCache.delete(workerThreadId);
+  transcriptCache.set(workerThreadId, cached);
+  return cached;
+}
+
+function setCachedTranscript(workerThreadId: string, log: ThreadLog): void {
+  transcriptCache.delete(workerThreadId);
+  transcriptCache.set(workerThreadId, log);
+  while (transcriptCache.size > MAX_TRANSCRIPT_CACHE_ENTRIES) {
+    const oldest = transcriptCache.keys().next().value;
+    if (oldest === undefined) break;
+    transcriptCache.delete(oldest);
+  }
+}
+
+/** Clears the module-level bot transcript cache; for unit tests. */
+export function clearBotTranscriptCacheForTest(): void {
+  transcriptCache.clear();
+}
+
+const DELEGATION_PREAMBLE_RE = /^You are Crew bot\b[\s\S]*?\n\s*Task:\s*\n/i;
+const BOILERPLATE_SUMMARY_RE = /^(?:user:\s*|You are Crew bot\b)/i;
+
+/** Strips internal Crew delegation boilerplate so user messages show only the delegated task text. */
+export function stripDelegationPreamble(text: string): string {
+  return text.replace(DELEGATION_PREAMBLE_RE, "").trim();
+}
+
+function isGenuineAssistantSummary(
+  summary: string,
+  items: readonly ThreadItem[],
+  hasError: boolean,
+): boolean {
+  if (BOILERPLATE_SUMMARY_RE.test(summary)) return false;
+  const cleaned = stripDelegationPreamble(summary);
+  if (!cleaned) return false;
+  const hasAssistantReply = items.some(
+    (item) => item.kind === "message" && item.role !== "user" && item.text.trim().length > 0,
+  );
+  if (hasError && !hasAssistantReply) {
+    const echoesUser = items.some(
+      (item) =>
+        item.kind === "message" &&
+        item.role === "user" &&
+        (item.text.trim() === summary || item.text.trim() === cleaned),
+    );
+    if (echoesUser) return false;
+  }
+  return true;
+}
+
+function normalizeUserText(text: string, botId: string, botName: string): string {
+  const trimmed = text.trim();
+  const lower = trimmed.toLowerCase();
+  for (const token of [botId, botName]) {
+    const clean = token.trim().toLowerCase();
+    if (!clean) continue;
+    const prefix = `@${clean} `;
+    if (lower.startsWith(prefix)) {
+      return trimmed.slice(prefix.length).trim();
+    }
+  }
+  return trimmed;
+}
+
+/**
+ * Follows a delegated bot's `worker_thread_id` transcript via `api.thread` + `followThread`
+ * with a bounded stale-while-revalidate LRU cache, arranges `TimelineEntry[]` via
+ * `arrangeTimeline`, and exposes fallback tool calls, summary, and error telemetry.
+ */
+export function useBotSessionTranscript(
+  bot: DelegatedBotSummaryExt,
+  propToolCalls?: readonly BotToolCallItem[],
+): BotSessionTranscriptState {
+  const workerThreadId = bot.worker_thread_id ?? null;
+  const [log, setLog] = useState<ThreadLog>(() =>
+    workerThreadId ? (getCachedTranscript(workerThreadId) ?? emptyLog) : emptyLog,
+  );
+  const [loading, setLoading] = useState<boolean>(() =>
+    Boolean(workerThreadId && !transcriptCache.has(workerThreadId)),
+  );
+  const [streamStatus, setStreamStatus] = useState<StreamStatus | "idle">("idle");
+  const [threadMeta, setThreadMeta] = useState<Thread | null>(null);
+  const [optimistic, setOptimistic] = useState<OptimisticMessage[]>([]);
+  const lastSeqRef = useRef(
+    workerThreadId ? (transcriptCache.get(workerThreadId)?.lastSeq ?? 0) : 0,
+  );
+  const optimisticCounterRef = useRef(0);
+
+  useEffect(() => {
+    setOptimistic([]);
+  }, [bot.bot_id]);
+
+  useEffect(() => {
+    setThreadMeta(null);
+
+    if (!workerThreadId) {
+      lastSeqRef.current = 0;
+      setLog(emptyLog);
+      setStreamStatus("idle");
+      setLoading(false);
+      return;
+    }
+
+    const cached = getCachedTranscript(workerThreadId);
+    if (cached) {
+      lastSeqRef.current = cached.lastSeq;
+      setLog(cached);
+      setLoading(false);
+    } else {
+      lastSeqRef.current = 0;
+      setLog(emptyLog);
+      setLoading(true);
+    }
+
+    const abort = new AbortController();
+    void api
+      .thread(workerThreadId, abort.signal)
+      .then((thread) => {
+        if (!abort.signal.aborted) setThreadMeta(thread);
+      })
+      .catch(() => undefined);
+
+    const stop = followThread(workerThreadId, {
+      lastSeq: () => lastSeqRef.current,
+      onEvents: (events: WireThreadEvent[]) => {
+        if (abort.signal.aborted || events.length === 0) return;
+        setLoading(false);
+        setLog((prev) => {
+          const next = applyEvents(workerThreadId, prev, events, null);
+          lastSeqRef.current = next.lastSeq;
+          setCachedTranscript(workerThreadId, next);
+          return next;
+        });
+      },
+      onResync: () => {
+        if (abort.signal.aborted) return;
+        lastSeqRef.current = 0;
+        transcriptCache.delete(workerThreadId);
+        setLog(emptyLog);
+      },
+      onStatus: (status) => {
+        if (abort.signal.aborted) return;
+        setStreamStatus(status);
+        if (status === "live" || status === "failed") {
+          setLoading(false);
+        }
+      },
+    });
+
+    return () => {
+      abort.abort();
+      stop();
+    };
+  }, [workerThreadId]);
+
+  const addOptimisticMessage = useCallback((text: string) => {
+    const trimmed = text.trim();
+    if (!trimmed) return;
+    optimisticCounterRef.current += 1;
+    const id = `optimistic-${optimisticCounterRef.current}`;
+    setOptimistic((prev) => [...prev, { id, text: trimmed }]);
+  }, []);
+
+  const timelineItems = useMemo(() => {
+    const out: ThreadItem[] = [];
+    for (const item of log.items) {
+      if (item.kind === "message") {
+        if (item.role === "user") {
+          const cleaned = stripDelegationPreamble(item.text);
+          if (!cleaned && item.done) continue;
+          out.push(cleaned === item.text ? item : { ...item, text: cleaned });
+        } else {
+          if (!item.text.trim() && item.done) continue;
+          out.push(item);
+        }
+      } else if (item.kind === "reasoning") {
+        if (!item.text.trim()) continue;
+        out.push(item);
+      } else {
+        out.push(item);
+      }
+    }
+
+    // Deduplicate optimistic user messages using a multiset so repeat identical prompts stay visible until echoed.
+    const echoedCounts = new Map<string, number>();
+    for (const item of out) {
+      if (item.kind === "message" && item.role === "user") {
+        const key = normalizeUserText(item.text, bot.bot_id, bot.bot_name);
+        echoedCounts.set(key, (echoedCounts.get(key) ?? 0) + 1);
+      }
+    }
+    for (const msg of optimistic) {
+      const key = normalizeUserText(msg.text, bot.bot_id, bot.bot_name);
+      const remaining = echoedCounts.get(key) ?? 0;
+      if (remaining > 0) {
+        echoedCounts.set(key, remaining - 1);
+      } else {
+        const optimisticItem: MessageItem = {
+          kind: "message",
+          key: msg.id,
+          seq: 0,
+          ts: "",
+          runId: null,
+          role: "user",
+          text: msg.text,
+          done: true,
+        };
+        out.push(optimisticItem);
+      }
+    }
+    return out;
+  }, [log.items, optimistic, bot.bot_id, bot.bot_name]);
+
+  const rawActiveRunId = threadMeta?.active_run?.id ?? null;
+  const activeRunId =
+    rawActiveRunId && log.runs[rawActiveRunId]?.endedAt == null ? rawActiveRunId : null;
+  const entries = useMemo(
+    () => arrangeTimeline(timelineItems, log.runs, activeRunId),
+    [timelineItems, log.runs, activeRunId],
+  );
+  const live = isBotActiveState(bot.state) || activeRunId !== null;
+  const activeTools = useMemo(
+    () => (live ? runningTools(timelineItems) : NO_TOOLS),
+    [live, timelineItems],
+  );
+
+  const hasWorkerTools = useMemo(
+    () => log.items.some((item) => item.kind === "tool"),
+    [log.items],
+  );
+
+  const fallbackToolCalls = useMemo(() => {
+    if (hasWorkerTools) return NO_FALLBACK_TOOLS;
+    if (propToolCalls && propToolCalls.length > 0) return [...propToolCalls];
+    if (bot.active_tool_calls && bot.active_tool_calls.length > 0) return [...bot.active_tool_calls];
+    return NO_FALLBACK_TOOLS;
+  }, [hasWorkerTools, propToolCalls, bot.active_tool_calls]);
+
+  const fallbackSummary = useMemo(() => {
+    const summary = bot.last_summary?.trim();
+    const lastError = bot.last_error?.trim();
+    if (!summary || !isGenuineAssistantSummary(summary, timelineItems, Boolean(lastError))) {
+      return null;
+    }
+    const lastAssistant = [...timelineItems]
+      .reverse()
+      .find((item): item is MessageItem => item.kind === "message" && item.role !== "user");
+    if (lastAssistant && lastAssistant.text.trim() === summary) return null;
+    return summary;
+  }, [bot.last_summary, bot.last_error, timelineItems]);
+
+  const fallbackError = useMemo(() => {
+    const lastError = bot.last_error?.trim();
+    if (!lastError) return null;
+    const hasSameError = timelineItems.some(
+      (item) => item.kind === "notice" && item.tone === "error" && item.text.trim() === lastError,
+    );
+    return hasSameError ? null : lastError;
+  }, [bot.last_error, timelineItems]);
+
+  return {
+    entries,
+    runningTools: activeTools,
+    live,
+    loading,
+    fallbackToolCalls,
+    fallbackSummary,
+    fallbackError,
+    streamStatus,
+    threadMeta,
+    addOptimisticMessage,
+  };
+}

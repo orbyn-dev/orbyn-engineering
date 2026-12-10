@@ -55,7 +55,7 @@ export function ProposalsSection({
   name: string;
   /** The lessons list the page already read, under the All filter; absent when the page shows the Hidden filter. */
   lessons?: readonly Lesson[];
-  /** The page's own lessons are read again after an approval, because its lessons now carry "Now a skill". */
+  /** The page's own lessons are read again after an approval, because its lessons now carry "Added as skill". */
   onLessonsChanged?: () => void;
 }) {
   const proposals = useProposals(project);
@@ -358,8 +358,10 @@ function ProposalCard({
         <span className="cx-pplabel">
           Proposed text (SKILL.md), {preview.label}
         </span>
-        <div className="cx-pptext" role="textbox" aria-multiline="true" aria-readonly="true" aria-label="Proposed skill text">
-          {firstLines(proposal.text, preview.shown)}
+        <div className="cx-pptext-box">
+          <div className="cx-pptext" role="textbox" aria-multiline="true" aria-readonly="true" aria-label="Proposed skill text">
+            {firstLines(proposal.text, preview.shown)}
+          </div>
         </div>
       </div>
       <div className="cx-ppnotes">

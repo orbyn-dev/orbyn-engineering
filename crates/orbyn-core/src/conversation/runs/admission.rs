@@ -135,6 +135,7 @@ impl RunManager {
         self.refuse_background_lead(thread_id)?;
         let thread = self.store.thread(thread_id)?;
         self.check_goal_action(&thread, prompt)?;
+        self.check_compact(&thread, prompt, attachments, false)?;
         self.check_never_asks(&thread, once_without_approvals)?;
         self.attachment_files(thread_id, attachments)?;
         self.engines
@@ -270,6 +271,46 @@ impl RunManager {
         Ok(())
     }
 
+    /// Validates `/compact` admissions and queued compactions: no attachments,
+    /// supported provider, and non-empty conversation history.
+    fn check_compact(
+        &self,
+        thread: &Thread,
+        prompt: &str,
+        attachments: &[String],
+        check_queue: bool,
+    ) -> Result<()> {
+        if RunKind::parse(prompt) != RunKind::Compact {
+            return Ok(());
+        }
+        if !attachments.is_empty() {
+            return Err(CoreError::Invalid("/compact takes no attachments.".into()));
+        }
+        let driver = self.engines.driver(&thread.engine)?;
+        let descriptor = driver.descriptor();
+        if driver.family() == "fx"
+            || thread.engine == "fx"
+            || matches!(descriptor.tier, EngineTier::Agui | EngineTier::Terminal)
+        {
+            return Err(CoreError::Unsupported(
+                "This provider does not support /compact. Start a new thread to continue with a fresh context.".into(),
+            ));
+        }
+        let has_history = self.store.has_compactable_history(&thread.id)?
+            || (check_queue
+                && self
+                    .store
+                    .list_queue(&thread.id)?
+                    .iter()
+                    .any(|item| RunKind::parse(&item.prompt) != RunKind::Compact));
+        if !has_history {
+            return Err(CoreError::Invalid(
+                "Start a conversation before compacting this thread.".into(),
+            ));
+        }
+        Ok(())
+    }
+
     /// The files a message attaches, with the records the transcript shows.
     fn attachment_files(
         &self,
@@ -328,6 +369,7 @@ impl RunManager {
         root: &Path,
         actor: &str,
     ) -> Result<()> {
+        let is_compact = RunKind::parse(&prompt) == RunKind::Compact;
         let (files, sent) = self.attachment_files(&thread.id, attachments)?;
         let title_prompt = prompt.clone();
         let prompt = Self::snapshot_prompt(prompt, &sent);
@@ -397,6 +439,7 @@ impl RunManager {
                 input: None,
                 control: None,
                 steers: HashMap::new(),
+                is_compact,
             },
         );
         if !preparation_retry {
@@ -504,7 +547,10 @@ impl RunManager {
         {
             return Err(CoreError::ThreadBusy);
         }
-        Ok(())
+        // A cleanup pass fences a worktree before it removes it.
+        let thread = self.store.thread(thread_id)?;
+        self.workspace
+            .check_not_removing(std::path::Path::new(&thread.cwd))
     }
 
     /// Holds a thread for a rewind. Taken under the admission lock, so a run
@@ -623,6 +669,7 @@ impl RunManager {
             return Err(CoreError::ThreadArchived);
         }
         self.check_goal_action(&thread, prompt)?;
+        self.check_compact(&thread, prompt, attachments, true)?;
         self.check_never_asks(&thread, false)?;
         self.attachment_files(thread_id, attachments)?;
         let chosen = selection::merged(&selection::of_thread(&thread), wanted);
@@ -670,14 +717,22 @@ impl RunManager {
             .thread(thread_id)?
             .active_run
             .ok_or_else(|| CoreError::Invalid("Nothing is running to steer.".into()))?;
+        if RunKind::parse(prompt) == RunKind::Compact {
+            return Err(CoreError::Invalid(
+                "Wait for the current run to finish before running /compact.".into(),
+            ));
+        }
         if matches!(run.state, RunState::Admitted | RunState::Starting) {
             return Err(CoreError::Invalid("This run is still starting.".into()));
         }
         let message_id = steer_message_id(&run.id, message_id)?;
-        let input = self
-            .lock()
-            .get(&run.id)
-            .and_then(|active| active.input.clone());
+        let input = self.lock().get(&run.id).and_then(|active| {
+            if active.is_compact {
+                None
+            } else {
+                active.input.clone()
+            }
+        });
         let Some(input) = input else {
             let queued = self.enqueue(thread_id, prompt, &[])?;
             // The message is queued: a failed mark must not fail the request, or a retry
@@ -731,10 +786,13 @@ impl RunManager {
         if matches!(run.state, RunState::Admitted | RunState::Starting) {
             return Ok(false);
         }
-        let input = self
-            .lock()
-            .get(&run.id)
-            .and_then(|active| active.input.clone());
+        let input = self.lock().get(&run.id).and_then(|active| {
+            if active.is_compact {
+                None
+            } else {
+                active.input.clone()
+            }
+        });
         let Some(input) = input else {
             return Ok(false);
         };

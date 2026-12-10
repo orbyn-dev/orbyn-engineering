@@ -1,7 +1,7 @@
 # Devices contract
 
 What the web Device panel needs from the service: a list of Android AVDs and iOS simulators, and typed controls for them (toolbar
-actions, touch, typing, fold, unfold, hinge). **Built, not run against real tools**: the web side is built and the service side (list, detail and typed actions, including the polled `frame` and the Android pointer and typing actions, the tools drawer and its one install, and the agent permission state and decisions) is built (see "As built"). The live screen has not been run against a real adb or simulator. Eng 4 owns the service side. A name here changes only if the service
+actions, touch, typing, fold, unfold, hinge). **Built; verified against a real iOS simulator (1 Dec 2026, [parity](parity.md) H26) and a real Android 15 / Pixel Fold emulator for foldable detection and hinge presets (5 Dec 2026)**: the web side is built and the service side (list, detail and typed actions, including the polled `frame` and the Android pointer and typing actions, the tools drawer and its one install, and the agent permission state and decisions) is built (see "As built"). The live screen, pointer/typing, `wm size`, and iOS frame capture have not run against a real `adb` or simulator. Eng 4 owns the service side. A name here changes only if the service
 PR says so. Rows: H20-H25 and H31 in [parity](parity.md) (H22 is the tabs and float, H24 and H25 the fold and hinge controls, H31 tool versions).
 
 Source: T3 Code at `9168ca73d` (MIT), ideas and field names only, no code copied. T3's contract is `packages/contracts/src/device.ts`
@@ -18,7 +18,7 @@ call (short cache allowed, at most 2 s); the service never stores it.
 | `id` | string, max 256 | Stable per platform: AVD name for Android, or `android:<serial>` when the tool cannot read the AVD name; simulator UDID for iOS. Prefixed `android:` or `ios:` so ids never collide. |
 | `name` | string | Display name, such as `Pixel 8` or `iPhone 17 Pro`. |
 | `platform` | `android` or `ios` | |
-| `state` | `booted`, `shutdown`, `booting`, `frozen` or `crashed` | T3 has `booted: boolean`; this contract names the state so a transition can be added later. The service also sends `booting` (iOS lists the simulator as `Booting`, or an Android emulator `adb` lists answers but `sys.boot_completed` is not `1`; no version, orientation or fold is read then) and `frozen` (an Android emulator `adb` lists that has not answered `sys.boot_completed` for 10 seconds, with `unresponsive_secs`; one answer clears it; iOS has no such signal). `crashed` is in the contract with `exit_code` and `ended_secs_ago` but nothing sends it: the service does not start devices, so it never sees one end. Every action and tool change still needs `booted`. |
+| `state` | `booted`, `shutdown`, `booting`, `frozen` or `crashed` | T3 has `booted: boolean`; this contract names the state so a transition can be added later. The service also sends `booting` (iOS lists the simulator as `Booting`, or an Android emulator `adb` lists answers but `sys.boot_completed` is not `1`; no version, orientation or fold is read then) and `frozen` (an Android emulator `adb` lists that has not answered `sys.boot_completed` for 10 seconds, with `unresponsive_secs`; one answer clears it; iOS has no such signal). `crashed` (with `exit_code` and `ended_secs_ago`) is sent for an Android emulator this service started and that ended without a stop it asked for, for ten minutes (see Start and restart, Android); iOS never reports it. Every action and tool change still needs `booted`. |
 | `version` | string | OS version, empty when unknown (T3 `version`). |
 | `orientation` | `portrait`, `landscape_left`, `portrait_upside_down` or `landscape_right`, or absent | The current orientation, when the device is booted and the tool reports it (T3 `setOrientation`); absent when it is not booted or cannot be read. The web shows it when present and assumes none when absent. |
 | `foldable` | boolean | See detection below. |
@@ -51,8 +51,9 @@ A device is `foldable` only when the service can prove it from the tool, never f
 - Android, shutdown: the AVD's `config.ini` must declare `hw.sensors.posture*`, `hw.sensors.hinge*` or `hw.device.foldable=true`.
   The display name is never used. The AVD folder is `ANDROID_AVD_HOME`, `ANDROID_USER_HOME/avd`, or `$HOME/.android/avd`.
 - iOS: never foldable. T3 supports an iPhone Duo device type; this contract has no fold control on iOS.
-- **Not verified against a real adb or emulator.** The state names, `print-states` output and `config.ini` keys above are the
-  shapes the parsers accept, not observed output.
+- **Verified 5 Dec 2026 on a real Android 15 emulator** (adb 37.0.3, emulator 37.3.10, android-35 google_apis arm64-v8a): the booted
+  `print-states` output (`CLOSED`, `HALF_OPENED`, `OPENED`, `REAR_DISPLAY_MODE` on a Pixel Fold, only `DEFAULT` on a Pixel),
+  `print-state` and `sensor get hinge-angle0` parse as above. **Not verified:** the `config.ini` keys of a shut-down AVD.
 
 If the check fails or times out the device is listed with `foldable: false`; detection never fails the list.
 
@@ -97,8 +98,9 @@ temp-directory cleanup is covered only by the fake `xcrun`.
 
 ### Hinge presets
 
-Presets are named so the web never sends raw numbers for them. **Not verified against a real adb or emulator: all three values,
-and the 1 to 179 `hinge` bound below, are still to confirm.**
+Presets are named so the web never sends raw numbers for them. **Verified on a real Pixel Fold emulator, 5 Dec 2026:
+Closed reads back 0 (closed), Half open 130 (half_opened), Open 180 (opened), and `hinge` 90 reads back 90. Not verified: the other
+angles in the 1 to 179 `hinge` bound below.**
 
 | Preset | Angle | Maps to |
 | --- | --- | --- |
@@ -106,9 +108,8 @@ and the 1 to 179 `hinge` bound below, are still to confirm.**
 | `half_open` | 130 | to confirm: 130 is the owner's preset; T3 itself takes any angle in the hinge range. |
 | `open` | 180 | same as `unfold` (posture `opened`). Outside the 1 to 179 range, so only the preset or `unfold` reaches it. |
 
-Open questions: whether Android reports `half_opened` for 130 or only by angle, and what the emulator accepts at exactly 0 and 180.
-The service never derives a posture name from an angle: it reports the name the tool gave, and `half_opened` at 130 stays an open
-question. `action_unsupported` is only for a platform/action combination the service refuses (iOS `rotate`, `tap`, `swipe`,
+On the real Pixel Fold emulator verified 5 Dec 2026, `closed` reads back `0` (`closed`), `half_open` reads back `130` (`half_opened`), `open` reads back `180` (`opened`), and `hinge` `90` reads back `90`; the other angles in the 1 to 179 `hinge` bound and whether every Android device reports `half_opened` at 130 remain unverified elsewhere.
+The service never derives a posture name from an angle: it reports the name the tool gave. `action_unsupported` is only for a platform/action combination the service refuses (iOS `rotate`, `tap`, `swipe`,
 `type_text`, and `button` `back`/`recents`); a tool that rejects a value exits non-zero and the answer is `502 tool_failed`.
 
 `fold` and `unfold` are required on every foldable. `hinge` and `hinge_preset` are listed for **every booted foldable**; there is no
@@ -262,8 +263,8 @@ not an HTTP error: that platform answers `available: false` with code `tool_fail
 ## Commands (argv)
 
 Every command is spawned as an argv array. The device id and tool id are the service's own, and only a validated enum, a bounded
-number, a normalized fraction or a safe typing run fills a client value. **Not verified on a real machine:** every row below.
-The `wm size`, `tap`, `swipe` and `type_text` rows are marked UNVERIFIED: this Mac has no adb, so none was run against a real
+number, a normalized fraction or a safe typing run fills a client value. **Not verified on a real machine** (except the 5 Dec 2026 Pixel Fold checks on `print-states`/`print-state`, `hinge-angle0`, hinge presets `0`/`130`/`180` and `hinge` `90`, and the 1 Dec 2026 H26 iOS simulator tools run).
+The `wm size`, `tap`, `swipe` and `type_text` rows are marked UNVERIFIED: none was run against a real
 emulator.
 
 | When | Argv |
@@ -286,7 +287,7 @@ emulator.
 | `tap` Android (UNVERIFIED) | `adb -s <serial> shell input tap <px> <py>` after the screen size read |
 | `swipe` Android (UNVERIFIED) | `adb -s <serial> shell input swipe <x1> <y1> <x2> <y2> <duration_ms>` after the screen size read |
 | `type_text` Android (UNVERIFIED) | `adb -s <serial> shell input text <run>` for each non-empty run (a space is `%s`), and `adb -s <serial> shell input keyevent KEYCODE_ENTER` for each `\n`, in order |
-| `button` iOS home | `xcrun simctl ui <udid> home` |
+| `button` iOS home | `xcrun simctl launch <udid> com.apple.springboard` (SpringBoard comes to the front; `simctl ui` has no `home`, it exits 117 on Xcode 27.2) |
 | `power_off` Android | `adb -s <serial> emu kill` |
 | `power_off` iOS | `xcrun simctl shutdown <udid>` |
 | `fold` / preset `closed` | `adb -s <serial> emu fold` |
@@ -315,9 +316,9 @@ This document does not define those remaining routes, so `web/src/features/devic
 marked typed clients. `DevicesPlannedApi` holds status, tools, check, install, setAccess, restart and versions. Its phase-2 surface
 is additive at the end of the file: `DevicesLivePlannedApi` holds `stream` (PNG frames and the agent's cursor), `pointer` (tap,
 swipe and scroll in normalized screen coordinates), `typeText` (text, with `\n` for Return) and `agentState` (read, `take_over`,
-`hand_back`). For the latest-tested comparison, the setup hub's access toggle, restart, pointer, typing and agent state **there is
+`hand_back`). For the latest-tested comparison, the setup hub's access toggle, restart, iOS pointer/typing and agent state **there is
 no production implementation**: the planned client answers `null` and sends nothing, so the UI draws the frame's Planned or
-unavailable state. The dev-only mock
+unavailable state. (Android pointer and typing are wired in production to `tap`, `swipe` and `type_text` as described below, though untested against a real `adb`.) The dev-only mock
 (`web/mock/devices.ts`, `createDevicesPlannedMock`) answers for tests and the preview. The service's two tool routes are built, and
 the web setup hub uses them for the optional agent-device row and its one install; its platform tool rows and the setup hub's
 access step still draw Planned.
@@ -327,14 +328,12 @@ polls `POST /api/devices/{id}/actions` with `{"type":"frame"}`: one capture per 
 the previous answer (about 1 to 2 frames a second at most). A `device_busy` answer waits 1 s and retries without counting a failure;
 other failures back off 1 s, 2 s, 4 s and 8 s and give up after five in a row; a hidden window does no frame work until it is visible
 again. A detail without `frame` answers `null`, so the live screen stays Planned. **Not verified against a real adb or simulator**;
-iOS has not run on a real simulator. `pointer`, `typeText` and `agentState` remain Planned: every call answers `null` and sends
-nothing, because no service route exists for them. The dev-only mock (`web/mock/devices.ts`, `createDevicesPlannedMock`) answers for
-tests and the preview, including the frames, pointer, typing and agent state. `frozen` and `crashed` are likewise target states of the
-frames; the service contract has `booted` and `shutdown` only.
+iOS has not run on a real simulator. Only `agentState` remains Planned across all platforms (`pointer` and `typeText` are wired for booted Android via `tap`, `swipe` and `type_text`, and answer `null` on iOS because `simctl` has no touch or text input). The dev-only mock (`web/mock/devices.ts`, `createDevicesPlannedMock`) answers for
+tests and the preview, including the frames, pointer, typing and agent state. On the service side, `Device.state` defines `booted`, `shutdown`, `booting`, `frozen` and `crashed` (see "Device" above, though iOS never reports `frozen`/`crashed` and `Booted`/`Shutdown` cover most UI flows today).
 
 ## As built
 
-**Web (Beta, hidden until the service reports devices; built against the mock and the service contract, not run against a real service).**
+**Web (Beta; the Devices entry and panel are drawn from the service's answer, not from the list having rows — see Launcher and Tab host below; built against the mock and the service contract, not run against a real service).**
 `web/src/features/devices` holds the typed client interface (`contract.ts`), the real HTTP client (`api.ts`), the planned client
 (`planned.ts`), the production live screen (`liveStream.ts`), the panel (`DevicesPanel.tsx`), the per-device view (`DeviceView.tsx`), tabs (`DeviceTabs.tsx`), the float
 (`FloatingDevice.tsx`), the setup pages (`setup/`) and the dev-only live frames (`DevicesLivePreview.tsx`). The mock is
@@ -360,7 +359,12 @@ installs it, and `scripts/assert-no-previews.mjs` fails a build that ships the r
   inside the Devices tab; closing a tab never shuts the device down. `+` lists the other devices from the service and opens one. A tab
   menu holds Float over chat, Rename, Device tools (Planned), Setup and tools…, Agent access… (Planned) and Shut down. Double click or
   Rename edits the person's label inline (Return saves, Escape cancels, an empty label goes back to the device name). Float opens a
-  fixed window over the chat with a draggable title, a resize corner and Dock. Tab labels, the open tabs, the last device and the float
+  fixed window over the chat with a draggable title, a resize corner and Dock. The window shows the live screen the docked tab
+  streams (device-float, -starting, -stopped, -no-frame): the same poll, one PNG at a time 400 ms after each answer, nothing asked while
+  hidden, "Starting the live screen…" before the first frame, "The live screen stopped. Try again." with Try again after five failures or
+  a terminal answer, and the old Planned sentence when the detail does not list `frame`. It is view only (no taps, no Type text);
+  Dock is the control path. Tested in jsdom with mocked clients only (`FloatingDeviceLive.test.tsx`), not on a real device or simulator.
+  Tab labels, the open tabs, the last device and the float
   place are per-person UI state in `orbyn.prefs.v1`; `readJson`/`writeJson` catch browser-storage failures and damaged values are cleaned
   on load.
 - **Setup hub (device-setup-hub, -platform-windows, -tools-ios(-missing), -tools-android, -installing, -failed, -access, -done).**
@@ -377,7 +381,7 @@ installs it, and `scripts/assert-no-previews.mjs` fails a build that ships the r
   re-reads. Offline keeps the installed versions and hides any update claim. With no Planned client every row and the check are Planned.
 - **Toolbar and fold (H24, H25; existing).** Android, booted: Back, Home and Recents (`button`), Rotate, Screenshot, Power off. iOS,
   booted: Screenshot and Power off only; Rotate and Home are disabled and marked Planned. The service does implement iOS `button home`
-  (`xcrun simctl ui <udid> home`); the web hides it. iOS devices are never foldable in the UI and show no fold or hinge control. Controls appear only when the device's `GET /api/devices/{id}` `actions` lists them. A device that is not
+  (`xcrun simctl launch <udid> com.apple.springboard`); the web hides it. iOS devices are never foldable in the UI and show no fold or hinge control. Controls appear only when the device's `GET /api/devices/{id}` `actions` lists them. A device that is not
   `booted` shows no controls. The bar shows the orientation the service reports (Portrait, Landscape left, Portrait upside down,
   Landscape right), and Rotate sends the next one in the contract's order; with no reported orientation it sends `landscape_left`
   (the first next from portrait) and the bar shows none. Fold, Unfold (one shows at a time by the returned posture; both when it is unreported), a hinge slider 1
@@ -420,24 +424,82 @@ installs it, and `scripts/assert-no-previews.mjs` fails a build that ships the r
   `DeviceToolsState.controls` lists (a control a platform lacks is hidden, never disabled): an iPhone has no Reduce motion, Android has
   no Bold text, and Android has no Push. Each press sends one typed `DeviceToolChange` on `PUT /api/devices/{id}/tools` behind a busy
   guard, and the answer's state is what the drawer shows next; a field the service could not read is `null` and reads Unknown. Text is
-  the one 12-step scale with Default at step 3, and iOS step 12 says it is the same as step 11. Location keeps both coordinate fields
+  the one 12-step scale, Default at step 3 on Android and at step 4 on iOS (step 4 reads "Large (Default)", step 3 "Medium", and the Default button sets the platform's own step). Every iOS step is its own category, so no step carries a repeated-size note. Location keeps both coordinate fields
   empty until something is remembered; Android refuses a clear with the service's sentence. Permission rows read `<app> · Unknown`
   with "Orbyn can’t read these back from the device." Push counts the payload against 4,000, lists the installed apps the state reports,
   checks for an `aps` object before sending, and shows only "Sent." or the fixed refusal. A `404` read means an older service: the drawer
   keeps the Planned label and draws the unavailable note with no control. Without the person key every write control is absent. Nothing
-  here changes Orbyn's own appearance. Show elements stays Planned: the contract has no accessibility tree, so the tab draws its row and
-  reason with no control.
-- **Device tools routes (H26, built, wired in the web, not run against real tools).** `web/src/features/devices/toolsApi.ts` calls the three routes with the generated bodies (`DeviceToolsState`, `DeviceToolChange`, `PushOutcome`); `GET /api/devices/{id}/tools` (Local read) answers
+  here changes Orbyn's own appearance. Show elements reads `GET /api/devices/{id}/elements` (see the routes below) from the Accessibility tab on Android, on a Read again press only; on iOS
+  the tab draws one disabled Planned row with its reason and never calls the route.
+- **Start and restart (built, not run against a real simulator or emulator).** `POST /api/devices/{id}/start` and `POST /api/devices/{id}/restart` take
+  an empty body and answer the `Device` row read back after the call. Person-only (the person key, like every device write), local only,
+  gated by the same flag as the other device routes, and never reachable through the agent shim: an agent gets no start or stop through the REST route. The agent's one start is the gated MCP tool `orbyn_device_open` (see the agent tools section), ruled on 4 Dec 2026, which supersedes the 2 Dec decision that no tool starts a device. The id is
+  matched to the list this call builds (unknown or gone is `device_not_found`, 404), and only the listed UDID reaches argv. iOS: start is
+  `xcrun simctl boot <udid>`; restart is `xcrun simctl shutdown <udid>` then the boot. Simctl's exit 149 ("already in that state") counts as
+  success. Orbyn never opens Simulator.app. Android is described below. One call runs per device at a time
+  (`device_busy`, shared with actions), and one start or restart per device is accepted every 10 seconds, kept in memory; a call inside
+  the window answers `429 device_start_rate_limited` ("That device was just started. Wait a few seconds."). Each call that reached a
+  listed device writes one audit row, `devices.start` or `devices.restart`, with the device id, platform and outcome only (no path or tool
+  text). **Unverified:** `simctl boot` and its exit 149 were run only against the fake tool in `crates/orbynd/tests/fixtures/devices-fake-tool.js`
+  (its `boot_fail` file picks the exit code), never a real simulator; the list may still read `Booting` right after the call.
+- **Shutdown (built, fake tool only).** `POST /api/devices/{id}/shutdown` takes an empty body and answers the `Device` row read back
+  (`state: "shutdown"`). Person-only (the person key, like every device write) and never reachable through the agent shim (an agent uses
+  the gated `orbyn_device_power_off` MCP tool). It needs a listed `booted` device (unknown/gone is `404 device_not_found`, non-booted is
+  `409 device_not_booted`, missing platform tool is `409 tool_missing`, another running action is `409 device_busy`), shares the
+  one-writer-per-device guard (`device_busy`) and the same shutdown path as `power_off` (`xcrun simctl shutdown <udid>` on iOS,
+  `adb -s <serial> emu kill` plus owned-emulator expected-stop/wait on Android), has no start rate cap, and writes one `devices.shutdown`
+  audit row with device id, platform and outcome for any listed device. **Unverified:** the `/shutdown` route ran only against the
+  stand-in `adb` and `xcrun` tools (`crates/orbynd/tests/devices.rs`), never a real simulator or emulator.
+- **Android start and restart (slice 2, built, fake tool only).** The same routes, answers and guards (id matched to the live list, `device_busy`,
+  the 10 second cap, audit rows `devices.start` / `devices.restart`, person and local only, never from the agent shim). **Start** spawns
+  `emulator -avd <name> -no-snapshot-save` as a long-running child (`devices/android_start.rs`): null stdin, stdout and stderr to
+  `<data dir>/devices/emulators/<name>.log` (emptied at each start and again when it passes 4 MiB), its own process group and
+  `kill_on_drop(false)`, so a core restart leaves it running. `<name>` is never client text: it must be a line of the live
+  `emulator -list-avds` and match `^[A-Za-z0-9_.-]{1,64}$` (no leading `-`), else `404 device_not_found` and nothing runs. A start of an AVD
+  that is already running (ours or the person's) answers `409 device_already_running` ("That emulator is already running."); a start while
+  another emulator we own is still booting answers `409 emulator_still_booting` ("Another emulator is still starting. Wait for it to
+  finish."). The answer is the row read back: `booting` while our child is up and `adb` does not list it yet. **Restart** is stop then
+  start: `adb -s <serial> emu kill` (serial from the live `adb devices`), a bounded wait (4 s) for the emulator to end, and, only if we
+  own the child, SIGTERM then SIGKILL to our own pid (2 s each); an emulator that will not end answers `504 tool_timeout`.
+  **Ownership.** Each emulator we spawn is kept in memory as `{avd, pid, started_at_unix, expected_stop}` and in the sidecar
+  `<data dir>/devices/emulators/<name>.json` with the process start time the OS reports (`/proc/<pid>/stat`, else `ps -o lstart=`). A pid is
+  signalled only while the OS still reports that exact start time, so a reused pid is never touched; an emulator the person started has no
+  sidecar and is only ever stopped through `adb emu kill`. A restarted core reads the sidecars on its first list or start, adopts a
+  matching live pid and polls it every 3 s; a sidecar that no longer matches is deleted and never signalled. **Crash.** `expected_stop`
+  is set before any stop we ask for. An exit without it, other than exit code 0 (the person closing the window), is `crashed`: the
+  row is `state: "crashed"` with `exit_code` (a signal is 128 plus its number; absent after a core restart, where only the pid's
+  disappearance is seen) and `ended_secs_ago`, kept in memory until the next successful start of that AVD or ten minutes. Android
+  only; a simulator that shuts down on its own stays plain `shutdown`. **Unverified:** everything above ran only against the fake
+  tool (`emulator_exit`, `emulator_signal`, `emulator_boots`, `emulator_ignore_term`, `emu_kill_ignored` files in
+  `devices-fake-tool.js`), never a real emulator: the real `emulator` flags, how long it takes to release the AVD after `emu kill`
+  (a start right after may fail and read `crashed`), `ps -o lstart=` on macOS and `/proc` start times on Linux, and the exit codes
+  a real crash gives are all unconfirmed. Windows spawns the child but records no start time, so it is never signalled or adopted.
+- **Device tools routes (H26, built, wired in the web, run against a real iOS simulator, Android against the stand-in `adb`).** `web/src/features/devices/toolsApi.ts` calls the three routes with the generated bodies (`DeviceToolsState`, `DeviceToolChange`, `PushOutcome`); `GET /api/devices/{id}/tools` (Local read) answers
   `DeviceToolsState` for a booted device: `controls` lists what the platform offers (a control it lacks is hidden, never disabled) and a field
   it cannot read is `null`. `PUT /api/devices/{id}/tools` takes one `DeviceToolChange` (JSON, max 4 KiB), writes it, and answers the state
   read back; `POST /api/devices/{id}/push` (iOS only, JSON, max 32 KiB) takes `{app, payload}` and answers `{ok, reason?}`. Both writes are
   Person-class, share the one-writer-per-device rule with the actions (`device_busy`) and are never reachable through the agent path.
   Every value is looked up or validated (`invalid_action`), no client text reaches argv, and no tool text reaches a message. An app id must be
   an installed user app the device itself lists; permission ids, places and text steps come from fixed tables. Text size is one 12-step scale
-  with Default at step 3; Android maps it to a fixed `font_scale` table, and iOS maps steps 1 to 11 to its categories `small` through
-  `accessibility-extra-extra-extra-large`, so step 12 repeats step 11 and `extra-small` reads as step 1. A simulated location cannot be read
-  back from either platform, so the service answers the last place or coordinates it set (in memory, forgotten on restart). Permission rows
-  read Unknown. Not verified: every command in `tool_settings_table.rs` is UNVERIFIED against a real `adb` or `simctl`. On a Mac where `xcode-select` points at the command-line tools, `xcrun simctl` fails; the service then retries that call once with `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer` when that folder exists, remembers that it worked, and never takes the folder from a client or overrides a `DEVELOPER_DIR` the environment already sets. A push checks the app id and the payload (4000 characters, a JSON object with an `aps` object) before it lists any device; both failures answer the same `invalid_action`, so they cannot be told apart from outside, and the web checks the payload itself before it sends.
+  with Default at step 3 on Android and step 4 (`large`) on iOS; Android maps it to a fixed `font_scale` table, and iOS maps steps 1 to 12 one to one to its categories `extra-small` through
+  `accessibility-extra-extra-extra-large`, read back without regard to case (`simctl` prints `extra-Small` and `Small`). A text size the service cannot read answers the platform's default step. A simulated location cannot be read
+  back from either platform, so the service answers the last place or coordinates it set (in memory, forgotten on restart). Android permission
+  rows read their runtime decision from `adb shell dumpsys package <pkg>` (one read per listed app, at most 20): a `granted=true` line under
+  `runtime permissions:` is `grant`, `granted=false` is `revoke`, and a permission not listed there, an unparseable dump or a failed read stays
+  `null` (Unknown); `asked_once` is always `null`. iOS has no `simctl` read, so every iOS permission row stays `null` (Unknown). This ran on a real iOS simulator, 1 Dec 2026 (parity H26 records each answer): the tools read, appearance, increase
+  contrast, content size and location set and clear answered 200 with their state read back, and an independent `xcrun simctl ui` read
+  agreed on appearance, contrast and content size; reduce motion and bold answered 422 `action_unsupported`; a permission grant, revoke
+  or reset and a push write answered 200, but `simctl` reads neither a permission nor a location back, so neither state was observed, and
+  no notification was delivered. Not verified: every `adb` command in `tool_settings_table.rs` on a real emulator or device. On a Mac where `xcode-select` points at the command-line tools, `xcrun simctl` fails; the service then retries that call once with `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer` when that folder exists, remembers that it worked, and never takes the folder from a client or overrides a `DEVELOPER_DIR` the environment already sets. A push checks the app id and the payload (4000 characters, a JSON object with an `aps` object) before it lists any device; both failures answer the same `invalid_action`, so they cannot be told apart from outside, and the web checks the payload itself before it sends.
+- **Show elements read (H26, built against the fake `adb` only).** `GET /api/devices/{id}/elements` (Local read, no body) answers
+  `{elements: [{label, role, bounds: {left, top, right, bottom}}], truncated}` for a booted Android device, from `adb -s <serial> exec-out uiautomator dump /dev/tty`.
+  Only nodes with a description or text are listed (a container is not), `label` is the description else the text on one line, `role` is the
+  widget class without its package, at most 500 elements are sent in tree order and `truncated` is true when more were on screen, a label is cut to 200
+  characters, a password field answers `[hidden: password field]`, and every label has secrets hidden with the locked set (`[hidden: <label>]`, no setting
+  reaches it). A node whose bounds do not parse is skipped. Errors are the usual fixed copy: iOS 422 `action_unsupported`, an unlisted id 404
+  `device_not_found`, a shutdown device 409 `device_not_booted`, a missing tool 409 `tool_missing`, a failed tool or a dump with no complete hierarchy 502
+  `tool_failed`, a hang 504 `tool_timeout`, over 1 MiB 413 `tool_output_too_large`. It takes no writer slot. **Not verified:** the dump was never run on a real
+  adb or emulator, so the real output shape, the `/dev/tty` form and the time it takes are unconfirmed; the web's Accessibility tab is the caller (built against the web mock and the stand-in adb only): on Android it draws the list (label, role and box as `Role · W × H · at left, top`) and reads **only when the person presses Read again**, never on open or when the device comes up; while a read is out it says "Reading the screen…", disables Read again and dims the earlier list; an empty list is the muted line "Nothing on the screen has a label."; a truncated list reads "500 elements, more were on the screen" and ends with "Showing the first 500 elements."; a failure draws the service's own sentence in red with Read again still on; on iOS it draws one disabled, off Show elements row with a Planned chip and "iOS has no command that reads the element tree." and never calls the route. The outline switch is gone from the Android pane (the service has no change for it and outlines need a live screen).
 - **Agent permission (H27; device-agent-permission, -lead, -granted, -revoked, -off).** Agent access is off by default and only the
   person's switch turns it on; reading the client never grants anything. The service routes exist: the shim opens a request, the
   person answers Deny, Allow once or Allow for this thread, and revoking drops the grant while the device keeps running. The shim
@@ -451,7 +513,7 @@ installs it, and `scripts/assert-no-previews.mjs` fails a build that ships the r
   `enable_agent_device_access` is on and the H21 agent-device install is `ready` (files present and Node works); a switch that is on without a working CLI answers
   `enabled: false` with "Install agent-device first.". `request` is the newest waiting request in scope and `grant` the newest thread
   grant, each with its thread when there is one. The setting still refuses `true`, so the state is off today. A debug build started with `ORBYN_E2E_AGENT_DEVICE_ACCESS=1` accepts `true` so the real end-to-end spec can run the agent path; the variable is compiled out of release builds, where the setting stays refused. The web client reads the route on open and on
-  focus/visibility, and a `404` is the older-service Planned note.
+  focus/visibility, and a `404` is the older-service Planned note. The Devices panel draws `request` as a card above its device list (and a lead-answered `grant` as one line), and the Devices tab shows a count while it waits; the state carries one request, so the count is at most 1.
 
 **Planned.** iOS pointer and typing, agent
 driving and its permission (H27), the Devices settings frames, and the latest-tested half of the version check,
@@ -459,26 +521,27 @@ restart. The agent-access service routes are built and the web client and previe
 `true`, so access stays off in a shipped build. The live screen itself is built: when
 the detail lists `frame` the web polls the built `frame` action (`{"type":"frame"}` on `POST /api/devices/{id}/actions`), one list plus
 one capture per poll and no read-back, about 1 to 2 frames a second, with a hidden window paused. **It has not run against a real `adb`,
-`xcrun` or simulator.** Pointer, typing and agent state still answer `null` in production. The web draws the remaining live frames, the
-tools drawer from the built routes and the agent permission frames against the real client's dev mock; show elements and
-the agent permission flow's screen placement still show their Planned state.
+`xcrun` or simulator.** `agentState` still answers `null` in production (while Android pointer and typing use `tap`/`swipe`/`type_text`, and iOS returns `null`). The web draws the remaining live frames, the
+tools drawer from the built routes and the agent permission frames against the real client's dev mock; the
+agent permission flow's screen placement still shows its Planned state. Show elements is drawn from the same mock.
 These services are not started; the device list, detail and actions service is built but not run against `adb`, `xcrun` or a real
 device.
 
 Resolved where the doc was silent: the screenshot answer is `{ok, device, image}`; Rotate takes the value the client chose (the service does not cycle); the unfold step uses the `unfold` action, not `hinge_preset: open`; the hinge slider starts at the reported angle or 90.
-The H26 tools drawer now uses the built routes; its controls, the 12 text-size steps (Default is step 3), the short place list,
+The H26 tools drawer now uses the built routes; its controls, the 12 text-size steps (Default is step 3 on Android, step 4 on iOS), the short place list,
 Ask/Allow/Deny as reset/grant/deny and the 4000-character push cap come from the service contract. H27's access writes now have a
 production web client (`agentApi.ts`) and its read/write/answer paths are jsdom-tested against a mock; the switch still resolves off
-until the service enables it. Show elements stays Planned: the accessibility tree needs a live
-screen the service does not read yet, so the tab draws its row with "Outlines need a live screen." and no control.
-Not verified: every route and field against a real service, `adb` and `simctl` behavior, the hinge preset values (0, 130, 180), the
-1 to 179 bound, the `wm size` output shapes, the `frame` capture, and the `tap`, `swipe` and `type_text` commands (this Mac has no adb).
+until the service enables it. Show elements has a service read (Android only, fake adb only) that the Accessibility tab calls on a Read again press; outlines over a live screen stay unbuilt (no service change).
+Not verified: every route and field against a real service other than the H26 device tools routes (iOS simulator, 1 Dec 2026) and the 5 Dec 2026 Pixel Fold checks (`print-states`/`print-state`, `hinge-angle0`, hinge presets 0/130/180 and `hinge` 90); remaining `adb` behavior and `xcrun simctl` calls outside those checks, the remaining angles in the
+1 to 179 bound, the `wm size` output shapes, the `frame` capture, and the `tap`, `swipe` and `type_text` commands remain unverified.
 
-**Service (built, not run against real tools).** `crates/orbyn-core/src/devices` owns the list, detail and action calls, the fixed
+**Service (built; its device tools ran against a real iOS simulator, parity H26, and nothing else has run against real tools).** `crates/orbyn-core/src/devices` owns the list, detail and action calls, the fixed
 argv table, the one-writer set, tool inspection, the agent-device install, the agent-access state and the request/grant decisions;
 `crates/orbyn-core/src/agents/agent_access.rs` owns the run's token file and shim and the engine environment that names them;
-`crates/orbynd/src/routes/devices.rs` owns `GET /api/devices`, `GET /api/devices/{id}`, `POST /api/devices/{id}/actions`, `GET
-/api/devices/tools`, `POST /api/devices/tools/agent-device/install` and `GET /api/devices/agent-access`, and
+`crates/orbynd/src/routes/devices.rs` owns `GET /api/devices`, `GET /api/devices/{id}`, `POST /api/devices/{id}/actions`,
+`POST /api/devices/{id}/start`, `POST /api/devices/{id}/restart`, `POST /api/devices/{id}/shutdown`, `GET /api/devices/tools`,
+`POST /api/devices/tools/agent-device/install`, `GET /api/devices/{id}/tools`, `PUT /api/devices/{id}/tools`,
+`GET /api/devices/{id}/elements`, `POST /api/devices/{id}/push` and `GET /api/devices/agent-access`, and
 `crates/orbynd/src/routes/agent_device.rs` owns the shim, answer, switch and revoke routes below. The contracts are `Device`,
 `PlatformStatus`, `DeviceList`, `DeviceDetail`, `DeviceActionType`, `DeviceActionInput`, `DeviceActionOutput`, `DeviceToolRow`,
 `DeviceToolList`, `DeviceToolState`, `DeviceToolInstallState`, `DeviceToolInstallResult`, `AgentAccessState`, `AgentDeviceRequest`,
@@ -505,8 +568,8 @@ argv table, the one-writer set, tool inspection, the agent-device install, the a
   still answering. The shim's file is `0700`, its environment names `ORBYN_AGENT_SHIM_DIR`, and the shipped script, run with `sh`
   against a local stand-in service and a fake `agent-device` on `PATH`, runs the fake CLI on an `once` answer, prints the person's
   words and exits 4 on `denied`, and exits 1 without a token; the real CLI is a fake in every case.
-- **Not verified:** any real `adb`, emulator console or `xcrun simctl` call, or the installed-version reads, on any platform. The
-  hinge presets (0/130/180), the 1 to 179 bound, and whether Android calls 130 `half_opened` are among the open points above. The
+- **Not verified:** any real `adb` or emulator console call outside the 5 Dec 2026 Pixel Fold foldable/hinge checks (`print-states`/`print-state`, `hinge-angle0`, presets 0/130/180, `hinge` 90), any `xcrun simctl` call other than the device tools run above (parity
+  H26), or the installed-version reads, on any platform. The remaining angles in the 1 to 179 bound (and whether Android reports `half_opened` at 130 on all devices) remain open. The
   command tables in `tools` and `versions` mark every argv as unverified, and the new pointer and typing rows were not run on a real
   adb. The pinned tarball was not downloaded by the tests (they serve a local one with a test digest), and no installed agent-device
   CLI was run.
@@ -624,12 +687,19 @@ that (Android: `adb` and the emulator; iOS: `xcrun`). On a machine with none the
 `tools/list` and a call is not found, like any unknown tool; the check is the service's own
 `Devices::tools_available`, read once per process.
 
-Group 2's `orbyn_device_open` and `orbyn_device_close` are not built. The device panel and live view
-they belong to are built (H20, H22 and H23; H21 is device setup), the live view polling the built
-`frame` action. What the two tools lack is a boot action: `DeviceActionType` is a closed enum with
-none (`crates/orbyn-contracts/src/devices.rs:112-125`). They also need thread-scoped panel state,
-which no service holds: the open tabs and the last device are per-person UI state in the web client.
-So nothing stands in for them until a boot command exists (see issue #1611).
+Group 2: `orbyn_device_open` is built (4 Dec 2026 ruling by the owner and the Lead, superseding the 2 Dec "skipped"
+decision). It is an effect tool over `Devices::open`, which reads the list and then calls the same `Devices::start` the person-only
+`POST /api/devices/{id}/start` route uses, outside the closed `DeviceActionType` enum. The REST route stays person-only; the agent
+path is the per-call approval gate (summary `Start device <id>`), Crew workers refused, and one `device.tool.open` audit row (target
+the device id, fixed empty detail) written before the call. It boots only a listed device whose state is `shutdown`; a `booted` or
+`booting` device is answered as it is with no second boot, and any other state (`frozen`, `crashed`) is
+`409 device_not_shutdown` ("Only a shut down device can be started."). The service's own `device_not_found`, `device_busy`,
+`tool_missing` and `429 device_start_rate_limited` pass through. The answer is `{ok, device}`, the row read back. **Not run against a
+real simulator or emulator.**
+
+`orbyn_device_close` is deliberately not built: it would release a device from the thread's Device panel, and Orbyn has no
+thread-scoped panel state on the service (open tabs and the last device are per-person web UI state), so there is nothing to release
+and a tool answering ok would be fake. Revisit only if the service gains panel state.
 `power_off` is built because the service already had the power-off action; it adds no new service
 capability, though it is new gated agent authority: it goes through the same approval gate as the other
 tools.

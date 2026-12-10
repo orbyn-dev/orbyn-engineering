@@ -51,17 +51,34 @@
 //! never returns goes the same way, because the job's thread never reaches the teardown. These are
 //! the only paths in this module with no bound of their own.
 //!
-//! Run once by hand on a Retina Mac (30 Nov 2026): the shell, with a stand-in service that sent three
-//! page checks, loaded a loopback page that answered 200 and one that answered 404, and each answer carried
-//! a 1280x800 PNG of the page; an `https` address off this machine was refused. A loopback
-//! redirect, a redirect off this machine and an attachment response were run the same way. A page script that
-//! opens a dialog, a second navigation and a real Crew run were not run. The
-//! rules that are not native calls are covered by the tests below and by `mod.rs`.
+//! Page reads (console errors, measures, a probe): a job that asks for them reads them from the same
+//! navigation as the status. When it asks for the console, the fixed `INSTALL` script is added as a
+//! document-start, main-frame-only `WKUserScript` on the job's own user content controller, in the
+//! same completion handler that adds the network guard and before the page's address is requested.
+//! After the page's load (and its image, when one was asked for) the job waits the clamped console
+//! window, bounded by the job's limit, then evaluates the fixed `READ_CONSOLE` and `MEASURE` scripts
+//! and the wrapped probe with `evaluateJavaScript`. Each result must be a string: a script error or
+//! any other value fails the job with its own plain sentence, and nothing the page did not give is
+//! ever answered. The page is judged again before each script and when each one completes, and once
+//! more after the last, so a second navigation, or a way off this machine, fails the job as it does
+//! for the image. A probe over its size limit fails the job before any window opens. No page text
+//! crosses back beyond these fixed script results. Every answer from this path declares that the
+//! console, the measures and the probe are served; an image is taken only when one was asked for.
+//!
+//! Run once by hand on a Retina Mac (30 Nov 2026), before the page reads were added: the shell, with
+//! a stand-in service that sent three page checks, loaded a loopback page that answered 200 and one
+//! that answered 404, and each answer carried a 1280x800 PNG of the page; an `https` address off this
+//! machine was refused. A loopback redirect, a redirect off this machine and an attachment response
+//! were run the same way. A page script that opens a dialog, a second navigation and a real Crew run
+//! were not run. The console recorder, the measures and the probe have not been run by hand at all:
+//! they compile and their pure rules are tested, but the document-start script's scope in the
+//! incognito web view and `evaluateJavaScript` on the hidden window are unverified. The rules that
+//! are not native calls are covered by the tests below and by `mod.rs`.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, mpsc};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, mpsc};
 use std::time::Instant;
 
 use block2::{Block, RcBlock};
@@ -78,14 +95,30 @@ use objc2_foundation::{
 use objc2_web_kit::{
     WKContentRuleList, WKContentRuleListStore, WKDownload, WKNavigation, WKNavigationAction,
     WKNavigationActionPolicy, WKNavigationDelegate, WKNavigationResponse,
-    WKNavigationResponsePolicy, WKSnapshotConfiguration, WKWebView,
+    WKNavigationResponsePolicy, WKSnapshotConfiguration, WKUserScript, WKUserScriptInjectionTime,
+    WKWebView,
 };
-use tauri::{AppHandle, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri::{AppHandle, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 
+use super::page_js::{
+    INSTALL, MEASURE, READ_CONSOLE, parse_console, parse_measures, parse_probe, wrap_probe,
+};
 use super::{
     Captured, MAX_PNG_BYTES, Request, TIMEOUT, checked_png, is_loopback, png_size, time_left,
     window_label,
 };
+
+/// The longest probe result accepted back from the page, in bytes: the limit the probe text has.
+const MAX_PROBE_RESULT: usize = super::page_js::MAX_PROBE_TEXT_BYTES;
+
+/// What a job says when the page's console could not be read.
+const NO_CONSOLE: &str = "The page's console could not be read.";
+
+/// What a job says when the page could not be measured.
+const NO_MEASURES: &str = "The page could not be measured.";
+
+/// What a job says when the page probe could not run.
+const NO_PROBE: &str = "The page probe could not run.";
 
 /// The document the job's window opens on: no host, no network, and the only navigation that is not
 /// the page's own.
@@ -374,6 +407,8 @@ struct Job {
     ended: Arc<AtomicBool>,
     events: mpsc::Sender<Event>,
     progress: Arc<Mutex<Progress>>,
+    /// The job reads the console: the recording script is installed before the page is requested.
+    console: bool,
 }
 
 impl Job {
@@ -448,6 +483,53 @@ fn forget(job: u64) {
     });
 }
 
+/// The windows whose destruction has been queued and not yet reported by the window system.
+///
+/// Tao names a window by the address of its `NSWindow`, and the Tauri runtime keeps that name in a
+/// map that is never pruned. A window's `Destroyed` event is delivered after the window has closed,
+/// so a job that builds its window straight after the previous job's teardown can be given the same
+/// address; the late `Destroyed` then removes the new window from the runtime, every message for its
+/// webview is dropped without an error, and the job waits for a page request that is never made. A
+/// job therefore builds its window only once no earlier window is still being destroyed.
+struct Teardowns {
+    pending: Mutex<usize>,
+    done: Condvar,
+}
+
+static TEARDOWNS: Teardowns = Teardowns {
+    pending: Mutex::new(0),
+    done: Condvar::new(),
+};
+
+impl Teardowns {
+    fn begin(&self) {
+        *self.pending.lock().unwrap_or_else(|e| e.into_inner()) += 1;
+    }
+
+    fn end(&self) {
+        let mut pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+        *pending = pending.saturating_sub(1);
+        self.done.notify_all();
+    }
+
+    /// Waits until no window is being destroyed, or until the job's deadline. False means the
+    /// deadline came first: the job answers with the timeout sentence and builds nothing.
+    fn settle(&self, deadline: Instant) -> bool {
+        let mut pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+        while *pending > 0 {
+            let Some(left) = time_left(deadline) else {
+                return false;
+            };
+            pending = self
+                .done
+                .wait_timeout(pending, left)
+                .unwrap_or_else(|e| e.into_inner())
+                .0;
+        }
+        true
+    }
+}
+
 /// The job's window, gone however the job ends. The answer is published before this is dropped;
 /// the drop queues the window's destruction on the main thread, and the webview's non-persistent
 /// store is released with the webview that owns it.
@@ -455,6 +537,8 @@ struct CheckWindow {
     app: AppHandle,
     job: u64,
     window: Option<WebviewWindow>,
+    /// True from the moment the window's destruction is queued until the window system reports it.
+    tearing: Arc<AtomicBool>,
 }
 
 impl CheckWindow {
@@ -463,12 +547,21 @@ impl CheckWindow {
             app: app.clone(),
             job,
             window: None,
+            tearing: Arc::new(AtomicBool::new(false)),
         }
     }
 
     /// Keeps the window for teardown and gives the caller its own handle to the same window.
     fn hold(&mut self, window: WebviewWindow) -> WebviewWindow {
         let client = window.clone();
+        let tearing = self.tearing.clone();
+        // The runtime calls this listener for the window's `Destroyed` event before it forgets the
+        // window, and the next window's creation is queued behind that handler on the main thread.
+        window.on_window_event(move |event| {
+            if matches!(event, WindowEvent::Destroyed) && tearing.swap(false, Ordering::SeqCst) {
+                TEARDOWNS.end();
+            }
+        });
         self.window = Some(window);
         client
     }
@@ -485,15 +578,24 @@ impl Drop for CheckWindow {
         };
         let app = self.app.clone();
         let job = self.job;
+        let tearing = self.tearing.clone();
+        tearing.store(true, Ordering::SeqCst);
+        TEARDOWNS.begin();
         // This closure runs on the main thread. `destroy` posts the actual window close to the
         // event loop, which is also the main thread; the delegate is released here, after the close
         // is queued, so no later callback reaches a job that has already answered. The webview's
         // non-persistent store is released when the queued destruction runs. If the app is too far
         // into shutdown to take the message, the process exit is what releases them.
-        let _ = app.run_on_main_thread(move || {
-            let _ = window.destroy();
+        let queued = app.run_on_main_thread(move || {
+            if window.destroy().is_err() && tearing.swap(false, Ordering::SeqCst) {
+                TEARDOWNS.end();
+            }
             forget(job);
         });
+        // No closure will run, so no `Destroyed` will come: the next job must not wait for one.
+        if queued.is_err() && self.tearing.swap(false, Ordering::SeqCst) {
+            TEARDOWNS.end();
+        }
     }
 }
 
@@ -836,6 +938,9 @@ fn guard_and_load(
                 .userContentController()
                 .addContentRuleList(list);
         }
+        if job.console {
+            install_console(&webview, mtm);
+        }
         if let Err(why) = start_load(&webview, &url, job_id, &job, &delegate) {
             let _ = job.events.send(Event::Failed(why));
         }
@@ -848,6 +953,26 @@ fn guard_and_load(
         );
     }
     Ok(())
+}
+
+/// Adds the console recorder as a document-start script for the main frame only, on the web view's
+/// own user content controller, so it runs before any script of the page's document. Runs on the
+/// main thread, before the page is requested; the script text is the fixed `INSTALL`.
+fn install_console(webview: &WKWebView, mtm: MainThreadMarker) {
+    let script = unsafe {
+        WKUserScript::initWithSource_injectionTime_forMainFrameOnly(
+            WKUserScript::alloc(mtm),
+            &NSString::from_str(INSTALL),
+            WKUserScriptInjectionTime::AtDocumentStart,
+            true,
+        )
+    };
+    unsafe {
+        webview
+            .configuration()
+            .userContentController()
+            .addUserScript(&script);
+    }
 }
 
 /// The rest of the load, once the web view has its guard: keep the delegate, request the page once,
@@ -1008,6 +1133,147 @@ unsafe fn png_of(image: &NSImage) -> Result<Vec<u8>, String> {
     Ok(data.to_vec())
 }
 
+/// Evaluates one fixed script in the page on the window's own thread. The native call returns at
+/// once; its completion handler answers through `answer` on the main thread whenever WebKit calls
+/// it. The only value accepted is a string: a script error or any other value is `failed`, never a
+/// field the page did not give. The page must still show the navigation whose status is reported,
+/// before the call and again when it completes.
+fn evaluate(
+    webview: &tauri::webview::PlatformWebview,
+    script: &str,
+    generation: u64,
+    failed: &'static str,
+    job: &Job,
+    answer: mpsc::Sender<Result<String, String>>,
+) -> Result<(), String> {
+    if job.stopped() {
+        return Err(TIMEOUT.to_owned());
+    }
+    {
+        let progress = lock_progress(&job.progress);
+        if let Some(why) = progress.failure(generation) {
+            return Err(why);
+        }
+    }
+    let webview = unsafe { view(webview)? };
+    let script = NSString::from_str(script);
+    let progress = job.progress.clone();
+    let ended = job.ended.clone();
+    let completion = RcBlock::new(move |value: *mut AnyObject, error: *mut NSError| {
+        let _ = answer.send(script_text(
+            value, error, generation, failed, &progress, &ended,
+        ));
+    });
+    unsafe {
+        webview.evaluateJavaScript_completionHandler(&script, Some(&completion));
+    }
+    Ok(())
+}
+
+/// What one script completion means: the string the page's fixed script returned, or one sentence.
+fn script_text(
+    value: *mut AnyObject,
+    error: *mut NSError,
+    generation: u64,
+    failed: &'static str,
+    progress: &Mutex<Progress>,
+    ended: &AtomicBool,
+) -> Result<String, String> {
+    if ended.load(Ordering::SeqCst) {
+        return Err(TIMEOUT.to_owned());
+    }
+    {
+        let progress = lock_progress(progress);
+        if let Some(why) = progress.failure(generation) {
+            return Err(why);
+        }
+    }
+    if !error.is_null() || value.is_null() {
+        return Err(failed.to_owned());
+    }
+    // SAFETY: WebKit passed a non-null object, valid for this main-thread callback.
+    let value = unsafe { &*value };
+    value
+        .downcast_ref::<NSString>()
+        .map(|text| text.to_string())
+        .ok_or_else(|| failed.to_owned())
+}
+
+/// Runs one script on the window's thread and waits for its string only until the job's limit.
+fn run_script(
+    client: &WebviewWindow,
+    script: String,
+    generation: u64,
+    failed: &'static str,
+    job: &Job,
+) -> Result<String, String> {
+    let (answer, heard) = mpsc::channel::<Result<String, String>>();
+    let early = answer.clone();
+    let evaluating = job.clone();
+    client
+        .with_webview(move |webview| {
+            if let Err(why) = evaluate(&webview, &script, generation, failed, &evaluating, answer) {
+                let _ = early.send(Err(why));
+            }
+        })
+        .map_err(|_| failed.to_owned())?;
+    let Some(left) = time_left(job.deadline) else {
+        return Err(TIMEOUT.to_owned());
+    };
+    match heard.recv_timeout(left) {
+        Ok(text) => text,
+        Err(_) => Err(TIMEOUT.to_owned()),
+    }
+}
+
+/// The console lines, the measures and the probe the request asked for, all read from the
+/// navigation `generation` after the console window has passed. The first failure is the answer.
+fn read_page(
+    client: &WebviewWindow,
+    request: &Request,
+    probe: Option<&str>,
+    generation: u64,
+    job: &Job,
+    heard: &mpsc::Receiver<Event>,
+) -> Result<PageReads, String> {
+    if let Some(window) = request.console_window() {
+        let left = time_left(job.deadline).ok_or_else(|| TIMEOUT.to_owned())?;
+        // The load already answered, so the delegate sends nothing more: this is a bounded wait. A
+        // page that moves on or leaves meanwhile is found by the progress checks around each read.
+        let _ = heard.recv_timeout(window.min(left));
+        if time_left(job.deadline).is_none() {
+            return Err(TIMEOUT.to_owned());
+        }
+    }
+    let mut reads = PageReads::default();
+    if request.console_ms.is_some() {
+        let json = run_script(client, READ_CONSOLE.to_owned(), generation, NO_CONSOLE, job)?;
+        reads.console = Some(parse_console(&json));
+    }
+    if request.metrics {
+        let json = run_script(client, MEASURE.to_owned(), generation, NO_MEASURES, job)?;
+        reads.metrics = Some(parse_measures(&json));
+    }
+    if let Some(text) = probe {
+        let json = run_script(client, text.to_owned(), generation, NO_PROBE, job)?;
+        let value = parse_probe(&json, MAX_PROBE_RESULT).ok_or_else(|| NO_PROBE.to_owned())?;
+        // The wrapper's own marker: the probe threw, so no result was read.
+        if value.get("__probe_error").is_some() {
+            return Err(NO_PROBE.to_owned());
+        }
+        reads.probe = Some(value);
+    }
+    Ok(reads)
+}
+
+/// The page reads one job asked for; each is none unless it was asked for.
+#[derive(Default)]
+struct PageReads {
+    console: Option<Vec<String>>,
+    metrics: Option<super::PageMeasures>,
+    probe: Option<serde_json::Value>,
+}
+
 /// Loads `url` in a hidden window and answers with the status its document answered and the PNG of
 /// what it shows. The answer is published before the window is torn down, so a finished capture is
 /// never turned into the timeout by its own cleanup.
@@ -1028,8 +1294,14 @@ pub(super) fn capture(
         if stopped(deadline, &ended) {
             return Err(TIMEOUT.to_owned());
         }
+        // The probe is wrapped before any window exists: one that is over the limit never opens a page.
+        let probe = request.probe.as_deref().map(wrap_probe).transpose()?;
         let start = url::Url::parse(START)
             .map_err(|_| "The page's window could not be opened.".to_owned())?;
+        // Never build beside a window that is still closing (see `Teardowns`).
+        if !TEARDOWNS.settle(deadline) {
+            return Err(TIMEOUT.to_owned());
+        }
         let built = WebviewWindowBuilder::new(
             app,
             window_label(&request.request_id),
@@ -1057,6 +1329,7 @@ pub(super) fn capture(
             ended: ended.clone(),
             events,
             progress: state,
+            console: request.console_ms.is_some(),
         };
         let loading = job.clone();
         let requested = url.clone();
@@ -1077,35 +1350,56 @@ pub(super) fn capture(
             Ok(Event::Failed(why)) => return Err(why),
             Err(_) => return Err(TIMEOUT.to_owned()),
         };
-        let taking = job.clone();
-        let viewport = request.viewport;
-        let failed = images.clone();
-        client
-            .with_webview(move |webview| {
-                if let Err(why) = snapshot(&webview, viewport, generation, &taking, images) {
-                    // The job's thread is waiting on this channel for the image, not on the load
-                    // events: a refusal found while the image was being prepared goes there.
-                    let _ = failed.send(Err(why));
+        // The image is taken at the load, as before, and only when the job asked for one.
+        let png = if request.screenshot {
+            let taking = job.clone();
+            let viewport = request.viewport;
+            let failed = images.clone();
+            client
+                .with_webview(move |webview| {
+                    if let Err(why) = snapshot(&webview, viewport, generation, &taking, images) {
+                        // The job's thread is waiting on this channel for the image, not on the
+                        // load events: a refusal found while the image was being prepared goes there.
+                        let _ = failed.send(Err(why));
+                    }
+                })
+                .map_err(|_| "The page's image could not be taken.".to_owned())?;
+            let Some(left) = time_left(deadline) else {
+                return Err(TIMEOUT.to_owned());
+            };
+            let png = match taken.recv_timeout(left) {
+                Ok(png) => png?,
+                Err(_) => return Err(TIMEOUT.to_owned()),
+            };
+            // A frame, or the page, may have tried to leave while the image was being taken; the
+            // same state also says whether the document is still the one whose status is reported.
+            {
+                let progress = lock_progress(&job.progress);
+                if let Some(why) = progress.failure(generation) {
+                    return Err(why);
                 }
-            })
-            .map_err(|_| "The page's image could not be taken.".to_owned())?;
-        let Some(left) = time_left(deadline) else {
-            return Err(TIMEOUT.to_owned());
+            }
+            Some(capture_png(png, request.viewport)?)
+        } else {
+            None
         };
-        let png = match taken.recv_timeout(left) {
-            Ok(png) => png?,
-            Err(_) => return Err(TIMEOUT.to_owned()),
-        };
-        // A frame, or the page, may have tried to leave while the image was being taken; the same
-        // state also says whether the document is still the one whose status is reported.
+        // The console, measures and probe are read from the same navigation as the status, and the
+        // page is judged again after them: a second navigation or a way off this machine while the
+        // scripts ran is the job's failure, never a read of another document.
+        let reads = read_page(&client, request, probe.as_deref(), generation, &job, &heard)?;
         {
             let progress = lock_progress(&job.progress);
             if let Some(why) = progress.failure(generation) {
                 return Err(why);
             }
         }
-        let png = capture_png(png, request.viewport)?;
-        Ok(Captured { status, png })
+        Ok(Captured {
+            status,
+            png,
+            console: reads.console,
+            metrics: reads.metrics,
+            probe: reads.probe,
+        })
     })();
     let _ = answers.send(outcome);
 }

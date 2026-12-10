@@ -5,8 +5,8 @@
 //! the viewport. A job that asks for no image reads the document's status on its own. Nothing else
 //! crosses back — no handle, no cookie, no page content — and a failure is one plain sentence.
 //!
-//! The same crate runs on macOS, where this build has no capture path yet, so the platform part
-//! lives in `windows.rs` and `stub.rs`; the rules below are plain Rust and are tested on every OS.
+//! The platform part lives in `macos.rs`, `windows.rs` and `stub.rs`; the rules below are plain Rust
+//! and are tested on every OS.
 
 use std::io::{ErrorKind, Read, Write};
 use std::net::TcpStream;
@@ -15,9 +15,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use tauri::AppHandle;
 use url::Url;
+
+mod page_js;
 
 /// The most one image may weigh: the service's own limit, repeated here so an oversized capture
 /// is refused before it crosses the channel.
@@ -46,13 +48,62 @@ pub struct Request {
     pub screenshot: bool,
     /// The job's hard time limit, in milliseconds.
     pub allowed_ms: u64,
+    /// How long to listen for console errors after load, in milliseconds; none means the check does
+    /// not read the console. Use `console_window`, which clamps it.
+    #[serde(default)]
+    pub console_ms: Option<u64>,
+    /// Whether the answer carries the page's measures.
+    #[serde(default)]
+    pub metrics: bool,
+    /// A script to evaluate in the page, whose JSON value the answer carries.
+    #[serde(default)]
+    pub probe: Option<String>,
+}
+
+/// The longest console listening window a request may ask for, in milliseconds.
+pub const MAX_CONSOLE_MS: u64 = 10_000;
+
+impl Request {
+    /// The console listening window, clamped to `MAX_CONSOLE_MS`; none when the console is not read.
+    #[allow(dead_code)] // the OS capture slices read it
+    pub fn console_window(&self) -> Option<Duration> {
+        self.console_ms
+            .map(|ms| Duration::from_millis(ms.min(MAX_CONSOLE_MS)))
+    }
+}
+
+/// What this build can serve beyond status and image. The OS capture code decides these; the
+/// answer always declares them so the service can tell "not read" from "nothing found".
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Caps {
+    pub console: bool,
+    pub metrics: bool,
+    pub probe: bool,
+}
+
+/// The page's measures. A value the page does not expose is `None` and travels as `null`, never `0`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct PageMeasures {
+    pub total_bytes: Option<u64>,
+    pub js_bytes: Option<u64>,
+    pub dom_nodes: Option<u64>,
+    pub lcp_ms: Option<u64>,
 }
 
 /// What one job answered. Plain data: a status, an image when one was asked for, or one sentence
 /// saying why there is neither.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Answer {
-    Report { status: u16, png: Option<Vec<u8>> },
+    Report {
+        status: u16,
+        png: Option<Vec<u8>>,
+        /// What this build can serve; always written.
+        caps: Caps,
+        /// Written only when present.
+        console_errors: Option<Vec<String>>,
+        metrics: Option<PageMeasures>,
+        probe: Option<serde_json::Value>,
+    },
     Failed(String),
 }
 
@@ -60,12 +111,33 @@ impl Answer {
     /// The line the service reads, for this job and no other.
     pub fn line(&self, request_id: &str) -> serde_json::Value {
         match self {
-            Answer::Report { status, png } => {
+            Answer::Report {
+                status,
+                png,
+                caps,
+                console_errors,
+                metrics,
+                probe,
+            } => {
                 let mut line = serde_json::json!({
                     "type": ANSWER,
                     "request_id": request_id,
                     "status": status,
+                    "caps": {
+                        "console": caps.console,
+                        "metrics": caps.metrics,
+                        "probe": caps.probe,
+                    },
                 });
+                if let Some(console_errors) = console_errors {
+                    line["console_errors"] = serde_json::json!(console_errors);
+                }
+                if let Some(metrics) = metrics {
+                    line["metrics"] = serde_json::json!(metrics);
+                }
+                if let Some(probe) = probe {
+                    line["probe"] = probe.clone();
+                }
                 if let Some(png) = png {
                     use base64::Engine;
                     line["png_base64"] = serde_json::Value::String(
@@ -89,8 +161,47 @@ impl Answer {
 pub(super) struct Captured {
     /// The status the navigation was answered with; a `404` is an answer, not a failure.
     pub status: u16,
-    /// The PNG, within the job's cap.
-    pub png: Vec<u8>,
+    /// The PNG, within the job's cap; none when the job did not ask for an image.
+    pub png: Option<Vec<u8>>,
+    /// The console lines, read from the same navigation; none unless the job asked for them.
+    pub console: Option<Vec<String>>,
+    /// The page's measures, read from the same navigation; none unless the job asked for them.
+    pub metrics: Option<PageMeasures>,
+    /// The probe's value, read from the same navigation; none unless the job asked for it.
+    pub probe: Option<serde_json::Value>,
+}
+
+impl Captured {
+    /// A status and an image and nothing else, for the tests.
+    #[cfg(test)]
+    pub(super) fn with_png(status: u16, png: Vec<u8>) -> Self {
+        Self {
+            status,
+            png: Some(png),
+            console: None,
+            metrics: None,
+            probe: None,
+        }
+    }
+}
+
+/// What this build can serve beyond status and image, declared in every answer. The macOS and Windows
+/// captures read the console, the measures and the probe; elsewhere nothing is promised.
+fn served_caps() -> Caps {
+    let served = cfg!(any(target_os = "macos", windows));
+    Caps {
+        console: served,
+        metrics: served,
+        probe: served,
+    }
+}
+
+/// Whether a job needs a page window: an image always does, and so does any page read this build
+/// can serve. A job with none of these keeps the plain document read.
+fn needs_page(request: &Request, serves_page_reads: bool) -> bool {
+    request.screenshot
+        || (serves_page_reads
+            && (request.console_ms.is_some() || request.metrics || request.probe.is_some()))
 }
 
 /// Loads one page for the service and answers it. The work runs on a thread of its own: a webview
@@ -118,20 +229,32 @@ fn run(app: &AppHandle, request: &Request) -> Answer {
         return Answer::Failed(TIMEOUT.to_owned());
     };
     let deadline = Instant::now() + left;
-    // The status is the one the page's own navigation was answered with. When an image is asked
-    // for, that navigation is the capture's: a second load of the same address could answer with
-    // another status and describe a page that is not the one in the image.
-    if request.screenshot {
+    // The status is the one the page's own navigation was answered with. When an image or a page
+    // read is asked for, that navigation is the capture's: a second load of the same address could
+    // answer with another status and describe a page that is not the one in the image or the read.
+    let caps = served_caps();
+    if needs_page(request, caps.console) {
         return match capture_within(app, &url, request, deadline) {
-            Ok(Captured { status, png }) => Answer::Report {
-                status,
-                png: Some(png),
+            Ok(captured) => Answer::Report {
+                status: captured.status,
+                png: captured.png,
+                caps,
+                console_errors: captured.console,
+                metrics: captured.metrics,
+                probe: captured.probe,
             },
             Err(why) => Answer::Failed(why),
         };
     }
     match document_status(&url, deadline) {
-        Ok(status) => Answer::Report { status, png: None },
+        Ok(status) => Answer::Report {
+            status,
+            png: None,
+            caps,
+            console_errors: None,
+            metrics: None,
+            probe: None,
+        },
         Err(why) => Answer::Failed(why),
     }
 }
@@ -562,6 +685,10 @@ mod tests {
         let answer = Answer::Report {
             status: 404,
             png: Some(b"\x89PNG\r\n\x1a\nx".to_vec()),
+            caps: Caps::default(),
+            console_errors: None,
+            metrics: None,
+            probe: None,
         };
         let line = answer.line("a4");
         assert_eq!(line["status"], 404);
@@ -593,13 +720,17 @@ mod tests {
         let report = Answer::Report {
             status: 200,
             png: Some(b"\x89PNG\r\n\x1a\nx".to_vec()),
+            caps: Caps::default(),
+            console_errors: None,
+            metrics: None,
+            probe: None,
         };
         let line = report.line("a1");
         assert_eq!(line["type"], "page_check_answer");
         assert_eq!(line["request_id"], "a1");
         assert_eq!(line["status"], 200);
         assert!(line["png_base64"].as_str().is_some());
-        assert_eq!(line.as_object().unwrap().len(), 4);
+        assert_eq!(line.as_object().unwrap().len(), 5);
         let failed = Answer::Failed("The page did not answer.".to_owned());
         let line = failed.line("a2");
         assert_eq!(line["error"], "The page did not answer.");
@@ -607,8 +738,132 @@ mod tests {
         let report = Answer::Report {
             status: 500,
             png: None,
+            caps: Caps::default(),
+            console_errors: None,
+            metrics: None,
+            probe: None,
         };
         assert!(report.line("a3").get("png_base64").is_none());
+    }
+
+    fn bare(caps: Caps) -> Answer {
+        Answer::Report {
+            status: 200,
+            png: None,
+            caps,
+            console_errors: None,
+            metrics: None,
+            probe: None,
+        }
+    }
+
+    #[test]
+    fn caps_are_always_written_and_optional_fields_only_when_present() {
+        let line = bare(Caps::default()).line("c1");
+        assert_eq!(
+            line["caps"],
+            serde_json::json!({"console": false, "metrics": false, "probe": false})
+        );
+        for key in ["console_errors", "metrics", "probe", "png_base64"] {
+            assert!(line.get(key).is_none(), "{key} must be absent");
+        }
+        let full = Answer::Report {
+            status: 200,
+            png: None,
+            caps: Caps {
+                console: true,
+                metrics: true,
+                probe: true,
+            },
+            console_errors: Some(vec![]),
+            metrics: Some(PageMeasures {
+                total_bytes: Some(10),
+                js_bytes: None,
+                dom_nodes: Some(3),
+                lcp_ms: None,
+            }),
+            probe: Some(serde_json::json!({"ok": true})),
+        };
+        let line = full.line("c2");
+        assert_eq!(line["caps"]["console"], true);
+        assert_eq!(line["console_errors"], serde_json::json!([]));
+        assert_eq!(line["probe"], serde_json::json!({"ok": true}));
+        assert_eq!(line["metrics"]["total_bytes"], 10);
+        assert_eq!(line["metrics"]["dom_nodes"], 3);
+    }
+
+    #[test]
+    fn an_unknown_measure_travels_as_null_never_zero() {
+        let report = Answer::Report {
+            status: 200,
+            png: None,
+            caps: Caps::default(),
+            console_errors: None,
+            metrics: Some(PageMeasures::default()),
+            probe: None,
+        };
+        let line = report.line("c3");
+        for key in ["total_bytes", "js_bytes", "dom_nodes", "lcp_ms"] {
+            assert!(line["metrics"][key].is_null(), "{key} must be null");
+        }
+    }
+
+    #[test]
+    fn a_request_without_the_new_fields_still_reads_and_the_console_window_is_clamped() {
+        let old: Request = serde_json::from_str(
+            r#"{"request_id":"r","url":"http://127.0.0.1/","viewport":[1,2],"screenshot":false,"allowed_ms":5}"#,
+        )
+        .unwrap();
+        assert_eq!(old.console_ms, None);
+        assert!(!old.metrics);
+        assert_eq!(old.probe, None);
+        assert_eq!(old.console_window(), None);
+        let asked: Request = serde_json::from_str(
+            r#"{"request_id":"r","url":"http://127.0.0.1/","viewport":[1,2],"screenshot":false,"allowed_ms":5,"console_ms":99999,"metrics":true,"probe":"1+1"}"#,
+        )
+        .unwrap();
+        assert_eq!(asked.console_window(), Some(Duration::from_millis(10_000)));
+        assert!(asked.metrics);
+        assert_eq!(asked.probe.as_deref(), Some("1+1"));
+    }
+
+    #[test]
+    fn a_page_read_needs_a_window_only_where_it_can_be_served() {
+        let request = |screenshot, console_ms, metrics, probe: Option<&str>| Request {
+            request_id: "r".to_owned(),
+            url: "http://127.0.0.1/".to_owned(),
+            viewport: (1280, 800),
+            screenshot,
+            allowed_ms: 5,
+            console_ms,
+            metrics,
+            probe: probe.map(str::to_owned),
+        };
+        // A plain job keeps the plain document read everywhere.
+        assert!(!needs_page(&request(false, None, false, None), true));
+        assert!(!needs_page(&request(false, None, false, None), false));
+        // An image always needs the window.
+        assert!(needs_page(&request(true, None, false, None), false));
+        assert!(needs_page(&request(true, None, false, None), true));
+        // Each page read needs it where this build serves them, and keeps today's path elsewhere.
+        for asked in [
+            request(false, Some(0), false, None),
+            request(false, None, true, None),
+            request(false, None, false, Some("1")),
+        ] {
+            assert!(needs_page(&asked, true));
+            assert!(!needs_page(&asked, false));
+        }
+    }
+
+    #[test]
+    fn caps_declare_what_this_build_serves() {
+        let caps = served_caps();
+        let served = cfg!(any(target_os = "macos", windows));
+        assert_eq!(
+            (caps.console, caps.metrics, caps.probe),
+            (served, served, served)
+        );
     }
 
     #[test]
@@ -765,10 +1020,7 @@ mod tests {
         // The whole capture is a native webview, so the decision the job makes about its answer is
         // fixed here: the receive can return a message a capture queued after the deadline, and a
         // report read then must not be the job's success.
-        let captured = || Captured {
-            status: 200,
-            png: b"\x89PNG\r\n\x1a\nx".to_vec(),
-        };
+        let captured = || Captured::with_png(200, b"\x89PNG\r\n\x1a\nx".to_vec());
         // Time left when the answer arrived: the capture's own answer, as it always was.
         let ended = AtomicBool::new(false);
         assert_eq!(

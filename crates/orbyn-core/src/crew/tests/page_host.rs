@@ -68,10 +68,15 @@ fn report(status: u16, png: Option<&[u8]>) -> PageReport {
 async fn a_captured_image_passes_and_is_kept_for_the_person() {
     let (ran, _tree, evidence) = run(Some(Ok(report(200, Some(PNG))))).await;
     assert_eq!(ran.outcome, CheckOutcome::Pass, "{ran:?}");
-    let kept = std::fs::read(evidence.path().join("task-1/chk-shot.png")).unwrap();
+    let kept = std::fs::read(evidence.path().join("task-1/objects").join(format!(
+        "{}.png",
+        crate::util::hex(&<sha2::Sha256 as sha2::Digest>::digest(PNG))
+    )))
+    .unwrap();
     assert_eq!(kept, PNG);
     assert!(ran.log.contains("sha256"), "{}", ran.log);
     assert!(!ran.log.contains("rest-of-image"));
+    assert_eq!(ran.artifacts.len(), 1);
     assert!(
         !ran.log.contains(evidence.path().to_str().unwrap()),
         "the path stays out of the record"
@@ -82,7 +87,16 @@ async fn a_captured_image_passes_and_is_kept_for_the_person() {
 async fn a_page_that_answers_with_an_error_status_fails() {
     let (ran, _tree, evidence) = run(Some(Ok(report(500, Some(PNG))))).await;
     assert_eq!(ran.outcome, CheckOutcome::Fail, "{ran:?}");
-    assert!(!evidence.path().join("task-1/chk-shot.png").exists());
+    assert!(
+        !evidence
+            .path()
+            .join("task-1/objects")
+            .join(format!(
+                "{}.png",
+                crate::util::hex(&<sha2::Sha256 as sha2::Digest>::digest(PNG))
+            ))
+            .exists()
+    );
 }
 
 #[tokio::test]
@@ -94,6 +108,7 @@ async fn a_host_that_cannot_answer_or_sends_no_png_is_an_error_not_a_pass() {
     ] {
         let (ran, _tree, _evidence) = run(Some(answer)).await;
         assert_eq!(ran.outcome, CheckOutcome::Error, "{ran:?}");
+        assert!(ran.artifacts.is_empty());
     }
 }
 
@@ -101,5 +116,6 @@ async fn a_host_that_cannot_answer_or_sends_no_png_is_an_error_not_a_pass() {
 async fn without_a_host_the_check_is_skipped_with_its_limit() {
     let (ran, _tree, _evidence) = run(None).await;
     assert_eq!(ran.outcome, CheckOutcome::Skipped, "{ran:?}");
+    assert!(ran.artifacts.is_empty());
     assert!(ran.reason.unwrap_or_default().contains("browser engine"));
 }

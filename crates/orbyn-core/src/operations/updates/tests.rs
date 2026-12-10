@@ -688,3 +688,41 @@ async fn a_library_change_or_a_run_is_a_new_status_key_and_wakes_the_stream() {
             .unwrap()
     );
 }
+
+#[tokio::test]
+async fn update_track_in_settings_reflects_in_app_status_after_invalidation() {
+    let f = fixture("exit 0").await;
+    assert_eq!(f.core.updates.cached_status(false).await.app.track, None);
+    let mut settings = f.core.store.settings().unwrap();
+    settings.update_track = Some(orbyn_contracts::UpdateTrack::Nightly);
+    f.core.store.save_settings(&settings, "t").unwrap();
+    f.core.updates.invalidate_status();
+    let status = f.core.updates.cached_status(false).await;
+    assert_eq!(
+        status.app.track,
+        Some(orbyn_contracts::UpdateTrack::Nightly)
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn update_center_unblocks_behind_library_after_missing_skill_links_self_heal() {
+    let f = fixture("exit 0").await;
+    upstream_commit(&f.upstream);
+    let root = f.core.workspace.root().unwrap();
+    for host in [".agents", ".claude"] {
+        std::fs::remove_file(root.join(host).join("skills/how")).unwrap();
+    }
+    assert!(!crate::project::workspace::native_skills_available(&root));
+
+    let status = f.core.updates.check().await;
+    assert_eq!(status.library.behind, 1);
+    assert!(!status.library.dirty);
+    assert!(status.library.can_apply);
+    assert!(
+        status.library.blocked_reason.is_none(),
+        "{:?}",
+        status.library.blocked_reason
+    );
+    assert!(crate::project::workspace::native_skills_available(&root));
+}

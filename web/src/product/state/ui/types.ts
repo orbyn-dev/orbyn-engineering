@@ -18,27 +18,50 @@ export type SnapShotSound = "soft-pop" | "camera-shutter";
 export type LayoutChoice = "console" | "ledger" | "reading";
 export const LAYOUT_CHOICES: readonly LayoutChoice[] = ["console", "ledger", "reading"];
 /** The panel's own surfaces. A file opened from the left bar is a tab too (`FileTabId`). */
-export type BuiltinTab = "diff" | "activity" | "browser" | "side" | "crew" | "linked" | "tools" | "review" | "devices" | "library";
+export type BuiltinTab =
+  | "diff"
+  | "memory"
+  | "details"
+  | "terminal"
+  | "browser"
+  | "review"
+  | "activity"
+  | "side"
+  | "crew"
+  | "tools"
+  | "linked"
+  | "devices"
+  | "library"
+  | "gate";
 /** A file tab's id: `file:` and an encoded target (see `features/panels/files/fileTab.ts`). */
 export type FileTabId = `file:${string}`;
-export type RightTab = BuiltinTab | FileTabId;
-/** The panel's surfaces in their default order, the launcher's order. Terminal is the header button and the drawer, never a tab. */
-export const RIGHT_TAB_IDS: readonly BuiltinTab[] = ["diff", "browser", "activity", "side", "crew", "tools", "linked", "review", "devices", "library"];
+/** A Crew bot session tab's id: `bot:` and the bot's id. */
+export type BotTab = `bot:${string}`;
+export type RightTab = BuiltinTab | FileTabId | BotTab;
+/** The panel's surfaces in their default order, the launcher's order: Pass 582 primary tabs first, then secondary tabs. */
+export const RIGHT_TAB_IDS: readonly BuiltinTab[] = [
+  "diff", "memory", "details", "terminal", "browser", "review",
+  "activity", "side", "crew", "tools", "linked", "devices", "library", "gate",
+];
 
 export const isFileTab = (id: unknown): id is FileTabId => typeof id === "string" && id.length > 5 && id.startsWith("file:");
-export const isPanelTab = (id: unknown): id is RightTab => isFileTab(id) || RIGHT_TAB_IDS.includes(id as BuiltinTab);
+export const isBotTab = (id: unknown): id is BotTab => typeof id === "string" && id.length > 4 && id.startsWith("bot:");
+export const botTabId = (botId: string): BotTab => `bot:${botId}`;
+export const parseBotTab = (id: string): string | null => (isBotTab(id) ? id.slice(4) : null);
+export const isDynamicTab = (id: unknown): id is FileTabId | BotTab => isFileTab(id) || isBotTab(id);
+export const isPanelTab = (id: unknown): id is RightTab => isDynamicTab(id) || RIGHT_TAB_IDS.includes(id as BuiltinTab);
 
 /**
  * A saved order or closed set may be stale: unknown and repeated ids go (a Files tab saved before the left-bar
  * explorer goes with them), and missing surfaces return at the end, closed, except Crew, which a row saved before
- * it existed gets after Side chat where the designs put it. A file tab in the order is open:
- * only a surface of the panel's own is ever "closed", a closed file tab is simply gone.
+ * it existed gets after Side chat where the designs put it. A dynamic tab (file or bot) in the order is open:
+ * only a surface of the panel's own is ever "closed", a closed dynamic tab is simply gone.
  */
 export function cleanTabs(order: unknown, closed: unknown): { order: RightTab[]; closed: BuiltinTab[] } {
   const valid = (list: unknown): RightTab[] =>
     (Array.isArray(list) ? list : []).filter((id, at, all): id is RightTab => isPanelTab(id) && all.indexOf(id) === at);
   const saved = valid(order);
-  const shut = valid(closed).filter((id): id is BuiltinTab => !isFileTab(id));
+  const shut = valid(closed).filter((id): id is BuiltinTab => !isDynamicTab(id));
   // Every tab starts closed, so a thread's side panel starts with none; a saved row from before a tab existed has not seen it, so it starts closed too.
   for (const id of RIGHT_TAB_IDS) if (!saved.includes(id) && !shut.includes(id)) shut.push(id);
   // A saved row from before Crew existed keeps it after Side chat, where the designs put it; the rest join at the end.
@@ -48,11 +71,11 @@ export function cleanTabs(order: unknown, closed: unknown): { order: RightTab[];
   return { order: merged, closed: shut };
 }
 export type LeftBarView = "threads" | "files";
-/** The order with `tab` in it: a file tab not yet open joins the end. */
+/** The order with `tab` in it: a dynamic tab not yet open joins the end. */
 export const withTab = (order: readonly RightTab[], tab: RightTab): RightTab[] => (order.includes(tab) ? [...order] : [...order, tab]);
 
-/** The default order: the panel's own surfaces as listed, then the open files as they were. */
-export const defaultOrder = (order: readonly RightTab[]): RightTab[] => [...RIGHT_TAB_IDS, ...order.filter(isFileTab)];
+/** The default order: the panel's own surfaces as listed, then the open dynamic tabs as they were. */
+export const defaultOrder = (order: readonly RightTab[]): RightTab[] => [...RIGHT_TAB_IDS, ...order.filter(isDynamicTab)];
 
 /** Per-person Devices state: the open per-device tabs, the last device, the person's labels and one floating window. */
 export interface DevicesPrefs {
@@ -66,7 +89,7 @@ export interface DevicesPrefs {
   float: { id: string; x: number; y: number; width: number } | null;
 }
 
-export type ContextTab = RightTab | "terminal";
+export type ContextTab = RightTab;
 export interface ThreadNavigationOrigin { threadId: string; cwd: string }
 
 export interface Prefs {
@@ -170,6 +193,10 @@ export interface Prefs {
   taskRunNotifications: boolean;
   /** Tells you when a Crew item first needs you, once per wait (KC10). Client-only, like the row above. */
   crewNotifications: boolean;
+  /** Per-trigger switches under Device notifications (`crewNotifications`), all on by default (KC10). */
+  crewNotificationTriggers: CrewNotificationTriggers;
+  /** Calm GPU-composited micro-animations on Crew bot faces; respects prefers-reduced-motion. */
+  botAnimations: boolean;
   confirmUnpin: boolean;
   confirmArchive: boolean;
   confirmDelete: boolean;
@@ -190,6 +217,10 @@ export interface Prefs {
   environmentIdentification: EnvironmentIdentification;
   /** The welcome steps were finished or skipped on this device. */
   welcomeDone: boolean;
+  /** The agent history step ended in an import with nothing left behind; skipping it never sets this. */
+  welcomeHistoryDone: boolean;
+  /** Quick launcher global shortcut (Pass 514), kept with client settings. */
+  quickLauncherShortcut: SnapShotShortcutPref;
   /** Snap Shot (K49, docs/snapshots.md), with the rest of the client settings. */
   snapshotEnabled: boolean;
   snapshotShortcut: SnapShotShortcutPref;
@@ -202,6 +233,14 @@ export interface Prefs {
 }
 
 export type EnvironmentIdentification = "artwork" | "pill" | "none";
+
+export interface CrewNotificationTriggers {
+  questions: boolean;
+  approvals: boolean;
+  blockedMerges: boolean;
+  failingWatch: boolean;
+  dailyDigest: boolean;
+}
 
 export interface Typography {
   uiFont: string;

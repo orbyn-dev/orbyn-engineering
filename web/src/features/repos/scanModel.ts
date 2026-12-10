@@ -75,13 +75,28 @@ export function cleanTaskFolder(raw: unknown): TaskFolder | null {
 
 /** Why a folder cannot be added by a scan, in words. */
 export const REFUSED_TEXT: Readonly<Record<NonNullable<ScannedFolder["refused"]>, string>> = {
-  outside: "Outside the workspace file's folder. Use Add a folder to pick it yourself.",
-  missing: "This folder does not exist.",
-  not_directory: "This is a file, not a folder.",
+  outside: "Resolves outside the workspace file’s folder; pick it with Add folder.",
+  missing: "Folder does not exist on disk.",
+  not_directory: "Path points to a file, not a folder.",
 };
 
 /** A folder row can be added when the service did not refuse it and no project has it yet. */
 export const canAddScanned = (folder: ScannedFolder): boolean => folder.refused === null && !folder.in_project;
+
+/** Default batch selection for a scan result: every addable folder's path, in order, deduplicated. */
+export function defaultSelectedScanPaths(folders: readonly ScannedFolder[]): string[] {
+  const seen = new Set<string>();
+  const paths: string[] = [];
+  for (const folder of folders) {
+    if (!canAddScanned(folder) || seen.has(folder.path)) continue;
+    seen.add(folder.path);
+    paths.push(folder.path);
+  }
+  return paths;
+}
+
+export const addReposLabel = (count: number): string =>
+  `Add ${count} ${count === 1 ? "repository" : "repositories"}`;
 
 /**
  * A branch name for a new task, by the checks of `git check-ref-format --branch`: no empty parts, no `..`, no control character, space,

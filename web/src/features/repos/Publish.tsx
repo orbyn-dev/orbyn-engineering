@@ -2,7 +2,7 @@ import { Check } from "lucide-react";
 import { useId, useRef, useState } from "react";
 import { ApiFailure } from "../../api/client";
 import { toFailure } from "../../lib/useAsync";
-import { Button, Field, Pill } from "../../ui/controls";
+import { Button, Field } from "../../ui/controls";
 import { Dialog } from "../../ui/Dialog";
 import { reposApi } from "./api";
 import type { RepoRow } from "./contract";
@@ -103,7 +103,7 @@ export function PublishDialog({ projectId, repo, onClose, onDone, startAtReposit
             ))}
           </fieldset>
           <ConfirmFacts facts={[{ label: "Folder", value: <Path path={repo.path} />, mono: true }, { label: "Branch pushed", value: plain(repo.branch ?? "Unknown"), mono: true }]} />
-          {planned !== null ? <p className="field-hint" role="status"><Pill tone="info">Planned</Pill> {plain(planned)}</p> : null}
+          {planned !== null ? <p className="field-hint" role="status">{plain(planned)}</p> : null}
           {error ? <p className="field-error" role="alert">{error}</p> : null}
         </>
       ) : null}

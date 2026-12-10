@@ -79,12 +79,12 @@ describe("ProjectFilter", () => {
   });
 
   it("opens under its trigger with All projects selected, and filters as it is typed", () => {
-    const { container } = render(<ProjectFilter projects={[alpha, beta]} />);
+    render(<ProjectFilter projects={[alpha, beta]} />);
     const { trigger, input } = open();
     expect(trigger).toHaveAttribute("aria-expanded", "true");
     expect(input).toHaveFocus();
     expect(input).toHaveAttribute("placeholder", "Search projects...");
-    const popup = container.querySelector<HTMLElement>(".filter-popup");
+    const popup = document.querySelector<HTMLElement>(".filter-popup");
     expect(popup?.style.left).toBe("100px");
     expect(popup?.style.top).toBe("104px");
     expect(screen.getByRole("listbox", { name: "Projects" })).toHaveAttribute("aria-multiselectable", "true");

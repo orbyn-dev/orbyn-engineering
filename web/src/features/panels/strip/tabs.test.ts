@@ -1,28 +1,63 @@
 import { expect, it } from "vitest";
-import type { RightTab } from "../../../product/state/ui";
-import { tabSlots, visibleTabs } from "./tabs";
+import { RIGHT_TAB_IDS, type RightTab } from "../../../product/state/ui";
+import { CTRL_PITCH, FLUSH_TABS, LAUNCHER_COMMANDS, PRIMARY_TAB_IDS, RIGHT_TABS, SLOT_PITCH, TAB_MIN_PITCH, tabOf, tabSlots, visibleTabs } from "./tabs";
 
 const ids: RightTab[] = ["diff", "file:a", "browser", "activity", "side", "tools"];
 
-it("counts slots from the room: all of them when they fit with the plus, else one fewer for the more button", () => {
-  // A slot, the plus and the more button each take 34px. Six tabs and the plus need seven.
-  expect(tabSlots(238, 6)).toBe(6);
-  expect(tabSlots(237, 6)).toBe(4);
+it("exposes Pass 582 primary tabs and metadata for memory, details, terminal, and review", () => {
+  expect(PRIMARY_TAB_IDS).toEqual(["diff", "memory", "details", "terminal", "browser", "review"]);
+  expect(RIGHT_TAB_IDS.slice(0, PRIMARY_TAB_IDS.length)).toEqual(PRIMARY_TAB_IDS);
+  expect(RIGHT_TABS.map((tab) => tab.id)).toEqual(RIGHT_TAB_IDS);
+  expect(tabOf("memory").label).toBe("Memory");
+  expect(tabOf("details").label).toBe("Details");
+  expect(tabOf("terminal").label).toBe("Terminal");
+  expect(tabOf("review").label).toBe("Review");
+  expect(LAUNCHER_COMMANDS).toEqual({
+    diff: "diff.toggle",
+    terminal: "terminal.toggle",
+    browser: "preview.toggle",
+  });
+});
+
+it("counts slots from the room using 92px labelled tabs and 28px controls", () => {
+  expect(TAB_MIN_PITCH).toBe(92);
+  expect(CTRL_PITCH).toBe(28);
+  expect(SLOT_PITCH).toBe(92);
+  // Three tabs + "+" need 3 * 92 + 28 = 304px of room; 303px overflows one into "...".
+  expect(tabSlots(304, 3)).toBe(3);
+  expect(tabSlots(303, 3)).toBe(2);
   expect(tabSlots(0, 5)).toBe(1);
 });
 
-it("matches the designer's rule at 320 and 380px: room is the width less 2px border, 16px padding and 58px of end buttons", () => {
+it("adjusts slot and control pitch when given a wider strip gap such as 8px on phone/coarse", () => {
+  // With gap = 8: tab pitch = 98px (90 + 8), control pitch = 34px (26 + 8).
+  // 3 tabs + "+" need 3 * 98 + 34 = 328px; 327px overflows one into "...": floor((327 - 68) / 98) = 2.
+  expect(tabSlots(328, 3, 8)).toBe(3);
+  expect(tabSlots(327, 3, 8)).toBe(2);
+  expect(tabSlots(304, 3, 8)).toBe(2);
+  expect(tabSlots(0, 5, 8)).toBe(1);
+});
+
+it("marks full-bleed self-padded tabs in FLUSH_TABS and leaves padded tabs out", () => {
+  for (const id of ["memory", "terminal", "side", "browser", "crew", "library", "diff"] as const) {
+    expect(FLUSH_TABS.has(id)).toBe(true);
+  }
+  for (const id of ["details", "activity", "tools", "linked", "devices", "review", "gate"] as const) {
+    expect(FLUSH_TABS.has(id)).toBe(false);
+  }
+});
+
+it("matches slot math across 320, 380, and 536px widths: room is width less 2px border, 16px padding and 58px of end buttons", () => {
   const room = (width: number) => width - 2 - 16 - 58;
-  // 7 slots at 320 and 8 at 380; with six tabs there is no more button at either width.
-  expect(Math.floor(room(320) / 34)).toBe(7);
-  expect(Math.floor(room(380) / 34)).toBe(8);
-  expect(tabSlots(room(320), 6)).toBe(6);
-  expect(tabSlots(room(380), 6)).toBe(6);
-  // Nine tabs at 320: 7 slots less the plus and the more button leave 5 tab slots.
-  expect(tabSlots(room(320), 9)).toBe(5);
-  // One pixel under the width six tabs need (238 + 76): the sixth folds into the more button.
-  expect(tabSlots(room(313), 6)).toBe(4);
-  expect(tabSlots(room(314), 6)).toBe(6);
+  // 380px fits 2 labelled tabs without overflow (4+ fold into "..."); 536px fits 4 labelled tabs without overflow.
+  expect(tabSlots(room(380), 2)).toBe(2);
+  expect(tabSlots(room(380), 4)).toBe(2);
+  expect(tabSlots(room(536), 4)).toBe(4);
+  // 320px with 5 tabs overflows into "...": 244 - 56 = 188 -> 2 tab slots.
+  expect(tabSlots(room(320), 5)).toBe(2);
+  // Six tabs + "+" need 6 * 92 + 28 = 580px of room (+ 76px = 656px panel width).
+  expect(tabSlots(room(655), 6)).toBe(5);
+  expect(tabSlots(room(656), 6)).toBe(6);
 });
 
 it("shows the first tabs that fit, and the open one in the last slot when it is hidden", () => {

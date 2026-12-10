@@ -8,7 +8,8 @@ import { charactersOver, chipId, chipLabel, languageForPath, promptWithChips, ty
 import { ConfirmDialog } from "../../../ui/Dialog";
 import { Button, IconButton } from "../../../ui/controls";
 import { diffCommentRange, gutterNumber, hunkLabel, markers, numberRows, shownLimit, splitRows, type DiffLine, type Row } from "./diffModel";
-import { canRevert, changedLines, hunkPatch, hunksOf, type Hunk } from "./hunkModel";
+import type { HunkStaging } from "../../../generated/HunkStaging";
+import { canRevert, changedLines, heldReason, hunkPatch, hunksOf, type Hunk } from "./hunkModel";
 import { MenuButton } from "./ChangesHeader";
 
 const count = (value: number) => value.toLocaleString("en-US");
@@ -37,13 +38,21 @@ interface Pick {
   end: number;
 }
 
-/** What a hunk or a line of this file can do to the working tree; absent where the diff is only to read. */
+const UNSTAGE_EDIT_TIP = "Unstage to edit";
+
+/** What a hunk or a line of this file can do to the working tree or index; absent where the diff is only to read. */
 export interface PatchActions {
   /** False for a file with no earlier version to go back to (a new file). */
   revertible: boolean;
-  revert(hunk: Hunk): Promise<void>;
+  /** True in the Staged scope: lists staged-only hunks with Unstage hunk and Copy hunk, disabling line edits with "Unstage to edit". */
+  stagedScope?: boolean;
+  /** False for deleted/conflicted files whose lines cannot be edited on the new side. */
+  linesEditable?: boolean;
+  revert?(hunk: Hunk): Promise<void>;
+  unstage?(hunk: Hunk): Promise<void>;
+  unstageDisabledTip?: string;
   /** Writes line `number` (new side) from `was` to `next`; true when it was written. */
-  saveLine(number: number, was: string, next: string): Promise<boolean>;
+  saveLine?(number: number, was: string, next: string): Promise<boolean>;
 }
 
 /**
@@ -51,7 +60,7 @@ export interface PatchActions {
  * on for as long as the chip exists. Removing either removes both. `origin` ties it to this diff view,
  * as a file comment is tied to the source it was made on.
  */
-export function Patch({ lines, path, threadId, origin, needle, current, full, split, onShowAll, actions, narrow, repoId, repoName }: {
+export function Patch({ lines, path, threadId, origin, needle, current, full, split, onShowAll, actions, staging, narrow, repoId, repoName }: {
   lines: readonly DiffLine[];
   path: string;
   threadId: string;
@@ -73,6 +82,8 @@ export function Patch({ lines, path, threadId, origin, needle, current, full, sp
   split: boolean;
   onShowAll(): void;
   actions?: PatchActions;
+  /** One entry per hunk of the file's patch: how much of it is staged. Absent or short means not known, which keeps a hunk's actions on. */
+  staging?: readonly HunkStaging[];
   /** The panel is too narrow for a hunk's buttons: they fold into one More menu. */
   narrow?: boolean;
 }) {
@@ -146,11 +157,28 @@ export function Patch({ lines, path, threadId, origin, needle, current, full, sp
     // A click comments on its line; Shift and a drag select first, and the bar under the selection offers Comment.
     setCommenting(!extend);
   };
-  const editable = (row: Row | null): row is Row => actions !== undefined && row !== null && row.newNo !== null
-    && (row.line.kind === "add" || row.line.kind === "ctx");
+  const writable = (row: Row | null): row is Row =>
+    actions !== undefined &&
+    actions.linesEditable !== false &&
+    row !== null &&
+    row.newNo !== null &&
+    (row.line.kind === "add" || row.line.kind === "ctx");
+  // A line of a staged hunk is not edited from here either: the hunk's own buttons say why.
+  const heldAt = (at: number) => {
+    const hunk = hunkOf(at);
+    return hunk ? heldReason(staging, hunks.indexOf(hunk)) : null;
+  };
+  const editable = (row: Row | null): row is Row => !actions?.stagedScope && writable(row) && heldAt(row.at) === null;
+  const stagedLineDisabled = (row: Row | null): boolean => Boolean(actions?.stagedScope && writable(row));
+  // A staging update or scope switch to Staged keeps this Patch mounted: close any open line editor or revert dialog.
+  const editingHeld = editing !== null && (actions?.stagedScope === true || heldAt(editing.at) !== null);
+  const confirmHeld = confirm !== null && (actions?.stagedScope === true || heldReason(staging, hunks.findIndex((hunk) => hunk.at === confirm.at)) !== null);
+  useEffect(() => { if (editingHeld) setEditing(null); }, [editingHeld]);
+  useEffect(() => { if (confirmHeld) setConfirm(null); }, [confirmHeld]);
   const edit = (row: Row) => { cancel(); setEditing({ at: row.at, text: row.line.text.slice(1).replace(/\r$/, "") }); };
   const save = async (row: Row) => {
-    if (!actions || !editing || saving || row.newNo === null) return;
+    if (!actions?.saveLine || !editing || saving || row.newNo === null) return;
+    if (actions.stagedScope || heldAt(row.at) !== null) { setEditing(null); return; }
     const was = row.line.text.slice(1).replace(/\r$/, "");
     if (editing.text === was) { setEditing(null); return; }
     setSaving(true);
@@ -162,10 +190,12 @@ export function Patch({ lines, path, threadId, origin, needle, current, full, sp
   const send = () => {
     if (!range) return;
     const have = useComposerChips.getState().chips[threadId] ?? [];
-    if (have.some((chip) => chip.kind === "file" && chip.path === path && chip.line === range.line && (chip.endLine ?? range.line) === range.endLine)) return;
+    if (have.some((chip) => chip.kind === "file" && chip.path === path && chip.repoId === repoId && chip.line === range.line && (chip.endLine ?? range.line) === range.endLine)) return;
     const chip: ComposerChip = {
       id: chipId(), kind: "file", path, line: range.line, fromDiff: true, excerpt: range.excerpt, language: languageForPath(path),
       ...(range.endLine !== range.line ? { endLine: range.endLine } : {}),
+      ...(repoId === undefined ? {} : { repoId }),
+      ...(repoName === undefined ? {} : { repoName }),
     };
     if (charactersOver(promptWithChips(useUi.getState().drafts[threadId] ?? "", [...have, chip]))) {
       setError("This selection would make your message too long. Shorten it before adding it.");
@@ -301,6 +331,10 @@ export function Patch({ lines, path, threadId, origin, needle, current, full, sp
           <button type="button" className="pd-hb ic1 pd-pen" tabIndex={cursor === row.at ? 0 : -1} aria-label="Edit this line" title="Edit this line" onClick={() => edit(row)}>
             <SquarePen size={12} aria-hidden />
           </button>
+        ) : stagedLineDisabled(row) && side === "new" ? (
+          <button type="button" className="pd-hb ic1 pd-pen" tabIndex={cursor === row.at ? 0 : -1} disabled aria-label="Edit this line" title={UNSTAGE_EDIT_TIP} aria-description={UNSTAGE_EDIT_TIP}>
+            <SquarePen size={12} aria-hidden />
+          </button>
         ) : null}
       </div>
     );
@@ -308,27 +342,68 @@ export function Patch({ lines, path, threadId, origin, needle, current, full, sp
 
   /** The line Edit a line takes: the one the keyboard is on or the pointer last touched in this hunk, else its first added line. */
   const editTarget = (hunk: Hunk) => {
-    const inHunk = (at: number | null) => (at === null ? undefined : hunk.rows.find((row) => row.at === at && editable(row)));
-    return inHunk(focused ? cursor : null) ?? inHunk(lastRow.current) ?? hunk.rows.find((row) => row.line.kind === "add" && editable(row));
+    const inHunk = (at: number | null) => (at === null ? undefined : hunk.rows.find((row) => row.at === at && writable(row)));
+    return inHunk(focused ? cursor : null) ?? inHunk(lastRow.current) ?? hunk.rows.find((row) => row.line.kind === "add" && writable(row));
   };
   const hunkHeader = (row: Row) => {
     const hunk = hunks.find((entry) => entry.at === row.at);
     const active = overHunk === row.at || (focused && cursor !== null && hunkOf(cursor)?.at === row.at);
-    const offered = actions?.revertible === true && hunk !== undefined && canRevert(hunk);
+    const stagedView = actions?.stagedScope === true;
+    const hasEdits = hunk !== undefined && hunk.rows.some((entry) => entry.line.kind === "add" || entry.line.kind === "del");
+    const offered = hunk !== undefined && (stagedView ? hasEdits : canRevert(hunk) && actions?.revertible === true);
+    const held = stagedView ? null : hunk ? heldReason(staging, hunks.indexOf(hunk)) : null;
+    const revertName = held ? `Revert hunk ${held.suffix}` : "Revert hunk";
+    const editName = held ? `Edit a line ${held.suffix}` : "Edit a line";
     const copy = () => void navigator.clipboard?.writeText(hunkPatch(hunk!)).then(() => pushToast("Hunk copied"));
+    const unstageDisabled = actions?.unstage === undefined;
+    const unstageTip = actions?.unstageDisabledTip;
     return (
       <div key={row.at} className={`hh2 pd-hh${active ? " on" : ""}`} data-row={row.at}>
         <span>{hunkLabel(row.line.text)}</span>
         {offered ? (
           <span className="pd-ha">
-            {narrow ? (
+            {stagedView ? (
+              narrow ? (
+                <MenuButton
+                  menuLabel="Hunk actions"
+                  align="end"
+                  width={190}
+                  items={[
+                    { label: "Unstage hunk", icon: <Undo2 size={14} aria-hidden />, disabled: unstageDisabled, title: unstageTip, onSelect: () => { if (actions.unstage) void actions.unstage(hunk); } },
+                    ...(editTarget(hunk) ? [{ label: "Edit a line…", disabled: true, title: UNSTAGE_EDIT_TIP, icon: <SquarePen size={14} aria-hidden />, onSelect: () => undefined }] : []),
+                    { label: "Copy hunk", icon: <Copy size={14} aria-hidden />, onSelect: copy },
+                  ]}
+                >
+                  {(props) => (
+                    <IconButton label="Hunk actions" {...props}>
+                      <MoreHorizontal size={14} aria-hidden />
+                    </IconButton>
+                  )}
+                </MenuButton>
+              ) : (
+                <>
+                  <button type="button" className="pd-hb" disabled={unstageDisabled} title={unstageTip} aria-description={unstageTip} onClick={() => { if (actions.unstage) void actions.unstage(hunk); }}>
+                    <Undo2 size={12} aria-hidden />
+                    Unstage hunk
+                  </button>
+                  {editTarget(hunk) ? (
+                    <button type="button" className="pd-hb ic1" disabled aria-label="Edit a line" title={UNSTAGE_EDIT_TIP} aria-description={UNSTAGE_EDIT_TIP}>
+                      <SquarePen size={12} aria-hidden />
+                    </button>
+                  ) : null}
+                  <button type="button" className="pd-hb ic1" aria-label="Copy hunk" title="Copy hunk" onClick={copy}>
+                    <Copy size={12} aria-hidden />
+                  </button>
+                </>
+              )
+            ) : narrow ? (
               <MenuButton
                 menuLabel="Hunk actions"
                 align="end"
                 width={190}
                 items={[
-                  { label: "Revert hunk", icon: <Undo2 size={14} aria-hidden />, onSelect: () => setConfirm(hunk) },
-                  ...(editTarget(hunk) ? [{ label: "Edit a line…", icon: <SquarePen size={14} aria-hidden />, onSelect: () => edit(editTarget(hunk)!) }] : []),
+                  { label: held ? revertName : "Revert hunk", icon: <Undo2 size={14} aria-hidden />, disabled: held !== null, title: held?.tip, onSelect: () => setConfirm(hunk) },
+                  ...(editTarget(hunk) ? [{ label: held ? editName : "Edit a line…", disabled: held !== null, title: held?.tip, icon: <SquarePen size={14} aria-hidden />, onSelect: () => edit(editTarget(hunk)!) }] : []),
                   { label: "Copy hunk", icon: <Copy size={14} aria-hidden />, onSelect: copy },
                 ]}
               >
@@ -340,12 +415,12 @@ export function Patch({ lines, path, threadId, origin, needle, current, full, sp
               </MenuButton>
             ) : (
               <>
-                <button type="button" className="pd-hb" onClick={() => setConfirm(hunk)}>
+                <button type="button" className="pd-hb" disabled={held !== null} aria-label={held ? revertName : undefined} title={held?.tip} aria-description={held?.tip} onClick={() => setConfirm(hunk)}>
                   <Undo2 size={12} aria-hidden />
                   Revert hunk
                 </button>
                 {editTarget(hunk) ? (
-                  <button type="button" className="pd-hb ic1" aria-label="Edit a line" title="Edit a line" onClick={() => edit(editTarget(hunk)!)}>
+                  <button type="button" className="pd-hb ic1" disabled={held !== null} aria-label={editName} title={held?.tip ?? "Edit a line"} aria-description={held?.tip} onClick={() => edit(editTarget(hunk)!)}>
                     <SquarePen size={12} aria-hidden />
                   </button>
                 ) : null}
@@ -483,14 +558,14 @@ export function Patch({ lines, path, threadId, origin, needle, current, full, sp
       >
         {body}
       </div>
-      {confirm && actions ? (
+      {confirm && actions?.revert && !confirmHeld ? (
         <ConfirmDialog
           title="Revert this hunk?"
           confirmLabel="Revert hunk"
           tone="danger"
           cancelFocus
           onClose={() => setConfirm(null)}
-          onConfirm={() => actions.revert(confirm)}
+          onConfirm={() => actions.revert!(confirm)}
         >
           <p>
             {changedLines(confirm)} of {path} {changedLines(confirm).startsWith("Lines") ? "go" : "goes"} back to the last commit. You can undo it for 10 seconds afterwards.

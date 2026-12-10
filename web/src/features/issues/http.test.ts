@@ -104,6 +104,19 @@ describe("the routes", () => {
     expect(calls[1]!.url.searchParams.get("q")).toBe("a&b=c #412");
   });
 
+  it("searches with detail=1 and reads the trackers that did not answer; a plain list answer has none failed", async () => {
+    const issue = { ...REF, display_key: "#412", title: "t", state: { category: "open", name: "Open" }, labels: [] };
+    service(() => json({ issues: [issue], failed: [{ tracker: "forgejo", message: "The tracker did not answer." }] }));
+    expect(await createHttpIssuesApi().search("login")).toEqual({ issues: [issue], failed: [{ tracker: "forgejo", message: "The tracker did not answer." }] });
+    expect(calls[0]!.url.pathname).toBe("/api/issues/find");
+    expect(calls[0]!.url.searchParams.get("q")).toBe("login");
+    expect(calls[0]!.url.searchParams.get("detail")).toBe("1");
+    service(() => json([issue]));
+    expect(await createHttpIssuesApi().search("login")).toEqual({ issues: [issue], failed: [] });
+    service(() => json({}));
+    expect(await createHttpIssuesApi().search("")).toEqual({ issues: [], failed: [] });
+  });
+
   it("links, unlinks and starts with the key, the three names of the issue and nothing else, as a person write", async () => {
     service((call) => (call.url.pathname === "/api/issues/start-thread" ? json({ id: "t9" }) : new Response(null, { status: 204 })));
     const api = createHttpIssuesApi();
@@ -183,6 +196,38 @@ describe("the routes", () => {
     expect(calls).toEqual([]);
     // At the limits it is sent.
     await api.update(REF, { title: "x".repeat(256), body: "a".repeat(65_536), labels: Array.from({ length: 50 }, (_, at) => `l${at}`), assignees: Array.from({ length: 25 }, (_, at) => `u${at}`) });
+    expect(calls).toHaveLength(1);
+  });
+
+  it("refuses a login sent where GitLab or Linear take an id, before anything is sent", async () => {
+    service(() => json({ ...REF, scope: "group/app", body: "b", states: [] }));
+    const api = createHttpIssuesApi();
+    const gitlab = { tracker: "gitlab", scope: "group/app", key: "7" } as const;
+    const linear = { tracker: "linear", scope: "Orbyn team", key: "ORB-87" } as const;
+    // A current assignee the candidate read did not carry has only a login here: GitLab's id is numeric and Linear's is a
+    // workspace user id, so a login is never sent as one (docs/issues.md, "candidates").
+    await expect(api.update(gitlab, { assignees: ["riley"] })).rejects.toThrow(/numeric member id/i);
+    await expect(api.update(linear, { assignees: ["riley"] })).rejects.toThrow(/workspace user id/i);
+    await expect(api.create({ tracker: "gitlab", scope: "group/app", title: "T", assignees: ["riley"] })).rejects.toThrow(/numeric member id/i);
+    expect(calls).toEqual([]);
+    // The id the tracker takes is sent.
+    await api.update(gitlab, { assignees: ["42"] });
+    expect(calls).toHaveLength(1);
+  });
+
+  it("refuses an id resolved from a display name two members carry, before anything is sent, when it has the candidates", async () => {
+    service(() => json({ ...REF, scope: "Orbyn team", body: "b", states: [] }));
+    const api = createHttpIssuesApi();
+    const linear = { tracker: "linear", scope: "Orbyn team", key: "ORB-87" } as const;
+    // Both ids are workspace user ids of two members who share a display name (`crates/orbyn-core/src/issues/linear_edit.rs`,
+    // `candidates`: Linear's candidate `login` is the display name). No id here can say which of them was picked.
+    const sam = { login: "sam", id: "6f1d2c3a-0b1e-4b8f-9a55-0c2d3e4f5a6b" };
+    const other = { login: "sam", id: "9c8b7a65-4d3e-42f1-8a09-7b6c5d4e3f2a" };
+    await expect(api.update(linear, { assignees: [sam.id] }, [sam, other])).rejects.toThrow(/more than one sam/i);
+    await expect(api.create({ tracker: "linear", scope: "Orbyn team", title: "T", assignees: [other.id] }, [sam, other])).rejects.toThrow(/more than one sam/i);
+    expect(calls).toEqual([]);
+    // One member carries the name: the id goes out.
+    await api.update(linear, { assignees: [sam.id] }, [sam]);
     expect(calls).toHaveLength(1);
   });
 

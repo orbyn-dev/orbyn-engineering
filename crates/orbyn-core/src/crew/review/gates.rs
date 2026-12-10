@@ -25,12 +25,20 @@ impl Core {
         orbyn_contracts::CrewCommit::new(expected_commit).map_err(invalid)?;
         CrewToken::new(lane).map_err(invalid)?;
         let status = self.review_status(subject)?;
+        let added = self.store.crew_added_lanes(subject).map_err(internal)?;
         let latest = self
             .store
             .crew_reviews_of(subject)
             .map_err(internal)?
             .into_iter()
-            .filter(|r| r.role == "review" && r.lane == lane)
+            .filter(|r| {
+                r.role == "review"
+                    && r.lane == lane
+                    && !added.iter().any(|a| {
+                        a.state == "cancelled"
+                            && a.lane_task_id.as_deref() == Some(r.task_id.as_str())
+                    })
+            })
             .max_by_key(|r| r.round);
         match latest {
             Some(review) => self.lane_gate(&review, expected_commit, &status["findings"]),
@@ -84,6 +92,7 @@ impl Core {
             && read_only.commit.as_str() == review.commit;
         let held = findings.as_array().into_iter().flatten().any(|f| {
             f["lane"] == review.lane
+                && f["dismissed"].is_null()
                 && (f["blocks"] == true
                     || matches!(f["check"].as_str(), Some("unchecked" | "pending")))
         });
@@ -126,6 +135,18 @@ impl Core {
                 if gate.created_at.as_str() > created_at.as_str() {
                     created_at = gate.created_at.clone();
                 }
+            }
+        }
+        for dismissal in self
+            .store
+            .crew_finding_dismissals(&subject.id)
+            .map_err(internal)?
+            .into_iter()
+            .filter(|d| d.lane == review.lane)
+        {
+            let at = crate::crew::leases::timestamp(dismissal.created_unix)?;
+            if at.as_str() > created_at.as_str() {
+                created_at = at;
             }
         }
         let mut gate = Gate {

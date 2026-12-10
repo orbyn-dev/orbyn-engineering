@@ -44,7 +44,16 @@ const fail = (message) => {
   process.exit(1);
 };
 const out = (value) => process.stdout.write(typeof value === "string" ? `${value}\n` : `${JSON.stringify(value)}\n`);
-const pull = (number) => state.pulls.find((entry) => entry.number === Number(number)) ?? fail(`GraphQL: Could not resolve to a PullRequest with the number of ${number}. (repository.pullRequest)`);
+// A fixture may carry `repoDir`, the end of the path of the one checkout it belongs to: a folder name, or more of the path
+// when two checkouts share a name. The call's working directory picks it, matched on whole path segments.
+// Without one, a number has a single fixture for every repository, as before.
+const callerPath = process.cwd().split("\\").join("/");
+const ownedBy = (entry) => `/${callerPath}`.replace(/\/+/g, "/").endsWith(`/${String(entry.repoDir).replace(/^\/+/, "")}`);
+const findPull = (number) =>
+  state.pulls.find((entry) => entry.number === Number(number) && entry.repoDir !== undefined && ownedBy(entry)) ??
+  state.pulls.find((entry) => entry.number === Number(number) && entry.repoDir === undefined);
+const pull = (number) =>
+  findPull(number) ?? fail(`GraphQL: Could not resolve to a PullRequest with the number of ${number}. (repository.pullRequest)`);
 
 /** The fields only `gh pr view` shows, on top of a list row. */
 const view = (entry) => ({
@@ -204,7 +213,7 @@ function apiCall() {
       }));
       const repository = {};
       for (const { number, body } of aliases) {
-        const entry = state.pulls.find((candidate) => candidate.number === number);
+        const entry = findPull(number);
         if (!entry) continue;
         const { approvals, latest, requestedReviewers, ...answer } = detailsOf(entry);
         const requests = connection("reviewRequests", requestedReviewers, body);
@@ -219,6 +228,8 @@ function apiCall() {
     }
     // The Issues client's own reaction queries: the issue's node id, then one add or remove of a reaction on it. The
     // fixture keeps `reactionGroups` as gh prints them (content and the count of people), which the next view reads.
+    // The issue timeline the detail's Activity reads: the fixture holds the state-change nodes (`timelineNodes`) as GitHub prints them.
+    if (query.includes("OrbynIssueActivity")) return out({ data: { repository: { issue: { timelineItems: { nodes: issue(field("number")).timelineNodes ?? [] } } } } });
     if (query.includes("OrbynIssueNode")) return out({ data: { repository: { issue: { id: `I_${issue(field("number")).number}` } } } });
     if (query.includes("OrbynAddReaction") || query.includes("OrbynRemoveReaction")) {
       const entry = issue(String(field("subject")).replace("I_", ""));
@@ -246,6 +257,37 @@ function apiCall() {
   const named = /^repos\/[^/]+\/[^/]+\/(.*)$/.exec(path)?.[1] ?? "";
   const [namedRoute] = named.split("?");
   if (namedRoute === "assignees") return out(state.people.map((login) => ({ login })));
+  // The repository's issue events feed (`repos/o/r/issues/events`, one page, newest first, as GitHub answers it) and its open
+  // Dependabot alerts, both read from the fixture (`issueEvents`, `dependabotAlerts`) so a spec can grow them between passes of a
+  // background listener. `issueEventsError` and `dependabotError` fail the call as real gh does (no access, alerts disabled).
+  // The alerts answer as real GitHub does: cursor pages (`after`), each with a `Link: <...>; rel="next"` header when more follow
+  // (printed by `gh api -i`, which the service asks for), and the `page` parameter rejected with HTTP 400.
+  if (namedRoute === "issues/events" && method === "GET") {
+    if (state.issueEventsError) fail(state.issueEventsError);
+    return out(state.issueEvents ?? []);
+  }
+  if (namedRoute === "dependabot/alerts" && method === "GET") {
+    if (state.dependabotError) fail(state.dependabotError);
+    // Real GitHub refuses the page parameter on this feed; gh prints the headers and the message, and exits non-zero.
+    if (field("page") !== undefined) {
+      process.stdout.write('HTTP/2.0 400 Bad Request\r\nContent-Type: application/json\r\n\r\n{"message":"Pagination using the `page` parameter is not supported.","status":"400"}\n');
+      return fail("gh: Pagination using the `page` parameter is not supported. (HTTP 400)");
+    }
+    const size = Number(field("per_page") ?? 30);
+    // The cursor is opaque to the service; this stand-in numbers its pages (`CUR=<offset>`, percent-encoded in the link as GitHub does).
+    const cursor = field("after");
+    const start = cursor === undefined ? 0 : Number(/^CUR=(\d+)$/.exec(cursor)?.[1] ?? Number.NaN);
+    if (!Number.isFinite(start)) {
+      process.stdout.write('HTTP/2.0 400 Bad Request\r\nContent-Type: application/json\r\n\r\n{"message":"Invalid cursor","status":"400"}\n');
+      return fail("gh: Invalid cursor (HTTP 400)");
+    }
+    const all = state.dependabotAlerts ?? [];
+    const page = all.slice(start, start + size);
+    const end = start + page.length;
+    if (!args.includes("-i")) return out(page);
+    const link = end < all.length ? `Link: <https://api.github.com/repositories/1/dependabot/alerts?per_page=${size}&state=open&after=CUR%3D${end}>; rel="next"\r\n` : "";
+    return process.stdout.write(`HTTP/2.0 200 OK\r\nContent-Type: application/json\r\n${link}\r\n${JSON.stringify(page)}\n`);
+  }
   // A create: one REST POST of the person's text as a JSON body. The new issue is stored as `gh issue view` reads it back and
   // answered with the REST shape the service parses.
   if (namedRoute === "issues" && method === "POST") {
@@ -278,6 +320,11 @@ function apiCall() {
   if ((match = /^issues\/(\d+)$/.exec(namedRoute)) && method === "PATCH") {
     const entry = issue(match[1]);
     const patch = JSON.parse(readFileSync(0, "utf8"));
+    // A write that fails the way real gh does while the state says so (set and cleared through `ghEdit(0, …)`, like
+    // `issueListError`); nothing is stored and nothing is recorded.
+    if (state.issueEditError) fail(state.issueEditError);
+    // Each stored PATCH body, so a spec can tell which fields one write carried.
+    state.issueEdits = [...(state.issueEdits ?? []), { number: entry.number, patch }];
     if (typeof patch.title === "string") entry.title = patch.title;
     if (typeof patch.body === "string") entry.body = patch.body;
     if (Array.isArray(patch.labels)) entry.labels = patch.labels.map((name) => ({ name }));
@@ -370,6 +417,8 @@ switch (route) {
   }
   // The issue reads the service makes through `gh`: a listing with its four filters, and one issue as a detail.
   case "issue list": {
+    // A listing that fails the way real gh does (its message on stderr, a non-zero exit), while the state says so.
+    if (state.issueListError) fail(state.issueListError);
     const labels = args.reduce((all, arg, at) => (arg === "--label" && at + 1 < args.length ? [...all, args[at + 1]] : all), []);
     const wanted = flag("--state") ?? "open";
     const assignee = flag("--assignee");
@@ -404,11 +453,18 @@ switch (route) {
     // non-zero exit. The service reports that in the list's per-project `failed` rows instead of failing the whole
     // read. Off by default; set and cleared through the service's `ghEdit(0, …)` helper, like `delayMs`.
     if (state.pullListError) fail(state.pullListError);
-    out(state.pulls.filter((entry) => (flag("--state") === "all" ? true : entry.state.toLowerCase() === flag("--state"))));
+    // A fixture marked `unlisted` is reachable by number (`pr view`) but not in the list, so it cannot be auto-linked by branch.
+    out(state.pulls.filter((entry) => !entry.unlisted && (flag("--state") === "all" ? true : entry.state.toLowerCase() === flag("--state"))));
     break;
-  case "pr view":
+  case "pr view": {
+    // One repository's read can fail the way real gh does (its message on stderr, a non-zero exit) while the others answer:
+    // `viewErrors` is a list of `{ repoDir, message }`, `repoDir` matched against the caller's folder like a fixture's. Off by
+    // default; set and cleared through the service's `ghEdit(0, { viewErrors })` helper.
+    const broken = (state.viewErrors ?? []).find((entry) => ownedBy(entry));
+    if (broken) fail(broken.message);
     out(view(pull(args[2])));
     break;
+  }
   case "pr checks":
     out(pull(args[2]).checks ?? []);
     break;

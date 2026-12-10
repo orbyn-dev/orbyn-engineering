@@ -17,7 +17,7 @@ async function signedIn() {
 
 describe("the gate off", () => {
   it("keeps the plain Settings row and no sync status", async () => {
-    render(<SidebarFoot route={{ name: "home" }} ledger={false} />);
+    render(<SidebarFoot route={{ name: "home" }} />);
     expect(await screen.findByRole("link", { name: "Settings" })).toBeVisible();
     await waitFor(() => expect(mock.handle("GET", "/api/account").body).toMatchObject({ available: false }));
     expect(screen.queryByRole("button", { name: /Account and sync/ })).toBeNull();
@@ -28,7 +28,7 @@ describe("the gate off", () => {
 describe("the gate on", () => {
   it("signed out the footer is still the plain Settings row", async () => {
     mock.reset("account");
-    render(<SidebarFoot route={{ name: "home" }} ledger={false} />);
+    render(<SidebarFoot route={{ name: "home" }} />);
     expect(await screen.findByRole("link", { name: "Settings" })).toBeVisible();
     expect(screen.queryByRole("button", { name: /Account and sync/ })).toBeNull();
   });
@@ -37,7 +37,7 @@ describe("the gate on", () => {
 describe("signed in", () => {
   it("shows the avatar, the quiet Synced status and the gear", async () => {
     await signedIn();
-    render(<SidebarFoot route={{ name: "home" }} ledger={false} />);
+    render(<SidebarFoot route={{ name: "home" }} />);
     const status = await screen.findByRole("button", { name: "Account and sync: Synced" });
     expect(status).toHaveTextContent("D");
     expect(status).toHaveTextContent("Synced");
@@ -47,7 +47,7 @@ describe("signed in", () => {
   it("opens the popover with only the zone that exists, and Pause then Resume change the line", async () => {
     await signedIn();
     const user = userEvent.setup();
-    render(<SidebarFoot route={{ name: "home" }} ledger={false} />);
+    render(<SidebarFoot route={{ name: "home" }} />);
     await user.click(await screen.findByRole("button", { name: "Account and sync: Synced" }));
     const popover = await screen.findByRole("dialog", { name: "Sync" });
     expect(popover).toHaveTextContent("Up to date");
@@ -66,7 +66,7 @@ describe("signed in", () => {
     await signedIn();
     mock.setAccountWaiting(3);
     const user = userEvent.setup();
-    render(<SidebarFoot route={{ name: "home" }} ledger={false} />);
+    render(<SidebarFoot route={{ name: "home" }} />);
     await user.click(await screen.findByRole("button", { name: "Account and sync: Syncing…" }));
     expect(await screen.findByRole("dialog", { name: "Sync" })).toHaveTextContent("3 waiting");
   });
@@ -74,7 +74,7 @@ describe("signed in", () => {
   it("closes the popover with Escape", async () => {
     await signedIn();
     const user = userEvent.setup();
-    render(<SidebarFoot route={{ name: "home" }} ledger={false} />);
+    render(<SidebarFoot route={{ name: "home" }} />);
     await user.click(await screen.findByRole("button", { name: "Account and sync: Synced" }));
     await screen.findByRole("dialog", { name: "Sync" });
     await user.keyboard("{Escape}");
@@ -86,7 +86,7 @@ describe("signed in", () => {
     mock.setAccountWaiting(3);
     mock.setAccount({ sync: ["offline"] });
     const user = userEvent.setup();
-    render(<SidebarFoot route={{ name: "home" }} ledger={false} />);
+    render(<SidebarFoot route={{ name: "home" }} />);
     await user.click(await screen.findByRole("button", { name: "Account and sync: Offline · 3 waiting" }));
     const popover = await screen.findByRole("dialog", { name: "Sync" });
     expect(popover).toHaveTextContent("No connection. 3 changes are saved on this computer and will send when you’re back online.");
@@ -99,7 +99,7 @@ describe("signed in", () => {
     mock.setAccountWaiting(1);
     mock.setAccount({ sync: ["paused", "zone_failed"] });
     const user = userEvent.setup();
-    render(<SidebarFoot route={{ name: "home" }} ledger={false} />);
+    render(<SidebarFoot route={{ name: "home" }} />);
     await user.click(await screen.findByRole("button", { name: "Account and sync: Couldn’t sync" }));
     const popover = await screen.findByRole("dialog", { name: "Sync" });
     expect(popover).toHaveTextContent("The server didn’t accept 1 change. Nothing was lost; it is kept here.");
@@ -116,7 +116,7 @@ describe("signed in", () => {
     mock.setAccountWaiting(2);
     mock.setAccount({ sync: ["paused", reason] });
     const user = userEvent.setup();
-    render(<SidebarFoot route={{ name: "home" }} ledger={false} />);
+    render(<SidebarFoot route={{ name: "home" }} />);
     await user.click(await screen.findByRole("button", { name: "Account and sync: Paused" }));
     const popover = await screen.findByRole("dialog", { name: "Sync" });
     expect(within(popover).getByText("Paused")).toBeVisible();

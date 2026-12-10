@@ -5,17 +5,39 @@ export { CloseLeadDialog } from "./lead/CloseLeadDialog";
 export { useCrewNotifications } from "./notify/useCrewNotifications";
 export { useCrewDigestNotification } from "./notify/useCrewDigestNotification";
 export * from "./autopilot/approvals";
-export { NeedsYouShared } from "./needsyou/NeedsYouShared";
+export { NeedsYouShared, refreshNeedsYou } from "./needsyou/NeedsYouShared";
+export {
+  useCrewProfiles,
+  type CrewGlobalDefaults,
+  type CrewRoleConfig,
+  type CrewThreadMode,
+  type ProjectCrewProfile,
+  type ProjectSetupStatus,
+} from "./home/crewProfileStore";
+export {
+  getCrewSettings,
+  getProjectCrewProfile,
+  getThreadBots,
+  postThreadChannel,
+  probeProjectCrewProfile,
+  putCrewSettings,
+  putProjectCrewProfile,
+  subscribeThreadChannel,
+  type ThreadChannelEventKind,
+  type ThreadChannelStreamHandlers,
+} from "./home/crewChannelApi";
 export { CrewNavRow } from "./flow/live/CrewNavRow";
 export { useCrewFlag } from "./flow/live/useCrewFlag";
 export { StartCrewDialog } from "./brief/StartCrewDialog";
 export { useCrewBrief, type CrewBrief } from "./brief/useCrewBrief";
 export { lineCountOf } from "./brief/model";
 export { startCrewFromBrief } from "./writes/api";
-export { RunTab } from "./runpage/RunPage";
+export { RunTab } from "./runpage/RunTab";
+export { ProofFromCrewCard } from "./runpage/ProofFromCrewCard";
 export { runLinkClient, setRunLinkClient, type RunLink, type RunLinkClient } from "./runpage/link";
 export { crewStartDiskLow, crewStartOutcome, diskLowOf, diskSentence, floorText, freeText, isCrewStartTool, NO_WORKER_RAN, type DiskLow } from "./tool";
 export { CrewToolBlock } from "./thread/CrewToolBlock";
+export { CrewSummaryCard } from "./thread/CrewSummaryCard";
 // Skill proposals and the skills added from lessons (KC9): the words the Skills page draws and the read it makes.
 export {
   ADDED_EMPTY_LINE,
@@ -24,8 +46,29 @@ export {
   AVAILABLE,
   PROPOSED_GROUP_NOTE,
   lessonsWord,
+  moment,
   skillText,
 } from "./lessons/proposals/model";
+export { EvidenceIds } from "./lessons/LessonParts";
 export { useAllProposals, type AllProposalsRead } from "./lessons/proposals/useAllProposals";
 export { addedProposals, openProposals } from "./lessons/proposals/useProposals";
-export type { SkillProposal } from "./lessons/proposals/types";
+export type { SkillProposal, SkillProposalLesson } from "./lessons/proposals/types";
+export {
+  BotFace,
+  BotStatusPill,
+  DEFAULT_BOT_STATUS_LABEL,
+  ROLE_META,
+  readCrewFlowCrewsSafe,
+  readCrewThreadBotsSafe,
+  useBotSessionFocus,
+  type BotFaceProps,
+  type BotRole,
+  type BotRoleMeta,
+  type BotSessionFocusStore,
+  type BotShape,
+  type BotSize,
+  type BotState,
+  type BotStatusPillProps,
+  type FocusedBotSession,
+  type ThreadBotsReadResult,
+} from "./bot-faces";

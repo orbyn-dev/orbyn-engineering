@@ -107,10 +107,13 @@ pub(super) fn refused<T: std::fmt::Debug>(result: Result<T>) {
 }
 
 mod access;
+mod branch;
 mod browse;
 mod hardening;
 mod membership;
+mod move_cap;
 mod remove;
+mod status;
 mod subfolder;
 mod worktrees;
 mod write;

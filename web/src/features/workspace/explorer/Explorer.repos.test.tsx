@@ -12,7 +12,8 @@ import { useThreadLogs } from "../../../product/state/threadLogs";
 import { installMockFetch } from "../../../test-support";
 import { FILE_MENTION_REPO_TYPE, FILE_MENTION_TYPE } from "../../../product/composer/skillMention";
 import { FILE_MOVE_TYPE } from "./fileDragModel";
-import { setReposApi, type RepoRow, type ThreadRepo } from "../../repos";
+import { chooseRepo, setReposApi, type RepoRow, type ThreadRepo } from "../../repos";
+import type { ExplorerFileAction } from "../../../generated/ExplorerFileAction";
 import { useExplorer } from "./store";
 
 // F70 (#1058): the left explorer browses the open multi-repository thread's chosen repository through the thread's own
@@ -30,14 +31,15 @@ const named = (name: string | RegExp) => (typeof name === "string" ? new RegExp(
 const maybeRow = (name: string | RegExp) => within(treeOf()).queryByRole("treeitem", { name: named(name) });
 const findRow = (name: string | RegExp) => screen.findByRole("treeitem", { name: named(name) });
 
-const checkoutRepo = (repoId: string, name: string): ThreadRepo => ({ repo_id: repoId, name, branch: "orbyn/1058", added: 0, deleted: 0, trusted: true, files: [] });
-const projectRepo = (id: string, name: string, primary: boolean): RepoRow => ({ id, name, path: `~/Github/${name}`, is_git: true, trusted: true, branch: "main", branches: ["main"], has_remote: false, primary, clone: null });
+const checkoutRepo = (repoId: string, name: string, trusted = true): ThreadRepo => ({ repo_id: repoId, name, branch: "orbyn/1058", added: 0, deleted: 0, trusted, files: [] });
+const projectRepo = (id: string, name: string, primary: boolean, trusted = true): RepoRow => ({ id, name, path: `~/Github/${name}`, is_git: true, trusted, branch: "main", branches: ["main"], has_remote: false, primary, clone: null });
 
 /** The two repositories of the mock's multi-repository thread, as the project lists them. */
-function twoRepositories() {
+function twoRepositories(options: { secondaryTrusted?: boolean } = {}) {
+  const secondaryTrusted = options.secondaryTrusted ?? true;
   setReposApi(createReposMock({
-    threads: { [THREAD]: [checkoutRepo(PRIMARY, "orbyn-engineering"), checkoutRepo(OTHER, "orbyn-planner")] },
-    repositories: [projectRepo(PRIMARY, "orbyn-engineering", true), projectRepo(OTHER, "orbyn-planner", false)],
+    threads: { [THREAD]: [checkoutRepo(PRIMARY, "orbyn-engineering"), checkoutRepo(OTHER, "orbyn-planner", secondaryTrusted)] },
+    repositories: [projectRepo(PRIMARY, "orbyn-engineering", true), projectRepo(OTHER, "orbyn-planner", false, secondaryTrusted)],
   }));
 }
 
@@ -45,14 +47,13 @@ function twoRepositories() {
  * What each repository's tree holds: names no project worktree has, so the rows below a checkout row can only come from
  * the thread's file tree route. The primary repository's tree also has a folder, to read one level deeper with its id.
  */
-const FILES: Record<"primary" | "other", string[]> = {
+const INITIAL_FILES: Record<"primary" | "other", string[]> = {
   primary: ["main.ts", "checkout/app.ts", "README.md"],
   other: ["planner.ts", "plans/plan.md"],
 };
 
 /** One folder level of a repository's tree, as the service's file list route answers it (folders first, then names). */
-function levelOf(path: string, repoId: string | null) {
-  const files = repoId === null ? FILES.primary : FILES.other;
+function levelOf(files: readonly string[], path: string) {
   const base = path ? `${path}/` : "";
   const seen = new Map<string, { name: string; path: string; is_dir: boolean; size: number; ignored: boolean }>();
   for (const file of files) {
@@ -66,20 +67,60 @@ function levelOf(path: string, repoId: string | null) {
   return [...seen.values()].sort((a, b) => Number(b.is_dir) - Number(a.is_dir) || a.name.localeCompare(b.name));
 }
 
-/** Serves every thread's file tree route and records each URL it was asked for. Everything else is the app's mock API. */
-function serveTrees() {
+interface RecordedMutate {
+  url: string;
+  repoId: string | null;
+  action: ExplorerFileAction;
+}
+
+/** Serves every thread's file tree route and mutates, recording each request. Everything else is the app's mock API. */
+function serveTrees(options: { trackWrites?: true }): { reads: string[]; writes: RecordedMutate[] };
+function serveTrees(): string[];
+function serveTrees(options: { trackWrites?: boolean } = {}) {
   const real = fetch;
   const reads: string[] = [];
+  const writes: RecordedMutate[] = [];
+  const files: Record<"primary" | "other", string[]> = {
+    primary: [...INITIAL_FILES.primary],
+    other: [...INITIAL_FILES.other],
+  };
+  const applyAction = (bucket: "primary" | "other", action: ExplorerFileAction) => {
+    const list = files[bucket];
+    if (action.action === "create_file") {
+      if (!list.includes(action.path)) list.push(action.path);
+    } else if (action.action === "create_directory") {
+      const marker = `${action.path}/.keep`;
+      if (!list.includes(marker)) list.push(marker);
+    } else if (action.action === "delete") {
+      files[bucket] = list.filter((entry) => entry !== action.path && !entry.startsWith(`${action.path}/`));
+    } else if (action.action === "move") {
+      files[bucket] = list.map((entry) => {
+        if (entry === action.path) return action.destination;
+        if (entry.startsWith(`${action.path}/`)) return `${action.destination}${entry.slice(action.path.length)}`;
+        return entry;
+      });
+    }
+  };
   vi.stubGlobal("fetch", vi.fn(async (input: string, init?: RequestInit) => {
     const url = String(input);
-    if (/^\/api\/threads\/[^/?]+\/files\?/.test(url)) {
+    const method = init?.method ?? "GET";
+    if (method === "GET" && /^\/api\/threads\/[^/?]+\/files\?/.test(url)) {
       reads.push(url);
       const query = new URL(url, "http://x").searchParams;
-      return new Response(JSON.stringify(levelOf(query.get("path") ?? "", query.get("repo_id"))), { status: 200 });
+      const bucket = query.get("repo_id") === null ? "primary" : "other";
+      return new Response(JSON.stringify(levelOf(files[bucket], query.get("path") ?? "")), { status: 200 });
+    }
+    if (options.trackWrites && method === "POST" && /^\/api\/threads\/[^/?]+\/files\/mutate(\?|$)/.test(url)) {
+      const query = new URL(url, "http://x").searchParams;
+      const repoId = query.get("repo_id");
+      const action = JSON.parse(String(init?.body)) as ExplorerFileAction;
+      writes.push({ url, repoId, action });
+      applyAction(repoId === null ? "primary" : "other", action);
+      return new Response(null, { status: 204 });
     }
     return real(input, init);
   }));
-  return reads;
+  return options.trackWrites ? { reads, writes } : reads;
 }
 
 /** The tree reads of the thread under test: the dev mock's own multi-repository thread is read too. */
@@ -90,6 +131,7 @@ vi.setConfig({ testTimeout: 30_000 });
 configure({ asyncUtilTimeout: 8000 });
 
 beforeEach(() => {
+  chooseRepo(THREAD, null);
   useExplorer.getState().reset();
   useComposerChips.setState({ chips: {}, reviewDrafts: {} });
   installMockFetch();
@@ -170,16 +212,16 @@ it("carries another repository's identity when its file is dragged or added, and
   serveTrees();
   render(<App />);
 
-  // The primary repository's checkout row is the thread's own: its file moves, but it is not a mention here, as before.
+  // The primary repository's checkout row is the thread's own: its file moves with a repo-relative path, and is not a mention here.
   const primary = await findRow(/^main\.ts/);
   const primaryDrag = vi.fn();
   fireEvent.dragStart(primary, { dataTransfer: { setData: primaryDrag } });
   expect(primary).toHaveAttribute("draggable");
   expect(primaryDrag).toHaveBeenCalledTimes(1);
-  expect(primaryDrag).toHaveBeenCalledWith(FILE_MOVE_TYPE, JSON.stringify({ path: "orbyn-engineering/main.ts", kind: "file" }));
+  expect(primaryDrag).toHaveBeenCalledWith(FILE_MOVE_TYPE, JSON.stringify({ path: "main.ts", kind: "file" }));
   expect(primaryDrag.mock.calls.some(([type]) => type === FILE_MENTION_TYPE)).toBe(false);
 
-  // The other repository's file carries its client-only id and name beside the path in its worktree.
+  // The other repository's file carries its client-only id and name for mentions, plus its repo-relative move payload.
   await waitFor(() => expect(chooser()).toHaveAccessibleName("Repository: orbyn-engineering"));
   await user.click(chooser());
   await user.click(await screen.findByRole("menuitem", { name: "orbyn-planner" }));
@@ -188,6 +230,7 @@ it("carries another repository's identity when its file is dragged or added, and
   fireEvent.dragStart(foreign, { dataTransfer: { setData } });
   expect(setData).toHaveBeenCalledWith(FILE_MENTION_TYPE, "planner.ts");
   expect(setData).toHaveBeenCalledWith(FILE_MENTION_REPO_TYPE, JSON.stringify({ repoId: OTHER, repoName: "orbyn-planner" }));
+  expect(setData).toHaveBeenCalledWith(FILE_MOVE_TYPE, JSON.stringify({ path: "planner.ts", kind: "file" }));
 
   // Its own row menu adds it to the open thread's message as that repository's file.
   await user.pointer({ keys: "[MouseRight]", target: foreign });
@@ -299,4 +342,151 @@ it("reads the thread's repositories again when its Changes do, so one added to t
   });
   await user.click(chooser());
   expect(await screen.findByRole("menuitem", { name: "orbyn-docs" })).toBeInTheDocument();
+});
+
+it("mutates the primary repository with repo-relative paths and no repo_id", async () => {
+  const user = userEvent.setup();
+  twoRepositories();
+  const reads = serveTrees({ trackWrites: true });
+  render(<App />);
+  await findRow(/^main\.ts/);
+
+  // Create at primary root: repo-relative path (no repoName prefix) and no repo_id query parameter.
+  await user.click(within(sidebar()).getByRole("button", { name: "New" }));
+  await user.click(within(await screen.findByRole("menu", { name: "New" })).getByRole("menuitem", { name: "New file" }));
+  const createField = await screen.findByRole("textbox", { name: "New file name" });
+  await user.type(createField, "created.ts{Enter}");
+  await waitFor(() => expect(reads.writes).toHaveLength(1));
+  expect(reads.writes[0]).toEqual({ url: `/api/threads/${THREAD}/files/mutate`, repoId: null, action: { action: "create_file", path: "created.ts" } });
+  expect(await findRow(/^created\.ts/)).toBeInTheDocument();
+
+  // Rename (F2) in primary: no repoName prefix, no repo_id.
+  const mainRow = await findRow(/^main\.ts/);
+  mainRow.focus();
+  await user.keyboard("{F2}");
+  const renameField = await screen.findByRole("textbox", { name: "Rename main.ts" });
+  await user.clear(renameField);
+  await user.type(renameField, "entry.ts{Enter}");
+  await waitFor(() => expect(reads.writes).toHaveLength(2));
+  expect(reads.writes[1]).toEqual({ url: `/api/threads/${THREAD}/files/mutate`, repoId: null, action: { action: "move", path: "main.ts", destination: "entry.ts" } });
+  expect(await findRow(/^entry\.ts/)).toBeInTheDocument();
+
+  // Drag-move inside primary: move entry.ts into checkout/, then delete it.
+  const data = { dropEffect: "none", setData: vi.fn(), setDragImage: vi.fn() };
+  fireEvent.dragStart(await findRow(/^entry\.ts/), { dataTransfer: data });
+  fireEvent.dragOver(await findRow("checkout"), { dataTransfer: data });
+  fireEvent.drop(await findRow("checkout"), { dataTransfer: data });
+  await waitFor(() => expect(reads.writes).toHaveLength(3));
+  expect(reads.writes[2]).toEqual({ url: `/api/threads/${THREAD}/files/mutate`, repoId: null, action: { action: "move", path: "entry.ts", destination: "checkout/entry.ts" } });
+
+  const movedRow = await findRow(/^entry\.ts/);
+  movedRow.focus();
+  await user.keyboard("{Delete}");
+  const dialog = await screen.findByRole("dialog", { name: "Delete entry.ts?" });
+  await user.click(within(dialog).getByRole("button", { name: "Delete entry.ts" }));
+  await waitFor(() => expect(reads.writes).toHaveLength(4));
+  expect(reads.writes[3]).toEqual({ url: `/api/threads/${THREAD}/files/mutate`, repoId: null, action: { action: "delete", path: "checkout/entry.ts" } });
+  await waitFor(() => expect(maybeRow(/^entry\.ts/)).toBeNull());
+});
+
+it("mutates a secondary repository with its repo_id and repo-relative paths", async () => {
+  const user = userEvent.setup();
+  twoRepositories();
+  const reads = serveTrees({ trackWrites: true });
+  render(<App />);
+  await findRow(/^main\.ts/);
+
+  await waitFor(() => expect(chooser()).toHaveAccessibleName("Repository: orbyn-engineering"));
+  await user.click(chooser());
+  await user.click(await screen.findByRole("menuitem", { name: "orbyn-planner" }));
+  await findRow(/^planner\.ts/);
+
+  // Create at secondary root via header New: sends ?repo_id=orbyn-planner and repo-relative path.
+  await user.click(within(sidebar()).getByRole("button", { name: "New" }));
+  await user.click(within(await screen.findByRole("menu", { name: "New" })).getByRole("menuitem", { name: "New file" }));
+  const createField = await screen.findByRole("textbox", { name: "New file name" });
+  await user.type(createField, "draft.md{Enter}");
+  await waitFor(() => expect(reads.writes).toHaveLength(1));
+  expect(reads.writes[0]).toEqual({
+    url: `/api/threads/${THREAD}/files/mutate?repo_id=${OTHER}`,
+    repoId: OTHER,
+    action: { action: "create_file", path: "draft.md" },
+  });
+  expect(await findRow(/^draft\.md/)).toBeInTheDocument();
+  expect(useUi.getState().panelTab).toBe(fileTabId({ kind: "thread", path: "draft.md", repoId: OTHER }));
+
+  // Rename (F2) inside secondary: sends ?repo_id=orbyn-planner and retargets the open secondary tab.
+  const draftRow = await findRow(/^draft\.md/);
+  draftRow.focus();
+  await user.keyboard("{F2}");
+  const renameField = await screen.findByRole("textbox", { name: "Rename draft.md" });
+  await user.clear(renameField);
+  await user.type(renameField, "notes.md{Enter}");
+  await waitFor(() => expect(reads.writes).toHaveLength(2));
+  expect(reads.writes[1]).toEqual({
+    url: `/api/threads/${THREAD}/files/mutate?repo_id=${OTHER}`,
+    repoId: OTHER,
+    action: { action: "move", path: "draft.md", destination: "notes.md" },
+  });
+  await waitFor(() => expect(useUi.getState().panelTab).toBe(fileTabId({ kind: "thread", path: "notes.md", repoId: OTHER })));
+
+  // Drag-move inside secondary onto folder `plans`: sends ?repo_id=orbyn-planner.
+  const data = { dropEffect: "none", setData: vi.fn(), setDragImage: vi.fn() };
+  fireEvent.dragStart(await findRow(/^notes\.md/), { dataTransfer: data });
+  fireEvent.dragOver(await findRow("plans"), { dataTransfer: data });
+  fireEvent.drop(await findRow("plans"), { dataTransfer: data });
+  await waitFor(() => expect(reads.writes).toHaveLength(3));
+  expect(reads.writes[2]).toEqual({
+    url: `/api/threads/${THREAD}/files/mutate?repo_id=${OTHER}`,
+    repoId: OTHER,
+    action: { action: "move", path: "notes.md", destination: "plans/notes.md" },
+  });
+
+  // Delete inside secondary: sends ?repo_id=orbyn-planner.
+  const movedRow = await findRow(/^notes\.md/);
+  movedRow.focus();
+  await user.keyboard("{Delete}");
+  const dialog = await screen.findByRole("dialog", { name: "Delete notes.md?" });
+  await user.click(within(dialog).getByRole("button", { name: "Delete notes.md" }));
+  await waitFor(() => expect(reads.writes).toHaveLength(4));
+  expect(reads.writes[3]).toEqual({
+    url: `/api/threads/${THREAD}/files/mutate?repo_id=${OTHER}`,
+    repoId: OTHER,
+    action: { action: "delete", path: "plans/notes.md" },
+  });
+  await waitFor(() => expect(maybeRow(/^notes\.md/)).toBeNull());
+
+  // Dragging a secondary file onto another worktree row of the project sends no mutate request.
+  const otherWorktree = await findRow("feat/x").catch(() => null) ?? await findRow("approval-timeout");
+  const cross = { dropEffect: "none", setData: vi.fn(), setDragImage: vi.fn() };
+  fireEvent.dragStart(await findRow(/^planner\.ts/), { dataTransfer: cross });
+  fireEvent.dragOver(otherWorktree, { dataTransfer: cross });
+  expect(otherWorktree).not.toHaveClass("x2r-drop");
+  fireEvent.drop(otherWorktree, { dataTransfer: cross });
+  expect(reads.writes).toHaveLength(4);
+});
+
+it("offers no file mutations on an untrusted secondary repository", async () => {
+  const user = userEvent.setup();
+  twoRepositories({ secondaryTrusted: false });
+  const reads = serveTrees({ trackWrites: true });
+  render(<App />);
+  await findRow(/^main\.ts/);
+
+  await waitFor(() => expect(chooser()).toHaveAccessibleName("Repository: orbyn-engineering"));
+  await user.click(chooser());
+  await user.click(await screen.findByRole("menuitem", { name: /orbyn-planner/ }));
+  const foreign = await findRow(/^planner\.ts/);
+
+  expect(within(sidebar()).queryByRole("button", { name: "New" })).toBeNull();
+  await user.pointer({ keys: "[MouseRight]", target: foreign });
+  const menu = await screen.findByRole("menu", { name: "File actions" });
+  expect(within(menu).queryByRole("menuitem", { name: /^Rename/ })).toBeNull();
+  expect(within(menu).queryByRole("menuitem", { name: /^Delete/ })).toBeNull();
+  await user.keyboard("{Escape}");
+
+  const setData = vi.fn();
+  fireEvent.dragStart(foreign, { dataTransfer: { setData } });
+  expect(setData.mock.calls.some(([type]) => type === FILE_MOVE_TYPE)).toBe(false);
+  expect(reads.writes).toHaveLength(0);
 });

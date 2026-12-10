@@ -122,16 +122,18 @@ function Report({ answer }: { answer: ImportAnswer }) {
       {kinds.length === 0 ? (
         <p className="lib-note">This file holds no entries to import.</p>
       ) : (
-        <table className="lib-table" aria-label="Import by kind">
-          <thead><tr><th>Kind</th><th>Created</th><th>Renamed</th><th>Refused</th></tr></thead>
-          <tbody>
-            {kinds.map((kind) => {
-              const held = counts.get(kind) ?? { created: 0, renamed: 0, refused: 0 };
-              return <tr key={kind}><th scope="row">{kindName(kind)}</th><td>{held.created}</td><td>{held.renamed}</td><td>{held.refused}</td></tr>;
-            })}
-          </tbody>
-          <tfoot><tr><th scope="row">All</th><td>{answer.created}</td><td>{answer.renamed}</td><td>{answer.refused}</td></tr></tfoot>
-        </table>
+        <div className="lib-table-wrap">
+          <table className="lib-table" aria-label="Import by kind">
+            <thead><tr><th>Kind</th><th>Created</th><th>Renamed</th><th>Refused</th></tr></thead>
+            <tbody>
+              {kinds.map((kind) => {
+                const held = counts.get(kind) ?? { created: 0, renamed: 0, refused: 0 };
+                return <tr key={kind}><th scope="row">{kindName(kind)}</th><td>{held.created}</td><td>{held.renamed}</td><td>{held.refused}</td></tr>;
+              })}
+            </tbody>
+            <tfoot><tr><th scope="row">All</th><td>{answer.created}</td><td>{answer.renamed}</td><td>{answer.refused}</td></tr></tfoot>
+          </table>
+        </div>
       )}
       {renamed.length > 0 ? (
         <p className="lib-note">Saved under a free name: {renamed.slice(0, SHOWN).map((line) => plain(line.name, 60)).join(", ")}{renamed.length > SHOWN ? `, and ${renamed.length - SHOWN} more` : ""}.</p>

@@ -107,6 +107,17 @@ async fn serve() -> Served {
         })
         .await
         .unwrap();
+    // Seed the thread in Supervised so the refusal tests exercise an asking mode.
+    core.store
+        .update_thread(
+            &thread.id,
+            &UpdateThread {
+                permission_mode: Some(PermissionMode::Supervised),
+                ..Default::default()
+            },
+            "t",
+        )
+        .unwrap();
     let state = AppState {
         core: core.clone(),
         access: Arc::new(Access::new("token", vec![], None).with_person_key(Some("the-key"))),

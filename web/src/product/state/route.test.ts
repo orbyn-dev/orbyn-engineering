@@ -1,18 +1,25 @@
 import { act, waitFor } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { closeSettings, navigate, parseRoute, routeHref, type Route } from "./route";
+import { canonicalCrewRoute, closeSettings, CREW_HOME_TABS, navigate, parseRoute, routeHref, type Route } from "./route";
 
 describe("routes", () => {
   it.each<Route>([
     { name: "home" },
     { name: "tasks" },
+    { name: "memory" },
+    { name: "gate" },
     { name: "welcome" },
-    { name: "crew", tab: "flow", task: `sha256:${"a".repeat(64)}` },
-    { name: "crew", tab: "flow", task: "task_1-a.b" },
+    { name: "crew", tab: "activity", task: `sha256:${"a".repeat(64)}` },
+    { name: "crew", tab: "activity", task: "task_1-a.b" },
+    { name: "crew", tab: "activity", filter: "reviewer", task: "task-1", repo: "p/app" },
     { name: "skills" },
     { name: "skills", skill: "a/b x?#" },
     { name: "pulls" },
     { name: "pulls", project: "p/1 x", number: 42 },
+    { name: "pulls", project: "p/1 x", number: 42, run: true },
+    { name: "pulls", project: "p/1 x", number: 42, repo: "r/2 y" },
+    { name: "pulls", project: "p/1 x", number: 42, run: true, repo: "r/2 y" },
+    { name: "pulls", project: "p/1 x", branch: "feat/log in x?#" },
     { name: "issues" },
     { name: "issues", tracker: "github", scope: "orbyn-dev/orbyn engineering", key: "ORB 87/#1" },
     { name: "thread", id: "t/1 x" },
@@ -35,15 +42,26 @@ describe("routes", () => {
     { name: "settings", section: "crew", crewPage: "coverage" },
     { name: "settings", section: "crew", crewPage: "coverage", repo: "p/app" },
     { name: "settings", section: "crew", crewPage: "coverage", repo: "p/app", from: "capacity" },
+    { name: "settings", section: "crew", crewPage: "coverage", repo: "p/app", area: "web/auth" },
+    { name: "settings", section: "crew", crewPage: "coverage", repo: "p/app", from: "capacity", area: "web/auth" },
     { name: "settings", section: "crew", crewPage: "coverage", from: "escapes" },
     { name: "settings", section: "crew", crewPage: "capacity", repo: "p/app" },
-    { name: "settings", section: "crew", crewPage: "dashboard" },
-    { name: "settings", section: "crew", crewPage: "dashboard", repo: "p/app" },
+    { name: "crew", tab: "team" },
+    { name: "crew", tab: "activity" },
+    { name: "crew", tab: "activity", filter: "reviewer" },
+    { name: "crew", tab: "inbox" },
+    { name: "crew", tab: "setup" },
+    { name: "crew", tab: "setup", repo: "p/app" },
     { name: "settings", section: "crew", crewPage: "escapes" },
     { name: "settings", section: "crew", crewPage: "escapes", repo: "p/app" },
     { name: "settings", section: "crew", crewPage: "possible", repo: "p/app" },
+    { name: "settings", section: "crew", crewPage: "escape-dashboard", repo: "p/app" },
     { name: "settings", section: "crew", crewPage: "escape-settings" },
     { name: "settings", section: "crew", crewPage: "escape", id: "esc/1" },
+    { name: "settings", section: "crew", crewPage: "oracle" },
+    { name: "settings", section: "crew", crewPage: "oracle", repo: "p/app" },
+    { name: "settings", section: "crew", crewPage: "oracle-report", repo: "p/app" },
+    { name: "settings", section: "crew", crewPage: "oracle-report", repo: "p/app", id: "t-1" },
     { name: "settings", section: "crew", crewPage: "backtest" },
     { name: "settings", section: "crew", crewPage: "estimate" },
     { name: "settings", section: "crew", crewPage: "report", id: "run-4n" },
@@ -68,8 +86,6 @@ describe("routes", () => {
     expect(routeHref({ name: "settings", section: "crew", crewPage: "coverage" })).toBe("#/settings/crew/capacity/coverage");
     expect(routeHref({ name: "settings", section: "crew", crewPage: "escape", id: "a b" })).toBe("#/settings/crew/escapes/detail?id=a+b");
     expect(routeHref({ name: "settings", section: "crew", crewPage: "backtest" })).toBe("#/settings/crew/backtest");
-    expect(routeHref({ name: "settings", section: "crew", crewPage: "dashboard", repo: "p/app" })).toBe("#/settings/crew/dashboard?repo=p%2Fapp");
-    expect(parseRoute("#/settings/crew/dashboard/xyz")).toEqual({ name: "settings", section: "crew", crewPage: "dashboard" });
     expect(parseRoute("#/settings/crew/areas/xyz")).toEqual({ name: "settings", section: "crew", crewPage: "areas" });
     expect(parseRoute("#/settings/crew/capacity/xyz")).toEqual({ name: "settings", section: "crew", crewPage: "capacity" });
     expect(parseRoute("#/settings/crew/nope")).toEqual({ name: "settings", section: "crew" });
@@ -77,9 +93,73 @@ describe("routes", () => {
     expect(parseRoute("#/settings/crew/escapes?id=x")).toEqual({ name: "settings", section: "crew", crewPage: "escapes" });
   });
 
+  it("defaults #/crew to team, keeps #/crew/setup?project= round-tripping, and canonicalizes activity params", () => {
+    expect(CREW_HOME_TABS).toEqual(["team", "activity", "inbox"]);
+    expect(parseRoute("#/crew")).toEqual({ name: "crew", tab: "team" });
+    expect(parseRoute("#/crew/unknown")).toEqual({ name: "crew", tab: "team" });
+    expect(routeHref({ name: "crew", tab: "team" })).toBe("#/crew/team");
+    expect(routeHref({ name: "crew", tab: "inbox" })).toBe("#/crew/inbox");
+    expect(routeHref({ name: "crew", tab: "activity" })).toBe("#/crew/activity");
+    expect(routeHref({ name: "crew", tab: "activity", filter: "reviewer" })).toBe("#/crew/activity?filter=reviewer");
+    expect(routeHref({ name: "crew", tab: "activity", task: "task-1", repo: "p/app" })).toBe("#/crew/activity?task=task-1&project=p%2Fapp");
+    expect(parseRoute("#/crew/activity?filter=reviewer")).toEqual({ name: "crew", tab: "activity", filter: "reviewer" });
+    expect(parseRoute("#/crew/activity?role=reviewer&task=task-1&project=p%2Fapp")).toEqual({ name: "crew", tab: "activity", filter: "reviewer", task: "task-1", repo: "p/app" });
+    expect(parseRoute("#/crew/activity?repo=p%2Fapp&task=bad/id")).toEqual({ name: "crew", tab: "activity", repo: "p/app" });
+    expect(parseRoute("#/crew/review-gate")).toEqual({ name: "crew", tab: "activity", filter: "reviewer" });
+    expect(parseRoute("#/crew/review_gate")).toEqual({ name: "crew", tab: "activity", filter: "reviewer" });
+    expect(routeHref({ name: "crew", tab: "setup" })).toBe("#/crew/setup");
+    expect(routeHref({ name: "crew", tab: "setup", repo: "p/app" })).toBe("#/crew/setup?project=p%2Fapp");
+    expect(parseRoute("#/crew/setup?project=p%2Fapp")).toEqual({ name: "crew", tab: "setup", repo: "p/app" });
+    expect(parseRoute("#/crew/setup?project=")).toEqual({ name: "crew", tab: "setup" });
+  });
+
+  it("canonicalizes legacy 9-tab Crew routes and Settings dashboard links to the 3-tab Crew home", () => {
+    expect(canonicalCrewRoute({ name: "crew", tab: "trust" })).toEqual({ name: "crew", tab: "team" });
+    expect(canonicalCrewRoute({ name: "crew", tab: "approvals" })).toEqual({ name: "crew", tab: "inbox" });
+    expect(canonicalCrewRoute({ name: "crew", tab: "review", repo: "p/app" })).toEqual({ name: "crew", tab: "activity", filter: "reviewer", repo: "p/app" });
+    expect(canonicalCrewRoute({ name: "crew", tab: "flow", task: "task-1" })).toEqual({ name: "crew", tab: "activity", task: "task-1" });
+    expect(canonicalCrewRoute({ name: "crew", tab: "background", task: "bad/id" })).toEqual({ name: "crew", tab: "activity" });
+
+    expect(routeHref({ name: "crew", tab: "trust" })).toBe("#/crew/team");
+    expect(routeHref({ name: "crew", tab: "approvals" })).toBe("#/crew/inbox");
+    expect(routeHref({ name: "crew", tab: "approvals", task: "task-1" })).toBe("#/crew/inbox");
+    expect(routeHref({ name: "crew", tab: "review" })).toBe("#/crew/activity?filter=reviewer");
+    expect(routeHref({ name: "crew", tab: "review", view: "dashboard", repo: "p/app", days: 30 })).toBe("#/crew/activity?filter=reviewer&project=p%2Fapp");
+    expect(routeHref({ name: "crew", tab: "flow", task: "task-1" })).toBe("#/crew/activity?task=task-1");
+
+    expect(parseRoute("#/crew/trust")).toEqual({ name: "crew", tab: "team" });
+    expect(parseRoute("#/crew/approvals")).toEqual({ name: "crew", tab: "inbox" });
+    expect(parseRoute("#/crew/flow")).toEqual({ name: "crew", tab: "activity" });
+    expect(parseRoute("#/crew/flow/task/task-1")).toEqual({ name: "crew", tab: "activity", task: "task-1" });
+    expect(parseRoute("#/crew/board")).toEqual({ name: "crew", tab: "activity" });
+    expect(parseRoute("#/crew/board/dashboard")).toEqual({ name: "crew", tab: "activity" });
+    expect(parseRoute("#/crew/board/merge-queue")).toEqual({ name: "crew", tab: "activity" });
+    expect(parseRoute("#/crew/map")).toEqual({ name: "crew", tab: "activity" });
+    expect(parseRoute("#/crew/lanes")).toEqual({ name: "crew", tab: "activity" });
+    expect(parseRoute("#/crew/background")).toEqual({ name: "crew", tab: "activity" });
+    expect(parseRoute("#/crew/review")).toEqual({ name: "crew", tab: "activity", filter: "reviewer" });
+    expect(parseRoute("#/crew/review/merge-queue")).toEqual({ name: "crew", tab: "activity", filter: "reviewer" });
+    expect(parseRoute("#/crew/review/digest")).toEqual({ name: "crew", tab: "activity", filter: "reviewer" });
+    expect(parseRoute("#/crew/review/dashboard?repo=p%2Fapp&days=30")).toEqual({ name: "crew", tab: "activity", filter: "reviewer", repo: "p/app" });
+    expect(parseRoute("#/crew/review/dashboard?project=p%2Fapp")).toEqual({ name: "crew", tab: "activity", filter: "reviewer", repo: "p/app" });
+    expect(parseRoute("#/crew/review/dashboard?repo=")).toEqual({ name: "crew", tab: "activity", filter: "reviewer" });
+
+    // The old Settings Dashboard addresses redirect to Crew Activity filtered to Reviewer.
+    expect(parseRoute("#/settings/crew/dashboard?repo=p%2Fapp&days=90")).toEqual({ name: "crew", tab: "activity", filter: "reviewer", repo: "p/app" });
+    expect(parseRoute("#/settings/crew/dashboard?repo=%20%20")).toEqual({ name: "crew", tab: "activity", filter: "reviewer" });
+    expect(parseRoute("#/settings/crew/dashboard")).toEqual({ name: "crew", tab: "activity", filter: "reviewer" });
+    expect(parseRoute("#/settings/crew/dashboard/xyz")).toEqual({ name: "settings", section: "crew" });
+    expect(parseRoute("#/settings/crew/dashboard/?repo=p%2Fapp")).toEqual({ name: "crew", tab: "activity", filter: "reviewer", repo: "p/app" });
+    expect(parseRoute("#/settings//crew/dashboard/")).toEqual({ name: "crew", tab: "activity", filter: "reviewer" });
+    expect(parseRoute("#/settings/crew/%64ashboard?repo=p%2Fapp")).toEqual({ name: "crew", tab: "activity", filter: "reviewer", repo: "p/app" });
+  });
+
   it("names the new escape pages and where the coverage map was opened from, and nothing else", () => {
     expect(routeHref({ name: "settings", section: "crew", crewPage: "possible" })).toBe("#/settings/crew/escapes/possible");
     expect(routeHref({ name: "settings", section: "crew", crewPage: "escape-settings" })).toBe("#/settings/crew/escapes/settings");
+    expect(routeHref({ name: "settings", section: "crew", crewPage: "escape-dashboard", repo: "p-app" })).toBe("#/settings/crew/escapes/dashboard?repo=p-app");
+    // The escape Dashboard is its own page: the Review tab's dashboard keeps its own address.
+    expect(parseRoute("#/settings/crew/escapes/dashboard")).toEqual({ name: "settings", section: "crew", crewPage: "escape-dashboard" });
     expect(routeHref({ name: "settings", section: "crew", crewPage: "coverage", repo: "p-app", from: "escapes" })).toBe("#/settings/crew/capacity/coverage?repo=p-app&from=escapes");
     // The origin belongs to the coverage page only, and only the two known origins are read: anything else is no origin.
     expect(routeHref({ name: "settings", section: "crew", crewPage: "escapes", from: "capacity" })).toBe("#/settings/crew/escapes");
@@ -87,6 +167,11 @@ describe("routes", () => {
     expect(parseRoute("#/settings/crew/capacity/coverage?from=elsewhere")).toEqual({ name: "settings", section: "crew", crewPage: "coverage" });
     expect(parseRoute("#/settings/crew/capacity/coverage?from=")).toEqual({ name: "settings", section: "crew", crewPage: "coverage" });
     expect(parseRoute("#/settings/crew/escapes?from=capacity")).toEqual({ name: "settings", section: "crew", crewPage: "escapes" });
+    // Area drill-down query param belongs to coverage only and ignores empty values.
+    expect(routeHref({ name: "settings", section: "crew", crewPage: "coverage", repo: "p-app", area: "web/auth" })).toBe("#/settings/crew/capacity/coverage?repo=p-app&area=web%2Fauth");
+    expect(parseRoute("#/settings/crew/capacity/coverage?repo=p-app&area=web%2Fauth")).toEqual({ name: "settings", section: "crew", crewPage: "coverage", repo: "p-app", area: "web/auth" });
+    expect(parseRoute("#/settings/crew/capacity/coverage?area=")).toEqual({ name: "settings", section: "crew", crewPage: "coverage" });
+    expect(parseRoute("#/settings/crew/escapes?area=web%2Fauth")).toEqual({ name: "settings", section: "crew", crewPage: "escapes" });
   });
 
   it("reads a row key from a Settings address, only a plain one, and never on Crew or over a sub-page", () => {
@@ -102,6 +187,28 @@ describe("routes", () => {
   it("falls back to the list for a pull request link without a number", () => {
     expect(parseRoute("#/pulls/p1")).toEqual({ name: "pulls" });
     expect(parseRoute("#/pulls/p1/abc")).toEqual({ name: "pulls" });
+  });
+
+  it("names the Run tab the list's marker asked for, and only that word", () => {
+    expect(routeHref({ name: "pulls", project: "p1", number: 42, run: true })).toBe("#/pulls/p1/42?run=1");
+    expect(routeHref({ name: "pulls", project: "p1", number: 42 })).toBe("#/pulls/p1/42");
+    // Any other search names no tab: the detail page opens on its first one.
+    expect(parseRoute("#/pulls/p1/42?run=0")).toEqual({ name: "pulls", project: "p1", number: 42 });
+  });
+
+  it("names the repository of a project's other repository in the address, and the project's own in none", () => {
+    expect(routeHref({ name: "pulls", project: "p1", number: 7, repo: "r2" })).toBe("#/pulls/p1/7?repo=r2");
+    expect(routeHref({ name: "pulls", project: "p1", number: 7, run: true, repo: "r2" })).toBe("#/pulls/p1/7?run=1&repo=r2");
+    // An older link names no repository, so it opens the project's own.
+    expect(parseRoute("#/pulls/p1/7")).toEqual({ name: "pulls", project: "p1", number: 7 });
+    expect(parseRoute("#/pulls/p1/7?repo=r2")).toEqual({ name: "pulls", project: "p1", number: 7, repo: "r2" });
+    expect(parseRoute("#/pulls/p1/7?repo=")).toEqual({ name: "pulls", project: "p1", number: 7 });
+  });
+
+  it("reads a branch that has no pull request yet", () => {
+    expect(parseRoute("#/pulls/p1/branch/feat%2Flogin")).toEqual({ name: "pulls", project: "p1", branch: "feat/login" });
+    // `branch` with no name is not a branch route; it falls back to the list.
+    expect(parseRoute("#/pulls/p1/branch")).toEqual({ name: "pulls" });
   });
 
   it("falls back to the issue list for an issue link without a key", () => {
@@ -120,7 +227,8 @@ describe("routes", () => {
     }
     expect(parseRoute("#/crew/flow/task/")).toEqual({ name: "not-found", path: "crew/flow/task/" });
     expect(routeHref({name:"crew",tab:"flow",task:"a/b"})).toBe("#/");
-    expect(routeHref({name:"crew",tab:"approvals",task:"task-1"})).toBe("#/");
+    expect(routeHref({name:"crew",tab:"activity",task:"a/b"})).toBe("#/");
+    expect(routeHref({name:"crew",tab:"approvals",task:"task-1"})).toBe("#/crew/inbox");
   });
 
   it("preserves explicit malformed IDs and selection across settings navigation", () => {
@@ -164,6 +272,11 @@ describe("routes", () => {
   it("reads an address that names no screen as not found, and unknown sections as none", () => {
     expect(parseRoute("#/nowhere")).toEqual({ name: "not-found", path: "nowhere" });
     expect(parseRoute("#/settings/nope")).toEqual({ name: "settings", section: null, unknown: "nope" });
+    expect(routeHref({ name: "gate" })).toBe("#/gate");
+    expect(parseRoute("#/gate")).toEqual({ name: "gate" });
+    expect(parseRoute("#/gate/")).toEqual({ name: "gate" });
+    expect(parseRoute("#/review-gate")).toEqual({ name: "gate" });
+    expect(parseRoute("#/review-gate/")).toEqual({ name: "gate" });
   });
 });
 

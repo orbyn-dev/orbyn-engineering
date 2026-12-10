@@ -1,3 +1,4 @@
+import type { HunkStaging } from "../../../generated/HunkStaging";
 import type { Row } from "./diffModel";
 
 /** One hunk of a patch as drawn: its header row and the rows under it, up to the next header. */
@@ -56,6 +57,20 @@ export function changedLines(hunk: Hunk): string {
 /** The hunk as git writes it, for Copy hunk. */
 export const hunkPatch = (hunk: Hunk) => [hunk.header, ...hunk.rows.map((row) => row.line.text)].join("\n");
 
+/** The diff header lines before the first hunk (`diff --git`, `---`, `+++`). */
+export function patchHeader(patch: string): string {
+  const lines = patch.split("\n");
+  const first = lines.findIndex((text) => text.startsWith("@@"));
+  return (first >= 0 ? lines.slice(0, first) : lines).join("\n");
+}
+
+/** One hunk combined with its file header, suitable for `git apply --cached --reverse`. */
+export function singleHunkPatch(filePatch: string, hunk: Hunk): string {
+  const header = patchHeader(filePatch);
+  const body = hunkPatch(hunk);
+  return header ? `${header}\n${body}\n` : `${body}\n`;
+}
+
 /** The file's lines, each with the line ending it has. */
 const linesOfText = (content: string) => content.match(/[^\n]*\n|[^\n]+$/g) ?? [];
 const endingOf = (line: string) => /\r?\n$/.exec(line)?.[0] ?? "";
@@ -89,3 +104,15 @@ export function editedContent(content: string, number: number, was: string, next
   lines[number - 1] = `${next}${endingOf(line)}`;
   return lines.join("");
 }
+
+/** Why Revert hunk and Edit a line are off for a hunk that is in the index. Orbyn's Changes tab cannot unstage, so the reason points to the Git tool. */
+export const HUNK_HELD = {
+  staged: { tip: "Staged: unstage it in your Git tool first", suffix: "(staged: unstage it first)" },
+  partial: { tip: "Partly staged: unstage it in your Git tool first", suffix: "(partly staged: unstage it first)" },
+} as const;
+
+/** The reason for hunk `index` of a file, or null when it is not staged or its state is not known (absent, empty or short of that index). */
+export const heldReason = (staging: readonly HunkStaging[] | undefined, index: number) => {
+  const state = staging?.[index];
+  return state === "staged" || state === "partial" ? HUNK_HELD[state] : null;
+};

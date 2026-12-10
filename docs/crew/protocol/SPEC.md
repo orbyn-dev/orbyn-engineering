@@ -81,7 +81,9 @@ object, which names the old one in `refs`.
 
 - Text fields are Unicode strings with the length limits their schema gives.
 - A path is repository-relative, uses `/`, has no leading `/`, no drive and no `..`
-  segment. A *path pattern* is a path, optionally ending in `/**` to cover a directory
+  segment. A name segment is letters, digits and `. _ @ + - [ ]` and the space; square
+  brackets are plain text (`[id].tsx`, `[...slug].ts`) and `:` is not allowed, so a name
+  never spells a directive. A *path pattern* is a path, optionally ending in `/**` to cover a directory
   tree. v0 has no other glob syntax. Two patterns *overlap* when they can name the same
   file: equal files, or a tree and anything inside it. `crates/crew` and
   `crates/crew-demo` do not overlap.
@@ -434,10 +436,61 @@ These are named so nobody assumes them. They arrive in later versions of this pr
   operating-system user as the core can read the core's own store or call its CLI. An implementation
   that needs H1 to hold against such a member runs it in a sandbox that blocks those reads, and a
   process a member leaves running can outlive its turn.
-  - On macOS the reference core starts each worker under a profile that denies reading or writing the
+  - On macOS the reference core starts each worker under a `sandbox-exec` profile that denies reading or writing the
     core's data folder (the store, the service handle and other runs' files), except the worker's own
     run folder and the checkout and library it works in. It also stops a worker starting a program
-    through LaunchServices and signalling other processes.
+    through LaunchServices and signalling other processes. On Linux the reference core uses Landlock
+    (allowlist-only ruleset via the `orbynd` / `orbyn-confine` exec helper) or `bubblewrap` (`bwrap`)
+    when a rule requires mount-level isolation (such as read-only tracked files inside a writable
+    checkout or a fresh session before its transcript files exist), and fails closed if neither can
+    enforce every rule (including Landlock ABI v4+ or `bwrap --unshare-net --unshare-pid` for
+    escape-check proofs). Under `bwrap`, `read_only`, `closed`, and `transcripts.history` bind-mount
+    or mask existing files and directories (nonexistent paths such as absent `.git/config.worktree` or
+    `~/.gitconfig` and symlink swaps inside writable directories cannot be phantom-denied via mount
+    binds, and `fresh: true` Claude sessions run against an ephemeral `tmpfs` project folder so new
+    session writes stay off the host `~/.claude/projects`).
+  - The same profile makes every tracked file of the checkout outside the brief's write files read-only to
+    the worker's whole process, so a shell command (`sed -i`, a formatter, `git checkout`) cannot change,
+    rename over, remove or link one, which the gate's lease check cannot see (H10). The brief's write
+    files are the most a lease can hold, so they are read when the worker starts and a lease asked for
+    later needs nothing new. A directory with no writable file in it is closed whole, so a new file there
+    is refused too, and so is an untracked or ignored file inside it (`web/node_modules` under a folder the
+    brief does not name), the safer side; untracked and ignored paths at the top or in a covered folder
+    (`target/`, `notes.txt`) stay writable, and a new file outside the lease in a partly covered folder is
+    left to the verifier's `file_scope`. A reviewer's brief has no write file, so its
+    shell cannot change a tracked file. A worker is refused, with a plain line, when its brief is not
+    there, Git cannot tell whether the checkout is a work tree or cannot list it, or more than 1,000 paths would need a rule; a checkout that is not
+    a Git work tree has nothing tracked to close. The protected list is the files in the index and in the last
+    commit, so a file the worker drops from the index (`git rm --cached`) stays protected at the next start; one
+    it removes in a commit of its own is left to the verifier's `file_scope`.
+  - The same profile closes the places that make Git run a program, in the checkout's real Git folders (for a linked
+    worktree, the main checkout's `.git` and `.git/worktrees/<name>`), so a hook or config key planted by the worker cannot
+    run as the person when the core later runs `git commit`, a check or a merge there unconfined: `hooks/` (whole, so a new
+    hook, a link or a replaced folder is refused, and the folder `core.hooksPath` names when it is outside the checkout),
+    `config`, `config.worktree` (both folders), and, for a linked worktree, `commondir` and the checkout's `.git` file, which
+    redirect Git to another folder's hooks and config. Writing, renaming over, linking or removing any of them is refused, and
+    so is renaming `.git`. A worker still runs `git add`, `commit`, `checkout -b`, `status`, `diff`, `stash`, `tag`, `reset`
+    and edits `info/exclude`; `git config`, `git remote` and `git push -u` fail with Git's "could not write config file", and
+    a branch started at a remote branch is made without its upstream. Not closed: `info/attributes` (a `filter` or `diff`
+    driver must be defined in the config, which is closed), refs and objects, a `core.hooksPath` inside the checkout (a
+    tracked or leased path), and the rest of the home folder and other files outside the data folder, which this profile never
+    closed.
+  - Git also applies the person's own settings to every repository, so the same profile makes these read-only (still readable, since
+    Git needs them), found from the core's environment and home and not the worker's: `~/.gitconfig`, `~/.config/git/**`,
+    `$XDG_CONFIG_HOME/git/**` when set, `~/.git-credentials`, and the files `GIT_CONFIG_GLOBAL` and `GIT_CONFIG_SYSTEM` name when
+    the core has them set. A link at any of them is closed at its target, even a target that does not exist yet, and a name that
+    does not exist is closed at its highest missing folder, so the worker can neither create it nor link `~/.config` elsewhere.
+    A worker's environment sets `GIT_CONFIG_NOSYSTEM=1` on every platform, so the worker's Git does not read the system config; it does not set `GIT_CONFIG_GLOBAL` or `GIT_CONFIG_SYSTEM`; a worker can set them
+    for a Git process it starts itself, which reaches only its own processes and not the core's later unconfined Git, whose
+    environment is the core's own. Files a config pulls in with `include.path` or `includeIf.*.path` (the global ones and the checkout's own, followed to
+    10 levels, `~/` and relative names resolved as Git does) are closed with it. The system config is closed too: the file the core's `GIT_CONFIG_SYSTEM` names, else the path the core's Git was built with (`git var GIT_CONFIG_SYSTEM`, `/etc/gitconfig` when Git cannot say; on macOS with Homebrew its prefix's `etc/gitconfig`). It stays readable. Git itself still writes it for an explicit `git config --system` since `GIT_CONFIG_NOSYSTEM` only stops reads, so the profile is what refuses that write.
+  - Submodules: each Git folder under `modules/` of the common Git folder (and of a linked worktree's own folder), however
+    nested or named, has `hooks`, `config` and `config.worktree` closed, and so has the `.git` file of every submodule checkout
+    the index lists (or its `hooks` and `config` when the checkout holds its own `.git` folder). The folders are listed when the
+    worker starts, up to the profile's path limit (a checkout with more is refused). When no `modules` folder exists, it is
+    closed whole, so a module cannot be made for a submodule added later. When one already exists, a submodule added during the
+    worker's turn is not covered; adding one needs writing `.gitmodules` (a tracked file, closed unless leased) and the config,
+    which is closed.
   - Whatever the platform, a worker's environment carries no name whose value is that folder, and the
     search path it is given keeps only absolute folders outside the folder that offer no `orbyn`
     program, so a worker's shell finds neither the folder nor the command line by name. This is the

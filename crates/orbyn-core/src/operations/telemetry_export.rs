@@ -49,6 +49,17 @@ pub fn export_history() -> ResourceTelemetryHistory {
     }
 }
 
+/// Sends what is waiting to the person's own collector now, instead of at the next pass, and answers what this service has
+/// tried since it started. With no exporter running (no endpoint was saved when the service started) nothing is sent and the
+/// answer says so; the attempts of an earlier exporter stay as they were. Bounded by the send timeout of each signal.
+pub async fn retry_now() -> ResourceTelemetryHistory {
+    let active = lock(&ACTIVE).clone();
+    if let Some(exporter) = active {
+        exporter.flush().await;
+    }
+    export_history()
+}
+
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex
         .lock()

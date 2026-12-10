@@ -71,8 +71,6 @@ function StateChip({ chip }: { chip: Chip }) {
   );
 }
 
-const SetupPill = () => <span className="set-pill">Behind a setting</span>;
-
 /** The one hidden field and its two buttons. The value is read once, on Save key, and the field is emptied at that moment. */
 function KeyDialog({ title, lead, label, busy, error, onCancel, onSave }: {
   title: string; lead: string; label: string; busy: boolean; error: string | null; onCancel(): void; onSave(key: string): void;
@@ -194,15 +192,15 @@ function useEntry(row: KeyStorage, replace: (next: KeyStorage) => void) {
             <Button busy={busy === "declining"} disabled={busy !== null} onClick={() => void decline()}>Don’t store</Button>
             <Button tone="primary" disabled={busy !== null} onClick={() => setStep("enter")}>Continue</Button>
           </>}>
-          <p>Orbyn would keep the key in the system keychain and would not show it again. It goes to {name}. If you don’t, Orbyn stores nothing and {name} uses its own sign-in. You can remove the key at any time.</p>
+          <p>Saved in your system keychain for {name} and never shown again. If declined, {name} uses its own sign-in. Removable anytime.</p>
           {error ? <p className="field-error" role="alert">{error}</p> : null}
         </Dialog>
       ) : null}
-      {step === "enter" ? <KeyDialog title={`${name} API key`} lead="Paste the key. Orbyn saves it in your keychain and does not show it again." label="API key" busy={busy === "saving"} error={error} onCancel={close} onSave={save} /> : null}
-      {step === "replace" ? <KeyDialog title={`Replace ${name}’s API key`} lead="Paste the new key. The saved key stays until the new one is saved; then Orbyn keeps only the new one." label="New API key" busy={busy === "saving"} error={error} onCancel={close} onSave={save} /> : null}
+      {step === "enter" ? <KeyDialog title={`${name} API key`} lead="Paste the key. Saved in your keychain and never shown again." label="API key" busy={busy === "saving"} error={error} onCancel={close} onSave={save} /> : null}
+      {step === "replace" ? <KeyDialog title={`Replace ${name}’s API key`} lead="Paste the new key. Replaces the saved key once stored." label="New API key" busy={busy === "saving"} error={error} onCancel={close} onSave={save} /> : null}
       {step === "remove" ? (
         <ConfirmDialog title={`Remove ${name}’s API key from the keychain?`} tone="danger" cancelFocus onClose={close} confirmLabel="Remove key" onConfirm={remove}>
-          <p>Orbyn deletes the key it saved. {name} uses its own sign-in again, or asks you to sign in. Threads already running keep going.</p>
+          <p>Deletes the saved key. {name} falls back to its own sign-in; running threads keep going.</p>
         </ConfirmDialog>
       ) : null}
     </>
@@ -242,7 +240,7 @@ function GroupRow({ row, replace }: { row: KeyStorage; replace(next: KeyStorage)
         <span role="cell"><span className="set-mark">{entry.name.charAt(0).toUpperCase()}</span></span>
         <span role="cell"><span className="name">{entry.name}</span><br /><span className="sub eh-sub">{line(entry.name, entry.choice, "list")}</span></span>
         <span role="cell" className="eh-chips"><StateChip chip={chipOf(entry.choice)} /></span>
-        <span role="cell">{entry.actions("list")}</span>
+        <span role="cell" className="row-actions">{entry.actions("list")}</span>
       </div>
       {entry.banner ? <div role="row" className="eh-row-error"><span role="cell"><Banner text={entry.banner.text} onRetry={entry.banner.retry ? entry.retry : null} busy={entry.busy} label={entry.banner.label} /></span></div> : null}
       {entry.notice ? <div role="row" className="eh-row-error"><span role="cell"><p className="setting-line-desc" role="status">{entry.notice}</p></span></div> : null}
@@ -257,8 +255,8 @@ export function KeyStorageGroup() {
   if (!rows || rows.length === 0) return null;
   return (
     <>
-      <div className="set-grp">API key storage <SetupPill /></div>
-      <p className="setting-line-desc eh-caption">Your choice, one engine at a time, Cursor first. Orbyn keeps an API key in the system keychain and does not show it again. It goes to the engine’s own service.</p>
+      <div className="set-grp">API key storage</div>
+      <p className="setting-line-desc eh-caption">Saved per engine in your system keychain and never shown again.</p>
       <div className="set-tbl eh-table" role="table" aria-label="API key storage">
         {rows.map((row) => <GroupRow key={row.engine_id} row={row} replace={replace} />)}
       </div>
@@ -271,11 +269,11 @@ function DetailRow({ row, replace }: { row: KeyStorage; replace(next: KeyStorage
   return (
     <>
       {entry.banner ? <Banner text={entry.banner.text} onRetry={entry.banner.retry ? entry.retry : null} busy={entry.busy} label={entry.banner.label} /> : null}
-      <SettingRow title="API key" tag={<SetupPill />} description={line(entry.name, entry.choice, "detail")}>
+      <SettingRow title="API key" description={line(entry.name, entry.choice, "detail")}>
         <StateChip chip={chipOf(entry.choice)} />{entry.actions("detail")}
       </SettingRow>
       {entry.notice ? <p className="setting-line-desc" role="status">{entry.notice}</p> : null}
-      <p className="setting-line-desc eh-caption">Built behind a setting, off until you turn it on.</p>
+      <p className="setting-line-desc eh-caption">Saved per engine in your system keychain when enabled.</p>
       {entry.dialogs}
     </>
   );

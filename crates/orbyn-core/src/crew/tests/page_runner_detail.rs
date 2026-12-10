@@ -482,3 +482,40 @@ async fn a_failed_page_check_is_stored_with_its_detail_and_an_unobserved_one_wit
         assert_eq!(evidence_for(&w, &id, "chk-a11y").page, want);
     }
 }
+
+#[tokio::test]
+async fn a_failing_preview_retains_the_capture_it_successfully_saved() {
+    for (status, errors) in [(200, vec!["console failure".to_owned()]), (503, Vec::new())] {
+        let tree = TempDir::new();
+        let bytes = png(0);
+        let url = serve_once().await;
+        let ran = run_in(
+            &tree,
+            json!({ "id": "chk-preview-shot", "kind": "preview", "proves": "private",
+                "params": { "serve": "sleep 30", "url": url, "screenshot": true } }),
+            host(vec![Ok(PageReport {
+                status,
+                png: Some(bytes.clone()),
+                console_errors: errors,
+                ..PageReport::default()
+            })]),
+        )
+        .await;
+        assert_eq!(ran.outcome, CheckOutcome::Fail, "{ran:?}");
+        assert_eq!(ran.artifacts.len(), 1);
+        let artifact = &ran.artifacts[0];
+        let expected = crate::util::sha256_hex(&bytes);
+        assert_eq!(artifact.kind, orbyn_contracts::ArtifactKind::Screenshot);
+        assert_eq!(artifact.name.as_ref().unwrap().as_str(), "Page capture");
+        assert_eq!(artifact.hash.as_str(), format!("sha256:{expected}"));
+        assert_eq!(
+            std::fs::read(
+                tree.path()
+                    .join("evidence/objects")
+                    .join(format!("{expected}.png"))
+            )
+            .unwrap(),
+            bytes
+        );
+    }
+}

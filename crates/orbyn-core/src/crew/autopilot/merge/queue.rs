@@ -307,7 +307,7 @@ impl Core {
             if self.store.crew_forge_merge(&entry.task_id)?.is_some() {
                 continue;
             }
-            if let Some(why) = self.merge_blocker(&entry, target)? {
+            if let Some(why) = self.merge_blocker(&entry, target, now)? {
                 if !self.merge_state(
                     &entry.task_id,
                     &["queued", "blocked"],
@@ -629,6 +629,7 @@ impl Core {
             comment: None,
             watch: "unknown".to_owned(),
             reverted_commit: None,
+            reverted_reason: None,
             needs_person: needs_person.map(str::to_owned),
         };
         let id = self.store.add_crew_merge(&record)?;

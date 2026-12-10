@@ -231,7 +231,7 @@ it("with no tracker connected the one action is Open Settings, at Source control
   render(<IssuesRow thread={thread} />);
   const dialog = await openPicker(user);
   expect(within(dialog).getByText("Connect a tracker")).toBeVisible();
-  expect(within(dialog).getByText(/Orbyn needs one tracker to find issues/)).toBeVisible();
+  expect(within(dialog).getByText(/Connect a tracker to search issues/)).toBeVisible();
   expect(within(dialog).queryByRole("button", { name: "Link" })).toBeNull();
   await user.click(within(dialog).getByRole("button", { name: "Open Settings" }));
   expect(window.location.hash).toBe("#/settings/source-control");

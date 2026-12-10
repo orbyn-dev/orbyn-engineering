@@ -2,6 +2,7 @@ import { serviceUrl } from "./origin";
 import { bridge } from "./bridge";
 import { api, authHeaders } from "./client";
 import { SseParser } from "./sse";
+import { followTopic } from "./streamHub";
 import type { ShellAction, ShellEvent } from "./types";
 
 const RETRY_MS = 3000;
@@ -120,6 +121,28 @@ export function zoomKeyAction(event: KeyboardEvent): ShellAction | null {
  * arrives, and the open stream costs one idle connection. Returns a stop function.
  */
 export function followShell(onEvent: (event: ShellEvent) => void): () => void {
+  let downSince: number | null = null;
+  return followTopic(
+    "shell",
+    {
+      frames: (events) => events.forEach((event) => onEvent(event as ShellEvent)),
+      status: (status) => {
+        if (status === "down") {
+          downSince ??= Date.now();
+        } else if (status === "live") {
+          // Same rule as the old stream: a stream back after a real gap says anything may have changed unheard.
+          if (downSince !== null && Date.now() - downSince >= REAL_GAP_MS) dataChanged(ALL_DATA);
+          downSince = null;
+        }
+      },
+      closed: () => undefined,
+    },
+    () => followShellOnItsOwn(onEvent),
+  );
+}
+
+/** The shell stream of a service that has no shared stream: one connection of its own. */
+function followShellOnItsOwn(onEvent: (event: ShellEvent) => void): () => void {
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   // A menu command sent while the stream is down is lost, and Settings (Cmd+, ) is such a command, so a stream that

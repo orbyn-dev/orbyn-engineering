@@ -38,7 +38,7 @@ function setValue(input: HTMLElement, value: string) {
 }
 
 describe("Background crews on the Crew routes", () => {
-  it("lists the repo's crews by name with trigger, state and newest run, and says per-crew Autopilot is Planned", async () => {
+  it("lists the repo's crews by name with trigger, state and newest run", async () => {
     mock.reset("crew-background");
     render(<BackgroundTab />);
     await screen.findByRole("table", { name: "Background crews" });
@@ -56,7 +56,8 @@ describe("Background crews on the Crew routes", () => {
     expect(stateChip("Flaky test finder", "Idle")).toHaveClass("ap-chip-dim");
     expect(statusTone("Stopped · Budget")).toBe("am");
     expect(within(rowOf("Fix failing CI")).getByRole("switch", { name: "Fix failing CI on" })).toHaveTextContent("On");
-    expect(screen.getByText("Per-crew Autopilot is Planned.")).toBeVisible();
+    expect(screen.queryByText(/Per-crew Autopilot/)).toBeNull();
+    expect(screen.queryByText("Planned")).toBeNull();
     expect(screen.getByRole("heading", { name: "Each run has a budget" })).toBeVisible();
     expect(screen.getByText("A background crew’s budget is set when it is created: a number of turns and a number of minutes for each run. A run that reaches either one is Stopped with the reason Budget.")).toBeVisible();
     expect(screen.queryByText("Every run lands in the Review queue")).toBeNull();
@@ -685,9 +686,34 @@ describe("Background crew words", () => {
   });
 
   it("lists what each trigger is set to across the crews", () => {
-    const crew = (id: string, branch: string) => ({ id, project_id: "p", name: id, template: "fix_failing_ci" as const, trigger: { kind: "ci_failure" as const, workflow: "ci.yml", branch }, budget: { turns: 1, minutes: 1 }, daily: { runs: 2, turns: 80 }, enabled: true, state: "idle" as const, reviews_waiting: 0, created_at: "", updated_at: "" });
+    const crew = (id: string, branch: string) => ({ id, project_id: "p", name: id, template: "fix_failing_ci" as const, trigger: { kind: "ci_failure" as const, workflow: "ci.yml", branch }, budget: { turns: 1, minutes: 1 }, daily: { runs: 2, turns: 80 }, enabled: true, state: "idle" as const, reviews_waiting: 0, daily_budget_reached: false, created_at: "", updated_at: "" });
     const view = backgroundView({ crews: [crew("a", "main"), crew("b", "main"), crew("c", "dev")], total: 3, runs: {} }, new Date());
     expect(view.configured).toEqual({ ci_fails: "ci.yml on main, ci.yml on dev" });
+  });
+
+  it("shows Daily budget reached with a muted chip and next window timestamp while keeping Stopped · Budget for per-run caps", async () => {
+    mock.reset("crew-background-daily-budget");
+    render(<BackgroundTab />);
+    const crews = await screen.findByRole("table", { name: "Background crews" });
+    const schedRow = rowOf("Nightly flaky scan");
+    const schedChip = within(schedRow).getByText("Daily budget reached", { selector: ".ap-chip" });
+    expect(schedChip).toHaveClass("ap-chip-dim");
+    expect(schedChip).not.toHaveClass("ap-chip-am");
+    expect(schedRow).toHaveTextContent(/Daily budget reached · next window \w{3} \d{1,2} \w{3}, \d\d:\d\d/);
+    expect(within(crews).queryByRole("alert")).toBeNull();
+    expect(document.querySelector(".ap-error")).toBeNull();
+
+    const runs = screen.getByRole("table", { name: "Recent runs" });
+    const runRows = within(runs).getAllByRole("row").slice(1);
+    const dailyRun = runRows.find((one) => one.textContent?.includes("Nightly flaky scan"))!;
+    const dailyRunChip = within(dailyRun).getByText("Daily budget reached", { selector: ".ap-chip" });
+    expect(dailyRunChip).toHaveClass("ap-chip-dim");
+    expect(dailyRunChip).not.toHaveClass("ap-chip-am");
+    expect(dailyRun).toHaveTextContent(/Next window \w{3} \d{1,2} \w{3}, \d\d:\d\d/);
+
+    const perRun = runRows.find((one) => one.textContent?.includes("Fix failing CI"))!;
+    const perRunChip = within(perRun).getByText("Stopped · Budget", { selector: ".ap-chip" });
+    expect(perRunChip).toHaveClass("ap-chip-am");
   });
 
   it("says a dependency update trigger is configured as the bots' PRs, with the ecosystem when it has one", () => {

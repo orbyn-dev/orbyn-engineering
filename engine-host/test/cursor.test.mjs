@@ -5,7 +5,7 @@ import { createInterface } from "node:readline";
 import { PassThrough } from "node:stream";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { cursorFamily, errorKind, isBenignSdkRejection } from "../src/families/cursor.mjs";
+import { cursorFamily, errorKind, isBenignSdkRejection, parseCompactCommand } from "../src/families/cursor.mjs";
 import { runHost } from "../src/host.mjs";
 import { replayCursorSdk } from "./replayCursor.mjs";
 
@@ -468,7 +468,7 @@ test("error kinds and benign SDK rejections", () => {
   assert.equal(isBenignSdkRejection("not an error"), false);
 });
 
-// --- main.mjs: the family exists only behind the env flag, and the SDK is never a dependency ---
+// --- main.mjs: the family is enabled by default unless opted out, and the SDK is never a dependency ---
 
 const main = fileURLToPath(new URL("../src/main.mjs", import.meta.url));
 function startMain(env) {
@@ -479,28 +479,35 @@ function startMain(env) {
 const lineOf = (child) => new Promise((resolve) => createInterface({ input: child.stdout }).once("line", resolve));
 const exited = (child) => new Promise((resolve) => child.once("exit", (code) => resolve(code)));
 
-test("without ORBYN_ENGINE_HOST_CURSOR=1 the family is unknown and the host exits 2", async () => {
-  const child = startMain({});
-  let err = "";
-  child.stderr.on("data", (d) => (err += d));
-  assert.equal(await exited(child), 2);
-  assert.match(err, /unknown family: cursor/);
+test("when ORBYN_ENGINE_HOST_CURSOR is 0 or false the family is unknown and the host exits 2", async () => {
+  for (const flag of ["0", "false"]) {
+    const child = startMain({ ORBYN_ENGINE_HOST_CURSOR: flag });
+    let err = "";
+    child.stderr.on("data", (d) => (err += d));
+    assert.equal(await exited(child), 2, flag);
+    assert.match(err, /unknown family: cursor/, flag);
+  }
 });
 
-test("with the flag the host says hello, and a missing SDK fails open with a plain message", async () => {
-  const child = startMain({ ORBYN_ENGINE_HOST_CURSOR: "1", ORBYN_CURSOR_SDK_MODULE: "/nonexistent/cursor-sdk.mjs" });
-  const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
-  const hello = JSON.parse((await lines.next()).value);
-  assert.equal(hello.family, "cursor");
-  child.stdin.write(`${JSON.stringify({ id: 1, type: "init", protocol: 1 })}\n`);
-  assert.equal(JSON.parse((await lines.next()).value).ok, true);
-  child.stdin.write(`${JSON.stringify({ id: 2, type: "open", operation: "create", sessionId: "s", cwd: process.cwd(), options: {} })}\n`);
-  const res = JSON.parse((await lines.next()).value);
-  assert.equal(res.ok, false);
-  assert.equal(res.error.cause.message, "The Cursor SDK is not available in this build.");
-  assert.equal(res.error.cause.kind, "unsupported");
-  child.stdin.end();
-  assert.equal(await exited(child), 0);
+test("by default (unset, empty, or 1) the host says hello, and a missing SDK fails open with a plain message", async () => {
+  for (const flag of [undefined, "", "1"]) {
+    const child = startMain({
+      ...(flag === undefined ? {} : { ORBYN_ENGINE_HOST_CURSOR: flag }),
+      ORBYN_CURSOR_SDK_MODULE: "/nonexistent/cursor-sdk.mjs",
+    });
+    const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+    const hello = JSON.parse((await lines.next()).value);
+    assert.equal(hello.family, "cursor");
+    child.stdin.write(`${JSON.stringify({ id: 1, type: "init", protocol: 1 })}\n`);
+    assert.equal(JSON.parse((await lines.next()).value).ok, true);
+    child.stdin.write(`${JSON.stringify({ id: 2, type: "open", operation: "create", sessionId: "s", cwd: process.cwd(), options: {} })}\n`);
+    const res = JSON.parse((await lines.next()).value);
+    assert.equal(res.ok, false);
+    assert.equal(res.error.cause.message, "The Cursor SDK is not available in this build.");
+    assert.equal(res.error.cause.kind, "unsupported");
+    child.stdin.end();
+    assert.equal(await exited(child), 0);
+  }
 });
 
 test("@cursor/sdk is an exact-pinned dependency and stays out of the single-file bundle", () => {
@@ -713,4 +720,79 @@ test("attachments are unsupported, an empty message and a duplicate session are 
   assert.equal(duplicate.response.error.cause.kind, "invalid_request");
   const noThread = await h.call("open", { operation: "resume", sessionId: "b", cwd: "/w", options: basicOptions });
   assert.equal(noThread.response.error.cause.kind, "invalid_request");
+});
+
+test("cursor: /compact calls summarize(), emits summary-started/summary-completed, rejects attachments/steer/missing summarize", async () => {
+  assert.deepEqual(parseCompactCommand("/compact"), {});
+  assert.deepEqual(parseCompactCommand("  /COMPACT focus "), { customInstructions: "focus" });
+  assert.equal(parseCompactCommand("/compacting"), null);
+
+  // Missing summarize() -> UnsupportedRequest
+  const noSummarize = fakeSdk();
+  const hUnsupported = boot(noSummarize.sdk);
+  await hUnsupported.ready;
+  await hUnsupported.call("open", { operation: "create", sessionId: "a", cwd: "/w", options: basicOptions });
+  const badAttach = await hUnsupported.call("send", { sessionId: "a", message: { text: "/compact", attachments: [{ path: "/tmp/a.txt" }] } });
+  assert.equal(badAttach.response.ok, false);
+  assert.equal(badAttach.response.error.cause.name, "InvalidAttachment");
+  const unsupported = await hUnsupported.call("send", { sessionId: "a", message: "/compact" });
+  assert.equal(unsupported.response.ok, false);
+  assert.equal(unsupported.response.error.cause.kind, "unsupported");
+
+  // Handle-returning summarize() + steer rejection during compact.
+  let resolveWait;
+  const withHandle = {
+    Agent: class {
+      constructor() { this.agentId = "cur-1"; }
+      static async create() { return new this(); }
+      async summarize() {
+        return {
+          id: "run-compact-1",
+          steer: async () => "complete_delivered",
+          wait: () => new Promise((r) => { resolveWait = r; }),
+          cancel: async () => {},
+        };
+      }
+      async close() {}
+    },
+  };
+  const h1 = boot(withHandle);
+  await h1.ready;
+  await h1.call("open", { operation: "create", sessionId: "a", cwd: "/w", options: basicOptions });
+  const s1 = await h1.call("send", { sessionId: "a", message: "/compact" });
+  assert.equal(s1.response.ok, true);
+  const steerRes = await h1.call("steer", { sendId: s1.id, messageId: "m-1", text: "hi" });
+  assert.deepEqual(steerRes.response.result, { outcome: "rejected", messageId: "m-1" });
+  resolveWait({ status: "finished" });
+  const done1 = await h1.next((f) => f.type === "runDone" && f.sendId === s1.id);
+  assert.equal(done1.ok, true);
+  assert.equal(done1.result.reason, "completed");
+  const updates1 = h1.all.filter((f) => f.type === "delta" && f.sendId === s1.id).map((f) => f.update);
+  assert.deepEqual(updates1, [
+    { type: "summary-started", trigger: "manual" },
+    { type: "summary-completed", trigger: "manual" },
+  ]);
+
+  // Plain Promise summarize() without wait() handle also completes cleanly.
+  const plainPromise = {
+    Agent: class {
+      constructor() { this.agentId = "cur-2"; }
+      static async create() { return new this(); }
+      async summarize() { return undefined; }
+      async close() {}
+    },
+  };
+  const h2 = boot(plainPromise);
+  await h2.ready;
+  await h2.call("open", { operation: "create", sessionId: "b", cwd: "/w", options: basicOptions });
+  const s2 = await h2.call("send", { sessionId: "b", message: "/compact" });
+  assert.equal(s2.response.ok, true);
+  const done2 = await h2.next((f) => f.type === "runDone" && f.sendId === s2.id);
+  assert.equal(done2.ok, true);
+  assert.equal(done2.result.reason, "completed");
+  const updates2 = h2.all.filter((f) => f.type === "delta" && f.sendId === s2.id).map((f) => f.update);
+  assert.deepEqual(updates2, [
+    { type: "summary-started", trigger: "manual" },
+    { type: "summary-completed", trigger: "manual" },
+  ]);
 });

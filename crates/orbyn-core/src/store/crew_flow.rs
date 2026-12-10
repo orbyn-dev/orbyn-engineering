@@ -20,6 +20,15 @@ pub struct LiveWorker {
     pub fix_state: Option<String>,
 }
 
+/// One child subagent thread of a worker thread, with its latest run's state.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SubagentThreadRow {
+    pub thread_id: String,
+    pub title: String,
+    pub engine: String,
+    pub state: Option<String>,
+}
+
 /// One crew's count of work tasks.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CrewTotals {
@@ -123,6 +132,38 @@ impl Store {
             [task_id],
             |row| row.get::<_, u32>(0),
         )? == 1)
+    }
+
+    /// The last plan a worker's engine reported on `thread_id`, and the engine that reported it: the newest `plan` activity
+    /// among the thread's own events, which the run's event pump already stores (the drivers turn an engine's plan or todo
+    /// list into it). A read of what is stored: no write and no process. `None` when the engine never reported one. The
+    /// content is the engine's own words, unredacted; the caller redacts and caps it.
+    pub fn crew_worker_last_plan(
+        &self,
+        thread_id: &str,
+    ) -> Result<Option<(String, serde_json::Value)>> {
+        use rusqlite::OptionalExtension;
+        // Newest first by the key, so the walk stops at the first plan. The text test is a cheap filter before the JSON one.
+        let found: Option<(Option<String>, String)> = self
+            .reader()
+            .query_row(
+                "SELECT r.engine, e.event FROM thread_events e LEFT JOIN runs r ON r.id = e.run_id
+                  WHERE e.thread_id = ?1 AND instr(e.event, '\"activityType\":\"plan\"') > 0
+                    AND json_extract(e.event, '$.type') = 'ACTIVITY_SNAPSHOT'
+                    AND json_extract(e.event, '$.activityType') = 'plan'
+                  ORDER BY e.seq DESC LIMIT 1",
+                [thread_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        let Some((engine, event)) = found else {
+            return Ok(None);
+        };
+        let content = serde_json::from_str::<serde_json::Value>(&event)?
+            .get("content")
+            .cloned()
+            .unwrap_or(serde_json::Value::Null);
+        Ok(Some((engine.unwrap_or_default(), content)))
     }
 }
 
@@ -246,6 +287,53 @@ impl Store {
                 Err(error) => Some(Err(error)),
             })
             .collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Child subagent threads for a batch of worker thread ids, oldest first.
+    pub fn thread_subagents(
+        &self,
+        parent_thread_ids: &[String],
+    ) -> Result<std::collections::BTreeMap<String, Vec<SubagentThreadRow>>> {
+        if parent_thread_ids.is_empty() {
+            return Ok(std::collections::BTreeMap::new());
+        }
+        let mut unique: Vec<&str> = Vec::with_capacity(parent_thread_ids.len());
+        let mut seen = std::collections::BTreeSet::new();
+        for id in parent_thread_ids {
+            if seen.insert(id.as_str()) {
+                unique.push(id.as_str());
+            }
+        }
+        let conn = self.reader();
+        let mut by_parent: std::collections::BTreeMap<String, Vec<SubagentThreadRow>> =
+            std::collections::BTreeMap::new();
+        for chunk in unique.chunks(500) {
+            let marks = vec!["?"; chunk.len()].join(",");
+            let mut statement = conn.prepare(&format!(
+                "SELECT t.parent_thread_id, t.id, t.title, t.engine,
+                        (SELECT r.state FROM runs r
+                         WHERE r.thread_id = t.id
+                         ORDER BY r.started_at DESC, r.id DESC
+                         LIMIT 1)
+                 FROM threads t
+                 WHERE t.parent_thread_id IN ({marks}) AND t.relation = 'subagent'
+                 ORDER BY t.created_at ASC, t.rowid ASC"
+            ))?;
+            let mut rows = statement.query(rusqlite::params_from_iter(chunk.iter().copied()))?;
+            while let Some(row) = rows.next()? {
+                let parent_id: String = row.get(0)?;
+                by_parent
+                    .entry(parent_id)
+                    .or_default()
+                    .push(SubagentThreadRow {
+                        thread_id: row.get(1)?,
+                        title: row.get(2)?,
+                        engine: row.get(3)?,
+                        state: row.get(4)?,
+                    });
+            }
+        }
+        Ok(by_parent)
     }
 
     // The grouped reads below scale with the crew's bus traffic. They look at the crew's own newest rows (a window, bounded by the

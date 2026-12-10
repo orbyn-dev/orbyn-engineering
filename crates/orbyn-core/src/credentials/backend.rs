@@ -66,6 +66,32 @@ pub(super) fn system() -> Arc<dyn SecretBackend> {
     }
 }
 
+/// Serializes macOS keychain calls and suppresses interactive prompts so a missing or locked
+/// keychain returns an OSStatus error immediately instead of blocking on a system dialog.
+#[cfg(all(
+    target_os = "macos",
+    any(feature = "engine-client", feature = "engine-credentials")
+))]
+pub(crate) fn with_macos_keychain_non_interactive<T>(
+    op: impl FnOnce() -> Result<T, security_framework::base::Error>,
+) -> Result<T, i32> {
+    use security_framework::os::macos::keychain::SecKeychain;
+
+    static KEYCHAIN_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = KEYCHAIN_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _interaction_guard = if SecKeychain::user_interaction_allowed().unwrap_or(true) {
+        SecKeychain::disable_user_interaction().ok()
+    } else {
+        None
+    };
+    if let Err(error) = SecKeychain::default() {
+        return Err(error.code());
+    }
+    op().map_err(|error| error.code())
+}
+
 /// The macOS login keychain: generic password items, which need no entitlement.
 #[cfg(all(
     target_os = "macos",
@@ -80,23 +106,28 @@ pub struct SystemKeychain;
 impl SecretBackend for SystemKeychain {
     fn get(&self, service: &str, account: &str) -> Result<Option<Zeroizing<Vec<u8>>>, Failure> {
         use security_framework::passwords::{PasswordOptions, generic_password};
-        match generic_password(PasswordOptions::new_generic_password(service, account)) {
+        match with_macos_keychain_non_interactive(|| {
+            generic_password(PasswordOptions::new_generic_password(service, account))
+        }) {
             Ok(bytes) => Ok(Some(Zeroizing::new(bytes))),
-            Err(error) if error.code() == ERR_SEC_ITEM_NOT_FOUND => Ok(None),
-            Err(error) => Err(failure_of(error.code())),
+            Err(ERR_SEC_ITEM_NOT_FOUND) => Ok(None),
+            Err(code) => Err(failure_of(code)),
         }
     }
 
     fn set(&self, service: &str, account: &str, bytes: &[u8]) -> Result<(), Failure> {
-        security_framework::passwords::set_generic_password(service, account, bytes)
-            .map_err(|error| failure_of(error.code()))
+        with_macos_keychain_non_interactive(|| {
+            security_framework::passwords::set_generic_password(service, account, bytes)
+        })
+        .map_err(failure_of)
     }
 
     fn delete(&self, service: &str, account: &str) -> Result<(), Failure> {
-        match security_framework::passwords::delete_generic_password(service, account) {
-            Ok(()) => Ok(()),
-            Err(error) if error.code() == ERR_SEC_ITEM_NOT_FOUND => Ok(()),
-            Err(error) => Err(failure_of(error.code())),
+        match with_macos_keychain_non_interactive(|| {
+            security_framework::passwords::delete_generic_password(service, account)
+        }) {
+            Ok(()) | Err(ERR_SEC_ITEM_NOT_FOUND) => Ok(()),
+            Err(code) => Err(failure_of(code)),
         }
     }
 }
@@ -195,14 +226,30 @@ impl SecretBackend for MemoryBackend {
 #[derive(Default)]
 pub(crate) struct DebugMemory {
     items: std::sync::Mutex<DebugItems>,
+    fail: std::sync::Mutex<Option<Failure>>,
 }
 
 #[cfg(debug_assertions)]
 type DebugItems = std::collections::HashMap<(String, String), Zeroizing<Vec<u8>>>;
 
 #[cfg(debug_assertions)]
+impl DebugMemory {
+    /// Every later call fails with this, or works again with `None`. A debug build started with
+    /// `ORBYN_E2E_KEYCHAIN_UNAVAILABLE=1` sets it, so a real-service run can stand in for a machine
+    /// with no usable keychain.
+    pub(crate) fn fail_with(&self, failure: Option<Failure>) {
+        *self.fail.lock().unwrap() = failure;
+    }
+
+    fn check(&self) -> Result<(), Failure> {
+        self.fail.lock().unwrap().map_or(Ok(()), Err)
+    }
+}
+
+#[cfg(debug_assertions)]
 impl SecretBackend for DebugMemory {
     fn get(&self, service: &str, account: &str) -> Result<Option<Zeroizing<Vec<u8>>>, Failure> {
+        self.check()?;
         Ok(self
             .items
             .lock()
@@ -212,6 +259,7 @@ impl SecretBackend for DebugMemory {
     }
 
     fn set(&self, service: &str, account: &str, bytes: &[u8]) -> Result<(), Failure> {
+        self.check()?;
         self.items.lock().unwrap().insert(
             (service.into(), account.into()),
             Zeroizing::new(bytes.to_vec()),
@@ -220,6 +268,7 @@ impl SecretBackend for DebugMemory {
     }
 
     fn delete(&self, service: &str, account: &str) -> Result<(), Failure> {
+        self.check()?;
         self.items
             .lock()
             .unwrap()

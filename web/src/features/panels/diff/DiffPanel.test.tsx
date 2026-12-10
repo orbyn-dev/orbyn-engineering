@@ -54,7 +54,7 @@ afterEach(() => {
 });
 
 // changes-default
-it("draws one header, a file list with change letters and the first file's lines with their own numbers, without the raw git header", async () => {
+it("changes-default: draws one header, a file list with change letters and the first file's lines with their own numbers, without the raw git header", async () => {
   setup();
   await open();
   expect(screen.getByRole("button", { name: "Scope: Working tree" })).toHaveAttribute("aria-haspopup", "menu");
@@ -95,20 +95,20 @@ it("the arrow keys move between rows of the file list", async () => {
 });
 
 // scope menu, turn and commit pickers, jj
-it("the scope menu names the five scopes and a pick reads that scope", async () => {
+it("changes-scope-menu: the scope menu names the six scopes and a pick reads that scope", async () => {
   const user = userEvent.setup();
   setup();
   await open();
   await user.click(screen.getByRole("button", { name: "Scope: Working tree" }));
   const menu = await screen.findByRole("menu", { name: "Scope" });
-  expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Working tree", "Turn", "Thread", "Branch", "Commit"]);
+  expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Working tree", "Staged", "Turn", "Thread", "Branch", "Commit"]);
   await user.click(within(menu).getByRole("menuitem", { name: "Branch" }));
   expect(screen.getByRole("button", { name: "Scope: Branch" })).toBeInTheDocument();
   expect(screen.queryByRole("menu", { name: "Turn" })).toBeNull();
 });
 
 // changes-turn-picker
-it("choosing Turn opens the drawn turn list: newest first, the current one checked, with time, totals and files; a pick changes the scope in place", async () => {
+it("changes-turn-picker: choosing Turn opens the drawn turn list: newest first, the current one checked, with time, totals and files; a pick changes the scope in place", async () => {
   const user = userEvent.setup();
   const diff = setup();
   vi.spyOn(api, "checkpoints").mockResolvedValue([
@@ -140,7 +140,7 @@ it("choosing Turn opens the drawn turn list: newest first, the current one check
 });
 
 // changes-commit-picker
-it("choosing Commit opens the drawn commit list with hash, subject, author and time; a pick changes the scope in place", async () => {
+it("changes-commit-picker: choosing Commit opens the drawn commit list with hash, subject, author and time; a pick changes the scope in place", async () => {
   const user = userEvent.setup();
   const diff = setup();
   vi.spyOn(api, "commits").mockResolvedValue([
@@ -187,7 +187,7 @@ it("shows a Jujutsu checkout's change above the header", async () => {
 });
 
 // changes-view-menu
-it("View options holds Unified, Split, whitespace, test files, collapse and wrap, and is lit when one differs from the default", async () => {
+it("changes-view-menu: View options holds Unified, Split, whitespace, test files, collapse and wrap, and is lit when one differs from the default", async () => {
   const user = userEvent.setup();
   setup(undefined, { width: 800 });
   await open();
@@ -229,7 +229,7 @@ it("Ignore whitespace drops pairs that differ only in spacing", async () => {
 });
 
 // changes-compare-menu
-it("the pair is the base and the branch, and its menu picks the base of the Branch scope", async () => {
+it("changes-compare-menu: the pair is the base and the branch, and its menu picks the base of the Branch scope", async () => {
   const user = userEvent.setup();
   const diff = setup();
   await open();
@@ -250,7 +250,7 @@ it("the pair is the base and the branch, and its menu picks the base of the Bran
 });
 
 // changes-empty
-it("an empty Working tree says so in one line and offers the Branch scope", async () => {
+it("changes-empty: an empty Working tree says so in one line and offers the Branch scope", async () => {
   const user = userEvent.setup();
   const diff = setup([]);
   await open();
@@ -263,7 +263,7 @@ it("an empty Working tree says so in one line and offers the Branch scope", asyn
 });
 
 // changes-error
-it("a failed read keeps the header, shows one error row with the reason in its tooltip and no old diff, and Try again reads again", async () => {
+it("changes-error: a failed read keeps the header, shows one error row with the reason in its tooltip and no old diff, and Try again reads again", async () => {
   const user = userEvent.setup();
   let fail = false;
   const diff = setup(async () => {
@@ -285,8 +285,20 @@ it("a failed read keeps the header, shows one error row with the reason in its t
   expect(diff.mock.calls.length).toBeGreaterThanOrEqual(3);
 });
 
+it("shows a quiet Untrusted folder state without a red error banner or Try again when diff fails with folder_untrusted", async () => {
+  setup(async () => {
+    throw new ApiFailure("folder_untrusted", "Trust this folder before running an engine in it.", 403);
+  });
+  await open();
+  expect(await screen.findByText("Untrusted folder")).toBeInTheDocument();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(document.querySelector(".x2banner.err")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  expect(screen.queryByText(/Couldn[’']t read the changes/)).toBeNull();
+});
+
 // changes-loading
-it("the header is usable at once and placeholder rows come only after 400 ms", async () => {
+it("changes-loading: the header is usable at once and placeholder rows come only after 400 ms", async () => {
   setup(() => new Promise<FileDiff[]>(() => undefined));
   await open();
   expect(screen.getByRole("status")).toHaveTextContent("Loading changes");
@@ -296,7 +308,7 @@ it("the header is usable at once and placeholder rows come only after 400 ms", a
 });
 
 // changes-binary
-it("a binary file says it changed, with Open, and no sizes are made up", async () => {
+it("changes-binary: a binary file says it changed, with Open, and no sizes are made up", async () => {
   const user = userEvent.setup();
   setup([{ path: "assets/logo.png", status: "modified", additions: 0, deletions: 0, patch: "diff --git a/assets/logo.png b/assets/logo.png\nindex 1..2 100644\nBinary files a/assets/logo.png and b/assets/logo.png differ\n" }]);
   vi.spyOn(api, "resolveThreadPath").mockResolvedValue({ cwd: "/repo", checkout_path: "assets/logo.png", repository_path: "assets/logo.png" });
@@ -309,7 +321,7 @@ it("a binary file says it changed, with Open, and no sizes are made up", async (
 });
 
 // changes-rename
-it("a rename names the new and the old path with its similarity, and a pure rename says there are no line changes", async () => {
+it("changes-rename: a rename names the new and the old path with its similarity, and a pure rename says there are no line changes", async () => {
   setup([
     { path: "auth/next.ts", status: "renamed", additions: 1, deletions: 1, patch: "diff --git a/auth/redirect.ts b/auth/next.ts\nsimilarity index 94%\nrename from auth/redirect.ts\nrename to auth/next.ts\nindex 1..2 100644\n--- a/auth/redirect.ts\n+++ b/auth/next.ts\n@@ -1 +1 @@\n-a\n+b\n" },
     { path: "docs/b.md", status: "renamed", additions: 0, deletions: 0, patch: "diff --git a/a.md b/docs/b.md\nsimilarity index 100%\nrename from a.md\nrename to docs/b.md\n" },
@@ -323,7 +335,7 @@ it("a rename names the new and the old path with its similarity, and a pure rena
 });
 
 // changes-conflict
-it("a conflict is listed first with a !, counted in the header and sent to the editor from one banner", async () => {
+it("changes-conflict: a conflict is listed first with a !, counted in the header and sent to the editor from one banner", async () => {
   const user = userEvent.setup();
   setup([REDIRECT, { path: "auth/session.ts", status: "conflicted", additions: 0, deletions: 0, patch: "@@ -1,3 +1,3 @@\n <<<<<<< HEAD\n+  return \"/\"\n=======\n-  return \"/home\"\n>>>>>>> main\n" }]);
   const opened = vi.spyOn(api, "openInEditor").mockResolvedValue(undefined);
@@ -339,7 +351,7 @@ it("a conflict is listed first with a !, counted in the header and sent to the e
 });
 
 // changes-huge
-it("a lock file starts collapsed behind one row, and Show anyway draws its lines", async () => {
+it("changes-huge: a lock file starts collapsed behind one row, and Show anyway draws its lines", async () => {
   const user = userEvent.setup();
   const body = Array.from({ length: 400 }, (_, at) => `+line ${at}`).join("\n");
   setup([{ path: "package-lock.json", status: "modified", additions: 400, deletions: 0, patch: `@@ -0,0 +1,400 @@\n${body}\n` }]);
@@ -360,7 +372,7 @@ it("a diff over 2,000 lines is cut after its first screen and says how much is h
 }, 20_000);
 
 // changes-find
-it("⌘F opens the find bar, which counts matches across all files, steps with the arrows and closes with Esc", async () => {
+it("changes-find: ⌘F opens the find bar, which counts matches across all files, steps with the arrows and closes with Esc", async () => {
   const user = userEvent.setup();
   setup();
   await open();
@@ -393,7 +405,7 @@ it("a match in another file opens that file", async () => {
 });
 
 // changes-markdown-rendered
-it("a Markdown file offers Rendered and Source, remembered, and says comments are off while rendered", async () => {
+it("changes-markdown-rendered: a Markdown file offers Rendered and Source, remembered, and says comments are off while rendered", async () => {
   const user = userEvent.setup();
   setup([{ path: "docs/login.md", status: "modified", additions: 1, deletions: 0, patch: "@@ -1 +1,2 @@\n # Login\n+Sign in.\n" }]);
   vi.spyOn(api, "resolveThreadPath").mockResolvedValue({ cwd: "/repo", checkout_path: "docs/login.md", repository_path: "docs/login.md" });
@@ -421,22 +433,27 @@ it("a Markdown file of a Commit scope has no Rendered, since the checkout is not
   await waitFor(() => expect(screen.queryByRole("radiogroup", { name: "View" })).toBeNull());
 });
 
-// changes-narrow, changes-wide, changes-split
-it("below 640 px the pair sits on its own row under the list and Split is off with its reason", async () => {
-  const user = userEvent.setup();
+it("changes-narrow: below 640 px the pair sits on its own row under the list and the patch stacks", async () => {
   setup(undefined, { width: 380 });
   useUi.getState().setPrefs({ diffLayout: "split" });
   await open();
   expect(document.querySelectorAll(".ch2 > .chrow")).toHaveLength(2);
   expect(document.querySelector(".x2cols")).toBeNull();
   expect(screen.getByRole("group", { name: "Patch" })).toHaveAttribute("data-layout", "stacked");
+});
+
+it("changes-split: below 640 px Split is off, with its reason", async () => {
+  const user = userEvent.setup();
+  setup(undefined, { width: 380 });
+  useUi.getState().setPrefs({ diffLayout: "split" });
+  await open();
   await user.click(screen.getByRole("button", { name: "View options" }));
   const split = await screen.findByRole("menuitemradio", { name: "Split" });
   expect(split).toBeDisabled();
   expect(split).toHaveAttribute("title", "Needs about 640 px");
 });
 
-it("from 640 px the pair joins the first row and the file list moves beside the diff", async () => {
+it("changes-wide: from 640 px the pair joins the first row and the file list moves beside the diff", async () => {
   setup(undefined, { width: 900 });
   await open();
   expect(document.querySelectorAll(".ch2 > .chrow")).toHaveLength(1);
@@ -460,7 +477,7 @@ it("Split puts the old side on the left and the new side on the right, each with
 });
 
 // comment-hover, comment-select, comment-thread
-it("a line's number is the button that starts a comment; shift selects a range and the box opens under the last line", async () => {
+it("comment-select: a line's number is the button that starts a comment; shift selects a range and the box opens under the last line", async () => {
   const user = userEvent.setup();
   setup();
   await open();
@@ -477,7 +494,7 @@ it("a line's number is the button that starts a comment; shift selects a range a
   expect(screen.getByRole("group", { name: "Patch" }).querySelectorAll(".l.lsel")).toHaveLength(2);
 });
 
-it("dragging down the gutter selects the lines it passes over", async () => {
+it("comment-select: dragging down the gutter selects the lines it passes over", async () => {
   const user = userEvent.setup();
   setup();
   await open();
@@ -489,7 +506,7 @@ it("dragging down the gutter selects the lines it passes over", async () => {
   expect(await screen.findByText("Comment on lines 15–16")).toBeInTheDocument();
 });
 
-it("Comment adds the review chip with its range and excerpt, ⌘↵ sends it, and the comment stays under its line until removed", async () => {
+it("comment-select: Comment adds the review chip with its range and excerpt, ⌘↵ sends it, and the comment stays under its line until removed", async () => {
   const user = userEvent.setup();
   setup();
   await open();
@@ -516,7 +533,7 @@ it("Comment adds the review chip with its range and excerpt, ⌘↵ sends it, an
   expect(screen.queryByRole("note", { name: /Review comment/ })).toBeNull();
 });
 
-it("Esc cancels a comment without adding anything", async () => {
+it("comment-select: Esc cancels a comment without adding anything", async () => {
   const user = userEvent.setup();
   setup();
   await open();
@@ -527,7 +544,7 @@ it("Esc cancels a comment without adding anything", async () => {
   expect(useComposerChips.getState().chips.t ?? []).toHaveLength(0);
 });
 
-it("the keyboard moves between lines with the arrows, C comments on the line and Shift extends the range", async () => {
+it("comment-hover: the keyboard moves between lines with the arrows, the gutter holds the line number and +, C comments on the line and Shift extends the range", async () => {
   const user = userEvent.setup();
   setup();
   await open();
@@ -535,7 +552,10 @@ it("the keyboard moves between lines with the arrows, C comments on the line and
   patch.focus();
   // Rows: hunk, context 14, removed 15, added 15, added 16, context 17.
   await user.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}");
-  expect(patch.querySelector(".l.hov")).toHaveTextContent("const next");
+  const active = patch.querySelector(".l.hov")!;
+  expect(active).toHaveTextContent("const next");
+  expect(active.querySelector(".gut .gn")).toHaveTextContent("15");
+  expect(active.querySelector(".gut .gp")).toHaveTextContent("+");
   await user.keyboard("{Shift>}{ArrowDown}{/Shift}");
   expect(await screen.findByRole("toolbar", { name: "Selection" })).toBeInTheDocument();
   await user.keyboard("{Escape}");
@@ -601,7 +621,7 @@ it("revealing a file opens it in the view", async () => {
 
 // rulings: row actions, paging, empty scopes, lock files, sent comments
 // changes-file-menu
-it("the ⋯ on a file's header holds Open in editor then Copy path, with no keys, and the list rows have none", async () => {
+it("changes-file-menu: the ⋯ on a file's header holds Open in editor then Copy path, with no keys, and the list rows have none", async () => {
   const user = userEvent.setup();
   setup();
   await open();
@@ -639,7 +659,7 @@ it("a file's ⋯ menu copies the path and opens the file in the editor", async (
 const MANY = (count: number): FileDiff[] =>
   Array.from({ length: count }, (_, at) => ({ path: `src/f-${String(at).padStart(3, "0")}.ts`, status: "modified", additions: 1, deletions: 0, patch: `@@ -1 +1 @@\n-a\n+b${at}\n` }));
 
-it("a long list shows 50 files, says how many are not shown and a button adds all of them", async () => {
+it("changes-more-files: a long list shows 50 files, says how many are not shown and a button adds all of them", async () => {
   const user = userEvent.setup();
   setup(MANY(62));
   await open();
@@ -706,7 +726,7 @@ it("a lock file of 200 lines or fewer and an ordinary long file are shown as any
   expect(screen.queryByText(/Large diff/)).toBeNull();
 });
 
-it("a comment reads Sent with your next message until the message is sent, then Sent to the agent", async () => {
+it("comment-pending: a comment reads Sent with your next message until the message is sent, then Sent to the agent", async () => {
   const user = userEvent.setup();
   setup();
   await open();
@@ -714,11 +734,28 @@ it("a comment reads Sent with your next message until the message is sent, then 
   await user.type(screen.getByRole("textbox", { name: /Review comment on/ }), "Check this");
   await user.click(screen.getByRole("button", { name: "Comment" }));
   const note = screen.getByRole("note", { name: "Review comment auth/redirect.ts:16" });
-  expect(note).toHaveTextContent("Sent with your next message");
+  expect(note).toHaveTextContent("You · Check this Sent with your next message");
+  expect(note.previousElementSibling).toHaveTextContent("inside(next)");
+  expect(within(note).getAllByRole("button").map((button) => button.textContent)).toEqual(["Remove comment"]);
   act(() => useComposerChips.getState().consume("t", useComposerChips.getState().chips.t!));
   const after = screen.getByRole("note", { name: "Review comment auth/redirect.ts:16" });
   expect(after).toHaveTextContent("Sent to the agent");
   expect(within(after).queryByRole("button", { name: "Remove comment" })).toBeNull();
+});
+
+it("comment-thread: a sent comment stays under its line as You, its text and Sent to the agent, with no reply or resolve", async () => {
+  const user = userEvent.setup();
+  setup();
+  await open();
+  await user.click(screen.getByRole("button", { name: "Comment on line 16" }));
+  await user.type(screen.getByRole("textbox", { name: /Review comment on/ }), "Does inside() reject //evil.com");
+  await user.click(screen.getByRole("button", { name: "Comment" }));
+  act(() => useComposerChips.getState().consume("t", useComposerChips.getState().chips.t!));
+  const note = screen.getByRole("note", { name: "Review comment auth/redirect.ts:16" });
+  expect(note).toHaveTextContent("You · Does inside() reject //evil.com Sent to the agent");
+  // It sits directly under the line it is on.
+  expect(note.previousElementSibling).toHaveTextContent("inside(next)");
+  expect(within(note).queryByRole("button")).toBeNull();
 });
 
 // review fixes
@@ -886,4 +923,23 @@ it("draws no repository label in the file header for a thread in one repository"
   setup();
   await open();
   expect(document.querySelector(".fh2 .repo-pill")).toBeNull();
+});
+
+it("clamps the commit picker width to fit inside a 390px viewport", async () => {
+  const priorWidth = window.innerWidth;
+  Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 390 });
+  try {
+    const user = userEvent.setup();
+    setup(undefined, { width: 390 });
+    vi.spyOn(api, "commits").mockResolvedValue([
+      { sha: "a3f9c21".padEnd(40, "0"), author: "Jo Smith", date: new Date().toISOString(), subject: "Use next for the redirect" },
+    ]);
+    await open();
+    await user.click(screen.getByRole("button", { name: "Scope: Working tree" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Commit" }));
+    const picker = await screen.findByRole("menu", { name: "Commit" });
+    expect(picker.style.minWidth).toBe("374px");
+  } finally {
+    Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: priorWidth });
+  }
 });

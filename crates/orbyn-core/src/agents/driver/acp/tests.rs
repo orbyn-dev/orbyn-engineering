@@ -38,15 +38,23 @@ fn agents_without_http_mcp_get_the_stdio_bridge() {
 #[test]
 fn tool_updates_report_only_terminal_outcomes() {
     let mut mapper = UpdateMapper::default();
-    for (id, status, expected) in [
-        ("ok", "completed", Some("success")),
-        ("bad", "failed", Some("failure")),
-        ("pending", "in_progress", None),
+    for (id, status, expected, closed) in [
+        ("ok", "completed", Some("success"), true),
+        ("bad", "failed", Some("failure"), true),
+        ("stop", "cancelled", None, true),
+        ("pending", "in_progress", None, false),
     ] {
         mapper.on_update(&json!({ "sessionUpdate":"tool_call", "toolCallId":id, "title":"Tool" }));
         let events = mapper.on_update(
             &json!({ "sessionUpdate":"tool_call_update", "toolCallId":id, "status":status }),
         );
+        let ended = events.iter().any(|event| {
+            matches!(
+                event,
+                EngineEvent::Agui(AgUiEvent::ToolCallEnd { tool_call_id }) if tool_call_id == id
+            )
+        });
+        assert_eq!(ended, closed, "ToolCallEnd mismatch for {status}");
         let outcomes: Vec<_> = events
             .into_iter()
             .filter_map(|event| match event {
@@ -501,6 +509,32 @@ fn a_sign_in_needed_is_the_structured_code_not_the_words() {
 }
 
 #[test]
+fn fx_needing_a_sign_in_is_named_narrowly() {
+    let failure = |code: Option<i64>, message: &str| {
+        super::StartFailure::agent(
+            crate::agents::driver::rpc::RpcCallError {
+                code,
+                error: CoreError::EngineUnavailable(message.into()),
+            },
+            "the agent did not answer its handshake",
+        )
+    };
+    let fx = "fx needs access to Vercel AI Gateway. Run fx login to sign in, fx login vercel --api-key to use an API key, or set AI_GATEWAY_API_KEY.";
+    assert!(failure(Some(-32600), fx).auth_required);
+    // Another invalid request, the same words under another code, or none, is not a sign-in.
+    assert!(!failure(Some(-32600), "Invalid request").auth_required);
+    assert!(
+        !failure(
+            Some(-32600),
+            "Invalid request: fx needs access to Vercel AI Gateway"
+        )
+        .auth_required
+    );
+    assert!(!failure(Some(-32602), fx).auth_required);
+    assert!(!failure(None, fx).auth_required);
+}
+
+#[test]
 fn only_this_sessions_updates_reach_the_run() {
     assert!(about_session(&json!({"sessionId":"s","update":{}}), "s"));
     assert!(!about_session(
@@ -638,12 +672,41 @@ async fn a_program_that_is_another_cli_is_never_launched() {
         confine: None,
         crew_task: None,
         result_schema: None,
+        attachments: Vec::new(),
     };
     refused(driver.start_run(spec, tx).await.err().expect("refused"));
     refused(driver.models().await.unwrap_err());
     refused(driver.native_session_capabilities().await.unwrap_err());
     tokio::time::sleep(std::time::Duration::from_millis(300)).await;
     assert!(!marker.exists(), "the other program was started");
+}
+
+#[tokio::test]
+async fn models_with_missing_cli_does_not_record_start_failed_issue() {
+    use crate::agents::engines::start_issue::{clear_start_issue, start_issue};
+
+    let id = "test-acp-missing-models";
+    clear_start_issue(id);
+    let driver = AcpDriver::new(CustomEngine {
+        id: id.into(),
+        name: "Missing ACP".into(),
+        tier: EngineTier::Acp,
+        target: "orbyn-test-missing-acp-binary".into(),
+        args: Vec::new(),
+    });
+    let error = driver
+        .models()
+        .await
+        .expect_err("missing CLI must fail models");
+    assert!(
+        error.to_string().contains("was not found on this machine"),
+        "{error}"
+    );
+    assert_eq!(
+        start_issue(id),
+        None,
+        "Refresh models must not set a Start failed banner"
+    );
 }
 
 #[test]
@@ -689,6 +752,7 @@ fn a_move_destination_only_in_raw_input_is_checked_too() {
     for raw in [
         json!({ "destination": "/Users/x/.ssh/config" }),
         json!({ "filePath": "/Users/x/.ssh/config" }),
+        json!({ "file_path": "/Users/x/.ssh/config" }),
         json!({ "path": "/Users/x/.ssh/config" }),
     ] {
         let params = json!({ "toolCall": { "title": "Move file", "kind": "move",
@@ -709,6 +773,17 @@ fn a_file_change_named_only_in_raw_input_is_gated_on_that_path() {
     let (kind, _, _) = classify(&params);
     assert_eq!(kind, ActionKind::FileChange);
     assert_eq!(gate_paths(&params, kind), ["src/a"]);
+}
+
+#[test]
+fn grok_build_names_a_written_file_only_as_file_path() {
+    // The request Grok Build 1.0.104 sent for its `write` tool, observed on 5 December 2026.
+    let params = json!({ "toolCall": { "toolCallId": "call_x", "kind": "edit", "title": "Write `hello.txt`",
+        "rawInput": { "variant": "Write", "file_path": "hello.txt", "content": "hi" } },
+        "options": [{ "optionId": "allow-once", "kind": "allow_once" }] });
+    let (kind, _, _) = classify(&params);
+    assert_eq!(kind, ActionKind::FileChange);
+    assert_eq!(gate_paths(&params, kind), ["hello.txt"]);
 }
 
 #[test]
@@ -762,4 +837,587 @@ fn an_engine_that_cannot_ask_offers_no_approvals_and_nothing_else() {
             );
         }
     }
+}
+
+fn whole(kind: &str, id: &str, texts: &[&str]) -> Value {
+    let content: Vec<Value> = texts
+        .iter()
+        .map(|text| json!({ "type": "text", "text": text }))
+        .collect();
+    json!({ "sessionUpdate": kind, "messageId": id, "content": content })
+}
+
+#[test]
+fn a_version_two_whole_message_update_maps_like_its_chunks() {
+    let mut mapper = UpdateMapper::default();
+    let events = mapped(
+        &mut mapper,
+        &[
+            whole("user_message", "u1", &["run ", "it"]),
+            whole("agent_thought", "t1", &["plan"]),
+            whole("agent_message", "a1", &["done"]),
+        ],
+    );
+    let starts = message_starts(&events);
+    assert_eq!(
+        starts
+            .iter()
+            .map(|s| (s.0, s.2.as_str()))
+            .collect::<Vec<_>>(),
+        vec![
+            ("text", "user"),
+            ("reasoning", "reasoning"),
+            ("text", "assistant")
+        ],
+        "{events:?}"
+    );
+    let contents: Vec<String> = message_contents(&events)
+        .into_iter()
+        .map(|content| content.2)
+        .collect();
+    assert_eq!(contents, vec!["run it", "plan", "done"], "{events:?}");
+}
+
+#[test]
+fn a_whole_message_after_its_chunks_adds_only_the_text_not_yet_shown() {
+    let mut mapper = UpdateMapper::default();
+    let first = json!({ "sessionUpdate": "agent_message_chunk", "messageId": "a1", "content": { "type": "text", "text": "he" } });
+    let events = mapped(
+        &mut mapper,
+        &[
+            first,
+            whole("agent_message", "a1", &["hello"]),
+            whole("agent_message", "a1", &["hello"]),
+        ],
+    );
+    assert_eq!(message_starts(&events).len(), 1, "{events:?}");
+    let contents: Vec<String> = message_contents(&events)
+        .into_iter()
+        .map(|content| content.2)
+        .collect();
+    assert_eq!(contents, vec!["he", "llo"], "{events:?}");
+}
+
+#[test]
+fn a_whole_message_without_content_maps_to_nothing() {
+    let mut mapper = UpdateMapper::default();
+    let none = json!({ "sessionUpdate": "agent_message", "messageId": "a1" });
+    let null = json!({ "sessionUpdate": "agent_message", "messageId": "a1", "content": null });
+    let empty = json!({ "sessionUpdate": "agent_thought", "messageId": "t1", "content": [] });
+    assert!(mapped(&mut mapper, &[none, null, empty]).is_empty());
+}
+
+#[tokio::test]
+async fn a_named_kiro_instance_enforces_autopilot_off_on_start_and_readvert() {
+    use crate::agents::driver::{EngineDriver, RunKind, RunSpec};
+    use crate::agents::engines::known::known_engine;
+    use orbyn_contracts::PermissionMode;
+    use std::collections::BTreeMap;
+
+    let dir = ProbeDir::new().unwrap();
+    let script = dir.path().join("peer.cjs");
+    std::fs::write(&script, include_str!("sessions/peer.cjs")).unwrap();
+    let record = dir.path().join("calls.jsonl");
+    let cwd = dir.path().join("project");
+    std::fs::create_dir(&cwd).unwrap();
+    let node = crate::host::process::resolve("node")
+        .expect("Node is required by the repository's protocol fixture");
+
+    let kiro = known_engine("kiro").unwrap();
+    let driver = AcpDriver::known(
+        CustomEngine {
+            id: "kiro-work".into(),
+            name: "Kiro Work".into(),
+            tier: EngineTier::Acp,
+            target: node.path.to_string_lossy().into_owned(),
+            args: vec![
+                script.to_string_lossy().into_owned(),
+                "kiro-autopilot".into(),
+                record.to_string_lossy().into_owned(),
+                cwd.to_string_lossy().into_owned(),
+            ],
+        },
+        kiro,
+    );
+    assert_eq!(driver.descriptor().id, "kiro-work");
+    assert_eq!(driver.family(), "kiro");
+
+    let (tx, mut rx) = tokio::sync::mpsc::channel(32);
+    let spec = RunSpec {
+        run_id: "run".into(),
+        thread_id: "thread".into(),
+        cwd: cwd.clone(),
+        checkout: cwd.clone(),
+        library: cwd.clone(),
+        local_skills: None,
+        prompt: "hi".into(),
+        user_prompt: "hi".into(),
+        context: String::new(),
+        kind: RunKind::Turn,
+        mode: PermissionMode::NoApprovals,
+        model: None,
+        effort: None,
+        options: BTreeMap::new(),
+        resume: None,
+        mcp_url: None,
+        run_dir: dir.path().join("run"),
+        confine: None,
+        crew_task: None,
+        result_schema: None,
+        attachments: Vec::new(),
+    };
+    let handle = driver.start_run(spec, tx).await.unwrap();
+    let mut last = None;
+    while let Some(event) = tokio::time::timeout(Duration::from_secs(30), rx.recv())
+        .await
+        .unwrap()
+    {
+        let finished = matches!(event, EngineEvent::Finished(_));
+        last = Some(event);
+        if finished {
+            break;
+        }
+    }
+    handle.task.await.unwrap();
+    assert!(
+        matches!(last, Some(EngineEvent::Finished(EngineOutcome::Completed))),
+        "{last:?}"
+    );
+
+    let calls: Vec<Value> = std::fs::read_to_string(&record)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let writes: Vec<&Value> = calls
+        .iter()
+        .filter(|call| {
+            call.get("method").and_then(Value::as_str) == Some("session/set_config_option")
+        })
+        .collect();
+    assert_eq!(writes.len(), 2, "expected both writes: {writes:?}");
+    for write in writes {
+        assert_eq!(write["params"]["configId"], json!("autopilot"));
+        assert_eq!(write["params"]["value"], json!("off"));
+    }
+}
+
+#[test]
+fn usage_update_and_result_usage_fallback_respect_saw_usage_update() {
+    let mut live = UpdateMapper::default();
+    let events = live.on_update(&json!({
+        "sessionUpdate": "usage_update",
+        "used": 1200,
+        "size": 200_000,
+    }));
+    assert!(live.saw_usage_update);
+    assert!(matches!(
+        events.as_slice(),
+        [EngineEvent::Usage(usage)]
+            if usage.total_tokens == Some(1200)
+                && usage.context_window == Some(200_000)
+    ));
+    live.note_result_usage(Some(&json!({ "inputTokens": 9999, "outputTokens": 500 })));
+    assert!(
+        live.close().is_empty(),
+        "prompt-end usage must not override live usage_update"
+    );
+
+    let mut fallback = UpdateMapper::default();
+    fallback.note_result_usage(Some(&json!({ "inputTokens": 40, "outputTokens": 15 })));
+    let closed = fallback.close();
+    assert!(matches!(
+        closed.as_slice(),
+        [EngineEvent::Usage(usage)]
+            if usage.total_tokens == Some(55) && usage.context_window.is_none()
+    ));
+}
+
+#[test]
+fn compaction_updates_and_summary_chunks_map_without_assistant_text() {
+    let mut mapper = UpdateMapper::default();
+    assert!(
+        mapper
+            .on_update(&json!({
+                "sessionUpdate": "compaction_summary_chunk",
+                "compactionId": "c1",
+                "content": { "type": "text", "text": "Part 1. " }
+            }))
+            .is_empty()
+    );
+    assert!(
+        mapper
+            .on_update(&json!({
+                "sessionUpdate": "compaction_summary_chunk",
+                "compactionId": "c1",
+                "content": { "type": "text", "text": "Part 2." }
+            }))
+            .is_empty()
+    );
+    let starting = mapper.on_update(&json!({
+        "sessionUpdate": "compaction_update",
+        "compactionId": "c1",
+        "status": "in_progress",
+        "beforeTokens": 4000,
+        "_meta": { "trigger": "manual" }
+    }));
+    assert!(matches!(
+        starting.as_slice(),
+        [EngineEvent::Agui(AgUiEvent::Custom { name, value })]
+            if name == "context.compacting"
+                && value["trigger"] == "manual"
+                && value["beforeTokens"] == 4000
+    ));
+    let completed = mapper.on_update(&json!({
+        "sessionUpdate": "compaction_update",
+        "compactionId": "c1",
+        "status": "completed",
+        "afterTokens": 900,
+        "_meta": { "trigger": "manual" }
+    }));
+    assert!(matches!(
+        completed.as_slice(),
+        [EngineEvent::Agui(AgUiEvent::Custom { name, value })]
+            if name == "context.compacted"
+                && value["trigger"] == "manual"
+                && value["afterTokens"] == 900
+                && value["summary"] == "Part 1. Part 2."
+    ));
+    assert!(
+        mapper
+            .on_update(&json!({
+                "sessionUpdate": "compaction_update",
+                "compactionId": "c1",
+                "status": "completed"
+            }))
+            .is_empty(),
+        "duplicate completion for the same compactionId is suppressed"
+    );
+
+    let failed = mapper.on_update(&json!({
+        "sessionUpdate": "compaction_update",
+        "compactionId": "c2",
+        "status": "cancelled",
+        "error": "User stopped"
+    }));
+    assert!(matches!(
+        failed.as_slice(),
+        [EngineEvent::Agui(AgUiEvent::Custom { name, value })]
+            if name == "context.compaction_failed"
+                && value["cancelled"] == true
+                && value["message"] == "User stopped"
+    ));
+}
+
+#[test]
+fn kiro_session_info_update_maps_summarization_and_context_usage() {
+    let mut mapper = UpdateMapper::default();
+    let compacted = mapper.on_update(&json!({
+        "sessionUpdate": "session_info_update",
+        "_meta": {
+            "kiro": {
+                "kind": "summarization_completed",
+                "conversationSummary": "Kiro summary"
+            }
+        }
+    }));
+    assert!(matches!(
+        compacted.as_slice(),
+        [EngineEvent::Agui(AgUiEvent::Custom { name, value })]
+            if name == "context.compacted"
+                && value["trigger"] == "auto"
+                && value["summary"] == "Kiro summary"
+    ));
+
+    // Percentage-only context_usage emits no Usage when no numeric tokens are present.
+    assert!(
+        mapper
+            .on_update(&json!({
+                "sessionUpdate": "session_info_update",
+                "_meta": { "kiro": { "kind": "context_usage", "usagePercentage": 9.3 } }
+            }))
+            .is_empty()
+    );
+
+    // Breakdown tokens emit Usage and mark saw_usage_update.
+    let usage = mapper.on_update(&json!({
+        "sessionUpdate": "session_info_update",
+        "_meta": {
+            "kiro": {
+                "kind": "context_usage",
+                "breakdown": {
+                    "tools": { "tokens": 5000, "percent": 0.5 },
+                    "yourPrompts": { "tokens": 450, "percent": 0.4 }
+                }
+            }
+        }
+    }));
+    assert!(mapper.saw_usage_update);
+    assert!(matches!(
+        usage.as_slice(),
+        [EngineEvent::Usage(u)] if u.total_tokens == Some(5450)
+    ));
+}
+
+#[test]
+fn stop_outcome_for_allows_silent_end_turn_on_compact() {
+    use super::permissions::{stop_outcome_after, stop_outcome_for};
+    use crate::agents::driver::RunKind;
+
+    let silent = json!({ "stopReason": "end_turn" });
+    assert!(matches!(
+        stop_outcome_after(&silent, 0, "agent"),
+        EngineOutcome::Failed(_)
+    ));
+    assert_eq!(
+        stop_outcome_for(&silent, 0, "agent", RunKind::Compact),
+        EngineOutcome::Completed
+    );
+}
+
+async fn run_compact_peer(scenario: &str, kiro: bool) -> (Vec<EngineEvent>, Vec<Value>) {
+    use crate::agents::driver::{EngineDriver, RunKind, RunSpec};
+    use crate::agents::engines::known::known_engine;
+    use orbyn_contracts::PermissionMode;
+    use std::collections::BTreeMap;
+
+    let dir = ProbeDir::new().unwrap();
+    let script = dir.path().join("compact_peer.cjs");
+    let record = dir.path().join("calls.jsonl");
+    let cwd = dir.path().join("project");
+    std::fs::create_dir(&cwd).unwrap();
+    let peer_js = r#"
+const fs = require("node:fs");
+const readline = require("node:readline");
+const [scenario, record] = process.argv.slice(2);
+const log = (v) => fs.appendFileSync(record, JSON.stringify(v) + "\n");
+const send = (v) => fs.writeSync(1, JSON.stringify({ jsonrpc: "2.0", ...v }) + "\n");
+readline.createInterface({ input: process.stdin }).on("line", (line) => {
+  const msg = JSON.parse(line);
+  if (!msg.method) return;
+  log(msg);
+  const id = msg.id;
+  if (msg.method === "initialize") {
+    const kiroMeta =
+      scenario === "kiro-supported" || scenario === "kiro-fail"
+        ? { _meta: { kiro: { extensionMethods: ["_kiro/session/compact"] } } }
+        : scenario === "kiro-unsupported"
+          ? { _meta: { kiro: { extensionMethods: [] } } }
+          : {};
+    return send({
+      id,
+      result: {
+        protocolVersion: 1,
+        agentCapabilities: { loadSession: false, ...kiroMeta },
+      },
+    });
+  }
+  if (msg.method === "session/new") {
+    send({ id, result: { sessionId: "s-compact" } });
+    if (scenario === "acp-advertised") {
+      send({
+        method: "session/update",
+        params: {
+          sessionId: "s-compact",
+          update: {
+            sessionUpdate: "available_commands_update",
+            availableCommands: [{ name: "compact", description: "Compact" }],
+          },
+        },
+      });
+    } else if (scenario === "acp-unadvertised") {
+      send({
+        method: "session/update",
+        params: {
+          sessionId: "s-compact",
+          update: {
+            sessionUpdate: "available_commands_update",
+            availableCommands: [{ name: "help", description: "Help" }],
+          },
+        },
+      });
+    }
+    return;
+  }
+  if (msg.method === "_kiro/session/compact") {
+    return send({ id, result: { success: scenario === "kiro-supported" } });
+  }
+  if (msg.method === "session/prompt") {
+    return send({ id, result: { stopReason: "end_turn" } });
+  }
+  send({ id, error: { code: -32601, message: "unsupported" } });
+});
+"#;
+    std::fs::write(&script, peer_js).unwrap();
+    let node = crate::host::process::resolve("node")
+        .expect("Node is required by the repository's protocol fixture");
+    let args = vec![
+        script.to_string_lossy().into_owned(),
+        scenario.to_owned(),
+        record.to_string_lossy().into_owned(),
+    ];
+    let driver = if kiro {
+        let known = known_engine("kiro").unwrap();
+        let mut custom = known.as_custom();
+        custom.id = "kiro-compact-test".into();
+        custom.target = node.path.to_string_lossy().into_owned();
+        custom.args = args;
+        AcpDriver::known(custom, known)
+    } else {
+        AcpDriver::new(CustomEngine {
+            id: "acp-compact-test".into(),
+            name: "ACP Compact Test".into(),
+            tier: EngineTier::Acp,
+            target: node.path.to_string_lossy().into_owned(),
+            args,
+        })
+    };
+    let (tx, mut rx) = tokio::sync::mpsc::channel(32);
+    let spec = RunSpec {
+        run_id: "run".into(),
+        thread_id: "thread".into(),
+        cwd: cwd.clone(),
+        checkout: cwd.clone(),
+        library: cwd,
+        local_skills: None,
+        prompt: "SYSTEM CONTEXT\n\n/compact".into(),
+        user_prompt: "/compact".into(),
+        context: "SYSTEM CONTEXT".into(),
+        kind: RunKind::Compact,
+        mode: PermissionMode::NoApprovals,
+        model: None,
+        effort: None,
+        options: BTreeMap::new(),
+        resume: None,
+        mcp_url: None,
+        run_dir: dir.path().join("run"),
+        confine: None,
+        crew_task: None,
+        result_schema: None,
+        attachments: Vec::new(),
+    };
+    let handle = driver.start_run(spec, tx).await.unwrap();
+    let mut collected = Vec::new();
+    while let Some(event) = tokio::time::timeout(Duration::from_secs(10), rx.recv())
+        .await
+        .unwrap()
+    {
+        let done = matches!(event, EngineEvent::Finished(_));
+        collected.push(event);
+        if done {
+            break;
+        }
+    }
+    handle.task.await.unwrap();
+    let calls = std::fs::read_to_string(&record)
+        .unwrap_or_default()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    (collected, calls)
+}
+
+#[tokio::test]
+async fn compact_gates_acp_commands_and_kiro_extension() {
+    let (events, calls) = run_compact_peer("acp-unadvertised", false).await;
+    assert!(
+        matches!(
+            events.last(),
+            Some(EngineEvent::Finished(EngineOutcome::Failed(msg)))
+                if msg == "This provider does not support /compact. Start a new thread to continue with a fresh context."
+        ),
+        "{events:?}"
+    );
+    assert!(
+        !calls
+            .iter()
+            .any(|c| c.get("method").and_then(Value::as_str) == Some("session/prompt")),
+        "unadvertised agent must not receive session/prompt: {calls:?}"
+    );
+
+    let (events, calls) = run_compact_peer("acp-no-commands", false).await;
+    assert!(
+        matches!(
+            events.last(),
+            Some(EngineEvent::Finished(EngineOutcome::Failed(msg)))
+                if msg == "This provider does not support /compact. Start a new thread to continue with a fresh context."
+        ),
+        "{events:?}"
+    );
+    assert!(
+        !calls
+            .iter()
+            .any(|c| c.get("method").and_then(Value::as_str) == Some("session/prompt")),
+        "agent without available_commands_update must not receive session/prompt: {calls:?}"
+    );
+
+    let (events, calls) = run_compact_peer("acp-advertised", false).await;
+    assert!(
+        matches!(
+            events.last(),
+            Some(EngineEvent::Finished(EngineOutcome::Completed))
+        ),
+        "{events:?}"
+    );
+    let prompt = calls
+        .iter()
+        .find(|c| c.get("method").and_then(Value::as_str) == Some("session/prompt"))
+        .expect("advertised compact should call session/prompt");
+    assert_eq!(prompt["params"]["prompt"][0]["text"], json!("/compact"));
+
+    let (events, calls) = run_compact_peer("kiro-supported", true).await;
+    assert!(
+        matches!(
+            events.last(),
+            Some(EngineEvent::Finished(EngineOutcome::Completed))
+        ),
+        "{events:?}"
+    );
+    assert!(
+        calls
+            .iter()
+            .any(|c| c.get("method").and_then(Value::as_str) == Some("_kiro/session/compact")),
+        "{calls:?}"
+    );
+    assert!(
+        !calls
+            .iter()
+            .any(|c| c.get("method").and_then(Value::as_str) == Some("session/prompt")),
+        "{calls:?}"
+    );
+    assert!(events.iter().any(|e| matches!(
+        e,
+        EngineEvent::Agui(AgUiEvent::Custom { name, value })
+            if name == "context.compacting" && value["trigger"] == "manual"
+    )));
+    assert!(events.iter().any(|e| matches!(
+        e,
+        EngineEvent::Agui(AgUiEvent::Custom { name, value })
+            if name == "context.compacted" && value["trigger"] == "manual"
+    )));
+
+    let (events, _) = run_compact_peer("kiro-fail", true).await;
+    assert!(
+        matches!(
+            events.last(),
+            Some(EngineEvent::Finished(EngineOutcome::Failed(_)))
+        ),
+        "{events:?}"
+    );
+
+    let (events, calls) = run_compact_peer("kiro-unsupported", true).await;
+    assert!(
+        matches!(
+            events.last(),
+            Some(EngineEvent::Finished(EngineOutcome::Failed(msg)))
+                if msg == "This version of Kiro does not support /compact. Start a new thread to continue with a fresh context."
+        ),
+        "{events:?}"
+    );
+    assert!(
+        !calls
+            .iter()
+            .any(|c| c.get("method").and_then(Value::as_str) == Some("_kiro/session/compact")),
+        "{calls:?}"
+    );
 }

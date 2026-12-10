@@ -31,7 +31,6 @@ const PAGES = [
   { name: "the review coverage page", route: "#/settings/crew/capacity/coverage?repo=p-app", scenario: "crew-capacity", wideColumns: 3, wraps: true, oneRowWide: true },
   { name: "the escape log", route: "#/settings/crew/escapes?repo=p-app", scenario: "crew-escapes", wideColumns: 4, wraps: false, oneRowWide: true },
   { name: "the reviewer backtest report", route: "#/settings/crew/backtest/report?id=run-4n", scenario: "crew-backtest-report", wideColumns: 3, wraps: true, oneRowWide: false },
-  { name: "the crew dashboard", route: "#/settings/crew/dashboard?repo=p-app", scenario: "crew", wideColumns: 0, wraps: true, oneRowWide: true },
 ] as const;
 
 async function openCrew(page: Page, route: string, scenario: string) {
@@ -130,8 +129,26 @@ for (const { name, route, scenario, wideColumns, wraps, oneRowWide } of PAGES) {
   });
 }
 
-test(`a Crew sheet page drops its nested padding at ${NARROW}px and keeps it at ${WIDE}px`, async ({ page }) => {
+/**
+ * Legacy `#/crew/review/dashboard` redirects to the 3-tab Crew Home Activity tab filtered to Reviewer;
+ * verify the filter, Reviewer ledger, and zero horizontal overflow across narrow and wide viewports.
+ */
+test(`legacy #/crew/review/dashboard opens Activity filtered to Reviewer without sideways scroll at ${NARROW}px, 480px, and ${WIDE}px`, async ({ page }) => {
   await page.setViewportSize({ width: NARROW, height: 900 });
+  await openCrew(page, "#/crew/review/dashboard?repo=p-app", "crew");
+  await expect(page).toHaveURL(/#\/crew\/activity\?filter=reviewer&project=p-app$/);
+  await expect(page.getByRole("region", { name: "Reviewer ledger" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Reviewer", exact: true })).toHaveAttribute("aria-pressed", "true");
+
+  for (const width of [NARROW, 480, WIDE]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect(page.getByRole("region", { name: "Reviewer ledger" })).toBeVisible();
+    const sideways = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(sideways, `horizontal overflow at ${width}px`).toBeLessThanOrEqual(0);
+  }
+});
+
+test(`a Crew sheet page drops its nested padding at ${NARROW}px and keeps it at ${WIDE}px`, async ({ page }) => {  await page.setViewportSize({ width: NARROW, height: 900 });
   await openCrew(page, "#/settings/crew/backtest", "crew-backtest");
   await expect(page.locator(".cx-frame.cx-sheetpage")).toBeVisible();
   const narrow = await boxes(page);
@@ -209,21 +226,99 @@ test(`the escape detail stacks into one column, boxes first, at ${NARROW}px and 
   expect(wide.time.left, "the time sits in front of the text").toBeLessThan(wide.text.left);
 });
 
-/** pass 217: the live Review tab holds its cards, chips and the "more wait" line inside 640 and 320 px windows. */
+/** Legacy `#/crew/review` redirects to 3-tab Crew Home Activity (Reviewer filter) inside 640 and 320 px windows. */
 for (const width of [640, 320]) {
-  test(`the Review tab stays inside a ${width} px window`, async ({ page }) => {
+  test(`the redirected Activity Reviewer view stays inside a ${width} px window`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
-    await openCrew(page, "#/crew/review", "crew-review-queue");
-    const list = page.getByRole("list", { name: "Merges to review" });
-    await expect(list).toBeVisible();
-    await expect(page.getByTestId("waiting-elsewhere")).toBeVisible();
-    await expect(page.getByRole("group", { name: "Filter the Review queue" })).toBeVisible();
+    await openCrew(page, "#/crew/review", "crew");
+    await expect(page).toHaveURL(/#\/crew\/activity\?filter=reviewer$/);
+    await expect(page.getByRole("region", { name: "Reviewer ledger" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Reviewer", exact: true })).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByRole("list", { name: "Crew activity" })).toBeVisible();
     const overflow = await page.evaluate(() => ({
       page: document.documentElement.scrollWidth - document.documentElement.clientWidth,
-      cards: [...document.querySelectorAll(".crew-apq")].map((card) => card.getBoundingClientRect().right - window.innerWidth),
+      rows: [...document.querySelectorAll(".ch-pv-row")].map((row) => row.getBoundingClientRect().right - window.innerWidth),
     }));
     expect(overflow.page).toBeLessThanOrEqual(0);
-    for (const right of overflow.cards) expect(right).toBeLessThanOrEqual(0);
+    for (const right of overflow.rows) expect(right).toBeLessThanOrEqual(0);
   });
 }
 
+
+// #1006/#1667: the approved narrow rule also applies below the original 640px check.
+for (const width of [390, 460]) {
+  for (const id of ["esc-returnto", "esc-cookie"]) {
+    test(`the escape detail ${id} keeps its content at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await openCrew(page, `#/settings/crew/escapes/detail?id=${id}&repo=p-app`, "crew-escapes");
+      await expect(page.locator(".cx-t14two")).toBeVisible();
+      const narrow = await escapeDetailBoxes(page);
+      expectNoSidewaysScroll(narrow);
+      expect(Math.round(narrow.timeline.left), "one column").toBe(Math.round(narrow.column.left));
+      expect(narrow.timeline.top, "boxes precede Timeline").toBeGreaterThanOrEqual(narrow.column.bottom - 1);
+      expect(narrow.timeline.right, "Timeline stays in page").toBeLessThanOrEqual(narrow.page.right + 1);
+      expect(narrow.time.bottom, "time above text").toBeLessThanOrEqual(narrow.text.top + 1);
+      expect(narrow.text.width, "readable Timeline text").toBeGreaterThan(150);
+
+      const headings = page.locator(".cx-t14col h6").filter({ hasText: /^(The check|Counted against)/ });
+      await expect(headings).toHaveCount(2);
+      const clipping = await headings.evaluateAll((nodes) => nodes.map((node) => {
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        const text = range.getBoundingClientRect();
+        let left = 0;
+        let right = window.innerWidth;
+        let parent: Element | null = node;
+        while (parent) {
+          const style = getComputedStyle(parent);
+          if (["hidden", "clip", "auto", "scroll"].includes(style.overflowX)) {
+            const bounds = parent.getBoundingClientRect();
+            left = Math.max(left, bounds.left);
+            right = Math.min(right, bounds.right);
+          }
+          parent = parent.parentElement;
+        }
+        return { label: node.textContent, left: text.left, right: text.right, width: text.width, clipLeft: left, clipRight: right };
+      }));
+      for (const label of clipping) {
+        expect(label.width, `${label.label} has visible text geometry`).toBeGreaterThan(0);
+        expect(label.left, `${label.label} begins inside its clipping region`).toBeGreaterThanOrEqual(label.clipLeft - 1);
+        expect(label.right, `${label.label} ends inside its clipping region`).toBeLessThanOrEqual(label.clipRight + 1);
+      }
+    });
+  }
+}
+
+/**
+ * How the facts box (`.cx-fkv`) draws each key and its value, as the browser painted them. The page's fixed 96 px key column
+ * wraps a label over three lines once Settings' list leaves the page about 320 px, so below 460 px the box is one column and
+ * every key sits above its value; above it the two sit on one row again.
+ */
+async function factsShape(page: Page) {
+  return page.evaluate(() => {
+    const box = document.querySelector(".cx-t14pg .cx-fbx .cx-fkv");
+    if (!(box instanceof HTMLElement)) throw new Error("no facts box");
+    const cells = [...box.children].map((node) => node.getBoundingClientRect());
+    if (cells.length < 4) throw new Error(`the facts box drew ${cells.length} cells`);
+    const shapes = new Set<string>();
+    for (let at = 0; at + 1 < cells.length; at += 2) {
+      const key = cells[at]!;
+      const value = cells[at + 1]!;
+      const stacked = key.bottom <= value.top + 1;
+      const beside = Math.abs(key.top - value.top) < 2 && key.right <= value.left + 1;
+      shapes.add(stacked ? "stacked" : beside ? "beside" : "neither");
+    }
+    return [...shapes].join(",");
+  });
+}
+
+test(`the review coverage facts box stacks its keys above their values at ${NARROW}px, and not at ${WIDE}px`, async ({ page }) => {
+  await page.setViewportSize({ width: NARROW, height: 900 });
+  await openCrew(page, "#/settings/crew/capacity/coverage?repo=p-app", "crew-capacity");
+  await expect(page.locator(".cx-t14pg .cx-fbx .cx-fkv").first()).toBeVisible();
+  await expect.poll(() => factsShape(page), { message: "every key above its value at the narrow width" }).toBe("stacked");
+
+  // The same page in a window with room for the design's key column: beside again, so the rule is a width rule, not a permanent one.
+  await page.setViewportSize({ width: WIDE, height: 900 });
+  await expect.poll(() => factsShape(page), { message: "every key beside its value at the wide width" }).toBe("beside");
+});

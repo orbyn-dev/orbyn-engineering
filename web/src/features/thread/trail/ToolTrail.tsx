@@ -1,18 +1,21 @@
-import { ChevronRight, Eye, FileText, Folder, Globe, GitFork, Image as ImageIcon, Loader2, Minus, Plug, Search, Square, SquarePen, SquareTerminal, X, AppWindow, Wrench, type LucideIcon } from "lucide-react";
+import { Check, ChevronRight, Copy, Eye, FileText, Folder, Globe, GitFork, Image as ImageIcon, Loader2, Minus, Plug, Search, Square, SquarePen, SquareTerminal, X, AppWindow, Wrench, type LucideIcon } from "lucide-react";
 import { use, useEffect, useRef, useState } from "react";
-import { callDuration } from "../../../lib/format";
+import { callDuration, prettyJson } from "../../../lib/format";
+import { useLayoutWidth } from "../../../lib/useLayout";
 import { callOutcome, traceTool, type CallOutcome } from "../../../product/timeline/toolTrace";
 import type { ToolItem } from "../../../product/timeline/types";
 import { useNow } from "../../../lib/useNow";
 import { useThreadLogs } from "../../../product/state/threadLogs";
 import { useWorkspace } from "../../../product/state/workspace";
 import { Collapsible } from "../../../ui/Collapsible";
+import { IconButton } from "../../../ui/controls";
 import { useOpenControl, useOpenState } from "../../../ui/openState";
+import { ToolbarPopover } from "../../pulls";
 import { HtmlRender } from "../HtmlRender";
 import { McpApp } from "../McpApp";
 import { SurfacedWorkflows, WorkflowCards } from "../WorkflowControls";
 import { useThreadOfTimeline } from "../timelineThread";
-import { callKind, callLabel, callMs, callState, runLabel, runOutcomes, type CallKind, type CallRun, type CallState } from "../toolCalls";
+import { callKind, callLabel, callMs, callState, commandText, plain, runLabel, runOutcomes, type CallKind, type CallRun, type CallState } from "../toolCalls";
 import { crewStartDiskLow } from "../../crew";
 import { Block } from "./blocks/Block";
 import { useRunRow } from "../../codemode";
@@ -100,9 +103,41 @@ function useTip() {
   return { tip, label, props: { onMouseEnter: show, onFocus: show, onMouseLeave: () => setTip(false), onBlur: () => setTip(false) } };
 }
 
-/** One tool call: a row, and the block it opens. */
+function SheetCopyButton({ value }: { value: string }) {
+  const [copied, setCopied] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const copy = () => {
+    if (!value) return;
+    void navigator.clipboard
+      ?.writeText(value)
+      .then(() => {
+        setCopied(true);
+        clearTimeout(timer.current);
+        timer.current = setTimeout(() => setCopied(false), 1500);
+      })
+      .catch(() => {});
+  };
+  return (
+    <>
+      {copied ? (
+        <span className="tc-sheet-copied" role="status">
+          Copied
+        </span>
+      ) : null}
+      <IconButton label="Copy" title="Copy" disabled={!value} onClick={copy}>
+        {copied ? <Check size={14} aria-hidden /> : <Copy size={14} aria-hidden />}
+      </IconButton>
+    </>
+  );
+}
+
+/** One tool call: a row, and the block it opens (or a bottom sheet below 600 px). */
 export function ToolCallRow({ item, live }: { item: ToolItem; live: boolean }) {
   const threadId = useThreadOfTimeline();
+  const phone = useLayoutWidth() === "phone";
+  const [sheet, setSheet] = useState<{ anchor: HTMLElement; seq: number } | null>(null);
+  const sheetSeq = useRef(0);
   const cwd = useWorkspace((s) => (threadId ? s.threads[threadId]?.cwd ?? null : null));
   const cancelled = useThreadLogs((s) => (threadId && item.runId ? s.logs[threadId]?.runs[item.runId]?.outcome === "cancelled" : false));
   const surfaced = use(SurfacedWorkflows);
@@ -128,43 +163,118 @@ export function ToolCallRow({ item, live }: { item: ToolItem; live: boolean }) {
       ? withState([full, resultText(item, null, cancelled, ms)].filter(Boolean).join(" "), state)
       : [full, resultText(item, outcome, cancelled, ms)].filter(Boolean).join(" ");
   const command = kind === "command" ? traceTool(item).command : null;
+  const rowClassName = `tcr ${codeRow?.tone === "wait" ? "s-wait" : stateClass(state)}`.trim();
+  const summary = (
+    <>
+      <span className="tic">
+        <StateIcon state={state} outcome={outcome} Icon={Icon} />
+      </span>
+      <span className="lb" ref={labelRef} data-command={command ?? undefined}>
+        {label.verb ? <span className="tla">{label.verb}</span> : null}
+        {label.object ? <span className={`tlb${label.fill ? " tlfill" : ""}`}>{label.object}</span> : null}
+        {label.note ? <span className="tln">{label.note}</span> : null}
+        {tip ? (
+          <span className="tctip" role="tooltip">
+            {full}
+          </span>
+        ) : null}
+      </span>
+      {lowDisk ? <span className="crew-tool-state">Not started</span> : null}
+      {codeRow ? (
+        <span className="du">{codeRow.tone === "wait" ? <span className="am">{codeRow.due}</span> : codeRow.due}</span>
+      ) : (
+        <CallResult item={item} outcome={outcome} interrupted={cancelled} ms={ms} />
+      )}
+      <span className="tcv">
+        <ChevronRight size={14} aria-hidden />
+      </span>
+    </>
+  );
+  const sheetTitle = kind === "command" ? commandText(item) : full;
+  const rawOut = item.result ?? item.output;
+  const sheetCopyValue = rawOut && rawOut.trim() !== "" ? plain(rawOut) : (command ?? (prettyJson(item.args) || full));
+  const sheetStatus = outcome === "failed" || state === "failed"
+    ? <span className="tc-sheet-status fail">Failed{failedExit(item)}</span>
+    : outcome === "no-result"
+      ? <span className="tc-sheet-status">No result</span>
+      : outcome === "unknown"
+        ? <span className="tc-sheet-status">Outcome unknown</span>
+        : state === "running"
+          ? <span className="tc-sheet-status">Running</span>
+          : state === "stopped"
+            ? <span className="tc-sheet-status">Stopped</span>
+            : null;
   return (
     <>
-      <Collapsible
-        className="tcw"
-        persistId={`tool:${item.key}`}
-        data-live={running || undefined}
-        summaryClassName={`tcr ${codeRow?.tone === "wait" ? "s-wait" : stateClass(state)}`.trim()}
-        summaryProps={{ ...props, "aria-label": spoken }}
-        summary={
-          <>
-            <span className="tic">
-              <StateIcon state={state} outcome={outcome} Icon={Icon} />
-            </span>
-            <span className="lb" ref={labelRef} data-command={command ?? undefined}>
-              {label.verb ? <span className="tla">{label.verb}</span> : null}
-              {label.object ? <span className={`tlb${label.fill ? " tlfill" : ""}`}>{label.object}</span> : null}
-              {label.note ? <span className="tln">{label.note}</span> : null}
-              {tip ? (
-                <span className="tctip" role="tooltip">
-                  {full}
-                </span>
-              ) : null}
-            </span>
-            {lowDisk ? <span className="crew-tool-state">Not started</span> : null}
-            {codeRow ? (
-              <span className="du">{codeRow.tone === "wait" ? <span className="am">{codeRow.due}</span> : codeRow.due}</span>
-            ) : (
-              <CallResult item={item} outcome={outcome} interrupted={cancelled} ms={ms} />
-            )}
-            <span className="tcv">
-              <ChevronRight size={14} aria-hidden />
-            </span>
-          </>
-        }
-      >
-        <Block item={item} running={running} state={callStateNow} ms={ms} cwd={cwd} live={live} />
-      </Collapsible>
+      {phone ? (
+        <div className="tcw" data-live={running || undefined}>
+          <button
+            {...props}
+            type="button"
+            className={rowClassName}
+            aria-label={spoken}
+            aria-haspopup="dialog"
+            aria-expanded={sheet !== null}
+            onClick={(event) => {
+              const target = event.currentTarget;
+              const isClosing = sheet !== null && document.querySelector(".pulls-sheet[data-closing]") !== null;
+              if (sheet && !isClosing) {
+                setSheet(null);
+              } else {
+                sheetSeq.current += 1;
+                setSheet({ anchor: target, seq: sheetSeq.current });
+              }
+            }}
+          >
+            {summary}
+          </button>
+        </div>
+      ) : (
+        <Collapsible
+          className="tcw"
+          persistId={`tool:${item.key}`}
+          data-live={running || undefined}
+          summaryClassName={rowClassName}
+          summaryProps={{ ...props, "aria-label": spoken }}
+          summary={summary}
+        >
+          <Block item={item} running={running} state={callStateNow} ms={ms} cwd={cwd} live={live} />
+        </Collapsible>
+      )}
+      {sheet ? (
+        <ToolbarPopover
+          key={sheet.seq}
+          anchor={sheet.anchor}
+          label={sheetTitle}
+          layout="sheet"
+          closeNow={!phone}
+          onClose={() => {
+            const closedSeq = sheet.seq;
+            setSheet((current) => (current?.seq === closedSeq ? null : current));
+          }}
+        >
+          {(dismiss) => (
+            <>
+              <div className="pulls-sheet-top" data-sheet-handle>
+                <span className="pulls-grab" aria-hidden />
+                <div className="pulls-sheet-head tc-sheet-head">
+                  <b title={sheetTitle}>{sheetTitle}</b>
+                  {sheetStatus}
+                  <div className="tc-sheet-actions">
+                    <SheetCopyButton value={sheetCopyValue} />
+                    <IconButton label="Close" onClick={dismiss}>
+                      <X size={14} aria-hidden />
+                    </IconButton>
+                  </div>
+                </div>
+              </div>
+              <div className="pulls-sheet-body tc-sheet-body">
+                <Block item={item} running={running} state={callStateNow} ms={ms} cwd={cwd} live={live} onNavigate={dismiss} />
+              </div>
+            </>
+          )}
+        </ToolbarPopover>
+      ) : null}
       {/* A published page is the result, so it stays visible with the details closed. */}
       <HtmlRender item={item} threadId={threadId} />
       <McpApp item={item} threadId={threadId} />

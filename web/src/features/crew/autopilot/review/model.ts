@@ -38,8 +38,12 @@ export type EntryState = "waiting" | "overdue" | "reverted";
 /** One merge to main in the Review queue, or a batch of Low merges. */
 export interface QueueEntry {
   id: string;
+  /** The merge commit the service sent; an answer names it so a merge that changed since is refused. Absent on a sample. */
+  mergeCommit?: string;
   tier: Tier;
   title: string;
+  /** When the merge landed (unix seconds). Present on live entries so the oldest waiting merge can be focused. */
+  mergedUnix?: number;
   /** Who merged it, when, with what, and where. Display text. */
   meta: string;
   /** Neutral marker when the merge came from a demoted or promoted area. */
@@ -53,8 +57,12 @@ export interface QueueEntry {
   footer: string;
   /** Present on an overdue item: the tag before the footer. */
   overdueTag?: string;
+  /** Whether the watch on main saw a non-reproducing (flaky) failure for this merge. */
+  flaky?: boolean;
   /** More than one Low merge reviewed together. */
   batchSize?: number;
+  /** Present on a live reverted merge: what the service's read says about its revert. The frames' samples carry none. */
+  revert?: { by: "crew" | "person" | undefined; reason: string | undefined; commit: string | undefined; taskId: string | undefined };
 }
 
 export interface QueueBanner {
@@ -153,6 +161,7 @@ export interface CommitRow {
   title: string;
   merged: string;
   state: CommitState;
+  flaky?: boolean;
 }
 
 export interface WatchEvidence {
@@ -172,6 +181,7 @@ export interface WatchAction {
 
 export interface WatchData {
   health: string;
+  flaky?: boolean;
   strip: { tone: "bad" | "ok"; heading?: string; text: string; actions: WatchAction[] };
   ask?: { heading: string; text: string; actions: WatchAction[] };
   list?: { heading: string; summary: string; rows: CommitRow[] };
@@ -182,14 +192,16 @@ export interface WatchData {
 export interface DigestGroup {
   count: number;
   heading: string;
-  summary: string;
+  /** The line under the count. Left out where the read states no sentence for the group rather than filling one in. */
+  summary?: string;
   rows: { tier: Tier; title: string; at: string }[];
 }
 
 export interface DigestData {
   date: string;
   groups: DigestGroup[];
-  also?: { heading: string; text: string };
+  /** What else the window held: one paragraph, or the read's own facts one per line. */
+  also?: { heading: string; text?: string; rows?: string[] };
   quiet?: { heading: string; text: string; action: string };
 }
 

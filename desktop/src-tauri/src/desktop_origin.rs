@@ -35,6 +35,18 @@ pub fn preview(service: &Url, thread_id: &str, tab_id: &str) -> Option<Url> {
     Some(target)
 }
 
+pub fn menubar(service: &Url) -> Url {
+    let mut target = application(service);
+    target.set_fragment(Some("/menubar"));
+    target
+}
+
+pub fn quick_launcher(service: &Url) -> Url {
+    let mut target = application(service);
+    target.set_fragment(Some("/quick-launcher"));
+    target
+}
+
 pub fn startup() -> Url {
     Url::parse(if cfg!(windows) {
         "http://orbyn-startup.localhost/index.html"
@@ -138,9 +150,15 @@ pub fn is_application(url: &Url) -> bool {
 }
 
 /// The bundled product document's one main window is the only caller of the product
-/// commands (`crew_presence`, `person_key`, `pick_folder` and the six `snapshot_*` ones).
+/// commands (`crew_presence`, `person_key`, `pick_folder`, `save_run_page`, `reveal_saved_run_page` and the six `snapshot_*` ones).
 pub fn is_product_caller(label: &str, url: &Url) -> bool {
     label == "main" && is_application(url)
+}
+
+/// The bundled product document's main window and shell overlay windows (`menubar`, `quick-launcher`)
+/// may call the quick-launcher state/navigation commands.
+pub fn is_shell_surface_caller(label: &str, url: &Url) -> bool {
+    (label == "main" || label == "menubar" || label == "quick-launcher") && is_application(url)
 }
 
 /// The startup commands (retry, show log, quit) belong only to the separate, static
@@ -379,10 +397,18 @@ mod tests {
             granted,
             [
                 "allow-crew-presence",
+                "allow-menubar-action",
                 "allow-person-key",
                 "allow-pick-folder",
+                "allow-quick-launcher-configure",
+                "allow-quick-launcher-hide",
+                "allow-quick-launcher-open",
+                "allow-quick-launcher-setup",
+                "allow-quick-launcher-state",
                 "allow-quit-core",
                 "allow-restart-core",
+                "allow-reveal-saved-run-page",
+                "allow-save-run-page",
                 "allow-show-core-log",
                 "allow-snapshot-capture",
                 "allow-snapshot-configure",
@@ -418,12 +444,20 @@ mod tests {
                 "presence::crew_presence",
                 "person_key::person_key",
                 "folder_picker::pick_folder",
+                "run_page_save::save_run_page",
+                "run_page_save::reveal_saved_run_page",
                 "snapshot::snapshot_state",
                 "snapshot::snapshot_configure",
                 "snapshot::snapshot_capture",
                 "snapshot::snapshot_take",
                 "snapshot::snapshot_discard",
                 "snapshot::snapshot_setup",
+                "quick_launcher::quick_launcher_state",
+                "quick_launcher::quick_launcher_configure",
+                "quick_launcher::quick_launcher_setup",
+                "quick_launcher::quick_launcher_open",
+                "quick_launcher::quick_launcher_hide",
+                "quick_launcher::menubar_action",
                 "window_frame::window_menu_run",
                 "window_frame::window_set_maximize_rect"
             ]
@@ -464,7 +498,32 @@ mod tests {
             serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
         assert_eq!(
             config["app"]["security"]["capabilities"],
-            serde_json::json!(["main", "main-macos", "main-windows"])
+            serde_json::json!(["main", "main-macos", "main-windows", "shell-windows"])
+        );
+        let shell_windows: serde_json::Value =
+            serde_json::from_str(include_str!("../capabilities/shell-windows.json")).unwrap();
+        assert_eq!(
+            shell_windows["windows"],
+            serde_json::json!(["menubar", "quick-launcher"])
+        );
+        assert!(shell_windows.get("remote").is_none());
+        let mut shell_granted: Vec<_> = shell_windows["permissions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item.as_str().unwrap().to_string())
+            .collect();
+        shell_granted.sort();
+        assert_eq!(
+            shell_granted,
+            [
+                "allow-menubar-action",
+                "allow-quick-launcher-hide",
+                "allow-quick-launcher-open",
+                "allow-quick-launcher-state",
+                "core:event:allow-listen",
+                "core:event:allow-unlisten"
+            ]
         );
         // No other capability file grants any of them.
         let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("capabilities");
@@ -496,6 +555,10 @@ mod tests {
                 "snapshot_take",
                 "snapshot_discard",
                 "snapshot_setup",
+                "quick-launcher-configure",
+                "quick-launcher-setup",
+                "quick_launcher_configure",
+                "quick_launcher_setup",
             ] {
                 assert!(
                     !text.contains(permission),
@@ -514,12 +577,20 @@ mod tests {
             "crew_presence",
             "person_key",
             "pick_folder",
+            "save_run_page",
+            "reveal_saved_run_page",
             "snapshot_state",
             "snapshot_configure",
             "snapshot_capture",
             "snapshot_take",
             "snapshot_discard",
             "snapshot_setup",
+            "quick_launcher_state",
+            "quick_launcher_configure",
+            "quick_launcher_setup",
+            "quick_launcher_open",
+            "quick_launcher_hide",
+            "menubar_action",
             "window_menu_run",
             "window_set_maximize_rect",
         ] {
@@ -584,5 +655,19 @@ mod tests {
         );
         assert!(preview(&service, "thread/other", "tab").is_none());
         assert!(preview(&service, "thread", "tab#other").is_none());
+    }
+
+    #[test]
+    fn shell_surface_callers_are_limited_to_bundled_shell_windows() {
+        let service = Url::parse("http://127.0.0.1:30001/?token=test").unwrap();
+        let menubar_url = menubar(&service);
+        let launcher_url = quick_launcher(&service);
+        assert_eq!(menubar_url.fragment(), Some("/menubar"));
+        assert_eq!(launcher_url.fragment(), Some("/quick-launcher"));
+        assert!(is_shell_surface_caller("main", &menubar_url));
+        assert!(is_shell_surface_caller("menubar", &menubar_url));
+        assert!(is_shell_surface_caller("quick-launcher", &launcher_url));
+        assert!(!is_shell_surface_caller("preview-t1", &launcher_url));
+        assert!(!is_shell_surface_caller("menubar", &startup()));
     }
 }

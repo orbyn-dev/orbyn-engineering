@@ -52,6 +52,9 @@ async fn a_typed_reply_reaches_claude_as_the_reason_it_was_declined() {
     let dir = TempDir::new();
     let log = dir.path().join("l");
     let (service, thread) = setup(&dir, engines(true, &log), "claude").await;
+    service
+        .patch(&thread, json!({ "permission_mode": "supervised" }))
+        .await;
     service.admit(&thread, "[approve]").await;
     let approval = loop {
         let pending = service.json("/api/approvals?state=pending").await;

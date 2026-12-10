@@ -1,19 +1,19 @@
 # Design
 
 Orbyn's own look. Every feature in `docs/parity.md` stays; the interface follows the
-internal designs, not another product's appearance or layout. `docs/design-inventory.md`
-maps every design screen and motion to this app.
+[Orbyn designs](https://github.com/orbyn-dev/orbyn-designs) (open-source design frames and briefs), not another product's appearance or layout. `docs/design-inventory.md`
+maps every design screen and motion to this app; see the [public product-line docs hub](https://github.com/orbyn-dev/orbyn-doc) for cross-product documentation.
 
 ## Sources of truth
 
-The internal designs, in order of authority:
+The design sets in [orbyn-designs](https://github.com/orbyn-dev/orbyn-designs), in order of authority:
 
 1. Engineer Designs: the screens of Orbyn Engineering.
 2. Components: the shared controls.
 3. Motion Designs: timing, easing and reduced-motion forms.
 4. Account Designs: the account and connected-app screens that Engineering shows.
 
-These are named in words only; the repository links to none of them. Their HTML is the
+Their HTML in [orbyn-designs](https://github.com/orbyn-dev/orbyn-designs) is the
 source of values.
 
 There is one token file, `web/src/styles/tokens.css`. Its values come only from the
@@ -64,9 +64,9 @@ weight, never bold. Sizes stay on the scale in `tokens.css`.
 
 ## Frame
 
-The window is a 40px title bar over two columns: the sidebar and the main sheet. Tokens:
-`--titlebar-h` 40px, `--sidebar-w` 224px, `--context-w` 380px, `--rail-w` 300px (Ledger
-details), `--drawer-w` 360px (Reading panel), `--lights-w` 78px. The sizes 13px
+The window is a 44px title bar over two columns: the sidebar and the main sheet. Tokens:
+`--titlebar-h` 44px, `--sidebar-w` 224px, `--context-w` 380px, `--rail-w` 300px (Ledger
+details), `--drawer-w` 360px (Reading panel), `--lights-w` 64px. The sizes 13px
 (`--text-nav`), 11.5px (`--text-label`) and 22px (`--text-page`) joined the type scale.
 
 - Title bar (`app/TitleBar.tsx`): 13px muted text with the sidebar toggle, "Orbyn"
@@ -76,7 +76,7 @@ details), `--drawer-w` 360px (Reading panel), `--lights-w` 78px. The sizes 13px
   lights; the browser build shows no spacer.
 - Sidebar, 6px 10px 10px padding: a 32px "Search or ask ⌘K" row that opens the command
   palette (which searches threads, commands and messages); labelled 30px nav rows with
-  icons (New thread, Pull requests, Usage, Scheduled tasks); a "Projects" label (11.5px,
+  icons (`New thread`, `Pull requests`, `Issues` when the service reports trackers, `Crew` when `crew_preview` is on, `Usage`, `Scheduled tasks`, `Memory` `#2996`), a `Tools` group (`Review gate` `#3020`, `Skills`), a "Projects" label (11.5px,
   faint) with three small tools (search the list, filter by project, add project); then
   the thread list; Settings pinned at the bottom with the update, provider-update and
   undo notices above it. The selected row has the `--color-selected` fill.
@@ -124,7 +124,7 @@ details), `--drawer-w` 360px (Reading panel), `--lights-w` 78px. The sizes 13px
 
 ## Pages
 
-Pull requests, Usage and Scheduled tasks are pages in the main sheet, not overlays. Each
+Pull requests, Issues, Crew, Usage, Scheduled tasks, Memory, Review gate, and Skills are pages in the main sheet, not overlays. Each
 has the page heading and 28px content padding.
 
 - Pull requests: filter pills (Open and Drafts, each with a count) beside search, Sort,
@@ -210,9 +210,9 @@ Threads.
 ## Side panel tabs
 
 The side panel starts with no tab in every thread. Its strip is the tabs, the + launcher and the
-maximise and close buttons. The launcher lists the panel's surfaces (Changes, Browser, Activity, Side chat, Tools,
-Linked threads, Review and comments, then Devices (Beta) and, when the service offers one, Library),
-then Crew views drawn as Planned and Open file…, which opens the file picker; the empty panel says
+maximise and close buttons. The launcher lists the panel's surfaces (Changes, Browser, Activity, Side chat, Crew when `crew_preview` is on, Tools,
+Linked threads, Review and comments, Devices (Beta) when the service reports devices, Library when the service offers one, and Review gate when the thread reports one),
+then Crew views (a submenu of 5 live views — Background, Merge queue `#3012`, Dashboard, Capacity, and Coverage `#3018` — when `crew_preview` is on, which is on by default unless `ORBYN_CREW_PREVIEW=0` or `=false` opts out; drawn as Planned only when turned off) and Open file…, which opens the file picker; the empty panel says
 "Add a tab with +, or open a file from the left bar." and offers Changes, Browser and Tools. Tabs are
 browser-style: the ⋯ under the strip closes the tab, the others or all of them, a drag reorders (a line
 shows where it lands, the other slots slide aside over `--m-fast`, Escape cancels) and "Reset tab order"
@@ -221,14 +221,13 @@ remembered per thread, and closing the panel does not forget them. An entry show
 already has (Changes ⌘D, Browser ⌘⇧J, Open file… ⌘P, Ctrl on Windows) and the rest show none; the tab
 menu's Close tab follows the person's keymap for `rightPanel.close` and shows no key once they remove
 it. Files is no tab: the left bar's Files view is the explorer, which opens a file as a tab, and a
-Files id saved before it is dropped. Crew views opens nothing until something reads a thread's crew
-views; the Crew Review queue is a screen of its own and stays preview-only.
+Files id saved before it is dropped. Choosing a Crew view opens or focuses the Crew tab on that view (Background, Merge queue, Dashboard, Capacity, or Coverage) while `crew_preview` is on; Crew's Review tab is live.
 
 ## Settings
 
 Settings is a page in the frame's main area, not a dialog. A 260px section list sits on
 the left: "Find a setting" search (it lists matching settings and reveals the chosen
-row), then General to Keybindings, the Agents group (Providers, Threads, Scheduled tasks), the Code group (Projects, Source control, Worktrees), then Maintenance, Labs, About and Archive.
+row), then General, Account (when the sign-in gate is on), Connections (`#2982`, read-only), Appearance, Chat, Diffs & pull requests and Keybindings, the Agents group (Providers, Tools and connectors, Threads, Scheduled tasks, Crew when `crew_preview` is on, Secrets), the Code group (Projects, Source control, Worktrees, Browser), then Maintenance, Labs, About and Archive.
 The open section shows a 22px title with a close button, an optional scope line ("Applying settings for"
 a project, or "Applies to this computer" in General), then rows: 52px, a label with a small
 description at the left, the control at the right, one hairline between rows. Toggles are 30x18

@@ -154,3 +154,67 @@ async fn an_attached_transcript_reaches_the_engine_as_a_masked_copy_never_the_st
         "{text}"
     );
 }
+
+#[tokio::test]
+async fn attached_image_and_masked_text_paths_reach_run_spec_attachments() {
+    type Recorded = Arc<std::sync::Mutex<Vec<(Vec<std::path::PathBuf>, Vec<Vec<u8>>)>>>;
+    let secret = a_secret();
+    let seen: Recorded = Arc::default();
+    let script: Script = {
+        let seen = seen.clone();
+        Arc::new(move |spec: RunSpec, events, _| {
+            let bytes = spec
+                .attachments
+                .iter()
+                .map(|path| std::fs::read(path).unwrap_or_default())
+                .collect();
+            seen.lock().unwrap().push((spec.attachments, bytes));
+            tokio::spawn(async move {
+                let _ = events.send(text("done")).await;
+                let _ = events
+                    .send(EngineEvent::Finished(EngineOutcome::Completed))
+                    .await;
+            })
+        })
+    };
+    let f = fixture(script).await;
+    let png_bytes = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR";
+    let env_body = format!("REMOTE={secret}\nMODE=dev\n");
+    let png = f
+        .core
+        .add_attachment(&f.thread, "shot.png", "image/png", png_bytes)
+        .unwrap();
+    let env = f
+        .core
+        .add_attachment(&f.thread, ".env", "text/plain", env_body.as_bytes())
+        .unwrap();
+    let stored = f.core.store.list_attachments(&f.thread).unwrap();
+    let stored_png = std::path::PathBuf::from(&stored[0].1);
+    let stored_env = std::path::PathBuf::from(&stored[1].1);
+
+    let run = f
+        .core
+        .runs
+        .admit_with(&f.thread, "inspect", &[png.id, env.id], "t")
+        .unwrap();
+    assert_eq!(until_terminal(&f.core, &run.id).await, RunState::Completed);
+
+    let plain = f.core.runs.admit(&f.thread, "no files", "t").unwrap();
+    assert_eq!(
+        until_terminal(&f.core, &plain.id).await,
+        RunState::Completed
+    );
+
+    let recorded = seen.lock().unwrap().clone();
+    assert_eq!(recorded.len(), 2);
+    let (paths, contents) = &recorded[0];
+    assert_eq!(paths.len(), 2);
+    assert_eq!(paths[0], stored_png);
+    assert_eq!(contents[0], png_bytes);
+    assert_ne!(paths[1], stored_env);
+    assert_eq!(
+        String::from_utf8(contents[1].clone()).unwrap(),
+        "REMOTE=[hidden: GitHub token]\nMODE=dev\n"
+    );
+    assert!(recorded[1].0.is_empty());
+}

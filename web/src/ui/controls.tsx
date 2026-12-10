@@ -11,6 +11,7 @@ import {
 export type ButtonTone = "primary" | "secondary" | "quiet" | "danger";
 
 interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+  ref?: Ref<HTMLButtonElement>;
   tone?: ButtonTone;
   small?: boolean;
   busy?: boolean;
@@ -65,7 +66,7 @@ interface IconButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   pressed?: boolean;
 }
 
-export function IconButton({ label, pressed, children, className, ...rest }: IconButtonProps) {
+export function IconButton({ label, pressed, title, children, className, ...rest }: IconButtonProps) {
   return (
     <button
       type="button"
@@ -73,7 +74,7 @@ export function IconButton({ label, pressed, children, className, ...rest }: Ico
       className={["icon-btn", className ?? ""].filter(Boolean).join(" ")}
       aria-label={label}
       aria-pressed={pressed}
-      title={label}
+      title={title ?? label}
     >
       {children}
     </button>

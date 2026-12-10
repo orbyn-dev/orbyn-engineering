@@ -1,13 +1,16 @@
 // The one door this feature uses to reach the API client. Named operations and
 // hooks live here; no file in the feature calls the transport directly.
-import { request } from "../../api/client";
+import { api, request } from "../../api/client";
+import { notifyRedactionChanged, readRedactionLedger, readSecrets } from "../../api/redaction";
 import type {
   AcpRegistryEntry,
   CleanupReport,
   Diagnostics,
+  EngineInstalls,
   ForgeStatus,
   KeybindingsView,
   OtlpResult,
+  ProviderList,
   ScheduledTask,
   Thread,
 } from "../../api/types";
@@ -15,12 +18,10 @@ import type { BrowserProfile } from "../../generated/BrowserProfile";
 import type { AcpNativeSessionImported } from "../../generated/AcpNativeSessionImported";
 import type { AcpNativeSessionPage } from "../../generated/AcpNativeSessionPage";
 import type { AcpSessionCapabilities } from "../../generated/AcpSessionCapabilities";
-import type { EngineInstalls } from "../../generated/EngineInstalls";
 import type { HistoryScan } from "../../generated/HistoryScan";
 import type { HistorySessionImported } from "../../generated/HistorySessionImported";
 import type { KeybindingReset } from "../../generated/KeybindingReset";
 import type { ProjectScopeCatalog } from "../../generated/ProjectScopeCatalog";
-import type { ProviderList } from "../../generated/ProviderList";
 import type { RecentRequests } from "../../generated/RecentRequests";
 import type { RedactionPatternDetail } from "../../generated/RedactionPatternDetail";
 import type { RedactionPatternInput } from "../../generated/RedactionPatternInput";
@@ -118,8 +119,9 @@ export function readCleanupReport(signal?: AbortSignal) {
   return request<CleanupReport | null>("GET", "/api/storage/cleanup", undefined, signal);
 }
 
-export function runCleanup() {
-  return request<CleanupReport>("POST", "/api/storage/cleanup");
+/** Runs the cleanup; `kinds` limits it to those entry kinds (worktree, artifact, log), none means every kind. */
+export function runCleanup(kinds?: string[]) {
+  return request<CleanupReport>("POST", "/api/storage/cleanup", kinds ? { kinds } : undefined);
 }
 
 export function scanHistory() {
@@ -137,6 +139,11 @@ export function listRegistry(query: string, signal?: AbortSignal) {
 /** What installs, updates and removals of one engine did, and the vendor's install page while it is missing. */
 export function engineInstalls(engineId: string, signal?: AbortSignal) {
   return request<EngineInstalls>("GET", `/api/engines/${q(engineId)}/installs`, undefined, signal);
+}
+
+/** Installs a missing engine using its official non-interactive installer. */
+export function installEngine(engineId: string) {
+  return api.installEngine(engineId);
 }
 
 export function addRegistryEntry(id: string, distribution: string | undefined) {
@@ -177,28 +184,31 @@ export { inDesktopApp, onShellChange } from "../../api/shell";
 export { SseParser } from "../../api/sse";
 
 // Settings › Secrets. Every write answers with the whole view.
-export function readSecrets(signal?: AbortSignal) {
-  return request<RedactionSettings>("GET", "/api/settings/secrets", undefined, signal);
-}
+export { readRedactionLedger, readSecrets };
+
+const notify = (settings: RedactionSettings) => {
+  notifyRedactionChanged(settings);
+  return settings;
+};
 
 export function changeSecretSurfaces(change: RedactionSurfaceChange) {
-  return request<RedactionSettings>("PUT", "/api/settings/secrets/surfaces", change);
+  return request<RedactionSettings>("PUT", "/api/settings/secrets/surfaces", change).then(notify);
 }
 
 export function changeSecretFormat(id: string, enabled: boolean) {
-  return request<RedactionSettings>("PUT", `/api/settings/secrets/formats/${q(id)}`, { enabled });
+  return request<RedactionSettings>("PUT", `/api/settings/secrets/formats/${q(id)}`, { enabled }).then(notify);
 }
 
 export function changeSecretProject(id: string, redaction: boolean) {
-  return request<RedactionSettings>("PUT", `/api/settings/secrets/projects/${q(id)}`, { redaction });
+  return request<RedactionSettings>("PUT", `/api/settings/secrets/projects/${q(id)}`, { redaction }).then(notify);
 }
 
 export function saveSecretPattern(id: string | null, input: RedactionPatternInput) {
-  return request<RedactionSettings>(id ? "PUT" : "POST", id ? `/api/settings/secrets/patterns/${q(id)}` : "/api/settings/secrets/patterns", input);
+  return request<RedactionSettings>(id ? "PUT" : "POST", id ? `/api/settings/secrets/patterns/${q(id)}` : "/api/settings/secrets/patterns", input).then(notify);
 }
 
 export function deleteSecretPattern(id: string) {
-  return request<RedactionSettings>("DELETE", `/api/settings/secrets/patterns/${q(id)}`);
+  return request<RedactionSettings>("DELETE", `/api/settings/secrets/patterns/${q(id)}`).then(notify);
 }
 
 export function trySecretPattern(input: RedactionPatternTestInput, signal?: AbortSignal) {
@@ -231,4 +241,14 @@ export function clearBrowserProfile(id: string) {
 
 export function deleteBrowserProfile(id: string) {
   return request<void>("DELETE", `/api/browser-profiles/${q(id)}`);
+}
+
+export interface ResetAppResult {
+  reset: boolean;
+  preserved_repos: boolean;
+}
+
+/** Erases local app data (threads, Crew teams, saved settings and caches) without touching code folders on disk. */
+export function resetAppData(confirm: string) {
+  return request<ResetAppResult>("POST", "/api/settings/reset-app", { confirm });
 }

@@ -19,18 +19,19 @@ beforeEach(() => {
   window.location.hash = "#/threads/t-done";
 });
 
-it("the Details popover's Tools row counts what is ready, names what is not, and opens the Tools tab", async () => {
+it("the Details panel's Tools row counts what is ready, names what is not, and opens the Tools tab", async () => {
   const user = userEvent.setup();
   render(<App />);
-  await user.click(await screen.findByRole("button", { name: "Details" }));
+  await user.click(await screen.findByRole("button", { name: "Thread menu" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Details" }));
   const row = await screen.findByRole("button", { name: "Tools" });
   await waitFor(() => expect(row).toHaveTextContent("8 ready"));
   expect(row).toHaveTextContent("1 needs sign-in · 1 failed");
   // The tab is not in the row until it is asked for.
   expect(screen.queryByRole("tab", { name: "Tools" })).toBeNull();
   await user.click(row);
-  // Opening the tab puts the popover away.
-  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Thread details" })).toBeNull());
+  // Switching to Tools hides the Details tab body.
+  await waitFor(() => expect(screen.queryByRole("group", { name: "Thread details" })).toBeNull());
   const tab = await screen.findByRole("tab", { name: "Tools" });
   expect(tab).toHaveAttribute("aria-selected", "true");
   expect(await screen.findByRole("region", { name: "Your MCP servers" })).toBeInTheDocument();
@@ -44,7 +45,8 @@ it("says Shown once this engine has run on the row before a reporting engine has
   const user = userEvent.setup();
   vi.spyOn(api, "threadTools").mockResolvedValue({ ...engineTools("claude"), reported: false, groups: [], not_reported: [] });
   render(<App />);
-  await user.click(await screen.findByRole("button", { name: "Details" }));
+  await user.click(await screen.findByRole("button", { name: "Thread menu" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Details" }));
   const row = await screen.findByRole("button", { name: "Tools" });
   await waitFor(() => expect(row).toHaveTextContent("Shown once this engine has run"));
 });
@@ -53,7 +55,8 @@ it("says Not reported by the engine on the row for one that lists no tools", asy
   const user = userEvent.setup();
   vi.spyOn(api, "threadTools").mockRejectedValue(new ApiFailure("unsupported", "This engine does not report its tools.", 422));
   render(<App />);
-  await user.click(await screen.findByRole("button", { name: "Details" }));
+  await user.click(await screen.findByRole("button", { name: "Thread menu" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Details" }));
   const row = await screen.findByRole("button", { name: "Tools" });
   await waitFor(() => expect(row).toHaveTextContent(/^Tools\s*Not reported by Claude Code/));
   expect(row).not.toHaveTextContent("Couldn’t read");

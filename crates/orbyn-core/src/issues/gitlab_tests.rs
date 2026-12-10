@@ -132,6 +132,35 @@ async fn a_list_maps_fields_states_and_totals() {
 }
 
 #[tokio::test]
+async fn the_sort_option_picks_the_field_gitlab_orders_by() {
+    let server = answering(vec![1]).await;
+    let gitlab = reader(&server);
+    for (sort, field) in [
+        (crate::issues::query::IssueSort::Created, "created_at"),
+        (crate::issues::query::IssueSort::Updated, "updated_at"),
+    ] {
+        gitlab
+            .list(
+                "grp/proj",
+                &IssueQuery {
+                    sort,
+                    ..IssueQuery::default()
+                },
+            )
+            .await
+            .unwrap();
+        let listing = server
+            .seen()
+            .into_iter()
+            .rev()
+            .find(|r| r.path().ends_with("/issues"))
+            .unwrap();
+        assert_eq!(listing.param("order_by").as_deref(), Some(field));
+        assert_eq!(listing.param("sort").as_deref(), Some("desc"));
+    }
+}
+
+#[tokio::test]
 async fn the_four_filters_become_gitlab_parameters() {
     let server = answering(vec![1]).await;
     let gitlab = reader(&server);
@@ -260,6 +289,20 @@ async fn a_cursor_carries_to_the_next_page_and_only_for_its_own_scope_and_filter
             "{scope} {text:?} {state:?}"
         );
     }
+    let sort_changed = gitlab
+        .list(
+            "grp/proj",
+            &IssueQuery {
+                sort: crate::issues::query::IssueSort::Created,
+                ..with("grp/proj", cursor.as_str(), StateFilter::Open)
+            },
+        )
+        .await
+        .map(|_| ());
+    assert!(
+        matches!(sort_changed, Err(CoreError::Invalid(_))),
+        "a cursor from Updated must be rejected when queried with Created"
+    );
     assert_eq!(
         server.seen().len(),
         before,
@@ -1474,6 +1517,145 @@ mod writes {
             matches!(&error, CoreError::TrackerUnavailable(m) if m.contains("possibly created") && !m.contains("secret")),
             "{error:?}"
         );
+    }
+
+    #[tokio::test]
+    async fn a_create_timeout_and_dropped_connection_stay_possibly_created_and_never_retry() {
+        for (kind, timeout, make_reply) in [
+            (
+                "timeout",
+                Duration::from_millis(200),
+                Reply::hang as fn() -> Reply,
+            ),
+            (
+                "drop_connection",
+                Duration::from_secs(5),
+                Reply::drop_connection as fn() -> Reply,
+            ),
+            (
+                "truncated_body",
+                Duration::from_secs(5),
+                Reply::truncated_body as fn() -> Reply,
+            ),
+        ] {
+            let server = Server::start(move |_| make_reply()).await;
+            let error = GitLab::for_test(&server.base, TOKEN, timeout)
+                .create("grp/proj", &new_issue("T", "", &[], &[]))
+                .await
+                .map(|_| ())
+                .unwrap_err();
+            assert!(
+                matches!(
+                    &error,
+                    CoreError::TrackerUnavailable(m)
+                        if m == "GitLab did not answer, so the issue was possibly created. Re-read the list before writing it again."
+                ),
+                "{kind}: {error:?}"
+            );
+            assert_eq!((error.status(), error.code()), (502, "tracker_unavailable"));
+            assert!(!error.public_message().contains(TOKEN));
+            assert_eq!(
+                written_requests(&server.seen()).len(),
+                1,
+                "{kind}: one POST only"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn comment_react_update_and_set_state_timeout_and_drop_without_retrying() {
+        let edit = IssueEdit {
+            title: Some("New title"),
+            body: None,
+            labels: None,
+            assignees: None,
+        };
+        for (kind, timeout, make_reply) in [
+            (
+                "timeout",
+                Duration::from_millis(200),
+                Reply::hang as fn() -> Reply,
+            ),
+            (
+                "drop_connection",
+                Duration::from_secs(5),
+                Reply::drop_connection as fn() -> Reply,
+            ),
+            (
+                "truncated_body",
+                Duration::from_secs(5),
+                Reply::truncated_body as fn() -> Reply,
+            ),
+        ] {
+            for op in [
+                "comment",
+                "react_add",
+                "react_remove",
+                "update",
+                "set_state",
+            ] {
+                let server = Server::start(move |req| {
+                    let path = req.path();
+                    if path == "/api/v4/user" {
+                        return Reply::json(&json!({ "username": "ann" }));
+                    }
+                    if path.ends_with("/award_emoji") && req.line.starts_with("GET ") {
+                        return Reply::json(&if op == "react_remove" {
+                            json!([{ "id": 5, "name": "heart", "user": { "username": "ann" } }])
+                        } else {
+                            json!([])
+                        });
+                    }
+                    make_reply()
+                })
+                .await;
+                let gitlab = GitLab::for_test(&server.base, TOKEN, timeout);
+                let error = match op {
+                    "comment" => gitlab
+                        .comment("grp/proj", "21", "Looks good.")
+                        .await
+                        .map(|_| ())
+                        .unwrap_err(),
+                    "react_add" => gitlab
+                        .react("grp/proj", "21", None, IssueReaction::Heart, true)
+                        .await
+                        .map(|_| ())
+                        .unwrap_err(),
+                    "react_remove" => gitlab
+                        .react("grp/proj", "21", None, IssueReaction::Heart, false)
+                        .await
+                        .map(|_| ())
+                        .unwrap_err(),
+                    "update" => gitlab
+                        .update("grp/proj", "21", &edit)
+                        .await
+                        .map(|_| ())
+                        .unwrap_err(),
+                    "set_state" => gitlab
+                        .set_state("grp/proj", "21", "Closed", None)
+                        .await
+                        .map(|_| ())
+                        .unwrap_err(),
+                    _ => unreachable!(),
+                };
+                assert!(
+                    matches!(
+                        &error,
+                        CoreError::TrackerUnavailable(m)
+                            if m == "GitLab did not answer." && !m.contains("possibly created")
+                    ),
+                    "{kind} {op}: {error:?}"
+                );
+                assert_eq!((error.status(), error.code()), (502, "tracker_unavailable"));
+                assert!(!error.public_message().contains(TOKEN));
+                let writes = server
+                    .seen()
+                    .into_iter()
+                    .filter(|req| !req.line.starts_with("GET "))
+                    .count();
+                assert_eq!(writes, 1, "{kind} {op}: one write only");
+            }
+        }
     }
 
     #[tokio::test]

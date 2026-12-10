@@ -84,6 +84,27 @@ const LABEL_PAGES_MAX: usize = 10;
 /// The most minutes a schedule may be told apart, as hours: the same bound the stored crew already has.
 const HOURS_MAX: u32 = EVERY_HOURS_MAX;
 
+fn resolve_background_watch_interval(config: &crate::app::CoreConfig) -> Result<Option<Duration>> {
+    #[cfg(any(test, debug_assertions))]
+    if let Some(dev) = config.dev_background_watch_interval {
+        if !(Duration::from_millis(50)..=Duration::from_secs(86400)).contains(&dev) {
+            return Err(CoreError::Invalid(
+                "Dev background watch interval must be 50ms to 24 hours".into(),
+            ));
+        }
+        return Ok(Some(dev));
+    }
+    let Some(every) = config.crew_background_watch_interval else {
+        return Ok(None);
+    };
+    if !(Duration::from_secs(60)..=Duration::from_secs(86400)).contains(&every) {
+        return Err(CoreError::Invalid(
+            "Background watch interval must be 60 seconds to 24 hours".into(),
+        ));
+    }
+    Ok(Some(every))
+}
+
 impl Core {
     /// One owned future, with no spawned children or OS schedule: the schedule timer, the CI-failure watch and the
     /// issue-reader listeners together. The service opts in with an interval (the Crew Preview flag and an interval of
@@ -101,14 +122,9 @@ impl Core {
         if !self.crew_enabled() {
             return Ok(());
         }
-        let Some(every) = self.config.crew_background_watch_interval else {
+        let Some(every) = resolve_background_watch_interval(&self.config)? else {
             return Ok(());
         };
-        if !(Duration::from_secs(60)..=Duration::from_secs(86400)).contains(&every) {
-            return Err(CoreError::Invalid(
-                "Background watch interval must be 60 seconds to 24 hours".into(),
-            ));
-        }
         if stop.is_cancelled() {
             return Ok(());
         }
@@ -830,11 +846,12 @@ impl Core {
                 Fired::Started(run.id)
             }
             Err(error) => {
-                tracing::warn!(
-                    crew = %crew,
-                    "a background event was refused: {}",
-                    error.public_message()
-                );
+                let message = error.public_message();
+                if message.starts_with("daily budget spent:") {
+                    tracing::info!(crew = %crew, "a background event stopped cleanly: {message}");
+                } else {
+                    tracing::warn!(crew = %crew, "a background event was refused: {message}");
+                }
                 let reason = refusal_reason(&error);
                 if let Err(audit) = self
                     .store
@@ -845,6 +862,16 @@ impl Core {
                 Fired::Refused(reason)
             }
         }
+    }
+
+    /// The start of the window `now` falls in for a watch of `hours`. A debug build started with
+    /// `ORBYN_CREW_WATCH_WINDOW_SECS` uses that many seconds instead; a release build always uses `hours`.
+    pub(crate) fn watch_window_start(&self, now: i64, hours: u32) -> i64 {
+        #[cfg(debug_assertions)]
+        if let Some(secs) = self.config.crew_watch_window_secs {
+            return super::background::window_start_secs(now, secs);
+        }
+        window_start(now, hours)
     }
 
     /// The watch timer: each enabled `watch` crew's stored command runs once per `every_hours` bucket, in the project's
@@ -915,7 +942,7 @@ impl Core {
                     continue;
                 }
             };
-            let bucket = window_start(now, hours);
+            let bucket = self.watch_window_start(now, hours);
             match self.store.latest_watch_bucket(&crew.id) {
                 Ok(Some(newest)) if bucket <= newest => continue,
                 Ok(_) => {}

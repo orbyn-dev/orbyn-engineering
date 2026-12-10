@@ -554,6 +554,118 @@ async fn another_forges_kept_marks_are_this_services_own() {
     assert!(!unmarked[0].viewed);
 }
 
+#[tokio::test]
+async fn another_forges_kept_marks_stay_per_repository() {
+    let dir = crate::testing::TempDir::new();
+    let primary = dir.path().join("repo");
+    let second_dir = dir.path().join("second");
+    for (folder, remote) in [
+        (&primary, "https://gitlab.com/o/r.git"),
+        (&second_dir, "https://gitlab.com/o/s.git"),
+    ] {
+        std::fs::create_dir_all(folder).unwrap();
+        crate::testing::run_git(folder, &["init", "-q", "-b", "main"]);
+        crate::testing::run_git(folder, &["config", "user.email", "t@example.com"]);
+        crate::testing::run_git(folder, &["config", "user.name", "T"]);
+        std::fs::write(folder.join("a.txt"), "a\n").unwrap();
+        crate::testing::run_git(folder, &["add", "."]);
+        crate::testing::run_git(folder, &["commit", "-q", "-m", "first"]);
+        crate::testing::run_git(folder, &["remote", "add", "origin", remote]);
+    }
+    let root = crate::testing::library(&dir.path().join("library"));
+    let mut config =
+        crate::app::CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
+    config.engines.lookup_latest = false;
+    config.multi_repo = true;
+    let core = Core::open(config).unwrap();
+    core.workspace
+        .setup(orbyn_contracts::WorkspaceSetup {
+            url: None,
+            adopt_path: Some(root.to_string_lossy().into_owned()),
+        })
+        .await
+        .unwrap();
+    let project = core.add_project(&primary.to_string_lossy()).await.unwrap();
+    core.store.trust_project(&project.id, "t").unwrap();
+    let added = core
+        .add_repo_folder(
+            &project.id,
+            orbyn_contracts::AddRepoFolder {
+                path: second_dir.to_string_lossy().into_owned(),
+            },
+        )
+        .await
+        .unwrap();
+    let second = core.trust_repo(&project.id, &added.id).await.unwrap();
+
+    let file = |path: &str| PullFile {
+        path: path.into(),
+        previous_path: None,
+        status: "modified".into(),
+        additions: 1,
+        deletions: 1,
+        patch: Some("@@ -1 +1 @@\n-x\n+y".into()),
+        viewed: false,
+        viewed_synced: false,
+    };
+    for repo_path in [&project.path, &second.path] {
+        let kept = super::read_cache::PullFilesRead {
+            files: vec![file("a.rs"), file("b.rs")],
+            viewed: super::read_cache::ForgeViewed::NotApplicable,
+        };
+        let key = crate::util::swr::key(&[&project.id, "12", repo_path]);
+        core.scm_reads.files.put(&key, kept);
+    }
+
+    // Marking in the second repository stays scoped to that repository and leaves the primary unviewed.
+    crate::in_repo(
+        Some(second.id.clone()),
+        core.set_files_viewed(&project.id, 12, &["a.rs".to_owned()], true, "t"),
+    )
+    .await
+    .unwrap();
+    let second_files = crate::in_repo(
+        Some(second.id.clone()),
+        core.pull_files(&project.id, 12, false),
+    )
+    .await
+    .unwrap();
+    assert!(second_files[0].viewed && !second_files[0].viewed_synced);
+    assert!(!second_files[1].viewed);
+    let primary_files = core.pull_files(&project.id, 12, false).await.unwrap();
+    assert!(!primary_files[0].viewed && !primary_files[1].viewed);
+
+    // Omitted repo_id and the project's own id name the same primary repository.
+    core.set_files_viewed(&project.id, 12, &["b.rs".to_owned()], true, "t")
+        .await
+        .unwrap();
+    let named_primary = crate::in_repo(
+        Some(project.id.clone()),
+        core.pull_files(&project.id, 12, false),
+    )
+    .await
+    .unwrap();
+    assert!(!named_primary[0].viewed);
+    assert!(named_primary[1].viewed && !named_primary[1].viewed_synced);
+
+    // Unmarking in the second repository leaves the primary's marks intact.
+    crate::in_repo(
+        Some(second.id.clone()),
+        core.set_files_viewed(&project.id, 12, &["a.rs".to_owned()], false, "t"),
+    )
+    .await
+    .unwrap();
+    let second_after = crate::in_repo(
+        Some(second.id.clone()),
+        core.pull_files(&project.id, 12, false),
+    )
+    .await
+    .unwrap();
+    assert!(!second_after[0].viewed);
+    let primary_after = core.pull_files(&project.id, 12, false).await.unwrap();
+    assert!(primary_after[1].viewed);
+}
+
 /// The frame `pr-detail-none` asks two things of one ref listing: is the branch a local branch,
 /// and does the `origin` remote already hold it (issue 506).
 #[test]

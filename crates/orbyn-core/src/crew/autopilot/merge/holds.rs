@@ -98,6 +98,7 @@ impl Core {
         &self,
         entry: &MergeEntry,
         target: &MergeTarget,
+        now: i64,
     ) -> Result<Option<String>> {
         let task_id = entry.task_id.as_str();
         // A task written for an escape check merges only while that check is proven for it (the shared, fail-closed guard).
@@ -123,6 +124,7 @@ impl Core {
             .into_iter()
             .flatten()
             .flat_map(|l| l["rounds"].as_array().into_iter().flatten())
+            .filter(|r| r["cancelled_added"] != true)
             .any(|r| {
                 r["state"]
                     .as_str()
@@ -131,9 +133,32 @@ impl Core {
         if running {
             return Ok(Some("a review lane is still running".to_owned()));
         }
+        let added_lanes = self.store.crew_added_lanes(task_id)?;
+        for added in added_lanes
+            .iter()
+            .filter(|a| a.state != "cancelled" && (a.state == "launched" || a.when_mode == "now"))
+        {
+            if self.review_lane_removed(task_id, &added.lane)? {
+                continue;
+            }
+            let gate = self
+                .review_lane_gate(task_id, &added.lane, &entry.candidate)
+                .map_err(|e| CoreError::Invalid(e.message))?;
+            if gate.is_none_or(|g| g.decision != orbyn_contracts::GateDecision::Pass) {
+                return Ok(Some(format!(
+                    "the {} review has no passing current-candidate lane Gate",
+                    added.lane
+                )));
+            }
+        }
         // The lanes owed must have run and passed, unless a person released it.
         if entry.released {
             return Ok(None);
+        }
+        if let Some(why) =
+            self.oracle_merge_blocker(task_id, &entry.areas, &entry.candidate, now)?
+        {
+            return Ok(Some(why));
         }
         let owed = target.owed.clone().unwrap_or_else(|| owed_lanes(risk));
         for lane in &owed {

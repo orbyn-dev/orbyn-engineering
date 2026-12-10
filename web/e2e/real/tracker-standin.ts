@@ -59,12 +59,81 @@ export type {
 } from "./tracker-standin-fixtures";
 export { AZURE_STANDIN_TOKEN, LINEAR_STANDIN_TOKEN, defaultAzureState, defaultLinearState } from "./tracker-standin-fixtures";
 
+/** What a stand-in answers to every write while `failWrites` is on. */
+export interface WriteFailureOptions {
+  /** Sent as the `Retry-After` header of the failing answer, as the tracker would write it ("30", or an HTTP date). */
+  retryAfter?: string;
+  /**
+   * Linear only. `http` (the default) answers the failing status itself; `errors` answers HTTP 200 with a GraphQL
+   * `errors` array whose kind is `RATELIMITED` (for 429) or `INTERNAL_SERVER_ERROR` (for 500), which is how Linear
+   * reports a rate limit inside a GraphQL answer. Ignored by the Azure DevOps stand-in.
+   */
+  form?: "http" | "errors";
+}
+
+/** A distinctive sentence the failing answers carry, so a spec can prove the service never repeats a tracker's body. */
+export const STANDIN_WRITE_FAILURE_DETAIL = "STANDIN-UPSTREAM-DETAIL";
+
+interface ActiveWriteFailure {
+  status: 500 | 429;
+  retryAfter?: string;
+  form: "http" | "errors";
+}
+
+function activeWriteFailure(status: 500 | 429 | null, options: WriteFailureOptions | undefined): ActiveWriteFailure | null {
+  if (status === null) return null;
+  return { status, form: options?.form ?? "http", ...(options?.retryAfter === undefined ? {} : { retryAfter: options.retryAfter }) };
+}
+
+function sendWriteFailure(response: ServerResponse, httpStatus: number, retryAfter: string | undefined, body: unknown): void {
+  const text = JSON.stringify(body);
+  response.writeHead(httpStatus, {
+    "content-type": "application/json; charset=utf-8",
+    "cache-control": "no-store",
+    "content-length": Buffer.byteLength(text),
+    ...(retryAfter === undefined ? {} : { "retry-after": retryAfter }),
+  });
+  response.end(text);
+}
+
 export interface LinearStandIn extends StandInServer {
   state: LinearStandInState;
+  /**
+   * Makes every GraphQL request whose document is a mutation answer `status` (HTTP, or a 200 with an `errors` array
+   * with `options.form: "errors"`) without applying it, while still recording it. Reads stay normal. `null` turns it off.
+   */
+  failWrites(status: 500 | 429 | null, options?: WriteFailureOptions): void;
+  /** The recorded requests this stand-in answered with the failure, in order. */
+  failedWrites: RecordedRequest[];
+  /**
+   * Holds every later GraphQL request of this operation (by its name, e.g. `OrbynTeams`) unanswered, after recording it,
+   * until the returned function is called. One hold at a time: a new hold replaces the last.
+   */
+  holdOperation(operation: string): () => void;
+}
+
+/** One request body the Azure DevOps stand-in read, as parsed JSON, with the content type the service sent it as. */
+export interface RecordedBody {
+  method: string;
+  path: string;
+  query: Record<string, string>;
+  contentType: string;
+  body: unknown;
 }
 
 export interface AzureStandIn extends StandInServer {
   state: AzureStandInState;
+  /** Every JSON body the stand-in read, in order (a create's JSON patch, a comment's text, an edit's patch). */
+  bodies: RecordedBody[];
+  /** The comment reactions now held, as `workItemId:commentId:kind`. */
+  reactions: ReadonlySet<string>;
+  /**
+   * Makes every write (POST, PATCH, PUT or DELETE, but not the WIQL read that is a POST) answer `status` without applying
+   * it, while still recording it and reading its body. Reads stay normal. `null` turns it off.
+   */
+  failWrites(status: 500 | 429 | null, options?: WriteFailureOptions): void;
+  /** The recorded requests this stand-in answered with the failure, in order. */
+  failedWrites: RecordedRequest[];
 }
 
 type RequestHandler = (request: IncomingMessage, response: ServerResponse, url: URL, origin: string) => Promise<void>;
@@ -228,6 +297,9 @@ export async function startLinearStandIn(options: LinearStandInOptions = {}): Pr
   const state = linearStandInState(options);
   const token = options.token ?? LINEAR_STANDIN_TOKEN;
   const requests: RecordedRequest[] = [];
+  const failedWrites: RecordedRequest[] = [];
+  let writeFailure: ActiveWriteFailure | null = null;
+  let held: { operation: string; open: Promise<void> } | null = null;
   const { server, origin } = await startServer(async (request, response, url) => {
     const authorized = linearAuthorized(request.headers.authorization, token);
     if (request.method === "POST" && url.pathname === "/graphql") {
@@ -243,8 +315,35 @@ export async function startLinearStandIn(options: LinearStandInOptions = {}): Pr
       const query = stringValue(parsed.query) ?? "";
       const operation = graphqlOperation(query);
       recordRequest(requests, request, url, authorized, operation);
+      const recorded = requests.at(-1);
+      if (recorded) recorded.variables = record(parsed.variables);
       if (!authorized) {
         linearAuthFailure(response);
+        return;
+      }
+      const gate = held;
+      if (gate && gate.operation === operation) await gate.open;
+      if (writeFailure && query.trimStart().startsWith("mutation")) {
+        if (recorded) failedWrites.push(recorded);
+        const detail = `${STANDIN_WRITE_FAILURE_DETAIL} for ${token}`;
+        if (writeFailure.form === "errors") {
+          const code = writeFailure.status === 429 ? "RATELIMITED" : "INTERNAL_SERVER_ERROR";
+          sendWriteFailure(response, 200, writeFailure.retryAfter, {
+            errors: [{ message: detail, extensions: { type: code.toLowerCase(), code } }],
+            data: null,
+          });
+        } else {
+          sendWriteFailure(response, writeFailure.status, writeFailure.retryAfter, { errors: [{ message: detail }] });
+        }
+        return;
+      }
+      // Linear refuses an assignee id it does not know with HTTP 200 and an `invalid input` error (documented error type), and stores nothing.
+      const assignee = stringValue(record(record(parsed.variables).input).assigneeId);
+      if (operation === "OrbynIssueCreate" && assignee && !state.members.some((member) => member.id === assignee)) {
+        sendJson(response, 200, {
+          errors: [{ message: "Entity not found: User - Could not find referenced User.", extensions: { type: "invalid input", userError: true } }],
+          data: { issueCreate: null },
+        });
         return;
       }
       const answer = await linearAnswer(operation, query, record(parsed.variables), state);
@@ -264,7 +363,29 @@ export async function startLinearStandIn(options: LinearStandInOptions = {}): Pr
     }
     notFound(response, request, url);
   });
-  return { origin, requests, stop: stopServer(server), token, state };
+  return {
+    origin,
+    requests,
+    stop: stopServer(server),
+    token,
+    state,
+    failedWrites,
+    failWrites: (status, options) => {
+      writeFailure = activeWriteFailure(status, options);
+    },
+    holdOperation: (operation) => {
+      let open: () => void = () => undefined;
+      const gate = new Promise<void>((resolve) => {
+        open = resolve;
+      });
+      const mine = { operation, open: gate };
+      held = mine;
+      return () => {
+        if (held === mine) held = null;
+        open();
+      };
+    },
+  };
 }
 
 export async function startAzureStandIn(options: AzureStandInOptions = {}): Promise<AzureStandIn> {
@@ -272,7 +393,15 @@ export async function startAzureStandIn(options: AzureStandInOptions = {}): Prom
   const token = options.token ?? AZURE_STANDIN_TOKEN;
   const requests: RecordedRequest[] = [];
   const reactions = new Set<string>();
+  const bodies: RecordedBody[] = [];
+  const failedWrites: RecordedRequest[] = [];
+  let writeFailure: ActiveWriteFailure | null = null;
   const { server, origin } = await startServer(async (request, response, url) => {
+    const read = async (): Promise<unknown> => {
+      const body = await readJson(request);
+      bodies.push({ method: request.method ?? "GET", path: url.pathname, query: queryOf(url), contentType: request.headers["content-type"] ?? "", body });
+      return body;
+    };
     const authorized = azureAuthorized(request.headers.authorization, token);
     recordRequest(requests, request, url, authorized);
     if (!authorized) {
@@ -294,8 +423,20 @@ export async function startAzureStandIn(options: AzureStandInOptions = {}): Prom
       }
       const rest = parts.slice(api + 2).map((part) => part.toLowerCase());
       const raw = parts.slice(api + 2);
+      const isWrite = method !== "GET" && method !== "HEAD" && !(method === "POST" && rest.length === 1 && rest[0] === "wiql");
+      if (writeFailure && isWrite) {
+        await read().catch(() => undefined);
+        const recorded = requests.at(-1);
+        if (recorded) failedWrites.push(recorded);
+        sendWriteFailure(response, writeFailure.status, writeFailure.retryAfter, {
+          message: `${STANDIN_WRITE_FAILURE_DETAIL} for ${token}`,
+          typeKey: "StandInWriteFailure",
+          errorCode: 0,
+        });
+        return;
+      }
       if (method === "POST" && rest.length === 1 && rest[0] === "wiql") {
-        const body = record(await readJson(request));
+        const body = record(await read());
         const wiql = stringValue(body.query) ?? "";
         const top = Math.max(0, Number(url.searchParams.get("$top") ?? "50") || 50);
         const rows = azureFilteredIssues(state, wiql).slice(0, top);
@@ -333,7 +474,7 @@ export async function startAzureStandIn(options: AzureStandInOptions = {}): Prom
       }
       if (rest.length === 2 && rest[1]?.startsWith("$") && method === "POST") {
         const kind = raw[1]?.slice(1) ?? state.workItemTypes[0] ?? "Bug";
-        const body = await readJson(request);
+        const body = await read();
         const input = Array.isArray(body) ? body.map((entry) => record(entry)) : [];
         const field = (path: string) => stringValue(input.find((entry) => entry.path === path)?.value);
         const id = state.issues.reduce((max, issue) => Math.max(max, issue.id), 0) + 1;
@@ -375,7 +516,7 @@ export async function startAzureStandIn(options: AzureStandInOptions = {}): Prom
           const rows = [...issue.comments].sort((a, b) => a.createdAt.localeCompare(b.createdAt)).slice(0, 50);
           sendJson(response, 200, { totalCount: issue.comments.length, count: rows.length, comments: rows.map((row) => azureComment(state, row)) });
         } else {
-          const body = record(await readJson(request));
+          const body = record(await read());
           const now = new Date().toISOString();
           const comment = { id: nextAzureCommentId(state), body: stringValue(body.text) ?? "", author: memberOf(state.members, state.viewerId)?.login ?? state.viewerId, createdAt: now };
           issue.comments.push(comment);
@@ -388,6 +529,7 @@ export async function startAzureStandIn(options: AzureStandInOptions = {}): Prom
         const issue = azureIssueById(state, issueId);
         const comment = issue?.comments.find((row) => String(row.id) === rest[3]);
         const kind = rest[5] ?? "";
+        await read();
         if (!issue || !comment) {
           azureNotFound(response, request, url, "work item comment");
           return;
@@ -413,7 +555,7 @@ export async function startAzureStandIn(options: AzureStandInOptions = {}): Prom
           azureNotFound(response, request, url);
           return;
         }
-        applyAzurePatch(state, issue, await readJson(request));
+        applyAzurePatch(state, issue, await read());
         sendJson(response, 200, azureItem(state, issue, origin));
         return;
       }
@@ -454,7 +596,19 @@ export async function startAzureStandIn(options: AzureStandInOptions = {}): Prom
     }
     notFound(response, request, url);
   });
-  return { origin, requests, stop: stopServer(server), token, state };
+  return {
+    origin,
+    requests,
+    stop: stopServer(server),
+    token,
+    state,
+    bodies,
+    reactions,
+    failedWrites,
+    failWrites: (status, options) => {
+      writeFailure = activeWriteFailure(status, options);
+    },
+  };
 }
 
 /**

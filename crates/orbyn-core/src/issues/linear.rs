@@ -17,13 +17,14 @@ pub(crate) use self::edit::{
 pub(crate) use self::edit::{state_of, states_from};
 use super::frame::cut;
 use super::host::{tracker_origin_override, validate_host};
-use super::query::{AssigneeFilter, IssueQuery, StateFilter};
+use super::query::{AssigneeFilter, IssueQuery, IssueSort, StateFilter};
 use super::{IssueEdit, IssueSource, MAX_TEMPLATE_BODY_BYTES, MAX_TEMPLATES, NewIssue, ScopeList};
 use crate::error::{CoreError, Result};
 use async_trait::async_trait;
 use orbyn_contracts::{
-    IssueActor, IssueCandidates, IssueCloseReason, IssueComment, IssueDetail, IssueReaction,
-    IssueReactionCount, IssueStateCategory, IssueSummary, IssueTemplate, TrackerKind,
+    IssueActivity, IssueActivityKind, IssueActor, IssueCandidates, IssueCloseReason, IssueComment,
+    IssueDetail, IssueReaction, IssueReactionCount, IssueStateCategory, IssueSummary,
+    IssueTemplate, TrackerKind,
 };
 use reqwest::header::{HeaderMap, HeaderValue};
 use reqwest::{Client, StatusCode, Url, redirect};
@@ -82,6 +83,7 @@ const COMMENT_CREATE_MUTATION: &str = "mutation OrbynCommentCreate($input:Commen
 const VIEWER_QUERY: &str = "query OrbynViewer{viewer{id}}";
 const ISSUE_REACTIONS_QUERY: &str =
     "query OrbynIssueReactions($id:String!){issue(id:$id){reactions{id emoji user{id}}}}";
+const ISSUE_HISTORY_QUERY: &str = "query OrbynIssueHistory($id:String!,$after:String){issue(id:$id){history(first:50,after:$after){nodes{createdAt fromState{type} toState{type} actor{name displayName}} pageInfo{hasNextPage endCursor}}}}";
 const COMMENT_REACTIONS_QUERY: &str = "query OrbynCommentReactions($id:String!){comment(id:$id){issue{id} reactions{id emoji user{id}}}}";
 const REACTION_CREATE_MUTATION: &str = "mutation OrbynReactionCreate($input:ReactionCreateInput!){reactionCreate(input:$input){success}}";
 const REACTION_DELETE_MUTATION: &str =
@@ -350,8 +352,12 @@ fn list_body(scope: &str, query: &IssueQuery, after: Option<&str>) -> Value {
         );
         variables["text"] = json!(query.text);
     }
+    let order = match query.sort {
+        IssueSort::Updated => "updatedAt",
+        IssueSort::Created => "createdAt",
+    };
     let query = format!(
-        "query OrbynIssues({}) {{ issues(filter: {{{}}}, first: $first, after: $after, orderBy: updatedAt) \
+        "query OrbynIssues({}) {{ issues(filter: {{{}}}, first: $first, after: $after, orderBy: {order}) \
          {{ nodes {{ {LIST_FIELDS} }} pageInfo {{ hasNextPage endCursor }} }} }}",
         declared.join(", "),
         filter.join(", ")
@@ -470,6 +476,38 @@ fn error_kind(text: &str) -> String {
         .collect()
 }
 
+/// The first error kind in an `errors` array, normalised: `extensions.type` is read before `extensions.code`.
+fn first_kind(rows: &[Value]) -> Option<String> {
+    rows.iter().find_map(|error| {
+        let extensions = error.get("extensions")?;
+        ["type", "code"].iter().find_map(|key| {
+            extensions
+                .get(*key)
+                .and_then(Value::as_str)
+                .filter(|kind| !kind.is_empty())
+                .map(error_kind)
+        })
+    })
+}
+
+/// The failure of a WRITE: Linear answered (HTTP 200) that it did not accept the input, so nothing was stored and the person
+/// sees a refusal (`invalid_input`), not the "did not answer, possibly created" of a lost reply. Every other kind keeps the
+/// read mapping (rate limit, authentication, forbidden, and the fixed generic failure for timeouts, 5xx-like and unknown kinds).
+fn write_failure(headers: &HeaderMap, value: &Value) -> Option<CoreError> {
+    let refused = value
+        .get("errors")
+        .and_then(Value::as_array)
+        .and_then(|rows| first_kind(rows))
+        .is_some_and(|kind| kind == "invalidinput");
+    if refused {
+        return Some(CoreError::Invalid(NOT_ACCEPTED.into()));
+    }
+    graphql_failure(headers, value, false)
+}
+
+/// What a write Linear refused as invalid says; Linear's own text is never shown.
+const NOT_ACCEPTED: &str = "Linear did not accept the issue.";
+
 /// Linear answers HTTP 200 with an `errors` array on failure. `extensions.type` is read before `extensions.code`;
 /// the tracker's `message` is never used, and any kind this reader does not know is the fixed generic failure.
 fn graphql_failure(headers: &HeaderMap, value: &Value, detail: bool) -> Option<CoreError> {
@@ -480,16 +518,7 @@ fn graphql_failure(headers: &HeaderMap, value: &Value, detail: bool) -> Option<C
     if rows.is_empty() {
         return None;
     }
-    let kind = rows.iter().find_map(|error| {
-        let extensions = error.get("extensions")?;
-        ["type", "code"].iter().find_map(|key| {
-            extensions
-                .get(*key)
-                .and_then(Value::as_str)
-                .filter(|kind| !kind.is_empty())
-                .map(error_kind)
-        })
-    });
+    let kind = first_kind(rows);
     Some(match kind.as_deref() {
         Some("authenticationerror" | "authentication") => CoreError::TrackerNotConnected(
             "Linear did not accept the saved token. Connect again with a new one.".into(),
@@ -608,6 +637,55 @@ fn summary(scope: &str, value: &Value, comment_count: u32) -> Option<IssueSummar
     })
 }
 
+/// How many events one issue read keeps (docs/issues.md); a hostile answer is cut here again.
+const MAX_ACTIVITY: usize = 50;
+/// How many history pages one detail read follows before it gives up: Linear's order is not relied on, so the whole
+/// history is read, and a history longer than this leaves the activity unknown rather than stale.
+const MAX_HISTORY_PAGES: usize = 5;
+
+/// Whether a Linear state type is a closed one, by the same rule as `state_of`; `None` when the state is not
+/// there or names no type, because an unavailable state is not known to be open.
+fn closed_type(state: Option<&Value>) -> Option<bool> {
+    let kind = state?.get("type")?.as_str()?;
+    Some(matches!(kind, "completed" | "canceled" | "duplicate"))
+}
+
+/// The closes and reopens in the rows of an issue's `history`, oldest first: a move into a closed type from one that
+/// was not closed is a close, a move out of a closed type into another type is a reopen. A move between two closed
+/// types, a row whose previous or new state is unavailable (Linear sends `fromState: null` then, which is not an
+/// open state: a completed-to-canceled move must not read as a close), a row with no new state, a row nothing dates and every other kind of change is not shown. Linear keeps no
+/// close reason apart from the state type, so none is carried.
+fn activity(rows: &[Value]) -> Vec<IssueActivity> {
+    let mut events: Vec<IssueActivity> = rows
+        .iter()
+        .filter_map(|row| {
+            let kind = match (
+                closed_type(row.get("fromState"))?,
+                closed_type(row.get("toState"))?,
+            ) {
+                (false, true) => IssueActivityKind::Closed,
+                (true, false) => IssueActivityKind::Reopened,
+                _ => return None,
+            };
+            let at = text(row, "createdAt");
+            if at.is_empty() {
+                return None;
+            }
+            Some(IssueActivity {
+                kind,
+                actor: row.get("actor").and_then(actor),
+                at,
+                close_reason: None,
+            })
+        })
+        .collect();
+    events.sort_by(|a, b| a.at.cmp(&b.at));
+    // The newest 50 stay, still oldest first.
+    let extra = events.len().saturating_sub(MAX_ACTIVITY);
+    events.drain(..extra);
+    events
+}
+
 /// The newest 50 comments the answer carries, shown oldest first. The sort is stable, so comments with the same
 /// `createdAt` keep Linear's order.
 fn comments_from(rows: &[Value]) -> Vec<IssueComment> {
@@ -712,6 +790,18 @@ impl Linear {
             .fetch(&json!({ "query": query, "variables": variables }))
             .await?;
         Self::answer(&got, detail)
+    }
+
+    /// One GraphQL WRITE: like `graph`, but an input Linear says is invalid is a refusal (`write_failure`).
+    pub(super) async fn graph_write(&self, query: &str, variables: Value) -> Result<Value> {
+        let got = self
+            .fetch(&json!({ "query": query, "variables": variables }))
+            .await?;
+        let value: Value = serde_json::from_slice(&got.body).map_err(|_| unreadable())?;
+        if let Some(error) = write_failure(&got.headers, &value) {
+            return Err(error);
+        }
+        Ok(value)
     }
 
     /// The team's own id, which every write names.
@@ -870,6 +960,53 @@ impl Linear {
             .and_then(Value::as_array)?;
         reaction_counts(rows)
     }
+
+    /// The issue's close and reopen events, best effort. Linear's order for `history` is not relied on (UNVERIFIED:
+    /// no real workspace was read), so every page is followed, at most `MAX_HISTORY_PAGES`; a history that is not
+    /// read to its end, an answer that is unreadable or a page Linear will not give leaves no event known
+    /// (docs/issues.md), never a window that may hold the oldest changes instead of the newest.
+    async fn issue_activity(&self, key: &str) -> Vec<IssueActivity> {
+        let mut rows: Vec<Value> = Vec::new();
+        let mut after = Value::Null;
+        for _ in 0..MAX_HISTORY_PAGES {
+            let Ok(value) = self
+                .graph(
+                    ISSUE_HISTORY_QUERY,
+                    json!({ "id": key, "after": after }),
+                    false,
+                )
+                .await
+            else {
+                return Vec::new();
+            };
+            let Some(page) = value.pointer("/data/issue/history") else {
+                return Vec::new();
+            };
+            let Some(nodes) = page.get("nodes").and_then(Value::as_array) else {
+                return Vec::new();
+            };
+            rows.extend(nodes.iter().cloned());
+            match page
+                .pointer("/pageInfo/hasNextPage")
+                .and_then(Value::as_bool)
+            {
+                Some(false) => return activity(&rows),
+                Some(true) => match page.pointer("/pageInfo/endCursor").and_then(Value::as_str) {
+                    // A cursor that does not advance would read the same page again.
+                    Some(end)
+                        if !end.is_empty()
+                            && end.len() <= MAX_CURSOR_BYTES
+                            && after.as_str() != Some(end) =>
+                    {
+                        after = json!(end);
+                    }
+                    _ => return Vec::new(),
+                },
+                None => return Vec::new(),
+            }
+        }
+        Vec::new()
+    }
 }
 
 #[async_trait]
@@ -977,7 +1114,7 @@ impl IssueSource for Linear {
             input["assigneeId"] = json!(assignee);
         }
         let value = self
-            .graph(ISSUE_CREATE_MUTATION, json!({ "input": input }), false)
+            .graph_write(ISSUE_CREATE_MUTATION, json!({ "input": input }))
             .await
             .map_err(|error| super::possibly_created("Linear", error))?;
         if value
@@ -1012,10 +1149,9 @@ impl IssueSource for Linear {
     async fn comment(&self, scope: &str, key: &str, body: &str) -> Result<IssueComment> {
         let issue = self.issue_internal_id(scope, key).await?;
         let value = self
-            .graph(
+            .graph_write(
                 COMMENT_CREATE_MUTATION,
                 json!({ "input": { "issueId": issue, "body": body } }),
-                false,
             )
             .await?;
         if value
@@ -1059,7 +1195,7 @@ impl IssueSource for Linear {
                 None => json!({ "issueId": issue.clone(), "emoji": emoji }),
             };
             let value = self
-                .graph(REACTION_CREATE_MUTATION, json!({ "input": input }), false)
+                .graph_write(REACTION_CREATE_MUTATION, json!({ "input": input }))
                 .await?;
             if value
                 .pointer("/data/reactionCreate/success")
@@ -1072,7 +1208,7 @@ impl IssueSource for Linear {
             }
         } else if let Some(id) = self.own_reaction(key, comment, emoji).await? {
             let value = self
-                .graph(REACTION_DELETE_MUTATION, json!({ "id": id }), false)
+                .graph_write(REACTION_DELETE_MUTATION, json!({ "id": id }))
                 .await?;
             if value
                 .pointer("/data/reactionDelete/success")
@@ -1164,13 +1300,14 @@ impl IssueSource for Linear {
             return Err(CoreError::NotFound("issue".into()));
         }
         let states = states_from(node).ok();
+        let activity = self.issue_activity(&summary.key).await;
         Ok(IssueDetail {
             summary,
             body: cut(&text(node, "description"), MAX_BODY_BYTES).to_owned(),
             comments,
             linked_pull_requests: Vec::new(),
             linked_threads: Vec::new(),
-            activity: Vec::new(),
+            activity,
             reactions: None,
             states,
         })
@@ -1230,5 +1367,13 @@ mod edit;
 mod tests;
 
 #[cfg(test)]
+#[path = "linear_activity_tests.rs"]
+mod activity_tests;
+
+#[cfg(test)]
 #[path = "linear_edit_tests.rs"]
 mod edit_tests;
+
+#[cfg(test)]
+#[path = "linear_write_failure_tests.rs"]
+mod write_failure_tests;

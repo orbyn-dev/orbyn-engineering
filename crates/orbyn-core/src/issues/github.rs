@@ -4,6 +4,9 @@
 
 use super::frame::cut;
 use super::query::{AssigneeFilter, IssueQuery, IssueSort, StateFilter};
+use super::template::{
+    MAX_TEMPLATE_NAME_CHARS, decoded, escaped_path, markdown_template, template_file,
+};
 use super::{
     DependencyFeed, DependencyUpdate, IssueEdit, IssueSource, LabelEvent, LabelFeed,
     MAX_TEMPLATE_BODY_BYTES, MAX_TEMPLATES, NewIssue, ScopeList,
@@ -11,7 +14,6 @@ use super::{
 use crate::error::{CoreError, Result};
 use crate::source_control::forge::{Forge, call, call_input, github_checks};
 use async_trait::async_trait;
-use base64::Engine as _;
 use orbyn_contracts::{
     IssueActivity, IssueActivityKind, IssueActor, IssueAssigneeCandidate, IssueCandidateLabel,
     IssueCandidates, IssueCloseReason, IssueComment, IssueCounts, IssueDetail, IssueLabel,
@@ -22,7 +24,7 @@ use serde_json::Value;
 use std::path::PathBuf;
 
 const LIST_FIELDS: &str = "number,title,url,author,state,stateReason,createdAt,updatedAt,closedAt,assignees,labels,comments";
-/// Open Dependabot alerts per `gh api` page, and the pages one read takes (1000 alerts).
+/// Open Dependabot alerts per `gh api` page, and the cursor pages one read takes (1000 alerts).
 const DEPENDENCY_PAGE_SIZE: usize = 100;
 const DEPENDENCY_PAGES: u32 = 10;
 const DETAIL_FIELDS: &str = "number,title,url,author,state,stateReason,createdAt,updatedAt,closedAt,assignees,labels,comments,body";
@@ -233,6 +235,78 @@ pub(crate) fn summary(scope: &str, value: &Value) -> Option<IssueSummary> {
 fn ecosystem_name(name: &str) -> String {
     let name = name.to_ascii_lowercase();
     if name == "rust" { "cargo".into() } else { name }
+}
+
+/// What a `gh api -i` answer's `Link` header says follows the page just read.
+#[derive(Debug, PartialEq, Eq)]
+enum NextPage {
+    None,
+    After(String),
+    /// A `rel="next"` link without a usable `after` cursor: the feed cannot be read to its end.
+    Unreadable,
+}
+
+/// Splits `gh api -i` output into its header block and its JSON body (the first blank line divides them).
+fn split_response(out: &str) -> Option<(&str, &str)> {
+    let at = out
+        .find("\r\n\r\n")
+        .map(|at| (at, 4))
+        .or_else(|| out.find("\n\n").map(|at| (at, 2)))?;
+    Some((&out[..at.0], &out[at.0 + at.1..]))
+}
+
+/// The `after` cursor of the `Link: <url>; rel="next"` header, if the alerts have another page.
+fn next_cursor(headers: &str) -> NextPage {
+    let Some(link) = headers.lines().find_map(|line| {
+        let (name, value) = line.split_once(':')?;
+        name.trim().eq_ignore_ascii_case("link").then_some(value)
+    }) else {
+        return NextPage::None;
+    };
+    // No next relation at all: the feed ends here. A next relation whose link cannot be parsed is unreadable, never the end.
+    let Some(next) = link.split(',').find(|part| part.contains("rel=\"next\"")) else {
+        return NextPage::None;
+    };
+    let Some(url) = next
+        .split('<')
+        .nth(1)
+        .and_then(|part| part.split('>').next())
+    else {
+        return NextPage::Unreadable;
+    };
+    url.split_once('?')
+        .and_then(|(_, query)| {
+            query
+                .split('&')
+                .find_map(|pair| pair.strip_prefix("after="))
+        })
+        .filter(|cursor| !cursor.is_empty())
+        .map_or(NextPage::Unreadable, |cursor| {
+            NextPage::After(percent_decode(cursor))
+        })
+}
+
+fn percent_decode(raw: &str) -> String {
+    let bytes = raw.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let hex = (bytes[i] == b'%' && i + 2 < bytes.len())
+            .then(|| {
+                std::str::from_utf8(&bytes[i + 1..i + 3])
+                    .ok()
+                    .and_then(|h| u8::from_str_radix(h, 16).ok())
+            })
+            .flatten();
+        if let Some(byte) = hex {
+            out.push(byte);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 /// The open Dependabot alerts in `gh api`'s answer: one update per alert, keyed by the alert's number. Only the
@@ -819,185 +893,33 @@ async fn node_id(cwd: &std::path::Path, scope: &str, key: &str) -> Result<String
 /// contents API lists it and answers one file's body per markdown template.
 const TEMPLATE_DIR: &str = ".github/ISSUE_TEMPLATE";
 
-/// The contents endpoint for one file of that listing, with every `/`-separated segment percent-encoded.
-///
-/// A template's file name is whatever the repository called it, and one may hold a `%`, a `#`, a `?`, a space or a
-/// character outside ASCII. `gh api` joins the endpoint into the request URL as it is given, so `#` would start a
-/// fragment, `?` a query and a lone `%` an escape the URL parser refuses: the read would go to another path or fail
-/// before it is sent, and one such file would fail the whole template read. A segment keeps its `/` separators and
-/// every unreserved character, so `bug_report.md` is unchanged.
+/// The contents endpoint for one file of that listing, with every `/`-separated segment percent-encoded so that a
+/// file name holding a `%`, a `#`, a `?` or a space still addresses the one file the listing named.
 fn contents_endpoint(scope: &str, path: &str) -> String {
-    let mut endpoint = format!("repos/{scope}/contents");
-    for segment in path.split('/') {
-        endpoint.push('/');
-        for byte in segment.bytes() {
-            match byte {
-                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
-                    endpoint.push(char::from(byte));
-                }
-                _ => endpoint.push_str(&format!("%{byte:02X}")),
-            }
-        }
-    }
-    endpoint
+    format!("repos/{scope}/contents/{}", escaped_path(path))
 }
 
-/// The most characters of a template's name and of its description that are kept, the most label names it carries,
-/// and the most characters of each. All of it is the tracker's text and is cut, never trusted to be short.
-const MAX_TEMPLATE_NAME_CHARS: usize = 256;
-const MAX_TEMPLATE_LABELS: usize = 50;
-const MAX_TEMPLATE_LABEL_CHARS: usize = 200;
-
-/// The parts of a markdown issue template's front matter this reader carries: its name, its one-line description
-/// and its label names. Nothing else in the block is read.
-#[derive(Default)]
-struct TemplateHeader {
-    name: Option<String>,
-    about: Option<String>,
-    labels: Vec<String>,
-}
-
-impl TemplateHeader {
-    /// One line of the front matter block, as one `key: value` pair. A key this reader does not carry, an indented
-    /// continuation and a line without a colon are all dropped rather than guessed, and so is a value that is an
-    /// unquoted block-scalar header: that names a block on the following lines, not a scalar.
-    fn read(&mut self, line: &str) {
-        if line.starts_with([' ', '\t']) {
-            return;
-        }
-        let Some((key, value)) = line.split_once(':') else {
-            return;
-        };
-        let Some(value) = scalar(value) else {
-            return;
-        };
-        match key.trim() {
-            "name" => self.name = one_line(value, MAX_TEMPLATE_NAME_CHARS),
-            "about" => self.about = one_line(value, MAX_TEMPLATE_NAME_CHARS),
-            "labels" => self.labels = label_names(value),
-            _ => {}
-        }
-    }
-}
-
-/// One front matter value as the file means it: trimmed, and without a matching pair of `'` or `"` around the whole
-/// value, which GitHub's own templates write around every one.
-///
-/// A quoted value carrying the escape syntax of its own quoting answers `None` instead: a `\` inside a `"` pair
-/// (YAML's double-quoted escapes, as in `"help\u0020wanted"`) and a doubled `''` inside a `'` pair (as in
-/// `'Can''t start'`) each stand for a character this reader does not decode, and stripping only the outer quotes
-/// would put the backslash or the doubled apostrophe into a name or a label name. This is not a YAML reader, so an
-/// escape is dropped rather than guessed (docs/issues.md, "As built (#1548)"); an unquoted value and a quoted value
-/// without an escape are carried as they are.
-fn unquoted(value: &str) -> Option<&str> {
-    let value = value.trim();
-    let bytes = value.as_bytes();
-    let paired =
-        bytes.len() >= 2 && matches!(bytes[0], b'\'' | b'"') && bytes[bytes.len() - 1] == bytes[0];
-    if !paired {
-        return Some(value);
-    }
-    let inner = &value[1..value.len() - 1];
-    let escaped = if bytes[0] == b'"' {
-        inner.contains('\\')
-    } else {
-        inner.contains("''")
-    };
-    (!escaped).then_some(inner)
-}
-
-/// True for a YAML block-scalar header: `|` or `>` with at most one chomping modifier (`+`/`-`) and at most one
-/// indentation digit (`1`-`9`), in either order, as in `|-`, `>+`, `|2` or `>-2`, and with an optional inline comment
-/// after it, as in `> # what this is`, which a space or a tab separates. That header opens a block whose text is on
-/// the following, indented lines. This reader keeps one `key: value` line each and reads no block (an indented
-/// continuation is already dropped), so the header is not a value: kept as one it would put a `|` or `>-` into a
-/// template's name or description, or the raw `> # ...` line, and hide the file name a rejected `name` falls back to.
-fn block_scalar_header(value: &str) -> bool {
-    let Some(rest) = value.strip_prefix(['|', '>']) else {
-        return false;
-    };
-    // The modifiers end at the first space or tab; what follows is nothing or an inline comment.
-    let (modifiers, after) = match rest.find([' ', '\t']) {
-        Some(at) => rest.split_at(at),
-        None => (rest, ""),
-    };
-    if !after.trim().is_empty() && !after.trim_start().starts_with('#') {
-        return false;
-    }
-    let (mut chomp, mut indent) = (false, false);
-    for modifier in modifiers.chars() {
-        match modifier {
-            '+' | '-' if !chomp => chomp = true,
-            '1'..='9' if !indent => indent = true,
-            _ => return false,
-        }
-    }
-    true
-}
-
-/// One front matter value, or `None` when it is an unquoted block-scalar header, which names a block on the following
-/// lines rather than a value (docs/issues.md, "As built (#1548)"). The whole value is checked before its quotes come
-/// off and before a `labels` value is split on its commas, so its quoting decides: a quoted `"|"` is one scalar,
-/// `labels: '|'` names the label `|`, and `name: |` names no name at all.
-fn scalar(value: &str) -> Option<&str> {
-    let value = value.trim();
-    if !value.starts_with(['\'', '"']) && block_scalar_header(value) {
+/// One markdown issue template from one contents answer: its file name as both its id and its fallback name, plus the
+/// front matter's `name`, `about` and `labels` when the file carries them. `None` when the answer is not a base64 body
+/// this reader can carry, so the read keeps the templates it can read rather than failing on the one it cannot.
+fn read_template(name: &str, file: &Value) -> Option<IssueTemplate> {
+    if file.get("encoding").and_then(Value::as_str) != Some("base64") {
         return None;
     }
-    Some(value)
-}
-
-/// One front matter value as a line of at most `chars` characters, or `None` when it is empty or carries an escape
-/// this reader does not decode.
-fn one_line(value: &str, chars: usize) -> Option<String> {
-    let value: String = unquoted(value)?.trim().chars().take(chars).collect();
-    (!value.is_empty()).then_some(value)
-}
-
-/// The label names one `labels: bug, ui` line lists. The whole value is one scalar, so its quotes go before the
-/// commas are split: GitHub's own templates write `labels: 'bug, ui'`, and splitting first would keep the quotes. A
-/// quoted value with an escape in it is not carried at all rather than read as a list of its raw text.
-fn label_names(value: &str) -> Vec<String> {
-    let Some(value) = unquoted(value) else {
-        return Vec::new();
-    };
-    value
-        .split(',')
-        .filter_map(|label| one_line(label, MAX_TEMPLATE_LABEL_CHARS))
-        .take(MAX_TEMPLATE_LABELS)
-        .collect()
-}
-
-/// One markdown issue template split into its front matter and its body. The block is the file's first lines,
-/// opened and closed by a line that is exactly `---`; a file without a closed block is all body, because an
-/// unterminated block is not front matter. This is not a YAML reader (docs/issues.md): three keys are read, one
-/// `key: value` line each, and a `.yml` issue form is skipped rather than half-read.
-fn markdown_template(file: &str) -> (TemplateHeader, &str) {
-    let Some(rest) = file
-        .strip_prefix("---\r\n")
-        .or_else(|| file.strip_prefix("---\n"))
-    else {
-        return (TemplateHeader::default(), file);
-    };
-    let mut header = TemplateHeader::default();
-    let mut at = file.len() - rest.len();
-    for line in rest.split_inclusive('\n') {
-        if line.trim_end_matches(['\r', '\n']) == "---" {
-            return (header, &file[at + line.len()..]);
-        }
-        header.read(line.trim_end_matches(['\r', '\n']));
-        at += line.len();
-    }
-    (TemplateHeader::default(), file)
-}
-
-/// A contents answer's base64 body as bytes. GitHub wraps it in newlines, so the wrapping goes first; a body that
-/// is not base64 text is `None` and that one file is skipped.
-fn decoded(content: &str) -> Option<Vec<u8>> {
-    let packed: String = content.chars().filter(|c| !c.is_whitespace()).collect();
-    base64::engine::general_purpose::STANDARD
-        .decode(packed)
-        .ok()
+    let bytes = decoded(file.get("content").and_then(Value::as_str)?)?;
+    let text = String::from_utf8_lossy(&bytes);
+    let (header, body) = markdown_template(&text);
+    Some(IssueTemplate {
+        // The template's id is its file name: it is what a create names, and the same file answers the same id on
+        // every read.
+        id: name.to_owned(),
+        name: header
+            .name
+            .unwrap_or_else(|| name.chars().take(MAX_TEMPLATE_NAME_CHARS).collect()),
+        description: header.about,
+        body: cut(body, MAX_TEMPLATE_BODY_BYTES).to_owned(),
+        labels: header.labels,
+    })
 }
 
 #[async_trait]
@@ -1047,14 +969,17 @@ impl IssueSource for GitHub {
 
     async fn dependency_updates(&self, scope: &str) -> Result<DependencyFeed> {
         scope_ok(scope)?;
-        // Every page of open alerts through the person's own gh. Any failure (no access, alerts disabled, signed
-        // out, gh missing) means the tracker cannot answer, never a refusal, so no event is spent. A feed that still
-        // has a full last page after DEPENDENCY_PAGES pages is incomplete, and an incomplete feed cannot be a baseline:
-        // it answers "cannot" too.
+        // Every page of open alerts through the person's own gh. The alerts endpoint pages by cursor and rejects
+        // `page`, so each answer is read with its headers (`-i`) and the `Link: rel="next"` cursor asks for the next
+        // page. Any failure (no access, alerts disabled, signed out, gh missing) means the tracker cannot answer,
+        // never a refusal, so no event is spent. A feed that still has a next page after DEPENDENCY_PAGES pages is
+        // incomplete, and an incomplete feed cannot be a baseline: it answers "cannot" too.
         let mut updates = Vec::new();
-        for page in 1..=DEPENDENCY_PAGES {
-            let args: Vec<String> = [
+        let mut after: Option<String> = None;
+        for _ in 0..DEPENDENCY_PAGES {
+            let mut args: Vec<String> = [
                 "api",
+                "-i",
                 "-X",
                 "GET",
                 &format!("repos/{scope}/dependabot/alerts"),
@@ -1062,24 +987,31 @@ impl IssueSource for GitHub {
                 "state=open",
                 "-f",
                 &format!("per_page={DEPENDENCY_PAGE_SIZE}"),
-                "-f",
-                &format!("page={page}"),
             ]
             .map(str::to_owned)
             .into();
+            if let Some(cursor) = &after {
+                args.push("-f".to_owned());
+                args.push(format!("after={cursor}"));
+            }
             let refs: Vec<&str> = args.iter().map(String::as_str).collect();
             let Ok(out) = call(Forge::GitHub, &self.cwd, &refs).await else {
                 return Ok(DependencyFeed::Cannot);
             };
-            let Ok(value) = serde_json::from_str::<Value>(&out) else {
+            let Some((headers, body)) = split_response(&out) else {
                 return Ok(DependencyFeed::Cannot);
             };
-            let Some(alerts) = value.as_array() else {
+            let Ok(value) = serde_json::from_str::<Value>(body) else {
                 return Ok(DependencyFeed::Cannot);
             };
+            if !value.is_array() {
+                return Ok(DependencyFeed::Cannot);
+            }
             updates.extend(dependabot_updates(&value));
-            if alerts.len() < DEPENDENCY_PAGE_SIZE {
-                return Ok(DependencyFeed::Updates(updates));
+            match next_cursor(headers) {
+                NextPage::None => return Ok(DependencyFeed::Updates(updates)),
+                NextPage::After(cursor) => after = Some(cursor),
+                NextPage::Unreadable => return Ok(DependencyFeed::Cannot),
             }
         }
         Ok(DependencyFeed::Cannot)
@@ -1341,6 +1273,29 @@ impl IssueSource for GitHub {
         Ok(detail)
     }
 
+    /// One template of this repository by id, read as cheaply as the read allows (docs/issues.md, "As built
+    /// (#1548, GitHub repository templates)"). A create names one template, and GitHub's contents API answers one
+    /// file, so that file alone is read: never the listing and never the other templates' bodies. Only a `.md` file
+    /// in [`TEMPLATE_DIR`] is a template, so any other id is no template before a request is sent, and an id the
+    /// folder does not hold is `None`; a failed read is not `None` and answers as the list does.
+    async fn template(&self, scope: &str, id: &str) -> Result<Option<IssueTemplate>> {
+        scope_ok(scope)?;
+        if !template_file(id) {
+            return Ok(None);
+        }
+        let args = vec![
+            "api".to_owned(),
+            contents_endpoint(scope, &format!("{TEMPLATE_DIR}/{id}")),
+        ];
+        match run(&self.cwd, &args).await {
+            Ok(file) => Ok(read_template(id, &file)),
+            // A path this folder does not have is no template, exactly as a folder the repository does not have is
+            // no templates at all.
+            Err(CoreError::NotFound(_)) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
     /// The repository's own issue templates (docs/issues.md, "As built"): GitHub has no template endpoint, so the
     /// read is the contents API's listing of `.github/ISSUE_TEMPLATE` and one body per markdown file. A `.yml` issue
     /// form is skipped, because its shape needs a YAML reader Orbyn does not carry and a form is not a body; a
@@ -1368,38 +1323,17 @@ impl IssueSource for GitHub {
             let name = entry.get("name").and_then(Value::as_str)?;
             let path = entry.get("path").and_then(Value::as_str)?;
             let file = entry.get("type").and_then(Value::as_str) == Some("file");
-            (file && name.to_ascii_lowercase().ends_with(".md") && !path.is_empty())
-                .then_some((name, path))
+            (file && template_file(name) && !path.is_empty()).then_some((name, path))
         });
         let mut templates = Vec::new();
         for (name, path) in readable.take(MAX_TEMPLATES) {
             let args = vec!["api".to_owned(), contents_endpoint(scope, path)];
             let file = run(&self.cwd, &args).await?;
-            // A body GitHub did not send as base64 (a file over 1 MB, `encoding: "none"`) is skipped: the list keeps
-            // the templates it can read rather than failing on the one it cannot.
-            if file.get("encoding").and_then(Value::as_str) != Some("base64") {
-                continue;
+            // A body GitHub did not send as base64 (a file over 1 MB, `encoding: "none"`, or content that does not
+            // decode) is skipped: the list keeps the templates it can read rather than failing on the one it cannot.
+            if let Some(template) = read_template(name, &file) {
+                templates.push(template);
             }
-            let Some(bytes) = file
-                .get("content")
-                .and_then(Value::as_str)
-                .and_then(decoded)
-            else {
-                continue;
-            };
-            let text = String::from_utf8_lossy(&bytes);
-            let (header, body) = markdown_template(&text);
-            templates.push(IssueTemplate {
-                // The template's id is its file name: it is what a create names, and the same file answers the same
-                // id on every read.
-                id: name.to_owned(),
-                name: header
-                    .name
-                    .unwrap_or_else(|| name.chars().take(MAX_TEMPLATE_NAME_CHARS).collect()),
-                description: header.about,
-                body: cut(body, MAX_TEMPLATE_BODY_BYTES).to_owned(),
-                labels: header.labels,
-            });
         }
         Ok(templates)
     }
@@ -1804,133 +1738,6 @@ mod tests {
     }
 
     #[test]
-    fn a_markdown_template_front_matter_gives_its_name_about_and_labels() {
-        let (header, body) = markdown_template(
-            "---\r\nname: \"Bug report\"\r\nabout: ''\r\nlabels: bug, , ui\nassignees: ann\n  indented: x\nTitle: never read\n---\r\n\r\nThe body\n",
-        );
-        assert_eq!(header.name, Some("Bug report".to_owned()));
-        assert_eq!(header.about, None, "an empty value is not a description");
-        assert_eq!(header.labels, vec!["bug".to_owned(), "ui".to_owned()]);
-        assert_eq!(
-            body, "\r\nThe body\n",
-            "the block is not part of the body and the rest of the file is"
-        );
-    }
-
-    #[test]
-    fn a_quoted_front_matter_value_with_an_escape_is_dropped_rather_than_guessed() {
-        // docs/issues.md, "As built (#1548)": an escape is dropped rather than guessed. A `"` pair's `\` escape and a
-        // `'` pair's doubled apostrophe are both undecoded here, so the value is not carried at all: keeping its raw
-        // text would put a backslash or a doubled apostrophe into a template name or a label name.
-        let (header, _) = markdown_template(
-            "---\nname: 'Can''t start'\nabout: \"help\\u0020wanted\"\nlabels: \"help\\u0020wanted\"\n---\nBody\n",
-        );
-        assert_eq!(
-            header.name, None,
-            "a doubled apostrophe is an escape this reader cannot decode, so the name falls back to the file's name"
-        );
-        assert_eq!(
-            header.about, None,
-            "a decoded escape is never produced, so an escaped description is dropped"
-        );
-        assert!(
-            header.labels.is_empty(),
-            "an escaped label value is dropped, not carried as its raw text: {:?}",
-            header.labels
-        );
-    }
-
-    #[test]
-    fn quoted_front_matter_values_without_an_escape_are_still_carried() {
-        let (header, _) = markdown_template(
-            "---\r\nname: \"Bug report\"\r\nabout: 'Something is wrong'\r\nlabels: 'bug, ui'\r\n---\r\n",
-        );
-        assert_eq!(header.name, Some("Bug report".to_owned()));
-        assert_eq!(header.about, Some("Something is wrong".to_owned()));
-        assert_eq!(
-            header.labels,
-            vec!["bug".to_owned(), "ui".to_owned()],
-            "`'bug, ui'` is one quoted scalar whose two names are split on the comma inside the quotes"
-        );
-    }
-
-    #[test]
-    fn a_block_scalar_header_is_not_a_front_matter_value() {
-        // docs/issues.md, "As built (#1548)": this is not a YAML reader, so the `|`/`>` header that opens a block of
-        // following, indented lines is dropped rather than stored as the value. Keeping it would put a `|` or `>-` in
-        // a template's name or description, and would hide the file name the rejected name falls back to.
-        for header in [
-            "|",
-            ">",
-            "|-",
-            ">+",
-            "|2",
-            ">-2",
-            ">2+",
-            "|9-",
-            "> # what this is",
-            "| # a comment",
-            "|2- # a comment",
-            ">\t# a tabbed comment",
-            "|2\t# a tabbed comment",
-        ] {
-            let file =
-                format!("---\nname: {header}\nabout: {header}\nlabels: {header}\n---\nBody\n");
-            let (parsed, body) = markdown_template(&file);
-            assert_eq!(
-                parsed.name, None,
-                "{header:?}: a block header is not a name, so the name falls back to the file's own name"
-            );
-            assert_eq!(
-                parsed.about, None,
-                "{header:?}: a block header is not a description"
-            );
-            assert!(
-                parsed.labels.is_empty(),
-                "{header:?}: a block header is not a label name: {:?}",
-                parsed.labels
-            );
-            assert_eq!(body, "Body\n", "{header:?}: the block is not the body");
-        }
-    }
-
-    #[test]
-    fn a_quoted_scalar_that_looks_like_a_block_header_is_still_carried() {
-        // A quoted value is one scalar whatever its text, so a `"|"` written in quotes is the single character `|`
-        // and not the header of a block, and a quoted line that looks like a header with a comment stays that text.
-        // The quoting decides for `labels` too, because the whole value is checked before its commas are split.
-        let (header, _) = markdown_template("---\nname: \"|\"\nabout: '>'\n---\nBody\n");
-        assert_eq!(header.name, Some("|".to_owned()));
-        assert_eq!(header.about, Some(">".to_owned()));
-        let (header, _) = markdown_template("---\nname: \"> # not a header\"\n---\nBody\n");
-        assert_eq!(header.name, Some("> # not a header".to_owned()));
-        let (header, _) = markdown_template("---\nlabels: '|'\n---\nBody\n");
-        assert_eq!(
-            header.labels,
-            vec!["|".to_owned()],
-            "a quoted `|` names the label `|`, while an unquoted `labels: |` names none"
-        );
-        let (header, _) = markdown_template("---\nlabels: |\n---\nBody\n");
-        assert!(
-            header.labels.is_empty(),
-            "an unquoted `labels: |` is a block header, not a label name: {:?}",
-            header.labels
-        );
-    }
-
-    #[test]
-    fn a_template_without_a_closed_front_matter_block_is_all_body() {
-        for file in ["Just a body.\n", "---\nname: Bug\n\nstill the block\n"] {
-            let (header, body) = markdown_template(file);
-            assert_eq!(
-                header.name, None,
-                "an unterminated block is not front matter"
-            );
-            assert_eq!(body, file, "the whole file is the template's body");
-        }
-    }
-
-    #[test]
     fn a_contents_endpoint_escapes_one_segments_url_syntax_and_keeps_its_separators() {
         assert_eq!(
             contents_endpoint("acme/app", ".github/ISSUE_TEMPLATE/bug_report.md"),
@@ -1957,6 +1764,10 @@ mod linked_checks_tests;
 #[cfg(test)]
 #[path = "github_activity_tests.rs"]
 mod activity_tests;
+
+#[cfg(test)]
+#[path = "github_dependency_tests.rs"]
+mod dependency_tests;
 
 #[cfg(test)]
 #[path = "github_write_tests.rs"]

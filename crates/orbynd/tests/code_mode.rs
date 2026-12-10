@@ -175,6 +175,9 @@ fn assert_live(record: &Value, when: &str) {
 async fn a_person_cancel_ends_a_live_run_and_denies_its_pending_approval() {
     let dir = TempDir::new();
     let (service, thread) = setup(&dir, options(true, true), "codex").await;
+    service
+        .patch(&thread, json!({ "permission_mode": "supervised" }))
+        .await;
     let (status, body) = service.put_code_mode("codex", r#"{"enabled":true}"#).await;
     assert_eq!(status, 200, "{body}");
     assert_eq!(body, json!({ "enabled": true }));
@@ -289,6 +292,9 @@ async fn a_person_cancel_ends_a_live_run_and_denies_its_pending_approval() {
 async fn a_cancel_of_a_run_that_already_completed_is_409_and_changes_nothing() {
     let dir = TempDir::new();
     let (service, thread) = setup(&dir, options(true, true), "codex").await;
+    service
+        .patch(&thread, json!({ "permission_mode": "supervised" }))
+        .await;
     let (status, body) = service.put_code_mode("codex", r#"{"enabled":true}"#).await;
     assert_eq!(status, 200, "{body}");
 

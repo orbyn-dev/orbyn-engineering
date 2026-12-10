@@ -1,9 +1,8 @@
 import { settingsLabel } from "../settingsSearch";
-import { ChevronRight, Copy, RefreshCw } from "lucide-react";
-import { EnvironmentIcon } from "../EnvironmentIcon";
+import { Copy, RefreshCw } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
 import { ConfirmDialog } from "../../../ui/Dialog";
-import { api, type ApiFailure, pauseServiceProcess, queryPreferences, readCleanupReport, readDiagnostics, repairDatabase, resumeServiceProcess, runCleanup, sendOtlp, stopServiceProcess, updatePreferences } from "../api";
+import { api, type ApiFailure, pauseServiceProcess, queryPreferences, readCleanupReport, readDiagnostics, repairDatabase, resumeServiceProcess, runCleanup, stopServiceProcess, updatePreferences } from "../api";
 import type { CleanupReport, JsonValue } from "../../../api/types";
 import type { ServiceProcess } from "../../../generated/ServiceProcess";
 import { fullTime, mebibytes, sizeWords } from "../../../lib/format";
@@ -24,151 +23,19 @@ import { FallbackNotice, Library } from "../projects/Projects";
 import { SettingGroup, SettingRow } from "../rows/SettingRow";
 import { useEngineHostCrashes } from "../../enginehost";
 import { useHostProcesses } from "../engineHost/HostProcesses";
-import { mergeProblems, problemReport, ProblemLine } from "../engineHost/HostCrashRow";
-import { problemTime, RecentRequestsGroup } from "./RecentRequests";
+import { ProblemLine, mergeProblems, problemReport } from "../engineHost/HostCrashRow";
 import { ServiceProcesses } from "./Processes";
+import { problemTime, RecentRequestsGroup } from "./RecentRequests";
+import { ResetAppGroup } from "./ResetAppGroup";
+import { TelemetryGroup } from "./Telemetry";
+import { UpdateTrack } from "./UpdateTrack";
 
 /** Past this, the space a repair gets back is worth a mention. */
 const REPAIR_NOTICE_BYTES = 1024 ** 3;
 
-const SIGNALS = [
-  { key: "traces_url", title: settingsLabel("maintenance-traces"), signal: "traces" },
-  { key: "metrics_url", title: settingsLabel("maintenance-metrics"), signal: "metrics" },
-  { key: "logs_url", title: settingsLabel("maintenance-logs"), signal: "logs" },
-] as const;
-type SignalKey = typeof SIGNALS[number]["key"];
-type EndpointCheck = { url: string; message: string; pending: boolean; failed?: boolean };
-const isHttpUrl = (url: string) => /^https?:\/\/./i.test(url);
-function TelemetryEnvironmentNotice() {
-  const scope = useSettingsScope();
-  const info = useAsync("telemetry-environment", (signal) => api.info(signal), { keep: true });
-  return <div className="setting-row">
-    <p className="setting-line-desc">Choose one environment to configure its telemetry exports.</p>
-    {info.error ? <ErrorState title="Couldn't load settings" failure={info.error} onRetry={info.reload} compact /> :
-      <Button small tone="quiet" style={{ justifyContent: "space-between" }} disabled={!scope || !info.data} onClick={() => scope?.select(undefined)}>
-        <span style={{ display: "flex", alignItems: "center", gap: 8 }}><EnvironmentIcon icon={info.data?.environment_icon} />{info.data?.environment_label ?? "Loading…"}</span>
-        <ChevronRight size={14} aria-hidden />
-      </Button>}
-  </div>;
-}
-
-function TelemetryGroup() {
-  const scope = useSettingsScope();
-  return <SettingGroup title="OpenTelemetry export">
-    {scope?.error ? <ErrorState title="Couldn't load settings" failure={scope.error} onRetry={scope.reload} compact /> :
-      !scope?.catalog && scope?.loading ? <Loading label="Loading settings" rows={3} /> :
-      scope?.catalog?.selection.kind === "all_projects" ?
-        <TelemetryForm key={JSON.stringify(scope.query)} query={scope.query} disabled={scope.loading} /> :
-        <TelemetryEnvironmentNotice />}
-  </SettingGroup>;
-}
-
-function endpointValue(value: JsonValue | undefined, key: SignalKey): string {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) return "";
-  const url = value[key];
-  return typeof url === "string" ? url : "";
-}
-
-/** One local environment snapshot owns these drafts and every later response. */
-function TelemetryForm({ query, disabled }: { query: ProjectScopesQuery; disabled: boolean }) {
-  const preferences = useAsync(JSON.stringify(["observability", query]), (signal) =>
-    queryPreferences({ scope: query, keys: ["observability"] }, signal), { keep: true });
-  const pushToast = useUi((state) => state.pushToast);
-  const [draft, setDraft] = useState<Partial<Record<SignalKey, string>>>({});
-  const [checks, setChecks] = useState<Partial<Record<SignalKey, EndpointCheck>>>({});
-  const [saving, setSaving] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
-  const pending = useRef(false);
-  const mounted = useRef(true);
-  const checkRequests = useRef(new Map<SignalKey, number>());
-  useLayoutEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
-  if (preferences.status === "loading") return <Loading label="Loading settings" rows={3} />;
-  if (preferences.status === "error") return <ErrorState title="Couldn't load settings" failure={preferences.error} onRetry={preferences.reload} compact />;
-  const snapshot = preferences.data;
-  if (snapshot.catalog.selection.kind !== "all_projects") return <TelemetryEnvironmentNotice />;
-  const row = snapshot.rows.find((entry) => entry.key === "observability");
-  if (!row) return null;
-  const saved = (key: SignalKey) => endpointValue(row.value, key);
-  const value = (key: SignalKey) => draft[key] ?? saved(key);
-  const changed = SIGNALS.filter(({ key }) => draft[key] !== undefined && value(key).trim() !== saved(key));
-  const busy = disabled || saving || preferences.refreshing;
-  const save = async () => {
-    if (pending.current || busy || changed.length === 0) return;
-    pending.current = true;
-    setSaving(true);
-    setMessage(null);
-    const patch: Record<string, JsonValue> = {};
-    for (const { key } of changed) patch[key] = value(key).trim();
-    const mutation = {
-      scope: query, membership_version: snapshot.catalog.version,
-      if_match: { observability: row.revision }, edits: { observability: { op: "set", value: patch } },
-    } satisfies ScopedPreferencesChange;
-    try {
-      const next = await updatePreferences(mutation);
-      useUi.getState().bumpPreferencesRevision();
-      if (mounted.current) {
-        preferences.setData(next);
-        setDraft({});
-        setMessage("Saved. Restart the server to apply.");
-      }
-    } catch (error) {
-      if (mounted.current) {
-        const failure = toFailure(error);
-        pushToast(failure.message);
-        // Reconcile the read, not the write: the person's draft requires Save again.
-        if (failure.status === 409) preferences.reload();
-      }
-    } finally {
-      pending.current = false;
-      if (mounted.current) setSaving(false);
-    }
-  };
-  const test = (key: SignalKey) => {
-    const url = value(key).trim();
-    if (busy || !isHttpUrl(url)) return;
-    const id = (checkRequests.current.get(key) ?? 0) + 1;
-    checkRequests.current.set(key, id);
-    setChecks((previous) => ({ ...previous, [key]: { url, message: "Checking…", pending: true } }));
-    const finish = (text: string, failed: boolean) => {
-      if (mounted.current && checkRequests.current.get(key) === id) {
-        setChecks((previous) => ({ ...previous, [key]: { url, message: text, pending: false, failed } }));
-      }
-    };
-    sendOtlp(url).then(
-      (result) => result.ok ? finish(`Reached, ${result.status}`, false) : finish("Couldn’t reach this address.", true),
-      () => finish("Couldn’t reach this address.", true),
-    );
-  };
-  return <form aria-label="OpenTelemetry export" onSubmit={(event) => { event.preventDefault(); void save(); }}>
-    <div className="setting-row"><p className="setting-line-desc">Send traces, metrics, and logs to an OTLP HTTP receiver. Nothing leaves this computer unless an endpoint is set here. Restart the server to apply. Environment variables override these settings.</p></div>
-    {SIGNALS.map((signal) => {
-      const url = value(signal.key);
-      const check = checks[signal.key]?.url === url.trim() ? checks[signal.key] : undefined;
-      return <SettingRow key={signal.key} title={signal.title} description={check?.message}>
-        <input aria-label={`${signal.title} endpoint`} type="url" pattern="[Hh][Tt][Tt][Pp][Ss]?://.*" className="set-endpoint-input" aria-invalid={check?.failed || undefined}
-          title="Enter an HTTP or HTTPS endpoint, or leave empty to disable export."
-          placeholder={`http://localhost:4318/v1/${signal.signal}`} value={url} disabled={busy}
-          onChange={(event) => {
-            const text = event.target.value;
-            setDraft((previous) => {
-              const next = { ...previous, [signal.key]: text };
-              if (text.trim() === saved(signal.key)) delete next[signal.key];
-              return next;
-            });
-            setMessage(null);
-          }} />
-        <Button small type="button" disabled={busy || !isHttpUrl(url.trim()) || check?.pending === true} onClick={() => test(signal.key)}>Test</Button>
-      </SettingRow>;
-    })}
-    <div className="setting-line">
-      <p className="setting-line-desc" role="status">{message}</p>
-      <div className="form-actions">
-      <Button small type="button" disabled={busy || changed.length === 0} onClick={() => { setDraft({}); setMessage(null); }}>Discard</Button>
-      <Button small type="submit" disabled={busy || changed.length === 0}>{saving ? "Saving…" : "Save"}</Button>
-      </div>
-    </div>
-  </form>;
-}
+/** The desktop shell's three reasons for refusing an update's signature (`version_binding` in app_update.rs). Any other error text stays out of the banner. */
+const SIGNATURE_REASON =
+  /^(The update is unsigned, so it cannot be installed\.|The update signature does not carry the version it was signed for\.|The update was signed for version .+, not the announced .+\.)$/;
 
 const RETENTION = [
   { key: "browser_artifacts_after_days", title: settingsLabel("maintenance-browser-artifacts-days"), description: "Screenshots and downloads the Browser panel saved" },
@@ -467,34 +334,14 @@ function DiagnosticsGroup() {
   );
 }
 
-/**
- * Stable is the only track a build can follow until the release feed carries a Nightly one, so it is the one selected
- * and Nightly is drawn dimmed and Planned, with nothing to switch to (update-tracks).
- */
-function UpdateTrack() {
-  return <>
-    <p className="set-grp">Update track</p>
-    <div className="set-tracks" role="radiogroup" aria-label="Update track">
-      <div role="radio" aria-checked="true" tabIndex={0} className="set-track on">
-        <span className="set-radio on" aria-hidden />
-        <div><b>Stable</b><small>Tested releases. Recommended.</small></div>
-        <span className="set-pill good dot">Current</span>
-      </div>
-      <div role="radio" aria-checked="false" aria-disabled="true" className="set-track off">
-        <span className="set-radio" aria-hidden />
-        <div><b>Nightly</b><small>A build every night. Newer, and sometimes broken.</small></div>
-        <span className="set-pill planned dot">Planned</span>
-      </div>
-    </div>
-  </>;
-}
-
 export function MaintenanceSection() {
   const updates = useWorkspace((state) => state.updates.data);
+  const refreshUpdates = useWorkspace((state) => state.refreshUpdates);
   const library = useWorkspace((state) => state.managed.data?.library);
   const unsupported = useWorkspace((state) => state.updatesUnsupported);
   const putUpdates = useWorkspace((state) => state.putUpdates);
   const settings = useAsync("server-settings", (signal) => api.settings(signal), { keep: true });
+  const info = useAsync("maintenance-platform", (signal) => api.info(signal));
   const [checking, setChecking] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const offline = useConnection((state) => state.offline);
@@ -524,10 +371,13 @@ export function MaintenanceSection() {
     } catch (problem) { setActionError(toFailure(problem).message); }
     finally { actionPending.current = false; setUpdating(false); }
   };
-  const versionDescription = ready || installing ? `${app?.current} · ${installing ? `Installing ${app?.latest}…` : `${app?.latest} is downloaded`}`
-    : available ? `${app?.current} · ${app?.latest}${offline && updates?.checked_at ? ` was available at ${new Date(updates.checked_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false })}` : " is available"}`
-    : downloading || preparing ? app?.current
-    : `${app?.current ?? "Unknown"}${checking ? "" : ` · ${updates?.checked_at ? (app?.latest ? `checked ${new Date(updates.checked_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false })}` : "up to date") : "not checked yet"}`}`;
+  const activeTrack = settings.data?.update_track ?? app?.track;
+  const trackTag = activeTrack && activeTrack !== "stable" ? ` ${activeTrack === "nightly" ? "Nightly" : "Beta"}` : "";
+  const currentVersion = `${app?.current ?? "Unknown"}${trackTag}`;
+  const versionDescription = ready || installing ? `${currentVersion} · ${installing ? `Installing ${app?.latest}…` : `${app?.latest} is downloaded`}`
+    : available ? `${currentVersion} · ${app?.latest}${offline && updates?.checked_at ? ` was available at ${new Date(updates.checked_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false })}` : " is available"}`
+    : downloading || preparing ? currentVersion
+    : `${currentVersion}${checking ? "" : ` · ${updates?.checked_at ? (app?.latest ? `checked ${new Date(updates.checked_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false })}` : "up to date") : "not checked yet"}`}`;
 
   const check = async () => {
     setChecking(true);
@@ -546,7 +396,7 @@ export function MaintenanceSection() {
       <DiagnosticsGroup />
       <CleanupGroup />
       <TelemetryGroup />
-      {library?.native_skills === false ? <FallbackNotice /> : null}
+      {library?.native_skills === false && !library.problem ? <FallbackNotice /> : null}
       {library ? <Library library={library} /> : null}
       <LibraryChoice />
       <SettingGroup title="App updates">
@@ -560,7 +410,8 @@ export function MaintenanceSection() {
         {available && offline ? <SettingsBanner>You’re offline. Connect to download the update.</SettingsBanner> : null}
         {activeRuns && (available || ready) ? <SettingsBanner>Wait for active runs to finish before updating.</SettingsBanner> : null}
         {app?.update_error ? <SettingsBanner tone="err">
-          {!app.failed_phase ? app.update_error : app.failed_phase === "installing" ? `Couldn’t install ${app.failed_version ?? app.latest}. Try again.` : `Couldn’t download ${app.failed_version ?? app.latest}. Try again.`}
+          <span>{!app.failed_phase ? app.update_error : app.failed_phase === "installing" ? `Couldn’t install ${app.failed_version ?? app.latest}. Try again.` : `Couldn’t download ${app.failed_version ?? app.latest}. Try again.`}</span>
+          {app.failed_phase && SIGNATURE_REASON.test(app.update_error) ? <><br /><span>{app.update_error}</span></> : null}
         </SettingsBanner> : null}
         {actionError ? <SettingsBanner tone="err">{actionError}</SettingsBanner> : null}
         <SettingRow title="Version" settingId="maintenance-check-for-updates" description={versionDescription}>
@@ -576,7 +427,16 @@ export function MaintenanceSection() {
             : checking ? <span className="set-checking" role="status"><i className="set-update-spinner spin" aria-hidden />Checking…</span>
             : <Button small disabled={offline} onClick={() => void check()}>Check for updates</Button>}
         </SettingRow>
-        <UpdateTrack />
+        <UpdateTrack
+          app={app}
+          settings={settings.data ?? undefined}
+          infoChannel={info.data?.channel}
+          offline={offline}
+          checking={checking}
+          onSettingsSaved={settings.setData}
+          onRefreshUpdates={refreshUpdates}
+          onCheckNow={() => void check()}
+        />
         <SettingRow title={settingsLabel("maintenance-background-checks")} description="Look for updates while the app runs">
           <input
             type="checkbox"
@@ -594,6 +454,7 @@ export function MaintenanceSection() {
           />
         </SettingRow>
       </SettingGroup>
+      <ResetAppGroup />
     </>
   );
 }

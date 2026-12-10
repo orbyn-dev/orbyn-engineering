@@ -23,7 +23,7 @@ test("completed action output is visible on first attach and tab return", async 
     await expect(page.getByRole("tab", { name: "Visible output", exact: true })).toHaveAttribute("aria-selected", "true");
     const rows = page.locator(".terminal-drawer-body .xterm-rows");
     await expect(rows).toContainText("action-visible-output");
-    await page.getByRole("tab", { name: "Terminal", exact: true }).click();
+    await page.getByRole("tablist", { name: "Terminals" }).getByRole("tab", { name: "Terminal", exact: true }).click();
     await page.getByRole("tab", { name: "Visible output", exact: true }).click();
     await expect(rows).toContainText("action-visible-output");
   } finally { await service.stop(); }

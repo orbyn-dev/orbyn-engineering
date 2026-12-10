@@ -71,7 +71,7 @@
       } else if (state === "restarting") {
         show("Restarting the service…", "Orbyn restarts the service once on its own.");
       } else if (state === "failed" || state === "repeated") {
-        document.getElementById("mark").hidden = true;
+        document.getElementById("mark").setAttribute("hidden", "");
         if (state === "repeated") {
           show("Orbyn restarted once and stopped again", "The service keeps stopping, so Orbyn can’t open.");
         } else {

@@ -41,8 +41,9 @@ describe("a setting row in a narrow settings pane", () => {
     // cannot re-anchor it. A container on a setting row or the page would still shift every other popover.
     expect([...settings.matchAll(/container-type:\s*[^;]+/g)]).toHaveLength(1);
     expect(rule(settings, ".set-tbl.prov")).toMatch(/container-type:\s*inline-size/);
-    expect([...settings.matchAll(/@container/g)]).toHaveLength(1);
+    expect([...settings.matchAll(/@container/g)]).toHaveLength(2);
     expect(settings).toMatch(/@container \(max-width: 799px\)/);
+    expect(settings).toMatch(/@container \(max-width: 559px\)/);
   });
 
   it("wraps a segmented control's choices inside the width it has, instead of under the description", () => {

@@ -2,10 +2,12 @@ import { expect, test, type Page } from "@playwright/test";
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { openDetails, openExplorer, openPanelTab, send, settled, startProject, threadIdOf, type Service } from "./service";
+import { openDetails, openExplorer, openPanelTab, send, settled, startProject, threadIdOf, toggleTerminal, type Service } from "./service";
 
 /** Smaller flows that cross the UI and the service: presets, servers, scripts, editors, stops. */
-const FAKE = resolve(import.meta.dirname, `../../../target/debug/orbyn-fake-engine${process.platform === "win32" ? ".exe" : ""}`);
+// The fake engine sits beside the service binary the run uses (ORBYN_BIN, as service.ts resolves it), wherever cargo put it.
+const BIN = process.env.ORBYN_BIN ?? resolve(import.meta.dirname, "../../../target/debug/orbynd");
+const FAKE = resolve(BIN, `../orbyn-fake-engine${process.platform === "win32" ? ".exe" : ""}`);
 
 let service: Service;
 let projectId = "";
@@ -96,7 +98,7 @@ test("a project script runs in its own terminal, and a watch-only terminal sends
   const made = await thread("Scripts");
   writeFileSync(join(made.cwd, "orbyn.json"), JSON.stringify({ scripts: [{ name: "Say hi", command: "echo from-the-script" }] }));
   await page.goto(`${service.page}#/threads/${made.id}`);
-  await page.getByRole("button", { name: "Terminal" }).click();
+  await toggleTerminal(page);
   await page.getByRole("button", { name: "Run a script" }).click();
   await page.getByRole("menuitem", { name: "Say hi" }).click();
   await expect.poll(async () => {
@@ -191,9 +193,7 @@ test("stopping a parent stops the child it delegated to", async ({ page }) => {
 test("a local ACP command becomes a provider", async ({ page }) => {
   await page.goto(`${service.page}#/settings/providers`);
   await page.getByRole("button", { name: "Add provider" }).click();
-  const chooser = page.getByRole("dialog", { name: "Add a provider", exact: true });
-  await chooser.getByRole("radio", { name: /A local ACP command/ }).check();
-  await chooser.getByRole("button", { name: "Continue", exact: true }).click();
+  await page.getByRole("button", { name: "Add custom command", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Add a local ACP command", exact: true });
   await dialog.getByLabel("Executable").fill(FAKE);
   await dialog.getByRole("textbox", { name: "Arguments", exact: true }).fill("acp");

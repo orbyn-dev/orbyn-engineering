@@ -1,0 +1,135 @@
+/* Full app reset card and confirmation modal (Settings → Advanced → Maintenance → Danger zone). */
+.reset-app-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 16px;
+  padding: 16px 20px;
+  border: 1px solid var(--color-dangerBorder, var(--color-danger));
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+}
+
+.reset-app-card-text {
+  display: flex;
+  flex: 1 1 240px;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.reset-app-card-title {
+  color: var(--color-text);
+  font-size: var(--text-small);
+  font-weight: 500;
+}
+
+.reset-app-card-desc {
+  color: var(--color-muted);
+  font-size: var(--text-meta);
+  line-height: 1.45;
+}
+
+.settings-page .settings-main .reset-app-trigger {
+  border-color: var(--color-dangerBorder);
+  background: transparent;
+  color: var(--color-danger);
+}
+
+.settings-page .settings-main .reset-app-trigger:hover:not(:disabled) {
+  border-color: var(--color-dangerBorder);
+  background: var(--color-dangerSoft);
+  color: var(--color-danger);
+}
+
+.reset-app-dialog {
+  width: min(480px, calc(100vw - 32px));
+  border-radius: var(--radius-14);
+}
+
+.reset-app-dialog .dialog-foot {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--color-border);
+}
+
+.reset-app-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.reset-app-title-icon {
+  flex: none;
+  color: var(--color-danger);
+}
+
+.reset-app-callouts {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.reset-app-callout {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-sunken);
+  color: var(--color-textSoft);
+  font-size: var(--text-small);
+  line-height: 1.45;
+}
+
+.reset-app-callout-danger {
+  border-color: var(--color-dangerBorder);
+  background: var(--color-dangerSoft);
+}
+
+.reset-app-callout-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--color-text);
+  font-size: var(--text-small);
+  font-weight: 500;
+}
+
+.reset-app-callout-danger .reset-app-callout-title {
+  color: var(--color-danger);
+}
+
+.reset-app-callout-icon {
+  flex: none;
+  color: var(--color-success);
+}
+
+.reset-app-list {
+  margin: 0;
+  padding-left: 18px;
+  color: var(--color-muted);
+  font-size: var(--text-meta);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.reset-app-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.reset-app-confirm-label {
+  color: var(--color-text);
+  font-size: var(--text-small);
+  font-weight: 500;
+}
+
+.reset-app-input {
+  font-family: var(--font-mono);
+  font-variant-ligatures: none;
+}

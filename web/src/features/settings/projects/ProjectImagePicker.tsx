@@ -31,7 +31,7 @@ function CandidateThumbnail({ projectId, path }: { projectId: string; path: stri
   }, [visible]);
   return <span className="project-image-thumbnail" ref={element} aria-hidden>
     {!loaded ? <File size={20} aria-hidden /> : null}
-    {visible && !failed ? <img src={projectImageCandidateUrl(projectId, path)} alt="" crossOrigin="anonymous" decoding="async" loading="lazy"
+    {visible && !failed ? <img src={projectImageCandidateUrl(projectId, path)} alt="" width={32} height={32} crossOrigin="anonymous" decoding="async" loading="lazy"
       style={{ visibility: loaded ? "visible" : "hidden" }} onLoad={() => setLoaded(true)} onError={() => { setFailed(true); setLoaded(false); }} /> : null}
   </span>;
 }

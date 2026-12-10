@@ -11,6 +11,8 @@ import { useWorkspace } from "../../product/state/workspace";
 import { installMockFetch, setViewportWidth } from "../../test-support";
 import { BackgroundCreate } from "./autopilot/approvals/BackgroundCreate";
 import { CrewDiskFloor } from "./autopilot/approvals/CrewDiskFloor";
+import { CrewPanelTab } from "./autopilot/approvals/CrewPanelTab";
+import { useCrewPanelFocus } from "./autopilot/approvals/crewPanelFocus";
 import { DeviceNotifications } from "./notify/DeviceNotifications";
 
 /**
@@ -23,7 +25,7 @@ import { DeviceNotifications } from "./notify/DeviceNotifications";
 let mock: MockApi;
 
 const DENIED =
-  "Your computer is blocking notifications from Orbyn. Allow them in System Settings › Notifications (on Windows: Settings › System › Notifications), then come back. Until then Crew items show in Needs you and on the board.";
+  "Notifications are blocked by your computer. Allow them in System Settings › Notifications (Windows: Settings › System › Notifications). Needs you and the board still update.";
 const RANGE = {
   turns: "Use 1 to 1000 turns",
   minutes: "Use 1 to 1440 minutes",
@@ -84,6 +86,7 @@ beforeEach(() => {
   useConnection.setState({ remote: false });
   useWorkspace.setState({ projects: { data: [{ id: "p-app", name: "orbyn-engineering", trusted: true, is_git: true, path: "/fixture/app" } as Project], loading: false, error: null } });
   useUi.setState({ crewNotifications: true, threadNotifications: true });
+  useCrewPanelFocus.getState().clear();
   ComputerNotification.permission = "denied";
   vi.stubGlobal("Notification", ComputerNotification);
   window.location.hash = "";
@@ -270,5 +273,124 @@ describe("kc10-notify-settings-denied-narrow", () => {
     expect(narrow).toMatch(/\.dn-status \.btn\s*\{\s*margin-left: 0;/);
     // The denied sentence wraps inside its own box rather than widening the row.
     expect(css).toMatch(/\.dn-status > span\s*\{[^}]*overflow-wrap: anywhere;/s);
+  });
+});
+
+describe("background-narrow-panel", () => {
+  it.each([320, 520, 640])("keeps background cards stacked single-column with daily budget status at %i px", async (width) => {
+    setViewportWidth(width);
+    mock.reset("crew-background-daily-budget");
+    const { container } = render(<CrewPanelTab />);
+    const list = await screen.findByRole("list", { name: "Background crews" });
+    expect(list).toHaveClass("ap-cards");
+    expect(within(list).getByText("Daily budget reached")).toHaveClass("ap-chip-dim");
+    expect(within(list).getByText(/Next window/)).toBeVisible();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expectNoInlineWidthPast(container, width);
+  });
+
+  it("declares wrapped card headers and single-column background grids at 640 px and below", () => {
+    const css = stylesheet("src/features/crew/autopilot/approvals/autopilot.css");
+    expect(css).toMatch(/\.ap-card-top\s*\{[^}]*flex-wrap:\s*wrap;[^}]*min-width:\s*0;/s);
+    const narrow = narrowBlock(css, "@media (max-width: 640px)", ".ap-bg-row");
+    expect(narrow).toContain(".ap-bg-row");
+    expect(narrow).toContain(".ap-bg-crews");
+    expect(narrow).toContain(".ap-trig");
+    expect(narrow).toContain(".ap-pair");
+    expect(narrow).toContain(".ap-bg > .ap-head");
+    expect(narrow).toMatch(/grid-template-columns:\s*minmax\(0,\s*1fr\)/);
+  });
+});
+
+describe("mergequeue-narrow-panel", () => {
+  it.each([320, 520, 640])("keeps merge-queue cards single-column with status and tier at %i px", async (width) => {
+    setViewportWidth(width);
+    mock.reset("crew-review-queue");
+    useCrewPanelFocus.getState().ask("merge-queue");
+    const { container } = render(<CrewPanelTab />);
+    const queue = await screen.findByRole("region", { name: "Merge queue" });
+    expect(queue).toHaveClass("crew-mq-compact");
+    const list = within(queue).getByRole("list", { name: "Merge queue" });
+    expect(list).toHaveClass("crew-mq-cards");
+    expect(within(list).getAllByRole("listitem")).toHaveLength(3);
+    expect(within(list).getByText("Re-checking combined")).toBeVisible();
+    expect(screen.queryByRole("region", { name: "How the queue works" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Merging is code" })).toBeNull();
+    expectNoInlineWidthPast(container, width);
+  });
+
+  it("declares wrapping and zero-min-width compact card rules in review.css and segmented button rules in autopilot.css", () => {
+    const reviewCss = stylesheet("src/features/crew/autopilot/review/review.css");
+    expect(reviewCss).toMatch(/\.crew-mq-card\s*\{[^}]*min-width:\s*0;[^}]*overflow-wrap:\s*anywhere;/s);
+    expect(reviewCss).toMatch(/\.crew-mq-card \.crew-panel-line\s*\{[^}]*flex-wrap:\s*wrap;[^}]*min-width:\s*0;/s);
+    const autopilotCss = stylesheet("src/features/crew/autopilot/approvals/autopilot.css");
+    expect(autopilotCss).toMatch(/\.ap-crew-tab \.cx-segx button\s*\{/s);
+    expect(autopilotCss).toMatch(/\.ap-crew-tab \.cx-segx button\.cx-on\s*\{/s);
+  });
+});
+
+describe("dash-narrow-panel", () => {
+  it.each([320, 520, 640])("keeps dashboard compact tiles single-column at %i px", async (width) => {
+    setViewportWidth(width);
+    mock.reset("crew");
+    useCrewPanelFocus.getState().ask("dashboard");
+    const { container } = render(<CrewPanelTab />);
+    const dash = await screen.findByRole("region", { name: "Crew dashboard" });
+    expect(dash).toHaveAttribute("data-compact", "");
+    await waitFor(() => expect(screen.getByRole("button", { name: /Project:/ })).toBeVisible());
+    expect(screen.getByRole("radiogroup", { name: "Period" })).toBeVisible();
+    expectNoInlineWidthPast(container, width);
+  });
+
+  it("declares single-column compact dashboard rules and wrapped panel segmented tabs", () => {
+    const dashCss = stylesheet("src/features/crew/dashboard/dashboard.css");
+    expect(dashCss).toMatch(/\.cx-dash\[data-compact\]\s*\{[^}]*min-width:\s*0;[^}]*padding:\s*10px 10px 12px;/s);
+    expect(dashCss).toMatch(/\.cx-dash\[data-compact\]\s+\.cx-t10pm\s*\{[^}]*position:\s*static/s);
+    expect(dashCss).toMatch(/\.cx-dash\[data-compact\]\s+\.cx-t10sel\s*\{[^}]*max-width:\s*100%;[^}]*min-width:\s*0;[^}]*overflow:\s*hidden/s);
+    expect(dashCss).toMatch(/\.cx-dash\[data-compact\]\s+\.cx-t10g,\s*\.cx-dash\[data-compact\]\s+\.cx-t10g\.cx-t10two\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)\s*;?/s);
+    expect(dashCss).toMatch(/\.cx-dash\[data-compact\]\s+\.cx-t10c\s*\{[^}]*min-width:\s*0;[^}]*overflow-wrap:\s*anywhere/s);
+    expect(dashCss).toMatch(/\.cx-dash\[data-compact\]\s+\.cx-t10pop\s*\{[^}]*left:\s*0;[^}]*right:\s*0;[^}]*max-width:\s*100%;[^}]*min-width:\s*0/s);
+    const frameCss = stylesheet("src/features/crew/shared/frame.css");
+    expect(frameCss).toMatch(/\.cx-frame:has\(\.cx-dash\[data-compact\]\)\s*\{[^}]*overflow:\s*visible;/s);
+    const autopilotCss = stylesheet("src/features/crew/autopilot/approvals/autopilot.css");
+    expect(autopilotCss).toMatch(/\.ap-crew-tab\s+\.cx-segx\s*\{[^}]*flex-wrap:\s*wrap/s);
+    expect(autopilotCss).toMatch(/\.ap-crew-tab\s*>\s*\[role="tabpanel"\]\s*\{[^}]*min-width:\s*0/s);
+    expect(autopilotCss).toMatch(/\.ap-crew-tab\s+\.cx-stage\s*\{[^}]*padding-bottom:\s*0;/s);
+  });
+});
+
+describe("capacity-narrow-panel", () => {
+  it.each([320, 520, 640])("keeps capacity status card and High waiting list stacked single-column at %i px", async (width) => {
+    setViewportWidth(width);
+    mock.reset("crew-capacity-over");
+    useCrewPanelFocus.getState().ask("capacity");
+    const { container } = render(<CrewPanelTab />);
+    const panel = await screen.findByRole("region", { name: "Review capacity" });
+    expect(await within(panel).findByText("New low-priority starts are paused")).toBeVisible();
+    expect(within(panel).getByRole("link", { name: "Limit settings" })).toBeVisible();
+    expect(within(panel).getByRole("link", { name: "Open in Crew" })).toBeVisible();
+    expectNoInlineWidthPast(container, width);
+  });
+
+  it("declares single-column compact capacity panel rules in capacity-live.css", () => {
+    const capCss = stylesheet("src/features/crew/capacity/live/capacity-live.css");
+    expect(capCss).toMatch(/\.cx-cap-panel,\s*\.cx-cov-panel\s*\{[^}]*flex-direction:\s*column;[^}]*min-width:\s*0;[^}]*overflow-wrap:\s*anywhere/s);
+    expect(capCss).toMatch(/\.cx-cap-cards\s*\{[^}]*flex-direction:\s*column;[^}]*list-style:\s*none/s);
+    expect(capCss).toMatch(/\.cx-cap-card\s*\{[^}]*min-width:\s*0;[^}]*overflow-wrap:\s*anywhere/s);
+    expect(capCss).toMatch(/\.cx-cap-card-meta\s*\{[^}]*flex-wrap:\s*wrap;[^}]*min-width:\s*0/s);
+  });
+});
+
+describe("capacity-coverage-narrow-panel", () => {
+  it.each([320, 520, 640])("keeps coverage summary and area cards stacked single-column at %i px", async (width) => {
+    setViewportWidth(width);
+    mock.reset("crew-capacity");
+    useCrewPanelFocus.getState().ask("coverage");
+    const { container } = render(<CrewPanelTab />);
+    const panel = await screen.findByRole("region", { name: "Review coverage" });
+    expect(await within(panel).findByText("3,660 agent or unconfirmed lines · 62% not read")).toBeVisible();
+    expect(within(panel).getByRole("list", { name: "Coverage by area" })).toBeVisible();
+    expect(within(panel).getByRole("link", { name: "Open in Crew" })).toBeVisible();
+    expectNoInlineWidthPast(container, width);
   });
 });

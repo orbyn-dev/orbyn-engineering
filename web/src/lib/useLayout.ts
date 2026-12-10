@@ -30,19 +30,50 @@ export function layoutForWidth(width: number): LayoutWidth {
   return width >= XWIDE_FROM ? "xwide" : "wide";
 }
 
-const subscribe = (notify: () => void) => {
-  const queries = [PHONE, SMALL, WIDE, XWIDE].map((query) => window.matchMedia(query));
-  for (const query of queries) query.addEventListener("change", notify);
-  return () => {
-    for (const query of queries) query.removeEventListener("change", notify);
-  };
-};
+type MatchMediaFn = typeof window.matchMedia;
+let cachedWidthFn: MatchMediaFn | null = null;
+let widthQueries: MediaQueryList[] = [];
+let widthSnapshot: LayoutWidth | null = null;
+const widthListeners = new Set<() => void>();
 
-const snapshot = (): LayoutWidth => {
+const computeWidth = (): LayoutWidth => {
   if (window.matchMedia(PHONE).matches) return "phone";
   if (window.matchMedia(SMALL).matches) return "small";
   if (window.matchMedia(XWIDE).matches) return "xwide";
   return window.matchMedia(WIDE).matches ? "wide" : "medium";
+};
+
+const onWidthChange = () => {
+  widthSnapshot = computeWidth();
+  for (const listener of widthListeners) listener();
+};
+
+const ensureWidthBus = () => {
+  if (cachedWidthFn === window.matchMedia) return;
+  for (const query of widthQueries) query.removeEventListener("change", onWidthChange);
+  cachedWidthFn = window.matchMedia;
+  widthQueries = [PHONE, SMALL, WIDE, XWIDE].map((query) => window.matchMedia(query));
+  for (const query of widthQueries) query.addEventListener("change", onWidthChange);
+  widthSnapshot = computeWidth();
+};
+
+const subscribe = (notify: () => void) => {
+  ensureWidthBus();
+  widthListeners.add(notify);
+  return () => {
+    widthListeners.delete(notify);
+    if (widthListeners.size === 0) {
+      for (const query of widthQueries) query.removeEventListener("change", onWidthChange);
+      widthQueries = [];
+      cachedWidthFn = null;
+      widthSnapshot = null;
+    }
+  };
+};
+
+const snapshot = (): LayoutWidth => {
+  ensureWidthBus();
+  return widthSnapshot!;
 };
 
 /** Reads the layout live. The side panel docks only on wide and xwide; see `isWide`. */
@@ -58,12 +89,44 @@ export const panelOverlays = (layout: LayoutWidth) => layout === "small" || layo
 
 const reducedMotion = "(prefers-reduced-motion: reduce)";
 
+let cachedMotionFn: MatchMediaFn | null = null;
+let motionQuery: MediaQueryList | null = null;
+let motionSnapshot = false;
+const motionListeners = new Set<() => void>();
+
+const onMotionChange = () => {
+  motionSnapshot = window.matchMedia(reducedMotion).matches;
+  for (const listener of motionListeners) listener();
+};
+
+const ensureMotionBus = () => {
+  if (cachedMotionFn === window.matchMedia) return;
+  motionQuery?.removeEventListener("change", onMotionChange);
+  cachedMotionFn = window.matchMedia;
+  motionQuery = window.matchMedia(reducedMotion);
+  motionQuery.addEventListener("change", onMotionChange);
+  motionSnapshot = motionQuery.matches;
+};
+
 const subscribeMotion = (notify: () => void) => {
-  const query = window.matchMedia(reducedMotion);
-  query.addEventListener("change", notify);
-  return () => query.removeEventListener("change", notify);
+  ensureMotionBus();
+  motionListeners.add(notify);
+  return () => {
+    motionListeners.delete(notify);
+    if (motionListeners.size === 0) {
+      motionQuery?.removeEventListener("change", onMotionChange);
+      motionQuery = null;
+      cachedMotionFn = null;
+      motionSnapshot = false;
+    }
+  };
+};
+
+const snapshotMotion = (): boolean => {
+  ensureMotionBus();
+  return motionSnapshot;
 };
 
 export function usePrefersReducedMotion(): boolean {
-  return useSyncExternalStore(subscribeMotion, () => window.matchMedia(reducedMotion).matches);
+  return useSyncExternalStore(subscribeMotion, snapshotMotion);
 }

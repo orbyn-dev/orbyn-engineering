@@ -97,6 +97,13 @@ pub struct ShellCli {
     /// Where the `orbyn` command goes, or is.
     pub path: String,
     pub installed: bool,
+    /// The folder that holds the command. Absent from an older shell.
+    #[serde(default)]
+    pub folder: Option<String>,
+    /// Whether that folder is on the person's `PATH`. Absent when unknown, and when
+    /// the command is not installed.
+    #[serde(default)]
+    pub on_path: Option<bool>,
 }
 }
 

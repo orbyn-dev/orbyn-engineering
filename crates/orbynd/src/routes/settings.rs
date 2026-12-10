@@ -9,7 +9,8 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use orbyn_contracts::{
-    KeybindingReset, KeybindingRule, OtlpCheck, ServerInfo, ServerSettings, SetPreferences,
+    KeybindingReset, KeybindingRule, OtlpCheck, ResetAppRequest, ServerInfo, ServerSettings,
+    SetPreferences,
 };
 use serde::Deserialize;
 
@@ -20,6 +21,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/info", get(info))
         .route("/api/network", get(network_requests))
         .route("/api/settings", get(get_settings).put(put_settings))
+        .route("/api/settings/reset-app", post(reset_app))
         .route("/api/settings/preferences/query", post(scoped_preferences))
         .route("/api/settings/preferences", put(change_scoped_preferences))
         .route("/api/preferences", get(preferences).put(set_preferences))
@@ -33,6 +35,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/diagnostics/host", get(host_resources))
         .route("/api/diagnostics/processes/history", get(process_history))
         .route("/api/diagnostics/telemetry", get(telemetry_history))
+        .route("/api/diagnostics/telemetry/retry", post(telemetry_retry))
         .route("/api/diagnostics/trace", get(trace_diagnostics))
         .route("/api/diagnostics/repair", post(repair_database))
         .route("/api/diagnostics/processes/{pid}/stop", post(stop_process))
@@ -65,6 +68,7 @@ async fn info(State(state): State<AppState>) -> Json<ServerInfo> {
         environment_icon: state.core.environment_icon().ok().flatten(),
         database_upgrade: state.core.store.upgrade(),
         crew_preview: state.core.config.crew_preview.then_some(true),
+        stream: Some(super::stream_mux::VERSION),
     })
 }
 
@@ -163,6 +167,11 @@ async fn telemetry_history() -> impl IntoResponse {
     Json(orbyn_core::operations::telemetry_export::export_history())
 }
 
+/// Sends the queued telemetry to the saved collector now and answers the history, the same body as the read above.
+async fn telemetry_retry() -> impl IntoResponse {
+    Json(orbyn_core::operations::telemetry_export::retry_now().await)
+}
+
 /// Without `since_minutes`, the newest request timings, newest first: `limit` defaults to 100 and
 /// is capped there. With `since_minutes`, the window's summary instead.
 async fn trace_diagnostics(
@@ -257,12 +266,51 @@ async fn check_otlp(
     Json(state.core.check_otlp(&body.url).await)
 }
 
+/// The entry kinds a cleanup is limited to: `?kinds=worktree,log` or, on the POST, a JSON
+/// body `{"kinds":["worktree"]}`. The body wins. Neither means every kind.
+fn cleanup_kinds(
+    query: &HashMap<String, String>,
+    body: Option<Vec<String>>,
+) -> Option<Vec<String>> {
+    body.or_else(|| {
+        query
+            .get("kinds")
+            .map(|list| list.split(',').map(|kind| kind.trim().to_owned()).collect())
+    })
+}
+
+#[derive(serde::Deserialize)]
+struct CleanupBody {
+    kinds: Option<Vec<String>>,
+}
+
 async fn storage_cleanup(
     State(state): State<AppState>,
     Query(query): Query<HashMap<String, String>>,
+    body: axum::body::Bytes,
 ) -> ApiResult<impl IntoResponse> {
     let dry_run = query.get("dry_run").is_some_and(|value| value == "true");
-    Ok(Json(state.core.storage_cleanup(dry_run).await?))
+    // The web client sends no body, so an empty one is the whole-cleanup request.
+    let from_body = if body.iter().all(u8::is_ascii_whitespace) {
+        None
+    } else {
+        serde_json::from_slice::<CleanupBody>(&body)
+            .map_err(|_| {
+                ApiFailure::new(
+                    StatusCode::BAD_REQUEST,
+                    "invalid_input",
+                    "The request body is not valid: `kinds` must be a list of names.",
+                )
+            })?
+            .kinds
+    };
+    let kinds = cleanup_kinds(&query, from_body);
+    Ok(Json(
+        state
+            .core
+            .storage_cleanup(dry_run, kinds.as_deref())
+            .await?,
+    ))
 }
 
 /// The last check at once; `?refresh=1` checks now.
@@ -274,8 +322,12 @@ async fn dependency_health(
     Ok(Json(state.core.dependency_health(refresh).await?))
 }
 
-async fn storage_preview(State(state): State<AppState>) -> ApiResult<impl IntoResponse> {
-    Ok(Json(state.core.storage_preview().await?))
+async fn storage_preview(
+    State(state): State<AppState>,
+    Query(query): Query<HashMap<String, String>>,
+) -> ApiResult<impl IntoResponse> {
+    let kinds = cleanup_kinds(&query, None);
+    Ok(Json(state.core.storage_preview(kinds.as_deref()).await?))
 }
 
 async fn cleanup_report(State(state): State<AppState>) -> ApiResult<impl IntoResponse> {
@@ -291,5 +343,20 @@ async fn put_settings(
     ApiJson(settings): ApiJson<ServerSettings>,
 ) -> ApiResult<impl IntoResponse> {
     state.core.store.save_settings(&settings, LOCAL_USER)?;
+    state.core.updates.invalidate_status();
     Ok(Json(settings))
+}
+
+async fn reset_app(
+    State(state): State<AppState>,
+    ApiJson(body): ApiJson<ResetAppRequest>,
+) -> ApiResult<impl IntoResponse> {
+    if body.confirm != "RESET" {
+        return Err(ApiFailure::new(
+            StatusCode::BAD_REQUEST,
+            "invalid_input",
+            "Type RESET to confirm erasing local app data.",
+        ));
+    }
+    Ok(Json(state.core.reset_app_data().await?))
 }

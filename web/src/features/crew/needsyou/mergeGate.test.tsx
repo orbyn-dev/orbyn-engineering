@@ -54,10 +54,10 @@ describe("a merge the queue holds for the person's release (merge_gate_waiting)"
     expect(within(list).getAllByRole("listitem")).toHaveLength(1);
   });
 
-  it("Open the merge goes to the task's Flow line and sends nothing", async () => {
+  it("Open the merge goes to Activity for the task and sends nothing", async () => {
     const { user, row } = await open();
     await user.click(within(row).getByRole("button", { name: /Open the merge/ }));
-    expect(window.location.hash).toBe("#/crew/flow/task/rotate-key");
+    expect(window.location.hash).toBe("#/crew/activity?task=rotate-key");
     expect(posts()).toHaveLength(0);
   });
 });

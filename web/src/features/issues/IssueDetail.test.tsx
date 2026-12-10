@@ -319,8 +319,8 @@ it("a link is not a second write: while the page is saving another change, Link 
   const realUpdate = mock.update;
   let finish = () => {};
   mock.update = (ref, input) => new Promise((resolve) => { finish = () => void realUpdate(ref, input).then(resolve); });
-  const pencil = screen.getByRole("button", { name: "Edit description" });
-  await waitFor(() => expect(pencil).toBeEnabled());
+  const pencil = await screen.findByRole("button", { name: "Edit description" });
+  expect(pencil).toBeEnabled();
   await user.click(pencil);
   const box = screen.getByRole("textbox", { name: "Description" });
   await user.clear(box);
@@ -359,8 +359,8 @@ it("reads the links after the link, not an answer that was already in flight", a
     }
     return realLinks();
   };
-  const pencil = screen.getByRole("button", { name: "Edit description" });
-  await waitFor(() => expect(pencil).toBeEnabled());
+  const pencil = await screen.findByRole("button", { name: "Edit description" });
+  expect(pencil).toBeEnabled();
   await user.click(pencil);
   const box = screen.getByRole("textbox", { name: "Description" });
   await user.clear(box);
@@ -544,7 +544,7 @@ it("writes nothing on its own: opening the page and the dialog makes no write", 
   expect(mock.writes).toEqual([]);
 });
 
-// ---- closed date, linked pull requests and the Planned controls ----
+// ---- closed date, linked pull requests and unoffered edit controls ----
 const PR = { repository: "orbyn-engineering", number: 142, title: "Return to the page people came from", url: "https://github.com/orbyn-dev/orbyn-engineering/pull/142", state: "open", is_draft: false, closes_issue: true } as const;
 const ISSUE = "#/issues/github/orbyn-dev%2Forbyn-engineering/412";
 /** The counts the service puts on a linked pull request: the pull request list's own `PullChecks`. */
@@ -557,6 +557,20 @@ it("shows Opened under the facts, and a Closed row with its date only for a clos
   const rowOf = (name: string) => within(facts).getByText(name, { selector: "dt" }).nextElementSibling!;
   expect(rowOf("Opened")).toHaveTextContent(/days? ago/);
   expect(rowOf("Closed")).toHaveTextContent("2 days ago");
+});
+
+it("says when a closed issue was closed in the header line, after its state, and only for a closed issue with a date", async () => {
+  setIssuesApi(createIssuesMock());
+  at("#/issues/github/orbyn-dev%2Forbyn-engineering/391");
+  const closedAt = await screen.findByText("closed 2 days ago", { selector: ".page-sub-item" });
+  expect(closedAt.previousElementSibling).toHaveTextContent("Closed");
+});
+
+it("says nothing of a close time in the header line when the tracker gives no date, or the issue is open", async () => {
+  setIssuesApi(createIssuesMock());
+  at("#/issues/github/orbyn-dev%2Forbyn-engineering/377");
+  await screen.findByRole("heading", { name: "Offer a dark favicon" });
+  expect(document.querySelector(".page-sub")).not.toHaveTextContent(/closed \d/i);
 });
 
 it("draws no Closed row for a closed issue the tracker gives no date for", async () => {
@@ -804,18 +818,15 @@ it("says the thread links could not be read, offers Retry, and keeps the facts a
   expect(within(threads).queryByRole("button", { name: "Retry" })).toBeNull();
 });
 
-it("shows the description, labels and assignees controls as Planned while the service does not offer the writes: present, off, and nothing is sent", async () => {
+it("omits the title, description, labels and assignees edit controls while the service does not offer the writes", async () => {
   const mock = createIssuesMock({ edits: false });
   setIssuesApi(mock);
-  const user = userEvent.setup();
   at(ISSUE);
   await screen.findByRole("group", { name: "Facts" });
-  for (const name of ["Edit description", "Change labels", "Change assignees"]) {
-    const button = screen.getByRole("button", { name });
-    expect(button).toBeDisabled();
-    expect(button.parentElement).toHaveTextContent("Planned");
-    await user.click(button);
+  for (const name of ["Edit title", "Edit description", "Change labels", "Change assignees"]) {
+    expect(screen.queryByRole("button", { name })).toBeNull();
   }
+  expect(screen.queryByText("Planned")).toBeNull();
   expect(screen.queryByRole("textbox", { name: "Description" })).toBeNull();
   expect(screen.queryByRole("menu")).toBeNull();
   expect(mock.writes).toEqual([]);

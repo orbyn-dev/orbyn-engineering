@@ -21,8 +21,10 @@ pub(crate) struct MuseMapper {
     tools: Vec<(String, String)>,
     completed: BTreeSet<String>,
     streamed_text: BTreeSet<String>,
-    usage: u64,
-    result_usage: Option<u64>,
+    usage: (u64, u64),
+    context_window: Option<u64>,
+    result_usage: Option<(u64, u64)>,
+    result_context_window: Option<u64>,
 }
 
 fn field<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
@@ -42,7 +44,12 @@ impl MuseMapper {
     pub(crate) fn note_result_usage(&mut self, usage: Option<&Value>) {
         if let Some(usage) = usage {
             let count = |key: &str| usage.get(key).and_then(Value::as_u64).unwrap_or(0);
-            self.result_usage = Some(count("inputTokens").saturating_add(count("outputTokens")));
+            self.result_usage = Some((count("inputTokens"), count("outputTokens")));
+            self.result_context_window = usage
+                .get("contextWindow")
+                .or_else(|| usage.get("context_window"))
+                .and_then(Value::as_u64)
+                .filter(|&w| w > 0);
         }
     }
 
@@ -58,6 +65,7 @@ impl MuseMapper {
                     Some("agentMessage") => self.agent_message(method, item, &mut events),
                     Some("reasoning") => self.reasoning(method, item, &mut events),
                     Some("toolCall") => self.tool_call(method, item, &mut events),
+                    Some("compaction") => self.compaction(method, item, &mut events),
                     _ => {}
                 }
             }
@@ -318,23 +326,113 @@ impl MuseMapper {
         self.close_reasoning(events);
     }
 
+    fn compaction(&mut self, method: &str, item: &Value, events: &mut Vec<EngineEvent>) {
+        let trigger = field(item, "trigger").unwrap_or("auto");
+        if method == "item/started" {
+            events.push(
+                AgUiEvent::Custom {
+                    name: "context.compacting".into(),
+                    value: json!({ "trigger": trigger }),
+                }
+                .into(),
+            );
+            return;
+        }
+        if method != "item/completed" || field(item, "status") == Some("inProgress") {
+            return;
+        }
+        self.close_turn(events);
+        let status = field(item, "status");
+        let outcome = field(item, "outcome");
+        if status == Some("cancelled") {
+            events.push(
+                AgUiEvent::Custom {
+                    name: "context.compaction_failed".into(),
+                    value: json!({
+                        "trigger": trigger,
+                        "cancelled": true,
+                        "message": field(item, "failureReason")
+                            .or_else(|| field(item, "reason"))
+                            .unwrap_or("Context compaction was cancelled."),
+                    }),
+                }
+                .into(),
+            );
+            return;
+        }
+        if status == Some("failed") || outcome.is_some_and(|value| value != "compacted") {
+            let message = field(item, "failureReason")
+                .or_else(|| field(item, "reason"))
+                .or(outcome)
+                .unwrap_or("Context compaction failed.");
+            events.push(
+                AgUiEvent::Custom {
+                    name: "context.compaction_failed".into(),
+                    value: json!({
+                        "trigger": trigger,
+                        "cancelled": false,
+                        "message": message,
+                    }),
+                }
+                .into(),
+            );
+            return;
+        }
+        let summary = field(item, "text")
+            .or_else(|| field(item, "reason"))
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let mut payload = serde_json::Map::new();
+        payload.insert("trigger".into(), json!(trigger));
+        if let Some(summary) = summary {
+            payload.insert("summary".into(), json!(summary));
+        }
+        events.push(
+            AgUiEvent::Custom {
+                name: "context.compacted".into(),
+                value: Value::Object(payload),
+            }
+            .into(),
+        );
+    }
+
     fn note_usage(&mut self, params: &Value) {
         let usage = params.get("usage").unwrap_or(params);
         let count = |key: &str| usage.get(key).and_then(Value::as_u64).unwrap_or(0);
-        self.usage = self
-            .usage
-            .saturating_add(count("inputTokens").saturating_add(count("outputTokens")));
+        self.usage = (
+            self.usage.0.saturating_add(count("inputTokens")),
+            self.usage.1.saturating_add(count("outputTokens")),
+        );
+        if let Some(window) = usage
+            .get("contextWindow")
+            .or_else(|| usage.get("context_window"))
+            .or_else(|| params.get("contextWindow"))
+            .or_else(|| params.get("context_window"))
+            .and_then(Value::as_u64)
+            .filter(|&w| w > 0)
+        {
+            self.context_window = Some(window);
+        }
     }
 
     fn usage_event(&mut self) -> Option<EngineEvent> {
-        let total = self
+        let context_window = self
+            .result_context_window
+            .take()
+            .or_else(|| self.context_window.take());
+        let (in_t, out_t) = self
             .result_usage
             .take()
-            .or_else(|| (self.usage > 0).then_some(self.usage))?;
+            .or_else(|| (self.usage.0.saturating_add(self.usage.1) > 0).then_some(self.usage))?;
+        let total = in_t.saturating_add(out_t);
         Some(EngineEvent::Usage(ThreadUsage {
             total_tokens: Some(total),
-            context_window: None,
-            raw: json!({ "tokens": total }),
+            context_window,
+            raw: json!({
+                "inputTokens": in_t,
+                "outputTokens": out_t,
+                "tokens": total,
+            }),
         }))
     }
 }
@@ -452,5 +550,89 @@ mod tests {
             mapper.finish().is_empty(),
             "the second finish has nothing left"
         );
+    }
+
+    #[test]
+    fn usage_preserves_input_and_output_tokens_in_raw() {
+        let mut mapper = MuseMapper::default();
+        mapper.map(&serde_json::json!({
+            "method": "session/tokenUsage",
+            "params": { "usage": { "inputTokens": 30, "outputTokens": 12 } }
+        }));
+        mapper.map(&serde_json::json!({
+            "method": "session/tokenUsage",
+            "params": { "usage": { "inputTokens": 20, "outputTokens": 8 } }
+        }));
+        let events = mapper.finish();
+        assert!(matches!(
+            events.as_slice(),
+            [EngineEvent::Usage(usage)]
+                if usage.total_tokens == Some(70)
+                    && usage.raw["inputTokens"] == 50
+                    && usage.raw["outputTokens"] == 20
+                    && usage.raw["tokens"] == 70
+        ));
+
+        let mut mapper = MuseMapper::default();
+        mapper.note_result_usage(Some(&serde_json::json!({
+            "inputTokens": 100,
+            "outputTokens": 25
+        })));
+        let events = mapper.finish();
+        assert!(matches!(
+            events.as_slice(),
+            [EngineEvent::Usage(usage)]
+                if usage.total_tokens == Some(125)
+                    && usage.raw["inputTokens"] == 100
+                    && usage.raw["outputTokens"] == 25
+                    && usage.raw["tokens"] == 125
+        ));
+    }
+
+    #[test]
+    fn compaction_items_and_context_window_map_cleanly() {
+        let mut mapper = MuseMapper::default();
+        let started = mapper.map(&serde_json::json!({
+            "method": "item/started",
+            "params": { "item": { "kind": "compaction", "itemId": "c1", "status": "inProgress" } }
+        }));
+        assert!(matches!(
+            started.as_slice(),
+            [EngineEvent::Agui(AgUiEvent::Custom { name, value })]
+                if name == "context.compacting" && value["trigger"] == "auto"
+        ));
+
+        let completed = mapper.map(&serde_json::json!({
+            "method": "item/completed",
+            "params": { "item": { "kind": "compaction", "itemId": "c1", "status": "completed", "outcome": "compacted", "text": "Compacted summary" } }
+        }));
+        assert!(matches!(
+            completed.as_slice(),
+            [EngineEvent::Agui(AgUiEvent::Custom { name, value })]
+                if name == "context.compacted" && value["summary"] == "Compacted summary"
+        ));
+
+        let failed = mapper.map(&serde_json::json!({
+            "method": "item/completed",
+            "params": { "item": { "kind": "compaction", "itemId": "c2", "status": "completed", "outcome": "skipped", "reason": "nothing to compact" } }
+        }));
+        assert!(matches!(
+            failed.as_slice(),
+            [EngineEvent::Agui(AgUiEvent::Custom { name, value })]
+                if name == "context.compaction_failed"
+                    && value["cancelled"] == false
+                    && value["message"] == "nothing to compact"
+        ));
+
+        mapper.map(&serde_json::json!({
+            "method": "session/tokenUsage",
+            "params": { "usage": { "inputTokens": 40, "outputTokens": 10, "contextWindow": 128_000 } }
+        }));
+        let finished = mapper.finish();
+        assert!(matches!(
+            finished.as_slice(),
+            [EngineEvent::Usage(usage)]
+                if usage.total_tokens == Some(50) && usage.context_window == Some(128_000)
+        ));
     }
 }

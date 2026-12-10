@@ -24,13 +24,17 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use orbyn_contracts as wire;
 
 use super::escape_log::{EscapeLog, GitCommitFiles};
-use super::history::{HISTORY_DAYS, OUTCOME_DAYS, PastPr, eligible_prs};
+use super::history::{DEFAULT_HISTORY_DAYS, OUTCOME_DAYS, PastPr, eligible_prs_for_days};
 use super::outcomes::{EscapeSource, Window};
 use super::replay::{
     BacktestReport, BacktestRequest, LaneKind, LaneResult, LaneRunner, LaneSpec, STOPPED_BY_PERSON,
     begin, finish, report,
 };
 use super::score::LaneScore;
+use super::settings::{
+    ESTIMATED_TOKENS_PER_PR, StoredBacktestSettings, budget_overruns, settings_view,
+    validate_history_days, validate_settings_parts,
+};
 use crate::app::Core;
 use crate::crew::valid_id;
 use crate::error::{CoreError, Result};
@@ -219,15 +223,63 @@ impl Core {
             .collect())
     }
 
-    /// How big a backtest would be: the merges it may replay and each lane's replays. Reads only; nothing runs and
-    /// nothing is stored. The counts are information: they never change which engine the router picks.
+    /// A project's saved opt-in reviewer backtest settings (`project_preferences`). Reads only; returns
+    /// `configured: false` with empty lanes and budgets when unset.
+    pub fn crew_backtest_settings(&self, project: &str) -> Result<wire::BacktestSettings> {
+        self.crew_preview_only()?;
+        self.store.project(project)?;
+        let value = self.preference(
+            crate::settings::preferences::CREW_BACKTEST_SETTINGS,
+            Some(project),
+        )?;
+        settings_view(project, value)
+    }
+
+    /// Saves a project's opt-in reviewer backtest settings in `project_preferences`, strictly validating
+    /// positive token caps, valid lane/engine/model triples, bounded history days, and rejecting money words.
+    pub fn crew_backtest_save_settings(
+        &self,
+        body: &wire::UpdateBacktestSettingsBody,
+    ) -> Result<wire::BacktestSettings> {
+        self.crew_preview_only()?;
+        self.store.project(&body.project)?;
+        let history_days = body.history_days.unwrap_or(DEFAULT_HISTORY_DAYS);
+        validate_settings_parts(history_days, &body.lanes, &body.budgets)?;
+        let stored = StoredBacktestSettings {
+            history_days,
+            lanes: body.lanes.clone(),
+            budgets: body.budgets.clone(),
+        };
+        let value = serde_json::to_value(&stored)?;
+        self.set_crew_backtest_settings_internal(&body.project, value)?;
+        self.crew_backtest_settings(&body.project)
+    }
+
+    /// How big a backtest would be: the merges it may replay and each lane's replays and deterministic token
+    /// estimate. Reads only; nothing runs and nothing is stored. The counts are information: they never change which
+    /// engine the router picks.
     pub fn crew_backtest_estimate(
         &self,
         project: &str,
         lanes: &[wire::BacktestLaneInput],
     ) -> Result<wire::BacktestEstimate> {
+        self.crew_backtest_estimate_for_days(project, lanes, None)
+    }
+
+    /// Estimate with an optional `history_days` override (`1..=365`, falling back to saved settings or `180`).
+    pub fn crew_backtest_estimate_for_days(
+        &self,
+        project: &str,
+        lanes: &[wire::BacktestLaneInput],
+        history_days: Option<u32>,
+    ) -> Result<wire::BacktestEstimate> {
         self.crew_preview_only()?;
         self.store.project(project)?;
+        let saved = self.crew_backtest_settings(project)?;
+        let effective_days = match history_days {
+            Some(days) => validate_history_days(days)?,
+            None => saved.history_days,
+        };
         if !lanes.is_empty() {
             // The names a start would refuse (a builder lane, money) are refused here too. The budget is not asked.
             let budgets = lanes.iter().map(|l| (l.engine.clone(), 1)).collect();
@@ -238,29 +290,53 @@ impl Core {
             }
             .validate()?;
         }
+        let effective_lanes: &[wire::BacktestLaneInput] = if !lanes.is_empty() {
+            lanes
+        } else if saved.configured {
+            &saved.lanes
+        } else {
+            &[]
+        };
         let now = unix_now();
         let history = self.backtest_history(project)?;
-        let eligible = u32::try_from(eligible_prs(&history, now).len()).unwrap_or(u32::MAX);
+        let eligible = u32::try_from(eligible_prs_for_days(&history, now, effective_days).len())
+            .unwrap_or(u32::MAX);
         let window = Window {
-            from_unix: now - HISTORY_DAYS * DAY_SECS,
+            from_unix: now - i64::from(effective_days) * DAY_SECS,
             until_unix: now - OUTCOME_DAYS * DAY_SECS,
         };
-        Ok(wire::BacktestEstimate {
-            project: project.to_owned(),
-            history_days: u32::try_from(HISTORY_DAYS).unwrap_or_default(),
-            outcome_days: u32::try_from(OUTCOME_DAYS).unwrap_or_default(),
-            eligible_prs: eligible,
-            lanes: lanes
-                .iter()
-                .map(|lane| wire::BacktestEstimateLane {
+        let estimate_lanes: Vec<wire::BacktestEstimateLane> = effective_lanes
+            .iter()
+            .map(|lane| {
+                let estimated_tokens = match lane.kind {
+                    wire::BacktestLaneKind::Review => {
+                        u64::from(eligible).saturating_mul(ESTIMATED_TOKENS_PER_PR)
+                    }
+                    wire::BacktestLaneKind::Check => 0,
+                };
+                wire::BacktestEstimateLane {
                     lane: lane.lane.clone(),
                     engine: lane.engine.clone(),
                     model: lane.model.clone(),
                     replays: eligible,
-                })
-                .collect(),
+                    estimated_tokens,
+                }
+            })
+            .collect();
+        let over_budget = if saved.configured {
+            budget_overruns(&estimate_lanes, &saved.budgets)
+        } else {
+            Vec::new()
+        };
+        Ok(wire::BacktestEstimate {
+            project: project.to_owned(),
+            history_days: effective_days,
+            outcome_days: u32::try_from(OUTCOME_DAYS).unwrap_or_default(),
+            eligible_prs: eligible,
+            lanes: estimate_lanes,
             outcomes_measured: self.backtest_escapes().measurable(project, window),
             running: self.store.crew_backtest_running()?,
+            over_budget,
         })
     }
 
@@ -325,10 +401,12 @@ impl Core {
     pub fn crew_backtest_start_view(&self, project: &str) -> Result<wire::BacktestStartView> {
         self.crew_preview_only()?;
         self.store.project(project)?;
+        let settings = self.crew_backtest_settings(project)?;
         let Some(run) = self.store.crew_backtest_latest_run(project)? else {
             return Ok(wire::BacktestStartView {
                 project: project.to_owned(),
                 run: None,
+                settings,
             });
         };
         Ok(wire::BacktestStartView {
@@ -353,6 +431,7 @@ impl Core {
                     .map(|(engine, tokens)| wire::BacktestEngineBudget { engine, tokens })
                     .collect(),
             }),
+            settings,
         })
     }
 

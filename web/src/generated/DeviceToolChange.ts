@@ -4,11 +4,10 @@ import type { PermissionDecision } from "./PermissionDecision";
 
 /**
  * `PUT /api/devices/{id}/tools`: one typed change, after which the service
- * reads the state back. This route is Person-only and not built yet; this type
- * is its contract. `location` names a preset or carries free coordinates; the
- * service validates the ranges in core, and Android answers
- * `action_unsupported` for a clear. `app` is an installed bundle or package id,
- * so no client text reaches argv. Not verified: no real `adb` or `simctl` run
- * backs these changes.
+ * reads the state back. Person-only, and the web drawer sends each press here.
+ * `location` names a preset or carries free coordinates; the service validates
+ * the ranges in core, and Android answers `action_unsupported` for a clear.
+ * `app` is an installed bundle or package id, so no client text reaches argv.
+ * Not verified: no real `adb` or `simctl` run backs these changes.
  */
 export type DeviceToolChange = { "type": "appearance", mode: AppearanceMode, } | { "type": "increase_contrast", on: boolean, } | { "type": "reduce_motion", on: boolean, } | { "type": "text_size", step: number, } | { "type": "bold", on: boolean, } | { "type": "location", place: string | null, latitude?: number, longitude?: number, } | { "type": "permission", app: string, id: string, decision: PermissionDecision, };

@@ -8,10 +8,11 @@
 //! diff and a checkout's head are not stored; a reviewer lane's read (`flow::crew_flow_lane`) reads the same change
 //! pinned at the commit the lane read.
 //!
-//! **What it never returns.** The answer key or any part of a check beyond its id and kind: not its command, its output, what
-//! it proves, and not an Evidence id. The task's key is read for its checks' ids and kinds only, to label a row, which is the
-//! one place a Flow read opens a key at all; every text is redacted, the key's text withheld and the length cut
-//! ([`scrub`](super::scrub)). Nothing here writes, approves, merges or reverts.
+//! **What it never returns.** Output, an `Evidence` id, or any check text while the task can still be answered (H1): while
+//! open, only each check's id, kind, outcome and named artifacts leave the core. Once the task and its build are final
+//! (`passed`, `stopped`, or `cancelled`), each non-repro check also carries its scrubbed and capped command (`label`) and
+//! `proves` line, still withholding any running sibling task's key via [`Scrub::of_run`]. Every text is redacted, keys of live
+//! tasks withheld and lengths cut ([`scrub`](super::scrub)). Nothing here writes, approves, merges or reverts.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -24,6 +25,7 @@ use tokio::time::timeout;
 use super::facts::Facts;
 use super::scrub::Scrub;
 use crate::app::Core;
+use crate::crew::lifecycle::is_final;
 use crate::crew::valid_id;
 use crate::error::{CoreError, Result};
 
@@ -34,9 +36,16 @@ pub const DIFF_FILES_MAX: usize = 200;
 /// How long the change may spend in git before the read gives up and says it could not read it. A checkout held by another
 /// process, such as a long `git gc` or a lock a worker left, must not hold this GET open: the caller asks again.
 const GIT_READ_MAX: Duration = Duration::from_secs(10);
-/// The longest path, and the longest artifact name, the read shows in characters.
+/// The longest path, artifact name, member, branch and check text the read shows in characters.
 const PATH_MAX: usize = 400;
 const NAME_MAX: usize = 120;
+const MEMBER_MAX: usize = 60;
+const BRANCH_MAX: usize = 200;
+const CHECK_TEXT_MAX: usize = 200;
+/// Caps on the pinned unified diff read: raw git output, per-file patch, and total patch characters.
+const PATCH_RAW_CAP: usize = 2 * 1024 * 1024;
+const PATCH_FILE_CHARS_MAX: usize = 128 * 1024;
+const PATCH_TOTAL_CHARS_MAX: usize = 512 * 1024;
 
 /// One file that changed, before it is put in the view.
 struct Change {
@@ -47,6 +56,30 @@ struct Change {
     added: u32,
     /// Lines removed over every changed file, before the cap.
     removed: u32,
+}
+
+/// One changed file before scrubbing, so git path matching sees the exact repository path.
+struct RawFileEntry {
+    raw_path: String,
+    status: &'static str,
+    added: u32,
+    removed: u32,
+    binary: bool,
+}
+
+struct RawChange {
+    entries: Vec<RawFileEntry>,
+    total: u32,
+    added: u32,
+    removed: u32,
+}
+
+struct PatchChange {
+    files: Vec<wire::FlowDiffPatchFile>,
+    total: u32,
+    added: u32,
+    removed: u32,
+    truncated: bool,
 }
 
 impl Core {
@@ -61,31 +94,141 @@ impl Core {
             .ok_or_else(|| CoreError::NotFound("task".into()))?;
         let person = self.display_redactor()?;
         let facts = self.flow_facts(task)?;
-        let scrub = Scrub::of_crew(self, &person, &facts.task.crew_id)?;
+        let scrub = Scrub::of_run(self, &person, &facts.task.crew_id, &facts.task.id)?;
         // The task that is building now: the latest fix when a finding sent one, else the task itself. Its rows are the ones
         // the checks bar counts, and the newest of them is the verification that decided the task.
         let building = facts
             .fixes
             .last()
             .map_or_else(|| facts.task.id.clone(), |(fix, _)| fix.fix_task_id.clone());
+        let build_final = facts.fixes.last().is_none_or(|(_, state)| is_final(state));
+        let finished = is_final(&facts.task.state) && build_final;
+        let repros: Vec<(String, String)> = if finished {
+            self.store
+                .crew_repros_of(&facts.task.id)?
+                .iter()
+                .filter_map(|repro| serde_json::from_str::<wire::CrewCheck>(&repro.repro).ok())
+                .map(|check| {
+                    (
+                        check.id.as_str().to_owned(),
+                        check.proves.as_str().to_owned(),
+                    )
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let is_repro_or_finding = |row: &Evidence| {
+            row.check.as_str() == "finding-agreement"
+                || repros.iter().any(|(id, proves)| {
+                    (row.check.as_str() == id.as_str()
+                        || row.check.as_str().strip_suffix("-fix") == Some(id.as_str()))
+                        && row.proves.as_str() == proves.as_str()
+                })
+        };
         let kinds = self.check_kinds(&building)?;
-        let mut checks: Vec<wire::FlowCheck> = facts
+        let pruned = self.store.crew_pruned_artifacts(&building)?;
+        let checks: Vec<wire::FlowCheck> = facts
             .build_evidence
             .iter()
-            .map(|row| flow_check(row, &building, &kinds, &scrub))
+            .take(CHECKS_MAX)
+            .map(|row| {
+                let show_text = finished && !is_repro_or_finding(row);
+                flow_check(row, &building, &kinds, &scrub, show_text, &pruned)
+            })
             .collect();
-        let truncated = checks.len() > CHECKS_MAX;
-        checks.truncate(CHECKS_MAX);
+        let truncated = facts.build_evidence.len() > CHECKS_MAX;
         let (diff, diff_absent) = diff_of(&facts, &scrub).await;
         let (head, head_absent) = head_of(&facts).await;
+        let author = facts
+            .run
+            .as_ref()
+            .map(|run| scrub.text(&run.member, MEMBER_MAX));
+        let branch = published_branch(&self.store, &[&building, &facts.task.id], &scrub)?;
         Ok(wire::FlowTaskArtifacts {
             crew: facts.task.crew_id.clone(),
             task: facts.task.id.clone(),
             checks,
             diff,
             diff_absent,
+            author,
+            branch,
             head,
             head_absent,
+            finished,
+            truncated,
+        })
+    }
+
+    /// One task's pinned read-only unified diff (`base..checked_commit`), with the checkout's current `head`, author,
+    /// published branch, and granted lease paths. Never returns a `worktree` path or `thread_id`.
+    pub async fn crew_flow_task_artifacts_diff(
+        &self,
+        id: &str,
+    ) -> Result<wire::FlowTaskArtifactDiff> {
+        self.crew_preview_only()?;
+        valid_id(id)?;
+        let task = self
+            .store
+            .crew_task(id)?
+            .filter(|_| self.store.crew_task_is_work(id).unwrap_or(false))
+            .ok_or_else(|| CoreError::NotFound("task".into()))?;
+        let person = self.display_redactor()?;
+        let facts = self.flow_facts(task)?;
+        let scrub = Scrub::of_run(self, &person, &facts.task.crew_id, &facts.task.id)?;
+        let building = facts
+            .fixes
+            .last()
+            .map_or_else(|| facts.task.id.clone(), |(fix, _)| fix.fix_task_id.clone());
+        let checked_commit_raw: Option<String> = facts.build_evidence.iter().rev().find_map(|e| {
+            let commit = e.commit.as_str().trim();
+            (!commit.is_empty()).then(|| commit.to_owned())
+        });
+        let checked_commit = checked_commit_raw.as_deref().map(|c| scrub.text(c, 64));
+        let (checkout, base_raw) = match facts.run.as_ref() {
+            Some(run) => (run.worktree.as_deref(), run.base_commit.as_deref()),
+            None => (None, None),
+        };
+        let base = base_raw.map(|b| scrub.text(b, 64));
+        let (head, head_absent) = head_of(&facts).await;
+        let author = facts
+            .run
+            .as_ref()
+            .map(|run| scrub.text(&run.member, MEMBER_MAX));
+        let branch = published_branch(&self.store, &[&building, &facts.task.id], &scrub)?;
+        let mut lease = lease_paths(&self.store, &building, &scrub)?;
+        if lease.is_empty() && building != facts.task.id {
+            lease = lease_paths(&self.store, &facts.task.id, &scrub)?;
+        }
+
+        let (patch_change, diff_absent) =
+            pinned_patch_diff(checkout, base_raw, checked_commit_raw.as_deref(), &scrub).await;
+        let (files, files_total, added, removed, truncated) = match patch_change {
+            Some(change) => (
+                change.files,
+                change.total,
+                change.added,
+                change.removed,
+                change.truncated,
+            ),
+            None => (Vec::new(), 0, 0, 0, false),
+        };
+
+        Ok(wire::FlowTaskArtifactDiff {
+            crew: facts.task.crew_id,
+            task: facts.task.id,
+            base,
+            checked_commit,
+            head,
+            head_absent,
+            diff_absent,
+            author,
+            branch,
+            lease,
+            files_total,
+            added,
+            removed,
+            files,
             truncated,
         })
     }
@@ -105,13 +248,26 @@ impl Core {
     }
 }
 
-/// One stored row as the checks bar draws it: which check, how it went, on which commit, and what it named.
+/// One stored row as the checks bar draws it: which check, how it went, on which commit, optional post-close text, and
+/// what it named.
 fn flow_check(
     row: &Evidence,
     task: &str,
     kinds: &HashMap<String, wire::CheckKind>,
     scrub: &Scrub,
+    show_text: bool,
+    pruned: &HashMap<String, (String, wire::FlowArtifactPrunedReason)>,
 ) -> wire::FlowCheck {
+    let (label, proves) = if show_text {
+        let (label, _) = scrub.check_text(row.command.as_str(), CHECK_TEXT_MAX);
+        let (proves, _) = scrub.check_text(row.proves.as_str(), CHECK_TEXT_MAX);
+        (
+            (!label.is_empty()).then_some(label),
+            (!proves.is_empty()).then_some(proves),
+        )
+    } else {
+        (None, None)
+    };
     wire::FlowCheck {
         id: row.check.as_str().to_owned(),
         kind: kinds.get(row.check.as_str()).copied(),
@@ -120,19 +276,50 @@ fn flow_check(
         exit_code: row.exit_code,
         duration_ms: row.duration_ms,
         commit: row.commit.as_str().to_owned(),
+        label,
+        proves,
         artifacts: row
             .artifacts
             .iter()
-            .map(|artifact| wire::FlowArtifact {
-                kind: artifact.kind,
-                name: artifact
-                    .name
-                    .as_ref()
-                    .map(|name| scrub.text(name.as_str(), NAME_MAX)),
-                hash: artifact.hash.as_str().to_owned(),
+            .map(|artifact| {
+                let (pruned_at, pruned_reason) = pruned
+                    .get(artifact.hash.as_str())
+                    .map_or((None, None), |(at, reason)| {
+                        (Some(at.clone()), Some(*reason))
+                    });
+                wire::FlowArtifact {
+                    kind: artifact.kind,
+                    name: artifact
+                        .name
+                        .as_ref()
+                        .map(|name| scrub.text(name.as_str(), NAME_MAX)),
+                    hash: artifact.hash.as_str().to_owned(),
+                    pruned_at,
+                    pruned_reason,
+                }
             })
             .collect(),
     }
+}
+
+/// The branch the newest result of the first of `tasks` that named one published, redacted and capped; `None` when no result
+/// of any of them did. The caller orders `tasks` by which build counts first (the latest fix, then the task itself).
+pub(super) fn published_branch(
+    store: &crate::store::Store,
+    tasks: &[&str],
+    scrub: &Scrub,
+) -> Result<Option<String>> {
+    for task in tasks {
+        let named = store
+            .crew_results(task)?
+            .into_iter()
+            .rev()
+            .find_map(|result| result.branch);
+        if let Some(branch) = named {
+            return Ok(Some(scrub.text(branch.as_str(), BRANCH_MAX)));
+        }
+    }
+    Ok(None)
 }
 
 /// The task's checkout on this machine, when it has one: the run's worktree, which is a directory now. No run, no worktree or
@@ -220,6 +407,169 @@ async fn checkout_head(root: &Path) -> Result<String> {
     Ok(head)
 }
 
+/// Granted lease path patterns for `task_id`, deduplicated in order and scrubbed.
+fn lease_paths(store: &crate::store::Store, task_id: &str, scrub: &Scrub) -> Result<Vec<String>> {
+    let mut seen = Vec::new();
+    for lease in store.crew_leases(task_id)? {
+        if lease.state != wire::LeaseState::Granted {
+            continue;
+        }
+        for path in lease.paths {
+            let clean = scrub.text(path.as_str(), PATH_MAX);
+            if !seen.contains(&clean) {
+                seen.push(clean);
+                if seen.len() >= DIFF_FILES_MAX {
+                    return Ok(seen);
+                }
+            }
+        }
+    }
+    Ok(seen)
+}
+
+/// Pinned unified patch from `base` to `checked_commit`, or the reason it cannot be read (`no_checkout`, `no_base`,
+/// `no_commit`, or `unreadable`).
+async fn pinned_patch_diff(
+    checkout: Option<&str>,
+    base: Option<&str>,
+    checked_commit: Option<&str>,
+    scrub: &Scrub,
+) -> (Option<PatchChange>, Option<String>) {
+    let Some(checkout) = checkout else {
+        return (None, Some("no_checkout".to_owned()));
+    };
+    let root = Path::new(checkout);
+    if !root.is_dir() {
+        return (None, Some("no_checkout".to_owned()));
+    }
+    let Some(base) = base else {
+        return (None, Some("no_base".to_owned()));
+    };
+    let Some(checked_commit) = checked_commit else {
+        return (None, Some("no_commit".to_owned()));
+    };
+    match patch_diff_since(root, base, checked_commit, scrub).await {
+        Ok(change) => (Some(change), None),
+        Err(_) => (None, Some("unreadable".to_owned())),
+    }
+}
+
+async fn patch_diff_since(
+    root: &Path,
+    base: &str,
+    checked_commit: &str,
+    scrub: &Scrub,
+) -> Result<PatchChange> {
+    use crate::source_control::git::{
+        git_byte_exact_capped, patch_chunk_is_for, per_file_patch_byte_exact, split_git_patch,
+    };
+
+    let raw = raw_changed_since(root, base, Some(checked_commit)).await?;
+    let mut truncated = raw.total > u32::try_from(raw.entries.len()).unwrap_or(u32::MAX);
+    if raw.entries.is_empty() {
+        return Ok(PatchChange {
+            files: Vec::new(),
+            total: raw.total,
+            added: raw.added,
+            removed: raw.removed,
+            truncated,
+        });
+    }
+
+    let range = [base, checked_commit];
+    let patch_args = [
+        "diff",
+        "--no-renames",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--src-prefix=a/",
+        "--dst-prefix=b/",
+        base,
+        checked_commit,
+    ];
+    let batched_bytes = timeout(
+        GIT_READ_MAX,
+        git_byte_exact_capped(root, &patch_args, PATCH_RAW_CAP),
+    )
+    .await
+    .ok()
+    .and_then(std::result::Result::ok);
+
+    let chunks = batched_bytes
+        .as_deref()
+        .map(split_git_patch)
+        .unwrap_or_default();
+    let batched_ok = batched_bytes.is_some()
+        && chunks.len() == raw.entries.len()
+        && raw
+            .entries
+            .iter()
+            .zip(chunks.iter().copied())
+            .all(|(entry, chunk)| patch_chunk_is_for(chunk, &entry.raw_path));
+
+    let mut files = Vec::with_capacity(raw.entries.len());
+    let mut remaining_chars = PATCH_TOTAL_CHARS_MAX;
+
+    for (at, entry) in raw.entries.into_iter().enumerate() {
+        let mut binary = entry.binary;
+        let patch = if binary {
+            String::new()
+        } else if remaining_chars == 0 {
+            truncated = true;
+            String::new()
+        } else {
+            let chunk_owned;
+            let raw_bytes: &[u8] = if batched_ok {
+                chunks[at]
+            } else {
+                chunk_owned = timeout(
+                    GIT_READ_MAX,
+                    per_file_patch_byte_exact(root, &range, &entry.raw_path),
+                )
+                .await
+                .map_err(|_| CoreError::Git("The change took too long to read.".into()))??;
+                &chunk_owned
+            };
+            let raw_patch = String::from_utf8_lossy(raw_bytes);
+            if is_binary_patch(&raw_patch) {
+                binary = true;
+                String::new()
+            } else {
+                let budget = remaining_chars.min(PATCH_FILE_CHARS_MAX);
+                let (scrubbed, cut) = scrub.patch(&raw_patch, budget);
+                if cut {
+                    truncated = true;
+                }
+                remaining_chars = remaining_chars.saturating_sub(scrubbed.chars().count());
+                scrubbed
+            }
+        };
+        files.push(wire::FlowDiffPatchFile {
+            path: scrub.text(&entry.raw_path, PATH_MAX),
+            status: entry.status.to_owned(),
+            added: entry.added,
+            removed: entry.removed,
+            patch,
+            binary,
+        });
+    }
+
+    Ok(PatchChange {
+        files,
+        total: raw.total,
+        added: raw.added,
+        removed: raw.removed,
+        truncated,
+    })
+}
+
+fn is_binary_patch(patch: &str) -> bool {
+    patch.lines().any(|line| {
+        (line.starts_with("Binary files ") && line.ends_with(" differ"))
+            || line == "GIT binary patch"
+    })
+}
+
 /// The files the checkout changed since `base`, up to `head` when one is given, as counts: `git diff` by status and by
 /// number, both read-only and both byte exact, and no patch. A file the task left untracked is not one git tracks, so it is
 /// not listed.
@@ -229,6 +579,25 @@ async fn changed_since(
     head: Option<&str>,
     scrub: &Scrub,
 ) -> Result<Change> {
+    let raw = raw_changed_since(root, base, head).await?;
+    Ok(Change {
+        files: raw
+            .entries
+            .into_iter()
+            .map(|entry| wire::FlowDiffFile {
+                path: scrub.text(&entry.raw_path, PATH_MAX),
+                status: entry.status.to_owned(),
+                added: entry.added,
+                removed: entry.removed,
+            })
+            .collect(),
+        total: raw.total,
+        added: raw.added,
+        removed: raw.removed,
+    })
+}
+
+async fn raw_changed_since(root: &Path, base: &str, head: Option<&str>) -> Result<RawChange> {
     use crate::source_control::git::git_byte_exact as git;
     if !crate::source_control::git::is_revision(base) {
         return Err(CoreError::Invalid("That is not a commit.".into()));
@@ -255,23 +624,24 @@ async fn changed_since(
         .await
         .map_err(|_| CoreError::Git("The change took too long to read.".into()))??;
     let counts = line_counts(&counts);
-    let mut change = Change {
-        files: Vec::new(),
+    let mut change = RawChange {
+        entries: Vec::new(),
         total: 0,
         added: 0,
         removed: 0,
     };
     for (path, status) in name_statuses(&statuses) {
-        let (added, removed) = counts.get(&path).copied().unwrap_or((0, 0));
+        let (added, removed, binary) = counts.get(&path).copied().unwrap_or((0, 0, false));
         change.total = change.total.saturating_add(1);
         change.added = change.added.saturating_add(added);
         change.removed = change.removed.saturating_add(removed);
-        if change.files.len() < DIFF_FILES_MAX {
-            change.files.push(wire::FlowDiffFile {
-                path: scrub.text(&path, PATH_MAX),
-                status: status.to_owned(),
+        if change.entries.len() < DIFF_FILES_MAX {
+            change.entries.push(RawFileEntry {
+                raw_path: path,
+                status,
                 added,
                 removed,
+                binary,
             });
         }
     }
@@ -300,8 +670,8 @@ fn name_statuses(bytes: &[u8]) -> Vec<(String, &'static str)> {
     entries
 }
 
-/// `git diff --numstat -z`: added, removed and the path, per file. A binary file's counts are `-`, which is no count.
-fn line_counts(bytes: &[u8]) -> HashMap<String, (u32, u32)> {
+/// `git diff --numstat -z`: added, removed and the path, per file. A binary file's counts are `-`.
+fn line_counts(bytes: &[u8]) -> HashMap<String, (u32, u32, bool)> {
     let mut counts = HashMap::new();
     for field in bytes.split(|byte| *byte == 0) {
         let row = String::from_utf8_lossy(field);
@@ -310,9 +680,14 @@ fn line_counts(bytes: &[u8]) -> HashMap<String, (u32, u32)> {
         else {
             continue;
         };
+        let binary = added == "-" && removed == "-";
         counts.insert(
             path.to_owned(),
-            (added.parse().unwrap_or(0), removed.parse().unwrap_or(0)),
+            (
+                added.parse().unwrap_or(0),
+                removed.parse().unwrap_or(0),
+                binary,
+            ),
         );
     }
     counts

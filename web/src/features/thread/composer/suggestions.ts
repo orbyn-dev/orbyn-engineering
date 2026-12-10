@@ -4,6 +4,7 @@ import type { Thread } from "../../../api/types";
 import { chipId, type ComposerChip } from "../../../product/composer/composerContext";
 import { insertToken, type Trigger } from "../../../product/composer/skillMention";
 import { LOCAL_COMMANDS, MENU_ROWS } from "./composerConstants";
+import type { CrewMentionBot } from "../crew/useComposerCrew";
 import type { Suggestion } from "./MentionMenu";
 
 /** What a pick puts in the draft, and the chip it adds instead, when any. */
@@ -41,12 +42,42 @@ export function pickResult(
 
 const REMOVED_COMMANDS = new Set(["plan", "default"]);
 
+export function crewBotSuggestions(
+  query: string,
+  crewBots?: readonly CrewMentionBot[],
+): Suggestion[] {
+  if (!crewBots || crewBots.length === 0) return [];
+  const needle = query.trim().toLowerCase();
+  const bots: Suggestion[] = crewBots
+    .filter(
+      (bot) =>
+        needle === "" ||
+        bot.name.toLowerCase().includes(needle) ||
+        bot.id.toLowerCase().includes(needle),
+    )
+    .map((bot) => ({
+      value: bot.name,
+      detail: bot.statusLabel,
+      ...(/\s/.test(bot.name) ? { insert: `@${bot.id}` } : {}),
+      bot: { role: bot.role },
+    }));
+  if (needle === "" || "everyone".includes(needle)) {
+    bots.push({
+      value: "everyone",
+      detail: "All bots",
+      bot: { role: "everyone" },
+    });
+  }
+  return bots;
+}
+
 /** What the @, $, / and # menus offer for the trigger under the caret. */
 export async function loadSuggestions(
   trigger: Trigger | null,
   thread: Thread,
   skillsInSlash: boolean,
   signal: AbortSignal,
+  crewBots?: readonly CrewMentionBot[],
 ): Promise<Suggestion[]> {
   if (!trigger) return [];
   if (trigger.char === "/") {
@@ -75,13 +106,20 @@ export async function loadSuggestions(
         pull: { number: pull.number, title: pull.title, url: pull.url },
       }));
   }
-  const found = await api.mentions(thread.id, trigger.query, signal);
+  const botMatches = trigger.char === "@" ? crewBotSuggestions(trigger.query, crewBots) : [];
+  let found: Awaited<ReturnType<typeof api.mentions>>;
+  try {
+    found = await api.mentions(thread.id, trigger.query, signal);
+  } catch (err) {
+    if (botMatches.length > 0) return botMatches;
+    throw err;
+  }
   if (trigger.char === "$") return found.skills.map((value) => ({ value, detail: null }));
   const threads = found.threads.map((other) => ({
     value: other.title,
     detail: "Thread",
     thread: { id: other.id, title: other.title },
   }));
-  const files = found.files.slice(0, Math.max(MENU_ROWS - threads.length, 2));
-  return [...files.map((value) => ({ value, detail: null })), ...threads];
+  const files = found.files.slice(0, Math.max(MENU_ROWS - botMatches.length - threads.length, 2));
+  return [...botMatches, ...files.map((value) => ({ value, detail: null })), ...threads];
 }

@@ -232,7 +232,11 @@ impl McpService {
             "tools/list" => {
                 let mut tools = tool_list(binding.permission_prompt, self.devices_available());
                 if self.crew_enabled() {
-                    tools.extend(crate::crew::tool_specs());
+                    let include_legacy_route =
+                        !self.host.get().and_then(Weak::upgrade).is_some_and(|core| {
+                            core.should_hide_legacy_crew_route(&binding.scope.thread_id)
+                        });
+                    tools.extend(crate::crew::tool_specs_for_thread(include_legacy_route));
                 }
                 if self.code_mode_enabled(&binding.scope.engine) {
                     tools.extend(code::specs());
@@ -481,27 +485,57 @@ fn text_result(text: &str, is_error: bool) -> Value {
     result
 }
 
-/// Maps a Claude tool call to the action policy reasons about.
+fn string_list(input: &Value, key: &str) -> Option<String> {
+    let items = input.get(key).and_then(Value::as_array)?;
+    if items.is_empty() {
+        return None;
+    }
+    let strings = items
+        .iter()
+        .map(Value::as_str)
+        .collect::<Option<Vec<&str>>>()?;
+    Some(strings.join("\n"))
+}
+
+fn command_target(tool: &str, input: &Value) -> String {
+    let field = |key: &str| input.get(key).and_then(Value::as_str).map(str::to_owned);
+    field("command")
+        .or_else(|| {
+            input
+                .pointer("/metadata/command")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        })
+        .or_else(|| field("resource"))
+        .or_else(|| string_list(input, "resources"))
+        .or_else(|| string_list(input, "patterns"))
+        .unwrap_or_else(|| tool.to_owned())
+}
+
+/// Maps a Claude or OpenCode tool call to the action policy reasons about.
 pub fn classify_tool(tool: &str, input: &Value) -> ActionAsk {
     let field = |key: &str| input.get(key).and_then(Value::as_str).map(str::to_owned);
     let (kind, target) = match tool {
-        "Bash" => (
-            ActionKind::Command,
-            field("command").unwrap_or_else(|| tool.to_owned()),
-        ),
-        "Write" | "Edit" | "MultiEdit" | "NotebookEdit" => (
+        "Bash" | "bash" | "shell" | "Shell" => (ActionKind::Command, command_target(tool, input)),
+        "Write" | "Edit" | "MultiEdit" | "NotebookEdit" | "write" | "edit" => (
             ActionKind::FileChange,
             field("file_path")
                 .or_else(|| field("notebook_path"))
+                .or_else(|| field("path"))
+                .or_else(|| field("resource"))
                 .unwrap_or_else(|| tool.to_owned()),
         ),
-        "WebFetch" => (
+        "WebFetch" | "webfetch" => (
             ActionKind::Network,
-            field("url").unwrap_or_else(|| tool.to_owned()),
+            field("url")
+                .or_else(|| field("resource"))
+                .unwrap_or_else(|| tool.to_owned()),
         ),
-        "WebSearch" => (
+        "WebSearch" | "websearch" => (
             ActionKind::Network,
-            field("query").unwrap_or_else(|| tool.to_owned()),
+            field("query")
+                .or_else(|| field("resource"))
+                .unwrap_or_else(|| tool.to_owned()),
         ),
         _ => (ActionKind::Tool, tool.to_owned()),
     };
@@ -673,6 +707,47 @@ mod tests {
         let fetch = classify_tool("WebFetch", &json!({ "url": "https://x.test" }));
         assert_eq!(fetch.kind, ActionKind::Network);
         assert_eq!(classify_tool("Mystery", &json!({})).kind, ActionKind::Tool);
+    }
+
+    #[test]
+    fn lowercase_and_opencode_shell_tools_classify_command_targets() {
+        let bash = classify_tool("bash", &json!({ "command": "git status" }));
+        assert_eq!(bash.kind, ActionKind::Command);
+        assert_eq!(bash.target, "git status");
+
+        let metadata = classify_tool("shell", &json!({ "metadata": { "command": "pwd" } }));
+        assert_eq!(metadata.kind, ActionKind::Command);
+        assert_eq!(metadata.target, "pwd");
+
+        let resource = classify_tool("bash", &json!({ "resource": "ls -la" }));
+        assert_eq!(resource.kind, ActionKind::Command);
+        assert_eq!(resource.target, "ls -la");
+
+        let single_resources = classify_tool(
+            "shell",
+            &json!({ "resources": ["pwd && ls -la && git status --short --branch | head -50"] }),
+        );
+        assert_eq!(single_resources.kind, ActionKind::Command);
+        assert_eq!(
+            single_resources.target,
+            "pwd && ls -la && git status --short --branch | head -50"
+        );
+
+        let multi_resources = classify_tool("shell", &json!({ "resources": ["ls", "rm -rf ."] }));
+        assert_eq!(multi_resources.kind, ActionKind::Command);
+        assert_eq!(multi_resources.target, "ls\nrm -rf .");
+
+        let patterns = classify_tool("bash", &json!({ "patterns": ["pwd", "ls"] }));
+        assert_eq!(patterns.kind, ActionKind::Command);
+        assert_eq!(patterns.target, "pwd\nls");
+
+        let lowercase_write = classify_tool("write", &json!({ "path": "src/main.rs" }));
+        assert_eq!(lowercase_write.kind, ActionKind::FileChange);
+        assert_eq!(lowercase_write.target, "src/main.rs");
+
+        let lowercase_read = classify_tool("read", &json!({ "file_path": "README.md" }));
+        assert_eq!(lowercase_read.kind, ActionKind::Tool);
+        assert_eq!(lowercase_read.target, "read");
     }
 
     #[test]

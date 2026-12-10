@@ -94,6 +94,8 @@ export function TerminalInput({ threadId, keyOf }: { threadId: string; keyOf: st
   }, [projectThreads, threadId]);
   // Only paths inside the worktree are listed, so only those can be waited for.
   const waitingOnPath = completion === null && searching === null && held === null && !dismissed && route.target !== "engine" && word.includes("/") && !word.startsWith("/") && !word.startsWith("~") && listing !== "idle";
+  // Tab on a word nothing matches says so in one quiet row, once a folder listing is no longer being waited for.
+  const noMatch = explicit && word !== "" && completion === null && searching === null && held === null && !dismissed && route.target !== "engine" && listing !== "loading" && !waitingOnPath;
 
   // A new thread or terminal starts clean; the timer ends the Undo offer.
   useEffect(() => {
@@ -250,7 +252,10 @@ export function TerminalInput({ threadId, keyOf }: { threadId: string; keyOf: st
     } else if (event.key === "Tab" && !event.shiftKey) {
       event.preventDefault();
       if (completion) insert(Math.max(picked, 0));
-      else if (!explicit) setExplicit(true);
+      else {
+        setExplicit(true);
+        setDismissed(false);
+      }
     } else if (event.key === "ArrowRight" && ghost && field.current?.selectionStart === line.length) {
       event.preventDefault();
       edit(line + ghost);
@@ -260,7 +265,7 @@ export function TerminalInput({ threadId, keyOf }: { threadId: string; keyOf: st
       const down = event.key === "ArrowDown";
       setPicked(picked < 0 ? (down ? 0 : count - 1) : (picked + (down ? 1 : -1) + count) % count);
     } else if (event.key === "Escape") {
-      if (completion) setDismissed(true);
+      if (completion || noMatch) setDismissed(true);
       else if (route.target === "engine" && mode === "suggest") setKeepInShell(true);
       else if (held !== null && reviewing) setReviewing(false);
     } else if (event.key === "Backspace" && line === "" && held !== null) {
@@ -269,6 +274,8 @@ export function TerminalInput({ threadId, keyOf }: { threadId: string; keyOf: st
       setReviewing(false);
     }
   };
+
+  const plainEnglishChip = mode === "suggest" && route.target === "engine" && !route.confirm && held === null;
 
   return (
     <div className="term-input" data-target={route.target}>
@@ -291,9 +298,21 @@ export function TerminalInput({ threadId, keyOf }: { threadId: string; keyOf: st
             </button>
           ))}
         </div>
-        <span className="term-input-chip" data-target={route.target}>
-          {route.target === "engine" ? `Prompt to ${engine.name}` : route.target === "blocked" ? "Not sent" : "Shell"}
-        </span>
+        {plainEnglishChip ? (
+          <button
+            type="button"
+            className="term-input-chip term-input-chip-action"
+            data-target={route.target}
+            aria-label={`Prompt to ${engine.name}`}
+            onClick={submit}
+          >
+            {`Prompt to ${engine.name}`}
+          </button>
+        ) : (
+          <span className="term-input-chip" data-target={route.target}>
+            {route.target === "engine" ? `Prompt to ${engine.name}` : route.target === "blocked" ? "Not sent" : "Shell"}
+          </span>
+        )}
         <button type="button" className="text-action term-input-history" onClick={() => setSearching("shell")}>
           <History size={14} aria-hidden /> History
         </button>
@@ -368,12 +387,29 @@ export function TerminalInput({ threadId, keyOf }: { threadId: string; keyOf: st
           <p>{listing === "failed" ? "Couldn't read this folder" : "Reading files…"}</p>
           <span>Enter runs the line as typed</span>
         </div>
+      ) : noMatch ? (
+        <div className="term-input-pop term-input-wait" role="status">
+          <p>No suggestions for “{word}”.</p>
+          <span>↵ still runs the line as typed.</span>
+        </div>
       ) : null}
       {offered && offered.key !== dismissedProposal ? (
         <ProposalCard engine={engine.name} proposal={offered.proposal} busy={ranProposal.current === offered.key} onRun={runProposal} onEdit={editProposal} onCancel={() => setDismissedProposal(offered.key)} />
       ) : null}
       <p className="term-input-note" role="status" aria-live="polite">
         {route.note}
+        {plainEnglishChip ? (
+          <button
+            type="button"
+            className="text-action"
+            onClick={() => {
+              setKeepInShell(true);
+              field.current?.focus();
+            }}
+          >
+            Keep in shell
+          </button>
+        ) : null}
         {route.target === "blocked" && route.why === "offline" ? (
           <button type="button" className="text-action" onClick={() => void tryAgain()}>
             Try again

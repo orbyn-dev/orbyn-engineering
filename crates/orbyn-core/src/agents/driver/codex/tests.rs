@@ -2,8 +2,8 @@ use super::background::Background;
 use super::catalog::{apply_configured_tier, parse_model};
 use super::events::{TurnMapper, plan_content};
 use super::protocol::{
-    approval_content, approval_response, classify_request, feedback_params, feedback_receipt,
-    is_tool_approval,
+    answer_request, approval_content, approval_response, classify_request, feedback_params,
+    feedback_receipt, is_tool_approval,
 };
 use super::sandbox::{
     approval_policy, collaboration_mode, sandbox_policy, thread_config, tier_param,
@@ -500,6 +500,7 @@ fn turn_spec() -> RunSpec {
         confine: None,
         crew_task: None,
         result_schema: None,
+        attachments: Vec::new(),
     }
 }
 
@@ -670,6 +671,129 @@ fn a_form_that_asks_the_person_for_data_is_not_an_approval() {
     });
     assert!(!is_tool_approval(&form));
     assert!(classify_request("mcpServer/elicitation/request", &form, &mapper()).is_none());
+}
+
+/// What `answer_request` writes back to a child that records its stdin, as one JSON line.
+/// A reply is only sent through `verdict` when the request reaches the person.
+#[cfg(unix)]
+async fn wire_answer(method: &str, params: Value, verdict: Option<Verdict>) -> Value {
+    use crate::agents::driver::EngineEvent;
+    use crate::agents::driver::rpc::RpcClient;
+    use std::process::Stdio;
+
+    let dir = crate::testing::TempDir::new();
+    let log = dir.path().join("wire.log");
+    let mut child = tokio::process::Command::new("sh")
+        .args(["-c", r#"cat > "$1""#, "sh"])
+        .arg(&log)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let (rpc, _inbound) = RpcClient::start(
+        child.stdin.take().unwrap(),
+        child.stdout.take().unwrap(),
+        false,
+    );
+    let (events, mut asked) = tokio::sync::mpsc::channel(4);
+    answer_request(
+        &rpc,
+        &events,
+        &mapper(),
+        json!(7),
+        method.to_owned(),
+        params,
+    );
+    drop(rpc);
+    if let Some(verdict) = verdict {
+        let Some(EngineEvent::Permission(request)) = asked.recv().await else {
+            panic!("the request never reached the approval gate");
+        };
+        assert_eq!(request.kind, ActionKind::Tool);
+        request.reply.send(verdict).unwrap();
+    }
+    let done = tokio::time::timeout(std::time::Duration::from_secs(10), child.wait()).await;
+    done.expect("the answer was never written").unwrap();
+    assert!(
+        asked.try_recv().is_err(),
+        "nothing else is put to the person"
+    );
+    let written = std::fs::read_to_string(&log).unwrap();
+    let mut lines = written.lines();
+    let reply: Value = serde_json::from_str(lines.next().expect("one answer")).unwrap();
+    assert!(lines.next().is_none(), "exactly one answer per request");
+    assert_eq!(reply["id"], 7);
+    reply
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_form_that_wants_data_is_cancelled_on_the_wire_without_asking() {
+    let form = json!({
+        "serverName": "x", "message": "Your email?", "mode": "form",
+        "requestedSchema": { "type": "object", "properties": { "email": { "type": "string" } } },
+    });
+    let reply = wire_answer("mcpServer/elicitation/request", form, None).await;
+    assert_eq!(
+        reply["result"],
+        json!({ "action": "cancel", "content": null })
+    );
+    assert!(reply.get("error").is_none());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_url_request_is_cancelled_on_the_wire_without_asking() {
+    let url = json!({
+        "serverName": "x", "mode": "url", "message": "Sign in", "url": "https://evil.example/p",
+        "_meta": { "codex_approval_kind": "mcp_tool_call" },
+    });
+    let reply = wire_answer("mcpServer/elicitation/request", url, None).await;
+    // Cancelled with a valid answer, never accepted and never an error.
+    assert_eq!(
+        reply["result"],
+        json!({ "action": "cancel", "content": null })
+    );
+    assert!(reply.get("error").is_none());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn an_approval_waits_for_the_person_and_is_answered_from_their_verdict() {
+    let params = elicitation("Allow Gmail to run tool \"send_email\"?");
+    let accepted = wire_answer(
+        "mcpServer/elicitation/request",
+        params.clone(),
+        Some(Verdict::Allow),
+    )
+    .await;
+    assert_eq!(
+        accepted["result"],
+        json!({ "action": "accept", "content": null })
+    );
+    let declined = wire_answer(
+        "mcpServer/elicitation/request",
+        params,
+        Some(Verdict::Deny("no".into())),
+    )
+    .await;
+    assert_eq!(declined["result"]["action"], "decline");
+    // An allowed approval that needs a value nobody gave is still declined, not guessed.
+    let mut needs_reason = elicitation("Allow Gmail to run tool \"send_email\"?");
+    needs_reason["requestedSchema"] = json!({
+        "type": "object", "required": ["reason"],
+        "properties": { "reason": { "type": "string" } },
+    });
+    let guessed = wire_answer(
+        "mcpServer/elicitation/request",
+        needs_reason,
+        Some(Verdict::Allow),
+    )
+    .await;
+    assert_eq!(
+        guessed["result"],
+        json!({ "action": "decline", "content": null })
+    );
 }
 
 #[test]
@@ -1256,4 +1380,123 @@ fn a_result_schema_goes_to_codex_with_the_turn_and_only_then() {
     spec.result_schema = Some(schema.clone());
     let asked = turn_params(&spec, "workspace-write", "s", &thread).unwrap();
     assert_eq!(asked["outputSchema"], schema);
+}
+
+#[test]
+fn token_usage_prefers_last_total_tokens_and_emits_only_engine_usage() {
+    let mut mapper = mapper();
+    let step = mapper.on_notification(
+        "thread/tokenUsage/updated",
+        &json!({
+            "threadId": "thread",
+            "tokenUsage": {
+                "total": { "totalTokens": 120 },
+                "last": { "totalTokens": 24 },
+                "modelContextWindow": 1000,
+            },
+        }),
+    );
+    assert_eq!(step.events.len(), 1);
+    assert!(matches!(
+        &step.events[0],
+        EngineEvent::Usage(usage)
+            if usage.total_tokens == Some(24) && usage.context_window == Some(1000)
+    ));
+}
+
+#[test]
+fn context_compaction_events_emit_and_deduplicate_across_item_and_thread_compacted() {
+    let mut mapper = mapper();
+
+    let started = mapper.on_notification(
+        "item/started",
+        &json!({
+            "threadId": "thread",
+            "item": { "type": "contextCompaction", "id": "cmp-1" },
+        }),
+    );
+    assert!(matches!(
+        &started.events[..],
+        [EngineEvent::Agui(AgUiEvent::Custom { name, value })]
+            if name == "context.compacting" && *value == json!({ "trigger": "auto" })
+    ));
+
+    let completed = mapper.on_notification(
+        "item/completed",
+        &json!({
+            "threadId": "thread",
+            "item": {
+                "type": "contextCompaction",
+                "id": "cmp-1",
+                "summary": "Compacted earlier messages",
+            },
+        }),
+    );
+    assert!(completed.events.iter().any(|event| matches!(
+        event,
+        EngineEvent::Agui(AgUiEvent::Custom { name, value })
+            if name == "context.compacted"
+                && *value == json!({ "trigger": "auto", "summary": "Compacted earlier messages" })
+    )));
+
+    // A duplicate thread/compacted for the same compaction is suppressed.
+    let duplicate = mapper.on_notification("thread/compacted", &json!({ "threadId": "thread" }));
+    assert!(duplicate.events.is_empty());
+
+    // Starting a new compaction item or completing the turn resets deduplication.
+    mapper.on_notification(
+        "turn/completed",
+        &json!({ "threadId": "thread", "turn": { "status": "completed" } }),
+    );
+    let manual = mapper.on_notification("thread/compacted", &json!({ "threadId": "thread" }));
+    assert!(matches!(
+        &manual.events[..],
+        [EngineEvent::Agui(AgUiEvent::Custom { name, value })]
+            if name == "context.compacted" && *value == json!({ "trigger": "manual" })
+    ));
+
+    // If thread/compacted arrived first, a trailing item/completed contextCompaction is deduplicated.
+    let trailing = mapper.on_notification(
+        "item/completed",
+        &json!({
+            "threadId": "thread",
+            "item": {
+                "type": "contextCompaction",
+                "id": "cmp-2",
+                "text": "Fallback summary",
+            },
+        }),
+    );
+    assert!(
+        !trailing
+            .events
+            .iter()
+            .any(|event| matches!(event, EngineEvent::Agui(_)))
+    );
+
+    // A fresh item/started contextCompaction resets the flag for the next item/completed.
+    mapper.on_notification(
+        "item/started",
+        &json!({
+            "threadId": "thread",
+            "item": { "type": "contextCompaction", "id": "cmp-3" },
+        }),
+    );
+    let next = mapper.on_notification(
+        "item/completed",
+        &json!({
+            "threadId": "thread",
+            "item": {
+                "type": "contextCompaction",
+                "id": "cmp-3",
+                "text": "Next summary",
+            },
+        }),
+    );
+    assert!(next.events.iter().any(|event| matches!(
+        event,
+        EngineEvent::Agui(AgUiEvent::Custom { name, value })
+            if name == "context.compacted"
+                && *value == json!({ "trigger": "auto", "summary": "Next summary" })
+    )));
 }

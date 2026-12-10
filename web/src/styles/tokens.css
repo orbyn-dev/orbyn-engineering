@@ -72,7 +72,8 @@
   --color-diffDel: rgb(220 38 38 / 8%);
   --color-diffDelText: #b91c1c;
   --code-text: #262626;
-  --code-comment: #8a8a8a;
+  /* Measured against the code card's own surface, not a solid swatch: WCAG 2.2 SC 1.4.3 needs 4.5:1 for the 13px comments. */
+  --code-comment: #6d6d6d;
   --code-string: #9a5b00;
   --code-number: #9a5b00;
   --code-keyword: #000000;
@@ -165,8 +166,8 @@
   /* The side panel: 380px by default, 320px at the narrowest, and where it overlays the thread it starts under the header. */
   --context-w: 380px;
   --panel-min-w: 320px;
-  --panel-overlay-top: 58px;
-  --drawer-w: 360px;
+  --panel-overlay-top: var(--topbar-h);
+  --drawer-w: 380px;
   --lights-w: 64px;
   --reading-w: 736px;
   --color-warnText: #8f5004;
@@ -175,7 +176,11 @@
   --color-blue: #1d4ed8;
   --color-blueSoft: rgb(59 130 246 / 9%);
   /* The Orbyn Engineering mark: the dot, and the tile behind the full mark. */
-  --logo-accent: #3b82f6;
+  --c1: #3b82f6;
+  --c2: #16a34a;
+  --c3: #a855f7;
+  --c4: #f97316;
+  --logo-accent: var(--c1);
   --logo-tile-bg: #f4f3ee;
   --logo-tile-ink: #1a1a1a;
   --color-amberSolid: #f59e0b;
@@ -191,6 +196,26 @@
      own red in every theme, because a solid white glyph holds 5.7:1 on both fills. */
   --color-windowCloseHover: #c42b1c;
   --color-windowClosePress: #a82417;
+
+  /* Orbyn Bot Faces (Pass 597): role colors, circular halos, eyes, and floating status pills. */
+  --bot-chief: #f59e0b;
+  --bot-chief-halo: rgba(245, 158, 11, 0.15);
+  --bot-chief-eye: #1c1406;
+  --bot-build: #2563eb;
+  --bot-build-halo: rgba(37, 99, 235, 0.14);
+  --bot-designer: #db2777;
+  --bot-designer-halo: rgba(219, 39, 119, 0.14);
+  --bot-review: #059669;
+  --bot-review-halo: rgba(5, 150, 105, 0.14);
+  --bot-qa: #0891b2;
+  --bot-qa-halo: rgba(8, 145, 178, 0.14);
+  --bot-qa-eye: #ffffff;
+  --bot-research: #7c3aed;
+  --bot-research-halo: rgba(124, 58, 237, 0.14);
+  --bot-eye-light: #ffffff;
+  --bot-pill-bg: #ffffff;
+  --bot-pill-bd: rgba(0, 0, 0, 0.09);
+  --bot-pill-sh: 0 3px 10px rgba(0, 0, 0, 0.08), 0 1px 2px rgba(0, 0, 0, 0.04);
 }
 
 @media (max-width: 640px), (pointer: coarse) {
@@ -270,7 +295,7 @@
   --color-diffDel: rgb(239 68 68 / 14%);
   --color-diffDelText: #f87171;
   --code-text: #ededed;
-  --code-comment: #7a7a7a;
+  --code-comment: #878787;
   --code-string: #e3b34a;
   --code-number: #e3b34a;
   --code-keyword: #ffffff;
@@ -289,14 +314,40 @@
   --color-greenSoft: rgb(16 185 129 / 12%);
   --color-blue: #60a5fa;
   --color-blueSoft: rgb(59 130 246 / 13%);
-  --logo-accent: #60a5fa;
+  --c1: #60a5fa;
+  --c2: #4ade80;
+  --c3: #c084fc;
+  --c4: #fb923c;
+  --logo-accent: var(--c1);
   --logo-tile-bg: #101010;
   --logo-tile-ink: #f4f3ee;
+  --color-amberSolid: #fbbf24;
+  --color-greenSolid: #34d399;
+  --color-blueSolid: #60a5fa;
+  --color-redSolid: #f05252;
   /* Filled red buttons, white text (Orbyn Components v4). Red text stays on --color-danger. */
   --color-dangerFill: #dc2626;
   --color-dangerFillHover: #c81e1e;
   --color-dangerFillPress: #b91c1c;
   --color-onDangerFill: #ffffff;
+
+  --bot-chief: #fbbf24;
+  --bot-chief-halo: rgba(251, 191, 36, 0.16);
+  --bot-chief-eye: #1c1406;
+  --bot-build: #3b82f6;
+  --bot-build-halo: rgba(59, 130, 246, 0.16);
+  --bot-designer: #ec4899;
+  --bot-designer-halo: rgba(236, 72, 153, 0.16);
+  --bot-review: #10b981;
+  --bot-review-halo: rgba(16, 185, 129, 0.16);
+  --bot-qa: #22d3ee;
+  --bot-qa-halo: rgba(34, 211, 238, 0.16);
+  --bot-qa-eye: #082f3a;
+  --bot-research: #8b5cf6;
+  --bot-research-halo: rgba(139, 92, 246, 0.16);
+  --bot-pill-bg: #1a1a1a;
+  --bot-pill-bd: rgba(255, 255, 255, 0.16);
+  --bot-pill-sh: 0 4px 12px rgba(0, 0, 0, 0.5);
 }
 
 /* Dim: a neutral dark preset, set by applyTheme on <html data-preset="dim">. It only
@@ -347,19 +398,45 @@
   --color-diffAddText: rgb(255 255 255 / 92%);
   --color-diffDel: hsl(4 72% 54% / 14%);
   --color-diffDelText: hsl(4 82% 70%);
+  /* Dim's card sits a touch lighter than Dark's, so its comment takes one more step to hold 4.5:1. */
+  --code-comment: #939393;
   --color-warnText: hsl(40 78% 63%);
   --color-green: #6ee7b7;
   --color-greenSoft: rgb(16 185 129 / 12%);
   --color-blue: #93c5fd;
   --color-blueSoft: rgb(59 130 246 / 13%);
-  --logo-accent: #60a5fa;
+  --c1: #60a5fa;
+  --c2: #4ade80;
+  --c3: #c084fc;
+  --c4: #fb923c;
+  --logo-accent: var(--c1);
   --logo-tile-bg: #101010;
   --logo-tile-ink: #f4f3ee;
+  --color-amberSolid: hsl(40 78% 63%);
+  --color-greenSolid: #6ee7b7;
+  --color-blueSolid: #93c5fd;
+  --color-redSolid: hsl(4 82% 67%);
   /* Filled red buttons, white text (Orbyn Components v4). Red text stays on --color-danger. */
   --color-dangerFill: #c93a33;
   --color-dangerFillHover: #b8322b;
   --color-dangerFillPress: #a82a24;
   --color-onDangerFill: #ffffff;
+
+  --bot-chief: #fbbf24;
+  --bot-chief-halo: rgba(251, 191, 36, 0.15);
+  --bot-build: #3b82f6;
+  --bot-build-halo: rgba(59, 130, 246, 0.15);
+  --bot-designer: #ec4899;
+  --bot-designer-halo: rgba(236, 72, 153, 0.15);
+  --bot-review: #10b981;
+  --bot-review-halo: rgba(16, 185, 129, 0.15);
+  --bot-qa: #22d3ee;
+  --bot-qa-halo: rgba(34, 211, 238, 0.15);
+  --bot-research: #8b5cf6;
+  --bot-research-halo: rgba(139, 92, 246, 0.15);
+  --bot-pill-bg: #222222;
+  --bot-pill-bd: rgba(255, 255, 255, 0.16);
+  --bot-pill-sh: 0 4px 12px rgba(0, 0, 0, 0.38);
 }
 
 /* Project palette: Tailwind 4.3.3, the frozen reference's dependency.

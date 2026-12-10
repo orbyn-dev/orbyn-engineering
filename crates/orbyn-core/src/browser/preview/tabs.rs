@@ -1,6 +1,9 @@
 //! Tab control: who holds it, where it goes, how it looks, input, recordings and closing.
 
-use super::{PreviewManager, RECORDING_SAFE_FOCUS, ZOOMS, check_size};
+use super::load;
+use super::{
+    AgentControl, AgentLeaseSignal, PreviewManager, RECORDING_SAFE_FOCUS, ZOOMS, check_size,
+};
 use super::{Tab, lock};
 use crate::app::Core;
 use crate::browser::preview_recording::Recording;
@@ -15,6 +18,7 @@ use serde_json::json;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::time::Instant;
 use tokio::sync::broadcast;
 
 /// Stops the pump, which holds the last handle and clears up after the browser.
@@ -22,6 +26,11 @@ pub(super) fn forget(tab: &Tab) {
     if let Some(recording) = lock(&tab.recording).as_ref() {
         recording.cancel();
     }
+    let epoch = tab.agent_paused_tx.borrow().epoch;
+    let _ = tab.agent_paused_tx.send(AgentLeaseSignal {
+        paused: false,
+        epoch,
+    });
     tab.stop.cancel();
 }
 
@@ -52,28 +61,140 @@ impl PreviewManager {
         Ok(self.tab(thread_id, id)?.pointers.subscribe())
     }
 
-    /// Takes the page or hands it back.
+    /// Takes the page or hands it back. When an agent is driving the tab, taking control
+    /// pauses agent browser actions without reloading the page, and handing back resumes them.
     pub fn set_control(&self, thread_id: &str, id: &str, human: bool) -> Result<PreviewTab> {
         let tab = self.tab(thread_id, id)?;
         let word = if human { "human" } else { "none" };
         word.clone_into(&mut lock(&tab.info).control);
+        {
+            let mut agent = lock(&tab.agent_control);
+            let epoch = tab.agent_paused_tx.borrow().epoch;
+            if human {
+                if matches!(*agent, AgentControl::Active | AgentControl::HandedBack(_)) {
+                    *agent = AgentControl::Paused;
+                    let _ = tab.agent_paused_tx.send(AgentLeaseSignal {
+                        paused: true,
+                        epoch,
+                    });
+                    drop(agent);
+                    tab.clear_pointer();
+                }
+            } else if matches!(*agent, AgentControl::Paused) {
+                *agent = AgentControl::HandedBack(Instant::now());
+                let _ = tab.agent_paused_tx.send(AgentLeaseSignal {
+                    paused: false,
+                    epoch,
+                });
+            }
+        }
         Ok(tab.view())
     }
 
+    /// Clears captured console entries for one tab.
+    pub fn clear_console(&self, thread_id: &str, id: &str) -> Result<()> {
+        let tab = self.tab(thread_id, id)?;
+        lock(&tab.bridge).clear_console();
+        Ok(())
+    }
+
+    /// Pauses an agent's browser call while a person holds control after taking over,
+    /// then marks the agent active on that tab.
+    pub async fn wait_agent_turn(&self, thread_id: &str, id: &str) -> Result<()> {
+        let tab = self.tab(thread_id, id)?;
+        tab.wait_agent_turn().await
+    }
+
+    /// Clears active agent-driving state on every tab of a thread once its agent run ends.
+    pub fn finish_agent_thread(&self, thread_id: &str) {
+        let matching: Vec<Arc<Tab>> = lock(&self.tabs)
+            .values()
+            .filter(|tab| lock(&tab.info).thread_id == thread_id)
+            .cloned()
+            .collect();
+        for tab in matching {
+            let mut agent = lock(&tab.agent_control);
+            *agent = AgentControl::Idle;
+            let next_epoch = tab.agent_paused_tx.borrow().epoch.wrapping_add(1);
+            let _ = tab.agent_paused_tx.send(AgentLeaseSignal {
+                paused: false,
+                epoch: next_epoch,
+            });
+        }
+    }
+
+    /// Goes to the address and waits for the page. A load the network refuses leaves the tab
+    /// `failed` with its reason and still returns the tab; callers that must not report success
+    /// read `load`. A person's Stop (see `stop`) ends the wait and leaves the tab idle.
     pub async fn navigate(&self, thread_id: &str, id: &str, url: &str) -> Result<PreviewTab> {
         let url = normalize_url(url)?;
         let tab = self.tab(thread_id, id)?;
         let mut session = tab.session.lock().await;
+        // A Stop that found nothing to stop left its signal behind; this navigation did not exist then.
+        load::drain_stop(&tab.stop_load);
+        // Marked once the session is held, so a look the pump was making cannot overwrite it.
+        load::set(&mut lock(&tab.info), load::LOADING, None);
         tab.clear_pointer();
-        session.navigate(&url).await?;
-        let history = session.history().await?;
-        drop(session);
+        let outcome = tokio::select! {
+            outcome = session.navigate_checked(&url) => Some(outcome),
+            () = tab.stop_load.notified() => None,
+        };
+        let refused = match outcome {
+            Some(Err(error)) => {
+                load::set(&mut lock(&tab.info), load::IDLE, None);
+                return Err(error);
+            }
+            Some(Ok(Err(code))) => Some(code),
+            Some(Ok(Ok(_))) => None,
+            None => {
+                let _ = session.stop_loading().await;
+                None
+            }
+        };
+        // The browser's error page is a different document, and a read of its history can be refused.
+        let history = match session.history().await {
+            Ok(history) => Some(history),
+            Err(_) if refused.is_some() => None,
+            Err(error) => {
+                load::set(&mut lock(&tab.info), load::IDLE, None);
+                return Err(error);
+            }
+        };
+        // Published while the session is still held: a navigation queued behind this one starts
+        // from this state, and its own LOADING cannot be overwritten by this one's end.
         {
             let mut info = lock(&tab.info);
-            info.url = url;
+            info.url.clone_from(&url);
             info.favicon_url = None;
+            match &refused {
+                Some(code) => load::set(&mut info, load::FAILED, Some(load::error(&url, code))),
+                None => load::set(&mut info, load::IDLE, None),
+            }
         }
-        tab.note_history(&history);
+        if let Some(history) = &history {
+            tab.note_history(history);
+        }
+        if refused.is_some() {
+            // The error page's own address is the browser's; the person asked for this one.
+            lock(&tab.info).url.clone_from(&url);
+        }
+        // Read before the session is released: the answer is this navigation's, not a queued one's.
+        let view = tab.view();
+        drop(session);
+        Ok(view)
+    }
+
+    /// Ends a load that is still going. The page stays as it was, with no error. Without one
+    /// this changes nothing.
+    pub async fn stop(&self, thread_id: &str, id: &str) -> Result<PreviewTab> {
+        let tab = self.tab(thread_id, id)?;
+        // A navigation holds the session while it waits: signal it before asking for the session.
+        // The signal is kept if none is waiting yet, so a Stop cannot fall into the gap before it listens.
+        tab.stop_load.notify_one();
+        let mut session = tab.session.lock().await;
+        session.stop_loading().await?;
+        load::set(&mut lock(&tab.info), load::IDLE, None);
+        drop(session);
         Ok(tab.view())
     }
 

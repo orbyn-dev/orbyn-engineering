@@ -1,0 +1,409 @@
+/* Orbyn Bot Faces (Pass 597 & Pass 598): geometric faces, pastel halos, GPU-composited micro-animations, and status pills. */
+
+.bf-root {
+  --bf-color: var(--color-primary);
+  --bf-halo: var(--color-sunken);
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  vertical-align: middle;
+}
+
+.bf-root[data-role="chief_of_staff"] {
+  --bf-color: var(--bot-chief);
+  --bf-halo: var(--bot-chief-halo);
+}
+
+.bf-root[data-role="builder"] {
+  --bf-color: var(--bot-build);
+  --bf-halo: var(--bot-build-halo);
+}
+
+.bf-root[data-role="designer"] {
+  --bf-color: var(--bot-designer);
+  --bf-halo: var(--bot-designer-halo);
+}
+
+.bf-root[data-role="reviewer"] {
+  --bf-color: var(--bot-review);
+  --bf-halo: var(--bot-review-halo);
+}
+
+.bf-root[data-role="qa"] {
+  --bf-color: var(--bot-qa);
+  --bf-halo: var(--bot-qa-halo);
+}
+
+.bf-root[data-role="researcher"] {
+  --bf-color: var(--bot-research);
+  --bf-halo: var(--bot-research-halo);
+}
+
+.bf-root[data-role="custom"] {
+  --bf-color: var(--color-primary);
+  --bf-halo: color-mix(in srgb, var(--bf-color) 14%, transparent);
+}
+
+.bf-root[data-size="64"] {
+  width: 64px;
+  height: 64px;
+}
+
+.bf-root[data-size="64"][data-halo="true"] {
+  width: 84px;
+  height: 84px;
+}
+
+.bf-root[data-size="56"] {
+  width: 56px;
+  height: 56px;
+}
+
+.bf-root[data-size="56"][data-halo="true"] {
+  width: 72px;
+  height: 72px;
+}
+
+.bf-root[data-size="40"] {
+  width: 40px;
+  height: 40px;
+}
+
+.bf-root[data-size="40"][data-halo="true"] {
+  width: 54px;
+  height: 54px;
+}
+
+.bf-root[data-size="28"] {
+  width: 28px;
+  height: 28px;
+}
+
+.bf-root[data-size="28"][data-halo="true"] {
+  width: 34px;
+  height: 34px;
+}
+
+.bf-root[data-size="24"] {
+  width: 24px;
+  height: 24px;
+}
+
+.bf-root[data-size="24"][data-halo="true"] {
+  width: 28px;
+  height: 28px;
+}
+
+.bf-root[data-size="16"] {
+  width: 16px;
+  height: 16px;
+}
+
+.bf-root[data-size="16"][data-halo="true"] {
+  width: 20px;
+  height: 20px;
+}
+
+.bf-halo {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: var(--bf-halo);
+  pointer-events: none;
+  z-index: 0;
+}
+
+.bf-root[data-halo="false"] .bf-halo {
+  display: none;
+}
+
+.bf-root[data-state="waiting"] .bf-halo {
+  background: var(--color-warnSoft);
+  box-shadow: inset 0 0 0 1px var(--color-warnBorder);
+}
+
+.bf-root[data-state="failed"] .bf-halo {
+  background: var(--color-dangerSoft);
+  box-shadow: inset 0 0 0 1px var(--color-dangerBorder);
+}
+
+.bf-head {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+
+.bf-svg {
+  display: block;
+  flex: none;
+}
+
+.bf-eyes {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+/* Status Pill (Pass 597 elevated + Pass 598 compact sidebar variant) */
+.bf-pill {
+  --bf-pill-dot-color: var(--color-muted);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 999px;
+  background: var(--bot-pill-bg);
+  border: 1px solid var(--bot-pill-bd);
+  box-shadow: var(--bot-pill-sh);
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--color-text);
+  white-space: nowrap;
+  flex: none;
+}
+
+.bf-pill[data-role="chief_of_staff"] {
+  --bf-pill-dot-color: var(--bot-chief);
+}
+
+.bf-pill[data-role="builder"] {
+  --bf-pill-dot-color: var(--bot-build);
+}
+
+.bf-pill[data-role="designer"] {
+  --bf-pill-dot-color: var(--bot-designer);
+}
+
+.bf-pill[data-role="reviewer"] {
+  --bf-pill-dot-color: var(--bot-review);
+}
+
+.bf-pill[data-role="qa"] {
+  --bf-pill-dot-color: var(--bot-qa);
+}
+
+.bf-pill[data-role="researcher"] {
+  --bf-pill-dot-color: var(--bot-research);
+}
+
+.bf-pill[data-role="custom"] {
+  --bf-pill-dot-color: var(--color-primary);
+}
+
+.bf-pill[data-state="idle"] {
+  color: var(--color-muted);
+  --bf-pill-dot-color: var(--color-muted);
+}
+
+.bf-pill[data-state="waiting"] {
+  background: var(--color-warnSoft);
+  border-color: var(--color-warnBorder);
+  color: var(--color-warnText);
+  box-shadow: 0 2px 8px rgb(0 0 0 / 6%);
+  --bf-pill-dot-color: var(--color-amberSolid);
+}
+
+.bf-pill[data-state="failed"] {
+  background: var(--color-dangerSoft);
+  border-color: var(--color-dangerBorder);
+  color: var(--color-danger);
+  box-shadow: 0 2px 8px rgb(0 0 0 / 6%);
+  --bf-pill-dot-color: var(--color-redSolid);
+}
+
+.bf-pill[data-muted="true"] {
+  color: var(--color-muted);
+  background: var(--color-sunken);
+  border-color: var(--color-border);
+  box-shadow: none;
+  --bf-pill-dot-color: var(--color-muted);
+}
+
+.bf-pill[data-compact="true"] {
+  height: auto;
+  gap: 4px;
+  padding: 3px 6px;
+  font-size: 10px;
+  line-height: 1;
+}
+
+.bf-pill-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--bf-pill-dot-color);
+  flex: none;
+}
+
+.bf-pill[data-compact="true"] .bf-pill-dot {
+  width: 5px;
+  height: 5px;
+}
+
+.bf-pill-spin {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 1.5px solid var(--color-borderStrong);
+  border-top-color: var(--color-text);
+  border-right-color: var(--color-text);
+  flex: none;
+}
+
+.bf-pill[data-compact="true"] .bf-pill-spin {
+  width: 8px;
+  height: 8px;
+}
+
+.bf-pill-label {
+  display: inline-block;
+  line-height: 1;
+}
+
+/* GPU-composited Bot Face Micro-Animations (transform & opacity only) */
+@keyframes bf-blink {
+  0%, 44%, 48%, 94%, 100% {
+    transform: scaleY(1);
+  }
+  46% {
+    transform: scaleY(0.12);
+  }
+}
+
+@keyframes bf-look {
+  0%, 15%, 85%, 100% {
+    transform: translateX(0);
+  }
+  30%, 45% {
+    transform: translateX(-1.5px);
+  }
+  60%, 75% {
+    transform: translateX(1.5px);
+  }
+}
+
+@keyframes bf-halo-think {
+  0%, 100% {
+    transform: scale(1);
+    opacity: 0.85;
+  }
+  50% {
+    transform: scale(1.05);
+    opacity: 1;
+  }
+}
+
+@keyframes bf-bob {
+  0%, 100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-2.5px);
+  }
+}
+
+@keyframes bf-halo-work {
+  0%, 100% {
+    transform: scale(1);
+    opacity: 0.8;
+  }
+  50% {
+    transform: scale(1.06);
+    opacity: 1;
+  }
+}
+
+@keyframes bf-dot-pulse {
+  0%, 100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.45;
+  }
+}
+
+@keyframes bf-compact {
+  0%, 100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(0.92);
+  }
+}
+
+@keyframes bf-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes bf-halo-wait {
+  0%, 100% {
+    transform: scale(1);
+    opacity: 0.78;
+  }
+  50% {
+    transform: scale(1.08);
+    opacity: 1;
+  }
+}
+
+.bf-root[data-animated="true"][data-state="idle"] .bf-eyes {
+  animation: bf-blink 4.5s ease-in-out infinite;
+}
+
+.bf-root[data-animated="true"][data-state="thinking"] .bf-eyes {
+  animation: bf-look 3.2s ease-in-out infinite;
+}
+
+.bf-root[data-animated="true"][data-state="thinking"] .bf-halo {
+  animation: bf-halo-think 3.2s ease-in-out infinite;
+}
+
+.bf-root[data-animated="true"][data-state="working"] .bf-head {
+  animation: bf-bob 2.2s ease-in-out infinite;
+}
+
+.bf-root[data-animated="true"][data-state="working"] .bf-halo {
+  animation: bf-halo-work 2.2s ease-in-out infinite;
+}
+
+.bf-pill[data-animated="true"][data-state="working"] .bf-pill-dot {
+  animation: bf-dot-pulse 1.6s ease-in-out infinite;
+}
+
+.bf-root[data-animated="true"][data-state="compacting"] .bf-head {
+  animation: bf-compact 1.8s ease-in-out infinite;
+}
+
+.bf-pill[data-animated="true"][data-state="compacting"] .bf-pill-spin {
+  animation: bf-spin 0.9s linear infinite;
+}
+
+.bf-root[data-animated="true"][data-state="waiting"] .bf-halo {
+  animation: bf-halo-wait 2.6s ease-in-out infinite;
+}
+
+.bf-root[data-animated="false"] .bf-halo,
+.bf-root[data-animated="false"] .bf-head,
+.bf-root[data-animated="false"] .bf-eyes,
+.bf-pill[data-animated="false"] .bf-pill-dot,
+.bf-pill[data-animated="false"] .bf-pill-spin {
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bf-root .bf-halo,
+  .bf-root .bf-head,
+  .bf-root .bf-eyes,
+  .bf-pill,
+  .bf-pill .bf-pill-dot,
+  .bf-pill .bf-pill-spin {
+    animation: none !important;
+    transition: none !important;
+  }
+}

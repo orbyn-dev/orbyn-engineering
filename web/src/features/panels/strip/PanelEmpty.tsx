@@ -4,15 +4,14 @@ import { Button } from "../../../ui/controls";
 import { tabOf } from "./tabs";
 
 /** The three choices the empty panel offers. */
-const CHOICES: readonly BuiltinTab[] = ["diff", "browser", "tools"];
+const CHOICES: readonly BuiltinTab[] = ["diff", "memory", "terminal"];
 
-/** A side panel with no tab open: what it is, how to add one, and the three most used choices. */
+/** A side panel with no tab open: concise heading and the three quick-open choices. */
 export function PanelEmpty({ onOpen, gitless = false }: { onOpen(tab: RightTab): void; gitless?: boolean }) {
   return (
     <div className="panel-empty">
       <PanelRight size={22} aria-hidden />
-      <h4>Nothing open</h4>
-      <span>Add a tab with +, or open a file from the left bar.</span>
+      <h4>No tabs open</h4>
       <div className="panel-empty-choices">
         {CHOICES.map((id) => {
           const { label, icon: Icon } = tabOf(id);

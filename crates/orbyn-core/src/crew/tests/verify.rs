@@ -317,6 +317,7 @@ fn a_reason_never_carries_the_check_or_a_secret() {
         )),
         names: Vec::new(),
         page: None,
+        artifacts: Vec::new(),
     };
     let reason = crate::crew::verify::worker_reason(&ran, std::slice::from_ref(&command));
     assert!(reason.contains("101") && reason.contains("[check]"));

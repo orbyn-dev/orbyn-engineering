@@ -13,7 +13,9 @@ its own. Code, not a model, decides whether a finding is true.
 | `status` | `crew_review_status`: lanes, rounds, each finding's check and standing. Derived, never stored |
 | `rules` | The `lanes` of `.orbyn/crew.json`: a repo rule can only add a lane |
 | `controls` | Person-owned once consent and unlocked required-lane waivers; exact launch admission |
+| `control_view` | Read-only eligibility and receipts view for review controls (`CrewReviewControlView`) |
 | `gates` | Fresh per-lane workflow Gates and lifecycle snapshots; no model pass/fail verdict |
+| `publication` | Lead-requested advisory PR comment export (`crew_publish_review`), independent of reviewer completion and merge authority |
 
 ## How it works
 
@@ -80,8 +82,9 @@ and connect launch and merge admission. Focused fake-engine, store and HTTP test
 - Reviewers share the lead's checkout. The lease rule, the protected-file comparison and the scope check keep them read-only; no sandbox does (#436).
 - A rule's `when.paths` are file or `dir/**` patterns, like a lease; `required` and `checks` in the rule file are not read here yet.
   Locked lanes cannot be removed. A local-person endpoint records a reasoned waiver for another required lane; it never clears findings.
-- The approved consent/badge UI is integrated on the live stage list. The required-lane removal dialog and engine-tier Settings editor
+- The approved consent/badge UI is integrated on the live stage list. The required-lane removal dialog, the board `CardMenu` lane actions (`web/src/features/crew/board/CardMenu.tsx`), and the engine-tier Settings editor
   have mock-backed Chromium interaction and Light, Dark and Dim visual checks, including narrow layouts.
+  Person-owned reviewer lane write routes (migration 114 `crew_added_lanes.sql`: `POST /api/crew/flow/tasks/{id}/lanes`, `POST /api/crew/flow/tasks/{id}/lanes/cancel`, `POST /api/crew/review/{task_id}/remove-lane`) let a person add, cancel or remove lanes directly.
   PR advisory-comment delivery uses a lead-only Network action covered by fake-protocol and recovery tests.
   The read-only task locator is installation-local, not a publicly accessible report or publication grant; forge clickability is unqualified.
   ACP engine-tier Settings have a separate core map, explicit default-model pins and person-only CAS API.

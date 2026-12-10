@@ -59,6 +59,48 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.thread-main > .topbar {
+  max-width: 100%;
+  height: var(--topbar-h);
+  min-height: var(--topbar-h);
+  /* Balance the 1px bottom border so controls share the .titlebar's 22px centre line. */
+  padding: 1px 12px 0 20px;
+  border-bottom: 1px solid var(--color-border);
+  flex-wrap: nowrap;
+  gap: 10px;
+  overflow: hidden;
+}
+.shell:has(> .titlebar[data-bar="float"] .titlebar-end:not(:empty)) .thread-main > .topbar {
+  padding-right: max(12px, calc(var(--bar-end-w, 0px) + 14px + 12px));
+}
+.thread-main > .topbar .crumbs {
+  align-items: center;
+  gap: 8px;
+  overflow: hidden;
+}
+.thread-main > .topbar .crumbs :is(.fam-chip, .pr-chip, .repos-chip, .iss-chip-btn) {
+  flex: none;
+  height: 22px;
+  margin: 0;
+  padding: 0 7px;
+  border-radius: var(--radius-sm);
+  font-size: var(--text-caption);
+  white-space: nowrap;
+}
+.thread-main > .topbar .crumbs h1 {
+  min-width: 4ch;
+  font-size: 13.5px;
+  font-weight: 500;
+  letter-spacing: 0;
+  line-height: 1.3;
+}
+.topbar-project {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .page-sub {
   display: inline-flex;
   align-items: center;
@@ -77,6 +119,37 @@
   gap: 6px;
   min-width: 0;
   max-width: 24ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* The engine an Unmanaged thread runs on: its pills must not be clipped, and the history sentence reads in the normal text colour. */
+.page-sub-item.thread-engine {
+  max-width: none;
+  overflow: visible;
+}
+.page-sub-item.thread-ran-on {
+  max-width: none;
+  color: var(--color-text);
+}
+.topbar-branch {
+  flex: 0 0 auto;
+  height: 22px;
+  max-width: min(22ch, 200px);
+  min-width: 0;
+  padding: 0 8px;
+  border-radius: var(--radius-sm);
+  background: var(--color-chip);
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  color: var(--color-muted);
+  overflow: hidden;
+}
+.topbar-branch > svg {
+  flex: none;
+}
+.topbar-branch-name {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -448,7 +521,7 @@
 .code-actions {
   display: flex;
   opacity: 0;
-  transition: opacity var(--m-fast);
+  transition: opacity var(--m-fast) var(--m-io);
 }
 .code-card:hover .code-actions,
 .code-card:focus-within .code-actions {
@@ -473,28 +546,65 @@
 .md blockquote > * {
   margin: 0;
 }
+.md blockquote > * + * {
+  margin-top: 0.5rem;
+}
+.md kbd {
+  padding: 0.1em 0.4em;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-xs);
+  background: var(--color-chip);
+  color: var(--color-text);
+  font-family: var(--font-mono);
+  font-size: 0.8em;
+}
+.md sup,
+.md sub {
+  font-size: 0.75em;
+  line-height: 0;
+}
+.md del {
+  text-decoration: line-through;
+}
 .md hr {
   width: 100%;
   border: 0;
   border-top: 1px solid var(--color-divider);
 }
 .md-table {
+  max-width: 100%;
   overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
 }
 .md table {
   width: 100%;
   border-collapse: collapse;
+  word-break: normal;
+  overflow-wrap: normal;
 }
 .md th,
 .md td {
-  padding: 0.45rem 0.75rem 0.45rem 0;
+  padding: 0.45rem 0.9rem 0.45rem 0;
   border-bottom: 1px solid var(--color-divider);
   text-align: left;
   vertical-align: top;
+  word-break: normal;
+  overflow-wrap: break-word;
+}
+.md th:last-child,
+.md td:last-child {
+  padding-right: 0;
 }
 .md th {
   padding-block: 0.55rem;
   font-weight: 600;
+  white-space: nowrap;
+  word-break: normal;
+  overflow-wrap: normal;
+}
+.md table :not(pre) > code {
+  word-break: normal;
+  overflow-wrap: break-word;
 }
 
 /* Reasoning, tools, other activity */
@@ -768,6 +878,37 @@
   min-width: 240px;
 }
 
+/* A thread whose project turned off "What agents read" redaction: neutral muted chip beside the branch. */
+.redact-off-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 20px;
+  max-width: none;
+  padding: 0 7px;
+  border-radius: var(--radius-pill);
+  background: var(--color-selected);
+  color: var(--color-text);
+  font-size: var(--text-meta);
+  font-weight: 500;
+  text-decoration: none;
+  flex: none;
+}
+.redact-off-chip:hover {
+  background: var(--color-rowHover);
+}
+.redact-off-chip:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+.redact-off-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--color-muted);
+  flex: none;
+}
+
 /* A thread made from a transcript file: the header pill and the line after its imported history. */
 .transcript-imported-pill {
   min-height: 20px;
@@ -786,4 +927,24 @@
   color: var(--color-muted);
   font-size: var(--text-meta);
   text-align: center;
+}
+@media (max-width: 599px) {
+  .thread-main > .topbar:has(.fam-line, .fam-chip, .pr-chip, .iss-chip, .repos-chip) {
+    height: auto;
+    min-height: var(--topbar-h);
+    padding: 6px 8px;
+    flex-wrap: wrap;
+  }
+  .thread-main > .topbar:has(.fam-line, .fam-chip, .pr-chip, .iss-chip, .repos-chip) .crumbs {
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
+  .thread-main > .topbar:has(.fam-line, .fam-chip, .pr-chip, .iss-chip, .repos-chip) .crumbs .page-sub {
+    flex: 1 0 100%;
+    flex-wrap: wrap;
+    gap: 4px 10px;
+  }
+  .thread-main > .topbar .fam-line {
+    max-width: 100%;
+  }
 }

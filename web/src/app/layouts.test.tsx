@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -50,7 +52,7 @@ describe("layouts by window width", () => {
     expect(thread()).not.toHaveAttribute("hidden");
   });
 
-  it("keeps the sidebar docked from 900 to 1159 px and floats the panel over the thread", async () => {
+  it("layout-medium, layout-medium-panel: keeps the sidebar docked from 900 to 1159 px and floats the panel over the thread", async () => {
     setViewportWidth(1159);
     const user = userEvent.setup();
     render(<App />);
@@ -64,7 +66,7 @@ describe("layouts by window width", () => {
     expect(button).toHaveAttribute("aria-pressed", "true");
   });
 
-  it("closes the overlay with Escape and returns focus to the header button, or with the button itself", async () => {
+  it("layout-medium-panel: closes the overlay with Escape and returns focus to the header button, or with the button itself", async () => {
     setViewportWidth(1000);
     const user = userEvent.setup();
     render(<App />);
@@ -82,7 +84,36 @@ describe("layouts by window width", () => {
     expect(useUi.getState().panelOpen).toBe(false);
   });
 
-  it("folds the sidebar into a drawer from 600 to 899 px, opened from the title bar over a scrim", async () => {
+  it("layout-medium-settings: folds the workspace sidebar into a drawer from 900 to 1159 px while Settings is open", async () => {
+    setViewportWidth(960);
+    window.location.hash = "#/settings/general";
+    withSidebarShortcut();
+    const user = userEvent.setup();
+    const { container } = render(<App />);
+    await screen.findByRole("region", { name: "Settings" }, { timeout: 8000 });
+    expect(sidebar()).not.toBeInTheDocument();
+    const shell = container.querySelector(".shell");
+    expect(shell).toHaveAttribute("data-nav", "hidden");
+    expect(shell).toHaveAttribute("data-nav-mode", "drawer");
+
+    const toggle = screen.getByRole("button", { name: "Show sidebar" });
+    await user.click(toggle);
+    expect(sidebar()).toBeInTheDocument();
+    expect(container.querySelector(".drawer-scrim")).not.toBeNull();
+    expect(shell).toHaveAttribute("data-drawer", "open");
+
+    await user.keyboard("{Control>}b{/Control}");
+    await waitFor(() => expect(sidebar()).not.toBeInTheDocument());
+    expect(shell).not.toHaveAttribute("data-drawer");
+
+    await user.click(toggle);
+    expect(sidebar()).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(sidebar()).not.toBeInTheDocument());
+    expect(toggle).toHaveFocus();
+  });
+
+  it("layout-small, layout-small-sidebar: folds the sidebar into a drawer from 600 to 899 px, opened from the title bar over a scrim", async () => {
     setViewportWidth(899);
     const user = userEvent.setup();
     const { container } = render(<App />);
@@ -98,7 +129,22 @@ describe("layouts by window width", () => {
     expect(toggle).toHaveFocus();
   });
 
-  it("closes the drawer on the scrim and on choosing a thread", async () => {
+  it("layout-minimum: at 720 px the thread keeps its title, Show side panel and Thread menu, the message box, with the sidebar folded away", async () => {
+    setViewportWidth(720);
+    render(<App />);
+    await showPanel();
+    expect(sidebar()).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Show sidebar" })).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Explain how the event log resumes" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Thread menu" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Details" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Terminal" })).toBeNull();
+    expect(screen.getByRole("textbox", { name: "Message Explain how the event log resumes" })).toHaveAttribute("placeholder", "Ask anything. @ files, $ skills, / commands");
+    expect(screen.getByRole("button", { name: "Attach files" })).toBeVisible();
+    expect(panel()).not.toBeInTheDocument();
+  });
+
+  it("layout-small-sidebar: closes the drawer on the scrim and on choosing a thread", async () => {
     setViewportWidth(720);
     const user = userEvent.setup();
     const { container } = render(<App />);
@@ -113,7 +159,7 @@ describe("layouts by window width", () => {
     expect(window.location.hash).not.toBe("#/threads/t-done");
   });
 
-  it("opens the drawer or the panel, never both", async () => {
+  it("layout-small-panel: opens the drawer or the panel, never both", async () => {
     setViewportWidth(800);
     const user = userEvent.setup();
     render(<App />);
@@ -133,7 +179,7 @@ describe("layouts by window width", () => {
     expect(useSidebarDrawer.getState().open).toBe(false);
   });
 
-  it("is the phone layout under 600 px: the panel is a sheet that replaces the thread", async () => {
+  it("layout-phone: is the phone layout under 600 px: the panel is a sheet that replaces the thread", async () => {
     setViewportWidth(599);
     useUi.setState({ layoutKey: "t-done", panelOpen: false, panelTab: "activity" });
     render(<App />);
@@ -144,6 +190,191 @@ describe("layouts by window width", () => {
     expect(panel()).toHaveAttribute("data-mode", "sheet");
     expect(thread()).toHaveAttribute("hidden");
     expect(screen.queryByRole("button", { name: "Show side panel" })).not.toBeInTheDocument();
+  });
+});
+
+describe("the phone's panel button", () => {
+  const openSheet = async () => {
+    setViewportWidth(390);
+    useUi.setState({ layoutKey: "t-done", panelOpen: false });
+    const user = userEvent.setup();
+    render(<App />);
+    const button = await showPanel();
+    await user.click(button);
+    await screen.findByRole("button", { name: "Back to thread" }, { timeout: 8000 });
+    return user;
+  };
+
+  it("phone-panel-button: the Layout group draws Show side panel and Thread menu (max 3 right controls with Git), never pressed", async () => {
+    setViewportWidth(390);
+    useUi.setState({ layoutKey: "t-done", panelOpen: false });
+    render(<App />);
+    const button = await showPanel();
+    const names = within(button.closest('[role="group"][aria-label="Layout"]') as HTMLElement)
+      .getAllByRole("button")
+      .map((one) => one.getAttribute("aria-label") ?? one.textContent);
+    expect(names).toEqual(["Show side panel", "Thread menu"]);
+    const topbar = button.closest(".topbar") as HTMLElement;
+    const rightControls = [...topbar.querySelectorAll<HTMLElement>(":scope > .git-trigger, :scope > .layout-toggles button")];
+    expect(rightControls.length).toBeLessThanOrEqual(3);
+    expect(button).toHaveAttribute("data-panel-toggle");
+    expect(button).not.toHaveAttribute("aria-pressed");
+    expect(panel()).not.toBeInTheDocument();
+  });
+
+  it("keeps .layout-toggles to Show side panel and Thread menu even on linked and multi-repo threads, placing chips in .crumbs", async () => {
+    const real = globalThis.fetch;
+    vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
+      if (String(input) === "/api/threads/t-done/family") {
+        const res = await real("/api/threads/t-done");
+        const root = (await res.json()) as { id: string; title: string; lifecycle?: Record<string, unknown> };
+        const fork = { ...root, id: "t-fork", title: "Forked thread", lifecycle: { ...root.lifecycle, parent_thread_id: "t-done", relation: "fork" } };
+        return new Response(JSON.stringify({ thread_id: "t-done", root_thread_id: "t-done", threads: [root, fork] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return real(input, init);
+    });
+    setViewportWidth(1280);
+    useUi.setState({ layoutKey: "t-done", panelOpen: false });
+    const linked = render(<App />);
+    const toggle = await showPanel();
+    const topbar = toggle.closest(".topbar") as HTMLElement;
+    const linkedChip = await within(topbar).findByRole("button", { name: "Linked threads" }, { timeout: 8000 });
+    expect(topbar.querySelector(".crumbs")).toContainElement(linkedChip);
+    const toggles = topbar.querySelector<HTMLElement>(".layout-toggles")!;
+    expect(within(toggles).getAllByRole("button").map((one) => one.getAttribute("aria-label") ?? one.textContent)).toEqual([
+      "Show side panel",
+      "Thread menu",
+    ]);
+    linked.unmount();
+
+    setViewportWidth(390);
+    window.location.hash = "#/threads/t-multi-repo";
+    useUi.setState({ layoutKey: "t-multi-repo", panelOpen: false });
+    render(<App />);
+    const phoneToggle = await showPanel();
+    const phoneTopbar = phoneToggle.closest(".topbar") as HTMLElement;
+    const reposChip = await within(phoneTopbar).findByRole("button", { name: /^Repos / }, { timeout: 8000 });
+    expect(phoneTopbar.querySelector(".crumbs")).toContainElement(reposChip);
+    const phoneToggles = phoneTopbar.querySelector<HTMLElement>(".layout-toggles")!;
+    expect(within(phoneToggles).getAllByRole("button").map((one) => one.getAttribute("aria-label") ?? one.textContent)).toEqual([
+      "Show side panel",
+      "Thread menu",
+    ]);
+  });
+
+  it("keeps the topbar single-row and the hero composer in-flow without position: absolute overlap", () => {
+    const threadCss = readFileSync(join(process.cwd(), "src/styles/thread.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    const threadPanelsCss = readFileSync(join(process.cwd(), "src/styles/thread-panels.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    const composerCss = readFileSync(join(process.cwd(), "src/styles/composer.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+
+    expect(threadCss).toMatch(/\.thread-main > \.topbar\s*\{[^}]*flex-wrap:\s*nowrap;/s);
+    const mobileBlock = /@media \(max-width: 599px\)\s*\{([\s\S]*?)\n\}/.exec(threadPanelsCss)?.[1] ?? "";
+    expect(mobileBlock).toMatch(/\.thread-main > \.topbar\s*\{[^}]*flex-wrap:\s*nowrap;/s);
+    expect(mobileBlock).not.toMatch(/flex-wrap:\s*wrap/);
+
+    const heroLane = /\.thread-stage\[data-hero\] \.composer-lane\s*\{([^}]*)\}/.exec(composerCss)?.[1] ?? "";
+    expect(heroLane).toMatch(/position:\s*static;/);
+    expect(heroLane).not.toMatch(/position:\s*absolute/);
+    const heroRule = /\.hero\s*\{([^}]*)\}/.exec(composerCss)?.[1] ?? "";
+    expect(heroRule).toMatch(/position:\s*static;/);
+    expect(heroRule).not.toMatch(/position:\s*absolute/);
+  });
+
+  it("ellipsizes the topbar project label and hides it under 420 px so 390 px keeps room for title and branch", () => {
+    const threadCss = readFileSync(join(process.cwd(), "src/styles/thread.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    const threadPanelsCss = readFileSync(join(process.cwd(), "src/styles/thread-panels.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+
+    const projectRule = /\.topbar-project\s*\{([^}]*)\}/.exec(threadCss)?.[1] ?? "";
+    expect(projectRule).toMatch(/flex:\s*0\s+1\s+auto;/);
+    expect(projectRule).toMatch(/min-width:\s*0;/);
+    expect(projectRule).toMatch(/overflow:\s*hidden;/);
+    expect(projectRule).toMatch(/text-overflow:\s*ellipsis;/);
+    expect(projectRule).toMatch(/white-space:\s*nowrap;/);
+
+    const narrowBlock = /@media \(max-width: 420px\)\s*\{([\s\S]*?)\n\}/.exec(threadPanelsCss)?.[1] ?? "";
+    expect(narrowBlock).toMatch(/\.thread-main > \.topbar \.topbar-project\s*\{[^}]*display:\s*none;/s);
+  });
+
+  it("keeps mobile sidebar sheet Close target 44px, sidebar 100% height, and right-end clearance scoped to [data-bar=\"float\"]", () => {
+    const shellCss = readFileSync(join(process.cwd(), "src/styles/shell.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    const threadCss = readFileSync(join(process.cwd(), "src/styles/thread.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+
+    const sheetHead = /\.sidebar-sheet-head\s*\{([^}]*)\}/.exec(shellCss)?.[1] ?? "";
+    expect(sheetHead).toMatch(/min-height:\s*44px;/);
+    expect(sheetHead).not.toMatch(/(?<![-\w])height:\s*36px;/);
+
+    const shellMobile = /@media \(max-width: 599px\)\s*\{([\s\S]*?)\n\}/.exec(shellCss)?.[1] ?? "";
+    expect(shellMobile).toMatch(/\.sidebar\s*\{[^}]*height:\s*100%;/s);
+    expect(shellMobile).toMatch(/\.titlebar-end\s*\{[^}]*position:\s*static;/s);
+
+    expect(shellCss).toMatch(/\.shell:has\(> \.titlebar\[data-bar="float"\]\)\s*:is\(\.topbar,\s*\.settings-head,\s*\.skills-heading\)/);
+    expect(shellCss).not.toMatch(/\.shell\s*:is\(\.topbar,\s*\.settings-head,\s*\.skills-heading\)/);
+    expect(threadCss).toMatch(/\.shell:has\(> \.titlebar\[data-bar="float"\] \.titlebar-end:not\(:empty\)\) \.thread-main > \.topbar/);
+    expect(threadCss).not.toMatch(/\.shell:has\(> \.titlebar \.titlebar-end:not\(:empty\)\) \.thread-main > \.topbar/);
+  });
+
+  it("wraps composer bar/context and ellipsizes repos chip & forked mobile thread topbar cleanly", () => {
+    const composerCss = readFileSync(join(process.cwd(), "src/styles/composer.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    const reposCss = readFileSync(join(process.cwd(), "src/features/repos/repos.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    const threadCss = readFileSync(join(process.cwd(), "src/styles/thread.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+
+    const composerBar = /\.composer-bar\s*\{([^}]*)\}/.exec(composerCss)?.[1] ?? "";
+    expect(composerBar).toMatch(/min-height:\s*42px;/);
+    expect(/(?:^|\n)\.composer-context\s*\{([^}]*)\}/.exec(composerCss)?.[1] ?? "").toMatch(/flex-wrap:\s*wrap;/);
+    expect(/\.composer-context dl\s*\{([^}]*)\}/.exec(composerCss)?.[1] ?? "").toMatch(/flex-wrap:\s*wrap;/);
+
+    const reposChip = /\.repos-chip\s*\{([^}]*)\}/.exec(reposCss)?.[1] ?? "";
+    expect(reposChip).toMatch(/max-width:\s*min\(140px,\s*100%\);/);
+    expect(reposChip).toMatch(/text-overflow:\s*ellipsis;/);
+    expect(reposChip).toMatch(/overflow:\s*hidden;/);
+
+    const threadMobile = /@media \(max-width: 599px\)\s*\{([\s\S]*?)\n\}/.exec(threadCss)?.[1] ?? "";
+    expect(threadMobile).toMatch(/\.thread-main > \.topbar:has\(\.fam-line,\s*\.fam-chip,\s*\.pr-chip,\s*\.iss-chip,\s*\.repos-chip\)\s*\{[^}]*height:\s*auto;[^}]*flex-wrap:\s*wrap;/s);
+    expect(threadMobile).toMatch(/\.thread-main > \.topbar:has\(\.fam-line,\s*\.fam-chip,\s*\.pr-chip,\s*\.iss-chip,\s*\.repos-chip\) \.crumbs\s*\{[^}]*flex-wrap:\s*wrap;/s);
+    expect(threadMobile).toMatch(/\.thread-main > \.topbar:has\(\.fam-line,\s*\.fam-chip,\s*\.pr-chip,\s*\.iss-chip,\s*\.repos-chip\) \.crumbs \.page-sub\s*\{[^}]*flex:\s*1\s+0\s+100%;[^}]*flex-wrap:\s*wrap;/s);
+    expect(threadMobile).toMatch(/\.thread-main > \.topbar \.fam-line\s*\{[^}]*max-width:\s*100%;/s);
+    const chipNorm = /\.thread-main > \.topbar \.crumbs :is\(\.fam-chip,\s*\.pr-chip,\s*\.repos-chip,\s*\.iss-chip-btn\)\s*\{([^}]*)\}/.exec(threadCss)?.[1] ?? "";
+    expect(chipNorm).toMatch(/height:\s*22px;/);
+    expect(chipNorm).toMatch(/margin:\s*0;/);
+    expect(chipNorm).toMatch(/padding:\s*0 7px;/);
+    expect(chipNorm).toMatch(/border-radius:\s*var\(--radius-sm\);/);
+    expect(chipNorm).toMatch(/font-size:\s*var\(--text-caption\);/);
+  });
+
+  it("gives CommandPalette a backdrop scrim, visible search focus ring, and ellipsized input", () => {
+    const baseCss = readFileSync(join(process.cwd(), "src/styles/base.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+
+    expect(baseCss).toMatch(/\.palette::backdrop\s*\{[^}]*background:\s*var\(--color-backdrop\);/s);
+    expect(baseCss).toMatch(/\.palette-search:has\(input:focus-visible\)\s*\{[^}]*border-color:\s*var\(--color-focus\);/s);
+    expect(baseCss).toMatch(/\.palette-search input\s*\{[^}]*min-width:\s*0;[^}]*text-overflow:\s*ellipsis;/s);
+  });
+
+  it("phone-panel-sheet: tapping it opens the sheet over the thread with the drawer header and no Maximise", async () => {
+    await openSheet();
+    expect(panel()).toHaveAttribute("data-mode", "sheet");
+    expect(thread()).toHaveAttribute("hidden");
+    expect(screen.getByRole("button", { name: "Close side panel" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Maximise panel" })).not.toBeInTheDocument();
+  });
+
+  it("phone-panel-sheet: Back to thread returns to the thread and focuses the header button", async () => {
+    const user = await openSheet();
+    await user.click(screen.getByRole("button", { name: "Back to thread" }));
+    await waitFor(() => expect(panel()).not.toBeInTheDocument());
+    expect(thread()).not.toHaveAttribute("hidden");
+    expect(screen.getByRole("button", { name: "Show side panel" })).toHaveFocus();
+    expect(screen.getByRole("button", { name: "Show side panel" })).not.toHaveAttribute("aria-pressed");
+  });
+
+  it("phone-panel-sheet: Close side panel returns to the thread and focuses the header button", async () => {
+    const user = await openSheet();
+    await user.click(screen.getByRole("button", { name: "Close side panel" }));
+    await waitFor(() => expect(panel()).not.toBeInTheDocument());
+    expect(thread()).not.toHaveAttribute("hidden");
+    expect(screen.getByRole("button", { name: "Show side panel" })).toHaveFocus();
   });
 });
 

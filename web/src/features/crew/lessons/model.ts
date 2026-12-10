@@ -1,4 +1,4 @@
-import type { Lesson, LessonEvidence, LessonScope, LessonSource } from "./types";
+import type { Lesson, LessonCorrectionSubtype, LessonEvidence, LessonScope, LessonSource } from "./types";
 import { dayOf } from "../autopilot/approvals/ledger";
 
 /** A lesson's own words for its source, as the design's chip draws them. */
@@ -89,11 +89,43 @@ export function usedWords(lesson: Lesson): string {
     : "Not used yet";
 }
 
+/** The default 60-day window for repeated-failure fingerprints when `window_days` is absent. */
+export const DEFAULT_WINDOW_DAYS = 60;
+
+/** The muted label for each known person correction subtype, as the card draws it. */
+export const CORRECTION_SUBTYPE_WORD: Record<LessonCorrectionSubtype, string> = {
+  answer: "From your answer",
+  override: "From your override",
+  finding_edit: "From your finding edit",
+};
+
+const knownCorrectionSubtype = (subtype: string): subtype is LessonCorrectionSubtype =>
+  Object.prototype.hasOwnProperty.call(CORRECTION_SUBTYPE_WORD, subtype);
+
+/**
+ * The muted label for a person correction's action subtype (`"From your answer"`, `"From your override"`,
+ * `"From your finding edit"`), or null when absent/empty. An unknown subtype from a newer service falls back
+ * cleanly to `"From <words>"`.
+ */
+export function correctionSubtypeWord(subtype: string | null | undefined): string | null {
+  if (!subtype) return null;
+  return knownCorrectionSubtype(subtype) ? CORRECTION_SUBTYPE_WORD[subtype] : `From ${subtype.replace(/_/g, " ")}`;
+}
+
+/**
+ * The muted seen line for a repeated-failure fingerprint (`"Seen on N tasks in 60 days"`), omitted when
+ * `seen_count` is absent or `<= 1`.
+ */
+export function seenWords(seenCount: number | null | undefined, windowDays?: number | null): string | null {
+  if (seenCount == null || seenCount <= 1) return null;
+  const days = windowDays ?? DEFAULT_WINDOW_DAYS;
+  return `Seen on ${seenCount} tasks in ${days} ${days === 1 ? "day" : "days"}`;
+}
+
 /**
  * What a lesson is, for its own card: the contract's source, its evidence ids only (never content),
- * and where it applies. The design draws a fingerprint line and the names behind a repeat, and a
- * correction's own action ("your answer", "your override", a finding edited); the read carries
- * neither, so those rows stay out rather than being made up here.
+ * and where it applies. When the read carries `seen_count` (> 1) for a fingerprint repeat or
+ * `correction_subtype` for a person correction, the card draws those muted lines beside the source chip.
  */
 export function happenedWords(lesson: Lesson): string {
   return lesson.source === "fingerprint"

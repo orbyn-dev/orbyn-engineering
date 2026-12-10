@@ -22,6 +22,8 @@ import type { ProjectImageSearchResult } from "../generated/ProjectImageSearchRe
 import type { ProjectIconResource } from "../generated/ProjectIconResource";
 import type { ResolveThreadPath } from "../generated/ResolveThreadPath";
 import type { ResolvedThreadPath } from "../generated/ResolvedThreadPath";
+import type { McpAppToolInfo } from "../generated/McpAppToolInfo";
+import type { TerminalAttentionOpen } from "../generated/TerminalAttentionOpen";
 import type {
   BranchInfo,
   GitAction,
@@ -69,6 +71,7 @@ import type {
   UpdateStatus,
   UpdateThread,
   UsageReport,
+  UsageScanProgress,
   WorkspaceSetup,
   WorkspaceStatus,
 } from "./types";
@@ -250,9 +253,9 @@ export const api = {
   /** How many conversations an engine keeps in its own history folder. */
   nativeSessionCount: (engineId: string, signal?: AbortSignal) =>
     request<import("./types").NativeSessionCount>("GET", `/api/engines/${q(engineId)}/native-sessions/count`, undefined, signal),
-  /** What Delete now, or Delete settled worktrees, would remove: counts and sizes. Changes nothing. */
-  storageCleanupPreview: (signal?: AbortSignal) =>
-    request<import("./types").CleanupPreview>("GET", "/api/storage/cleanup/preview", undefined, signal),
+  /** What Delete now, or Delete settled worktrees, would remove: counts and sizes. Changes nothing. `kinds` limits it to those entry kinds. */
+  storageCleanupPreview: (signal?: AbortSignal, kinds?: string[]) =>
+    request<import("./types").CleanupPreview>("GET", `/api/storage/cleanup/preview${kinds ? `?kinds=${kinds.map(encodeURIComponent).join(",")}` : ""}`, undefined, signal),
   /** A task's last 50 firings, newest first. */
   taskRuns: (taskId: string, signal?: AbortSignal) =>
     request<import("../generated/TaskRun").TaskRun[]>("GET", `/api/tasks/${q(taskId)}/runs`, undefined, signal),
@@ -279,7 +282,7 @@ export const api = {
     }),
   /** The app's own tool as its server advertises it: name, description and input schema. */
   mcpAppToolInfo: (threadId: string, renderId: string, signal?: AbortSignal) =>
-    request<import("../generated/McpAppToolInfo").McpAppToolInfo>(
+    request<McpAppToolInfo>(
       "GET",
       `/api/threads/${q(threadId)}/mcp-apps/${q(renderId)}/tool-info`,
       undefined,
@@ -333,17 +336,27 @@ export const api = {
   commits: (threadId: string, signal?: AbortSignal, repoId?: string) =>
     request<CommitInfo[]>("GET", `/api/threads/${q(threadId)}/commits${repoId === undefined ? "" : `?repo_id=${q(repoId)}`}`, undefined, signal),
   keybindings: (signal?: AbortSignal) =>
-    request<KeybindingsView>("GET", "/api/keybindings", undefined, signal),
+    request<KeybindingsView>("GET", "/api/keybindings", undefined, signal, { share: true }),
   threadItem: (threadId: string, itemId: string, signal?: AbortSignal) =>
     request<unknown>("GET", `/api/threads/${q(threadId)}/items/${q(itemId)}`, undefined, signal),
   /** The engine consoles waiting for the person in one thread now (docs/cli-agent-attention.md). Local, read-only. */
   terminalAttention: (threadId: string, signal?: AbortSignal) =>
-    request<import("../generated/TerminalAttentionOpen").TerminalAttentionOpen>(
+    request<TerminalAttentionOpen>(
       "GET",
       `/api/threads/${q(threadId)}/terminal-attention`,
       undefined,
       signal,
     ),
+  /**
+   * The person's answer to one waiting item, typed into that terminal for them (docs/cli-agent-attention.md). Person-class: it
+   * carries the person key. Exactly one of `text` and `yes_no`; the service answers 204 and keeps neither.
+   */
+  answerTerminalAttention: (
+    threadId: string,
+    terminalId: string,
+    answer: Pick<import("../generated/TerminalAttentionAnswer").TerminalAttentionAnswer, "item_id"> &
+      ({ text: string } | { yes_no: import("../generated/TerminalAnswerYesNo").TerminalAnswerYesNo }),
+  ) => request<void>("POST", `/api/threads/${q(threadId)}/terminals/${q(terminalId)}/answer`, answer),
   regenerateTitle: (id: string) => request<Thread>("POST", `/api/threads/${q(id)}/title`),
   reorderThreads: (ids: string[]) => request<void>("POST", "/api/threads/order", { ids }),
   /** Every archived thread, including those of a project that was removed. */
@@ -354,7 +367,7 @@ export const api = {
   threadUsage: (threadId: string, signal?: AbortSignal) =>
     request<JsonValue | null>("GET", `/api/threads/${q(threadId)}/usage`, undefined, signal),
   commands: (threadId: string, signal?: AbortSignal) =>
-    request<SlashCommand[]>("GET", `/api/threads/${q(threadId)}/commands`, undefined, signal),
+    request<SlashCommand[]>("GET", `/api/threads/${q(threadId)}/commands`, undefined, signal, { share: true }),
   uploadAttachment: async (threadId: string, file: File): Promise<AttachmentWithSource> => {
     let response: Response;
     try {
@@ -379,9 +392,12 @@ export const api = {
   attachmentSource: (id: string, source: AttachmentSource) =>
     request<void>("PUT", `/api/attachments/${q(id)}/source`, source),
 
-  usage: (days: number, signal?: AbortSignal) =>
-    request<UsageReport>("GET", `/api/usage?days=${days}`, undefined, signal),
-  refreshUsage: (days: number) => request<UsageReport>("POST", `/api/usage/refresh?days=${days}`),
+  usage: (days: number, signal?: AbortSignal, device?: string) =>
+    request<UsageReport>("GET", `/api/usage?days=${days}${device && device !== "all" ? `&device=${q(device)}` : ""}`, undefined, signal),
+  refreshUsage: (days: number, device?: string) =>
+    request<UsageReport>("POST", `/api/usage/refresh?days=${days}${device && device !== "all" ? `&device=${q(device)}` : ""}`),
+  /** Files done against files total per engine while a usage scan runs (a refresh during a scan joins it). */
+  usageScan: (signal?: AbortSignal) => request<UsageScanProgress>("GET", "/api/usage/scan", undefined, signal),
   engineLimits: (engine: string, force: boolean, signal?: AbortSignal) =>
     request<EngineLimits>("GET", `/api/engines/${q(engine)}/limits${force ? "?force=true" : ""}`, undefined, signal),
   limits: (force: boolean, signal?: AbortSignal) =>
@@ -442,7 +458,7 @@ export const api = {
 
   threads: (projectId: string, signal?: AbortSignal) =>
     request<Thread[]>("GET", `/api/threads?project_id=${q(projectId)}`, undefined, signal, { share: true }),
-  editors: (signal?: AbortSignal) => request<EditorInfo[]>("GET", "/api/editors", undefined, signal),
+  editors: (signal?: AbortSignal) => request<EditorInfo[]>("GET", "/api/editors", undefined, signal, { share: true }),
   openInEditor: (threadId: string, body: { path: string; editor: string; line?: number; column?: number; repo_id?: string }) =>
     request<void>("POST", `/api/threads/${q(threadId)}/files/open`, body),
   /** `repoId` names one repository of a multi-repository thread; left out, the primary one (docs/multi-repo.md). */
@@ -512,6 +528,7 @@ export const api = {
   refreshEngines: () => request<EngineStatus[]>("POST", "/api/engines/refresh"),
   updateEngine: (id: string) => request<void>("POST", `/api/engines/${q(id)}/update`),
   updateAllEngines: () => request<EngineUpdateOutcome[]>("POST", "/api/engines/update-all"),
+  installEngine: (id: string) => request<EngineStatus>("POST", `/api/engines/${q(id)}/install`),
   installRecommended: (id: string) => request<void>("POST", `/api/engines/${q(id)}/install-recommended`),
   addCustomEngine: (body: CustomEngine) =>
     request<EngineStatus>("POST", "/api/engines/custom", body),
@@ -531,6 +548,9 @@ export const api = {
     request<void>("POST", `/api/projects/${q(projectId)}/publish`, body),
   restoreWorkspace: (threadId: string, runId: string, point: RestorePoint) =>
     request<void>("POST", `/api/threads/${q(threadId)}/restore`, { run_id: runId, point }),
+
+  gateHistory: (signal?: AbortSignal) =>
+    request<import("../generated/GateHistorySummary").GateHistorySummary>("GET", "/api/gate/history", undefined, signal),
 
 
 

@@ -21,7 +21,9 @@ it("expires cues, ignores older sequences and detaches its stream on a tab switc
   const first = Socket.last;
   const send = (sequence: number, phase = "click") => act(() => first.onmessage?.({ data: JSON.stringify({ sequence, phase, x: 20, y: 30, width: 100, height: 100 }) }));
   send(2);
-  expect(container.querySelector("[data-agent-browser-cursor]")).not.toBeNull();
+  const cursor = container.querySelector<HTMLElement>("[data-agent-browser-cursor]");
+  expect(cursor).not.toBeNull();
+  expect(cursor?.style.transform).toMatch(/^translate3d\(/);
   send(1, "clear");
   expect(container.querySelector("[data-agent-browser-cursor]")).not.toBeNull();
   act(() => vi.advanceTimersByTime(701));

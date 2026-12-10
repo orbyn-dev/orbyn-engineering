@@ -16,12 +16,16 @@ mod replay;
 #[cfg(test)]
 mod replay_tests;
 mod score;
+mod settings;
 
 #[cfg(any(test, feature = "test-support"))]
 pub use api::ScriptedRunner;
 pub(crate) use api::Slot;
 pub use escape_log::{CommitFiles, EscapeLog, GitCommitFiles};
-pub use history::{HISTORY_DAYS, OUTCOME_DAYS, PastPr, eligible_prs};
+pub use history::{
+    DEFAULT_HISTORY_DAYS, HISTORY_DAYS, MAX_HISTORY_DAYS, MIN_HISTORY_DAYS, OUTCOME_DAYS, PastPr,
+    eligible_prs, eligible_prs_for_days,
+};
 pub use outcomes::{
     Escape, EscapeRead, EscapeSource, FixtureEscapes, NoEscapeLog, NotMeasured, Unresolved, Window,
 };
@@ -35,3 +39,4 @@ pub use score::{
     LaneScore, Outcome, PRECISION_MIN_FINDINGS, PastFinding, RECALL_MIN_ESCAPES, Rate, from_counts,
     match_escape, rates, score_lanes,
 };
+pub(crate) use settings::{settings_audit_record, validate_settings_value};

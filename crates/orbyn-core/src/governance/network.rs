@@ -141,3 +141,62 @@ impl Core {
             .collect())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::listed;
+
+    /// The app data-handling notice, read at compile time. Forward slashes are
+    /// fine in `include_str!` on Windows too.
+    const NOTICE: &str = include_str!("../../../../web/src/product/dataNotice/appDataNotice.txt");
+
+    /// Lowercase, with every run of whitespace (including CRLF and the notice's
+    /// line wraps) collapsed to one space, so the match ignores layout and case.
+    fn flat(text: &str) -> String {
+        text.split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_lowercase()
+    }
+
+    /// Section 4 of the notice: from its heading up to the heading of section 5.
+    fn section_four() -> String {
+        let start = NOTICE
+            .find("\n4. WHAT THE APP REQUESTS WITHOUT ASKING")
+            .expect("appDataNotice.txt must keep a section headed `4. WHAT THE APP REQUESTS WITHOUT ASKING`");
+        let rest = &NOTICE[start + 1..];
+        let end = rest
+            .find("\n5. ")
+            .expect("appDataNotice.txt must keep a section 5 heading after section 4");
+        flat(&rest[..end])
+    }
+
+    /// The notice must state every automatic request in `listed()`. A row's
+    /// purpose must appear in section 4 verbatim, and so must each host it
+    /// names (a comma-separated host column counts as several hosts), ignoring
+    /// case and line wrapping. The notice may add detail around a host, such as
+    /// "the thread's engine, for an engine that answers a one-off request".
+    #[test]
+    fn data_notice_lists_every_network_request() {
+        let section = section_four();
+        let mut missing = Vec::new();
+        for row in listed() {
+            if !section.contains(&flat(&row.purpose)) {
+                missing.push(format!("purpose {:?}", row.purpose));
+            }
+            for host in row.host.split(',').map(flat).filter(|h| !h.is_empty()) {
+                if !section.contains(&host) {
+                    missing.push(format!("host {host:?} (row {:?})", row.purpose));
+                }
+            }
+        }
+        assert!(
+            missing.is_empty(),
+            "section 4 of web/src/product/dataNotice/appDataNotice.txt no longer matches \
+             listed() in crates/orbyn-core/src/governance/network.rs. Missing: {}. \
+             Update the notice's section 4 and its version line in the same \
+             change as the inventory.",
+            missing.join("; ")
+        );
+    }
+}

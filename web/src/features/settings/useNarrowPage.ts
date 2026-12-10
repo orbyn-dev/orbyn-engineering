@@ -1,7 +1,7 @@
 import { useCallback, useState, type RefCallback } from "react";
 
-/** The Settings designs swap the breadcrumb for a back link in a 640 px window (and a 320 px panel). */
-const NARROW = 640;
+/** The Settings shell and breadcrumb swap together at <= 640 px, matching `@media (max-width: 640px)`. */
+const NARROW = 641;
 
 /** Whether the element is narrower than that. Unmeasured (no layout) reads as wide. */
 export function useNarrowPage(): [RefCallback<HTMLElement>, boolean] {

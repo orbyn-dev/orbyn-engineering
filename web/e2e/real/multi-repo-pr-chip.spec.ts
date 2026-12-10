@@ -2,7 +2,7 @@ import { expect, test, type Locator, type Page, type Request } from "@playwright
 import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { startProject, type PullFixture, type Service } from "./service";
+import { openDetails, startProject, type PullFixture, type Service } from "./service";
 
 /**
  * F70 / #2055: the header pull request chip of a thread that works in TWO repositories, against a real
@@ -18,15 +18,11 @@ import { startProject, type PullFixture, type Service } from "./service";
  * link the SAME #31, which is the case the chip must keep apart. The primary also links #32, so the
  * chip's "PRs 3" can only be the sum of the two repositories' lists, not one list read twice.
  *
- * Left out, clause (6): the per-repository "Couldn’t read …’s pull requests." line. The line is drawn
- * from `failedRepos`, which the store fills only when `GET .../pulls?repo_id=…` or a Refresh
- * `POST .../pulls/refresh?repo_id=…` rejects. The GET route (crates/orbynd/src/routes/pulls.rs,
- * `linked_pulls`) only reads links already stored in SQLite and never calls the forge, so no repository
- * can make it fail. The stand-in's only read-failure knob, `pullListError`, is global (it fails every
- * repository's `gh pr list`), and the refresh path swallows that call for its branch auto-link; its
- * per-pull read is `gh pr view`, which has no failure knob, and the fixture list has no repository
- * field. Isolating one repository would mean replacing or extending the stand-in `gh`, or faking the
- * service, so clause (6) is not asserted, per the task's fallback.
+ * Clause (6), the per-repository "Couldn’t read …’s pull requests." line, runs through the stand-in
+ * `gh`'s `viewErrors` knob: a refresh reads each linked pull with `gh pr view`, so failing that call in
+ * one repository's folder makes only that repository's `POST .../pulls/refresh?repo_id=…` reject, which
+ * fills `failedRepos`. The plain GET only reads stored links and never calls the forge, so the refresh
+ * is the one route a repository can fail.
  *
  * The task's clause (2) says "primary rows unnamed"; merged #2055 names EVERY row of a multi-repository
  * list by its repository (`pullStore.ts` `normalizedRepos` keeps every name, `PullChip.tsx` `Row`
@@ -34,11 +30,11 @@ import { startProject, type PullFixture, type Service } from "./service";
  * follows the merged UI and the mock test. The unnamed primary row is the ordinary one-repository case,
  * asserted in the last test.
  *
- * Same-number fixtures: the stand-in cannot hold two different #31s, one per repository, because its
- * pulls are one global list keyed by number. It does allow the same #31 to be linked in both
- * repositories (the service stores links per repository and `gh pr view 31` ignores cwd), so this spec
- * exercises the same-number case with the one fixture. Titles and URLs are therefore identical across
- * the two rows; only the repository names distinguish them, which is exactly what clause (3) needs.
+ * Same-number fixtures: the stand-in keeps one pull fixture per number unless a fixture names `repoDir`, the folder
+ * of the one checkout it belongs to; `gh pr view` then answers from the fixture of the folder it runs in. The first
+ * four tests link the ONE #31 in both repositories. The last test links #41 in both, with a different title in each
+ * (the second repository's fixture carries `repoDir: "second-repo"`), so the two rows differ by title and not only
+ * by repository name. Those fixtures are `unlisted`: `gh pr list` omits them, so no branch can auto-link them.
  */
 
 test.setTimeout(120_000);
@@ -50,7 +46,14 @@ const SHARED_TITLE = "Shared pull";
 const PRIMARY_ONLY_PULL = 32;
 const PRIMARY_ONLY_TITLE = "Primary-only pull";
 
+/** Two different pull requests that share one number: the stand-in answers each repository's folder with its own. */
+const SPLIT_PULL = 41;
+const SPLIT_PRIMARY_TITLE = "Primary's forty-one";
+const SPLIT_SECOND_TITLE = "Second's forty-one";
+
 const fixtures: PullFixture[] = [
+  { number: SPLIT_PULL, title: SPLIT_PRIMARY_TITLE, headRefName: "split-primary", baseRefName: "main", author: { login: "ada" }, unlisted: true },
+  { number: SPLIT_PULL, title: SPLIT_SECOND_TITLE, headRefName: "split-second", baseRefName: "main", author: { login: "grace" }, repoDir: "second-repo", unlisted: true },
   {
     number: SHARED_PULL,
     title: SHARED_TITLE,
@@ -286,6 +289,64 @@ test("Unlink on a non-primary row removes only that repository's link", async ({
   await expect(chip).toHaveText("PRs 2");
 });
 
+test("one repository's failing read is named with its own Retry, and the other repository's list stays", async ({ page }) => {
+  const thread = await startMultiThread();
+  const chip = await openThread(page, thread.id);
+  await expect(chip).toHaveText("PRs 3", { timeout: 30_000 });
+  const dialog = await openChip(page, chip);
+  const fails = dialog.locator(".pr-fails");
+  await expect(fails).toHaveCount(0);
+
+  // The stand-in `gh` fails `pr view` in the second repository's folder only, as real gh does (message on stderr, non-zero exit).
+  const message = "gh: HTTP 502: Bad Gateway (https://api.github.com/graphql)";
+  service.ghEdit(0, { viewErrors: [{ repoDir: "second-repo", message }] });
+  const refreshes: string[] = [];
+  const collect = (request: Request) => {
+    const url = new URL(request.url());
+    if (request.method() === "POST" && url.pathname === `/api/threads/${thread.id}/pulls/refresh`) refreshes.push(url.searchParams.get("repo_id") ?? "primary");
+  };
+  page.on("request", collect);
+  try {
+    await dialog.getByRole("button", { name: "Refresh", exact: true }).click();
+    await expect(fails.getByText(`Couldn’t read ${thread.second}’s pull requests.`, { exact: true })).toBeVisible({ timeout: 30_000 });
+    // Only the second repository is named, and both repositories' refreshes were asked for.
+    await expect(fails.locator(".pr-fail")).toHaveCount(1);
+    expect([...refreshes].sort()).toEqual(["primary", secondRepoId].sort());
+    // The primary's rows stay on screen beside the failure line.
+    await expect(dialog.getByRole("button", { name: `${thread.primary} #${SHARED_PULL} ${SHARED_TITLE}`, exact: true })).toBeVisible();
+    await expect(dialog.getByRole("button", { name: `${thread.primary} #${PRIMARY_ONLY_PULL} ${PRIMARY_ONLY_TITLE}`, exact: true })).toBeVisible();
+    // The service itself refused that one repository and nothing else.
+    const calls = service.ghCalls().filter((call) => call[0] === "pr" && call[1] === "view");
+    expect(calls.length).toBeGreaterThanOrEqual(2);
+
+    // Retry asks again for the failed repository only: no request for the primary, and the line goes once it answers.
+    service.ghEdit(0, { viewErrors: [] });
+    const reads: string[] = [];
+    const watchReads = (request: Request) => {
+      const url = new URL(request.url());
+      const route = url.pathname.split("/").slice(-2).join("/");
+      const isRead = request.method() === "GET" && (url.pathname === `/api/threads/${thread.id}/pulls` || url.pathname === `/api/threads/${thread.id}/watches`);
+      const isRefresh = request.method() === "POST" && url.pathname === `/api/threads/${thread.id}/pulls/refresh`;
+      if (isRead || isRefresh) reads.push(`${isRefresh ? route : url.pathname.split("/").pop()}:${url.searchParams.get("repo_id") ?? "primary"}`);
+    };
+    page.on("request", watchReads);
+    try {
+      await fails.getByRole("button", { name: "Retry", exact: true }).click();
+      await expect(fails).toHaveCount(0, { timeout: 30_000 });
+    } finally {
+      page.off("request", watchReads);
+    }
+    expect(reads.length).toBeGreaterThan(0);
+    // Retry is a stored-link read (fresh: false), so it sends no forge-backed refresh at all, and certainly none for the primary.
+    expect(reads.filter((read) => read.startsWith("pulls/refresh:"))).toEqual([]);
+    expect(reads.filter((read) => read.endsWith(":primary"))).toEqual([]);
+    expect(reads.every((read) => read.endsWith(`:${secondRepoId}`))).toBe(true);
+    await expect(dialog.getByRole("button", { name: `${thread.second} #${SHARED_PULL} ${SHARED_TITLE}`, exact: true })).toBeVisible();
+  } finally {
+    page.off("request", collect);
+  }
+});
+
 test("an ordinary one-repository thread sends no repo_id to pulls or watches routes", async ({ page }) => {
   const thread = await service.api<{ id: string }>("POST", "/api/threads", {
     project_id: projectId,
@@ -312,10 +373,7 @@ test("an ordinary one-repository thread sends no repo_id to pulls or watches rou
     await expect(chip).toHaveCount(0);
 
     // Link #31 through the thread details card's own form (a POST body), then read the chip.
-    const detailsToggle = page.getByRole("button", { name: "Details", exact: true });
-    await expect(detailsToggle).toBeVisible({ timeout: 30_000 });
-    if ((await detailsToggle.getAttribute("aria-pressed")) !== "true") await detailsToggle.click();
-    const details = page.getByRole("dialog", { name: "Thread details" });
+    const details = await openDetails(page);
     await expect(details.getByText("No pull request yet", { exact: true })).toBeVisible({ timeout: 30_000 });
     await details.getByRole("button", { name: "Link by number" }).click();
     const linkDialog = page.getByRole("dialog", { name: "Link by number" });
@@ -328,7 +386,10 @@ test("an ordinary one-repository thread sends no repo_id to pulls or watches rou
     await expect(chip).toHaveText(`#${SHARED_PULL}`, { timeout: 30_000 });
 
     // An ordinary thread's row is the unnamed one: just the number and the title, no repository name.
-    if ((await detailsToggle.getAttribute("aria-pressed")) === "true") await detailsToggle.click();
+    if (await details.isVisible()) {
+      await page.getByRole("button", { name: "Thread menu", exact: true }).click();
+      await page.getByRole("menuitem", { name: "Details", exact: true }).click();
+    }
     await expect(details).toHaveCount(0);
     await chip.click();
     const dialog = page.getByRole("dialog", { name: "Pull requests" });
@@ -369,4 +430,31 @@ test("an ordinary one-repository thread sends no repo_id to pulls or watches rou
     ]),
   );
   expect(offenders).toEqual([]);
+});
+
+test("two different pull requests with one number in two repositories stay two rows with their own titles", async ({ page }) => {
+  const thread = await service.api<{ id: string }>("POST", `/api/projects/${projectId}/repo-threads`, {
+    repos: [
+      { repo_id: projectId, base_branch: "main" },
+      { repo_id: secondRepoId, base_branch: "main" },
+    ],
+    engine: "codex",
+    model: null,
+    permission_mode: "supervised",
+  });
+  const folder = await service.api<TaskFolder>("GET", `/api/threads/${thread.id}/task-folder`);
+  const primary = folder.repos.find((repo) => repo.repo_id === projectId)?.name;
+  const second = folder.repos.find((repo) => repo.repo_id === secondRepoId)?.name;
+  if (!primary || !second) throw new Error("The task folder is missing a repository.");
+  await link(thread.id, undefined, SPLIT_PULL);
+  await link(thread.id, secondRepoId, SPLIT_PULL);
+
+  const chip = await openThread(page, thread.id);
+  await expect(chip).toHaveText("PRs 2", { timeout: 30_000 });
+  const dialog = await openChip(page, chip);
+  // Each repository's #41 is read from its own checkout, so the two rows differ in title, not only in repository name.
+  await expect(dialog.getByRole("button", { name: `${primary} #${SPLIT_PULL} ${SPLIT_PRIMARY_TITLE}`, exact: true })).toBeVisible();
+  await expect(dialog.getByRole("button", { name: `${second} #${SPLIT_PULL} ${SPLIT_SECOND_TITLE}`, exact: true })).toBeVisible();
+  await expect(dialog.getByRole("button", { name: `${primary} #${SPLIT_PULL} ${SPLIT_SECOND_TITLE}`, exact: true })).toHaveCount(0);
+  await expect(dialog.getByRole("button", { name: `${second} #${SPLIT_PULL} ${SPLIT_PRIMARY_TITLE}`, exact: true })).toHaveCount(0);
 });

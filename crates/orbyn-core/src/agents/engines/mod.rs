@@ -4,12 +4,14 @@
 pub mod catalog_cache;
 mod escapes;
 pub mod host_status;
+pub mod install;
 pub mod instances;
 pub mod known;
 pub mod maintenance;
 pub mod manifest;
 pub mod notice;
 pub mod outcomes;
+pub(crate) mod pi_args;
 pub mod probe;
 #[cfg(any(test, feature = "test-support"))]
 pub mod stand_in;
@@ -27,7 +29,7 @@ use orbyn_contracts::{
     AuthState, CustomEngine, EngineCompatibility, EngineFeedbackReceipt, EngineFeedbackRequest,
     EngineInstalls, EngineModels, EngineStartIssueKind, EngineStatus, EngineTier,
     EngineUpdateProgress, InstallKind, InstallOutcome, InstallerKind, ModelSelection,
-    ProviderInstance, VersionSupport,
+    ProviderInstance,
 };
 use serde_json::{Value, json};
 use tokio::io::AsyncReadExt;
@@ -194,8 +196,14 @@ impl EngineManager {
                 config.codex_sandbox.clone(),
             )),
         ];
-        // Cursor runs through the host only behind its own flag; off, the known ACP engine is untouched.
-        if let Some(hub) = host.as_ref().filter(|hub| hub.knows("cursor"))
+        // Cursor runs through the host by default; when its flag is off or it is filtered out,
+        // the known ACP engine handles discovery if installed.
+        let cursor_allowed = config
+            .known_engine_ids
+            .as_ref()
+            .is_none_or(|ids| ids.iter().any(|id| id == "cursor"));
+        if cursor_allowed
+            && let Some(hub) = host.as_ref().filter(|hub| hub.runs_on_host("cursor"))
             && let Some(known) = known_engine("cursor")
         {
             let rust: Arc<dyn EngineDriver> = Arc::new(AcpDriver::known(known.as_custom(), known));
@@ -258,6 +266,9 @@ impl EngineManager {
     /// `engine`, launched the way the known engine `base` has to be, if it is one.
     fn custom_driver_for(&self, engine: CustomEngine, base: &str) -> Result<Arc<dyn EngineDriver>> {
         let known = known_engine(base);
+        if known.is_some_and(|known| known.id == "pi") {
+            pi_args::check(&engine.args)?;
+        }
         let tier = engine.tier;
         let rust: Arc<dyn EngineDriver> = match tier {
             EngineTier::Acp => Arc::new(match known {
@@ -294,24 +305,28 @@ impl EngineManager {
         if known.is_some_and(|known| known.id == "muse") {
             return hub.wrap("muse", inner, engine.target.clone());
         }
+        if known.is_some_and(|known| known.id == "pi") {
+            return hub.wrap_args("pi", inner, engine.target.clone(), engine.args.clone());
+        }
         hub.wrap_acp(
             inner,
             crate::agents::driver::host::HostAcpAgent::for_engine(engine, known),
         )
     }
 
-    /// A known engine this manager can launch. Muse Code has no Rust driver, so it
-    /// exists only while the engine host can wrap its family.
+    /// A known engine this manager can launch. Muse Code and Pi have no Rust driver, so each
+    /// exists only while the engine host can wrap its family (on by default; `ORBYN_ENGINE_HOST_PI=0`
+    /// or `=false` opts out for Pi).
     fn known_engine_for(
         &self,
         id: &str,
     ) -> Option<&'static crate::agents::engines::known::KnownEngine> {
         known_engine(id).filter(|known| {
-            known.id != "muse"
+            !matches!(known.id, "muse" | "pi")
                 || self
                     .host
                     .as_ref()
-                    .is_some_and(|hub| hub.runs_on_host("muse"))
+                    .is_some_and(|hub| hub.runs_on_host(known.id))
         })
     }
 
@@ -379,7 +394,14 @@ impl EngineManager {
             .list_custom_engines()?
             .into_iter()
             .find(|engine| engine.id == instance.driver)
-            .or_else(|| known_engine(&instance.driver).map(known::KnownEngine::as_custom))
+            .or_else(|| {
+                known_engine(&instance.driver).map(|known| {
+                    instance
+                        .program
+                        .as_deref()
+                        .map_or_else(|| known.as_custom(), |program| known.as_custom_for(program))
+                })
+            })
             .ok_or_else(|| {
                 CoreError::Invalid(format!("{} cannot have instances.", instance.driver))
             })?;
@@ -443,6 +465,13 @@ impl EngineManager {
     }
 
     fn all_drivers(&self) -> Result<Vec<Arc<dyn EngineDriver>>> {
+        self.all_drivers_with(|engine| engine.is_installed())
+    }
+
+    fn all_drivers_with(
+        &self,
+        mut is_installed: impl FnMut(&known::KnownEngine) -> bool,
+    ) -> Result<Vec<Arc<dyn EngineDriver>>> {
         let mut drivers = lock(&self.drivers).clone();
         let custom = self.store.list_custom_engines()?;
         for engine in KNOWN_ENGINES {
@@ -452,7 +481,10 @@ impl EngineManager {
                 .as_ref()
                 .is_none_or(|ids| ids.iter().any(|id| id == engine.id))
                 && self.known_engine_for(engine.id).is_some()
-                && engine.is_installed()
+                && is_installed(engine)
+                && !drivers
+                    .iter()
+                    .any(|existing| existing.descriptor().id == engine.id)
                 && !custom.iter().any(|own| own.id == engine.id)
             {
                 drivers.push(self.custom_driver(engine.as_custom())?);
@@ -617,7 +649,13 @@ impl EngineManager {
         let updating = lock(&self.updating);
         for status in &mut statuses {
             status.updating = updating.contains(&status.id);
-            if status.tier == EngineTier::Acp {
+            if status.tier == EngineTier::Acp
+                && !(status.id == "cursor"
+                    && self
+                        .host
+                        .as_ref()
+                        .is_some_and(|hub| hub.runs_on_host("cursor")))
+            {
                 status.sign_in_command = crate::agents::driver::acp::known_sign_in(&status.id);
             }
         }
@@ -661,6 +699,17 @@ impl EngineManager {
         self.model_reads.invalidate_all();
         self.model_reads.announce("models");
         self.changes.send_modify(|count| *count += 1);
+    }
+
+    /// Stops `family`'s engine host when its API key or opt-in changes so the next spawn
+    /// picks up the updated credential, and drops cached status and model lists.
+    pub async fn recycle_host_for_credentials(&self, family: &str) {
+        if let Some(hub) = &self.host {
+            let _ = hub.stop(family, false).await;
+        }
+        self.models.lock().await.remove(family);
+        lock(&self.known_models).remove(family);
+        self.invalidate().await;
     }
 
     /// The number of changes to engine status so far.
@@ -866,6 +915,12 @@ impl EngineManager {
         status
     }
 
+    fn is_engine_host_binary(path: &std::path::Path) -> bool {
+        path.file_stem()
+            .and_then(|stem| stem.to_str())
+            .is_some_and(|stem| stem.eq_ignore_ascii_case("orbyn-engine-host"))
+    }
+
     /// `lookup_latest_version` is whether the latest version may be asked for over the
     /// network; the installed version is always read locally.
     async fn probe_status(
@@ -873,7 +928,7 @@ impl EngineManager {
         driver: &dyn EngineDriver,
         lookup_latest_version: bool,
     ) -> EngineStatus {
-        let descriptor = driver.descriptor();
+        let mut descriptor = driver.descriptor();
         let instance = self
             .instances()
             .unwrap_or_default()
@@ -883,12 +938,44 @@ impl EngineManager {
             .as_ref()
             .map_or_else(|| driver.family(), |one| one.driver.clone());
         let mut probe = driver.probe().await;
-        if family == "opencode"
-            && let Some(path) = &probe.path
+        if let Some(path) = probe
+            .path
+            .as_ref()
+            .filter(|path| !Self::is_engine_host_binary(path))
+            .cloned()
         {
-            probe.version = probe::probe_cli(&path.to_string_lossy(), &["--version"])
-                .await
-                .version;
+            let program = path.to_string_lossy();
+            if matches!(
+                family.as_str(),
+                "opencode" | "kiro" | "fx" | "antigravity" | "muse" | "pi" | "grok"
+            ) && probe.version.is_none()
+            {
+                probe.version = probe::probe_cli(&program, &["--version"]).await.version;
+            }
+            if family == "kiro" {
+                let (auth, account) = probe::probe_kiro_auth(&program).await;
+                if auth != AuthState::NotApplicable {
+                    probe.auth = Some(auth);
+                    probe.account = account;
+                }
+            }
+            if family == "fx" {
+                let fx_status = probe::probe_fx_status(&program).await;
+                if fx_status.auth != AuthState::NotApplicable {
+                    probe.auth = Some(fx_status.auth);
+                }
+                if fx_status.modes.as_ref().is_some_and(|modes| {
+                    !modes.is_empty()
+                        && !modes
+                            .iter()
+                            .any(|mode| mode.eq_ignore_ascii_case("full-access"))
+                }) {
+                    descriptor
+                        .capabilities
+                        .permission_modes
+                        .retain(|mode| *mode != orbyn_contracts::PermissionMode::FullAccess);
+                }
+            }
         }
         let plan = driver.update_plan(&probe).await;
         let installed = probe.path.is_some();
@@ -906,19 +993,11 @@ impl EngineManager {
         } else {
             None
         };
-        let has_manifest = descriptor.tier == EngineTier::Native || family == "opencode";
-        let support = if has_manifest {
-            self.manifest.support(&family, probe.version.as_deref())
-        } else {
-            VersionSupport::Unknown
-        };
-        let compatibility = if has_manifest {
-            probe.version.as_deref().and_then(|installed| {
-                compatibility(&self.manifest, &family, installed, plan.as_ref())
-            })
-        } else {
-            None
-        };
+        let support = self.manifest.support(&family, probe.version.as_deref());
+        let compatibility = probe
+            .version
+            .as_deref()
+            .and_then(|installed| compatibility(&self.manifest, &family, installed, plan.as_ref()));
         let manual_hint = if plan.is_none() {
             driver.manual_hint()
         } else {
@@ -1001,6 +1080,16 @@ impl EngineManager {
             vendor_page,
             outcomes,
         })
+    }
+
+    /// The official non-interactive install command for `id`, when the engine is
+    /// missing and an automated installer exists on this platform.
+    pub async fn install_command(&self, id: &str) -> Option<String> {
+        if known_engine(id).is_some() && self.known_engine_for(id).is_none() {
+            return None;
+        }
+        let command = install::install_command(id)?;
+        (!self.status(id).await.is_ok_and(|status| status.installed)).then_some(command)
     }
 
     /// Each step of every update from now on: the installer's command, the lines
@@ -1245,12 +1334,148 @@ impl EngineManager {
         })
     }
 
+    /// Installs a missing engine using its official non-interactive installer, then
+    /// re-probes immediately so newly installed engines become available.
+    pub async fn install_engine(&self, id: &str, actor: &str) -> Result<EngineStatus> {
+        if known_engine(id).is_some() && self.known_engine_for(id).is_none() {
+            return Err(CoreError::UpdateUnavailable(format!(
+                "{id} is not available in this configuration."
+            )));
+        }
+        self.install_with_plan(id, actor, install::install_plan(id))
+            .await
+    }
+
+    pub(crate) async fn install_with_plan(
+        &self,
+        id: &str,
+        actor: &str,
+        plan: Option<install::InstallPlan>,
+    ) -> Result<EngineStatus> {
+        let plan = plan.ok_or_else(|| {
+            CoreError::UpdateUnavailable(format!(
+                "No automatic installer is available for {id} on this platform."
+            ))
+        })?;
+        let _marker = self.begin_update(id)?;
+        let installer_lock = self.installer_lock(&plan.lock_key);
+        let _installer = installer_lock.lock().await;
+        self.emit(EngineUpdateProgress::Started {
+            engine: id.to_owned(),
+            command: outcomes::hide(&plan.display_command),
+        });
+        let attempt = Attempt::begin(id, InstallKind::Install, Some(&plan.display_command), None);
+        let mut finish = Finish {
+            engines: self,
+            id: id.to_owned(),
+            attempt: Some(attempt),
+            sent: false,
+        };
+        let mut ran = Ran::default();
+        let result = self.apply_install(id, &plan, actor, &mut ran).await;
+        finish.sent = true;
+        if let Some(attempt) = finish.attempt.take() {
+            self.keep_outcome(&attempt.finish(
+                &ran,
+                result.as_ref().err(),
+                result.as_ref().ok().and_then(|after| after.version.clone()),
+            ));
+        }
+        self.emit(EngineUpdateProgress::Finished {
+            engine: id.to_owned(),
+            version: result.as_ref().ok().and_then(|after| after.version.clone()),
+            error: result
+                .as_ref()
+                .err()
+                .map(|error| outcomes::hide(&error.to_string())),
+        });
+        result
+    }
+
+    /// Runs the install command, records its audit rows, and immediately re-probes
+    /// so newly installed known engines are discovered.
+    async fn apply_install(
+        &self,
+        id: &str,
+        plan: &install::InstallPlan,
+        actor: &str,
+        ran: &mut Ran,
+    ) -> Result<EngineStatus> {
+        self.store.append_audit(&AuditRecord {
+            actor: actor.to_owned(),
+            action: "engine.install".into(),
+            target: outcomes::hide(&plan.display_command),
+            decision: None,
+            source: "user".into(),
+            thread_id: None,
+            run_id: None,
+            detail: json!({ "engine": id }),
+        })?;
+        let result = self
+            .run_plan_command(id, &plan.program, &plan.args, "install", ran)
+            .await;
+        let outcome = match result {
+            Ok(output) => {
+                self.invalidate().await;
+                match self.statuses(true).await {
+                    Ok(statuses) => match statuses
+                        .into_iter()
+                        .find(|status| status.id == id && status.installed)
+                    {
+                        Some(mut status) => {
+                            status.updating = false;
+                            Ok((status, output))
+                        }
+                        None => Err(CoreError::UpdateFailed(format!(
+                            "The install ran, but {id} was not found."
+                        ))),
+                    },
+                    Err(error) => Err(error),
+                }
+            }
+            Err(error) => Err(error),
+        };
+        self.store.append_audit(&AuditRecord {
+            actor: "system:install".into(),
+            action: "engine.install.result".into(),
+            target: id.to_owned(),
+            decision: None,
+            source: "system".into(),
+            thread_id: None,
+            run_id: None,
+            detail: json!({
+                "ok": outcome.is_ok(),
+                "to": outcome
+                    .as_ref()
+                    .ok()
+                    .and_then(|(status, _)| status.version.as_deref()),
+                "output": outcomes::hide(&outcome.as_ref().map_or_else(
+                    |error| error.to_string(),
+                    |(_, output)| output.clone(),
+                )),
+            }),
+        })?;
+        outcome.map(|(status, _)| status)
+    }
+
     /// Runs the installer to the end, sending each line it prints as progress. It is
     /// never stopped partway by a person: that could leave a half-written engine.
     async fn run_update(&self, id: &str, plan: &UpdatePlan, ran: &mut Ran) -> Result<String> {
-        let command = resolve(&plan.program)
-            .ok_or_else(|| CoreError::UpdateFailed(format!("{} was not found.", plan.program)))?;
-        let args: Vec<std::ffi::OsString> = plan.args.iter().map(Into::into).collect();
+        self.run_plan_command(id, &plan.program, &plan.args, "update", ran)
+            .await
+    }
+
+    async fn run_plan_command(
+        &self,
+        id: &str,
+        program: &str,
+        args: &[String],
+        verb: &str,
+        ran: &mut Ran,
+    ) -> Result<String> {
+        let command = resolve(program)
+            .ok_or_else(|| CoreError::UpdateFailed(format!("{program} was not found.")))?;
+        let args: Vec<std::ffi::OsString> = args.iter().map(Into::into).collect();
         let mut builder = engine_command(&command, &args, &std::env::temp_dir());
         builder.stdin(Stdio::null());
         let mut child = ManagedChild::spawn(builder)?;
@@ -1281,9 +1506,9 @@ impl EngineManager {
         );
         ran.output = tail(&text, 4096);
         let Ok(status) = outcome else {
-            return Err(CoreError::UpdateFailed(
-                "The update did not finish in time and was stopped.".into(),
-            ));
+            return Err(CoreError::UpdateFailed(format!(
+                "The {verb} did not finish in time and was stopped."
+            )));
         };
         ran.exit = status
             .as_ref()

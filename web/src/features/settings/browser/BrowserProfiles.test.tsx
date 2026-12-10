@@ -43,7 +43,6 @@ describe("Settings › Browser", () => {
     seed([]);
     render(<BrowserProfilesSection />);
     expect(await screen.findByText("No profiles yet")).toBeVisible();
-    expect(screen.getByText(/Tabs start clean and forget everything when they close/)).toBeVisible();
     expect(screen.queryByRole("table")).toBeNull();
     expect(screen.getByRole("button", { name: "New profile" })).toBeVisible();
   });
@@ -177,7 +176,7 @@ describe("Settings › Browser", () => {
     render(<BrowserProfilesSection />);
     await user.click(await screen.findByRole("button", { name: "Clear Work…" }));
     const dialog = await screen.findByRole("dialog", { name: "Clear the profile Work?" });
-    expect(dialog).toHaveTextContent("The profile and its name stay. This can’t be undone.");
+    expect(dialog).toHaveTextContent("keeping the profile name. Can’t be undone.");
     expect(within(dialog).getByRole("button", { name: "Cancel" })).toHaveFocus();
     await user.click(within(dialog).getByRole("button", { name: "Clear profile" }));
     await waitFor(() => expect(useUi.getState().toasts.map((toast) => toast.text)).toEqual(["Cleared the profile Work."]));

@@ -7,7 +7,8 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use orbyn_contracts::PreviewDownload;
+use super::console::ConsoleBuffer;
+use orbyn_contracts::{PreviewConsoleEntry, PreviewDownload};
 use serde_json::{Value, json};
 
 use crate::app::Core;
@@ -52,6 +53,7 @@ pub struct Bridge {
     downloads: Vec<PreviewDownload>,
     uploads: HashMap<String, PathBuf>,
     upload_bytes: u64,
+    console: ConsoleBuffer,
 }
 
 impl Bridge {
@@ -64,6 +66,14 @@ impl Bridge {
 
     pub fn downloads(&self) -> Vec<PreviewDownload> {
         self.downloads.clone()
+    }
+
+    pub fn console(&self) -> Vec<PreviewConsoleEntry> {
+        self.console.entries()
+    }
+
+    pub fn clear_console(&mut self) {
+        self.console.clear();
     }
 }
 
@@ -97,6 +107,8 @@ pub async fn enable(session: &mut BrowserSession, folder: &Path) -> Result<()> {
             }),
         )
         .await?;
+    session.input("Runtime.enable", json!({})).await?;
+    session.input("Log.enable", json!({})).await?;
     Ok(())
 }
 
@@ -201,6 +213,12 @@ fn apply(bridge: &mut Bridge, events: Vec<Value>, folder: &Path) -> Vec<String> 
                     kept.state = "stopped".to_owned();
                     stop.push(id.to_owned());
                 }
+            }
+            Some(
+                method
+                @ ("Runtime.consoleAPICalled" | "Runtime.exceptionThrown" | "Log.entryAdded"),
+            ) => {
+                bridge.console.record_cdp_event(method, &params);
             }
             _ => {}
         }
@@ -494,5 +512,31 @@ mod tests {
         assert_eq!(bridge.downloads().len(), MAX_DOWNLOADS);
         let stop = apply(&mut bridge, vec![begin("over".into())], folder);
         assert_eq!(stop, ["over"], "every kept download is still running");
+    }
+
+    #[test]
+    fn console_events_are_captured_and_cleared() {
+        let folder = Path::new("unused");
+        let mut bridge = Bridge::default();
+        let stop = apply(
+            &mut bridge,
+            vec![
+                event(
+                    "Runtime.consoleAPICalled",
+                    json!({ "type": "warning", "args": [{ "type": "string", "value": "careful" }] }),
+                ),
+                event(
+                    "Runtime.exceptionThrown",
+                    json!({ "exceptionDetails": { "text": "Uncaught", "exception": { "description": "ReferenceError: x is not defined" } } }),
+                ),
+            ],
+            folder,
+        );
+        assert!(stop.is_empty());
+        assert_eq!(bridge.console().len(), 2);
+        assert_eq!(bridge.console()[0].level, "warn");
+        assert_eq!(bridge.console()[1].level, "error");
+        bridge.clear_console();
+        assert!(bridge.console().is_empty());
     }
 }

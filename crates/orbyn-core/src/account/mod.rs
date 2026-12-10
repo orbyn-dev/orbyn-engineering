@@ -6,7 +6,7 @@
 //! [threat model](../../../../docs/account-threat-model.md).
 
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::error::{CoreError, Result};
 use crate::store::{Store, SyncConflict};
@@ -17,7 +17,7 @@ pub mod changes;
 pub mod codes;
 pub mod device_api;
 pub mod digits;
-#[cfg(all(feature = "engine-client", any(test, debug_assertions)))]
+#[cfg(feature = "engine-client")]
 pub mod engine;
 pub mod flow;
 pub mod merge;
@@ -25,11 +25,12 @@ pub mod policy;
 pub mod settings_record;
 pub mod status;
 pub mod sync;
+pub mod usage_record;
 
 #[cfg(any(test, debug_assertions))]
 mod dev;
 #[cfg(any(test, debug_assertions))]
-mod fake;
+pub(crate) mod fake;
 #[cfg(test)]
 mod tests;
 
@@ -39,19 +40,18 @@ pub use flow::{APPROVAL_LIFETIME, ConfirmFor, Confirmed};
 pub use status::{AccountStatus, PauseReason, SignOutReason, StatusHub, SyncState};
 pub use sync::{SyncHandle, SyncTiming};
 
-/// Whether the account may do anything. Real sign-in stays `Off` until every
-/// condition in [docs/account.md](../../../../docs/account.md#sign-in-gate) holds, and
-/// `On` is a separate, reviewed change that does not exist yet. Under `Off` no worker
-/// starts, nothing is queued and no request goes to any Engine.
+pub const DEFAULT_ENGINE_URL: &str = "https://api.orbyn.dev";
+
+/// Whether the account may do anything. Under `Off` no worker starts, nothing is queued,
+/// and no request goes to any Engine. `On` enables real Engine sign-in.
 ///
-/// `LocalOnly` is for tests and local development against a loopback Engine with
-/// throwaway accounts, on the three conditions in that rule: no non-loopback Engine
-/// (the address check belongs to the sign-in change), no real sign-in, and this
-/// comment. It is compiled out of release builds, so a release can only be `Off`.
+/// `LocalOnly` is for tests and local development against a loopback Engine or the in-memory
+/// stand-in; it is compiled out of release builds.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum AccountGate {
     #[default]
     Off,
+    On,
     #[cfg(any(test, debug_assertions))]
     LocalOnly,
 }
@@ -69,35 +69,36 @@ pub enum FirstSync {
     UseAccount,
 }
 
-/// Which backend the account talks to. `Development` is an in-memory stand-in for the Engine,
-/// and `Engine` is the real device client at a loopback address (docs/account.md, "Engine pin");
-/// both exist in debug builds and tests only and answer only under the `LocalOnly` gate, so a
-/// release has neither. Nothing selects `Engine` outside tests yet: real sign-in is off.
+/// Which backend the account talks to. `Development` is an in-memory stand-in for the Engine
+/// (debug builds and tests only, answering only under `LocalOnly`). `Engine` is the real device
+/// client when `engine-client` is enabled.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum AccountBackendKind {
     #[default]
     None,
     #[cfg(any(test, debug_assertions))]
     Development,
-    #[cfg(all(feature = "engine-client", any(test, debug_assertions)))]
+    #[cfg(feature = "engine-client")]
     Engine { address: String },
 }
 
-// A release build has one gate value and one backend. Adding a variant outside the debug
-// cfg makes these matches non-exhaustive and breaks the release build, so `LocalOnly`, the
-// development stand-in and `ORBYN_ACCOUNT_DEV` cannot be selected in a release.
+// A release build has only `Off | On` gates and `None` (plus `Engine` when `engine-client` is
+// enabled). Adding `LocalOnly` or `Development` outside the debug cfg makes these matches
+// non-exhaustive and breaks the release build.
 #[cfg(not(any(test, debug_assertions)))]
 const _: () = {
     #[allow(dead_code)]
-    fn only_off(gate: AccountGate) {
+    fn release_gates(gate: AccountGate) {
         match gate {
-            AccountGate::Off => {}
+            AccountGate::Off | AccountGate::On => {}
         }
     }
     #[allow(dead_code)]
-    fn only_none(kind: AccountBackendKind) {
+    fn release_backends(kind: AccountBackendKind) {
         match kind {
             AccountBackendKind::None => {}
+            #[cfg(feature = "engine-client")]
+            AccountBackendKind::Engine { .. } => {}
         }
     }
 };
@@ -124,6 +125,8 @@ pub struct AccountCenter {
     /// Whether the person has been told the service ended their session, and whether they ended
     /// it themselves everywhere. In memory only, and reset by the next sign-in.
     ended: Mutex<flow::Ended>,
+    host_id: OnceLock<String>,
+    active_api: Arc<Mutex<Option<Arc<dyn DeviceApi>>>>,
     /// The nonce the last confirmation answered with, so a test can play the window that typed it.
     #[cfg(test)]
     last_nonce: Mutex<String>,
@@ -143,11 +146,47 @@ impl AccountCenter {
         #[cfg(test)]
         let mut stand_in = None;
         let backend = match (gate, kind) {
-            // The real client is built only when the gate lets anything happen at all, and only
-            // for a loopback address; under `Off` this arm is never reached.
+            (AccountGate::Off, _) => None,
+            // The real client is built only when the gate lets anything happen at all; under
+            // `LocalOnly` only a loopback IP literal is accepted.
             #[cfg(all(feature = "engine-client", any(test, debug_assertions)))]
             (AccountGate::LocalOnly, AccountBackendKind::Engine { address }) => {
                 engine::connect(&address, "This computer").ok()
+            }
+            #[cfg(all(feature = "engine-client", test))]
+            (AccountGate::On, AccountBackendKind::Engine { address }) => {
+                engine::connect_engine_memory(&address, &usage_record::local_device_name()).ok()
+            }
+            #[cfg(all(feature = "engine-client", not(test)))]
+            (AccountGate::On, AccountBackendKind::Engine { address }) => {
+                let data_dir = keybindings_path
+                    .parent()
+                    .filter(|p| !p.as_os_str().is_empty())
+                    .unwrap_or_else(|| std::path::Path::new("."));
+                match load_or_create_profile_id(&store) {
+                    Ok(profile) => match engine::connect_engine(
+                        &address,
+                        &usage_record::local_device_name(),
+                        data_dir,
+                        &profile,
+                    ) {
+                        Ok(backend) => Some(backend),
+                        Err(err) => {
+                            tracing::warn!(
+                                reason = engine_connect_failure_category(&err),
+                                "account backend could not start; account remains unavailable"
+                            );
+                            None
+                        }
+                    },
+                    Err(()) => {
+                        tracing::warn!(
+                            reason = "profile_id_unavailable",
+                            "account backend could not start; account remains unavailable"
+                        );
+                        None
+                    }
+                }
             }
             #[cfg(any(test, debug_assertions))]
             (AccountGate::LocalOnly, AccountBackendKind::Development) => {
@@ -176,6 +215,8 @@ impl AccountCenter {
             confirmed: Mutex::new(None),
             approval_life: Mutex::new(flow::APPROVAL_LIFETIME),
             ended: Mutex::new(flow::Ended::default()),
+            host_id: OnceLock::new(),
+            active_api: Arc::new(Mutex::new(None)),
             #[cfg(test)]
             last_nonce: Mutex::new(String::new()),
         }
@@ -218,6 +259,54 @@ impl AccountCenter {
 
     pub fn gate(&self) -> AccountGate {
         self.gate
+    }
+
+    pub fn set_host_id(&self, host_id: &str) {
+        let _ = self.host_id.set(host_id.to_owned());
+    }
+
+    fn host_id_or(&self, fallback: &str) -> String {
+        self.host_id
+            .get()
+            .filter(|id| !id.trim().is_empty())
+            .cloned()
+            .unwrap_or_else(|| fallback.to_owned())
+    }
+
+    fn active_api(&self) -> Option<Arc<dyn DeviceApi>> {
+        self.active_api
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    pub fn is_usage_sync_active(&self) -> bool {
+        self.gate != AccountGate::Off && self.active_api().is_some()
+    }
+
+    pub async fn sync_usage_snapshot(
+        &self,
+        local: &usage_record::UsageDeviceSnapshot,
+    ) -> Result<usize> {
+        if self.gate == AccountGate::Off {
+            return Err(CoreError::AccountDisabled);
+        }
+        let Some(api) = self.active_api() else {
+            return Ok(0);
+        };
+        let self_id = self.host_id_or(&local.device_id);
+        sync::sync_usage_with_api(&self.store, api.as_ref(), Some(local), &self_id).await
+    }
+
+    pub async fn pull_peer_usage(&self) -> Result<usize> {
+        if self.gate == AccountGate::Off {
+            return Err(CoreError::AccountDisabled);
+        }
+        let Some(api) = self.active_api() else {
+            return Ok(0);
+        };
+        let self_id = self.host_id.get().cloned().unwrap_or_default();
+        sync::sync_usage_with_api(&self.store, api.as_ref(), None, &self_id).await
     }
 
     /// Lets status changes reach the windows over the shell event stream.
@@ -279,14 +368,22 @@ impl AccountCenter {
             first == FirstSync::UseDevice,
             api.device_tag().as_deref(),
         )?;
-        Ok(sync::spawn(sync::ZoneWorker {
-            zone: settings_record::ZONE,
-            store: self.store.clone(),
-            api,
-            status: self.status.clone(),
-            keybindings: self.keybindings.clone(),
-            timing,
-        }))
+        *self
+            .active_api
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(api.clone());
+        let self_device_id = self.host_id.get().cloned().unwrap_or_default();
+        Ok(sync::spawn(
+            sync::ZoneWorker {
+                zone: settings_record::ZONE,
+                store: self.store.clone(),
+                api,
+                status: self.status.clone(),
+                keybindings: self.keybindings.clone(),
+                timing,
+            },
+            self_device_id,
+        ))
     }
 
     /// Whether this computer has settings of its own to join to the account's.
@@ -314,5 +411,40 @@ impl AccountCenter {
                 .map(settings_record::stage_keybinding),
         );
         Ok(staged)
+    }
+}
+
+#[cfg(feature = "engine-client")]
+pub(crate) fn load_or_create_profile_id(store: &Store) -> std::result::Result<String, ()> {
+    match store.setting("account:profile_id") {
+        Ok(Some(existing)) => {
+            let trimmed = existing.trim();
+            if !trimmed.is_empty()
+                && trimmed.len() <= 128
+                && trimmed
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            {
+                return Ok(trimmed.to_owned());
+            }
+        }
+        Ok(None) => {}
+        Err(_) => return Err(()),
+    }
+    let generated = crate::util::random_bytes::<16>()
+        .map(|bytes| crate::util::hex(&bytes))
+        .unwrap_or_else(|_| crate::util::new_id());
+    store
+        .set_setting("account:profile_id", &generated)
+        .map_err(|_| ())?;
+    Ok(generated)
+}
+
+#[cfg(all(feature = "engine-client", not(test)))]
+fn engine_connect_failure_category(err: &DeviceError) -> &'static str {
+    match err {
+        DeviceError::Offline => "invalid_address",
+        DeviceError::Server { .. } => "keystore_unavailable",
+        _ => "other",
     }
 }

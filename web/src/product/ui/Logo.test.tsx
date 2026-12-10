@@ -53,12 +53,13 @@ describe("logo tokens", () => {
 
   it.each(themes)("defines the dot and the tile in %s", (_name, selector) => {
     const block = rule(selector);
-    for (const token of ["--logo-accent", "--logo-tile-bg", "--logo-tile-ink"]) expect(block, token).toMatch(new RegExp(`${token}:\\s*#[0-9a-f]{6};`, "i"));
+    expect(block, "--logo-accent").toContain("--logo-accent: var(--c1);");
+    for (const token of ["--c1", "--logo-tile-bg", "--logo-tile-ink"]) expect(block, token).toMatch(new RegExp(`${token}:\\s*#[0-9a-f]{6};`, "i"));
   });
 
   it("uses the blue of the designs: #3b82f6 in light, #60a5fa in dark and dim", () => {
-    expect(rule(":root")).toContain("--logo-accent: #3b82f6;");
-    expect(rule(':root[data-theme="dark"]')).toContain("--logo-accent: #60a5fa;");
-    expect(rule(':root[data-theme="dark"][data-preset="dim"]')).toContain("--logo-accent: #60a5fa;");
+    expect(rule(":root")).toContain("--c1: #3b82f6;");
+    expect(rule(':root[data-theme="dark"]')).toContain("--c1: #60a5fa;");
+    expect(rule(':root[data-theme="dark"][data-preset="dim"]')).toContain("--c1: #60a5fa;");
   });
 });

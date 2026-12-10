@@ -318,6 +318,7 @@ pub(super) fn tier(ctx: &Ctx<'_>, grants: &Grants<'_>) -> Tiered {
                 && grants.check_commands.iter().any(|c| c.trim() == text))
                 || !ctx.commands.is_empty() && ctx.commands.iter().all(|c| read_only(c, ctx))
         }
+        ActionKind::Tool if ctx.read_only_tool => true,
         _ => false,
     };
     Tiered {

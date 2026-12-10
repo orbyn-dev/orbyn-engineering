@@ -5,7 +5,7 @@ prompts and environment sets. Both are local and on this device. Neither needs a
 
 This file is the contract. The stores and routes are built against it, and so is the web UI (the profile picker, the
 Settings pages and the library panel). Change it by pull request, and say so to whoever builds on the part you change.
-Status: **contract decided by the lead.** Part 1 (profiles) is built in the service: the `profiles` and `profile_applications` tables, the routes and the Person classes. Part 2 (the library) is built in the service: the `library_*` tables, the `/api/library` routes, the keychain module `credentials::env_sets`, suggestions from committed `.orbyn/` files, import and export, and the run. The web side shows only once the service answers: Part 1 in `web/src/features/profiles` on `GET /api/profiles` (the list answer is a bare array, as below), and Part 2 in `web/src/features/library` on `GET /api/library`.
+Status: **contract decided by the lead.** Part 1 (profiles) is built in the service: the `profiles` and `profile_applications` tables, the routes and the Person classes. Part 2 (the library) is built in the service: the `library_*` tables, the `/api/library` routes, the keychain module `credentials::env_sets`, suggestions from committed `.orbyn/` files, import and export, and the run. The web side shows only once the service answers: Part 1 in `web/src/features/profiles` on `GET /api/profiles` (`ProfileList { profiles, limit, default_profile_id }`), and Part 2 in `web/src/features/library` on `GET /api/library`.
 
 Owner rulings this file carries:
 
@@ -178,7 +178,8 @@ Every route is under the existing bearer or session credential. Crew routes answ
 
 | Method and path | Class | Purpose |
 | --- | --- | --- |
-| `GET /api/profiles` | Local read | A bare JSON array `Profile[]`, built-ins first, each with `availability` (below). The limit of 50 is not in the answer: it is the fixed number in Shape, and a create past it is `409 profile_limit` |
+| `GET /api/profiles` | Local read | `ProfileList { profiles, limit, default_profile_id }`, built-ins first, each with `availability` (below); `default_profile_id` (`#2968`) is optional when unset. A create past `limit` (50) is `409 profile_limit` |
+| `PUT /api/profiles/default` | **Person** | Set or clear (`{ profile_id: string \| null }`, `#2968`) the default execution profile; answers the updated `ProfileList` |
 | `GET /api/profiles/{id}` | Local read | One `Profile` with `availability` and `warnings[]` |
 | `POST /api/profiles/check` | Local read | Takes a draft profile, answers `warnings[]` and `availability`. Saves nothing; used by the editor while typing |
 | `POST /api/profiles` | **Person** | Create. Body is the shape minus `id`, `builtin`, `revision`, timestamps. Answers `201 Profile` |
@@ -239,8 +240,8 @@ Three kinds of item: workflows, prompts and environment sets. One list each, all
 - Ids are lowercase ULIDs from core. Names are 1 to 60 characters, unique per kind ignoring case.
 - Limits: 200 workflows, 200 prompts, 50 environment sets, 64 keys per set (the full list, with the keys `GET /api/library`
   answers them under, is in "Limits"). A write past a count limit is `409 library_limit`.
-- **Every list answer is a bare JSON array**, with no wrapper object: `GET /api/profiles`, `GET /api/library/workflows`,
-  `GET /api/library/prompts` and `GET /api/library/env-sets`. An empty list is `[]`.
+- **Every list answer is a bare JSON array**, with no wrapper object, for the library lists: `GET /api/library/workflows`,
+  `GET /api/library/prompts` and `GET /api/library/env-sets` (an empty list is `[]`). `GET /api/profiles` returns the `ProfileList` wrapper (`{ profiles, limit, default_profile_id }`).
 - Every item has `revision`, `created_at`, `updated_at`. Writes carry `seen_revision` and answer
   `409 revision_conflict` when stale.
 - A **parameter** is `{ name, label, kind, default?, required, choices? }`. `name` is `[a-z][a-z0-9_]{0,31}`, unique in
@@ -364,7 +365,17 @@ A set is a name and a list of key names. The values are in the keychain.
   `planned` (Windows and Linux in the beta: names only, no values). The UI shows a **Planned** pill on a `planned` set. On
   those platforms `keychain` is `unavailable`, `PUT .../keys/{key}` answers `503 keychain_unavailable`, and a workflow that
   lists the set can render and run, but the set contributes no values.
-- **Attachment.** Env sets attach to **workflow runs only**. They never attach to an engine spawn (a thread's engine
+- **A service with no keychain, on any OS.** A debug build started with `ORBYN_E2E_KEYCHAIN_UNAVAILABLE=1` opens two
+  stores as stand-ins that answer every call with `Failure::Unusable`, the same answer a platform with no keychain gives:
+  the tracker-token store (`Core::issue_credentials`) and the environment-set store (`Core::issue_env_sets`). A
+  real-service run on a machine that has a keychain then shows a `planned` set and the `503 keychain_unavailable`. It
+  reaches those two stores only: the engine API-key store is opened by `Core::system_credentials()`, reads neither
+  `ORBYN_E2E_KEYCHAIN_UNAVAILABLE` nor `ORBYN_E2E_MEMORY_CREDENTIALS`, and still uses the real system keychain while the
+  switch is on. The switch is read in debug builds only and compiled out of release builds; no normal run sets it.
+  Because the stand-in is memory, it proves the **answers** a keychain-less platform gives, not the storage: an operation
+  against it succeeds or fails on its own in-memory items, so a removal can report success while an item a real keychain
+  holds from an earlier run stays where it is. A run that needs to prove the real store changed must not use the switch.
+- **Attachment.** Env sets attach to **workflow runs** or an applied **shell terminal** (`POST /api/library/env-sets/{id}/apply`, `#2979`, opening a shell terminal in the named thread or project with saved values injected and masked on output). They never attach to an engine spawn (a thread's engine
   process, a Crew worker or a verifier). Attaching one to an engine would widen where a secret leaves the keychain.
 
 #### Keychain layout
@@ -435,6 +446,7 @@ hold a brief).
 | `GET /api/library/env-sets`, `/{id}` | Local read | A bare array `EnvSet[]`, one `EnvSet`. Names and `present` only |
 | `POST /api/library/env-sets` | **Person** | `{ name, description?, keys?: string[] }`. Creates the set with key names and no values. `201` |
 | `PATCH /api/library/env-sets/{id}` | **Person** | Rename, describe, add or remove key names (removing a name deletes its keychain item), with `seen_revision` |
+| `POST /api/library/env-sets/{id}/apply` | **Person** | `{ thread_id?, project_id? }` (one of the two, `#2979`). Opens a shell terminal in that thread (or the project's most recent thread) with the set's saved values injected and masked on output → `{ "terminal_id": "<id>" }` |
 | `PUT /api/library/env-sets/{id}/keys/{key}` | **Person** | Body `{ value }`. Write-only. Answers `{ name, present: true }`, never the value |
 | `DELETE /api/library/env-sets/{id}/keys/{key}` | **Person** | Removes the keychain item and keeps the name. Answers `{ name, present: false }` |
 | `DELETE /api/library/env-sets/{id}` | **Person** | Removes every keychain item, then the rows. `204` |

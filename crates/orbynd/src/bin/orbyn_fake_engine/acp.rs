@@ -37,6 +37,16 @@ pub(crate) fn native_sessions() -> Vec<Value> {
         .unwrap_or_default()
 }
 
+/// The fake agent speaks ACP version 2: it has no `session/load` and reopens a saved session with `session/resume`.
+pub(crate) fn acp_v2() -> bool {
+    std::env::var("ORBYN_FAKE_ACP_VERSION").is_ok_and(|v| v == "2")
+}
+
+/// A test has the fake agent answer `session/prompt` the way ACP version 2 does: accepted now, finished later.
+pub(crate) fn acp_async_turns() -> bool {
+    std::env::var_os("ORBYN_FAKE_ACP_ASYNC_TURN").is_some()
+}
+
 pub(crate) fn acp() {
     let mut lines = stdin_lines();
 
@@ -56,35 +66,81 @@ pub(crate) fn acp() {
         }
 
         match message["method"].as_str().unwrap_or_default() {
-            "initialize" => acp_send(json!({ "id": id, "result": {
+            "initialize" if std::env::var_os("ORBYN_FAKE_ACP_FX_NO_SIGN_IN").is_some() => {
+                // fx 0.0.18 with no sign-in: -32600 on the handshake, with its own sentence.
+                acp_send(json!({ "id": id, "error": { "code": -32600,
+                    "message": "fx needs access to Vercel AI Gateway. Run fx login to sign in, fx login vercel --api-key to use an API key, or set AI_GATEWAY_API_KEY." } }));
+            }
 
-                "protocolVersion": 1,
+            "initialize"
+                if std::env::var_os("ORBYN_FAKE_ACP_REJECT_V2").is_some()
+                    && message["params"]["protocolVersion"] != 1 =>
+            {
+                // An agent that errors on an offer of version 2 and works on version 1.
+                record_launch("acp-initialize", &[message["params"].to_string()]);
+                acp_send(json!({ "id": id, "error": {
+                    "code": -32602, "message": "unsupported protocol version" } }));
+            }
 
-                "agentCapabilities": {
+            "initialize" if acp_v2() => {
+                // Version 2's own shape: `info` and `capabilities.session`.
+                record_launch("acp-initialize", &[message["params"].to_string()]);
 
-                    "mcpCapabilities": { "http": std::env::var_os("ORBYN_FAKE_ACP_STDIO_MCP").is_none() },
-
-                    "loadSession": native_dir().is_some(),
-
-                    "sessionCapabilities": if native_dir().is_some() {
-
-                        json!({ "list": {}, "delete": {} })
-
-                    } else if std::env::var_os("ORBYN_FAKE_ACP_SESSIONS").is_some() {
-
-                        json!({ "delete": {} })
-
+                acp_send(json!({ "id": id, "result": {
+                    "protocolVersion": 2,
+                    "info": { "name": "fake-acp-v2", "version": "2.0.0" },
+                    "capabilities": { "session": {
+                        "prompt": { "image": {} },
+                        "mcp": if std::env::var_os("ORBYN_FAKE_ACP_STDIO_MCP").is_none() { json!({ "http": {} }) } else { json!({}) },
+                        "delete": {},
+                    }},
+                    // Version 2's terminal sign-in: `methodId`, `args`, and `env` as a list of entries.
+                    "authMethods": if std::env::var_os("ORBYN_FAKE_ACP_TERMINAL_AUTH").is_some() {
+                        json!([{ "type": "terminal", "methodId": "fake-login", "name": "Sign in",
+                            "args": ["login"], "env": [] }])
                     } else {
+                        json!([])
+                    },
+                }}));
+            }
 
-                        json!({})
+            "initialize" => {
+                if std::env::var_os("ORBYN_FAKE_ACP_RECORD_INIT").is_some()
+                    || std::env::var_os("ORBYN_FAKE_ACP_REJECT_V2").is_some()
+                {
+                    record_launch("acp-initialize", &[message["params"].to_string()]);
+                }
+
+                acp_send(json!({ "id": id, "result": {
+
+                    "protocolVersion": 1,
+
+                    "agentCapabilities": {
+
+                        "mcpCapabilities": { "http": std::env::var_os("ORBYN_FAKE_ACP_STDIO_MCP").is_none() },
+
+                        "loadSession": native_dir().is_some(),
+
+                        "sessionCapabilities": if native_dir().is_some() {
+
+                            json!({ "list": {}, "delete": {} })
+
+                        } else if std::env::var_os("ORBYN_FAKE_ACP_SESSIONS").is_some() {
+
+                            json!({ "delete": {} })
+
+                        } else {
+
+                            json!({})
+
+                        },
 
                     },
 
-                },
+                    "authMethods": [],
 
-                "authMethods": [],
-
-            }})),
+                }}));
+            }
 
             "session/list" if native_dir().is_some() => {
                 record_launch("acp-list", &[message["params"].to_string()]);
@@ -142,6 +198,37 @@ pub(crate) fn acp() {
                 acp_send(json!({ "id": id, "result": { "sessions": page, "nextCursor": next } }));
             }
 
+            "session/load" if acp_v2() => acp_send(json!({ "id": id, "error": {
+                "code": -32601, "message": "session/load was removed in version 2" } })),
+
+            "session/resume" if native_dir().is_some() => {
+                record_launch("acp-resume", &[message["params"].to_string()]);
+
+                let wanted = message["params"]["sessionId"].as_str().unwrap_or_default();
+
+                match native_sessions()
+                    .into_iter()
+                    .find(|row| row["sessionId"] == wanted)
+                {
+                    Some(row) => {
+                        *session = wanted.to_owned();
+
+                        // Version 2 replays history only when the client asks for it.
+                        if message["params"]["replayFrom"]["type"] == "start" {
+                            for update in row["history"].as_array().cloned().unwrap_or_default() {
+                                acp_update(wanted, update);
+                            }
+                        }
+
+                        acp_send(json!({ "id": id, "result": {} }));
+                    }
+
+                    None => acp_send(
+                        json!({ "id": id, "error": { "code": -32002, "message": "no such session" } }),
+                    ),
+                }
+            }
+
             "session/load" if native_dir().is_some() => {
                 record_launch("acp-load", &[message["params"].to_string()]);
 
@@ -183,6 +270,28 @@ pub(crate) fn acp() {
                 }
 
                 acp_send(json!({ "id": id, "result": {} }));
+            }
+
+            // fx lists its provider and its model as two config options, both in the model category.
+            "session/new" if std::env::var_os("ORBYN_FAKE_ACP_FX_OPTIONS").is_some() => {
+                let choices = |names: &[&str]| -> Vec<Value> {
+                    names
+                        .iter()
+                        .map(|n| json!({ "value": n, "name": n }))
+                        .collect()
+                };
+                acp_send(json!({ "id": id, "result": {
+                    "sessionId": session,
+                    "configOptions": [
+                        { "id": "provider", "name": "Provider", "category": "model", "type": "select",
+                          "currentValue": "local", "options": choices(&["gateway", "codex", "grok", "local"]) },
+                        { "id": "model", "name": "Model", "category": "model", "type": "select",
+                          "currentValue": "qwen-small", "options": choices(&["qwen-small", "qwen-large"]) },
+                        { "id": "effort", "name": "Effort", "category": "thought_level", "type": "select",
+                          "currentValue": "low", "options": choices(&["low", "max"]) },
+                    ],
+                    "modes": { "currentModeId": "ask", "availableModes": [{ "id": "ask", "name": "Ask" }] },
+                }}));
             }
 
             "session/new" => acp_send(json!({ "id": id, "result": {
@@ -261,7 +370,53 @@ pub(crate) fn acp() {
                 acp_send(json!({ "id": id, "result": {} }));
             }
 
+            "session/prompt" if acp_async_turns() => {
+                record_launch("acp-prompt", &[message["method"].to_string()]);
+                // Version 2: the reply only says the prompt was accepted; the turn's
+                // output and its end arrive later as `session/update` notifications.
+                let prompt = message["params"]["prompt"][0]["text"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned();
+                acp_send(json!({ "id": id, "result": {} }));
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                acp_update(
+                    session,
+                    json!({ "sessionUpdate": "state_update", "state": "running" }),
+                );
+                if has(&prompt, "hang") {
+                    if lines
+                        .by_ref()
+                        .any(|line| line["method"] == "session/cancel")
+                    {
+                        acp_update(
+                            session,
+                            json!({ "sessionUpdate": "state_update", "state": "idle",
+                                "stopReason": "cancelled" }),
+                        );
+                    }
+                    continue;
+                }
+                acp_update(
+                    session,
+                    json!({
+                        "sessionUpdate": "agent_message_chunk",
+                        "content": { "type": "text", "text": "hello from acp" },
+                    }),
+                );
+                let reason = ["refusal", "max_tokens"]
+                    .into_iter()
+                    .find(|reason| has(&prompt, reason))
+                    .unwrap_or("end_turn");
+                acp_update(
+                    session,
+                    json!({ "sessionUpdate": "state_update", "state": "idle",
+                        "stopReason": reason, "usage": { "totalTokens": 3, "inputTokens": 1, "outputTokens": 2 } }),
+                );
+            }
+
             "session/prompt" => {
+                record_launch("acp-prompt", &[message["method"].to_string()]);
                 let prompt = message["params"]["prompt"][0]["text"]
                     .as_str()
                     .unwrap_or_default()

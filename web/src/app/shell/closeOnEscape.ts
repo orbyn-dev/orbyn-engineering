@@ -20,7 +20,7 @@ export function useCloseOnEscape(onClose: (() => void) | undefined) {
     if (!active) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
-      if (document.querySelector("dialog[open], [aria-modal='true']")) return;
+      if (document.querySelector('dialog[open], [aria-modal="true"], .shell[data-drawer="open"]')) return;
       const target = event.target;
       if (target instanceof Element) {
         if (target.closest('dialog[open], [role="dialog"], [role="menu"], [role="listbox"], [role="combobox"], [contenteditable="true"]')) return;

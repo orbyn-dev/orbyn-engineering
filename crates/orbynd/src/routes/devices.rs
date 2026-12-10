@@ -8,8 +8,8 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use orbyn_contracts::{
-    AgentAccessState, DeviceActionInput, DeviceActionOutput, DeviceDetail, DeviceList,
-    DeviceToolChange, DeviceToolInstallResult, DeviceToolInstallState, DeviceToolList,
+    AgentAccessState, Device, DeviceActionInput, DeviceActionOutput, DeviceDetail, DeviceElements,
+    DeviceList, DeviceToolChange, DeviceToolInstallResult, DeviceToolInstallState, DeviceToolList,
     DeviceToolsState, PushOutcome, PushRequest,
 };
 use orbyn_core::devices::{INVALID_ACTION_MESSAGE, VERSION};
@@ -34,7 +34,11 @@ pub fn routes() -> Router<AppState> {
         .route("/api/devices/agent-access", get(agent_access))
         .route("/api/devices/{id}", get(detail))
         .route("/api/devices/{id}/actions", post(act))
+        .route("/api/devices/{id}/start", post(start))
+        .route("/api/devices/{id}/restart", post(restart))
+        .route("/api/devices/{id}/shutdown", post(shutdown))
         .route("/api/devices/{id}/tools", get(tools_state).put(change_tool))
+        .route("/api/devices/{id}/elements", get(elements))
         .route("/api/devices/{id}/push", post(push))
 }
 
@@ -114,12 +118,72 @@ async fn act(
     Ok(Json(state.core.devices.act(&id, input).await?))
 }
 
+/// Boots a simulator from the person's click; empty body, answers the device row. Person-class by the route table.
+async fn start(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult<Json<Device>> {
+    let result = state.core.devices.start(&id).await;
+    audit_power(&state, "devices.start", &id, &result)?;
+    Ok(Json(result?))
+}
+
+/// Shuts a simulator down and boots it again. Person-class by the route table.
+async fn restart(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult<Json<Device>> {
+    let result = state.core.devices.restart(&id).await;
+    audit_power(&state, "devices.restart", &id, &result)?;
+    Ok(Json(result?))
+}
+
+/// Shuts a booted device down from the person's click; empty body, answers the device row. Person-class by the route table.
+async fn shutdown(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Device>> {
+    let result = state.core.devices.shutdown(&id).await;
+    audit_power(&state, "devices.shutdown", &id, &result)?;
+    Ok(Json(result?))
+}
+
+/// One audit row per call that reached a listed device: the device id and platform only, no path or tool text.
+fn audit_power(
+    state: &AppState,
+    action: &str,
+    id: &str,
+    result: &Result<Device, orbyn_core::CoreError>,
+) -> ApiResult<()> {
+    let Some((platform, _)) = id
+        .split_once(':')
+        .filter(|(platform, _)| matches!(*platform, "android" | "ios"))
+    else {
+        return Ok(());
+    };
+    // A refusal before any device was found (unknown id) starts nothing and records nothing.
+    if matches!(result, Err(error) if error.code() == "device_not_found") {
+        return Ok(());
+    }
+    let outcome = if result.is_ok() { "done" } else { "refused" };
+    state.core.record_user_audit(
+        LOCAL_USER,
+        action,
+        id,
+        "",
+        json!({ "device": id, "platform": platform, "outcome": outcome }),
+    )?;
+    Ok(())
+}
+
 /// The device's own tools settings, read back (H26). A Local read.
 async fn tools_state(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> ApiResult<Json<DeviceToolsState>> {
     Ok(Json(state.core.devices.tools_state(&id).await?))
+}
+
+/// Show elements (H26): the labelled elements on the Android screen now. A Local read; iOS answers `action_unsupported`.
+async fn elements(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<DeviceElements>> {
+    Ok(Json(state.core.devices.elements(&id).await?))
 }
 
 /// One typed change, then the state read back. Person-class by the route table.

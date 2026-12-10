@@ -10,8 +10,8 @@ import { SettingGroup, SettingRow } from "../rows/SettingRow";
 /** How often General reads the shell again while it is open. */
 export const BACKGROUND_PAUSE_POLL_MS = 15_000;
 
-const CADENCE = "Saver waits 3 times longer, Performance half as long, never under one minute; a time set to 0 turns that job off.";
-const RULES = "Background work waits while the screen is locked. Saver also waits on battery power or Low Power Mode. Running threads keep running. These rules are fixed by the profile, with no switches.";
+const CADENCE = "Saver waits 3 times longer, Performance half as long, never under one minute.";
+const RULES = "Pauses on screen lock, and on battery or Low Power Mode in Saver. Running threads continue.";
 
 const PAUSED_TEXT: Record<BackgroundPauseRule, string> = {
   screen_locked: "Background work is paused: the screen is locked. It resumes when you unlock.",

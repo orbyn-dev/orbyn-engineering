@@ -156,6 +156,10 @@ impl Pool {
         })
     }
 
+    pub fn program(&self) -> &std::path::Path {
+        &self.spec.program
+    }
+
     pub fn timings(&self) -> &Timings {
         &self.timings
     }
@@ -235,6 +239,10 @@ impl Pool {
     /// A run got past the host's SDK load, so this build does carry the SDK.
     pub fn note_sdk_present(&self) {
         self.sdk_missing.store(false, Ordering::Relaxed);
+    }
+
+    pub(super) fn is_sdk_missing(&self) -> bool {
+        self.sdk_missing.load(Ordering::Relaxed)
     }
 
     /// What a run on this family ended with, for the status: a failure's kind, or `None` for a

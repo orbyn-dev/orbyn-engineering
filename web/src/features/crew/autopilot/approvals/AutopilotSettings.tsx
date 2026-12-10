@@ -79,17 +79,19 @@ function ModeNotes({ mode, guards }: { mode: Mode; guards: AutopilotGuards }) {
 
 function PerCrew({ entries }: { entries: AutopilotModeEntry[] }) {
   return (
-    <div className="ap-crews" role="table" aria-label="Autopilot per crew">
-      <div className="ap-crew-row ap-head" role="row">
-        {["Crew", "Autopilot", "Why"].map((name) => <span key={name} role="columnheader">{name}</span>)}
-      </div>
-      {entries.map((entry) => (
-        <div key={`${entry.scope}-${entry.id}`} className="ap-crew-row" role="row">
-          <span role="cell"><b>{entry.id}</b></span>
-          <span role="cell"><Chip tone="plain">{MODE_COPY[entry.mode].name}</Chip></span>
-          <span role="cell" className="ap-clip">You set this {entry.scope === "crew" ? "crew" : "repo"} to {MODE_COPY[entry.mode].name} on {dayOf(entry.updated_at)}.</span>
+    <div className="ap-table-frame">
+      <div className="ap-crews" role="table" aria-label="Autopilot per crew">
+        <div className="ap-crew-row ap-head" role="row">
+          {["Crew", "Autopilot", "Why"].map((name) => <span key={name} role="columnheader">{name}</span>)}
         </div>
-      ))}
+        {entries.map((entry) => (
+          <div key={`${entry.scope}-${entry.id}`} className="ap-crew-row" role="row">
+            <span role="cell"><b>{entry.id}</b></span>
+            <span role="cell"><Chip tone="plain">{MODE_COPY[entry.mode].name}</Chip></span>
+            <span role="cell" className="ap-clip">You set this {entry.scope === "crew" ? "crew" : "repo"} to {MODE_COPY[entry.mode].name} on {dayOf(entry.updated_at)}.</span>
+          </div>
+        ))}
+      </div>
     </div>
   );
 }
@@ -133,7 +135,6 @@ export function AutopilotSettings() {
     <section className="ap-set" aria-labelledby="ap-set-title">
       <header className="ap-set-head">
         <h2 id="ap-set-title">Autopilot</h2>
-        <Chip tone="plain">Preview</Chip>
       </header>
       <p className="ap-lead">
         Who answers agents’ requests, and what merges without waiting for you. Applies to every repo

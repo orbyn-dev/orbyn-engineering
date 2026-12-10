@@ -8,6 +8,7 @@ export function SettingRow({
   tag,
   settingId: explicitId,
   description,
+  note,
   error,
   actions,
   stacked,
@@ -18,6 +19,8 @@ export function SettingRow({
   tag?: ReactNode;
   settingId?: string;
   description?: ReactNode;
+  /** A second muted line under the description, in the same size. */
+  note?: ReactNode;
   /** Says why this row's own save failed, in the row that failed (.field-error, as the frames draw a field error). */
   error?: ReactNode;
   actions?: ReactNode;
@@ -34,6 +37,7 @@ export function SettingRow({
           {tag}
         </div>
         {description ? <span className="setting-line-desc">{description}</span> : null}
+        {note ? <span className="setting-line-desc">{note}</span> : null}
         {error ? <p className="field-error" role="alert">{error}</p> : null}
       </div>
       {children || actions ? <div className="setting-line-control">{actions}{children}</div> : null}

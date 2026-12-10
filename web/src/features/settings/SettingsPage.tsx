@@ -6,16 +6,16 @@ import { api } from "./api";
 import { onShellChange } from "./api";
 import { useAsync } from "../../lib/useAsync";
 import { navigate, useRoute } from "../../product/state/route";
-import { Info, Search, X } from "lucide-react";
+import { ChevronRight, Info, Search } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNarrowPage } from "./useNarrowPage";
 import { SettingsCrumbs } from "./SettingsCrumbs";
 import { SettingsSubPageContext, SUBPAGES } from "./subPage";
 import { routeHref, type SettingsSection, type SettingsSubPage } from "../../product/state/route";
-import { Button, IconButton } from "../../ui/controls";
+import { Button } from "../../ui/controls";
 import { AppearanceSection } from "./pages/Appearance";
 import { KeybindingsSection } from "./pages/Keybindings";
-import { AccountSection, useAccountAvailable } from "../account";
+import { AccountSection, useAccountGate } from "../account";
 import { CrewSettingsSection, useCrewFlag } from "../crew";
 import { BrowserProfilesSection } from "./browser/BrowserProfiles";
 import { MaintenanceSection } from "./maintenance/Maintenance";
@@ -33,11 +33,14 @@ import { SecretsSection } from "./secrets/SecretsSection";
 import { ScheduledTasksSection } from "./scheduled-tasks/ScheduledTasks";
 import { ThreadsSection } from "./pages/Threads";
 import { ToolsConnectorsSection } from "./tools-connectors/ToolsConnectors";
+import { ConnectionsSection } from "./connections/ConnectionsSection";
 import "./settingsDesign.css";
+import "./settingsTables.css";
 
 export const labels: Record<SettingsSection, string> = {
   general: "General",
   account: "Account",
+  connections: "Connections",
   appearance: "Appearance",
   chat: "Chat",
   diffs: "Diffs & pull requests",
@@ -59,16 +62,20 @@ export const labels: Record<SettingsSection, string> = {
 };
 
 /** The reference product's order. Sections without a backend here stay out. */
-const groups: { label: string | null; sections: SettingsSection[] }[] = [
-  { label: null, sections: ["general", "account", "appearance", "chat", "diffs", "keybindings"] },
-  { label: "Agents", sections: ["providers", "tools", "threads", "tasks", "crew", "secrets"] },
-  { label: "Code", sections: ["projects", "source-control", "worktrees", "browser"] },
-  { label: null, sections: ["maintenance", "labs", "about", "archive"] },
+const groups: { label: string; collapsible?: boolean; sections: SettingsSection[] }[] = [
+  { label: "Basics", sections: ["general", "account", "appearance", "providers", "chat"] },
+  { label: "Workspace", sections: ["projects", "crew", "browser", "source-control", "tools", "keybindings"] },
+  { label: "Advanced", collapsible: true, sections: ["connections", "diffs", "threads", "tasks", "secrets", "worktrees", "maintenance", "labs", "about", "archive"] },
 ];
+
+const ADVANCED_SECTIONS = new Set<SettingsSection>([
+  "connections", "diffs", "threads", "tasks", "secrets", "worktrees", "maintenance", "labs", "about", "archive",
+]);
 
 const views: Record<SettingsSection, () => React.JSX.Element | null> = {
   general: GeneralSection,
   account: AccountSection,
+  connections: ConnectionsSection,
   appearance: AppearanceSection,
   chat: ChatSection,
   diffs: DiffsSection,
@@ -113,7 +120,12 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
   // A row that exists only on macOS is left out of search elsewhere, so a result never lands on a missing row.
   const info = useAsync("environment-identity", (signal) => api.info(signal));
   // The Account category exists only while the sign-in gate is on: no dead entry, nothing disabled-looking.
-  const accountOn = useAccountAvailable();
+  const account = useAccountGate();
+  const accountOn = account.on;
+  // The Account branch's own read answers `available`. Its flag is false until that read answers, so before the answer
+  // that false is not yet a fact and the note waits: a gate that is on would flash an off Account. The same read settles
+  // it; what is drawn stays the flag's to decide. A failed read stays unknown, so it draws no note either.
+  const accountOffKnown = account.known && !accountOn;
   // Crew is Preview: its category exists only while the service says Crew is on.
   const crewOn = useCrewFlag();
   // This page reads the same connection info the Crew flag comes from. The flag is false until the app's start-time read
@@ -123,19 +135,25 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
   // A page that is off on this device opens General with a note that says so (a page that does not exist has its own note).
   const off = (section === "account" && !accountOn) || (section === "crew" && !crewOn);
   const current = off ? "general" : (section ?? "general");
+  // Neither flag is off until its read has answered, so the note waits for that answer rather than flashing a page that is on.
+  const offKnown = section === "crew" ? crewOffKnown : section === "account" ? accountOffKnown : false;
   const note = unknown !== undefined
     ? { key: `unknown:${unknown}`, text: `There is no setting called “${shown(unknown)}” in this app. Showing General instead.` }
-    : off && section && (section !== "crew" || crewOffKnown) ? { key: `off:${section}`, text: `That page is off on this device: “${shown(labels[section])}”. Showing General instead.` } : null;
+    : off && section && offKnown ? { key: `off:${section}`, text: `That page is off on this device: “${shown(labels[section])}”. Showing General instead.` } : null;
   const View = views[current];
   // A sub-page belongs to its own page only.
   const open = sub && SUBPAGES[sub].parent === current ? sub : null;
+  const [advancedOpen, setAdvancedOpen] = useState(() => ADVANCED_SECTIONS.has(current));
+  useEffect(() => {
+    if (ADVANCED_SECTIONS.has(current)) setAdvancedOpen(true);
+  }, [current]);
 
   // Escape closes settings from anywhere, unless a dialog, menu or field is handling its own.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
-      // A dialog owns Escape even when its focused button has just been disabled and focus fell to the page.
-      if (document.querySelector("dialog[open]")) return;
+      // A dialog or an open shell sidebar drawer owns Escape before the Settings page behind it.
+      if (document.querySelector('dialog[open], .shell[data-drawer="open"]')) return;
       const target = event.target;
       if (target instanceof Element) {
         if (target.closest('dialog[open], [role="dialog"], [role="menu"], [role="listbox"], [role="combobox"], [contenteditable="true"]')) return;
@@ -159,8 +177,9 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
     for (const permission of shell.data?.facts?.permissions ?? []) {
       if (permission.id === "accessibility" || permission.id === "screen_recording") available.add(permission.id);
     }
-    return searchSettings(query, shell.data?.attached === true, available, info.data?.platform === "macos");
-  }, [query, shell.data, info.data]);
+    return searchSettings(query, shell.data?.attached === true, available, info.data?.platform === "macos")
+      .filter((item) => (item.section !== "account" || accountOn) && (item.section !== "crew" || crewOn));
+  }, [query, shell.data, info.data, accountOn, crewOn]);
 
   // An address that names a row on the open page: reveal it, and ring it until the next click or key.
   useEffect(() => {
@@ -193,6 +212,10 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
         if (row.closest("[hidden]")) return;
         row.scrollIntoView?.({ block: "center" });
         row.focus({ preventScroll: true });
+        // The route's own focus handoff (useRouteFocus) runs when the lazily loaded screen turns ready, which can be after this:
+        // it leaves a focused row that says it was put there on purpose.
+        row.setAttribute("data-focus-kept", "true");
+        row.addEventListener("blur", () => row.removeAttribute("data-focus-kept"), { once: true });
         if (target.anchor) {
           // No timer: the ring stays while the row has focus, and goes with the next click or key.
           ringed = row;
@@ -213,10 +236,26 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
 
   // The section list scrolls (down on a short window, sideways on a narrow one), so the open section is kept in view.
   const searching = Boolean(query.trim());
+  const activeInExpandedAdvanced = advancedOpen && ADVANCED_SECTIONS.has(current);
   useEffect(() => {
     if (searching) return;
-    ref.current?.querySelector<HTMLElement>('.settings-nav [aria-current="page"]')?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
-  }, [current, searching]);
+    const scrollActive = () => {
+      const nav = ref.current?.querySelector<HTMLElement>(".settings-nav");
+      const active = nav?.querySelector<HTMLElement>('[aria-current="page"]');
+      if (!nav || !active) return;
+      active.scrollIntoView?.({ block: "nearest", inline: narrow ? "center" : "nearest" });
+      if (narrow && nav.scrollWidth > nav.clientWidth) {
+        const navBox = nav.getBoundingClientRect();
+        const activeBox = active.getBoundingClientRect();
+        const targetLeft = nav.scrollLeft + (activeBox.left - navBox.left) + activeBox.width / 2 - nav.clientWidth / 2;
+        nav.scrollLeft = Math.max(0, Math.min(targetLeft, nav.scrollWidth - nav.clientWidth));
+      }
+    };
+    scrollActive();
+    if (!narrow) return;
+    const frame = requestAnimationFrame(scrollActive);
+    return () => cancelAnimationFrame(frame);
+  }, [current, searching, narrow, activeInExpandedAdvanced]);
 
   return (
     <section
@@ -263,10 +302,10 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
             if (event.target instanceof HTMLElement) event.target.scrollIntoView?.({ block: "nearest", inline: "nearest" });
           }}
         >
-          {groups.map((group) => (
-            <div key={group.label ?? group.sections[0]} className="settings-group-list">
-              {group.label ? <p className="settings-group">{group.label}</p> : null}
-              {group.sections.filter((entry) => (entry !== "account" || accountOn) && (entry !== "crew" || crewOn)).map((entry) => (
+          {groups.map((group) => {
+            const links = group.sections
+              .filter((entry) => (entry !== "account" || accountOn) && (entry !== "crew" || crewOn))
+              .map((entry) => (
                 <a
                   key={entry}
                   onClick={() => setTarget(null)}
@@ -275,9 +314,35 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
                 >
                   {labels[entry]}
                 </a>
-              ))}
-            </div>
-          ))}
+              ));
+            if (group.collapsible) {
+              return (
+                <div key={group.label} className="settings-group-list">
+                  <button
+                    type="button"
+                    className="settings-group-toggle"
+                    aria-expanded={advancedOpen}
+                    aria-controls={advancedOpen ? "settings-nav-advanced" : undefined}
+                    onClick={() => setAdvancedOpen((was) => !was)}
+                  >
+                    <ChevronRight size={12} aria-hidden className="settings-group-chevron" data-open={advancedOpen || undefined} />
+                    <span>{group.label}</span>
+                  </button>
+                  {advancedOpen ? (
+                    <div id="settings-nav-advanced" className="settings-group-items">
+                      {links}
+                    </div>
+                  ) : null}
+                </div>
+              );
+            }
+            return (
+              <div key={group.label} className="settings-group-list">
+                <p className="settings-group">{group.label}</p>
+                {links}
+              </div>
+            );
+          })}
         </nav>
       </div>
       <div className="settings-main">
@@ -286,9 +351,6 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
         <SettingsCrumbs section={current} label={labels[current]} sub={open} narrow={narrow} labelOf={(entry) => labels[entry]} />
         <header className="settings-head">
           <span className="settings-title" aria-hidden>{open ? SUBPAGES[open].label : labels[current]}</span>
-          <IconButton label="Close settings" onClick={onClose}>
-            <X size={16} aria-hidden />
-          </IconButton>
         </header>
         <div className="settings-scroll">
           <div className="settings-body">

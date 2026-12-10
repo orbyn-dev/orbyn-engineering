@@ -185,7 +185,11 @@ impl Core {
             return Review::Deny("Orbyn could not check this action.".to_owned());
         };
         let Some((task, run)) = found else {
-            return self.account_only(ask);
+            let account = self.account_only(ask);
+            if account != Review::Pass {
+                return account;
+            }
+            return self.review_channel_bot_read_only(scope, ask).await;
         };
         match self.review_for_task(&task, &run, scope, ask).await {
             Ok(review) => review,
@@ -193,6 +197,58 @@ impl Core {
                 tracing::warn!(%error, "autopilot could not check an action; denying");
                 Review::Deny("Orbyn could not check this action.".to_owned())
             }
+        }
+    }
+
+    async fn review_channel_bot_read_only(&self, scope: &RunScope, ask: &ActionAsk) -> Review {
+        if !self.is_channel_bot_thread(&scope.thread_id)
+            || !matches!(
+                scope.mode,
+                orbyn_contracts::PermissionMode::Supervised
+                    | orbyn_contracts::PermissionMode::AutoEdits
+            )
+            || !matches!(ask.kind, ActionKind::Command | ActionKind::Tool)
+            || self.crew_project_mode(&scope.project_id) == Mode::Off
+        {
+            return Review::Pass;
+        }
+        let Some(worktree) = scope.write_scope.as_ref().map(|w| w.checkout.clone()) else {
+            return Review::Pass;
+        };
+        let lease_base = scope
+            .write_scope
+            .as_ref()
+            .map_or_else(|| worktree.clone(), |w| w.engine_cwd.clone());
+        let ground = Ground::read(self, &worktree, None).await;
+        let scene = ground.scene(&[]);
+        let read_tool = read_only_tool_paths(ask);
+        let merged_paths: Vec<String> = match &read_tool {
+            Some(info) => info.hard_paths(),
+            None => ask.paths.clone(),
+        };
+        let mut ctx = context(ask.kind, &ask.target, &merged_paths, &scene);
+        ctx.lease_base = Some(&lease_base);
+        ctx.read_only_tool = is_safe_read_only_tool(read_tool.as_ref(), &lease_base, &worktree);
+        if injection_in(&ask.summary)
+            .or_else(|| injection_in(&ask.target))
+            .or_else(|| injection_in_value(&ask.detail))
+            .is_some()
+            || refuse_in(&ctx).is_some()
+            || !matches!(self.guard_of(&ctx, &worktree).await, Ok(None))
+        {
+            return Review::Pass;
+        }
+        let tiered = tier(
+            &ctx,
+            &Grants {
+                writes: &[],
+                check_commands: &[],
+            },
+        );
+        if tiered.need == Need::Nothing {
+            Review::Approved
+        } else {
+            Review::Pass
         }
     }
 
@@ -235,7 +291,14 @@ impl Core {
             .map_or_else(|| worktree.clone(), |scope| scope.engine_cwd.clone());
         let ground = Ground::read(self, &worktree, run.base_commit.as_deref()).await;
         let scene = ground.scene(&key.protected_paths);
-        let ctx = context(ask.kind, &ask.target, &ask.paths, &scene);
+        let read_tool = read_only_tool_paths(ask);
+        let merged_paths: Vec<String> = match &read_tool {
+            Some(info) => info.hard_paths(),
+            None => ask.paths.clone(),
+        };
+        let mut ctx = context(ask.kind, &ask.target, &merged_paths, &scene);
+        ctx.lease_base = Some(&lease_base);
+        ctx.read_only_tool = is_safe_read_only_tool(read_tool.as_ref(), &lease_base, &worktree);
         let mut action =
             json!({ "kind": wire_name(&ask.kind), "target": ask.target, "paths": ask.paths });
         // Who asked: the run's engine, and the model its thread runs when the store knows one. Every row this
@@ -580,6 +643,216 @@ fn guard_body(found: &Blast) -> Value {
     })
 }
 
+struct ReadTool {
+    paths: Vec<String>,
+    patterns: Vec<String>,
+    requires_path: bool,
+    unsafe_input: bool,
+}
+
+impl ReadTool {
+    /// All paths and patterns passed into `hard::context` so `N1..N10` see every target.
+    fn hard_paths(&self) -> Vec<String> {
+        let mut out = self.paths.clone();
+        for item in &self.patterns {
+            if !out.iter().any(|seen| seen == item) {
+                out.push(item.clone());
+            }
+        }
+        out
+    }
+}
+
+fn push_unique(list: &mut Vec<String>, raw: &str) {
+    let trimmed = raw.trim();
+    if !trimmed.is_empty() && !list.iter().any(|seen| seen == trimmed) {
+        list.push(trimmed.to_owned());
+    }
+}
+
+fn extract_string_or_array(value: &Value, dest: &mut Vec<String>, unsafe_input: &mut bool) {
+    match value {
+        Value::Null => {}
+        Value::String(s) => push_unique(dest, s),
+        Value::Array(items) => {
+            for item in items {
+                match item {
+                    Value::String(s) => push_unique(dest, s),
+                    _ => *unsafe_input = true,
+                }
+            }
+        }
+        _ => *unsafe_input = true,
+    }
+}
+
+fn is_safe_read_only_tool(
+    read_tool: Option<&ReadTool>,
+    lease_base: &Path,
+    worktree: &Path,
+) -> bool {
+    read_tool.is_some_and(|info| {
+        !info.unsafe_input
+            && (!info.requires_path || !info.paths.is_empty())
+            && info
+                .paths
+                .iter()
+                .all(|path| is_inside_worktree(path, lease_base, worktree))
+            && info
+                .patterns
+                .iter()
+                .all(|pat| is_pattern_safe(pat, lease_base, worktree))
+    })
+}
+
+fn read_only_tool_paths(ask: &ActionAsk) -> Option<ReadTool> {
+    if ask.kind != ActionKind::Tool || ask.target.starts_with("orbyn_") {
+        return None;
+    }
+    let is_acp = ask.detail.get("toolCall").is_some();
+    let requires_path = if is_acp {
+        // ACP permission_action shape: must be toolCall.kind == "read" with no spoofed detail.tool.
+        if ask.detail.pointer("/toolCall/kind").and_then(Value::as_str) != Some("read")
+            || ask.detail.get("tool").is_some()
+        {
+            return None;
+        }
+        true
+    } else {
+        // Native classify_tool shape: { "tool": <name>, "input": { ... } } with target == tool.
+        if !ask.detail.get("input").is_some_and(Value::is_object) {
+            return None;
+        }
+        let tool = ask.detail.get("tool").and_then(Value::as_str)?;
+        if tool != ask.target {
+            return None;
+        }
+        match tool {
+            "Read" | "read" => true,
+            "Glob" | "glob" | "Grep" | "grep" | "LS" | "ls" | "list" => false,
+            _ => return None,
+        }
+    };
+
+    let mut paths = Vec::new();
+    let mut patterns = Vec::new();
+    let mut unsafe_input = false;
+
+    for path in &ask.paths {
+        push_unique(&mut paths, path);
+    }
+    for location in ask
+        .detail
+        .pointer("/toolCall/locations")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        if let Some(path) = location.get("path") {
+            match path {
+                Value::String(s) => push_unique(&mut paths, s),
+                Value::Null => {}
+                _ => unsafe_input = true,
+            }
+        }
+    }
+
+    const PATH_KEYS: [&str; 11] = [
+        "path",
+        "file_path",
+        "filePath",
+        "dir",
+        "directory",
+        "cwd",
+        "root",
+        "folder",
+        "paths",
+        "target",
+        "base",
+    ];
+    const PATTERN_KEYS: [&str; 3] = ["pattern", "glob", "include"];
+
+    for pointer in ["/toolCall/rawInput", "/input"] {
+        if let Some(obj) = ask.detail.pointer(pointer).and_then(Value::as_object) {
+            for key in PATH_KEYS {
+                if let Some(val) = obj.get(key) {
+                    extract_string_or_array(val, &mut paths, &mut unsafe_input);
+                }
+            }
+            for key in PATTERN_KEYS {
+                if let Some(val) = obj.get(key) {
+                    extract_string_or_array(val, &mut patterns, &mut unsafe_input);
+                }
+            }
+        }
+    }
+
+    let target = ask.target.trim();
+    if super::shell::is_path_like(target) || target.contains('/') || target.contains('\\') {
+        push_unique(&mut paths, target);
+    } else if is_acp
+        && !target.is_empty()
+        && !matches!(target, "Read" | "read")
+        && !target.contains(char::is_whitespace)
+    {
+        // Bare relative filename in ACP title cannot smuggle a relative symlink out of worktree or into N2.
+        push_unique(&mut paths, target);
+    }
+
+    Some(ReadTool {
+        paths,
+        patterns,
+        requires_path,
+        unsafe_input,
+    })
+}
+
+fn is_pattern_safe(pat: &str, lease_base: &Path, worktree: &Path) -> bool {
+    let pat = pat.trim();
+    if pat.is_empty() {
+        return true;
+    }
+    let has_bad_start = |part: &str| {
+        let part = part.trim();
+        let bytes = part.as_bytes();
+        let windows_drive =
+            bytes.first().is_some_and(u8::is_ascii_alphabetic) && bytes.get(1) == Some(&b':');
+        part.starts_with(['/', '~', '\\', '$', '%']) || windows_drive
+    };
+    if has_bad_start(pat) || pat.split(['/', '\\', ',', '{', '}']).any(|seg| seg == "..") {
+        return false;
+    }
+    if pat.split([',', '{', '}']).any(has_bad_start) {
+        return false;
+    }
+    if pat.contains(['/', '\\']) {
+        let prefix: Vec<&str> = pat
+            .split(['/', '\\'])
+            .take_while(|seg| !seg.contains(['*', '?', '[', '{']))
+            .collect();
+        if !prefix.is_empty() {
+            let joined = prefix.join("/");
+            return is_inside_worktree(&joined, lease_base, worktree);
+        }
+    }
+    true
+}
+
+fn is_inside_worktree(word: &str, lease_base: &Path, worktree: &Path) -> bool {
+    let word = word.trim();
+    if word.is_empty() || matches!(word, "/dev/null" | "NUL" | "nul") {
+        return false;
+    }
+    if super::shell::outside_from(word, Some(lease_base), worktree) {
+        return false;
+    }
+    let Ok(canon_worktree) = crate::util::canonicalize(worktree) else {
+        return false;
+    };
+    super::hard::resolve_real_path(word, lease_base)
+        .is_some_and(|resolved| resolved.starts_with(&canon_worktree))
+}
+
 fn denied_words(id: &str, rule: &str) -> String {
     format!("Denied by Autopilot ({id}): {rule}. No approval can change this.")
 }
@@ -606,4 +879,174 @@ async fn default_branch(worktree: &Path) -> Option<String> {
     .ok()?;
     let name = crate::source_control::git::text(&out);
     name.strip_prefix("origin/").map(str::to_owned)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+    use std::sync::Arc;
+
+    use orbyn_contracts::{ActionKind, PermissionMode};
+    use serde_json::json;
+
+    use super::*;
+    use crate::CoreConfig;
+    use crate::governance::approvals::{ActionAsk, Review, RunScope, WriteScope};
+    use crate::store::NewProject;
+    use crate::testing::TempDir;
+    use crate::tools::mcp::classify_tool;
+
+    fn test_core(dir: &TempDir) -> Arc<Core> {
+        let mut config = CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
+        config.engines.lookup_latest = false;
+        config.engines.claude_program = "orbyn-test-no-such-claude".into();
+        config.engines.codex_program = "orbyn-test-no-such-codex".into();
+        config.engines.known_engine_ids = Some(Vec::new());
+        config.crew_preview = true;
+        config.crew_confine_workers = false;
+        Arc::new(Core::open(config).unwrap())
+    }
+
+    fn scope(thread_id: &str, project_id: &str, mode: PermissionMode, worktree: &Path) -> RunScope {
+        RunScope {
+            run_id: "run-1".into(),
+            thread_id: thread_id.to_owned(),
+            project_id: project_id.to_owned(),
+            engine: "codex".into(),
+            family: "codex".into(),
+            write_scope: Some(WriteScope {
+                checkout: worktree.to_path_buf(),
+                engine_cwd: worktree.to_path_buf(),
+                excluded: Vec::new(),
+                data_dir: None,
+            }),
+            mode,
+        }
+    }
+
+    fn command_ask(cmd: &str) -> ActionAsk {
+        ActionAsk {
+            kind: ActionKind::Command,
+            target: cmd.to_owned(),
+            summary: format!("Run {cmd}"),
+            detail: json!({ "command": cmd }),
+            paths: Vec::new(),
+        }
+    }
+
+    #[tokio::test]
+    async fn channel_bot_auto_approves_safe_read_only_commands_and_passes_unsafe() {
+        let dir = TempDir::new();
+        let core = test_core(&dir);
+        let worktree = dir.path().join("repo");
+        std::fs::create_dir_all(&worktree).unwrap();
+        let project = core
+            .store
+            .add_project(NewProject {
+                path: worktree.to_string_lossy().as_ref(),
+                name: "repo",
+                is_git: false,
+                managed: false,
+                scratch: false,
+            })
+            .unwrap();
+        {
+            let mut reg = core
+                .crew_channel_runs
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            reg.persistent_child.insert(
+                ("parent-1".to_owned(), "builder".to_owned()),
+                "bot-child-1".to_owned(),
+            );
+        }
+
+        let bot_supervised = scope(
+            "bot-child-1",
+            &project.id,
+            PermissionMode::Supervised,
+            &worktree,
+        );
+        let safe_cmd = "pwd && ls -la && git status --short --branch | head -50";
+        assert_eq!(
+            core.crew_review_action(&bot_supervised, &command_ask(safe_cmd))
+                .await,
+            Review::Approved
+        );
+        let opencode_safe = classify_tool("shell", &json!({ "resources": [safe_cmd] }));
+        assert_eq!(
+            core.crew_review_action(&bot_supervised, &opencode_safe)
+                .await,
+            Review::Approved
+        );
+
+        let unsafe_cmds = [
+            "pwd && rm -rf tmp",
+            "git status > out.txt",
+            "cat /etc/passwd",
+            "cat ../outside",
+            "curl https://example.com",
+            "echo $(rm -rf .)",
+        ];
+        for cmd in unsafe_cmds {
+            assert_eq!(
+                core.crew_review_action(&bot_supervised, &command_ask(cmd))
+                    .await,
+                Review::Pass,
+                "expected Pass for unsafe command: {cmd}"
+            );
+        }
+
+        let multi_resource = classify_tool("shell", &json!({ "resources": ["ls", "rm -rf ."] }));
+        assert_eq!(
+            core.crew_review_action(&bot_supervised, &multi_resource)
+                .await,
+            Review::Pass
+        );
+
+        let file_change = ActionAsk {
+            kind: ActionKind::FileChange,
+            target: "README.md".into(),
+            summary: "Edit README.md".into(),
+            detail: json!({}),
+            paths: vec!["README.md".into()],
+        };
+        assert_eq!(
+            core.crew_review_action(&bot_supervised, &file_change).await,
+            Review::Pass
+        );
+
+        let regular_thread = scope(
+            "regular-1",
+            &project.id,
+            PermissionMode::Supervised,
+            &worktree,
+        );
+        assert_eq!(
+            core.crew_review_action(&regular_thread, &command_ask("pwd && ls -la"))
+                .await,
+            Review::Pass
+        );
+
+        let bot_full_access = scope(
+            "bot-child-1",
+            &project.id,
+            PermissionMode::FullAccess,
+            &worktree,
+        );
+        assert_eq!(
+            core.crew_review_action(&bot_full_access, &command_ask("pwd && ls -la"))
+                .await,
+            Review::Pass
+        );
+
+        core.set_crew_autopilot_mode(&ModeScope::Repo(project.id.clone()), Mode::Off)
+            .unwrap();
+        assert_eq!(
+            core.crew_review_action(&bot_supervised, &command_ask(safe_cmd))
+                .await,
+            Review::Pass
+        );
+        core.runs.shutdown().await;
+    }
 }

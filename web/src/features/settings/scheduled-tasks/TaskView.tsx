@@ -42,8 +42,6 @@ const DELIVERY_STATES: Record<string, { label: string; meaning?: string; tone?: 
 };
 
 const SENDER_LIMIT = 80;
-const RUN_COLUMNS = "minmax(0, 1fr) 100px 250px 120px";
-const DELIVERY_COLUMNS = "minmax(0, 1fr) 300px 110px 100px";
 
 function Pill({ tone, title, children }: { tone?: "blue" | "bad"; title?: string; children: React.ReactNode }) {
   return <span className={tone ? `set-pill ${tone}` : "set-pill"} title={title}>{children}</span>;
@@ -55,7 +53,7 @@ function RunRow({ run, now }: { run: TaskRun; now: number }) {
   const end = run.ended_at ? new Date(run.ended_at).getTime() : run.outcome === "running" ? now : null;
   const reason = (run.outcome === "refused" || run.outcome === "skipped") && run.error ? run.error : null;
   return (
-    <div role="row" className="set-tr" style={{ gridTemplateColumns: RUN_COLUMNS }}>
+    <div role="row" className="set-tr">
       <span role="cell">{weekdayStamp(run.started_at)}</span>
       <span role="cell" className="t3">{end !== null && Number.isFinite(started) ? tookWords(end - started) : "—"}</span>
       <span role="cell">
@@ -85,11 +83,13 @@ function Runs({ task }: { task: ScheduledTask }) {
   const now = Date.now();
   return (
     <>
-      <div className="set-tbl" role="table" aria-label="Runs">
-        <div role="row" className="set-tr h" style={{ gridTemplateColumns: RUN_COLUMNS }}>
-          <span role="columnheader">Started</span><span role="columnheader">Took</span><span role="columnheader">Result</span><span />
+      <div className="set-tbl-scroll">
+        <div className="set-tbl task-runs-tbl" role="table" aria-label="Runs">
+          <div role="row" className="set-tr h">
+            <span role="columnheader">Started</span><span role="columnheader">Took</span><span role="columnheader">Result</span><span />
+          </div>
+          {runs.data.map((run) => <RunRow key={run.id} run={run} now={now} />)}
         </div>
-        {runs.data.map((run) => <RunRow key={run.id} run={run} now={now} />)}
       </div>
       <p className="t3 set-foot">Last 50 runs</p>
     </>
@@ -103,7 +103,7 @@ function DeliveryRow({ delivery }: { delivery: WebhookDelivery }) {
   const state = DELIVERY_STATES[delivery.status] ?? { label: delivery.status };
   const accepted = delivery.status === "accepted";
   return (
-    <div role="row" className="set-tr" style={{ gridTemplateColumns: DELIVERY_COLUMNS }}>
+    <div role="row" className="set-tr">
       <span role="cell">{dayStamp(delivery.received_at)}</span>
       <span role="cell">{delivery.from ? <span className="t3" title="As reported by the sender">{senderLine(delivery.from)}</span> : null}</span>
       <span role="cell">
@@ -131,11 +131,13 @@ function Deliveries({ task }: { task: ScheduledTask }) {
     return <Empty title="No deliveries yet."><p>{none ? "Create an address to receive them." : "When a service calls the address, each call shows here."}</p></Empty>;
   }
   return (
-    <div className="set-tbl" role="table" aria-label="Deliveries">
-      <div role="row" className="set-tr h" style={{ gridTemplateColumns: DELIVERY_COLUMNS }}>
-        <span role="columnheader">Received</span><span role="columnheader">Sent by</span><span role="columnheader">Answer</span><span />
+    <div className="set-tbl-scroll">
+      <div className="set-tbl task-deliveries-tbl" role="table" aria-label="Deliveries">
+        <div role="row" className="set-tr h">
+          <span role="columnheader">Received</span><span role="columnheader">Sent by</span><span role="columnheader">Answer</span><span />
+        </div>
+        {deliveries.data.map((delivery) => <DeliveryRow key={delivery.id} delivery={delivery} />)}
       </div>
-      {deliveries.data.map((delivery) => <DeliveryRow key={delivery.id} delivery={delivery} />)}
     </div>
   );
 }

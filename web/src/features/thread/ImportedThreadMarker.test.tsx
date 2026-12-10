@@ -23,7 +23,7 @@ const imported: Thread = {
 
 it("marks an imported thread with the date and the fresh-session promise", () => {
   render(<ImportedThreadMarker thread={imported} />);
-  expect(screen.getByText("Imported 22 Nov · new messages start a fresh session")).toBeVisible();
+  expect(screen.getByText("Imported 22 Nov · fresh session")).toBeVisible();
 });
 
 it("draws no marker on a thread without a transcript source", () => {

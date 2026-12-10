@@ -2,7 +2,9 @@ import { CircleCheck, CircleSlash, Clock, FileDiff, SquareTerminal, Wrench } fro
 import { useState } from "react";
 import { api } from "./api";
 import type { Approval, JsonValue } from "../../api/types";
+import { clockTime } from "../../lib/format";
 import { toFailure } from "../../lib/useAsync";
+import { useUi } from "../../product/state/ui";
 import { useWorkspace } from "../../product/state/workspace";
 import { ConfirmDialog } from "../../ui/Dialog";
 import { Menu } from "../../ui/Menu";
@@ -28,6 +30,7 @@ export function ApprovalCard({ approval, minimapKey }: { approval: Approval; min
   const [error, setError] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
   const [more, setMore] = useState<{ x: number; y: number } | null>(null);
+  const timestampFormat = useUi((state) => state.timestampFormat);
   const putReceipt = useWorkspace((state) => state.putReceipt);
   const refreshApprovals = useWorkspace((state) => state.refreshApprovals);
   const touches = touchesOf(approval.detail)
@@ -125,6 +128,7 @@ export function ApprovalCard({ approval, minimapKey }: { approval: Approval; min
         <p className="approval-line">
           <decided.icon size={12} aria-hidden />
           {decided.label}
+          {approval.decided_at && clockTime(approval.decided_at, timestampFormat) ? <span className="approval-time"> · {clockTime(approval.decided_at, timestampFormat)}</span> : null}
         </p>
       ) : (
         <div className="approval-line">

@@ -1,6 +1,7 @@
 import { TriangleAlert, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { offerCompact } from "./compactOffer";
+import { useCompacting } from "../useCompacting";
 import type { ThreadItem } from "../../../product/timeline/types";
 import { api } from "../api";
 import type { EngineLimits, EngineStatus, JsonValue } from "../../../api/types";
@@ -34,9 +35,24 @@ export const percentLabel = (value: number) =>
 
 export function ContextMeter({ threadId, disabled }: { threadId: string; disabled: boolean }) {
   const usage = useThreadLogs((state) => state.logs[threadId]?.usage);
+  const thread = useWorkspace((state) => state.threads[threadId]);
+  const compacting = useCompacting(thread);
   const share = usageShare(usage);
-  const commands = useAsync(`meter-commands:${threadId}`, (signal) => api.commands(threadId, signal), { refreshOn: topics("models", `models:${engineOf(threadId)}`) });
+  const commands = useAsync(`meter-commands:${threadId}`, (signal) => api.commands(threadId, signal), {
+    enabled: share !== null,
+    refreshOn: topics("models", `models:${engineOf(threadId)}`),
+  });
+  const activeThreadId = useRef(threadId);
+  activeThreadId.current = threadId;
+  const pending = useRef(false);
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    activeThreadId.current = threadId;
+    pending.current = false;
+    setBusy(false);
+    setError(null);
+  }, [threadId]);
   if (!share) return null;
   const percent = Math.min((share.used / share.window) * 100, 100);
   const shown = percentLabel(percent);
@@ -57,16 +73,43 @@ export function ContextMeter({ threadId, disabled }: { threadId: string; disable
       </span>
     );
   }
+  const inProgress = busy || compacting;
   const compact = () => {
+    if (pending.current || disabled || inProgress) return;
+    const targetThreadId = threadId;
+    pending.current = true;
+    setBusy(true);
     setError(null);
-    api.startRun(threadId, "/compact").then(
-      () => void useWorkspace.getState().refreshThread(threadId),
-      (failure: unknown) => setError(`Couldn't compact. ${toFailure(failure).message}`),
-    );
+    api.startRun(targetThreadId, "/compact").then(
+      (run) => {
+        if (run?.id) useThreadLogs.getState().addPrompt(targetThreadId, { runId: run.id, text: "/compact" });
+        void useWorkspace.getState().refreshThread(targetThreadId);
+      },
+      (failure: unknown) => {
+        if (activeThreadId.current === targetThreadId) {
+          setError(`Couldn't compact. ${toFailure(failure).message}`);
+        }
+      },
+    ).finally(() => {
+      if (activeThreadId.current === targetThreadId) {
+        pending.current = false;
+        setBusy(false);
+      }
+    });
   };
-  const action = error ?? `${label}. Compact the conversation`;
+  const action = inProgress
+    ? "Compacting conversation…"
+    : error ?? `${label}. Compact the conversation`;
   return (
-    <button type="button" className="context-meter" aria-label={action} title={action} disabled={disabled} onClick={compact}>
+    <button
+      type="button"
+      className="context-meter"
+      aria-label={action}
+      title={action}
+      aria-busy={inProgress || undefined}
+      disabled={disabled || inProgress}
+      onClick={compact}
+    >
       {ring}
     </button>
   );
@@ -93,11 +136,15 @@ export function CompactOffer({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Codex streams its usage into the log; Claude's is kept on the thread, so it is read once a turn.
+  const eligible = !dismissed && engine === "claude" && !active && items.length > 0;
   const logged = useThreadLogs((state) => state.logs[threadId]?.usage);
   const lastTs = items.at(-1)?.ts ?? "";
-  const kept = useAsync(`compact-usage:${threadId}:${lastTs}`, (signal) => api.threadUsage(threadId, signal));
+  const kept = useAsync(`compact-usage:${threadId}:${lastTs}`, (signal) => api.threadUsage(threadId, signal), { enabled: eligible && !logged });
   const usage = logged ?? kept.data ?? null;
-  const commands = useAsync(`compact-commands:${threadId}`, (signal) => api.commands(threadId, signal), { refreshOn: topics("models", `models:${engineOf(threadId)}`) });
+  const commands = useAsync(`compact-commands:${threadId}`, (signal) => api.commands(threadId, signal), {
+    enabled: eligible,
+    refreshOn: topics("models", `models:${engineOf(threadId)}`),
+  });
   if (dismissed || !offerCompact({ engine, activeRun: active, items, arrivedAt, usage })) return null;
   // The lifetime decides the window, so nothing is offered before the kept report has been read.
   if (!logged && kept.status === "loading") return null;
@@ -118,7 +165,7 @@ export function CompactOffer({
   };
   return (
     <p className="compact-offer" role="status">
-      <span>{error ?? "This thread's prompt cache has expired. Compact it before the next turn?"}</span>
+      <span>{error ?? "Prompt cache expired. Compact before next turn?"}</span>
       <Button small disabled={busy} onClick={compact}>
         Compact
       </Button>
@@ -156,7 +203,7 @@ export function StopNotice({ threadId, runId }: { threadId: string; runId: strin
   return (
     <p className="composer-banner" role="status">
       <TriangleAlert size={14} aria-hidden />
-      <span>{error ?? "Agent not responding to Stop. Force stop kills its processes."}</span>
+      <span>{error ?? "Not responding. Force stop kills processes."}</span>
       <Button small tone="quiet" disabled={forcing} onClick={force}>
         {forcing ? "Force stopping..." : "Force stop"}
       </Button>

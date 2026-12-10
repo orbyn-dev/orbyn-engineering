@@ -265,7 +265,7 @@ async fn with_the_preview_flag_off_the_tool_does_not_exist() {
         )
         .await;
     assert_eq!(reply["error"]["message"], "Unknown tool crew_route.");
-    assert!(!CoreConfig::new("/x".into(), "http://127.0.0.1:1".into()).crew_preview);
+    assert!(CoreConfig::new("/x".into(), "http://127.0.0.1:1".into()).crew_preview);
 }
 
 #[tokio::test]
@@ -727,4 +727,342 @@ async fn setting_and_reading_check_the_preview_flag_and_the_project() {
             .await
             .is_err()
     );
+}
+
+#[tokio::test]
+async fn ready_team_profile_hides_crew_route_and_routes_via_profile_without_tier_below_lead() {
+    use orbyn_contracts::{
+        BotEffort, BotFaceShape, CrewBotConfig, CrewBotRole, CrewThreadMode, ProjectCrewProfile,
+        ProjectCrewProfileState, ThreadPostRequest,
+    };
+
+    fn opencode_fixture(installed: bool, auth: AuthState) -> Fixture {
+        fixture(true, move |starts| {
+            let mut opencode = scripted("opencode", starts);
+            opencode.installed = installed;
+            opencode.auth = auth;
+            opencode.models = vec![model(
+                "deepseek-v4.1-flash-free",
+                "DeepSeek V4.1 Flash",
+                true,
+            )];
+            vec![scripted("alpha", starts), opencode]
+        })
+    }
+
+    fn opencode_profile(project_id: &str, mode: CrewThreadMode) -> ProjectCrewProfile {
+        ProjectCrewProfile {
+            project_id: project_id.to_owned(),
+            state: ProjectCrewProfileState::Ready,
+            stale_reasons: Vec::new(),
+            default_thread_mode: Some(mode),
+            roster: vec![
+                CrewBotConfig {
+                    id: "review".into(),
+                    name: "Review".into(),
+                    role: CrewBotRole::Reviewer,
+                    face_shape: BotFaceShape::Hex,
+                    face_color: "#22C55E".into(),
+                    provider: "opencode".into(),
+                    model: "deepseek-v4.1-flash-free".into(),
+                    effort: BotEffort::Medium,
+                    worktree_isolated: false,
+                    enabled: true,
+                },
+                CrewBotConfig {
+                    id: "research".into(),
+                    name: "Research".into(),
+                    role: CrewBotRole::Researcher,
+                    face_shape: BotFaceShape::Circle,
+                    face_color: "#06B6D4".into(),
+                    provider: "opencode".into(),
+                    model: "deepseek-v4.1-flash-free".into(),
+                    effort: BotEffort::Medium,
+                    worktree_isolated: false,
+                    enabled: true,
+                },
+                CrewBotConfig {
+                    id: "build".into(),
+                    name: "Build".into(),
+                    role: CrewBotRole::Builder,
+                    face_shape: BotFaceShape::Squircle,
+                    face_color: "#4F8EF7".into(),
+                    provider: "opencode".into(),
+                    model: "deepseek-v4.1-flash-free".into(),
+                    effort: BotEffort::Medium,
+                    worktree_isolated: true,
+                    enabled: true,
+                },
+            ],
+            max_parallel_bots: 4,
+            turn_budget: 20,
+            cleanup_worktrees: true,
+            max_depth: 1,
+            checks: Vec::new(),
+            detected_stack: Vec::new(),
+            updated_at: None,
+        }
+    }
+
+    let f = opencode_fixture(true, AuthState::NotApplicable);
+
+    // 1. Unconfigured profile lists crew_route.
+    let unconfigured_tools = names(&f.rpc("tools/list", json!({})).await);
+    assert!(
+        unconfigured_tools.contains(&"crew_route".to_owned()),
+        "{unconfigured_tools:?}"
+    );
+    assert!(
+        unconfigured_tools.contains(&"crew_delegate".to_owned()),
+        "{unconfigured_tools:?}"
+    );
+
+    // 2. Ready + Team profile omits crew_route while keeping crew_delegate.
+    f.core
+        .crew_save_project_profile(
+            &f.project,
+            opencode_profile(&f.project, CrewThreadMode::Team),
+        )
+        .await
+        .unwrap();
+    let team_tools = names(&f.rpc("tools/list", json!({})).await);
+    assert!(
+        !team_tools.contains(&"crew_route".to_owned()),
+        "{team_tools:?}"
+    );
+    assert!(
+        team_tools.contains(&"crew_delegate".to_owned()),
+        "{team_tools:?}"
+    );
+
+    // 3. Direct crew_route calls route through the Ready Team profile without tier_below_lead.
+    for (role, extra, expected_bot) in [
+        ("code_review", json!({}), "review"),
+        ("review", json!({ "lane": "review" }), "review"),
+        ("scout", json!({}), "research"),
+    ] {
+        let mut args = json!({ "brief": draft(json!({})), "role": role });
+        for (k, v) in extra.as_object().cloned().unwrap_or_default() {
+            args[k] = v;
+        }
+        let (answer, is_error) = f.route(args).await;
+        assert!(!is_error, "{role}: {answer}");
+        assert_eq!(answer["routed"], true, "{role}: {answer}");
+        assert_eq!(answer["delegate_tool"], "crew_delegate", "{role}: {answer}");
+        assert_eq!(
+            answer["recommended_bot"]["bot_id"], expected_bot,
+            "{role}: {answer}"
+        );
+        assert_eq!(answer["decision"]["engine"], "opencode", "{role}: {answer}");
+        assert!(
+            matches!(
+                CrewObject::parse(&answer["decision"]),
+                Ok(CrewObject::RouteDecision(_))
+            ),
+            "{role}: {answer}"
+        );
+        let rejected = answer["decision"]["rejected"].as_array().unwrap();
+        assert!(
+            rejected.iter().all(|r| r["why"] != "tier_below_lead"),
+            "{role}: {answer}"
+        );
+    }
+
+    // 4. Explicit brief.engine not matching any enabled bot refuses without silent swap or tier_below_lead.
+    let (mismatch, is_error) = f
+        .route(json!({
+            "brief": draft(json!({ "engine": { "id": "alpha", "assigned_by": "person" } })),
+            "role": "code_review"
+        }))
+        .await;
+    assert!(!is_error, "{mismatch}");
+    assert_eq!(mismatch["routed"], false, "{mismatch}");
+    assert_eq!(
+        mismatch["refusal"]["requested"]["engine"], "alpha",
+        "{mismatch}"
+    );
+    let mismatch_rejected = mismatch["refusal"]["rejected"].as_array().unwrap();
+    assert!(
+        mismatch_rejected
+            .iter()
+            .all(|r| r["why"] != "tier_below_lead"),
+        "{mismatch}"
+    );
+
+    // 4b. Matching provider with a different model refuses without silent swap or tier_below_lead.
+    let (model_mismatch, is_error) = f
+        .route(json!({
+            "brief": draft(json!({ "engine": { "id": "opencode", "model": "other-model", "assigned_by": "person" } })),
+            "role": "code_review"
+        }))
+        .await;
+    assert!(!is_error, "{model_mismatch}");
+    assert_eq!(model_mismatch["routed"], false, "{model_mismatch}");
+    assert_eq!(
+        model_mismatch["refusal"]["requested"]["engine"], "opencode",
+        "{model_mismatch}"
+    );
+    assert_eq!(
+        model_mismatch["refusal"]["requested"]["model"], "other-model",
+        "{model_mismatch}"
+    );
+    let model_mismatch_rejected = model_mismatch["refusal"]["rejected"].as_array().unwrap();
+    assert!(
+        model_mismatch_rejected
+            .iter()
+            .all(|r| r["why"] != "tier_below_lead"),
+        "{model_mismatch}"
+    );
+
+    // 4c. Matching provider and model succeeds.
+    let (model_match, is_error) = f
+        .route(json!({
+            "brief": draft(json!({ "engine": { "id": "opencode", "model": "deepseek-v4.1-flash-free", "assigned_by": "person" } })),
+            "role": "code_review"
+        }))
+        .await;
+    assert!(!is_error, "{model_match}");
+    assert_eq!(model_match["routed"], true, "{model_match}");
+    assert_eq!(
+        model_match["decision"]["engine"], "opencode",
+        "{model_match}"
+    );
+    assert_eq!(
+        model_match["decision"]["model"], "deepseek-v4.1-flash-free",
+        "{model_match}"
+    );
+
+    // 5. Worker caller still receives NotAuthorized.
+    let lead_thread_id = f
+        .core
+        .store
+        .list_threads(Some(&f.project), false)
+        .unwrap()
+        .into_iter()
+        .next()
+        .unwrap()
+        .id;
+    let worker_thread = f
+        .core
+        .store
+        .create_thread(NewThread {
+            project_id: f.project.clone(),
+            title: "worker".into(),
+            engine: "opencode".into(),
+            model: None,
+            cwd: "/project".into(),
+            worktree: None,
+            skill_profile: None,
+            parent_thread_id: Some(lead_thread_id.clone()),
+            relation: Some("crew_worker".into()),
+            scratch: false,
+        })
+        .unwrap();
+    let brief = test_brief();
+    let task = f
+        .core
+        .store
+        .create_crew_task(&brief, &test_key(&brief), "run-w")
+        .unwrap();
+    f.core
+        .store
+        .add_crew_run(&task.id, &lead_thread_id, "worker-01")
+        .unwrap();
+    f.core
+        .store
+        .set_crew_worker(&task.id, &worker_thread.id, "/project", None)
+        .unwrap();
+    let worker_token = f
+        .core
+        .mcp
+        .register(McpBinding {
+            scope: RunScope {
+                run_id: "run-worker".into(),
+                thread_id: worker_thread.id,
+                project_id: f.project.clone(),
+                engine: "opencode".into(),
+                family: "opencode".into(),
+                write_scope: None,
+                mode: PermissionMode::Supervised,
+            },
+            permission_prompt: false,
+            skills: Vec::new(),
+        })
+        .unwrap();
+    let worker_reply = f
+        .core
+        .mcp
+        .handle(
+            &worker_token,
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "tools/call",
+                "params": { "name": "crew_route", "arguments": { "brief": draft(json!({})) } }
+            }),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    let worker_err: Value = serde_json::from_str(
+        worker_reply["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(worker_reply["result"]["isError"], true, "{worker_reply}");
+    assert_eq!(worker_err["code"], "not_authorized", "{worker_err}");
+
+    // 6. Solo mode restores crew_route in tools/list.
+    let crew_store = crate::crew::profile::ProjectCrewStore::new(f.core.store.clone());
+    let global = crew_store.global_settings().unwrap();
+    let profile = crew_store.profile(&f.project).unwrap();
+    f.core
+        .crew_channels
+        .post(
+            &lead_thread_id,
+            &ThreadPostRequest {
+                project_id: f.project.clone(),
+                text: "solo mode check".into(),
+                mode: Some(CrewThreadMode::Solo),
+                reply_to_task_id: None,
+                run_solo_once: false,
+                estimated_files: None,
+                requires_new_test: false,
+                target_bot_id: None,
+            },
+            &profile,
+            &global,
+        )
+        .unwrap();
+    let solo_tools = names(&f.rpc("tools/list", json!({})).await);
+    assert!(
+        solo_tools.contains(&"crew_route".to_owned()),
+        "{solo_tools:?}"
+    );
+
+    // 7. Unavailable matched bot provider (LoggedOut / !installed) returns routed: false with not_signed_in / not_installed.
+    for (installed, auth, expected_why) in [
+        (true, AuthState::LoggedOut, "not_signed_in"),
+        (false, AuthState::NotApplicable, "not_installed"),
+    ] {
+        let f_unavail = opencode_fixture(installed, auth);
+        f_unavail
+            .core
+            .store
+            .save_project_crew_profile(
+                &opencode_profile(&f_unavail.project, CrewThreadMode::Team),
+                "test",
+            )
+            .unwrap();
+        let (answer, is_error) = f_unavail
+            .route(json!({ "brief": draft(json!({})), "role": "code_review" }))
+            .await;
+        assert!(!is_error, "{expected_why}: {answer}");
+        assert_eq!(answer["routed"], false, "{expected_why}: {answer}");
+        assert_eq!(
+            answer["refusal"]["rejected"][0]["why"], expected_why,
+            "{expected_why}: {answer}"
+        );
+    }
 }

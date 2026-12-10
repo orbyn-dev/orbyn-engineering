@@ -1,9 +1,12 @@
 /* Settings › Source control › Hosts: four columns, and the quieter row of a host that is off. */
-.set-host {
+.set-hosts {
+  container-type: inline-size;
+}
+.set-hosts .set-host {
   grid-template-columns: 28px minmax(0, 1fr) 150px 200px;
 }
-.set-host[data-off] .name,
-.set-host[data-off] .set-mark {
+.set-hosts .set-host[data-off] .name,
+.set-hosts .set-host[data-off] .set-mark {
   color: var(--color-textSoft);
 }
 .set-off {
@@ -21,6 +24,7 @@
 }
 .set-host-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
   gap: 6px;
@@ -44,13 +48,47 @@
   outline: 2px solid var(--color-focus);
   outline-offset: 2px;
 }
-.set-host .name,
-.set-host .sub {
+.set-hosts .set-host .name,
+.set-hosts .set-host .sub {
   overflow-wrap: anywhere;
 }
-@media (max-width: 600px) {
-  .set-host {
+@container (max-width: 599px) {
+  .set-hosts .set-host {
     grid-template-columns: 28px minmax(0, 1fr) minmax(0, 96px) minmax(0, 88px);
     gap: 8px;
+  }
+  .set-hosts .set-host > :nth-child(3) {
+    min-width: 0;
+  }
+  .set-hosts .set-host .set-pill {
+    max-width: 100%;
+    height: auto;
+    min-height: 22px;
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+}
+@container (max-width: 419px) {
+  .set-hosts .set-host {
+    grid-template-columns: 28px minmax(0, 1fr);
+    align-items: start;
+    gap: 8px 12px;
+    padding-block: 10px;
+  }
+  .set-hosts .set-host > :nth-child(2) {
+    min-width: 0;
+  }
+  .set-hosts .set-host > :nth-child(3) {
+    grid-column: 2;
+    justify-self: start;
+    min-width: 0;
+    max-width: 100%;
+  }
+  .set-hosts .set-host > :nth-child(4) {
+    grid-column: 2;
+    justify-self: start;
+    justify-content: flex-start;
+    min-width: 0;
+    max-width: 100%;
   }
 }

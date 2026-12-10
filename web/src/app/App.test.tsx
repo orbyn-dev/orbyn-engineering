@@ -6,6 +6,7 @@ import { ApiFailure, api } from "../api/client";
 import { useWorkspace } from "../product/state/workspace";
 import { installMockFetch, setViewportWidth } from "../test-support";
 import { useUi } from "../product/state/ui";
+import { fileTabId } from "../product/state/ui/fileTab";
 import "./routeScreens.test-support";
 import { App } from "./App";
 
@@ -40,27 +41,31 @@ describe("App against the mock API", () => {
     expect(bar).not.toHaveAttribute("data-tauri-drag-region");
   });
 
-  it("heads a thread with Terminal then Show side panel, each pressed while its panel is open", async () => {
+  it("x-panel-collapsed: heads a thread with Show side panel and Thread menu (containing Terminal, Details, Memory)", async () => {
     const user = userEvent.setup();
-    useUi.setState({ panelOpen: false, terminalOpen: false });
+    useUi.setState({ panelOpen: false, panelTab: null, terminalOpen: false });
     go("#/threads/t-approval");
     render(<App />);
-    const terminal = await screen.findByRole("button", { name: "Terminal" });
-    const side = screen.getByRole("button", { name: "Show side panel" });
-    expect(terminal.compareDocumentPosition(side) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const side = await screen.findByRole("button", { name: "Show side panel" });
+    const menuTrigger = screen.getByRole("button", { name: "Thread menu" });
+    expect(side.compareDocumentPosition(menuTrigger) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(side).toHaveAttribute("aria-pressed", "false");
-    expect(terminal).toHaveAttribute("aria-pressed", "false");
-    await user.click(terminal);
-    expect(useUi.getState().terminalOpen).toBe(true);
-    expect(terminal).toHaveAttribute("aria-pressed", "true");
-    // The terminal is the bottom drawer: it is no tab of the side panel.
-    expect(side).toHaveAttribute("aria-pressed", "false");
-    await user.click(side);
+    expect(screen.queryByRole("button", { name: "Terminal" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Details" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Memory" })).toBeNull();
+
+    await user.click(menuTrigger);
+    await user.click(await screen.findByRole("menuitem", { name: "Terminal" }));
     expect(useUi.getState().panelOpen).toBe(true);
+    expect(useUi.getState().panelTab).toBe("terminal");
     expect(side).toHaveAttribute("aria-pressed", "true");
     const context = within(screen.getByRole("complementary", { name: "Thread context" }));
     expect(context.getByRole("button", { name: "Open a tab" })).toBeInTheDocument();
-    expect(context.queryByRole("tab", { name: "Terminal" })).not.toBeInTheDocument();
+    expect(within(context.getByRole("tablist", { name: "Panel tabs" })).getByRole("tab", { name: "Terminal" })).toHaveAttribute("aria-selected", "true");
+
+    await user.click(side);
+    expect(useUi.getState().panelOpen).toBe(false);
+    expect(side).toHaveAttribute("aria-pressed", "false");
   });
 
   it("creates the thread on first send from the draft", async () => {
@@ -126,15 +131,15 @@ describe("App against the mock API", () => {
     expect(shelf.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  it("searches threads from the sidebar", async () => {
+  it("quick jumps to threads from the sidebar trigger", async () => {
     const user = userEvent.setup();
     render(<App />);
     const nav = await screen.findByRole("navigation", { name: "Workspace" });
     await within(nav).findByText("Upgrade tokio and fix the fallout");
-    await user.click(within(nav).getByRole("button", { name: "Search threads" }));
-    await user.type(within(nav).getByRole("searchbox", { name: "Search threads" }), "tokio");
-    expect(within(nav).queryByText("Explain how the event log resumes")).toBeNull();
-    expect(within(nav).getByText("Upgrade tokio and fix the fallout")).toBeInTheDocument();
+    await user.click(within(nav).getByRole("button", { name: /Quick jump/ }));
+    const palette = await screen.findByRole("dialog", { name: "Command palette" });
+    await user.type(within(palette).getByRole("combobox"), "tokio");
+    expect(await within(palette).findByText("Upgrade tokio and fix the fallout")).toBeInTheDocument();
   });
 
   it("renames a thread in a dialog: F2 opens it, Enter saves, Escape cancels", async () => {
@@ -364,6 +369,60 @@ describe("App against the mock API", () => {
       render(<App />);
       expect(await screen.findByText("Updates aren't set up for this build.")).toBeInTheDocument();
     });
+
+    it("update-current: lists the app, the CLI and the Skills library up to date, each with its kind, and only the update rows get What’s new", async () => {
+      idle();
+      mock.patchUpdates({ library: { ...mock.updates.library, behind: 0, incoming: [] } });
+      const user = userEvent.setup();
+      render(<App />);
+      const pill = await screen.findByRole("button", { name: /Updates available/ });
+      expect(pill).toHaveTextContent("App 1 · Engines 1");
+      await user.click(pill);
+      const dialog = await screen.findByRole("dialog", { name: "Update everything" });
+      expect(within(dialog).getByRole("heading", { name: "Update everything" })).toBeVisible();
+      expect(within(dialog).getByText("Updates install one at a time; a running agent keeps going and picks up its CLI next turn.")).toBeVisible();
+      const [app, cli, library] = within(dialog).getAllByRole("listitem");
+      expect(app).toHaveTextContent("Orbyn Engineering0.1.0 → 0.2.0What’s newRestarts the app");
+      expect(cli).toHaveTextContent("Claude Code2.1.14 → 2.1.20CLI");
+      expect(library).toHaveTextContent("Skills library8ede3c40 · Up to dateLibrary");
+      expect(within(app!).getByRole("button", { name: "What’s new" })).toHaveAttribute("aria-expanded", "false");
+      expect(within(cli!).queryByRole("button", { name: "What’s new" })).toBeNull();
+      expect(within(library!).queryByRole("button", { name: "What’s new" })).toBeNull();
+      expect(within(dialog).getByRole("button", { name: "Not now" })).toBeVisible();
+      expect(within(dialog).getByRole("button", { name: "Update everything" })).toBeEnabled();
+    });
+
+    it("update-notes: opening What’s new on the app row shows its release notes inline and leaves the other rows collapsed", async () => {
+      idle();
+      const user = userEvent.setup();
+      render(<App />);
+      const dialog = await openDialog(user);
+      const [app, cli, library] = within(dialog).getAllByRole("listitem");
+      await user.click(within(app!).getByRole("button", { name: "What’s new" }));
+      expect(within(app!).getByRole("button", { name: "What’s new" })).toHaveAttribute("aria-expanded", "true");
+      expect(within(app!).getByText("Faster thread loading")).toBeVisible();
+      expect(within(app!).getByText("Fixes terminal resize on Windows")).toBeVisible();
+      expect(within(library!).getByRole("button", { name: "What’s new" })).toHaveAttribute("aria-expanded", "false");
+      expect(within(library!).queryByText("2 new changes")).toBeNull();
+      expect(within(cli!).queryByRole("button", { name: "What’s new" })).toBeNull();
+    });
+
+    it("update-notes-library: opening What’s new on the Skills library row lists the count, then each change with its short id", async () => {
+      idle();
+      const user = userEvent.setup();
+      render(<App />);
+      const dialog = await openDialog(user);
+      const [app, , library] = within(dialog).getAllByRole("listitem");
+      await user.click(within(library!).getByRole("button", { name: "What’s new" }));
+      expect(library).toHaveTextContent("Skills library8ede3c40 → a1b2c3d0What’s newLibrary");
+      expect(within(library!).getByText("2 new changes")).toBeVisible();
+      const changes = within(library!).getAllByRole("listitem");
+      expect(changes.map((change) => change.textContent)).toEqual([
+        "a1b2c3d Add statechart review guidance",
+        "d4e5f6a Tighten worktree cleanup rules",
+      ]);
+      expect(within(app!).getByRole("button", { name: "What’s new" })).toHaveAttribute("aria-expanded", "false");
+    });
   });
 
   it("walks a new person from empty state to a thread", async () => {
@@ -498,7 +557,9 @@ describe("App against the mock API", () => {
     const user = userEvent.setup();
     go("#/settings/maintenance");
     render(<App />);
-    await user.click(await screen.findByText("Advanced"));
+    await screen.findByRole("button", { name: "Review update" });
+    const advanced = await screen.findAllByText("Advanced");
+    await user.click(advanced.at(-1)!);
     await user.click(await screen.findByRole("button", { name: "Use this folder" }));
     await waitFor(() => expect(screen.getByRole("button", { name: "Use this folder" })).toBeEnabled(), { timeout: 3000 });
     expect(screen.queryByRole("alert")).toBeNull();
@@ -654,14 +715,14 @@ describe("App against the mock API", () => {
     render(<App />);
     expect(await screen.findByText("Couldn't load providers")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Retry" }));
-    expect(await screen.findByRole("button", { name: "Claude (SDK)" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Claude" })).toBeInTheDocument();
   });
 
   it("confirms an engine update and refuses during an active run", async () => {
     const user = userEvent.setup();
     go("#/settings/providers");
     render(<App />);
-    await user.click(await screen.findByRole("button", { name: "Claude (SDK)" }));
+    await user.click(await screen.findByRole("button", { name: "Claude" }));
     await user.click(await screen.findByRole("button", { name: "Update to 2.1.20" }));
     const dialog = await screen.findByRole("dialog", { name: "Update Claude Code?" });
     expect(within(dialog).getByText("npm install -g @anthropic-ai/claude-code")).toBeInTheDocument();
@@ -691,8 +752,11 @@ describe("App against the mock API", () => {
     })) as unknown as typeof window.matchMedia;
     const user = userEvent.setup();
     render(<App />);
-    await user.click(await screen.findByRole("button", { name: "Details" }));
-    const details = await screen.findByRole("dialog", { name: "Thread details" });
+    await user.click(await screen.findByRole("button", { name: "Thread menu" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Details" }));
+    const context = await screen.findByRole("complementary", { name: "Thread context" });
+    const details = await within(context).findByRole("group", { name: "Thread details" });
+    expect(screen.queryByRole("dialog", { name: "Thread details" })).toBeNull();
     await waitFor(() => expect(details).toHaveTextContent("+42 −3"));
     expect(within(details).getByText("approval-timeout")).toBeInTheDocument();
     expect(within(details).queryByText("Commit")).toBeNull();
@@ -729,6 +793,94 @@ describe("App against the mock API", () => {
     } finally {
       await act(async () => { releaseKeybindings(); });
     }
+  });
+
+  it("palette-go-to-file: Ctrl+P opens the palette as Go to file, its rows are the checkout's files from the search, and picking one opens it in a panel tab", async () => {
+    const user = userEvent.setup();
+    const search = vi.spyOn(api, "searchFiles").mockResolvedValue([
+      { path: "src/auth/redirect.ts", line: 0, text: "" },
+      { path: "src/auth/session.ts", line: 0, text: "" },
+    ]);
+    go("#/threads/t-done");
+    render(<App />);
+    await screen.findByRole("textbox", { name: /^Message/ });
+    await user.keyboard("{Control>}p{/Control}");
+    const palette = await screen.findByRole("dialog", { name: "Command palette" });
+    const field = within(palette).getByRole("combobox", { name: "Search" });
+    expect(field).toHaveAttribute("placeholder", "Go to file");
+    await user.type(field, "auth");
+    // The rows are the paths the file search answered for this thread, not the palette's own actions or threads.
+    expect(await within(palette).findByText("src/auth/redirect.ts")).toBeInTheDocument();
+    expect(within(palette).getByText("src/auth/session.ts")).toBeInTheDocument();
+    expect(search).toHaveBeenCalledWith("t-done", "auth", false, expect.anything(), undefined);
+    await user.click(within(palette).getByText("src/auth/session.ts"));
+    expect(screen.queryByRole("dialog", { name: "Command palette" })).toBeNull();
+    const ui = useUi.getState();
+    expect(ui.panelOpen).toBe(true);
+    expect(ui.panelTab).toBe(fileTabId({ kind: "thread", path: "src/auth/session.ts" }));
+    search.mockRestore();
+  });
+
+  /** Ctrl+P on a thread, then `redir` typed, with the checkout's search answering `answer`. */
+  async function goToFile(answer: () => ReturnType<typeof api.searchFiles>) {
+    const user = userEvent.setup();
+    const search = vi.spyOn(api, "searchFiles").mockImplementation(answer);
+    go("#/threads/t-done");
+    render(<App />);
+    await screen.findByRole("textbox", { name: /^Message/ });
+    await user.keyboard("{Control>}p{/Control}");
+    const palette = await screen.findByRole("dialog", { name: "Command palette" });
+    await user.type(within(palette).getByRole("combobox", { name: "Search" }), "redir");
+    return { user, palette, search };
+  }
+
+  it("palette-go-to-file: each row is a file icon and the path, under the Go to file heading, and nothing else", async () => {
+    const { palette, search } = await goToFile(async () => [
+      { path: "auth/redirect.ts", line: 0, text: "" },
+      { path: "auth/redirect.test.ts", line: 0, text: "" },
+      { path: "web/pages/redirectNotice.tsx", line: 0, text: "" },
+    ]);
+    await within(palette).findByText("auth/redirect.ts");
+    expect(palette.querySelector(".palette-group")).toHaveTextContent("Go to file");
+    const rows = [...palette.querySelectorAll<HTMLButtonElement>("#palette-list button")];
+    expect(rows.map((row) => row.textContent)).toEqual(["auth/redirect.ts", "auth/redirect.test.ts", "web/pages/redirectNotice.tsx"]);
+    for (const row of rows) {
+      expect(row.querySelector("svg")).not.toBeNull();
+      expect(row.querySelectorAll("span")).toHaveLength(1);
+    }
+    search.mockRestore();
+  });
+
+  it("palette-go-to-file: Enter opens the highlighted file in a panel tab and closes the palette", async () => {
+    const { user, palette, search } = await goToFile(async () => [
+      { path: "auth/redirect.ts", line: 0, text: "" },
+      { path: "auth/redirect.test.ts", line: 0, text: "" },
+    ]);
+    await within(palette).findByText("auth/redirect.ts");
+    await user.keyboard("{ArrowDown}{Enter}");
+    expect(screen.queryByRole("dialog", { name: "Command palette" })).toBeNull();
+    const ui = useUi.getState();
+    expect(ui.panelOpen).toBe(true);
+    expect(ui.panelTab).toBe(fileTabId({ kind: "thread", path: "auth/redirect.test.ts" }));
+    search.mockRestore();
+  });
+
+  it("palette-go-to-file: a search that finds nothing says No results", async () => {
+    const { palette, search } = await goToFile(async () => []);
+    expect(await within(palette).findByText("No results")).toBeInTheDocument();
+    expect(palette.querySelectorAll("#palette-list button")).toHaveLength(0);
+    search.mockRestore();
+  });
+
+  it("palette-go-to-file: a repository that is not trusted gets a note instead of an empty list", async () => {
+    const { palette, search } = await goToFile(async () => {
+      throw new ApiFailure("repo_untrusted", "Trust this repository to search its files.", 409);
+    });
+    const note = await within(palette).findByRole("status");
+    expect(note).toHaveTextContent("Trust this repository to search its files.");
+    expect(within(palette).queryByText("No results")).toBeNull();
+    expect(palette.querySelectorAll("#palette-list button")).toHaveLength(0);
+    search.mockRestore();
   });
 
   it("settles a thread from its menu", async () => {
@@ -872,6 +1024,31 @@ describe("App against the mock API", () => {
     expect(behind?.childElementCount).toBeGreaterThan(0);
   });
 
+  it("toggles data-inspecting while keeping the covered thread mounted in .main-view", async () => {
+    const user = userEvent.setup();
+    go("#/threads/t-done");
+    const { container } = render(<App />);
+    await screen.findByRole("button", { name: "Show side panel" });
+
+    const nav = screen.getByRole("navigation", { name: "Workspace" });
+    await user.click(nav.querySelector<HTMLAnchorElement>('a[href="#/settings"]')!);
+    const settingsRegion = await screen.findByRole("region", { name: "Settings" });
+    await user.click(within(settingsRegion).getByRole("link", { name: "Appearance" }));
+    await user.click(await screen.findByRole("button", { name: "Edit…" }));
+    await user.click(await screen.findByRole("button", { name: "Inspect" }));
+
+    expect(document.documentElement.dataset.inspecting).toBe("true");
+    const behind = container.querySelector(".main-view");
+    expect(behind).not.toBeNull();
+    expect(behind).toHaveAttribute("hidden");
+    expect(behind).not.toHaveAttribute("inert");
+    expect(within(behind as HTMLElement).getByRole("button", { name: "Show side panel", hidden: true })).toBeInTheDocument();
+
+    await user.keyboard("{Escape}");
+    expect(document.documentElement.dataset.inspecting).toBeUndefined();
+    expect(await screen.findByText("Nothing picked. The colours are as they were.")).toBeInTheDocument();
+  });
+
   it("switches the workspace layout and remembers it", async () => {
     const user = userEvent.setup();
     go("#/settings/appearance");
@@ -910,7 +1087,8 @@ describe("App against the mock API", () => {
     expect(window.history.length).toBe(length + 1);
     expect(window.history.state).toMatchObject({ orbynSettings: true });
 
-    await user.click(screen.getByRole("button", { name: "Close settings" }));
+    expect(screen.queryByRole("button", { name: "Close settings" })).toBeNull();
+    fireEvent.keyDown(document, { key: "Escape" });
     await waitFor(() => expect(window.location.hash).toBe("#/threads/t-done"));
     expect(screen.queryByRole("region", { name: "Settings" })).toBeNull();
     // Closing added nothing: one entry for the visit and no second one to back out of.

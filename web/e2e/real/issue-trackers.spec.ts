@@ -46,7 +46,7 @@ test("the trackers route lists every tracker and GitHub is connected through gh"
   expect(rows.slice(1).every((row) => !row.connected)).toBe(true);
 });
 
-test("Settings › Source control draws the Issue trackers group and the Hosts table, and offers no host on/off control", async ({ page }) => {
+test("Settings › Source control draws the Issue trackers group and the Hosts table, whose only controls are each host’s More menu", async ({ page }) => {
   await page.goto(`${service.page}#/settings/source-control`);
   await expect(page.getByText("Issue trackers", { exact: false }).first()).toBeVisible({ timeout: 30_000 });
   const trackers = page.getByRole("table", { name: "Issue trackers" });
@@ -75,11 +75,14 @@ test("Settings › Source control draws the Issue trackers group and the Hosts t
   // Signed in is the stand-in's own answer: the probe ran it (version and sign-in questions) rather than only finding it.
   expect(service.ghCalls()).toEqual(expect.arrayContaining([["--version"], ["auth", "status"]]));
   await expect(page.getByRole("button", { name: "Rescan" })).toBeVisible();
-  // The page's switches belong to preferences (Automatically pull); no source-control host has a local on/off control, and no
-  // host row carries an account picker or a switch, toggle, button, checkbox or radio of its own.
+  // The page's switches belong to preferences (Automatically pull). A host row carries no switch, checkbox, radio or account
+  // picker; turning a host off or on is its More menu ("Turn off", "Rescan") or the Turn on button of an off row.
   expect(await page.getByRole("switch").count()).toBeGreaterThan(0);
   await expect(hosts.getByRole("switch")).toHaveCount(0);
-  await expect(hosts.getByRole("button")).toHaveCount(0);
+  const buttons = hosts.getByRole("button");
+  const count = await buttons.count();
+  expect(count).toBeGreaterThan(0);
+  for (let i = 0; i < count; i += 1) await expect(buttons.nth(i)).toHaveAccessibleName(/^More for /);
   await expect(hosts.getByRole("combobox")).toHaveCount(0);
   await expect(hosts.getByRole("checkbox")).toHaveCount(0);
   await expect(hosts.getByRole("radio")).toHaveCount(0);

@@ -24,8 +24,9 @@
 }
 .chrow {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 6px 8px;
   min-width: 0;
 }
 .chrow .icon-btn {
@@ -60,6 +61,7 @@
   align-items: center;
   gap: 5px;
   min-width: 0;
+  max-width: 100%;
   height: 26px;
   padding: 0 8px;
   border: 1px solid var(--color-border);
@@ -215,20 +217,26 @@
 .fh2 {
   display: flex;
   flex: none;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-  height: 34px;
-  padding: 0 10px 0 12px;
+  gap: 6px 8px;
+  min-width: 0;
+  min-height: 34px;
+  padding: 4px 10px 4px 12px;
   border-bottom: 1px solid var(--color-border);
   background: var(--color-rowHover);
   color: var(--color-text);
   font-size: var(--text-nav);
 }
 .fh2 .nm {
-  flex: 1;
+  flex: 1 1 80px;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fh2 .num {
+  flex: none;
   white-space: nowrap;
 }
 .segx {
@@ -411,6 +419,7 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
+  min-width: 0;
   margin: 4px 12px 6px 56px;
   padding: 8px 10px;
   border: 1px solid var(--color-borderStrong);
@@ -420,12 +429,15 @@
   font-family: var(--font-sans);
   font-size: var(--text-meta);
   white-space: normal;
+  overflow-wrap: anywhere;
 }
 .cmt2 b {
   color: var(--color-text);
   font-weight: 500;
 }
 .cmt2 .ta {
+  width: 100%;
+  min-width: 0;
   min-height: 44px;
   padding: 6px 8px;
   border: 1px solid var(--color-borderStrong);
@@ -437,11 +449,19 @@
 }
 .cmt2 .row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
+  min-width: 0;
 }
 .cmt2 .grow {
   flex: 1;
+  min-width: 0;
+}
+@media (max-width: 640px) {
+  .cmt2 {
+    margin-left: 12px;
+  }
 }
 .cmt2 p {
   margin: 0;
@@ -510,6 +530,10 @@
   padding: 6px 12px 0;
 }
 /* The turn and commit pickers: a row of a commit reads hash, subject, author and time. */
+.popup-menu[aria-label="Turn"],
+.popup-menu[aria-label="Commit"] {
+  max-width: calc(100vw - 16px);
+}
 .popup-menu .pk-hash {
   flex: none;
   color: var(--color-muted);
@@ -558,9 +582,15 @@
 /* Hunk actions: Revert hunk in the header of the hunk under the pointer or the keyboard, a pencil on the line, and the line editor. */
 .pd-hh {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+  min-width: 0;
   min-height: 26px;
+}
+.pd-hh > span:first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .pd-hh .pd-ha {
   display: flex;
@@ -592,6 +622,10 @@
 .pd-hb:hover {
   color: var(--color-text);
 }
+.pd-hb:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
 .pd-hb.ic1 {
   width: 24px;
   padding: 0;
@@ -603,10 +637,27 @@
   right: 6px;
   opacity: 0;
 }
+.pd-hb.pd-pen:disabled {
+  opacity: 0;
+}
 .d2 .l:hover .pd-pen,
 .d2 .l.hov .pd-pen,
 .pd-pen:focus-visible {
   opacity: 1;
+}
+.d2 .l:hover .pd-pen:disabled,
+.d2 .l.hov .pd-pen:disabled,
+.pd-pen:disabled:focus-visible {
+  opacity: 0.5;
+}
+@media (hover: none), (pointer: coarse) {
+  .pd-hh .pd-ha,
+  .pd-pen {
+    opacity: 1;
+  }
+  .pd-hb.pd-pen:disabled {
+    opacity: 0.5;
+  }
 }
 .pd-ledit {
   position: relative;

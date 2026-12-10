@@ -5,6 +5,7 @@ import type { MockApi } from "../../../../../mock/api";
 import type { Project } from "../../../../generated/Project";
 import { useWorkspace } from "../../../../product/state/workspace";
 import { installMockFetch } from "../../../../test-support";
+import { AutopilotSettings } from "./AutopilotSettings";
 import { CrewSettingsSection } from "./CrewSettings";
 import { crewApi } from "./api";
 import { stamp } from "./areas";
@@ -47,14 +48,12 @@ describe("autonomy-table", () => {
     expect(screen.getByText(`As of ${stamp(at(6, 17, 0)).replace(/^(\w+ \d+ \w+),/, `$1 2026,`)}`)).toBeVisible();
     expect(screen.getByText("Repo: orbyn-engineering")).toBeVisible();
     expect(screen.getByText("Repo ceiling: Full · change it in Settings › Crew")).toBeVisible();
-    expect(screen.getByText("Window: 14 days")).toBeVisible();
-    expect(screen.getByText(/at least 5 merges in the window and at least 2 of them reverted/)).toBeVisible();
-    expect(screen.getByText(/These thresholds are Proposed\./)).toBeVisible();
+    expect(screen.getByText("Window: 30 days")).toBeVisible();
+    expect(screen.getByText(/clean merges in 30 days/)).toBeVisible();
+    expect(screen.getByText(/Thresholds are Proposed\./)).toBeVisible();
     expect(screen.getByText("Workers run as you, with your machine’s permissions.")).toBeVisible();
     // Nothing is a sample here: the data is the service's.
     expect(screen.queryByText("Sample data")).toBeNull();
-    // Earning a higher mode is not built, so nothing offers it.
-    expect(screen.queryByText(/earned|Earn upward/i)).toBeNull();
   });
 
   it("is not drawn while Crew has no repository to read", async () => {
@@ -76,21 +75,24 @@ describe("autonomy-table", () => {
 describe("autonomy-repos", () => {
   const project = (id: string, name: string): Project => ({ id, name, trusted: true, is_git: true, path: `/fixture/${id}` } as Project);
 
-  it("with more than one repo the Repo chip is the Planned selector, and the page reads the repo in the address", async () => {
+  it("with more than one repo the Repo chip stays a plain chip without a Planned label or dropdown chevron, and the page reads the repo in the address", async () => {
     useWorkspace.setState({ projects: { data: [project("p-app", "orbyn-engineering"), project("p-notes", "orbyn-notes")], loading: false, error: null } });
     const spy = vi.spyOn(crewApi, "areas");
     mock.reset("crew-areas");
     window.location.hash = "#/settings/crew/areas?repo=p-notes";
     render(<CrewSettingsSection />);
     const chip = await screen.findByText("Repo: orbyn-notes");
-    expect(chip).toHaveClass("ar-mk-pick");
-    // The menu is not built: the chip and its Planned label are all the design's selector draws today.
-    expect(screen.getByTitle(/no repo selector/)).toHaveTextContent("Planned");
+    expect(chip).toHaveClass("ar-mk");
+    expect(chip).not.toHaveClass("ar-mk-pick");
+    expect(chip.querySelectorAll("svg")).toHaveLength(1);
+    expect(screen.queryByText("Planned")).toBeNull();
+    expect(screen.queryByTitle(/no repo selector/)).toBeNull();
     expect(spy).toHaveBeenCalledWith("p-notes", expect.anything());
   });
 
   it("with one repo the chip is plain, with no selector or Planned label", async () => {
     await open("crew-areas");
+    expect(screen.getByText("Repo: orbyn-engineering")).toHaveClass("ar-mk");
     expect(screen.getByText("Repo: orbyn-engineering")).not.toHaveClass("ar-mk-pick");
     expect(screen.queryByTitle(/no repo selector/)).toBeNull();
   });
@@ -103,9 +105,9 @@ describe("autonomy-tripped", () => {
     const row = rowOf("web/auth");
     expect(cells(row)).toEqual(["web/auth", `OnDemoted ${stamp(at(7, 15, 36))}: 2 reverts in 14 days`, "2 of 9 reverted", "Escaped: Not measured", "14 days9 merges"]);
     const panel = screen.getByRole("region", { name: "Why web/auth moved from Full to On" });
-    expect(panel).toHaveTextContent("2 reverts in 14 days, in 9 merges (a trip needs 5 merges and 2 reverted)");
+    expect(panel).toHaveTextContent("2 reverts in 14 days, in 9 merges (a trip needs 10 merges and 1 reverted)");
     expect(panel).toHaveTextContent("A High risk diff in web/auth waits for you at the merge gate. Low and Medium still merge by themselves. The risk tier itself is unchanged.");
-    expect(panel).toHaveTextContent("14 days have passed since the last revert with none, and 5 merges since then with none reverted (Proposed)");
+    expect(panel).toHaveTextContent("30 days have passed since the last revert with none, and 10 merges since then with none reverted (Proposed)");
     expect(panel).toHaveTextContent("Full: the circuit breaker only demotes an area whose ceiling is Full, to On, and it never goes above the ceiling");
     expect(within(panel).getByRole("button", { name: "Override…" })).toBeVisible();
     // Every other area keeps its mode.
@@ -157,7 +159,7 @@ describe("autonomy-criteria-met", () => {
     const panel = screen.getByRole("region", { name: "web/auth meets the criteria, and returns at the next merge" });
     expect(panel).toHaveTextContent("No revert for 14 of the 14 days.");
     expect(panel).toHaveTextContent("6 merges since then, none reverted (5 needed).");
-    expect(panel).toHaveTextContent("the restore is checked at a merge, not on a clock. web/auth stays on On until the next merge in it");
+    expect(panel).toHaveTextContent("restore checks happen on merge. web/auth stays on On and High-risk diffs still wait for you until the next merge");
   });
 });
 
@@ -180,8 +182,37 @@ describe("autonomy-lowdata", () => {
       expect(cells(rowOf(area))[1]).toBe("FullNo change until there is data");
       expect(rowOf(area)).toHaveTextContent("Reverted: Not measured");
     }
-    const panel = screen.getByRole("region", { name: "Not enough data: each area has fewer than 5 merges" });
-    expect(panel).toHaveTextContent("A trip needs at least 5 merges in the window. Below that Crew shows the merges themselves and changes nothing");
+    const panel = screen.getByRole("region", { name: "Not enough data: each area has fewer than 10 merges" });
+    expect(panel).toHaveTextContent("A trip needs at least 10 merges in the window. Below that Crew shows the merges themselves and changes nothing");
+  });
+});
+
+describe("autonomy-promoted and earning", () => {
+  it("shows earning progress and 0-merge start state with measured escapes", async () => {
+    await open("crew-areas-earning");
+    expect(cells(rowOf("web/auth"))).toEqual([
+      "web/auth",
+      "OnEarning Full: 6 of 10 clean merges in 30 days",
+      "0 of 6 reverted",
+      "Escaped: 1 escaped",
+      "30 days6 merges",
+    ]);
+    expect(cells(rowOf("web/new"))).toEqual([
+      "web/new",
+      "OnStarted on On · no record yet",
+      "Reverted: Not measured",
+      "Escaped: 0 escaped",
+      "30 days0 merges",
+    ]);
+  });
+
+  it("shows autonomy-promoted frame and panel from the trail", async () => {
+    await open("crew-areas-promoted");
+    await waitFor(() => expect(frame()).toBe("autonomy-promoted"));
+    expect(cells(rowOf("web/auth"))[1]).toBe(`FullEarned Full ${stamp(at(21, 16, 10))} after 10 clean merges`);
+    const panel = screen.getByRole("region", { name: "web/auth earned Full" });
+    expect(panel).toHaveTextContent("web/auth earned Full at 16:10 after 10 consecutive clean merges in 30 days");
+    expect(rowOf("web/auth")).toHaveTextContent("Escaped: 0 escaped");
   });
 });
 
@@ -195,7 +226,7 @@ describe("autonomy-empty", () => {
     expect(screen.queryByText(/No merges in the window yet/)).toBeNull();
     expect(screen.getByText("Repo: orbyn-engineering")).toBeVisible();
     expect(screen.getByText("Repo ceiling: Full · change it in Settings › Crew")).toBeVisible();
-    expect(screen.getByText("Window: 14 days")).toBeVisible();
+    expect(screen.getByText("Window: 30 days")).toBeVisible();
     expect(screen.getByText(/^As of /)).toBeVisible();
     expect(screen.getByRole("button", { name: "Open the thresholds" })).toBeVisible();
     expect(screen.getByText("Workers run as you, with your machine’s permissions.")).toBeVisible();
@@ -405,14 +436,15 @@ describe("autonomy-thresholds", () => {
     expect(frame()).toBe("autonomy-thresholds");
     const list = screen.getByRole("list", { name: "Thresholds" });
     expect(within(list).getAllByRole("listitem").map((item) => item.textContent)).toEqual([
-      "WindowHow far back Crew counts merges and reverts for an area.14 days · Proposed",
-      "Merges neededBelow this many merges in the window an area says “Not enough data” and nothing changes.5 · Proposed",
-      "Demote whenAn area whose ceiling is Full drops to On. A ceiling of On or Off is never changed.5 merges, 2 reverted · Proposed",
-      "Return whenA demoted area goes back to Full once 14 days have passed since its last revert and 5 merges since then were none reverted. Checked at a merge; counts only.14 days, 5 merges · Proposed",
+      "WindowHow far back Crew counts merges, reverts, and confirmed escapes for an area.30 days · Proposed",
+      "Earn FullAn area starts on On under a Full ceiling and earns Full once it has 10 clean merges in a row over 30 days.10 clean merges, 30 days · Proposed",
+      "Merges neededBelow this many merges in the window an area says “Not enough data” and nothing changes.10 · Proposed",
+      "Demote whenAn area on Full drops to On on any revert, confirmed escape, or requested change in the window. A ceiling of On or Off is never changed.1 reverted, escape, or requested change · Proposed",
+      "Return whenA demoted area goes back to Full once it reaches 10 clean merges in a row within 30 days since the lowering, with zero reverts, escapes, or requested changes.10 clean merges, 30 days · Proposed",
     ]);
     expect(screen.getByText("Proposed: Engineering sets the real values")).toBeVisible();
-    expect(screen.getByRole("region", { name: "What counts" })).toHaveTextContent("An escapeNot measured");
-    expect(screen.queryByText("Earn upward")).toBeNull();
+    expect(screen.getByRole("region", { name: "What counts" })).toHaveTextContent("An escapeA confirmed escape in the window; resets the clean streak and drops Full to On");
+    expect(screen.getByText("Earn Full")).toBeVisible();
     // Read-only besides the way back to Autopilot by area; the design's Planned chip marked the missing link and is gone now it works.
     expect(within(screen.getByRole("list", { name: "Thresholds" })).queryByRole("button")).toBeNull();
     expect(screen.getByRole("button", { name: "Autopilot by area" })).toBeVisible();
@@ -435,22 +467,24 @@ describe("autonomy-thresholds", () => {
   it("Open the ledger goes to the approvals tab, the one ledger", async () => {
     const { user } = await open("crew-areas");
     await user.click(screen.getByRole("button", { name: "Open the ledger" }));
-    expect(window.location.hash).toBe("#/crew/approvals");
+    expect(window.location.hash).toBe("#/crew/inbox");
   });
 });
 
 describe("autonomy-entry", () => {
-  it("Settings › Crew opens Autopilot by area from the row under Autopilot", async () => {
+  it("AutopilotSettings opens Autopilot by area from the row under Autopilot", async () => {
     mock.reset("crew-areas");
     window.location.hash = "#/settings/crew";
     const user = userEvent.setup();
-    render(<CrewSettingsSection />);
+    const view = render(<AutopilotSettings />);
     const row = (await screen.findByText("Autopilot by area")).closest(".ar-set") as HTMLElement;
     expect(row).toHaveAttribute("data-frame", "autonomy-entry");
     expect(row).toHaveTextContent("Each area of the code with the mode it is on now and its record, why it moved, and your override. The Autopilot mode above is the ceiling for every area.");
     expect(within(row).queryByText("Planned")).toBeNull();
     await user.click(within(row).getByRole("button", { name: "Open" }));
     expect(window.location.hash).toBe("#/settings/crew/areas");
+    view.unmount();
+    render(<CrewSettingsSection />);
     expect(await screen.findByRole("heading", { name: "Crew › Autopilot by area" })).toBeVisible();
   });
 });

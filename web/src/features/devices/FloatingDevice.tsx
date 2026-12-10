@@ -1,17 +1,19 @@
-import { IconButton } from "../../ui/controls";
+import { Button, IconButton } from "../../ui/controls";
 import { X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useUi } from "../../product/state/ui";
 import { useDevices } from "./api";
 import { plain, stateLabel, tabName } from "./model";
+import { useLiveScreen } from "./useLiveScreen";
+import type { Device } from "./contract";
 
 const MIN_WIDTH = 280;
 const MAX_WIDTH = 720;
 /**
  * The one device floating over the chat (H22). It is a person's own window: its place and width are kept in the
  * preference store and written with try/catch browser storage. Drag the title to move, drag the corner to resize,
- * Dock puts it back in the Devices panel and closing it leaves the device alone. The stage is the built screenshot
- * stage: the live screen and typed input are Planned (phase 2).
+ * Dock puts it back in the Devices panel and closing it leaves the device alone. The stage shows the live screen the
+ * docked tab streams (one shared poll), view only: taps and typed input stay with Dock.
  */
 export function DevicesFloat({ threadId }: { threadId: string | null }) {
   const float = useUi((state) => state.devices.float);
@@ -104,7 +106,7 @@ function FloatWindow({ threadId }: { threadId: string }) {
         </span>
       </div>
       <div className="dev-float-stage">
-        <p className="dev-note">{device?.state === "booted" ? "No screenshot yet. The live screen is Planned." : device ? `${stateLabel(device.state)}. Start this device in its own tools to use the controls.` : "Reading the device…"}</p>
+        {device ? <FloatStage device={device} /> : <p className="dev-note">Reading the device…</p>}
       </div>
       <span
         className="dev-float-resize"
@@ -131,4 +133,23 @@ function FloatWindow({ threadId }: { threadId: string }) {
       <span className="sr-only">Floating {label} for thread {threadId}</span>
     </aside>
   );
+}
+
+/** The window's screen: the docked poll, drawn in place and never answering a tap. Unmounting stops the poll. */
+function FloatStage({ device }: { device: Device }) {
+  const booted = device.state === "booted";
+  const { live, listed, stopped, retry } = useLiveScreen(device.id, booted);
+  if (!booted) return <p className="dev-note">{`${stateLabel(device.state)}. Start this device in its own tools to use the controls.`}</p>;
+  if (stopped) {
+    return (
+      <div className="dev-fail" role="status">
+        <span>The live screen stopped. Try again.</span>
+        <Button small tone="quiet" onClick={retry}>Try again</Button>
+      </div>
+    );
+  }
+  if (live) return <img className="dev-shot dev-live-shot" src={live.src} alt={`Live screen of ${plain(device.name, 40)}`} draggable={false} />;
+  if (listed === true) return <p className="dev-note">Starting the live screen…</p>;
+  if (listed === false) return <p className="dev-note">No screenshot yet. Live screen is unavailable.</p>;
+  return <p className="dev-note">Reading the device…</p>;
 }

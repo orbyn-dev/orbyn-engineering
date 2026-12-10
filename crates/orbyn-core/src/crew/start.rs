@@ -170,6 +170,13 @@ pub(super) fn low_disk_reason(free: Option<u64>, floor_gb: u64) -> Option<String
     ))
 }
 
+/// Checks `path`'s volume against `floor_gb`: returns `(free_bytes, reason)` when below the
+/// floor, or `None` when free space meets the floor or the volume cannot be read.
+pub(super) fn low_disk_check(path: &std::path::Path, floor_gb: u64) -> Option<(u64, String)> {
+    let free = crate::host::disk::free_bytes(path)?;
+    low_disk_reason(Some(free), floor_gb).map(|reason| (free, reason))
+}
+
 /// `bytes` as the disk refusal says it: whole MiB below a gibibyte, else GiB to one decimal.
 pub(super) fn free_text(bytes: u64) -> String {
     const GIB: u64 = 1024 * 1024 * 1024;
@@ -513,38 +520,33 @@ impl Core {
         if let Some(review) = &links.review {
             self.store.add_crew_review(review).map_err(internal)?;
         }
-        // What the protected files hold now, before the worker exists. The verifier compares.
-        if !key.protected_paths.is_empty() {
-            let (root, paths) = (
-                std::path::PathBuf::from(&thread.cwd),
-                key.protected_paths.clone(),
-            );
-            let before =
-                tokio::task::spawn_blocking(move || super::protect::snapshot(&root, &paths))
-                    .await
-                    .map_err(|e| invalid(e.to_string()))?;
-            let text = serde_json::to_string(&before).map_err(|e| invalid(e.to_string()))?;
-            self.store
-                .set_crew_protected(&task.id, &text)
-                .map_err(internal)?;
-        }
-
-        // No hidden entries are admitted, including pre-existing sparse-checkout flags.
-        // The verifier must be able to observe every tracked change.
-        let flags = match super::index_flags::flagged(std::path::Path::new(&thread.cwd)).await {
-            Some(flags) if flags.is_empty() => flags,
-            _ => {
-                let _ = self.store.move_crew_task(&task.id, "needs_person", None);
-                return Err(invalid(
-                    "the checkout's git index cannot be listed or has flags that hide changes; remove assume-unchanged and skip-worktree flags before starting",
-                ));
+        // A correction review keeps the checkout it recorded for its subject, so whether this start
+        // gives its worker a checkout of its own (#436) is decided here, before the baselines: they
+        // describe the checkout the worker's checks read.
+        let correction_subject = match self.correction_subject_of(brief.id.as_str()) {
+            Ok(subject) => subject,
+            Err(error) => {
+                // The task and its worker row exist, so a failed read settles the start like any other
+                // refusal here, rather than leaving a `briefed` task that no one is working on. The
+                // person is told this error's message, as they are when a worker cannot start: the
+                // same failure, the same outcome for whoever is watching the task.
+                self.crew_needs_person(&task.id, &error.message, false);
+                return Err(error);
             }
         };
-        let text = serde_json::to_string(&json!({ "dir": thread.cwd, "flags": flags }))
-            .map_err(|e| invalid(e.to_string()))?;
-        self.store
-            .set_crew_index_flags(&task.id, &text)
-            .map_err(internal)?;
+        // The protected files and the index flags are the record of the checkout the verifier reads:
+        // `run.worktree` when the worker has a checkout of its own, the lead's checkout when it runs
+        // there. A worker with its own checkout is recorded from it further down, as soon as it
+        // exists and before its thread does, so the record and the checkout the checks read are one
+        // checkout; taken from the lead's, they name another directory and the verifier refuses the
+        // worker's and runs no check at all ("the index flags were recorded for another directory
+        // than the one checked"). A worker that runs in the lead's checkout — every start with the
+        // flag off — is recorded from it here, exactly as before.
+        let own_checkout = self.writer_worktree_wanted(&brief, correction_subject.as_deref());
+        if !own_checkout {
+            self.record_crew_baselines(&task.id, &thread.cwd, &key.protected_paths)
+                .await?;
+        }
 
         let input = RouteInput {
             brief: &brief,
@@ -657,6 +659,8 @@ impl Core {
                 prompt,
                 base.as_deref(),
                 lessons.block.as_deref(),
+                correction_subject.as_deref(),
+                &key.protected_paths,
             )
             .await
         {
@@ -806,6 +810,10 @@ impl Core {
 
     /// Runs the worker through `delegate`. It is sent the brief and what `WorkerObject`
     /// allows, and nothing of the key.
+    ///
+    /// `correction_subject` and `protected` are the launch's: the first picks the checkout a
+    /// correction review keeps, and the second is what the baselines of the checkout the checks
+    /// read are recorded from.
     #[allow(clippy::too_many_arguments)]
     async fn start_crew_worker(
         &self,
@@ -816,6 +824,8 @@ impl Core {
         prompt: Option<String>,
         base: Option<&str>,
         lessons: Option<&str>,
+        correction_subject: Option<&str>,
+        protected: &[orbyn_contracts::CrewPathPattern],
     ) -> Result<Value, CrewError> {
         // Before anything is started: a worker that cannot be restricted is refused; the task
         // shows the reason in the "refused by the app" item.
@@ -846,29 +856,21 @@ impl Core {
             effort: wanted.effort,
             options: Default::default(),
         };
-        let correction_subject = match self
-            .store
-            .crew_review(brief.id.as_str())
-            .map_err(internal)?
-        {
-            Some(review)
-                if self
-                    .store
-                    .crew_correction_for_task(&review.subject_id)
-                    .map_err(internal)?
-                    .is_some() =>
-            {
-                Some(review.subject_id)
-            }
-            _ => None,
-        };
         // Issue #436: a brief that writes gets a worktree of its own, made before the worker's
         // thread so a change in the lead's checkout is not the worker's. A read-only brief keeps
-        // the lead's checkout, and a correction review keeps the checkout it recorded.
-        let worktree = match (self.config.crew_writer_worktrees, &correction_subject) {
-            (true, None) => self.crew_writer_worktree(lead, brief, member, base).await?,
-            _ => None,
+        // the lead's checkout, and a correction review keeps the checkout it recorded. The launch
+        // asked the same question before it recorded the baselines, so its decision and this one
+        // are one.
+        let own_checkout = self.writer_worktree_wanted(brief, correction_subject);
+        let worktree = match own_checkout {
+            true => self.crew_writer_worktree(lead, brief, member, base).await?,
+            false => None,
         };
+        debug_assert_eq!(
+            own_checkout,
+            worktree.is_some(),
+            "a start whose decision names its own checkout makes one"
+        );
         let checkout = worktree
             .as_ref()
             .map(|worktree| worktree.worktree.path.as_str());
@@ -877,13 +879,30 @@ impl Core {
         let recorded_base = worktree
             .as_ref()
             .map_or(base, |worktree| Some(worktree.worktree.base.as_str()));
+        // Issue #436 box 3: the worker's own checkout is the checkout its checks read, so its
+        // baselines are recorded from it now that it exists and before its thread does. Recorded
+        // from the lead's checkout they name another directory, which the verifier refuses, and no
+        // check runs at all.
+        if let Some(worktree) = &worktree
+            && let Err(error) = self
+                .record_crew_baselines(brief.id.as_str(), &worktree.worktree.path, protected)
+                .await
+        {
+            // A start that refuses here leaves no checkout it made behind: no worker ever existed
+            // in it, so nothing it holds is a worker's.
+            if worktree.created {
+                self.discard_crew_worktree(lead, std::path::Path::new(&worktree.worktree.path))
+                    .await;
+            }
+            return Err(error);
+        }
         let thread = match self
             .attach_crew_worker_at(
                 &lead.id,
                 &task,
                 brief.id.as_str(),
                 recorded_base,
-                correction_subject.as_deref(),
+                correction_subject,
                 checkout,
             )
             .await
@@ -915,6 +934,60 @@ impl Core {
             }
         };
         Ok(json!({ "thread": thread.id, "member": member }))
+    }
+
+    /// The task a correction review is about, or `None` when `brief` is not one.
+    fn correction_subject_of(&self, brief: &str) -> Result<Option<String>, CrewError> {
+        let Some(review) = self.store.crew_review(brief).map_err(internal)? else {
+            return Ok(None);
+        };
+        let is_correction = self
+            .store
+            .crew_correction_for_task(&review.subject_id)
+            .map_err(internal)?
+            .is_some();
+        Ok(is_correction.then_some(review.subject_id))
+    }
+
+    /// Records what the verifier compares for a task: the protected files as `dir` holds them, and
+    /// the index entries that hide a change from git there. `dir` is the checkout the worker's checks
+    /// read — the worker's own when this start made it one, the lead's otherwise — and the record is
+    /// taken before the worker exists, so every change it makes afterwards is its own.
+    async fn record_crew_baselines(
+        &self,
+        task_id: &str,
+        dir: &str,
+        protected_paths: &[orbyn_contracts::CrewPathPattern],
+    ) -> Result<(), CrewError> {
+        // What the protected files hold now, before the worker exists. The verifier compares.
+        if !protected_paths.is_empty() {
+            let (root, paths) = (std::path::PathBuf::from(dir), protected_paths.to_vec());
+            let before =
+                tokio::task::spawn_blocking(move || super::protect::snapshot(&root, &paths))
+                    .await
+                    .map_err(|e| invalid(e.to_string()))?;
+            let text = serde_json::to_string(&before).map_err(|e| invalid(e.to_string()))?;
+            self.store
+                .set_crew_protected(task_id, &text)
+                .map_err(internal)?;
+        }
+        // No hidden entries are admitted, including pre-existing sparse-checkout flags.
+        // The verifier must be able to observe every tracked change.
+        let flags = match super::index_flags::flagged(std::path::Path::new(dir)).await {
+            Some(flags) if flags.is_empty() => flags,
+            _ => {
+                let _ = self.store.move_crew_task(task_id, "needs_person", None);
+                return Err(invalid(
+                    "the checkout's git index cannot be listed or has flags that hide changes; remove assume-unchanged and skip-worktree flags before starting",
+                ));
+            }
+        };
+        let text = serde_json::to_string(&json!({ "dir": dir, "flags": flags }))
+            .map_err(|e| invalid(e.to_string()))?;
+        self.store
+            .set_crew_index_flags(task_id, &text)
+            .map_err(internal)?;
+        Ok(())
     }
 
     /// Whether a task's worker is confirmed gone, by the rule a stop confirms with: no run is left,
@@ -1026,11 +1099,9 @@ impl Core {
         Ok(thread)
     }
 
-    /// Refuses a start when the volume that holds the lead thread's folder has less free space than the
-    /// `crew_min_free_gb` preference (default 5 GB; a stored 0 from an old install is 5 GB now). A volume
-    /// that cannot be read does not block the start.
-    async fn refuse_low_disk(&self, lead: &orbyn_contracts::Thread) -> Result<(), CrewError> {
-        let floor_gb = match self.preference(CREW_MIN_FREE_GB, None) {
+    /// The configured minimum free disk space in GB (`crew_min_free_gb`, default 5 GB; stored 0 is 5 GB).
+    pub(super) fn crew_min_free_gb(&self) -> u64 {
+        match self.preference(CREW_MIN_FREE_GB, None) {
             Ok(value) => value.as_u64(),
             Err(error) => {
                 tracing::warn!(
@@ -1041,18 +1112,38 @@ impl Core {
             }
         }
         .filter(|gigabytes| *gigabytes > 0)
-        .unwrap_or(5);
-        let cwd = std::path::PathBuf::from(&lead.cwd);
-        let free = tokio::task::spawn_blocking(move || crate::host::disk::free_bytes(&cwd))
-            .await
-            .map_err(|error| invalid(error.to_string()))?;
-        let Some(free) = free else {
-            return Ok(());
-        };
-        match low_disk_reason(Some(free), floor_gb) {
-            Some(reason) => Err(CrewError::disk_low(reason, free, floor_gb)),
+        .unwrap_or(5)
+    }
+
+    /// Refuses creating a start or worktree when the first readable path's volume has less free space
+    /// than `crew_min_free_gb`. A volume that cannot be read never blocks.
+    pub(super) async fn refuse_low_disk_at(
+        &self,
+        primary: &std::path::Path,
+        fallback: Option<&std::path::Path>,
+    ) -> Result<(), CrewError> {
+        let floor_gb = self.crew_min_free_gb();
+        let primary = primary.to_path_buf();
+        let fallback = fallback.map(std::path::Path::to_path_buf);
+        let refused = tokio::task::spawn_blocking(move || {
+            let free = crate::host::disk::free_bytes(&primary)
+                .or_else(|| fallback.as_deref().and_then(crate::host::disk::free_bytes))?;
+            low_disk_reason(Some(free), floor_gb).map(|reason| (free, reason))
+        })
+        .await
+        .map_err(|error| invalid(error.to_string()))?;
+        match refused {
+            Some((free, reason)) => Err(CrewError::disk_low(reason, free, floor_gb)),
             None => Ok(()),
         }
+    }
+
+    /// Refuses a start when the volume that holds the lead thread's folder has less free space than the
+    /// `crew_min_free_gb` preference (default 5 GB; a stored 0 from an old install is 5 GB now). A volume
+    /// that cannot be read does not block the start.
+    async fn refuse_low_disk(&self, lead: &orbyn_contracts::Thread) -> Result<(), CrewError> {
+        self.refuse_low_disk_at(std::path::Path::new(&lead.cwd), None)
+            .await
     }
 
     /// A worker runs as the person, so its process starts under a restriction that keeps it

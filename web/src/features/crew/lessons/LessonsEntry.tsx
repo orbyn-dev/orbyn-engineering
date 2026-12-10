@@ -33,9 +33,7 @@ function LessonsProbe({ repo }: { repo: string }) {
         </Button>
       }
     >
-      What Crew has learned on this device from a failure that repeated, an escape or a revert you confirmed, and your
-      corrections. You can add one by hand, and read, edit, turn off, promote, move back and delete each one. Turning
-      lessons off for a repository stops them reaching its briefs.
+      Device-local lessons from repeated failures, confirmed escapes or reverts, and your corrections. Add, edit, disable, promote, or delete anytime; turning lessons off keeps them out of briefs.
     </EntryRow>
   );
 }

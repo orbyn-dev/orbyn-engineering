@@ -736,6 +736,7 @@ pub fn default_settings() -> ServerSettings {
         background_update_checks: None,
         model_prices: Vec::new(),
         model_aliases: Vec::new(),
+        update_track: None,
     }
 }
 

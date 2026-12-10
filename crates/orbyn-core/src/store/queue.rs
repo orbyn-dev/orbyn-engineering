@@ -532,6 +532,28 @@ impl Store {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
+    /// The repository whose pull request `number` the thread linked: the project's own when it did, else the
+    /// one other repository that has it, else the project's own. A guide writer names only the number, and its
+    /// guide thread is linked to the repository it was asked about.
+    pub fn linked_pull_repo(
+        &self,
+        thread_id: &str,
+        project_id: &str,
+        number: u64,
+    ) -> Result<String> {
+        let conn = self.reader();
+        let mut statement = conn.prepare_cached(
+            "SELECT repo_id FROM thread_pull_requests WHERE thread_id = ?1 AND number = ?2
+             ORDER BY repo_id = ?3 DESC, repo_id LIMIT 1",
+        )?;
+        Ok(statement
+            .query_row(params![thread_id, number as i64, project_id], |row| {
+                row.get(0)
+            })
+            .optional()?
+            .unwrap_or_else(|| project_id.to_owned()))
+    }
+
     /// The (thread, repository) pairs with a pull request not yet known to be finished.
     pub fn threads_with_open_pulls(&self) -> Result<Vec<(String, String)>> {
         let conn = self.reader();
@@ -616,17 +638,29 @@ impl Store {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
-    pub fn viewed_files(&self, project_id: &str, number: u64) -> Result<HashSet<String>> {
+    /// Viewed-file paths kept for one repository's pull request. `repo_id` is the project's own id
+    /// for its primary repository.
+    pub fn viewed_files(
+        &self,
+        project_id: &str,
+        repo_id: &str,
+        number: u64,
+    ) -> Result<HashSet<String>> {
         let conn = self.reader();
-        let mut statement = conn
-            .prepare("SELECT path FROM pull_files_viewed WHERE project_id = ?1 AND number = ?2")?;
-        let rows = statement.query_map(params![project_id, number as i64], |row| row.get(0))?;
+        let mut statement = conn.prepare(
+            "SELECT path FROM pull_files_viewed
+             WHERE project_id = ?1 AND repo_id = ?2 AND number = ?3",
+        )?;
+        let rows = statement.query_map(params![project_id, repo_id, number as i64], |row| {
+            row.get(0)
+        })?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
     pub fn set_files_viewed(
         &self,
         project_id: &str,
+        repo_id: &str,
         number: u64,
         paths: &[String],
         viewed: bool,
@@ -634,36 +668,38 @@ impl Store {
         self.commit(|tx, _| {
             for path in paths {
                 let sql = if viewed {
-                    "INSERT OR IGNORE INTO pull_files_viewed (project_id, number, path)
-                     VALUES (?1, ?2, ?3)"
+                    "INSERT OR IGNORE INTO pull_files_viewed (project_id, repo_id, number, path)
+                     VALUES (?1, ?2, ?3, ?4)"
                 } else {
                     "DELETE FROM pull_files_viewed
-                     WHERE project_id = ?1 AND number = ?2 AND path = ?3"
+                     WHERE project_id = ?1 AND repo_id = ?2 AND number = ?3 AND path = ?4"
                 };
-                tx.execute(sql, params![project_id, number as i64, path])?;
+                tx.execute(sql, params![project_id, repo_id, number as i64, path])?;
             }
             Ok(())
         })
     }
 
-    /// Replaces the project's review guide for one pull request. `stops` is the
-    /// already checked JSON array of stops.
+    /// Replaces the review guide of one repository's pull request. `repo_id` is the project's own id for its
+    /// primary repository. `stops` is the already checked JSON array of stops.
     pub fn write_pull_guide(
         &self,
         project_id: &str,
+        repo_id: &str,
         number: u64,
         guide: &PullGuideWrite<'_>,
     ) -> Result<String> {
         let written_at = now();
         self.commit(|tx, _| {
             tx.execute(
-                "INSERT INTO pull_guides (project_id, number, head_sha, stops, thread_id, written_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-                 ON CONFLICT (project_id, number) DO UPDATE SET head_sha = excluded.head_sha,
+                "INSERT INTO pull_guides (project_id, repo_id, number, head_sha, stops, thread_id, written_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                 ON CONFLICT (project_id, repo_id, number) DO UPDATE SET head_sha = excluded.head_sha,
                     stops = excluded.stops, thread_id = excluded.thread_id,
                     written_at = excluded.written_at",
                 params![
                     project_id,
+                    repo_id,
                     number as i64,
                     guide.head_sha,
                     guide.stops,
@@ -676,13 +712,19 @@ impl Store {
         Ok(written_at)
     }
 
-    /// The project's review guide for one pull request, if one was written.
-    pub fn pull_guide(&self, project_id: &str, number: u64) -> Result<Option<PullGuide>> {
+    /// The review guide of one repository's pull request, if one was written.
+    pub fn pull_guide(
+        &self,
+        project_id: &str,
+        repo_id: &str,
+        number: u64,
+    ) -> Result<Option<PullGuide>> {
         let conn = self.reader();
-        let mut statement =
-            conn.prepare_cached("SELECT * FROM pull_guides WHERE project_id = ?1 AND number = ?2")?;
+        let mut statement = conn.prepare_cached(
+            "SELECT * FROM pull_guides WHERE project_id = ?1 AND repo_id = ?2 AND number = ?3",
+        )?;
         Ok(statement
-            .query_row(params![project_id, number as i64], |row| {
+            .query_row(params![project_id, repo_id, number as i64], |row| {
                 Ok(PullGuide {
                     number: row.get::<_, i64>("number")? as u64,
                     head_sha: row.get("head_sha")?,

@@ -10,14 +10,22 @@ use crate::account::changes::{normalize, paths_with_prefix, pattern_matches};
 
 /// Every route under `/api/crew` that changes state, as `(method, path)`. A `{id}` segment matches any one segment.
 pub const STATE_CHANGING: &[(&str, &str)] = &[
+    ("POST", "/api/crew/flow/tasks/{id}/artifacts/prune"),
     ("POST", "/api/crew/tasks/{id}/merge"),
+    ("POST", "/api/crew/backtest/settings"),
     ("POST", "/api/crew/backtest/start"),
     ("POST", "/api/crew/backtest/{id}/stop"),
     ("POST", "/api/crew/settings/engine-tiers/save"),
     ("POST", "/api/crew/capacity/settings"),
     ("POST", "/api/crew/capacity/tasks/{id}"),
+    ("POST", "/api/crew/flow/tasks/{id}/lanes"),
+    ("POST", "/api/crew/flow/tasks/{id}/lanes/cancel"),
+    ("POST", "/api/crew/oracle/settings"),
+    ("POST", "/api/crew/oracle/tasks/{id}/run"),
     ("POST", "/api/crew/review/{id}/consent"),
     ("POST", "/api/crew/review/{id}/remove-lane"),
+    ("POST", "/api/crew/flow/findings/{id}/dismiss"),
+    ("POST", "/api/crew/flow/messages/send"),
     ("PUT", "/api/crew/autopilot/mode"),
     ("POST", "/api/crew/autopilot/digest/schedule/set"),
     ("POST", "/api/crew/autopilot/confirm"),
@@ -26,6 +34,10 @@ pub const STATE_CHANGING: &[(&str, &str)] = &[
     ("POST", "/api/crew/autopilot/merge-queue/{id}/resolve"),
     ("POST", "/api/crew/autopilot/review/{id}/looks-good"),
     ("POST", "/api/crew/autopilot/review/{id}/comment"),
+    // A read in a POST (the comment is in the body): marked so an agent cannot ask it, and local only.
+    ("POST", "/api/crew/autopilot/review/{id}/comment-preview"),
+    // Verification of a run's signed proof: read-only check in a POST, marked so an agent cannot call it and local only.
+    ("POST", "/api/crew/flow/runs/{id}/verify"),
     ("POST", "/api/crew/autopilot/review/{id}/revert"),
     ("POST", "/api/crew/approvals/{id}/approve-once"),
     ("POST", "/api/crew/approvals/{id}/deny"),
@@ -39,11 +51,14 @@ pub const STATE_CHANGING: &[(&str, &str)] = &[
     ("POST", "/api/crew/background/{id}/run-now"),
     ("POST", "/api/crew/background/runs/{id}/acknowledge"),
     ("POST", "/api/crew/tasks"),
+    ("POST", "/api/crew/tasks/{id}/checks"),
     ("POST", "/api/crew/tasks/{id}/rerun-checks"),
+    ("POST", "/api/crew/tasks/{id}/prove-head"),
     ("POST", "/api/crew/tasks/{id}/checks/{check}/decide"),
     ("POST", "/api/crew/tasks/{id}/cancel"),
     ("POST", "/api/crew/tasks/{id}/retry-elsewhere"),
     ("POST", "/api/crew/tasks/{id}/reassign"),
+    ("POST", "/api/crew/needs-you/answer"),
     ("POST", "/api/crew/needs-you/dismiss"),
     ("POST", "/api/crew/needs-you/notify"),
     ("POST", "/api/crew/autopilot/digest/claim"),
@@ -74,6 +89,10 @@ pub const STATE_CHANGING: &[(&str, &str)] = &[
     ("POST", "/api/crew/projects/{id}/pinned-ref/reset"),
     ("POST", "/api/crew/projects/{id}/worker-provider/set"),
     ("POST", "/api/crew/profile/apply"),
+    ("PUT", "/api/crew/settings"),
+    ("PUT", "/api/crew/projects/{id}/profile"),
+    ("POST", "/api/crew/projects/{id}/profile/probe"),
+    ("POST", "/api/crew/threads/{id}/channel/post"),
 ];
 
 /// Reads confer no action authority. The notice projection may record observed
@@ -82,10 +101,12 @@ pub const READS: &[(&str, &str)] = &[
     ("GET", "/api/crew/settings/engine-tiers"),
     ("GET", "/api/crew/review/{id}/controls"),
     ("GET", "/api/crew/backtest/estimate"),
+    ("GET", "/api/crew/backtest/settings"),
     ("GET", "/api/crew/backtest/start-view"),
     ("GET", "/api/crew/backtest/{id}/report"),
     ("GET", "/api/crew/capacity"),
     ("GET", "/api/crew/capacity/coverage"),
+    ("GET", "/api/crew/capacity/coverage/area"),
     ("GET", "/api/crew/preview"),
     ("GET", "/api/crew/autopilot"),
     ("GET", "/api/crew/autopilot/guards"),
@@ -123,12 +144,16 @@ pub const READS: &[(&str, &str)] = &[
     ("GET", "/api/crew/escapes/thresholds"),
     ("GET", "/api/crew/escapes/possible"),
     ("GET", "/api/crew/escapes/counts"),
+    ("GET", "/api/crew/escapes/report"),
     ("GET", "/api/crew/escapes/{id}"),
     ("GET", "/api/crew/lessons"),
     ("GET", "/api/crew/lessons/{id}"),
     ("GET", "/api/crew/skill-proposals"),
     ("GET", "/api/crew/flow/board"),
     ("GET", "/api/crew/needs-you"),
+    ("GET", "/api/crew/oracle"),
+    ("GET", "/api/crew/oracle/report"),
+    ("GET", "/api/crew/oracle/tasks/{id}"),
     ("GET", "/api/crew/lead/{thread_id}/live"),
     ("GET", "/api/crew/flow/crews"),
     ("GET", "/api/crew/flow/facts"),
@@ -138,10 +163,17 @@ pub const READS: &[(&str, &str)] = &[
     ("GET", "/api/crew/flow/tasks"),
     ("GET", "/api/crew/flow/tasks/{id}"),
     ("GET", "/api/crew/flow/tasks/{id}/artifacts"),
+    ("GET", "/api/crew/flow/tasks/{id}/artifacts/diff"),
+    ("GET", "/api/crew/flow/tasks/{id}/gates"),
     ("GET", "/api/crew/flow/tasks/{id}/lanes"),
+    ("GET", "/api/crew/flow/tasks/{id}/lanes/{lane_id}"),
     ("GET", "/api/crew/flow/tasks/{id}/run"),
     ("GET", "/api/crew/tasks/{id}/ledger"),
     ("GET", "/api/crew/tasks/{id}/samples"),
+    ("GET", "/api/crew/settings"),
+    ("GET", "/api/crew/projects/{id}/profile"),
+    ("GET", "/api/crew/threads/{id}/bots"),
+    ("GET", "/api/crew/threads/{id}/channel/stream"),
 ];
 
 const PREFIX: &str = "/api/crew";
@@ -251,7 +283,11 @@ mod tests {
                 "{path}"
             );
         }
-        for path in ["/api/crew/capacity", "/api/crew/capacity/coverage"] {
+        for path in [
+            "/api/crew/capacity",
+            "/api/crew/capacity/coverage",
+            "/api/crew/capacity/coverage/area",
+        ] {
             assert!(!changes_crew_state(path), "{path}");
         }
     }

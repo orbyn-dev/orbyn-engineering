@@ -6,7 +6,7 @@ attach, the routes under B43, are built and wired in the web (`web/src/features/
 transcript chip. The photo conversion route is built and its web client is wired (below): WebP is decoded and written
 again, while HEIC and HEIF are still refused by the service until a decoder is linked, so a HEIC photo shows that message
 instead of uploading as it is. The earlier-messages read is
-built, with its web wiring still pending. A dev-only preview
+built and wired in the web (K36). A dev-only preview
 (`#/preview/attachments`, `#/preview/earlier`) installs the clients from `web/mock/attachments.ts` and `web/mock/earlier.ts`; the
 transcript export and import mock lives in `web/mock/api.ts`. A name here changes only if the service pull request says so. Rows:
 B8, B43, K36 in [parity](parity.md).
@@ -190,7 +190,7 @@ creates an attachment**, as `POST /api/threads/{id}/attachments` does, and answe
 
 Built: `GET /api/threads/{id}/earlier?before=<cursor>` with the read in `orbyn-core`'s `agents/earlier.rs`, the route in
 `orbynd`'s `routes/threads.rs` and class `local`. The production web client is wired through `request()`, and it skips a thread whose
-record has no `imported_at`. Not observed against a real service.
+record has no `imported_at`. Observed against a real service (row K36 in [parity](parity.md)).
 
 `GET /api/threads/{id}/earlier?before=<cursor>` (the cursor is optional).
 
@@ -221,7 +221,6 @@ The export, import and composer attach routes are wired in production: the two m
 `.orbyn.json`, the sheet creates the thread and opens it, and a transcript dropped on the composer becomes an attachment of that
 thread. Photo conversion is wired in production too: the composer sends HEIC, HEIF, WebP and PNG/JPEG over 10 MiB to the convert
 route, which writes WebP again, refuses HEIC and HEIF today and shrinks an oversized PNG or JPEG, while an ordinary image
-within the limit still uploads as before. It was not observed
-against a real service. The earlier-messages read is wired in production (`earlierApi()` sends the route) but was
-not observed against a real service. An imported thread still carries its `source` and `imported_at`, so its marker shows and its
+within the limit still uploads as before. Photo conversion was not observed
+against a real service. The earlier-messages read is wired in production (`earlierApi()` sends the route) and was observed against a real service (row K36 above). An imported thread still carries its `source` and `imported_at`, so its marker shows and its
 history keeps the imported messages.

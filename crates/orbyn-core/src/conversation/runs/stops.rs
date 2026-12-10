@@ -79,6 +79,14 @@ impl RunManager {
             if self.store.crew_task_for_worker(thread_id)?.is_some() {
                 return Ok(());
             }
+            if self
+                .crew
+                .get()
+                .and_then(Weak::upgrade)
+                .is_some_and(|core| core.is_channel_bot_thread(thread_id))
+            {
+                return Ok(());
+            }
             let thread = self.store.thread(thread_id)?;
             let lifecycle = thread.lifecycle.as_ref();
             let parent = lifecycle
@@ -198,6 +206,7 @@ impl RunManager {
             tracing::warn!(run = %active.id, "closing a run that did not stop");
             let _ = self.close_run(&active.id, RunState::Cancelled, None, None);
             self.mcp.revoke_run(&active.id);
+            self.previews.finish_agent_thread(thread_id);
             if let Err(error) = self
                 .questions
                 .expire_run(thread_id, &active.id, "system:cancel")

@@ -60,7 +60,7 @@ export function DRow({
       {icon}
       <span className="dl">{label}</span>
       <span className="dv">
-        {loading ? (waited ? <ValueSkeleton width={skeleton} /> : null) : <span className="row1">{value}</span>}
+        {loading ? (waited ? <ValueSkeleton width={skeleton} /> : null) : <span className="row1">{typeof value === "string" ? <span title={value}>{value}</span> : value}</span>}
         {!loading && sub ? subWrap ? <small className="wrap" title={typeof sub === "string" ? sub : undefined}>{sub}</small> : <small>{sub}</small> : null}
         {!loading && subLines ? subLines.map((line, at) => <small key={at}>{line}</small>) : null}
       </span>

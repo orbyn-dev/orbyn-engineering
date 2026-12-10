@@ -21,14 +21,15 @@ describe("production default", () => {
 
 describe("the item", () => {
   beforeEach(() => setAttentionApi({ subscribe: () => () => undefined }));
-  it("draws the engine, the terminal, the question and why, with Open terminal and Dismiss only", () => {
+  it("draws the engine, the terminal, the question and why, with Open terminal and Dismiss and the answer controls of its kind", () => {
     act(() => useAttention.getState().receive(at(1, waiting())));
     render(<TerminalAttention threadId="t1" onOpen={() => undefined} />);
     expect(screen.getByText("Claude Code in the terminal “dev” is waiting for an answer.")).toBeInTheDocument();
     expect(screen.getByText(/Overwrite auth\/redirect.ts/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Open terminal" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Dismiss" })).toBeInTheDocument();
-    for (const absent of ["Answer here", "Yes", "No"]) expect(screen.queryByRole("button", { name: absent })).toBeNull();
+    for (const present of ["Yes", "No"]) expect(screen.getByRole("button", { name: present })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Answer here" })).toBeNull();
   });
   it("draws hostile text as text", () => {
     act(() => useAttention.getState().receive(at(1, waiting({ excerpt: ["<img src=x onerror=alert(1)>", "\u001b]8;;http://x.invalid\u0007link\u001b]8;;\u0007"], terminal_title: "<b>x</b>" }))));
@@ -43,6 +44,7 @@ describe("the item", () => {
     expect(screen.getByText("Claude Code asked for a password in the terminal “dev”.")).toBeInTheDocument();
     expect(screen.getByText(/Orbyn does not take passwords, tokens or keys here/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Open terminal" })).toBeInTheDocument();
+    for (const absent of ["Answer here", "Yes", "No"]) expect(screen.queryByRole("button", { name: absent })).toBeNull();
   });
   it("Open terminal is one click, one action, and focuses only: it asks the host to open and writes nothing", () => {
     const open = vi.fn();

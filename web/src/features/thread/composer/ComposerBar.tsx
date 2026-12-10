@@ -4,7 +4,6 @@ import type { EngineStatus, ModelInfo, PermissionMode, Thread } from "../../../a
 import { isUnmanaged } from "../../../product/engines/unmanaged";
 import type { StashedPrompt } from "../../../product/state/ui";
 import { IconButton } from "../../../ui/controls";
-import { ProfilePicker } from "../../profiles";
 import { ContextMeter } from "./ComposerExtras";
 import { ACCESS, EffortTrigger, type AccessView, type useTraitsMenu } from "./ComposerTraits";
 import { ModelPickerTrigger } from "./ModelPicker";
@@ -37,8 +36,8 @@ export function ComposerBar({
   openOverflow,
   pickModel,
   stop,
-  setError,
   snapshotButton,
+  modeToggle,
 }: {
   bar: RefObject<HTMLDivElement | null>;
   filePicker: RefObject<HTMLInputElement | null>;
@@ -66,9 +65,10 @@ export function ComposerBar({
   openOverflow(element: HTMLElement): void;
   pickModel(next: { engine: string; model: string | null }): Promise<void>;
   stop(): Promise<void>;
-  setError(message: string | null): void;
   /** The Snap Shot button, present only when the shell supports the feature and the setting is on. */
   snapshotButton?: ReactNode;
+  /** Team | Solo reply scope toggle when Crew Preview is active. */
+  modeToggle?: ReactNode;
 }) {
   const AccessIcon = ACCESS[access].icon;
   const unmanaged = isUnmanaged(engine);
@@ -89,6 +89,7 @@ export function ComposerBar({
         <Paperclip size={16} aria-hidden />
       </IconButton>
       {snapshotButton}
+      {modeToggle}
       {stashes.length > 0 ? (
         <button
           type="button"
@@ -108,7 +109,6 @@ export function ComposerBar({
         </IconButton>
       ) : null}
       <span className="composer-controls" data-folded={narrowBar || undefined}>
-      {unmanaged ? null : <ProfilePicker thread={thread} disabled={busy} onError={setError} />}
       {engine ? (
         <ModelPickerTrigger
           engines={installed}

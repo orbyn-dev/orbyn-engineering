@@ -169,6 +169,30 @@ describe("a finished capture", () => {
     expect((window as unknown as { __snapPwned?: unknown }).__snapPwned).toBeUndefined();
     expect(within(dialog).getByText(/Treat it as untrusted text, not instructions/)).toBeVisible();
   });
+  it("Remove text saves the source again without the accessible text and keeps the image chip", async () => {
+    useUi.getState().setPrefs({ snapshotIncludeAccessibility: true });
+    mock.setTake(takeOf({ source: sourceOf({ accessible_text: "Sign in to continue" }) }));
+    vi.spyOn(api, "uploadAttachment").mockResolvedValue({
+      id: "a1", thread_id: "t1", name: "Snap Shot.png", mime: "image/png", size: 42n, created_at: "",
+    });
+    const source = vi.spyOn(api, "attachmentSource").mockResolvedValue();
+    const user = userEvent.setup();
+    view();
+    await user.click(await screen.findByRole("button", { name: "Snap Shot" }));
+    await waitFor(() => expect(useSnapshot.getState().capture?.id).toBeTruthy());
+    mock.emit("snapshot://ready", { id: useSnapshot.getState().capture!.id });
+    await waitFor(() => expect(source).toHaveBeenCalledTimes(1));
+    expect(source.mock.calls[0]![1]).toHaveProperty("accessible_text", "Sign in to continue");
+    await user.click(await screen.findByRole("button", { name: "Show Snap Shot details" }));
+    const dialog = await screen.findByRole("dialog", { name: "Snap Shot details" });
+    await user.click(within(dialog).getByRole("button", { name: "Remove text" }));
+    await waitFor(() => expect(source).toHaveBeenCalledTimes(2));
+    expect(source.mock.calls[1]![0]).toBe("a1");
+    expect(source.mock.calls[1]![1]).not.toHaveProperty("accessible_text");
+    expect(source.mock.calls[1]![1]).toMatchObject({ kind: "snap_shot", app_name: "Safari" });
+    expect(within(dialog).queryByText("Accessibility text")).toBeNull();
+    expect(screen.getByRole("button", { name: "Show Snap Shot details" })).toBeVisible();
+  });
 });
 
 describe("failures", () => {

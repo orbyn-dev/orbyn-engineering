@@ -42,6 +42,7 @@ pub(crate) struct HistoryEnv {
     pub(crate) sandbox: Option<PathBuf>,
     pub(crate) claude_config_dir: Option<PathBuf>,
     pub(crate) codex_home: Option<PathBuf>,
+    pub(crate) pi_agent_dir: Option<PathBuf>,
     pub(crate) xdg_data_home: Option<PathBuf>,
     pub(crate) home: Option<PathBuf>,
     pub(crate) account_home: Option<PathBuf>,
@@ -55,6 +56,7 @@ impl HistoryEnv {
             sandbox: var(SANDBOX_ENV),
             claude_config_dir: var("CLAUDE_CONFIG_DIR"),
             codex_home: var("CODEX_HOME"),
+            pi_agent_dir: var("PI_CODING_AGENT_DIR"),
             xdg_data_home: var("XDG_DATA_HOME"),
             home: crate::util::home_dir(),
             account_home: crate::util::account_home(),
@@ -76,7 +78,15 @@ impl HistoryEnv {
             Engine::Muse => self
                 .base(self.xdg_data_home.as_deref(), ".local/share")
                 .map(|root| root.join("muse").join("sessions")),
+            Engine::Pi => self.pi_root(),
         }
+    }
+
+    /// Pi's session folder: `<PI_CODING_AGENT_DIR>/sessions`, the agent folder defaulting to
+    /// `~/.pi/agent`, resolved for the profile like every other engine's.
+    fn pi_root(&self) -> Option<PathBuf> {
+        self.base(self.pi_agent_dir.as_deref(), ".pi/agent")
+            .map(|root| root.join("sessions"))
     }
 
     /// The folder an engine keeps under its own profile: the variable that names it,
@@ -119,6 +129,43 @@ pub(crate) fn history_root(engine: Engine) -> Option<PathBuf> {
     HistoryEnv::from_process().root(engine)
 }
 
+/// Where Pi keeps its sessions, resolved for the profile that owns this process.
+pub(crate) fn pi_history_root() -> Option<PathBuf> {
+    HistoryEnv::from_process().pi_root()
+}
+
+/// The home this launch reads history under, for naming a folder the way the person writes it.
+pub(crate) fn history_home() -> Option<PathBuf> {
+    HistoryEnv::from_process().own_home()
+}
+
+/// A folder as shown to the person: `~/.claude/projects` under their home, the absolute path
+/// anywhere else (a relocated config folder, a missing home).
+pub(crate) fn display_path(path: &Path, home: Option<&Path>) -> String {
+    // A relative override (`CLAUDE_CONFIG_DIR=history`) is read from the working folder; name it by where it is.
+    let absolute;
+    let path = if path.is_relative() {
+        match std::env::current_dir() {
+            Ok(cwd) => {
+                absolute = cwd.join(path);
+                absolute.as_path()
+            }
+            Err(_) => path,
+        }
+    } else {
+        path
+    };
+    let Some(rest) = home.and_then(|home| path.strip_prefix(home).ok()) else {
+        return path.to_string_lossy().into_owned();
+    };
+    let mut shown = String::from("~");
+    for part in rest.components() {
+        shown.push('/');
+        shown.push_str(&part.as_os_str().to_string_lossy());
+    }
+    shown
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -133,17 +180,19 @@ mod tests {
             sandbox: Some(sandbox),
             claude_config_dir: Some(home.join(".claude")),
             codex_home: Some(home.join(".codex")),
+            pi_agent_dir: Some(home.join(".pi").join("agent")),
             xdg_data_home: Some(home.join(".local").join("share")),
             home: Some(home),
             account_home: Some(PathBuf::from("/people/ana")),
         }
     }
 
-    fn engines() -> [(&'static str, Engine); 3] {
+    fn engines() -> [(&'static str, Engine); 4] {
         [
             ("Claude", Engine::Claude),
             ("Codex", Engine::Codex),
             ("Muse", Engine::Muse),
+            ("Pi", Engine::Pi),
         ]
     }
 
@@ -176,6 +225,10 @@ mod tests {
             env.root(Engine::Muse),
             Some(PathBuf::from("/people/ana/.local/share/muse/sessions"))
         );
+        assert_eq!(
+            env.root(Engine::Pi),
+            Some(PathBuf::from("/people/ana/.pi/agent/sessions"))
+        );
         // The negative case: no engine reads a path the harness owns.
         let sandbox = env.sandbox.clone().expect("the smoke's sandbox");
         for (name, engine) in engines() {
@@ -200,11 +253,37 @@ mod tests {
             env.root(Engine::Muse),
             Some(PathBuf::from("/smoke/root/home/.local/share/muse/sessions"))
         );
+        assert_eq!(
+            env.root(Engine::Pi),
+            Some(PathBuf::from("/smoke/root/home/.pi/agent/sessions"))
+        );
         // The same environment resolves to a different path per profile.
         let personal = inherited_smoke_env();
         for (name, engine) in engines() {
             assert_ne!(env.root(engine), personal.root(engine), "{name}");
         }
+    }
+
+    #[test]
+    fn pi_sessions_follow_the_same_profile_rules_as_the_other_engines() {
+        let env = inherited_smoke_env();
+        assert_eq!(
+            env.pi_root(),
+            Some(PathBuf::from("/people/ana/.pi/agent/sessions"))
+        );
+        let mut smoke = inherited_smoke_env();
+        smoke.profile = HistoryProfile::Smoke;
+        assert_eq!(
+            smoke.pi_root(),
+            Some(PathBuf::from("/smoke/root/home/.pi/agent/sessions"))
+        );
+        let mut own = inherited_smoke_env();
+        own.sandbox = None;
+        own.pi_agent_dir = Some(PathBuf::from("/people/ana/pi-elsewhere"));
+        assert_eq!(
+            own.pi_root(),
+            Some(PathBuf::from("/people/ana/pi-elsewhere/sessions"))
+        );
     }
 
     #[test]
@@ -230,5 +309,37 @@ mod tests {
         for (name, engine) in engines() {
             assert_eq!(env.root(engine), None, "{name}");
         }
+    }
+
+    #[test]
+    fn a_folder_under_home_shows_with_a_tilde() {
+        let home = PathBuf::from("/people/ana");
+        let under = home.join(".claude").join("projects");
+        assert_eq!(display_path(&under, Some(&home)), "~/.claude/projects");
+        assert_eq!(display_path(&home, Some(&home)), "~");
+    }
+
+    #[test]
+    fn a_folder_outside_home_or_without_a_home_stays_absolute() {
+        let home = PathBuf::from("/people/ana");
+        let elsewhere = PathBuf::from("/opt/claude/projects");
+        assert_eq!(
+            display_path(&elsewhere, Some(&home)),
+            "/opt/claude/projects"
+        );
+        // A sibling that only shares a name prefix is not under home.
+        let sibling = PathBuf::from("/people/ana2/.claude/projects");
+        assert_eq!(
+            display_path(&sibling, Some(&home)),
+            "/people/ana2/.claude/projects"
+        );
+        assert_eq!(display_path(&elsewhere, None), "/opt/claude/projects");
+    }
+
+    #[test]
+    fn a_relative_folder_is_shown_from_the_working_folder() {
+        let shown = display_path(Path::new("history/projects"), None);
+        let expected = std::env::current_dir().unwrap().join("history/projects");
+        assert_eq!(shown, expected.to_string_lossy());
     }
 }

@@ -27,7 +27,8 @@ export function watchOf(watch: AutopilotWatch): WatchData {
   const candidates: CommitRow[] = watch.rows
     .filter((row) => row.watch !== "green" && row.review_state !== "reverted")
     .sort((a, b) => a.merged_unix - b.merged_unix)
-    .map((row) => ({ sha: short(row.merge_commit), title: row.task_id, merged: `Merged ${clock(row.merged_unix)}`, state: stateOf(row.merge_commit) }));
+    .map((row) => ({ sha: short(row.merge_commit), title: row.task_id, merged: `Merged ${clock(row.merged_unix)}`, state: stateOf(row.merge_commit), ...(row.flaky ? { flaky: true } : {}) }));
+  const flaky = watch.rows.some((row) => row.flaky);
 
   const strip: WatchData["strip"] = bisect
     ? {
@@ -58,6 +59,7 @@ export function watchOf(watch: AutopilotWatch): WatchData {
 
   return {
     health: strip.heading ?? strip.text,
+    ...(flaky ? { flaky: true } : {}),
     strip,
     ...(ask && broke ? { ask: { heading: "Crew needs you to decide", text: ask.needs_person ?? "", actions: [] } } : {}),
     ...(broke || bisect ? { list: { heading: "Merges since the last green main", summary: `${plural(candidates.length, "candidate", "candidates")} · oldest at the top`, rows: candidates } } : {}),

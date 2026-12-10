@@ -70,3 +70,21 @@ it("resumes two seconds from every later read in the still-limited variant, so t
   expect(left).toBeGreaterThan(0);
   expect(left).toBeLessThanOrEqual(2_000);
 });
+
+it("answers GET /api/projects/:id/pulls with PullRequest[] filtered by project, repo_id, state, and query", () => {
+  const api = createMockApi();
+  const primary = api.handle("GET", "/api/projects/p-app/pulls?state=open&q=");
+  expect(primary.status).toBe(200);
+  expect(primary.body).toEqual([expect.objectContaining({ number: 42, title: "Add approval timeouts" })]);
+
+  const secondaryRepo = api.handle("GET", "/api/projects/p-app/pulls?state=open&q=&repo_id=orbyn-planner");
+  expect(secondaryRepo.status).toBe(200);
+  expect(secondaryRepo.body).toEqual([]);
+
+  const unmatchedSearch = api.handle("GET", "/api/projects/p-app/pulls?state=open&q=nomatch");
+  expect(unmatchedSearch.status).toBe(200);
+  expect(unmatchedSearch.body).toEqual([]);
+
+  const missingProject = api.handle("GET", "/api/projects/unknown/pulls?state=open&q=");
+  expect(missingProject.status).toBe(404);
+});

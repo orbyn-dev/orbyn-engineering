@@ -24,8 +24,10 @@ import type {
   Approval,
   EngineModels,
   CleanupPreview,
+  CleanupReport,
   Diagnostics,
   EngineStatus,
+  PermissionMode,
   Project,
   ProjectFileView,
   QueuedMessage,
@@ -41,6 +43,7 @@ import type {
 } from "../src/api/types.ts";
 import { createAccountMock } from "./account.ts";
 import { createBacktestMock } from "./backtest.ts";
+import { createCrewChannelMock } from "./crewChannel.ts";
 import { createBackgroundMock } from "./background.ts";
 import { createCapacityMock } from "./capacity.ts";
 import { createCodeModeMock } from "./codemode.ts";
@@ -49,12 +52,13 @@ import { createCrewBriefMock } from "./crewBrief.ts";
 import { createEscapesMock } from "./escapes.ts";
 import { createKeybindingsMock } from "./keybindings.ts";
 import { createLessonsMock } from "./lessons.ts";
+import { createOracleMock } from "./oracle.ts";
 import { createSkillProposalsMock } from "./skillProposals.ts";
-import { boardMock } from "./board.ts";
+import { boardCardState, boardMock } from "./board.ts";
 import { dashboardMock } from "./crewDashboard.ts";
-import { flowMock } from "./flow.ts";
+import { createFlowMock } from "./flow.ts";
 import { createReviewControlsMock } from "./reviewControls.ts";
-import { mapMock } from "./map.ts";
+import { mapMock, resetMapMock } from "./map.ts";
 import { createNeedsYouMock } from "./needsyou.ts";
 import { createExplorerMock } from "./explorer.ts";
 import { createSecretsMock } from "./secrets.ts";
@@ -65,7 +69,7 @@ import * as fixtures from "./fixtures.ts";
 import { multiRepoRepos, multiRepoTaskFolder, projectReposView } from "./multiRepo.ts";
 import { acpRegistry, historyScan } from "./history.ts";
 import { customModels, instanceEngines, providerInstances } from "./instances.ts";
-import { cleanupPreview, cleanupSummary, diagnostics } from "./maintenance.ts";
+import { cleanupPreview, cleanupSummary, diagnostics, onlyKinds } from "./maintenance.ts";
 import { providerList } from "./providers.ts";
 import { preferenceCatalog, projectPreferenceKeys } from "./preferenceCatalog.ts";
 
@@ -99,7 +103,9 @@ export type Scenario =
   /** Crew KC2 close of a lead thread: "crew-could-not-stop" is the inbox row and Board card of one task whose worker could not be stopped (kc2-close-lead-could-not-stop); "crew-could-not-stop-and-watch" adds the two watch rows, and "crew-could-not-stop-no-name" serves the same item with no name. */
   /** Crew KC3 Taskboard words (Crew Designs v147): "crew-board-working" is the sample with a retry in Running and checks in Verifying, Needs you empty; "crew-board-needs-kinds" holds one card of each needs-you kind the page gives its own amber sentence. */
   /** Crew KC3 Map words: "crew-map-working" is one lead and four workers — a retry, checks and a plain run read Working (the first two with their why line), and one worker reads Needs you (needs-one-source-working-not-idle). */
+  /** Crew needs-you manual check: "crew-manual-check" is the Inbox row of a task held on a check only a person can make (needs-one-source-inbox-manual-check); "crew-manual-check-no-reason" is the same item with no reason of its own. */
   /** Crew needs-you merge gate: "crew-merge-gate-waiting" is the Inbox row of a merge the queue holds for the person's release (needs-one-source-inbox). */
+  /** Crew needs-you review wait: "crew-merge-waiting" is the Inbox row of a merge that landed and waits for the person's review (needs-one-source-inbox row 3), with the Review queue's own entry for it; "crew-merge-waiting-broken" is the same merge when the watch found main broken and the crew was not certain of the cause (the queue entry carries `needs_person`). */
   /** Crew KC8 resume: "crew-worker-stopped-twice" is the inbox row of a task whose worker died again after its one resume (kc8-resumed-inbox); "crew-worker-stopped-twice-no-reason" serves the same item with no line. */
   /** Crew KC6 watches (watch-* frames): "crew-background-watch" is the mixed list (Passing, Failing, Could not run, Paused beside a normal crew); "crew-background-watch-passing", "crew-background-watch-failing", "crew-background-watch-still-failing", "crew-background-watch-recovered", "crew-background-watch-paused", "crew-background-watch-could-not-run" and "crew-background-watch-template" each open one watch's page in that state; "crew-background-watch-needsyou" is the inbox with its two watch rows and one background run; "crew-background-watch-needsyou-p-two" is the same with the watch rows in project p-two; "crew-background-run-detail" is one watch whose newest run stopped at its budget, for the background-run-detail frame; "crew-background-watch-refused" holds the seven fixed refusal sentences on its change rows (watch-could-not-start-reasons). */
 
@@ -155,6 +161,7 @@ interface Failure {
   status: number;
   code: string;
   message: string;
+  detail?: unknown;
 }
 
 export interface MockOptions {
@@ -204,6 +211,17 @@ function resolveTextModel(engine: string, models: ModelInfo[], map: Record<strin
   return { chosen: named, resolved: null, reason: null };
 }
 
+const INSTALLABLE_PROVIDERS: Record<string, { name: string; tier: EngineStatus["tier"]; command: string }> = {
+  claude: { name: "Claude Code", tier: "native", command: "curl -fsSL https://claude.ai/install.sh | bash" },
+  codex: { name: "Codex", tier: "native", command: "curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 sh" },
+  antigravity: { name: "Antigravity", tier: "acp", command: "curl -fsSL https://antigravity.google/cli/install.sh | bash" },
+  opencode: { name: "OpenCode", tier: "acp", command: "curl -fsSL https://opencode.ai/install | bash" },
+  kiro: { name: "Kiro", tier: "acp", command: "curl -fsSL https://cli.kiro.dev/install | bash" },
+  pi: { name: "Pi", tier: "acp", command: "npm install -g --ignore-scripts @earendil-works/pi-coding-agent" },
+  fx: { name: "FX", tier: "acp", command: "curl -fsSL https://fx.sh/setup.sh | bash" },
+  cursor: { name: "Cursor", tier: "acp", command: "curl -fsSL https://cursor.com/install | bash" },
+};
+
 export function createMockApi(options: MockOptions = {}) {
   const stepMs = options.stepMs ?? 90;
 
@@ -226,6 +244,8 @@ export function createMockApi(options: MockOptions = {}) {
   let settings: ServerSettings = fixtures.serverSettings();
   /** What Delete now would remove, when a screen needs a different dry run than the default (`cleanupSummary`). */
   let cleanupPreviewOverride: CleanupPreview | null = null;
+  /** What the next real run reports, when a screen needs entries the default dry run does not hold (a worktree that could not be removed). */
+  let cleanupRunEntries: CleanupReport["entries"] | null = null;
   let failStep: string | null = null;
   let queued: QueuedMessage[] = [];
   /** Files the editor saved, by thread and path, with the revision the next save must start from. */
@@ -264,7 +284,7 @@ export function createMockApi(options: MockOptions = {}) {
   let preferenceOverrides: Record<string, Record<string, JsonValue>> = {};
   const preferenceDefaults: Record<string, JsonValue> = { ...preferenceCatalog, default_thread_env_mode: "local", branch_name_prefix: "feat",
     default_engine: "", default_model: "", default_effort: "", default_model_options: {}, fallback_model: "", disabled_engines: ["cursor", "kimi"],
-    auto_thread_titles: true, default_permission_mode: "supervised", response_streaming_mode: "paragraph", pull_request_merge_method: "squash",
+    auto_thread_titles: true, default_permission_mode: "full_access", response_streaming_mode: "paragraph", pull_request_merge_method: "squash",
     source_control_writing_style: { mode: "conventional_commits", custom_instructions: "", follow_templates: true } };
   const subscribers = new Map<string, Set<Subscriber>>();
   const timers = new Set<ReturnType<typeof setTimeout>>();
@@ -274,8 +294,10 @@ export function createMockApi(options: MockOptions = {}) {
   const accountMock = createAccountMock();
   const crewMock = createCrewMock();
   const crewBriefMock = createCrewBriefMock();
+  const crewChannelMock = createCrewChannelMock();
   const codeModeMock = createCodeModeMock();
   const capacityMock = createCapacityMock();
+  const oracleMock = createOracleMock();
   const escapesMock = createEscapesMock();
   const lessonsMock = createLessonsMock();
   const proposalsMock = createSkillProposalsMock({
@@ -286,6 +308,7 @@ export function createMockApi(options: MockOptions = {}) {
   const backtestMock = createBacktestMock();
   const backgroundMock = createBackgroundMock();
   const reviewControlsMock = createReviewControlsMock();
+  const flowStateMock = createFlowMock((sc, id) => boardCardState(sc, id));
   const terminalsMock = createTerminalsMock();
   const questionsMock = createQuestionsMock();
   const foldersMock = createFoldersMock();
@@ -331,8 +354,10 @@ export function createMockApi(options: MockOptions = {}) {
     accountMock.reset(next === "account");
     crewMock.reset(next);
     crewBriefMock.reset();
+    crewChannelMock.reset();
     codeModeMock.reset();
     capacityMock.reset(next);
+    oracleMock.reset(next);
     escapesMock.reset(next);
     lessonsMock.reset(next);
     proposalsMock.reset(next);
@@ -340,6 +365,8 @@ export function createMockApi(options: MockOptions = {}) {
     backgroundMock.reset(next);
     needsYouMock.reset();
     reviewControlsMock.reset(next);
+    flowStateMock.reset();
+    resetMapMock();
     secretsMock.reset();
     terminalsMock.reset();
     questionsMock.reset();
@@ -349,6 +376,7 @@ export function createMockApi(options: MockOptions = {}) {
     );
     deviceToolsMock.reset();
     cleanupPreviewOverride = null;
+    cleanupRunEntries = null;
     signedIn = false;
     infoPatch = {};
     modelLists = {};
@@ -610,6 +638,7 @@ export function createMockApi(options: MockOptions = {}) {
       library: { ...updates.library, dirty, can_apply: libraryReason === null, blocked_reason: libraryReason },
       app: {
         ...updates.app,
+        ...(settings.update_track ? { track: settings.update_track } : {}),
         // The desktop app says it in the service's words (operations/updates.rs); the other modes keep the count.
         blocked_reason: updates.app.mode === "server" ? updates.app.blocked_reason
           : updates.app.mode === "desktop" ? (runs > 0 ? "Finish or stop active runs first." : updates.app.blocked_reason) : runsReason,
@@ -768,7 +797,20 @@ export function createMockApi(options: MockOptions = {}) {
     const failure = failures.find((f) => pathname.startsWith(f.path) && f.remaining > 0 && (f.method === undefined || method === undefined || f.method === method));
     if (!failure) return null;
     failure.remaining -= 1;
-    return err(failure.status, failure.code, failure.message);
+    return err(failure.status, failure.code, failure.message, failure.detail);
+  }
+
+  /** Pull request list entries for the active scenario and requested state. */
+  function pullEntries(state: string | null) {
+    if (scenario === "pulls-none" || scenario === "pulls-unreachable") return [];
+    if (scenario.startsWith("pulls") && state === "closed") {
+      // A second list with its own numbers, so the details of the first do not cover it.
+      return fixtures.pullList().map((entry) => ({ ...entry, pull: { ...entry.pull, number: entry.pull.number + 1000, state: "closed" } }));
+    }
+    if (scenario === "pulls-ready") {
+      return fixtures.pullList().map((one) => (one.pull.number === 137 ? { ...one, pull: { ...one.pull, review_state: "approved" } } : one));
+    }
+    return scenario.startsWith("pulls") ? fixtures.pullList() : fixtures.pulls();
   }
 
   function route(method: string, path: string, query: URLSearchParams, body: unknown): MockResponse {
@@ -782,6 +824,16 @@ export function createMockApi(options: MockOptions = {}) {
 
     if (method === "GET" && path === "/api/devices/tools") {
       return { status: 200, body: deviceToolsMock.list() };
+    }
+    if (method === "GET" && path === "/api/gate/history") {
+      return {
+        status: 200,
+        body: {
+          period_label: "Last 7 days",
+          counts: { reviews: 0, passed: 0, blocked: 0, overridden: 0 },
+          entries: [],
+        },
+      };
     }
     if (method === "POST" && path === "/api/devices/tools/agent-device/install") {
       try {
@@ -1075,6 +1127,18 @@ export function createMockApi(options: MockOptions = {}) {
             ? err(409, "settings_scope_unavailable", "Choose an available scope.")
             : { status: 200, body: result };
         }
+        if (seg[2] === "reset-app") {
+          if ((data as { confirm?: string }).confirm !== "RESET") {
+            return err(400, "invalid_input", "Type RESET to confirm erasing local app data.");
+          }
+          projects = [];
+          threads = [];
+          approvals = [];
+          logs = {};
+          queued = [];
+          settings = fixtures.serverSettings();
+          return { status: 200, body: { reset: true, preserved_repos: false } };
+        }
         break;
       case "GET /api/history": {
         // As the service reads them: a session whose folder was added since sits under that project (importable once it is trusted), and an imported one names its thread.
@@ -1103,10 +1167,21 @@ export function createMockApi(options: MockOptions = {}) {
       case "GET /api/shell":
         return { status: 200, body: { attached: false, windows: 0, facts: { cli: null, permissions: [] }, background: { paused: false, rule: null, profile: "balanced" } } satisfies ShellStatus };
       case "GET /api/storage":
-        if (seg[2] === "cleanup" && seg[3] === "preview") return { status: 200, body: cleanupPreviewOverride ?? cleanupSummary() };
+        if (seg[2] === "cleanup" && seg[3] === "preview") return { status: 200, body: onlyKinds(cleanupPreviewOverride ?? cleanupSummary(), query.get("kinds")?.split(",") ?? null) };
         return { status: 200, body: null };
       case "POST /api/storage":
-        return { status: 200, body: query.get("dry_run") === "true" ? cleanupPreview(Date.now()) : { ...cleanupPreview(Date.now()), dry_run: false } };
+        {
+          // Like the service: a `kinds` list, in the body or the query, limits what the run touches; none means every kind.
+          const kinds = Array.isArray(data.kinds) ? data.kinds.map(String) : query.get("kinds")?.split(",") ?? null;
+          const report = cleanupPreview(Date.now());
+          // Configured entries stand in for the default ones, and the kind limit applies to either.
+          const dryRun = query.get("dry_run") === "true";
+          const source = cleanupRunEntries && !dryRun ? cleanupRunEntries : report.entries;
+          const entries = kinds ? source.filter((entry) => kinds.includes(entry.kind)) : source;
+          if (cleanupRunEntries && !dryRun) return { status: 200, body: { ...report, dry_run: false, entries } };
+          const kept = { ...report, entries };
+          return { status: 200, body: query.get("dry_run") === "true" ? kept : { ...kept, dry_run: false } };
+        }
       case "GET /api/settings":
         return { status: 200, body: settings };
       // Where a kept attachment came from (docs/snapshots.md): the service answers for a Local image route.
@@ -1144,6 +1219,12 @@ export function createMockApi(options: MockOptions = {}) {
               if (edit.op === "set" && row.key === "storage_cleanup" && typeof edit.value === "object" && edit.value !== null && !Array.isArray(edit.value)) {
                 const kept = values[row.key];
                 values[row.key] = { ...(kept !== null && typeof kept === "object" && !Array.isArray(kept) ? kept : {}), ...edit.value };
+              } else if (edit.op === "set" && row.key === "worktree_cleanup" && typeof edit.value === "object" && edit.value !== null && !Array.isArray(edit.value)) {
+                // The service merges the patch into the value in force, and merges its rules one by one.
+                const kept = values[row.key] ?? row.environment.value;
+                const base = kept !== null && typeof kept === "object" && !Array.isArray(kept) ? kept : {};
+                const rules = (value: unknown) => (value !== null && typeof value === "object" && !Array.isArray(value) ? value : {});
+                values[row.key] = { ...base, ...edit.value, ...(edit.value.rules === undefined ? {} : { rules: { ...rules(base.rules), ...rules(edit.value.rules) } }) };
               } else if (edit.op === "set") values[row.key] = edit.value;
               else delete values[row.key];
             }
@@ -1223,9 +1304,14 @@ export function createMockApi(options: MockOptions = {}) {
       case "GET /api/fs": {
         const given = foldersMock.list(query.get("path"));
         if (given) return { status: 200, body: given };
-        const at = query.get("path") ?? "/Users/dev";
+        const rawAt = query.get("path") ?? "/Users/dev";
+        const at = rawAt.length > 1 ? rawAt.replace(/\/+$/, "") : rawAt;
         const node = fixtures.fsTree[at];
-        if (!node) return { status: 200, body: { path: at, parent: fixtures.fsTree[at.split("/").slice(0, -1).join("/")] ? at.split("/").slice(0, -1).join("/") : "/Users/dev", entries: [] } };
+        const fallbackParent = fixtures.fsTree[at.split("/").slice(0, -1).join("/")] ? at.split("/").slice(0, -1).join("/") : "/Users/dev";
+        const parentAt = node ? node.parent : fallbackParent;
+        const leafName = at.split("/").filter(Boolean).pop();
+        const isGit = parentAt ? (fixtures.fsTree[parentAt]?.entries.some((entry) => entry.name === leafName && entry.is_git) ?? false) : false;
+        if (!node) return { status: 200, body: { path: at, parent: fallbackParent, entries: [], is_git: isGit } };
         const join = (name: string) => (at === "/" ? `/${name}` : `${at}/${name}`);
         return {
           status: 200,
@@ -1238,6 +1324,7 @@ export function createMockApi(options: MockOptions = {}) {
               is_dir: true,
               is_git: entry.is_git ?? false,
             })),
+            is_git: isGit,
           },
         };
       }
@@ -1251,6 +1338,31 @@ export function createMockApi(options: MockOptions = {}) {
         if (seg[3] === "repos" && !seg[4]) {
           const project = projects.find((entry) => entry.id === seg[2]);
           return project ? { status: 200, body: projectReposView(project) } : err(404, "not_found", "Project not found.");
+        }
+        // One project's pull requests (`PullRequest[]`), optionally filtered by repository (`repo_id`), state, and search `q`.
+        if (seg[3] === "pulls" && !seg[4]) {
+          const project = projects.find((entry) => entry.id === seg[2]);
+          if (!project) return err(404, "not_found", "Project not found.");
+          if (scenario === "pulls-unreachable") return err(502, "forge_unreachable", "GitHub did not answer.");
+          const repoId = query.get("repo_id");
+          const state = query.get("state");
+          const needle = (query.get("q") ?? "").trim().toLowerCase();
+          const list = pullEntries(state)
+            .filter((entry) => entry.project_id === project.id || entry.project_id === project.name)
+            .filter((entry) => {
+              const entryRepo = (entry as { repo_id?: string }).repo_id ?? null;
+              return repoId ? entryRepo === repoId : entryRepo === null;
+            })
+            .map((entry) => entry.pull)
+            .filter((pull) => !state || pull.state === state)
+            .filter((pull) =>
+              !needle ||
+              pull.title.toLowerCase().includes(needle) ||
+              pull.head.toLowerCase().includes(needle) ||
+              pull.author.toLowerCase().includes(needle) ||
+              String(pull.number).includes(needle),
+            );
+          return { status: 200, body: list };
         }
         return { status: 200, body: projects };
       }
@@ -1274,18 +1386,8 @@ export function createMockApi(options: MockOptions = {}) {
       case "GET /api/editors":
         return { status: 200, body: [{ id: "code", name: "VS Code", launch_style: "goto", file_manager: false }] };
       case "GET /api/pulls":
-        if (scenario === "pulls-none") return { status: 200, body: { pulls: [], failed: [] } };
         if (scenario === "pulls-unreachable") return { status: 200, body: { pulls: [], failed: [{ project_id: "orbyn-engineering-app", message: "GitHub did not answer." }] } };
-        if (scenario.startsWith("pulls") && query.get("state") === "closed") {
-          // A second list with its own numbers, so the details of the first do not cover it.
-          const closed = fixtures.pullList().map((entry) => ({ ...entry, pull: { ...entry.pull, number: entry.pull.number + 1000, state: "closed" } }));
-          return { status: 200, body: { pulls: closed, failed: [] } };
-        }
-        if (scenario === "pulls-ready") {
-          const ready = fixtures.pullList().map((one) => (one.pull.number === 137 ? { ...one, pull: { ...one.pull, review_state: "approved" } } : one));
-          return { status: 200, body: { pulls: ready, failed: [] } };
-        }
-        return { status: 200, body: { pulls: scenario.startsWith("pulls") ? fixtures.pullList() : fixtures.pulls(), failed: [] } };
+        return { status: 200, body: { pulls: pullEntries(query.get("state")), failed: [] } };
       case "POST /api/pulls": {
         if (seg[2] !== "details") break;
         if (scenario === "pulls-details-failed") return err(502, "forge_unreachable", "GitHub did not answer.");
@@ -1342,11 +1444,18 @@ export function createMockApi(options: MockOptions = {}) {
         clones = [...clones, job];
         return { status: 202, body: job };
       }
-      case "GET /api/usage":
-        return {
-          status: 200,
-          body: { host_id: "mock", scanned_at: now(), engines: fixtures.usageEngines() },
-        };
+      case "GET /api/usage": {
+        if (seg[2] === "scan") return { status: 200, body: { running: false, engines: [] } };
+        const deviceParam = query.get("device") ?? "all";
+        const report = fixtures.usageReportForDevice(deviceParam, now());
+        return report ? { status: 200, body: report } : err(404, "not_found", "Computer not found.");
+      }
+      case "POST /api/usage": {
+        if (seg[2] !== "refresh") break;
+        const deviceParam = query.get("device") ?? "all";
+        const report = fixtures.usageReportForDevice(deviceParam, now());
+        return report ? { status: 200, body: report } : err(404, "not_found", "Computer not found.");
+      }
       case "GET /api/limits": {
                 if (!scenario.startsWith("limits")) return { status: 200, body: { pooled: [], engines: [], unavailable: [] } };
         return { status: 200, body: fixtures.limits(scenario, now()) };
@@ -1462,7 +1571,20 @@ export function createMockApi(options: MockOptions = {}) {
         };
       case "GET /api/providers": {
         const list = providerList(engines);
-        return { status: 200, body: { ...list, providers: [...list.providers, ...foundPrograms] } };
+        const install_commands: Record<string, string> = {};
+        for (const [id, plan] of Object.entries(INSTALLABLE_PROVIDERS)) {
+          if (!engines.some((engine) => engine.id === id && engine.installed)) {
+            install_commands[id] = plan.command;
+          }
+        }
+        return {
+          status: 200,
+          body: {
+            ...list,
+            providers: [...list.providers, ...foundPrograms],
+            ...(Object.keys(install_commands).length > 0 ? { install_commands } : {}),
+          },
+        };
       }
       case "GET /api/engines":
         if (seg[3] === "native-sessions" && seg[4] === "count") {
@@ -1525,6 +1647,7 @@ export function createMockApi(options: MockOptions = {}) {
         const project = projects.find((p) => p.id === data.project_id);
         if (!engine || !project) return err(400, "invalid_request", "Unknown engine or project.");
         const purpose = typeof data.worktree === "string" && data.worktree ? data.worktree : null;
+        const resolvedMode = String(preferenceValues.default_permission_mode ?? preferenceDefaults.default_permission_mode ?? "full_access") as PermissionMode;
         const thread: Thread = {
           scratch: false,
           id: nextId("t"),
@@ -1541,6 +1664,7 @@ export function createMockApi(options: MockOptions = {}) {
           last_run_state: null,
           created_at: new Date(fixtures.T0 + 3600_000).toISOString(),
           updated_at: new Date(fixtures.T0 + 3600_000).toISOString(),
+          lifecycle: { ...fixtures.lifecycle(), permission_mode: resolvedMode },
         };
         threads = [...threads, thread];
         return { status: 201, body: thread };
@@ -1591,6 +1715,10 @@ export function createMockApi(options: MockOptions = {}) {
       if (seg[1] === "threads" && seg[3] === "runs") {
         const thread = threads.find((t) => t.id === seg[2]);
         if (!thread) return err(404, "not_found", "Thread not found.");
+        if (typeof data.permission_mode === "string") {
+          const base = thread.lifecycle ?? fixtures.lifecycle();
+          thread.lifecycle = { ...base, permission_mode: data.permission_mode as PermissionMode };
+        }
         return startRun(thread, String(data.prompt ?? ""));
       }
       if (seg[1] === "runs" && seg[3] === "cancel") {
@@ -1631,6 +1759,62 @@ export function createMockApi(options: MockOptions = {}) {
       if (seg[1] === "engines" && seg[3] === "native-sessions" && seg[4] === "delete") {
         nativeDeleted.add(`${seg[2]}:${String(data.session_id)}`);
         return { status: 204 };
+      }
+      if (seg[1] === "engines" && seg[3] === "install") {
+        const id = seg[2] ?? "";
+        const plan = INSTALLABLE_PROVIDERS[id];
+        if (!plan) return err(422, "update_unavailable", `No automatic installer is available for ${id} on this platform.`);
+        let engine = engines.find((e) => e.id === id);
+        if (engine) {
+          engine.installed = true;
+          engine.path = engine.path ?? `/usr/local/bin/${id}`;
+          engine.version = engine.version ?? "1.0.0";
+          engine.install_command = null;
+        } else {
+          engine = {
+            id,
+            name: plan.name,
+            tier: plan.tier,
+            capabilities: {
+              streaming: true,
+              goal_control: plan.tier === "native",
+              decline_feedback: false,
+              permission_modes: ["supervised", "auto_edits", "auto", "full_access"],
+              approvals: plan.tier === "native",
+              resume: plan.tier === "native",
+              mcp: plan.tier === "native",
+              sandbox: plan.tier === "native",
+              managed: plan.tier === "native",
+              skill_delivery: [],
+            },
+            installed: true,
+            path: `/usr/local/bin/${id}`,
+            version: "1.0.0",
+            auth: "not_applicable",
+            installer: "unknown",
+            latest: null,
+            support: "tested",
+            update_command: null,
+            manual_hint: null,
+            sign_in_command: null,
+            updating: false,
+            problem: null,
+          };
+          engines = [...engines, engine];
+        }
+        const started = now();
+        keepInstall({
+          id: `${id}-${started}`,
+          engine: id,
+          kind: "install",
+          started_at: started,
+          finished_at: now(),
+          ok: true,
+          command: plan.command,
+          exit_status: 0,
+          output: ["installed"],
+        });
+        return { status: 200, body: engine };
       }
       if (seg[1] === "engines" && seg[3] === "install-recommended") {
         const engine = engines.find((e) => e.id === seg[2]);
@@ -1755,8 +1939,8 @@ export function createMockApi(options: MockOptions = {}) {
       return threads;
     },
     /** Queues a failure for the next `times` requests under `path` (only those with this `method`, when one is given). */
-    fail(path: string, times: number, status = 500, code = "internal", message = "Something went wrong.", method?: string) {
-      failures.push({ path, remaining: times, status, code, message, method });
+    fail(path: string, times: number, status = 500, code = "internal", message = "Something went wrong.", method?: string, detail?: unknown) {
+      failures.push({ path, remaining: times, status, code, message, method, detail });
     },
     handle(method: string, url: string, body?: unknown, confirm?: string): MockResponse {
       const parsed = new URL(url, "http://mock.local");
@@ -1770,14 +1954,17 @@ export function createMockApi(options: MockOptions = {}) {
         if (answered) return answered;
       }
       if (parsed.pathname.startsWith("/api/account")) return accountMock.handle(method, parsed.pathname, body);
-      if (parsed.pathname.startsWith("/api/settings/secrets")) return secretsMock.handle(method, parsed.pathname, body);
-      if (parsed.pathname.startsWith("/api/crew")) return crewBriefMock.handle(method, parsed.pathname, body) ?? reviewControlsMock.handle(scenario, method, parsed.pathname, body) ?? mapMock(scenario, method, parsed.pathname, parsed.searchParams) ?? boardMock(scenario, method, parsed.pathname, parsed.searchParams) ?? dashboardMock.handle(scenario, method, parsed.pathname, parsed.searchParams) ?? flowMock(scenario, method, parsed.pathname, parsed.searchParams) ?? backgroundMock.handle(method, parsed.pathname, parsed.searchParams, body) ?? needsYouMock.handle(scenario, method, parsed.pathname, body) ?? escapesMock.handle(method, parsed.pathname, parsed.searchParams, body) ?? lessonsMock.handle(method, parsed.pathname, parsed.searchParams, body) ?? proposalsMock.handle(method, parsed.pathname, parsed.searchParams, body) ?? backtestMock.handle(method, parsed.pathname) ?? capacityMock.handle(scenario, method, parsed.pathname, body) ?? crewMock.handle(method, parsed.pathname, body, parsed.searchParams, confirm);
+      if (parsed.pathname.startsWith("/api/settings/secrets")) return secretsMock.handle(method, parsed.pathname, body, parsed.searchParams);
+      if (parsed.pathname.startsWith("/api/crew")) return crewChannelMock.handle(method, parsed.pathname, body) ?? crewBriefMock.handle(method, parsed.pathname, body) ?? reviewControlsMock.handle(scenario, method, parsed.pathname, body) ?? mapMock(scenario, method, parsed.pathname, parsed.searchParams, body) ?? boardMock(scenario, method, parsed.pathname, parsed.searchParams, (id) => needsYouMock.isDismissed("could_not_start", id), body) ?? dashboardMock.handle(scenario, method, parsed.pathname, parsed.searchParams) ?? flowStateMock.handle(scenario, method, parsed.pathname, parsed.searchParams, body) ?? backgroundMock.handle(method, parsed.pathname, parsed.searchParams, body) ?? needsYouMock.handle(scenario, method, parsed.pathname, body) ?? escapesMock.handle(method, parsed.pathname, parsed.searchParams, body) ?? lessonsMock.handle(method, parsed.pathname, parsed.searchParams, body) ?? proposalsMock.handle(method, parsed.pathname, parsed.searchParams, body) ?? backtestMock.handle(method, parsed.pathname, parsed.searchParams, body) ?? capacityMock.handle(scenario, method, parsed.pathname, body, parsed.searchParams) ?? oracleMock.handle(scenario, method, parsed.pathname, parsed.searchParams, body) ?? crewMock.handle(method, parsed.pathname, body, parsed.searchParams, confirm);
       return route(method, parsed.pathname, parsed.searchParams, body);
     },
     /** The thread terminals and their command blocks: seed what the service lists, read it back after a write. */
     terminals: terminalsMock,
+    /** Settings › Secrets & redaction ledger mock. */
+    secrets: secretsMock,
     /** The start from a brief: the next answer, and the body the last start carried. */
     crewBrief: crewBriefMock,
+    crewChannel: crewChannelMock,
     /** The engine's questions: put one in front of a thread, read how it was settled. */
     questions: questionsMock,
     /** The folders the browser lists, in place of the sample tree: `folders.set(home, { "/Users/me": ["Documents"] })`. */
@@ -1789,6 +1976,10 @@ export function createMockApi(options: MockOptions = {}) {
     /** Sets what the next dry run of Delete now finds. */
     setCleanupPreview(preview: CleanupPreview) {
       cleanupPreviewOverride = preview;
+    },
+    /** Sets the entries the next real cleanup run reports back. */
+    setCleanupRun(entries: CleanupReport["entries"]) {
+      cleanupRunEntries = entries;
     },
     /** Seeds the Keybindings page with a view it cannot reach by clicking (a clash, a rule with a context). */
     setKeybindings(view: KeybindingsView) {

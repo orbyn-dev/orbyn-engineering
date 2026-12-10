@@ -23,7 +23,10 @@ touch the router, the verifier, an answer key, a lease, a budget or a check.
   "names_path": false,        // text names a repo-relative path (repo scope only; promoting such a lesson is refused until edited)
   "uses": 3,                  // briefs that carried it
   "left_out_of": 0,           // briefs it was left out of because the key check failed ("Left out of 1 brief")
-  "skill": null,              // the skill's name while a skill made from it exists ("Now a skill"); then in_next_brief is false
+  "seen_count": 2,            // tasks of this repo that carried the same failure fingerprint within `window_days`, or null
+  "window_days": 60,          // window length in days for `seen_count`, or null
+  "correction_subtype": null, // "answer" | "override" | "finding_edit" for a person correction, or null
+  "skill": null,              // the skill's name while a skill made from it exists ("Added as skill"); then in_next_brief is false
   "evidence": [ { "kind": "task", "id": "..." } ],   // at most 5, ids only
   "created_at": "...", "updated_at": "...", "last_used_at": null,
   "rev": 4                    // integer, +1 on every change; writes send it back
@@ -95,6 +98,8 @@ nothing and does not feed the needs-you field. Under `/api/crew/skill-proposals`
 
 A debug build started with `ORBYN_DEV_SEED_PROPOSALS=1` also serves the dev-only seam `POST /api/crew/dev/seed-proposal`; release builds and debug runs without that flag have no such route.
 
+A debug build started with `ORBYN_DEV_SEED_MERGES=1` serves a second dev-only seam, `POST /api/crew/dev/seed-merges` (M31, not a lessons route; kept here beside the first). Body `{ repo, lead, merges }`: `repo` is a project id, `lead` a thread of that project, `merges` 1 to 6 entries oldest first, each `{ branch, before_commit, merge_commit, candidate?, risk?, reasons?, files?, lines?, pin_model?, needs_person?, reverted_commit?, reverted_reason? }`. Every sha is 40 lowercase hex and must resolve to a commit of the project's checkout (`git cat-file -e <sha>^{commit}`; an annotated tag naming a commit passes too), so a typo is refused with 400; a merge commit already in the Review queue is refused. Each entry stores a briefed task under `lead` and its merge row; `needs_person` (a short sentence) makes the row a `merge_waiting` item of `GET /api/crew/needs-you`, which a row without it is not, `pin_model` pins the task's brief to that model of the lead's engine (a later Comment fix task is then routed to an engine whose models are known), and a reverted state when `reverted_commit` is given; the seam invents no commit, so a Revert on a seeded row acts on real git. One audit row per use (`crew.dev.seed_merges`, counts only). Release builds and debug runs without the flag have no such route. A seeded row is not a merge made by a passed crew task. The seam is for a throwaway data directory only: a reverted row runs the same retention as a real revert (it can prune old escape records), and seeded rows count as merge history for the project's areas (area restoration), so never point it at data that matters.
+
 | Method and path | Class | Body | Answer |
 |---|---|---|---|
 | `GET /api/crew/skill-proposals?repo=<project id>` | Local | none | `200 { proposals: [SkillProposal] }` (every state, newest first) |
@@ -118,7 +123,7 @@ An approved local skill applies to all projects on this device, not only the rep
 Errors: `409 stale` for a wrong `rev`, `409 not_open` for approve or dismiss of a proposal that is not open, `409 name_taken`
 when the skill name is held by the shared library or an existing local skill, `400 invalid` for empty approved text or text
 over 600 characters or `can_approve: false`, `400 secret_refused` as above. An approved proposal marks its source lessons
-"Now a skill" and they leave briefs while that skill exists; if the skill is removed they return to normal.
+"Added as skill" (`#2976`, `LessonParts.tsx`, `PersonalSkillView.tsx`, `AddedSkillsSection.tsx`) and they leave briefs while that skill exists; if the skill is removed they return to normal.
 
 ## EvalHistory samples (KC5 slice 4)
 

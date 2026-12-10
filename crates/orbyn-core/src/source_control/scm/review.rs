@@ -275,10 +275,11 @@ impl Core {
         actor: &str,
     ) -> Result<()> {
         let (project, forge) = self.pull_site(project_id).await?;
+        let repo_id = self.pull_repo_id(project_id);
         if forge != forge::Forge::GitHub || paths.is_empty() {
             return self
                 .store
-                .set_files_viewed(project_id, number, paths, viewed);
+                .set_files_viewed(project_id, &repo_id, number, paths, viewed);
         }
         let cwd = Path::new(&project.path);
         self.scm_audit(actor, "git.pull_viewed", &number.to_string(), None)?;
@@ -298,6 +299,7 @@ impl Core {
                     // and the files read it kept already shows GitHub's new state.
                     self.store.set_files_viewed(
                         project_id,
+                        &repo_id,
                         number,
                         std::slice::from_ref(path),
                         false,
@@ -310,6 +312,7 @@ impl Core {
                         // shows it, though GitHub does not have it.
                         self.store.set_files_viewed(
                             project_id,
+                            &repo_id,
                             number,
                             std::slice::from_ref(path),
                             true,

@@ -1,0 +1,565 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { EngineModels, ModelInfo } from "../../../api/types";
+import { createCrewChannelMock } from "../../../../mock/crewChannel";
+import {
+  subscribeThreadChannel,
+  ThreadChannelSseParser,
+} from "./crewChannelApi";
+import {
+  effortFromModelOptionId,
+  fromWireEffort,
+  fromWireProvider,
+  toWireBot,
+  toWireEffort,
+  toWireProvider,
+} from "./crewProfileCodec";
+import {
+  CREW_PROFILES_STORAGE_KEY,
+  DEFAULT_CREW_GLOBAL,
+  DEFAULT_CREW_MODEL,
+  DEFAULT_CREW_ROLES,
+  PROVIDER_MODELS,
+  buildProposedProfile,
+  defaultEffortForModel,
+  defaultModelForProvider,
+  effortOptionsForModel,
+  formatCrewModelLabel,
+  isAuthoritativeEngineModels,
+  isDefaultCrewModel,
+  modelOptionsForProvider,
+  modelsForProvider,
+  useCrewProfiles,
+} from "./crewProfileStore";
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+describe("crewProfileStore live API hydration, persistence, and offline fallback", () => {
+  beforeEach(() => {
+    useCrewProfiles.setState({
+      global: structuredClone(DEFAULT_CREW_GLOBAL),
+      projects: {},
+    });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("hydrates global settings and project profiles from live /api/crew/* endpoints", async () => {
+    const mock = createCrewChannelMock();
+    mock.handle("PUT", "/api/crew/settings", {
+      default_thread_mode: "solo",
+      auto_setup_new_projects: false,
+      bot_animations: "full",
+      default_roster: [
+        {
+          id: "chief",
+          name: "Chief of Staff",
+          role: "architect",
+          face_shape: "diamond",
+          face_color: "amber",
+          provider: "Claude SDK",
+          model: "claude-opus-4-6",
+          effort: "high",
+          worktree_isolated: false,
+          enabled: true,
+        },
+      ],
+      max_parallel_bots: 5,
+      turn_budget: 60,
+      cleanup_worktrees: false,
+    });
+    mock.handle("PUT", "/api/crew/projects/proj-live/profile", {
+      project_id: "proj-live",
+      state: "stale",
+      stale_reasons: ["Reviewer provider signed out"],
+      default_thread_mode: "team",
+      roster: [
+        {
+          id: "review",
+          name: "Reviewer",
+          role: "reviewer",
+          face_shape: "arch",
+          face_color: "emerald",
+          provider: "Claude SDK",
+          model: "claude-opus-4-6",
+          effort: "high",
+          worktree_isolated: false,
+          enabled: true,
+        },
+      ],
+      max_parallel_bots: 4,
+      turn_budget: 50,
+      cleanup_worktrees: true,
+      max_depth: 1,
+      checks: ["cargo test"],
+      detected_stack: ["Rust"],
+      updated_at: null,
+    });
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      const method = init?.method ?? "GET";
+      const parsed = new URL(url, "http://localhost");
+      const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+      const res = mock.handle(method, parsed.pathname, body);
+      return jsonResponse(res?.body ?? {}, res?.status ?? 404);
+    });
+
+    await useCrewProfiles.getState().hydrateGlobal();
+    expect(useCrewProfiles.getState().global.defaultThreadMode).toBe("solo");
+    expect(useCrewProfiles.getState().global.botAnimations).toBe("expressive");
+    expect(useCrewProfiles.getState().global.maxParallelBots).toBe(5);
+    expect(useCrewProfiles.getState().global.worktreeCleanup).toBe("manual");
+
+    const profile = await useCrewProfiles.getState().hydrateProject("proj-live");
+    expect(profile.status).toBe("stale");
+    expect(profile.staleReasons).toEqual(["Reviewer provider signed out"]);
+    expect(profile.checks).toEqual(["cargo test"]);
+    expect(profile.defaultThreadMode).toBe("team");
+  });
+
+  it("persists global and project mutations via PUT and probe via POST", async () => {
+    const calls: Array<{ method: string; path: string }> = [];
+    const mock = createCrewChannelMock();
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      const method = init?.method ?? "GET";
+      const parsed = new URL(url, "http://localhost");
+      calls.push({ method, path: parsed.pathname });
+      const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+      const res = mock.handle(method, parsed.pathname, body);
+      return jsonResponse(res?.body ?? {}, res?.status ?? 404);
+    });
+
+    useCrewProfiles.getState().setGlobal({ maxParallelBots: 4 });
+    useCrewProfiles.getState().saveProjectProfile("proj-save", { status: "ready", checks: ["npm test"] });
+    useCrewProfiles.getState().probeProject("proj-probe");
+
+    await vi.waitFor(() => {
+      expect(calls.some((c) => c.method === "PUT" && c.path === "/api/crew/settings")).toBe(true);
+      expect(calls.some((c) => c.method === "PUT" && c.path === "/api/crew/projects/proj-save/profile")).toBe(true);
+      expect(calls.some((c) => c.method === "POST" && c.path === "/api/crew/projects/proj-probe/profile/probe")).toBe(true);
+    });
+  });
+
+  it("gracefully falls back to local Zustand state when offline", async () => {
+    vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("Network unreachable"));
+
+    await expect(useCrewProfiles.getState().hydrateGlobal()).resolves.toBeUndefined();
+    useCrewProfiles.getState().setGlobal({ defaultThreadMode: "solo" });
+    expect(useCrewProfiles.getState().global.defaultThreadMode).toBe("solo");
+
+    const local = await useCrewProfiles.getState().hydrateProject("proj-offline");
+    expect(local.projectId).toBe("proj-offline");
+    expect(local.status).toBe("unconfigured");
+  });
+
+  it("translates UI provider labels to lowercase Rust engine IDs and back, and skips illegal unconfigured PUT on reset", async () => {
+    expect(toWireProvider("Claude SDK")).toBe("claude");
+    expect(toWireProvider("Codex")).toBe("codex");
+    expect(toWireProvider("OpenCode")).toBe("opencode");
+    expect(toWireProvider("Gemini CLI")).toBe("gemini");
+    expect(fromWireProvider("claude")).toBe("Claude SDK");
+    expect(fromWireProvider("codex")).toBe("Codex");
+    expect(fromWireProvider("opencode")).toBe("OpenCode");
+    expect(fromWireProvider("gemini")).toBe("Gemini CLI");
+
+    const bodies: Array<{ method: string; path: string; body: unknown }> = [];
+    const mock = createCrewChannelMock();
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      const method = init?.method ?? "GET";
+      const parsed = new URL(url, "http://localhost");
+      const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+      bodies.push({ method, path: parsed.pathname, body });
+      const res = mock.handle(method, parsed.pathname, body);
+      return jsonResponse(res?.body ?? {}, res?.status ?? 404);
+    });
+
+    useCrewProfiles.getState().saveProjectProfile("proj-codec", { status: "ready" });
+    await vi.waitFor(() => {
+      expect(bodies.some((b) => b.path === "/api/crew/projects/proj-codec/profile")).toBe(true);
+    });
+    const putBody = bodies.find((b) => b.path === "/api/crew/projects/proj-codec/profile")?.body as {
+      roster: Array<{ provider: string }>;
+    };
+    expect(putBody.roster.map((r) => r.provider)).toEqual(["claude", "codex", "claude", "opencode"]);
+
+    const countBeforeReset = bodies.length;
+    useCrewProfiles.getState().resetProjectToDefaults("proj-codec");
+    expect(useCrewProfiles.getState().projects["proj-codec"]?.status).toBe("unconfigured");
+    expect(bodies.length).toBe(countBeforeReset);
+  });
+
+  it("ThreadChannelSseParser and subscribeThreadChannel keep snapshot/update aligned across keep-alive frames and abort cleanly", async () => {
+    const parser = new ThreadChannelSseParser();
+    const frames = parser.push(
+      ": keep-alive\n\n: another\n\nevent: snapshot\ndata: {\"thread_id\":\"t1\",\"state\":\"idle\",\"bots\":[],\"timestamp\":\"2026-01-01T00:00:00Z\"}\n\n: ping\n\nevent: update\ndata: {\"thread_id\":\"t1\",\"state\":\"dispatched\",\"bots\":[],\"timestamp\":\"2026-01-01T00:00:01Z\"}\n\n",
+    );
+    expect(frames.map((f) => f.kind)).toEqual(["snapshot", "update"]);
+
+    const snapshots: string[] = [];
+    const updates: string[] = [];
+    const encoder = new TextEncoder();
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode(": keep-alive\n\nevent: snapshot\ndata: {\"thread_id\":\"t1\",\"state\":\"idle\",\"bots\":[],\"timestamp\":\"2026-01-01T00:00:00Z\"}\n\n"));
+        controller.enqueue(encoder.encode(": keep-alive\n\nevent: update\ndata: {\"thread_id\":\"t1\",\"state\":\"dispatched\",\"bots\":[],\"timestamp\":\"2026-01-01T00:00:01Z\"}\n\n"));
+        controller.close();
+      },
+    });
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(stream, { status: 200, headers: { "Content-Type": "text/event-stream" } }),
+    );
+
+    const stop = subscribeThreadChannel("t1", {
+      onSnapshot: (e) => snapshots.push(e.state),
+      onUpdate: (e) => updates.push(e.state),
+    });
+    await vi.waitFor(() => {
+      expect(snapshots).toEqual(["idle"]);
+      expect(updates).toEqual(["dispatched"]);
+    });
+    stop();
+  });
+
+  it("uses 'default' for built-in roles, removes fake display labels, and normalizes sentinel defaults on wire", () => {
+    expect(DEFAULT_CREW_ROLES.every((r) => r.model === DEFAULT_CREW_MODEL)).toBe(true);
+    expect(Object.values(PROVIDER_MODELS).every((list) => list.length === 0)).toBe(true);
+
+    expect(isDefaultCrewModel(undefined)).toBe(true);
+    expect(isDefaultCrewModel(null)).toBe(true);
+    expect(isDefaultCrewModel("")).toBe(true);
+    expect(isDefaultCrewModel("   ")).toBe(true);
+    expect(isDefaultCrewModel("default")).toBe(true);
+    expect(isDefaultCrewModel("Default")).toBe(true);
+    expect(isDefaultCrewModel("antigravity-default")).toBe(true);
+    expect(isDefaultCrewModel("claude-sonnet-4-6")).toBe(false);
+
+    const baseRole = DEFAULT_CREW_ROLES[0]!;
+    expect(toWireBot({ ...baseRole, model: "" }).model).toBe("default");
+    expect(toWireBot({ ...baseRole, model: "Default" }).model).toBe("default");
+    expect(toWireBot({ ...baseRole, model: "antigravity-default" }).model).toBe("default");
+    expect(toWireBot({ ...baseRole, model: " claude-opus-4-6 " }).model).toBe("claude-opus-4-6");
+  });
+
+  it("checks authoritative engine catalogs, formats labels, and builds model dropdown options", () => {
+    const liveModels: ModelInfo[] = [
+      { id: "claude-sonnet-4-6", label: "Claude Sonnet 4.6", description: null, is_default: true, custom: false, options: [] },
+      { id: "claude-opus-4-6", label: "Claude Opus 4.6", description: null, is_default: false, custom: false, options: [] },
+    ];
+    const engineEntry: EngineModels = {
+      engine: "claude",
+      source: "engine",
+      models: liveModels,
+      error: null,
+      checked_at: "2026-12-08T00:00:00Z",
+      fallback: false,
+    };
+
+    expect(isAuthoritativeEngineModels(engineEntry)).toBe(true);
+    expect(isAuthoritativeEngineModels({ ...engineEntry, source: "documented" })).toBe(false);
+    expect(isAuthoritativeEngineModels({ ...engineEntry, fallback: true })).toBe(false);
+    expect(isAuthoritativeEngineModels({ ...engineEntry, error: "offline" })).toBe(false);
+    expect(isAuthoritativeEngineModels({ ...engineEntry, models: [] })).toBe(false);
+
+    expect(defaultModelForProvider(undefined)).toBe("default");
+    expect(defaultModelForProvider([])).toBe("default");
+    expect(defaultModelForProvider(liveModels)).toBe("claude-sonnet-4-6");
+    expect(defaultModelForProvider([{ ...liveModels[1]!, is_default: false }])).toBe("claude-opus-4-6");
+
+    expect(modelOptionsForProvider("Claude SDK")).toEqual([
+      { value: "default", label: "Provider default" },
+    ]);
+    expect(modelOptionsForProvider("Claude SDK", "legacy-model")).toEqual([
+      { value: "legacy-model", label: "legacy-model", unrecognized: false },
+      { value: "default", label: "Provider default" },
+    ]);
+    expect(modelOptionsForProvider("Claude SDK", "legacy-model", liveModels)).toEqual([
+      { value: "legacy-model", label: "legacy-model (unrecognized)", unrecognized: true },
+      { value: "default", label: "Provider default" },
+      { value: "claude-sonnet-4-6", label: "Claude Sonnet 4.6" },
+      { value: "claude-opus-4-6", label: "Claude Opus 4.6" },
+    ]);
+    expect(modelsForProvider("Claude SDK", "claude-opus-4-6", liveModels)).toEqual([
+      "default",
+      "claude-sonnet-4-6",
+      "claude-opus-4-6",
+    ]);
+
+    expect(formatCrewModelLabel("default", liveModels)).toBe("Default");
+    expect(formatCrewModelLabel("antigravity-default", liveModels)).toBe("Default");
+    expect(formatCrewModelLabel("claude-opus-4-6", liveModels)).toBe("Claude Opus 4.6");
+    expect(formatCrewModelLabel("claude-opus-4-6")).toBe("claude-opus-4-6");
+  });
+
+  it("buildProposedProfile reconciles defaults, labels, and unrecognized models only against authoritative engine catalogs", () => {
+    const claudeLive: EngineModels = {
+      engine: "claude",
+      source: "engine",
+      fallback: false,
+      error: null,
+      checked_at: "2026-12-08T00:00:00Z",
+      models: [
+        { id: "claude-sonnet-4-6", label: "Claude Sonnet 4.6", description: null, is_default: true, custom: false, options: [] },
+        { id: "claude-opus-4-6", label: "Claude Opus 4.6", description: null, is_default: false, custom: false, options: [] },
+      ],
+    };
+    const opencodeDoc: EngineModels = {
+      engine: "opencode",
+      source: "documented",
+      fallback: false,
+      error: null,
+      checked_at: "2026-12-08T00:00:00Z",
+      models: [
+        { id: "opencode/big-pickle", label: "Big Pickle", description: null, is_default: true, custom: false, options: [] },
+      ],
+    };
+
+    const customRoles = DEFAULT_CREW_ROLES.map((role) => {
+      if (role.id === "chief") return { ...role, model: "default" };
+      if (role.id === "build") return { ...role, provider: "Codex", model: "gpt-5.3-codex" };
+      if (role.id === "review") return { ...role, model: "claude opus 4.6" };
+      return { ...role, model: "DeepSeek V4" };
+    });
+    const customGlobal = { ...DEFAULT_CREW_GLOBAL, roles: customRoles };
+
+    const proposed = buildProposedProfile(
+      "proj-models",
+      undefined,
+      customGlobal,
+      ["Claude SDK", "OpenCode"],
+      { claude: claudeLive, opencode: opencodeDoc },
+    );
+
+    expect(proposed.roles.find((r) => r.id === "chief")?.model).toBe("claude-sonnet-4-6");
+    // Codex not installed -> falls back to installed Claude SDK with authoritative default
+    expect(proposed.roles.find((r) => r.id === "build")).toMatchObject({
+      provider: "Claude SDK",
+      model: "claude-sonnet-4-6",
+    });
+    // Case-insensitive unique label match resolves to real ID
+    expect(proposed.roles.find((r) => r.id === "review")?.model).toBe("claude-opus-4-6");
+    // OpenCode catalog is non-authoritative ("documented") so existing non-default model is preserved
+    expect(proposed.roles.find((r) => r.id === "research")?.model).toBe("DeepSeek V4");
+
+    // When OpenCode catalog is authoritative, unrecognized display label is replaced with live default
+    const proposedAuth = buildProposedProfile(
+      "proj-models-auth",
+      undefined,
+      customGlobal,
+      ["Claude SDK", "OpenCode"],
+      { claude: claudeLive, opencode: { ...opencodeDoc, source: "engine" } },
+    );
+    expect(proposedAuth.roles.find((r) => r.id === "research")?.model).toBe("opencode/big-pickle");
+  });
+
+  it("persist merge preserves saved role models and defaults missing models to 'default'", async () => {
+    window.localStorage.setItem(
+      CREW_PROFILES_STORAGE_KEY,
+      JSON.stringify({
+        state: {
+          global: {
+            ...DEFAULT_CREW_GLOBAL,
+            roles: [
+              { ...DEFAULT_CREW_ROLES[0]!, model: "claude-opus-4-6" },
+              { ...DEFAULT_CREW_ROLES[1]!, model: "" },
+            ],
+          },
+          projects: {},
+        },
+        version: 0,
+      }),
+    );
+    await useCrewProfiles.persist.rehydrate();
+    const roles = useCrewProfiles.getState().global.roles;
+    expect(roles[0]?.model).toBe("claude-opus-4-6");
+    expect(roles[1]?.model).toBe("default");
+  });
+
+  it("maps effort aliases, round-trips wire efforts, and sanitizes persisted effort values", async () => {
+    expect(DEFAULT_CREW_ROLES.find((r) => r.id === "research")?.effort).toBe("Default");
+
+    expect(effortFromModelOptionId("")).toBe("Default");
+    expect(effortFromModelOptionId("default")).toBe("Default");
+    expect(effortFromModelOptionId("low")).toBe("Low");
+    expect(effortFromModelOptionId("medium")).toBe("Medium");
+    expect(effortFromModelOptionId("high")).toBe("High");
+    expect(effortFromModelOptionId("xhigh")).toBe("Extra high");
+    expect(effortFromModelOptionId("extra_high")).toBe("Extra high");
+    expect(effortFromModelOptionId("extra high")).toBe("Extra high");
+    expect(effortFromModelOptionId("max")).toBe("Max");
+    expect(effortFromModelOptionId("unknown")).toBeNull();
+    expect(effortFromModelOptionId(null)).toBeNull();
+    expect(effortFromModelOptionId(undefined)).toBeNull();
+
+    const pairs = [
+      ["Default", "default"],
+      ["Low", "low"],
+      ["Medium", "medium"],
+      ["High", "high"],
+      ["Extra high", "xhigh"],
+      ["Max", "max"],
+    ] as const;
+    for (const [ui, wire] of pairs) {
+      expect(toWireEffort(ui)).toBe(wire);
+      expect(fromWireEffort(wire as Parameters<typeof fromWireEffort>[0])).toBe(ui);
+    }
+
+    window.localStorage.setItem(
+      CREW_PROFILES_STORAGE_KEY,
+      JSON.stringify({
+        state: {
+          global: {
+            ...DEFAULT_CREW_GLOBAL,
+            roles: [
+              { ...DEFAULT_CREW_ROLES[0]!, effort: "max" },
+              { ...DEFAULT_CREW_ROLES[1]!, effort: "extra_high" },
+              { ...DEFAULT_CREW_ROLES[2]!, effort: "nonsense" },
+              { ...DEFAULT_CREW_ROLES[3]!, effort: 42 },
+            ],
+          },
+          projects: {},
+        },
+        version: 0,
+      }),
+    );
+    await useCrewProfiles.persist.rehydrate();
+    const roles = useCrewProfiles.getState().global.roles;
+    expect(roles.map((r) => r.effort)).toEqual(["Max", "Extra high", "Default", "Default"]);
+  });
+
+  it("derives model-aware effort options, preserves unsupported persisted values, and resets on incompatible switch", () => {
+    const claudeCatalog: EngineModels = {
+      engine: "claude",
+      source: "engine",
+      fallback: false,
+      error: null,
+      checked_at: "2026-12-08T00:00:00Z",
+      models: [
+        {
+          id: "claude-opus-4-6",
+          label: "Claude Opus 4.6",
+          description: null,
+          is_default: true,
+          custom: false,
+          options: [
+            {
+              id: "effort",
+              label: "Effort",
+              values: [
+                { id: "low", label: "Low", default: false },
+                { id: "medium", label: "Medium", default: true },
+                { id: "high", label: "High", default: false },
+                { id: "max", label: "Max", default: false },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+    const codexCatalog: EngineModels = {
+      engine: "codex",
+      source: "engine",
+      fallback: false,
+      error: null,
+      checked_at: "2026-12-08T00:00:00Z",
+      models: [
+        {
+          id: "gpt-5.3-codex",
+          label: "GPT-5.3 Codex",
+          description: null,
+          is_default: true,
+          custom: false,
+          options: [
+            {
+              id: "effort",
+              label: "Effort",
+              values: [
+                { id: "low", label: "Low", default: false },
+                { id: "medium", label: "Medium", default: false },
+                { id: "high", label: "High", default: true },
+                { id: "xhigh", label: "Extra high", default: false },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+    const opencodeCatalog: EngineModels = {
+      engine: "opencode",
+      source: "engine",
+      fallback: false,
+      error: null,
+      checked_at: "2026-12-08T00:00:00Z",
+      models: [
+        {
+          id: "opencode/big-pickle",
+          label: "Big Pickle",
+          description: null,
+          is_default: true,
+          custom: false,
+          options: [],
+        },
+      ],
+    };
+
+    expect(effortOptionsForModel("OpenCode", "opencode/big-pickle", undefined, opencodeCatalog)).toEqual([
+      { value: "Default", label: "Default" },
+    ]);
+    expect(effortOptionsForModel("OpenCode", "opencode/big-pickle", "High", opencodeCatalog)).toEqual([
+      { value: "High", label: "High (unsupported)", unsupported: true },
+      { value: "Default", label: "Default" },
+    ]);
+    expect(effortOptionsForModel("Claude SDK", "default", undefined, claudeCatalog).map((o) => o.value)).toEqual([
+      "Default",
+      "Low",
+      "Medium",
+      "High",
+      "Max",
+    ]);
+    expect(effortOptionsForModel("Codex", "gpt-5.3-codex", undefined, codexCatalog).map((o) => o.value)).toEqual([
+      "Default",
+      "Low",
+      "Medium",
+      "High",
+      "Extra high",
+    ]);
+
+    // Fallback when no authoritative catalog is loaded
+    expect(effortOptionsForModel("OpenCode").map((o) => o.value)).toEqual(["Default"]);
+    expect(effortOptionsForModel("Codex").map((o) => o.value)).toEqual([
+      "Default",
+      "Low",
+      "Medium",
+      "High",
+      "Extra high",
+    ]);
+
+    // defaultEffortForModel keeps supported current effort, else picks model default or "Default"
+    expect(defaultEffortForModel("OpenCode", "opencode/big-pickle", "High", opencodeCatalog)).toBe("Default");
+    expect(defaultEffortForModel("Codex", "gpt-5.3-codex", "Max", codexCatalog)).toBe("High");
+    expect(defaultEffortForModel("Codex", "gpt-5.3-codex", "Extra high", codexCatalog)).toBe("Extra high");
+    expect(defaultEffortForModel("Claude SDK", "claude-opus-4-6", "Max", claudeCatalog)).toBe("Max");
+
+    const proposed = buildProposedProfile(
+      "proj-effort",
+      undefined,
+      {
+        ...DEFAULT_CREW_GLOBAL,
+        roles: DEFAULT_CREW_ROLES.map((r) =>
+          r.id === "research" ? { ...r, effort: "High" } : { ...r },
+        ),
+      },
+      ["Claude SDK", "Codex", "OpenCode"],
+      { claude: claudeCatalog, codex: codexCatalog, opencode: opencodeCatalog },
+    );
+    expect(proposed.roles.find((r) => r.id === "research")?.effort).toBe("Default");
+  });
+});

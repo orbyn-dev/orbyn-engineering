@@ -19,6 +19,21 @@ export function runHandlers(command: string, argument?: string): boolean {
   return handled;
 }
 
+/**
+ * A command sent to a screen that is not mounted yet: a route is a lazy chunk, so `navigate()` and a timer can finish before the
+ * screen has registered its handler. Only the caller that asks for it queues (a key press on the wrong route must not run later,
+ * when some other screen opens), one slot per command, and it is dropped after `PENDING_MS` if nothing takes it.
+ */
+const PENDING_MS = 5000;
+const pending = new Map<string, { argument?: string; at: number }>();
+
+/** Runs the handlers now; when none takes it, keeps it for the next handler of that command to register. */
+export function runHandlersOrQueue(command: string, argument?: string): boolean {
+  if (runHandlers(command, argument)) return true;
+  pending.set(command, { argument, at: Date.now() });
+  return false;
+}
+
 export function useCommand(command: string, handler: (argument?: string) => boolean | void, available: (argument?: string) => boolean = () => true) {
   const latest = useRef({ handler, available });
   useEffect(() => {
@@ -29,6 +44,11 @@ export function useCommand(command: string, handler: (argument?: string) => bool
     const set = handlers.get(command) ?? new Set();
     handlers.set(command, set);
     set.add(call);
+    const waiting = pending.get(command);
+    if (waiting) {
+      pending.delete(command);
+      if (Date.now() - waiting.at <= PENDING_MS && call.available(waiting.argument)) call.run(waiting.argument);
+    }
     return () => {
       set.delete(call);
     };

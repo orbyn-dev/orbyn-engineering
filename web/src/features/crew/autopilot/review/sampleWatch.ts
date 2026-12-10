@@ -99,6 +99,7 @@ export const watchAsks: WatchData = {
 
 export const watchFlaky: WatchData = {
   health: FAILED,
+  flaky: true,
   strip: {
     tone: "bad",
     heading: "Main broke at 15:11. The failure didn’t reproduce, so Crew isn’t certain it was the merge.",
@@ -117,7 +118,7 @@ export const watchFlaky: WatchData = {
       { text: "With 9be4410, the check failed once.", evidence: "npm test auth/redirect · exit 1 · 15:20", ok: false },
       { text: "With 9be4410, it passed on the re-run.", evidence: "npm test auth/redirect · exit 0 · 15:24", ok: true },
       {
-        text: "",
+        text: "Without 9be4410, it passes.",
         evidence: "npm test auth/redirect · exit 0 · 15:28",
         note: "A failure that doesn’t reproduce could be a flaky test, so it is not treated as certain.",
         ok: true,

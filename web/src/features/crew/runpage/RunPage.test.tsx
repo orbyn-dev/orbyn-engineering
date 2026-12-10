@@ -1,11 +1,13 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { MOTION } from "../../../lib/motion";
 import { useUi } from "../../../product/state/ui";
 import { HOSTILE, runPage, runningRunPage, taskDetail } from "./fixture";
 import { RunPage } from "./RunPage";
+import { RunTab } from "./RunTab";
 import { REVOKE_AFTER_MS } from "./download";
-import { WITHHELD } from "./runExport";
+import { SAVED_ON_DEVICE, WITHHELD } from "./runExport";
 
 const created: Blob[] = [];
 let clicks: HTMLAnchorElement[] = [];
@@ -27,27 +29,44 @@ afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(
 
 const toasts = () => useUi.getState().toasts.map((toast) => toast.text);
 
+/** The page is drawn only once both of its reads answered (frame `runpage-loading`), so a test waits for its header rather
+ * than asserting against the shape that stands in for it. */
+const renderPage = async (element: Parameters<typeof render>[0]) => {
+  const view = render(element);
+  await waitFor(() => expect(view.container.querySelector(".rp-head")).not.toBeNull());
+  return view;
+};
+
+/** Save as file and Copy PR comment both open the panel (frame `runpage-publish-menu`); the action is then taken inside it. */
+const panel = async (user: ReturnType<typeof userEvent.setup>, opener: string) => {
+  await user.click(screen.getByRole("button", { name: opener }));
+  return screen.getByRole("dialog", { name: "Save or copy this run" });
+};
+const publish = async (user: ReturnType<typeof userEvent.setup>, action: string) => {
+  await user.click(within(await panel(user, action)).getByRole("button", { name: action }));
+};
+
 describe("the Run page", () => {
-  it("draws the task's own records and says what is Planned", () => {
-    render(<RunPage detail={taskDetail()} pull={142} />);
+  it("draws the task's own records without Planned marks", async () => {
+    await renderPage(<RunPage detail={taskDetail()} pull={142} />);
     expect(screen.getByRole("heading", { name: "Use next in the auth redirect" })).toBeInTheDocument();
     expect(screen.getByText("3 of 3 passed")).toBeInTheDocument();
     expect(screen.getByText("next accepts //host as a path")).toBeInTheDocument();
-    expect(screen.getAllByText(/Planned/).length).toBeGreaterThan(2);
+    expect(screen.queryByText(/Planned/)).toBeNull();
     expect(screen.queryByText(/7F3A|crew-result/)).toBeNull();
-    expect(screen.getByRole("button", { name: /Verify/ })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Verify" })).toBeEnabled();
   });
 
-  it("puts untrusted text on the page as text", () => {
-    const { container } = render(<RunPage detail={taskDetail({ row: { ...taskDetail().row, name: HOSTILE } })} pull={null} />);
+  it("puts untrusted text on the page as text", async () => {
+    const { container } = await renderPage(<RunPage detail={taskDetail({ row: { ...taskDetail().row, name: HOSTILE } })} pull={null} />);
     expect(container.querySelector("img, script")).toBeNull();
   });
 
   it("Save as file is one click and one download: a blob and an anchor, then the URL is revoked, nothing sent", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-    render(<RunPage detail={taskDetail()} pull={142} />);
-    await user.click(screen.getByRole("button", { name: "Save as file" }));
+    await renderPage(<RunPage detail={taskDetail()} pull={142} />);
+    await publish(user, "Save as file");
     expect(URL.createObjectURL).toHaveBeenCalledTimes(1);
     expect(clicks).toHaveLength(1);
     expect(clicks[0]!.download).toBe("use-next-in-the-auth-redirect-run.html");
@@ -59,9 +78,9 @@ describe("the Run page", () => {
     expect(URL.revokeObjectURL).not.toHaveBeenCalled();
     act(() => { vi.advanceTimersByTime(REVOKE_AFTER_MS); });
     expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:run-page");
-    // Saving is local: the only request is the read that drew the page, never a write.
+    // Saving is local: the only requests are the reads that drew the page, never a write.
     for (const [url, init] of vi.mocked(fetch).mock.calls) {
-      expect(String(url)).toMatch(/^\/api\/crew\/flow\/tasks\/[^/]+\/run$/);
+      expect(String(url)).toMatch(/^\/api\/crew\/flow\/tasks\/[^/]+\/(?:run|artifacts)$/);
       expect(init?.method ?? "GET").toBe("GET");
     }
   });
@@ -70,8 +89,8 @@ describe("the Run page", () => {
     const write = vi.fn((_text: string) => Promise.resolve());
     const user = userEvent.setup();
     Object.defineProperty(navigator, "clipboard", { value: { writeText: write }, configurable: true });
-    render(<RunPage detail={taskDetail({ row: { ...taskDetail().row, name: HOSTILE } })} pull={142} />);
-    await user.click(screen.getByRole("button", { name: "Copy PR comment" }));
+    await renderPage(<RunPage detail={taskDetail({ row: { ...taskDetail().row, name: HOSTILE } })} pull={142} />);
+    await publish(user, "Copy PR comment");
     expect(write).toHaveBeenCalledTimes(1);
     const text = write.mock.calls[0]![0];
     expect(text).toContain("#142");
@@ -84,14 +103,14 @@ describe("the Run page", () => {
   it("shows a clipboard failure instead of claiming a copy", async () => {
     const user = userEvent.setup();
     Object.defineProperty(navigator, "clipboard", { value: { writeText: vi.fn(() => Promise.reject(new Error("denied"))) }, configurable: true });
-    render(<RunPage detail={taskDetail()} pull={null} />);
-    await user.click(screen.getByRole("button", { name: "Copy PR comment" }));
+    await renderPage(<RunPage detail={taskDetail()} pull={null} />);
+    await publish(user, "Copy PR comment");
     expect(await screen.findByText(/Couldn.t copy/)).toBeInTheDocument();
     expect(screen.queryByText(/Copied to the clipboard/)).toBeNull();
   });
 
-  it("a failed run says so first", () => {
-    render(<RunPage detail={taskDetail({ row: { ...taskDetail().row, state: "failed", cells: [{ stage: "checks", state: "failed", passed: 2, of: 3 }] } })} pull={null} />);
+  it("a failed run says so first", async () => {
+    await renderPage(<RunPage detail={taskDetail({ row: { ...taskDetail().row, state: "failed", cells: [{ stage: "checks", state: "failed", passed: 2, of: 3 }] } })} pull={null} />);
     expect(screen.getByRole("alert")).toHaveTextContent("did not pass");
     expect(screen.getByText("2 of 3 passed")).toBeInTheDocument();
   });
@@ -113,12 +132,12 @@ describe("the Run page", () => {
     expect(screen.getByText("crew/task-redirect")).toBeInTheDocument();
     expect(screen.queryByTitle("The Flow read carries the brief's purpose only")).toBeNull();
     expect(screen.queryByTitle("The Flow read carries counts, never a check")).toBeNull();
-    // The read still lacks the plan, the pull request URL and head, the signed proof and the other device: those stay Planned.
-    expect(screen.getByTitle("Nothing stores a task's plan steps")).toBeInTheDocument();
-    expect(screen.getByTitle("The read has no pull request URL or head")).toBeInTheDocument();
-    expect(screen.getByTitle("Signing the result is not in the beta")).toBeInTheDocument();
-    expect(screen.getByTitle("The page is built from this device's records")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Verify/ })).toBeDisabled();
+    expect(screen.getByText("No plan was reported.")).toBeInTheDocument();
+    expect(screen.queryByTitle("The read has no pull request URL or head")).toBeNull();
+    expect(screen.queryByText("Planned")).toBeNull();
+    expect(screen.queryByTitle("Signing the result is not in the beta")).toBeNull();
+    expect(screen.queryByTitle("The page is built from this device's records")).toBeNull();
+    expect(screen.getByRole("button", { name: "Verify" })).toBeEnabled();
   });
 
   it("draws a skipped page check as the service wrote it, in the row and under Not verified", async () => {
@@ -134,6 +153,28 @@ describe("the Run page", () => {
     expect(screen.getAllByText(label)).toHaveLength(2);
     expect(screen.getByText("no exit code")).toBeInTheDocument();
     expect(screen.getByText("The login page loads with no console errors.")).toBeInTheDocument();
+  });
+
+  it("draws a page check's evidence on its row, an error row as the service wrote it, and nothing for older evidence", async () => {
+    const error = "preview: The browser could not load the page.";
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(answer(runPage({
+      checks: [
+        { label: "preview: login page", outcome: "fail", duration_ms: 3000, proves: "The login page loads cleanly.", commit: "a41c9e2", kind: "preview", page: { kind: "preview", status: 200, console_errors: 1, first_errors: ["Uncaught TypeError: x is undefined"], truncated: false } },
+        { label: "accessibility_audit: login page", outcome: "fail", duration_ms: 2000, proves: "No serious violations.", commit: "a41c9e2", kind: "accessibility_audit", page: { kind: "accessibility", violations: 2, minor: 0, moderate: 0, serious: 2, critical: 0, rules: ["color-contrast"], truncated: false } },
+        { label: error, outcome: "error", duration_ms: 1000, proves: "The page loads.", commit: "a41c9e2", kind: "preview" },
+        { label: "pnpm lint", outcome: "pass", exit_code: 0, duration_ms: 4000, proves: "Style.", commit: "a41c9e2" },
+      ],
+      not_verified: [error],
+    })))));
+    render(<RunPage detail={taskDetail()} pull={142} />);
+    expect(await screen.findByText("Console: Uncaught TypeError: x is undefined")).toBeInTheDocument();
+    expect(screen.getByText("The page answered 200.")).toBeInTheDocument();
+    expect(screen.getByText("Serious 2")).toBeInTheDocument();
+    expect(screen.getByText("Rules: color-contrast")).toBeInTheDocument();
+    // The error row says what the service wrote, in the row and under Not verified, with no evidence lines of its own.
+    expect(screen.getAllByText(error)).toHaveLength(2);
+    expect(screen.getAllByLabelText("What the page check saw")).toHaveLength(2);
+    expect(screen.queryByRole("button", { name: /Open image/ })).toBeNull();
   });
 
   it("says a value was hidden and the brief was cut beside the prompt", async () => {
@@ -153,12 +194,13 @@ describe("the Run page", () => {
     expect(screen.getByText("3 of 3 passed")).toBeInTheDocument();
   });
 
-  it("treats a 404 as no run read and keeps today's Planned marks exactly", async () => {
+  it("treats a 404 as no run read and omits unbuilt placeholder rows", async () => {
     render(<RunPage detail={taskDetail()} pull={142} />);
     await waitFor(() => expect(fetch).toHaveBeenCalled());
     expect(screen.queryByRole("alert")).toBeNull();
-    expect(screen.getByTitle("The Flow read carries the brief's purpose only")).toBeInTheDocument();
-    expect(screen.getByTitle("The Flow read carries counts, never a check")).toBeInTheDocument();
+    expect(screen.queryByText("Planned")).toBeNull();
+    expect(screen.queryByText(/Prompt and plan/)).toBeNull();
+    expect(screen.queryByText(/Each check's command/)).toBeNull();
     expect(screen.queryByText("Return people to the page they came from. Add tests.")).toBeNull();
   });
 
@@ -170,5 +212,256 @@ describe("the Run page", () => {
     expect(screen.getByText("fail")).toBeInTheDocument();
     expect(screen.getAllByText("4 s").length).toBeGreaterThan(0);
     expect(screen.getAllByText("22 s").length).toBeGreaterThan(0);
+  });
+
+  it("draws a check that broke before the ones that passed (frame `runpage-failed`)", async () => {
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(answer(runPage()))));
+    const { container } = render(<RunPage detail={taskDetail()} pull={142} />);
+    await screen.findByText("pnpm test auth");
+    const drawn = [...container.querySelectorAll(".rp-sec li code")].map((one) => one.textContent);
+    expect(drawn.indexOf("pnpm test auth")).toBeLessThan(drawn.indexOf("pnpm lint"));
+  });
+
+  it("says the run page was saved on this device in the PR comment, and never the path", async () => {
+    const write = vi.fn((_text: string) => Promise.resolve());
+    const user = userEvent.setup();
+    Object.defineProperty(navigator, "clipboard", { value: { writeText: write }, configurable: true });
+    await renderPage(<RunPage detail={taskDetail()} pull={142} />);
+    await publish(user, "Copy PR comment");
+    expect(write.mock.calls[0]![0]).not.toContain(SAVED_ON_DEVICE);
+    await publish(user, "Save as file");
+    await publish(user, "Copy PR comment");
+    expect(write).toHaveBeenCalledTimes(2);
+    expect(write.mock.calls[1]![0]).toContain(SAVED_ON_DEVICE);
+    expect(write.mock.calls[1]![0]).not.toMatch(/[A-Za-z]:\\|\/Users\/|\/home\//);
+  });
+});
+
+describe("Verify signed proof (frame `runpage-verify`)", () => {
+  it("shows green Verified · signed at {time} when the service verifies the proof", async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      if (init?.method === "POST" && String(url).endsWith("/api/crew/flow/runs/task-redirect/verify")) {
+        return Promise.resolve(answer({ status: "verified", signed_at: "2026-11-07T14:58:00Z" }));
+      }
+      return Promise.resolve(answer(runPage()));
+    }));
+    await renderPage(<RunPage detail={taskDetail()} pull={142} />);
+    await user.click(screen.getByRole("button", { name: "Verify" }));
+    const status = await screen.findByText("Verified · signed at 2026-11-07 14:58 UTC");
+    expect(status).toHaveClass("rp-verify-ok");
+    expect(screen.getByText("Return people to the page they came from. Add tests.")).toBeInTheDocument();
+  });
+
+  it("shows red Proof does not match on mismatch without blocking reading", async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      if (init?.method === "POST" && String(url).endsWith("/verify")) {
+        return Promise.resolve(answer({ status: "mismatch", signed_at: null }));
+      }
+      return Promise.resolve(answer(runPage()));
+    }));
+    await renderPage(<RunPage detail={taskDetail()} pull={142} />);
+    await user.click(screen.getByRole("button", { name: "Verify" }));
+    const status = await screen.findByText("Proof does not match");
+    expect(status).toHaveClass("rp-verify-bad");
+    expect(screen.getByText("pnpm lint")).toBeInTheDocument();
+  });
+
+  it("shows muted Not signed on this device when unsigned or on 404", async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      if (init?.method === "POST" && String(url).endsWith("/verify")) {
+        return Promise.resolve(answer({ status: "unsigned", signed_at: null }));
+      }
+      return Promise.resolve(answer(runPage()));
+    }));
+    await renderPage(<RunPage detail={taskDetail()} pull={142} />);
+    await user.click(screen.getByRole("button", { name: "Verify" }));
+    const status = await screen.findByText("Not signed on this device");
+    expect(status).toHaveClass("rp-muted");
+
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      if (init?.method === "POST" && String(url).endsWith("/verify")) {
+        return Promise.resolve(answer({ code: "not_found", message: "No such route." }, 404));
+      }
+      return Promise.resolve(answer(runPage()));
+    }));
+    await user.click(screen.getByRole("button", { name: "Verify" }));
+    expect(await screen.findByText("Not signed on this device")).toHaveClass("rp-muted");
+  });
+
+  it("never blocks reading while verifying or when verify fails", async () => {
+    const user = userEvent.setup();
+    let resolveVerify: (value: Response) => void = () => {};
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      if (init?.method === "POST" && String(url).endsWith("/verify")) {
+        return new Promise<Response>((resolve) => { resolveVerify = resolve; });
+      }
+      return Promise.resolve(answer(runPage()));
+    }));
+    await renderPage(<RunPage detail={taskDetail()} pull={142} />);
+    await user.click(screen.getByRole("button", { name: "Verify" }));
+    expect(screen.getByRole("button", { name: "Verify" })).toBeDisabled();
+    expect(screen.getByText("pnpm lint")).toBeInTheDocument();
+    resolveVerify(answer({ code: "internal", message: "Verify check failed." }, 500));
+    expect(await screen.findByText("Verify check failed.")).toHaveClass("rp-verify-bad");
+    expect(screen.getByText("pnpm lint")).toBeInTheDocument();
+  });
+
+  it("clears previous verified status when a retry verify fails", async () => {
+    const user = userEvent.setup();
+    let shouldFail = false;
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      if (init?.method === "POST" && String(url).endsWith("/verify")) {
+        return shouldFail
+          ? Promise.resolve(answer({ code: "internal", message: "Verify retry failed." }, 500))
+          : Promise.resolve(answer({ status: "verified", signed_at: "2026-11-07T14:58:00Z" }));
+      }
+      return Promise.resolve(answer(runPage()));
+    }));
+    await renderPage(<RunPage detail={taskDetail()} pull={142} />);
+    await user.click(screen.getByRole("button", { name: "Verify" }));
+    expect(await screen.findByText("Verified · signed at 2026-11-07 14:58 UTC")).toHaveClass("rp-verify-ok");
+
+    shouldFail = true;
+    await user.click(screen.getByRole("button", { name: "Verify" }));
+    expect(await screen.findByText("Verify retry failed.")).toHaveClass("rp-verify-bad");
+    expect(screen.queryByText(/Verified/)).toBeNull();
+  });
+
+  it("aborts and ignores in-flight verify responses when switching tasks", async () => {
+    const user = userEvent.setup();
+    let resolveTaskA: (value: Response) => void = () => {};
+    let verifySignal: AbortSignal | undefined;
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      if (init?.method === "POST" && String(url).endsWith("/verify")) {
+        verifySignal = init.signal ?? undefined;
+        return new Promise<Response>((resolve) => { resolveTaskA = resolve; });
+      }
+      return Promise.resolve(answer(runPage()));
+    }));
+    const taskA = taskDetail({ row: { ...taskDetail().row, id: "task-a" } });
+    const taskB = taskDetail({ row: { ...taskDetail().row, id: "task-b" } });
+    const { rerender } = render(<RunPage detail={taskA} pull={142} />);
+    await screen.findByText("pnpm lint");
+
+    await user.click(screen.getByRole("button", { name: "Verify" }));
+    expect(verifySignal?.aborted).toBe(false);
+
+    rerender(<RunPage detail={taskB} pull={142} />);
+    expect(verifySignal?.aborted).toBe(true);
+    expect(await screen.findByRole("button", { name: "Verify" })).toBeEnabled();
+
+    await act(async () => {
+      resolveTaskA(answer({ status: "verified", signed_at: "2026-11-07T14:58:00Z" }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(screen.queryByText(/Verified/)).toBeNull();
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+});
+
+describe("opening a saved run page from another device (frame `runpage-other-device`)", () => {
+  it("renders read-only snapshot with muted banner and disabled live actions when task_id is absent", async () => {
+    const savedDetail = taskDetail({ row: { ...taskDetail().row, id: "" } });
+    const savedRun = runPage({
+      task: "",
+      pull: { number: 142, branch: "crew/task-redirect", commit: "a41c9e2", url: "https://forge.example/acme/app/pull/142", head: `a41c9e2${"0".repeat(33)}` },
+    });
+    render(
+      <RunPage
+        detail={savedDetail}
+        savedRun={savedRun}
+        fromSavedFile
+        pull={142}
+        currentHead={`e7d03bb${"1".repeat(33)}`}
+      />,
+    );
+    expect(screen.getByText("Opened from a saved file · live task not on this device")).toHaveClass("rp-other-device");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByText("Return people to the page they came from. Add tests.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Verify" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Verify" })).toHaveAttribute("title", "Live task not on this device");
+    expect(screen.getByRole("button", { name: "Run the checks again" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Run the checks again" })).toHaveAttribute("title", "Live task not on this device");
+    expect(screen.getByRole("button", { name: "Save as file" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Copy PR comment" })).toBeEnabled();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("shows the saved snapshot without an error alert when the live task is 404 on this device", async () => {
+    vi.stubGlobal("fetch", vi.fn(noRunRead));
+    render(
+      <RunTab
+        task="task-other-device"
+        pull={142}
+        saved={{ detail: taskDetail({ row: { ...taskDetail().row, id: "task-other-device" } }), run: runPage({ task: "task-other-device" }) }}
+      />,
+    );
+    expect(await screen.findByText("Opened from a saved file · live task not on this device")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByText("pnpm lint")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Verify" })).toBeDisabled();
+  });
+});
+
+describe("the Run tab while it reads (frame `runpage-loading`)", () => {
+  it("draws no page for the first 400 ms, then the shape with the proof being checked", () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(() => {})));
+    const { container } = render(<RunTab task="task-redirect" pull={142} />);
+    // The label is read at once; the page itself is not drawn before the wait, so a quick read does not flash.
+    expect(screen.getByRole("status")).toHaveTextContent("Reading the run");
+    expect(container.querySelectorAll(".rp-skel")).toHaveLength(0);
+    expect(screen.queryByText("Signed proof")).toBeNull();
+    act(() => { vi.advanceTimersByTime(MOTION.wait); });
+    expect(container.querySelectorAll(".rp-skel").length).toBeGreaterThan(0);
+    expect(screen.getByText("Signed proof")).toBeInTheDocument();
+    expect(screen.getByText("Checking…")).toBeInTheDocument();
+    // The labels that do not change stay, and no control the page cannot answer yet is drawn.
+    expect(screen.getByText("On this device. Nothing is uploaded.")).toBeInTheDocument();
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it("keeps its shape while a quick task read waits on a slow run read", async () => {
+    vi.useFakeTimers();
+    // The task read answers at once; the run read never does. The page is built from both, so the shape stands in for it.
+    vi.stubGlobal("fetch", vi.fn((url: string) => String(url).endsWith("/run") ? new Promise<Response>(() => {}) : Promise.resolve(answer(taskDetail()))));
+    const { container } = render(<RunTab task="task-redirect" pull={142} />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    act(() => { vi.advanceTimersByTime(MOTION.wait); });
+    expect(container.querySelectorAll(".rp-skel").length).toBeGreaterThan(0);
+    // No page yet: none of its claims stand before the run read answers.
+    expect(screen.queryByText("No check result yet.")).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Checks" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Save as file" })).toBeNull();
+  });
+
+  it("keeps one 400 ms wait across both reads, so the shape does not restart when the page takes over", async () => {
+    vi.useFakeTimers();
+    let answerTask: (value: Response) => void = () => {};
+    const taskRead = new Promise<Response>((resolve) => { answerTask = resolve; });
+    // The task read answers by hand; the run read never does, so the page asks for the shape again for its own read.
+    vi.stubGlobal("fetch", vi.fn((url: string) => String(url).endsWith("/run") ? new Promise<Response>(() => {}) : taskRead));
+    const { container } = render(<RunTab task="task-redirect" pull={142} />);
+    act(() => { vi.advanceTimersByTime(MOTION.wait + 200); });
+    expect(container.querySelectorAll(".rp-skel").length).toBeGreaterThan(0);
+    await act(async () => { answerTask(answer(taskDetail())); await Promise.resolve(); await Promise.resolve(); });
+    // The wait belongs to the tab and is not restarted by the swap, so the shape stays drawn past 400 ms.
+    expect(container.querySelectorAll(".rp-skel").length).toBeGreaterThan(0);
+    expect(screen.queryByText("No check result yet.")).toBeNull();
+  });
+
+  it("draws the page itself, and no skeleton at all, when the read answers inside the wait", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("fetch", vi.fn((url: string) => Promise.resolve(answer(String(url).endsWith("/run") ? runPage() : taskDetail()))));
+    const { container } = render(<RunTab task="task-redirect" pull={142} />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(screen.getByRole("heading", { name: "Use next in the auth redirect" })).toBeInTheDocument();
+    expect(container.querySelectorAll(".rp-skel")).toHaveLength(0);
+    act(() => { vi.advanceTimersByTime(MOTION.wait); });
+    expect(container.querySelectorAll(".rp-skel")).toHaveLength(0);
   });
 });

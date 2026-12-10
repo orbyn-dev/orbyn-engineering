@@ -11,6 +11,8 @@ interface Info {
 }
 
 test("a reported database upgrade is announced once and not after a reload", async ({ page }) => {
+  // Takes 25 to 35 s on the box, against the 30 s default, so it timed out under full-shard load (issue #2629).
+  test.slow();
   const service = await startService();
   try {
     // The real response, with the upgrade a start from the previous schema would add.
@@ -40,6 +42,7 @@ test("a permission change during a live run is noted in the thread and toasted",
       worktree: null,
       skill_profile: null,
     });
+    await service.api("PATCH", `/api/threads/${thread.id}`, { permission_mode: "supervised" });
     await service.api("POST", `/api/threads/${thread.id}/runs`, { prompt: "[hang]" });
     await expect
       .poll(async () => (await service.api<{ active_run: { state: string } | null }>("GET", `/api/threads/${thread.id}`)).active_run?.state)

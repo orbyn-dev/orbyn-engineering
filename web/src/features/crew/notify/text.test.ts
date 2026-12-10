@@ -24,6 +24,15 @@ describe("a Crew notification's words", () => {
     });
   });
 
+  it("does not call a wait the checks could not decide a question", () => {
+    const reason = "No check this version can run decided the task, so a person decides.";
+    expect(noticeOf(item("task_needs_person", { reason, question: reason, checks_undecided: true }))).toEqual({
+      title: "Needs your decision",
+      lines: [reason],
+      target: NEEDS_YOU_INBOX,
+    });
+  });
+
   it("never shows a question that is hidden or absent", () => {
     expect(noticeOf(item("task_needs_person", { question: "token=secret", question_hidden: true })).lines).toEqual([QUESTION_HIDDEN]);
     expect(noticeOf(item("task_needs_person", { question: null })).lines).toEqual([QUESTION_HIDDEN]);
@@ -58,7 +67,7 @@ describe("a Crew notification's words", () => {
     expect(noticeOf(item("merge_gate_waiting", { id: "task-merged", reason: "A merge waits for your release." }))).toEqual({
       title: "A merge waits for your release",
       lines: ["A merge waits for your release."],
-      target: { name: "crew", tab: "flow", task: "task-merged" },
+      target: { name: "crew", tab: "activity", task: "task-merged" },
     });
     // A held command is answered only in the Approvals tab, not the Inbox (which draws approvals from the ledger).
     expect(noticeOf(item("command_approval", { reason: "A command waits for your approval." }))).toEqual({

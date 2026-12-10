@@ -4,4 +4,13 @@ export type ShellCli = {
 /**
  * Where the `orbyn` command goes, or is.
  */
-path: string, installed: boolean, };
+path: string, installed: boolean, 
+/**
+ * The folder that holds the command. Absent from an older shell.
+ */
+folder: string | null, 
+/**
+ * Whether that folder is on the person's `PATH`. Absent when unknown, and when
+ * the command is not installed.
+ */
+on_path: boolean | null, };

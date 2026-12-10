@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { PERSON_HEADER } from "../../api/personKey";
+import { readKept, writeKept } from "../../lib/keptData";
 import type { EngineHostState } from "../../generated/EngineHostState";
 import { EngineHostGroup } from "../settings/engineHost/HostGroup";
 import { HostProcessRows, useHostProcesses } from "../settings/engineHost/HostProcesses";
@@ -123,15 +124,26 @@ it("the row is absent where no action makes sense: Stop only while restarting, R
   expect(screen.queryByRole("button", { name: "Stop ACP agents engine host" })).toBeNull();
 });
 
-it("Try again appears for a host that can't start, once per click, and not for a crashed one", async () => {
-  const stub = service([{ family: "acp", state: "cant_start" }, { family: "codex", state: "crashed" }]);
+it("Try again appears for a host that can't start and for a crashed one, once per click, and restarts only that host without a question", async () => {
+  const stub = service([{ family: "acp", state: "cant_start" }, { family: "codex", state: "crashed" }, { family: "claude", state: "running" }]);
   render(<EngineHostGroup />);
   const buttons = await screen.findAllByRole("button", { name: "Try again" });
-  expect(buttons).toHaveLength(1);
-  fireEvent.click(buttons[0]!);
-  fireEvent.click(buttons[0]!);
+  expect(buttons).toHaveLength(2);
+  const crashed = buttons[1]!;
+  expect(crashed.closest("[role=row]")).toHaveTextContent("Crashed");
+  fireEvent.click(crashed);
+  fireEvent.click(crashed);
   await waitFor(() => expect(stub.writes()).toHaveLength(1));
-  expect(stub.writes()[0]).toMatchObject({ path: "/api/engine-host/acp/restart" });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(stub.writes()[0]).toMatchObject({ path: "/api/engine-host/codex/restart" });
+});
+
+it("a crashed host's Try again says why in red under the row when the restart fails", async () => {
+  service([{ family: "codex", state: "crashed" }], [refusal(500, "internal", "The service did not answer. Nothing changed.")]);
+  render(<EngineHostGroup />);
+  fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("The service did not answer. Nothing changed.");
+  expect(screen.getByRole("button", { name: "Try again" })).toBeEnabled();
 });
 
 it("the composer line's button restarts the host", async () => {
@@ -141,4 +153,15 @@ it("the composer line's button restarts the host", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Restart engine host" }));
   await waitFor(() => expect(stub.writes()).toHaveLength(1));
   expect(stub.writes()[0]).toMatchObject({ path: "/api/engine-host/acp/restart" });
+});
+
+it("invalidates kept engine-hosts cache on retry and stop", async () => {
+  service([{ family: "claude", state: "running" }]);
+  writeKept("engine-hosts:0", [{ family: "claude", state: "crashed" }]);
+  await engineHostApi().retry("claude");
+  expect(readKept("engine-hosts:0")).toBeUndefined();
+
+  writeKept("engine-hosts:0", [{ family: "claude", state: "restarting" }]);
+  await engineHostApi().stop("claude");
+  expect(readKept("engine-hosts:0")).toBeUndefined();
 });

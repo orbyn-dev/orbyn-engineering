@@ -66,11 +66,13 @@ case "$1 $2" in
   "pr create") [ -f "$GH_FAIL" ] && { echo "no permission" >&2; exit 1; }
     echo "https://github.com/o/r/pull/12" ;;
   "pr view") [ "$3" = 99999 ] && { echo "GraphQL: Could not resolve to a PullRequest with the number of 99999. (repository.pullRequest)" >&2; exit 1; }
-    pull 12 T feature main ',"body":"Details","comments":[{"body":"hi"}],"reviews":[],"mergeable":"MERGEABLE","headRefOid":"abc","baseRefOid":"def","additions":3,"reviewRequests":[{"login":"sam"}]' ;;
-  "pr checks") echo '[{"name":"ci","state":"SUCCESS","link":"x","bucket":"pass"},{"name":"lint","state":"FAILURE","link":"y","bucket":"fail"}]'; exit 1 ;;
+    pull 12 "$(case "$PWD" in *second-repo*) echo Second;; *) echo T;; esac)" feature main ',"body":"Details","comments":[{"body":"hi"}],"reviews":[],"mergeable":"MERGEABLE","headRefOid":"abc","baseRefOid":"def","additions":3,"reviewRequests":[{"login":"sam"}]' ;;
+  "pr checks") echo '[{"name":"ci","state":"SUCCESS","link":"x","bucket":"pass"},{"name":"lint","state":"FAILURE","link":"y","bucket":"fail"},{"name":"e2e","state":"FAILURE","link":"https://github.com/o/r/actions/runs/555","bucket":"fail"}]'; exit 1 ;;
+  "run view") echo "step failed: assertion error" ;;
+  "run rerun") ;;
   "pr list") case "$*" in
       *--head*) echo "[$(pull 12 T feature main)]" ;;
-      *) echo "[$(pull 3 Other h main),$(pull 4 Next i h)]" ;;
+      *) echo "[$(pull 3 "Other$(case "$PWD" in *second-repo*) echo ' (second)';; esac)" h main),$(pull 4 Next i h)]" ;;
     esac ;;
   "pr merge") echo MERGED > "$GH_STATE" ;;
   "pr close") [ "$3" = 66 ] && { echo "refused" >&2; exit 1; } ;;
@@ -101,7 +103,7 @@ case "$1 $2" in
         echo '{"data":{"repository":{"pullRequest":{"id":"PR_12"}}}}' ;;
       *reviewRequests*) [ -f "$GH_FAIL" ] && { echo "Something went wrong" >&2; exit 1; }
         [ -f "$GH_RATE" ] && { echo "GraphQL: API rate limit already exceeded" >&2; exit 1; }
-        echo '{"data":{"viewer":{"login":"me"},"repository":{"p3":{"createdAt":"2026-01-02T03:04:05Z","reviewRequests":{"pageInfo":{"hasNextPage":false},"nodes":[{"requestedReviewer":{"__typename":"User","login":"sam"}},{"requestedReviewer":{"__typename":"Team","slug":"core"}}]},"latestReviews":{"pageInfo":{"hasNextPage":false},"nodes":[{"author":null,"state":"APPROVED"},{"author":{"login":"me"},"state":"CHANGES_REQUESTED"}]},"comments":{"totalCount":2},"reviews":{"totalCount":2,"pageInfo":{"hasNextPage":false},"nodes":[{"comments":{"totalCount":3}},{"comments":{"totalCount":0}}]}},"p4":{"createdAt":"2026-02-02T00:00:00Z","reviewRequests":{"pageInfo":{"hasNextPage":false},"nodes":[]},"latestReviews":{"pageInfo":{"hasNextPage":false},"nodes":[]},"comments":{"totalCount":1},"reviews":{"totalCount":0,"pageInfo":{"hasNextPage":false},"nodes":[]}}}}}' ;;
+        { echo '{"data":{"viewer":{"login":"me"},"repository":{"p3":{"createdAt":"2026-01-02T03:04:05Z","reviewRequests":{"pageInfo":{"hasNextPage":false},"nodes":[{"requestedReviewer":{"__typename":"User","login":"sam"}},{"requestedReviewer":{"__typename":"Team","slug":"core"}}]},"latestReviews":{"pageInfo":{"hasNextPage":false},"nodes":[{"author":null,"state":"APPROVED"},{"author":{"login":"me"},"state":"CHANGES_REQUESTED"}]},"comments":{"totalCount":2},"reviews":{"totalCount":2,"pageInfo":{"hasNextPage":false},"nodes":[{"comments":{"totalCount":3}},{"comments":{"totalCount":0}}]}},"p4":{"createdAt":"2026-02-02T00:00:00Z","reviewRequests":{"pageInfo":{"hasNextPage":false},"nodes":[]},"latestReviews":{"pageInfo":{"hasNextPage":false},"nodes":[]},"comments":{"totalCount":1},"reviews":{"totalCount":0,"pageInfo":{"hasNextPage":false},"nodes":[]}}}}}'; } | case "$PWD" in *second-repo*) sed 's/2026-01-02/2027-01-02/';; *) cat;; esac ;;
       *addPullRequestReviewThreadReply*) refuse_write
         echo '{"data":{"addPullRequestReviewThreadReply":{"comment":{"id":"C_1"}}}}' ;;
       *unresolveReviewThread*) refuse_write
@@ -118,11 +120,18 @@ case "$*" in
   api*/issues/*/timeline*) echo '[{"id":1,"event":"labeled","actor":{"login":"me"}}]' ;;
   api*/pulls/*/files*) echo '[{"filename":"a.rs","status":"changed","additions":1,"deletions":2,"patch":"@@"},{"filename":"b.rs","status":"removed","additions":0,"deletions":1}]' ;;
   api*/pulls/*/reviews*--input*) cat >> "$GH_LOG" ;;
-  api*assignees*) echo '[{"login":"sam"}]' ;;
+  api*/pulls/*/commits*) echo '[{"sha":"aaa111","author":{"login":"sam"},"commit":{"message":"First change","author":{"name":"Sam"},"committer":{"date":"2026-01-02T03:04:05Z"}}},{"sha":"bbb222","author":null,"commit":{"message":"Second change","author":{"name":"Kim"},"committer":{"date":"2026-01-03T03:04:05Z"}}}]' ;;
+  api*/commits/*) echo '{"sha":"aaa111","files":[{"filename":"a.rs","status":"modified","additions":2,"deletions":1,"patch":"@@ -1 +1,2 @@"},{"filename":"c.rs","status":"added","additions":4,"deletions":0}]}' ;;
+  api*assignees*) echo '[{"login":"sam","name":"Sam Lee"},{"login":"kim"}]' ;;
 esac
 "#;
 
 async fn fixture() -> Fixture {
+    fixture_with(Vec::new()).await
+}
+
+/// `fixture` with more environment for the service, as `ORBYN_MULTI_REPO=1` for a project of several repositories.
+async fn fixture_with(more_env: Vec<(String, String)>) -> Fixture {
     let dir = TempDir::new();
     let bin = dir.path().join("bin");
     std::fs::create_dir_all(&bin).unwrap();
@@ -133,7 +142,7 @@ async fn fixture() -> Fixture {
     let state_file = dir.path().join("gh-state");
     std::fs::write(&state_file, "OPEN").unwrap();
     std::fs::write(dir.path().join("gh-viewed"), "").unwrap();
-    let env = vec![
+    let mut env = vec![
         (
             "GH_COMMENTS".to_owned(),
             dir.path()
@@ -171,6 +180,7 @@ async fn fixture() -> Fixture {
             dir.path().join("gh-short").to_string_lossy().into_owned(),
         ),
     ];
+    env.extend(more_env);
     let (service, thread) = setup(
         &dir,
         Options {
@@ -1226,362 +1236,81 @@ async fn change_breakdown_counts_the_files_by_change_kind() {
 }
 
 #[tokio::test]
-async fn forges_report_each_cli_and_bitbucket_says_why_not() {
+async fn rerun_pull_check_runs_failed_jobs_and_rejects_checks_without_a_run() {
     let f = fixture().await;
-    let forges = f.service.json("/api/forges").await;
-    let github = forges
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|forge| forge["id"] == "github")
-        .unwrap();
-    assert_eq!(github["installed"], true);
-    assert_eq!(github["signed_in"], true);
-    assert_eq!(github["enabled"], true);
-    assert_eq!(github["accounts"][0], "octo");
-    assert_eq!(github["viewer"], "me");
-    let bitbucket = forges
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|forge| forge["id"] == "bitbucket")
-        .unwrap();
-    assert!(bitbucket["program"].is_null());
-    assert!(bitbucket["problem"].as_str().unwrap().contains("tokens"));
-    // Turning a host off is a setting; the list still carries its real CLI state.
-    let off = json!({ "values": { "disabled_source_control_hosts": ["github"] } });
-    assert_eq!(put_json(&f.service, "/api/preferences", off).await, 200);
-    let forges = f.service.json("/api/forges").await;
-    let github = forges
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|forge| forge["id"] == "github")
-        .unwrap();
-    assert_eq!(github["enabled"], false);
-    assert_eq!(github["signed_in"], true);
     f.hosted();
-    run_git(
-        &f.checkout,
-        &["remote", "set-url", "origin", "git@bitbucket.org:o/r.git"],
-    );
     let project = f.project().await;
+    let rerun = format!("/api/projects/{project}/pulls/12/checks/rerun");
+    let (code, body) = f.service.send(&rerun, json!({ "check": "e2e" })).await;
+    assert_eq!(code, 202, "{body}");
+    let calls = std::fs::read_to_string(&f.gh_log).unwrap();
+    assert!(
+        calls.lines().any(|line| line == "run rerun 555 --failed"),
+        "expected gh run rerun 555 --failed in {calls}"
+    );
+    let (code, body) = f.service.send(&rerun, json!({ "check": "lint" })).await;
+    assert_eq!(code, 400, "{body}");
+    let (code, body) = f.service.send(&rerun, json!({ "check": "missing" })).await;
+    assert_eq!(code, 400, "{body}");
+}
+
+#[tokio::test]
+async fn pull_check_log_reads_failed_run_log_and_validates_check_name() {
+    let f = fixture().await;
+    f.hosted();
+    let project = f.project().await;
+    let base = format!("/api/projects/{project}/pulls/12/checks/log");
+
+    for bad_url in [
+        base.clone(),
+        format!("{base}?check="),
+        format!("{base}?check=%20%20"),
+    ] {
+        let response = f.service.get(&bad_url).send().await.unwrap();
+        let status = response.status().as_u16();
+        let body: Value = response.json().await.unwrap();
+        assert_eq!(status, 400, "{bad_url}: {body}");
+        assert_eq!(body["code"], "invalid_input", "{bad_url}: {body}");
+    }
+
     let response = f
         .service
-        .get(&format!("/api/projects/{project}/pulls"))
+        .get(&format!("{base}?check=e2e"))
         .send()
         .await
         .unwrap();
-    assert_eq!(response.status(), 422);
-}
+    let status = response.status().as_u16();
+    let body: Value = response.json().await.unwrap();
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["check"], "e2e");
+    assert_eq!(body["log"], "step failed: assertion error");
+    let calls = std::fs::read_to_string(&f.gh_log).unwrap();
+    assert!(
+        calls
+            .lines()
+            .any(|line| line == "run view 555 --log-failed"),
+        "expected gh run view 555 --log-failed in {calls}"
+    );
 
-/// Stand-ins for the other CLIs: each logs its arguments and prints one record in
-/// that tool's own JSON. They prove the routing and parsing, not the real flags.
-const OTHER_CLIS: &[(&str, &str, &str)] = &[
-    (
-        "glab",
-        "https://gitlab.com/o/r.git",
-        r#"[{"iid":5,"title":"Lab","web_url":"u","state":"opened","source_branch":"h","target_branch":"main","author":{"username":"a"}}]"#,
-    ),
-    (
-        "az",
-        "https://dev.azure.com/o/p/_git/r",
-        r#"[{"pullRequestId":5,"title":"Lab","status":"active","sourceRefName":"refs/heads/h","targetRefName":"refs/heads/main","createdBy":{"displayName":"a"}}]"#,
-    ),
-    (
-        "tea",
-        "https://codeberg.org/o/r.git",
-        r#"[{"index":5,"title":"Lab","state":"open","head":"h","base":"main","poster":"a"}]"#,
-    ),
-];
-
-#[tokio::test]
-async fn gitlab_azure_and_forgejo_list_and_merge_through_their_own_clis() {
-    let f = fixture().await;
-    let dir = f
-        .checkout
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap();
-    let project = f.project().await;
-    for (program, remote, reply) in OTHER_CLIS {
-        let script = format!("#!/bin/sh\necho \"{program} $@\" >> \"$GH_LOG\"\necho '{reply}'\n");
-        let path = dir.join("bin").join(program);
-        std::fs::write(&path, script).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-        run_git(&f.checkout, &["remote", "set-url", "origin", remote]);
-        let pulls = f
+    for invalid_check in ["lint", "missing"] {
+        let response = f
             .service
-            .json(&format!("/api/projects/{project}/pulls"))
-            .await;
-        assert_eq!(pulls[0]["number"], 5, "{program}: {pulls}");
-        assert_eq!(pulls[0]["state"], "open", "{program}");
-        assert_eq!(pulls[0]["head"], "h", "{program}");
-        assert_eq!(pulls[0]["author"], "a", "{program}");
-        let (code, body) = f
-            .service
-            .send(
-                &format!("/api/projects/{project}/pulls/5/merge"),
-                json!({ "method": "squash", "delete_branch": true }),
-            )
-            .await;
-        assert_eq!(code, 202, "{program}: {body}");
-    }
-    let log = f.log();
-    for expected in [
-        "glab mr merge 5 --yes --squash --remove-source-branch",
-        "az repos pr update --id 5 --detect true --status completed --squash true",
-        "tea pulls merge --style squash 5",
-    ] {
-        assert!(log.contains(expected), "missing {expected}\n{log}");
-    }
-    // A forge with no route for this says so instead of guessing.
-    let (code, body) = f
-        .service
-        .send(
-            &format!("/api/projects/{project}/pulls/5/comments"),
-            json!({ "body": "hi" }),
-        )
-        .await;
-    assert_eq!((code, body["code"].as_str()), (422, Some("unsupported")));
-}
-
-/// Stand-ins that answer the head read with a sha from a file beside them, or fail when told to.
-/// `read` is the part of the command that asks for the pull request.
-const HEAD_CLIS: &[(&str, &str, &str, &str)] = &[
-    (
-        "glab",
-        "https://gitlab.com/o/r.git",
-        "mr view",
-        r#"{"iid":5,"sha":"HEAD"}"#,
-    ),
-    (
-        "az",
-        "https://dev.azure.com/o/p/_git/r",
-        "repos pr show",
-        r#"{"pullRequestId":5,"lastMergeSourceCommit":{"commitId":"HEAD"}}"#,
-    ),
-    (
-        "tea",
-        "https://codeberg.org/o/r.git",
-        "api repos",
-        r#"{"head":{"sha":"HEAD"}}"#,
-    ),
-];
-
-#[tokio::test]
-async fn forges_without_a_head_flag_read_the_head_before_they_merge() {
-    let f = fixture().await;
-    let dir = f
-        .checkout
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap();
-    let bin = dir.join("bin");
-    let project = f.project().await;
-    for (program, remote, read, reply) in HEAD_CLIS {
-        let script = format!(
-            "#!/bin/sh\necho \"{program} $@\" >> \"$GH_LOG\"\ncase \"$*\" in\n  *'{read}'*) [ -f \"{dir}/unreadable\" ] && {{ echo boom >&2; exit 1; }}\n    echo '{reply}' | sed \"s/HEAD/$(cat {dir}/head)/\" ;;\nesac\n",
-            dir = bin.display()
-        );
-        let path = bin.join(program);
-        std::fs::write(&path, script).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-        run_git(&f.checkout, &["remote", "set-url", "origin", remote]);
-        let merge = |expected: Option<&str>| {
-            let mut body =
-                json!({ "method": if *program == "glab" { "rebase" } else { "squash" } });
-            if let Some(head) = expected {
-                body["expected_head"] = json!(head);
-            }
-            let service = &f.service;
-            let url = format!("/api/projects/{project}/pulls/5/merge");
-            async move { service.send(&url, body).await }
-        };
-        let merged = |log: &str| {
-            log.lines()
-                .filter(|line| line.contains("merge") || line.contains("update --id"))
-                .count()
-        };
-        let _ = std::fs::remove_file(bin.join("unreadable"));
-        std::fs::write(bin.join("head"), "aaa").unwrap();
-
-        // A match merges, after one read of the head.
-        let before = merged(&f.log());
-        let (code, body) = merge(Some("aaa")).await;
-        assert_eq!(code, 202, "{program}: {body}");
-        assert_eq!(merged(&f.log()), before + 1, "{program}");
-        assert!(f.log().contains(read), "{program} read the head first");
-
-        // A head that moved refuses with its own code and merges nothing.
-        std::fs::write(bin.join("head"), "bbb").unwrap();
-        let before = merged(&f.log());
-        let (code, body) = merge(Some("aaa")).await;
-        assert_eq!(
-            (code, body["code"].as_str()),
-            (409, Some("pull_head_changed")),
-            "{program}: {body}"
-        );
-        assert_eq!(merged(&f.log()), before, "{program}");
-
-        // A head that cannot be read fails closed.
-        std::fs::write(bin.join("unreadable"), "").unwrap();
-        let (code, body) = merge(Some("aaa")).await;
-        assert_ne!(code, 202, "{program}: {body}");
-        assert!(
-            body["message"]
-                .as_str()
-                .unwrap_or("")
-                .contains("not merged"),
-            "{program}: {body}"
-        );
-        assert_eq!(merged(&f.log()), before, "{program}");
-
-        // With no expected head there is nothing to compare, so no read and the merge goes ahead.
-        std::fs::write(bin.join("head"), "ccc").unwrap();
-        let _ = std::fs::remove_file(bin.join("unreadable"));
-        let reads = f.log().matches(read).count();
-        let (code, _) = merge(None).await;
-        assert_eq!(code, 202, "{program}");
-        assert_eq!(
-            f.log().matches(read).count(),
-            reads,
-            "{program} read nothing"
-        );
+            .get(&format!("{base}?check={invalid_check}"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status().as_u16(), 400, "{invalid_check}");
     }
 }
 
-#[tokio::test]
-async fn github_and_a_gitlab_merge_that_is_not_a_rebase_leave_the_head_check_to_the_forge() {
-    let f = fixture().await;
-    let dir = f
-        .checkout
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap();
-    let project = f.project().await;
-    // GitHub: the flag goes with the merge, and the head is not read first.
-    f.hosted();
-    let before = f.log().matches("pr view").count();
-    let (code, _) = f
-        .service
-        .send(
-            &format!("/api/projects/{project}/pulls/12/merge"),
-            json!({ "method": "squash", "expected_head": "abc" }),
-        )
-        .await;
-    assert_eq!(code, 202);
-    let log = f.log();
-    assert!(
-        log.contains("pr merge 12 --squash --match-head-commit abc"),
-        "{log}"
-    );
-    assert_eq!(log.matches("pr view").count(), before, "{log}");
-    // GitLab squash: the flag goes with the merge, and nothing is read first.
-    let script = "#!/bin/sh\necho \"glab $@\" >> \"$GH_LOG\"\n";
-    let path = dir.join("bin").join("glab");
-    std::fs::write(&path, script).unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-    run_git(
-        &f.checkout,
-        &["remote", "set-url", "origin", "https://gitlab.com/o/r.git"],
-    );
-    let (code, _) = f
-        .service
-        .send(
-            &format!("/api/projects/{project}/pulls/5/merge"),
-            json!({ "method": "squash", "expected_head": "abc" }),
-        )
-        .await;
-    assert_eq!(code, 202);
-    let log = f.log();
-    assert!(
-        log.contains("glab mr merge 5 --yes --squash --sha abc"),
-        "{log}"
-    );
-    assert!(!log.contains("mr view"), "{log}");
-}
-
-/// The first message a thread was sent, as its prompt events carry it.
-async fn prompt_of(service: &Service, thread: &str) -> String {
-    service.finished(thread).await;
-    service
-        .all_events(thread)
-        .await
-        .iter()
-        .filter(|event| event["event"]["type"] == "TEXT_MESSAGE_CONTENT")
-        .filter(|event| {
-            event["event"]["messageId"]
-                .as_str()
-                .unwrap_or_default()
-                .ends_with(":prompt")
-        })
-        .filter_map(|event| event["event"]["delta"].as_str())
-        .collect()
-}
-
-async fn put_json(service: &Service, path: &str, body: Value) -> u16 {
-    service
-        .client
-        .put(format!("{}{path}", service.url))
-        .bearer_auth(&service.token)
-        .json(&body)
-        .send()
-        .await
-        .unwrap()
-        .status()
-        .as_u16()
-}
-
-#[tokio::test]
-async fn a_review_guide_is_written_by_a_linked_thread_that_reads_the_pull_request() {
-    let f = fixture().await;
-    f.hosted();
-    let project = f.project().await;
-    let guide = format!("/api/projects/{project}/pulls/12/guide");
-    let state = f.service.json(&guide).await;
-    assert_eq!(state, json!({ "enabled": false, "guide": null }));
-    let (code, refused) = f.service.send(&guide, json!({ "engine": "codex" })).await;
-    assert!((400..500).contains(&code), "{refused}");
-    assert!(refused.to_string().contains("Review guides are off"));
-
-    let preferences = format!("/api/projects/{project}/preferences");
-    let on = json!({ "values": {
-        "review_guides_enabled": true,
-        "review_guide_instructions": "Lead with the migration.",
-        "review_guide_model": "guide-model",
-    } });
-    assert_eq!(put_json(&f.service, &preferences, on).await, 200);
-    assert_eq!(f.service.json(&guide).await["enabled"], true);
-    let (code, thread) = f.service.send(&guide, json!({ "engine": "codex" })).await;
-    assert_eq!(code, 201, "{thread}");
-    let id = thread["id"].as_str().unwrap();
-    assert_eq!(thread["title"], "Review guide for #12");
-    assert_eq!(thread["project_id"], project.as_str());
-    assert!(thread["worktree"].is_null());
-    let linked = f.service.json(&format!("/api/threads/{id}/pulls")).await;
-    assert_eq!(linked[0]["number"], 12);
-    let prompt = prompt_of(&f.service, id).await;
-    assert!(
-        prompt.contains("pull request #12, \"T\" at commit abc"),
-        "{prompt}"
-    );
-    assert!(prompt.contains("with `gh`"), "{prompt}");
-    assert!(prompt.contains("`orbyn_pull_guide_write` once with number 12, head_sha \"abc\""));
-    assert!(
-        !f.log().contains("pr comment"),
-        "reading writes nothing to the forge"
-    );
-}
+#[path = "scm/forges.rs"]
+mod forges;
 
 #[path = "scm/details.rs"]
 mod details;
+
+#[path = "scm/pull_repo.rs"]
+mod pull_repo;
+
+#[path = "scm/candidates_revisions.rs"]
+mod candidates_revisions;

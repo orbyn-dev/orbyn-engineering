@@ -6,9 +6,11 @@ import {
   isSignatureRejection,
   isVersionBindingRejection,
   latestManifest,
+  namesVersion,
   readPlistString,
   serviceVersion,
   shortVersion,
+  windowsBundle,
 } from "./updater-e2e-lib.mjs";
 
 const PLIST = `<?xml version="1.0" encoding="UTF-8"?>
@@ -113,3 +115,37 @@ test("a version binding rejection names the signed and the announced version", (
   assert.equal(isVersionBindingRejection("The signature verification failed", "0.1.1", "0.1.2"), false);
   assert.equal(isVersionBindingRejection(null, "0.1.1", "0.1.2"), false);
 });
+
+test("windowsBundle makes the setup itself the updater artifact and reads a zipped one when present", () => {
+  const names = [
+    "Orbyn Engineering Updater E2E_0.1.0_x64-setup.exe",
+    "Orbyn Engineering Updater E2E_0.1.0_x64-setup.exe.sig",
+  ];
+  assert.deepEqual(windowsBundle(names, "0.1.0"), {
+    setup: "Orbyn Engineering Updater E2E_0.1.0_x64-setup.exe",
+    artifact: "Orbyn Engineering Updater E2E_0.1.0_x64-setup.exe",
+    signature: "Orbyn Engineering Updater E2E_0.1.0_x64-setup.exe.sig",
+  });
+  const zipped = [
+    ...names,
+    "Orbyn Engineering Updater E2E_0.1.0_x64-setup.nsis.zip",
+    "Orbyn Engineering Updater E2E_0.1.0_x64-setup.nsis.zip.sig",
+  ];
+  assert.equal(windowsBundle(zipped, "0.1.0").artifact, "Orbyn Engineering Updater E2E_0.1.0_x64-setup.nsis.zip");
+  assert.throws(() => windowsBundle(names, "0.1.1"), /expected one NSIS setup/);
+  assert.throws(() => windowsBundle([], "0.1.0"), /an empty directory/);
+  assert.throws(() => windowsBundle(["only.zip"], " "), /needs a version/);
+  assert.throws(() => windowsBundle("nope", "0.1.0"), /listing/);
+});
+
+test("namesVersion accepts the zero-padded PE form and refuses another version", () => {
+  assert.equal(namesVersion("0.1.1", "0.1.1"), true);
+  assert.equal(namesVersion("0.1.1.0", "0.1.1"), true);
+  assert.equal(namesVersion("0.1.0.0", "0.1.1"), false);
+  assert.equal(namesVersion("0.1.1", "0.1.0"), false);
+  assert.equal(namesVersion("1.0.0", "0.1.1"), false);
+  assert.equal(namesVersion(undefined, "0.1.1"), false);
+  assert.equal(namesVersion("0.1.1", undefined), false);
+});
+
+

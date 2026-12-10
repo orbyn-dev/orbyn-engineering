@@ -490,6 +490,7 @@ async fn every_extra_acp_engine_launches_with_its_documented_args_and_permission
         "cline",
         "kilo",
         "hermes",
+        "grok",
     ] {
         let name = format!("{program}{}", std::env::consts::EXE_SUFFIX);
         std::fs::copy(fake, bin.join(name)).unwrap();
@@ -515,18 +516,32 @@ async fn every_extra_acp_engine_launches_with_its_documented_args_and_permission
         .as_str()
         .unwrap()
         .to_owned();
-    // fx and DeepSeek are not verified to ask before an edit (`asks: false` in known.rs), so they offer only no
-    // approvals: the fx Supervised/Auto matrix of `permission_modes::offered` is not what the service reports.
+    // DeepSeek is not verified to ask before an edit (`asks: false` in known.rs), so it offers only no approvals.
+    // fx asks through `acp --ask`, so it reports the Supervised, Auto and Full access matrix of `permission_modes::offered`.
     let none = json!(["no_approvals"]);
+    let fx_modes = json!(["supervised", "auto", "full_access"]);
     let every_mode = json!(["supervised", "auto_edits", "auto", "full_access"]);
     for (id, expected_args, expected_modes) in [
-        ("fx", json!(["acp"]), none.clone()),
+        // A new thread is Supervised, and fx's own ask mode is a launch flag.
+        ("fx", json!(["acp", "--ask"]), fx_modes),
         ("kimi", json!(["acp"]), every_mode.clone()),
         ("deepseek", json!(["--profile", "acp"]), none.clone()),
         ("commandcode", json!(["acp"]), every_mode.clone()),
         ("cline", json!(["--acp"]), every_mode.clone()),
         ("kilo", json!(["acp"]), every_mode.clone()),
         ("hermes", json!(["acp"]), every_mode.clone()),
+        // Grok Build: global flags go before `agent stdio`, and the stated mode outranks a saved `yolo`.
+        (
+            "grok",
+            json!([
+                "--no-auto-update",
+                "--permission-mode",
+                "default",
+                "agent",
+                "stdio"
+            ]),
+            every_mode.clone(),
+        ),
     ] {
         let engine = listed(&service, id)
             .await
@@ -538,22 +553,27 @@ async fn every_extra_acp_engine_launches_with_its_documented_args_and_permission
             "{id}"
         );
 
-        // The fake agent answers only `acp`; a launch by `--acp` or `--profile acp` is not something it can run.
-        if expected_args != json!(["acp"]) {
-            continue;
-        }
+        // The fake agent answers `acp`, `--acp` (Cline), `--profile acp` (DeepSeek) and Grok's `--no-auto-update ... agent stdio`, so every
+        // listed engine runs. DeepSeek never asks, so its notice is accepted first.
         let thread = service.thread(&project, id).await;
-        if id == "fx" {
-            // fx has a notice to accept first, so its first run is refused until the project accepts it.
-            let (code, body) = service
+        if id == "deepseek" {
+            let (code, ack) = service
                 .send(
-                    &format!("/api/threads/{thread}/runs"),
-                    json!({ "prompt": "hello" }),
+                    &format!("/api/projects/{project}/engines/deepseek/notice/acknowledge"),
+                    json!(null),
                 )
                 .await;
-            assert_eq!(code, 409, "{body}");
-            assert_eq!(body["code"], "engine_notice_required", "{body}");
-            continue;
+            assert_eq!(code, 200, "{ack}");
+            // A thread saved Supervised is refused on a never-asks engine: it runs with No approvals.
+            let (code, saved) = service
+                .patch(&thread, json!({ "permission_mode": "no_approvals" }))
+                .await;
+            assert_eq!(code, 200, "{saved}");
+        } else {
+            let (code, saved) = service
+                .patch(&thread, json!({ "permission_mode": "supervised" }))
+                .await;
+            assert_eq!(code, 200, "{saved}");
         }
         service.admit(&thread, "hello").await;
         assert_eq!(service.finished(&thread).await, "completed", "{id}");
@@ -598,21 +618,22 @@ async fn the_provider_list_labels_what_was_found_and_lists_what_is_not_built() {
             .unwrap_or_else(|| panic!("no {id} row in {list}"))
     };
     assert_eq!(row("fx")["group"], "found");
-    assert_eq!(row("fx")["labels"], json!(["unmanaged", "not_verified"]));
+    assert_eq!(row("fx")["labels"], json!(["not_verified"]));
     assert_eq!(row("kimi")["labels"], json!(["not_verified"]));
     assert_eq!(row("kimi")["group"], "more");
-    assert_eq!(row("fx")["openable"], false);
-    assert_eq!(row("pi")["group"], "planned");
-    assert_eq!(row("pi")["registered"], false);
-    assert_eq!(row("pi")["name"], "Pi");
-    // Engines that are not found do not appear.
-    assert!(
-        list["providers"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|entry| entry["id"] != "cursor")
-    );
+    assert_eq!(row("fx")["openable"], true);
+    assert_eq!(row("kimi")["openable"], true);
+    // Engines that are not found or planned do not appear.
+    for absent in ["cursor", "pi", "zcode", "antigravity"] {
+        assert!(
+            list["providers"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|entry| entry["id"] != absent),
+            "{absent} should not appear in {list}"
+        );
+    }
 }
 
 #[tokio::test]
@@ -858,4 +879,224 @@ async fn codex_feedback_routes_native_instances_and_rejects_unknown_engines() {
             .iter()
             .any(|entry| entry["mode"] == "codex-thread" || entry["mode"] == "codex-turn")
     );
+}
+
+/// Cline takes its thinking level as a launch flag, not as an ACP option. The fake agent stands in for
+/// it: the real `cline` is not installed here, so the flag spelling comes from its npm README (3.0.76)
+/// and is unobserved.
+#[tokio::test]
+async fn cline_thinking_is_a_launch_flag_chosen_per_thread() {
+    let dir = TempDir::new();
+    let bin = dir.path().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let fake = std::path::Path::new(env!("CARGO_BIN_EXE_orbyn-fake-engine"));
+    let name = format!("cline{}", std::env::consts::EXE_SUFFIX);
+    std::fs::copy(fake, bin.join(name)).unwrap();
+    let path = std::env::join_paths(
+        std::iter::once(bin).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+    )
+    .unwrap();
+    let launch = dir.path().join("launches");
+    let options = Options {
+        env: vec![
+            ("PATH".into(), path.to_string_lossy().into_owned()),
+            (
+                "ORBYN_FAKE_LAUNCH_FILE".into(),
+                launch.to_string_lossy().into_owned(),
+            ),
+        ],
+        ..Options::default()
+    };
+    let (service, _) = setup(&dir, options, "codex").await;
+    service.post("/api/engines/refresh").send().await.unwrap();
+    let project = service.json("/api/projects").await[0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let catalog = service.json("/api/engines/cline/models").await;
+    let effort = catalog["options"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|option| option["id"] == "effort")
+        .unwrap_or_else(|| panic!("no effort option: {catalog}"));
+    let levels: Vec<&str> = effort["values"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|value| value["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(levels, ["none", "low", "medium", "high", "xhigh"]);
+    assert!(
+        effort["values"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|value| value["default"] == false),
+        "Cline keeps the level the person last chose, so Orbyn names no default"
+    );
+
+    // Each thread's own launch is what the launch file gained while it ran, so the catalog request's
+    // launch above cannot stand in for either of them.
+    let acp_launches_since = |before: usize| -> Vec<Value> {
+        launches(&launch)
+            .into_iter()
+            .skip(before)
+            .filter(|entry| entry["mode"] == "acp")
+            .collect()
+    };
+    let before = launches(&launch).len();
+    let plain = service.thread(&project, "cline").await;
+    service.admit(&plain, "hello").await;
+    assert_eq!(service.finished(&plain).await, "completed");
+    let plain_runs = acp_launches_since(before);
+    assert_eq!(plain_runs.len(), 1, "{plain_runs:?}");
+    assert_eq!(
+        plain_runs[0]["args"],
+        json!(["--acp"]),
+        "no level chosen: no flag, so Cline keeps its own"
+    );
+
+    let before = launches(&launch).len();
+    let chosen = service.thread(&project, "cline").await;
+    let (code, saved) = service.patch(&chosen, json!({ "effort": "high" })).await;
+    assert_eq!(code, 200, "{saved}");
+    service.admit(&chosen, "hello").await;
+    assert_eq!(service.finished(&chosen).await, "completed");
+    let chosen_runs = acp_launches_since(before);
+    assert_eq!(chosen_runs.len(), 1, "{chosen_runs:?}");
+    assert_eq!(
+        chosen_runs[0]["args"],
+        json!(["--acp", "--thinking", "high"])
+    );
+    service.stop().await;
+}
+
+#[tokio::test]
+async fn install_route_rejects_unsupported_engines_and_metadata_exposes_install_command() {
+    let dir = TempDir::new();
+    let empty_bin = dir.path().join("empty-bin");
+    std::fs::create_dir_all(&empty_bin).unwrap();
+    #[cfg(unix)]
+    if let Some(path) = std::env::var_os("PATH")
+        && let Some(found) = std::env::split_paths(&path)
+            .map(|entry| entry.join("git"))
+            .find(|candidate| candidate.is_file())
+    {
+        let _ = std::os::unix::fs::symlink(found, empty_bin.join("git"));
+    }
+    let options = Options {
+        env: vec![
+            (
+                "ORBYN_CLAUDE_BIN".into(),
+                dir.path().join("no-claude").to_string_lossy().into_owned(),
+            ),
+            ("ORBYN_NO_LOGIN_SHELL".into(), "1".into()),
+            ("HOME".into(), dir.path().to_string_lossy().into_owned()),
+            (
+                "USERPROFILE".into(),
+                dir.path().to_string_lossy().into_owned(),
+            ),
+            ("PATH".into(), empty_bin.to_string_lossy().into_owned()),
+        ],
+        ..Options::default()
+    };
+    let (service, _) = setup(&dir, options, "codex").await;
+
+    let providers = service.json("/api/providers").await;
+    let provider_rows = providers["providers"].as_array().unwrap();
+    let claude_row = provider_rows
+        .iter()
+        .find(|entry| entry["id"] == "claude")
+        .unwrap();
+    assert_eq!(
+        claude_row["install_command"].as_str(),
+        orbyn_core::agents::engines::install::install_command("claude").as_deref()
+    );
+    let codex_row = provider_rows
+        .iter()
+        .find(|entry| entry["id"] == "codex")
+        .unwrap();
+    assert!(codex_row.get("install_command").is_none());
+
+    let engines = service.json("/api/engines").await;
+    let engine_rows = engines.as_array().unwrap();
+    let claude_status = engine_rows
+        .iter()
+        .find(|entry| entry["id"] == "claude")
+        .unwrap();
+    assert_eq!(claude_status["installed"], false);
+    assert_eq!(
+        claude_status["install_command"].as_str(),
+        orbyn_core::agents::engines::install::install_command("claude").as_deref()
+    );
+    let codex_status = engine_rows
+        .iter()
+        .find(|entry| entry["id"] == "codex")
+        .unwrap();
+    assert_eq!(codex_status["installed"], true);
+    assert!(codex_status.get("install_command").is_none());
+
+    let claude_installs = service.json("/api/engines/claude/installs").await;
+    assert_eq!(claude_installs["vendor_page"]["domain"], "code.claude.com");
+    assert_eq!(
+        claude_installs["install_command"].as_str(),
+        orbyn_core::agents::engines::install::install_command("claude").as_deref()
+    );
+
+    let is_installed = |id: &str| {
+        engine_rows
+            .iter()
+            .any(|entry| entry["id"] == id && entry["installed"] == true)
+    };
+
+    for id in ["antigravity", "kiro", "fx", "opencode"] {
+        let expected = (!is_installed(id))
+            .then(|| orbyn_core::agents::engines::install::install_command(id))
+            .flatten();
+        assert_eq!(
+            providers["install_commands"][id].as_str(),
+            expected.as_deref(),
+            "{id}: {providers}"
+        );
+    }
+    assert!(
+        providers["install_commands"].get("codex").is_none(),
+        "installed codex must not appear in install_commands: {providers}"
+    );
+
+    for (id, expected_domain) in [
+        ("opencode", "opencode.ai"),
+        ("antigravity", "antigravity.google"),
+    ] {
+        let installs = service.json(&format!("/api/engines/{id}/installs")).await;
+        if is_installed(id) {
+            assert!(installs.get("vendor_page").is_none(), "{id}: {installs}");
+            assert!(
+                installs.get("install_command").is_none(),
+                "{id}: {installs}"
+            );
+        } else {
+            assert_eq!(
+                installs["vendor_page"]["domain"], expected_domain,
+                "{id}: {installs}"
+            );
+            assert_eq!(
+                installs["install_command"].as_str(),
+                orbyn_core::agents::engines::install::install_command(id).as_deref(),
+                "{id}: {installs}"
+            );
+        }
+    }
+
+    for unsupported in ["nobody", "grok", "muse"] {
+        let (code, body) = service
+            .send(&format!("/api/engines/{unsupported}/install"), json!({}))
+            .await;
+        assert_eq!(code, 422, "{unsupported}: {body}");
+        assert_eq!(body["code"], "update_unavailable", "{unsupported}: {body}");
+    }
+
+    service.stop().await;
 }

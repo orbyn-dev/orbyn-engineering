@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { startProject, type Service } from "./service";
 
@@ -15,6 +16,9 @@ let service: Service;
 let projectId = "";
 let threadId = "";
 let engineId = "";
+/** A folder ahead of PATH holding the stand-in `code`, which records its arguments instead of opening a window. */
+let bin = "";
+const recorded = () => join(bin, "opened.txt");
 
 interface FileContent { path: string; content: string; revision: string; size: number; binary: boolean; truncated: boolean }
 interface ExplorerEntry { name: string; path: string; is_dir: boolean }
@@ -29,13 +33,22 @@ const api = <T,>(method: string, path: string, body?: unknown) => service.api<T>
 const createThread = (body: Record<string, unknown>) => api<{ id: string }>("POST", "/api/threads", { model: null, title: "RPC files", worktree: null, skill_profile: null, options: {}, ...body });
 
 test.beforeAll(async () => {
-  const started = await startProject({ fakeEngines: true });
+  bin = mkdtempSync(join(tmpdir(), "orbyn-rpc-files-"));
+  mkdirSync(bin, { recursive: true });
+  const code = join(bin, "code");
+  // One argument per line, then a marker, so a reader never takes a half-written record for the whole call.
+  writeFileSync(code, `#!/bin/sh\nfor a in "$@"; do printf '%s\\n' "$a" >> '${recorded()}'; done\nprintf '%s\\n' '--end--' >> '${recorded()}'\n`);
+  chmodSync(code, 0o755);
+  const started = await startProject({ fakeEngines: true, path: [bin] });
   service = started.service;
   projectId = started.projectId;
   engineId = started.engines[0]!.id;
   threadId = (await createThread({ project_id: projectId, engine: engineId })).id;
 });
-test.afterAll(() => service.stop());
+test.afterAll(async () => {
+  await service.stop();
+  rmSync(bin, { recursive: true, force: true });
+});
 
 test("the files routes list, read, write, search and mutate the thread's checkout", async () => {
   const tree = await api<ExplorerEntry[]>("GET", `/api/threads/${threadId}/files`);
@@ -111,4 +124,78 @@ test("the browser, metadata, editors and attachments routes answer", async () =>
   expect(removed.status).toBe(204);
   const gone = await raw("GET", `/api/attachments/${attachment.id}/content`);
   expect(gone.status).toBe(404);
+});
+
+test("files/open runs a known editor on a checkout file and refuses a path outside it", async () => {
+  test.skip(process.platform === "win32", "the stand-in editor is a shell script");
+  const json = { "Content-Type": "application/json" };
+  const open = (body: Record<string, unknown>) => raw("POST", `/api/threads/${threadId}/files/open`, JSON.stringify(body), json);
+
+  // The stand-in `code` is the first program on PATH, so the editor list reports VS Code installed.
+  const editors = await api<{ id: string }[]>("GET", "/api/editors");
+  expect(editors.some((editor) => editor.id === "vscode")).toBe(true);
+
+  // A path that leaves the checkout is refused, and no editor is started for it.
+  const outside = await open({ path: "../../AGENTS.md", editor: "vscode" });
+  expect(outside.status).toBe(400);
+  expect(existsSync(recorded())).toBe(false);
+
+  const checkout = (await api<{ cwd: string }>("GET", `/api/threads/${threadId}`)).cwd;
+  writeFileSync(join(checkout, "open-me.txt"), "x\n");
+  const plain = await open({ path: "open-me.txt", editor: "vscode" });
+  expect(plain.status).toBe(202);
+  // The editor runs detached, so wait for the stand-in's end marker.
+  await expect.poll(() => (existsSync(recorded()) ? readFileSync(recorded(), "utf8") : ""), { timeout: 30_000 }).toContain("--end--");
+  const real = realpathSync(checkout);
+  const norm = (line: string) => (line.startsWith("/") ? join(realpathSync(dirname(line)), basename(line)) : line);
+  expect(readFileSync(recorded(), "utf8").trimEnd().split("\n").map(norm)).toEqual([join(real, "open-me.txt"), "--end--"]);
+
+  // With a line, the VS Code launcher passes --goto and the path with the line appended.
+  rmSync(recorded());
+  const positioned = await open({ path: "open-me.txt", editor: "vscode", line: 3 });
+  expect(positioned.status).toBe(202);
+  await expect.poll(() => (existsSync(recorded()) ? readFileSync(recorded(), "utf8") : ""), { timeout: 30_000 }).toContain("--end--");
+  expect(readFileSync(recorded(), "utf8").trimEnd().split("\n")).toEqual(["--goto", `${join(real, "open-me.txt")}:3`, "--end--"]);
+
+  // Lines start at 1.
+  const zero = await open({ path: "open-me.txt", editor: "vscode", line: 0 });
+  expect(zero.status).toBe(400);
+});
+
+test("projects.mutate: a project is renamed and removed over PATCH and DELETE /api/projects/{id}", async () => {
+  const listed = async () => (await api<Project[]>("GET", "/api/projects")).map((project) => project.id);
+  const keep = await api<Project>("POST", "/api/projects/create", { name: "rpc-mutate-keep", readme: true });
+  const wipe = await api<Project>("POST", "/api/projects/create", { name: "rpc-mutate-wipe", readme: true });
+  expect(await listed()).toEqual(expect.arrayContaining([keep.id, wipe.id]));
+
+  // update: the new name is the answer and the next list read.
+  const renamed = await api<Project>("PATCH", `/api/projects/${keep.id}`, { name: "RPC renamed project" });
+  expect(renamed.id).toBe(keep.id);
+  expect(renamed.name).toBe("RPC renamed project");
+  expect((await api<Project[]>("GET", "/api/projects")).find((project) => project.id === keep.id)?.name).toBe("RPC renamed project");
+  expect((await raw("PATCH", "/api/projects/does-not-exist", JSON.stringify({ name: "x" }), { "Content-Type": "application/json" })).status).toBe(404);
+
+  // delete from the list only: the folder and its Git history stay on disk.
+  expect((await raw("DELETE", `/api/projects/${keep.id}`)).status).toBeLessThan(300);
+  expect(await listed()).not.toContain(keep.id);
+  expect(existsSync(join(keep.path, "README.md"))).toBe(true);
+  expect(existsSync(join(keep.path, ".git"))).toBe(true);
+  // a second delete of the same id is refused and changes nothing (the service answers 409 here, not 404).
+  expect((await raw("DELETE", `/api/projects/${keep.id}`)).status).toBeGreaterThanOrEqual(400);
+
+  // delete with the folder: a new project's first commit is on no remote, so it counts as unsaved work. Without
+  // confirm the service refuses (409 project_has_work) and the project stays listed; with confirm it leaves the
+  // list but keeps the folder and says so, because only a clean repository is deleted from disk.
+  const refused = await raw("DELETE", `/api/projects/${wipe.id}?delete_files=true`);
+  expect(refused.status).toBe(409);
+  expect(((await refused.json()) as { code: string }).code).toBe("project_has_work");
+  expect(await listed()).toContain(wipe.id);
+  expect(existsSync(wipe.path)).toBe(true);
+  const confirmed = await raw("DELETE", `/api/projects/${wipe.id}?delete_files=true&confirm=true`);
+  expect(confirmed.status).toBeLessThan(300);
+  expect(await confirmed.json()).toMatchObject({ files_removed: false, kept_path: wipe.path });
+  expect(await listed()).not.toContain(wipe.id);
+  expect(existsSync(wipe.path)).toBe(true);
+  // the service's own project is untouched by either.
+  expect(await listed()).toContain(projectId);
 });

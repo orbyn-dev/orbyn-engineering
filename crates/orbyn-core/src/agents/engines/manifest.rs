@@ -49,19 +49,28 @@ impl TestedManifest {
     }
 
     pub fn support(&self, engine: &str, version: Option<&str>) -> VersionSupport {
-        let (Some(entry), Some(version)) = (self.engines.get(engine), version) else {
+        let Some(version) = version else {
             return VersionSupport::Unknown;
         };
-        let (Some(found), Some(minimum)) = (numbers(version), numbers(&entry.minimum)) else {
-            return VersionSupport::Unknown;
-        };
-        if found < minimum {
-            VersionSupport::BelowMinimum
-        } else if entry.tested.iter().any(|tested| tested == version) {
-            VersionSupport::Tested
-        } else {
-            VersionSupport::Untested
+        if let Some(entry) = self.engines.get(engine) {
+            let (Some(found), Some(minimum)) = (numbers(version), numbers(&entry.minimum)) else {
+                return VersionSupport::Unknown;
+            };
+            return if found < minimum {
+                VersionSupport::BelowMinimum
+            } else if entry.tested.iter().any(|tested| tested == version) {
+                VersionSupport::Tested
+            } else {
+                VersionSupport::Untested
+            };
         }
+        if let Some(minimum) = minimum_version(engine)
+            && let (Some(found), Some(floor)) = (numbers(version), numbers(minimum))
+            && found < floor
+        {
+            return VersionSupport::BelowMinimum;
+        }
+        VersionSupport::Unknown
     }
 
     /// The version the owner signed for this engine, or the newest tested one.
@@ -127,6 +136,20 @@ fn verified_parse(manifest: &[u8], signature: &str, key: &str) -> Option<TestedM
     serde_json::from_slice(manifest).ok()
 }
 
+/// Unsigned minimum version floors for engines not yet listed in the signed
+/// manifest. These only detect `BelowMinimum`; they never claim `Tested` or
+/// `Untested` and never produce a signed compatibility notice.
+pub fn minimum_version(engine: &str) -> Option<&'static str> {
+    match engine {
+        "opencode" => Some("1.14.19"),
+        "kiro" => Some("2.27.0"),
+        "fx" => Some("0.0.13"),
+        "antigravity" => Some("1.5.1"),
+        "pi" => Some("0.84.3"),
+        _ => None,
+    }
+}
+
 /// True when `latest` is a newer version than `current`.
 pub fn is_newer(latest: &str, current: &str) -> bool {
     matches!((numbers(latest), numbers(current)), (Some(l), Some(c)) if l > c)
@@ -134,7 +157,13 @@ pub fn is_newer(latest: &str, current: &str) -> bool {
 
 /// A comparable version. Pre-release suffixes sort as their release.
 fn numbers(version: &str) -> Option<Vec<u64>> {
-    let core = version.split(['-', '+']).next()?;
+    let trimmed = version.trim();
+    let candidate = if trimmed.chars().next().is_some_and(|c| c.is_ascii_digit()) {
+        std::borrow::Cow::Borrowed(trimmed)
+    } else {
+        std::borrow::Cow::Owned(super::probe::parse_version(trimmed)?)
+    };
+    let core = candidate.split(['-', '+']).next()?;
     let mut parts: Vec<u64> = core
         .split('.')
         .map(|part| part.parse().ok())
@@ -253,5 +282,69 @@ mod tests {
         let (status, text) = signed.problem("codex", "0.164.0").unwrap();
         assert_eq!(status, CompatibilityStatus::Graceful);
         assert_eq!(text, "Turn limits are wrong.");
+    }
+
+    #[test]
+    fn prefixed_versions_parse_numerically() {
+        assert_eq!(numbers("v2.27.0"), Some(vec![2, 27, 0]));
+        assert_eq!(numbers("1.4.6-R"), Some(vec![1, 4, 6]));
+        assert_eq!(numbers("agy_acp_server_1.5.1"), Some(vec![1, 5, 1]));
+        assert!(numbers("v2.27.0") > numbers("v2.26.9"));
+        assert_eq!(numbers("not-a-version"), None);
+    }
+
+    #[test]
+    fn unsigned_minimums_flag_below_minimum_without_claiming_tested() {
+        let manifest = TestedManifest::embedded();
+        assert_eq!(minimum_version("opencode"), Some("1.14.19"));
+        assert_eq!(minimum_version("kiro"), Some("2.27.0"));
+        assert_eq!(minimum_version("fx"), Some("0.0.13"));
+        assert_eq!(minimum_version("antigravity"), Some("1.5.1"));
+        assert_eq!(minimum_version("pi"), Some("0.84.3"));
+        assert_eq!(minimum_version("unknown"), None);
+
+        assert_eq!(
+            manifest.support("opencode", Some("1.14.18")),
+            VersionSupport::BelowMinimum
+        );
+        assert_eq!(
+            manifest.support("opencode", Some("1.14.19")),
+            VersionSupport::Unknown
+        );
+        assert_eq!(
+            manifest.support("kiro", Some("v2.26.0")),
+            VersionSupport::BelowMinimum
+        );
+        assert_eq!(
+            manifest.support("kiro", Some("v2.27.0")),
+            VersionSupport::Unknown
+        );
+        assert_eq!(
+            manifest.support("fx", Some("0.0.12")),
+            VersionSupport::BelowMinimum
+        );
+        assert_eq!(
+            manifest.support("fx", Some("0.0.18")),
+            VersionSupport::Unknown
+        );
+        assert_eq!(
+            manifest.support("antigravity", Some("1.5.0")),
+            VersionSupport::BelowMinimum
+        );
+        assert_eq!(
+            manifest.support("antigravity", Some("1.5.1")),
+            VersionSupport::Unknown
+        );
+        assert_eq!(
+            manifest.support("pi", Some("0.84.2")),
+            VersionSupport::BelowMinimum
+        );
+        assert_eq!(
+            manifest.support("pi", Some("0.84.3")),
+            VersionSupport::Unknown
+        );
+        // Unsigned floors never raise a signed compatibility problem.
+        assert!(manifest.problem("fx", "0.0.12").is_none());
+        assert!(manifest.problem("kiro", "2.26.0").is_none());
     }
 }

@@ -3,7 +3,7 @@ import { type ReactNode } from "react";
 import { deriveProjectIdentity } from "../../../product/projects/projectIdentity";
 import { type CheckKey, type PullState, type ReviewKey } from "../model/pullModel";
 
-export type Kind = "project" | "filters" | "sort";
+export type Kind = "project" | "repository" | "filters" | "sort";
 
 export const toggle = <T,>(list: readonly T[], value: T): T[] => (list.includes(value) ? list.filter((one) => one !== value) : [...list, value]);
 

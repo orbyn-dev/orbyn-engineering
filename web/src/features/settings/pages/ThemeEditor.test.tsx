@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, it, vi } from "vitest";
@@ -27,7 +29,7 @@ async function openEditor() {
   return user;
 }
 
-it("keeps the previous colour and names the reason when a token value isn't a colour", async () => {
+it("s-x-theme-editor-error: keeps the previous colour and names the reason when a token value isn't a colour", async () => {
   useUi.setState({ customColors: { "--color-primary": "#3b82f6" } });
   const user = await openEditor();
   const field = screen.getByRole("textbox", { name: "Button" });
@@ -38,7 +40,7 @@ it("keeps the previous colour and names the reason when a token value isn't a co
   expect(useUi.getState().customColors["--color-primary"]).toBe("rgba(0,0,0,.5)");
 });
 
-it("says why an import can't be read and changes nothing", async () => {
+it("s-x-theme-editor-error: says why an import can't be read and changes nothing", async () => {
   useUi.setState({ customColors: {} });
   const user = await openEditor();
   const bad = new File(['{\n  "colors": {\n    "--color-primary": "nope"\n  }\n}'], "light.json", { type: "application/json" });
@@ -60,7 +62,7 @@ it("writes the colours the stylesheet holds the way the editor shows them", () =
   expect(displayColour("#f6f6f6")).toBe("#f6f6f6");
 });
 
-it("lists one row per colour token in the design's order, with the Button token on the page's button colour", async () => {
+it("s-x-theme-editor: lists one row per colour token in the design's order, with the Button token on the page's button colour", async () => {
   useUi.setState({ customColors: {} });
   await openEditor();
   const names = screen.getAllByRole("textbox").map((field) => field.getAttribute("aria-label"));
@@ -108,7 +110,7 @@ it("picks the colour an element uses, selects its row and offers Pick again and 
   await user.click(screen.getByRole("button", { name: "Inspect" }));
   mark(behind, "click");
   const card = await screen.findByRole("status", { name: "Picked colour" });
-  expect(card).toHaveTextContent("It uses Surface");
+  expect(card).toHaveTextContent("(Surface)");
   expect(card).toHaveTextContent("--color-background");
   expect(document.documentElement.dataset.inspecting).toBeUndefined();
   expect(screen.getByRole("textbox", { name: "Surface" }).closest(".tkn")).toHaveAttribute("data-picked", "true");
@@ -142,4 +144,15 @@ it("does not let the click reach the part of the app it picked", async () => {
   expect(reached).not.toHaveBeenCalled();
   await user.keyboard("{Escape}");
   behind.remove();
+});
+
+it("reveals .main-view[hidden] with display: contents !important while inspecting (#2877)", () => {
+  const read = (path: string) => readFileSync(join(process.cwd(), "src", path), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  const base = read("styles/base.css");
+  const shell = read("styles/shell.css");
+  const settings = read("features/settings/settingsDesign.css");
+  expect(base).toMatch(/\[hidden\]\s*\{\s*display:\s*none\s*!important;\s*\}/);
+  expect(shell).toMatch(/\.main-view\s*\{\s*display:\s*contents;\s*\}/);
+  expect(settings).toMatch(/html\[data-inspecting\]\s+\.settings-page\s*\{\s*display:\s*none;\s*\}/);
+  expect(settings).toMatch(/html\[data-inspecting\]\s+\.main-view\[hidden\]\s*\{\s*display:\s*contents\s*!important;\s*\}/);
 });

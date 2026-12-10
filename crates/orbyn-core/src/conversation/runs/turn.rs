@@ -1,4 +1,5 @@
 use super::*;
+use orbyn_contracts::ThreadUsage;
 
 impl RunManager {
     #[allow(clippy::too_many_arguments)]
@@ -33,9 +34,17 @@ impl RunManager {
             .start(thread, scope, message, run_dir, token, &stops.cancel, retry)
             .await
         {
-            Ok(Some((handle, events))) => {
-                self.pump(thread, scope, handle, events, stops, expects_reply)
-                    .await
+            Ok(Some((handle, events, is_compact))) => {
+                self.pump(
+                    thread,
+                    scope,
+                    handle,
+                    events,
+                    stops,
+                    expects_reply,
+                    is_compact,
+                )
+                .await
             }
             Ok(None) => EngineOutcome::Cancelled,
             Err(CoreError::RunClosed | CoreError::StaleOwner) => EngineOutcome::Cancelled,
@@ -54,7 +63,7 @@ impl RunManager {
         token: &mut Option<String>,
         cancel: &CancellationToken,
         retry: bool,
-    ) -> Result<Option<(RunHandle, mpsc::Receiver<EngineEvent>)>> {
+    ) -> Result<Option<(RunHandle, mpsc::Receiver<EngineEvent>, bool)>> {
         if !retry {
             self.store.mark_starting(&scope.run_id)?;
         }
@@ -177,6 +186,14 @@ impl RunManager {
         // The engine reads an attached text file itself, so it is given a masked copy in the run's
         // own folder; the person's file stays as uploaded (docs/attachments-transcripts.md).
         let files = self.masked_attachment_copies(&thread.project_id, &files, run_dir)?;
+        let kind = RunKind::parse(&prompt);
+        let crew = self.crew.get().and_then(std::sync::Weak::upgrade);
+        let crew_coordinator = if kind == RunKind::Turn {
+            crew.as_ref()
+                .and_then(|core| core.chief_of_staff_context(thread))
+        } else {
+            None
+        };
         let mut context = run_context(&RunContext {
             library: &root,
             revision: &revision,
@@ -191,8 +208,8 @@ impl RunManager {
             skill_tools: descriptor.capabilities.mcp,
             files: &files,
             handoff: handoff.as_deref(),
+            crew_coordinator: crew_coordinator.as_deref(),
         });
-        let kind = RunKind::parse(&prompt);
         // What the engine reads is masked once, here, for every engine; the person's own
         // message, the queue and the timeline keep the text as typed. A `/goal` is kept as typed.
         let sent_prompt = self.mask_for_engine(&thread.project_id, &prompt)?;
@@ -242,7 +259,6 @@ impl RunManager {
         }
         // Crew messages are engine context, never part of the person's queued prompt.
         // The claim also keeps an engine's early MCP inbox read from taking them twice.
-        let crew = self.crew.get().and_then(std::sync::Weak::upgrade);
         // Only an ordinary turn takes them: a `/compact` or a goal command is not sent with the extra context by every driver, so
         // the messages would be marked delivered without the engine seeing them.
         let held = match &crew {
@@ -255,6 +271,7 @@ impl RunManager {
         if cancel.is_cancelled() {
             return Ok(None);
         }
+        let is_compact = sent_kind == RunKind::Compact;
         let spec = RunSpec {
             run_id: scope.run_id.clone(),
             thread_id: thread.id.clone(),
@@ -276,6 +293,7 @@ impl RunManager {
             confine,
             crew_task,
             result_schema,
+            attachments: files,
         };
         let (sender, receiver) = mpsc::channel(EVENT_BUFFER);
         let mut warm = warm;
@@ -313,7 +331,7 @@ impl RunManager {
         {
             core.accept_worker_held(&thread.id, held);
         }
-        Ok(Some((handle, receiver)))
+        Ok(Some((handle, receiver, is_compact)))
     }
 
     /// The selection this run goes out with, checked against the engine's current
@@ -331,6 +349,11 @@ impl RunManager {
             return Ok(chosen);
         }
         let catalog = self.engines.models(&thread.engine, false).await?;
+        let is_crew_worker = self
+            .crew
+            .get()
+            .and_then(std::sync::Weak::upgrade)
+            .is_some_and(|core| core.is_crew_worker_thread(&thread.id));
         let chosen = if self.store.is_preparation_retry(run)? {
             crate::project::project_setup::check_captured_selection(
                 &self.store,
@@ -338,6 +361,8 @@ impl RunManager {
                 &chosen,
                 &catalog,
             )?;
+            chosen
+        } else if is_crew_worker {
             chosen
         } else {
             self.fall_back_if_gone(thread, chosen, &catalog)?
@@ -398,6 +423,7 @@ impl RunManager {
 
     /// Commits engine events in order until the engine finishes or the run is
     /// cancelled, then brings the engine down before reporting the outcome.
+    #[allow(clippy::too_many_arguments)]
     async fn pump(
         &self,
         thread: &Thread,
@@ -406,11 +432,22 @@ impl RunManager {
         mut events: mpsc::Receiver<EngineEvent>,
         stops: &Stops,
         expects_reply: bool,
+        is_compact: bool,
     ) -> EngineOutcome {
         let cancel = &stops.cancel;
         let mut replied = false;
         let mut user_messages = std::collections::HashSet::new();
         let mut cancelling = false;
+        let mut last_context_window = self
+            .store
+            .usage(&thread.id)
+            .ok()
+            .flatten()
+            .and_then(|u| u.context_window);
+        let mut emitted_compacting = false;
+        let mut compacted = false;
+        let mut compaction_failed = false;
+        let mut compacted_after_tokens: Option<u64> = None;
         let whole = crate::settings::preferences::stored_preference(
             &self.store,
             "response_streaming_mode",
@@ -437,6 +474,23 @@ impl RunManager {
         {
             tracing::debug!(?outcome, "could not record an app note");
         }
+        let crew = self.crew.get().and_then(std::sync::Weak::upgrade);
+        let early_outcome = if is_compact {
+            let compacting = AgUiEvent::Custom {
+                name: "context.compacting".into(),
+                value: json!({ "trigger": "manual" }),
+            };
+            if let Some(core) = &crew {
+                core.crew_channel_observe_event(&scope.thread_id, &compacting);
+            }
+            let err = self.write_events(scope, vec![compacting]);
+            if err.is_none() {
+                emitted_compacting = true;
+            }
+            err
+        } else {
+            None
+        };
         let stop_deadline = tokio::time::sleep(Duration::MAX / 4);
         tokio::pin!(stop_deadline);
         // Only a delegated run, which nobody is watching, is stopped for going quiet.
@@ -446,157 +500,407 @@ impl RunManager {
             .is_some_and(|l| l.relation.as_deref() == Some("subagent"));
         let silence = tokio::time::sleep(SILENCE_LIMIT);
         tokio::pin!(silence);
-        let outcome = loop {
-            let text_due = shaper.due();
-            tokio::select! {
-                biased;
-                () = stops.force.cancelled() => {
-                    cancelling = true;
-                    break EngineOutcome::Cancelled;
-                }
-                () = cancel.cancelled(), if !cancelling => {
-                    cancelling = true;
-                    stop_deadline
-                        .as_mut()
-                        .reset(tokio::time::Instant::now() + STOP_TIMEOUT);
-                    // A blocked engine must hear its denial before it can stop.
-                    if let Err(error) = self.gate.expire_run(&thread.id, &scope.run_id, "system:cancel") {
-                        tracing::warn!(%error, "could not expire approvals on cancel");
+        let outcome = if let Some(early) = early_outcome {
+            early
+        } else {
+            loop {
+                let text_due = shaper.due();
+                tokio::select! {
+                    biased;
+                    () = stops.force.cancelled() => {
+                        cancelling = true;
+                        break EngineOutcome::Cancelled;
                     }
-                    if let Err(error) = self.questions.expire_run(&thread.id, &scope.run_id, "system:cancel") {
-                        tracing::warn!(%error, "could not expire questions on cancel");
+                    () = cancel.cancelled(), if !cancelling => {
+                        cancelling = true;
+                        stop_deadline
+                            .as_mut()
+                            .reset(tokio::time::Instant::now() + STOP_TIMEOUT);
+                        // A blocked engine must hear its denial before it can stop.
+                        if let Err(error) = self.gate.expire_run(&thread.id, &scope.run_id, "system:cancel") {
+                            tracing::warn!(%error, "could not expire approvals on cancel");
+                        }
+                        if let Err(error) = self.questions.expire_run(&thread.id, &scope.run_id, "system:cancel") {
+                            tracing::warn!(%error, "could not expire questions on cancel");
+                        }
+                        handle.cancel.cancel();
                     }
-                    handle.cancel.cancel();
-                }
-                () = &mut stop_deadline, if cancelling => break EngineOutcome::Cancelled,
-                () = &mut silence, if delegated && !cancelling => {
-                    // Waiting on a person is not silence.
-                    // A turn held open for a quiet workflow is waiting, not stuck.
-                    let waiting = self.store.run(&scope.run_id).is_ok_and(|run| {
-                        run.state == RunState::AwaitingApproval
-                    }) || self.workflow_running(&thread.id, &scope.run_id);
-                    silence.as_mut().reset(tokio::time::Instant::now() + SILENCE_LIMIT);
-                    if !waiting {
-                        break EngineOutcome::Failed(
-                            "This delegated run stopped responding, so it was ended.".into(),
-                        );
+                    () = &mut stop_deadline, if cancelling => break EngineOutcome::Cancelled,
+                    () = &mut silence, if delegated && !cancelling => {
+                        // Waiting on a person is not silence.
+                        // A turn held open for a quiet workflow is waiting, not stuck.
+                        let waiting = self.store.run(&scope.run_id).is_ok_and(|run| {
+                            run.state == RunState::AwaitingApproval
+                        }) || self.workflow_running(&thread.id, &scope.run_id);
+                        silence.as_mut().reset(tokio::time::Instant::now() + SILENCE_LIMIT);
+                        if !waiting {
+                            break EngineOutcome::Failed(
+                                "This delegated run stopped responding, so it was ended.".into(),
+                            );
+                        }
                     }
-                }
-                () = sleep_until_due(text_due), if text_due.is_some() => {
-                    if let Some(outcome) = self.write_events(scope, shaper.flush()) {
-                        break outcome;
+                    () = sleep_until_due(text_due), if text_due.is_some() => {
+                        if let Some(outcome) = self.write_events(scope, shaper.flush()) {
+                            break outcome;
+                        }
                     }
-                }
-                event = events.recv() => {
-                    silence.as_mut().reset(tokio::time::Instant::now() + SILENCE_LIMIT);
-                    let Some(event) = event else {
-                        break if cancelling {
-                            EngineOutcome::Cancelled
-                        } else {
-                            EngineOutcome::Failed("The engine stopped without finishing.".into())
+                    event = events.recv() => {
+                        silence.as_mut().reset(tokio::time::Instant::now() + SILENCE_LIMIT);
+                        let Some(event) = event else {
+                            break if cancelling {
+                                EngineOutcome::Cancelled
+                            } else {
+                                EngineOutcome::Failed("The engine stopped without finishing.".into())
+                            };
                         };
-                    };
-                    // A leftover turn's events are shown like any other, but are not the engine answering.
-                    let (event, own_turn) = split_leftover(event);
-                    // Anything else keeps its place after the text before it.
-                    if !matches!(event, EngineEvent::Agui(_))
-                        && let Some(outcome) = self.write_events(scope, shaper.flush())
-                    {
-                        break outcome;
-                    }
-                    replied |= shows_work(&event, &mut user_messages) && own_turn;
-                    match event {
-                        EngineEvent::Agui(event) => {
-                            if own_turn && request.is_some() {
-                                answer.observe(&event);
-                            }
-                            if let Some(outcome) = self.write_events(scope, shaper.push(event)) {
-                                break outcome;
-                            }
-                        }
-                        EngineEvent::SteerFailed(steer) => {
-                            self.requeue_steer(scope, &steer);
-                            // If the crew bus handed this text live, its record is corrected now:
-                            // the text really goes with the next turn. A steer the bus did not hand
-                            // over writes no delivery row.
-                            if let Some(core) = self.crew.get().and_then(std::sync::Weak::upgrade) {
-                                core.crew_steer_failed(&scope.thread_id, &steer);
-                            }
-                        }
-                        EngineEvent::Limited { resets_at } => {
-                            self.limit_signals().insert(scope.run_id.clone(), resets_at);
-                        }
-                        EngineEvent::Session(session) => {
-                            if let Err(error) = self.store.set_engine_session(&scope.run_id, &session) {
-                                tracing::warn!(%error, "could not store the engine session");
-                            }
-                        }
-                        EngineEvent::Turn(turn) => {
-                            if let Err(error) = self.store.set_engine_turn(&scope.run_id, &turn) {
-                                tracing::debug!(%error, "could not keep the engine turn");
-                            }
-                        }
-                        EngineEvent::Item(item) => {
-                            if let Err(error) = self.store.record_item(&scope.run_id, &item) {
-                                tracing::debug!(%error, "could not keep an engine item");
-                            }
-                            // A guarded Crew command the engine reports finished gets its exit status in the ledger.
-                            if item.exit_code.is_some()
-                                && let Some(core) = self.crew.get().and_then(std::sync::Weak::upgrade)
-                            {
-                                core.guard_exit_seen(&scope.thread_id, &item);
-                            }
-                        }
-                        EngineEvent::Files(paths) => {
-                            crate::conversation::file_changes::finished(&self.store, scope, &paths).await;
-                        }
-                        EngineEvent::Usage(usage) => {
-                            if let Err(error) = self.store.record_usage(&scope.run_id, &usage) {
-                                tracing::debug!(%error, "could not keep usage");
-                            }
-                        }
-                        EngineEvent::Commands(commands) => {
-                            if let Err(error) = self.store.set_engine_commands(&thread.engine, &commands) {
-                                tracing::debug!(%error, "could not keep engine commands");
-                            }
-                        }
-                        EngineEvent::Goal(goal) => {
-                            if let Err(error) = self.store.set_goal(&thread.id, goal.as_ref()) {
-                                tracing::debug!(%error, "could not keep the goal");
-                            }
-                        }
-                        EngineEvent::Question(ask) => {
-                            let desk = self.questions.clone();
-                            let run_id = scope.run_id.clone();
-                            tokio::spawn(async move {
-                                let _ = ask.reply.send(desk.ask(&run_id, ask.questions).await);
-                            });
-                        }
-                        EngineEvent::Permission(request) => {
-                            self.answer(scope, request);
-                        }
-                        EngineEvent::McpApp(app) => {
-                            if let Some(marker) = self.store_app(&thread.id, &app)
-                                && let Some(outcome) = self.write_events(scope, shaper.push(marker))
-                            {
-                                break outcome;
-                            }
-                        }
-                        EngineEvent::Leftover(_) => {}
-                        EngineEvent::Finished(EngineOutcome::Completed)
-                            if expects_reply && !replied =>
+                        // A leftover turn's events are shown like any other, but are not the engine answering.
+                        let (event, own_turn) = split_leftover(event);
+                        // Anything else keeps its place after the text before it.
+                        if !matches!(event, EngineEvent::Agui(_))
+                            && let Some(outcome) = self.write_events(scope, shaper.flush())
                         {
-                            break EngineOutcome::Failed(NO_REPLY.into());
+                            break outcome;
                         }
-                        EngineEvent::Finished(outcome) => break outcome,
+                        replied |= shows_work(&event, &mut user_messages) && own_turn;
+                        match event {
+                            EngineEvent::Agui(event) => {
+                                if own_turn && request.is_some() {
+                                    answer.observe(&event);
+                                }
+                                if let Some(core) = &crew {
+                                    core.crew_channel_observe_event(&scope.thread_id, &event);
+                                    if own_turn
+                                        && matches!(
+                                            &event,
+                                            AgUiEvent::ToolCallStart { .. }
+                                                | AgUiEvent::ToolCallEnd { .. }
+                                                | AgUiEvent::TextMessageContent { .. }
+                                        )
+                                    {
+                                        core.crew_channel_observe_approval(&scope.thread_id, false);
+                                    }
+                                }
+                                match &event {
+                                    AgUiEvent::Custom { name, .. } if name == "context.compacting" => {
+                                        if emitted_compacting {
+                                            continue;
+                                        }
+                                        emitted_compacting = true;
+                                        if let Some(outcome) =
+                                            self.write_events(scope, shaper.push(event))
+                                        {
+                                            break outcome;
+                                        }
+                                    }
+                                    AgUiEvent::Custom { name, value }
+                                        if name == "context.compacted" =>
+                                    {
+                                        compacted = true;
+                                        emitted_compacting = false;
+                                        let after_tokens =
+                                            value.get("afterTokens").and_then(Value::as_u64);
+                                        compacted_after_tokens = after_tokens;
+                                        if let Some(outcome) =
+                                            self.write_events(scope, shaper.push(event))
+                                        {
+                                            break outcome;
+                                        }
+                                        let next_usage = after_tokens.map(|tokens| ThreadUsage {
+                                            total_tokens: Some(tokens),
+                                            context_window: last_context_window,
+                                            raw: json!({
+                                                "compacted": true,
+                                                "afterTokens": tokens,
+                                            }),
+                                        });
+                                        if let Err(error) = self
+                                            .store
+                                            .set_thread_usage(&thread.id, next_usage.as_ref())
+                                        {
+                                            tracing::debug!(
+                                                %error,
+                                                "could not update thread usage after compaction"
+                                            );
+                                        }
+                                        if let Some(core) = &crew {
+                                            core.crew_channel_observe_usage(
+                                                &scope.thread_id,
+                                                next_usage.as_ref(),
+                                            );
+                                        }
+                                        let usage_value =
+                                            serde_json::to_value(&next_usage).unwrap_or(Value::Null);
+                                        if let Some(outcome) = self.write_events(
+                                            scope,
+                                            shaper.push(AgUiEvent::Custom {
+                                                name: "usage".into(),
+                                                value: usage_value,
+                                            }),
+                                        ) {
+                                            break outcome;
+                                        }
+                                    }
+                                    AgUiEvent::Custom { name, .. }
+                                        if name == "context.compaction_failed" =>
+                                    {
+                                        compaction_failed = true;
+                                        emitted_compacting = false;
+                                        if let Some(outcome) =
+                                            self.write_events(scope, shaper.push(event))
+                                        {
+                                            break outcome;
+                                        }
+                                    }
+                                    _ => {
+                                        if let Some(outcome) =
+                                            self.write_events(scope, shaper.push(event))
+                                        {
+                                            break outcome;
+                                        }
+                                    }
+                                }
+                            }
+                            EngineEvent::SteerFailed(steer) => {
+                                self.requeue_steer(scope, &steer);
+                                // If the crew bus handed this text live, its record is corrected now:
+                                // the text really goes with the next turn. A steer the bus did not hand
+                                // over writes no delivery row.
+                                if let Some(core) = &crew {
+                                    core.crew_steer_failed(&scope.thread_id, &steer);
+                                }
+                            }
+                            EngineEvent::Limited { resets_at } => {
+                                self.limit_signals().insert(scope.run_id.clone(), resets_at);
+                            }
+                            EngineEvent::Session(session) => {
+                                if let Err(error) = self.store.set_engine_session(&scope.run_id, &session) {
+                                    tracing::warn!(%error, "could not store the engine session");
+                                }
+                            }
+                            EngineEvent::Turn(turn) => {
+                                if let Err(error) = self.store.set_engine_turn(&scope.run_id, &turn) {
+                                    tracing::debug!(%error, "could not keep the engine turn");
+                                }
+                            }
+                            EngineEvent::Item(item) => {
+                                if let Err(error) = self.store.record_item(&scope.run_id, &item) {
+                                    tracing::debug!(%error, "could not keep an engine item");
+                                }
+                                // A guarded Crew command the engine reports finished gets its exit status in the ledger.
+                                if item.exit_code.is_some()
+                                    && let Some(core) = &crew
+                                {
+                                    core.guard_exit_seen(&scope.thread_id, &item);
+                                }
+                            }
+                            EngineEvent::Files(paths) => {
+                                crate::conversation::file_changes::finished(&self.store, scope, &paths).await;
+                            }
+                            EngineEvent::Usage(mut usage) => {
+                                let prev_window = last_context_window;
+                                if let Some(w) = usage.context_window {
+                                    last_context_window = Some(w);
+                                }
+                                let window_changed = usage.context_window.is_some()
+                                    && usage.context_window != prev_window;
+                                if usage.raw.get("compacted").and_then(Value::as_bool) == Some(true)
+                                {
+                                    if usage.context_window.is_none()
+                                        && last_context_window.is_some()
+                                    {
+                                        usage.context_window = last_context_window;
+                                    }
+                                    if let Err(error) =
+                                        self.store.set_thread_usage(&thread.id, Some(&usage))
+                                    {
+                                        tracing::debug!(
+                                            %error,
+                                            "could not update thread usage after compaction"
+                                        );
+                                    }
+                                    if let Some(core) = &crew {
+                                        core.crew_channel_observe_usage(
+                                            &scope.thread_id,
+                                            Some(&usage),
+                                        );
+                                    }
+                                    if let Some(outcome) = self.write_events(
+                                        scope,
+                                        vec![AgUiEvent::Custom {
+                                            name: "usage".into(),
+                                            value: json!(usage),
+                                        }],
+                                    ) {
+                                        break outcome;
+                                    }
+                                } else if is_compact
+                                    && compacted
+                                    && !is_post_compaction_context_snapshot(&usage)
+                                {
+                                    if let Err(error) =
+                                        self.store.record_run_usage_only(&scope.run_id, &usage)
+                                    {
+                                        tracing::debug!(%error, "could not keep run usage");
+                                    }
+                                    if window_changed
+                                        && let (Some(after), Some(window)) =
+                                            (compacted_after_tokens, usage.context_window)
+                                    {
+                                        let next_usage = ThreadUsage {
+                                            total_tokens: Some(after),
+                                            context_window: Some(window),
+                                            raw: json!({
+                                                "compacted": true,
+                                                "afterTokens": after,
+                                            }),
+                                        };
+                                        if let Err(error) =
+                                            self.store.set_thread_usage(&thread.id, Some(&next_usage))
+                                        {
+                                            tracing::debug!(
+                                                %error,
+                                                "could not update thread usage with context window"
+                                            );
+                                        }
+                                        if let Some(core) = &crew {
+                                            core.crew_channel_observe_usage(
+                                                &scope.thread_id,
+                                                Some(&next_usage),
+                                            );
+                                        }
+                                        if let Some(outcome) = self.write_events(
+                                            scope,
+                                            vec![AgUiEvent::Custom {
+                                                name: "usage".into(),
+                                                value: json!(next_usage),
+                                            }],
+                                        ) {
+                                            break outcome;
+                                        }
+                                    }
+                                } else {
+                                    if usage.context_window.is_none()
+                                        && last_context_window.is_some()
+                                    {
+                                        usage.context_window = last_context_window;
+                                    }
+                                    if let Err(error) = self.store.record_usage(&scope.run_id, &usage)
+                                    {
+                                        tracing::debug!(%error, "could not keep usage");
+                                    }
+                                    if let Some(core) = &crew {
+                                        core.crew_channel_observe_usage(
+                                            &scope.thread_id,
+                                            Some(&usage),
+                                        );
+                                    }
+                                    if let Some(outcome) = self.write_events(
+                                        scope,
+                                        vec![AgUiEvent::Custom {
+                                            name: "usage".into(),
+                                            value: json!(usage),
+                                        }],
+                                    ) {
+                                        break outcome;
+                                    }
+                                }
+                            }
+                            EngineEvent::Commands(commands) => {
+                                if let Err(error) = self.store.set_engine_commands(&thread.engine, &commands) {
+                                    tracing::debug!(%error, "could not keep engine commands");
+                                }
+                            }
+                            EngineEvent::Goal(goal) => {
+                                if let Err(error) = self.store.set_goal(&thread.id, goal.as_ref()) {
+                                    tracing::debug!(%error, "could not keep the goal");
+                                }
+                            }
+                            EngineEvent::Question(ask) => {
+                                let desk = self.questions.clone();
+                                let run_id = scope.run_id.clone();
+                                tokio::spawn(async move {
+                                    let _ = ask.reply.send(desk.ask(&run_id, ask.questions).await);
+                                });
+                            }
+                            EngineEvent::Permission(request) => {
+                                if let Some(core) = &crew {
+                                    core.crew_channel_observe_approval(&scope.thread_id, true);
+                                }
+                                self.answer(scope, request);
+                            }
+                            EngineEvent::McpApp(app) => {
+                                if let Some(marker) = self.store_app(&thread.id, &app)
+                                    && let Some(outcome) = self.write_events(scope, shaper.push(marker))
+                                {
+                                    break outcome;
+                                }
+                            }
+                            EngineEvent::Leftover(_) => {}
+                            EngineEvent::Finished(EngineOutcome::Completed)
+                                if expects_reply && !replied =>
+                            {
+                                break EngineOutcome::Failed(NO_REPLY.into());
+                            }
+                            EngineEvent::Finished(outcome) => break outcome,
+                        }
                     }
                 }
             }
         };
         let _ = self.write_events(scope, shaper.flush());
+        let outcome = if cancelling {
+            EngineOutcome::Cancelled
+        } else {
+            outcome
+        };
+        if is_compact
+            && matches!(outcome, EngineOutcome::Completed)
+            && !compacted
+            && !compaction_failed
+        {
+            let compacted_event = AgUiEvent::Custom {
+                name: "context.compacted".into(),
+                value: json!({ "trigger": "manual" }),
+            };
+            if let Some(core) = &crew {
+                core.crew_channel_observe_event(&scope.thread_id, &compacted_event);
+            }
+            let _ = self.write_events(scope, vec![compacted_event]);
+            if let Err(error) = self.store.set_thread_usage(&thread.id, None) {
+                tracing::debug!(%error, "could not clear thread usage after compaction");
+            }
+            if let Some(core) = &crew {
+                core.crew_channel_observe_usage(&scope.thread_id, None);
+            }
+            let _ = self.write_events(
+                scope,
+                vec![AgUiEvent::Custom {
+                    name: "usage".into(),
+                    value: Value::Null,
+                }],
+            );
+        } else if (is_compact || emitted_compacting)
+            && !compacted
+            && !compaction_failed
+            && !matches!(outcome, EngineOutcome::Completed)
+        {
+            let cancelled = matches!(outcome, EngineOutcome::Cancelled);
+            let message = compaction_failure_message(&outcome);
+            let failed_event = AgUiEvent::Custom {
+                name: "context.compaction_failed".into(),
+                value: json!({
+                    "trigger": if is_compact { "manual" } else { "auto" },
+                    "message": message,
+                    "cancelled": cancelled,
+                }),
+            };
+            if let Some(core) = &crew {
+                core.crew_channel_observe_event(&scope.thread_id, &failed_event);
+            }
+            let _ = self.write_events(scope, vec![failed_event]);
+        }
         if let Some(request) = &request
             && matches!(outcome, EngineOutcome::Completed)
-            && !cancelling
         {
             let text = answer.finish().unwrap_or_default();
             let events = request.events(&text);
@@ -630,11 +934,7 @@ impl RunManager {
             task.abort();
             let _ = task.await;
         }
-        if cancelling {
-            EngineOutcome::Cancelled
-        } else {
-            outcome
-        }
+        outcome
     }
 
     /// Writes events in order. Returns how the run ends if it can no longer write.
@@ -674,6 +974,22 @@ impl RunManager {
             let verdict = gate.request(&scope, ask).await;
             let _ = reply.send(verdict);
         });
+    }
+}
+
+/// True when `usage` carries a post-compaction context-window fill snapshot
+/// rather than a cumulative turn-end billing summary.
+fn is_post_compaction_context_snapshot(usage: &ThreadUsage) -> bool {
+    usage.raw.get("used").is_some() || usage.raw.pointer("/last/totalTokens").is_some()
+}
+
+fn compaction_failure_message(outcome: &EngineOutcome) -> String {
+    match outcome {
+        EngineOutcome::Cancelled => "Compaction was cancelled.".to_owned(),
+        EngineOutcome::Failed(message) => message.clone(),
+        EngineOutcome::FailedWith(failure) => failure.message.clone(),
+        EngineOutcome::SessionLost => "The engine lost this conversation.".to_owned(),
+        EngineOutcome::Completed => String::new(),
     }
 }
 

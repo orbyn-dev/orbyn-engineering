@@ -28,7 +28,9 @@ describe("which requests carry the person key", () => {
     expect(sendsPersonKey("PATCH", "/api/threads/t1")).toBe(true);
     expect(sendsPersonKey("PUT", "/api/threads/t1/files/content")).toBe(true);
     expect(sendsPersonKey("POST", "/api/threads/t1/files/mutate")).toBe(true);
+    expect(sendsPersonKey("POST", "/api/threads/t1/files/mutate?repo_id=r2")).toBe(true);
     expect(sendsPersonKey("DELETE", "/api/projects/p/worktrees/w")).toBe(true);
+    expect(sendsPersonKey("POST", "/api/threads/t1/vcs/refresh-branch")).toBe(false);
     expect(sendsPersonKey("POST", "/api/threads/t1/vcs/refresh-status")).toBe(false);
     expect(sendsPersonKey("POST", "/api/account/sign-in/digits")).toBe(true);
     expect(sendsPersonKey("POST", "/api/crew/tasks/t1/merge")).toBe(true);
@@ -58,6 +60,8 @@ describe("which requests carry the person key", () => {
     expect(sendsPersonKey("GET", "/api/crew/lessons/les_1?repo=p1")).toBe(false);
     expect(sendsPersonKey("POST", "/api/crew/skill-proposals/prop_1/approve")).toBe(true);
     expect(sendsPersonKey("POST", "/api/crew/skill-proposals/prop_1/dismiss")).toBe(true);
+    expect(sendsPersonKey("POST", "/api/crew/flow/messages/send")).toBe(true);
+    expect(sendsPersonKey("GET", "/api/crew/flow/messages?crew=c1")).toBe(false);
     expect(sendsPersonKey("GET", "/api/crew/skill-proposals?repo=p1")).toBe(false);
     expect(sendsPersonKey("POST", "/api/crew/skill-proposals/prop_1")).toBe(false);
     expect(sendsPersonKey("GET", "/api/crew/projects/p1/worker-provider")).toBe(false);
@@ -75,6 +79,8 @@ describe("which requests carry the person key", () => {
     // A pull checkout carries the key for both modes; the service reads it only for `worktree: false`.
     expect(sendsPersonKey("POST", "/api/projects/p1/pulls/12/checkout")).toBe(true);
     expect(sendsPersonKey("GET", "/api/projects/p1/pulls/12/checkout")).toBe(false);
+    expect(sendsPersonKey("POST", "/api/engines/antigravity/install")).toBe(true);
+    expect(sendsPersonKey("GET", "/api/engines/antigravity/install")).toBe(false);
     for (const [method, path] of [
       ["GET", "/api/approvals/a1/decide"],
       ["GET", "/api/approvals?state=pending"],
@@ -337,6 +343,8 @@ describe("the device actions of docs/devices.md", () => {
   it("send the key for every action type through one route, and not for the reads", async () => {
     expect(sendsPersonKey("POST", "/api/devices/android%3APixel_Fold/actions")).toBe(true);
     expect(sendsPersonKey("POST", "/api/devices/ios%3AUDID/actions")).toBe(true);
+    expect(sendsPersonKey("POST", "/api/devices/android%3Aa/shutdown")).toBe(true);
+    expect(sendsPersonKey("POST", "/api/devices/ios%3Au1/shutdown")).toBe(true);
     expect(sendsPersonKey("POST", "/api/devices/tools/agent-device/install")).toBe(true);
     expect(sendsPersonKey("PUT", "/api/devices/android%3Aa/tools")).toBe(true);
     expect(sendsPersonKey("POST", "/api/devices/ios%3Au1/push")).toBe(true);
@@ -386,6 +394,7 @@ describe("browser profile renames", () => {
 describe("the profile writes of docs/execution-profiles-and-library.md", () => {
   it("send the key on every write, and on the reads and the check", () => {
     expect(sendsPersonKey("POST", "/api/profiles")).toBe(true);
+    expect(sendsPersonKey("PUT", "/api/profiles/default")).toBe(true);
     expect(sendsPersonKey("PATCH", "/api/profiles/01j0")).toBe(true);
     expect(sendsPersonKey("DELETE", "/api/profiles/01j0")).toBe(true);
     expect(sendsPersonKey("PUT", "/api/threads/t1/profile")).toBe(true);

@@ -4,8 +4,6 @@ import {
   CircleCheck,
   Loader2,
   PanelRight,
-  SquareTerminal,
-  Info,
   ShieldAlert,
   Target,
 } from "lucide-react";
@@ -29,24 +27,27 @@ import { BranchShortcut, GitActions } from "./GitControl";
 import { LedgerPin } from "./LedgerPin";
 import { useUi } from "../../product/state/ui";
 import { engineById, useWorkspace } from "../../product/state/workspace";
-import { Button, IconButton, LinkButton } from "../../ui/controls";
+import { IconButton, LinkButton } from "../../ui/controls";
 import { Empty, ErrorState, Loading, NarrowBack } from "../../product/ui/states";
-import { openAttentionTerminal, PanelHost, TerminalAttention, TerminalBar, TerminalDrawerBody } from "../panels";
-import { threadRunState } from "../workspace";
+import { StarterPrompts } from "../../product/ui/StarterPrompts";
+import { openAttentionTerminal, PanelHost, TaskGateBar, TerminalAttention, TerminalBar } from "../panels";
+import { threadRunState, useThreadBranch } from "../workspace";
 import { Composer } from "./composer/Composer";
-import { DetailsPopover } from "./details/DetailsPopover";
+import { DetailsPanel } from "./details/DetailsPanel";
 import { ThreadHeaderMenu } from "./ThreadHeaderMenu";
 import { ArchivedBanner, CompactingStep, useThreadChip } from "./ThreadStates";
 import { FamilyChip, FamilyLine, FamilyPanel } from "../family";
 import { IssueChip } from "../issues";
+import { ProjectMemoryPanel } from "../memory";
 import { ReposChip } from "../repos";
 import { PullChip } from "./PullChip";
 import { composerSettled, useComposerDock } from "./heroTransition";
 import { runningTools } from "../../product/timeline/timeline";
 import { SideChatPanel } from "./SideChatPanel";
 import { openSideChat } from "./sideChat";
+import { QuestionCard } from "./QuestionCard";
 import { SubagentBar } from "./SubagentBar";
-import { ImportedThreadMarker, ImportedThreadPill, LimitBanner, ThreadErrorBanner } from "./ThreadBanners";
+import { ContextFullBanner, ImportedThreadMarker, ImportedThreadPill, LimitBanner, ThreadErrorBanner, isContextNearlyFull } from "./ThreadBanners";
 import { ConnectionStatus, ServiceDownBanner } from "./ConnectionStatus";
 import { WorktreeSetupCard } from "./WorktreeSetupCard";
 import { ThreadFind } from "./ThreadFind";
@@ -54,14 +55,26 @@ import { Transcript } from "./Transcript";
 import { EarlierMessages } from "./earlier/EarlierMessages";
 import { FavoriteEditorShortcut } from "./OpenInEditor";
 import { ProjectActionShortcuts } from "./ProjectActionShortcuts";
+import { RedactionOffChip } from "./RedactionOffChip";
+import { ThreadEngineMarks } from "./ThreadEngineMarks";
+import { CrewSummaryCard } from "../crew";
+import type { DelegatedBotSummary } from "../../generated/DelegatedBotSummary";
+import { ThreadBotStrip } from "./crew/ThreadBotStrip";
+import { ThreadDelegationCard } from "./crew/ThreadDelegationCard";
+import { useThreadBotPanelTabs } from "./crew/useThreadBotPanelTabs";
+import { useThreadCrewChannel } from "./crew/useThreadCrewChannel";
+import { useVisit } from "./useVisit";
 
 export function TopBar({
   thread,
   project,
-  detailsShown,
+  detailsShown: _detailsShown,
   panelShown,
   onToggleDetails,
   onTogglePanel,
+  bots,
+  selectedBotId,
+  onSelectBot,
 }: {
   thread: Thread;
   project: Project | null;
@@ -69,14 +82,19 @@ export function TopBar({
   panelShown: boolean;
   onToggleDetails(): void;
   onTogglePanel(): void;
+  bots?: readonly DelegatedBotSummary[];
+  selectedBotId?: string | null;
+  onSelectBot?: (botId: string | null) => void;
 }) {
   const layout = useLayoutWidth();
-  const terminalOpen = useUi((state) => state.terminalOpen);
+  const openPanelTab = useUi((state) => state.openPanelTab);
   const togglePanel = useUi((state) => state.togglePanel);
   const projectBranch = useWorkspace(
     (state) => state.managed.data?.targets.find((t) => t.project_id === thread.project_id)?.branch ?? null,
   );
-  const branch = thread.worktree?.branch ?? projectBranch;
+  // The checkout's own branch while the explorer follows it; until then the thread's, or its project's as the shell last read it.
+  const liveBranch = useThreadBranch(thread);
+  const branch = liveBranch ?? thread.worktree?.branch ?? projectBranch;
   const state = threadRunState(thread);
   const narrow = layout === "phone";
   const connection = useConnectionKind();
@@ -91,13 +109,15 @@ export function TopBar({
         </h1>
         <span className="page-sub">
           {branch ? (
-            <span className="page-sub-item">
+            <span className="page-sub-item topbar-branch" title={branch}>
               <GitBranch size={13} aria-hidden />
-              {branch}
+              <span className="topbar-branch-name">{branch}</span>
             </span>
           ) : null}
+          <RedactionOffChip projectId={thread.project_id} />
+          <ThreadEngineMarks thread={thread} />
           {project ? (
-            <span className="page-sub-item" title={project.path}>
+            <span className="page-sub-item topbar-project" title={project.path}>
               {project.name}
             </span>
           ) : null}
@@ -105,24 +125,27 @@ export function TopBar({
           <FamilyLine thread={thread} />
           {connection ? <ConnectionStatus /> : chip ?? (thread.active_run && state ? <span className="page-sub-item">{runStateLabels[state]}</span> : null)}
         </span>
-        {narrow ? <><ReposChip thread={thread} /><IssueChip thread={thread} /><PullChip thread={thread} /><FamilyChip thread={thread} /></> : null}
+        <ReposChip thread={thread} />
+        <IssueChip thread={thread} />
+        <PullChip thread={thread} />
+        <FamilyChip thread={thread} />
       </div>
+      {bots && bots.length > 0 && onSelectBot ? (
+        <ThreadBotStrip bots={bots} selectedBotId={selectedBotId ?? null} onSelectBot={onSelectBot} />
+      ) : null}
       <GitActions thread={thread} />
       {branch ? <BranchShortcut thread={thread} /> : null}
       <div className="layout-toggles" role="group" aria-label="Layout">
-        {narrow ? null : <><ReposChip thread={thread} /><IssueChip thread={thread} /><PullChip thread={thread} /><FamilyChip thread={thread} /></>}
-        <Button small tone="quiet" className="topbar-details" data-details-toggle aria-pressed={detailsShown} aria-haspopup="dialog" icon={<Info size={16} aria-hidden />} onClick={onToggleDetails}>
-          Details
-        </Button>
-        <IconButton label="Terminal" pressed={terminalOpen} onClick={() => togglePanel("terminal")}>
-          <SquareTerminal size={16} aria-hidden />
+        {/* A plain button on the phone: the sheet replaces the whole thread, header included, so it is never shown pressed. */}
+        <IconButton label="Show side panel" data-panel-toggle pressed={narrow ? undefined : panelShown} onClick={onTogglePanel}>
+          <PanelRight size={16} aria-hidden />
         </IconButton>
-        {narrow ? null : (
-          <IconButton label="Show side panel" data-panel-toggle pressed={panelShown} onClick={onTogglePanel}>
-            <PanelRight size={16} aria-hidden />
-          </IconButton>
-        )}
-        <ThreadHeaderMenu thread={thread} />
+        <ThreadHeaderMenu
+          thread={thread}
+          onToggleDetails={onToggleDetails}
+          onToggleTerminal={() => togglePanel("terminal")}
+          onOpenMemory={() => openPanelTab("memory")}
+        />
       </div>
     </header>
   );
@@ -227,11 +250,22 @@ const PROACTIVE_LINES = 50;
 
 /** Runs that already had their chance, so closing the panel or coming back never reopens it. */
 const proactiveHandled = new Set<string>();
+const lastDiffCache = new WeakMap<readonly import("../../product/timeline/types").ThreadItem[], import("../../product/timeline/types").DiffSummaryItem | undefined>();
+
+function lastDiffItem(items: readonly import("../../product/timeline/types").ThreadItem[] | undefined) {
+  if (!items) return undefined;
+  if (lastDiffCache.has(items)) return lastDiffCache.get(items);
+  const found = items.findLast((item) => item.kind === "diff");
+  const diff = found?.kind === "diff" ? found : undefined;
+  lastDiffCache.set(items, diff);
+  return diff;
+}
 
 /** Opens Changes after a turn that touched a lot, unless the setting is off or a panel is up. */
 function useProactivePanels(threadId: string, runId: string | null) {
   const live = useRef(new Set<string>());
-  const changed = useThreadLogs((state) => state.logs[threadId]?.items.findLast((item) => item.kind === "diff"));
+  const items = useThreadLogs((state) => state.logs[threadId]?.items);
+  const changed = useMemo(() => lastDiffItem(items), [items]);
   useEffect(() => {
     if (runId) live.current.add(runId);
   }, [runId]);
@@ -248,67 +282,24 @@ function useProactivePanels(threadId: string, runId: string | null) {
   }, [threadId, runId, changed]);
 }
 
-/** Keeps its socket and scrollback once opened; a phone shows it instead of the thread. */
-function TerminalDrawer({
-  threadId,
-  open,
-  moves,
-  onClose,
+function DraftHero({
+  project,
+  onSuggestion,
 }: {
-  threadId: string;
-  open: boolean;
-  moves: boolean;
-  onClose(): void;
+  project: Project | null;
+  onSuggestion?: (text: string) => void;
 }) {
-  const [opened, setOpened] = useState(open);
-  const [maximized, setMaximized] = useState(false);
-  const { exitMs } = usePanelMotion();
-  // Stays shown while it slides out, then hides.
-  const shown = useLingering(open, exitMs);
-  if (open && !opened) setOpened(true);
-  if (!opened) return null;
-  return (
-    <section className="drawer" hidden={!shown} data-closing={!open || undefined} data-moves={moves || undefined} data-maximized={maximized || undefined} aria-label="Terminal">
-      <TerminalDrawerBody threadId={threadId} maximized={maximized} onToggleMaximize={() => setMaximized(!maximized)} onClose={onClose} />
-    </section>
-  );
-}
-
-function DraftHero({ project }: { project: Project | null }) {
   return (
     <div className="hero">
       <h2 className="hero-title">
         What should we build in <strong>{project?.name ?? "this project"}</strong>?
       </h2>
+      {onSuggestion ? <StarterPrompts onSelect={onSuggestion} /> : null}
     </div>
   );
 }
 
-const VISIT_MARK_MS = 500;
-
-/** What you had read when you came here, kept while you stay. The service hears both ends. */
-function useVisit(id: string, visitedAt: string | null, updatedAt: string | undefined) {
-  const [seen, setSeen] = useState<string | null | undefined>(undefined);
-  if (updatedAt !== undefined && seen === undefined) setSeen(visitedAt);
-  const shown = useRef(false);
-  shown.current = updatedAt !== undefined;
-  useEffect(() => {
-    const mark = () => {
-      api.patchThread(id, { visited: true }).then(useWorkspace.getState().putThread, () => undefined);
-    };
-    // What arrives while you are here counts as read, even if the window just closes.
-    const timer = shown.current ? setTimeout(mark, VISIT_MARK_MS) : undefined;
-    return () => clearTimeout(timer);
-  }, [id, updatedAt]);
-  useEffect(
-    () => () => {
-      if (!shown.current) return;
-      api.patchThread(id, { visited: true }).then(useWorkspace.getState().putThread, () => undefined);
-    },
-    [id],
-  );
-  return seen ?? null;
-}
+export const RECONNECT_BANNER_GRACE_MS = 1500;
 
 export function ThreadView({ id }: { id: string }) {
   const thread = useWorkspace((state) => state.threads[id]);
@@ -320,19 +311,22 @@ export function ThreadView({ id }: { id: string }) {
   const panelPref = useUi((state) => state.panelOpen);
   const closePanel = useUi((state) => state.closePanel);
   const setPanelOpen = useUi((state) => state.setPanelOpen);
-  const terminalOpen = useUi((state) => state.terminalOpen);
+  const panelTab = useUi((state) => state.panelTab);
+  const openPanelTab = useUi((state) => state.openPanelTab);
   const togglePanel = useUi((state) => state.togglePanel);
   const chatWidth = useUi((state) => state.chatWidth);
   const layout = useLayoutWidth();
   const phone = layout === "phone";
   const overlays = panelOverlays(layout);
-  const [detailsPopover, setDetailsPopover] = useState(false);
   const [finding, setFinding] = useState(false);
   useCommand("chat.find", () => setFinding(true));
   const maximized = useUi((state) => state.panelMaximized);
   const setMaximized = useUi((state) => state.setPanelMaximized);
   const [docked, setDocked] = useState(false);
+  const composerField = useRef<HTMLTextAreaElement>(null);
+  const hasDraft = useUi((state) => (state.drafts[id] ?? "").length > 0);
   const stream = useThreadLogs((state) => state.streams[id]?.status);
+  const usage = useThreadLogs((state) => state.logs[id]?.usage);
   const hasContent = useThreadLogs(
     (state) => (state.logs[id]?.items.length ?? 0) > 0 || (state.prompts[id]?.length ?? 0) > 0,
   );
@@ -341,10 +335,23 @@ export function ThreadView({ id }: { id: string }) {
   // The thread's own stream is the app's live signal for the service: it only fails to connect when
   // the service, or the network under it, does not answer.
   useEffect(() => {
-    if (stream === "live") markReachable();
-    else if (stream === "reconnecting") markUnreachable();
+    if (stream === "live") {
+      markReachable();
+      return;
+    }
+    if (stream !== "reconnecting") return;
+    const timer = setTimeout(markUnreachable, RECONNECT_BANNER_GRACE_MS);
+    return () => clearTimeout(timer);
   }, [stream]);
   const connection = useConnectionKind();
+  const crewChannel = useThreadCrewChannel(id);
+  const botPanelTabs = useThreadBotPanelTabs({
+    threadId: id,
+    thread,
+    bots: crewChannel.bots,
+    onRefreshThread: refreshThread,
+    onRefreshBots: crewChannel.refresh,
+  });
   useProactivePanels(id, thread?.active_run?.id ?? null);
   const lastVisit = useVisit(id, thread?.lifecycle?.visited_at ?? null, thread?.updated_at);
 
@@ -363,6 +370,7 @@ export function ThreadView({ id }: { id: string }) {
     !hasContent &&
     stream === "live" &&
     thread !== undefined &&
+    thread.imported_at === undefined &&
     thread.active_run === null &&
     thread.last_run_state === null;
   const { mover, anchor, recordStart } = useComposerDock(hero, motion.enabled, motion.durationMs);
@@ -382,10 +390,13 @@ export function ThreadView({ id }: { id: string }) {
   useEffect(() => {
     if (panelOpen && layout === "small") useSidebarDrawer.getState().close();
   }, [panelOpen, layout]);
-  // The thread and its header are put away when the panel takes their place (a phone, or maximised), so the popover goes too.
+  // The phone's sheet hides the thread and its header; Back to thread and Close side panel return focus to the header button.
+  const focusToggleOnClose = useRef(false);
   useEffect(() => {
-    if (panelOpen && (phone || maximized)) setDetailsPopover(false);
-  }, [panelOpen, phone, maximized]);
+    if (panelOpen || !focusToggleOnClose.current) return;
+    focusToggleOnClose.current = false;
+    document.querySelector<HTMLElement>("[data-panel-toggle]")?.focus();
+  }, [panelOpen]);
   const panelPresent = useLingering(panelOpen, motion.exitMs);
   // A panel that is already open when the thread appears stays still; later opens and closes slide.
   const panelMoves = useSettledAfter(thread ? id : null);
@@ -414,7 +425,6 @@ export function ThreadView({ id }: { id: string }) {
   const engine = engineById(engines, thread.engine);
   // The panel takes the thread's place on the phone and when maximised; otherwise it docks or floats over it.
   const swapped = panelOpen && (phone || maximized);
-  const terminalTakesOver = terminalOpen && layout === "phone";
 
   const beforeSend = async () => {
     if (!hero) return;
@@ -422,6 +432,16 @@ export function ThreadView({ id }: { id: string }) {
     flushSync(() => setDocked(true));
     await composerSettled();
   };
+
+  const handleStarterPrompt = (text: string) => {
+    useUi.getState().setDraft(id, text);
+    composerField.current?.focus();
+  };
+  const showStarterPrompts =
+    hero &&
+    !hasDraft &&
+    thread.lifecycle?.relation !== "subagent" &&
+    !thread.lifecycle?.archived_at;
 
   return (
     <div className="thread-layout">
@@ -436,13 +456,16 @@ export function ThreadView({ id }: { id: string }) {
         <TopBar
           thread={thread}
           project={project}
-          detailsShown={detailsPopover}
+          detailsShown={panelOpen && panelTab === "details"}
           panelShown={panelOpen && !phone}
-          onToggleDetails={() => setDetailsPopover(!detailsPopover)}
+          onToggleDetails={() => togglePanel("details")}
           onTogglePanel={() => setPanelOpen(!panelOpen)}
+          bots={crewChannel.bots}
+          selectedBotId={botPanelTabs.activeBotId}
+          onSelectBot={botPanelTabs.selectStripBot}
         />
         {finding ? <ThreadFind threadId={id} onClose={() => setFinding(false)} /> : null}
-        <div className="thread-stage" hidden={terminalTakesOver} data-hero={hero || undefined} data-connection={connection ?? undefined}>
+        <div className="thread-stage" data-hero={hero || undefined} data-connection={connection ?? undefined}>
           {project && !project.trusted ? (
             <p className="banner banner-warn">
               <ShieldAlert size={16} aria-hidden />
@@ -450,7 +473,9 @@ export function ThreadView({ id }: { id: string }) {
               <a href={routeHref({ name: "trust", projectId: project.id, threadId: id })}>Review folder</a>
             </p>
           ) : null}
-          {hero ? null : (
+          {hero ? (
+            <CrewSummaryCard key={thread.id} thread={thread} staged />
+          ) : (
             <Transcript
               activeRunId={thread.active_run?.id ?? null}
               threadId={id}
@@ -460,6 +485,11 @@ export function ThreadView({ id }: { id: string }) {
                 <>
                   <EarlierMessages threadId={id} imported={thread.imported_at !== undefined} />
                   <LedgerPin threadId={id} />
+                  <CrewSummaryCard key={thread.id} thread={thread} />
+                  <ThreadDelegationCard
+                    bots={crewChannel.bots}
+                    onSelectBot={botPanelTabs.openBotTab}
+                  />
                 </>
               }
                 footer={
@@ -471,19 +501,24 @@ export function ThreadView({ id }: { id: string }) {
             />
           )}
           <ImportedThreadMarker thread={thread} />
-          <WorktreeSetupCard thread={thread} />
+          {thread.worktree ? <WorktreeSetupCard thread={thread} /> : null}
           <ThreadErrorBanner thread={thread} />
           <LimitBanner thread={thread} />
-          <CompactingStep thread={thread} />
+          {isContextNearlyFull(usage, false) ? <ContextFullBanner thread={thread} /> : <CompactingStep thread={thread} />}
+          <TaskGateBar key={id} threadId={id} />
           <ServiceDownBanner />
           <div className="composer-lane">
             <div ref={mover} className="composer-group">
               <div className="composer-stack">
-                {hero ? <DraftHero project={project} /> : null}
+                {hero ? <DraftHero project={project} onSuggestion={showStarterPrompts ? handleStarterPrompt : undefined} /> : null}
                 <TerminalAttention threadId={id} onOpen={(target) => void openAttentionTerminal(target)} />
                 <div ref={anchor}>
                   {thread.lifecycle?.relation === "subagent" ? (
-                    <SubagentBar thread={thread} />
+                    <QuestionCard
+                      threadId={thread.id}
+                      waiting={thread.active_run?.state === "awaiting_approval"}
+                      worker={{ bar: <SubagentBar thread={thread} /> }}
+                    />
                   ) : thread.lifecycle?.archived_at ? (
                     <ArchivedBanner thread={thread} />
                   ) : (
@@ -493,6 +528,7 @@ export function ThreadView({ id }: { id: string }) {
                       beforeSend={beforeSend}
                       onSendFailed={() => setDocked(false)}
                       showContext={hero}
+                      fieldRef={composerField}
                     />
                   )}
                 </div>
@@ -500,9 +536,7 @@ export function ThreadView({ id }: { id: string }) {
             </div>
           </div>
         </div>
-        <TerminalDrawer threadId={id} open={terminalOpen} moves={panelMoves} onClose={() => togglePanel("terminal")} />
-        {terminalOpen ? null : <TerminalBar threadId={id} onOpen={() => togglePanel("terminal")} />}
-        {detailsPopover ? <DetailsPopover thread={thread} onClose={() => setDetailsPopover(false)} /> : null}
+        {panelOpen && panelTab === "terminal" ? null : <TerminalBar threadId={id} onOpen={() => openPanelTab("terminal")} />}
       </section>
       {panelPresent ? (
         <PanelHost
@@ -511,9 +545,17 @@ export function ThreadView({ id }: { id: string }) {
           closing={!panelOpen}
           moves={panelMoves}
           maximized={maximized}
-          content={{ side: <SideChatPanel parent={thread} />, linked: <FamilyPanel thread={thread} onStart={() => void openSideChat(thread, null)} /> }}
+          content={{
+            side: <SideChatPanel parent={thread} />,
+            linked: <FamilyPanel thread={thread} onStart={() => void openSideChat(thread, null)} />,
+            details: <DetailsPanel thread={thread} project={project} />,
+            memory: <ProjectMemoryPanel projectId={thread.project_id} projectName={project?.name ?? null} />,
+          }}
+          botTabMeta={botPanelTabs.botTabMeta}
+          renderBotTab={botPanelTabs.renderBotTab}
           onToggleMaximize={() => setMaximized(!maximized)}
           onReturn={() => {
+            focusToggleOnClose.current = phone;
             setMaximized(false);
             closePanel();
           }}

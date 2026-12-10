@@ -43,7 +43,7 @@ beforeEach(async () => {
   await setApp();
 });
 
-it("shows the service facts and lists recent problems from the last 24 hours only when asked", async () => {
+it("s-x-maint-diagnostics: shows the service facts and lists recent problems from the last 24 hours only when asked", async () => {
   mock.patchDiagnostics({ events: [{ at: hour(1), level: "WARN", target: "t", message: "Codex health check timed out." },
     { at: hour(30), level: "ERROR", target: "t", message: "Too old to list." }] });
   const user = userEvent.setup();
@@ -60,14 +60,14 @@ it("shows the service facts and lists recent problems from the last 24 hours onl
   expect(screen.queryByText("Too old to list.")).toBeNull();
 });
 
-it("says there are no problems instead of showing an empty list", async () => {
+it("s-x-maint-diag-states: says there are no problems instead of showing an empty list", async () => {
   mock.patchDiagnostics({ events: [] });
   render(<MaintenanceSection />);
   expect(await screen.findByText("Nothing went wrong in the last 24 hours.")).toBeVisible();
   expect(screen.queryByRole("button", { name: "Show" })).toBeNull();
 });
 
-it("says so when the service can't be asked", async () => {
+it("s-x-maint-diag-states: says so when the service can't be asked", async () => {
   mock.fail("/api/diagnostics", 1, 500, "internal", internal);
   render(<MaintenanceSection />);
   expect(await screen.findByText("Can’t reach the Orbyn service, so there is nothing to show.")).toBeVisible();
@@ -104,7 +104,7 @@ it("shows the download with its percentage and no button, then Restart to update
   expect(screen.queryByRole("button", { name: "Restart to update" })).toBeNull();
 });
 
-it("asks before repairing the database, with Cancel focused", async () => {
+it("s-x-maint-repair-confirm: asks before repairing the database, with Cancel focused", async () => {
   const user = userEvent.setup();
   render(<MaintenanceSection />);
   await user.click(await screen.findByRole("button", { name: "Repair database" }));
@@ -116,7 +116,7 @@ it("asks before repairing the database, with Cancel focused", async () => {
   await waitFor(() => expect(wireWrites()).toEqual([{ method: "POST", path: "/api/diagnostics/repair" }]));
 });
 
-it("lists running processes with a red Stop that asks first, and says when there are none", async () => {
+it("s-x-maint-stop-confirm, s-x-maint-processes-empty: lists running processes with a red Stop that asks first, and says when there are none", async () => {
   mock.patchDiagnostics({ processes: [proc(4120, "orbynd", 9000), proc(7, "claude", 3700)] });
   const user = userEvent.setup();
   const { unmount } = render(<MaintenanceSection />);
@@ -268,7 +268,7 @@ it("says recent requests couldn’t be read, and Try again reads them", async ()
   expect(wire().filter((call) => call.path === "/api/diagnostics/trace")).toHaveLength(2);
 });
 
-it("shows Stable as the only live update track, with Nightly dimmed and Planned", async () => {
+it("shows Stable as the only live update track, with Nightly dimmed and disabled without Planned pill", async () => {
   await setApp({}, { checked_at: hour(0) });
   render(<MaintenanceSection />);
   const tracks = await screen.findByRole("radiogroup", { name: "Update track" });
@@ -277,7 +277,7 @@ it("shows Stable as the only live update track, with Nightly dimmed and Planned"
   const nightly = within(tracks).getByRole("radio", { name: /Nightly/ });
   expect(nightly).not.toBeChecked();
   expect(nightly).toHaveAttribute("aria-disabled", "true");
-  expect(within(nightly).getByText("Planned")).toBeVisible();
+  expect(within(nightly).queryByText("Planned")).toBeNull();
   expect(screen.getByText("0.42.1 · up to date")).toBeVisible();
 });
 
@@ -336,11 +336,23 @@ it("keeps ready state disabled during active runs and distinguishes install fail
   expect(screen.queryByText(/Couldn’t check for updates/)).toBeNull();
 });
 
+it("says to wait for active runs when an update is found but not yet downloaded", async () => {
+  mock.reset();
+  await setApp({ latest: "0.43.0", phase: "available", release_id: "r1", operation: 1, can_apply: false,
+    blocked_reason: "Finish or stop active runs first." });
+  render(<MaintenanceSection />);
+  expect(await screen.findByText("Wait for active runs to finish before updating.")).toBeVisible();
+  expect(screen.getByText(/0\.43\.0 is available/)).toBeVisible();
+  expect(screen.getByRole("button", { name: "Download update" })).toBeDisabled();
+});
+
 it("uses renewed consent after a changed release and keeps the failed release in failure copy", async () => {
   await setApp({ latest: "0.44.0", phase: "available", release_id: "r2", operation: 1, can_apply: true,
     update_error: "The available update changed. Review the new version before downloading.", failed_phase: null });
   render(<MaintenanceSection />);
   expect(await screen.findByRole("button", { name: "Download update" })).toBeVisible();
+  expect(screen.getByText("The available update changed. Review the new version before downloading.")).toBeVisible();
+  expect(screen.getByText(/0\.44\.0 is available/)).toBeVisible();
   expect(screen.queryByRole("button", { name: "Retry download" })).toBeNull();
   await act(async () => {
     await setApp({ latest: "0.44.0", phase: "available", release_id: "r2", operation: 1, can_apply: true,
@@ -356,4 +368,200 @@ it("names r1 when its download fails after a newer r2 check", async () => {
   render(<MaintenanceSection />);
   expect(await screen.findByText("Couldn’t download 0.43.0. Try again.")).toBeVisible();
   expect(screen.queryByText("Couldn’t download 0.44.0. Try again.")).toBeNull();
+});
+
+it("shows the Checking… spinner in place of the check button while a check is running", async () => {
+  const slow = holdFetch("POST", "/api/updates/check");
+  const user = userEvent.setup();
+  render(<MaintenanceSection />);
+  await user.click(await screen.findByRole("button", { name: "Check for updates" }));
+  const status = await screen.findByRole("status");
+  expect(status).toHaveTextContent("Checking…");
+  expect(screen.queryByRole("button", { name: "Check for updates" })).toBeNull();
+  expect(screen.getByText("0.42.1")).toBeVisible();
+  slow.release();
+  expect(await screen.findByRole("button", { name: "Check for updates" })).toBeVisible();
+  expect(screen.queryByText("Checking…")).toBeNull();
+});
+
+it("offers Retry download, not Download update, once a download has failed", async () => {
+  await setApp({ latest: "0.43.0", phase: "available", release_id: "release-1", operation: 1, can_apply: true,
+    update_error: "network", failed_phase: "downloading", failed_version: "0.43.0" });
+  render(<MaintenanceSection />);
+  expect(await screen.findByText("Couldn’t download 0.43.0. Try again.")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Retry download" })).toBeEnabled();
+  expect(screen.queryByRole("button", { name: "Download update" })).toBeNull();
+});
+
+it("says an available update is waiting for a connection when offline, and disables the download", async () => {
+  await setApp({ latest: "0.43.0", phase: "available", release_id: "release-1", operation: 0, can_apply: true }, { checked_at: hour(0) });
+  useConnection.setState({ offline: true });
+  render(<MaintenanceSection />);
+  expect(await screen.findByText("You’re offline. Connect to download the update.")).toBeVisible();
+  expect(screen.getByText(/^0\.42\.1 · 0\.43\.0 was available at \d{2}:\d{2}$/)).toBeVisible();
+  expect(screen.getByRole("button", { name: "Download update" })).toBeDisabled();
+  expect(screen.queryByText("You’re offline. Updates are checked when you’re back.")).toBeNull();
+});
+
+it("shows Installing… with a disabled Restart to update while the update installs", async () => {
+  await setApp({ latest: "0.43.0", phase: "installing", release_id: "release-1", operation: 1, can_apply: true });
+  render(<MaintenanceSection />);
+  expect(await screen.findByText("0.42.1 · Installing 0.43.0…")).toBeVisible();
+  expect(screen.getByRole("status")).toHaveTextContent("Installing 0.43.0…");
+  expect(screen.getByRole("button", { name: "Restart to update" })).toBeDisabled();
+});
+
+it("says an install failure by version, and Restart to update tries the install again", async () => {
+  await setApp({ latest: "0.43.0", phase: "ready", release_id: "release-1", operation: 1, can_apply: true,
+    update_error: "installer refused", failed_phase: "installing", failed_version: "0.43.0" });
+  const user = userEvent.setup();
+  render(<MaintenanceSection />);
+  expect(await screen.findByText("Couldn’t install 0.43.0. Try again.")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Retry download" })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Restart to update" }));
+  await waitFor(() => expect(wireWrites()).toContainEqual({ method: "POST", path: "/api/updates/app/apply", body: { release_id: "release-1", operation: 1 } }));
+});
+
+it("goes from Preparing to a refused download, then Retry download asks the service again", async () => {
+  await setApp({ latest: "0.43.0", phase: "preparing", downloaded: 100, total: 100, can_apply: true, release_id: "release-1", operation: 1 });
+  const user = userEvent.setup();
+  render(<MaintenanceSection />);
+  expect(await screen.findByText("Preparing 0.43.0…")).toBeVisible();
+  await act(async () => {
+    await setApp({ latest: "0.43.0", phase: "available", release_id: "release-1", operation: 1, can_apply: true,
+      update_error: "The update signature could not be verified.", failed_phase: "downloading", failed_version: "0.43.0" });
+  });
+  expect(await screen.findByText("Couldn’t download 0.43.0. Try again.")).toBeVisible();
+  expect(screen.queryByText("Preparing 0.43.0…")).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Retry download" }));
+  await waitFor(() => expect(downloads()).toEqual([{ method: "POST", path: "/api/updates/app/download", body: { release_id: "release-1", operation: 1 } }]));
+});
+
+it.each([
+  "The update is unsigned, so it cannot be installed.",
+  "The update signature does not carry the version it was signed for.",
+  "The update was signed for version 0.41.0, not the announced 0.43.0.",
+])("says why the signature check refused the download: %s", async (reason) => {
+  await setApp({ latest: "0.43.0", phase: "available", release_id: "release-1", operation: 1, can_apply: true,
+    update_error: reason, failed_phase: "downloading", failed_version: "0.43.0" });
+  render(<MaintenanceSection />);
+  expect(await screen.findByText(/Couldn’t download 0\.43\.0\. Try again\./)).toBeVisible();
+  expect(screen.getByText(reason)).toBeVisible();
+  expect(screen.getByRole("button", { name: "Retry download" })).toBeVisible();
+});
+
+it("keeps other update errors out of the failed-download banner", async () => {
+  await setApp({ latest: "0.43.0", phase: "available", release_id: "release-1", operation: 1, can_apply: true,
+    update_error: "tcp connect error: 10.0.0.4:443", failed_phase: "downloading", failed_version: "0.43.0" });
+  render(<MaintenanceSection />);
+  expect(await screen.findByText("Couldn’t download 0.43.0. Try again.")).toBeVisible();
+  expect(screen.queryByText(/tcp connect/)).toBeNull();
+});
+
+const trackWords = async () => {
+  const tracks = await screen.findByRole("radiogroup", { name: "Update track" });
+  expect(within(tracks).getByRole("radio", { name: /Stable/ })).toBeChecked();
+  expect(within(tracks).getByText("Tested releases. Recommended.")).toBeVisible();
+  expect(within(tracks).getByText("Current")).toBeVisible();
+  expect(within(tracks).getByText("A build every night. Newer, and sometimes broken.")).toBeVisible();
+  expect(within(within(tracks).getByRole("radio", { name: /Nightly/ })).queryByText("Planned")).toBeNull();
+};
+
+it("s-x-maint-updates: App updates reads Version with Check for updates, then the Update track and Background checks, in that order", async () => {
+  await setApp({}, { checked_at: hour(0) });
+  render(<MaintenanceSection />);
+  const check = await screen.findByRole("button", { name: "Check for updates" });
+  const version = screen.getByText("Version");
+  expect(screen.getByText("0.42.1 · up to date")).toBeVisible();
+  await trackWords();
+  const tracks = screen.getByRole("radiogroup", { name: "Update track" });
+  const background = screen.getByRole("switch", { name: "Background checks" });
+  expect(background).toBeChecked();
+  expect(screen.getByText("Look for updates while the app runs")).toBeVisible();
+  const following = (before: Node, after: Node) => Boolean(before.compareDocumentPosition(after) & Node.DOCUMENT_POSITION_FOLLOWING);
+  expect(following(version, check)).toBe(true);
+  expect(following(check, tracks)).toBe(true);
+  expect(following(tracks, background)).toBe(true);
+  // The nightly track is dimmed and unavailable: clicking it changes nothing.
+  expect(within(tracks).getByRole("radio", { name: /Nightly/ })).toHaveAttribute("aria-disabled", "true");
+  expect(screen.queryByText("Updates aren't set up for this build.")).toBeNull();
+});
+
+it("s-x-maint-updates-states: each state of the update row says its own words, with the Update track below it every time", async () => {
+  const user = userEvent.setup();
+  // Notify mode, update found: Download update, and nothing installs.
+  await setApp({ latest: "0.43.0", release_id: "release-s", operation: 0, phase: "available", can_apply: true });
+  const found = render(<MaintenanceSection />);
+  expect(await screen.findByText("0.42.1 · 0.43.0 is available")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Download update" })).toBeEnabled();
+  await trackWords();
+  found.unmount();
+  // Downloading: the words, the bar and the percentage, and no button.
+  await setApp({ latest: "0.43.0", can_apply: false, phase: "downloading", downloaded: 42, total: 100 });
+  const downloading = render(<MaintenanceSection />);
+  expect(await screen.findByText("Downloading 0.43.0…")).toBeVisible();
+  expect(screen.getByRole("progressbar", { name: "Download progress" })).toHaveAttribute("aria-valuenow", "42");
+  expect(screen.getByText("42%")).toBeVisible();
+  expect(screen.queryByRole("button", { name: /^(Download update|Restart to update|Check for updates)$/ })).toBeNull();
+  await trackWords();
+  downloading.unmount();
+  // Ready.
+  await setApp({ latest: "0.43.0", can_apply: true, phase: "ready", release_id: "release-s", operation: 1, downloaded: 10, total: 10 });
+  const ready = render(<MaintenanceSection />);
+  expect(await screen.findByText("0.42.1 · 0.43.0 is downloaded")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Restart to update" })).toBeEnabled();
+  await trackWords();
+  ready.unmount();
+  // Not set up: the unsigned beta has no feed.
+  await setApp({ unconfigured: true }, { checked_at: null as unknown as string });
+  const none = render(<MaintenanceSection />);
+  expect(await screen.findByText("Updates aren't set up for this build.")).toBeVisible();
+  expect(screen.getByText("0.42.1 · not checked yet")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Check for updates" })).toBeVisible();
+  await trackWords();
+  none.unmount();
+  // Couldn't check: the banner with Retry, then Version follows it.
+  await setApp({}, { checked_at: null as unknown as string });
+  mock.fail("/api/updates/check", 1, 500, "internal", "The update server didn’t answer.");
+  const failed = render(<MaintenanceSection />);
+  await user.click(await screen.findByRole("button", { name: "Check for updates" }));
+  const banner = (await screen.findByText("Couldn’t check for updates. The update server didn’t answer.")).closest<HTMLElement>("[role=alert]")!;
+  expect(within(banner).getByRole("button", { name: "Retry" })).toBeVisible();
+  expect(screen.getByText("0.42.1 · not checked yet")).toBeVisible();
+  await trackWords();
+  failed.unmount();
+  // Offline.
+  useConnection.setState({ offline: true });
+  const offline = render(<MaintenanceSection />);
+  expect(await screen.findByText("You’re offline. Updates are checked when you’re back.")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Check for updates" })).toBeDisabled();
+  await trackWords();
+  offline.unmount();
+  useConnection.setState({ offline: false });
+  // Checking: the spinner takes the button's place. Last, because a finished check records the time.
+  const slow = holdFetch("POST", "/api/updates/check");
+  const checking = render(<MaintenanceSection />);
+  await user.click(await screen.findByRole("button", { name: "Check for updates" }));
+  expect(await screen.findByRole("status")).toHaveTextContent("Checking…");
+  await trackWords();
+  slow.release();
+  await screen.findByRole("button", { name: "Check for updates" });
+  checking.unmount();
+});
+
+it("renders one warning banner without Windows Developer Mode advice when native_skills is false and problem is set", async () => {
+  mock.patchWorkspace({
+    library: {
+      ...mock.workspace.library!,
+      native_skills: false,
+      problem:
+        "Skill links did not materialize, so engines use the MCP skill route. On Windows, enable Developer Mode and set core.symlinks to true, then clone again.",
+    },
+  });
+  await useWorkspace.getState().refreshManaged();
+  const { container } = render(<MaintenanceSection />);
+  await screen.findByText("Skill links did not materialize, so engines use the MCP skill route.");
+  expect(container.querySelectorAll(".banner.banner-warn")).toHaveLength(1);
+  expect(screen.queryByText(/Developer Mode/i)).toBeNull();
+  expect(screen.queryByText(/fallback route/i)).toBeNull();
 });

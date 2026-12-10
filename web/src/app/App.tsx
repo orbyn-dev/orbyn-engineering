@@ -13,7 +13,10 @@ import { AttentionPreview, attentionPreviewRoute, CommandBlocksPreview, commandB
 import { CrewPreview, crewPreviewRoute } from "../features/crew";
 import { PreviewScreen, previewScreenRoute } from "../features/platform";
 import { SnapshotPreview, SnapshotRuntime, snapshotPreviewRoute } from "../features/snapshot";
+import { LauncherRuntime, LauncherWindowHost, launcherWindowRoute } from "../features/launcher";
 import { DevicesPreview, devicesPreviewRoute } from "../features/devices";
+import { ConnectionsPreview, connectionsPreviewRoute } from "../features/settings";
+import { MemoryPreview, memoryPreviewRoute } from "../features/memory";
 
 /** The sign-in screen is a boot screen as well as a page: it is fetched when a service asks for a key. */
 const SignIn = lazy(() => import("../features/onboarding").then((module) => ({ default: module.SignIn })));
@@ -37,6 +40,15 @@ export function App() {
   const crewScreen = crewPreviewRoute(hash);
   const snapshotScreen = snapshotPreviewRoute(hash);
   const devicesScreen = devicesPreviewRoute(hash);
+  const connectionsScreen = connectionsPreviewRoute(hash);
+  if (connectionsScreen && ConnectionsPreview) {
+    return (
+      <Suspense fallback={null}>
+        <ConnectionsPreview frame={connectionsScreen} />
+      </Suspense>
+    );
+  }
+  const memoryScreen = memoryPreviewRoute(hash);
   if (snapshotScreen && SnapshotPreview) {
     return (
       <Suspense fallback={null}>
@@ -55,6 +67,13 @@ export function App() {
     return (
       <Suspense fallback={null}>
         <DevicesPreview />
+      </Suspense>
+    );
+  }
+  if (memoryScreen && MemoryPreview) {
+    return (
+      <Suspense fallback={null}>
+        <MemoryPreview frame={memoryScreen} />
       </Suspense>
     );
   }
@@ -178,7 +197,9 @@ function BootedApp() {
       );
     case "ready": {
       const preview = previewWindowRoute(window.location.hash);
-      return <><SnapshotRuntime />{preview ? <PreviewWindow {...preview} /> : <Shell />}</>;
+      const launcherSurface = launcherWindowRoute(window.location.hash);
+      if (launcherSurface) return <LauncherWindowHost surface={launcherSurface} />;
+      return <><SnapshotRuntime />{preview ? <PreviewWindow {...preview} /> : <><LauncherRuntime /><Shell /></>}</>;
     }
   }
 }

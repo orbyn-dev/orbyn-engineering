@@ -1,12 +1,13 @@
 import { SyncFooter, useSignedInAccount } from "../../account";
 import { useLayoutWidth } from "../../../lib/useLayout";
-import { ChartColumn, Clock, GitPullRequest, Settings, SquarePen } from "lucide-react";
+import { Brain, ChartColumn, Clock, GitPullRequest, Settings, SquarePen } from "lucide-react";
 import { Fragment, useRef, useState, type ReactNode } from "react";
 import { routeHref, type Route } from "../../../product/state/route";
 import { DEFAULT_SIDEBAR_WIDTH, useUi } from "../../../product/state/ui";
 import { UpdatePill } from "../app-chrome/Updates";
 import { CrewNavRow } from "../../crew";
 import { IssuesNav } from "../../issues";
+import { PullsCount } from "../../pulls";
 import { SkillsNav } from "../../skills";
 import { undoLabel, undoLatest, useUndoNotice } from "./threadUndo";
 
@@ -93,10 +94,16 @@ const navRows: { label: string; icon: ReactNode; route: Route; current(route: Ro
     current: (route) => route.name === "usage",
   },
   {
-    label: "Scheduled tasks",
+    label: "Scheduled",
     icon: <Clock size={15} aria-hidden />,
     route: { name: "tasks" },
     current: (route) => route.name === "tasks" || (route.name === "settings" && route.section === "tasks"),
+  },
+  {
+    label: "Memory",
+    icon: <Brain size={15} aria-hidden />,
+    route: { name: "memory" },
+    current: (route) => route.name === "memory",
   },
 ];
 
@@ -115,26 +122,28 @@ function NavRow({
     <a className="nav-row" href={routeHref(route)} aria-current={current ? "page" : undefined}>
       {icon}
       <span className="nav-row-label">{label}</span>
+      {label === "Pull requests" ? <PullsCount /> : null}
     </a>
   );
 }
 
-/** The labelled places to go. Console and Reading list them under the search row; Ledger at the bottom. */
-export function SidebarNav({ route, ledger }: { route: Route; ledger: boolean }) {
+/** The labelled places to go. Console, Ledger and Reading list them under the search row. */
+export function SidebarNav({ route, ledger: _ledger }: { route: Route; ledger?: boolean }) {
   return (
-    <div className="sidebar-nav" data-ledger={ledger || undefined}>
+    <div className="sidebar-nav">
       {navRows.map((row) => (
         <Fragment key={row.label}>
           <NavRow label={row.label} icon={row.icon} route={row.route} current={row.current(route)} />
           {row.label === "Pull requests" ? <><IssuesNav current={route.name === "issues"} /><CrewNavRow route={route} /></> : null}
         </Fragment>
       ))}
-      <SkillsNav route={route} />
+      <div className="side-label">Tools</div>
+      <SkillsNav route={route} showHeader={false} />
     </div>
   );
 }
 
-export function SidebarFoot({ route, ledger }: { route: Route; ledger: boolean }) {
+export function SidebarFoot({ route }: { route: Route }) {
   const account = useSignedInAccount();
   const layout = useLayoutWidth();
   // Signed in, the footer shows the avatar, the sync status and the gear. In a narrow window the status
@@ -145,7 +154,6 @@ export function SidebarFoot({ route, ledger }: { route: Route; ledger: boolean }
     <div className="sidebar-foot">
       <UndoNotice />
       <UpdatePill />
-      {ledger ? <SidebarNav route={route} ledger /> : null}
       {synced ? (
         <SyncFooter view={account.view} reload={account.reload} settingsCurrent={current} />
       ) : (

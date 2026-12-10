@@ -25,7 +25,16 @@ pub struct FileContent {
     pub revision: String,
     pub size: u64,
     pub binary: bool,
+    /// The file is over `max_bytes` and was not read: no content, no revision. Ask again
+    /// with `full=true` to open it anyway, up to the service's hard limit.
     pub truncated: bool,
+    /// The most a read without `full` returns, in bytes, so a client can say it stopped
+    /// there. A `full` read that is over the service's hard limit is `413 file_too_large`.
+    #[serde(default)]
+    pub max_bytes: u64,
+    /// The file cannot be written: its permissions forbid it. Saving it would fail.
+    #[serde(default)]
+    pub read_only: bool,
 }
 }
 
@@ -137,6 +146,18 @@ pub struct OpenInEditor {
 }
 }
 
+wire_enum! {
+/// How much of one hunk of a file's working diff is in the index (`git diff --cached` against the same base).
+pub enum HunkStaging {
+    /// None of the hunk's changed lines is staged.
+    None,
+    /// Some of them are staged and some are not; the hunk mixes both.
+    Partial,
+    /// Every changed line of the hunk is staged.
+    Staged,
+}
+}
+
 wire! {
 pub struct FileDiff {
     pub path: String,
@@ -144,6 +165,12 @@ pub struct FileDiff {
     pub additions: u32,
     pub deletions: u32,
     pub patch: String,
+    /// One entry per hunk of `patch`, in order: how much of it is staged. Only the working-tree diff of a Git
+    /// checkout fills it; every other scope, a Jujutsu checkout and an untracked file leave it empty, which
+    /// means "not known", never "nothing staged".
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<HunkStaging>>")]
+    pub hunk_staging: Vec<HunkStaging>,
     /// The repository of a multi-repository thread the file is in; absent for an ordinary thread.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -165,6 +192,9 @@ pub struct FsListing {
     pub parent: Option<String>,
     /// Directories only, sorted by name.
     pub entries: Vec<FsEntry>,
+    #[serde(default)]
+    #[ts(optional, as = "Option<bool>")]
+    pub is_git: bool,
 }
 }
 

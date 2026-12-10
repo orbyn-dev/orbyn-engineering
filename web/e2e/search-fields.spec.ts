@@ -25,10 +25,10 @@ test("the model picker's search is one pill", async ({ page }) => {
   await bare(page.getByRole("dialog", { name: "Choose a model" }).getByRole("combobox").first());
 });
 
-test("the thread search in the sidebar is one pill", async ({ page }) => {
+test("the quick jump search in the sidebar is one pill", async ({ page }) => {
   await page.goto("/#/threads/t-done");
-  await page.getByRole("button", { name: "Search threads" }).click();
-  await bare(page.locator(".search-field input, .set-find input, .palette-search input").first());
+  await page.getByRole("button", { name: /Quick jump/ }).click();
+  await bare(page.locator(".palette-search input").first());
 });
 
 /** Fields that are themselves the filled input keep their fill and padding: the shared pill reset must not strip them. */

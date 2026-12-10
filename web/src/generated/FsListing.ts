@@ -5,4 +5,4 @@ export type FsListing = { path: string, parent: string | null,
 /**
  * Directories only, sorted by name.
  */
-entries: Array<FsEntry>, };
+entries: Array<FsEntry>, is_git?: boolean, };

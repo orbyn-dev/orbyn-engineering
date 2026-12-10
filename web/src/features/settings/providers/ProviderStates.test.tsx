@@ -33,14 +33,17 @@ const rowOf = (name: string) => screen.getByText(name, { selector: ".name" }).cl
 const switches = () => screen.findAllByRole("switch");
 const tables = () => within(screen.getByRole("table", { name: "Providers" })).getAllByRole("rowgroup").map((group) => group.getAttribute("aria-label"));
 
-it("groups the list under the frame's headings by the in-use switch, in one table with one set of column headers", async () => {
+it("provider-list: groups the list under the frame's headings by the in-use switch, in one table with one set of column headers", async () => {
   show([engine({}), engine({ id: "cursor", name: "Cursor", tier: "acp" })], [
     entry({}),
     entry({ id: "cursor", name: "Cursor", group: "found", labels: ["not_verified"], openable: false }),
     entry({ id: "pi", name: "Pi", group: "planned", labels: ["planned"], registered: false, openable: false }),
   ], ["cursor"]);
   await switches();
-  await waitFor(() => expect(tables()).toEqual(["In use", "Found on this computer", "Not built yet"]));
+  await waitFor(() => expect(tables()).toEqual(["In use", "Found on this computer"]));
+  expect(screen.queryByRole("rowgroup", { name: "Not built yet" })).toBeNull();
+  expect(screen.queryByText("Pi", { selector: ".name" })).toBeNull();
+  expect(screen.queryByText("Planned")).toBeNull();
   // One table, one set of column headers, the groups as row groups inside it.
   expect(screen.getAllByRole("table")).toHaveLength(1);
   expect(screen.getAllByRole("columnheader", { name: "Provider" })).toHaveLength(1);
@@ -78,13 +81,13 @@ it("lists the other unverified engines under More engines with their note and pr
   expect(screen.getByText(/These start over ACP when Orbyn finds their program/)).toBeVisible();
   const row = rowOf("Cline");
   expect(within(row).getByText("cline · its effort flag is not built")).toBeVisible();
-  expect(within(row).getAllByText(/^(Not verified|Planned)$/).map((chip) => chip.textContent)).toEqual(["Not verified", "Planned"]);
+  expect(within(row).getAllByText(/^(Not verified|Planned)$/).map((chip) => chip.textContent)).toEqual(["Not verified"]);
 });
 
 it("says Limited support beside Ready on an older version", async () => {
   show([engine({})], [entry({ labels: ["limited_support"], note: "Update to the supported version." })]);
   await switches();
-  const row = rowOf("Claude (SDK)");
+  const row = rowOf("Claude");
   expect(within(row).getByText("Ready")).toBeVisible();
   expect(within(row).getByText("Limited support")).toBeVisible();
 });
@@ -93,7 +96,7 @@ it("puts a known-broken engine under Found, can’t start and still opens it", a
   const open = show([engine({})], [entry({ group: "cant_start", labels: ["cant_start"], note: "0.1.2 corrupts sessions." })]);
   await switches();
   expect(tables()).toEqual(["Found, can’t start"]);
-  await userEvent.click(screen.getByRole("button", { name: "Claude (SDK)" }));
+  await userEvent.click(screen.getByRole("button", { name: "Claude" }));
   expect(open).toHaveBeenCalledWith("claude");
 });
 
@@ -112,7 +115,7 @@ it("keeps the Version column in the DOM on a narrow table, where CSS alone hides
   await switches();
   expect(screen.getByRole("table", { name: "Providers" })).toHaveClass("set-tbl", "prov");
   expect(screen.getByRole("columnheader", { name: "Version" })).toBeInTheDocument();
-  const row = rowOf("Claude (SDK)");
+  const row = rowOf("Claude");
   const cells = within(row).getAllByRole("cell");
   expect(cells).toHaveLength(6);
   expect(cells[2]).toHaveTextContent("2.1.318");
@@ -163,8 +166,8 @@ it("keeps a non-beta detail closed even when older catalog data says it opens", 
 it("shows Signed out for a signed-out engine even with no sign-in command", async () => {
   show([engine({ auth: "logged_out", sign_in_command: null })], [entry({})]);
   await switches();
-  expect(within(rowOf("Claude (SDK)")).getByText("Signed out")).toBeVisible();
-  expect(within(rowOf("Claude (SDK)")).queryByText("Ready")).toBeNull();
+  expect(within(rowOf("Claude")).getByText("Signed out")).toBeVisible();
+  expect(within(rowOf("Claude")).queryByText("Ready")).toBeNull();
 });
 
 it("lists a refused program as a card that says so, with no action", async () => {
@@ -187,13 +190,12 @@ it("lists an installed app with no ACP server as Can’t start with nothing to o
   expect(within(row).queryByRole("switch")).toBeNull();
 });
 
-it("lists an engine that is not built as Planned, with no action", async () => {
+it("omits an unbuilt planned engine cleanly without rendering a Not built yet group or Planned pill", async () => {
   show([], [entry({ id: "pi", name: "Pi", group: "planned", labels: ["planned"], registered: false, openable: false, note: "Pi speaks its own protocol, not ACP. Orbyn has no driver for it yet." })]);
-  await waitFor(() => expect(tables()).toEqual(["Not built yet"]));
-  const row = rowOf("Pi");
-  expect(within(row).getByText("Planned")).toBeVisible();
-  expect(within(row).getByText("Pi speaks its own protocol, not ACP. Orbyn has no driver for it yet.")).toBeVisible();
-  expect(within(row).queryByRole("button")).toBeNull();
+  await waitFor(() => expect(within(screen.getByRole("table", { name: "Providers" })).queryAllByRole("rowgroup")).toEqual([]));
+  expect(screen.queryByText("Pi", { selector: ".name" })).toBeNull();
+  expect(screen.queryByText("Not built yet")).toBeNull();
+  expect(screen.queryByText("Planned")).toBeNull();
 });
 
 it("falls back to one flat table of the engines until the service answers", () => {
@@ -270,4 +272,87 @@ it("says Signed out once for a signed-out ACP engine, with its sign-in command",
   expect(within(row).getAllByText("Signed out")).toHaveLength(1);
   expect(within(row).getByText("droid login")).toBeVisible();
   expect(within(row).queryByText("Ready")).toBeNull();
+});
+
+it("provider-list-more: ends the list with More engines, an app Orbyn cannot start, and a refused program, omitting unbuilt planned rows", async () => {
+  const acp = engine({ id: "kimi", name: "Kimi Code", tier: "acp", auth: "not_applicable", version: null, path: "/usr/local/bin/kimi" });
+  show([acp], [
+    entry({ id: "kimi", name: "Kimi Code", group: "more", labels: ["not_verified"], note: "kimi", openable: false }),
+    entry({ id: "antigravity", name: "Antigravity", group: "cant_start", labels: ["cant_start"], registered: false, openable: false, note: "Antigravity.app is installed, but it has no ACP server Orbyn can start." }),
+    entry({ id: "grok", name: "Grok Build", group: "not_found", labels: ["not_found"], registered: false, openable: false,
+      note: "Found a program named grok at /usr/local/bin/grok, but it is not xAI’s Grok CLI. Orbyn does not use it." }),
+    entry({ id: "pi", name: "Pi", group: "planned", labels: ["planned"], registered: false, openable: false, note: "Pi speaks its own protocol, not ACP. Orbyn has no driver for it yet." }),
+  ], ["kimi"]);
+  await waitFor(() => expect(tables()).toEqual(["More engines", "Found, can’t start", "Not found"]));
+  expect(screen.getByText(/These start over ACP when Orbyn finds their program/)).toBeVisible();
+  // Kimi Code starts, so it reads Ready beside Not verified and keeps its switch (drawn off: this project switched it off).
+  const kimi = rowOf("Kimi Code");
+  expect(within(kimi).getByText("Ready")).toBeVisible();
+  expect(within(kimi).getByText("Not verified")).toBeVisible();
+  expect(within(kimi).getByRole("switch", { name: "Use Kimi Code" })).not.toBeChecked();
+  // No name opens, and a row with no engine behind it is only its words.
+  expect(within(kimi).queryByRole("button", { name: "Kimi Code" })).toBeNull();
+  for (const [name, label] of [["Antigravity", "Can’t start"], ["Grok Build", "Not found"]] as const) {
+    const row = rowOf(name);
+    expect(within(row).getByText(label)).toBeVisible();
+    expect(within(row).queryByRole("button")).toBeNull();
+    expect(within(row).queryByRole("switch")).toBeNull();
+  }
+  expect(screen.queryByText("Pi", { selector: ".name" })).toBeNull();
+  expect(screen.queryByText("Planned")).toBeNull();
+  expect(within(rowOf("Grok Build")).getByText(/Found a program named grok at \/usr\/local\/bin\/grok, but it is not xAI’s Grok CLI/)).toBeVisible();
+});
+
+it("provider-extras: lists the other ACP engines as Ready beside Not verified without Planned pills and omits unbuilt ZCode", async () => {
+  const acp = (id: string, name: string) => engine({ id, name, tier: "acp", auth: "not_applicable", version: null, path: `/usr/local/bin/${id}` });
+  const rows = [["kimi", "Kimi Code"], ["deepseek", "DeepSeek"], ["command-code", "Command Code"], ["cline", "Cline"], ["kilo", "Kilo Code"], ["hermes", "Hermes Agent"]] as const;
+  show(rows.map(([id, name]) => acp(id, name)), [
+    ...rows.map(([id, name]) => entry({ id, name, group: "more", labels: id === "cline" ? ["not_verified", "planned"] : ["not_verified"], note: id === "cline" ? "cline · its effort flag is not built" : id, openable: false })),
+    entry({ id: "zcode", name: "ZCode", group: "planned", labels: ["planned"], registered: false, openable: false, note: "ZCode uses a private protocol. Orbyn has no engine for it." }),
+  ], rows.map(([id]) => id));
+  await waitFor(() => expect(tables()).toEqual(["More engines"]));
+  for (const [, name] of rows) {
+    const row = rowOf(name);
+    expect(within(row).getByText("Ready")).toBeVisible();
+    expect(within(row).getByText("Not verified")).toBeVisible();
+    expect(within(row).queryByRole("button", { name })).toBeNull();
+    expect(within(row).getByRole("switch", { name: `Use ${name}` })).toBeVisible();
+  }
+  expect(within(rowOf("Cline")).getAllByText(/^(Not verified|Planned)$/).map((chip) => chip.textContent)).toEqual(["Not verified"]);
+  expect(within(rowOf("Cline")).getByText("cline · its effort flag is not built")).toBeVisible();
+  expect(screen.queryByText("ZCode", { selector: ".name" })).toBeNull();
+  expect(screen.queryByText("Planned")).toBeNull();
+});
+
+it("provider-states: draws every label in its own words, the same chips on every row that needs one", async () => {
+  show([
+    engine({ id: "codex", name: "Codex" }),
+    engine({ id: "opencode", name: "OpenCode", version: "2.1.318", latest: "2.1.319" }),
+    engine({ id: "kiro", name: "Kiro", tier: "acp", auth: "logged_out", sign_in_command: "kiro-cli login", version: null }),
+    engine({ id: "cline", name: "Cline", tier: "acp", installed: false, path: null, version: null }),
+    engine({ id: "gemini", name: "Gemini", tier: "acp", auth: "not_applicable", version: null }),
+    engine({ id: "fx", name: "fx", tier: "acp", auth: "not_applicable", version: null }),
+  ], [
+    entry({ id: "codex", name: "Codex" }),
+    entry({ id: "opencode", name: "OpenCode" }),
+    entry({ id: "kiro", name: "Kiro", labels: ["signed_out"], openable: false }),
+    entry({ id: "cline", name: "Cline", group: "not_found", labels: ["not_found"], openable: false }),
+    entry({ id: "gemini", name: "Gemini", labels: ["limited_support"], openable: false }),
+    entry({ id: "fx", name: "fx", labels: ["unmanaged", "not_verified"], openable: false }),
+    entry({ id: "antigravity", name: "Antigravity", group: "cant_start", labels: ["cant_start"], registered: false, openable: false }),
+    entry({ id: "pi", name: "Pi", group: "planned", labels: ["planned"], registered: false, openable: false }),
+  ]);
+  await switches();
+  await waitFor(() => expect(tables()).toEqual(["In use", "Found, can’t start", "Not found"]));
+  expect(within(rowOf("Codex")).getByText("Ready")).toBeVisible();
+  expect(within(rowOf("OpenCode")).getByText("Update 2.1.319")).toBeVisible();
+  expect(within(rowOf("OpenCode")).queryByText("Ready")).toBeNull();
+  expect(within(rowOf("Kiro")).getByText("Signed out")).toBeVisible();
+  expect(within(rowOf("Kiro")).getByText("kiro-cli login")).toBeVisible();
+  expect(within(rowOf("Cline")).getByText("Not found")).toBeVisible();
+  expect(within(rowOf("Antigravity")).getByText("Can’t start")).toBeVisible();
+  expect(within(rowOf("Gemini")).getByText("Limited support")).toBeVisible();
+  expect(within(rowOf("fx")).getAllByText(/^(Unmanaged|Not verified)$/).map((chip) => chip.textContent)).toEqual(["Unmanaged", "Not verified"]);
+  expect(screen.queryByText("Pi", { selector: ".name" })).toBeNull();
+  expect(screen.queryByText("Planned")).toBeNull();
 });

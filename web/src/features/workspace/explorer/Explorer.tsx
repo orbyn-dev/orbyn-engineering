@@ -1,4 +1,4 @@
-import { Minus, Plus, RefreshCw } from "lucide-react";
+import { Minus, Plus, RefreshCw, Search } from "lucide-react";
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent } from "react";
 import { api } from "../../../api/client";
 import { useAsync } from "../../../lib/useAsync";
@@ -14,15 +14,16 @@ import { fileTabId, useUi, type FileTarget } from "../../../product/state/ui";
 import { useVisibleProjects, useWorkspace } from "../../../product/state/workspace";
 import { copyText } from "../../../product/ui/copyText";
 import { ErrorState, Loading } from "../../../product/ui/states";
-import { IconButton } from "../../../ui/controls";
+import { Button, IconButton } from "../../../ui/controls";
 import { Menu, type MenuItem } from "../../../ui/Menu";
 import { Presence } from "../../../ui/Presence";
 import { useWaitingThreadIds } from "../../../product/state/waitingThreads";
 import { arrangeThreads, attentionRank } from "../sidebar/groups";
 import { ExplorerRow, type RowHandlers } from "./ExplorerRow";
 import { useExplorerWatch } from "./watch";
+import { useBranchWatch } from "./liveBranch";
 import { LeftBarSwitch } from "./LeftBarSwitch";
-import { buildRows, checkoutFileTarget, fileMention, threadPathOf, type Row, type ThreadCheckout } from "./model";
+import { buildRows, checkoutFileTarget, fileMention, filterRows, threadPathOf, type Row, type ThreadCheckout } from "./model";
 import { RepoChooser, repoLabel, usePickedRepo, useThreadRepos } from "../../repos";
 import { canStartThreadIn, startThreadIn } from "./startThread";
 import { levelKey, repoLevelKey, useExplorer } from "./store";
@@ -45,7 +46,9 @@ function positions(rows: readonly Row[]): Map<string, { pos: number; size: numbe
     if (row.kind === "loading" || row.kind === "empty" || row.kind === "capped" || row.kind === "error") continue;
     while (ancestors.length > 0 && ancestors.at(-1)!.depth >= row.depth) ancestors.pop();
     const parent = ancestors.at(-1)?.key ?? "";
-    groups.set(parent, [...(groups.get(parent) ?? []), row.key]);
+    const group = groups.get(parent);
+    if (group) group.push(row.key);
+    else groups.set(parent, [row.key]);
     ancestors.push(row);
   }
   const placed = new Map<string, { pos: number; size: number }>();
@@ -90,7 +93,7 @@ export function Explorer({ route }: { route: Route }) {
     // Every file of the chosen repository opens as its repository's tab, named with it: the primary one's tab still reads
     // and writes as the thread's own, another repository's carries its id. A message that names another repository's file
     // names the repository's real name, which is its worktree's folder in the task folder.
-    return { threadId: currentThreadId, readRepoId: repoChoice.repoId, repoId: picked.repo_id, primary: repoChoice.primary?.repo_id === picked.repo_id, name: repoLabel(picked.name), repoName: picked.name, branch: picked.branch };
+    return { threadId: currentThreadId, readRepoId: repoChoice.repoId, repoId: picked.repo_id, primary: repoChoice.primary?.repo_id === picked.repo_id, name: repoLabel(picked.name), repoName: picked.name, branch: picked.branch, trusted: picked.trusted };
   }, [currentThreadId, repoChoice.multi, repoChoice.repoId, repoChoice.primary, repoChoice.selected]);
 
   const now = useNow(true, 30_000);
@@ -107,18 +110,26 @@ export function Explorer({ route }: { route: Route }) {
   }, [threads, now, waitingTerminals]);
 
   const repoLevels = useExplorer((state) => state.repoLevels);
-  const rows = useMemo(
-    () =>
-      buildRows({ projects, threads: byProject, currentThreadId, currentProjectId, worktrees, levels, repoLevels, threadCheckout, shown, explorerOpen, needs }),
+  const [filter, setFilter] = useState("");
+  const filtering = filter.trim() !== "";
+  const input = useMemo(
+    () => ({ projects, threads: byProject, currentThreadId, currentProjectId, worktrees, levels, repoLevels, threadCheckout, shown, explorerOpen, needs }),
     [projects, byProject, currentThreadId, currentProjectId, worktrees, levels, repoLevels, threadCheckout, shown, explorerOpen, needs],
   );
+  const allRows = useMemo(() => buildRows(input), [input]);
 
-  useExplorerWatch(rows);
+  // The filter looks through every file already read, whatever its fold or page, and keeps the matches under the rows that lead
+  // to them. Folds and pages are left as they are, so clearing the filter restores the tree; reads go on for the ordinary rows.
+  const rows = useMemo(() => (filtering ? filterRows(buildRows({ ...input, searchAll: true }), filter) : allRows), [filtering, filter, input, allRows]);
+
+  useExplorerWatch(allRows);
+  // A checkout or commit made outside the app moves the branch a row draws.
+  useBranchWatch();
 
   // A row that waits for its data asks for it: a folder is read when it is unfolded, not before.
   useEffect(() => {
     const store = useExplorer.getState();
-    for (const row of rows) {
+    for (const row of allRows) {
       if (row.kind !== "loading") continue;
       if (row.level) {
         const level = row.level;
@@ -126,7 +137,7 @@ export function Explorer({ route }: { route: Route }) {
         else void store.loadLevel(row.projectId, level.worktreeId, level.path);
       } else void store.loadWorktrees(row.projectId, { thread: currentThreadId });
     }
-  }, [rows, currentThreadId]);
+  }, [allRows, currentThreadId]);
 
   // What was read earlier is shown at once, then read again; the service says when a project's files changed.
   const latest = useRef(currentThreadId);
@@ -167,6 +178,11 @@ export function Explorer({ route }: { route: Route }) {
     observer.observe(element);
     return () => observer.disconnect();
   }, [measure]);
+  // A new filter is a new list: start it at the top, so an old scroll position never lands past its end.
+  useLayoutEffect(() => {
+    if (scroller.current) scroller.current.scrollTop = 0;
+    measure();
+  }, [filter, measure]);
   const windowed = view.height > 0 && rows.length > VIRTUAL_FROM;
   const start = windowed ? Math.max(0, Math.floor(view.top / PITCH) - OVERSCAN) : 0;
   const end = windowed ? Math.min(rows.length, Math.ceil((view.top + view.height) / PITCH) + OVERSCAN) : rows.length;
@@ -209,7 +225,8 @@ export function Explorer({ route }: { route: Route }) {
   const editors = useAsync("editors", (signal) => api.editors(signal));
   const [menu, setMenu] = useState<MenuState | null>(null);
 
-  const toggle = (row: Row) => setPrefs({ explorerOpen: { ...explorerOpen, [row.key]: !row.open } });
+  // Filtering forces folders open: folding then would save a change the list cannot show.
+  const toggle = (row: Row) => !filtering && setPrefs({ explorerOpen: { ...explorerOpen, [row.key]: !row.open } });
 
   /** The target a file row opens as a tab. */
   const targetOf = (row: Row): FileTarget | null => {
@@ -381,7 +398,8 @@ export function Explorer({ route }: { route: Route }) {
         return;
       case "ArrowLeft": {
         event.preventDefault();
-        if (expandable && row.open) return toggle(row);
+        // Filtering forces folders open, so a fold there would change nothing but the saved tree.
+        if (expandable && row.open && !filtering) return toggle(row);
         const parent = [...nav.slice(0, at)].reverse().find((one) => one.depth < row.depth);
         return focusRow(parent);
       }
@@ -449,8 +467,11 @@ export function Explorer({ route }: { route: Route }) {
 
   return (
     <>
-      <div className="side-label">
+      <div className="sidebar-seg">
         <LeftBarSwitch />
+      </div>
+      <div className="side-label">
+        <span>Projects</span>
         <span className="side-label-tools">
           {ops.offered ? (
             <IconButton
@@ -463,7 +484,7 @@ export function Explorer({ route }: { route: Route }) {
               <Plus size={14} aria-hidden />
             </IconButton>
           ) : null}
-          <IconButton label="Collapse all" onClick={collapseAll}>
+          <IconButton label="Collapse all" onClick={collapseAll} disabled={filtering}>
             <Minus size={14} aria-hidden />
           </IconButton>
           <IconButton label="Refresh" onClick={refresh}>
@@ -477,6 +498,24 @@ export function Explorer({ route }: { route: Route }) {
           <RepoChooser choice={repoChoice} />
         </div>
       ) : null}
+      <div className="x2filter">
+        <label className="flf">
+          <Search size={14} aria-hidden />
+          <input
+            type="search"
+            aria-label="Filter files in this worktree"
+            placeholder="Filter files in this worktree"
+            value={filter}
+            onChange={(event) => setFilter(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key !== "Escape" || filter === "") return;
+              event.preventDefault();
+              event.stopPropagation();
+              setFilter("");
+            }}
+          />
+        </label>
+      </div>
       <div className="sidebar-scroll x2scroll" ref={scroller} onScroll={measure}>
         {projectsState.error && !projectsState.data ? (
           <ErrorState compact title="Couldn't load projects" failure={projectsState.error} onRetry={() => void refreshAll()} />
@@ -494,6 +533,12 @@ export function Explorer({ route }: { route: Route }) {
             data-motion={drag.reduced ? "still" : undefined}
             style={{ "--x2-drop-ms": `${DROP_RING_MS}ms` } as CSSProperties}
           >
+            {filtering && rows.length === 0 ? (
+              <div className="x2r x2note x2nomatch" role="status">
+                <span className="nm">No files match “{filter.trim()}”</span>
+                <Button small tone="quiet" onClick={() => setFilter("")}>Clear</Button>
+              </div>
+            ) : null}
             {start > 0 ? <div style={{ height: start * PITCH }} aria-hidden /> : null}
             {drawn.map((row, at) => (
               <Fragment key={row.key}>

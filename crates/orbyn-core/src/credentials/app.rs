@@ -5,12 +5,31 @@
 use orbyn_contracts::{EngineCredentialsState, EngineCredentialsStatus};
 
 #[cfg(debug_assertions)]
-use super::backend::DebugMemory;
-use super::{CredentialError, Credentials, ENGINES, SpawnSecret, Status};
+use super::backend::{DebugMemory, Failure};
+use super::{CredentialError, Credentials, ENGINES, EnvSets, SpawnSecret, Status};
 use crate::app::Core;
 
 fn setting_key(engine: &str) -> String {
     format!("engine_credentials.{engine}")
+}
+
+/// The in-process backend a debug build's keychain stores open, or `None` for the system keychain.
+/// `memory` is `ORBYN_E2E_MEMORY_CREDENTIALS`, a store that works and keeps tracker tokens off the
+/// keychain; `unavailable` is `ORBYN_E2E_KEYCHAIN_UNAVAILABLE`, a store that answers every call the way
+/// a machine with no keychain does. Both are read in debug builds only.
+#[cfg(debug_assertions)]
+fn debug_backend(memory: bool, unavailable: bool) -> Option<DebugMemory> {
+    if !memory && !unavailable {
+        return None;
+    }
+    let backend = DebugMemory::default();
+    if unavailable {
+        // No keychain at all (-25291 and the other codes `failure_of` maps here): the answer a platform
+        // with no keychain gives, which the library reads as a `planned` set and a value write refuses
+        // as 503 `keychain_unavailable` (crates/orbyn-core/src/library/mod.rs, `keychain_error`).
+        backend.fail_with(Some(Failure::Unusable));
+    }
+    Some(backend)
 }
 
 impl Core {
@@ -34,33 +53,62 @@ impl Core {
     }
 
     /// The tracker-token store: a debug build started with `ORBYN_E2E_MEMORY_CREDENTIALS=1` keeps its
-    /// tokens in this process instead of the keychain, for a real-service run against a stand-in. A
-    /// release build never reads the variable and always opens the system store.
+    /// tokens in this process instead of the keychain, for a real-service run against a stand-in, and one
+    /// started with `ORBYN_E2E_KEYCHAIN_UNAVAILABLE=1` gets a keychain that answers every call the way a
+    /// machine with no usable keychain does. A release build reads neither variable and always opens the
+    /// system store.
     #[cfg(debug_assertions)]
     pub(crate) fn issue_credentials() -> Credentials {
         Self::issue_credentials_with(
             std::env::var("ORBYN_E2E_MEMORY_CREDENTIALS").as_deref() == Ok("1"),
+            std::env::var("ORBYN_E2E_KEYCHAIN_UNAVAILABLE").as_deref() == Ok("1"),
         )
     }
 
-    /// The choice [`Self::issue_credentials`] makes, without the environment, so tests can prove both.
+    /// The choice [`Self::issue_credentials`] makes, without the environment, so tests can prove each.
     #[cfg(debug_assertions)]
-    pub(crate) fn issue_credentials_with(memory: bool) -> Credentials {
-        if memory {
-            Credentials::new(
-                std::sync::Arc::new(DebugMemory::default()),
-                super::default_service(),
-            )
-        } else {
-            Credentials::system(super::default_service())
+    pub(crate) fn issue_credentials_with(memory: bool, unavailable: bool) -> Credentials {
+        match debug_backend(memory, unavailable) {
+            Some(backend) => {
+                Credentials::new(std::sync::Arc::new(backend), super::default_service())
+            }
+            None => Credentials::system(super::default_service()),
         }
     }
 
-    /// A release build's tracker-token store: the system keychain, always; the debug memory switch
-    /// does not exist here.
+    /// A release build's tracker-token store: the system keychain, always; the debug memory and
+    /// no-keychain switches do not exist here.
     #[cfg(not(debug_assertions))]
     pub(crate) fn issue_credentials() -> Credentials {
         Self::system_credentials()
+    }
+
+    /// The personal-library environment-set store: the macOS keychain, or nothing where there is none. A
+    /// debug build started with `ORBYN_E2E_KEYCHAIN_UNAVAILABLE=1` gets this process answering as that
+    /// "nothing" does, so a real-service run can show the Planned state on a machine with a keychain; a
+    /// release build never reads the variable.
+    #[cfg(debug_assertions)]
+    pub(crate) fn issue_env_sets() -> EnvSets {
+        Self::issue_env_sets_with(
+            std::env::var("ORBYN_E2E_KEYCHAIN_UNAVAILABLE").as_deref() == Ok("1"),
+        )
+    }
+
+    /// The choice [`Self::issue_env_sets`] makes, without the environment, so tests can prove each.
+    #[cfg(debug_assertions)]
+    pub(crate) fn issue_env_sets_with(unavailable: bool) -> EnvSets {
+        match debug_backend(false, unavailable) {
+            Some(backend) => {
+                EnvSets::new(std::sync::Arc::new(backend), super::default_env_service())
+            }
+            None => EnvSets::system(super::default_env_service()),
+        }
+    }
+
+    /// A release build's environment-set store: the system keychain, always.
+    #[cfg(not(debug_assertions))]
+    pub(crate) fn issue_env_sets() -> EnvSets {
+        EnvSets::system(super::default_env_service())
     }
 
     fn credentials_opt_in(&self, engine: &str) -> Result<bool, CredentialError> {

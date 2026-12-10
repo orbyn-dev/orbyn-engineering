@@ -530,6 +530,90 @@ fn the_real_macos_keychain_round_trips_and_deletes() {
     keys.clear().unwrap();
 }
 
+#[cfg(target_os = "macos")]
+const MISSING_KEYCHAIN_HELPER: &str = "ORBYN_TEST_MISSING_MACOS_KEYCHAIN";
+
+#[cfg(target_os = "macos")]
+#[test]
+fn missing_macos_keychain_helper() {
+    if std::env::var_os(MISSING_KEYCHAIN_HELPER).is_none() {
+        return;
+    }
+    use crate::credentials::{Failure as CredFailure, SecretBackend as _, SystemKeychain};
+
+    assert_eq!(
+        KeychainKeyStore::system("smoke-test").probe(),
+        Probe::Unusable
+    );
+    assert_eq!(
+        SystemKeychain.set(
+            crate::credentials::DEV_SERVICE,
+            "smoke-test",
+            b"smoke-secret"
+        ),
+        Err(CredFailure::Unusable)
+    );
+    assert_eq!(
+        SystemKeychain.get(crate::credentials::DEV_SERVICE, "smoke-test"),
+        Err(CredFailure::Unusable)
+    );
+    assert_eq!(
+        SystemKeychain.delete(crate::credentials::DEV_SERVICE, "smoke-test"),
+        Err(CredFailure::Unusable)
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn missing_macos_keychain_returns_unusable_without_prompt() {
+    use std::io::Read as _;
+    use std::process::{Command, Stdio};
+    use std::time::Instant;
+
+    let home = TempDir::new();
+    let test_name = format!(
+        "{}::missing_macos_keychain_helper",
+        module_path!()
+            .strip_prefix("orbyn_core::")
+            .expect("orbyn_core module path")
+    );
+    let mut child = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", &test_name, "--nocapture"])
+        .env(MISSING_KEYCHAIN_HELPER, "1")
+        .env("HOME", home.path())
+        .env("CFFIXED_USER_HOME", home.path())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("missing-keychain subprocess should spawn");
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("missing-keychain subprocess timed out after 10s");
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    };
+
+    let mut stdout = String::new();
+    if let Some(mut pipe) = child.stdout.take() {
+        let _ = pipe.read_to_string(&mut stdout);
+    }
+    let mut stderr = String::new();
+    if let Some(mut pipe) = child.stderr.take() {
+        let _ = pipe.read_to_string(&mut stderr);
+    }
+    assert!(
+        status.success(),
+        "missing-keychain subprocess failed ({status}): stdout={stdout:?} stderr={stderr:?}"
+    );
+}
+
 // ---- connect_local: the choice, end to end ----
 
 #[tokio::test]
@@ -618,5 +702,96 @@ fn a_non_loopback_address_builds_nothing_whatever_the_keychain() {
     assert!(
         marker_text(dir.path(), "p").is_none(),
         "nothing was chosen or recorded"
+    );
+}
+
+#[test]
+fn default_service_splits_dev_and_release_service_names() {
+    use crate::account::engine::{RELEASE_SERVICE, default_service};
+    assert_eq!(DEV_SERVICE, "app.orbyn.engineering.account.dev");
+    assert_eq!(RELEASE_SERVICE, "app.orbyn.engineering.account");
+    if cfg!(debug_assertions) {
+        assert_eq!(default_service(), DEV_SERVICE);
+    } else {
+        assert_eq!(default_service(), RELEASE_SERVICE);
+    }
+}
+
+#[tokio::test]
+async fn connect_engine_with_locked_keychain_fails_without_file_fallback_and_validates_address() {
+    use crate::account::engine::connect_engine_with;
+    let dir = TempDir::new();
+    let fake = Arc::new(Fake::default());
+    let keys = store(&fake, "p");
+    fake.down(Some(Failure::Blocked));
+    // Invalid address fails before touching keychain or disk.
+    let invalid = connect_engine_with(
+        "http://api.orbyn.dev",
+        "x",
+        dir.path(),
+        "p",
+        Some(keys.clone()),
+    );
+    assert!(matches!(invalid, Err(DeviceError::Offline)));
+    assert!(marker_text(dir.path(), "p").is_none());
+
+    // Valid HTTPS address with locked keychain fails retryably and never creates a file store.
+    let locked = connect_engine_with(
+        crate::account::DEFAULT_ENGINE_URL,
+        "x",
+        dir.path(),
+        "p",
+        Some(keys.clone()),
+    );
+    assert!(matches!(
+        locked,
+        Err(DeviceError::Server { retryable: true })
+    ));
+    assert!(marker_text(dir.path(), "p").is_none());
+    assert!(!dir.path().join("dev-keystore-p.json").exists());
+    assert!(!dir.path().join("account-keystore-p.json").exists());
+
+    // Without a keychain, connect_engine_with falls back to the file store.
+    fake.down(Some(Failure::Unusable));
+    assert!(
+        connect_engine_with(
+            crate::account::DEFAULT_ENGINE_URL,
+            "x",
+            dir.path(),
+            "p",
+            Some(keys)
+        )
+        .is_ok()
+    );
+    assert_eq!(marker_text(dir.path(), "p").as_deref(), Some("file"));
+}
+
+#[test]
+fn account_profile_id_persists_valid_id_and_replaces_invalid_entries() {
+    let dir = TempDir::new();
+    let store = crate::store::Store::open(&dir.path().join("profile.db"), "t").unwrap();
+    let first = crate::account::load_or_create_profile_id(&store).unwrap();
+    assert!(!first.is_empty());
+    assert!(
+        first
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    );
+    let second = crate::account::load_or_create_profile_id(&store).unwrap();
+    assert_eq!(first, second);
+
+    store
+        .set_setting("account:profile_id", "../escape")
+        .unwrap();
+    let replaced = crate::account::load_or_create_profile_id(&store).unwrap();
+    assert_ne!(replaced, "../escape");
+    assert!(
+        replaced
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    );
+    assert_eq!(
+        store.setting("account:profile_id").unwrap().as_deref(),
+        Some(replaced.as_str())
     );
 }

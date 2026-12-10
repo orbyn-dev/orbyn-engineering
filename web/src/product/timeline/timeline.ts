@@ -1,4 +1,5 @@
 import type { ReasoningItem, RunSpan, ThreadItem, ToolItem } from "./types";
+import { isCompactionNoticeCode } from "./compaction";
 import { summarizeWork } from "./toolTrace";
 import { workDuration } from "../../lib/format";
 
@@ -35,17 +36,14 @@ const isWork = (item: ThreadItem): item is WorkItem => item.kind === "reasoning"
 export function groupWork(items: readonly ThreadItem[]): (Shown | WorkGroup)[] {
   const entries: (Shown | WorkGroup)[] = [];
   let run: WorkItem[] = [];
-  let calls = 0;
   const close = () => {
     const first = run[0];
     if (first) entries.push({ kind: "work", key: `work:${first.key}`, items: run });
     run = [];
-    calls = 0;
   };
   for (const item of items) {
     if (isWork(item)) {
       run.push(item);
-      if ((item.kind === "tool" && ++calls === 5) || run.length === LIVE_ROW_LIMIT) close();
     } else {
       close();
       entries.push(item);
@@ -60,10 +58,13 @@ function liveWork(items: readonly ThreadItem[], runId: string): TimelineEntry[] 
   const groups = groupWork(items);
   let count = 0;
   const olderKeys = new Set<string>();
+  let newest = true;
   for (const group of [...groups].reverse()) {
     if (group.kind !== "work") continue;
     count += group.items.length;
-    if (count > LIVE_ROW_LIMIT) olderKeys.add(group.key);
+    // The newest group always stays in view, even when it alone passes the bound.
+    if (count > LIVE_ROW_LIMIT && !newest) olderKeys.add(group.key);
+    newest = false;
   }
   const entries: TimelineEntry[] = [];
   let older: WorkGroup[] = [];
@@ -87,7 +88,9 @@ const staysVisible = (item: ThreadItem): boolean => {
     case "approval":
       return item.approval.state === "pending";
     case "notice":
-      return item.tone === "error" || item.code === "run_stopped";
+      return item.tone === "error" || item.code === "run_stopped" || isCompactionNoticeCode(item.code);
+    case "activity":
+      return item.activityType === "context-compaction";
     case "diff":
       return true;
     case "stopped":
@@ -139,12 +142,19 @@ function arrangeTurn(items: readonly ThreadItem[], runId: string, span: RunSpan 
   ];
 }
 
+const arrangedCache = new WeakMap<
+  readonly ThreadItem[],
+  { runs: Readonly<Record<string, RunSpan>>; activeRunId: string | null; entries: TimelineEntry[] }
+>();
+
 /** Turns the log into rows: each finished turn folds, the running one stays open. */
 export function arrangeTimeline(
   items: readonly ThreadItem[],
   runs: Readonly<Record<string, RunSpan>>,
   activeRunId: string | null,
 ): TimelineEntry[] {
+  const cached = arrangedCache.get(items);
+  if (cached && cached.runs === runs && cached.activeRunId === activeRunId) return cached.entries;
   const entries: TimelineEntry[] = [];
   let turn: ThreadItem[] = [];
   let current: string | null = null;
@@ -167,6 +177,7 @@ export function arrangeTimeline(
     turn.push(item);
   }
   close();
+  arrangedCache.set(items, { runs, activeRunId, entries });
   return entries;
 }
 
@@ -192,13 +203,32 @@ export function entryIndexOf(entries: readonly TimelineEntry[], key: string): nu
   return entries.findIndex(holds);
 }
 
+const maxAssistantTsCache = new WeakMap<readonly ThreadItem[], string>();
+
+function maxAssistantTsOf(items: readonly ThreadItem[]): string {
+  const cached = maxAssistantTsCache.get(items);
+  if (cached !== undefined) return cached;
+  let max = "";
+  for (const item of items) {
+    if (item.kind === "message" && item.role === "assistant" && item.ts > max) max = item.ts;
+  }
+  maxAssistantTsCache.set(items, max);
+  return max;
+}
+
 /**
  * The first reply between your last visit and this one, unless the whole conversation
  * is new. Anything after `arrivedAt` you watched arrive, so it never moves the line.
  */
 export function firstUnread(items: readonly ThreadItem[], readUpTo: string | null, arrivedAt: string): string | null {
   if (!readUpTo) return null;
-  const replies = items.filter((item) => item.kind === "message" && item.role === "assistant");
-  const first = replies.find((item) => item.ts > readUpTo && item.ts < arrivedAt);
-  return first && first !== replies[0] ? first.key : null;
+  if (maxAssistantTsOf(items) <= readUpTo) return null;
+  let sawFirstReply = false;
+  for (const item of items) {
+    if (item.kind !== "message" || item.role !== "assistant") continue;
+    const isFirst = !sawFirstReply;
+    sawFirstReply = true;
+    if (item.ts > readUpTo && item.ts < arrivedAt) return isFirst ? null : item.key;
+  }
+  return null;
 }

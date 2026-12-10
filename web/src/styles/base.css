@@ -144,6 +144,9 @@ select {
   color: var(--color-text);
   font-size: var(--control-fs);
   line-height: 1.4;
+  transition:
+    border-color var(--m-fast) var(--m-io),
+    box-shadow var(--m-fast) var(--m-io);
 }
 /*
  * A search or filter pill draws the field: its wrapper owns the fill, padding and focus ring, and the input inside is
@@ -171,7 +174,9 @@ select {
     .x2find,
     .fv-search,
     .iss-search,
-    .cb-in
+    .cb-in,
+    .mem-search-wrap,
+    .ql-search
   )
   input:not([type="checkbox"], [type="radio"]):not([type="hidden"]),
 .pulls-fld .pulls-inp input:not([type="checkbox"], [type="radio"]) {
@@ -215,7 +220,7 @@ input[type="checkbox"][role="switch"] {
   border-radius: var(--radius-pill);
   background: var(--color-borderStrong);
   cursor: pointer;
-  transition: background-color var(--m-fast) var(--m-io);
+  transition: background-color var(--m-fast) var(--m-out);
 }
 input[type="checkbox"][role="switch"]::after {
   content: "";
@@ -226,13 +231,13 @@ input[type="checkbox"][role="switch"]::after {
   height: 14px;
   border-radius: 50%;
   background: var(--color-background);
-  transition: left var(--m-fast) var(--m-io);
+  transition: transform var(--m-fast) var(--m-out);
 }
 input[type="checkbox"][role="switch"]:checked {
   background: var(--color-primary);
 }
 input[type="checkbox"][role="switch"]:checked::after {
-  left: 14px;
+  transform: translateX(12px);
 }
 input[type="checkbox"][role="switch"]:disabled,
 input[type="checkbox"][role="switch"][aria-readonly="true"] {
@@ -277,11 +282,16 @@ input[type="checkbox"][role="switch"][aria-readonly="true"] {
   cursor: pointer;
   transition:
     background-color var(--m-fast) var(--m-io),
-    border-color var(--m-fast) var(--m-io);
+    border-color var(--m-fast) var(--m-io),
+    box-shadow var(--m-fast) var(--m-io),
+    transform var(--m-fast) var(--m-io);
 }
 .btn:hover:not(:disabled) {
   background: var(--color-hover);
   border-color: var(--color-borderHover);
+}
+.btn:active:not(:disabled) {
+  transform: scale(0.97);
 }
 .btn:disabled {
   opacity: 0.55;
@@ -475,6 +485,15 @@ input[type="checkbox"][role="switch"][aria-readonly="true"] {
 .field-error {
   color: var(--color-danger);
   font-size: var(--text-small);
+  transition:
+    opacity var(--m-base) var(--m-out),
+    translate var(--m-base) var(--m-out);
+}
+@starting-style {
+  .field-error {
+    opacity: 0;
+    translate: 0 -4px;
+  }
 }
 .form {
   display: flex;
@@ -568,6 +587,15 @@ input[type="checkbox"][role="switch"][aria-readonly="true"] {
   padding: 8px 12px;
   border-radius: var(--radius-sm);
   font-size: var(--text-small);
+  transition:
+    translate var(--m-base) var(--m-out),
+    opacity var(--m-base) var(--m-out);
+}
+@starting-style {
+  .banner {
+    translate: 0 -8px;
+    opacity: 0;
+  }
 }
 .banner svg {
   flex: none;
@@ -586,6 +614,7 @@ input[type="checkbox"][role="switch"][aria-readonly="true"] {
   width: min(440px, calc(100vw - 32px));
   max-height: calc(100dvh - 32px);
   padding: 0;
+  overflow: hidden;
   border: 0;
   border-radius: var(--radius-xl);
   background: var(--color-surface);
@@ -600,15 +629,17 @@ input[type="checkbox"][role="switch"][aria-readonly="true"] {
 }
 .dialog::backdrop {
   background: var(--color-backdrop);
-  transition: opacity var(--m-base);
+  transition: opacity var(--m-base) var(--m-out);
 }
 .dialog {
   transition:
-    scale var(--m-fast),
-    opacity var(--m-fast);
+    translate var(--m-base) var(--m-out),
+    scale var(--m-base) var(--m-out),
+    opacity var(--m-base) var(--m-out);
 }
 @starting-style {
   .dialog[open] {
+    translate: 0 8px;
     scale: 0.98;
     opacity: 0;
   }
@@ -636,6 +667,9 @@ input[type="checkbox"][role="switch"][aria-readonly="true"] {
   overflow: auto;
   color: var(--color-muted);
   overflow-wrap: anywhere;
+}
+.dialog-body::-webkit-scrollbar-track {
+  margin-block: 8px;
 }
 /* A dialog with no footer ends on its body, so the body carries the bottom padding. */
 .dialog-body:last-child {
@@ -723,12 +757,21 @@ input[type="checkbox"][role="switch"][aria-readonly="true"] {
   background: currentColor;
 }
 .collapsible-panel {
-  height: var(--collapsible-panel-height, auto);
-  overflow: clip;
-  transition: height var(--m-base);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: 1fr;
+  transition:
+    grid-template-rows var(--m-base) var(--m-out),
+    opacity var(--m-base) var(--m-out);
 }
 .collapsible-panel[data-collapsed] {
-  height: 0;
+  grid-template-rows: 0fr;
+  opacity: 0;
+}
+.collapsible-panel > .collapsible-panel-inner {
+  min-width: 0;
+  min-height: 0;
+  overflow: clip;
 }
 .popup-menu {
   position: fixed;
@@ -739,7 +782,10 @@ input[type="checkbox"][role="switch"][aria-readonly="true"] {
   width: max-content;
   min-width: 160px;
   max-width: min(320px, calc(100vw - 16px));
+  max-height: min(400px, calc(100dvh - 16px));
   padding: 5px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   border-radius: var(--radius-lg);
   background: var(--color-raised);
   box-shadow:
@@ -749,6 +795,9 @@ input[type="checkbox"][role="switch"][aria-readonly="true"] {
     translate var(--m-base) var(--m-out),
     scale var(--m-base) var(--m-out),
     opacity var(--m-base) var(--m-out);
+}
+.popup-menu::-webkit-scrollbar-track {
+  margin-block: 8px;
 }
 /* Enter: fade, rise 4px and settle from .98 at the trigger. */
 @starting-style {
@@ -761,6 +810,7 @@ input[type="checkbox"][role="switch"][aria-readonly="true"] {
 
 .popup-menu button {
   display: flex;
+  flex-shrink: 0;
   align-items: center;
   gap: 9px;
   min-height: 30px;
@@ -772,6 +822,11 @@ input[type="checkbox"][role="switch"][aria-readonly="true"] {
   font-size: var(--text-nav);
   text-align: left;
   cursor: pointer;
+}
+@media (max-width: 640px), (pointer: coarse) {
+  .popup-menu button {
+    min-height: var(--button-h-sm);
+  }
 }
 .popup-menu button:hover:not(:disabled),
 .popup-menu button:focus-visible {
@@ -850,12 +905,14 @@ input[type="checkbox"][role="switch"][aria-readonly="true"] {
   font-size: var(--text-meta);
   pointer-events: none;
   transition:
-    scale var(--m-fast),
-    opacity var(--m-fast);
+    translate var(--m-fast) var(--m-out),
+    scale var(--m-fast) var(--m-out),
+    opacity var(--m-fast) var(--m-out);
   transform-origin: left top;
 }
 @starting-style {
   .hover-card {
+    translate: 0 -2px;
     scale: 0.98;
     opacity: 0;
   }
@@ -897,30 +954,21 @@ input[type="checkbox"][role="switch"][aria-readonly="true"] {
   position: fixed;
   z-index: 70;
   right: 16px;
-  bottom: 16px;
+  left: auto;
+  bottom: calc(16px + env(safe-area-inset-bottom, 0px));
   display: flex;
   flex-direction: column;
+  align-items: flex-end;
   gap: 8px;
-}
-/* A page with a composer keeps the stack off the composer and the details card: at the sheet's
-   left edge, above the composer's top edge (--toast-lift, measured by the shell). */
-.shell[data-page="thread"] .toasts,
-.shell[data-page="new"] .toasts,
-.shell[data-page="home"] .toasts {
-  right: auto;
-  bottom: calc(var(--toast-lift, 0px) + 16px);
-  left: calc(var(--sidebar-w) + 16px);
-}
-.shell[data-nav="hidden"][data-page] .toasts,
-.shell[data-layout="phone"][data-page] .toasts {
-  left: 16px;
+  max-width: min(360px, calc(100vw - 32px));
+  pointer-events: none;
 }
 .toast {
   display: flex;
   align-items: center;
   gap: 12px;
-  min-width: 300px;
-  max-width: 380px;
+  min-width: min(300px, 100%);
+  max-width: 100%;
   padding: 10px 12px 10px 14px;
   border-radius: var(--radius-lg);
   background: var(--color-surface);
@@ -929,9 +977,10 @@ input[type="checkbox"][role="switch"][aria-readonly="true"] {
     0 10px 30px var(--color-shadow),
     0 0 0 1px var(--color-borderStrong);
   font-size: var(--text-nav);
+  pointer-events: auto;
   transition:
-    translate var(--m-base) var(--ease-drawer),
-    opacity var(--m-base);
+    translate var(--m-base) var(--m-out),
+    opacity var(--m-base) var(--m-out);
 }
 .toast > svg {
   flex: none;
@@ -997,7 +1046,7 @@ input[type="checkbox"][role="switch"][aria-readonly="true"] {
   gap: 8px;
 }
 .clone-job {
-  max-width: 420px;
+  max-width: min(420px, 100%);
 }
 .clone-job-text {
   min-width: 0;
@@ -1005,7 +1054,7 @@ input[type="checkbox"][role="switch"][aria-readonly="true"] {
 }
 @starting-style {
   .toast {
-    translate: 0 8px;
+    translate: 0 12px;
     opacity: 0;
   }
 }
@@ -1022,6 +1071,9 @@ input[type="checkbox"][role="switch"][aria-readonly="true"] {
   box-shadow:
     0 16px 48px var(--color-shadow),
     0 0 0 1px var(--color-borderStrong);
+  transition:
+    translate var(--m-base) var(--m-out),
+    opacity var(--m-base) var(--m-out);
 }
 .palette-error {
   padding: 8px 16px;
@@ -1057,7 +1109,17 @@ input[type="checkbox"][role="switch"][aria-readonly="true"] {
   flex-direction: column;
 }
 .palette::backdrop {
-  background: transparent;
+  background: var(--color-backdrop);
+  transition: opacity var(--m-base) var(--m-out);
+}
+@starting-style {
+  .palette[open] {
+    translate: 0 -8px;
+    opacity: 0;
+  }
+  .palette[open]::backdrop {
+    opacity: 0;
+  }
 }
 .palette-search {
   display: flex;
@@ -1069,9 +1131,18 @@ input[type="checkbox"][role="switch"][aria-readonly="true"] {
   border-radius: var(--radius-lg);
   color: var(--color-muted);
 }
+.palette-search:has(input:focus-visible) {
+  border-color: var(--color-focus);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-focus) 18%, transparent);
+}
+.palette-search > svg {
+  flex: none;
+}
 .palette-search input {
+  min-width: 0;
   border: 0;
   background: transparent;
+  text-overflow: ellipsis;
   outline: none !important;
 }
 .palette-list {
@@ -1176,7 +1247,7 @@ input[type="checkbox"][role="switch"][aria-readonly="true"] {
    and scales are not in the transition list, so they jump to their end state and the
    element simply fades; the spinner and every other keyframe stop (the spinner then shows
    as a static ring beside its label). Hold-to-quit is the one exception, because its fill
-   is progress: .quit-progress restores its own linear width transition. */
+   is progress: .quit-progress restores its own linear scaleX transition. */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -1187,6 +1258,12 @@ input[type="checkbox"][role="switch"][aria-readonly="true"] {
     transition-delay: 0s !important;
     animation: none !important;
     scroll-behavior: auto !important;
+  }
+  .btn:active:not(:disabled) {
+    transform: none;
+  }
+  .field-error {
+    translate: none;
   }
 }
 

@@ -42,6 +42,10 @@ pub fn routes() -> Router<AppState> {
         .route("/ws/terminal/{thread_id}/{terminal}", get(attach))
         .route("/api/threads/{id}/terminals", get(list).post(open))
         .route("/api/threads/{id}/terminal-attention", get(attention))
+        .route(
+            "/api/threads/{id}/terminals/{terminal}/answer",
+            post(answer),
+        )
         .route("/api/threads/{id}/console", post(console))
         .route(
             "/api/threads/{id}/terminals/{terminal}",
@@ -161,6 +165,21 @@ pub async fn attention(
 ) -> ApiResult<impl IntoResponse> {
     let items = state.core.terminal_attention(&id)?;
     Ok(Json(TerminalAttentionOpen { items }))
+}
+
+/// `POST /api/threads/:id/terminals/:terminal/answer`: the person's answer to one waiting item,
+/// typed into that terminal for them. Person class; a secret is never answered here, and the text
+/// is written, never kept.
+pub async fn answer(
+    State(state): State<AppState>,
+    Path((id, terminal)): Path<(String, String)>,
+    ApiJson(body): ApiJson<orbyn_contracts::TerminalAttentionAnswer>,
+) -> ApiResult<impl IntoResponse> {
+    trusted_thread(&state, &id)?;
+    state
+        .core
+        .answer_terminal_attention(&id, &terminal, &body, LOCAL_USER)?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 pub async fn open(

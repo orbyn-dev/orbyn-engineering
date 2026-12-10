@@ -10,7 +10,10 @@
 //! Times are RFC 3339 and a length is counted in characters.
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use ts_rs::TS;
+
+use super::CheckKind;
 
 wire! {
 /// The person's brief as the Run page quotes it: redacted, cut at the page's length, and flagged when a value was hidden.
@@ -66,6 +69,22 @@ pub struct FlowRunLink {
 }
 
 wire! {
+/// The checks a person ran on the pull request's head, stored keyed to that head (`POST /api/crew/tasks/{id}/prove-head`). The
+/// page compares `head` with the pull request's current head, which this read does not know: equal and `passed` clears the
+/// stale banner. `checks` follows the same text rule as the run's own: the command and what it proves are empty until the task
+/// is final.
+pub struct FlowRunProof {
+    /// The pull request's head the checks ran on, in full.
+    pub head: String,
+    /// `passed` or `failed`: the verifier's verdict on that head.
+    pub outcome: String,
+    /// When the proof was stored, RFC 3339.
+    pub at: String,
+    pub checks: Vec<FlowRunCheck>,
+}
+}
+
+wire! {
 /// The pull request one task made, from its forge intent and its result: the number the forge gave it and what the run
 /// published. A task Orbyn opened no pull request for has none.
 pub struct FlowRunPull {
@@ -81,6 +100,34 @@ pub struct FlowRunPull {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub commit: Option<String>,
+    /// The forge's own address for the pull request, as the publish recorded it. Absent for a pull request recorded
+    /// before the address was kept, or one found on the forge's list after an interrupted publish.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub url: Option<String>,
+    /// The head commit the run published to the forge, in full: the commit the proof covers. The pull request's current
+    /// head is not here (the read starts no process); the page compares it with the pull request page's own read.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub head: Option<String>,
+    /// The newest proof a person stored for this pull request's head, when there is one. Absent until a proof ran, and for a
+    /// pull request the forge never numbered.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub proof: Option<FlowRunProof>,
+}
+}
+
+wire! {
+/// One step of the worker's own plan, as its engine last reported it (`docs/crew-run-page.md`). Redacted, at most 200
+/// characters.
+pub struct FlowRunStep {
+    /// The step as the worker wrote it.
+    pub step: String,
+    /// The engine whose worker reported the plan.
+    pub engine: String,
+    /// `pending`, `running` or `completed`.
+    pub status: String,
 }
 }
 
@@ -108,7 +155,62 @@ pub struct FlowRunPage {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub pull: Option<FlowRunPull>,
+    /// The worker's last plan, at most 30 steps. Absent when its engine reported none: the page never invents one.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub plan: Option<Vec<FlowRunStep>>,
+    /// Persistent check definitions saved by a person from this closed task's report. Empty until the task is final.
+    #[serde(default)]
+    pub added_checks: Vec<FlowRunAddedCheck>,
     /// A list or a check's text was cut at its cap.
     pub truncated: bool,
+}
+}
+
+wire! {
+/// Body of `POST /api/crew/tasks/{id}/checks`: a person's saved persistent check definition for a closed task.
+#[serde(deny_unknown_fields)]
+pub struct AddTaskCheckBody {
+    pub kind: CheckKind,
+    pub proves: String,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub does_not_prove: Option<String>,
+    pub params: Value,
+}
+}
+
+wire! {
+/// One persistent check definition saved by a person from a closed task's report (`POST /api/crew/tasks/{id}/checks`).
+/// Stored apart from `crew_answer_keys`, `crew_evidence` and `crew_gates`; never re-runs the closed task automatically.
+pub struct FlowRunAddedCheck {
+    pub id: String,
+    pub kind: CheckKind,
+    pub proves: String,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub does_not_prove: Option<String>,
+    pub label: String,
+    pub created_at: String,
+}
+}
+
+wire_enum! {
+/// Whether a Crew run's stored proof matches this device's signature (`POST /api/crew/flow/runs/{id}/verify`).
+pub enum FlowRunVerifyStatus {
+    Verified,
+    Mismatch,
+    Unsigned,
+}
+}
+
+wire! {
+/// Result of verifying a Crew run's signed proof on this device (`POST /api/crew/flow/runs/{id}/verify`).
+pub struct FlowRunVerifyResult {
+    pub status: FlowRunVerifyStatus,
+    /// When the run proof was signed on this device, RFC 3339; present when `status` is `verified`.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub signed_at: Option<String>,
 }
 }

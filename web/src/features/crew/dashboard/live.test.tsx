@@ -5,7 +5,7 @@ import type { Project } from "../../../api/types";
 import type { AutopilotAreas } from "../../../generated/AutopilotAreas";
 import type { AutopilotTrust } from "../../../generated/AutopilotTrust";
 import { useWorkspace } from "../../../product/state/workspace";
-import { CrewSettingsSection } from "../autopilot/approvals/CrewSettings";
+import { Dashboard } from "./Dashboard";
 import { LiveDashboard } from "./LiveDashboard";
 import { dashboardClient, setDashboardClient } from "./contract";
 
@@ -126,21 +126,19 @@ describe("the project menu's counts", () => {
 });
 
 describe("Settings › Crew › Dashboard on the real reads", () => {
-  it("draws the revert rate from the trust record and Planned for what no read holds, with no zeros in their place", async () => {
+  it("draws the revert rate from the trust record and omits unbuilt tiles and sections without Planned pills", async () => {
     render(<LiveDashboard />);
     await screen.findByText("5%");
     expect(sent()).toContain("GET /api/crew/trust?project=p-app");
     expect(tile("Revert rate")).toHaveTextContent("2 of 38 merges reverted");
     expect(tile("Revert rate")).toHaveTextContent("38 merges · last 60 days");
     for (const label of ["Autonomy", "Cycle time", "Cost"]) {
-      expect(tile(label)).toHaveTextContent("Planned");
-      expect(tile(label).textContent).not.toMatch(/\b0\b|0%/);
+      expect(tile(label)).toBeNull();
     }
-    expect(tile("Autonomy")).toHaveTextContent("—");
-    expect(tile("Cost")).toHaveTextContent("each in its own unit, never added up");
     // No bars are drawn from a series the service does not have.
     expect(screen.queryAllByRole("img", { name: /Merges per week/ })).toHaveLength(0);
-    expect(screen.getByRole("heading", { name: /Over time/ })).toHaveTextContent("Planned");
+    expect(screen.queryByRole("heading", { name: /Over time/ })).toBeNull();
+    expect(screen.queryByText("Planned")).toBeNull();
     expect(screen.queryByText("Sample data")).toBeNull();
   });
 
@@ -157,19 +155,16 @@ describe("Settings › Crew › Dashboard on the real reads", () => {
     expect(text).toContain("2 of 15");
     expect(text).toContain("reverted · 13%");
     expect(text).not.toMatch(/\d+(\.\d+)?[kM]? tokens/);
-    expect(text).toContain("Autonomy is Planned");
+    expect(text).not.toContain("Planned");
   });
 
-  it("reads one window: it is the period drawn as chosen, and the others are disabled and Planned", async () => {
+  it("reads one window: shows only the active period without disabled Planned options", async () => {
     render(<LiveDashboard />);
     await screen.findByText("5%");
     const group = screen.getByRole("radiogroup", { name: "Period" });
+    await waitFor(() => expect(within(group).getAllByRole("radio")).toHaveLength(1));
     expect(within(group).getByRole("radio", { name: "60 days" })).toHaveAttribute("aria-checked", "true");
-    for (const name of ["30 days", "90 days"]) {
-      const radio = within(group).getByRole("radio", { name });
-      await waitFor(() => expect(radio).toBeDisabled());
-      expect(radio).toHaveAttribute("aria-description", expect.stringContaining("Planned"));
-    }
+    expect(within(group).queryByText("Planned")).toBeNull();
   });
 
   it("draws the served history read: autonomy and cycle time from the service, and the other periods choosable", async () => {
@@ -184,9 +179,8 @@ describe("Settings › Crew › Dashboard on the real reads", () => {
       },
     };
     render(<LiveDashboard />);
-    await waitFor(() => expect(tile("Autonomy")).not.toHaveTextContent("Planned"));
-    expect(tile("Autonomy")).toHaveTextContent("79%");
-    expect(tile("Cycle time")).not.toHaveTextContent("Planned");
+    await waitFor(() => expect(tile("Autonomy")).toHaveTextContent("79%"));
+    expect(tile("Cycle time")).toBeInTheDocument();
     const group = screen.getByRole("radiogroup", { name: "Period" });
     expect(within(group).getByRole("radio", { name: "30 days" })).not.toBeDisabled();
   });
@@ -196,7 +190,8 @@ describe("Settings › Crew › Dashboard on the real reads", () => {
     render(<LiveDashboard />);
     await screen.findByText("5%");
     expect(tile("Revert rate")).toHaveTextContent("38 merges · last 45 days");
-    await waitFor(() => expect(within(screen.getByRole("radiogroup", { name: "Period" })).getAllByRole("radio").every((radio) => radio.getAttribute("aria-checked") === "false")).toBe(true));
+    const group = screen.getByRole("radiogroup", { name: "Period" });
+    await waitFor(() => expect(within(group).getByRole("radio", { name: "45 days" })).toHaveAttribute("aria-checked", "true"));
   });
 
   it("shows the merges and no rate for a repository with fewer than 10 merges", async () => {
@@ -236,7 +231,7 @@ describe("Settings › Crew › Dashboard on the real reads", () => {
     expect(table).toHaveTextContent("5%2 of 38");
     expect(table).toHaveTextContent("Couldn’t readThe record is damaged.");
     expect(sent().filter((call) => call.startsWith("GET /api/crew/trust?project="))).toEqual(["GET /api/crew/trust?project=p-app", "GET /api/crew/trust?project=p-planner"]);
-    expect(document.body.textContent).toContain("Cost per engine");
+    expect(document.body.textContent).not.toContain("Planned");
     expect(document.body.textContent).not.toMatch(/\d tokens/);
   });
 
@@ -273,11 +268,129 @@ describe("Settings › Crew › Dashboard on the real reads", () => {
   });
 });
 
-describe("the Settings › Crew page", () => {
-  it("opens the dashboard at its own address for the project the address names", async () => {
-    window.location.hash = "#/settings/crew/dashboard?repo=p-planner";
-    render(<CrewSettingsSection />);
-    await waitFor(() => expect(sent()).toContain("GET /api/crew/trust?project=p-planner"));
-    expect(await screen.findByRole("heading", { name: "Dashboard" })).toBeInTheDocument();
+describe("the live Dashboard frames", () => {
+  it("dash-loading: shows the header, tile labels and skeletons after 400 ms with no figures while the read is pending", async () => {
+    answers.dashboard = "never";
+    answers.trust = "never";
+    const { container } = render(<LiveDashboard />);
+    await waitFor(() => expect(container.querySelectorAll(".cx-t10sk")).toHaveLength(12), { timeout: 3000 });
+    expect(screen.getByRole("heading", { name: "Dashboard" })).toBeInTheDocument();
+    expect(container.querySelector(".cx-t10hd")).toHaveTextContent("This device only");
+    expect(screen.getByRole("button", { name: "Project: orbyn-engineering" })).toBeInTheDocument();
+    expect(screen.getByRole("radiogroup", { name: "Period" })).toBeInTheDocument();
+    const cards = [...container.querySelectorAll(".cx-t10c")];
+    expect(cards.map((card) => card.querySelector(".cx-t10l")?.textContent)).toEqual(["Autonomy", "Cycle time", "Cost", "Revert rate"]);
+    expect(container.querySelectorAll(".cx-t10b")).toHaveLength(0);
+    for (const card of cards) expect(card.textContent).not.toMatch(/\d|%/);
+    expect(container.textContent).not.toContain("%");
+  });
+
+  it("dash-narrow-panel: renders compact single-column tiles with figures, Open in Crew, and no bars or tables", async () => {
+    answers.dashboard = {
+      status: 200,
+      body: {
+        project: "p-app",
+        days: 60,
+        as_of: 1_762_500_000,
+        min_rate_sample: 10,
+        min_median_sample: 5,
+        merges: 38,
+        unaided: 27,
+        reverted: 2,
+        reverted_auto: 1,
+        reverted_by_person: 1,
+        cycle: { median_s: 2460, p90_s: 7500 },
+        weeks: [{ start: 1_761_523_200, merges: 12, unaided: 9, reverted: 1 }],
+        engines: [{ name: "claude", merges: 21, unaided: 16, reverted: 1, cost: { unit: "tokens", amount: 6_100_000 } }],
+        areas: [{ name: "web/auth", merges: 15, unaided: 8, reverted: 2 }],
+        reverts: [{ title: "Rotate the signing key", at: 1_762_400_000, by: "person" }],
+        recent: [],
+        live: { needs_you: [{ kind: "task_needs_person", count: 1 }], working: [{ why: "running", count: 1 }], idle: false, truncated: false },
+        truncated: false,
+      },
+    };
+    const { container } = render(<Dashboard projects={[app, planner]} compact />);
+    await screen.findByText("71%");
+    const dash = container.querySelector<HTMLElement>(".cx-dash");
+    expect(dash).toHaveAttribute("data-compact", "");
+    const header = container.querySelector<HTMLElement>(".cx-t10hd");
+    const tiles = screen.getByTestId("dashboard-tiles");
+    expect(header).not.toBeNull();
+    if (header) {
+      expect(within(header).getByRole("button", { name: "Project: orbyn-engineering" })).toBeInTheDocument();
+      expect(within(header).getByRole("radiogroup", { name: "Period" })).toBeInTheDocument();
+      expect(header.compareDocumentPosition(tiles) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
+    expect(tile("Autonomy")).toHaveTextContent("71%");
+    expect(tile("Autonomy")).toHaveTextContent("27 of 38 merges · last 60 days");
+    expect(tile("Cycle time")).toHaveTextContent("41 minmedian");
+    expect(tile("Cost")).toHaveTextContent("Per engine");
+    expect(tile("Cost")).toHaveTextContent("claude6.1M tokens");
+    expect(tile("Revert rate")).toHaveTextContent("5%");
+    expect(tile("Revert rate")).toHaveTextContent("2 of 38 merges reverted");
+    expect(tile("Revert rate")).toHaveTextContent("1 reverted automatically, 1 by you · 38 merges");
+    expect(screen.getByRole("link", { name: "Open in Crew" })).toHaveAttribute("href", "#/crew/activity?filter=reviewer&project=p-app");
+    expect(container.querySelector(".cx-t10bars")).toBeNull();
+    expect(screen.queryAllByRole("img", { name: /Merges per week/ })).toHaveLength(0);
+    expect(container.querySelector(".cx-aptb")).toBeNull();
+    expect(container.querySelector(".cx-t13tl")).toBeNull();
+    expect(screen.queryByRole("group", { name: "Right now" })).toBeNull();
+    expect(document.body.textContent).not.toContain("By engine");
+    expect(document.body.textContent).not.toContain("By area");
+    expect(document.body.textContent).not.toContain("Autopilot by area");
+    expect(document.body.textContent).not.toContain("Over time");
+  });
+
+  it("LiveDashboard compact ignores stored All preference, hides All projects menu item, and never mutates location hash on switch", async () => {
+    const user = userEvent.setup();
+    const onChoice = vi.fn();
+    window.localStorage.setItem("orbyn.crew-dashboard", JSON.stringify({ project: "*", days: 60 }));
+    window.location.hash = "#/thread/t-1";
+    answers.dashboard = (days) => ({
+      status: 200,
+      body: {
+        project: "p-app",
+        days,
+        as_of: 1_762_500_000,
+        min_rate_sample: 10,
+        min_median_sample: 5,
+        merges: 38,
+        unaided: 27,
+        reverted: 2,
+        reverted_auto: 1,
+        reverted_by_person: 1,
+        cycle: { median_s: 2460, p90_s: 7500 },
+        weeks: [],
+        engines: [],
+        areas: [],
+        reverts: [],
+        recent: [],
+        truncated: false,
+      },
+    });
+
+    const { container } = render(<LiveDashboard compact onChoice={onChoice} />);
+    await screen.findByText("71%");
+
+    const frame = container.querySelector<HTMLElement>(".cx-frame");
+    expect(frame).toHaveClass("cx-live");
+    expect(frame).not.toHaveClass("cx-sheetpage");
+    expect(container.querySelector(".cx-dash")).toHaveAttribute("data-compact", "");
+    expect(screen.queryByTestId("all-projects")).toBeNull();
+    expect(sent()).toContain(`GET /api/crew/dashboard?project=p-app&days=60&utc_offset_minutes=${-new Date().getTimezoneOffset()}`);
+
+    await user.click(screen.getByRole("button", { name: /Project:/ }));
+    const menu = screen.getByRole("menu", { name: "Project" });
+    expect(within(menu).queryByRole("menuitemradio", { name: "All projects" })).toBeNull();
+    expect(within(menu).queryByText("Or")).toBeNull();
+    expect(within(menu).getAllByRole("menuitemradio").map((item) => item.textContent)).toEqual(["orbyn-engineering", "orbyn-planner"]);
+
+    await user.click(within(menu).getByRole("menuitemradio", { name: "orbyn-planner" }));
+    expect(onChoice).toHaveBeenCalledWith("p-planner", 60);
+    expect(window.location.hash).toBe("#/thread/t-1");
+
+    await user.click(screen.getByRole("radio", { name: "30 days" }));
+    expect(onChoice).toHaveBeenCalledWith("p-planner", 30);
+    expect(window.location.hash).toBe("#/thread/t-1");
   });
 });

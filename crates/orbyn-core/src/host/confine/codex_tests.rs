@@ -369,7 +369,7 @@ fn the_profile_closes_the_real_home_and_opens_the_private_one() {
     );
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 mod sandbox {
     use std::path::Path;
     use std::process::Output;
@@ -499,6 +499,7 @@ mod sandbox {
         });
         let answer = receiver.recv_timeout(std::time::Duration::from_secs(30));
         let _ = child.kill();
+        let _ = child.wait();
         let stderr = {
             let mut text = String::new();
             use std::io::Read;
@@ -619,6 +620,7 @@ mod sandbox {
             done |= value["method"] == "turn/completed";
         }
         let _ = child.kill();
+        let _ = child.wait();
         eprintln!(
             "probe: thread started={started} command output seen={echoed} real auth leaked={leaked} turn completed={done}"
         );

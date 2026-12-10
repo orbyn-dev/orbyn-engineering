@@ -69,6 +69,26 @@
 .ta-told {
   margin-inline-start: auto;
 }
+.ta-hint,
+.ta-error {
+  margin: 0;
+  font-size: 12px;
+}
+.ta-hint {
+  color: var(--color-muted);
+  margin-inline-start: auto;
+}
+.ta-error {
+  color: var(--color-danger);
+}
+.ta-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ta-input {
+  width: 100%;
+}
 .ta-list {
   display: flex;
   flex-direction: column;

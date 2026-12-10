@@ -1,9 +1,11 @@
 import { act, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { EngineStatus } from "../../api/types";
 import type { EngineHostState } from "../../generated/EngineHostState";
 import type { EngineHostStatus } from "../../generated/EngineHostStatus";
 import { EngineHostCard } from "../settings/engineHost/HostCard";
 import { EngineHostGroup } from "../settings/engineHost/HostGroup";
+import { engineGap } from "./gaps";
 import { setEngineHostApi, useEngineHosts } from "./index";
 import { hostCrashes, hostRows, toHostRow } from "./hostStatus";
 import { processLine, stateLine } from "./hostText";
@@ -36,7 +38,7 @@ it("maps the service names onto the row and writes nothing the service did not s
   const crash = { at: "2026-11-21T09:41:00Z", error_kind: "closed_output", message: "The engine host closed its output", stderr_tail: "boom", exit_code: 3 } as const;
   const row = toHostRow(status({ family: "codex", state: "crashed", host_version: "0.1.0", restart_count: 2, last_crash: crash, protocol_app: 1, protocol_host: 2, detail: "d", action: "Update Orbyn" }))!;
   expect(row).toMatchObject({ id: "codex", name: "Codex", state: "crashed", host_version: "0.1.0", restart_count: 2, protocol: 2, app_protocol: 1, detail: "d", action: "Update Orbyn",
-    stopped_at: crash.at, can_retry: false });
+    stopped_at: crash.at, can_retry: true });
   expect(row.last_error).toEqual({ message: crash.message, causes: [] });
   expect(row.since).toBeUndefined();
   expect(row.sdk).toBeUndefined();
@@ -44,6 +46,20 @@ it("maps the service names onto the row and writes nothing the service did not s
   expect(row.running_threads).toBeUndefined();
   expect(toHostRow({ state: "running" } as never)).toBeNull();
   expect(toHostRow(null as never)).toBeNull();
+});
+
+it("carries the host's last run error kind, so a real auth failure offers Sign in again", () => {
+  const engine = { id: "claude", name: "Claude Code", installed: true } as EngineStatus;
+  const row = (patch: Partial<EngineHostStatus>) => toHostRow(status({ family: "claude", state: "running", ...patch }))!;
+  // The kind the service ships reaches the gap: the expired sign-in, not a null row.
+  expect(engineGap(engine, row({ last_error_kind: "auth" }))).toMatchObject({
+    kind: "expired", title: "Sign in again", action: "sign_in_again", chip: { label: "Expired", tone: "err" },
+  });
+  expect(row({ last_error_kind: "auth" }).last_error_kind).toBe("auth");
+  // Nothing is invented without the field, and another kind is not an expired sign-in.
+  expect(row({}).last_error_kind).toBeNull();
+  expect(engineGap(engine, row({}))).toBeNull();
+  expect(engineGap(engine, row({ last_error_kind: "rate_limit" }))).toBeNull();
 });
 
 it("says what each slice 1 state says, from the fields the service returns", async () => {

@@ -33,6 +33,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/threads/{id}/previews/{tab}/view", post(view))
         .route("/api/threads/{id}/previews/{tab}/window", post(window))
         .route("/api/threads/{id}/previews/{tab}/reload", post(reload))
+        .route("/api/threads/{id}/previews/{tab}/stop", post(stop))
         .route("/api/threads/{id}/previews/{tab}/clear", post(clear))
         .route("/api/threads/{id}/previews/{tab}/pick", post(pick))
         .route("/api/browser-profiles", get(profiles).post(create_profile))
@@ -62,6 +63,10 @@ pub fn routes() -> Router<AppState> {
         .route(
             "/api/threads/{id}/previews/{tab}/recording",
             post(start_recording).delete(stop_recording),
+        )
+        .route(
+            "/api/threads/{id}/previews/{tab}/console",
+            delete(clear_console),
         )
         .route("/ws/preview/{id}/{tab}", get(stream))
         .route("/ws/preview/{id}/{tab}/pointer", get(pointers))
@@ -216,6 +221,14 @@ pub async fn navigate(
     ))
 }
 
+/// Ends a load that is still going; the tab goes back to what it showed.
+pub async fn stop(
+    State(state): State<AppState>,
+    Path((id, tab)): Path<(String, String)>,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(state.core.previews.stop(&id, &tab).await?))
+}
+
 pub async fn history(
     State(state): State<AppState>,
     Path((id, tab)): Path<(String, String)>,
@@ -357,6 +370,15 @@ pub async fn close(
     Path((id, tab)): Path<(String, String)>,
 ) -> ApiResult<StatusCode> {
     state.core.previews.close(&id, &tab)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+pub async fn clear_console(
+    State(state): State<AppState>,
+    Path((id, tab)): Path<(String, String)>,
+) -> ApiResult<StatusCode> {
+    state.core.store.thread(&id)?;
+    state.core.previews.clear_console(&id, &tab)?;
     Ok(StatusCode::NO_CONTENT)
 }
 

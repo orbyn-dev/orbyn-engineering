@@ -100,11 +100,77 @@ wire! {
 pub struct AutopilotRateRow {
     pub name: String,
     pub rate: AutopilotRate,
+    /// Merges reworked (a person's post-merge comment or follow-up fix) in the window.
+    #[serde(default)]
+    #[ts(optional, as = "Option<u32>")]
+    pub reworked: u32,
+    /// Reworks per thousand merges.
+    #[serde(default)]
+    #[ts(optional, as = "Option<u32>")]
+    pub rework_permille: u32,
 }
 }
 
 wire! {
-/// The trust record the risk score reads: revert rates by area, by engine and by reviewer over the window, on this device.
+/// One reviewer lane's finding precision over the window: findings decided by `finding_check`,
+/// how many were confirmed real vs left unconfirmed, and whether `findings` reached `min_sample`.
+pub struct AutopilotReviewerPrecision {
+    pub name: String,
+    pub lane: String,
+    pub engine: String,
+    pub findings: u32,
+    pub confirmed: u32,
+    pub unconfirmed: u32,
+    /// Confirmed findings per thousand checked findings.
+    pub precision_permille: u32,
+    /// `findings` has reached `min_sample`, so a precision rate is shown.
+    pub counts: bool,
+}
+}
+
+wire! {
+/// Recorded summary for one side (Crew or Solo) in a task-class comparison.
+pub struct AutopilotSideSummary {
+    pub merges: u32,
+    pub reverts: u32,
+    pub reworked: u32,
+    #[serde(default)]
+    #[ts(type = "number | null", optional)]
+    pub median_cycle_secs: Option<i64>,
+    #[serde(default)]
+    #[ts(type = "number | null", optional)]
+    pub median_tokens: Option<u64>,
+    /// `merges` has reached `min_sample`.
+    pub counts: bool,
+}
+}
+
+wire! {
+/// One task-class comparison between Crew merges and recorded local non-crew merges.
+pub struct AutopilotCrewVsSoloRow {
+    pub task_class: String,
+    pub crew: AutopilotSideSummary,
+    pub solo: AutopilotSideSummary,
+    pub summary: String,
+}
+}
+
+wire! {
+/// Solo baseline status and comparison rows over the window (issue #2744).
+/// Reads only recorded local non-crew merges; requires `min_sample` (10) in the window.
+pub struct AutopilotSoloBaseline {
+    pub recorded_merges: u32,
+    pub min_sample: u32,
+    pub ready: bool,
+    pub solo_total: AutopilotSideSummary,
+    pub rows: Vec<AutopilotCrewVsSoloRow>,
+}
+}
+
+wire! {
+/// The trust record the risk score reads: revert and rework rates by area and by engine, reviewer numbers
+/// and finding precision, and the crew-versus-solo baseline from recorded local non-crew merges over the window,
+/// on this device.
 pub struct AutopilotTrust {
     pub window_days: u32,
     pub min_sample: u32,
@@ -113,12 +179,20 @@ pub struct AutopilotTrust {
     pub areas: Vec<AutopilotRateRow>,
     pub engines: Vec<AutopilotRateRow>,
     /// The reviewer numbers (slice 4g): for each engine whose review lanes read a merge, the merges it read and how many of them
-    /// were reverted. A reviewer's own precision (the findings it filed, and how many a finding check confirmed) needs a per-finding
-    /// read this one does not make, and a person's solo work is not recorded, so neither is here.
+    /// were reverted.
     #[serde(default)]
     #[ts(optional, as = "Option<Vec<AutopilotRateRow>>")]
     pub reviewers: Vec<AutopilotRateRow>,
-    /// The circuit breaker lowers an area from Full to On, and the merge gate reads it (slice 4j). Earning a higher mode is not built.
+    /// Per-finding reviewer precision over the window (issue #2744): findings decided by `finding_check`,
+    /// confirmed vs unconfirmed, showing "too few for a rate" below `min_sample`.
+    #[serde(default)]
+    #[ts(optional, as = "Option<Vec<AutopilotReviewerPrecision>>")]
+    pub reviewer_precision: Vec<AutopilotReviewerPrecision>,
+    /// Crew-versus-solo baseline over the window (issue #2744), built only from recorded local non-crew merges.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub solo_baseline: Option<AutopilotSoloBaseline>,
+    /// The circuit breaker lowers an area from Full to On, and the merge gate reads it (slice 4j). Areas start on On and earn Full after clean merges.
     pub autonomy_by_area: bool,
     pub truncated: bool,
 }
@@ -194,6 +268,10 @@ pub struct AutopilotReviewItem {
     #[serde(default)]
     #[ts(optional, as = "Option<Vec<AutopilotAreaMode>>")]
     pub area_modes: Vec<AutopilotAreaMode>,
+    /// The areas of this merge that recently earned `Full` and still hold it. Empty when none does.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<String>>")]
+    pub promoted_areas: Vec<String>,
     /// The engine routed to build the task, when the task has a route decision.
     #[serde(default)]
     #[ts(optional = nullable)]
@@ -206,6 +284,48 @@ pub struct AutopilotReviewItem {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional = nullable)]
     pub certain_run: Option<AutopilotCertainRun>,
+    /// Where the merge stands: `pending` (waiting for the person) or `reverted`. A reverted merge stays in the read, below
+    /// what waits. A merge the person answered with `looks_good` or `commented` leaves the read, so those two are not sent.
+    #[serde(default = "pending_review_state")]
+    pub review_state: String,
+    /// Who reverted the merge, for a reverted merge only: `crew` (the watch on main, by itself) or `person`.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub reverted_by: Option<String>,
+    /// Why it was reverted, as stored with the revert. Absent when the store holds no reason (it holds none today).
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub reverted_reason: Option<String>,
+    /// The commit that reverted the merge on its branch, for a reverted merge.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub revert_commit: Option<String>,
+    /// The corrective task that made the revert, when one did (a revert of a forge merge goes through a corrective task).
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub revert_task_id: Option<String>,
+}
+}
+
+fn pending_review_state() -> String {
+    "pending".to_owned()
+}
+
+wire! {
+/// The body of a comment preview: the merge commit the person saw and the comment text they are writing.
+pub struct AutopilotCommentPreviewBody {
+    pub merge_commit: String,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub text: Option<String>,
+}
+}
+
+wire! {
+/// The brief a comment would give the crew's fix task, built by the same function the comment answer uses. Nothing is stored.
+pub struct AutopilotCommentPreview {
+    /// The brief as a draft: the original task's brief with the outcome and stop condition the comment sets.
+    pub brief: Value,
 }
 }
 
@@ -235,6 +355,24 @@ pub struct AutopilotReviewQueue {
     pub waiting_elsewhere: Vec<AutopilotWaitingElsewhere>,
     #[ts(type = "number")]
     pub now_unix: i64,
+    /// Areas that recently earned `Full` and still hold it under a `Full` ceiling, newest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<AutopilotPromotedArea>>")]
+    pub promoted_areas: Vec<AutopilotPromotedArea>,
+}
+}
+
+wire! {
+/// An area that recently earned `Full` and still holds it under a `Full` ceiling.
+pub struct AutopilotPromotedArea {
+    pub project_id: String,
+    /// The area, scrubbed for display.
+    pub area: String,
+    /// The area as stored (`area_key` of the areas read).
+    pub area_key: String,
+    #[ts(type = "number")]
+    pub promoted_at: i64,
+    pub record: AutopilotAreaRecord,
 }
 }
 
@@ -281,6 +419,17 @@ pub struct AutopilotLaterMerge {
     pub task_id: String,
     pub merge_commit: String,
     pub risk: AutopilotRisk,
+    /// The core's verdict: this merge changed a file the reverted merge also changed, or the core could not read either
+    /// merge's files (it then assumes the worst). A revert alone is refused while any later merge depends.
+    pub depends: bool,
+}
+}
+
+wire_enum! {
+/// What a revert takes with it: `alone` (the default) or `with_later`, which also reverts every later merge that depends on it.
+pub enum AutopilotRevertScope {
+    Alone,
+    WithLater,
 }
 }
 
@@ -294,6 +443,23 @@ pub struct AutopilotRevertCheck {
     /// Merges after this one on the same branch, oldest first. Any of them may depend on it.
     pub later_merges: Vec<AutopilotLaterMerge>,
     pub truncated: bool,
+    /// What the revert would cost, or none while the core knows nothing real about it. It is never the original task's cost.
+    pub revert_estimate: Option<AutopilotRevertEstimate>,
+}
+}
+
+wire! {
+/// What a revert is expected to cost. Each part is present only when the core knows it.
+pub struct AutopilotRevertEstimate {
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub usd: Option<f64>,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub tokens: Option<u32>,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub minutes: Option<u32>,
 }
 }
 
@@ -306,6 +472,14 @@ pub struct AutopilotAnswerBody {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub text: Option<String>,
+    /// Why the person reverts, for the revert answer only: 1 to 2000 characters once trimmed. Any other answer refuses it.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub reason: Option<String>,
+    /// For the revert answer only: `alone` (when absent) or `with_later`. Any other answer refuses it.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub scope: Option<AutopilotRevertScope>,
 }
 }
 
@@ -318,6 +492,14 @@ pub struct AutopilotAnswered {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub revert_commit: Option<String>,
+    /// For a revert: the reason the person gave, as it was stored (redacted), or none.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub reason: Option<String>,
+    /// The revert commits made, in the order made (oldest first). One for a revert alone, several for `with_later`; empty for
+    /// every other answer and for a forge merge, whose corrective PR is only queued.
+    #[serde(default)]
+    pub revert_commits: Vec<String>,
     /// For a revert of a forge merge: the exact commit the corrective PR will push.
     #[serde(default)]
     #[ts(optional = nullable)]
@@ -480,6 +662,12 @@ pub struct AutopilotWatchRow {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub reverted_commit: Option<String>,
+    /// Why a person reverted it, when they said; none otherwise and until the merge reads `reverted`.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub reverted_reason: Option<String>,
+    #[serde(default)]
+    pub flaky: bool,
     #[ts(type = "number")]
     pub merged_unix: i64,
 }
@@ -642,6 +830,10 @@ pub struct AutopilotLogRow {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub failing_check: Option<AutopilotFailingCheck>,
+    /// How many secret values were hidden in this row when written or masked on read. Absent when none were hidden.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub hidden_count: Option<u32>,
     /// The row as stored, cleaned.
     pub body: Value,
 }
@@ -859,9 +1051,10 @@ pub struct AutopilotHeldList {
 }
 
 wire_enum! {
-/// Where an area stands under the circuit breaker. `demoted` (just lowered, nothing clean yet), `recovering` (lowered, the way back in progress) and
-/// `criteria_met` (the way back is met; it returns at the next merge) are read by the merge gate.
+/// Where an area stands under the circuit breaker. `earning` (started on On, earning Full), `demoted` (just lowered, nothing clean yet),
+/// `recovering` (lowered, the way back in progress) and `criteria_met` (the way back is met; it returns at the next merge) are read by the merge gate.
 pub enum AutopilotAreaState {
+    Earning,
     Follows,
     Demoted,
     Recovering,
@@ -873,15 +1066,25 @@ pub enum AutopilotAreaState {
 }
 
 wire! {
-/// The record the breaker reads for one area: merges made in the window and how many of them were reverted. Escapes are not measured.
+/// The record the breaker reads for one area: merges made in the window, how many of them were reverted, and confirmed escapes.
 pub struct AutopilotAreaRecord {
     pub merges: u32,
     pub reverts: u32,
-    /// Always absent: there is no escape backend, so nothing counts escapes.
+    /// Confirmed escapes in the window, when counted.
     #[serde(default)]
     #[ts(optional = nullable)]
     pub escapes: Option<u32>,
     pub window_days: u32,
+}
+}
+
+wire! {
+/// Progress toward earning Full for an area that started on On.
+pub struct AutopilotAreaPromotion {
+    pub clean_merges: u32,
+    pub merges_needed: u32,
+    pub window_days: u32,
+    pub total_merges: u32,
 }
 }
 
@@ -925,6 +1128,9 @@ pub struct AutopilotAreaRow {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub recovery: Option<AutopilotAreaRecovery>,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub promotion: Option<AutopilotAreaPromotion>,
     #[serde(default, rename = "override")]
     #[ts(optional = nullable)]
     pub person_override: Option<AutopilotAreaOverride>,
@@ -939,7 +1145,7 @@ pub struct AutopilotAreas {
     pub ceiling: AutopilotMode,
     #[ts(type = "number")]
     pub as_of: i64,
-    /// True: the merge gate reads each area's mode. Earning a higher mode is not built.
+    /// True: the merge gate reads each area's mode.
     pub enforced: bool,
     pub total: u32,
     pub rows: Vec<AutopilotAreaRow>,
@@ -951,7 +1157,7 @@ wire! {
 pub struct AutopilotAreaEvent {
     #[ts(type = "number")]
     pub id: i64,
-    /// `demoted`, `recovery_reset`, `restored`, `override_set` or `override_cleared`.
+    /// `promoted`, `demoted`, `recovery_reset`, `restored`, `override_set` or `override_cleared`.
     pub kind: String,
     #[serde(default)]
     #[ts(optional = nullable)]
@@ -961,9 +1167,12 @@ pub struct AutopilotAreaEvent {
     pub to_mode: Option<String>,
     /// `breaker` or `person`.
     pub decided_by: String,
-    /// The revert commit, `restore:<recovery start>` or `person:<audit id>`.
+    /// The revert commit, `promote:<merge id>`, `escape:<id>`, `comment:<merge id>`, `restore:<recovery start>` or `person:<audit id>`.
     pub cause: String,
     pub record: AutopilotAreaRecord,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub reason: Option<String>,
     #[ts(type = "number")]
     pub at: i64,
 }
@@ -992,6 +1201,12 @@ pub struct AutopilotThresholds {
     pub recovery_days: u32,
     /// Merges since the lowering, none reverted, before it can return.
     pub recovery_merges: u32,
+    /// Rolling window for earning Full from On.
+    #[serde(default)]
+    pub promote_window_days: u32,
+    /// Consecutive clean merges in the promote window needed to earn Full.
+    #[serde(default)]
+    pub promote_merges: u32,
     pub proposed: bool,
 }
 }

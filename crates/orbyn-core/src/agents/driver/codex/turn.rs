@@ -406,10 +406,15 @@ async fn open_turn(
         }
         RunKind::Turn => {}
     }
-    // Older versions lack this method; a run goes ahead either way.
-    let _ = rpc
+    // Older versions lack this method; a run goes ahead either way. A wait that ended in an error or
+    // ran out of time is logged, so a first turn that reaches the model before its tools can be told
+    // apart from one that did not.
+    if let Err(error) = rpc
         .call("mcpServerStatus/list", json!({}), TOOLS_LIMIT)
-        .await;
+        .await
+    {
+        tracing::warn!(%error, "the tool status list did not answer before the turn started");
+    }
     let params = turn_params(spec, sandbox, &session, &thread)?;
     let turn = rpc.call("turn/start", params, CALL_TIMEOUT).await?;
     let turn_id = turn

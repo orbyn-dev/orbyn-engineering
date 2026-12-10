@@ -27,9 +27,9 @@ const SLOW_READ =
 /**
  * Watches the page's slow reads and resolves once none is left and none has changed for 300 ms.
  * The details card's Limits row shares their two slots: opened while the thread page's own reads
- * (commands, models) still hold them, its first read is aborted before it starts and the shared
- * limits store keeps that abort as a failed check, so no Limits row draws. Wait for the page to
- * finish reading what it opened with first, as a person reading the thread does.
+ * (models, or commands once triggered) still hold them, its first read is aborted before it starts
+ * and the shared limits store keeps that abort as a failed check, so no Limits row draws. Wait for
+ * the page to finish reading what it opened with first, as a person reading the thread does.
  */
 function slowReadsSettled(page: Page): () => Promise<void> {
   const inFlight = new Set<unknown>();
@@ -87,18 +87,18 @@ function recordLimits(page: Page): string[] {
 }
 
 /**
- * Opens the thread and waits for the two slow reads it opens with (the composer's commands, the engine's models),
- * then for the lane to fall quiet before the details card opens and reads limits. Returns the settle check, so a
- * test can wait again after the card's own read and after a refresh.
+ * Opens the thread and waits for the engine's models slow read it opens with (#2922 defers
+ * `/commands` until `/` is typed or Compact/meter need it), then for the lane to fall quiet before
+ * the details card opens and reads limits. Returns the settle check, so a test can wait again after
+ * the card's own read and after a refresh.
  */
 async function openThread(page: Page): Promise<() => Promise<void>> {
   const settled = slowReadsSettled(page);
-  const reads = Promise.all([
-    page.waitForResponse((response) => /\/api\/threads\/[^/]+\/commands$/.test(new URL(response.url()).pathname)),
-    page.waitForResponse((response) => /\/api\/engines\/[^/]+\/models$/.test(new URL(response.url()).pathname)),
-  ]);
+  const modelsRead = page.waitForResponse((response) =>
+    /\/api\/engines\/[^/]+\/models$/.test(new URL(response.url()).pathname),
+  );
   await page.goto(`${service.page}#/threads/${threadId}`);
-  await reads;
+  await modelsRead;
   await settled();
   return settled;
 }
@@ -140,8 +140,9 @@ test("a card reopened inside five minutes reads nothing more until a person refr
   const automaticReads = requests.length;
   expect(automaticReads, "the first card open reads limits").toBeGreaterThan(0);
 
-  await page.getByRole("button", { name: "Details", exact: true }).click();
-  await expect(page.getByRole("dialog", { name: "Thread details" })).toBeHidden();
+  await page.getByRole("button", { name: "Thread menu", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Details", exact: true }).click();
+  await expect(page.getByRole("group", { name: "Thread details" })).toBeHidden();
   await openDetails(page);
   await expect(row.getByText("5 hours 88% left")).toBeVisible();
   await expect(row.getByText("Checked just now")).toBeVisible();

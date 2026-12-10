@@ -6,17 +6,21 @@ import type { FlowTaskDetail } from "../../../../generated/FlowTaskDetail";
 import { ErrorState, Empty, Loading } from "../../../../product/ui/states";
 import { Button } from "../../../../ui/controls";
 import { DownIcon, RightIcon, StageIcon } from "./glyphs";
-import { cellOf, decidedBy, resumedNote, wasResumed, laneWord, plain, roundView, STAGES, stageWord, taskFinal, when } from "./model";
+import { cellOf, decidedBy, resumedNote, wasResumed, laneWord, plain, roundView, shortCommit, STAGES, stageWord, taskFinal, when } from "./model";
 import { checkWord, findingStatusWord, laneFacts } from "../../map/model";
 import { useTaskWrite, WriteStatus } from "../../writes/TaskWrite";
 import { useFlowTask, useRefresh } from "./useFlow";
 import { ReviewConsent, consentKey } from "./ReviewConsent";
+import { LaneRule } from "./LaneRule";
 import { RequiredLanes } from "./RemoveLane";
 import { flowApi } from "./api";
 import { RunPage } from "../../runpage/RunPage";
+import { FindingDismissalNote, RouteRejected } from "./FindingExtras";
+import { LaneDetail } from "./LaneDetail";
 import { TaskArtifacts } from "./TaskArtifacts";
 import { TaskGates } from "./TaskGates";
 import { RestartHistory } from "./RestartHistory";
+import { RouteChoose } from "./RouteChoose";
 
 /** The Review queue is not a tab of the Crew view yet, so Review has nowhere to open. */
 const NO_QUEUE = "The Review queue is not in this app yet";
@@ -62,21 +66,38 @@ function Detail({ detail, back, onChanged }: { detail: FlowTaskDetail; back: Rea
   const write = useTaskWrite({ id: row.id, name: row.name, allowCancel: !final, allowRerun: row.state === "passed", onDone: onChanged });
   const cancel = write.can("cancel");
   const rerun = write.can("rerun");
-  // The Run page, the artifacts view and the gates view are this task's records as screens of their own: the Run page and the
-  // artifacts view read their own routes, and the gates view reads this task's detail. None of them writes.
-  const [view, setView] = useState<"task" | "run" | "artifacts" | "gates">("task");
-  if (view === "run") {
+  // The Run page, the artifacts view, the gates view and the lane view are this task's records as screens of their own:
+  // the Run page, artifacts view and lane view read their own routes, and the gates view reads this task's detail. None of them writes.
+  const [view, setView] = useState<
+    | { kind: "task" }
+    | { kind: "run" }
+    | { kind: "artifacts" }
+    | { kind: "gates" }
+    | { kind: "lane"; lane: string }
+  >({ kind: "task" });
+  if (view.kind === "run") {
     return (
       <div className="fv-body fv-zoom">
-        <RunPage detail={detail} onBack={() => setView("task")} />
+        <RunPage detail={detail} onBack={() => setView({ kind: "task" })} />
       </div>
     );
   }
-  if (view === "artifacts") {
-    return <TaskArtifacts id={row.id} name={row.name || "Untitled task"} onBack={() => setView("task")} />;
+  if (view.kind === "artifacts") {
+    return <TaskArtifacts id={row.id} name={row.name || "Untitled task"} onBack={() => setView({ kind: "task" })} />;
   }
-  if (view === "gates") {
-    return <TaskGates id={row.id} name={row.name || "Untitled task"} onBack={() => setView("task")} />;
+  if (view.kind === "gates") {
+    return <TaskGates id={row.id} name={row.name || "Untitled task"} onBack={() => setView({ kind: "task" })} />;
+  }
+  if (view.kind === "lane") {
+    return (
+      <LaneDetail
+        id={row.id}
+        lane={view.lane}
+        name={row.name || "Untitled task"}
+        onBack={() => setView({ kind: "task" })}
+        onChanged={onChanged}
+      />
+    );
   }
   return (
     <div className="fv-body fv-zoom">
@@ -86,13 +107,13 @@ function Detail({ detail, back, onChanged }: { detail: FlowTaskDetail; back: Rea
         <span className="fv-badge">{round.text}</span>
         <span className="fv-badge">{plain(row.state)}</span>
         <span className="fv-spacer" />
-        <button type="button" className="fv-off" onClick={() => setView("artifacts")}>
+        <button type="button" className="fv-off" onClick={() => setView({ kind: "artifacts" })}>
           Artifacts
         </button>
-        <button type="button" className="fv-off" onClick={() => setView("gates")}>
+        <button type="button" className="fv-off" onClick={() => setView({ kind: "gates" })}>
           Gates
         </button>
-        <button type="button" className="fv-off" onClick={() => setView("run")}>
+        <button type="button" className="fv-off" onClick={() => setView({ kind: "run" })}>
           Run page
         </button>
         <button type="button" className="fv-off" disabled={!cancel.enabled} title={cancel.why ?? undefined} onClick={() => write.ask("cancel")}>
@@ -133,7 +154,7 @@ function Detail({ detail, back, onChanged }: { detail: FlowTaskDetail; back: Rea
               {lanes.length > 0 || consents.length > 0 ? (
                 <ul className="fv-lanes">
                   {lanes.map((lane) => (
-                    <LaneRow key={`${lane.lane}-${lane.task}`} lane={lane} />
+                    <LaneRow key={`${lane.lane}-${lane.task}`} lane={lane} task={row.id} onOpen={() => setView({ kind: "lane", lane: lane.lane })} />
                   ))}
                   {consents.map((consent) => <ReviewConsent key={consentKey(consent)} consent={consent} onChanged={onChanged} />)}
                 </ul>
@@ -147,6 +168,9 @@ function Detail({ detail, back, onChanged }: { detail: FlowTaskDetail; back: Rea
       <RequiredLanes task={row.id} name={row.name || "Untitled task"} onChanged={onChanged} />
 
       <RestartHistory id={row.id} />
+
+      {/* A task refused at its start: why no engine was picked, and the way to choose another (frame acp-status-crew-start-refused). */}
+      {row.could_not_start ? <RouteChoose row={row} reassign={write.reassign} /> : null}
 
       <div className="fv-two">
         <section className="fv-box" aria-label="Brief">
@@ -165,14 +189,17 @@ function Detail({ detail, back, onChanged }: { detail: FlowTaskDetail; back: Rea
         <section className="fv-box" aria-label="Route">
           <h3>Route</h3>
           {detail.route ? (
-            <dl>
-              <dt>Engine</dt>
-              <dd>{detail.route.engine}</dd>
-              <dt>Model</dt>
-              <dd>{detail.route.model}</dd>
-              <dt>Tier</dt>
-              <dd>{detail.route.tier}</dd>
-            </dl>
+            <>
+              <dl>
+                <dt>Engine</dt>
+                <dd>{detail.route.engine}</dd>
+                <dt>Model</dt>
+                <dd>{detail.route.model}</dd>
+                <dt>Tier</dt>
+                <dd>{detail.route.tier}</dd>
+              </dl>
+              <RouteRejected rejected={detail.route.rejected} />
+            </>
           ) : (
             <p className="fv-muted">Not routed yet.</p>
           )}
@@ -281,39 +308,49 @@ function Detail({ detail, back, onChanged }: { detail: FlowTaskDetail; back: Rea
   );
 }
 
-function LaneRow({ lane }: { lane: FlowLane }) {
+function LaneRow({ lane, task, onOpen }: { lane: FlowLane; task: string; onOpen(): void }) {
   const facts = laneFacts(lane).filter((fact) => fact !== "Same engine as author");
   return (
     <li>
-      <span>
+      <button type="button" className="fv-lane-open" onClick={onOpen}>
         {lane.lane}
         {lane.engine ? ` · ${lane.engine}` : ""}
         {lane.model ? ` · ${lane.model}` : ""}
-      </span>
+      </button>
       <span className="fv-n">{laneWord(lane)}</span>
       {facts.length > 0 ? <span className="fv-lane-facts">{facts.join(" · ")}</span> : null}
       {lane.same_engine ? <span className="fv-badge">Same engine as author</span> : null}
       {lane.same_engine_allowed_by ? <p className="fv-lane-facts">{lane.same_engine_allowed_by === "autopilot_full"
         ? "Autopilot Full: no other vendor is signed in. Separate lead-tier run. High risk."
         : "Allowed by you, once. Separate read-only run."}</p> : null}
+      <LaneRule task={task} lane={lane.lane} />
     </li>
   );
 }
 
 function Finding({ finding }: { finding: FlowFinding }) {
+  const isDismissed = Boolean(finding.dismissed) || finding.status === "dismissed";
+  const statusWord = findingStatusWord(isDismissed ? "dismissed" : finding.status);
   return (
     <li className="fv-find">
       <div className="fv-find-top">
         <span className="fv-badge">{finding.severity}</span>
         <b>{finding.claim}</b>
-        <span className="fv-badge">{checkWord(finding.check)}</span>
+        <span className="fv-badge">{isDismissed ? "Dismissed" : checkWord(finding.check)}</span>
       </div>
       <code className="fv-path">
         {finding.path}
         {finding.line > 0 ? `:${finding.line}` : ""}
       </code>
+      <FindingDismissalNote dismissal={finding.dismissed} />
       <small className="fv-muted">
-        {finding.lane} · round {finding.round} · {findingStatusWord(finding.status)}
+        {finding.lane} · round {finding.round} · {statusWord}
+        {finding.commit ? (
+          <>
+            {" · "}
+            <code className="fv-path" title={finding.commit}>{shortCommit(finding.commit)}</code>
+          </>
+        ) : null}
         {finding.blocks ? " · blocks" : ""}
       </small>
     </li>

@@ -17,7 +17,6 @@
 //! would accept in place of a newer one.
 
 use std::path::PathBuf;
-use std::sync::Mutex;
 
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};
@@ -50,7 +49,8 @@ pub(crate) struct SealedSnapshots {
     path: PathBuf,
     profile: String,
     vault: std::sync::Arc<dyn Vault>,
-    refused: Mutex<Option<Refusal>>,
+    #[cfg(test)]
+    refused: std::sync::Mutex<Option<Refusal>>,
 }
 
 impl std::fmt::Debug for SealedSnapshots {
@@ -90,7 +90,8 @@ impl SealedSnapshots {
             path: path.into(),
             profile: profile.into(),
             vault,
-            refused: Mutex::new(None),
+            #[cfg(test)]
+            refused: std::sync::Mutex::new(None),
         }
     }
 
@@ -107,10 +108,13 @@ impl SealedSnapshots {
         if let Some(why) = refusal {
             tracing::warn!(?why, "the sealed account snapshot was not used");
         }
-        *self
-            .refused
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = refusal;
+        #[cfg(test)]
+        {
+            *self
+                .refused
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = refusal;
+        }
     }
 
     fn open(&self, bytes: &[u8]) -> Result<dc::Snapshot, Refusal> {

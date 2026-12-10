@@ -187,7 +187,7 @@ export function SnapshotSettingsSection() {
   };
 
   return (
-    <Group title={<><span>Snap Shot</span><span className="set-pill planned">Planned</span></>}>
+    <Group title="Snap Shot">
       <Row
         title="Snap Shot"
         description={enabled
@@ -217,10 +217,9 @@ export function SnapshotSettingsSection() {
             </Row>
           )}
           {recording ? (
-            <Row title="Other kinds" description="Both Shift keys, or one modifier pair. Planned.">
+            <Row title="Other kinds" description="Both Shift keys, or one modifier pair. Unavailable in this build.">
               <Button small disabled>Both Shift keys</Button>
               <Button small disabled>Modifier pair</Button>
-              <span className="set-pill planned">Planned</span>
             </Row>
           ) : null}
           {!state.shortcut_registered ? (
@@ -234,11 +233,10 @@ export function SnapshotSettingsSection() {
             title="Include accessibility text"
             description={mac
               ? "Also read the window's text and attach it. Off by default: it sends what is in another app's window. Needs Accessibility."
-              : "Planned on Windows. Reading a window's text there needs UI Automation, which is not built."}
+              : "Unavailable on Windows. Captures carry the image only."}
           >
             <input type="checkbox" role="switch" aria-label="Include accessibility text" checked={mac && includeAccessibility}
               disabled={!mac} onChange={(event) => setAccessibility(event.target.checked)} />
-            {!mac ? <span className="set-pill planned">Planned</span> : null}
           </Row>
           {accessibilityMissing ? (
             <p className="banner snapshot-warn">

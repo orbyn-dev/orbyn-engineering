@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { type Service, libraryReady, openPanelTab, startService } from "./service";
+import { type Service, libraryReady, openPanelTab, startService, toggleTerminal } from "./service";
 
 
 interface Thread {
@@ -159,7 +159,7 @@ test("usage reads the real report and limits", async ({ page }) => {
   const usage = page.getByRole("region", { name: "Usage" });
   await expect(usage.getByRole("radio", { name: "30 days" })).toBeChecked();
   await usage.getByRole("radio", { name: "7 days" }).click();
-  await usage.getByRole("button", { name: "Refresh usage" }).click();
+  await usage.getByRole("button", { name: "Scan again" }).click();
   await usage.getByRole("tab", { name: "Limits" }).click();
   await expect(usage.getByText(/reports limits|Not reported|% used|signed out/).first()).toBeVisible({ timeout: 15_000 });
 });
@@ -172,19 +172,20 @@ test("the composer picks model and effort and sets access", async ({ page }) => 
   await expect(trigger).toBeVisible();
   await trigger.click();
   const picker = page.getByRole("dialog", { name: "Choose a model" });
-  // Read the label from the Claude (SDK) group's own first option: a global index can land in another engine's group.
-  const claudeSdkFirst = picker.getByRole("group", { name: "Claude (SDK)" }).getByRole("option").first();
-  await expect(claudeSdkFirst).toBeVisible({ timeout: 15_000 });
-  const label = (await claudeSdkFirst.locator(".model-row-text b").first().innerText()).trim();
+  // Read the label from the Claude group's own first option: a global index can land in another engine's group.
+  const claudeFirst = picker.getByRole("group", { name: "Claude" }).getByRole("option").first();
+  await expect(claudeFirst).toBeVisible({ timeout: 15_000 });
+  const label = (await claudeFirst.locator(".model-row-text b").first().innerText()).trim();
   // The thread.jump shortcuts are listed in Keybindings and belong to the page: the open picker keeps them off it.
   await picker.getByRole("combobox", { name: "Search models" }).press("ControlOrMeta+2");
   await expect(picker).toBeVisible();
   await expect(page).toHaveURL(new RegExp(`#/threads/${id}$`));
-  // The one installed Claude's catalog is drawn under both of its paths, so each group carries one row for the model.
-  const optionsIn = (group: string) => picker.getByRole("group", { name: group }).getByRole("option").filter({ has: page.locator("b", { hasText: new RegExp(`^${label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`) }) });
-  await expect(optionsIn("Claude (SDK)")).toHaveCount(1);
-  await expect(optionsIn("Claude (CLI)")).toHaveCount(1);
-  await optionsIn("Claude (SDK)").click();
+  const claudeOption = picker
+    .getByRole("group", { name: "Claude" })
+    .getByRole("option")
+    .filter({ has: page.locator("b", { hasText: new RegExp(`^${label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`) }) });
+  await expect(claudeOption).toHaveCount(1);
+  await claudeOption.click();
   await expect.poll(async () => (await thread(id) as unknown as { model: string | null }).model).not.toBeNull();
   await expect(page.getByRole("button", { name: label, exact: true })).toBeVisible();
 
@@ -198,15 +199,15 @@ test("the composer picks model and effort and sets access", async ({ page }) => 
     expect((await thread(id) as unknown as { effort: string | null }).effort).not.toBeNull();
   }
 
-  await page.getByRole("button", { name: "Permissions: Supervised", exact: true }).click();
-  await page.getByRole("menuitemradio", { name: "Full access" }).click();
+  await page.getByRole("button", { name: "Permissions: Full access", exact: true }).click();
+  await expect(page.getByText("Runs all commands without restrictions.")).toBeVisible();
+  await page.getByRole("menuitemradio", { name: "Supervised" }).click();
   await expect
     .poll(async () => (await thread(id) as unknown as { lifecycle: { permission_mode: string } }).lifecycle.permission_mode)
-    .toBe("full_access");
-  await expect(page.getByText("Allow commands and edits without prompts in this thread. Crew mode decides for crew workers.")).toBeVisible();
+    .toBe("supervised");
   await page.keyboard.press("Escape");
-  await expect(page.getByRole("button", { name: "Permissions: Full access", exact: true })).toBeVisible();
-  await service.api("PATCH", `/api/threads/${id}`, { permission_mode: "supervised" });
+  await expect(page.getByRole("button", { name: "Permissions: Supervised", exact: true })).toBeVisible();
+  await service.api("PATCH", `/api/threads/${id}`, { permission_mode: "full_access" });
 });
 
 test("the side panel is one open or closed state across thread switches and a reload, and phone width ignores it", async ({ page }) => {
@@ -266,12 +267,16 @@ test("the terminal drawer opens tabs, and files and diff sources read the checko
   await page.setViewportSize({ width: 1500, height: 900 });
   const id = ids.Bravo ?? "";
   await page.goto(`${service.page}#/threads/${id}`);
-  await page.getByRole("button", { name: "Terminal" }).first().click();
-  const drawer = page.getByRole("region", { name: "Terminal" });
+  await toggleTerminal(page);
+  const drawer = page.locator(".terminal-drawer-body");
   await expect(drawer.getByText("Connected")).toBeVisible({ timeout: 10_000 });
   await drawer.getByRole("button", { name: "New terminal" }).click();
   await expect(drawer.getByRole("tab")).toHaveCount(2);
   await drawer.getByRole("button", { name: /^Close Terminal|^Close [^t]/ }).first().click();
+  const endDialog = page.getByRole("dialog", { name: "End this terminal?" });
+  await expect(endDialog).toBeVisible();
+  await endDialog.getByRole("button", { name: "End", exact: true }).click();
+  await expect(endDialog).toBeHidden();
 
   // This thread is in the skills library, which is no project of the explorer's; files open from a thread's links and the
   // palette, covered by the file specs.
@@ -285,14 +290,14 @@ test("the terminal drawer opens tabs, and files and diff sources read the checko
 test("every settings section loads from the real service", async ({ page }) => {
   const failures: string[] = [];
   page.on("response", (response) => {
-    // Crew Preview answers 404 while it is off: that is how the app learns to draw nothing of Crew.
+    // Crew Preview and Issues answer 404 when explicitly opted out: that is how the app learns to hide them.
     if (response.url().includes("/api/crew/preview") && response.status() === 404) return;
-    // Issues off answers 404 to the tracker read the same way: that is how the app learns to draw nothing of Issues.
     if (new URL(response.url()).pathname === "/api/issues/trackers" && response.status() === 404) return;
     if (response.url().includes("/api/") && response.status() >= 400) failures.push(`${response.status()} ${response.url()}`);
   });
   await page.goto(`${service.page}#/settings/general`);
   const nav = page.getByRole("navigation", { name: "Settings sections" });
+  await nav.getByRole("button", { name: "Advanced", exact: true }).click();
   for (const name of ["Chat", "Diffs & pull requests", "Keybindings", "Scheduled tasks", "Source control", "Worktrees", "Maintenance", "Labs", "About", "Archive"]) {
     await nav.getByRole("link", { name, exact: true }).click();
     await expect(page.locator(".settings-head")).toContainText(name);

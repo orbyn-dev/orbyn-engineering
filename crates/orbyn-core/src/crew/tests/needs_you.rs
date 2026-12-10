@@ -2,7 +2,7 @@
 //! cannot be hidden, hides only the wait it saw, and the flag off hides the read. The tests seed the stored shapes the rules
 //! read, so no test depends on a real engine.
 
-use orbyn_contracts::{NeedsYouItem, NeedsYouKind, NeedsYouRef};
+use orbyn_contracts::{BackgroundCrewCreate, NeedsYouItem, NeedsYouKind, NeedsYouRef};
 use serde_json::json;
 
 use super::harness::{Turn, World, brief, give_back_worker_run, key, take_worker_run, world};
@@ -28,6 +28,30 @@ fn one_item(w: &World, id: &str) -> NeedsYouItem {
     let mut ours: Vec<_> = items(w).into_iter().filter(|item| item.id == id).collect();
     assert_eq!(ours.len(), 1, "one item for {id}: {ours:?}");
     ours.pop().expect("the task's one item")
+}
+
+/// The item's title is the task's own brief outcome line: never absent for a kind with a task, never an id.
+fn assert_titled(w: &World, item: &NeedsYouItem, task_id: &str) {
+    let outcome = w
+        .core
+        .store
+        .crew_brief(task_id)
+        .unwrap()
+        .expect("the task's brief")
+        .outcome;
+    let name = item
+        .name
+        .as_deref()
+        .unwrap_or_else(|| panic!("{:?} carries no title", item.kind));
+    assert_eq!(
+        name,
+        outcome.split_whitespace().collect::<Vec<_>>().join(" ")
+    );
+    assert_ne!(name, item.id, "{:?} is titled by its id", item.kind);
+    assert!(
+        !name.contains("sha256:") && !name.contains(task_id),
+        "{name} holds an id"
+    );
 }
 
 /// A task whose worker is running and stays running.
@@ -86,6 +110,7 @@ async fn a_task_whose_worker_never_ran_is_could_not_start_and_dismissible() {
     let item = item_of(&w, NeedsYouKind::CouldNotStart, &id);
     assert_eq!(item.id, id);
     assert!(item.dismissible);
+    assert_titled(&w, &item, &id);
     assert!(item.project_id.is_some(), "the lead thread names a project");
     assert!(item.crew_id.is_some());
     assert!(!item.since.is_empty());
@@ -118,12 +143,13 @@ async fn a_task_waiting_on_a_person_is_task_needs_person_with_its_scrubbed_reaso
 
     let item = item_of(&w, NeedsYouKind::TaskNeedsPerson, &id);
     assert!(!item.dismissible);
-    let reason = item.reason.expect("the task's own reason");
+    let reason = item.reason.clone().expect("the task's own reason");
     assert!(reason.contains("A person decides"), "{reason}");
     assert!(!reason.contains('\n'), "one line: {reason}");
     assert!(reason.chars().count() <= 160, "{}", reason.chars().count());
-    // Only a could-not-stop item carries the brief and the route.
-    assert!(item.name.is_none(), "{:?}", item.name);
+    assert_titled(&w, &item, &id);
+    assert_eq!(item.name.as_deref(), Some("Undecided."));
+    // Only a could-not-stop item carries the route.
     assert!(item.engine.is_none(), "{:?}", item.engine);
     assert!(item.model.is_none(), "{:?}", item.model);
     assert!(item.task_kind.is_none(), "{:?}", item.task_kind);
@@ -149,6 +175,24 @@ async fn a_task_needs_person_item_names_the_thread_the_question_was_asked_in() {
 
     let item = item_of(&w, NeedsYouKind::TaskNeedsPerson, &id);
     assert!(item.project_id.is_some(), "the lead thread names a project");
+    assert_eq!(item.thread_id.as_deref(), Some(w.lead.as_str()));
+}
+
+#[tokio::test]
+async fn only_a_wait_the_checks_could_not_decide_is_typed_undecided() {
+    let w = crew(arc(|_, _| Turn::Hang)).await;
+    let asked = needs_person_task(&w, "Which database?").await;
+    let item = item_of(&w, NeedsYouKind::TaskNeedsPerson, &asked);
+    assert_eq!(item.checks_undecided, None);
+
+    let w = crew(arc(|_, _| Turn::Hang)).await;
+    let undecided = needs_person_task(
+        &w,
+        "No check this version can run decided the task, so a person decides.",
+    )
+    .await;
+    let item = item_of(&w, NeedsYouKind::TaskNeedsPerson, &undecided);
+    assert_eq!(item.checks_undecided, Some(true));
     assert_eq!(item.thread_id.as_deref(), Some(w.lead.as_str()));
 }
 
@@ -251,6 +295,7 @@ async fn a_task_waiting_on_a_manual_check_is_manual_check_and_not_dismissible() 
 
     let item = item_of(&w, NeedsYouKind::ManualCheck, &id);
     assert!(!item.dismissible);
+    assert_titled(&w, &item, &id);
     assert!(item.reason.is_some());
 }
 
@@ -266,6 +311,7 @@ async fn a_merge_waiting_on_a_person_is_merge_waiting() {
 
     let item = item_of(&w, NeedsYouKind::MergeWaiting, &id);
     assert_eq!(item.id, id);
+    assert_titled(&w, &item, &id);
     assert!(!item.dismissible);
     assert_eq!(item.since, crate::util::format_unix(1_800_000_000));
     assert!(item.project_id.is_some());
@@ -328,6 +374,7 @@ async fn a_stopped_task_with_a_tripwire_event_is_tripwire_stop() {
 
     let item = item_of(&w, NeedsYouKind::TripwireStop, &id);
     assert!(item.dismissible);
+    assert_titled(&w, &item, &id);
     assert_eq!(item.since, w.task(&id).updated_at);
     assert_eq!(
         item.reason.as_deref(),
@@ -358,6 +405,7 @@ async fn a_stopped_task_whose_worker_stopped_twice_is_worker_stopped_twice() {
 
     let item = item_of(&w, NeedsYouKind::WorkerStoppedTwice, &id);
     assert!(item.dismissible);
+    assert_titled(&w, &item, &id);
     assert_eq!(item.since, w.task(&id).updated_at);
     assert!(item.reason.is_some());
 }
@@ -376,9 +424,10 @@ async fn a_task_whose_last_cancel_attempt_failed_is_could_not_stop_and_not_dismi
     assert!(item.project_id.is_some(), "the lead thread names a project");
     assert_eq!(item.crew_id.as_deref(), Some(w.task(&id).crew_id.as_str()));
     assert!(!item.since.is_empty());
-    let reason = item.reason.expect("fixed words");
+    let reason = item.reason.clone().expect("fixed words");
     assert!(!reason.is_empty() && reason.chars().count() <= 160);
     // The row carries the brief and the route, so it draws without a board read.
+    assert_titled(&w, &item, &id);
     let name = item.name.expect("the task's name");
     assert!(!name.is_empty() && !name.contains('\n'), "{name}");
     assert!(name.contains("Stuck"), "{name} does not hold the outcome");
@@ -779,6 +828,7 @@ async fn a_held_command_is_its_own_wait_and_a_decision_drops_it() {
         Some("A command waits for your approval.")
     );
     assert!(!item.dismissible, "only Approvals decides a held command");
+    assert_titled(&w, &item, &task);
     let crew_id = w.task(&task).crew_id;
     assert_eq!(item.crew_id.as_deref(), Some(crew_id.as_str()));
     assert!(matches!(
@@ -862,6 +912,7 @@ async fn a_merge_held_at_the_gate_is_its_own_wait_and_a_release_drops_it() {
         !item.dismissible,
         "the merge queue answers it, not the Inbox"
     );
+    assert_titled(&w, &item, &task);
     assert_eq!(item.crew_id.as_deref(), Some(crew_id.as_str()));
     assert!(
         items(&w)
@@ -928,4 +979,189 @@ async fn a_trip_wire_stop_says_why_in_the_words_the_board_uses() {
         item.reason.as_deref(),
         Some("The task used up its budget, so the worker stopped.")
     );
+}
+
+/// The title is one line of at most 160 characters, like every other text of the item: a long outcome with line breaks is
+/// collapsed and cut, and it is still words, never the task's id. (A brief that holds a secret is refused when the task is
+/// stored, so a secret cannot reach the title; the scrub is the same one the other texts use.)
+#[tokio::test]
+async fn a_title_is_one_capped_line_and_never_an_id() {
+    let w = crew(arc(|_, _| Turn::Hang)).await;
+    let outcome = format!("Rotate the\n\tdeploy job {}", "words ".repeat(60));
+    let id = started_hanging(&w, &outcome).await;
+    let crew_id = w.task(&id).crew_id;
+    stop_task(&w, &id, "too_many_denials");
+    w.core
+        .store
+        .add_crew_autopilot_event(&id, &crew_id, "tripwire", &json!({ "in_a_row": 3 }))
+        .unwrap();
+
+    let item = item_of(&w, NeedsYouKind::TripwireStop, &id);
+    let name = item.name.expect("a title");
+    assert!(name.starts_with("Rotate the deploy job words"), "{name}");
+    assert!(!name.contains('\n') && !name.contains('\t'), "{name:?}");
+    assert!(name.chars().count() <= 160, "{}", name.chars().count());
+    assert!(!name.contains(&id) && !name.contains("sha256:"), "{name}");
+}
+
+/// Every title on the read is the task's outcome line, a budget stop included; none is an id.
+#[tokio::test]
+async fn every_title_on_the_read_is_the_tasks_title_and_never_its_id() {
+    let w = crew(arc(|_, _| Turn::Hang)).await;
+    let id = started_hanging(&w, "Gone.").await;
+    stop_task(&w, &id, "budget");
+    let item = item_of(&w, NeedsYouKind::TripwireStop, &id);
+    assert_eq!(item.name.as_deref(), Some("Gone."));
+    assert!(items(&w).iter().all(|item| {
+        item.name
+            .as_deref()
+            .is_none_or(|name| name != item.id && !name.starts_with("sha256:"))
+    }));
+}
+
+#[tokio::test]
+async fn live_low_disk_pause_appears_with_structured_fields_and_clears_when_space_returns() {
+    const GIB: u64 = 1024 * 1024 * 1024;
+    let w = crew(arc(|_, _| Turn::Hang)).await;
+    let project_id = w.core.store.thread(&w.lead).unwrap().project_id;
+    let repo = w.repo.clone();
+
+    // Below 1 GiB (640 MB) formats whole MB; above 1 GiB and below 5 GB formats 1-decimal GB.
+    crate::host::disk::set_free_for_test(&repo, Some(640 * 1024 * 1024));
+    let item = item_of(
+        &w,
+        NeedsYouKind::CouldNotStart,
+        &format!("disk-low:{project_id}"),
+    );
+    assert!(
+        !item.dismissible,
+        "live low-disk pause clears only when space returns"
+    );
+    assert_eq!(item.project_id.as_deref(), Some(project_id.as_str()));
+    assert_eq!(item.code.as_deref(), Some("disk_low"));
+    assert_eq!(item.free_bytes, Some(640 * 1024 * 1024));
+    assert_eq!(item.floor_gb, Some(5));
+    assert_eq!(
+        item.reason.as_deref(),
+        Some("Not started: 640 MB free, Crew needs 5 GB. Free space and try again.")
+    );
+    assert_eq!(item.name.as_deref(), Some("project"));
+
+    // Dismissal is refused because live low-disk pause is not dismissible.
+    let refused = w
+        .core
+        .crew_needs_you_dismiss(NeedsYouKind::CouldNotStart, &item.id, "user");
+    assert!(matches!(refused, Err(CoreError::Invalid(_))), "{refused:?}");
+
+    // Project scope sees the live item; another project or a crew scope does not.
+    assert!(
+        w.core
+            .needs_you_all(Scope::Project(&project_id))
+            .unwrap()
+            .iter()
+            .any(|one| one.id == item.id)
+    );
+    assert!(
+        w.core
+            .needs_you_all(Scope::Project("other-project"))
+            .unwrap()
+            .iter()
+            .all(|one| one.id != item.id)
+    );
+    assert!(
+        w.core
+            .needs_you_all(Scope::Crew(&w.lead))
+            .unwrap()
+            .iter()
+            .all(|one| one.id != item.id)
+    );
+
+    // 3.4 * 10^9 bytes formats as 3.1 GB.
+    crate::host::disk::set_free_for_test(&repo, Some(3_400_000_000));
+    let gb_item = item_of(&w, NeedsYouKind::CouldNotStart, &item.id);
+    assert_eq!(
+        gb_item.reason.as_deref(),
+        Some("Not started: 3.1 GB free, Crew needs 5 GB. Free space and try again.")
+    );
+    assert_eq!(gb_item.free_bytes, Some(3_400_000_000));
+
+    // A scratch project is excluded even when its volume is low on disk.
+    let scratch = w.core.new_scratch().unwrap();
+    let scratch_path = std::path::PathBuf::from(&scratch.path);
+    crate::host::disk::set_free_for_test(&scratch_path, Some(640 * 1024 * 1024));
+    assert!(
+        items(&w)
+            .iter()
+            .all(|one| one.id != format!("disk-low:{}", scratch.id))
+    );
+    assert!(
+        w.core
+            .needs_you_all(Scope::Project(&scratch.id))
+            .unwrap()
+            .iter()
+            .all(|one| one.id != format!("disk-low:{}", scratch.id))
+    );
+    crate::host::disk::set_free_for_test(&scratch_path, None);
+
+    // Freeing space clears the item without needing a dismissal.
+    crate::host::disk::set_free_for_test(&repo, Some(20 * GIB));
+    assert!(items(&w).iter().all(|one| one.id != item.id));
+    crate::host::disk::set_free_for_test(&repo, None);
+}
+
+#[tokio::test]
+async fn oscillating_watch_checks_keep_at_most_one_needs_you_row() {
+    let w = crew(arc(|_, _| Turn::Hang)).await;
+    let project_id = w.core.store.thread(&w.lead).unwrap().project_id;
+    let body: BackgroundCrewCreate = serde_json::from_value(json!({
+        "project_id": project_id,
+        "name": "Oscillating watch",
+        "template": "fix_failing_ci",
+        "trigger": { "kind": "watch", "command": "git diff --exit-code", "every_hours": 1, "on_failing": "needs_you" },
+        "budget": { "turns": 10, "minutes": 30 },
+        "daily": { "runs": 100, "turns": 1000 },
+        "utc_offset_minutes": 600,
+    }))
+    .unwrap();
+    let created = w.core.background_create(&body).await.unwrap();
+    w.core.background_set_enabled(&created.id, true).unwrap();
+    let row = w.core.store.background_crew(&created.id).unwrap().unwrap();
+
+    let ran = |pass: bool| crate::crew::watch::WatchCheck {
+        found: crate::crew::watch::WatchFound::Ran {
+            pass,
+            exit_code: Some(if pass { 0 } else { 1 }),
+        },
+        tail: None,
+    };
+
+    // Baseline pass -> fail -> pass -> fail -> pass -> fail: never creates duplicate Needs you rows.
+    for (step, pass) in [true, false, true, false, true, false]
+        .into_iter()
+        .enumerate()
+    {
+        let at = 1_800_000_000 + i64::try_from(step).unwrap() * 3600;
+        w.core
+            .record_watch_check(&row, &format!("watch:{at}"), ran(pass), at)
+            .await
+            .unwrap();
+        let watch_items: Vec<_> = items(&w)
+            .into_iter()
+            .filter(|item| item.crew_id.as_deref() == Some(created.id.as_str()))
+            .collect();
+        if pass {
+            assert!(
+                watch_items.is_empty(),
+                "pass resolves the row: {watch_items:?}"
+            );
+        } else {
+            assert_eq!(
+                watch_items.len(),
+                1,
+                "at most one Needs you row per oscillating watch: {watch_items:?}"
+            );
+            assert_eq!(watch_items[0].kind, NeedsYouKind::WatchFailing);
+        }
+    }
+    assert!(w.core.background_watch(&created.id).unwrap().flaky);
 }

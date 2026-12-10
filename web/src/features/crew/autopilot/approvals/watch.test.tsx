@@ -92,12 +92,25 @@ describe("watches in the Background list", () => {
     expect(within(row).queryByText("Passing")).toBeNull();
   });
 
-  it("offers Open the run for a watch that started a template run, once the read holds that run", async () => {
+  it("offers Open the run and Open in Flow for a watch that started a template run with a task id", async () => {
     const user = await openBackground("crew-background-watch-template");
     await user.click(screen.getByRole("button", { name: "Open the Main build watch" }));
     const panel = await screen.findByRole("region", { name: "Main build watch" });
     expect(within(panel).getByText("Failing: started Fix failing CI")).toBeVisible();
     expect(within(panel).getByRole("button", { name: "Open the run" })).toBeVisible();
+    expect(within(panel).getByRole("link", { name: "Open in Flow" })).toHaveAttribute("href", "#/crew/activity?task=task-main-1");
+  });
+
+  it("renders a neutral amber Flaky pill on oscillating watches in the list and on the watch page", async () => {
+    const user = await openBackground("crew-background-watch-flaky");
+    const row = rowOf("Redirect tests");
+    const listFlaky = within(row).getByText("Flaky", { selector: ".ap-chip" });
+    expect(listFlaky).toHaveClass("ap-chip-am");
+
+    await user.click(screen.getByRole("button", { name: "Open the Redirect tests watch" }));
+    const panel = await screen.findByRole("region", { name: "Redirect tests watch" });
+    const pageFlaky = within(panel).getByText("Flaky", { selector: ".ap-chip" });
+    expect(pageFlaky).toHaveClass("ap-chip-am");
   });
 
   it("draws a refused template start's own sentence on the row that kept it (watch-failing-template)", async () => {

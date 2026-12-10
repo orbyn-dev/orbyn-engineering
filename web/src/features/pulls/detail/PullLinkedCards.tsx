@@ -1,5 +1,5 @@
-import { RefreshCw } from "lucide-react";
-import type { KeyboardEvent } from "react";
+import { Archive, RefreshCw } from "lucide-react";
+import { useState, type KeyboardEvent } from "react";
 import type { Thread } from "../../../api/types";
 import type { PullChangeBreakdown } from "../../../generated/PullChangeBreakdown";
 import { compactAge } from "../../../lib/format";
@@ -7,10 +7,12 @@ import { useWaited } from "../../../lib/motion";
 import { useAsync, toFailure } from "../../../lib/useAsync";
 import { runStateLabels } from "../../../product/runs/stateLabels";
 import { navigate } from "../../../product/state/route";
+import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
-import { Button } from "../../../ui/controls";
+import { Button, IconButton } from "../../../ui/controls";
 import { pullChanged } from "../model/pullTopics";
-import { pullsApi } from "../api";
+import { pullsIn, threadApi } from "../api";
+import { repoPart, usePullRepo } from "./pullRepo";
 
 type Kind = "added" | "modified" | "deleted" | "renamed";
 const KINDS: { kind: Kind; label: string }[] = [
@@ -48,7 +50,8 @@ function Failed({ text, detail, onRetry }: { text: string; detail?: string; onRe
 
 /** The files by kind and the lines, as a bar with the numbers under it: never colour alone. */
 export function ChangeBreakdownCard({ projectId, number }: { projectId: string; number: number }) {
-  const read = useAsync(`pull-breakdown:${projectId}:${number}`, (signal) => pullsApi.breakdown(projectId, number, signal), { keep: true, refreshOn: pullChanged(projectId, number) });
+  const repoId = usePullRepo(), api = pullsIn(repoId);
+  const read = useAsync(`pull-breakdown:${projectId}${repoPart(repoId)}:${number}`, (signal) => api.breakdown(projectId, number, signal), { keep: true, refreshOn: pullChanged(projectId, number) });
   const waited = useWaited(read.status === "loading");
   const data = read.data;
   return (
@@ -99,40 +102,74 @@ function stand(thread: Thread): { word: string; tone: "run" | "warn" | "fail" | 
 
 /** Every thread the service links to this pull request; a row opens the thread. Titles are the people's text. */
 export function LinkedThreadsCard({ projectId, number }: { projectId: string; number: number }) {
-  const read = useAsync(`pull-linked-threads:${projectId}:${number}`, (signal) => pullsApi.linkedThreads(projectId, number, signal), { keep: true, refreshOn: pullChanged(projectId, number) });
+  const repoId = usePullRepo(), api = pullsIn(repoId);
+  const read = useAsync(`pull-linked-threads:${projectId}${repoPart(repoId)}:${number}`, (signal) => api.linkedThreads(projectId, number, signal), { keep: true, refreshOn: pullChanged(projectId, number) });
   const engines = useWorkspace((state) => state.engines.data);
+  const pushToast = useUi((state) => state.pushToast);
+  const [archiving, setArchiving] = useState<string | null>(null);
   const waited = useWaited(read.status === "loading");
   const data = read.data;
+  const visible = data === null ? null : data.filter((entry) => !entry.lifecycle?.archived_at);
   const open = (thread: Thread) => navigate({ name: "thread", id: thread.id });
   const key = (event: KeyboardEvent, thread: Thread) => {
     if (event.key !== "Enter" && event.key !== " ") return;
     event.preventDefault();
     open(thread);
   };
-  const title = data && data.length > 0 ? `Linked threads · ${data.length}` : "Linked threads";
+  const archive = async (thread: Thread) => {
+    setArchiving(thread.id);
+    try {
+      const next = await threadApi.patchThread(thread.id, { archived: true });
+      useWorkspace.getState().putThread(next);
+      read.setData((data ?? []).filter((entry) => entry.id !== thread.id));
+      pushToast("Thread archived", "done", {
+        label: "Undo",
+        run: () => {
+          void threadApi.patchThread(thread.id, { archived: false }).then(
+            (restored) => {
+              useWorkspace.getState().putThread(restored);
+              read.reload();
+            },
+            (failure: unknown) => pushToast(`Couldn't undo. ${toFailure(failure).message}`),
+          );
+        },
+      });
+    } catch (failure) {
+      pushToast(`Couldn't archive the thread. ${toFailure(failure).message}`);
+    } finally {
+      setArchiving(null);
+    }
+  };
+  const title = visible && visible.length > 0 ? `Linked threads · ${visible.length}` : "Linked threads";
   return (
     <div className="pull-card pull-linked">
       <b>{title}</b>
-      {read.status === "error" && !data ? (
+      {read.status === "error" && !visible ? (
         <Failed text="Can’t load the linked threads. Nothing is changed." onRetry={read.reload} />
-      ) : data === null ? (
+      ) : visible === null ? (
         waited ? <Skeleton label="Loading linked threads" /> : null
-      ) : data.length === 0 ? (
+      ) : visible.length === 0 ? (
         <span className="muted">No thread is linked to this pull request.</span>
       ) : (
-        data.map((thread) => {
+        visible.map((thread) => {
           const where = stand(thread);
           const engine = engines?.find((entry) => entry.id === thread.engine)?.name ?? thread.engine;
+          const busy = thread.active_run !== null || archiving === thread.id;
           return (
-            <div key={thread.id} className="pull-linked-row" role="link" tabIndex={0} onClick={() => open(thread)} onKeyDown={(event) => key(event, thread)}>
-              <span className="pull-linked-top">
-                <b>{thread.title}</b>
-                <span className="pull-linked-state" data-tone={where.tone}>{where.word}</span>
-              </span>
-              <span className="muted">
-                {engine}
-                {thread.worktree?.branch ? <> {"·"} <span className="pull-mono">{thread.worktree.branch}</span></> : null}
-              </span>
+            <div key={thread.id} className="pull-linked-item">
+              <div className="pull-linked-row" role="link" tabIndex={0} onClick={() => open(thread)} onKeyDown={(event) => key(event, thread)}>
+                <span className="pull-linked-top">
+                  <b>{thread.title}</b>
+                  <span className="pull-linked-state" data-tone={where.tone}>{where.word}</span>
+                </span>
+                <span className="muted">
+                  {engine}
+                  {thread.worktree?.branch ? <> {"·"} <span className="pull-mono">{thread.worktree.branch}</span></> : null}
+                </span>
+              </div>
+              <IconButton label="Archive thread" title="Archive thread" disabled={busy} onClick={() => void archive(thread)}>
+                <Archive size={13} aria-hidden />
+              </IconButton>
             </div>
           );
         })

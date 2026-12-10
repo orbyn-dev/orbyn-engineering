@@ -88,21 +88,30 @@ pub struct CoreConfig {
     /// What the account talks to. Ships `None`; the development stand-in exists in
     /// debug builds only.
     pub account_backend: crate::account::AccountBackendKind,
-    /// Whether the Crew tools exist. Ships `false`: Crew is Preview, with no screen yet.
+    /// Whether the Crew tools exist. Ships `true` (`ORBYN_CREW_PREVIEW=0` or `=false` opts out).
     pub crew_preview: bool,
     /// Debug builds only: whether the test seam `POST /api/crew/dev/seed-proposal` is registered
     /// (`ORBYN_DEV_SEED_PROPOSALS` at service start). A release build has no field and no route.
     #[cfg(debug_assertions)]
     pub dev_seed_proposals: bool,
+    /// Debug builds only: whether the test seam `POST /api/crew/dev/seed-merges` is registered
+    /// (`ORBYN_DEV_SEED_MERGES` at service start). A release build has no field and no route.
+    #[cfg(debug_assertions)]
+    pub dev_seed_merges: bool,
+    /// Debug builds only: the length in seconds of a watch's window in place of `every_hours` hours
+    /// (`ORBYN_CREW_WATCH_WINDOW_SECS` at service start), so a real-service test need not wait up to an
+    /// hour. A release build has no field and ignores the variable.
+    #[cfg(debug_assertions)]
+    pub crew_watch_window_secs: Option<i64>,
     /// Debug builds only: a local listener that the optional agent-device install downloads from,
     /// so a route test can hold one install open. A release build has no field and no flag.
     #[cfg(debug_assertions)]
     pub dev_agent_device_install_url: Option<String>,
-    /// Whether the Code Mode tools (`orbyn_code_search`, `orbyn_code_describe`, `orbyn_code_run`) exist. Ships `false`.
+    /// Whether the Code Mode tools (`orbyn_code_search`, `orbyn_code_describe`, `orbyn_code_run`) exist. Ships `true` (`ORBYN_CODE_MODE=0` or `=false` opts out).
     pub code_mode: bool,
-    /// Whether the issue routes exist (docs/issues.md). Ships `false`: every issue route answers 404.
+    /// Whether the issue routes exist (docs/issues.md). Ships `true` (`ORBYN_ISSUES=0` or `=false` opts out); when off, every issue route answers 404.
     pub issues: bool,
-    /// Whether the multi-repository routes exist (docs/multi-repo.md). Ships `false`: every one answers 404.
+    /// Whether the multi-repository routes exist (docs/multi-repo.md). Ships `true` (`ORBYN_MULTI_REPO=0` or `=false` opts out); when off, every one answers 404.
     pub multi_repo: bool,
     /// How engines map to tiers for the Crew router. `None` is the built-in map (Claude and Codex); an engine
     /// outside the map is a builder only. Settings will fill this in a later slice; tests use it for fake engines.
@@ -114,14 +123,21 @@ pub struct CoreConfig {
     /// The background listeners' periodic pass (schedule windows due and CI heads watched), behind the Crew Preview
     /// flag. None is off: no pass runs, not even at startup; 60s..24h only.
     pub crew_background_watch_interval: Option<Duration>,
+    /// Debug and test builds only: overrides `crew_background_watch_interval` down to milliseconds
+    /// (`ORBYN_DEV_BACKGROUND_WATCH_INTERVAL_MS` at service start), so real-service watch tests can
+    /// poll in seconds instead of waiting 60s. Release builds have neither field nor env var.
+    #[cfg(any(test, debug_assertions))]
+    pub dev_background_watch_interval: Option<Duration>,
     /// Whether a crew worker's process starts under the restriction (and is refused where
     /// none exists). Ships `true`; only tests of crew logic with fake engines turn it off.
     pub crew_confine_workers: bool,
     /// Whether a writing crew worker runs in its own worktree instead of the lead's checkout
-    /// (issue #436). Ships `false`: the worktree and its recorded checkout are built, but the
-    /// protected-file and index-flag baselines a start records are still read from the lead's
-    /// checkout, so turning it on for everyone is the rest of #436.
+    /// (issue #436). Ships `true`: a writing worker gets `<repo>-wt/crew-<member>` on branch
+    /// `crew-<member>` and the protected-file and index-flag baselines are recorded from it.
     pub crew_writer_worktrees: bool,
+    /// How often the lifecycle asks whether automatic cleanup is due. Ships one hour; only a
+    /// debug build's `ORBYN_AUTO_CLEANUP_CHECK_MS` shortens it, so a real-service test need not wait.
+    pub auto_cleanup_check: Duration,
 }
 
 impl CoreConfig {
@@ -141,21 +157,38 @@ impl CoreConfig {
             browser_in_process_gpu: false,
             account_gate: crate::account::AccountGate::default(),
             account_backend: crate::account::AccountBackendKind::default(),
-            crew_preview: false,
+            crew_preview: true,
             #[cfg(debug_assertions)]
             dev_seed_proposals: false,
             #[cfg(debug_assertions)]
+            dev_seed_merges: false,
+            #[cfg(debug_assertions)]
+            crew_watch_window_secs: None,
+            #[cfg(debug_assertions)]
             dev_agent_device_install_url: None,
-            code_mode: false,
-            issues: false,
-            multi_repo: false,
+            code_mode: true,
+            issues: true,
+            multi_repo: true,
             crew_tiers: None,
             crew_merge_required_checks: Vec::new(),
             crew_merge_watch_interval: None,
             crew_background_watch_interval: None,
+            #[cfg(any(test, debug_assertions))]
+            dev_background_watch_interval: None,
             crew_confine_workers: true,
-            crew_writer_worktrees: false,
+            crew_writer_worktrees: true,
+            auto_cleanup_check: Duration::from_secs(60 * 60),
         }
+    }
+
+    /// Effective background listener interval: production `60s..=24h` config, or in debug/test
+    /// builds the optional `dev_background_watch_interval` override.
+    pub fn effective_background_watch_interval(&self) -> Option<Duration> {
+        #[cfg(any(test, debug_assertions))]
+        if let Some(dev) = self.dev_background_watch_interval {
+            return Some(dev);
+        }
+        self.crew_background_watch_interval
     }
 }
 
@@ -182,7 +215,7 @@ pub struct Core {
     pub(crate) presence: crate::host::presence::PresenceBook,
     pub usage: Arc<UsageCenter>,
     pub clones: ClonePool,
-    pub previews: PreviewManager,
+    pub previews: Arc<PreviewManager>,
     /// Local AVDs and simulators, their actions and one writer per device (`devices`).
     pub devices: Arc<crate::devices::Devices>,
     /// For requests a person asked for, such as reading the ACP registry.
@@ -229,6 +262,8 @@ pub struct Core {
     /// objects it allows are one step, whether a member's request, a start, a correction or a
     /// release writes it.
     pub(crate) crew_lease_grants: tokio::sync::Mutex<()>,
+    /// Crew Preview: serialises creation/reading of the device's run-proof signing key file.
+    pub(crate) run_signing_lock: std::sync::Mutex<()>,
     /// The desktop app's browser for Crew page checks, when this device has one (`crew::BrowserHost`).
     pub(crate) browser_host: std::sync::Mutex<Option<std::sync::Arc<dyn crate::crew::BrowserHost>>>,
     /// Crew Preview: the bus's guards, its wake-up for a waiting `crew_ask` and who is waited on.
@@ -247,6 +282,16 @@ pub struct Core {
     pub(crate) crew_bisect: std::sync::Mutex<Option<orbyn_contracts::AutopilotBisect>>,
     /// Crew Preview: the reviewer replay's runner and its run in progress.
     pub(crate) crew_backtest: crate::crew::backtest::Slot,
+    /// Crew Preview: optional test hook for independent oracle probing and execution.
+    pub(crate) crew_oracle: crate::crew::oracle::Slot,
+    /// Crew Preview: per-(thread, bot) FIFO drain scheduler (Region D).
+    pub(crate) crew_bot_drain: Arc<crate::crew::bot_drain::BotDrainScheduler>,
+    /// Crew Preview: Chief of Staff thread channel router & delegated bot summaries (Region B).
+    pub(crate) crew_channels: Arc<crate::crew::channel_router::ThreadChannelService>,
+    /// Crew Preview: serialises draining queued channel bot sessions per project.
+    pub(crate) crew_drain_lock: tokio::sync::Mutex<()>,
+    /// Crew Preview: tracks active and reusable persistent child threads for channel bots.
+    pub(crate) crew_channel_runs: std::sync::Mutex<crate::crew::channel_runner::ChannelRunRegistry>,
     /// Engine API keys, kept in the OS keychain only (`credentials`).
     pub(crate) credentials: crate::credentials::Credentials,
     /// Personal-library environment-set values, kept in the OS keychain only, in their own service (`credentials::env_sets`).
@@ -329,6 +374,7 @@ impl Core {
         ));
         let scm_reads: Arc<crate::source_control::scm::read_cache::ScmReads> = Arc::default();
         let explorer: Arc<crate::project::explorer::ExplorerReads> = Arc::default();
+        let previews = Arc::new(PreviewManager::default());
         let runs = Arc::new(RunManager::new(RunServices {
             store: store.clone(),
             gate: gate.clone(),
@@ -345,6 +391,7 @@ impl Core {
             renders_dir: crate::conversation::renders::renders_root(&config.data_dir),
             setups: setups.clone(),
             terminals: terminals.clone(),
+            previews: previews.clone(),
         }));
         clean_stale_run_dirs(&config.data_dir.join("runs"));
         let usage = Arc::new(UsageCenter::new(&config.data_dir)?);
@@ -371,6 +418,11 @@ impl Core {
             config.data_dir.join("keybindings.json"),
             keybinding_writer.clone(),
         ));
+        account.set_host_id(usage.host_id());
+        let crew_bot_drain = Arc::new(crate::crew::bot_drain::BotDrainScheduler::new());
+        let crew_channels = Arc::new(crate::crew::channel_router::ThreadChannelService::new(
+            crew_bot_drain.clone(),
+        ));
         let core = Self {
             config,
             timings,
@@ -391,7 +443,7 @@ impl Core {
             presence: crate::host::presence::PresenceBook::default(),
             usage,
             clones: ClonePool::default(),
-            previews: PreviewManager::default(),
+            previews,
             devices,
             http,
             recovery,
@@ -439,6 +491,7 @@ impl Core {
             crew_starts: tokio::sync::Mutex::new(()),
             crew_brief_starts: std::sync::Mutex::new(std::collections::HashMap::new()),
             crew_lease_grants: tokio::sync::Mutex::new(()),
+            run_signing_lock: std::sync::Mutex::new(()),
             browser_host: std::sync::Mutex::new(None),
             crew_bus: crate::crew::Bus::default(),
             code_runs: crate::tools::mcp::code::CodeRuns::new(),
@@ -448,8 +501,13 @@ impl Core {
             crew_merges: tokio::sync::Mutex::new(()),
             crew_bisect: std::sync::Mutex::new(None),
             crew_backtest: Default::default(),
+            crew_oracle: Default::default(),
+            crew_bot_drain,
+            crew_channels,
+            crew_drain_lock: tokio::sync::Mutex::new(()),
+            crew_channel_runs: std::sync::Mutex::new(Default::default()),
             credentials: Self::system_credentials(),
-            env_sets: crate::credentials::EnvSets::system(crate::credentials::default_env_service()),
+            env_sets: Self::issue_env_sets(),
             _lock: lock,
         };
         // No verification is alive yet, so a Crew claim found now is from one that died. Cleared
@@ -661,7 +719,9 @@ impl Core {
         });
         let thread_id = thread_id_chosen.unwrap_or_else(new_id);
         let registration = setup.as_ref().map(|_| self.setups.registration(&thread_id));
-        let thread = self.store.create_registered_thread(
+        let mode = self.preference("default_permission_mode", Some(&project_id))?;
+        let mode: PermissionMode = serde_json::from_value(mode)?;
+        let thread = self.store.create_registered_thread_with_mode(
             &thread_id,
             NewThread {
                 project_id: project.id,
@@ -678,15 +738,13 @@ impl Core {
                 scratch: project.scratch,
             },
             setup.as_ref(),
+            mode,
         )?;
         // The worktree now belongs to a stored thread, which a pass can see and keep.
         drop(admission);
-        let mode = self.preference("default_permission_mode", Some(&project_id))?;
-        let mode: PermissionMode = serde_json::from_value(mode)?;
         let patch = UpdateThread {
             effort,
             options: Some(options).filter(|options| !options.is_empty()),
-            permission_mode: Some(mode).filter(|mode| *mode != PermissionMode::Supervised),
             ..UpdateThread::default()
         };
         let thread = if patch == UpdateThread::default() {
@@ -855,6 +913,46 @@ impl Core {
         git::diff(Path::new(&thread.cwd), base).await
     }
 
+    pub async fn staged_diff(&self, thread_id: &str) -> Result<Vec<orbyn_contracts::FileDiff>> {
+        let thread = self.scoped_thread(thread_id)?;
+        let project = self.store.project(&thread.project_id)?;
+        if !project.is_git {
+            return Ok(Vec::new());
+        }
+        if !project.trusted {
+            return Err(CoreError::FolderUntrusted);
+        }
+        git::staged_diff(Path::new(&thread.cwd)).await
+    }
+
+    pub async fn unstage_hunk(
+        &self,
+        thread_id: &str,
+        path: &str,
+        patch: &str,
+        actor: &str,
+    ) -> Result<()> {
+        let thread = self.scm_idle(thread_id)?;
+        let project = self.store.project(&thread.project_id)?;
+        if !project.is_git {
+            return Err(CoreError::Invalid(
+                "Unstaging is only available in Git repositories.".into(),
+            ));
+        }
+        git::validate_unstage_hunk(path, patch)?;
+        self.store.append_audit(&AuditRecord {
+            actor: actor.to_owned(),
+            action: "git.unstage_hunk".into(),
+            target: path.to_owned(),
+            decision: None,
+            source: "user".into(),
+            thread_id: Some(thread.id.clone()),
+            run_id: None,
+            detail: serde_json::Value::Null,
+        })?;
+        git::unstage_hunk(Path::new(&thread.cwd), path, patch).await
+    }
+
     /// The Jujutsu working-copy change of a thread's checkout, or `None` when it
     /// is not a jj checkout of its own. Reading lets jj snapshot, so it needs trust.
     pub async fn thread_jj_status(
@@ -875,6 +973,28 @@ impl Core {
             return Err(CoreError::FolderUntrusted);
         }
         crate::source_control::jj::status(&root).await.map(Some)
+    }
+
+    /// Publishes this machine's usage snapshot and refreshes peer snapshots when usage sync is active.
+    pub async fn sync_usage_now(&self) -> Result<usize> {
+        let settings = self.store.settings()?;
+        if !self.account.is_usage_sync_active() {
+            return Ok(0);
+        }
+        let snapshot = self
+            .usage
+            .local_snapshot(Some(&self.store), &settings)
+            .await?;
+        self.account.sync_usage_snapshot(&snapshot).await
+    }
+
+    /// Installs a missing engine using its official non-interactive installer.
+    pub async fn install_engine(
+        &self,
+        id: &str,
+        actor: &str,
+    ) -> Result<orbyn_contracts::EngineStatus> {
+        self.engines.install_engine(id, actor).await
     }
 
     /// Stops every engine, terminal and browser this process owns.
@@ -1435,7 +1555,7 @@ mod preference_consumer_tests {
             .into(),
         )
         .unwrap();
-        let report = core.storage_cleanup(false).await.unwrap();
+        let report = core.storage_cleanup(false, None).await.unwrap();
         assert!(
             Path::new(&worktree.path).exists(),
             "a pass keeps an unsettled thread's worktree"

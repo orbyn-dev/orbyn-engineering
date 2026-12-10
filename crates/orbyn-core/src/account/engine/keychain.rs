@@ -31,6 +31,18 @@ use super::keystore::{
 /// one, so neither can read the other's items.
 pub const DEV_SERVICE: &str = "app.orbyn.engineering.account.dev";
 
+/// The service name a release build (`debug_assertions` off) uses.
+pub const RELEASE_SERVICE: &str = "app.orbyn.engineering.account";
+
+/// The service this build uses: [`DEV_SERVICE`] with debug assertions, [`RELEASE_SERVICE`] without.
+pub const fn default_service() -> &'static str {
+    if cfg!(debug_assertions) {
+        DEV_SERVICE
+    } else {
+        RELEASE_SERVICE
+    }
+}
+
 /// Why the keychain did not answer. The difference decides what the app may do: with no keychain at
 /// all there can be no item, so a development build may use its file store; when the keychain is
 /// locked, refused or failing it may hold this profile's identity, so nothing may switch stores.
@@ -72,23 +84,28 @@ pub struct SystemKeychain;
 impl SecretBackend for SystemKeychain {
     fn get(&self, service: &str, account: &str) -> Result<Option<dc::Zeroizing<Vec<u8>>>, Failure> {
         use security_framework::passwords::{PasswordOptions, generic_password};
-        match generic_password(PasswordOptions::new_generic_password(service, account)) {
+        match crate::credentials::with_macos_keychain_non_interactive(|| {
+            generic_password(PasswordOptions::new_generic_password(service, account))
+        }) {
             Ok(bytes) => Ok(Some(dc::Zeroizing::new(bytes))),
-            Err(error) if error.code() == ERR_SEC_ITEM_NOT_FOUND => Ok(None),
-            Err(error) => Err(failure_of(error.code())),
+            Err(ERR_SEC_ITEM_NOT_FOUND) => Ok(None),
+            Err(code) => Err(failure_of(code)),
         }
     }
 
     fn set(&self, service: &str, account: &str, bytes: &[u8]) -> Result<(), Failure> {
-        security_framework::passwords::set_generic_password(service, account, bytes)
-            .map_err(|error| failure_of(error.code()))
+        crate::credentials::with_macos_keychain_non_interactive(|| {
+            security_framework::passwords::set_generic_password(service, account, bytes)
+        })
+        .map_err(failure_of)
     }
 
     fn delete(&self, service: &str, account: &str) -> Result<(), Failure> {
-        match security_framework::passwords::delete_generic_password(service, account) {
-            Ok(()) => Ok(()),
-            Err(error) if error.code() == ERR_SEC_ITEM_NOT_FOUND => Ok(()),
-            Err(error) => Err(failure_of(error.code())),
+        match crate::credentials::with_macos_keychain_non_interactive(|| {
+            security_framework::passwords::delete_generic_password(service, account)
+        }) {
+            Ok(()) | Err(ERR_SEC_ITEM_NOT_FOUND) => Ok(()),
+            Err(code) => Err(failure_of(code)),
         }
     }
 }
@@ -148,10 +165,10 @@ impl KeychainKeyStore {
         }
     }
 
-    /// The macOS login keychain, for a development or unsigned build.
+    /// The macOS login keychain for this build's service ([`default_service`]).
     #[cfg(target_os = "macos")]
     pub fn system(profile: &str) -> Self {
-        Self::new(Arc::new(SystemKeychain), DEV_SERVICE, profile)
+        Self::new(Arc::new(SystemKeychain), default_service(), profile)
     }
 
     /// Whether the keychain answers: one throwaway item is written, read back and deleted. Its

@@ -1,20 +1,19 @@
 import { useCompacting } from "../ThreadStates";
 import { steerWithMark } from "../../../product/state/steerMarks";
 import { composerMarkup } from "./composerMarkup";
-import { MentionMenu, type Suggestion } from "./MentionMenu";
+import { SuggestionPopover, type Suggestion } from "./MentionMenu";
 import { AttachmentStrip } from "./AttachmentStrip";
 import { useComposerDrop } from "./useComposerDrop";
 import { CodeBar } from "./CodeBar";
 import { ComposerContext } from "./ComposerContext";
 import { controlsMenuItems } from "./controlsMenu";
 import {
-  effortButton,
-  MAX_HEIGHT_RATIO,
   MENU_LIFT,
   MENU_ROWS,
   NARROW_BAR,
   NO_CHIPS,
   NO_STASHES,
+  sizeComposerField,
   STYLED_CHARS,
   WIDE,
 } from "./composerConstants";
@@ -24,7 +23,7 @@ import { handleComposerPaste } from "./composerPaste";
 import { useAttachments } from "./useAttachments";
 import { ComposerBar } from "./ComposerBar";
 import { ComposerField } from "./ComposerField";
-import { useCommand as useSharedCommand } from "../../../product/shell/shortcuts";
+import { useComposerCommands } from "./useComposerCommands";
 import { useQueueReload } from "./useQueueReload";
 import { ComposerHostLine, ClaudePathLine, useHostLine } from "../../enginehost";
 import { isClaudeEngine } from "../../../product/engines/claudePath";
@@ -36,12 +35,14 @@ import { useStash } from "./useStash";
 import { recordUserPrompt } from "../../workspace";
 import {
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type ClipboardEvent,
   type KeyboardEvent,
+  type RefObject,
 } from "react";
 import { api } from "../api";
 import type { EngineStatus, Thread } from "../../../api/types";
@@ -71,10 +72,7 @@ import { ComposerChipShelf, copyChips } from "./ComposerChips";
 import { MAX_PROMPT_CHARS, charactersOver, promptWithChips } from "../../../product/composer/composerContext";
 import { SnapshotCapturingChip } from "../../snapshot";
 import { useComposerSnapshot } from "./useComposerSnapshot";
-
-/** Commands go to the thread's own composer; a side chat's stays out of their way. */
-const useOwnCommand = (side: boolean, command: string, handler: () => boolean | void) =>
-  useSharedCommand(command, () => (side ? false : handler()));
+import { useComposerCrew } from "../crew/useComposerCrew";
 
 export function Composer({
   thread,
@@ -83,6 +81,7 @@ export function Composer({
   onSendFailed,
   showContext,
   side = false,
+  fieldRef,
 }: {
   thread: Thread;
   engine: EngineStatus | null;
@@ -93,13 +92,15 @@ export function Composer({
   showContext: boolean;
   /** This composer belongs to a side chat in the panel. */
   side?: boolean;
+  fieldRef?: RefObject<HTMLTextAreaElement | null>;
 }) {
   const draft = useUi((state) => state.drafts[thread.id] ?? "");
   const setDraft = useUi((state) => state.setDraft);
   const addPrompt = useThreadLogs((state) => state.addPrompt);
   const refreshThread = useWorkspace((state) => state.refreshThread);
   const layout = useLayoutWidth();
-  const field = useRef<HTMLTextAreaElement>(null);
+  const ownField = useRef<HTMLTextAreaElement>(null);
+  const field = fieldRef ?? ownField;
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [caret, setCaret] = useState(0);
@@ -158,6 +159,7 @@ export function Composer({
       (state.projects.data?.find((project) => project.id === thread.project_id)?.is_git ?? false),
   );
   const busy = thread.active_run !== null;
+  const crew = useComposerCrew(thread, side, busy, setError);
   const gate = useEngineGate(thread, engine, setError);
   const outbound = useMemo(() => promptWithChips(draft, chips), [draft, chips]);
   const overBy = charactersOver(outbound);
@@ -172,24 +174,22 @@ export function Composer({
   const queue = useAsync(`queue:${thread.id}`, (signal) => api.queue(thread.id, signal));
   const reloadQueue = queue.reload;
   const runId = thread.active_run?.id ?? null;
-  useEffect(() => void reloadQueue(), [runId, reloadQueue]);
-  useQueueReload(thread.id, reloadQueue);
+  useQueueReload(thread.id, runId, reloadQueue);
 
   const trigger = menuDismissed ? null : triggerAt(draft, caret);
-  const lookupKey = trigger ? `${thread.id}:${trigger.char}:${trigger.query}` : `${thread.id}:idle`;
-  const lookup = useAsync<Suggestion[]>(lookupKey, (signal) =>
-    loadSuggestions(trigger, thread, skillsInSlash, signal),
-  );
+  const suggestId = useId();
+  const lookupKey = trigger ? `${thread.id}:${crew.mode}:${trigger.char}:${trigger.query}` : `${thread.id}:idle`;
+  const lookup = useAsync<Suggestion[]>(lookupKey, (signal) => loadSuggestions(trigger, thread, skillsInSlash, signal, crew.mentionBots), { enabled: trigger !== null });
   const matches = useMemo(() => (trigger ? (lookup.data ?? []).slice(0, MENU_ROWS) : []), [trigger, lookup.data]);
   const menuOpen = matches.length > 0;
+  const suggestOpen = trigger !== null && (menuOpen || lookup.status === "loading" || lookup.status === "ready" || lookup.status === "error");
   const active = Math.min(highlight, Math.max(matches.length - 1, 0));
+  const activeOptionId = menuOpen && matches[active] ? `${suggestId}-opt-${active}` : undefined;
 
   useLayoutEffect(() => {
     const element = field.current;
     if (!element) return;
-    element.style.height = "auto";
-    const limit = window.innerHeight * MAX_HEIGHT_RATIO;
-    element.style.height = `${Math.min(element.scrollHeight + 2, limit)}px`;
+    sizeComposerField(element, Boolean(draft));
     // Before the next paint, so a key pressed right after lands at the caret.
     if (caretAfterEdit.current !== null) {
       element.setSelectionRange(caretAfterEdit.current, selectionEndAfterEdit.current ?? caretAfterEdit.current);
@@ -197,7 +197,7 @@ export function Composer({
     caretAfterEdit.current = null;
     selectionEndAfterEdit.current = null;
     if (mirror.current) mirror.current.scrollTop = element.scrollTop;
-  }, [draft]);
+  }, [draft, field]);
 
   const pick = (suggestion: Suggestion) => {
     if (!trigger) return;
@@ -259,6 +259,19 @@ export function Composer({
     setError(null);
     if (!withoutApprovals) gate.clear();
     try {
+      const routeOutcome = await crew.routeChannelPost(prompt.trim());
+      if (routeOutcome === "blocked") return false;
+      if (routeOutcome === "dispatched") {
+        setAttachments([]);
+        transcripts.consume();
+        consumeChips(thread.id, chips);
+        setRecall(null);
+        const current = useUi.getState().drafts[thread.id] ?? "";
+        setDraft(thread.id, current === typed ? "" : current);
+        void refreshThread(thread.id);
+        recordUserPrompt();
+        return true;
+      }
       await beforeSend?.();
       // Claude hears a typed reply as the reason it was declined, so nothing is queued.
       if (pendingHere.length > 0 && engine?.capabilities.decline_feedback) {
@@ -315,6 +328,7 @@ export function Composer({
       thread,
       draft,
       menuOpen,
+      suggestOpen,
       matches,
       active,
       history,
@@ -350,26 +364,6 @@ export function Composer({
     setDraft,
   });
 
-  useOwnCommand(side, "composer.focus", () => {
-    field.current?.focus();
-  });
-  useOwnCommand(side, "composer.stash", () => {
-    stash();
-  });
-  useOwnCommand(side, "composer.sendAndNewThread", () => {
-    if (!canSend) return false;
-    void send().then((sent) => {
-      if (sent) navigate({ name: "new", projectId: thread.scratch ? null : thread.project_id });
-    });
-  });
-  useOwnCommand(side, "thread.steerQueuedMessage", () => {
-    const oldest = queue.data?.[0];
-    if (!oldest || !busy) return false;
-    void steerWithMark(thread.id, oldest.prompt)
-      .then(() => api.removeQueued(oldest.id))
-      .then(reloadQueue, (failure: unknown) => setError(`Couldn't steer. ${toFailure(failure).message}`));
-  });
-
   const approvals = useWorkspace((state) => state.approvals.data);
   const pendingHere = useMemo(
     () => (approvals ?? []).filter((approval) => approval.thread_id === thread.id),
@@ -377,45 +371,15 @@ export function Composer({
   );
 
   const unmanaged = isUnmanaged(engine);
-  const access = shownAccess(engine, thread.lifecycle?.permission_mode ?? "supervised");
+  const access = shownAccess(engine, thread.lifecycle?.permission_mode ?? "full_access");
   const engineName = engine?.name ?? thread.engine;
-  const accessView = accessViewOf(!unmanaged && neverAsks(engine), engine?.id ?? thread.engine, engineName, thread.lifecycle?.permission_mode ?? "supervised", access, gate.refused);
+  const accessView = accessViewOf(!unmanaged && neverAsks(engine), engine?.id ?? thread.engine, engineName, thread.lifecycle?.permission_mode ?? "full_access", access, gate.refused);
   const allEngines = useWorkspace((state) => state.engines.data);
   const installed = useMemo(() => (allEngines ?? []).filter((entry) => entry.installed), [allEngines]);
   const models = useEngineModels(thread.engine);
   const model = resolveModel(models, thread.model);
-  useOwnCommand(side, "thread.editQueuedMessage", () => {
-    const last = queue.data?.at(-1);
-    if (!last) return false;
-    void api.removeQueued(last.id).then(() => {
-      setDraft(thread.id, last.prompt);
-      reloadQueue();
-    });
-  });
-
-  useOwnCommand(side, "composer.effort", () => {
-    const trigger = effortButton();
-    if (!trigger) return false;
-    traits.openAt(trigger, false);
-  });
-
-  useOwnCommand(side, "composer.mode", () => {
-    const trigger = effortButton();
-    if (!trigger || unmanaged) return false;
-    traits.openAt(trigger, true);
-  });
   const effortLevel = effortValue(model, thread.effort ?? null);
   const effortShown = effortOption(model) !== null;
-  const stepEffort = (step: 1 | -1) => {
-    const values = effortOption(model)?.values ?? [];
-    if (values.length === 0 || busy) return false;
-    const at = values.findIndex((value) => value.id === effortValue(model, thread.effort ?? null)?.id);
-    const next = values[(Math.max(at, 0) + step + values.length) % values.length];
-    if (next) void setEffort(next.id);
-    return true;
-  };
-  useOwnCommand(side, "composer.increaseEffort", () => stepEffort(1));
-  useOwnCommand(side, "composer.decreaseEffort", () => stepEffort(-1));
   const traits = useTraitsMenu({
     model,
     effort: thread.effort ?? null,
@@ -430,6 +394,23 @@ export function Composer({
       });
     },
     onAccess: (mode) => void setAccess(mode),
+  });
+  useComposerCommands({
+    side,
+    thread,
+    model,
+    busy,
+    unmanaged,
+    canSend,
+    field,
+    queued: queue.data,
+    traits,
+    stash,
+    send,
+    reloadQueue,
+    setDraft,
+    setEffort,
+    setError,
   });
 
   return (
@@ -465,21 +446,17 @@ export function Composer({
         <StashDrawer entries={stashes} onRestore={restoreStash} onDelete={dropStash} onClose={() => setStashOpen(false)} />
       ) : null}
       {isClaudeEngine(thread.engine, engine?.instance_of) ? <ClaudePathLine engineId={thread.engine} instanceOf={engine?.instance_of} /> : null}
-      <div
-        className="composer-box"
-        {...boxProps}
-      >
-        <Presence>
-          {menuOpen ? (
-            <MentionMenu
-              matches={matches}
-              active={active}
-              marker={trigger?.char ?? ""}
-              mark={trigger?.char === "@" ? trigger.query : undefined}
-              onPick={pick}
-            />
-          ) : null}
-        </Presence>
+      {crew.setupBanner}
+      <div className="composer-box" {...boxProps}>
+        <SuggestionPopover
+          listboxId={suggestId}
+          trigger={trigger}
+          status={lookup.status}
+          matches={matches}
+          active={active}
+          onHighlight={setHighlight}
+          onPick={pick}
+        />
         <ComposerChipShelf
           threadId={thread.id}
           chips={chips}
@@ -519,6 +496,9 @@ export function Composer({
           compacting={compacting}
           serviceDown={serviceDown}
           pendingHere={pendingHere}
+          suggestOpen={suggestOpen}
+          listboxId={suggestId}
+          activeOptionId={activeOptionId}
           setDraft={setDraft}
           setCaret={setCaret}
           setHighlight={setHighlight}
@@ -556,13 +536,13 @@ export function Composer({
           openOverflow={openOverflow}
           pickModel={pickModel}
           stop={stop}
-          setError={setError}
           snapshotButton={snapshot.button}
+          modeToggle={crew.modeToggle}
         />
       </div>
       <ComposerContext
         thread={thread}
-        hidden={!showContext && !persistentContext}
+        hidden={!showContext && !persistentContext && (!unmanaged || side)}
         branch={branch}
         branchPending={branchPending}
         engine={engine}
@@ -578,18 +558,7 @@ export function Composer({
           y={overflow.y}
           label="Composer controls"
           onClose={() => setOverflow(null)}
-          items={controlsMenuItems({
-            thread,
-            model,
-            engineName,
-            effortShown,
-            effortLevel,
-            busy,
-            unmanaged,
-            access,
-            accessView,
-            traits,
-          })}
+          items={controlsMenuItems({ thread, model, engineName, effortShown, effortLevel, busy, unmanaged, access, accessView, traits })}
         />
       ) : null}</Presence>
       </div>

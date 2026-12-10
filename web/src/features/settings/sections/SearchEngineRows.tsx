@@ -18,7 +18,7 @@ export function SearchEngineRows() {
     // Saved as it is typed once it is valid; while it is invalid the last valid address stays in use.
     if (checkSearchAddress(next).ok) setPrefs({ previewSearchAddress: next.trim() });
   };
-  const meanwhile = saved && checkSearchAddress(saved).ok ? "the last saved address" : "DuckDuckGo";
+  const meanwhile = saved && checkSearchAddress(saved).ok ? "the last saved address" : "Google";
   const preview = check.ok ? customSearchUrl(draft, SEARCH_PREVIEW_WORDS) : null;
   return (
     <>
@@ -27,8 +27,8 @@ export function SearchEngineRows() {
           setDraft(saved);
           setPrefs({ previewSearchEngine: event.target.value });
         }}>
-          <option value="duckduckgo">DuckDuckGo</option>
           <option value="google">Google</option>
+          <option value="duckduckgo">DuckDuckGo</option>
           <option value="bing">Bing</option>
           <option value="brave">Brave</option>
           <option value="kagi">Kagi</option>

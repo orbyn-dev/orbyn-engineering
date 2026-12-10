@@ -359,6 +359,14 @@ test("kiro message_steering: steer uses _session/steer, never cancel-and-repromp
   await settle();
   assert.equal(runs(h, id).length, 1, "a native steer never ends the run");
   assert.equal(replay.sent("session/cancel").length, 0);
+  // The recorded reply ends with a `[STEERING steer-...: ...]` note split over twenty-five chunks;
+  // none of it reaches the person, and the rest of the reply does, in order.
+  const reply = h.all
+    .filter((frame) => frame.type === "delta" && frame.sendId === id && frame.update.sessionUpdate === "agent_message_chunk")
+    .map((frame) => frame.update.content.text)
+    .join("");
+  assert.ok(reply.endsWith("steering fixture observed"), JSON.stringify(reply));
+  assert.doesNotMatch(reply, /STEERING|\[/);
   assertAutopilotOff(replay);
   await close(h);
   replay.done();

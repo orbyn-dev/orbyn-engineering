@@ -83,7 +83,7 @@ it("cancelling a dialog writes nothing", async () => {
   const user = userEvent.setup();
   await user.click(within(await rowOf("orbyn-engine")).getByRole("button", { name: "Trust…" }));
   const dialog = await screen.findByRole("dialog", { name: "Trust orbyn-engine?" });
-  expect(within(dialog).getByText("Agents can read files, run commands and edit code in this folder. Trust folders you know.")).toBeVisible();
+  expect(within(dialog).getByText("Agents can run and edit here. Trust folders you know.")).toBeVisible();
   await user.click(within(dialog).getByRole("button", { name: "Don’t trust" }));
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(mock.writes).toEqual([]);
@@ -257,4 +257,28 @@ it("an untrusted folder with no Git is trusted first: Trust is offered and Set u
   expect(within(notes).getByText("Not trusted")).toBeVisible();
   expect(within(notes).getByRole("button", { name: "Trust…" })).toBeVisible();
   expect(within(notes).queryByRole("button", { name: "Set up Git" })).toBeNull();
+});
+
+it("opens the unified scan dialog from Add repository, batch-adds selected folders, and runs the trust prompt", async () => {
+  const mock = show();
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "Add repository" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Scan a folder…" }));
+  const dialog = await screen.findByRole("dialog", { name: "Scan a folder for repositories" });
+  expect(within(dialog).getByText("orbyn")).toBeVisible();
+
+  await user.type(within(dialog).getByRole("textbox", { name: "Folder or .code-workspace file" }), "/work");
+  await user.click(within(dialog).getByRole("button", { name: "Scan" }));
+  const results = await within(dialog).findByRole("region", { name: "Scan results" });
+
+  await user.click(within(results).getByRole("checkbox", { name: /notes/ }));
+  await user.click(within(dialog).getByRole("button", { name: "Add 1 repository" }));
+
+  const trust = await screen.findByRole("dialog", { name: "Trust orbyn-docs?" });
+  await user.click(within(trust).getByRole("button", { name: "Trust folder" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+  expect(mock.writes).toEqual(["add:/work/orbyn-docs", "trust:orbyn-docs"]);
+  const added = await rowOf("orbyn-docs");
+  expect(within(added).getByText("Trusted")).toBeVisible();
 });

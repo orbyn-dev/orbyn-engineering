@@ -67,10 +67,13 @@ pub const ENFORCED: &[(&str, &str)] = &[
     ("POST", "/api/account/sync/pause"),
     ("POST", "/api/account/sync/resume"),
     // Crew person writes (behind local_only).
+    ("POST", "/api/crew/backtest/settings"),
     ("POST", "/api/crew/backtest/start"),
     ("POST", "/api/crew/backtest/{id}/stop"),
     ("POST", "/api/crew/capacity/settings"),
     ("POST", "/api/crew/capacity/tasks/{id}"),
+    ("POST", "/api/crew/oracle/settings"),
+    ("POST", "/api/crew/oracle/tasks/{id}/run"),
     ("POST", "/api/crew/approvals/second-engine/{id}/dismiss"),
     ("POST", "/api/crew/approvals/{id}/approve-once"),
     ("POST", "/api/crew/approvals/{id}/deny"),
@@ -102,6 +105,8 @@ pub const ENFORCED: &[(&str, &str)] = &[
     ("POST", "/api/crew/escapes/{id}/check/retry"),
     ("POST", "/api/crew/escapes/{id}/check/withdraw"),
     ("POST", "/api/crew/escapes/{id}/check/approve"),
+    ("POST", "/api/crew/flow/findings/{id}/dismiss"),
+    ("POST", "/api/crew/flow/messages/send"),
     ("POST", "/api/crew/lessons"),
     ("PATCH", "/api/crew/lessons/{id}"),
     ("DELETE", "/api/crew/lessons/{id}"),
@@ -116,6 +121,12 @@ pub const ENFORCED: &[(&str, &str)] = &[
     ("POST", "/api/crew/projects/{id}/pinned-ref/confirm"),
     ("POST", "/api/crew/projects/{id}/pinned-ref/reset"),
     ("POST", "/api/crew/projects/{id}/worker-provider/set"),
+    ("PUT", "/api/crew/settings"),
+    ("PUT", "/api/crew/projects/{id}/profile"),
+    ("POST", "/api/crew/projects/{id}/profile/probe"),
+    ("POST", "/api/crew/threads/{id}/channel/post"),
+    ("POST", "/api/crew/flow/tasks/{id}/lanes"),
+    ("POST", "/api/crew/flow/tasks/{id}/lanes/cancel"),
     ("POST", "/api/crew/review/{task_id}/consent"),
     ("POST", "/api/crew/review/{task_id}/remove-lane"),
     ("POST", "/api/crew/settings/engine-tiers/save"),
@@ -123,10 +134,14 @@ pub const ENFORCED: &[(&str, &str)] = &[
     ("POST", "/api/crew/tasks/{id}/cancel"),
     ("POST", "/api/crew/tasks/{id}/merge"),
     ("POST", "/api/crew/tasks/{id}/rerun-checks"),
+    ("POST", "/api/crew/tasks/{id}/prove-head"),
+    ("POST", "/api/crew/tasks/{id}/checks"),
     ("POST", "/api/crew/tasks/{id}/checks/{check}/decide"),
     ("POST", "/api/crew/tasks/{id}/retry-elsewhere"),
     ("POST", "/api/crew/tasks/{id}/reassign"),
+    ("POST", "/api/crew/flow/tasks/{id}/artifacts/prune"),
     ("POST", "/api/crew/lead/{thread_id}/close"),
+    ("POST", "/api/crew/needs-you/answer"),
     // Code Mode: stopping a live script run is the person's own stop button (docs/code-mode.md).
     ("POST", "/api/code-runs/{id}/cancel"),
     // Devices: every action is a Person write, and only the person's click installs agent-device
@@ -136,6 +151,9 @@ pub const ENFORCED: &[(&str, &str)] = &[
     ("POST", "/api/devices/tools/agent-device/install"),
     ("POST", "/api/devices/{id}/actions"),
     ("POST", "/api/devices/{id}/push"),
+    ("POST", "/api/devices/{id}/restart"),
+    ("POST", "/api/devices/{id}/shutdown"),
+    ("POST", "/api/devices/{id}/start"),
     ("PUT", "/api/devices/agent-access"),
     ("PUT", "/api/devices/agent-access/grant/paused"),
     ("PUT", "/api/devices/{id}/tools"),
@@ -148,6 +166,7 @@ pub const ENFORCED: &[(&str, &str)] = &[
     ("DELETE", "/api/engines/custom/{id}"),
     ("POST", "/api/engines/probe-binary"),
     ("POST", "/api/engines/update-all"),
+    ("POST", "/api/engines/{id}/install"),
     ("POST", "/api/engines/{id}/install-recommended"),
     ("POST", "/api/engines/{id}/native-sessions/delete"),
     ("POST", "/api/engines/{id}/update"),
@@ -176,6 +195,7 @@ pub const ENFORCED: &[(&str, &str)] = &[
     ("POST", "/api/settings/engine-credentials/{engine}/retry"),
     ("DELETE", "/api/settings/engine-credentials/{engine}/key"),
     ("PUT", "/api/settings/preferences"),
+    ("POST", "/api/settings/reset-app"),
     ("PUT", "/api/settings/secrets/formats/{id}"),
     ("POST", "/api/settings/secrets/patterns"),
     ("GET", "/api/settings/secrets/patterns/{id}"),
@@ -191,6 +211,7 @@ pub const ENFORCED: &[(&str, &str)] = &[
     ("POST", "/api/projects/{id}/pulls/close"),
     ("PATCH", "/api/projects/{id}/pulls/{number}"),
     ("POST", "/api/projects/{id}/pulls/{number}/action"),
+    ("POST", "/api/projects/{id}/pulls/{number}/checks/rerun"),
     ("POST", "/api/projects/{id}/pulls/{number}/comments"),
     (
         "PATCH",
@@ -232,6 +253,8 @@ pub const ENFORCED: &[(&str, &str)] = &[
     ("POST", "/api/threads/{id}/branches/switch"),
     ("POST", "/api/threads/{id}/computer"),
     ("POST", "/api/threads/{id}/console"),
+    ("POST", "/api/threads/{id}/terminals/{terminal}/answer"),
+    ("POST", "/api/threads/{id}/diff/unstage"),
     ("PUT", "/api/threads/{id}/files/content"),
     ("POST", "/api/threads/{id}/files/mutate"),
     ("POST", "/api/threads/{id}/pulls/{number}/merge"),
@@ -256,6 +279,7 @@ pub const ENFORCED: &[(&str, &str)] = &[
     ("POST", "/api/threads/{id}/issue-links/remove"),
     // Execution profiles (docs/execution-profiles-and-library.md, Part 1).
     ("POST", "/api/profiles"),
+    ("PUT", "/api/profiles/default"),
     ("PATCH", "/api/profiles/{id}"),
     ("DELETE", "/api/profiles/{id}"),
     ("PUT", "/api/threads/{id}/profile"),
@@ -281,6 +305,7 @@ pub const ENFORCED: &[(&str, &str)] = &[
     ("POST", "/api/library/env-sets"),
     ("PATCH", "/api/library/env-sets/{id}"),
     ("DELETE", "/api/library/env-sets/{id}"),
+    ("POST", "/api/library/env-sets/{id}/apply"),
     ("PUT", "/api/library/env-sets/{id}/keys/{key}"),
     ("DELETE", "/api/library/env-sets/{id}/keys/{key}"),
     ("POST", "/api/library/import"),
@@ -288,6 +313,12 @@ pub const ENFORCED: &[(&str, &str)] = &[
     ("POST", "/api/projects/{id}/repo-threads"),
     ("POST", "/api/threads/{id}/repos"),
     ("DELETE", "/api/threads/{id}/repos/{repo_id}"),
+    // Persistent memory (pass 508): reads are Local, every mutation is a Person write.
+    ("POST", "/api/memory"),
+    ("PATCH", "/api/memory/{id}"),
+    ("POST", "/api/memory/{id}/approve"),
+    ("DELETE", "/api/memory/{id}"),
+    ("POST", "/api/memory/{id}/restore"),
 ];
 
 /// Routes that stay `Local` as a whole but check the key in their handler for part of the request body (docs/worker-token-isolation.md,
@@ -522,6 +553,16 @@ pub const PERSON: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/crew/oracle/settings",
+        "Crew write behind local_only: per-project independent oracle opt-in settings and merge gating",
+    ),
+    (
+        "POST",
+        "/api/crew/oracle/tasks/{id}/run",
+        "Crew write behind local_only: person-triggered read-only independent oracle run on a passed task",
+    ),
+    (
+        "POST",
         "/api/crew/approvals/second-engine/{id}/dismiss",
         "Crew write behind local_only: dismisses a second-engine notice",
     ),
@@ -619,6 +660,11 @@ pub const PERSON: &[(&str, &str, &str)] = &[
         "POST",
         "/api/crew/background/{id}/update",
         "Crew write behind local_only: edits a background worker",
+    ),
+    (
+        "POST",
+        "/api/crew/backtest/settings",
+        "Crew write behind local_only: the person saves opt-in per-project reviewer backtest lanes, history window and per-engine token budgets",
     ),
     (
         "POST",
@@ -756,6 +802,46 @@ pub const PERSON: &[(&str, &str, &str)] = &[
         "Crew write behind local_only: the person chooses whether a project's workers stay on the lead's provider or may go to any allowed one",
     ),
     (
+        "PUT",
+        "/api/crew/settings",
+        "Crew write behind local_only: the person updates global Crew defaults and default bot roster",
+    ),
+    (
+        "PUT",
+        "/api/crew/projects/{id}/profile",
+        "Crew write behind local_only: the person confirms or updates a project's Crew profile and bot roster",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/profile/probe",
+        "Crew write behind local_only: the person triggers SetupProber to propose a project's Crew profile",
+    ),
+    (
+        "POST",
+        "/api/crew/threads/{id}/channel/post",
+        "Crew write behind local_only: the person posts and routes a message through a Chief of Staff thread channel",
+    ),
+    (
+        "POST",
+        "/api/crew/flow/findings/{id}/dismiss",
+        "Crew write behind local_only: the person dismisses a finding as not a problem with an optional one-line reason",
+    ),
+    (
+        "POST",
+        "/api/crew/flow/messages/send",
+        "Crew write behind local_only: the person sends a message directly to a worker lane",
+    ),
+    (
+        "POST",
+        "/api/crew/flow/tasks/{id}/lanes",
+        "Crew write behind local_only: the person adds or queues a review lane with optional focus, engine and tier",
+    ),
+    (
+        "POST",
+        "/api/crew/flow/tasks/{id}/lanes/cancel",
+        "Crew write behind local_only: the person cancels a person-added review lane",
+    ),
+    (
         "POST",
         "/api/crew/review/{task_id}/consent",
         "Crew write behind local_only: the person consents once or waits for a same-engine reviewer",
@@ -769,6 +855,11 @@ pub const PERSON: &[(&str, &str, &str)] = &[
         "POST",
         "/api/crew/settings/engine-tiers/save",
         "Crew write behind local_only: the person assigns ACP engines to tiers",
+    ),
+    (
+        "POST",
+        "/api/crew/flow/tasks/{id}/artifacts/prune",
+        "Crew write behind local_only: the person prunes local artifact blobs of a closed task while keeping their hashes",
     ),
     (
         "POST",
@@ -797,6 +888,16 @@ pub const PERSON: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/crew/tasks/{id}/prove-head",
+        "Crew write behind local_only: the person's proof of a task's checks on its pull request's current head",
+    ),
+    (
+        "POST",
+        "/api/crew/tasks/{id}/checks",
+        "Crew write behind local_only: the person saves a new persistent check definition from a closed task's report",
+    ),
+    (
+        "POST",
         "/api/crew/tasks/{id}/checks/{check}/decide",
         "Crew write behind local_only: the person passes or denies a manual check that holds the task",
     ),
@@ -809,6 +910,11 @@ pub const PERSON: &[(&str, &str, &str)] = &[
         "POST",
         "/api/crew/tasks/{id}/reassign",
         "Crew write behind local_only: the person's drop of a task that could not start onto an engine chip, which starts it again on that engine",
+    ),
+    (
+        "POST",
+        "/api/crew/needs-you/answer",
+        "Crew write behind local_only: the person answers an open worker crew_ask question directly from Needs you",
     ),
     (
         "POST",
@@ -849,6 +955,11 @@ pub const PERSON: &[(&str, &str, &str)] = &[
         "POST",
         "/api/engines/update-all",
         "updates all engine software",
+    ),
+    (
+        "POST",
+        "/api/engines/{id}/install",
+        "installs engine software",
     ),
     (
         "POST",
@@ -967,6 +1078,11 @@ pub const PERSON: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/projects/{id}/pulls/{number}/checks/rerun",
+        "re-runs failed jobs of a check on the forge as the person",
+    ),
+    (
+        "POST",
         "/api/projects/{id}/pulls/{number}/review",
         "submits a review, which can approve, as the person",
     ),
@@ -1029,6 +1145,11 @@ pub const PERSON: &[(&str, &str, &str)] = &[
         "PUT",
         "/api/settings/preferences",
         "changes scoped preferences",
+    ),
+    (
+        "POST",
+        "/api/settings/reset-app",
+        "Erases all local Orbyn app data and resets the database; only the person may run a full app reset.",
     ),
     (
         "PUT",
@@ -1124,6 +1245,16 @@ pub const PERSON: &[(&str, &str, &str)] = &[
         "POST",
         "/api/threads/{id}/console",
         "runs a command as the person in the thread's checkout",
+    ),
+    (
+        "POST",
+        "/api/threads/{id}/terminals/{terminal}/answer",
+        "types an answer into a terminal as the person",
+    ),
+    (
+        "POST",
+        "/api/threads/{id}/diff/unstage",
+        "unstages a hunk in the person's checkout index",
     ),
     (
         "POST",
@@ -1266,6 +1397,11 @@ pub const PERSON: &[(&str, &str, &str)] = &[
         "the person saves an execution profile, which can name full access or Autopilot Full",
     ),
     (
+        "PUT",
+        "/api/profiles/default",
+        "sets or clears the default execution profile for new threads and crews",
+    ),
+    (
         "PATCH",
         "/api/profiles/{id}",
         "the person changes an execution profile, which can name full access or Autopilot Full",
@@ -1386,6 +1522,11 @@ pub const PERSON: &[(&str, &str, &str)] = &[
         "the person deletes an environment set and every keychain value in it",
     ),
     (
+        "POST",
+        "/api/library/env-sets/{id}/apply",
+        "starts a terminal in the person's shell with the saved values of an environment set",
+    ),
+    (
         "PUT",
         "/api/library/env-sets/{id}/keys/{key}",
         "the person stores a secret value in the OS keychain",
@@ -1442,8 +1583,48 @@ pub const PERSON: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/devices/{id}/start",
+        "boots a local simulator from the person's click; person-only and never reachable through the agent path (docs/devices.md)",
+    ),
+    (
+        "POST",
+        "/api/devices/{id}/restart",
+        "shuts a local simulator down and boots it again from the person's click; person-only and never reachable through the agent path (docs/devices.md)",
+    ),
+    (
+        "POST",
+        "/api/devices/{id}/shutdown",
+        "shuts a local device down from the person's click; person-only and never reachable through the agent path (docs/devices.md)",
+    ),
+    (
+        "POST",
         "/api/code-runs/{id}/cancel",
         "the person stops a live Code Mode run and denies the approval it waits on; no engine or worker stops another's work (docs/code-mode.md)",
+    ),
+    (
+        "POST",
+        "/api/memory",
+        "the person saves a new memory entry on this device",
+    ),
+    (
+        "PATCH",
+        "/api/memory/{id}",
+        "the person edits a saved memory entry",
+    ),
+    (
+        "POST",
+        "/api/memory/{id}/approve",
+        "the person approves a pending memory suggestion",
+    ),
+    (
+        "DELETE",
+        "/api/memory/{id}",
+        "the person forgets a memory or discards a pending suggestion",
+    ),
+    (
+        "POST",
+        "/api/memory/{id}/restore",
+        "the person restores a forgotten memory within its 10-second Undo window",
     ),
 ];
 

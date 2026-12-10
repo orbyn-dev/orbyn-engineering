@@ -51,6 +51,10 @@
   outline: 2px solid var(--color-primary);
   outline-offset: -2px;
 }
+.browser-frame[data-agent-active] {
+  outline: 2px solid var(--color-blueSolid);
+  outline-offset: -2px;
+}
 /* The page's own box, centred in the stage, which the frame fills exactly. */
 .browser-box {
   position: absolute;
@@ -156,9 +160,12 @@
   flex-direction: column;
   align-items: center;
   gap: 8px;
+  min-width: 0;
+  max-width: 100%;
   padding: 48px 24px;
   color: var(--color-muted);
   text-align: center;
+  overflow-wrap: anywhere;
 }
 .browser-start h3 {
   color: var(--color-text);
@@ -168,12 +175,24 @@
   flex-direction: column;
   gap: 4px;
   width: 100%;
+  min-width: 0;
+  max-width: 100%;
   margin: 8px 0 0;
   padding: 0;
   list-style: none;
 }
-.browser-start button {
+.browser-start li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+.browser-start button:not(.icon-btn) {
+  flex: 1;
   width: 100%;
+  min-width: 0;
+  max-width: 100%;
   padding: 6px 10px;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
@@ -181,10 +200,15 @@
   color: var(--color-text);
   font: inherit;
   text-align: left;
+  overflow-wrap: anywhere;
   cursor: pointer;
+}
+.terminal-host .xterm {
+  background-color: var(--color-raised);
 }
 .terminal-host .xterm-viewport {
   overscroll-behavior: contain;
+  background-color: var(--color-raised) !important;
 }
 
 .attachment-strip li[data-failed] {
@@ -266,6 +290,9 @@ button.context-meter:hover:not(:disabled) {
   background: var(--color-surface);
   color: var(--color-muted);
 }
+.branch-find:focus-within {
+  border-color: var(--color-focus);
+}
 .branch-find input {
   flex: 1;
   min-width: 0;
@@ -340,6 +367,9 @@ button.context-meter:hover:not(:disabled) {
 /* The other tabs inset their empty states 16px from the panel edge; Empty itself has no side padding. */
 .side-chat-panel > .empty {
   padding: 12px 16px;
+}
+.chips {
+  padding-top: 4px;
 }
 .side-chat {
   display: flex;
@@ -420,9 +450,15 @@ button.context-meter:hover:not(:disabled) {
 
 .browser-profile {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+  max-width: 100%;
   font-size: 12px;
+}
+.browser-profile select {
+  min-width: 0;
+  max-width: 100%;
 }
 
 .preview-float {
@@ -516,10 +552,12 @@ div.browser-bridge-row {
 /* Agent input remains a viewer cue; it cannot intercept a person's page input. */
 .browser-agent-cursor {
   position: absolute;
+  top: 0;
+  left: 0;
   z-index: 2;
   pointer-events: none;
   color: var(--color-primary);
-  transition: left var(--m-page) var(--m-io), top var(--m-page) var(--m-io);
+  transition: transform var(--m-page) var(--m-io);
 }
 .browser-agent-cursor svg {
   fill: var(--color-raised);
@@ -555,12 +593,16 @@ div.browser-bridge-row {
   flex: none;
   align-items: center;
   gap: 4px;
+  min-width: 0;
+  max-width: 100%;
   padding: 1px 6px;
   border: 1px solid var(--color-border);
   border-radius: 999px;
   color: var(--color-muted);
   font-size: var(--text-meta);
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .outside-file .file-source {
@@ -570,6 +612,19 @@ div.browser-bridge-row {
 /* Side panel, design v11: text tabs, flat file rows, small mono hunks, a drawer for the terminal. */
 .tabpanel {
   padding: 0 6px 10px;
+}
+.tabpanel[data-flush] > .empty,
+.files-viewer > .empty,
+.explorer-file > .empty {
+  padding: 16px;
+}
+.tabpanel[data-flush] > :is(.loading, .error-state),
+.files-viewer > :is(.loading, .error-state),
+.explorer-file > :is(.loading, .error-state) {
+  margin-inline: 12px;
+}
+.tabpanel[data-flush] > .lib {
+  padding: 12px;
 }
 
 .panel-bar {
@@ -602,7 +657,7 @@ div.browser-bridge-row {
   font-size: var(--text-meta);
 }
 .browser-tabs {
-  padding: 0 10px 4px;
+  padding: 4px 10px;
   gap: 6px;
 }
 .browser-note {
@@ -614,7 +669,7 @@ div.browser-bridge-row {
   border-top: 1px solid var(--color-border);
 }
 .terminal-host {
-  padding: 8px 14px;
+  padding: 8px 12px;
   border-radius: 0;
   background: transparent;
   font-family: var(--font-mono);
@@ -675,10 +730,10 @@ div.browser-bridge-row {
 }
 .conn-banner {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 12px;
-  width: 100%;
-  max-width: var(--reading-w);
+  width: min(var(--reading-w), calc(100% - 32px));
   margin: 0 auto 10px;
   padding: 10px 14px;
   border-radius: var(--radius-14);
@@ -855,4 +910,87 @@ div.browser-bridge-row {
 .browser-size-pill span {
   color: var(--color-muted);
   opacity: 0.8;
+}
+
+.browser-load {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 12px;
+  border-bottom: 1px solid var(--color-border);
+  color: var(--color-muted);
+  font-size: var(--text-meta);
+}
+.browser-load p {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  min-width: 0;
+}
+.browser-load span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.browser-load-failed {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 48px 24px;
+  text-align: center;
+}
+.browser-load-failed h2 {
+  margin: 0;
+  font-size: var(--text-heading);
+}
+.browser-load-failed p {
+  margin: 0 0 8px;
+  max-width: 36ch;
+  color: var(--color-muted);
+}
+
+/* Agent-active, Take over, and Hand back banner (parity H16, Pass 504). */
+.browser-agent-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  margin: 0 10px 6px;
+  padding: 6px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-sunken);
+  color: var(--color-text);
+  font-size: var(--text-meta);
+}
+.browser-agent-banner[data-agent-state="agent-active"],
+.browser-agent-banner[data-agent-state="handed-back"] {
+  border-color: color-mix(in srgb, var(--color-blueSolid) 30%, transparent);
+  background: var(--color-blueSoft);
+}
+.browser-agent-banner[data-agent-state="paused"] {
+  border-color: var(--color-warnBorder);
+  background: var(--color-warnSoft);
+}
+.browser-agent-banner > svg {
+  flex: none;
+  color: var(--color-blue);
+}
+.browser-agent-banner[data-agent-state="paused"] > svg {
+  color: var(--color-warnText);
+}
+.browser-agent-banner-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.browser-agent-banner .btn {
+  flex: none;
 }

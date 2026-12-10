@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import type { Param } from "./contract";
-import { capped, checkItem, checkKeyName, confirmFromFailure, exportFileName, importNotice, isOneLine, keychainNote, placeholdersOf, plain, runGrantText, sourceLabel, scrubValue, startValues, valueProblems, valuesBody } from "./model";
+import { capped, checkItem, checkKeyName, confirmFromFailure, describeAppliedSets, duplicateWorkflowName, exportFileName, importNotice, isOneLine, keychainNote, placeholdersOf, plain, runGrantText, sourceLabel, scrubValue, startValues, valueProblems, valuesBody, workflowReadOnlyState } from "./model";
 
 const choice: Param = { name: "package", label: "Package", kind: "choice", default: "auth", required: true, choices: ["auth", "web"] };
 
@@ -140,4 +140,28 @@ it("says an import's result in one line, with any refusal", () => {
   expect(importNotice({ created: 1, renamed: 2, refused: 0 })).toBe("Imported 3 items to Personal.");
   expect(importNotice({ created: 0, renamed: 0, refused: 1 })).toBe("Nothing was imported. 1 entry was refused.");
   expect(importNotice({ created: 0, renamed: 0, refused: 2 })).toBe("Nothing was imported. 2 entries were refused.");
+});
+
+it("describes applied env sets by saved and missing keys without values", () => {
+  const sets = [
+    { id: "s1", name: "work-laptop", description: "", keys: [{ name: "API_BASE", present: true }, { name: "API_TOKEN", present: false }], keychain: "ok" as const, status: "stored" as const, revision: 1, created_at: "t", updated_at: "t" },
+    { id: "s2", name: "planned-set", description: "", keys: [{ name: "API_TOKEN", present: false }, { name: "OTHER", present: false }], keychain: "unavailable" as const, status: "planned" as const, revision: 1, created_at: "t", updated_at: "t" },
+  ];
+  expect(describeAppliedSets(sets, ["s1", "s2", "gone"])).toEqual({
+    sets: [sets[0], sets[1]],
+    missingSetIds: ["gone"],
+    setKeys: ["API_BASE"],
+    missingKeys: ["API_TOKEN", "OTHER"],
+    hasPlanned: true,
+  });
+});
+
+it("detects read-only workflows and chooses unique duplicate names within the limit", () => {
+  const base = { id: "w1", name: "Deploy", description: "", command: "deploy", params: [], env_set_ids: [], source: "local" as const, needs_ack: false, revision: 1, created_at: "t", updated_at: "t" };
+  expect(workflowReadOnlyState(base, false)).toEqual({ readOnly: false, reason: null });
+  expect(workflowReadOnlyState({ ...base, builtin: true }, false)).toMatchObject({ readOnly: true, reason: expect.stringContaining("Built-in") });
+  expect(workflowReadOnlyState({ ...base, managed: true }, false)).toMatchObject({ readOnly: true, reason: expect.stringContaining("Managed") });
+  expect(workflowReadOnlyState({ ...base, read_only: true, read_only_reason: "Locked by policy." }, false)).toEqual({ readOnly: true, reason: "Locked by policy." });
+  expect(duplicateWorkflowName("Deploy", [{ name: "Deploy" }, { name: "Deploy (copy)" }])).toBe("Deploy (copy 2)");
+  expect(duplicateWorkflowName("X".repeat(60), [{ name: "X".repeat(60) }]).length).toBeLessThanOrEqual(60);
 });

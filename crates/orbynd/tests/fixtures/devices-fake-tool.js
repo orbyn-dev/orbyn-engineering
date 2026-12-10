@@ -9,6 +9,8 @@
 //   calls.ndjson          every {tool, args} this program was run with
 //   action_started        the pid of the action that is running now
 //   action_delay_ms       sleep before an action answers (the busy case)
+//   action_hold           "1" holds an action until the test deletes this file (a gate, not a timer)
+//   screenshot_hold       "1" holds a screenshot until the test deletes this file (a gate, not a timer)
 //   action_timeout        hang an action past the service's timeout
 //   action_exit           exit code for an action (2 is tool_failed)
 //   action_stdout_bytes   bytes an action writes before exiting
@@ -18,6 +20,7 @@
 //   android_mode          "flat", "foldable", "timeout" or "fail"
 //   ios_mode              "normal", "timeout" or "fail"
 //   booted, ios_booted    "0" lists the device as missing or shutdown
+//   boot_fail             exit code for `simctl boot` (149 answers "already booted"); boot and shutdown update the list
 //   fold, hinge           the emulator's posture and hinge angle
 //   wm_size               the Physical size line for `wm size` (1080x2400)
 //   wm_size_override      the Override size line for `wm size` (none by default)
@@ -34,8 +37,21 @@
 //   android_apps          the `pm list packages -3` text
 //   push_payload          the content of the file `simctl push` was handed
 //   read_exit             exit code for a new read (2 leaves its field Unknown)
+//   dumpsys_package       the `dumpsys package <pkg>` text; dumpsys_package_<pkg> answers for that package alone
+//   dumpsys_package_timeout  "1" hangs `dumpsys package` past the service's timeout
+//   uiautomator_dump      the text `exec-out uiautomator dump /dev/tty` answers (default: a small screen with a trailing notice)
+//   uiautomator_exit      exit code for the uiautomator dump (default 0)
+//   uiautomator_timeout   "1" hangs the uiautomator dump past the service's timeout
 //   The new writes (`simctl privacy|location|push|ui ...`, `settings put`,
 //   `cmd uimode night yes|no`, `pm grant|revoke`, `emu geo fix`) are actions too.
+//   avd_list              the text `emulator -list-avds` answers (default Pixel_8 and Tablet)
+//   emulator_exit         `emulator -avd <name>`: exit at once with this code (a number), or hang when absent
+//   emulator_signal       `emulator -avd <name>`: kill itself at once with this signal (SIGKILL, SIGTERM)
+//   emulator_boots        "1": a started emulator writes booted=1, so `adb devices` lists it (booted=0 on exit)
+//   emulator_ignore_term  "1": the started emulator ignores SIGTERM (only SIGKILL ends it)
+//   emulator_lifetime_ms  how long a started emulator lives when nothing stops it (default 120000)
+//   emu_kill_ignored      "1": `adb emu kill` is a no-op, so the emulator keeps running
+//   emulator_pid          the pid of the last `emulator -avd` child; emulator_stop ends it (`adb emu kill` writes it)
 //   developer_dir_required  the DEVELOPER_DIR a simctl call needs (else it fails like the command-line tools)
 //   adb_version, emulator_version, xcrun_version   stdout for that tool's version argv
 //   adb_version_exit, emulator_version_exit, xcrun_version_exit   its exit code
@@ -48,6 +64,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const [tool, dir, ...args] = process.argv.slice(2);
+// A started emulator stays alive on its timers, so the final "unknown tool" exit must not run for it.
+let keepAlive = false;
 fs.mkdirSync(dir, { recursive: true });
 fs.appendFileSync(path.join(dir, 'calls.ndjson'), JSON.stringify({ tool, args }) + '\n');
 
@@ -104,6 +122,8 @@ const maybeAction = () => {
     sleep(30000);
     process.exit(0);
   }
+  // A held action waits on the gate file, not on the clock, so a loaded machine cannot let it finish early.
+  for (let waited = 0; read('action_hold', '0') === '1' && waited < 30000; waited += 20) sleep(20);
   const delay = Number(read('action_delay_ms', '0'));
   if (delay > 0) sleep(delay);
   const code = Number(read('action_exit', '0'));
@@ -147,6 +167,49 @@ if (tool === 'adb') {
   }
   if (args.includes('getprop') && args.includes('ro.build.version.release')) {
     fs.writeSync(1, '14\n');
+    process.exit(0);
+  }
+  if (args.includes('dumpsys') && args.includes('package')) {
+    maybeReadFail();
+    if (read('dumpsys_package_timeout', '0') === '1') {
+      sleep(30000);
+      process.exit(0);
+    }
+    const pkg = args[args.length - 1];
+    const fallback = [
+      'Packages:',
+      '  Package [' + pkg + '] (abc123):',
+      '    install permissions:',
+      '      android.permission.INTERNET: granted=true',
+      '    User 0: ceDataInode=1 installed=true hidden=false',
+      '      runtime permissions:',
+      '        android.permission.CAMERA: granted=true',
+      '        android.permission.READ_CONTACTS: granted=false, flags=[ USER_SET]',
+      '        android.permission.POST_NOTIFICATIONS: granted=true, flags=[ ]',
+      '    Shared libraries:',
+      '      android.permission.RECORD_AUDIO: granted=true',
+    ].join('\n');
+    fs.writeSync(1, read('dumpsys_package_' + pkg, read('dumpsys_package', fallback)) + '\n');
+    process.exit(0);
+  }
+  if (args.includes('exec-out') && args.includes('uiautomator')) {
+    if (read('uiautomator_timeout', '0') === '1') {
+      write('pid', process.pid);
+      sleep(30000);
+      process.exit(0);
+    }
+    const code = Number(read('uiautomator_exit', '0'));
+    if (code !== 0) exit(code, 'uiautomator failed');
+    const attrs = (text, desc, cls, bounds, password) =>
+      'text="' + text + '" resource-id="" class="' + cls + '" package="com.example.app" content-desc="' + desc + '" checkable="false" clickable="true" enabled="true" password="' + password + '" bounds="' + bounds + '"';
+    const fallback =
+      "<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>"
+      + '<hierarchy rotation="0">'
+      + '<node index="0" ' + attrs('', '', 'android.widget.FrameLayout', '[0,0][1080,2400]', 'false') + '>'
+      + '<node index="0" ' + attrs('Sign in', '', 'android.widget.Button', '[100,200][500,320]', 'false') + ' />'
+      + '<node index="1" ' + attrs('', 'Open menu', 'android.widget.ImageButton', '[10,20][110,120]', 'false') + ' />'
+      + '</node></hierarchy>\nUI hierchary dumped to: /dev/tty\n';
+    fs.writeSync(1, read('uiautomator_dump', fallback));
     process.exit(0);
   }
   if (args.includes('dumpsys') && args.includes('input')) {
@@ -236,6 +299,8 @@ if (tool === 'adb') {
     if (maybeAction()) process.exit(0);
   }
   if (args.includes('exec-out') && args.includes('screencap')) {
+    // A held screenshot waits on the gate file, not on the clock.
+    for (let waited = 0; read('screenshot_hold', '0') === '1' && waited < 30000; waited += 20) sleep(20);
     const delay = Number(read('screenshot_delay_ms', '0'));
     if (delay > 0) sleep(delay);
     const size = Number(read('screenshot_bytes', '64'));
@@ -244,7 +309,10 @@ if (tool === 'adb') {
   }
   if (args.includes('emu') && args.includes('fold')) { write('fold', 'closed'); write('hinge', '0'); if (maybeAction()) process.exit(0); }
   if (args.includes('emu') && args.includes('unfold')) { write('fold', 'opened'); write('hinge', '180'); if (maybeAction()) process.exit(0); }
-  if (args.includes('emu') && args.includes('kill')) { write('booted', '0'); if (maybeAction()) process.exit(0); }
+  if (args.includes('emu') && args.includes('kill')) {
+    if (read('emu_kill_ignored', '0') !== '1') { write('booted', '0'); write('emulator_stop', '1'); }
+    if (maybeAction()) process.exit(0);
+  }
   if (args.includes('sensor') && args.includes('set') && args.includes('hinge-angle0')) {
     const angle = args[args.length - 1];
     write('hinge', angle);
@@ -265,10 +333,34 @@ if (tool === 'emulator') {
   }
   if (read('android_mode', 'flat') === 'fail') exit(2, 'emulator broke');
   if (args.includes('-list-avds')) {
-    fs.writeSync(1, read('android_mode', 'flat') === 'foldable' ? 'Pixel_Fold\nTablet\n' : 'Pixel_8\nTablet\n');
+    const listed = read('avd_list', '');
+    fs.writeSync(1, listed ? listed + '\n' : read('android_mode', 'flat') === 'foldable' ? 'Pixel_Fold\nTablet\n' : 'Pixel_8\nTablet\n');
     process.exit(0);
   }
-  process.exit(0);
+  if (args.includes('-avd')) {
+    // A long-running child like the real emulator: it ends on `adb emu kill`, a signal, its lifetime or when the fake dir goes.
+    const stop = path.join(dir, 'emulator_stop');
+    try { fs.unlinkSync(stop); } catch { }
+    write('emulator_pid', process.pid);
+    const code = read('emulator_exit', '');
+    if (code !== '') { write('booted', '0'); process.exit(Number(code)); }
+    const signal = read('emulator_signal', '');
+    if (signal) { write('booted', '0'); process.kill(process.pid, signal); sleep(5000); process.exit(0); }
+    if (read('emulator_boots', '0') === '1') write('booted', '1');
+    if (read('emulator_ignore_term', '0') === '1') process.on('SIGTERM', () => { });
+    keepAlive = true;
+    const started = Date.now();
+    const lifetime = Number(read('emulator_lifetime_ms', '120000'));
+    setInterval(() => {
+      const gone = !fs.existsSync(dir);
+      if (gone || fs.existsSync(stop) || Date.now() - started > lifetime) {
+        if (!gone) { try { fs.unlinkSync(stop); } catch { } write('booted', '0'); }
+        process.exit(0);
+      }
+    }, 25);
+  } else {
+    process.exit(0);
+  }
 }
 
 if (tool === 'xcrun') {
@@ -322,8 +414,23 @@ if (tool === 'xcrun') {
     fs.writeFileSync(file, png(size));
     process.exit(0);
   }
-  if (args.includes('ui') && args.includes('home')) process.exit(0);
-  if (args.includes('shutdown')) { write('ios_booted', '0'); process.exit(0); }
+  // Xcode 27.2: `simctl ui <udid> home` does not exist and exits 117; Home is a launch of SpringBoard.
+  if (args.includes('ui') && args.includes('home')) process.exit(117);
+  if (args.includes('launch') && args.includes('com.apple.springboard')) process.exit(0);
+  // `simctl boot|shutdown <udid>` move the simulator the list reads (UDID-1: ios_booted, UDID-2: ios_fold_state).
+  // `boot_fail` holds the exit code a boot answers with (149 is simctl's "already booted").
+  const bootState = (udid, state) => {
+    if (udid === 'UDID-1') write('ios_booted', state === 'Booted' ? '1' : '0');
+    else if (udid === 'UDID-2') write('ios_fold_state', state);
+  };
+  if (args.includes('boot')) {
+    const code = Number(read('boot_fail', '0'));
+    if (code === 149) exit(149, 'Unable to boot device in current state: Booted');
+    if (code !== 0) exit(code, 'boot failed');
+    bootState(args[args.length - 1], 'Booted');
+    process.exit(0);
+  }
+  if (args.includes('shutdown')) { bootState(args[args.length - 1], 'Shutdown'); process.exit(0); }
   if (args.includes('ui') && args.includes('appearance')) {
     if (args.includes('light') || args.includes('dark')) {
       write('ui_appearance', args[args.length - 1]);
@@ -366,4 +473,4 @@ if (tool === 'xcrun') {
   process.exit(0);
 }
 
-exit(3, 'unknown tool');
+if (!keepAlive) exit(3, 'unknown tool');

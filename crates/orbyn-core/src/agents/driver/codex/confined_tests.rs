@@ -65,6 +65,7 @@ fn spec(confine: Option<Confinement>, base: &Path) -> RunSpec {
         confine,
         crew_task: Some(TASK.to_owned()),
         result_schema: None,
+        attachments: Vec::new(),
     }
 }
 
@@ -156,7 +157,7 @@ async fn start_run_refuses_a_confined_worker_while_the_gate_is_off() {
     assert_eq!(error.to_string(), CODEX_REFUSED);
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 #[tokio::test]
 async fn a_confined_worker_starts_when_the_gate_and_its_home_pass() {
     if crate::host::confine::unavailable().is_some() {
@@ -165,7 +166,12 @@ async fn a_confined_worker_starts_when_the_gate_and_its_home_pass() {
     let (_dir, base) = temp();
     let (_data, configured) = rules(&base);
     let spec = spec(Some(configured), &base);
-    let driver = CodexDriver::new("/usr/bin/true".into(), "workspace-write".into());
+    let true_bin = crate::host::process::resolve("true")
+        .unwrap()
+        .program
+        .to_string_lossy()
+        .into_owned();
+    let driver = CodexDriver::new(true_bin, "workspace-write".into());
     let (events, _receiver) = mpsc::channel(4);
     let handle = driver
         .start_run_with(spec, events, true)
@@ -175,7 +181,7 @@ async fn a_confined_worker_starts_when_the_gate_and_its_home_pass() {
     handle.task.abort();
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 #[tokio::test]
 async fn a_confined_codex_worker_is_refused_by_the_machine_not_the_old_gate() {
     let (_dir, base) = temp();

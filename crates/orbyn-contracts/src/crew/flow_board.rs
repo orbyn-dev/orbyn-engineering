@@ -90,6 +90,9 @@ pub struct FlowCard {
     pub can_cancel: bool,
     /// Its checks may be run again: it passed, or it stopped for a benign reason after its checks ran, and it has a checkout.
     pub can_rerun: bool,
+    /// The task may be reassigned to another engine: it could not start, or it has not ended and is not a background run.
+    #[serde(default)]
+    pub can_reassign: bool,
     /// Checks passed out of run in the final verification; present only on a passed task. A task still verifying, failed or stopped
     /// has none: the core keeps no record per verification attempt to count from.
     #[serde(default)]
@@ -106,6 +109,18 @@ pub struct FlowCard {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub working: Option<FlowWorking>,
+    /// Structured refusal code (for example `disk_low`) when a could-not-start card carries one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub code: Option<String>,
+    /// Free bytes measured on the volume when `code` is `disk_low`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number | null")]
+    pub free_bytes: Option<u64>,
+    /// Configured free-space floor in GB when `code` is `disk_low`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number | null")]
+    pub floor_gb: Option<u64>,
 }
 }
 

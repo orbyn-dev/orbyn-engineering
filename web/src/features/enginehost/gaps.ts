@@ -45,7 +45,7 @@ export function engineGap(engine: EngineStatus, host: HostRow | null): Gap | nul
       action: claude ? "open" : null,
     };
   }
-  if (host?.last_error?.kind === "auth") {
+  if (host?.last_error_kind === "auth") {
     return { kind: "expired", title: "Sign in again", sentence: `Your sign-in expired. Sign in with ${program}.`, chip: { label: "Expired", tone: "err" }, action: "sign_in_again" };
   }
   return null;

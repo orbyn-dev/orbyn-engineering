@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { startProject, type Service } from "./service";
+import { startProject, toggleTerminal, type Service } from "./service";
 
 /**
  * Parity row G17's command block actions against a real orbynd and real PTYs:
@@ -69,7 +69,7 @@ const blockOutput = (service: Service, threadId: string, terminalId: string, blo
 
 /** Opens the thread's terminal drawer and waits for its shell's own input. */
 async function openTerminal(page: Page) {
-  await page.getByRole("button", { name: "Terminal", exact: true }).click();
+  await toggleTerminal(page);
   await expect(page.locator(".terminal-drawer-body .xterm-helper-textarea").first()).toBeVisible();
 }
 

@@ -29,6 +29,7 @@ test.afterAll(async () => {
 
 test("an agent is found, installed as a provider, kept in its history and removed", async ({ page }) => {
   await page.goto(`${service.page}#/settings/providers`);
+  await page.locator(".settings-main").getByRole("button", { name: /^Advanced/ }).click();
   await page.getByRole("button", { name: "Browse", exact: true }).click();
   const section = page.getByRole("table", { name: "ACP registry" });
   await page.getByRole("textbox", { name: "Search the registry" }).fill("pal");

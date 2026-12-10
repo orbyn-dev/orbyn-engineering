@@ -1,13 +1,30 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
-import { createAgentDeviceApiMock, createDevicesMock, deviceFixtures } from "../../../mock/devices";
+import { createAgentDeviceApiMock, createDevicesMock, createDevicesPlannedMock, deviceFixtures } from "../../../mock/devices";
 import { setViewportWidth } from "../../test-support";
 import { DevicesPanel } from "./DevicesPanel";
 import { setAgentApi } from "./agentApi";
 import { setDevicesApi } from "./api";
+import { setDevicesPlannedApi } from "./planned";
+import { useUi } from "../../product/state/ui";
 
-afterEach(() => { setDevicesApi(null); vi.unstubAllGlobals(); });
+afterEach(() => {
+  setDevicesApi(null);
+  setDevicesPlannedApi(null);
+  useUi.setState({ devices: { open: [], active: null, names: {}, float: null } });
+  vi.unstubAllGlobals();
+});
+
+/** No inline width or min-width asks a narrow panel for room it does not have. */
+function expectNoInlineWidthPast(root: HTMLElement, width: number) {
+  for (const element of root.querySelectorAll<HTMLElement>("[style]")) {
+    for (const property of ["width", "minWidth"] as const) {
+      const pixels = /^(\d+(?:\.\d+)?)px$/.exec(element.style[property]);
+      if (pixels) expect(Number(pixels[1]), `${property} in a ${width} px panel`).toBeLessThanOrEqual(width);
+    }
+  }
+}
 const FOLD = "android:Pixel_Fold_API_35";
 
 async function open(name: RegExp | string) {
@@ -49,15 +66,15 @@ it("shows the platform message when no device is listed and a platform is unavai
   expect(screen.getByText("No devices are listed.")).toBeVisible();
 });
 
-it("offers only screenshot and power off on iOS, marks Rotate and Home Planned, and has no fold or hinge control", async () => {
+it("offers only screenshot and power off on iOS, marks Rotate and Home Unavailable, and has no fold or hinge control", async () => {
   setDevicesApi(createDevicesMock());
   render(<DevicesPanel />);
   await open(/iPhone 17 Pro/);
   const bar = await toolbar();
   expect(within(bar).getByRole("button", { name: "Power off" })).toBeEnabled();
   expect(within(bar).getByRole("button", { name: "Screenshot" })).toBeEnabled();
-  expect(within(bar).getByRole("button", { name: "Rotate (Planned)" })).toBeDisabled();
-  expect(within(bar).getByRole("button", { name: "Home (Planned)" })).toBeDisabled();
+  expect(within(bar).getByRole("button", { name: "Rotate (Unavailable)" })).toBeDisabled();
+  expect(within(bar).getByRole("button", { name: "Home (Unavailable)" })).toBeDisabled();
   for (const name of ["Back", "Recents", "Fold", "Unfold", "Hinge angle"]) expect(screen.queryByRole("button", { name })).toBeNull();
 });
 
@@ -345,6 +362,9 @@ it("opens the setup hub on step 1 from Setup and tools, and on Agent access from
   await user.click(await screen.findByRole("button", { name: "Devices menu" }));
   await user.click(await screen.findByRole("menuitem", { name: "Setup and tools…" }));
   expect(await screen.findByRole("radiogroup", { name: "Platform" })).toBeVisible();
+  const header = document.querySelector<HTMLElement>(".dev-head-title")!;
+  expect(within(header).getByText("Beta")).toBeVisible();
+  expect(within(header).queryByText("Planned")).toBeNull();
   await user.click(screen.getAllByRole("button", { name: "Back to devices" })[0]!);
   await user.click(await screen.findByRole("button", { name: "Devices menu" }));
   const entry = await screen.findByRole("menuitem", { name: "Agent access…" });
@@ -353,4 +373,92 @@ it("opens the setup hub on step 1 from Setup and tools, and on Agent access from
   expect(await screen.findByRole("heading", { name: "Agent access" })).toBeVisible();
   expect(await screen.findByRole("switch", { name: "Let agents use devices" })).toBeVisible();
   setAgentApi(null);
+});
+
+it("device-menu: draws its four entries, Tool versions opens the Tool versions page and All devices returns to the list", async () => {
+  setDevicesApi(createDevicesMock());
+  setDevicesPlannedApi(createDevicesPlannedMock());
+  const user = userEvent.setup();
+  render(<DevicesPanel />);
+  await user.click(await screen.findByRole("button", { name: "Devices menu" }));
+  const menu = await screen.findByRole("menu", { name: "Devices menu" });
+  expect(within(menu).getAllByRole("menuitem").map((entry) => entry.textContent)).toEqual(["Setup and tools…", "Tool versions…", "Agent access…", "All devices"]);
+  await user.click(within(menu).getByRole("menuitem", { name: "Tool versions…" }));
+  expect(await screen.findByRole("heading", { name: "Tool versions" })).toBeVisible();
+  const header = document.querySelector<HTMLElement>(".dev-head-title")!;
+  expect(within(header).getByText("Beta")).toBeVisible();
+  expect(within(header).queryByText("Planned")).toBeNull();
+  expect(screen.queryByRole("list", { name: "Devices" })).toBeNull();
+  await user.click(screen.getAllByRole("button", { name: "Back to devices" })[0]!);
+  await user.click(await screen.findByRole("button", { name: /Pixel 8/ }));
+  expect(await toolbar()).toBeVisible();
+  expect(screen.queryByRole("list", { name: "Devices" })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Devices menu" }));
+  await user.click(await screen.findByRole("menuitem", { name: "All devices" }));
+  expect(await screen.findByRole("list", { name: "Devices" })).toBeVisible();
+  expect(screen.getByText("Nothing is selected until a row is chosen.")).toBeVisible();
+  expect(screen.queryByRole("toolbar", { name: "Device controls" })).toBeNull();
+});
+
+it("device-panel-list-narrow: keeps a long name, the Pixel 8 row with Shut down and the state on a 320 px list", async () => {
+  setViewportWidth(320);
+  const long = "Pixel 9 Pro Fold API 35 large screen test";
+  const devices = deviceFixtures().map((one) => (one.id === FOLD ? { ...one, name: long } : one.id === "android:Pixel_8_API_35" ? { ...one, state: "shutdown" as const } : one));
+  setDevicesApi(createDevicesMock({ devices }));
+  const { container } = render(<DevicesPanel />);
+  const list = await screen.findByRole("list", { name: "Devices" });
+  const rows = within(list).getAllByRole("listitem");
+  expect(within(rows[0]!).getByText(long)).toBeVisible();
+  expect(within(rows[0]!).getByText("Foldable")).toBeVisible();
+  expect(within(rows[0]!).getByText("Running")).toBeVisible();
+  const pixel8 = rows.find((row) => within(row).queryByText("Pixel 8"))!;
+  expect(within(pixel8).getByText("Android 15")).toBeVisible();
+  expect(within(pixel8).getByText("Shut down")).toBeVisible();
+  expect(screen.getByText("Nothing is selected until a row is chosen.")).toBeVisible();
+  expectNoInlineWidthPast(container, 320);
+});
+
+it("device-fold-narrow: offers Fold, Unfold and Hinge angle in a 320 px panel with the posture readout", async () => {
+  setViewportWidth(320);
+  setDevicesApi(createDevicesMock());
+  const { container } = render(<DevicesPanel />);
+  await open(/Pixel Fold/);
+  const bar = await toolbar();
+  expect(within(bar).getByRole("button", { name: "Fold" })).toBeEnabled();
+  expect(within(bar).getByRole("button", { name: "Hinge angle" })).toBeEnabled();
+  expect(screen.getByText("Open · 180°")).toBeVisible();
+  expectNoInlineWidthPast(container, 320);
+});
+
+it("device-fold-hinge-narrow: opens the hinge block at 320 px with the 1° and 179° ends and the Not reported readout", async () => {
+  setViewportWidth(320);
+  const mock = createDevicesMock();
+  mock.setDevice({ ...deviceFixtures()[0]!, fold: { posture: null, hinge_angle: 130 } });
+  setDevicesApi(mock);
+  const { container } = render(<DevicesPanel />);
+  const user = await open(/Pixel Fold/);
+  expect(screen.getByText("Not reported · 130°")).toBeVisible();
+  await user.click(await screen.findByRole("button", { name: "Hinge angle" }));
+  const dialog = await screen.findByRole("dialog", { name: "Hinge angle" });
+  expect(within(dialog).getByText("1°")).toBeVisible();
+  expect(within(dialog).getByText("179°")).toBeVisible();
+  expect(within(dialog).getByText("130°")).toBeVisible();
+  for (const name of ["Set angle", "Closed", "Half open", "Open"]) expect(within(dialog).getByRole("button", { name })).toBeEnabled();
+  expectNoInlineWidthPast(container, 320);
+});
+
+it("omits the stale disabled Device tools stub item from the active device tab menu", async () => {
+  setDevicesApi(createDevicesMock());
+  render(<DevicesPanel />);
+  const user = await open(/Pixel 8/);
+  await user.click(await screen.findByRole("button", { name: "Device tab menu" }));
+  const menu = await screen.findByRole("menu", { name: "Device tab menu" });
+  expect(within(menu).queryByRole("menuitem", { name: /Device tools/ })).toBeNull();
+  expect(within(menu).getAllByRole("menuitem").map((entry) => entry.textContent)).toEqual([
+    "Float over chat",
+    "Rename",
+    "Setup and tools…",
+    "Agent access…",
+    "Shut down",
+  ]);
 });

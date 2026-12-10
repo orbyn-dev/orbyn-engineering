@@ -508,6 +508,8 @@ async fn compact_and_goal_use_the_engines_own_commands() {
         .json(&format!("/api/threads/{thread}/commands"))
         .await;
     assert_eq!(commands[0]["name"], "compact");
+    service.admit(&thread, "hello").await;
+    assert_eq!(service.finished(&thread).await, "completed");
     service.admit(&thread, "/compact").await;
     assert_eq!(service.finished(&thread).await, "completed");
     service.admit(&thread, "/goal tests pass").await;
@@ -529,10 +531,59 @@ async fn claude_gets_slash_commands_bare() {
         ..Options::default()
     };
     let (service, thread) = setup(&dir, options, "claude").await;
+    service.admit(&thread, "hello").await;
+    assert_eq!(service.finished(&thread).await, "completed");
     service.admit(&thread, "/compact").await;
     service.finished(&thread).await;
     let log = std::fs::read_to_string(&file).unwrap();
     assert!(log.contains(r#""args":["/compact"]"#), "{log}");
+}
+
+#[tokio::test]
+async fn compact_rejects_empty_history_and_attachments() {
+    let dir = TempDir::new();
+    let (service, thread) = setup(&dir, Options::default(), "codex").await;
+
+    let (code, body) = service
+        .send(
+            &format!("/api/threads/{thread}/runs"),
+            json!({ "prompt": "/compact" }),
+        )
+        .await;
+    assert_eq!(code, 400, "{body}");
+    assert_eq!(body["code"], "invalid_input", "{body}");
+    assert!(
+        body["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("Start a conversation")),
+        "{body}"
+    );
+
+    let (upload_code, attachment) =
+        upload(&service, &thread, "note.txt", "text/plain", b"hi".to_vec()).await;
+    assert_eq!(upload_code, 201, "{attachment}");
+    let attachment_id = attachment["id"].as_str().unwrap();
+
+    let (code, body) = service
+        .send(
+            &format!("/api/threads/{thread}/runs"),
+            json!({ "prompt": "/compact", "attachment_ids": [attachment_id] }),
+        )
+        .await;
+    assert_eq!(code, 400, "{body}");
+    assert_eq!(body["code"], "invalid_input", "{body}");
+
+    service.admit(&thread, "hello").await;
+    assert_eq!(service.finished(&thread).await, "completed");
+
+    let (code, body) = service
+        .send(
+            &format!("/api/threads/{thread}/runs"),
+            json!({ "prompt": "/compact", "attachment_ids": [attachment_id] }),
+        )
+        .await;
+    assert_eq!(code, 400, "{body}");
+    assert_eq!(body["code"], "invalid_input", "{body}");
 }
 
 fn write_skill(root: &Path, name: &str, description: &str) {
@@ -634,6 +685,90 @@ async fn claude_skills_come_from_config_the_checkout_and_enabled_plugins() {
             ("project-skill", "From the checkout"),
         ],
         "{commands}"
+    );
+}
+
+/// Skills Claude itself hides stay out of the menu through the real service, and another engine's thread never sees them.
+#[tokio::test]
+async fn hidden_claude_skills_stay_out_and_other_engines_see_none() {
+    let dir = TempDir::new();
+    let config = dir.path().join("claude");
+    let env = || {
+        vec![(
+            "CLAUDE_CONFIG_DIR".into(),
+            config.to_string_lossy().into_owned(),
+        )]
+    };
+    let options = Options {
+        env: env(),
+        ..Options::default()
+    };
+    let (service, thread) = setup(&dir, options, "claude").await;
+
+    for name in ["off", "kept", "seen"] {
+        write_skill(&config.join("skills"), name, name);
+    }
+    let hidden = config.join("skills/hidden");
+    std::fs::create_dir_all(&hidden).unwrap();
+    std::fs::write(
+        hidden.join("SKILL.md"),
+        "---\nname: hidden\nuser-invocable: false\n---\n",
+    )
+    .unwrap();
+    let plugin = config.join("plugins/cache/demo/1.0.0");
+    write_skill(&plugin.join("skills"), "disabled", "no");
+    std::fs::create_dir_all(plugin.join(".claude-plugin")).unwrap();
+    std::fs::write(
+        plugin.join(".claude-plugin/plugin.json"),
+        r#"{"name":"demo"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        config.join("plugins/installed_plugins.json"),
+        json!({ "plugins": { "demo@market": [
+            { "scope": "user", "installPath": plugin.to_string_lossy() }
+        ] } })
+        .to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        config.join("settings.json"),
+        r#"{"enabledPlugins":{"demo@market":false},"skillOverrides":{"off":"off","kept":"user-invocable-only"}}"#,
+    )
+    .unwrap();
+
+    let mentions = service
+        .json(&format!("/api/threads/{thread}/mentions?q=e"))
+        .await;
+    let names: Vec<&str> = mentions["skills"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    assert!(
+        names.contains(&"kept") && names.contains(&"seen"),
+        "{mentions}"
+    );
+    for gone in ["off", "hidden", "demo:disabled"] {
+        assert!(!names.contains(&gone), "{gone} in {mentions}");
+    }
+
+    let other = TempDir::new();
+    let options = Options {
+        env: vec![(
+            "CLAUDE_CONFIG_DIR".into(),
+            config.to_string_lossy().into_owned(),
+        )],
+        ..Options::default()
+    };
+    let (service, thread) = setup(&other, options, "codex").await;
+    let mentions = service
+        .json(&format!("/api/threads/{thread}/mentions?q=seen"))
+        .await;
+    assert!(
+        !mentions["skills"].to_string().contains("seen"),
+        "{mentions}"
     );
 }
 

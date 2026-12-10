@@ -5,8 +5,9 @@
 //! names the device.
 //!
 //! The Device tools drawer's read, typed change and iOS push are contracted
-//! below for routes that are Person-only and not built yet. No real `adb` or
-//! `simctl` run backs any of it.
+//! below, and their routes are built and tested: the read is Local, the change
+//! and the push are Person-only. Not verified: no real `adb` or `simctl` run
+//! backs any of it.
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -23,8 +24,8 @@ wire_enum! {
 /// The state of a device. `Booted` and `Shutdown` come straight from the platform tool. `Booting` is a device the tool
 /// lists as starting up (iOS `Booting`) or an Android emulator that answers but has not finished starting. `Frozen` is an
 /// Android emulator `adb` lists that has not answered a read for some seconds (`unresponsive_secs` says how many). `Crashed`
-/// is a device that ended with a failure (`exit_code` and `ended_secs_ago` when known); the service does not start devices
-/// yet, so nothing sends it today. T3 has `booted: boolean`.
+/// is an Android emulator the service started that ended with a failure it was not asked to cause (`exit_code` and
+/// `ended_secs_ago` when known); iOS never sends it. T3 has `booted: boolean`.
 pub enum DeviceState {
     Booted,
     Shutdown,
@@ -482,6 +483,10 @@ wire! {
 pub struct AgentAccessState {
     pub enabled: bool,
     pub request: Option<AgentDeviceRequest>,
+    /// Every waiting device request, oldest first (Pass 515). Empty when none wait.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<AgentDeviceRequest>>")]
+    pub requests: Vec<AgentDeviceRequest>,
     pub grant: Option<AgentDeviceGrant>,
     /// A plain sentence the service gives when access could be on but is not.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -545,9 +550,9 @@ pub struct ToolsAppearance {
 wire! {
 /// The device's text size on the one 12-step scale both platforms share: step 1
 /// is smallest, step 12 largest, and step 3 is Default. The service maps the
-/// step to the platform's own value; the Android `font_scale` table is core
-/// work not built yet. Not verified: no real `adb` or `simctl` run backs this
-/// control.
+/// step to the platform's own value through fixed tables: Android's
+/// `font_scale` values and iOS's content-size categories. Not verified: no real
+/// `adb` or `simctl` run backs this control.
 #[serde(deny_unknown_fields)]
 pub struct ToolsText {
     /// The step, 1 to 12.
@@ -612,11 +617,10 @@ pub struct ToolsPush {
 
 wire! {
 /// `GET /api/devices/{id}/tools`: the device's own tools settings, read back.
-/// This route is Person-only and not built yet; this type is its contract.
-/// `controls` lists what the device offers, so a row the platform cannot do is
-/// hidden, never disabled. A field the platform cannot read is `None`, drawn as
-/// Unknown, never guessed. Not verified: no real `adb` or `simctl` run backs
-/// these controls.
+/// A Local read; the web drawer reads it. `controls` lists what the device
+/// offers, so a row the platform cannot do is hidden, never disabled. A field
+/// the platform cannot read is `None`, drawn as Unknown, never guessed. Not
+/// verified: no real `adb` or `simctl` run backs these controls.
 #[serde(deny_unknown_fields)]
 pub struct DeviceToolsState {
     /// The controls this device offers. A control not listed is hidden.
@@ -639,18 +643,19 @@ pub struct DeviceToolsState {
 
 wire! {
 /// `PUT /api/devices/{id}/tools`: one typed change, after which the service
-/// reads the state back. This route is Person-only and not built yet; this type
-/// is its contract. `location` names a preset or carries free coordinates; the
-/// service validates the ranges in core, and Android answers
-/// `action_unsupported` for a clear. `app` is an installed bundle or package id,
-/// so no client text reaches argv. Not verified: no real `adb` or `simctl` run
-/// backs these changes.
+/// reads the state back. Person-only, and the web drawer sends each press here.
+/// `location` names a preset or carries free coordinates; the service validates
+/// the ranges in core, and Android answers `action_unsupported` for a clear.
+/// `app` is an installed bundle or package id, so no client text reaches argv.
+/// Not verified: no real `adb` or `simctl` run backs these changes.
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum DeviceToolChange {
     Appearance { mode: AppearanceMode },
     IncreaseContrast { on: bool },
     ReduceMotion { on: bool },
     TextSize { step: u8 },
+    /// Contracted and not implemented: neither platform offers a bold control,
+    /// so no drawer sends this and core answers `action_unsupported`.
     Bold { on: bool },
     // Show elements stays Planned on both platforms. When a live accessibility
     // tree exists, add `ShowElements { on: bool }` here.
@@ -672,11 +677,11 @@ pub enum DeviceToolChange {
 }
 
 wire! {
-/// `POST /api/devices/{id}/push`: the body of the iOS-only push. This route is
-/// Person-only and not built yet; this type is its contract. `app` is an
-/// installed bundle id from the state's push list, and `payload` is APNs JSON
-/// with an `aps` dictionary, capped at 4000 characters in core. Not verified:
-/// no real `simctl` run backs this request.
+/// `POST /api/devices/{id}/push`: the body of the iOS-only push. Person-only,
+/// and the web drawer sends it. `app` is an installed bundle id from the
+/// state's push list, and `payload` is APNs JSON with an `aps` dictionary,
+/// capped at 4000 characters in core. Not verified: no real `simctl` run backs
+/// this request.
 #[serde(deny_unknown_fields)]
 pub struct PushRequest {
     /// An installed bundle id from `ToolsPush::apps`, never free text.
@@ -699,6 +704,44 @@ pub struct PushOutcome {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub reason: Option<String>,
+}
+}
+
+wire! {
+/// The pixel box of one on-screen element, in the device's own screen pixels.
+/// Not verified: no real `adb` run backs this read.
+#[serde(deny_unknown_fields)]
+pub struct ElementBounds {
+    pub left: i32,
+    pub top: i32,
+    pub right: i32,
+    pub bottom: i32,
+}
+}
+
+wire! {
+/// One element the device is showing: its label (the accessibility description,
+/// else its text), its role (the widget class without its package) and its box.
+/// The label is cut and has secrets hidden before it is sent. Not verified: no
+/// real `adb` run backs this read.
+#[serde(deny_unknown_fields)]
+pub struct DeviceElement {
+    pub label: String,
+    pub role: String,
+    pub bounds: ElementBounds,
+}
+}
+
+wire! {
+/// `GET /api/devices/{id}/elements`: the labelled elements on the Android
+/// screen now (show elements, H26), at most 500 and in screen-tree order.
+/// `truncated` is true when more were on screen than were sent. iOS has no read
+/// and answers `action_unsupported`. A Local read. Not verified: no real `adb`
+/// run backs this read.
+#[serde(deny_unknown_fields)]
+pub struct DeviceElements {
+    pub elements: Vec<DeviceElement>,
+    pub truncated: bool,
 }
 }
 
@@ -990,6 +1033,7 @@ mod tests {
         let state = AgentAccessState {
             enabled: false,
             request: None,
+            requests: Vec::new(),
             grant: None,
             reason: None,
         };
@@ -997,6 +1041,45 @@ mod tests {
             serde_json::to_value(state).unwrap(),
             json!({ "enabled": false, "request": null, "grant": null })
         );
+    }
+
+    #[test]
+    fn agent_access_state_serializes_waiting_requests_and_defaults_missing_requests() {
+        let legacy = json!({
+            "enabled": true,
+            "request": { "id": "req-1", "agent": "Claude Code", "device": "iPhone 16", "thread": "t-1" },
+            "grant": null
+        });
+        let decoded: AgentAccessState = serde_json::from_value(legacy).unwrap();
+        assert!(decoded.requests.is_empty());
+        assert_eq!(
+            decoded.request.as_ref().map(|r| r.id.as_str()),
+            Some("req-1")
+        );
+
+        let first = AgentDeviceRequest {
+            id: "req-1".into(),
+            agent: "Claude Code".into(),
+            device: "iPhone 16".into(),
+            thread: Some("t-1".into()),
+        };
+        let second = AgentDeviceRequest {
+            id: "req-2".into(),
+            agent: "Claude Code".into(),
+            device: "iPad Pro".into(),
+            thread: Some("t-2".into()),
+        };
+        let multi = AgentAccessState {
+            enabled: true,
+            request: Some(second.clone()),
+            requests: vec![first, second],
+            grant: None,
+            reason: None,
+        };
+        let encoded = serde_json::to_value(&multi).unwrap();
+        assert_eq!(encoded["request"]["id"], "req-2");
+        assert_eq!(encoded["requests"][0]["id"], "req-1");
+        assert_eq!(encoded["requests"][1]["id"], "req-2");
     }
 
     #[test]
@@ -1133,6 +1216,33 @@ mod tests {
         ] {
             assert!(serde_json::from_value::<DeviceToolChange>(body).is_err());
         }
+    }
+
+    #[test]
+    fn the_elements_answer_round_trips_and_refuses_unknown_fields() {
+        let answer = DeviceElements {
+            elements: vec![DeviceElement {
+                label: "Sign in".into(),
+                role: "Button".into(),
+                bounds: ElementBounds {
+                    left: 10,
+                    top: 20,
+                    right: 110,
+                    bottom: 70,
+                },
+            }],
+            truncated: false,
+        };
+        let value = serde_json::to_value(&answer).unwrap();
+        assert_eq!(value["elements"][0]["bounds"]["right"], 110);
+        assert_eq!(value["truncated"], false);
+        assert_eq!(
+            serde_json::from_value::<DeviceElements>(value.clone()).unwrap(),
+            answer
+        );
+        let mut unknown = value;
+        unknown["elements"][0]["id"] = json!("x");
+        assert!(serde_json::from_value::<DeviceElements>(unknown).is_err());
     }
 
     #[test]

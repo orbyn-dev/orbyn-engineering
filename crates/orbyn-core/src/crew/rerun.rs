@@ -5,7 +5,7 @@
 //! `changes::STATE_CHANGING` (so Autopilot's N1 refuses an agent's request to it), and no Crew tool calls this.
 //!
 //! Order, each step failing closed:
-//! 1. the task must exist, have a key and a checkout, and be `passed`, or `stopped` for a benign reason after its checks ran live at
+//! 1. the task must exist, belong to a trusted project (still live), have a key and a checkout, and be `passed`, or `stopped` for a benign reason after its checks ran live at
 //!    least once (a safety stop, such as an injection or too many denials, never had the key run in its checkout, and is refused). A
 //!    task still being worked on, being verified, cancelled, or with a worker whose run is still open is a conflict: the key's
 //!    commands never run in a checkout a worker is writing, or beside the live verification. One re-run at a time on the device, and
@@ -75,6 +75,7 @@ impl Core {
             .store
             .crew_task(task_id)?
             .ok_or_else(|| CoreError::NotFound(format!("crew task {task_id}")))?;
+        self.store.require_trusted_crew_task(&task.id)?;
         self.refuse_open_worker(&task.id)?;
         let (task, run) = self
             .store
@@ -112,7 +113,7 @@ impl Core {
     }
 
     /// A worker whose engine run is still open is writing the checkout.
-    fn refuse_open_worker(&self, task_id: &str) -> Result<()> {
+    pub(super) fn refuse_open_worker(&self, task_id: &str) -> Result<()> {
         let Some(thread) = self
             .store
             .crew_run(task_id)?
@@ -171,6 +172,7 @@ impl Core {
         let rerun = Rerun {
             refused: &refused,
             cap,
+            kept: None,
         };
         let verdict = self
             .judge(task, run, &key, worktree, false, Some(&rerun))

@@ -148,8 +148,16 @@ export function findingStatusWord(status: string): string {
     case "regressed": return "Regressed";
     case "superseded": return "Superseded";
     case "unreported": return "Not reported since";
+    case "dismissed": return "Dismissed";
     default: return status.replaceAll("_", " ");
   }
+}
+
+/** A finding's lifecycle state pill: Dismissed when dismissed, Confirmed in red when confirmed, else Unconfirmed or Not checked yet (muted). */
+export function findingLifecycleBadge(finding: { check: string; status: string }): { text: string; tone: "neutral" | "err" } {
+  if (finding.status === "dismissed") return { text: "Dismissed", tone: "neutral" };
+  if (finding.check === "confirmed") return { text: "Confirmed", tone: "err" };
+  return { text: checkWord(finding.check), tone: "neutral" };
 }
 
 /** What a reviewer lane says about how it ran: the tier, the commit it read, and whether it ran on the engine that built the work. */
@@ -198,26 +206,17 @@ export function elapsedWord(node: Pick<FlowNode, "state" | "created_at" | "updat
 /** The name a lane or a tree card calls a member: the lead is "Lead"; every other member is its own name. */
 export const memberName = (node: Pick<FlowNode, "role" | "member">): string => (node.role === "lead" ? "Lead" : node.member);
 
-// The wide tree of Crew Designs' crew-map: the lead in the first column, the workers in the second, each worker's subagent
-// report in the third. The widths, heights and gaps are the frame's own values.
+// The wide tree of Crew Designs' crew-map: the lead in the first column, the workers in the second.
+// The widths, heights and gaps keep the two columns aligned with real card content.
 const LEAD_W = 232;
+const LEAD_H = 82;
 const CARD_W = 264;
-const CARD_H = 130;
-const ROW_GAP = 30;
+const CARD_H = 104;
+const ROW_GAP = 32;
 const WORKER_X = 290;
-const SUB_X = 596;
-const SUB_W = 236;
-const SUB_H = 56;
 const START_MID = (LEAD_W + WORKER_X) / 2;
 
 export interface MapCard {
-  node: FlowNode;
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-}
-export interface MapSub {
   node: FlowNode;
   x: number;
   y: number;
@@ -244,7 +243,6 @@ export interface MapTreeView {
   width: number;
   height: number;
   cards: MapCard[];
-  subs: MapSub[];
   /** Solid lines, from the lead to each worker whose node says the lead started it. */
   starts: { d: string }[];
   /** Dashed lines, one per message between members, with its label. */
@@ -255,24 +253,24 @@ const edgeTitle = (from: string, to: string, count: number, label: string, deliv
   from + " → " + to + ": " + count + " " + (count === 1 ? "message" : "messages") + ", " + label + (delivery ? ", newest " + delivery : "");
 
 /**
- * The wide tree's positions and lines. The lead sits at the left, the workers stack in one column and each worker's subagent
- * report sits beside it; a worker's parent is the lead (the read's depth is one), so the only start lines are the lead's. A
+ * The wide tree's positions and lines. The lead sits at the left and the workers stack in the second column;
+ * a worker's parent is the lead (the read's depth is one), so the only start lines are the lead's. A
  * message whose member the map does not carry is not drawn, and neither is one a member sent itself.
  */
 export function treeLayout(nodes: FlowNode[], edges: FlowEdge[]): MapTreeView {
   const lead = nodes.find((node) => node.role === "lead") ?? null;
   const workers = nodes.filter((node) => node.role !== "lead");
   const contentH = workers.length === 0 ? 0 : (workers.length - 1) * (CARD_H + ROW_GAP) + CARD_H;
-  const leadY = Math.max(0, (contentH - CARD_H) / 2);
+  const leadH = lead && !lead.outcome && !lead.working ? LEAD_H : CARD_H;
+  const leadY = Math.max(0, (contentH - leadH) / 2);
   const cards: MapCard[] = [];
-  if (lead) cards.push({ node: lead, x: 0, y: leadY, w: LEAD_W, h: CARD_H });
+  if (lead) cards.push({ node: lead, x: 0, y: leadY, w: LEAD_W, h: leadH });
   workers.forEach((node, at) => cards.push({ node, x: WORKER_X, y: at * (CARD_H + ROW_GAP), w: CARD_W, h: CARD_H }));
-  const subs: MapSub[] = workers.map((node, at) => ({ node, x: SUB_X, y: at * (CARD_H + ROW_GAP), w: SUB_W, h: SUB_H }));
   const byMember = new Map(cards.map((card) => [card.node.member, card]));
   const starts: { d: string }[] = [];
   for (const card of cards) {
     if (card.node.role === "lead" || !card.node.started_by || !lead) continue;
-    starts.push({ d: "M" + LEAD_W + "," + (leadY + CARD_H / 2) + " H" + START_MID + " V" + (card.y + CARD_H / 2) + " H" + WORKER_X });
+    starts.push({ d: "M" + LEAD_W + "," + (leadY + leadH / 2) + " H" + START_MID + " V" + (card.y + card.h / 2) + " H" + WORKER_X });
   }
   const talks: MapTalk[] = [];
   const line = (from: MapCard, to: MapCard): { d: string; x: number; y: number; center: boolean } => {
@@ -320,8 +318,8 @@ export function treeLayout(nodes: FlowNode[], edges: FlowEdge[]): MapTreeView {
     talk.y = y;
     placed.push(talk);
   }
-  const width = workers.length === 0 ? LEAD_W : SUB_X + SUB_W;
-  return { width, height: Math.max(contentH, CARD_H), cards, subs, starts, talks };
+  const width = workers.length === 0 ? LEAD_W : WORKER_X + CARD_W;
+  return { width, height: Math.max(contentH, lead ? leadH : 0), cards, starts, talks };
 }
 
 // The swim lanes of Crew Designs' lanes-main: one lane per member over a time axis taken from the messages, each message an

@@ -10,7 +10,8 @@ const WINDOW = { width: 1280, height: 792 };
 let service: Service;
 
 test.beforeAll(async () => {
-  service = await startService();
+  // builtUi: false: needs the dev-preview person key, which a production build lacks without a desktop shell (Trust and write actions stay hidden)
+  service = await startService({ builtUi: false });
 });
 
 test.afterAll(() => service.stop());
@@ -79,5 +80,8 @@ test("a folder is added where it is, and a thread can start without a project", 
 test("the pull requests page reads the real list", async ({ page }) => {
   await page.goto(`${service.page}#/pulls`);
   await expect(page.getByRole("heading", { name: "Pull requests", exact: true })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "No pull requests" })).toBeVisible({ timeout: 15_000 });
+  // Which end state is the real one depends on the machine: with no forge CLI signed in (a CI runner has gh, signed out) the page
+  // asks for the sign-in; otherwise it reads the list and finds it empty. The left bar's count reads the forges first, so the page
+  // knows at once and never shows the empty list in between.
+  await expect(page.getByRole("heading", { name: /^(No pull requests|Sign in to GitHub)/ })).toBeVisible({ timeout: 15_000 });
 });

@@ -158,10 +158,22 @@ pub struct FlowBrief {
 }
 
 wire! {
+/// One candidate engine rejected by the router.
+pub struct FlowRouteRejection {
+    pub engine: String,
+    pub why: crate::RejectionWhy,
+    pub reason: String,
+}
+}
+
+wire! {
 pub struct FlowRoute {
     pub engine: String,
     pub model: String,
     pub tier: String,
+    #[serde(default)]
+    #[ts(optional, as = "Option<Vec<FlowRouteRejection>>")]
+    pub rejected: Vec<FlowRouteRejection>,
 }
 }
 
@@ -199,6 +211,47 @@ pub struct FlowLane {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub same_engine_allowed_by: Option<crate::CrewSameEngineAllowedBy>,
+    /// `"lead" | "worker" | "reviewer"`; omitted when unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub level: Option<String>,
+    /// True when a person explicitly added this lane.
+    #[serde(default)]
+    #[ts(optional, as = "Option<bool>")]
+    pub added_by_person: bool,
+    /// True when a person added this lane after its review stage had already passed (`lane-after-pass`).
+    #[serde(default)]
+    #[ts(optional, as = "Option<bool>")]
+    pub added_after_pass: bool,
+}
+}
+
+wire! {
+/// Person ruling marking a finding as not a problem.
+pub struct FlowFindingDismissal {
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub reason: Option<String>,
+    #[ts(type = "number")]
+    pub at: i64,
+}
+}
+
+wire! {
+/// A reviewer lane a person queued to run on the next review round.
+pub struct FlowQueuedLane {
+    pub id: String,
+    pub lane: String,
+    /// `code` or `security`.
+    pub group: String,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub requested_engine: Option<String>,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub requested_tier: Option<String>,
+    #[ts(type = "number")]
+    pub created_at: i64,
 }
 }
 
@@ -224,6 +277,14 @@ pub struct FlowFinding {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub fix_task: Option<String>,
+    /// The commit the finding was reported against.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub commit: Option<String>,
+    /// Person ruling when marked as not a problem.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub dismissed: Option<FlowFindingDismissal>,
 }
 }
 
@@ -289,6 +350,9 @@ pub struct FlowTaskDetail {
     pub route: Option<FlowRoute>,
     pub lanes: Vec<FlowLane>,
     #[serde(default)]
+    #[ts(optional, as = "Option<Vec<FlowQueuedLane>>")]
+    pub queued_lanes: Vec<FlowQueuedLane>,
+    #[serde(default)]
     #[ts(optional, as = "Option<Vec<crate::FlowReviewConsent>>")]
     pub review_consents: Vec<crate::FlowReviewConsent>,
     // Human policy: a launched same-engine Security review raises risk to High.
@@ -338,6 +402,24 @@ pub struct FlowLaneGiven {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub diff_absent: Option<String>,
+    /// A reviewer lane always runs on a read-only checkout.
+    #[serde(default)]
+    pub read_only_checkout: bool,
+    /// The author's transcript is never shared with a reviewer lane.
+    #[serde(default)]
+    pub author_transcript_shared: bool,
+}
+}
+
+wire! {
+/// One repository rule entry that asked for a lane, read from `.orbyn/crew.json`.
+pub struct FlowLaneRuleEntry {
+    pub title: String,
+    pub source_path: String,
+    pub locked: bool,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub when_paths: Option<Vec<String>>,
 }
 }
 
@@ -354,6 +436,9 @@ pub struct FlowLaneRule {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub when_paths: Option<Vec<String>>,
+    /// Active repository rule entries that matched this lane, read-only.
+    #[serde(default)]
+    pub rules: Vec<FlowLaneRuleEntry>,
 }
 }
 
@@ -377,7 +462,65 @@ pub struct FlowLaneDetail {
     pub rule_absent: Option<String>,
     /// Every finding this lane filed, in every round.
     pub findings: Vec<FlowFinding>,
+    /// Published branch of the reviewed work task, when its worker published one.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub worker_branch: Option<String>,
+    /// Thread id of the reviewed work task's run, for linking to `#/threads/{thread_id}`.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub worker_thread_id: Option<String>,
+    /// Human-readable title of the reviewed work task's run.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub worker_thread_title: Option<String>,
+    /// Thread id of this reviewer lane's own run, for linking to `#/threads/{thread_id}`.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub lane_thread_id: Option<String>,
+    /// Human-readable title of this reviewer lane's own run.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub lane_thread_title: Option<String>,
+    /// Routing decision for this reviewer lane's latest round, including rejected engines.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub route: Option<FlowRoute>,
     // A list was cut at its cap.
+    pub truncated: bool,
+}
+}
+
+wire! {
+/// One gate provenance row (`GET /api/crew/flow/tasks/{id}/gates`).
+/// `decider` is strictly `"code"`, `"finding"`, or `"person"`. `reason` is withheld until `finished == true` (H1).
+pub struct FlowGateProvenanceRow {
+    pub stage: String,
+    pub rule: String,
+    /// `"code"`, `"finding"`, or `"person"`.
+    pub decider: String,
+    pub outcome: String,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub commit: Option<String>,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub lane: Option<String>,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub reason: Option<String>,
+    pub at: String,
+}
+}
+
+wire! {
+/// One task's read-only gate provenance (`GET /api/crew/flow/tasks/{id}/gates`).
+pub struct FlowTaskGates {
+    pub crew: String,
+    pub task: String,
+    #[serde(default)]
+    pub finished: bool,
+    pub gates: Vec<FlowGateProvenanceRow>,
     pub truncated: bool,
 }
 }

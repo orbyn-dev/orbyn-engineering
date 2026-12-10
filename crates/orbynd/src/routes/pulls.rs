@@ -7,10 +7,12 @@ use axum::extract::{MatchedPath, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
 use orbyn_contracts::{
-    AddPullComment, AskAboutStop, BulkClosePulls, CheckoutPull, EditPullComment, GeneratePullGuide,
-    MergePull, PullAction, PullDetailsRequest, ReactPullComment, ResolvePullThread, SetFilesViewed,
-    SetPullPeople, StackAction, SubmitReview, UpdatePull, WorkOnPull,
+    AddPullComment, AskAboutStop, BranchAction, BulkClosePulls, CheckoutPull, EditPullComment,
+    GeneratePullGuide, MergePull, PullAction, PullCheckLog, PullDetailsRequest, ReactPullComment,
+    RerunPullCheck, ResolvePullThread, SetFilesViewed, SetPullPeople, StackAction, SubmitReview,
+    UpdatePull, WorkOnPull,
 };
+use orbyn_core::CoreError;
 use orbyn_core::source_control::forge::PullFilter;
 
 use crate::http::{ApiJson, ApiResult, AppState, LOCAL_USER};
@@ -31,23 +33,46 @@ pub fn routes() -> Router<AppState> {
         .route("/api/forges", get(forges))
         .route("/api/pulls", get(all))
         .route("/api/pulls/details", post(details))
-        .route("/api/projects/{id}/pulls", get(list))
         .route("/api/projects/{id}/branches/detail", get(branch_detail))
+        .route("/api/projects/{id}/branches/action", post(branch_action))
         .route("/api/projects/{id}/pulls/close", post(close_many))
+        .route("/api/threads/{id}/watches", get(watches))
+        .route("/api/watches/check", post(check_watches))
+        .route(
+            "/api/threads/{id}/pulls/{number}/watch",
+            post(watch).delete(unwatch),
+        )
+        .merge(repo_scoped_routes())
+}
+
+/// The pull request routes of one project that name a repository of it with `?repo_id=`: absent is the project's own
+/// repository, so a single-repository project and every older link are unchanged. A pull request number belongs to
+/// one repository, so the reads and writes of the pull request and the commits it shows all take the same scope.
+fn repo_scoped_routes() -> Router<AppState> {
+    Router::new()
+        .route("/api/projects/{id}/pulls", get(list))
+        .route(
+            "/api/projects/{id}/workflows/{run}/approve",
+            post(approve_workflow),
+        )
         .route(
             "/api/projects/{id}/pulls/reviewers",
             get(reviewer_candidates),
         )
         .route("/api/projects/{id}/pulls/labels", get(label_candidates))
         .route(
-            "/api/projects/{id}/workflows/{run}/approve",
-            post(approve_workflow),
-        )
-        .route(
             "/api/projects/{id}/pulls/{number}",
             get(detail).patch(update),
         )
         .route("/api/projects/{id}/pulls/{number}/checks", get(checks))
+        .route(
+            "/api/projects/{id}/pulls/{number}/checks/log",
+            get(check_log),
+        )
+        .route(
+            "/api/projects/{id}/pulls/{number}/checks/rerun",
+            post(rerun_check),
+        )
         .route(
             "/api/projects/{id}/pulls/{number}/comments",
             get(conversation).post(comment),
@@ -105,12 +130,19 @@ pub fn routes() -> Router<AppState> {
             "/api/projects/{id}/pulls/{number}/guide/ask",
             post(ask_about_stop),
         )
-        .route("/api/threads/{id}/watches", get(watches))
-        .route("/api/watches/check", post(check_watches))
-        .route(
-            "/api/threads/{id}/pulls/{number}/watch",
-            post(watch).delete(unwatch),
-        )
+        .route_layer(axum::middleware::from_fn(repo_scope))
+}
+
+/// Runs the rest of the call in the repository `?repo_id=` names, so the project's pull request reads resolve its
+/// folder. An unreadable query is left to the handler's own extractors to refuse.
+async fn repo_scope(
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    let repo_id = Query::<RepoQuery>::try_from_uri(request.uri())
+        .ok()
+        .and_then(|Query(query)| query.repo_id);
+    orbyn_core::in_repo(repo_id, next.run(request)).await
 }
 
 /// `?refresh=1` or `?refresh=true` reads the forge now instead of answering from the
@@ -186,6 +218,17 @@ async fn branch_detail(
     ))
 }
 
+/// Pushes a branch and opens a pull request from it with no thread involved (issue 2751, frame `pr-detail-none`).
+async fn branch_action(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    ApiJson(body): ApiJson<BranchAction>,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(
+        state.core.branch_action(&id, &body, LOCAL_USER).await?,
+    ))
+}
+
 pub async fn detail(
     State(state): State<AppState>,
     Path((id, number)): Path<(String, u64)>,
@@ -225,11 +268,50 @@ pub async fn checks(
     ))
 }
 
+#[derive(serde::Deserialize)]
+pub struct CheckLogQuery {
+    #[serde(default)]
+    pub check: Option<String>,
+    #[serde(default)]
+    #[allow(dead_code)]
+    pub repo_id: Option<String>,
+}
+
+pub async fn check_log(
+    State(state): State<AppState>,
+    Path((id, number)): Path<(String, u64)>,
+    Query(query): Query<CheckLogQuery>,
+) -> ApiResult<impl IntoResponse> {
+    let check = query
+        .check
+        .as_deref()
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .ok_or_else(|| CoreError::Invalid("check name is required".into()))?;
+    let log = state.core.pull_check_log(&id, number, check).await?;
+    Ok(Json(PullCheckLog {
+        check: check.to_owned(),
+        log,
+    }))
+}
+
 pub async fn approve_workflow(
     State(state): State<AppState>,
     Path((id, run)): Path<(String, u64)>,
 ) -> ApiResult<StatusCode> {
     state.core.approve_workflow(&id, run, LOCAL_USER).await?;
+    Ok(StatusCode::ACCEPTED)
+}
+
+pub async fn rerun_check(
+    State(state): State<AppState>,
+    Path((id, number)): Path<(String, u64)>,
+    ApiJson(body): ApiJson<RerunPullCheck>,
+) -> ApiResult<StatusCode> {
+    state
+        .core
+        .rerun_pull_checks(&id, number, &body.check, LOCAL_USER)
+        .await?;
     Ok(StatusCode::ACCEPTED)
 }
 

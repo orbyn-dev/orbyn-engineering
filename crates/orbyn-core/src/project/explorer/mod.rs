@@ -4,6 +4,8 @@
 //! inside a worktree passes [`guard`]. Reads that cost a process answer from the last
 //! known value and refresh in the background ([`ExplorerReads`]); writes recheck authority.
 
+mod branch;
+mod branch_files;
 mod guard;
 mod member;
 mod remove;
@@ -12,6 +14,7 @@ mod tree;
 mod watch;
 mod write;
 
+pub use branch::{BranchFollow, StatusFollow};
 pub use watch::ExplorerWatch;
 
 /// A person's path cleaned for a file route: relative, `/` separators, nothing to resolve
@@ -156,7 +159,8 @@ impl ExplorerReads {
         let prefix = key(&[project_id]);
         self.lists.invalidate(&prefix);
         self.statuses.invalidate(&prefix);
-        locked(&self.misses).remove(project_id);
+        let prefix_miss = format!("{project_id}:");
+        locked(&self.misses).retain(|key, _| !key.starts_with(&prefix_miss));
     }
 
     fn gate(&self, project_id: &str) -> Arc<Semaphore> {
@@ -230,6 +234,11 @@ fn worktree_id(path: &std::path::Path) -> String {
     format!("wt-{}", &sha256_hex(text.as_bytes())[..16])
 }
 
+/// The explorer worktree id of `path` after canonicalising it the same way `Target::new` does.
+pub(crate) fn worktree_id_of(path: &std::path::Path) -> String {
+    worktree_id(&plain(path))
+}
+
 fn well_formed(id: &str) -> bool {
     id.strip_prefix("wt-")
         .is_some_and(|hex| hex.len() == 16 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
@@ -259,10 +268,28 @@ fn plain(path: &std::path::Path) -> PathBuf {
 impl Core {
     /// Explorer reads are file reads: the folder must be trusted.
     fn explorer_project(&self, project_id: &str) -> Result<Project> {
-        let project = self.store.project(project_id)?;
+        let mut project = self.store.project(project_id)?;
         if !project.trusted {
             return Err(CoreError::FolderUntrusted);
         }
+        let Some(repo_id) = crate::repos::asked_repo() else {
+            return Ok(project);
+        };
+        if repo_id == project.id {
+            return Ok(project);
+        }
+        if !self.config.multi_repo {
+            return Err(CoreError::NotFound("repository".into()));
+        }
+        let record = self
+            .store
+            .repo(&project.id, &repo_id)?
+            .ok_or_else(|| CoreError::NotFound("repository".into()))?;
+        if !record.trusted {
+            return Err(CoreError::FolderUntrusted);
+        }
+        project.path = record.path;
+        project.is_git = record.is_git;
         Ok(project)
     }
 
@@ -303,7 +330,7 @@ impl Core {
             .explorer
             .lists
             .get(
-                &key(&[&project.id, "list"]),
+                &key(&[&project.id, &project.path, "list"]),
                 &topic(&project.id),
                 refresh,
                 move || async move {
@@ -329,11 +356,12 @@ impl Core {
         }
         // A worktree made a moment ago is not in a kept list, so one miss reads again, but
         // not again for a few seconds, so a made-up id cannot make Git list on every request.
+        let miss_key = format!("{}:{}", project.id, project.path);
         for refresh in [false, true] {
             if refresh {
                 let mut misses = locked(&self.explorer.misses);
                 if misses
-                    .get(project_id)
+                    .get(&miss_key)
                     .is_some_and(|at| at.elapsed() < MISS_RETRY)
                 {
                     break;
@@ -341,7 +369,7 @@ impl Core {
                 if misses.len() >= 256 {
                     misses.clear();
                 }
-                misses.insert(project_id.to_owned(), Instant::now());
+                misses.insert(miss_key.clone(), Instant::now());
             }
             let found = self.explorer_members(&project, refresh).await?;
             for entry in found {

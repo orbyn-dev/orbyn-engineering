@@ -72,13 +72,60 @@ describe("the thread header menu", () => {
     vi.mocked(actions.wakeThreads).mockClear();
   });
 
-  it("starts with Settle and Snooze…, then a divider, then the existing items, and no other actions", async () => {
+  it("does not read server settings while the menu stays closed", async () => {
+    render(<ThreadHeaderMenu thread={base} />);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(api.settings).not.toHaveBeenCalled();
+
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Thread menu" }));
+    await screen.findByRole("menu", { name: "Thread menu" });
+    await waitFor(() => expect(api.settings).toHaveBeenCalledOnce());
+  });
+
+  it("thread-header-menu: starts with Settle and Snooze…, then a divider, then the existing items, and no other actions", async () => {
     const { menu } = await open(base);
     const names = within(menu).getAllByRole("menuitem").map((item) => item.textContent?.trim());
     expect(names).toEqual(["Settle", "Snooze…", "Rename", "Copy folder path", "Export transcript", "Archive", "Delete thread"]);
     for (const absent of ["Copy link", "Open in new window", "Pin", "Fork", "Move to worktree", "Open in terminal"]) {
       expect(within(menu).queryByRole("menuitem", { name: absent })).toBeNull();
     }
+  });
+
+  it("includes Details, Terminal and Memory before a divider when provided, and exposes data-details-toggle on Thread menu", async () => {
+    const onToggleDetails = vi.fn();
+    const onToggleTerminal = vi.fn();
+    const onOpenMemory = vi.fn();
+    const user = userEvent.setup();
+    render(
+      <ThreadHeaderMenu
+        thread={base}
+        onToggleDetails={onToggleDetails}
+        onToggleTerminal={onToggleTerminal}
+        onOpenMemory={onOpenMemory}
+      />,
+    );
+    const trigger = screen.getByRole("button", { name: "Thread menu" });
+    expect(trigger).toHaveAttribute("data-details-toggle");
+    await user.click(trigger);
+    const menu = await screen.findByRole("menu", { name: "Thread menu" });
+    const names = within(menu).getAllByRole("menuitem").map((item) => item.textContent?.trim());
+    expect(names).toEqual([
+      "Details", "Terminal", "Memory", "Settle", "Snooze…", "Rename", "Copy folder path", "Export transcript", "Archive", "Delete thread",
+    ]);
+    const settle = within(menu).getByRole("menuitem", { name: "Settle" });
+    expect(settle.previousElementSibling?.tagName).toBe("HR");
+
+    await user.click(within(menu).getByRole("menuitem", { name: "Details" }));
+    expect(onToggleDetails).toHaveBeenCalledOnce();
+
+    await user.click(trigger);
+    await user.click(within(await screen.findByRole("menu", { name: "Thread menu" })).getByRole("menuitem", { name: "Terminal" }));
+    expect(onToggleTerminal).toHaveBeenCalledOnce();
+
+    await user.click(trigger);
+    await user.click(within(await screen.findByRole("menu", { name: "Thread menu" })).getByRole("menuitem", { name: "Memory" }));
+    expect(onOpenMemory).toHaveBeenCalledOnce();
   });
 
   it("settles the thread, and offers Un-settle on a settled one", async () => {
@@ -96,7 +143,7 @@ describe("the thread header menu", () => {
     expect(actions.unsettleThreads).toHaveBeenCalledWith([both]);
   });
 
-  it("opens a Snooze… submenu from the Settings presets, by keyboard too, and snoozes with the same action as the row", async () => {
+  it("thread-header-menu-snooze: opens a Snooze… submenu from the Settings presets, by keyboard too, and snoozes with the same action as the row", async () => {
     const { user, menu } = await open(base);
     const snooze = within(menu).getByRole("menuitem", { name: "Snooze…" });
     expect(snooze).toHaveAttribute("aria-haspopup", "menu");
@@ -107,12 +154,16 @@ describe("the thread header menu", () => {
     expect(labels).toHaveLength(3);
     expect(labels[0]).toMatch(/^An hour/);
     expect(labels[2]).toMatch(/^Tomorrow morning/);
+    expect(labels[0]).toMatch(/^An hour \(.+\)$/);
+    expect(labels[1]).toMatch(/^Later today \(.+\)$/);
     expect(within(sub).queryByRole("menuitem", { name: /Custom/ })).toBeNull();
     await user.click(within(sub).getAllByRole("menuitem")[1]!);
     expect(actions.snoozeThreads).toHaveBeenCalledTimes(1);
     const [threads, until] = vi.mocked(actions.snoozeThreads).mock.calls[0]!;
     expect(threads).toEqual([base]);
     expect((until as Date).getTime() - Date.now()).toBeGreaterThan(239 * 60_000);
+    // Choosing a preset closes both menus.
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
   });
 
   it("exports the transcript between Copy folder path and Archive", async () => {
@@ -163,7 +214,7 @@ describe("the thread header menu", () => {
     const { user, menu } = await open(base);
     await user.click(within(menu).getByRole("menuitem", { name: "Delete thread" }));
     const dialog = await screen.findByRole("dialog", { name: /Delete “Fix login”/ });
-    expect(dialog).toHaveTextContent(/side chats/);
+    expect(dialog).toHaveTextContent("Its messages, checkpoints, side chats, and child threads are deleted. Worktree changes stay.");
     await user.click(within(dialog).getByRole("button", { name: "Delete thread" }));
     await waitFor(() => expect(dialog).toHaveTextContent("A thread in this family is running."));
     expect(screen.getByRole("dialog", { name: /Delete “Fix login”/ })).toBeInTheDocument();

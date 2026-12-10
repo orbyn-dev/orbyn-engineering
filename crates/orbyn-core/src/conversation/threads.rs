@@ -18,9 +18,6 @@ const PULL_WATCH_TICKS: u32 = 2;
 /// Automatic pull runs every 30 minutes.
 const AUTO_PULL_TICKS: u32 = 30;
 
-/// Automatic cleanup is opt-in, so asking is cheap and hourly is enough.
-const AUTO_CLEANUP_TICKS: u32 = 60 * 60 / TICK_SECONDS;
-
 const LIMIT_CONTINUATION: &str = "Continue where you left off.";
 /// Automatic continuations after a restart or a limit reset before a thread waits for you.
 const MAX_RESUME_TRIES: i64 = 3;
@@ -28,6 +25,9 @@ const MAX_RESUME_TRIES: i64 = 3;
 impl Core {
     pub fn update_thread(&self, id: &str, patch: &UpdateThread, actor: &str) -> Result<Thread> {
         let thread = self.store.update_thread(id, patch, actor)?;
+        if patch.permission_mode.is_some() {
+            self.sync_channel_bot_permission_modes(id, &thread, actor);
+        }
         if patch.settled == Some(true) || patch.archived == Some(true) {
             self.terminals.close(id);
             self.previews.close_thread(id);
@@ -162,6 +162,10 @@ impl Core {
         let mut ticks =
             tokio::time::interval(std::time::Duration::from_secs(u64::from(TICK_SECONDS)));
         let mut watched: u32 = 0;
+        // Automatic cleanup is opt-in, so asking is cheap and hourly (the config's default) is enough.
+        let every = self.config.auto_cleanup_check;
+        let mut cleanup_checks =
+            tokio::time::interval_at(tokio::time::Instant::now() + every, every);
         loop {
             tokio::select! {
                 () = stop.cancelled() => return,
@@ -184,8 +188,13 @@ impl Core {
                     if watched.is_multiple_of(AUTO_PULL_TICKS) {
                         self.auto_pull().await;
                     }
-                    if watched.is_multiple_of(AUTO_CLEANUP_TICKS) {
-                        self.auto_cleanup().await;
+                }
+                _ = cleanup_checks.tick() => {
+                    self.auto_cleanup().await;
+                    if let Err(error) = self.prune_closed_crew_artifacts(
+                        crate::crew::DEFAULT_ARTIFACT_RETENTION_DAYS,
+                    ) {
+                        tracing::warn!(%error, "closed crew artifact retention failed");
                     }
                 }
             }

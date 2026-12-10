@@ -10,19 +10,29 @@ mod limits;
 pub(crate) mod limits_tests;
 mod profile;
 
-pub(crate) use profile::history_root;
+use profile::{display_path, history_home};
+pub(crate) use profile::{history_root, pi_history_root};
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
+#[cfg(test)]
+use std::sync::atomic::AtomicU32;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
 use orbyn_contracts::{
-    DailyUsage, EngineLimits, EngineUsage, LimitWindow, ModelPrice, ModelUsage, PooledWindow,
-    ServerSettings, TierUsage, TokenCosts, UsageReport,
+    DailyUsage, DeviceUsageSummary, EngineLimits, EngineScanProgress, EngineUsage, LimitWindow,
+    ModelPrice, ModelUsage, PooledWindow, ServerSettings, TierUsage, TokenCosts, UsageReport,
+    UsageScanProgress,
 };
 use serde_json::Value;
+
+use crate::account::usage_record::{
+    MAX_RECORD_BYTES, SyncedEngineUsage, SyncedUsageEntry, UsageDeviceSnapshot, fit_within_limit,
+    local_device_name, local_os, sanitize_device_id,
+};
 
 use crate::error::{CoreError, Result};
 use crate::util::{new_id, now, parse_time, write_private};
@@ -56,6 +66,21 @@ pub const STANDARD_TIER: &str = "standard";
 /// The engine whose spend is billed to its account instead of written to a local history.
 pub(crate) const CURSOR: &str = "cursor";
 
+/// First-class provider IDs in canonical display order. Custom ACP engines sort alphabetically after these.
+pub const FIRST_CLASS_PROVIDERS: [&str; 11] = [
+    "claude",
+    "codex",
+    "muse",
+    "pi",
+    "opencode",
+    "cursor",
+    "kiro",
+    "fx",
+    "acp",
+    "antigravity",
+    "grok",
+];
+
 /// The tiers history names. Anything else is counted as `other`, never dropped.
 fn tier_of(name: Option<&str>) -> String {
     match name.map(str::trim).filter(|name| !name.is_empty()) {
@@ -71,6 +96,7 @@ pub(crate) enum Engine {
     Claude,
     Codex,
     Muse,
+    Pi,
 }
 
 fn number(value: &Value, key: &str) -> u64 {
@@ -284,6 +310,97 @@ fn muse_row(entry: &Value) -> Option<Inference> {
     ))
 }
 
+/// Pi writes JSONL session files where `"type": "message"` entries with
+/// `"message": { "role": "assistant", "usage": ... }` carry token counts.
+/// Forked session files copy parent entries with the same `entry.id`, so each
+/// inference keeps `entry.id` (falling back to `(file_stem, line_idx)`) and is
+/// counted once across the scanned history.
+pub fn scan_pi(reader: impl BufRead) -> Vec<Inference> {
+    scan_pi_with_stem(reader, "pi")
+}
+
+fn scan_pi_with_stem(reader: impl BufRead, stem: &str) -> Vec<Inference> {
+    let mut rows = Vec::new();
+    for (line_idx, line) in reader.lines().map_while(Result::ok).enumerate() {
+        if !line.contains("\"usage\"") {
+            continue;
+        }
+        let Ok(entry) = serde_json::from_str::<Value>(&line) else {
+            continue;
+        };
+        if let Some(row) = pi_row(&entry, stem, line_idx) {
+            rows.push(row);
+        }
+    }
+    rows
+}
+
+fn first_number(value: &Value, keys: &[&str]) -> u64 {
+    keys.iter()
+        .find_map(|key| value.get(key).and_then(Value::as_u64))
+        .unwrap_or(0)
+}
+
+fn pi_row(entry: &Value, stem: &str, line_idx: usize) -> Option<Inference> {
+    if entry.get("type").and_then(Value::as_str) != Some("message") {
+        return None;
+    }
+    let message = entry.get("message")?;
+    if message.get("role").and_then(Value::as_str) != Some("assistant") {
+        return None;
+    }
+    let usage = message.get("usage")?;
+    let tokens = Tokens {
+        input: first_number(usage, &["input", "inputTokens", "input_tokens"]),
+        output: first_number(usage, &["output", "outputTokens", "output_tokens"]),
+        cache_read: first_number(
+            usage,
+            &[
+                "cacheRead",
+                "cacheReadTokens",
+                "cachedInputTokens",
+                "cache_read_input_tokens",
+            ],
+        ),
+        cache_write: first_number(
+            usage,
+            &[
+                "cacheWrite",
+                "cacheWriteTokens",
+                "cache_creation_input_tokens",
+            ],
+        ),
+    };
+    if tokens.total() == 0 {
+        return None;
+    }
+    let model = message
+        .get("model")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .or_else(|| {
+            message
+                .pointer("/model/id")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+        })
+        .unwrap_or("unknown")
+        .to_owned();
+    let day = entry
+        .get("timestamp")
+        .or_else(|| message.get("timestamp"))
+        .and_then(Value::as_str)
+        .and_then(|stamp| stamp.get(..10))
+        .unwrap_or("unknown")
+        .to_owned();
+    let key = text(entry.get("id"))
+        .map(str::to_owned)
+        .unwrap_or_else(|| format!("{stem}:{line_idx}"));
+    Some((key, day, model, tokens))
+}
+
 /// Muse's `recorded_at` is microseconds from the Unix epoch. A value that names
 /// no day is dropped rather than counted on a made-up one.
 fn day_of_micros(micros: u64) -> Option<String> {
@@ -358,22 +475,113 @@ struct ScanCache {
     files: HashMap<PathBuf, Cached>,
 }
 
+/// How far one engine's scan has got, readable while it runs. `total` is 0 until the engine's
+/// files are listed, so a reader can tell "not counted yet" from "counted, none left".
+///
+/// Both counts live in one atomic (`done` in the high half, `total` in the low half), so a read
+/// always sees a pair one scan wrote, never `done` from the last scan beside the `total` a new
+/// scan has just cleared.
+#[derive(Default)]
+struct EngineProgress {
+    counts: AtomicU64,
+}
+
+impl EngineProgress {
+    const DONE_UNIT: u64 = 1 << 32;
+
+    fn reset(&self) {
+        self.counts.store(0, Ordering::Relaxed);
+    }
+
+    /// Records the listed file count. Only the scan that owns this engine calls it, right after
+    /// `reset`, so `done` is still zero.
+    fn set_total(&self, total: u32) {
+        self.counts.store(u64::from(total), Ordering::Relaxed);
+    }
+
+    /// Counts one more file as ended. The low half never carries into the high one.
+    fn file_done(&self) {
+        self.counts.fetch_add(Self::DONE_UNIT, Ordering::Relaxed);
+    }
+
+    fn snapshot(&self) -> (u32, u32) {
+        let counts = self.counts.load(Ordering::Relaxed);
+        // The halves are the point of the split, so the truncation is exact.
+        ((counts >> 32) as u32, counts as u32)
+    }
+}
+
 fn scan_engine(
     engine: Engine,
     cache: &mut ScanCache,
     stop: Option<&tokio_util::sync::CancellationToken>,
-) -> (String, u32, u32, FileTotals) {
+    progress: &EngineProgress,
+) -> ScanResult {
     let Some(root) = history_root(engine).filter(|root| root.is_dir()) else {
-        return ("no_history".to_owned(), 0, 0, FileTotals::new());
+        progress.reset();
+        return ("no_history".to_owned(), 0, 0, FileTotals::new(), None);
     };
+    scan_root(engine, &root, cache, stop, progress, &mut || {})
+}
+
+/// One file's scan, from memory when its size and modified time are unchanged. `None` is a file
+/// that could not be read.
+fn read_file(engine: Engine, path: &Path, cache: &mut ScanCache) -> Option<Scan> {
+    let meta = std::fs::metadata(path).ok()?;
+    let (size, modified) = (meta.len(), meta.modified().ok());
+    let cached = cache
+        .files
+        .get(path)
+        .filter(|entry| entry.size == size && entry.modified == modified)
+        .map(|entry| entry.scan.clone());
+    if cached.is_some() {
+        return cached;
+    }
+    let reader = BufReader::new(std::fs::File::open(path).ok()?);
+    let scan = match engine {
+        Engine::Claude => Scan::Totals(scan_claude(reader)),
+        Engine::Codex => Scan::Totals(scan_codex(reader)),
+        Engine::Muse => Scan::Inferences(scan_muse(reader)),
+        Engine::Pi => {
+            let stem = path
+                .file_stem()
+                .and_then(|stem| stem.to_str())
+                .unwrap_or("pi");
+            Scan::Inferences(scan_pi_with_stem(reader, stem))
+        }
+    };
+    cache.files.insert(
+        path.to_path_buf(),
+        Cached {
+            size,
+            modified,
+            scan: scan.clone(),
+        },
+    );
+    Some(scan)
+}
+
+/// Scans one history folder. `on_file` runs after each file is counted, which a test uses to
+/// look at the progress between files.
+fn scan_root(
+    engine: Engine,
+    root: &Path,
+    cache: &mut ScanCache,
+    stop: Option<&tokio_util::sync::CancellationToken>,
+    progress: &EngineProgress,
+    on_file: &mut dyn FnMut(),
+) -> ScanResult {
+    progress.reset();
+    let shown = display_path(root, history_home().as_deref());
     let mut files = Vec::new();
     // Muse names every session log `session.jsonl`, and its folders hold other
     // `.jsonl` files that are not inference history.
     jsonl_files(
-        &root,
+        root,
         (engine == Engine::Muse).then_some("session.jsonl"),
         &mut files,
     );
+    progress.set_total(u32::try_from(files.len()).unwrap_or(u32::MAX));
     let (mut scanned, mut skipped) = (0, 0);
     let mut combined = FileTotals::new();
     let mut counted = HashSet::new();
@@ -382,45 +590,27 @@ fn scan_engine(
         if stop.is_some_and(tokio_util::sync::CancellationToken::is_cancelled) {
             break;
         }
-        let Ok(meta) = std::fs::metadata(&path) else {
-            skipped += 1;
-            continue;
-        };
-        let (size, modified) = (meta.len(), meta.modified().ok());
-        let cached = cache
-            .files
-            .get(&path)
-            .filter(|entry| entry.size == size && entry.modified == modified)
-            .map(|entry| entry.scan.clone());
-        let scan = match cached {
-            Some(scan) => scan,
-            None => {
-                let Ok(file) = std::fs::File::open(&path) else {
-                    skipped += 1;
-                    continue;
-                };
-                let reader = BufReader::new(file);
-                let scan = match engine {
-                    Engine::Claude => Scan::Totals(scan_claude(reader)),
-                    Engine::Codex => Scan::Totals(scan_codex(reader)),
-                    Engine::Muse => Scan::Inferences(scan_muse(reader)),
-                };
-                cache.files.insert(
-                    path,
-                    Cached {
-                        size,
-                        modified,
-                        scan: scan.clone(),
-                    },
-                );
-                scan
+        match read_file(engine, &path, cache) {
+            Some(scan) => {
+                scanned += 1;
+                scan.add(&mut combined, &mut counted);
             }
-        };
-        scanned += 1;
-        scan.add(&mut combined, &mut counted);
+            None => skipped += 1,
+        }
+        progress.file_done();
+        on_file();
     }
-    ("scanned".to_owned(), scanned, skipped, combined)
+    (
+        "scanned".to_owned(),
+        scanned,
+        skipped,
+        combined,
+        Some(shown),
+    )
 }
+
+/// One engine's read: status, files read, files skipped, tokens, and the folder it came from.
+type ScanResult = (String, u32, u32, FileTotals, Option<String>);
 
 fn cost_split(tokens: Tokens, price: &ModelPrice) -> TokenCosts {
     let rate = |count: u64, per_million: f64| count as f64 / 1_000_000.0 * per_million;
@@ -530,6 +720,7 @@ fn period_start(days: u32) -> String {
 }
 
 /// One row of a history, before it is priced and summed.
+#[derive(Clone)]
 struct Entry {
     day: String,
     model: String,
@@ -537,22 +728,36 @@ struct Entry {
     tokens: Tokens,
 }
 
-fn summarize_entries(
-    engine: &str,
+/// What reading one engine's history found, apart from its tokens.
+#[derive(Clone)]
+struct Source {
     status: String,
     scanned: u32,
     skipped: u32,
+    history_path: Option<String>,
+}
+
+fn resolve_model(settings: &ServerSettings, model: &str) -> String {
+    settings
+        .model_aliases
+        .iter()
+        .find(|alias| alias.model == model)
+        .map_or_else(|| model.to_owned(), |alias| alias.counts_as.clone())
+}
+
+fn summarize_entries(
+    engine: &str,
+    source: Source,
     entries: impl Iterator<Item = Entry>,
     settings: &ServerSettings,
     since: Option<&str>,
 ) -> EngineUsage {
-    let resolve = |model: &str| {
-        settings
-            .model_aliases
-            .iter()
-            .find(|alias| alias.model == model)
-            .map_or_else(|| model.to_owned(), |alias| alias.counts_as.clone())
-    };
+    let Source {
+        status,
+        scanned,
+        skipped,
+        history_path,
+    } = source;
     let mut models: BTreeMap<String, BTreeMap<String, Tokens>> = BTreeMap::new();
     let mut model_days: BTreeMap<String, BTreeMap<String, Day>> = BTreeMap::new();
     let mut days: BTreeMap<String, Day> = BTreeMap::new();
@@ -566,7 +771,7 @@ fn summarize_entries(
         if since.is_some_and(|since| day.as_str() < since) {
             continue;
         }
-        let model = resolve(&model);
+        let model = resolve_model(settings, &model);
         // One source of cost for every engine: the configured price table. An amount the account
         // reports is not mixed in here, since a day row and its model row would then disagree.
         let cost =
@@ -590,6 +795,7 @@ fn summarize_entries(
         status,
         files_scanned: scanned,
         files_skipped: skipped,
+        history_path,
         models: models
             .into_iter()
             .map(|(model, tiers)| {
@@ -601,9 +807,10 @@ fn summarize_entries(
     }
 }
 
+#[cfg(test)]
 fn summarize(
     engine: &str,
-    (status, scanned, skipped, totals): (String, u32, u32, FileTotals),
+    (status, scanned, skipped, totals, history_path): ScanResult,
     settings: &ServerSettings,
     since: Option<&str>,
 ) -> EngineUsage {
@@ -615,36 +822,128 @@ fn summarize(
             tier,
             tokens,
         });
-    summarize_entries(engine, status, scanned, skipped, entries, settings, since)
+    let source = Source {
+        status,
+        scanned,
+        skipped,
+        history_path,
+    };
+    summarize_entries(engine, source, entries, settings, since)
 }
 
-/// Cursor reports no local history: its spend is billed to the account, and the account's billed
-/// events are what the store holds. Its counters arrive separate, so nothing is folded together.
-/// The report is only asked for when the store holds events at all, so an engine with no history
-/// is absent rather than an empty row, and a period with no events is a scanned engine of nothing.
-fn summarize_billed(
-    engine: &str,
-    totals: Vec<crate::store::BilledTotal>,
+#[derive(Clone)]
+struct LocalEngineData {
+    engine: String,
+    source: Source,
+    entries: Vec<Entry>,
+}
+
+fn engine_sort_key(engine: &str) -> (usize, &str) {
+    let rank = FIRST_CLASS_PROVIDERS
+        .iter()
+        .position(|&known| known == engine)
+        .unwrap_or(FIRST_CLASS_PROVIDERS.len());
+    (rank, engine)
+}
+
+fn is_valid_snapshot_day(day: &str) -> bool {
+    let bytes = day.as_bytes();
+    if bytes.len() != 10 || bytes[4] != b'-' || bytes[7] != b'-' {
+        return false;
+    }
+    if !bytes[..4].iter().all(u8::is_ascii_digit)
+        || !bytes[5..7].iter().all(u8::is_ascii_digit)
+        || !bytes[8..10].iter().all(u8::is_ascii_digit)
+    {
+        return false;
+    }
+    let Ok(month) = day[5..7].parse::<u8>() else {
+        return false;
+    };
+    let Ok(day_num) = day[8..10].parse::<u8>() else {
+        return false;
+    };
+    (1..=12).contains(&month) && (1..=31).contains(&day_num)
+}
+
+struct DeviceMeta {
+    device_id: String,
+    device_name: String,
+    os: String,
+    is_self: bool,
+    scanned_at: String,
+}
+
+fn summarize_device_summary(
+    meta: DeviceMeta,
+    engines_data: &[LocalEngineData],
     settings: &ServerSettings,
     since: Option<&str>,
-) -> EngineUsage {
-    let entries = totals.into_iter().map(|total| Entry {
-        tokens: Tokens {
-            input: total.input,
-            output: total.output,
-            cache_read: total.cache_read,
-            cache_write: total.cache_write,
-        },
-        day: total.day,
-        model: total.model,
-        tier: STANDARD_TIER.to_owned(),
-    });
-    summarize_entries(engine, "scanned".to_owned(), 0, 0, entries, settings, since)
+) -> DeviceUsageSummary {
+    let mut total_tokens = 0u64;
+    let mut total_cost: Option<f64> = None;
+    let mut scanned_engines: Vec<String> = Vec::new();
+    for item in engines_data {
+        let usage = summarize_entries(
+            &item.engine,
+            item.source.clone(),
+            item.entries.iter().cloned(),
+            settings,
+            since,
+        );
+        if usage.status == "scanned" {
+            scanned_engines.push(usage.engine.clone());
+        }
+        for day in &usage.days {
+            total_tokens = total_tokens.saturating_add(day.tokens);
+            if let Some(cost) = day.estimated_cost {
+                total_cost = Some(total_cost.unwrap_or(0.0) + cost);
+            }
+        }
+    }
+    scanned_engines.sort_by(|a, b| engine_sort_key(a).cmp(&engine_sort_key(b)));
+    scanned_engines.dedup();
+    DeviceUsageSummary {
+        device_id: meta.device_id,
+        device_name: meta.device_name,
+        os: meta.os,
+        is_self: meta.is_self,
+        scanned_at: meta.scanned_at,
+        total_tokens,
+        total_cost,
+        engines: scanned_engines,
+    }
 }
+
+/// The engines a scan reads, in the order a report lists them.
+const SCANNED: [(&str, Engine); 4] = [
+    ("claude", Engine::Claude),
+    ("codex", Engine::Codex),
+    ("muse", Engine::Muse),
+    ("pi", Engine::Pi),
+];
+
+/// What one scan read, shared by every read that joined it.
+type Scans = Arc<Vec<(&'static str, ScanResult)>>;
+type ScanFlight = tokio::sync::watch::Receiver<Option<std::result::Result<Scans, String>>>;
 
 pub struct UsageCenter {
     host_id: String,
     cache: Arc<Mutex<ScanCache>>,
+    /// The scan in flight, if any. A read that finds one waits for it instead of starting a
+    /// second; this lock is never held while scanning, so the progress read can take it.
+    inflight: Arc<Mutex<Option<ScanFlight>>>,
+    progress: Arc<[EngineProgress; 4]>,
+    #[cfg(test)]
+    scans_started: std::sync::atomic::AtomicU32,
+    #[cfg(test)]
+    skip_local_files: std::sync::atomic::AtomicBool,
+    /// Runs inside a scan, after it holds the cache, so a test can park it there.
+    #[cfg(test)]
+    scan_hold: Option<Arc<dyn Fn() + Send + Sync>>,
+    /// Signalled when a read finds a scan in flight and joins it, so a test knows it has.
+    #[cfg(test)]
+    joined: tokio::sync::Notify,
     limits: limits::LimitsReads,
     /// Replaces Cursor's own endpoint for a test with a fake server; `None` everywhere else.
     cursor_endpoint: Option<String>,
@@ -665,6 +964,16 @@ impl UsageCenter {
         Ok(Self {
             host_id,
             cache: Arc::default(),
+            inflight: Arc::default(),
+            progress: Arc::default(),
+            #[cfg(test)]
+            scans_started: AtomicU32::new(0),
+            #[cfg(test)]
+            skip_local_files: std::sync::atomic::AtomicBool::new(false),
+            #[cfg(test)]
+            scan_hold: None,
+            #[cfg(test)]
+            joined: tokio::sync::Notify::new(),
             limits: limits::LimitsReads::default(),
             cursor_endpoint: None,
         })
@@ -677,55 +986,534 @@ impl UsageCenter {
         self
     }
 
+    #[cfg(test)]
+    fn with_scan_hold(mut self, hold: Arc<dyn Fn() + Send + Sync>) -> Self {
+        self.scan_hold = Some(hold);
+        self
+    }
+
+    #[cfg(test)]
+    fn scans_started(&self) -> u32 {
+        self.scans_started.load(Ordering::Relaxed)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_skip_local_files(&self, skip: bool) {
+        self.skip_local_files.store(skip, Ordering::Relaxed);
+    }
+
+    /// How far the scan has got. It reads atomics and the in-flight marker only, never the
+    /// scan cache, so it answers while a scan holds the cache for gigabytes of history.
+    pub fn scan_progress(&self) -> UsageScanProgress {
+        // The marker stays held while the counters are read: a new scan installs its marker and clears
+        // the counters under this same lock, and a finished one clears its marker only after its
+        // counters are final, so `running` and the counts always describe the same scan.
+        let flight = self
+            .inflight
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        UsageScanProgress {
+            running: flight.is_some(),
+            engines: SCANNED
+                .iter()
+                .zip(self.progress.iter())
+                .map(|((name, _), progress)| {
+                    let (done, total) = progress.snapshot();
+                    EngineScanProgress {
+                        engine: (*name).to_owned(),
+                        files_done: done,
+                        files_total: total,
+                    }
+                })
+                .collect(),
+        }
+    }
+
+    /// The scan a read waits for: the one already running, or a new one. A scan runs on its own
+    /// task, so a read that gives up does not stop the others waiting on it.
+    async fn scans(&self) -> Result<Scans> {
+        #[cfg(test)]
+        if self.skip_local_files.load(Ordering::Relaxed) {
+            return Ok(Arc::new(
+                SCANNED
+                    .iter()
+                    .map(|(name, _)| {
+                        (
+                            *name,
+                            ("no_history".to_owned(), 0, 0, FileTotals::new(), None),
+                        )
+                    })
+                    .collect(),
+            ));
+        }
+        let mut flight = {
+            let mut slot = self
+                .inflight
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some(flight) = slot.as_ref() {
+                #[cfg(test)]
+                self.joined.notify_one();
+                flight.clone()
+            } else {
+                let (sender, flight) = tokio::sync::watch::channel(None);
+                *slot = Some(flight.clone());
+                // Every engine starts the new scan from nothing, so one the scan has not listed yet does not show the last scan's
+                // finished count while an earlier engine is still being read.
+                for progress in self.progress.iter() {
+                    progress.reset();
+                }
+                #[cfg(test)]
+                self.scans_started.fetch_add(1, Ordering::Relaxed);
+                let cache = self.cache.clone();
+                let progress = self.progress.clone();
+                let inflight = self.inflight.clone();
+                #[cfg(test)]
+                let hold = self.scan_hold.clone();
+                tokio::spawn(async move {
+                    let scanned = tokio::task::spawn_blocking(move || {
+                        let mut cache = cache
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner);
+                        #[cfg(test)]
+                        if let Some(hold) = hold {
+                            hold();
+                        }
+                        Arc::new(
+                            SCANNED
+                                .iter()
+                                .zip(progress.iter())
+                                .map(|((name, engine), progress)| {
+                                    (*name, scan_engine(*engine, &mut cache, None, progress))
+                                })
+                                .collect::<Vec<_>>(),
+                        )
+                    })
+                    .await
+                    .map_err(|error| error.to_string());
+                    // Cleared before the answer goes out, so a read that comes after it starts
+                    // a new scan and one that was waiting still gets this one.
+                    *inflight
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+                    let _ = sender.send(Some(scanned));
+                });
+                flight
+            }
+        };
+        let answer = flight
+            .wait_for(Option::is_some)
+            .await
+            .map_err(|_| CoreError::Internal("the usage scan ended without an answer".into()))?
+            .clone();
+        answer
+            .unwrap_or_else(|| Err("no answer".to_owned()))
+            .map_err(CoreError::Internal)
+    }
+
     pub(crate) fn cursor_endpoint(&self) -> Option<&str> {
         self.cursor_endpoint.as_deref()
     }
 
+    pub fn host_id(&self) -> &str {
+        &self.host_id
+    }
+
+    async fn collect_local_engines(
+        &self,
+        store: Option<&crate::store::Store>,
+    ) -> Result<Vec<LocalEngineData>> {
+        let scans = self.scans().await?;
+        let mut run_by_engine: BTreeMap<String, Vec<crate::store::RunUsageTotal>> = BTreeMap::new();
+        if let Some(store) = store {
+            for row in store.run_usage_totals(None)? {
+                run_by_engine
+                    .entry(row.engine.clone())
+                    .or_default()
+                    .push(row);
+            }
+        }
+
+        let mut result = Vec::new();
+        for (name, (status, scanned, skipped, totals, history_path)) in scans.iter() {
+            let mut entries: Vec<Entry> = totals
+                .iter()
+                .map(|((day, model, tier), tokens)| Entry {
+                    day: day.clone(),
+                    model: model.clone(),
+                    tier: tier.clone(),
+                    tokens: *tokens,
+                })
+                .collect();
+            let scanned_days: HashSet<String> =
+                entries.iter().map(|entry| entry.day.clone()).collect();
+            let mut effective_status = status.clone();
+            if let Some(run_rows) = run_by_engine.remove(*name) {
+                for row in run_rows {
+                    if status == "no_history" || !scanned_days.contains(&row.day) {
+                        entries.push(Entry {
+                            day: row.day,
+                            model: row.model,
+                            tier: row.tier,
+                            tokens: Tokens {
+                                input: row.input,
+                                output: row.output,
+                                cache_read: row.cache_read,
+                                cache_write: row.cache_write,
+                            },
+                        });
+                        if effective_status == "no_history" {
+                            effective_status = "scanned".to_owned();
+                        }
+                    }
+                }
+            }
+            result.push(LocalEngineData {
+                engine: (*name).to_owned(),
+                source: Source {
+                    status: effective_status,
+                    scanned: *scanned,
+                    skipped: *skipped,
+                    history_path: history_path.clone(),
+                },
+                entries,
+            });
+        }
+
+        // Cursor's account reports its own billed events, which the store keeps, and the window of
+        // its history the core has read, which the events alone cannot prove: a read that found no
+        // spend writes no event. No store, and a store never read that holds no event nor run usage,
+        // is no history at all and no row.
+        if let Some(store) = store {
+            let cursor_account_read = store.account_read(CURSOR)?.is_some();
+            let has_billed = cursor_account_read || store.billed_event_count(CURSOR)? > 0;
+            let cursor_runs = run_by_engine.remove(CURSOR).unwrap_or_default();
+            if has_billed || !cursor_runs.is_empty() {
+                let mut entries = Vec::new();
+                let mut billed_days = HashSet::new();
+                if has_billed {
+                    for total in store.billed_totals(CURSOR, None)? {
+                        billed_days.insert(total.day.clone());
+                        entries.push(Entry {
+                            day: total.day,
+                            model: total.model,
+                            tier: STANDARD_TIER.to_owned(),
+                            tokens: Tokens {
+                                input: total.input,
+                                output: total.output,
+                                cache_read: total.cache_read,
+                                cache_write: total.cache_write,
+                            },
+                        });
+                    }
+                }
+                if !cursor_account_read {
+                    for row in cursor_runs {
+                        if !billed_days.contains(&row.day) {
+                            entries.push(Entry {
+                                day: row.day,
+                                model: row.model,
+                                tier: row.tier,
+                                tokens: Tokens {
+                                    input: row.input,
+                                    output: row.output,
+                                    cache_read: row.cache_read,
+                                    cache_write: row.cache_write,
+                                },
+                            });
+                        }
+                    }
+                }
+                result.push(LocalEngineData {
+                    engine: CURSOR.to_owned(),
+                    source: Source {
+                        status: "scanned".to_owned(),
+                        scanned: 0,
+                        skipped: 0,
+                        history_path: None,
+                    },
+                    entries,
+                });
+            }
+        }
+
+        // Remaining engines from stored runs (opencode, kiro, fx, acp, antigravity, grok, custom ACP).
+        for (engine, run_rows) in run_by_engine {
+            let entries = run_rows
+                .into_iter()
+                .map(|row| Entry {
+                    day: row.day,
+                    model: row.model,
+                    tier: row.tier,
+                    tokens: Tokens {
+                        input: row.input,
+                        output: row.output,
+                        cache_read: row.cache_read,
+                        cache_write: row.cache_write,
+                    },
+                })
+                .collect();
+            result.push(LocalEngineData {
+                engine,
+                source: Source {
+                    status: "scanned".to_owned(),
+                    scanned: 0,
+                    skipped: 0,
+                    history_path: None,
+                },
+                entries,
+            });
+        }
+
+        result.sort_by(|a, b| engine_sort_key(&a.engine).cmp(&engine_sort_key(&b.engine)));
+        Ok(result)
+    }
+
+    /// Builds a sanitized snapshot of this machine's usage (never carrying local paths or prompts)
+    /// trimmed to fit within `MAX_RECORD_BYTES`.
+    pub async fn local_snapshot(
+        &self,
+        store: Option<&crate::store::Store>,
+        settings: &ServerSettings,
+    ) -> Result<UsageDeviceSnapshot> {
+        let local_engines = self.collect_local_engines(store).await?;
+        let engines: Vec<SyncedEngineUsage> = local_engines
+            .into_iter()
+            .map(|item| {
+                let mut grouped: BTreeMap<(String, String, String), Tokens> = BTreeMap::new();
+                for entry in item.entries {
+                    if !is_valid_snapshot_day(&entry.day) || entry.tokens.total() == 0 {
+                        continue;
+                    }
+                    grouped
+                        .entry((entry.day, entry.model, entry.tier))
+                        .or_default()
+                        .add(entry.tokens);
+                }
+                let entries = grouped
+                    .into_iter()
+                    .map(|((day, model, tier), tokens)| {
+                        let resolved = resolve_model(settings, &model);
+                        let estimated_cost = price_for(settings, &resolved, &tier)
+                            .map(|price| split_total(&cost_split(tokens, price)));
+                        SyncedUsageEntry {
+                            day,
+                            model,
+                            tier,
+                            input: tokens.input,
+                            output: tokens.output,
+                            cache_read: tokens.cache_read,
+                            cache_write: tokens.cache_write,
+                            estimated_cost,
+                        }
+                    })
+                    .collect();
+                SyncedEngineUsage {
+                    engine: item.engine,
+                    status: item.source.status,
+                    entries,
+                }
+            })
+            .collect();
+
+        let mut snapshot = UsageDeviceSnapshot {
+            device_id: sanitize_device_id(&self.host_id),
+            device_name: local_device_name(),
+            os: local_os(),
+            scanned_at: now(),
+            engines,
+        };
+        fit_within_limit(&mut snapshot, MAX_RECORD_BYTES);
+        Ok(snapshot)
+    }
+
     /// Scans off the async threads, since history can run to gigabytes. Unchanged
     /// files come from memory, so a scan is cheap and a price change shows at once.
-    /// `store` holds the engines whose spend only their account reports; without one
-    /// their history is simply empty.
+    /// `store` holds the engines whose spend only their account reports, stored run
+    /// usage, and synced peer snapshots.
     pub async fn report(
         &self,
         store: Option<&crate::store::Store>,
         settings: &ServerSettings,
         days: Option<u32>,
     ) -> Result<UsageReport> {
-        let cache = self.cache.clone();
-        let scans = tokio::task::spawn_blocking(move || {
-            let mut cache = cache
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            [
-                ("claude", scan_engine(Engine::Claude, &mut cache, None)),
-                ("codex", scan_engine(Engine::Codex, &mut cache, None)),
-                ("muse", scan_engine(Engine::Muse, &mut cache, None)),
-            ]
-        })
-        .await
-        .map_err(|error| CoreError::Internal(error.to_string()))?;
+        self.report_for_device(store, settings, days, None).await
+    }
+
+    /// Like [`Self::report`], filtered to `device` (`None`, `""`, or `"all"` merges local
+    /// and all cached peers; `"local"` or this machine's id selects local only; a peer's
+    /// `device_id` selects that peer only).
+    pub async fn report_for_device(
+        &self,
+        store: Option<&crate::store::Store>,
+        settings: &ServerSettings,
+        days: Option<u32>,
+        device: Option<&str>,
+    ) -> Result<UsageReport> {
+        let scanned_at = now();
         let since = days.map(period_start);
-        let mut engines: Vec<EngineUsage> = scans
-            .into_iter()
-            .map(|(name, scan)| summarize(name, scan, settings, since.as_deref()))
-            .collect();
-        // Cursor's account reports its own billed events, which the store keeps, and the window of
-        // its history the core has read, which the events alone cannot prove: a read that found no
-        // spend writes no event. No store, and a store never read that holds no event, is no
-        // history at all and no row: another engine's empty row would show spend that does not
-        // exist. A store that was read is a scanned engine even with no spend on it, and a store
-        // with events but none in this period is a scanned engine of nothing: both are a different
-        // state from no history.
-        if let Some(store) = store
-            && (store.account_read(CURSOR)?.is_some() || store.billed_event_count(CURSOR)? > 0)
-        {
-            let billed = store.billed_totals(CURSOR, since.as_deref())?;
-            engines.push(summarize_billed(CURSOR, billed, settings, since.as_deref()));
+        let local_engines = self.collect_local_engines(store).await?;
+        let self_device_id = sanitize_device_id(&self.host_id);
+        let self_summary = summarize_device_summary(
+            DeviceMeta {
+                device_id: self_device_id.clone(),
+                device_name: local_device_name(),
+                os: local_os(),
+                is_self: true,
+                scanned_at: scanned_at.clone(),
+            },
+            &local_engines,
+            settings,
+            since.as_deref(),
+        );
+
+        struct PeerDevice {
+            device_id: String,
+            engines: Vec<LocalEngineData>,
         }
+
+        let mut peers: Vec<PeerDevice> = Vec::new();
+        let mut devices = vec![self_summary];
+
+        if let Some(store) = store {
+            for stored in store.list_peer_usage_snapshots()? {
+                let Ok(snapshot) = serde_json::from_str::<UsageDeviceSnapshot>(&stored.payload)
+                else {
+                    continue;
+                };
+                let peer_id = sanitize_device_id(&snapshot.device_id);
+                if peer_id == self_device_id {
+                    continue;
+                }
+                let peer_engines: Vec<LocalEngineData> = snapshot
+                    .engines
+                    .into_iter()
+                    .map(|engine| LocalEngineData {
+                        engine: engine.engine,
+                        source: Source {
+                            status: if engine.status == "no_history" {
+                                "no_history".to_owned()
+                            } else {
+                                "scanned".to_owned()
+                            },
+                            scanned: 0,
+                            skipped: 0,
+                            history_path: None,
+                        },
+                        entries: engine
+                            .entries
+                            .into_iter()
+                            .map(|entry| Entry {
+                                day: entry.day,
+                                model: entry.model,
+                                tier: entry.tier,
+                                tokens: Tokens {
+                                    input: entry.input,
+                                    output: entry.output,
+                                    cache_read: entry.cache_read,
+                                    cache_write: entry.cache_write,
+                                },
+                            })
+                            .collect(),
+                    })
+                    .collect();
+                let summary = summarize_device_summary(
+                    DeviceMeta {
+                        device_id: peer_id.clone(),
+                        device_name: snapshot.device_name,
+                        os: snapshot.os,
+                        is_self: false,
+                        scanned_at: snapshot.scanned_at,
+                    },
+                    &peer_engines,
+                    settings,
+                    since.as_deref(),
+                );
+                devices.push(summary);
+                peers.push(PeerDevice {
+                    device_id: peer_id,
+                    engines: peer_engines,
+                });
+            }
+        }
+
+        devices.sort_by(|a, b| {
+            b.is_self
+                .cmp(&a.is_self)
+                .then_with(|| a.device_name.cmp(&b.device_name))
+                .then_with(|| a.device_id.cmp(&b.device_id))
+        });
+
+        let selector = device.map(str::trim).filter(|value| !value.is_empty());
+        let (selected_device, selected_sets): (Option<String>, Vec<&[LocalEngineData]>) =
+            match selector {
+                None | Some("all") => {
+                    let mut sets = Vec::with_capacity(1 + peers.len());
+                    sets.push(local_engines.as_slice());
+                    for peer in &peers {
+                        sets.push(peer.engines.as_slice());
+                    }
+                    (Some("all".to_owned()), sets)
+                }
+                Some("local") => (Some(self_device_id.clone()), vec![local_engines.as_slice()]),
+                Some(id) if id == self.host_id || id == self_device_id => {
+                    (Some(self_device_id.clone()), vec![local_engines.as_slice()])
+                }
+                Some(id) => {
+                    let peer = peers
+                        .iter()
+                        .find(|peer| peer.device_id == id)
+                        .ok_or_else(|| CoreError::NotFound(format!("usage device `{id}`")))?;
+                    (Some(peer.device_id.clone()), vec![peer.engines.as_slice()])
+                }
+            };
+
+        let mut merged: BTreeMap<String, (Source, Vec<Entry>)> = BTreeMap::new();
+        for engine_list in selected_sets {
+            for item in engine_list {
+                let slot = merged.entry(item.engine.clone()).or_insert_with(|| {
+                    (
+                        Source {
+                            status: "no_history".to_owned(),
+                            scanned: 0,
+                            skipped: 0,
+                            history_path: None,
+                        },
+                        Vec::new(),
+                    )
+                });
+                if item.source.status == "scanned" {
+                    slot.0.status = "scanned".to_owned();
+                }
+                slot.0.scanned = slot.0.scanned.saturating_add(item.source.scanned);
+                slot.0.skipped = slot.0.skipped.saturating_add(item.source.skipped);
+                if slot.0.history_path.is_none() {
+                    slot.0.history_path.clone_from(&item.source.history_path);
+                }
+                slot.1.extend(item.entries.iter().cloned());
+            }
+        }
+
+        let mut engines: Vec<EngineUsage> = merged
+            .into_iter()
+            .map(|(engine, (source, entries))| {
+                summarize_entries(
+                    &engine,
+                    source,
+                    entries.into_iter(),
+                    settings,
+                    since.as_deref(),
+                )
+            })
+            .collect();
+        engines.sort_by(|a, b| engine_sort_key(&a.engine).cmp(&engine_sort_key(&b.engine)));
+
         Ok(UsageReport {
             host_id: self.host_id.clone(),
-            scanned_at: now(),
+            scanned_at,
             engines,
+            devices,
+            selected_device,
         })
     }
 
@@ -740,9 +1528,11 @@ impl UsageCenter {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .clone();
-            scan_engine(Engine::Claude, &mut local, Some(&stop));
-            scan_engine(Engine::Codex, &mut local, Some(&stop));
-            scan_engine(Engine::Muse, &mut local, Some(&stop));
+            // A warm-up is not a read anyone waits on, so it keeps its own count.
+            let progress = EngineProgress::default();
+            for (_, engine) in SCANNED {
+                scan_engine(engine, &mut local, Some(&stop), &progress);
+            }
             let mut shared = cache
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -753,12 +1543,17 @@ impl UsageCenter {
         .await;
     }
 
-    /// Forgets every scan and limit, so the next read goes back to the sources.
+    /// Forgets every scan and limit, so the next read goes back to the sources. While a scan
+    /// holds the cache it is already reading them, and a read that comes now joins it, so the
+    /// scans are left alone rather than waited for.
     pub fn forget(&self) {
-        *self
-            .cache
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = ScanCache::default();
+        match self.cache.try_lock() {
+            Ok(mut cache) => *cache = ScanCache::default(),
+            Err(std::sync::TryLockError::Poisoned(poisoned)) => {
+                *poisoned.into_inner() = ScanCache::default();
+            }
+            Err(std::sync::TryLockError::WouldBlock) => {}
+        }
         self.limits.forget();
     }
 
@@ -967,7 +1762,7 @@ mod tests {
         );
         totals.insert((period_start(1), "m".into(), STANDARD_TIER.into()), tokens);
         let settings = crate::store::default_settings();
-        let scan = ("scanned".to_owned(), 1, 0, totals);
+        let scan = ("scanned".to_owned(), 1, 0, totals, None);
         let usage = summarize("claude", scan.clone(), &settings, Some(&period_start(7)));
         assert_eq!(usage.days.len(), 1);
         assert_eq!(usage.models[0].input_tokens, 5);
@@ -1055,7 +1850,7 @@ mod tests {
             tokens,
         );
         totals.insert(("d".into(), "mystery".into(), STANDARD_TIER.into()), tokens);
-        let usage = summarize("x", ("scanned".into(), 1, 0, totals), &settings, None);
+        let usage = summarize("x", ("scanned".into(), 1, 0, totals, None), &settings, None);
         assert_eq!(usage.models[0].model, "base");
         assert_eq!(usage.models[0].estimated_cost, Some(13.0));
         assert_eq!(usage.models[1].estimated_cost, None);
@@ -1475,5 +2270,584 @@ mod tests {
             .expect("a cancelled warm-up ends at once");
         // A request that arrives afterwards is not left waiting on the lock.
         assert!(center.cache.try_lock().is_ok());
+    }
+
+    fn seeded_history(files: usize) -> crate::testing::TempDir {
+        let dir = crate::testing::TempDir::new();
+        for index in 0..files {
+            let folder = dir.path().join(format!("p{index}"));
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(
+                folder.join("s.jsonl"),
+                r#"{"timestamp":"2026-10-30T01:00:00Z","message":{"id":"m","model":"opus","usage":{"input_tokens":1,"output_tokens":1}}}"#,
+            )
+            .unwrap();
+        }
+        dir
+    }
+
+    #[test]
+    fn scan_progress_rises_file_by_file_and_settles_at_the_total() {
+        let dir = seeded_history(3);
+        let progress = EngineProgress::default();
+        assert_eq!(progress.snapshot(), (0, 0), "nothing counted before a scan");
+        let mut seen = Vec::new();
+        scan_root(
+            Engine::Claude,
+            dir.path(),
+            &mut ScanCache::default(),
+            None,
+            &progress,
+            &mut || seen.push(progress.snapshot()),
+        );
+        // The total is known once the files are listed, then each file is counted as it ends.
+        assert_eq!(seen, [(1, 3), (2, 3), (3, 3)]);
+        assert_eq!(progress.snapshot(), (3, 3));
+    }
+
+    #[test]
+    fn a_progress_read_never_mixes_two_scans() {
+        // A finished scan of 20 files, then a new scan clearing it: a read may see the old pair or
+        // the cleared one, never `done` from the old scan beside the new `total`.
+        let progress = Arc::new(EngineProgress::default());
+        let writer = {
+            let progress = progress.clone();
+            std::thread::spawn(move || {
+                for _ in 0..200_000 {
+                    progress.set_total(20);
+                    for _ in 0..20 {
+                        progress.file_done();
+                    }
+                    progress.reset();
+                }
+            })
+        };
+        while !writer.is_finished() {
+            let (done, total) = progress.snapshot();
+            assert!(done <= total, "mixed pair {done}/{total}");
+        }
+        writer.join().unwrap();
+    }
+
+    #[test]
+    fn a_folder_named_like_a_log_is_not_counted() {
+        let dir = seeded_history(1);
+        let progress = EngineProgress::default();
+        let mut cache = ScanCache::default();
+        std::fs::remove_dir_all(dir.path().join("p0")).unwrap();
+        std::fs::create_dir_all(dir.path().join("p0/s.jsonl")).unwrap();
+        // A folder named like a log is not listed, so the total is zero and nothing is left over.
+        scan_root(
+            Engine::Claude,
+            dir.path(),
+            &mut cache,
+            None,
+            &progress,
+            &mut || {},
+        );
+        assert_eq!(progress.snapshot(), (0, 0));
+    }
+
+    #[tokio::test]
+    async fn the_progress_read_never_waits_on_a_scan_and_a_second_read_joins_it() {
+        let dir = crate::testing::TempDir::new();
+        let (held_tx, held_rx) = std::sync::mpsc::channel::<()>();
+        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+        let release_rx = Mutex::new(release_rx);
+        let center = Arc::new(
+            UsageCenter::new(dir.path())
+                .unwrap()
+                .with_scan_hold(Arc::new(move || {
+                    held_tx.send(()).unwrap();
+                    release_rx.lock().unwrap().recv().unwrap();
+                })),
+        );
+        let settings = crate::store::default_settings();
+        assert!(!center.scan_progress().running);
+        let first = {
+            let (center, settings) = (center.clone(), settings.clone());
+            tokio::spawn(async move { center.report(None, &settings, None).await })
+        };
+        // The scan holds the cache lock and is parked; the progress read still answers.
+        tokio::task::spawn_blocking(move || held_rx.recv().unwrap())
+            .await
+            .unwrap();
+        let progress = center.scan_progress();
+        assert!(progress.running);
+        assert_eq!(progress.engines.len(), 4);
+        // A refresh while it runs joins it.
+        let second = {
+            let (center, settings) = (center.clone(), settings.clone());
+            tokio::spawn(async move {
+                center.forget();
+                center.report(None, &settings, None).await
+            })
+        };
+        // Release the first scan only once the second read has joined it.
+        center.joined.notified().await;
+        release_tx.send(()).unwrap();
+        first.await.unwrap().unwrap();
+        second.await.unwrap().unwrap();
+        assert_eq!(
+            center.scans_started(),
+            1,
+            "the refresh joined, not rescanned"
+        );
+        let after = center.scan_progress();
+        assert!(!after.running);
+        assert!(
+            after
+                .engines
+                .iter()
+                .all(|engine| engine.files_done == engine.files_total)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_second_scan_starts_every_engine_from_zero() {
+        let dir = crate::testing::TempDir::new();
+        let (held_tx, held_rx) = std::sync::mpsc::channel::<()>();
+        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+        let release_rx = Mutex::new(release_rx);
+        let calls = std::sync::atomic::AtomicU32::new(0);
+        let center = Arc::new(
+            UsageCenter::new(dir.path())
+                .unwrap()
+                .with_scan_hold(Arc::new(move || {
+                    // The first scan runs through; the second parks here, before any engine is listed.
+                    if calls.fetch_add(1, Ordering::Relaxed) > 0 {
+                        held_tx.send(()).unwrap();
+                        release_rx.lock().unwrap().recv().unwrap();
+                    }
+                })),
+        );
+        let settings = crate::store::default_settings();
+        center.report(None, &settings, None).await.unwrap();
+        // The first scan left a finished count on the last engine (as a scan of 20 files would).
+        center.progress[3].set_total(20);
+        for _ in 0..20 {
+            center.progress[3].file_done();
+        }
+        center.forget();
+        let second = {
+            let (center, settings) = (center.clone(), settings.clone());
+            tokio::spawn(async move { center.report(None, &settings, None).await })
+        };
+        tokio::task::spawn_blocking(move || held_rx.recv().unwrap())
+            .await
+            .unwrap();
+        let during = center.scan_progress();
+        assert!(during.running);
+        assert!(
+            during
+                .engines
+                .iter()
+                .all(|engine| (engine.files_done, engine.files_total) == (0, 0)),
+            "{:?}",
+            during.engines
+        );
+        release_tx.send(()).unwrap();
+        second.await.unwrap().unwrap();
+    }
+
+    #[test]
+    fn pi_scanner_reads_token_variants_skips_non_assistant_and_deduplicates_forks() {
+        let dir = crate::testing::TempDir::new();
+        let file_a = dir.path().join("fork_a.jsonl");
+        let file_b = dir.path().join("fork_b.jsonl");
+        std::fs::write(
+            &file_a,
+            [
+                r#"{"type":"session","version":3,"id":"s1","cwd":"/work"}"#,
+                r#"{"type":"message","id":"u1","timestamp":"2026-12-01T10:00:00Z","message":{"role":"user","usage":{"input":999}}}"#,
+                r#"{"type":"message","id":"m1","timestamp":"2026-12-01T10:00:05Z","message":{"role":"assistant","model":"claude-sonnet-4","usage":{"input":10,"output":20,"cacheRead":30,"cacheWrite":40}}}"#,
+                r#"{"type":"message","id":"zero","timestamp":"2026-12-01T10:00:06Z","message":{"role":"assistant","model":"m","usage":{"input":0,"output":0}}}"#,
+                r#"{"type":"message","timestamp":"2026-12-02T11:00:00Z","message":{"role":"assistant","usage":{"inputTokens":5,"outputTokens":6,"cachedInputTokens":7,"cacheWriteTokens":8}}}"#,
+            ]
+            .join("\n"),
+        )
+        .unwrap();
+        std::fs::write(
+            &file_b,
+            [
+                // Fork copied `m1` with the same entry id, plus a new message using snake_case counters.
+                r#"{"type":"message","id":"m1","timestamp":"2026-12-01T10:00:05Z","message":{"role":"assistant","model":"claude-sonnet-4","usage":{"input":10,"output":20,"cacheRead":30,"cacheWrite":40}}}"#,
+                r#"{"type":"message","timestamp":"2026-12-03T12:00:00Z","message":{"role":"assistant","model":"gpt-5","usage":{"input_tokens":1,"output_tokens":2,"cache_read_input_tokens":3,"cache_creation_input_tokens":4}}}"#,
+            ]
+            .join("\n"),
+        )
+        .unwrap();
+
+        let progress = EngineProgress::default();
+        let mut cache = ScanCache::default();
+        let (status, scanned, skipped, totals, _) = scan_root(
+            Engine::Pi,
+            dir.path(),
+            &mut cache,
+            None,
+            &progress,
+            &mut || {},
+        );
+        assert_eq!(status, "scanned");
+        assert_eq!((scanned, skipped), (2, 0));
+        assert_eq!(
+            totals.get(&(
+                "2026-12-01".into(),
+                "claude-sonnet-4".into(),
+                "standard".into()
+            )),
+            Some(&Tokens {
+                input: 10,
+                output: 20,
+                cache_read: 30,
+                cache_write: 40,
+            }),
+            "forked m1 must only count once"
+        );
+        assert_eq!(
+            totals.get(&("2026-12-02".into(), "unknown".into(), "standard".into())),
+            Some(&Tokens {
+                input: 5,
+                output: 6,
+                cache_read: 7,
+                cache_write: 8,
+            }),
+            "missing model defaults to unknown and fallback key uses file_stem:line_idx"
+        );
+        assert_eq!(
+            totals.get(&("2026-12-03".into(), "gpt-5".into(), "standard".into())),
+            Some(&Tokens {
+                input: 1,
+                output: 2,
+                cache_read: 3,
+                cache_write: 4,
+            })
+        );
+    }
+
+    fn seed_run_usage(
+        store: &crate::store::Store,
+        project_id: &str,
+        engine: &str,
+        ended_at: &str,
+        model: &str,
+        input_tokens: u64,
+    ) {
+        let thread = store
+            .create_thread(crate::store::NewThread {
+                project_id: project_id.to_owned(),
+                title: engine.to_owned(),
+                engine: engine.to_owned(),
+                model: Some(model.to_owned()),
+                cwd: "/repo".into(),
+                worktree: None,
+                skill_profile: None,
+                parent_thread_id: None,
+                relation: None,
+                scratch: false,
+            })
+            .unwrap();
+        let usage = orbyn_contracts::ThreadUsage {
+            total_tokens: Some(input_tokens + 1),
+            context_window: None,
+            raw: json!({ "model": model, "input_tokens": input_tokens, "output_tokens": 1 }),
+        };
+        store.insert_completed_run_usage(&thread.id, engine, None, ended_at, &usage);
+    }
+
+    #[tokio::test]
+    async fn run_usage_merges_all_providers_without_double_counting() {
+        let dir = crate::testing::TempDir::new();
+        let center = UsageCenter::new(dir.path()).unwrap();
+        let settings = crate::store::default_settings();
+        let store =
+            crate::store::Store::open(&dir.path().join("orbyn.sqlite3"), "epoch-a").unwrap();
+        let project = store
+            .add_project(crate::store::NewProject {
+                path: "/repo",
+                name: "repo",
+                is_git: true,
+                managed: false,
+                scratch: false,
+            })
+            .unwrap();
+        store.trust_project(&project.id, "tester").unwrap();
+
+        // Seed runs for opencode, grok, custom ACP, and cursor (without account_read).
+        seed_run_usage(
+            &store,
+            &project.id,
+            "grok",
+            "2026-12-05T10:00:00Z",
+            "grok-3",
+            50,
+        );
+        seed_run_usage(
+            &store,
+            &project.id,
+            "opencode",
+            "2026-12-05T10:00:00Z",
+            "gpt-5",
+            60,
+        );
+        seed_run_usage(
+            &store,
+            &project.id,
+            "zed-acp",
+            "2026-12-05T10:00:00Z",
+            "sonnet",
+            70,
+        );
+        seed_run_usage(
+            &store,
+            &project.id,
+            "cursor",
+            "2026-12-05T10:00:00Z",
+            "cur-1",
+            80,
+        );
+
+        // Also seed a billed cursor event on a different day (2026-12-06) without account_read:
+        // cursor should include both billed day 12-06 and run day 12-05.
+        let events = crate::store::parse_billed_events(
+            CURSOR,
+            &json!({ "usageEventsDisplay": [{
+                "timestamp": "1796515200000",
+                "model": "claude-4.5",
+                "conversationId": "c1",
+                "tokenUsage": { "inputTokens": 100, "outputTokens": 5 },
+            }]}),
+        );
+        store.record_billed_events(&events).unwrap();
+
+        let report = center.report(Some(&store), &settings, None).await.unwrap();
+        let names: Vec<&str> = report.engines.iter().map(|e| e.engine.as_str()).collect();
+        // Order: first-class providers (claude, codex, muse, pi, opencode, cursor, grok) then custom ACP.
+        let opencode_idx = names.iter().position(|&n| n == "opencode").unwrap();
+        let cursor_idx = names.iter().position(|&n| n == "cursor").unwrap();
+        let grok_idx = names.iter().position(|&n| n == "grok").unwrap();
+        let custom_idx = names.iter().position(|&n| n == "zed-acp").unwrap();
+        assert!(opencode_idx < cursor_idx && cursor_idx < grok_idx && grok_idx < custom_idx);
+
+        let cursor = report
+            .engines
+            .iter()
+            .find(|e| e.engine == "cursor")
+            .unwrap();
+        assert_eq!(cursor.days.len(), 2, "billed day + unbilled run day");
+
+        // Once Cursor account_read is recorded, cursor runs.usage rows are not appended.
+        let day_ms = 1_796_515_200_000u64;
+        store
+            .record_account_report(CURSOR, day_ms, day_ms + 86_400_000 - 1, &events, day_ms)
+            .unwrap();
+        let report_after_read = center.report(Some(&store), &settings, None).await.unwrap();
+        let cursor_after = report_after_read
+            .engines
+            .iter()
+            .find(|e| e.engine == "cursor")
+            .unwrap();
+        assert_eq!(cursor_after.days.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn local_snapshot_fits_record_limit_and_contains_no_paths() {
+        let dir = crate::testing::TempDir::new();
+        let center = UsageCenter::new(dir.path()).unwrap();
+        let mut settings = crate::store::default_settings();
+        settings.model_prices.push(ModelPrice {
+            model: "grok-3".into(),
+            input: 2.0,
+            output: 10.0,
+            cache_read: 0.0,
+            cache_write: 0.0,
+            tier: None,
+        });
+        let store =
+            crate::store::Store::open(&dir.path().join("orbyn.sqlite3"), "epoch-a").unwrap();
+        let project = store
+            .add_project(crate::store::NewProject {
+                path: "/repo",
+                name: "repo",
+                is_git: true,
+                managed: false,
+                scratch: false,
+            })
+            .unwrap();
+        store.trust_project(&project.id, "tester").unwrap();
+        seed_run_usage(
+            &store,
+            &project.id,
+            "grok",
+            "2026-12-05T10:00:00Z",
+            "grok-3",
+            500_000,
+        );
+
+        let snap = center
+            .local_snapshot(Some(&store), &settings)
+            .await
+            .unwrap();
+        let stamp = crate::account::merge::Stamp {
+            wall_ms: 1_760_000_000_000,
+            counter: 0,
+            device: "0123456789abcdef".to_owned(),
+        };
+        let record = crate::account::usage_record::to_record(&snap, stamp);
+        assert!(crate::account::settings_record::record_bytes(&record) <= MAX_RECORD_BYTES);
+        let parsed =
+            crate::account::usage_record::from_record(&record).expect("snapshot round-trips");
+        let grok = parsed.engines.iter().find(|e| e.engine == "grok").unwrap();
+        assert_eq!(grok.entries[0].input, 500_000);
+        assert!(grok.entries[0].estimated_cost.is_some());
+        assert!(
+            !serde_json::to_string(&parsed)
+                .unwrap()
+                .contains("history_path")
+        );
+    }
+
+    #[tokio::test]
+    async fn report_for_device_merges_and_filters_peers_and_errors_on_unknown() {
+        let dir = crate::testing::TempDir::new();
+        let center = UsageCenter::new(dir.path()).unwrap();
+        let mut settings = crate::store::default_settings();
+        settings.model_prices.push(ModelPrice {
+            model: "m1".into(),
+            input: 1_000_000.0,
+            output: 0.0,
+            cache_read: 0.0,
+            cache_write: 0.0,
+            tier: None,
+        });
+        let store =
+            crate::store::Store::open(&dir.path().join("orbyn.sqlite3"), "epoch-a").unwrap();
+        let project = store
+            .add_project(crate::store::NewProject {
+                path: "/repo",
+                name: "repo",
+                is_git: true,
+                managed: false,
+                scratch: false,
+            })
+            .unwrap();
+        store.trust_project(&project.id, "tester").unwrap();
+        seed_run_usage(
+            &store,
+            &project.id,
+            "opencode",
+            "2026-12-05T10:00:00Z",
+            "m1",
+            10,
+        );
+
+        let peer = UsageDeviceSnapshot {
+            device_id: "peer-linux".into(),
+            device_name: "Linux Box".into(),
+            os: "linux".into(),
+            scanned_at: "2026-12-05T12:00:00Z".into(),
+            engines: vec![
+                SyncedEngineUsage {
+                    engine: "opencode".into(),
+                    status: "scanned".into(),
+                    entries: vec![SyncedUsageEntry {
+                        day: "2026-12-05".into(),
+                        model: "m1".into(),
+                        tier: "standard".into(),
+                        input: 20,
+                        output: 0,
+                        cache_read: 0,
+                        cache_write: 0,
+                        estimated_cost: Some(20.0),
+                    }],
+                },
+                SyncedEngineUsage {
+                    engine: "fx".into(),
+                    status: "scanned".into(),
+                    entries: vec![SyncedUsageEntry {
+                        day: "2026-12-05".into(),
+                        model: "m1".into(),
+                        tier: "standard".into(),
+                        input: 3,
+                        output: 0,
+                        cache_read: 0,
+                        cache_write: 0,
+                        estimated_cost: None,
+                    }],
+                },
+            ],
+        };
+        store
+            .upsert_peer_usage_snapshot(
+                &peer.device_id,
+                &peer.device_name,
+                &peer.os,
+                &peer.scanned_at,
+                &serde_json::to_string(&peer).unwrap(),
+            )
+            .unwrap();
+        // Malformed peer payload is skipped cleanly.
+        store
+            .upsert_peer_usage_snapshot(
+                "broken-peer",
+                "Broken",
+                "linux",
+                "2026-12-05T00:00:00Z",
+                "{bad json",
+            )
+            .unwrap();
+
+        let all = center
+            .report_for_device(Some(&store), &settings, None, None)
+            .await
+            .unwrap();
+        assert_eq!(all.selected_device.as_deref(), Some("all"));
+        assert_eq!(all.devices.len(), 2);
+        assert!(all.devices[0].is_self);
+        assert_eq!(all.devices[1].device_id, "peer-linux");
+        let opencode = all.engines.iter().find(|e| e.engine == "opencode").unwrap();
+        assert_eq!(opencode.models[0].input_tokens, 30);
+
+        let local_only = center
+            .report_for_device(Some(&store), &settings, None, Some("local"))
+            .await
+            .unwrap();
+        assert_eq!(
+            local_only.selected_device.as_deref(),
+            Some(sanitize_device_id(center.host_id()).as_str())
+        );
+        assert_eq!(
+            local_only
+                .engines
+                .iter()
+                .find(|e| e.engine == "opencode")
+                .unwrap()
+                .models[0]
+                .input_tokens,
+            10
+        );
+        assert!(local_only.engines.iter().all(|e| e.engine != "fx"));
+
+        let peer_only = center
+            .report_for_device(Some(&store), &settings, None, Some("peer-linux"))
+            .await
+            .unwrap();
+        assert_eq!(peer_only.selected_device.as_deref(), Some("peer-linux"));
+        assert_eq!(
+            peer_only
+                .engines
+                .iter()
+                .find(|e| e.engine == "fx")
+                .unwrap()
+                .models[0]
+                .input_tokens,
+            3
+        );
+
+        let err = center
+            .report_for_device(Some(&store), &settings, None, Some("nonexistent"))
+            .await
+            .unwrap_err();
+        assert!(matches!(err, CoreError::NotFound(_)));
     }
 }

@@ -76,14 +76,17 @@ test("the header toggles the details card, terminal and surfaces", async ({ page
   await make("Header");
   await page.goto(service.page);
   await row(page, "Header").click();
-  const details = page.getByRole("dialog", { name: "Thread details" });
-  // With the side panel closed the card opens as a popover under the Details button.
+  const details = page.getByRole("group", { name: "Thread details" });
+  // Thread menu -> Details opens and toggles the Details tab inside the Thread context panel.
   await expect(details).toBeHidden();
-  await page.getByRole("button", { name: "Details" }).click();
+  await page.getByRole("button", { name: "Thread menu", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Details", exact: true }).click();
   await expect(details).toBeVisible();
-  await page.getByRole("button", { name: "Details" }).click();
+  await page.getByRole("button", { name: "Thread menu", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Details", exact: true }).click();
   await expect(details).toBeHidden();
-  await page.getByRole("button", { name: "Details" }).click();
+  await page.getByRole("button", { name: "Thread menu", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Details", exact: true }).click();
   await expect(details).toBeVisible();
 });
 
@@ -145,7 +148,7 @@ test("new threads keep their project; the shelf pages; hover shows the card; lab
   await page.getByRole("switch", { name: "Group threads by project" }).check();
   await page.goto(`${service.page}#/settings/labs`);
   await page.getByRole("switch", { name: "Multiline rows" }).check();
-  await page.getByRole("button", { name: "Close settings" }).click();
+  await page.keyboard.press("Escape");
   await expect(page.locator(".sidebar-scroll").getByText("my-repo").first()).toBeVisible();
   await expect(page.locator("[data-multiline]").first()).toBeAttached();
   await row(page, "Hover me").click({ button: "right" });

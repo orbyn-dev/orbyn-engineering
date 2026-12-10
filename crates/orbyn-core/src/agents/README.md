@@ -5,12 +5,15 @@ Everything about the coding engines Orbyn runs: which exist, how to talk to each
 | Module | Owns |
 | --- | --- |
 | `engines` | Engine registry, status and updates through the installer that owns each binary |
-| `driver` | One driver per engine protocol, turning it into `EngineEvent`s: `claude/`, `codex/` and `acp/` are folders (`mod.rs` is the driver, the other files its pieces, `tests.rs` its tests) beside the shared `pipes`, `rpc`, `terminal` and `diagnostics` |
+| `driver` | One driver per engine protocol, turning it into `EngineEvent`s: `claude/`, `codex/`, `acp/` and `host/` (`orbyn-engine-host` stdio driver) are folders (`mod.rs` is the driver, the other files its pieces, `tests.rs` its tests) beside `agui`, `failure`, `fixtures/` (`test-support`/tests), `pipes`, `rpc`, `terminal`, `diagnostics` and `worker_identity` |
 | `acp_registry` | The public ACP agent registry and installing an agent as a custom engine |
 | `acp_mcp_bridge` | Stdio access to a run's MCP endpoint for ACP agents |
+| `agent_access` | Per-run owner-only shim and token file for agent-device routes |
+| `engine_tools` | Tools and connectors reported by a thread's engine, cached per engine |
+| `tools_report` | Credential redaction and caps for engine-reported tool and connector lists |
 | `native_sessions` | An engine's own saved conversations: list, import, delete |
 | `claude_history` | One Claude conversation read from Claude's history folder |
-| `history_import` | Claude and Codex conversations imported as threads |
+| `history_import` | Claude, Codex and Pi conversations imported as threads |
 | `earlier` | An imported thread's earlier messages read from its recorded session file |
 | `console` | The engine's own console resumed in an Orbyn terminal |
 | `attention` | A quiet engine console waiting for the person: the heuristic, excerpt cleaning, and the `CUSTOM orbyn.terminal_attention` event |

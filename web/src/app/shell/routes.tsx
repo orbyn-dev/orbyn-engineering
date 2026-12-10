@@ -1,9 +1,10 @@
 import { lazy, Suspense, useEffect } from "react";
 import { WithFilePanel } from "../../features/panels";
+import { useConnection } from "../../product/state/connection";
 import { useUi } from "../../product/state/ui";
 import { Empty, Loading } from "../../product/ui/states";
 import { LinkButton } from "../../ui/controls";
-import { routeHref, type Route } from "../../product/state/route";
+import { redirect, routeHref, type Route } from "../../product/state/route";
 import { ScreenBoundary } from "./ScreenBoundary";
 
 export type PageRoute = Exclude<Route, { name: "settings" }>;
@@ -27,6 +28,16 @@ const ScheduledTasksPage = lazy(() => import("../../features/settings").then((mo
 const SkillsPage = lazy(() => import("../../features/skills").then((module) => ({ default: module.SkillsPage })));
 const ThreadView = lazy(() => import("../../features/thread").then((module) => ({ default: module.ThreadView })));
 const UsagePage = lazy(() => import("../../features/usage").then((module) => ({ default: module.UsagePage })));
+const MemoryPage = lazy(() => import("../../features/memory").then((module) => ({ default: module.MemoryPage })));
+const GateHistoryPage = lazy(() => import("../../features/panels").then((module) => ({ default: module.GateHistoryPage })));
+
+function GateRouteScreen() {
+  const crewPreview = useConnection((state) => state.crewPreview);
+  useEffect(() => {
+    if (crewPreview) redirect({ name: "crew", tab: "review" });
+  }, [crewPreview]);
+  return crewPreview ? <CrewSurface key="review:" tab="review" /> : <GateHistoryPage />;
+}
 
 function Home({ needsProject }: { needsProject: boolean }) {
   // The welcome steps take the whole page while they are open; with no project, the Welcome page is what they leave.
@@ -74,7 +85,7 @@ export function RouteView({
       </Suspense>
     </ScreenBoundary>
   );
-  return route.name === "home" || route.name === "new" || route.name === "project" ? (
+  return route.name === "home" || route.name === "new" || route.name === "project" || route.name === "pulls" ? (
     <WithFilePanel>{page}</WithFilePanel>
   ) : (
     page
@@ -97,6 +108,10 @@ function PageScreen({ route, needsProject }: { route: PageRoute; needsProject: b
       return <SkillsPage skill={route.skill} />;
     case "tasks":
       return <ScheduledTasksPage />;
+    case "memory":
+      return <MemoryPage />;
+    case "gate":
+      return <GateRouteScreen />;
     case "crew":
       return <CrewSurface key={`${route.tab}:${route.task ?? ""}`} tab={route.tab} task={route.task} />;
     case "thread":

@@ -1,17 +1,19 @@
 import { create } from "zustand";
 import { ApiFailure } from "../../../api/client";
+import type { CrewHeadProofDone } from "../../../generated/CrewHeadProofDone";
 import type { CrewTaskCancelled } from "../../../generated/CrewTaskCancelled";
 import type { CrewTaskRetried } from "../../../generated/CrewTaskRetried";
 import type { CrewTaskRerunDone } from "../../../generated/CrewTaskRerunDone";
 import { toFailure } from "../../../lib/useAsync";
 import { writesApi } from "./api";
 
-export type WriteKind = "cancel" | "rerun" | "retry" | "reassign";
+export type WriteKind = "cancel" | "rerun" | "prove" | "retry" | "reassign";
 
 export type Op =
-  | { kind: WriteKind; phase: "busy" }
+  | { kind: WriteKind; phase: "busy"; engine?: string }
   | { kind: "cancel"; phase: "done"; answer: CrewTaskCancelled }
   | { kind: "rerun"; phase: "done"; answer: CrewTaskRerunDone }
+  | { kind: "prove"; phase: "done"; answer: CrewHeadProofDone }
   | { kind: "retry"; phase: "done"; answer: CrewTaskRetried }
   | { kind: "reassign"; phase: "done"; answer: CrewTaskRetried }
   | { kind: WriteKind; phase: "failed"; message: string; status: number; code: string };
@@ -50,8 +52,12 @@ export function failureText(kind: WriteKind, status: number, code: string, messa
 
 const put = (id: string, op: Op) => useWrites.setState((state) => ({ ops: { ...state.ops, [id]: op } }));
 
-/** A re-run is running somewhere on this device: the service allows one at a time, so every Re-run waits for it. */
-export const rerunBusy = (ops: Record<string, Op>) => Object.values(ops).some((op) => op.kind === "rerun" && op.phase === "busy");
+/**
+ * A re-run or a proof on a pull request's head is running somewhere on this device: the service allows one of them at a time (they
+ * share one claim), so every Re-run and every proof waits for it.
+ */
+export const rerunBusy = (ops: Record<string, Op>) =>
+  Object.values(ops).some((op) => (op.kind === "rerun" || op.kind === "prove") && op.phase === "busy");
 
 /**
  * Sends one write. It is called only from a person's click on a confirm. A second call for a task whose write is on its way
@@ -60,12 +66,13 @@ export const rerunBusy = (ops: Record<string, Op>) => Object.values(ops).some((o
  */
 export async function runWrite(kind: WriteKind, id: string, reason: string, onDone?: () => void, engine = ""): Promise<void> {
   const ops = useWrites.getState().ops;
-  if (ops[id]?.phase === "busy" || (kind === "rerun" && rerunBusy(ops))) return;
-  put(id, { kind, phase: "busy" });
+  if (ops[id]?.phase === "busy" || ((kind === "rerun" || kind === "prove") && rerunBusy(ops))) return;
+  put(id, { kind, phase: "busy", ...(engine ? { engine } : {}) });
   try {
     if (kind === "cancel") put(id, { kind, phase: "done", answer: await writesApi.cancel(id, reason) });
     else if (kind === "retry") put(id, { kind, phase: "done", answer: await writesApi.retry(id) });
     else if (kind === "reassign") put(id, { kind, phase: "done", answer: await writesApi.reassign(id, engine) });
+    else if (kind === "prove") put(id, { kind, phase: "done", answer: await writesApi.prove(id) });
     else put(id, { kind, phase: "done", answer: await writesApi.rerun(id, reason) });
   } catch (error) {
     const failure = toFailure(error);

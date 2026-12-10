@@ -170,6 +170,7 @@ impl Core {
             evidence: Vec::new(),
             note: None,
             merge_sent: false,
+            pull_url: None,
             revision: 0,
         };
         // The intent pins the trusted base used by the normal holds and risk computation.
@@ -338,7 +339,7 @@ impl Core {
         if let Some(why) = self.forge_review_precondition(entry, target).await? {
             return Ok(blocked(task, &why));
         }
-        if let Some(why) = self.merge_blocker(entry, target)? {
+        if let Some(why) = self.merge_blocker(entry, target, now)? {
             return Ok(blocked(task, &why));
         }
         let pinned = MergeTarget {
@@ -406,6 +407,9 @@ impl Core {
                     "the forge did not return a PR number; reconcile publication".into(),
                 )
             })?);
+            // The forge's own address, kept beside the number so the Run page can link it. A url that is not a plain
+            // web address is dropped, never an error: the pull request exists and the number is what the pipeline needs.
+            intent.pull_url = crate::store::usable_pull_url(&url);
             intent.phase = ForgePhase::AwaitingCi;
             self.store.save_crew_forge_merge(intent)?;
         }
@@ -428,7 +432,7 @@ impl Core {
             ));
         }
         // Re-read holds and CI immediately before the final writer, after potentially long scratch checks.
-        if let Some(why) = self.merge_blocker(entry, target)? {
+        if let Some(why) = self.merge_blocker(entry, target, now)? {
             return Ok(blocked(task, &why));
         }
         if let Some(why) = self.merge_hold_now(entry, &pinned, now).await? {
@@ -460,6 +464,7 @@ impl Core {
             reason: None,
             names: Vec::new(),
             page: None,
+            artifacts: Vec::new(),
         };
         let id = self.merge_evidence(task, &intent.candidate, intent.evidence.len(), &ran, now)?;
         intent.evidence.push(id);
@@ -710,6 +715,13 @@ impl Core {
         {
             required.insert(rule.lane.as_str().to_owned());
         }
+        let added_lanes = self.store.crew_added_lanes(&entry.task_id)?;
+        for added in added_lanes
+            .iter()
+            .filter(|a| a.state != "cancelled" && (a.state == "launched" || a.when_mode == "now"))
+        {
+            required.insert(added.lane.clone());
+        }
         for lane in &required {
             let locked = rules.iter().any(|r| r.lane.as_str() == lane && r.locked);
             if !locked && self.review_lane_removed(&entry.task_id, lane)? {
@@ -731,7 +743,14 @@ impl Core {
             .store
             .crew_reviews_of(&entry.task_id)?
             .iter()
-            .filter(|r| r.role == "review" && r.lane == crate::crew::SECURITY_LANE)
+            .filter(|r| {
+                r.role == "review"
+                    && r.lane == crate::crew::SECURITY_LANE
+                    && !added_lanes.iter().any(|a| {
+                        a.state == "cancelled"
+                            && a.lane_task_id.as_deref() == Some(r.task_id.as_str())
+                    })
+            })
             .max_by_key(|r| r.round)
         {
             let routes = self.store.crew_route_decisions(&review.task_id)?;

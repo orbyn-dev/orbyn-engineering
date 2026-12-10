@@ -25,7 +25,7 @@ use crate::util::now;
 /// lead's reason is not known) and a reason this list does not name, is refused: allow-list, never block-list.
 const BENIGN_STOPS: [&str; 3] = ["repeated_failure", "budget", "engine_error"];
 
-fn audit(
+pub(super) fn audit(
     tx: &rusqlite::Transaction<'_>,
     actor: &str,
     action: &str,
@@ -48,13 +48,118 @@ fn audit(
     Ok(())
 }
 
-fn busy(why: &str) -> CoreError {
+pub(super) fn busy(why: &str) -> CoreError {
     CoreError::CrewTaskBusy(why.to_owned())
 }
 
+/// Verifies that the project owning `owner_thread_id` (a user lead thread or a background crew run) still exists, is not removed,
+/// and is trusted. Fails closed with [`CoreError::FolderUntrusted`] when the project is missing, removed or untrusted.
+pub(super) fn require_trusted_task_project(
+    conn: &rusqlite::Connection,
+    owner_thread_id: &str,
+) -> Result<()> {
+    let trusted: Option<bool> = conn
+        .query_row(
+            "SELECT p.trusted FROM threads t
+             JOIN projects p ON p.id = t.project_id
+             WHERE t.id = ?1 AND p.removed_at IS NULL
+             UNION ALL
+             SELECT p.trusted FROM crew_background_runs r
+             JOIN crew_background b ON b.id = r.background_id
+             JOIN projects p ON p.id = b.project_id
+             WHERE r.id = ?1 AND p.removed_at IS NULL
+             LIMIT 1",
+            [owner_thread_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if trusted != Some(true) {
+        return Err(CoreError::FolderUntrusted);
+    }
+    Ok(())
+}
+
+/// What one claim writes, and how often it may be taken.
+pub(super) struct Claim<'a> {
+    pub actor: &'a str,
+    /// The intent row's action, written with the claim and before any command runs.
+    pub action: &'a str,
+    /// The `LIKE` pattern of this claim's own audit rows, to count the gap from the end of the last.
+    pub gap_prefix: &'a str,
+    pub detail: Value,
+    pub min_gap_secs: i64,
+}
+
+/// The claim a re-run and a proof on a pull request's head share: the column a live verification uses, so none of them runs
+/// beside another. Refused while this task is being verified or claimed, while another task of the device holds a claim (a claim
+/// on a task that has ended is one of theirs), and inside the gap after the last of its own rows. Then the intent row and the
+/// claim are written together, in the caller's transaction.
+pub(super) fn take_claim(
+    tx: &rusqlite::Transaction<'_>,
+    run: &CrewRun,
+    claim: &Claim<'_>,
+) -> Result<()> {
+    let task_id = run.task_id.as_str();
+    if run.verifying_since.is_some() {
+        return Err(busy("The task's checks are being run now."));
+    }
+    // One at a time on this device: a claim on a task that has ended is a re-run's or a proof's.
+    let running: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM crew_runs r JOIN crew_tasks t ON t.id = r.task_id
+         WHERE r.verifying_since IS NOT NULL AND t.state IN ('passed', 'stopped'))",
+        [],
+        |row| row.get(0),
+    )?;
+    if running {
+        return Err(busy(
+            "Another task's checks are being run again. Wait for it.",
+        ));
+    }
+    // A gap between two of one task's, counted from the end of the last.
+    let last: Option<String> = tx
+        .query_row(
+            "SELECT MAX(ts) FROM audit_events WHERE target = ?1 AND action LIKE ?2",
+            params![task_id, claim.gap_prefix],
+            |row| row.get(0),
+        )
+        .optional()?
+        .flatten();
+    if let Some(last) = last.as_deref().and_then(crate::util::parse_time) {
+        let wait = last + claim.min_gap_secs - crate::util::unix_now();
+        if wait > 0 {
+            return Err(busy(&format!(
+                "This task's checks were run again just now. Try again in {wait} seconds."
+            )));
+        }
+    }
+    audit(tx, claim.actor, claim.action, task_id, claim.detail.clone())?;
+    tx.execute(
+        "UPDATE crew_runs SET verifying_since = ?2
+         WHERE task_id = ?1 AND verifying_since IS NULL",
+        params![task_id, now()],
+    )?;
+    Ok(())
+}
+
 impl Store {
-    /// Checks the task, takes the claim and writes the intent row in one transaction. A task with no key or no checkout is
-    /// `Unsupported`; one that is not ended, is cancelled, is being verified or is being re-run already is `CrewTaskBusy`.
+    /// Verifies that the project owning `task_id` exists, is not removed and is trusted.
+    pub fn require_trusted_crew_task(&self, task_id: &str) -> Result<()> {
+        let conn = self.reader();
+        let owner: String = conn
+            .query_row(
+                "SELECT COALESCE((SELECT lead_thread_id FROM crew_runs WHERE task_id = ?1), crew_id)
+                 FROM crew_tasks WHERE id = ?1",
+                [task_id],
+                |row| row.get(0),
+            )
+            .optional()?
+            .ok_or_else(|| CoreError::NotFound(format!("crew task {task_id}")))?;
+        require_trusted_task_project(&conn, &owner)
+    }
+
+    /// Checks the task's project trust, the task state, takes the claim and writes the intent row in one transaction. A task with
+    /// an untrusted or missing project is `FolderUntrusted`; one with no key or no checkout is `Unsupported`; one that is not ended,
+    /// is cancelled, is being verified or is being re-run already is `CrewTaskBusy`.
     pub fn begin_crew_rerun(
         &self,
         task_id: &str,
@@ -64,8 +169,12 @@ impl Store {
     ) -> Result<(CrewTask, CrewRun)> {
         self.commit(|tx, _| {
             let task = find_task(tx, task_id)?;
-            let run = find_run(tx, task_id)
-                .map_err(|_| CoreError::Unsupported("The task has no checkout.".into()))?;
+            let run = find_run(tx, task_id);
+            let owner = run
+                .as_ref()
+                .map_or(task.crew_id.as_str(), |r| r.lead_thread_id.as_str());
+            require_trusted_task_project(tx, owner)?;
+            let run = run.map_err(|_| CoreError::Unsupported("The task has no checkout.".into()))?;
             let keyed: bool = tx.query_row(
                 "SELECT EXISTS(SELECT 1 FROM crew_answer_keys WHERE task_id = ?1)",
                 [task_id],
@@ -113,48 +222,16 @@ impl Store {
                     )));
                 }
             }
-            if run.verifying_since.is_some() {
-                return Err(busy("The task's checks are being run now."));
-            }
-            // One re-run at a time on this device: a claim on a task that has ended is a re-run's.
-            let running: bool = tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM crew_runs r JOIN crew_tasks t ON t.id = r.task_id
-                 WHERE r.verifying_since IS NOT NULL AND t.state IN ('passed', 'stopped'))",
-                [],
-                |row| row.get(0),
-            )?;
-            if running {
-                return Err(busy("Another task's checks are being run again. Wait for it."));
-            }
-            // A gap between two re-runs of one task, counted from the end of the last.
-            let last: Option<String> = tx
-                .query_row(
-                    "SELECT MAX(ts) FROM audit_events
-                     WHERE target = ?1 AND action LIKE 'crew.task.rerun_checks%'",
-                    [task_id],
-                    |row| row.get(0),
-                )
-                .optional()?
-                .flatten();
-            if let Some(last) = last.as_deref().and_then(crate::util::parse_time) {
-                let wait = last + min_gap_secs - crate::util::unix_now();
-                if wait > 0 {
-                    return Err(busy(&format!(
-                        "This task's checks were run again just now. Try again in {wait} seconds."
-                    )));
-                }
-            }
-            audit(
+            take_claim(
                 tx,
-                actor,
-                "crew.task.rerun_checks",
-                task_id,
-                json!({ "state": task.state, "reason": reason }),
-            )?;
-            tx.execute(
-                "UPDATE crew_runs SET verifying_since = ?2
-                 WHERE task_id = ?1 AND verifying_since IS NULL",
-                params![task_id, now()],
+                &run,
+                &Claim {
+                    actor,
+                    action: "crew.task.rerun_checks",
+                    gap_prefix: "crew.task.rerun_checks%",
+                    detail: json!({ "state": task.state, "reason": reason }),
+                    min_gap_secs,
+                },
             )?;
             Ok((task, run))
         })

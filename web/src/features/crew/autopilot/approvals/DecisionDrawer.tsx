@@ -212,6 +212,7 @@ export function DecisionDrawer({ row, act, mode, hold, joined }: { row: Approval
         <p className="ap-asked">
           {row.asker ? <>Asked by <b>{engineLine(row.asker)}</b>{row.branch ? ` · ${row.branch}` : ""}</> : <>Task <b>{row.taskId}</b></>}
         </p>
+        {row.notes.length ? <p className="ap-muted">{row.notes.join(" · ")}</p> : null}
         {guard ? (
           <Facts rows={[
             { label: "Target", text: `${guard.target} · ${guard.kind}${held ? " · guarded" : guard.markedBy ? `, listed in this device’s ${guard.markedBy}` : ""}` },

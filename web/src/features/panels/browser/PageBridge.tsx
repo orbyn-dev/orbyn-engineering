@@ -4,6 +4,7 @@ import { serviceUrl } from "../api";
 import type { PreviewDownload } from "../../../generated/PreviewDownload";
 import type { PreviewTab } from "../../../generated/PreviewTab";
 import type { PreviewUpload } from "../../../generated/PreviewUpload";
+import { ApiFailure } from "../../../api/client";
 import { toFailure } from "../../../lib/useAsync";
 import { useUi } from "../../../product/state/ui";
 
@@ -28,7 +29,8 @@ async function bytesRequest(method: string, path: string, body?: Blob): Promise<
     } catch {
       // Not an error body; the status says enough.
     }
-    throw new Error(message);
+    // An ApiFailure, so the toast says the service's words: toFailure turns any other Error into "Something went wrong."
+    throw new ApiFailure("request_failed", message, response.status);
   }
   return response;
 }
@@ -41,7 +43,7 @@ async function bytesRequest(method: string, path: string, body?: Blob): Promise<
 export function copyFromPage(threadId: string, tabId: string): Promise<void> {
   const text = copyPreview(threadId, tabId).then((copied) => copied.text);
   const clipboard = navigator.clipboard as Clipboard | undefined;
-  if (!clipboard) return Promise.reject(new Error("This window has no clipboard."));
+  if (!clipboard) return Promise.reject(new ApiFailure("no_clipboard", "This window has no clipboard.", 0));
   if (typeof ClipboardItem === "function" && typeof clipboard.write === "function") {
     const blob = text.then((value) => new Blob([value], { type: "text/plain" }));
     return clipboard.write([new ClipboardItem({ "text/plain": blob })]);

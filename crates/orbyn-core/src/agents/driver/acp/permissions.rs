@@ -42,6 +42,20 @@ pub(super) fn stop_outcome_after(reply: &Value, sent: usize, agent: &str) -> Eng
     }
 }
 
+/// Like `stop_outcome_after`, except `/compact` may legitimately finish silently with `end_turn`.
+pub(super) fn stop_outcome_for(
+    reply: &Value,
+    sent: usize,
+    agent: &str,
+    kind: crate::agents::driver::RunKind,
+) -> EngineOutcome {
+    if kind == crate::agents::driver::RunKind::Compact {
+        stop_outcome(reply)
+    } else {
+        stop_outcome_after(reply, sent, agent)
+    }
+}
+
 fn stopped(why: &str) -> EngineOutcome {
     EngineOutcome::Failed(format!("The agent stopped before finishing: {why}."))
 }
@@ -119,8 +133,8 @@ pub(super) fn permission_outcome(params: &Value, verdict: &Verdict, cancelled: b
 /// declined by the caller, never gated as a path derived from its title.
 ///
 /// `locations` is the protocol's own list, but some engines name a file only in `rawInput`:
-/// a move's `destination` or a single `filePath`/`path` field. Those are files the request
-/// touches too, so they are collected and scope-checked; a duplicate is listed once.
+/// a move's `destination` or a single `filePath`/`file_path`/`path` field (Grok Build sends
+/// `file_path` and no `locations`). Those are files the request touches too, so they are collected and scope-checked; a duplicate is listed once.
 pub(super) fn gate_paths(params: &Value, kind: ActionKind) -> Vec<String> {
     if kind != ActionKind::FileChange {
         return Vec::new();
@@ -141,7 +155,7 @@ pub(super) fn gate_paths(params: &Value, kind: ActionKind) -> Vec<String> {
             add(path);
         }
     }
-    for field in ["filePath", "path", "destination"] {
+    for field in ["filePath", "file_path", "path", "destination"] {
         if let Some(path) = params
             .pointer(&format!("/toolCall/rawInput/{field}"))
             .and_then(Value::as_str)

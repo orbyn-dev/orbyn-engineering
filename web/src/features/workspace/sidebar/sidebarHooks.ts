@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { api, queryProjectScopes } from "../api";
-import type { Project, ServerSettings, Thread } from "../../../api/types";
+import type { Project, ServerSettings } from "../../../api/types";
 import type { ProjectGroupingMode } from "../../../generated/ProjectGroupingMode";
 import type { ProjectScopeCatalog } from "../../../generated/ProjectScopeCatalog";
 import { readKept, writeKept } from "../../../lib/keptData";
@@ -23,9 +23,6 @@ export function useJumpHeld() {
   }, []);
   return held;
 }
-
-export const searchFields = (thread: Thread, project: string) =>
-  `${thread.title} ${project} ${thread.worktree?.branch ?? ""}`.toLowerCase();
 
 const SETTINGS_KEY = "sidebar:settings";
 const CATALOG_KEY = "sidebar:grouping-catalog";
@@ -103,4 +100,17 @@ export function useSelectionDismiss(selection: ReadonlySet<string>, setSelection
       document.removeEventListener("keydown", key);
     };
   }, [selection, setSelection]);
+}
+
+/** Keeps one stable callback-bag identity across renders so memoized rows do not re-render when only handlers close over fresh state. */
+export function useStableActions<T extends { [K in keyof T]: (...args: never[]) => unknown }>(latest: T): T {
+  const ref = useRef(latest);
+  ref.current = latest;
+  return useMemo(() => {
+    const out = {} as T;
+    for (const key of Object.keys(ref.current) as (keyof T)[]) {
+      out[key] = ((...args: never[]) => ref.current[key](...args)) as T[keyof T];
+    }
+    return out;
+  }, []);
 }

@@ -1,15 +1,13 @@
 use super::args::{CAPABILITY_ENV, run_env, session_cwd_in};
 use super::catalog::{documented_catalog, read_control};
 use super::events::{StreamMapper, on_user, rejected_limit};
-use super::mcp::{claude_tools, init_tools, parse_mcp_list};
+use super::mcp::init_tools;
 use super::plan::task_content;
-use super::settings::{
-    GUARDED_TOOLS, MAX_AGENTS, launch_settings, library_agents, rule_name, run_settings,
-};
+use super::settings::{GUARDED_TOOLS, MAX_AGENTS, launch_settings, library_agents, run_settings};
 use super::*;
 use crate::agents::driver::{CLAUDE_APPROVE_TOOL, EngineOutcome, RunKind, proposed_plan_events};
 use crate::agents::selection::FAST_MODE;
-use orbyn_contracts::AgUiEvent;
+use orbyn_contracts::{AgUiEvent, ThreadUsage};
 
 fn launch_frame() -> Value {
     json!({
@@ -312,6 +310,7 @@ fn spec() -> RunSpec {
         confine: None,
         crew_task: None,
         result_schema: None,
+        attachments: Vec::new(),
     }
 }
 
@@ -1070,144 +1069,6 @@ fn connector_tools_are_asked_for_even_if_the_person_allowed_them() {
 }
 
 #[test]
-fn mcp_list_names_are_read_with_their_state() {
-    let text = "Checking MCP server health…\n\nclaude.ai Claude Docs: https://api.anthropic.com/v1/pages/mcp - ✔ Connected\nclaude.ai Canva: https://mcp.canva.com/mcp - ! Needs authentication\nplugin:foo:bar: npx -y thing - ✘ Failed to connect\n";
-    let listed = parse_mcp_list(text);
-    let names: Vec<_> = listed.iter().map(|one| one.name.as_str()).collect();
-    assert_eq!(
-        names,
-        ["claude.ai Claude Docs", "claude.ai Canva", "plugin:foo:bar"]
-    );
-    assert_eq!(listed[1].state, "! Needs authentication");
-    assert_eq!(rule_name("plugin:foo:bar"), "plugin_foo_bar");
-}
-
-fn group<'a>(
-    tools: &'a orbyn_contracts::EngineTools,
-    id: &str,
-) -> Option<&'a orbyn_contracts::ToolGroup> {
-    tools.groups.iter().find(|one| one.id == id)
-}
-
-const LISTED_AT: &str = "2026-11-08T10:00:00Z";
-
-fn listed_at(text: &str) -> crate::agents::tools_report::ListedServers {
-    crate::agents::tools_report::ListedServers {
-        at: LISTED_AT.into(),
-        servers: parse_mcp_list(text),
-    }
-}
-
-#[test]
-fn claude_tools_say_when_the_cli_was_asked_and_where_the_list_came_from() {
-    let listed = listed_at("claude.ai Vercel: https://mcp.vercel.com - ✔ Connected\n");
-    let both = claude_tools(Some(&listed), Some(&json!({ "plugins": [] })));
-    assert_eq!(
-        both.source, "check+run",
-        "servers asked, the rest from a run's frame"
-    );
-    assert_eq!(
-        both.checked_at.as_deref(),
-        Some(LISTED_AT),
-        "the time the CLI ran, not now"
-    );
-    let only = claude_tools(Some(&listed), None);
-    assert_eq!(only.source, "check");
-    let frame_only = claude_tools(None, Some(&json!({ "plugins": [] })));
-    assert_eq!(frame_only.source, "run");
-    assert_eq!(frame_only.checked_at, None);
-}
-
-#[test]
-fn claude_tools_sort_servers_connectors_and_states() {
-    use orbyn_contracts::ToolState;
-    let listed = listed_at(
-        "github: npx -y gh-mcp - ✔ Connected\n\
-         postgres-dev: pg-mcp - ✘ Failed to connect — Command not found: pg-mcp\n\
-         claude.ai Vercel: https://mcp.vercel.com - ✔ Connected\n\
-         claude.ai Google Drive: https://x - ! Needs authentication\n",
-    );
-    let init = json!({
-        "plugins": ["orbyn-skills"], "builtin": ["Bash", "Read"],
-        "orbyn_tools": 5, "skills": 39,
-    });
-    let tools = claude_tools(Some(&listed), Some(&init));
-    assert!(tools.reported);
-    let mcp = group(&tools, "mcp").unwrap();
-    assert_eq!(mcp.count, 2);
-    assert_eq!(mcp.items[0].state, ToolState::Ready);
-    assert_eq!(mcp.items[1].state, ToolState::Failed);
-    assert_eq!(
-        mcp.items[1].reason.as_deref(),
-        Some("Command not found: pg-mcp")
-    );
-    let connectors = group(&tools, "connectors").unwrap();
-    assert_eq!(connectors.items[0].name, "Vercel");
-    assert_eq!(connectors.items[1].state, ToolState::NeedsSignIn);
-    assert!(connectors.items[1].sign_in_url.is_some());
-    assert_eq!(group(&tools, "plugins").unwrap().count, 1);
-    assert_eq!(group(&tools, "builtin").unwrap().count, 2);
-    assert_eq!(group(&tools, "orbyn").unwrap().count, 5);
-    assert_eq!(group(&tools, "skills").unwrap().count, 39);
-    assert!(tools.not_reported.is_empty(), "{:?}", tools.not_reported);
-}
-
-#[test]
-fn claude_tools_before_any_run_leave_out_what_only_a_run_reports() {
-    let listed = listed_at("claude.ai Vercel: https://mcp.vercel.com - ✔ Connected\n");
-    let tools = claude_tools(Some(&listed), None);
-    assert!(!tools.reported);
-    assert!(group(&tools, "connectors").is_some());
-    for id in ["builtin", "orbyn", "plugins", "skills"] {
-        assert!(tools.not_reported.contains(&id.to_owned()), "{id}");
-    }
-}
-
-#[test]
-fn claude_tools_fall_back_to_the_frame_when_the_cli_cannot_list() {
-    use orbyn_contracts::ToolState;
-    let init = json!({ "mcp_servers": [
-        { "name": "claude.ai Canva", "status": "needs-auth" },
-        { "name": "claude.ai Vercel", "status": "pending" },
-        { "name": MCP_SERVER_NAME, "status": "connected" },
-    ] });
-    let tools = claude_tools(None, Some(&init));
-    let connectors = group(&tools, "connectors").unwrap();
-    assert_eq!(connectors.items[0].state, ToolState::NeedsSignIn);
-    assert_eq!(connectors.items[1].state, ToolState::Starting);
-    assert_eq!(
-        group(&tools, "mcp").unwrap().count,
-        0,
-        "our own server is not the person's"
-    );
-}
-
-#[test]
-fn the_init_frame_is_recorded_by_name_only() {
-    let frame = json!({
-        "type": "system", "subtype": "init",
-        "mcp_servers": [
-            { "name": "claude.ai Vercel", "status": "pending", "source": "claudeai",
-              "url": "https://secret.example/token=abc" }
-        ],
-        "plugins": [{ "name": "cowork-plugin-management", "path": "/home/me/.claude/x" }],
-        "tools": ["Bash", "Read"],
-    });
-    let Some(EngineEvent::Agui(AgUiEvent::Custom { name, value })) = init_tools(&frame) else {
-        panic!("expected a custom event");
-    };
-    assert_eq!(name, "engine.tools");
-    assert_eq!(value["mcp_servers"][0]["name"], "claude.ai Vercel");
-    assert_eq!(value["plugins"], json!(["cowork-plugin-management"]));
-    assert_eq!(value["tools"], 2);
-    let text = value.to_string();
-    assert!(
-        !text.contains("secret.example") && !text.contains("/home/me"),
-        "{text}"
-    );
-}
-
-#[test]
 fn a_session_resumes_where_its_file_is() {
     let dir = crate::testing::TempDir::new();
     let history = dir.path().join("projects");
@@ -1600,4 +1461,279 @@ fn the_task_tools_flag_is_set_only_for_an_opted_in_unconfined_run() {
     assert!(run_env(true, true, None).is_empty());
     assert!(run_env(true, false, Some(OsStr::new("0"))).is_empty());
     assert!(run_env(true, false, Some(OsStr::new("1"))).is_empty());
+}
+
+#[test]
+fn system_status_maps_compacting_and_compaction_failures() {
+    let mut mapper = StreamMapper::default();
+
+    let compacting = mapper.on_frame(&json!({
+        "type": "system",
+        "subtype": "status",
+        "status": "compacting",
+    }));
+    assert!(matches!(
+        &compacting[..],
+        [EngineEvent::Agui(AgUiEvent::Custom { name, value })]
+            if name == "context.compacting" && *value == json!({ "trigger": "auto" })
+    ));
+
+    // Non-compacting status like "requesting" emits nothing.
+    assert!(
+        mapper
+            .on_frame(&json!({
+                "type": "system",
+                "subtype": "status",
+                "status": "requesting",
+                "compact_result": "failed",
+            }))
+            .is_empty()
+    );
+
+    // Non-failure compact_result emits nothing.
+    assert!(
+        mapper
+            .on_frame(&json!({
+                "type": "system",
+                "subtype": "status",
+                "status": null,
+                "compact_result": { "status": "completed", "message": "Compacted without errors" },
+            }))
+            .is_empty()
+    );
+
+    // String compact_result failure and interruption.
+    let interrupted = mapper.on_frame(&json!({
+        "type": "system",
+        "subtype": "status",
+        "status": null,
+        "compact_result": "interrupted",
+    }));
+    assert!(matches!(
+        &interrupted[..],
+        [EngineEvent::Agui(AgUiEvent::Custom { name, value })]
+            if name == "context.compaction_failed"
+                && *value == json!({
+                    "trigger": "auto",
+                    "message": "interrupted",
+                    "cancelled": true,
+                })
+    ));
+
+    // Object compact_result with error / status / message.
+    let failed = mapper.on_frame(&json!({
+        "type": "system",
+        "subtype": "status",
+        "compact_result": {
+            "status": "failed",
+            "message": "Compaction failed due to API error",
+        },
+    }));
+    assert!(matches!(
+        &failed[..],
+        [EngineEvent::Agui(AgUiEvent::Custom { name, value })]
+            if name == "context.compaction_failed"
+                && *value == json!({
+                    "trigger": "auto",
+                    "message": "Compaction failed due to API error",
+                    "cancelled": false,
+                })
+    ));
+
+    let errored = mapper.on_frame(&json!({
+        "type": "system",
+        "subtype": "status",
+        "status": null,
+        "compact_result": { "error": "rate limit" },
+    }));
+    assert!(matches!(
+        &errored[..],
+        [EngineEvent::Agui(AgUiEvent::Custom { name, value })]
+            if name == "context.compaction_failed"
+                && *value == json!({
+                    "trigger": "auto",
+                    "message": "rate limit",
+                    "cancelled": false,
+                })
+    ));
+}
+
+#[test]
+fn compact_boundary_emits_metadata_and_tracks_post_compact_usage() {
+    let mut mapper = StreamMapper::default();
+
+    let boundary = mapper.on_frame(&json!({
+        "type": "system",
+        "subtype": "compact_boundary",
+        "compact_metadata": {
+            "trigger": "manual",
+            "pre_tokens": 120000,
+            "post_tokens": 4500,
+        },
+    }));
+    assert!(matches!(
+        &boundary[..],
+        [EngineEvent::Agui(AgUiEvent::Custom { name, value })]
+            if name == "context.compacted"
+                && *value == json!({
+                    "trigger": "manual",
+                    "beforeTokens": 120000,
+                    "afterTokens": 4500,
+                })
+    ));
+
+    // With no post-compaction assistant usage, result emits cumulative billing usage
+    // followed by a compacted post-compact snapshot.
+    let done = mapper.on_frame(&json!({
+        "type": "result",
+        "subtype": "success",
+        "is_error": false,
+        "usage": { "input_tokens": 100000, "output_tokens": 20000 },
+        "modelUsage": {
+            "claude-sonnet-4-6": { "contextWindow": 200000 },
+        },
+    }));
+    let usages: Vec<&ThreadUsage> = done
+        .iter()
+        .filter_map(|event| match event {
+            EngineEvent::Usage(usage) => Some(usage),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(usages.len(), 2, "{usages:?}");
+    assert_eq!(usages[0].total_tokens, Some(120_000));
+    assert_eq!(usages[0].context_window, Some(200_000));
+    assert_eq!(usages[1].total_tokens, Some(4500));
+    assert_eq!(usages[1].context_window, Some(200_000));
+    assert_eq!(
+        usages[1].raw,
+        json!({ "compacted": true, "afterTokens": 4500 })
+    );
+    assert!(!mapper.compacted_this_turn);
+
+    // Mid-turn auto compaction: a subsequent assistant frame updates post_compact_step_tokens.
+    let auto_boundary = mapper.on_frame(&json!({
+        "type": "system",
+        "subtype": "compact_boundary",
+        "compact_metadata": {
+            "pre_tokens": 160000,
+            "post_tokens": 12000,
+        },
+    }));
+    assert!(matches!(
+        &auto_boundary[..],
+        [EngineEvent::Agui(AgUiEvent::Custom { name, value })]
+            if name == "context.compacted"
+                && value["trigger"] == "auto"
+                && value["beforeTokens"] == 160000
+                && value["afterTokens"] == 12000
+    ));
+    mapper.on_frame(&json!({
+        "type": "assistant",
+        "message": {
+            "content": [{ "type": "text", "text": "Continuing." }],
+            "usage": {
+                "input_tokens": 10,
+                "cache_read_input_tokens": 14000,
+                "cache_creation_input_tokens": 1000,
+                "output_tokens": 200,
+            },
+        },
+    }));
+    let done_after_step = mapper.on_frame(&json!({
+        "type": "result",
+        "subtype": "success",
+        "is_error": false,
+        "usage": { "input_tokens": 175000, "output_tokens": 5000 },
+        "modelUsage": {
+            "claude-haiku-4-5": { "contextWindow": 200000 },
+            "claude-sonnet-4-6": { "contextWindow": 1000000 },
+        },
+    }));
+    let usages_after_step: Vec<&ThreadUsage> = done_after_step
+        .iter()
+        .filter_map(|event| match event {
+            EngineEvent::Usage(usage) => Some(usage),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(usages_after_step.len(), 2, "{usages_after_step:?}");
+    assert_eq!(usages_after_step[0].total_tokens, Some(180_000));
+    assert_eq!(usages_after_step[0].context_window, Some(1_000_000));
+    assert_eq!(usages_after_step[1].total_tokens, Some(15_210));
+    assert_eq!(usages_after_step[1].context_window, Some(1_000_000));
+    assert_eq!(
+        usages_after_step[1].raw,
+        json!({ "compacted": true, "afterTokens": 15_210 })
+    );
+
+    // Leftover result arm also resets compaction state so it cannot leak into the prompt turn.
+    let mut leftover_mapper = StreamMapper::answering("prompt-1");
+    leftover_mapper.leftover = true;
+    leftover_mapper.on_frame(&json!({
+        "type": "system",
+        "subtype": "compact_boundary",
+        "compact_metadata": { "post_tokens": 5000 },
+    }));
+    assert!(leftover_mapper.compacted_this_turn);
+    leftover_mapper.on_frame(&json!({ "type": "result", "subtype": "success", "is_error": false }));
+    assert!(!leftover_mapper.compacted_this_turn);
+    assert_eq!(leftover_mapper.post_compact_tokens, None);
+    assert_eq!(leftover_mapper.post_compact_step_tokens, None);
+}
+
+#[test]
+fn local_command_stdout_compaction_noise_is_suppressed() {
+    let mut mapper = StreamMapper::default();
+    let suppressed = mapper.on_frame(&json!({
+        "type": "assistant",
+        "message": {
+            "content": [{
+                "type": "text",
+                "text": "<local-command-stdout>Compacted (ctrl+o to see full summary)</local-command-stdout>",
+            }],
+        },
+    }));
+    assert!(suppressed.is_empty());
+
+    let user_noise = mapper.on_frame(&json!({
+        "type": "user",
+        "message": {
+            "role": "user",
+            "content": [{
+                "type": "text",
+                "text": "<local-command-stdout>Compacted</local-command-stdout>",
+            }],
+        },
+    }));
+    assert!(user_noise.is_empty());
+
+    let normal = mapper.on_frame(&json!({
+        "type": "assistant",
+        "message": {
+            "content": [{ "type": "text", "text": "Real reply" }],
+        },
+    }));
+    assert_eq!(normal.len(), 3);
+}
+
+#[test]
+fn result_extracts_max_positive_context_window_from_model_usage() {
+    let mut mapper = StreamMapper::default();
+    let events = mapper.on_frame(&json!({
+        "type": "result",
+        "subtype": "success",
+        "is_error": false,
+        "usage": { "input_tokens": 10, "output_tokens": 5 },
+        "modelUsage": {
+            "zero-model": { "contextWindow": 0 },
+            "small-model": { "contextWindow": 200000 },
+            "large-model": { "contextWindow": 1000000 },
+        },
+    }));
+    assert!(events.iter().any(|event| matches!(
+        event,
+        EngineEvent::Usage(usage)
+            if usage.total_tokens == Some(15) && usage.context_window == Some(1000000)
+    )));
 }

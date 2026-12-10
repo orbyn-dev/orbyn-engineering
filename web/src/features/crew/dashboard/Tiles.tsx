@@ -1,4 +1,4 @@
-import { Bars, Tile, WHY } from "./parts";
+import { Bars, Tile } from "./parts";
 import { costsOf, costText, duration, mergesOf, medianOf, rate, type DashModel } from "./model";
 
 export type Metric = "autonomy" | "revert";
@@ -14,9 +14,7 @@ function OpenByWeek({ metric, onOpen }: { metric: Metric; onOpen(metric: Metric)
 }
 
 function AutonomyTile({ model, onOpen, compact }: { model: DashModel; onOpen(metric: Metric): void; compact: boolean }) {
-  if (model.unaided === null) {
-    return <Tile label="Autonomy" planned={WHY.autonomy} value="—" sub="merged without your action" sample="Planned: nothing records what a merge needed from you yet" />;
-  }
+  if (model.unaided === null) return null;
   const r = rate(model.unaided, model.merges, model.minRate);
   return (
     <Tile
@@ -31,7 +29,7 @@ function AutonomyTile({ model, onOpen, compact }: { model: DashModel; onOpen(met
 }
 
 function CycleTile({ model }: { model: DashModel }) {
-  if (model.source === "trust") return <Tile label="Cycle time" planned={WHY.cycle} value="—" sub="from brief to merged" sample="Planned: nothing records when a brief was given" />;
+  if (model.source === "trust") return null;
   const median = medianOf(model);
   if (median === null) {
     return <Tile label="Cycle time" value={<>Not measured</>} sub="from brief to merged" sample={`${mergesOf(model.merges)} · a median needs at least ${model.minMedian}`} />;
@@ -49,7 +47,7 @@ function CycleTile({ model }: { model: DashModel }) {
 }
 
 function CostTile({ model }: { model: DashModel }) {
-  if (model.source === "trust") return <Tile label="Cost" planned={WHY.cost} value="Per engine" sub="each in its own unit, never added up" sample="Planned: nothing totals what each engine used yet" />;
+  if (model.source === "trust") return null;
   const costs = costsOf(model);
   return (
     <Tile label="Cost" value="Per engine" sub="each in its own unit, never added up" sample={`${mergesOf(model.merges)} · ${windowOf(model)}`}>
@@ -77,7 +75,7 @@ function RevertTile({ model, onOpen, compact }: { model: DashModel; onOpen(metri
   );
 }
 
-/** The four tiles in the order the design draws them. Each says what it rests on; a figure the read cannot give is a Planned tile, never a zero. */
+/** The tiles in the order the design draws them. Unavailable metrics are omitted rather than shown as stubs. */
 export function Tiles({ model, onOpen, compact }: { model: DashModel; onOpen(metric: Metric): void; compact: boolean }) {
   return (
     <div className="cx-t10g" data-testid="dashboard-tiles">

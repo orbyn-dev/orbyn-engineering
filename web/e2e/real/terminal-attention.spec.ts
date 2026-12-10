@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { send, settled, startProject, type Service } from "./service";
+import { send, settled, startProject, toggleTerminal, type Service } from "./service";
 
 /**
  * CLI-agent attention (W10, docs/cli-agent-attention.md) against a real orbynd. The shell stream's `thread_event` notice makes the
@@ -54,12 +54,11 @@ async function waitingConsole(service: Service, page: Page, threadId: string, li
   await expect(page.getByRole("textbox", { name: `Message ${title}`, exact: true })).toBeVisible({ timeout: 30_000 });
   await send(page, "hello", { id: threadId, title });
   await settled(service, threadId);
-  // The title bar's Terminal button is a toggle, so open the drawer only when it is closed.
-  const toggle = page.getByRole("button", { name: "Terminal", exact: true });
-  await expect(toggle).toBeVisible({ timeout: 30_000 });
-  if ((await toggle.getAttribute("aria-pressed")) !== "true") await toggle.click();
-  await page.getByRole("button", { name: "Open engine console", exact: true }).click();
+  // The Thread menu's Terminal item is a toggle, so open the drawer only when it is closed.
+  await expect(page.getByRole("button", { name: "Thread menu", exact: true })).toBeVisible({ timeout: 30_000 });
   const drawer = page.locator(".terminal-drawer-body");
+  if (!(await drawer.isVisible())) await toggleTerminal(page);
+  await page.getByRole("button", { name: "Open engine console", exact: true }).click();
   await expect(page.getByRole("tab", { name: "Claude console" })).toHaveAttribute("aria-selected", "true");
   await expect(drawer.locator(".xterm-rows > div").filter({ hasText: "fake console on" }).first()).toBeVisible({ timeout: 20_000 });
   await drawer.locator(".xterm-helper-textarea").first().focus();
@@ -94,7 +93,7 @@ test("a waiting engine console raises the notice toast, and a later window draws
     // A session for the engine console to resume, then the console itself on the fake engine.
     await send(page, "hello");
     await settled(service, thread.id);
-    await page.getByRole("button", { name: "Terminal", exact: true }).click();
+    await toggleTerminal(page);
     await page.getByRole("button", { name: "Open engine console", exact: true }).click();
     const drawer = page.locator(".terminal-drawer-body");
     await expect(page.getByRole("tab", { name: "Claude console" })).toHaveAttribute("aria-selected", "true");
@@ -120,10 +119,10 @@ test("a waiting engine console raises the notice toast, and a later window draws
     await fresh.addInitScript(() => localStorage.setItem("orbyn.prefs.v1", JSON.stringify({ inAppNotifications: true, terminalOpen: false })));
     await fresh.goto(`${service.page}#/threads/${thread.id}`);
     const region = fresh.getByRole("region", { name: "Terminal agents waiting for you" });
-    await expect(fresh.getByRole("button", { name: "Terminal", exact: true })).toBeVisible({ timeout: 30_000 });
+    await expect(fresh.getByRole("button", { name: "Thread menu", exact: true })).toBeVisible({ timeout: 30_000 });
     await expect(region).toHaveCount(0);
     const read = fresh.waitForResponse((response) => response.request().method() === "GET" && new URL(response.url()).pathname === `/api/threads/${thread.id}/terminal-attention`);
-    await fresh.getByRole("button", { name: "Terminal", exact: true }).click();
+    await toggleTerminal(fresh);
     const response = await read;
     expect(response.status()).toBe(200);
     const body = (await response.json()) as { items: Array<Record<string, unknown>> };
@@ -184,16 +183,18 @@ test("two terminals waiting at once are each attributed to their own thread, row
 
     // Both sidebar rows carry the amber Terminal mark; the thread with no console carries none.
     const rows = page.locator("li[data-thread-item]");
-    await expect(rows.filter({ hasText: "Attention A" }).locator(".row-status.tone-warn")).toHaveText("Terminal");
-    await expect(rows.filter({ hasText: "Attention B" }).locator(".row-status.tone-warn")).toHaveText("Terminal");
-    await expect(rows.filter({ hasText: "Elsewhere" }).locator(".row-status.tone-warn")).toHaveCount(0);
+    await expect(rows.filter({ hasText: "Attention A" }).locator(".status-dot.tone-warn")).toBeVisible();
+    await expect(rows.filter({ hasText: "Attention A" }).locator(".row-rest .sr-only")).toHaveText("Terminal");
+    await expect(rows.filter({ hasText: "Attention B" }).locator(".status-dot.tone-warn")).toBeVisible();
+    await expect(rows.filter({ hasText: "Attention B" }).locator(".row-rest .sr-only")).toHaveText("Terminal");
+    await expect(rows.filter({ hasText: "Elsewhere" }).locator(".status-dot.tone-warn")).toHaveCount(0);
 
     // The tab of each waiting console carries the dot, and each thread's item draws only its own terminal's question. The console's
     // own pane is not left on screen: the silence strip is drawn for the pane on screen, and its height change resizes the pty, whose
     // repaint the service reads as new output and clears the item with (found here, reported on the pull request), so the drawer's
     // MAIN tab is selected to keep the tab row and the item still.
     await goTo(page, `#/threads/${a.id}`);
-    const main = page.getByRole("tab", { name: "Terminal", exact: true });
+    const main = page.getByRole("tablist", { name: "Terminals" }).getByRole("tab", { name: "Terminal", exact: true });
     await expect(main).toBeVisible({ timeout: 30_000 });
     await main.click();
     await expect(page.getByRole("tab", { name: "Claude console, waiting for you" })).toBeVisible({ timeout: 40_000 });
@@ -216,6 +217,7 @@ test("both terminal-agent settings rows follow the service, and the switch stops
     await page.addInitScript(() => localStorage.setItem("orbyn.prefs.v1", JSON.stringify({ terminalOpen: false })));
     await page.setViewportSize({ width: 1400, height: 900 });
     await page.goto(`${service.page}#/settings/general`);
+    await page.locator(".settings-main").getByRole("button", { name: /^Advanced/ }).click();
     const on = page.getByRole("switch", { name: "Terminal agents waiting for you" });
     // The row's own field, not its Reset button, whose label carries the row's title too.
     const quiet = page.getByRole("spinbutton", { name: "Quiet time before it counts as waiting" });
@@ -243,6 +245,7 @@ test("both terminal-agent settings rows follow the service, and the switch stops
     // With the switch off the console stays quiet past the quiet time and no item is made. The quiet-time row follows the switch.
     // A plain click, then the service's answer: the row is controlled, so it re-reads the stored value rather than flipping at once.
     await page.goto(`${service.page}#/settings/general`);
+    await page.locator(".settings-main").getByRole("button", { name: /^Advanced/ }).click();
     await on.click();
     await expect.poll(async () => (await preferences(service))["terminal_attention_enabled"]).toBe(false);
     await expect(on).not.toBeChecked();
@@ -297,7 +300,8 @@ test("a password prompt is a question on this host, and the service writes no se
 
     // The window drew the wait from the service: the thread's row carries the Terminal mark.
     const rows = page.locator("li[data-thread-item]");
-    await expect(rows.filter({ hasText: "Password prompt" }).locator(".row-status.tone-warn")).toHaveText("Terminal", { timeout: 40_000 });
+    await expect(rows.filter({ hasText: "Password prompt" }).locator(".status-dot.tone-warn")).toBeVisible({ timeout: 40_000 });
+    await expect(rows.filter({ hasText: "Password prompt" }).locator(".row-rest .sr-only")).toHaveText("Terminal");
   } finally {
     await service.stop();
   }

@@ -29,13 +29,16 @@ interface ThreadLogState {
   addPrompt(threadId: string, prompt: LocalPrompt): void;
   /** Marks the checkout changed, for work that leaves no event in the log. */
   touchDiff(threadId: string): void;
+  /** Forgets the held log, for a service whose log is another one: the replay from 0 fills it again. */
+  forget(threadId: string): void;
 }
 
 const refreshesThread = (event: WireThreadEvent) =>
   event.event.type === "RUN_STARTED" ||
   event.event.type === "RUN_FINISHED" ||
   event.event.type === "RUN_ERROR" ||
-  (event.event.type === "CUSTOM" && event.event.name === "thread.updated") ||
+  (event.event.type === "CUSTOM" &&
+    (event.event.name === "thread.updated" || event.event.name === "context.compacted")) ||
   (event.event.type === "ACTIVITY_SNAPSHOT" && event.event.activityType === "approval");
 
 const touchesFiles = (event: WireThreadEvent) =>
@@ -87,6 +90,13 @@ export const useThreadLogs = create<ThreadLogState>((set, get) => ({
       streams: { ...state.streams, [threadId]: { status, failure: failure ?? null } },
     }));
   },
+  forget(threadId) {
+    set((state) => {
+      const logs = { ...state.logs };
+      delete logs[threadId];
+      return { logs };
+    });
+  },
   touchDiff(threadId) {
     set((state) => ({ diffVersion: { ...state.diffVersion, [threadId]: (state.diffVersion[threadId] ?? 0) + 1 } }));
   },
@@ -100,15 +110,54 @@ export const useThreadLogs = create<ThreadLogState>((set, get) => ({
   },
 }));
 
+/** Follows one thread's log into the store: the held log resumes by seq. */
+function followLog(threadId: string): () => void {
+  return followThread(threadId, {
+    lastSeq: () => useThreadLogs.getState().logs[threadId]?.lastSeq ?? 0,
+    onEvents: (events) => useThreadLogs.getState().ingest(threadId, events),
+    onResync: () => useThreadLogs.getState().forget(threadId),
+    onStatus: (status, failure) => useThreadLogs.getState().setStream(threadId, status, failure),
+  });
+}
+
 /** Keeps the visible thread following its log. The held log resumes by seq. */
 export function useThreadStream(threadId: string): void {
-  useEffect(
-    () =>
-      followThread(threadId, {
-        lastSeq: () => useThreadLogs.getState().logs[threadId]?.lastSeq ?? 0,
-        onEvents: (events) => useThreadLogs.getState().ingest(threadId, events),
-        onStatus: (status, failure) => useThreadLogs.getState().setStream(threadId, status, failure),
-      }),
-    [threadId],
-  );
+  useEffect(() => followLog(threadId), [threadId]);
+}
+
+/** How long a read started ahead of a click waits for the thread to open before it lets go. */
+const WARM_MS = 10_000;
+/** Threads read ahead at once; a pointer sweeping down the list must not open a stream per row. */
+const WARM_CAP = 3;
+const warming = new Map<string, { stop(): void; timer: ReturnType<typeof setTimeout> }>();
+
+function cool(threadId: string) {
+  const held = warming.get(threadId);
+  if (!held) return;
+  clearTimeout(held.timer);
+  warming.delete(threadId);
+  held.stop();
+}
+
+/**
+ * Starts reading a thread's log before it opens, from the pointer or focus arriving on its sidebar row, so
+ * the first switch finds the rows held instead of waiting for the subscribe and the replay. The thread's own
+ * view joins the same topic when it opens; a read nobody opens is let go after WARM_MS. A thread whose log
+ * is already held has nothing to fetch ahead: its view resumes by seq.
+ */
+export function warmThread(threadId: string): void {
+  if (warming.has(threadId) || (useThreadLogs.getState().logs[threadId]?.lastSeq ?? 0) > 0) return;
+  if (warming.size >= WARM_CAP) {
+    const oldest = warming.keys().next().value;
+    if (oldest !== undefined) cool(oldest);
+  }
+  warming.set(threadId, {
+    stop: followLog(threadId),
+    timer: setTimeout(() => cool(threadId), WARM_MS),
+  });
+}
+
+/** For tests: let go of every read started ahead. */
+export function coolAllThreads(): void {
+  for (const id of [...warming.keys()]) cool(id);
 }

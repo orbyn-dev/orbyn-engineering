@@ -12,6 +12,7 @@
 .ag-dot { width: 6px; height: 6px; border-radius: var(--radius-pill); background: var(--color-warn); }
 .ag-question { margin: 0; font-size: var(--text-body); line-height: 1.5; }
 .ag-question b { font-weight: 600; }
+.ag-mirror { margin: 0; color: var(--color-muted); font-size: 11px; line-height: 1.4; }
 .ag-why { margin: 0; color: var(--color-textSoft); font-size: var(--text-meta); line-height: 1.5; }
 .ag-actions { display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: 6px; padding-top: 2px; }
 .ag-ghost, .ag-primary {
@@ -47,3 +48,10 @@
 }
 .ag-chip::before { content: ""; width: 5px; height: 5px; border-radius: var(--radius-pill); background: var(--color-success); }
 .ag-chip:hover { background: var(--color-selected); color: var(--color-text); }
+
+/* The waiting request and the lead's one-line row at the top of the Devices panel (frames device-agent-panel-*). */
+.ag-panel { display: flex; flex-direction: column; gap: 8px; margin: 0 0 8px; min-width: 0; }
+.ag-lead { display: flex; align-items: flex-start; gap: 6px; margin: 0; font-size: var(--text-meta); line-height: 1.5; overflow-wrap: anywhere; }
+.ag-lead svg { flex: none; margin-top: 3px; color: var(--color-muted); }
+.ag-lead b { font-weight: 500; }
+.ag-t3 { color: var(--color-muted); }

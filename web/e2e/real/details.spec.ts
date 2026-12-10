@@ -20,7 +20,7 @@ let projectId = "";
 
 
 const box = (page: Page) => page.getByRole("textbox", { name: /^Message/ });
-const details = (page: Page) => page.getByRole("dialog", { name: "Thread details" });
+const details = (page: Page) => page.getByRole("group", { name: "Thread details" });
 const row = (page: Page, id: string) => page.locator(`li[data-thread-item="${id}"]`);
 const panel = (page: Page) => page.getByRole("complementary", { name: "Thread context" });
 const linkedTab = (page: Page) => panel(page).getByRole("tab", { name: "Linked threads", exact: true });
@@ -89,6 +89,7 @@ test("details shows linked pull requests, and right-click turns rows off and bac
   await page.getByRole("menuitem", { name: "Reset to default" }).click();
   await expect(details(page).getByRole("button", { name: "Pull requests" })).toContainText("#42");
   await page.goto(`${service.page}#/settings/general`);
+  await page.locator(".settings-main").getByRole("button", { name: /^Advanced/ }).click();
   // The count moves with the detail rows that exist, so pin its shape, not today's numbers.
   await expect(page.getByRole("button", { name: /\d+ of \d+ on/ })).toBeVisible();
 });
@@ -211,6 +212,7 @@ test("a watched thread goes to the Working shelf, unless that is off", async ({ 
   await page.goto(`${service.page}#/new/${projectId}`);
   await expect(row(page, id)).toHaveAttribute("data-section", "working");
   await page.goto(`${service.page}#/settings/general`);
+  await page.locator(".settings-main").getByRole("button", { name: /^Advanced/ }).click();
   await page.getByRole("region", { name: "Settings" }).getByRole("switch", { name: "Working section" }).click();
   await page.goto(`${service.page}#/new/${projectId}`);
   await expect(row(page, id)).toHaveAttribute("data-section", "active");

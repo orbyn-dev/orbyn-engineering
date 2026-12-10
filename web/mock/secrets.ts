@@ -6,6 +6,8 @@
  */
 import type { PatternKind } from "../src/generated/PatternKind.ts";
 import type { PatternScope } from "../src/generated/PatternScope.ts";
+import type { RedactionLedger } from "../src/generated/RedactionLedger.ts";
+import type { RedactionLedgerEntry } from "../src/generated/RedactionLedgerEntry.ts";
 import type { RedactionPatternInput } from "../src/generated/RedactionPatternInput.ts";
 import type { RedactionPatternTest } from "../src/generated/RedactionPatternTest.ts";
 import type { RedactionPatternTestInput } from "../src/generated/RedactionPatternTestInput.ts";
@@ -75,8 +77,23 @@ export function createSecretsMock(projects: () => { id: string; name: string }[]
   let patterns: StoredPattern[] = [];
   let off = new Set<string>();
   let serial = 0;
+  let ledgerEntries: RedactionLedgerEntry[] = [];
 
-  const reset = () => { terminal = true; agents = true; formatsOff = new Set(); patterns = []; off = new Set(); serial = 0; };
+  const reset = () => { terminal = true; agents = true; formatsOff = new Set(); patterns = []; off = new Set(); serial = 0; ledgerEntries = []; };
+  const seedLedger = (entries: RedactionLedgerEntry[]) => { ledgerEntries = [...entries]; };
+  const pushSettingsEntry = (category: string, summary: string) => {
+    serial += 1;
+    ledgerEntries = [{
+      id: `audit:${serial}`,
+      at: new Date().toISOString(),
+      source: "settings",
+      thread_id: null,
+      task_id: null,
+      summary,
+      category,
+      hidden_count: 0,
+    }, ...ledgerEntries];
+  };
 
   const view = (): RedactionSettings => ({
     terminal, agents, crew_locked: true,
@@ -122,23 +139,40 @@ export function createSecretsMock(projects: () => { id: string; name: string }[]
     return { problem: null, matches: found, masked, hidden_chars: hit, total_chars: total, broad: hit * 100 >= total * 90 };
   }
 
-  function handle(method: string, path: string, body: unknown): MockResponse {
+  function handle(method: string, path: string, body: unknown, params?: URLSearchParams): MockResponse {
     const [, , , , head, id, extra] = path.split("/");
     if (!head) return method === "GET" ? { status: 200, body: view() } : { status: 405, body: { code: "invalid_input", message: "Not allowed." } };
+    if (head === "ledger" && method === "GET") {
+      const threadId = params?.get("thread_id") ?? null;
+      const limit = Number(params?.get("limit") ?? 50);
+      const offset = Number(params?.get("offset") ?? 0);
+      const filtered = threadId ? ledgerEntries.filter((entry) => entry.thread_id === threadId) : ledgerEntries;
+      const slice = filtered.slice(offset, offset + limit);
+      const nextOffset = offset + limit < filtered.length ? offset + limit : null;
+      const ledger: RedactionLedger = { crew_locked: true, entries: slice, total: filtered.length, next_offset: nextOffset };
+      return { status: 200, body: ledger };
+    }
     if (head === "surfaces" && method === "PUT") {
       const change = body as { terminal?: boolean; agents?: boolean };
       terminal = change.terminal ?? terminal;
       agents = change.agents ?? agents;
+      pushSettingsEntry("redaction.surface", "Redaction surface updated");
       return { status: 200, body: view() };
     }
     if (head === "formats" && method === "PUT" && id) {
-      if (!FORMATS.some(([known]) => known === id)) return notFound("recognised format");
-      if ((body as { enabled: boolean }).enabled) formatsOff.delete(id); else formatsOff.add(id);
+      const format = FORMATS.find(([known]) => known === id);
+      if (!format) return notFound("recognised format");
+      const enabled = (body as { enabled: boolean }).enabled;
+      if (enabled) formatsOff.delete(id); else formatsOff.add(id);
+      pushSettingsEntry("redaction.format", `${format[1]} ${enabled ? "turned on" : "turned off"}`);
       return { status: 200, body: view() };
     }
     if (head === "projects" && method === "PUT" && id) {
-      if (!projects().some((project) => project.id === id)) return notFound("project");
-      if ((body as { redaction: boolean }).redaction) off.delete(id); else off.add(id);
+      const project = projects().find((entry) => entry.id === id);
+      if (!project) return notFound("project");
+      const redaction = (body as { redaction: boolean }).redaction;
+      if (redaction) off.delete(id); else off.add(id);
+      pushSettingsEntry("redaction.project", `${project.name} redaction ${redaction ? "turned on" : "turned off"}`);
       return { status: 200, body: view() };
     }
     if (head === "patterns" && id === "test" && method === "POST") return { status: 200, body: test(body as RedactionPatternTestInput) };
@@ -156,5 +190,5 @@ export function createSecretsMock(projects: () => { id: string; name: string }[]
     return { status: 404, body: { code: "not_found", message: `No mock for ${method} ${path}.` } };
   }
 
-  return { reset, handle };
+  return { reset, seedLedger, handle };
 }

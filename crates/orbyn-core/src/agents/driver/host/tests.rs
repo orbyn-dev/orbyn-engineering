@@ -7,6 +7,9 @@ mod asks;
 mod control;
 mod cursor;
 mod muse;
+mod pi;
+mod pi_attachments;
+mod pi_rollback;
 mod pool;
 mod real;
 mod runs;
@@ -191,6 +194,7 @@ pub(super) fn real_fake(timings: Timings) -> Option<Arc<Pool>> {
 pub(super) fn spec(prompt: &str) -> RunSpec {
     let mut spec = support::run_spec();
     spec.user_prompt = prompt.to_owned();
+    spec.prompt = format!("{}\n\n{prompt}", spec.context);
     spec
 }
 

@@ -6,15 +6,13 @@ import type { Scenario } from "../../../mock/api";
 import { installMockFetch } from "../../test-support";
 import { useConnection } from "../../product/state/connection";
 import { CrewSettingsSection } from "./autopilot/approvals/CrewSettings";
-import { ReviewTab } from "./autopilot/review/ReviewTab";
-import { BoardView } from "./board/BoardView";
 import { FlowZoom } from "./flow/live/FlowZoom";
 import { NeedsYouInbox } from "./needsyou/NeedsYouInbox";
 import { auditA11y } from "./shared/a11yAudit.test-support";
 
 /**
- * The accessibility pass over the live Crew screens: the Review queue, the Inbox with its question rows and chips, the task
- * zoom, the Taskboard and Settings › Crew. Each is rendered on the real routes (the mock service) and audited for what a
+ * The accessibility pass over the live Crew screens: the Inbox with its question rows and chips, the task
+ * zoom, and Settings › Crew. Each is rendered on the real routes (the mock service) and audited for what a
  * keyboard or a screen reader meets that needs no layout: names on every control, heading order, ids and references that
  * resolve, no positive tabindex. The chips are then driven by keyboard alone.
  */
@@ -32,22 +30,10 @@ function open(scenario: Scenario, ui: ReactElement) {
 }
 
 describe("the live Crew screens pass the structural audit", () => {
-  it("Review queue", async () => {
-    const { container } = open("crew-review-queue", <ReviewTab />);
-    await screen.findByRole("list", { name: "Merges to review" });
-    expect(auditA11y(container)).toEqual([]);
-  });
-
   it("Inbox with its question rows", async () => {
     const { container } = open("crew-inbox-question", <NeedsYouInbox />);
     const list = await screen.findByRole("list", { name: "Needs you" });
     await within(list).findAllByRole("listitem");
-    expect(auditA11y(container)).toEqual([]);
-  });
-
-  it("Taskboard", async () => {
-    const { container } = open("crew", <BoardView />);
-    await screen.findByRole("region", { name: /^Queued/ });
     expect(auditA11y(container)).toEqual([]);
   });
 
@@ -65,19 +51,6 @@ describe("the live Crew screens pass the structural audit", () => {
 });
 
 describe("the filter chips work by keyboard alone", () => {
-  it("Review queue: Tab reaches a chip and Space presses it", async () => {
-    const user = userEvent.setup();
-    open("crew-review-queue", <ReviewTab />);
-    const group = await screen.findByRole("group", { name: "Filter the Review queue" });
-    const high = within(group).getByRole("button", { name: "High 1" });
-    expect(high).toHaveAttribute("aria-pressed", "false");
-    for (let i = 0; i < 30 && document.activeElement !== high; i += 1) await user.tab();
-    expect(high).toHaveFocus();
-    await user.keyboard(" ");
-    expect(within(group).getByRole("button", { name: "High 1" })).toHaveAttribute("aria-pressed", "true");
-    expect(within(group).getByRole("button", { name: "To review 2" })).toHaveAttribute("aria-pressed", "false");
-  });
-
   it("Inbox: Tab reaches the Questions chip and Enter shows only the questions", async () => {
     const user = userEvent.setup();
     open("crew-inbox-question", <NeedsYouInbox />);

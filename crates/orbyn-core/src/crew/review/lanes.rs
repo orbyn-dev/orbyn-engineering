@@ -160,6 +160,44 @@ pub(super) enum Run<'a> {
     Second { finding: &'a str },
 }
 
+/// Optional person-supplied parameters when starting a review lane.
+#[derive(Clone, Debug, Default)]
+pub(super) struct ReviewRunOptions {
+    pub instructions: Option<String>,
+    pub engine: Option<CrewToken>,
+    pub tier: Option<orbyn_contracts::RouteTier>,
+    pub person_added: bool,
+}
+
+/// Inputs required to start a review or independent second-check run.
+pub(super) struct ReviewRunRequest<'a> {
+    pub thread: &'a Thread,
+    pub stamper: &'a Stamper,
+    pub subject: &'a CrewTask,
+    pub lane: &'a CrewToken,
+    pub commit: &'a str,
+    pub kind: Run<'a>,
+    pub options: &'a ReviewRunOptions,
+}
+
+impl ReviewRunOptions {
+    pub(super) fn from_added(added: &crate::store::AddedLane) -> Self {
+        Self {
+            instructions: added.instructions.clone(),
+            engine: added
+                .requested_engine
+                .as_deref()
+                .and_then(|e| CrewToken::new(e).ok()),
+            tier: match added.requested_tier.as_deref() {
+                Some("lead") => Some(orbyn_contracts::RouteTier::Lead),
+                Some("standard") => Some(orbyn_contracts::RouteTier::Worker),
+                _ => None,
+            },
+            person_added: true,
+        }
+    }
+}
+
 impl Core {
     /// Passed work is pinned by its Result, never later finding/merge Evidence or a mutable checkout.
     pub(in crate::crew) async fn review_commit(
@@ -290,6 +328,18 @@ impl Core {
         for rule in &from_rules {
             lanes.push(rule.lane.clone());
         }
+        let queued_rows: Vec<crate::store::AddedLane> = self
+            .store
+            .crew_added_lanes(&task.id)
+            .map_err(internal)?
+            .into_iter()
+            .filter(|a| a.state == "queued" && a.when_mode == "next_round")
+            .collect();
+        for queued in &queued_rows {
+            if let Ok(token) = CrewToken::new(queued.lane.clone()) {
+                lanes.push(token);
+            }
+        }
         let controls = self
             .store
             .crew_review_controls(&task.id)
@@ -326,18 +376,33 @@ impl Core {
             };
             let rows_before = rows(self);
             let began = std::time::Instant::now();
+            let queued = queued_rows.iter().find(|q| q.lane == lane.as_str());
+            let options = match queued {
+                Some(q) => ReviewRunOptions::from_added(q),
+                None => ReviewRunOptions::default(),
+            };
             // Boxed: the start's future is large, and the loop holds it across the await.
-            let answer = match Box::pin(self.start_review_run(
-                &thread,
-                &stamper,
-                &task,
+            let answer = match Box::pin(self.start_review_run_with(ReviewRunRequest {
+                thread: &thread,
+                stamper: &stamper,
+                subject: &task,
                 lane,
-                &commit,
-                Run::Lane,
-            ))
+                commit: &commit,
+                kind: Run::Lane,
+                options: &options,
+            }))
             .await
             {
                 Ok(mut answer) => {
+                    if let Some(q) = queued
+                        && answer["routed"] == true
+                        && (answer["worker"].is_object() || answer["worker"].is_string())
+                        && let Some(lane_task_id) = answer["task"].as_str()
+                    {
+                        self.store
+                            .mark_added_lane_launched(&q.id, lane_task_id, crate::util::unix_now())
+                            .map_err(internal)?;
+                    }
                     answer["lane"] = json!(lane);
                     answer["by_rule"] = json!(from_rules.iter().any(|r| r.lane == *lane));
                     answer["locked"] =
@@ -371,8 +436,42 @@ impl Core {
         commit: &str,
         kind: Run<'_>,
     ) -> Result<Value, CrewError> {
+        self.start_review_run_with(ReviewRunRequest {
+            thread,
+            stamper,
+            subject,
+            lane,
+            commit,
+            kind,
+            options: &ReviewRunOptions::default(),
+        })
+        .await
+    }
+
+    pub(super) async fn start_review_run_with(
+        self: &Arc<Self>,
+        req: ReviewRunRequest<'_>,
+    ) -> Result<Value, CrewError> {
+        let ReviewRunRequest {
+            thread,
+            stamper,
+            subject,
+            lane,
+            commit,
+            kind,
+            options,
+        } = req;
         let selected_thread = self.correction_review_thread(thread, &subject.id).await?;
         let thread = &selected_thread;
+        if let Some(eng) = &options.engine {
+            let machine = self
+                .crew_machine(Some(&thread.project_id))
+                .await
+                .map_err(internal)?;
+            if !machine.views.iter().any(|v| v.id == *eng) {
+                return Err(invalid(format!("engine: {eng} is not a configured engine")));
+            }
+        }
         let history = self.store.crew_reviews_of(&subject.id).map_err(internal)?;
         let second = matches!(kind, Run::Second { .. });
         let role = if second { "finding_check" } else { "review" };
@@ -414,13 +513,22 @@ impl Core {
         .map_err(internal)?;
         let lane_keeps_lead = match kind {
             Run::Lane => {
-                self.lane_keeps_lead(
-                    &cwd,
-                    subject_run.base_commit.as_deref(),
-                    Some(&subject.id),
-                    lane,
-                )
-                .await
+                if options.tier == Some(orbyn_contracts::RouteTier::Lead) {
+                    true
+                } else if options.tier == Some(orbyn_contracts::RouteTier::Worker)
+                    && lane.as_str() != super::SECURITY_LANE
+                    && !lane_locked(&cwd, subject_run.base_commit.as_deref(), lane).await
+                {
+                    false
+                } else {
+                    self.lane_keeps_lead(
+                        &cwd,
+                        subject_run.base_commit.as_deref(),
+                        Some(&subject.id),
+                        lane,
+                    )
+                    .await
+                }
             }
             Run::Second { .. } => false,
         };
@@ -436,19 +544,35 @@ impl Core {
             &subject.id[7..15],
             purpose.chars().take(1500).collect::<String>()
         );
-        let draft = json!({
-            "kind": "review",
-            "outcome": outcome,
-            "inputs": [{ "kind": "text", "text": format!(
+        let mut inputs = vec![json!({
+            "kind": "text",
+            "text": format!(
                 "{passed} of {} checks passed on the work. What no check covers is for you to look at.",
                 evidence.len()
-            ) }],
+            )
+        })];
+        if let Some(instructions) = options.instructions.as_deref() {
+            let note = json!({
+                "kind": "text",
+                "text": format!("Additional focus from a person: {instructions}")
+            });
+            refuse_secret(&note)?;
+            refuse_leak(&note, &self.crew_key_needles(&thread.id)?)?;
+            inputs.push(note);
+        }
+        let mut draft = json!({
+            "kind": "review",
+            "outcome": outcome,
+            "inputs": inputs,
             "files": [],
             "allowed_effects": ["read_repo"],
             "stop_when": ["Every finding is filed and you have reported."],
             "budget": { "turns": 30, "minutes": 30 },
             "refs": [subject.id],
         });
+        if let Some(eng) = &options.engine {
+            draft["engine"] = json!({ "id": eng, "assigned_by": "person" });
+        }
         let brief = stamper.brief(&draft)?;
         // Read-only is checked by bytes: every file already changed when the review begins (the work under review, in the
         // usual case) is protected, so the snapshot of the core compares it, and any other change fails the scope check.
@@ -520,7 +644,14 @@ impl Core {
             },
         };
         if let Some(consent) = self
-            .review_consent_needed(thread, &brief, &review, author_engine.clone())
+            .review_consent_needed(
+                thread,
+                &brief,
+                &review,
+                author_engine.clone(),
+                lane_keeps_lead,
+                options.person_added && options.engine.is_some(),
+            )
             .await?
         {
             return Ok(json!({

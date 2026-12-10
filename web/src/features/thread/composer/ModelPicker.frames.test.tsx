@@ -1,0 +1,103 @@
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { EngineModels, EngineStatus } from "../../../api/types";
+import { createEngineHostMock } from "../../../../mock/engineHost";
+import { useModelStore } from "../../../product/state/modelStore";
+import { installMockFetch } from "../../../test-support";
+import { setEngineHostApi, type HostRow } from "../../enginehost";
+import { ModelPickerTrigger } from "./ModelPicker";
+
+const engine = (id: string, name: string, patch: Partial<EngineStatus> = {}) =>
+  ({ id, name, installed: true, auth: "logged_in", capabilities: { managed: true }, ...patch }) as EngineStatus;
+const list = (id: string, models: [string, string, string][]): EngineModels => ({
+  engine: id, source: "engine", checked_at: "fixture", error: null, fallback: false,
+  models: models.map(([modelId, label, description], at) => ({ id: modelId, label, description, is_default: at === 0, custom: false, options: [] })),
+  options: [], agents: [], output_styles: [],
+});
+const claudeModels = list("claude", [
+  ["opus", "Opus 5.5", "Deepest reasoning. Slower and uses more of your limit."],
+  ["sonnet", "Sonnet 5.5", "Balanced for everyday coding."],
+  ["haiku", "Haiku 5.5", "Fastest, for small and clear tasks."],
+]);
+const codexModels = list("codex", [
+  ["gpt-5.2-codex", "GPT-5.2 Codex", "Strong at long edits across many files."],
+  ["gpt-5.2-codex-mini", "GPT-5.2 Codex Mini", "Quick answers and small fixes."],
+]);
+const host: HostRow = { id: "claude", name: "Claude Code", state: "running", can_retry: false };
+const engines = [engine("claude", "Claude Code"), engine("codex", "Codex")];
+
+beforeEach(() => {
+  const mock = installMockFetch();
+  mock.setEngineModels("claude", claudeModels);
+  mock.setEngineModels("codex", codexModels);
+  useModelStore.setState({ byEngine: { claude: claudeModels, codex: codexModels }, loading: {}, errors: {} });
+  setEngineHostApi(createEngineHostMock({ hosts: [host] }));
+});
+afterEach(() => {
+  setEngineHostApi(null);
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+async function open() {
+  const user = userEvent.setup();
+  render(<ModelPickerTrigger engines={engines} selected={{ engine: "claude", model: "opus" }} onPick={vi.fn()} />);
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+  await user.click(screen.getByRole("button", { name: "Opus 5.5" }));
+  const picker = within(await screen.findByRole("dialog", { name: "Choose a model" }));
+  // The service's own model list lands after the first draw; wait for it so no update is left over.
+  await waitFor(() => expect(picker.getAllByRole("option").length).toBeGreaterThan(4));
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+  return picker;
+}
+
+const css = () => readFileSync(join(process.cwd(), "src/styles/model-picker.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+
+it("model-picker: draws the search, one chip per provider, a single Claude group without notes/chips, and each model with its line", async () => {
+  const picker = await open();
+  expect(picker.getByRole("combobox", { name: "Search models" })).toBeVisible();
+  expect(picker.getAllByRole("button").filter((button) => button.hasAttribute("aria-pressed")).map((chip) => chip.textContent))
+    .toEqual(["All", "Claude", "Codex"]);
+  const claudeGroup = picker.getByRole("group", { name: "Claude" });
+  expect(within(claudeGroup).queryByText("Ready")).toBeNull();
+  expect(within(claudeGroup).getAllByRole("option").slice(0, 3).map((row) => row.querySelector("small")?.textContent)).toEqual([
+    "Deepest reasoning. Slower and uses more of your limit.",
+    "Balanced for everyday coding.",
+    "Fastest, for small and clear tasks.",
+  ]);
+  expect(within(picker.getByRole("group", { name: "Codex" })).getAllByRole("option").map((row) => row.querySelector("small")?.textContent)).toEqual([
+    "Strong at long edits across many files.",
+    "Quick answers and small fixes.",
+  ]);
+  // The current model is checked, and the picker has no star, Favorites chip or number hint.
+  expect(within(claudeGroup).getByRole("option", { name: /Opus 5.5/ })).toHaveAttribute("aria-selected", "true");
+  expect(picker.queryByRole("button", { name: /Favorites/ })).toBeNull();
+  expect(screen.getByRole("dialog", { name: "Choose a model" })).not.toHaveClass("has-claude-paths");
+});
+
+it("model-picker-scroll-end: the list shows its top fade and no bottom fade at the end, with 8 px under the last row", async () => {
+  const picker = await open();
+  const rows = picker.getByRole("listbox", { name: "Models" });
+  const frame = rows.parentElement!;
+  Object.defineProperty(rows, "clientHeight", { configurable: true, value: 300 });
+  Object.defineProperty(rows, "scrollHeight", { configurable: true, value: 600 });
+  Object.defineProperty(rows, "scrollTop", { configurable: true, writable: true, value: 0 });
+  fireEvent.scroll(rows);
+  expect(frame).not.toHaveAttribute("data-above");
+  expect(frame).toHaveAttribute("data-below", "true");
+  rows.scrollTop = 300;
+  fireEvent.scroll(rows);
+  expect(frame).toHaveAttribute("data-above", "true");
+  expect(frame).not.toHaveAttribute("data-below");
+  expect(/\.model-rows \{([^}]*)\}/.exec(css())![1]).toMatch(/padding:\s*0 5px 8px/);
+});
+
+it("model-picker-narrow: keeps its chips on one scrolling row while Claude is listed (the 300 px width is measured in e2e/model-picker-width.spec.ts)", async () => {
+  const picker = await open();
+  const row = picker.getByRole("toolbar", { name: "Provider" });
+  expect(row.parentElement).toHaveClass("model-chips-row");
+  expect(row.querySelectorAll("button[aria-pressed]")).toHaveLength(3);
+});

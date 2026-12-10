@@ -19,7 +19,7 @@ export const CREW_DIGEST_POLL_MS = 5 * 60_000;
  * The Autopilot digest has no live screen of its own yet (it is drawn only as a preview frame), so a click opens the
  * Crew home route. The first Crew tab is the home the route parser chooses when the address names none.
  */
-const CREW_HOME: Route = { name: "crew", tab: "approvals" };
+const CREW_HOME: Route = { name: "crew", tab: "team" };
 
 /** The card's body: one thing and one still open take the singular; every other count, zero included, the plural. */
 export function digestBody(waited: number, stillOpen: number): string {
@@ -28,10 +28,11 @@ export function digestBody(waited: number, stillOpen: number): string {
 
 export function useCrewDigestNotification(): void {
   const enabled = useUi((state) => state.crewNotifications);
+  const dailyDigest = useUi((state) => state.crewNotificationTriggers.dailyDigest);
   // The app's own info read carries the flag; a screen of its own would add a preview request to every boot.
   const preview = useConnection((state) => state.crewPreview);
   useEffect(() => {
-    if (!enabled || !preview) return;
+    if (!enabled || !dailyDigest || !preview) return;
     let stopped = false;
     let pollTimer: ReturnType<typeof setTimeout> | undefined;
     const abort = new AbortController();
@@ -75,5 +76,5 @@ export function useCrewDigestNotification(): void {
       abort.abort();
       if (pollTimer !== undefined) clearTimeout(pollTimer);
     };
-  }, [enabled, preview]);
+  }, [enabled, dailyDigest, preview]);
 }

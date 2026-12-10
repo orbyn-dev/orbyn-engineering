@@ -23,6 +23,10 @@ pub fn routes() -> Router<AppState> {
         )
         .route("/api/threads/{id}/branches/switch", post(switch_branch))
         .route(
+            "/api/threads/{id}/vcs/refresh-branch",
+            post(refresh_vcs_branch),
+        )
+        .route(
             "/api/threads/{id}/vcs/refresh-status",
             post(refresh_vcs_status),
         )
@@ -36,6 +40,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/source-control/starred", get(starred_repositories))
         .route("/api/threads/{id}/jj", get(thread_jj_status))
         .route("/api/threads/{id}/diff", get(thread_diff))
+        .route("/api/threads/{id}/diff/unstage", post(unstage_hunk))
 }
 
 async fn repository_star_status(State(state): State<AppState>) -> impl IntoResponse {
@@ -108,6 +113,15 @@ async fn switch_branch(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// The explicit VCS `refreshBranch`: the checkout's branch, HEAD, tracking ref and
+/// ahead/behind counts, read now rather than from a kept answer.
+async fn refresh_vcs_branch(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(state.core.refresh_vcs_branch(&id).await?))
+}
+
 /// The explicit VCS `refreshStatus`: the checkout's branch, HEAD, tracking ref and
 /// working-tree counts, read now rather than from a kept answer.
 async fn refresh_vcs_status(
@@ -147,12 +161,36 @@ async fn thread_jj_status(
 
 #[derive(Deserialize)]
 struct DiffQuery {
-    /// `worktree` by default, or `turn`, `thread`, `branch` or `commit`.
+    /// `worktree` by default, or `staged`, `turn`, `thread`, `branch` or `commit`.
     scope: Option<String>,
     run: Option<String>,
     base: Option<String>,
     sha: Option<String>,
     repo_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct UnstagePatch {
+    path: String,
+    patch: String,
+    #[serde(default)]
+    repo_id: Option<String>,
+}
+
+async fn unstage_hunk(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    ApiJson(body): ApiJson<UnstagePatch>,
+) -> ApiResult<StatusCode> {
+    let repo = body.repo_id.clone();
+    orbyn_core::in_repo(
+        repo,
+        state
+            .core
+            .unstage_hunk(&id, &body.path, &body.patch, LOCAL_USER),
+    )
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn thread_diff(
@@ -178,6 +216,7 @@ async fn thread_diff_in_repo(
     let missing = |what: &str| CoreError::Invalid(format!("This diff needs {what}."));
     let files = match query.scope.as_deref() {
         None | Some("worktree") => core.thread_diff(&id).await?,
+        Some("staged") => core.staged_diff(&id).await?,
         Some("turn") => {
             let run = query.run.ok_or_else(|| missing("a run"))?;
             core.turn_diff(&id, &run).await?

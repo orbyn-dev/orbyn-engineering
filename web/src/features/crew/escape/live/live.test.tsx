@@ -43,6 +43,7 @@ describe("the escape log on the real routes", () => {
     expect(screen.getByText(/2 · 1 · 1 of 21/)).toBeInTheDocument();
     expect(screen.getByText(/0 · 0 · 0 of 5 · low sample/)).toBeInTheDocument();
     expect(screen.getByText("Last 60 days")).toBeInTheDocument();
+    expect(screen.queryByText("Planned")).toBeNull();
   });
 
   it("names a row by what the read carries, and never invents a merge title", async () => {
@@ -143,7 +144,7 @@ describe("the narrow log (Crew Designs v79 escape-narrow-window and escape-narro
     expect(await screen.findByText("Escapes")).toBeInTheDocument();
     expect(screen.getByText("Rate")).toBeInTheDocument();
     expect(screen.getByText("Not measured")).toBeInTheDocument();
-    expect(screen.getByText(/None in v1/)).toBeInTheDocument();
+    expect(screen.getByText(/Not shown yet/)).toBeInTheDocument();
     expect(screen.getByText(/2 possible · 1 dismissed, apart/)).toBeInTheDocument();
     expect(screen.getByText(/Of 38 merges · last 60 days/)).toBeInTheDocument();
     expect(screen.getByText("orbyn-engineering")).toBeInTheDocument();

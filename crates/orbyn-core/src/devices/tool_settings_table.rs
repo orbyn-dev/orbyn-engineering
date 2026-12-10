@@ -164,7 +164,8 @@ static ANDROID_CONTROLS: [ToolControl; 6] = [
     ToolControl::Permissions,
 ];
 
-/// The one 12-step scale. Step 3 is Default, so the index is `step - 1`.
+/// The one 12-step scale (Android's names). Step 3 is Default, so the index is
+/// `step - 1`; iOS renames steps 3 and 4 in `text_name`.
 ///
 /// The brief listed thirteen names (`3X large` plus `Accessibility 1` to
 /// `Accessibility 5`). `3X large` was removed so exactly twelve remain and
@@ -195,9 +196,10 @@ pub(super) const ANDROID_FONT_SCALE_NUMBERS: [f64; 12] = [
     0.85, 0.92, 1.0, 1.1, 1.2, 1.3, 1.4, 1.5, 1.6, 1.7, 1.85, 2.0,
 ];
 
-/// iOS's content-size categories, one per step. Step 12 repeats step 11's
-/// category: iOS has no larger category, so the last step is lossy.
+/// iOS's twelve content-size categories, one per step, in the order the
+/// simulator reports them (`extra-small` first, `large` its default).
 pub(super) const IOS_CONTENT_SIZES: [&str; 12] = [
+    "extra-small",
     "small",
     "medium",
     "large",
@@ -209,7 +211,6 @@ pub(super) const IOS_CONTENT_SIZES: [&str; 12] = [
     "accessibility-extra-large",
     "accessibility-extra-extra-large",
     "accessibility-extra-extra-extra-large",
-    "accessibility-extra-extra-extra-large",
 ];
 
 /// The controls this platform offers, in the drawer's order.
@@ -220,9 +221,25 @@ pub(super) fn controls(platform: DevicePlatform) -> &'static [ToolControl] {
     }
 }
 
-/// The fixed name of one step, or `None` outside 1 to 12.
-pub(super) fn text_name(step: u8) -> Option<&'static str> {
-    TEXT_NAMES.get(usize::from(step).checked_sub(1)?).copied()
+/// The step each platform ships at: Android's `font_scale` 1.0 is step 3, iOS's
+/// `large` is step 4.
+pub(super) fn text_default_step(platform: DevicePlatform) -> u8 {
+    match platform {
+        DevicePlatform::Android => 3,
+        DevicePlatform::Ios => 4,
+    }
+}
+
+/// The fixed name of one step on this platform, or `None` outside 1 to 12. The
+/// platform's own default step carries "Default": Android's step 3, and on iOS
+/// step 4 reads "Large (Default)" with step 3 "Medium".
+pub(super) fn text_name(platform: DevicePlatform, step: u8) -> Option<&'static str> {
+    let name = TEXT_NAMES.get(usize::from(step).checked_sub(1)?).copied()?;
+    Some(match (platform, step) {
+        (DevicePlatform::Ios, 3) => "Medium",
+        (DevicePlatform::Ios, 4) => "Large (Default)",
+        _ => name,
+    })
 }
 
 /// The platform's value for one step, or `None` outside 1 to 12.
@@ -250,17 +267,14 @@ pub(super) fn android_text_step(value: &str) -> Option<u8> {
     Some(nearest as u8 + 1)
 }
 
-/// The step an iOS content size reads back to: the category's lowest step.
-/// `extra-small` reads as step 1; step 12 repeats step 11's category, so it
-/// reads back as 11.
+/// The step an iOS content size reads back to: its own position in the table.
+/// Case does not matter: `simctl ui content_size` prints the two smallest as
+/// `extra-Small` and `Small` but takes them as `extra-small` and `small`.
 pub(super) fn ios_text_step(category: &str) -> Option<u8> {
     let category = category.trim();
-    if category == "extra-small" {
-        return Some(1);
-    }
     IOS_CONTENT_SIZES
         .iter()
-        .position(|known| *known == category)
+        .position(|known| known.eq_ignore_ascii_case(category))
         .map(|index| index as u8 + 1)
 }
 
@@ -395,6 +409,11 @@ pub(super) fn apps_read(platform: DevicePlatform, tool_id: &str) -> Vec<String> 
         DevicePlatform::Android => adb(tool_id, &["shell", "pm", "list", "packages", "-3"]),
         DevicePlatform::Ios => simctl(&["listapps", tool_id]),
     }
+}
+
+// UNVERIFIED: `adb -s <serial> shell dumpsys package <package>`; `package` is an id from the installed list.
+pub(super) fn permission_read(serial: &str, package: &str) -> Vec<String> {
+    adb(serial, &["shell", "dumpsys", "package", package])
 }
 
 pub(super) fn push_command(udid: &str, bundle: &str, file: &str) -> Vec<String> {

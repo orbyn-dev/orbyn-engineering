@@ -45,7 +45,7 @@ describe("the Engine row of Details", () => {
     expect(screen.queryByText(/does not ask/)).toBeNull();
   });
 
-  it("uses Orbyn's own reason for another engine the service has a notice for", async () => {
+  it("unmanaged-thread-details: uses Orbyn's own reason for another engine the service has a notice for", async () => {
     setCursorThreadApi(createCursorThreadMock({ acknowledged: true, engines: ["kiro"] }));
     render(<EngineNote projectId="p" engine="kiro" engineName="Kiro" />);
     expect(await screen.findByText("Orbyn cannot ask before Kiro acts.")).toBeVisible();

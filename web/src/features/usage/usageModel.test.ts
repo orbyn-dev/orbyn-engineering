@@ -1,6 +1,21 @@
 import { describe, expect, it } from "vitest";
-import type { EngineUsage } from "../../api/types";
-import { axisTicks, cacheHit, engineShares, costBreakdown, costPerMillion, modelTrend, periodDates, usageTotals } from "./usageModel";
+import type { DeviceUsageSummary, EngineUsage } from "../../api/types";
+import {
+  axisTicks,
+  cacheHit,
+  CANONICAL_USAGE_PROVIDERS,
+  costBreakdown,
+  costPerMillion,
+  defaultProviderLabel,
+  deviceShares,
+  engineShares,
+  formatOsLabel,
+  formatSyncAge,
+  modelTrend,
+  orderedProviderIds,
+  periodDates,
+  usageTotals,
+} from "./usageModel";
 import { formatTokens } from "../../lib/format";
 
 const engine = (over: Partial<EngineUsage>): EngineUsage => ({
@@ -8,6 +23,7 @@ const engine = (over: Partial<EngineUsage>): EngineUsage => ({
   status: "scanned",
   files_scanned: 1,
   files_skipped: 0,
+  history_path: null,
   models: [],
   days: [],
   ...over,
@@ -123,5 +139,78 @@ describe("provider shares", () => {
     expect(engineShares(totals.engines, "cost")).toEqual([{ engine: "codex", value: 3, share: 1 }]);
     expect(totals.engines[0]?.dailyCost.get("2026-11-01")).toBe(3);
     expect(totals.engines[1]?.dailyCost.size).toBe(0);
+  });
+});
+
+describe("canonical usage providers and devices", () => {
+  it("keeps the 11 canonical providers in order and appends deduplicated extras alphabetically", () => {
+    expect(CANONICAL_USAGE_PROVIDERS.map((p) => p.id)).toEqual([
+      "claude",
+      "codex",
+      "muse",
+      "pi",
+      "opencode",
+      "cursor",
+      "kiro",
+      "fx",
+      "acp",
+      "antigravity",
+      "grok",
+    ]);
+    expect(defaultProviderLabel("opencode")).toBe("OpenCode");
+    expect(defaultProviderLabel("custom-cli")).toBe("custom-cli");
+    expect(
+      orderedProviderIds([
+        engine({ engine: "zed" }),
+        engine({ engine: "claude" }),
+        engine({ engine: "aider" }),
+        engine({ engine: "zed" }),
+      ]),
+    ).toEqual([
+      "claude",
+      "codex",
+      "muse",
+      "pi",
+      "opencode",
+      "cursor",
+      "kiro",
+      "fx",
+      "acp",
+      "antigravity",
+      "grok",
+      "aider",
+      "zed",
+    ]);
+  });
+
+  it("formats OS labels and sync ages", () => {
+    expect(formatOsLabel("macos")).toBe("macOS");
+    expect(formatOsLabel("windows")).toBe("Windows");
+    expect(formatOsLabel("linux")).toBe("Linux");
+    expect(formatOsLabel("freebsd")).toBe("Unknown");
+
+    const now = Date.UTC(2026, 10, 10, 12, 0, 0);
+    expect(formatSyncAge("not-a-date", now)).toBe("not-a-date");
+    expect(formatSyncAge(new Date(now - 20_000).toISOString(), now)).toBe("Just now");
+    expect(formatSyncAge(new Date(now - 15 * 60_000).toISOString(), now)).toBe("15m ago");
+    expect(formatSyncAge(new Date(now - 3_600_000).toISOString(), now)).toBe("1 hour ago");
+    expect(formatSyncAge(new Date(now - 5 * 3_600_000).toISOString(), now)).toBe("5 hours ago");
+    expect(formatSyncAge(new Date(now - 47 * 3_600_000).toISOString(), now)).toBe("47 hours ago");
+    expect(formatSyncAge(new Date(now - 48 * 3_600_000).toISOString(), now)).toBe("2 days ago");
+  });
+
+  it("computes device shares for tokens and priced cost", () => {
+    const devices: DeviceUsageSummary[] = [
+      { device_id: "mac", device_name: "Mac", os: "macos", is_self: true, scanned_at: "2026-11-10T12:00:00Z", total_tokens: 750, total_cost: 6, engines: ["claude"] },
+      { device_id: "linux", device_name: "Linux", os: "linux", is_self: false, scanned_at: "2026-11-10T10:00:00Z", total_tokens: 250, total_cost: null, engines: ["codex"] },
+    ];
+    expect(deviceShares(devices, "tokens")).toEqual(new Map([["mac", 0.75], ["linux", 0.25]]));
+    expect(deviceShares(devices, "cost")).toEqual(new Map([["mac", 1], ["linux", 0]]));
+    expect(
+      deviceShares(
+        [{ ...devices[1]!, total_tokens: 0, total_cost: null }],
+        "tokens",
+      ),
+    ).toEqual(new Map([["linux", 0]]));
   });
 });

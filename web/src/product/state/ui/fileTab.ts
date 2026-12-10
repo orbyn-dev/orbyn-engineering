@@ -15,7 +15,7 @@ export type ThreadFileTarget =
 /** What a file tab shows: a file of the thread's own checkout, or one read through the left-bar explorer. */
 export type FileTarget =
   | ThreadFileTarget
-  | { kind: "explorer"; projectId: string; worktreeId: string; path: string }
+  | { kind: "explorer"; projectId: string; worktreeId: string; path: string; repoId?: string }
   /** A worktree with nothing to browse (its folder is missing): the tab says so. */
   | { kind: "worktree"; projectId: string; worktreeId: string }
   /** An issue opened beside the thread: it rides the file tab's identity, order, saving and closing, and reads from the tracker, not a folder. */
@@ -34,7 +34,9 @@ export function fileTabId(target: FileTarget): FileTabId {
         ? ["w", target.projectId, target.worktreeId]
         : target.kind === "issue"
           ? ["i", target.tracker, target.scope, target.key]
-          : ["x", target.projectId, target.worktreeId, target.path];
+          : target.repoId !== undefined
+            ? ["xr", target.projectId, target.worktreeId, target.path, target.repoId]
+            : ["x", target.projectId, target.worktreeId, target.path];
   return `file:${encodeURIComponent(JSON.stringify(parts))}`;
 }
 
@@ -54,6 +56,9 @@ export function parseFileTab(id: string): FileTarget | null {
     // writes leave `repo_id` out, and the mark is what tells its tab to still resolve the path as the thread's own.
     if (kind === "t" && rest.length === 3 && rest[1] !== "" && rest[2] === "primary") {
       return { kind: "thread", path: rest[0]!, repoId: rest[1]!, primary: true };
+    }
+    if (kind === "xr" && rest.length === 4 && rest[3] !== "") {
+      return { kind: "explorer", projectId: rest[0]!, worktreeId: rest[1]!, path: rest[2]!, repoId: rest[3]! };
     }
     // A tab saved before names left the id carries two more parts, which are ignored.
     if (kind === "x" && (rest.length === 3 || rest.length === 5)) {

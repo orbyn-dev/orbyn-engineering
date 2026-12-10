@@ -94,8 +94,11 @@
 .ed-banner {
   display: flex;
   flex: none;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
+  gap: 8px 12px;
+  max-width: 100%;
+  min-width: 0;
   margin: 6px 8px;
   padding: 10px 14px;
   border-radius: 14px;
@@ -111,12 +114,22 @@
 .ed-banner[data-tone="error"] svg {
   color: var(--color-danger);
 }
+.ed-banner > svg {
+  flex: none;
+}
+.ed-banner > div:not(.ed-banner-end) {
+  flex: 1 1 160px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .ed-banner b {
   font-weight: 500;
 }
 .ed-banner-end {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
+  max-width: 100%;
   margin-left: auto;
 }
 .ed-body {
@@ -254,28 +267,57 @@
   justify-content: center;
   margin-top: 4px;
 }
+.ctx-title .ctx-sub {
+  flex: 0 1 auto;
+  min-width: 0;
+  margin-left: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.x2banner {
+  flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
+}
+.x2banner > svg {
+  flex: none;
+}
+.x2banner > span:not(.sp) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.x2banner > .btn {
+  flex: none;
+  max-width: 100%;
+}
 /* The line under the tab strip: Read-only, Unsaved and Save beside the file's name. */
 .ed-pill {
   display: inline-flex;
+  flex: none;
   align-items: center;
   gap: 4px;
   height: 20px;
-  margin-left: 8px;
+  margin-left: 2px;
   padding: 0 8px;
   border-radius: var(--radius-pill);
   background: var(--color-selected);
   color: var(--color-textSoft);
   font-size: var(--text-meta);
+  white-space: nowrap;
 }
 .ed-title-end {
   display: contents;
 }
 .ed-unsaved {
-  margin-left: 8px;
+  flex: none;
+  margin-left: 2px;
   color: var(--color-textSoft);
   font-size: var(--text-meta);
+  white-space: nowrap;
 }
 .ed-save {
+  flex: none;
   margin-left: auto;
 }
 .ed-save ~ .icon-btn,
@@ -288,18 +330,12 @@
 .ed-save-check {
   display: none;
 }
-.ctx-slot .ctx-dot {
-  position: absolute;
-  top: 4px;
-  right: 5px;
+.ctx-tab .ctx-dot {
+  flex: none;
   width: 7px;
   height: 7px;
   border-radius: 50%;
   background: var(--color-text);
-  box-shadow: 0 0 0 2px var(--color-background);
-}
-.ctx-slot[data-selected] .ctx-dot {
-  box-shadow: 0 0 0 2px var(--color-selected);
 }
 /* editor-narrow: in a 320 px panel Save is a check, the folders drop out of the crumb, and the status bar keeps the cursor and the saved state. */
 @container ed (max-width: 380px) {

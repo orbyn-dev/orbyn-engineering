@@ -72,9 +72,9 @@ describe("the proposed skill's review page", () => {
     expect(basedOn).toHaveTextContent(
       "Task 5b2d8a3 and 1 more · Task 8c1d4f6 · Task 3e6a9b0 and 1 more · 3 lessons",
     );
-    expect(screen.getByRole("link", { name: "Task 5b2d8a3" })).toHaveAttribute("href", "#/threads/5b2d8a3");
-    expect(screen.getByRole("link", { name: "Task 8c1d4f6" })).toHaveAttribute("href", "#/threads/8c1d4f6");
-    expect(screen.getByRole("link", { name: "Task 3e6a9b0" })).toHaveAttribute("href", "#/threads/3e6a9b0");
+    expect(screen.getByRole("link", { name: "Task 5b2d8a3" })).toHaveAttribute("href", "#/crew/activity?task=5b2d8a3");
+    expect(screen.getByRole("link", { name: "Task 8c1d4f6" })).toHaveAttribute("href", "#/crew/activity?task=8c1d4f6");
+    expect(screen.getByRole("link", { name: "Task 3e6a9b0" })).toHaveAttribute("href", "#/crew/activity?task=3e6a9b0");
     expect(screen.getByText("3 lessons")).toBeInTheDocument();
     expect(screen.getByText("Will be saved in")).toBeInTheDocument();
     const field = screen.getByRole("textbox", { name: "Skill text" });
@@ -94,7 +94,7 @@ describe("the proposed skill's review page", () => {
     expect(writes(calls, "POST")).toHaveLength(0);
   });
 
-  it("stacks the facts and keeps Approve and Cancel on one row at a narrow width, and leaves the wide page unchanged", async () => {
+  it("stacks the facts and allows Approve and Cancel to wrap at a narrow width, and leaves the wide page unchanged", async () => {
     setViewportWidth(640);
     const narrow = open();
     await loaded();
@@ -104,12 +104,13 @@ describe("the proposed skill's review page", () => {
     const approve = screen.getByRole("button", { name: "Approve" });
     expect(cancel.parentElement).toBe(approve.parentElement);
     expect(cancel.parentElement).toHaveClass("cx-acts");
-    expect((cancel.parentElement as HTMLElement).style.flexWrap).toBe("nowrap");
+    expect((cancel.parentElement as HTMLElement).style.flexWrap).toBe("wrap");
     narrow.unmount();
     setViewportWidth(1200);
     const wide = open();
     await loaded();
     expect((wide.container.querySelector(".cx-ppfkv") as HTMLElement).style.gridTemplateColumns).toBe("120px minmax(0, 1fr)");
+    expect((screen.getByRole("button", { name: "Approve" }).parentElement as HTMLElement).style.flexWrap).toBe("nowrap");
   });
 
   it("approves the text the person edited, then leaves for the Lessons page", async () => {

@@ -146,9 +146,9 @@ describe("provider pages", () => {
     const user = userEvent.setup(); render(<ProvidersSection />);
     await settled();
     await user.click(await screen.findByRole("button", { name: "Add provider" }));
-    const choose = await screen.findByRole("dialog", { name: "Add a provider" });
-    expect(within(choose).getByText("Found at /opt/claude · 2.1.318")).toBeVisible();
-    await user.click(within(choose).getByRole("button", { name: "Continue" }));
+    const addTable = await screen.findByRole("table", { name: "Add provider" });
+    expect(within(addTable).getByText("/opt/claude · 2.1.318")).toBeVisible();
+    await user.click(within(addTable).getByRole("button", { name: "Add instance for Claude Code" }));
     const editor = await screen.findByRole("dialog", { name: "Add Claude Code" });
     expect(within(editor).getByRole("textbox", { name: "Binary path" })).toHaveValue("/opt/claude");
     await user.type(within(editor).getByRole("textbox", { name: "Display name" }), "Personal");
@@ -162,7 +162,8 @@ describe("provider pages", () => {
       engine({ id: "codex", name: "Codex", tier: "native", auth: "logged_out" })]);
     render(<ProvidersSection />);
     await screen.findByRole("rowgroup", { name: "In use" });
-    expect(await screen.findByText(/Runs through Orbyn’s engine host with the Claude Agent SDK/)).toBeVisible();
+    expect(await screen.findByRole("button", { name: "Claude" })).toBeVisible();
+    expect(screen.getByText(/sam@example\.com/)).toBeVisible();
     expect(screen.getByText("Work · sam@acme.com")).toBeVisible();
     expect(screen.getByText("Not signed in")).toBeVisible();
   });
@@ -171,7 +172,7 @@ describe("provider pages", () => {
     await report([engine({ id: "claude", name: "Claude Code", tier: "native", account: "sam@example.com" })]);
     render(<ProvidersSection />);
     await screen.findByRole("rowgroup", { name: "In use" });
-    await user.click(await screen.findByRole("button", { name: "Claude (SDK)" }));
+    await user.click(await screen.findByRole("button", { name: "Claude" }));
     expect(await screen.findByText("Signed in as sam@example.com")).toBeVisible();
   });
   it("offers Review with the count of sessions the service finds, and opens the history import", async () => {
@@ -180,22 +181,27 @@ describe("provider pages", () => {
     mock.setNativeSessionCount("claude", 12);
     mock.setNativeSessionCount("codex", 6);
     render(<ProvidersSection />);
-    expect(await screen.findByText("Provider sessions this computer keeps")).toBeVisible();
+    await user.click(await screen.findByRole("button", { name: /^Advanced/ }));
+    expect(await screen.findByText("Past conversations stored on this computer.")).toBeVisible();
     await user.click(await screen.findByRole("button", { name: "Review 18" }));
     expect(await screen.findByRole("button", { name: "Providers" })).toBeVisible();
   });
   it("marks the count as a lower bound when the history folder was too large to count to the end", async () => {
+    const user = userEvent.setup();
     await report([engine({ id: "claude", name: "Claude Code", tier: "native" }), engine({ id: "codex", name: "Codex", tier: "native" })]);
     mock.setNativeSessionCount("claude", 12, true);
     mock.setNativeSessionCount("codex", 0);
     render(<ProvidersSection />);
+    await user.click(await screen.findByRole("button", { name: /^Advanced/ }));
     expect(await screen.findByRole("button", { name: "Review 12+" })).toBeVisible();
   });
   it("still shows Native sessions when only one engine fails to count", async () => {
+    const user = userEvent.setup();
     await report([engine({ id: "claude", name: "Claude Code", tier: "native" }), engine({ id: "codex", name: "Codex", tier: "native" })]);
     mock.setNativeSessionCount("claude", 12);
     mock.fail("/api/engines/codex/native-sessions/count", 99, 422, "unsupported", "This engine cannot count its sessions.");
     render(<ProvidersSection />);
+    await user.click(await screen.findByRole("button", { name: /^Advanced/ }));
     expect(await screen.findByRole("button", { name: "Review 12" })).toBeVisible();
   });
   it("hides Native sessions when the service has no count to give", async () => {

@@ -235,6 +235,94 @@ async fn an_engine_that_fails_ends_the_task_with_engine_error() {
     assert_eq!(w.task(&id).stop_reason.as_deref(), Some("engine_error"));
     let result = w.core.store.crew_results(&id).unwrap().pop().unwrap();
     assert_eq!(result.stop_reason, Some(StopReason::EngineError));
+    assert_eq!(
+        result.summary,
+        "The worker's engine stopped with an error: the engine crashed"
+    );
+}
+
+#[tokio::test]
+async fn engine_error_summary_preserves_detail_and_scrubs_secrets_and_keys() {
+    let detail_msg = "Claude Code can't use your Claude subscription\n  for this workspace.";
+    let w = world(
+        true,
+        Arc::new(move |_, _| Turn::CrashWith(detail_msg.to_owned())),
+    )
+    .await;
+    let id = started(&w).await;
+    w.until_state(&id, "stopped").await;
+    let result = w.core.store.crew_results(&id).unwrap().pop().unwrap();
+    assert_eq!(
+        result.summary,
+        "The worker's engine stopped with an error: Claude Code can't use your Claude subscription for this workspace."
+    );
+    w.until("the lead is told", |w| {
+        w.sent_to(&w.lead)
+            .iter()
+            .any(|p| p.contains("<crew-result"))
+    })
+    .await;
+    let lead_msg = w.sent_to(&w.lead).join("\n");
+    assert!(
+        lead_msg.contains("Claude Code can't use your Claude subscription for this workspace."),
+        "{lead_msg}"
+    );
+
+    let secret = format!("sk-ant-api03-{}", "a".repeat(24));
+    let needle = format!("echo {KEY_MARKER}");
+    let leaked = format!("failed auth with {secret}\nrunning {needle}");
+    let w = world(true, Arc::new(move |_, _| Turn::CrashWith(leaked.clone()))).await;
+    let id = started(&w).await;
+    w.until_state(&id, "stopped").await;
+    let result = w.core.store.crew_results(&id).unwrap().pop().unwrap();
+    assert!(
+        result
+            .summary
+            .starts_with("The worker's engine stopped with an error: "),
+        "{}",
+        result.summary
+    );
+    assert!(result.summary.contains("[check]"), "{}", result.summary);
+    assert!(!result.summary.contains(&secret), "{}", result.summary);
+    assert!(!result.summary.contains(KEY_MARKER), "{}", result.summary);
+
+    let w = world(true, Arc::new(|_, _| Turn::Hang)).await;
+    let id = started(&w).await;
+    w.core.end_for_run(
+        &id,
+        RunState::Failed,
+        Some(&format!("failed auth with {secret} running {needle}")),
+    );
+    let result = w.core.store.crew_results(&id).unwrap().pop().unwrap();
+    assert!(result.summary.contains("[redacted]"), "{}", result.summary);
+    assert!(result.summary.contains("[check]"), "{}", result.summary);
+    assert!(!result.summary.contains(&secret), "{}", result.summary);
+    assert!(!result.summary.contains(KEY_MARKER), "{}", result.summary);
+
+    let w = world(true, Arc::new(|_, _| Turn::Hang)).await;
+    let id = started(&w).await;
+    w.core.end_for_run(&id, RunState::Failed, None);
+    let result = w.core.store.crew_results(&id).unwrap().pop().unwrap();
+    assert_eq!(result.stop_reason, Some(StopReason::EngineError));
+    assert_eq!(result.summary, "The worker's engine stopped with an error.");
+
+    // Multi-byte UTF-8 engine error detail is preserved cleanly across truncation boundaries.
+    let utf8_msg = format!("Échec du moteur: {}🚀", "日本語テスト ".repeat(60));
+    let w = world(
+        true,
+        Arc::new(move |_, _| Turn::CrashWith(utf8_msg.clone())),
+    )
+    .await;
+    let id = started(&w).await;
+    w.until_state(&id, "stopped").await;
+    let result = w.core.store.crew_results(&id).unwrap().pop().unwrap();
+    assert!(
+        result.summary.starts_with(
+            "The worker's engine stopped with an error: Échec du moteur: 日本語テスト"
+        ),
+        "{}",
+        result.summary
+    );
 }
 
 /// A worker's draft cannot name a field the core stamps (H9), and a secret in a report is
@@ -415,6 +503,11 @@ async fn a_delegated_run_that_says_nothing_is_judged_by_its_work() {
 async fn a_slash_command_or_goal_on_a_crew_lead_thread_may_say_nothing() {
     let w = world(true, Arc::new(|_, _| Turn::Silent)).await;
     let _task = lead_of_a_task(&w, "commands");
+    let seed = w.core.runs.admit(&w.lead, "hello", "user").unwrap();
+    w.until("the seed turn ends", |w| {
+        w.core.store.run(&seed.id).unwrap().state.is_terminal()
+    })
+    .await;
     for prompt in ["/compact", "/goal ship the release"] {
         let run = w.core.runs.admit(&w.lead, prompt, "user").unwrap();
         w.until("the run ends", |w| {

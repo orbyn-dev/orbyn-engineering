@@ -1,0 +1,108 @@
+import { Button } from "../../../ui/controls";
+import { LABEL_TEXT } from "./providerLabels";
+
+/** One-click install button for a missing provider with an official install command. */
+export function InstallProviderButton({
+  id,
+  name,
+  command,
+  installingIds,
+  offline,
+  remote,
+  onInstall,
+}: {
+  id: string;
+  name: string;
+  command: string;
+  installingIds: ReadonlySet<string>;
+  offline: boolean;
+  remote: boolean;
+  onInstall(id: string): void;
+}) {
+  const busy = installingIds.has(`provider:${id}`);
+  return (
+    <Button
+      small
+      aria-label={`Install ${name}`}
+      title={command}
+      busy={busy}
+      disabled={installingIds.size > 0 || offline || remote}
+      onClick={() => onInstall(id)}
+    >
+      {busy ? "Installing…" : "Install"}
+    </Button>
+  );
+}
+
+/** Shared row for a supported or catalog provider that is not yet registered/installed. */
+export function MissingProviderRow({
+  id,
+  name,
+  note,
+  isCantStart,
+  emptyLabel,
+  installCommand,
+  installError,
+  installingIds,
+  offline,
+  remote,
+  onInstall,
+}: {
+  id: string;
+  name: string;
+  note: string | null;
+  isCantStart: boolean;
+  emptyLabel: string;
+  installCommand: string | null;
+  installError: string | undefined;
+  installingIds: ReadonlySet<string>;
+  offline: boolean;
+  remote: boolean;
+  onInstall(id: string): void;
+}) {
+  return (
+    <div role="row" className="set-tr">
+      <span role="cell">
+        <span className="set-mark">{name.charAt(0).toUpperCase()}</span>
+      </span>
+      <span role="cell">
+        <span className="name">{name}</span>
+        {installError ? (
+          <>
+            <br />
+            <span className="sub field-error" role="alert">{installError}</span>
+          </>
+        ) : note ? (
+          <>
+            <br />
+            <span className={isCantStart ? "sub field-error" : "sub"} role={isCantStart ? "alert" : undefined}>
+              {note}
+            </span>
+          </>
+        ) : null}
+      </span>
+      <span role="cell" className="eh-chips">
+        {installError ? (
+          <span className="set-pill err">Error</span>
+        ) : (
+          <span className={isCantStart ? "set-pill err" : "set-pill dot"}>
+            {isCantStart ? LABEL_TEXT.cant_start : emptyLabel}
+          </span>
+        )}
+      </span>
+      <span role="cell" className="row-actions prov-add-actions">
+        {installCommand ? (
+          <InstallProviderButton
+            id={id}
+            name={name}
+            command={installCommand}
+            installingIds={installingIds}
+            offline={offline}
+            remote={remote}
+            onInstall={onInstall}
+          />
+        ) : null}
+      </span>
+    </div>
+  );
+}

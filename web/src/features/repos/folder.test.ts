@@ -39,3 +39,10 @@ it("refuses an answer that is not a plain path, and a shell without the command"
   shell.attached = false;
   await expect(pickFolder()).rejects.toBeInstanceOf(FolderPickFailure);
 });
+
+it("passes the optional initial directory without changing no-argument callers", async () => {
+  const invoke = vi.fn(() => "D:\\picked");
+  bridgeWith(invoke);
+  expect(await pickFolder("D:\\work\\")).toBe("D:\\picked");
+  expect(invoke).toHaveBeenCalledExactlyOnceWith("pick_folder", { initialPath: "D:\\work\\" });
+});

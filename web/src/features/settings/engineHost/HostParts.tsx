@@ -1,7 +1,7 @@
 import { ChevronDown, Loader2 } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Button } from "../../../ui/controls";
-import { type HostCause, type HostErrorKind, type HostState, type Chip, chipFor, errorKindLine, exitLine, plain } from "../../enginehost";
+import { type HostRow, engineHostApi, hostWritable, type HostCause, type HostErrorKind, type HostState, type Chip, chipFor, errorKindLine, exitLine, plain } from "../../enginehost";
 import "./engineHost.css";
 
 const LOOP = "[Circular error cause]";
@@ -94,3 +94,52 @@ export function useToggle(): [boolean, () => void] {
 
 /** The words for a failed write: the error's own message, never anything the person typed or the service stored. */
 export const reasonOf = (failure: unknown): string => (failure instanceof Error && failure.message ? plain(failure.message, 300) : "Something went wrong.");
+
+/** Try again's state: restarts only this host, no question, one request per click. A failure says why and leaves the host as it was. */
+export function useTryAgain(id: string, onDone: () => void): { busy: boolean; error: string | null; click(): void } {
+  const pending = useRef(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const click = async () => {
+    if (pending.current) return;
+    pending.current = true;
+    setBusy(true);
+    setError(null);
+    try { await engineHostApi().retry(id); onDone(); }
+    catch (failure) { setError(reasonOf(failure)); }
+    finally { pending.current = false; setBusy(false); }
+  };
+  return { busy, error, click: () => void click() };
+}
+
+export const isOpenCodeHost = (id: string): boolean => id === "opencode" || id === "opencode_serve";
+
+/**
+ * Label for the Engine host row action button: OpenCode serve offers Start when stopped or not started and Restart
+ * while running, crashed, stuck, or restarting; every other family keeps Try again when `can_retry` is set.
+ */
+export function hostActionLabel(row: HostRow): string | null {
+  if (isOpenCodeHost(row.id)) {
+    if (!hostWritable()) return null;
+    if (row.state === "stopped" || row.state === "not_started") return "Start";
+    if (row.state === "running" || row.state === "crashed" || row.state === "cant_start" || row.state === "restarting") return "Restart";
+    return null;
+  }
+  return row.can_retry ? "Try again" : null;
+}
+
+/** The ghost Try again / Start / Restart button; while the request is out it shows the spinner. */
+export function TryAgainButton({ busy, onClick, label = "Try again" }: { busy: boolean; onClick(): void; label?: string }) {
+  return <Button small busy={busy} onClick={onClick}>{label}</Button>;
+}
+
+/** Action button beside a row, with the failure under it. It stays on the row if the request fails. */
+export function TryAgain({ row, onDone, label }: { row: HostRow; onDone(): void; label?: string }) {
+  const { busy, error, click } = useTryAgain(row.id, onDone);
+  return (
+    <>
+      <TryAgainButton busy={busy} label={label} onClick={click} />
+      {error ? <p className="field-error eh-row-error" role="alert">{error}</p> : null}
+    </>
+  );
+}

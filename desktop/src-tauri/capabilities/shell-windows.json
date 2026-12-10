@@ -1,0 +1,18 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "shell-windows",
+  "description": "The desktop shell's menubar popover and quick-launcher windows can read launcher state, open or hide the launcher, route user-chosen navigation actions back to the main window, and listen to launcher state events.",
+  "windows": [
+    "menubar",
+    "quick-launcher"
+  ],
+  "local": true,
+  "permissions": [
+    "allow-quick-launcher-state",
+    "allow-quick-launcher-open",
+    "allow-quick-launcher-hide",
+    "allow-menubar-action",
+    "core:event:allow-listen",
+    "core:event:allow-unlisten"
+  ]
+}

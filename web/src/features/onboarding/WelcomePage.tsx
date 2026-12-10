@@ -6,15 +6,18 @@ import { toFailure } from "../../lib/useAsync";
 import { navigate, routeHref } from "../../product/state/route";
 import { useUi } from "../../product/state/ui";
 import { useVisibleProjects, useWorkspace } from "../../product/state/workspace";
+import { NotVerifiedLabel, useNotVerified } from "../../product/engines/notVerified";
+import { UnmanagedLabel } from "../../product/engines/UnmanagedLabel";
 import { ProjectBadge } from "../../product/ui/badges";
 import { Button } from "../../ui/controls";
+import { AppDataNoticePanel } from "../../product/dataNotice/AppDataNotice";
 import { useTrackers, WelcomeTrackers } from "../issues";
 import { SkillsNotice } from "./SkillsNotice";
 import { useDefaultEngine } from "./useDefaultEngine";
 import { agentRow, listedAgents, noEngineReady, recentProjects, type AgentRow } from "./welcomeModel";
 import "./onboarding.css";
 
-function AgentRowView({ row, chosen, canChoose, onUse }: { row: AgentRow; chosen: boolean; canChoose: boolean; onUse(engine: EngineStatus): Promise<void> }) {
+function AgentRowView({ row, chosen, canChoose, notVerified, onUse }: { row: AgentRow; chosen: boolean; canChoose: boolean; notVerified: boolean; onUse(engine: EngineStatus): Promise<void> }) {
   const [busy, setBusy] = useState(false);
   const pushToast = useUi((state) => state.pushToast);
   const { engine } = row;
@@ -33,7 +36,16 @@ function AgentRowView({ row, chosen, canChoose, onUse }: { row: AgentRow; chosen
         <b>{engine.name}</b>
         <small>{row.detail}</small>
       </span>
-      <span className="welcome-agent-state" data-state={row.state}>{row.status}</span>
+      <span className="welcome-agent-status">
+        <span className="welcome-agent-state" data-state={row.state}>{row.status}</span>
+        {/* Installed ACP engines only; the pills never replace the status word or the button, and no data draws no pill. */}
+        {engine.tier === "acp" && engine.installed ? (
+          <>
+            <UnmanagedLabel engine={engine} />
+            <NotVerifiedLabel show={notVerified} />
+          </>
+        ) : null}
+      </span>
       <span className="welcome-agent-act">
         {row.state === "ready" ? (
           chosen ? (
@@ -66,7 +78,9 @@ export function WelcomePage() {
   const threads = useWorkspace((state) => state.threads);
   const trackers = useTrackers();
   const defaults = useDefaultEngine();
+  const [notice, setNotice] = useState(false);
   const rows = listedAgents(engines ?? []).map(agentRow);
+  const notVerified = useNotVerified(rows.map((row) => row.engine));
   const recent = recentProjects(projects ?? [], threads);
   const use = async (engine: EngineStatus) => {
     try {
@@ -83,8 +97,20 @@ export function WelcomePage() {
       <header>
         <h1 tabIndex={-1} data-page-title>Welcome to Orbyn Engineering</h1>
         <p>Open a project{trackers.rows !== null ? ", connect a tracker" : ""} and pick the engine your threads start with.</p>
+        <div style={{ marginTop: 10 }}>
+          <button
+            type="button"
+            className="btn btn-small"
+            aria-expanded={notice}
+            aria-label={notice ? "Hide the app data notice" : "Read the app data notice"}
+            onClick={() => setNotice(!notice)}
+          >
+            {notice ? "Hide" : "Read the app data notice"}
+          </button>
+        </div>
       </header>
       <SkillsNotice />
+      {notice ? <AppDataNoticePanel /> : null}
       {noEngineReady(engines) ? (
         <div className="welcome-banner" role="status">
           <TriangleAlert size={15} aria-hidden />
@@ -99,7 +125,7 @@ export function WelcomePage() {
         ) : (
           <ul className="welcome-agent-list" aria-label="Agents on this computer">
             {rows.map((row) => (
-              <AgentRowView key={row.engine.id} row={row} chosen={defaults.engine === row.engine.id} canChoose={defaults.loaded} onUse={use} />
+              <AgentRowView key={row.engine.id} row={row} chosen={defaults.engine === row.engine.id} canChoose={defaults.loaded} notVerified={notVerified.has(row.engine.id)} onUse={use} />
             ))}
           </ul>
         )}

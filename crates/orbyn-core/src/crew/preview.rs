@@ -6,14 +6,15 @@
 
 use std::time::{Duration, Instant};
 
-use orbyn_contracts::{CheckOutcome, CrewCheck, PreviewParams};
+use orbyn_contracts::{CheckOutcome, PreviewParams};
 use tokio::io::AsyncReadExt;
 use tokio::process::Command;
 
 use super::browser::{
-    HostFailure, MAX_IMAGE_BYTES, PageHost, PageRequest, VIEWPORT, hex, keep, unobserved,
+    HostFailure, MAX_IMAGE_BYTES, PageHost, PageRequest, VIEWPORT, hex, unobserved,
 };
 use super::checks::{Ran, Site, ran, tail};
+use super::evidence_files::{Role, keep};
 
 /// How long the page's console is watched after load.
 pub(super) const SETTLE: Duration = Duration::from_secs(5);
@@ -25,7 +26,6 @@ const KEPT: usize = 8 * 1024;
 const CONSOLE_LINES: usize = 20;
 
 pub(super) async fn preview(
-    check: &CrewCheck,
     params: &PreviewParams,
     page: &PageHost,
     site: &Site<'_>,
@@ -36,16 +36,7 @@ pub(super) async fn preview(
         Ok(served) => served,
         Err(reason) => return unobserved(description, &reason, started),
     };
-    let result = observe(
-        check,
-        params,
-        page,
-        site,
-        &mut served.child,
-        &description,
-        started,
-    )
-    .await;
+    let result = observe(params, page, site, &mut served.child, &description, started).await;
     served.finish(result, description, started).await
 }
 
@@ -155,7 +146,6 @@ where
 
 /// Waits for the page, loads it once and judges it. An `Err` is a check that observed nothing (an error, never a pass).
 async fn observe(
-    check: &CrewCheck,
     params: &PreviewParams,
     page: &PageHost,
     site: &Site<'_>,
@@ -217,15 +207,19 @@ async fn observe(
         log.push('\n');
         log.push_str(&lines.join("\n"));
     }
+    let mut artifacts = Vec::new();
     if wanted {
         match report.png.filter(|png| !png.is_empty()) {
             Some(png) if png.len() <= MAX_IMAGE_BYTES && png.starts_with(b"\x89PNG\r\n\x1a\n") => {
                 let digest = hex(&<sha2::Sha256 as sha2::Digest>::digest(&png));
-                match keep(&page.evidence, check.id.as_str(), &png) {
-                    Ok(()) => log.push_str(&format!(
+                match keep(&page.evidence, &png, Role::Capture) {
+                    Ok(artifact) => {
+                        artifacts.push(artifact);
+                        log.push_str(&format!(
                         "\nCaptured {} bytes (sha256 {digest}); kept in the run's evidence for the person.",
                         png.len()
-                    )),
+                    ));
+                    }
                     Err(why) => return Err(format!("The image could not be kept: {why}")),
                 }
             }
@@ -246,10 +240,12 @@ async fn observe(
     if problems.is_empty() {
         let mut done = ran(CheckOutcome::Pass, description.to_owned(), log, started);
         done.page = Some(detail);
+        done.artifacts = artifacts;
         return Ok(done);
     }
     let mut done = ran(CheckOutcome::Fail, description.to_owned(), log, started);
     done.page = Some(detail);
+    done.artifacts = artifacts;
     done.names = report
         .console_errors
         .iter()

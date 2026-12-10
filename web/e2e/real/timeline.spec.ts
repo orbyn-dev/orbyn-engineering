@@ -71,12 +71,12 @@ test("a running turn shows its header and streams output; Stop folds it as stopp
   await expect(page.getByRole("button", { name: /^You stopped after/ })).toBeVisible({ timeout: 15_000 });
 });
 
-test("a long live tool trace groups in fives and defers rows beyond thirty", async ({ page }) => {
+test("a long live tool trace stays one group and keeps the whole newest group in view", async ({ page }) => {
   await page.goto(`${service.page}#/new/${projectId}`);
   await send(page, "[scene:trace-batch]");
   await expect(page).toHaveURL(/#\/threads\//);
-  const earlier = page.getByRole("button", { name: "Show 15 earlier activities" });
-  await expect(earlier).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Ran 43 commands/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: /earlier activities/ })).toHaveCount(0);
   // Only the rows near the view are mounted, so walk the thread top to bottom and collect what each
   // window shows: every tool row under its group, and each group's label.
   const walk = () =>
@@ -104,15 +104,10 @@ test("a long live tool trace groups in fives and defers rows beyond thirty", asy
       }
       return { rows: rows.size, labels };
     });
-  // 43 commands group in fives; the newest 30 stay in view and 15 wait behind "Show 15 earlier".
-  let seen = await walk();
-  expect(seen.rows).toBe(28);
-  expect(seen.labels.filter((label) => label === "Ran 5 commands")).toHaveLength(5);
-  await earlier.click();
-  seen = await walk();
+  // 43 commands form one group; the whole group stays in view, so nothing waits behind a fold.
+  const seen = await walk();
   expect(seen.rows).toBe(43);
-  expect(seen.labels.filter((label) => label === "Ran 5 commands")).toHaveLength(8);
-  expect(seen.labels.filter((label) => label === "Ran 3 commands")).toHaveLength(1);
+  expect(seen.labels).toEqual(["Ran 43 commands"]);
   await page.getByRole("button", { name: "Stop", exact: true }).click();
   await settled(service, threadIdOf(page));
 });
@@ -172,6 +167,54 @@ test("the four outcomes count apart, and each row says its own outcome", async (
   await expect(page.getByText("2 problems (1 error)")).toBeVisible();
 });
 
+/**
+ * The same rows in every theme. The theme is the app's own preference, not a class this spec adds: the
+ * `orbyn.prefs.v1` preference is written before the page boots, as `reading-layout.spec.ts` does it, and the app's
+ * `applyTheme` writes the scheme it resolved (and Dim's preset) to the root. The body's computed colour then proves
+ * the theme's tokens applied, so a window that never took the theme fails here instead of passing on markup.
+ */
+const THEMES = [
+  ["light", { theme: "light" }, "light", null, "rgb(255, 255, 255)"],
+  ["dark", { theme: "dark", darkPreset: null }, "dark", null, "rgb(10, 10, 10)"],
+  ["dim", { theme: "dark", darkPreset: "dim" }, "dark", "dim", "rgb(22, 22, 22)"],
+] as const;
+
+for (const [name, prefs, scheme, preset, background] of THEMES) {
+  test(`the tool-call rows and the count line read the same in the ${name} theme`, async ({ page }) => {
+    await page.addInitScript((stored) => localStorage.setItem("orbyn.prefs.v1", JSON.stringify(stored)), prefs);
+    await page.goto(`${service.page}#/new/${projectId}`);
+
+    // The window took this theme: the root carries the scheme (and Dim's preset), and the body its background token.
+    const root = page.locator("html");
+    await expect(root).toHaveAttribute("data-theme", scheme);
+    await expect.poll(() => root.getAttribute("data-preset")).toBe(preset);
+    await expect.poll(() => page.evaluate(() => getComputedStyle(document.body).backgroundColor)).toBe(background);
+
+    await send(page, "[scene:tool-rows]");
+    await expect(page).toHaveURL(/#\/threads\//);
+    await settled(service, threadIdOf(page));
+
+    const fold = page
+      .locator("button.work-summary")
+      .filter({ hasText: /^Ran 1 command; 1 tool call failed; 1 tool call with no result reported; 1 tool call with outcome unknown · / });
+    await expect(fold).toBeVisible();
+    await fold.click();
+
+    // The count line keeps all four outcomes, naming the three its pass count does not vouch for.
+    await expect(page.locator(".tcmini .cnt")).toHaveText("4 tool calls · 1 succeeded · 1 failed · 1 no result reported · 1 outcome unknown");
+
+    // The group keeps its own count, and the three per-call rows keep their own words in this theme.
+    const group = page.locator(".steps.tc").getByRole("button", { name: /^Ran 4 commands · 1 failed/ });
+    await expect(group.locator(".tla")).toHaveText("Ran 4 commands · 1 failed");
+    await group.click();
+    const lint = page.getByRole("button", { name: "npm run lint Failed · exit code 1" });
+    await expect(lint.locator(".du")).toHaveText("Failed · exit code 1");
+    await expect(lint.locator("[aria-label='Tool call failed']")).toBeVisible();
+    await expect(page.getByRole("button", { name: "git fetch origin No result reported · ended without one" }).locator(".du")).toHaveText("No result reported · ended without one");
+    await expect(page.getByRole("button", { name: "npm run build Outcome unknown" }).locator(".du")).toHaveText("Outcome unknown");
+  });
+}
+
 test("a call the engine never answered reads as no result reported, not as a failure", async ({ page }) => {
   await page.goto(`${service.page}#/new/${projectId}`);
   await send(page, "[scene:tool-no-result]");
@@ -230,6 +273,43 @@ test("a stopped turn calls a call it never answered unknown, not no result repor
   if ((await group.getAttribute("aria-expanded")) !== "true") await group.click();
   // The run stopped the call before it answered, so the row names that cause.
   await expect(page.getByRole("button", { name: "npm run build Outcome unknown · run interrupted" })).toBeVisible();
+});
+
+/**
+ * C4, a failed turn. This closes the "failed or lost state not told apart" note only for a turn that ends
+ * FAILED (a `step.end` of `failed` with an error); a lost session state is not driven here. Today the page
+ * treats only a run whose outcome is `cancelled` as interrupted (`items.tsx` and `ToolTrail.tsx` pass
+ * `run.outcome === "cancelled"` to `callOutcome`), and the projection stamps a `RUN_ERROR` run `failed`
+ * (`projection.ts`), so a call the engine never answered in a failed turn reads `no result reported`, the same
+ * as in a turn that ended normally, and never `outcome unknown` as in a stopped turn. This test pins that:
+ * if failed runs are later told apart, it should fail and be rewritten.
+ */
+test("a failed turn reads a call it never answered as no result reported, not as unknown", async ({ page }) => {
+  await page.goto(`${service.page}#/new/${projectId}`);
+  await send(page, "[scene:tool-failed]");
+  await expect(page).toHaveURL(/#\/threads\//);
+  await expect(page.getByRole("alert").filter({ hasText: "disk full" })).toBeVisible({ timeout: 15_000 });
+  await settled(service, threadIdOf(page));
+
+  // The turn's fold names the open call as unanswered, not as a stop or an unknown outcome.
+  const fold = page.locator("button.work-summary").filter({ hasText: /^Ran 1 command; 1 tool call with no result reported/ });
+  await expect(fold).toBeVisible();
+  await expect(page.getByRole("button", { name: /^You stopped/ })).toHaveCount(0);
+  await fold.click();
+
+  // The count line tallies the pass and the unanswered call, and has no unknown part.
+  await expect(page.locator(".tcmini .cnt")).toHaveText("2 tool calls · 1 succeeded · 1 no result reported");
+
+  const group = page.locator(".steps.tc").getByRole("button", { name: /^Ran 2 commands · 1 no result reported/ });
+  await expect(group.locator(".tla")).toHaveText("Ran 2 commands · 1 no result reported");
+  await expect(group.locator(".tla-fail")).toHaveCount(0);
+  await expect(group).not.toHaveClass(/s-fail/);
+  await group.click();
+
+  // The row says "ended without one", and nowhere does the open list say unknown or interrupted.
+  const fetch = page.getByRole("button", { name: "git fetch origin No result reported · ended without one" });
+  await expect(fetch.locator(".du")).toHaveText("No result reported · ended without one");
+  await expect(page.locator(".steps.tc").getByRole("button", { name: /outcome unknown|run interrupted/i })).toHaveCount(0);
 });
 
 test("rich Markdown renders: table, math, diagram, links, image and details", async ({ page }) => {
@@ -353,7 +433,7 @@ test("a large turn opens Changes when asked to, and another thread's finish is a
   await page.setViewportSize({ width: 1000, height: 800 });
   await page.goto(`${service.page}#/settings/chat`);
   await page.getByRole("switch", { name: "Open Changes after large turns" }).check();
-  await page.getByRole("button", { name: "Close settings" }).click();
+  await page.keyboard.press("Escape");
   await page.goto(`${service.page}#/new/${projectId}`);
   await send(page, "[scene:large]");
   await expect(page).toHaveURL(/#\/threads\//);

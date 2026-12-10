@@ -5,7 +5,9 @@ import { api } from "../../api/client";
 import type { Project } from "../../api/types";
 import type { SkillPackStatus } from "../../generated/SkillPackStatus";
 import { useWorkspace } from "../../product/state/workspace";
+import { moment, PROPOSED_GROUP_NOTE } from "../crew";
 import { SkillsPage } from "./SkillsPage";
+import { CREW_BOT_ROLES, crewBotRoleLabel, inferSkillBotRoles } from "./crewSkills";
 import { resetSkillsStore } from "./skillsStore";
 
 /** The design's sample SKILL.md, as the proposal read carries it. */
@@ -132,9 +134,7 @@ it("draws a proposal waiting for the person as a Proposed card, and Review opens
   ).toBeInTheDocument();
   expect(within(card).getByText("Proposed")).toBeInTheDocument();
   expect(within(card).getByText("From 3 lessons · Personal")).toBeInTheDocument();
-  expect(
-    screen.getByText(/Crew proposed this from 3 or more active lessons on this device\. Nothing is added until you review and approve it;/),
-  ).toBeInTheDocument();
+  expect(screen.getByText(PROPOSED_GROUP_NOTE)).toBeInTheDocument();
   await user.click(within(card).getByRole("button", { name: "Review" }));
   expect(window.location.hash).toBe("#/settings/crew/lessons/proposal?repo=p-app&id=prop-redirect-checks");
 });
@@ -155,7 +155,7 @@ it("lists a skill approved from lessons under Added from lessons, as Personal", 
       "Available to threads on the Default profile through Orbyn's skills tools. Saved in skills-local on this device, not in your repository.",
     ),
   ).toBeInTheDocument();
-  expect(within(group).getByText("redirect-checks")).toBeInTheDocument();
+  expect(within(group).getByRole("link", { name: "redirect-checks" })).toHaveAttribute("href", "#/skills/redirect-checks");
   expect(within(group).getByText("Personal")).toBeInTheDocument();
   expect(within(group).getByText(/From 3 lessons in/)).toBeInTheDocument();
   await user.click(within(group).getByRole("button", { name: "orbyn-engineering" }));
@@ -176,7 +176,7 @@ it("says where an approved skill will be listed while none is, and draws no Adde
   expect(screen.getByText("3 built in")).toBeInTheDocument();
 });
 
-it("draws one skill added from lessons on its own page", async () => {
+it("draws one skill added from lessons on its own page with approval time, source lessons and read-only SKILL.md", async () => {
   window.location.hash = "#/skills/redirect-checks";
   answers.proposals = {
     status: 200,
@@ -185,13 +185,41 @@ it("draws one skill added from lessons on its own page", async () => {
   render(<SkillsPage skill="redirect-checks" />);
   expect(await screen.findByText("Personal · Added from 3 lessons · All your projects")).toBeInTheDocument();
   expect(screen.getByRole("heading", { name: "redirect-checks" })).toBeInTheDocument();
-  expect(screen.getByText("Personal · Added from 3 lessons · All your projects")).toBeInTheDocument();
   expect(screen.getByRole("heading", { name: "What it does" })).toBeInTheDocument();
   expect(screen.getByText("Check where a redirect or returnTo link goes before changing code that follows it.")).toBeInTheDocument();
   expect(screen.getByRole("heading", { name: "Where it came from" })).toBeInTheDocument();
-  expect(screen.getByText("Added by you.")).toBeInTheDocument();
-  expect(screen.getByText(/The lessons stay on the Lessons page, marked Now a skill\./)).toBeInTheDocument();
+  expect(screen.getByText(`Added by you · ${moment("2026-11-07T16:33:00Z")}`)).toBeInTheDocument();
+  expect(screen.getByText(/Kept on the Lessons page as Added as skill/)).toBeInTheDocument();
+
+  const sourceList = screen.getByRole("list", { name: "Source lessons" });
+  expect(within(sourceList).getAllByRole("listitem")).toHaveLength(3);
+  expect(within(sourceList).getByRole("link", { name: "les-returnto" })).toHaveAttribute(
+    "href",
+    "#/settings/crew/lessons/lesson?repo=p-app&id=les-returnto",
+  );
+  expect(within(sourceList).getByRole("link", { name: "Task 5b2d8a3" })).toHaveAttribute("href", "#/crew/activity?task=5b2d8a3");
+  expect(within(sourceList).getByRole("link", { name: "Task 8c1d4f6" })).toHaveAttribute("href", "#/crew/activity?task=8c1d4f6");
+
+  const files = screen.getByRole("region", { name: "Files" });
+  expect(within(files).getByRole("heading", { name: "Files" })).toBeInTheDocument();
+  expect(within(files).getByText("SKILL.md")).toBeInTheDocument();
+  expect(within(files).getByText("Read-only")).toBeInTheDocument();
+  const code = files.querySelector("pre > code") as HTMLElement;
+  expect(code).not.toBeNull();
+  expect(code.textContent).toBe(SKILL_TEXT);
   expect(screen.getByRole("button", { name: "Use in a new thread" })).toBeInTheDocument();
+});
+
+it("falls back to Added by you. when approved_at is absent and renders skill text safely as plain text", async () => {
+  window.location.hash = "#/skills/redirect-checks";
+  const rawWithHtml = `${SKILL_TEXT}\n<img src=x onerror="alert(1)">`;
+  const one = { ...proposal({ state: "approved", skill: { name: "redirect-checks" }, text: rawWithHtml, rev: 2 }), approved_at: null };
+  answers.proposals = { status: 200, body: { proposals: [one] } };
+  render(<SkillsPage skill="redirect-checks" />);
+  expect(await screen.findByText("Added by you.")).toBeInTheDocument();
+  const files = screen.getByRole("region", { name: "Files" });
+  expect(files.querySelector("img")).toBeNull();
+  expect(files.querySelector("pre > code")?.textContent).toBe(rawWithHtml);
 });
 
 it("keeps a just-added skill's address while its read is still running, with a loading line, not a blank page", async () => {
@@ -278,4 +306,31 @@ it("draws no added-skill line while a proposal waits", async () => {
   render(<SkillsPage />);
   expect(await screen.findByRole("heading", { name: /^Proposed/ })).toBeInTheDocument();
   expect(screen.queryByText(/Nothing added from lessons yet\./)).toBeNull();
+});
+
+it("defines the 6 persistent Crew Bot roles in canonical order with labels", () => {
+  expect(CREW_BOT_ROLES).toEqual([
+    { id: "chief", label: "Chief of Staff" },
+    { id: "build", label: "Builder" },
+    { id: "design", label: "UI/UX Designer" },
+    { id: "review", label: "Reviewer" },
+    { id: "qa", label: "QA / Release" },
+    { id: "research", label: "Researcher" },
+  ]);
+  for (const role of CREW_BOT_ROLES) {
+    expect(crewBotRoleLabel(role.id)).toBe(role.label);
+  }
+});
+
+it("maps skills deterministically to persistent Crew Bot roles and defaults to Builder", () => {
+  expect(inferSkillBotRoles({ name: "architect", description: "Shape contracts and workflow" })).toEqual(["chief"]);
+  expect(inferSkillBotRoles({ name: "redirect-checks", description: "Keep redirects inside the app" })).toEqual(["build"]);
+  expect(inferSkillBotRoles({ name: "orbyn-ui-design", category: "Product design", description: "Craft UX flows" })).toEqual(["design"]);
+  expect(inferSkillBotRoles({ name: "interrogate", description: "Security audit and review" })).toEqual(["review"]);
+  expect(inferSkillBotRoles({ name: "tdd", description: "Verify CI and release tests" })).toEqual(["qa"]);
+  expect(inferSkillBotRoles({ name: "how", description: "Investigate why a subsystem behaves this way" })).toEqual(["research"]);
+  expect(inferSkillBotRoles({ name: "why", description: "Trace design rationale" })).toEqual(["design", "research"]);
+  expect(inferSkillBotRoles({ name: "redirect-checks", skillText: SKILL_TEXT })).toEqual(["build"]);
+  expect(inferSkillBotRoles({ name: "design-review", category: "Product design", description: "Inspect interfaces" })).toEqual(["design", "review"]);
+  expect(inferSkillBotRoles({ name: "custom-helper", description: "General notes on how and why this repository works" })).toEqual(["build"]);
 });

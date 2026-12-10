@@ -5,12 +5,18 @@
 
 mod support;
 
+use std::sync::{Arc, Mutex};
+
 use serde_json::{Value, json};
 use support::{Options, Service, TempDir};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpListener;
 
 const CREATE: &str = "/api/issues/item/create";
 const COMMENT: &str = "/api/issues/item/comment";
 const REACT: &str = "/api/issues/item/react";
+const UPDATE: &str = "/api/issues/item/update";
+const STATE: &str = "/api/issues/item/state";
 
 /// One body per write that a connected tracker would accept, so a refusal below names the gate under
 /// test rather than a body the route could not read.
@@ -317,4 +323,237 @@ async fn a_body_without_a_json_content_type_is_400_invalid_input() {
             "{path}: {answer}"
         );
     }
+}
+
+#[derive(Clone, Copy)]
+enum WriteFailure {
+    DropSocket,
+    TruncatedBody,
+}
+
+async fn gitlab_stand_in(mode: Arc<Mutex<WriteFailure>>) -> (String, Arc<Mutex<Vec<String>>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let log = seen.clone();
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let log = log.clone();
+            let mode = mode.clone();
+            tokio::spawn(async move {
+                let mut raw = Vec::new();
+                let mut chunk = [0u8; 4096];
+                let header_end = loop {
+                    if let Some(at) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
+                        break at + 4;
+                    }
+                    let read = stream.read(&mut chunk).await.unwrap_or(0);
+                    if read == 0 {
+                        return;
+                    }
+                    raw.extend_from_slice(&chunk[..read]);
+                };
+                let head = String::from_utf8_lossy(&raw[..header_end]).into_owned();
+                let line = head.split("\r\n").next().unwrap_or_default().to_owned();
+                let length = head
+                    .lines()
+                    .find_map(|l| {
+                        l.to_ascii_lowercase()
+                            .strip_prefix("content-length:")
+                            .and_then(|v| v.trim().parse::<usize>().ok())
+                    })
+                    .unwrap_or(0);
+                while raw.len() < header_end + length {
+                    let read = stream.read(&mut chunk).await.unwrap_or(0);
+                    if read == 0 {
+                        break;
+                    }
+                    raw.extend_from_slice(&chunk[..read]);
+                }
+                let method_target = line.split(' ').take(2).collect::<Vec<_>>().join(" ");
+                log.lock().unwrap().push(method_target.clone());
+                if method_target.starts_with("GET ") {
+                    let path = method_target
+                        .split(' ')
+                        .nth(1)
+                        .unwrap_or_default()
+                        .split('?')
+                        .next()
+                        .unwrap_or_default();
+                    let body = if path == "/api/v4/user" {
+                        json!({ "username": "ann" }).to_string()
+                    } else if path.ends_with("/notes")
+                        || path.ends_with("/resource_state_events")
+                        || path.ends_with("/award_emoji")
+                    {
+                        json!([]).to_string()
+                    } else {
+                        json!({
+                            "iid": 42,
+                            "id": 9042,
+                            "title": "Crash on start",
+                            "state": "opened",
+                            "web_url": "https://gitlab.example.test/grp/proj/-/issues/42",
+                            "author": { "username": "ann" },
+                            "created_at": "2026-11-01T00:00:00Z",
+                            "updated_at": "2026-11-02T00:00:00Z",
+                            "closed_at": null,
+                            "assignees": [],
+                            "labels": [],
+                            "user_notes_count": 0,
+                            "description": "Body"
+                        })
+                        .to_string()
+                    };
+                    let reply = format!(
+                        "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = stream.write_all(reply.as_bytes()).await;
+                    let _ = stream.shutdown().await;
+                    return;
+                }
+                let current = *mode.lock().unwrap();
+                match current {
+                    WriteFailure::DropSocket => {
+                        let _ = stream.shutdown().await;
+                    }
+                    WriteFailure::TruncatedBody => {
+                        let partial = br#"{"iid":"#;
+                        let declared = partial.len() + 64;
+                        let head = format!(
+                            "HTTP/1.1 200 OK\r\nconnection: close\r\ncontent-length: {declared}\r\n\r\n"
+                        );
+                        let _ = stream.write_all(head.as_bytes()).await;
+                        let _ = stream.write_all(partial).await;
+                        let _ = stream.shutdown().await;
+                    }
+                }
+            });
+        }
+    });
+    (base, seen)
+}
+
+/// Every write route answers `502 tracker_unavailable` without retrying when the tracker drops
+/// the connection or closes early mid-body, and `create` carries the "possibly created" warning.
+#[tokio::test]
+async fn dropped_connection_and_early_eof_on_write_routes_answer_502_without_retrying() {
+    let dir = TempDir::new();
+    let mode = Arc::new(Mutex::new(WriteFailure::DropSocket));
+    let (base, seen) = gitlab_stand_in(mode.clone()).await;
+    let service = Service::start(
+        &dir.path().join("data"),
+        Options {
+            args: Vec::new(),
+            env: vec![
+                ("ORBYN_ISSUES".into(), "1".into()),
+                ("ORBYN_E2E_MEMORY_CREDENTIALS".into(), "1".into()),
+                ("ORBYN_E2E_TRACKER_ORIGIN_GITLAB".into(), base),
+            ],
+        },
+    );
+    let secret = "glpat-SECRET-route-token";
+    let (status, connect_body) = service
+        .send(
+            "/api/issues/trackers/gitlab/connect",
+            json!({
+                "host": "https://gitlab.example.test",
+                "scope": "grp/proj",
+                "token": secret,
+            }),
+        )
+        .await;
+    assert_eq!(status, 200, "{connect_body}");
+
+    let (status, answer) = service
+        .send(
+            CREATE,
+            json!({ "tracker": "gitlab", "scope": "grp/proj", "title": "Crash on start" }),
+        )
+        .await;
+    assert_eq!(status, 502, "{answer}");
+    assert_eq!(answer["code"], "tracker_unavailable", "{answer}");
+    assert_eq!(
+        answer["message"],
+        "GitLab did not answer, so the issue was possibly created. Re-read the list before writing it again.",
+        "{answer}"
+    );
+    assert!(!answer.to_string().contains(secret), "{answer}");
+
+    *mode.lock().unwrap() = WriteFailure::TruncatedBody;
+    let (status, answer) = service
+        .send(
+            COMMENT,
+            json!({ "tracker": "gitlab", "scope": "grp/proj", "key": "42", "body": "On it." }),
+        )
+        .await;
+    assert_eq!(status, 502, "{answer}");
+    assert_eq!(answer["code"], "tracker_unavailable", "{answer}");
+    assert_eq!(answer["message"], "GitLab did not answer.", "{answer}");
+    assert!(!answer.to_string().contains(secret), "{answer}");
+
+    *mode.lock().unwrap() = WriteFailure::DropSocket;
+    let (status, answer) = service
+        .send(
+            REACT,
+            json!({
+                "tracker": "gitlab", "scope": "grp/proj", "key": "42",
+                "reaction": "thumbs_up", "on": true,
+            }),
+        )
+        .await;
+    assert_eq!(status, 502, "{answer}");
+    assert_eq!(answer["code"], "tracker_unavailable", "{answer}");
+    assert_eq!(answer["message"], "GitLab did not answer.", "{answer}");
+    assert!(!answer.to_string().contains(secret), "{answer}");
+
+    let (status, answer) = service
+        .send(
+            UPDATE,
+            json!({
+                "tracker": "gitlab", "scope": "grp/proj", "key": "42",
+                "title": "New title",
+            }),
+        )
+        .await;
+    assert_eq!(status, 502, "{answer}");
+    assert_eq!(answer["code"], "tracker_unavailable", "{answer}");
+    assert_eq!(answer["message"], "GitLab did not answer.", "{answer}");
+    assert!(!answer.to_string().contains(secret), "{answer}");
+
+    *mode.lock().unwrap() = WriteFailure::TruncatedBody;
+    let (status, answer) = service
+        .send(
+            STATE,
+            json!({
+                "tracker": "gitlab", "scope": "grp/proj", "key": "42",
+                "state": "Closed",
+            }),
+        )
+        .await;
+    assert_eq!(status, 502, "{answer}");
+    assert_eq!(answer["code"], "tracker_unavailable", "{answer}");
+    assert_eq!(answer["message"], "GitLab did not answer.", "{answer}");
+    assert!(!answer.to_string().contains(secret), "{answer}");
+
+    let writes: Vec<String> = seen
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|line| !line.starts_with("GET "))
+        .cloned()
+        .collect();
+    assert_eq!(
+        writes,
+        vec![
+            "POST /api/v4/projects/grp%2Fproj/issues",
+            "POST /api/v4/projects/grp%2Fproj/issues/42/notes",
+            "POST /api/v4/projects/grp%2Fproj/issues/42/award_emoji?name=thumbsup",
+            "PUT /api/v4/projects/grp%2Fproj/issues/42",
+            "PUT /api/v4/projects/grp%2Fproj/issues/42",
+        ],
+        "each write route sends exactly one tracker write and never retries"
+    );
+    service.stop().await;
 }

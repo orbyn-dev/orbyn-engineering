@@ -1,4 +1,4 @@
-import type { EngineUsage, ModelUsage } from "../../api/types";
+import type { DeviceUsageSummary, EngineUsage, ModelUsage } from "../../api/types";
 import type { TokenCosts } from "../../generated/TokenCosts";
 
 export type UsageMetric = "cost" | "tokens" | "limits";
@@ -175,6 +175,91 @@ export interface Share {
   engine: string;
   value: number;
   share: number;
+}
+
+export const CANONICAL_USAGE_PROVIDERS = [
+  { id: "claude", label: "Claude" },
+  { id: "codex", label: "Codex" },
+  { id: "muse", label: "Muse" },
+  { id: "pi", label: "Pi" },
+  { id: "opencode", label: "OpenCode" },
+  { id: "cursor", label: "Cursor" },
+  { id: "kiro", label: "Kiro" },
+  { id: "fx", label: "FX" },
+  { id: "acp", label: "ACP" },
+  { id: "antigravity", label: "Antigravity" },
+  { id: "grok", label: "Grok" },
+] as const;
+
+export const USAGE_CHART_COLORS = [
+  "var(--color-text)",
+  "var(--tint-1)",
+  "var(--tint-3)",
+  "var(--tint-2)",
+  "var(--tint-4)",
+  "var(--tint-5)",
+  "var(--tint-0)",
+  "var(--color-textSoft)",
+  "var(--ansi-blue)",
+  "var(--ansi-green)",
+  "var(--color-muted)",
+  "var(--color-faint)",
+] as const;
+
+const CANONICAL_PROVIDER_LABELS = new Map<string, string>(
+  CANONICAL_USAGE_PROVIDERS.map((provider) => [provider.id, provider.label]),
+);
+
+export function defaultProviderLabel(id: string): string {
+  return CANONICAL_PROVIDER_LABELS.get(id) ?? id;
+}
+
+export function orderedProviderIds(engines: readonly EngineUsage[]): string[] {
+  const extras = new Set<string>();
+  for (const engine of engines) {
+    if (!CANONICAL_PROVIDER_LABELS.has(engine.engine)) extras.add(engine.engine);
+  }
+  return [
+    ...CANONICAL_USAGE_PROVIDERS.map((provider) => provider.id),
+    ...[...extras].sort(),
+  ];
+}
+
+export function formatOsLabel(os: string): string {
+  switch (os) {
+    case "macos":
+      return "macOS";
+    case "windows":
+      return "Windows";
+    case "linux":
+      return "Linux";
+    default:
+      return "Unknown";
+  }
+}
+
+export function formatSyncAge(scannedAt: string, now: number): string {
+  const parsed = Date.parse(scannedAt);
+  if (Number.isNaN(parsed)) return scannedAt;
+  const diff = Math.max(0, now - parsed);
+  if (diff < 60_000) return "Just now";
+  if (diff < 3_600_000) return `${Math.floor(diff / 60_000)}m ago`;
+  if (diff < 48 * 3_600_000) {
+    const hours = Math.floor(diff / 3_600_000);
+    return `${hours} hour${hours === 1 ? "" : "s"} ago`;
+  }
+  const days = Math.floor(diff / (24 * 3_600_000));
+  return `${days} day${days === 1 ? "" : "s"} ago`;
+}
+
+/** Each device's share [0..1] of total_tokens or priced total_cost. */
+export function deviceShares(devices: readonly DeviceUsageSummary[], metric: "cost" | "tokens"): Map<string, number> {
+  const values = devices.map((device) => ({
+    id: device.device_id,
+    value: metric === "cost" ? (device.total_cost ?? 0) : device.total_tokens,
+  }));
+  const total = values.reduce((sum, entry) => sum + entry.value, 0);
+  return new Map(values.map((entry) => [entry.id, total > 0 ? entry.value / total : 0]));
 }
 
 /** Each engine's part of the tokens, or of the priced cost. Unpriced engines drop out of a cost share. */

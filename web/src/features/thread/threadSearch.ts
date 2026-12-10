@@ -82,8 +82,12 @@ export function findMatches(entries: readonly TimelineEntry[], needle: string): 
   return found;
 }
 
+const rowOfItemsCache = new WeakMap<readonly TimelineEntry[], Map<string, number>>();
+
 /** Which row holds each item, including items inside a fold. */
 export function rowOfItems(entries: readonly TimelineEntry[]): Map<string, number> {
+  const cached = rowOfItemsCache.get(entries);
+  if (cached) return cached;
   const rows = new Map<string, number>();
   const visit = (entry: TimelineEntry, index: number) => {
     rows.set(entry.key, index);
@@ -91,6 +95,7 @@ export function rowOfItems(entries: readonly TimelineEntry[]): Map<string, numbe
     else if (entry.kind === "work") for (const item of entry.items) rows.set(item.key, index);
   };
   entries.forEach(visit);
+  rowOfItemsCache.set(entries, rows);
   return rows;
 }
 

@@ -4,10 +4,53 @@
   flex-direction: column;
   min-height: 100%;
 }
+.tasks-page > .topbar,
+.tasks-page .tasks-body,
+.tasks-page > .set-grp,
+.tasks-page > .setting-group,
+.tasks-page > .field-error {
+  padding-inline: 32px;
+}
+.shell:has(> .titlebar[data-nav="hidden"][data-bar="float"]) .tasks-page > .topbar {
+  padding-left: max(32px, var(--bar-lead, 0px));
+}
+.shell:has(> .titlebar[data-bar="float"]) .tasks-page > .topbar {
+  padding-right: max(32px, calc(var(--bar-end-w, 0px) + 26px));
+}
 .tasks-page .tasks-body {
-  padding: 6px 28px 24px;
+  padding-block: 6px 24px;
+}
+.tasks-page > .set-back {
+  padding: calc(var(--titlebar-h) + 8px) 32px 12px;
+}
+.shell[data-layout="phone"] .tasks-page > .set-back {
+  padding-top: 8px;
+}
+.tasks-page > .set-facts,
+.tasks-page > .banner {
+  margin-inline: 32px;
+}
+.tasks-page > .set-tabs.set-tabs {
+  margin-inline: 32px;
+  max-width: calc(100% - 64px);
+}
+.tasks-page > [role="tabpanel"] {
+  padding: 0 32px 24px;
+}
+.tasks-page .banner-err {
+  background: var(--color-dangerSoft);
+  color: var(--color-danger);
+}
+.tasks-page .set-back-end {
+  margin-left: auto;
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  max-width: 100%;
 }
 .task-table {
+  container-type: inline-size;
   --task-cols: minmax(0, 1fr) minmax(0, 150px) minmax(0, 140px) 40px 56px;
   display: flex;
   flex-direction: column;
@@ -58,9 +101,11 @@
 }
 .task-last {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   min-width: 0;
+  max-width: 100%;
   color: var(--color-muted);
   font-size: var(--text-meta);
 }
@@ -75,16 +120,64 @@
 .task-dialog {
   width: min(500px, calc(100vw - 32px));
 }
-@media (max-width: 599px) {
-  .tasks-page .tasks-body {
+@media (max-width: 640px) {
+  .tasks-page > .topbar,
+  .tasks-page .tasks-body,
+  .tasks-page > .set-back,
+  .tasks-page > .set-grp,
+  .tasks-page > .setting-group,
+  .tasks-page > .field-error,
+  .tasks-page > [role="tabpanel"] {
     padding-inline: 16px;
   }
-  .task-table {
-    --task-cols: minmax(0, 1fr) 40px 56px;
+  .shell:has(> .titlebar[data-nav="hidden"][data-bar="float"]) .tasks-page > .topbar {
+    padding-left: max(16px, var(--bar-lead, 0px));
   }
-  .task-row > :nth-child(2),
-  .task-row > :nth-child(3) {
+  .shell:has(> .titlebar[data-bar="float"]) .tasks-page > .topbar {
+    padding-right: max(16px, calc(var(--bar-end-w, 0px) + 26px));
+  }
+  .tasks-page > .set-facts,
+  .tasks-page > .banner {
+    margin-inline: 16px;
+  }
+  .tasks-page > .set-tabs.set-tabs {
+    margin-inline: 16px;
+    max-width: calc(100% - 32px);
+  }
+}
+@container (max-width: 519px) {
+  .task-table .task-head {
     display: none;
+  }
+  .task-table .task-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: start;
+    gap: 6px 12px;
+    padding-block: 10px;
+  }
+  .task-table .task-row > :nth-child(1) {
+    grid-column: 1;
+    grid-row: 1;
+  }
+  .task-table .task-row > :nth-child(2) {
+    grid-column: 1;
+    grid-row: 2;
+  }
+  .task-table .task-row > :nth-child(3) {
+    grid-column: 1;
+    grid-row: 3;
+  }
+  .task-table .task-row > :nth-child(4) {
+    grid-column: 2;
+    grid-row: 1;
+    justify-self: end;
+    align-self: center;
+  }
+  .task-table .task-row > :nth-child(5) {
+    grid-column: 2;
+    grid-row: 2 / span 2;
+    justify-self: end;
+    align-self: center;
   }
 }
 .task-actions { gap: 6px; }
@@ -97,12 +190,14 @@
   min-width: var(--hit);
 }
 .set-pill.bad { background: var(--color-dangerSoft); color: var(--color-danger); }
-.task-last[data-tone="fail"] { padding: 0 9px; height: 22px; border-radius: var(--radius-pill); background: var(--color-dangerSoft); }
+.task-last[data-tone="fail"] { padding: 2px 9px; min-height: 22px; height: auto; border-radius: var(--radius-pill); background: var(--color-dangerSoft); overflow-wrap: anywhere; }
 
 /* Runs and Webhook deliveries: a segmented switch, then a table (s-x-task-history). */
 .set-tabs.set-tabs {
   display: flex;
+  flex-wrap: wrap;
   width: max-content;
+  max-width: 100%;
   gap: 2px;
   margin: 8px 0 10px;
   padding: 2px;
@@ -124,5 +219,83 @@
 .set-pill.blue { background: var(--color-blueSoft); color: var(--color-blue); }
 .set-run-reason { font-size: var(--text-meta); }
 .set-foot { margin: 0; padding: 8px 0 0; font-size: var(--text-meta); }
-.tasks-head { display: flex; align-items: center; gap: 12px; padding: 16px 0 8px; }
+.tasks-head { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 16px 0 8px; }
 .tasks-head .set-grp { flex: 1; margin: 0; padding: 0; }
+
+.task-runs-tbl,
+.task-deliveries-tbl {
+  container-type: inline-size;
+}
+.task-runs-tbl .set-tr {
+  grid-template-columns: minmax(0, 1fr) 100px minmax(0, 250px) minmax(108px, auto);
+}
+.task-deliveries-tbl .set-tr {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 300px) 110px minmax(108px, auto);
+}
+.task-runs-tbl .set-tr > *,
+.task-deliveries-tbl .set-tr > * {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.task-runs-tbl .set-tr > :last-child,
+.task-deliveries-tbl .set-tr > :last-child {
+  justify-self: end;
+}
+@container (max-width: 519px) {
+  .task-runs-tbl .set-tr.h,
+  .task-deliveries-tbl .set-tr.h {
+    display: none;
+  }
+  .task-runs-tbl .set-tr,
+  .task-deliveries-tbl .set-tr {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 6px 12px;
+    padding-block: 10px;
+  }
+  .task-runs-tbl .set-tr > :nth-child(1) {
+    grid-column: 1;
+    grid-row: 1;
+  }
+  .task-runs-tbl .set-tr > :nth-child(2) {
+    grid-column: 2;
+    grid-row: 1;
+    justify-self: end;
+  }
+  .task-runs-tbl .set-tr > :nth-child(3) {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 6px;
+  }
+  .task-runs-tbl .set-tr > :nth-child(4) {
+    grid-column: 1 / -1;
+    grid-row: 3;
+    justify-self: start;
+  }
+  .task-runs-tbl .set-tr > :nth-child(4):empty,
+  .task-deliveries-tbl .set-tr > :nth-child(2):empty,
+  .task-deliveries-tbl .set-tr > :nth-child(4):empty {
+    display: none;
+  }
+  .task-deliveries-tbl .set-tr > :nth-child(1) {
+    grid-column: 1;
+    grid-row: 1;
+  }
+  .task-deliveries-tbl .set-tr > :nth-child(3) {
+    grid-column: 2;
+    grid-row: 1;
+    justify-self: end;
+  }
+  .task-deliveries-tbl .set-tr > :nth-child(2) {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+  .task-deliveries-tbl .set-tr > :nth-child(4) {
+    grid-column: 1 / -1;
+    grid-row: 3;
+    justify-self: start;
+  }
+}

@@ -151,6 +151,9 @@ async fn codex_runs_every_turn_in_default_collaboration() {
         ..Options::default()
     };
     let (service, thread) = setup(&dir, options, "codex").await;
+    service
+        .patch(&thread, json!({ "permission_mode": "supervised" }))
+        .await;
     service.patch(&thread, json!({ "model": "fake-big", "effort": "xhigh", "options": { "service_tier": "priority" } })).await;
     service.admit(&thread, "plan it").await;
     assert_eq!(service.finished(&thread).await, "completed");
@@ -199,6 +202,9 @@ async fn codex_runs_every_turn_in_default_collaboration() {
 async fn codex_approval_round_trips_and_second_run_resumes() {
     let dir = TempDir::new();
     let (service, thread) = setup(&dir, Options::default(), "codex").await;
+    service
+        .patch(&thread, json!({ "permission_mode": "supervised" }))
+        .await;
     service.admit(&thread, "[approve]").await;
     let approval = service.pending().await;
     assert_eq!(approval["kind"], "command");
@@ -223,6 +229,9 @@ async fn codex_approval_round_trips_and_second_run_resumes() {
 async fn codex_denial_reaches_the_engine() {
     let dir = TempDir::new();
     let (service, thread) = setup(&dir, Options::default(), "codex").await;
+    service
+        .patch(&thread, json!({ "permission_mode": "supervised" }))
+        .await;
     service.admit(&thread, "[approve]").await;
     let approval = service.pending().await;
     service
@@ -306,6 +315,9 @@ async fn a_forced_stop_kills_the_engine_and_is_safe_to_repeat() {
 async fn codex_exit_during_approval_fails_and_expires() {
     let dir = TempDir::new();
     let (service, thread) = setup(&dir, Options::default(), "codex").await;
+    service
+        .patch(&thread, json!({ "permission_mode": "supervised" }))
+        .await;
     service.admit(&thread, "[crash-in-approval]").await;
     let approval = service.pending().await;
     assert_eq!(service.finished(&thread).await, "failed");
@@ -635,6 +647,9 @@ async fn plans_reach_the_log_as_steps_and_a_proposed_plan() {
 async fn claude_permission_goes_through_mcp_approve() {
     let dir = TempDir::new();
     let (service, thread) = setup(&dir, Options::default(), "claude").await;
+    service
+        .patch(&thread, json!({ "permission_mode": "supervised" }))
+        .await;
     service.admit(&thread, "[approve]").await;
     let approval = service.pending().await;
     assert_eq!(approval["kind"], "command");
@@ -654,6 +669,9 @@ async fn claude_permission_goes_through_mcp_approve() {
 async fn claude_denial_reaches_the_engine() {
     let dir = TempDir::new();
     let (service, thread) = setup(&dir, Options::default(), "claude").await;
+    service
+        .patch(&thread, json!({ "permission_mode": "supervised" }))
+        .await;
     service.admit(&thread, "[approve]").await;
     let approval = service.pending().await;
     service
@@ -670,6 +688,9 @@ async fn claude_denial_reaches_the_engine() {
 async fn claude_exit_during_approval_fails_and_expires() {
     let dir = TempDir::new();
     let (service, thread) = setup(&dir, Options::default(), "claude").await;
+    service
+        .patch(&thread, json!({ "permission_mode": "supervised" }))
+        .await;
     service.admit(&thread, "[crash-in-approval]").await;
     let approval = service.pending().await;
     assert_eq!(service.finished(&thread).await, "failed");
@@ -827,6 +848,9 @@ async fn acp_agent_runs_and_is_gated() {
     let thread = service
         .thread(projects[0]["id"].as_str().unwrap(), "custom")
         .await;
+    service
+        .patch(&thread, json!({ "permission_mode": "supervised" }))
+        .await;
     service.admit(&thread, "[approve]").await;
     let approval = service.pending().await;
     assert_eq!(approval["kind"], "command");
@@ -894,6 +918,206 @@ async fn an_acp_turn_that_stopped_early_or_unexplained_is_not_success() {
             "{tag}: {events:?}"
         );
     }
+}
+
+/// The `initialize` params the fake ACP agent recorded, one per handshake.
+fn acp_initializes(file: &std::path::Path) -> Vec<Value> {
+    std::fs::read_to_string(file)
+        .unwrap_or_default()
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .filter(|entry| entry["mode"] == "acp-initialize")
+        .map(|entry| serde_json::from_str(entry["args"][0].as_str().unwrap()).unwrap())
+        .collect()
+}
+
+async fn acp_turn_with(env: Vec<(String, String)>, dir: &TempDir) -> Vec<Value> {
+    let file = dir.path().join("launches");
+    let mut env = env;
+    env.push((
+        "ORBYN_FAKE_LAUNCH_FILE".into(),
+        file.to_string_lossy().into_owned(),
+    ));
+    let options = Options {
+        env,
+        ..Options::default()
+    };
+    let (service, _) = setup(dir, options, "codex").await;
+    custom_engine(&service, "acp", FAKE, json!(["acp"])).await;
+    let projects = service.json("/api/projects").await;
+    let thread = service
+        .thread(projects[0]["id"].as_str().unwrap(), "custom")
+        .await;
+    service.admit(&thread, "hi").await;
+    assert_eq!(service.finished(&thread).await, "completed");
+    assert_eq!(
+        text_of(&service.all_events(&thread).await),
+        "hello from acp"
+    );
+    acp_initializes(&file)
+}
+
+#[tokio::test]
+async fn an_acp_agent_that_answers_version_two_in_its_own_shape_runs_a_turn() {
+    let dir = TempDir::new();
+    let inits = acp_turn_with(
+        vec![
+            ("ORBYN_ACP_V2".into(), "1".into()),
+            ("ORBYN_FAKE_ACP_VERSION".into(), "2".into()),
+        ],
+        &dir,
+    )
+    .await;
+    let params = &inits[0];
+    assert_eq!(params["protocolVersion"], 2);
+    assert_eq!(params["info"]["name"], "orbyn");
+    assert_eq!(params["info"], params["clientInfo"]);
+    assert_eq!(params["capabilities"], json!({"auth": {"terminal": {}}}));
+    assert_eq!(
+        params["clientCapabilities"],
+        json!({"fs": {"readTextFile": false, "writeTextFile": false}, "terminal": false,
+            "auth": {"terminal": true}})
+    );
+}
+
+fn acp_v2_async_env() -> Vec<(String, String)> {
+    vec![
+        ("ORBYN_ACP_V2".into(), "1".into()),
+        ("ORBYN_FAKE_ACP_VERSION".into(), "2".into()),
+        ("ORBYN_FAKE_ACP_ASYNC_TURN".into(), "1".into()),
+    ]
+}
+
+async fn acp_v2_async_thread(dir: &TempDir) -> (Service, String) {
+    let options = Options {
+        env: acp_v2_async_env(),
+        ..Options::default()
+    };
+    let (service, _) = setup(dir, options, "codex").await;
+    custom_engine(&service, "acp", FAKE, json!(["acp"])).await;
+    let projects = service.json("/api/projects").await;
+    let thread = service
+        .thread(projects[0]["id"].as_str().unwrap(), "custom")
+        .await;
+    (service, thread)
+}
+
+#[tokio::test]
+async fn an_acp_version_two_turn_ends_on_the_idle_state_update_not_on_the_accepted_prompt() {
+    let dir = TempDir::new();
+    let (service, thread) = acp_v2_async_thread(&dir).await;
+    service.admit(&thread, "hi").await;
+    assert_eq!(service.finished(&thread).await, "completed");
+    // The answer came after the prompt was accepted; the run kept listening until idle.
+    assert_eq!(
+        text_of(&service.all_events(&thread).await),
+        "hello from acp"
+    );
+}
+
+#[tokio::test]
+async fn an_acp_version_two_idle_with_a_bad_stop_reason_fails_the_run() {
+    let dir = TempDir::new();
+    let (service, thread) = acp_v2_async_thread(&dir).await;
+    service.admit(&thread, "[refusal]").await;
+    assert_eq!(service.finished(&thread).await, "failed");
+}
+
+#[tokio::test]
+async fn an_acp_version_two_cancel_ends_with_the_cancelled_idle_state() {
+    let dir = TempDir::new();
+    let (service, thread) = acp_v2_async_thread(&dir).await;
+    let run = service.admit(&thread, "[hang]").await;
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    service
+        .send(&format!("/api/runs/{run}/cancel"), json!({}))
+        .await;
+    assert_eq!(service.finished(&thread).await, "cancelled");
+}
+
+#[tokio::test]
+async fn an_acp_version_two_terminal_sign_in_with_an_empty_env_list_is_offered_to_copy() {
+    let dir = TempDir::new();
+    let mut env = vec![
+        ("ORBYN_ACP_V2".to_owned(), "1".to_owned()),
+        ("ORBYN_FAKE_ACP_VERSION".to_owned(), "2".to_owned()),
+        ("ORBYN_FAKE_ACP_TERMINAL_AUTH".to_owned(), "1".to_owned()),
+    ];
+    env.push((
+        "ORBYN_FAKE_LAUNCH_FILE".into(),
+        dir.path().join("l").to_string_lossy().into_owned(),
+    ));
+    let options = Options {
+        env,
+        ..Options::default()
+    };
+    let (service, _) = setup(&dir, options, "codex").await;
+    custom_engine(&service, "acp", FAKE, json!(["acp"])).await;
+    let projects = service.json("/api/projects").await;
+    let thread = service
+        .thread(projects[0]["id"].as_str().unwrap(), "custom")
+        .await;
+    service.admit(&thread, "hi").await;
+    assert_eq!(service.finished(&thread).await, "completed");
+    let engines = service.json("/api/engines").await;
+    let custom = engines
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|engine| engine["id"] == "custom")
+        .unwrap();
+    // The launch command and the method's arguments; Orbyn only shows it, and never runs it.
+    let command = custom["sign_in_command"].as_str().unwrap_or_default();
+    assert!(command.ends_with(" acp login"), "{custom}");
+}
+
+#[tokio::test]
+async fn the_default_acp_handshake_is_plain_version_one() {
+    let dir = TempDir::new();
+    let inits = acp_turn_with(
+        vec![("ORBYN_FAKE_ACP_RECORD_INIT".into(), "1".into())],
+        &dir,
+    )
+    .await;
+    assert_eq!(inits.len(), 1);
+    assert_eq!(inits[0]["protocolVersion"], 1);
+    assert!(inits[0].get("info").is_none() && inits[0].get("capabilities").is_none());
+}
+
+#[tokio::test]
+async fn an_acp_agent_that_answers_version_one_still_runs_unchanged() {
+    let dir = TempDir::new();
+    let inits = acp_turn_with(
+        vec![
+            ("ORBYN_ACP_V2".into(), "1".into()),
+            ("ORBYN_FAKE_ACP_RECORD_INIT".into(), "1".into()),
+        ],
+        &dir,
+    )
+    .await;
+    // With version 2 on, Orbyn offers the same fields to every agent; this one answered 1 and ran.
+    assert_eq!(inits[0]["protocolVersion"], 2);
+    assert_eq!(inits[0]["clientInfo"]["name"], "orbyn");
+}
+
+#[tokio::test]
+async fn an_acp_agent_that_rejects_version_two_is_started_again_with_version_one() {
+    let dir = TempDir::new();
+    let inits = acp_turn_with(
+        vec![
+            ("ORBYN_ACP_V2".into(), "1".into()),
+            ("ORBYN_FAKE_ACP_REJECT_V2".into(), "1".into()),
+        ],
+        &dir,
+    )
+    .await;
+    assert_eq!(inits[0]["protocolVersion"], 2);
+    assert_eq!(inits[1]["protocolVersion"], 1);
+    assert!(
+        inits[1].get("info").is_none(),
+        "the retry is plain version 1"
+    );
+    assert_eq!(inits[1]["clientInfo"]["name"], "orbyn");
 }
 
 #[tokio::test]
@@ -981,6 +1205,9 @@ async fn agui_interrupt_becomes_an_approval_and_resumes() {
     let projects = service.json("/api/projects").await;
     let thread = service
         .thread(projects[0]["id"].as_str().unwrap(), "custom")
+        .await;
+    service
+        .patch(&thread, json!({ "permission_mode": "supervised" }))
         .await;
     service.admit(&thread, "[approve]").await;
     let approval = service.pending().await;
@@ -1198,6 +1425,9 @@ async fn the_next_claude_turn_adopts_a_process_started_for_it_only_when_inputs_m
         ..Options::default()
     };
     let (service, thread) = setup(&dir, options, "claude").await;
+    service
+        .patch(&thread, json!({ "permission_mode": "supervised" }))
+        .await;
     let started = std::time::SystemTime::now();
     let response = service
         .client

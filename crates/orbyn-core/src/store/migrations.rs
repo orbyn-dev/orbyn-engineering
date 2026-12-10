@@ -107,6 +107,23 @@ pub const MIGRATIONS: &[(i64, &str)] = &[
     (97, include_str!("agent_device_grant_facts.sql")),
     (98, include_str!("crew_digest_claims.sql")),
     (99, include_str!("agent_device_grant_pause.sql")),
+    (100, include_str!("crew_merge_revert_reason.sql")),
+    (101, include_str!("crew_head_proofs.sql")),
+    (102, include_str!("pull_guide_repos.sql")),
+    (103, include_str!("runs_session_move.sql")),
+    (104, include_str!("crew_lessons_seen_and_correction.sql")),
+    (105, include_str!("runs_usage.sql")),
+    (106, include_str!("crew_run_signatures.sql")),
+    (107, include_str!("pull_viewed_repos.sql")),
+    (108, include_str!("crew_solo_merges.sql")),
+    (109, include_str!("crew_area_promotion.sql")),
+    (110, include_str!("crew_finding_dismissals.sql")),
+    (111, include_str!("crew_task_checks.sql")),
+    (112, include_str!("crew_artifact_prunes.sql")),
+    (113, include_str!("memory.sql")),
+    (114, include_str!("crew_added_lanes.sql")),
+    (115, include_str!("crew_oracle.sql")),
+    (116, include_str!("usage_snapshots.sql")),
 ];
 
 // What each install, update and removal of an engine did: when, whether it worked, why not, the

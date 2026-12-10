@@ -199,6 +199,8 @@ test("a delayed deletion response cannot replace a later environment report", as
 
 
 test("Delete now reflects explicit worktree policy and preserves legacy isolation", async ({ page }) => {
+  // Seven seeds, each with a navigation and a reload, take about 30 s on their own, which is the default budget.
+  test.setTimeout(90_000);
   const { service, projectId } = await fixture();
   const button = deleteNow(page);
   const seed = async (environment: unknown, project: unknown, legacyAge: number | null = 0) => {

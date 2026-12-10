@@ -18,7 +18,17 @@ function Card({ children }: { children: ReactNode }) {
  * workspace, so this screen reads the project list itself. `initial` is a project the page was opened for (the Coverage link passes the one it came from); `from` is the page that link was on, for the way back; it falls back to the first one listed if that project is not visible. One project is shown at a time: the first one listed until a person
  * chooses another from the coverage page's project chip. Choosing reads that project's coverage and sends nothing else.
  */
-export function LiveCapacity({ view, initial, from }: { view: "settings" | "coverage"; initial?: string; from?: CrewOrigin }) {
+export function LiveCapacity({
+  view,
+  initial,
+  from,
+  area,
+}: {
+  view: "settings" | "coverage";
+  initial?: string;
+  from?: CrewOrigin;
+  area?: string;
+}) {
   const on = useCrewPreview();
   const projects = useVisibleProjects();
   const failure = useWorkspace((state) => state.projects.error);
@@ -34,6 +44,6 @@ export function LiveCapacity({ view, initial, from }: { view: "settings" | "cove
   return view === "settings" ? (
     <LiveSettings key={project.id} project={project.id} />
   ) : (
-    <LiveCoverage key={project.id} project={project.id} name={project.name} projects={projects} onPick={setChosen} from={from} />
+    <LiveCoverage key={project.id} project={project.id} name={project.name} projects={projects} onPick={setChosen} from={from} area={area} />
   );
 }

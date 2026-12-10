@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { startProject, type Service } from "./service";
+import { startProject, toggleTerminal, type Service } from "./service";
 
 interface Pane {
   id: string;
@@ -44,7 +44,7 @@ test("a terminal tab splits, both shells run, and the tab closes", async ({ page
 
     await page.goto(`${service.page}#/threads/${thread.id}`);
     await expect(page.getByRole("heading", { name: "Terminal split", exact: true })).toBeVisible();
-    await page.getByRole("button", { name: "Terminal", exact: true }).click();
+    await toggleTerminal(page);
     const tab = page.getByRole("tab", { name: "Split fixture", exact: true });
     await expect(tab).toBeVisible();
     await tab.click();
@@ -75,7 +75,7 @@ test("a terminal tab splits, both shells run, and the tab closes", async ({ page
 
     // The main shell's identity survives the tab close: put a marker in it now, then prove the marker is
     // still there afterwards (the drawer remounts a main pane and the service reopens one if it was ended).
-    await page.getByRole("tab", { name: "Terminal", exact: true }).click();
+    await page.getByRole("tablist", { name: "Terminals" }).getByRole("tab", { name: "Terminal", exact: true }).click();
     await runInPane(page, service, thread.id, "main", page.locator(".terminal-splits .xterm-helper-textarea"), "echo MAIN_ALIVE_READY", "MAIN_ALIVE_READY");
     await page.getByRole("tab", { name: /^Split fixture/ }).click();
 
@@ -105,7 +105,7 @@ test("the tab menu splits right and down, a tab holds four panes, and a pane's X
     const thread = await service.api<{ id: string }>("POST", "/api/threads", { project_id: projectId, engine: "codex", title: "Split menu" });
     const opened = await service.api<Pane>("POST", `/api/threads/${thread.id}/terminals`, { title: "Menu fixture" });
     await page.goto(`${service.page}#/threads/${thread.id}`);
-    await page.getByRole("button", { name: "Terminal", exact: true }).click();
+    await toggleTerminal(page);
     const tab = page.getByRole("tab", { name: "Menu fixture", exact: true });
     await tab.click();
     await expect(page.locator(".terminal-splits .term-view")).toHaveCount(1);

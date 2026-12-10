@@ -9,7 +9,7 @@ import { SearchEngineRows } from "./SearchEngineRows";
 
 const MOD = typeof navigator !== "undefined" && /mac/i.test(navigator.platform) ? "⌘" : "Ctrl";
 
-const IDLE_COMPACTION_WHY = "Planned: compaction spends model usage you did not ask for at that moment";
+const IDLE_COMPACTION_WHY = "Compaction spends model usage you did not ask for at that moment";
 
 export function ChatSection() {
   const math = useUi((state) => state.mathRendering);
@@ -27,7 +27,7 @@ export function ChatSection() {
   return (
     <>
       <SettingGroup>
-        <SettingRow title={settingsLabel("chat-chat-width")}>
+        <SettingRow title={settingsLabel("chat-chat-width")} description="How wide messages stretch across the screen.">
           <Segmented
             label="Chat width"
             value={chatWidth}
@@ -56,11 +56,13 @@ export function ChatSection() {
       </SettingGroup>
       <PreferenceGroups groups={[{ title: "", rows: [
         { key: "response_streaming_mode", title: settingsLabel("chat-show-answers"),
+          description: "Stream replies paragraph by paragraph, or show once finished.",
           options: [
             { value: "paragraph", label: "By paragraph" },
             { value: "turn", label: "When the turn ends" },
           ] },
         { key: "default_permission_mode", title: settingsLabel("chat-default-access-mode"),
+          description: "How much freedom agents get before asking you.",
           options: [
             { value: "supervised", label: "Supervised" },
             { value: "auto_edits", label: "Auto-accept edits" },
@@ -83,13 +85,13 @@ export function ChatSection() {
         </SettingRow>
         <Toggle title={settingsLabel("chat-word-wrap")} description="Wrap long lines in code" on={wordWrap} set={(on) => setPrefs({ wordWrap: on })} />
         <Toggle title={settingsLabel("chat-keep-checkout-and-branch-visible")} description="In the composer’s context line" on={persistent} set={(on) => setPrefs({ persistentComposerContext: on })} />
-        <Toggle title={settingsLabel("chat-show-skills-in-the-slash-menu")} on={skillsInSlash} set={(on) => setPrefs({ skillsInSlashMenu: on })} />
+        <Toggle title={settingsLabel("chat-show-skills-in-the-slash-menu")} description="List installed skills when you type / in chat." on={skillsInSlash} set={(on) => setPrefs({ skillsInSlashMenu: on })} />
         <Toggle title={settingsLabel("chat-float-pages-agents-open")} description="Float a page over the chat instead of replacing the panel" on={autoFloat} set={(on) => setPrefs({ autoFloatPreview: on })} />
         <Toggle title={settingsLabel("chat-open-changes-after-large-turns")} description="Opens the Changes panel by itself" on={proactive} set={(on) => setPrefs({ proactivePanels: on })} />
       </SettingGroup>
       <SettingGroup>
         <SearchEngineRows />
-        <SettingRow title={settingsLabel("chat-open-links-in")}>
+        <SettingRow title={settingsLabel("chat-open-links-in")} description="Where web links inside chat messages open.">
           <Segmented
             label="Open links in"
             value={linkTarget}
@@ -123,9 +125,9 @@ export function ChatSection() {
               {
                 key: "idle_compaction",
                 title: settingsLabel("chat-idle-compaction"),
-                description: "When an idle thread is compacted. The other two choices are Planned: compaction spends model usage you did not ask for at that moment.",
+                description: "Other choices are disabled because idle compaction uses unrequested model tokens.",
                 segmented: true,
-                // Never is the only live choice; a stored value of either planned choice reads as Never, because nothing compacts.
+                // Never is the only live choice; a stored value of either disabled choice reads as Never, because nothing compacts.
                 shown: () => "never",
                 options: [
                   { value: "on_return", label: "On return", disabled: true, why: IDLE_COMPACTION_WHY },

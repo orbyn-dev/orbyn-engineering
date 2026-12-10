@@ -20,6 +20,7 @@ pub const STATE_CHANGING: &[(&str, &str)] = &[
 /// The reads: they change nothing. Two share a path with a change, so the path check refuses them too.
 pub const READS: &[(&str, &str)] = &[
     ("GET", "/api/settings/secrets"),
+    ("GET", "/api/settings/secrets/ledger"),
     ("GET", "/api/settings/secrets/patterns/{id}"),
     ("POST", "/api/settings/secrets/patterns/test"),
 ];

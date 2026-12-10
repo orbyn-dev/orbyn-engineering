@@ -4,7 +4,6 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../../mock/api";
 import { installMockFetch } from "../../../../test-support";
-import { CrewSettingsSection } from "./CrewSettings";
 import { DigestTime } from "./DigestTime";
 
 let mock: MockApi;
@@ -114,12 +113,12 @@ describe("Settings › Crew › Daily digest", () => {
     }
   });
 
-  it("is drawn on the Crew settings page, after Autopilot", async () => {
+  it("renders the Daily digest region and time field", async () => {
     mock.reset("crew");
-    render(<CrewSettingsSection />);
-    const autopilot = await screen.findByRole("heading", { name: "Autopilot" });
+    render(<DigestTime />);
+    const region = await screen.findByRole("region", { name: "Daily digest" });
     const digest = await screen.findByLabelText("Daily digest time");
+    expect(region).toContainElement(digest);
     expect(digest).toBeVisible();
-    expect(autopilot.compareDocumentPosition(digest) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 });

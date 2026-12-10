@@ -1257,8 +1257,8 @@ async fn an_issue_state_move_refuses_arguments_the_tool_cannot_take() {
 
 #[tokio::test]
 async fn an_issue_state_move_passes_an_unsupported_edit_through_as_a_failure() {
-    // The fake GitLab reader keeps its edit unbuilt, as GitLab, Forgejo, Azure DevOps and Linear do:
-    // the route's 422 unsupported reaches the tool as a plain failure, and nothing is read or sent.
+    // The fake GitLab reader keeps its edit unbuilt: the route's 422 unsupported reaches the tool as a
+    // plain failure, and nothing is read or sent.
     let w = issue_world(true).await;
     let (text, error) = w
         .call_text(
@@ -3226,6 +3226,7 @@ fn the_device_tools_are_listed_only_when_one_platform_has_its_tools() {
             "orbyn_device_hinge",
             "orbyn_device_hinge_preset",
             "orbyn_device_power_off",
+            "orbyn_device_open",
         ]
     );
     assert_eq!(
@@ -3239,7 +3240,7 @@ fn the_device_tools_are_listed_only_when_one_platform_has_its_tools() {
 }
 
 /// Every device tool, in the table's order, so a test can walk the whole surface.
-fn device_tools() -> [&'static str; 9] {
+fn device_tools() -> [&'static str; 10] {
     [
         "orbyn_device_list",
         "orbyn_device_screenshot",
@@ -3250,6 +3251,7 @@ fn device_tools() -> [&'static str; 9] {
         "orbyn_device_hinge",
         "orbyn_device_hinge_preset",
         "orbyn_device_power_off",
+        "orbyn_device_open",
     ]
 }
 
@@ -3384,6 +3386,7 @@ async fn a_denied_device_call_answers_the_denial_and_runs_nothing() {
             "orbyn_device_power_off",
             json!({ "device_id": "android:Pixel_8" }),
         ),
+        ("orbyn_device_open", json!({ "device_id": "ios:UDID-2" })),
     ] {
         let w = DeviceWorld::new(Fake::devices).await;
         w.core
@@ -3568,7 +3571,7 @@ async fn the_device_screenshot_row_is_written_before_the_device_answers() {
     let w = DeviceWorld::new(Fake::devices).await;
     // The fake logs the screenshot command and then holds its answer, so the row has to be
     // there while the call is still running.
-    w.fake.set("screenshot_delay_ms", 2000);
+    w.fake.hold_screenshots();
     let core = w.core.clone();
     let binding = w.binding.clone();
     let args = json!({ "device_id": "android:Pixel_8" });
@@ -3581,6 +3584,7 @@ async fn the_device_screenshot_row_is_written_before_the_device_answers() {
     let row = the_one(&audit, "device.tool.screenshot");
     assert_eq!(row.target, "android:Pixel_8");
     assert_eq!(row.detail, json!({}));
+    w.fake.release_screenshots();
     let answer = call.await.unwrap().unwrap();
     assert_eq!(answer["ok"], true);
     // One row for the one call, not a second one after the answer.
@@ -3965,9 +3969,10 @@ async fn the_button_tool_presses_the_named_button() {
     assert!(!error, "{answer}");
     assert_eq!(answer["device"]["id"], "ios:UDID-1");
     assert!(
-        device_calls(&w, "xcrun")
-            .iter()
-            .any(|argv| argv_ends_with(argv, &["simctl", "ui", "UDID-1", "home"])),
+        device_calls(&w, "xcrun").iter().any(|argv| argv_ends_with(
+            argv,
+            &["simctl", "launch", "UDID-1", "com.apple.springboard"]
+        )),
         "{:?}",
         device_calls(&w, "xcrun")
     );
@@ -4168,3 +4173,4 @@ async fn the_device_action_tools_pass_the_services_refusals_through() {
 }
 
 mod device_actions_late;
+mod device_open;

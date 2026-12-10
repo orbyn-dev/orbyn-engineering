@@ -135,6 +135,15 @@ async fn fixture_probing(desktop: bool, routes: Option<&[(String, String, String
         .await;
     let worktree = listed["worktrees"][0]["id"].as_str().unwrap().to_owned();
     let thread = service.thread(&project, "claude").await;
+    let mut patch = service
+        .client
+        .patch(format!("{}/api/threads/{thread}", service.url))
+        .bearer_auth(&service.token)
+        .json(&json!({ "permission_mode": "supervised" }));
+    if let Some(key) = &service.person_key {
+        patch = patch.header(KEY_HEADER, key);
+    }
+    assert_eq!(patch.send().await.unwrap().status(), 200);
     let service = if desktop {
         service
     } else {

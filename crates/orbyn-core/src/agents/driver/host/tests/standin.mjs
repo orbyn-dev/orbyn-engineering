@@ -10,7 +10,16 @@ const env = process.env;
 const family = env.STANDIN_FAMILY ?? "fake";
 const log = (value) => env.STANDIN_LOG && appendFileSync(env.STANDIN_LOG, `${JSON.stringify(value)}\n`);
 const write = (frame) => process.stdout.write(`${JSON.stringify(frame)}\n`);
-const capabilities = (env.STANDIN_CAPS ?? (family === "acp" ? "steer,models" : "steer,stopTask,background")).split(",").filter(Boolean);
+const capabilities = (
+  env.STANDIN_CAPS ??
+  (family === "acp"
+    ? "steer,models"
+    : family === "pi"
+      ? "steer,fork,rollback,models"
+      : family === "cursor"
+        ? "steer,models,usage"
+        : "steer,stopTask,background")
+).split(",").filter(Boolean);
 
 const hello = () =>
   write({ type: "hello", protocol: Number(env.STANDIN_PROTOCOL ?? 1), host: "9.9.9", family, sdk: { name: "standin", version: "0" }, capabilities });
@@ -127,6 +136,63 @@ const acpCatalog = {
       defaultEffort: "high",
     },
     { id: "beta", name: "Beta", isDefault: false, efforts: [] },
+  ],
+};
+
+// Cursor's host-wide `models` answer: displayName, description, parameters and variants.
+const cursorCatalog = {
+  models: [
+    {
+      id: "composer-2.5",
+      displayName: "Composer 2.5",
+      description: "Fast Cursor model",
+      aliases: ["composer"],
+      parameters: [
+        {
+          id: "effort",
+          displayName: "Effort",
+          values: [
+            { value: "low" },
+            { value: "high", displayName: "High" },
+          ],
+        },
+      ],
+      variants: [
+        {
+          params: [{ id: "effort", value: "high" }],
+          displayName: "Composer 2.5 High",
+          isDefault: true,
+        },
+      ],
+    },
+    {
+      id: "gpt-5",
+      displayName: "GPT-5",
+      efforts: [
+        { id: "medium", label: "Medium" },
+        { id: "high", label: "High", isDefault: true },
+      ],
+    },
+  ],
+};
+
+// Pi's host-wide `models` answer: provider/model ids, thinking levels as efforts, a default only on the active model.
+const piCatalog = {
+  models: [
+    {
+      id: "anthropic/claude-sonnet-4",
+      name: "Claude Sonnet 4",
+      provider: "anthropic",
+      isDefault: true,
+      efforts: [
+        { id: "low", label: "Low" },
+        { id: "medium", label: "Medium", isDefault: true },
+        { id: "high", label: "High" },
+        { id: "xhigh", label: "Extra High" },
+      ],
+      defaultEffort: "medium",
+    },
+    { id: "openrouter/plain", name: "Plain", provider: "openrouter", isDefault: false, efforts: [] },
   ],
 };
 
@@ -339,6 +405,18 @@ function cursorPlay(sendId, text) {
     });
     return done(sendId);
   }
+  if (text.includes("[cursor-auth]")) {
+    return write({
+      type: "runDone",
+      sendId,
+      ok: false,
+      error: {
+        method: "send",
+        cause: { name: "AuthenticationError", message: "bad api key", kind: "auth" },
+      },
+      result: { reason: "failed", threadDisposition: "reusable" },
+    });
+  }
   if (text.includes("[cursor-usage]")) {
     emit({
       type: "turn-ended",
@@ -444,6 +522,30 @@ function acpPlay(sendId, text) {
   done(sendId);
 }
 
+// Pi's own events, as `pi --mode rpc` sends them and the host passes them through. No permission or question frame, ever.
+function piPlay(sendId, text, engineSessionId) {
+  const delta = (update) => write({ type: "delta", sendId, update });
+  const message = (assistantMessageEvent) => delta({ type: "message_update", assistantMessageEvent });
+  delta({ type: "agent_start" });
+  if (text.includes("[pi-hang]")) return; // stays open until cancelled or steered
+  message({ type: "thinking_start", contentIndex: 0 });
+  message({ type: "thinking_delta", contentIndex: 0, delta: "Looking" });
+  message({ type: "thinking_end", contentIndex: 0, content: "Looking" });
+  message({ type: "text_start", contentIndex: 1 });
+  message({ type: "text_delta", contentIndex: 1, delta: "pi says " });
+  message({ type: "text_delta", contentIndex: 1, delta: "hello" });
+  message({ type: "text_end", contentIndex: 1, content: "pi says hello" });
+  delta({ type: "tool_execution_start", toolCallId: "pi-call-1", toolName: "bash", args: { command: "ls" } });
+  delta({ type: "tool_execution_end", toolCallId: "pi-call-1", toolName: "bash", result: { content: [{ type: "text", text: "a.txt" }] }, isError: false });
+  delta({ type: "agent_end" });
+  const moved = text.includes("[pi-moved]") ? `${engineSessionId}.moved` : engineSessionId;
+  write({ type: "session", sendId, engineSessionId: moved, turnId: "pi-entry-1" });
+  done(sendId, { reason: "completed", threadDisposition: "reusable", usage: { inputTokens: 7, outputTokens: 3 } });
+}
+
+// The session each Pi `open` chose, by sessionId: `send` carries only the sessionId.
+const piSessions = new Map();
+
 const handlers = {
   init: (r) => {
     if (r.protocol !== Number(env.STANDIN_PROTOCOL ?? 1)) throw Object.assign(new Error("protocol"), { name: "ProtocolMismatch" });
@@ -454,6 +556,11 @@ const handlers = {
   open: (r) => {
     if (r.confinement && env.STANDIN_UNSUPPORTED) throw Object.assign(new Error("cannot confine"), { kind: "unsupported" });
     if (r.operation === "resume" && r.engineSessionId === "gone") throw Object.assign(new Error("no such session"), { kind: "session_lost" });
+    if (family === "pi") {
+      const engineSessionId = r.engineSessionId ?? `/pi/sessions/${r.sessionId}.jsonl`;
+      piSessions.set(r.sessionId, engineSessionId);
+      return { engineSessionId };
+    }
     if (family === "acp") {
       if (env.STANDIN_ACP_OPEN_AUTH) throw Object.assign(new Error("sign in"), { kind: "auth" });
       if (r.operation === "resume" && env.STANDIN_ACP_NO_RESUME) throw Object.assign(new Error("cannot load a saved session"), { kind: "unsupported" });
@@ -463,7 +570,7 @@ const handlers = {
   },
   send: (r) => {
     if (env.STANDIN_SDK_MISSING) throw new Error("The Claude Agent SDK is not available in this build.");
-    const text = String(r.message);
+    const text = typeof r.message === "string" ? r.message : String(r.message?.text ?? "");
     if (family === "acp") {
       const engineSessionId = `acp-${r.sessionId}`;
       runs.set(r.id, { cancelled: false, text, session: r.sessionId, engineSessionId, uuid: r.messageId });
@@ -478,6 +585,13 @@ const handlers = {
       runs.set(r.id, { cancelled: false, text, session: r.sessionId, engineSessionId, uuid: r.messageId });
       setImmediate(() => cursorPlay(r.id, text));
       // The Cursor host names no turn id at send time; the accepted session is enough.
+      return { runId: `run-${r.id}`, engineSessionId, messageId: r.messageId };
+    }
+    if (family === "pi") {
+      // Pi names its session by file path, and a run's `session` frame names the turn (its first user entry).
+      const engineSessionId = piSessions.get(r.sessionId) ?? `/pi/sessions/${r.sessionId}.jsonl`;
+      runs.set(r.id, { cancelled: false, text, session: r.sessionId, engineSessionId, uuid: r.messageId });
+      setImmediate(() => piPlay(r.id, text, engineSessionId));
       return { runId: `run-${r.id}`, engineSessionId, messageId: r.messageId };
     }
     runs.set(r.id, { cancelled: false, text, session: r.sessionId, uuid: r.messageId });
@@ -516,6 +630,16 @@ const handlers = {
   },
   models: (r) => {
     if (family === "acp") return acpCatalog;
+    if (family === "cursor") {
+      if (env.STANDIN_CURSOR_MODELS_AUTH_FAIL) {
+        throw Object.assign(new Error("API key required."), { name: "CursorReaderError", kind: "auth" });
+      }
+      return cursorCatalog;
+    }
+    if (family === "pi") {
+      if (env.STANDIN_PI_MODELS_FAIL) throw Object.assign(new Error("Pi get_available_models failed: Invalid model inventory"), { name: "PiRpcError", kind: "engine" });
+      return piCatalog;
+    }
     throw Object.assign(new Error("unsupported models"), { name: "UnsupportedRequest", kind: "unsupported" });
   },
   cancel: (r) => {
@@ -528,6 +652,29 @@ const handlers = {
     }
     done(r.sendId, { reason: "cancelled", threadDisposition: "reusable" });
     return { cancelled: true };
+  },
+  rollback: (r) => {
+    if (env.STANDIN_ROLLBACK_FAIL || r.beforeTurn === "unknown-turn") {
+      throw Object.assign(new Error("Pi does not know that turn."), { name: "UnknownTurn", kind: "invalid_request" });
+    }
+    if (env.STANDIN_ROLLBACK_CANCEL || r.beforeTurn === "cancel-turn") {
+      return { ok: false };
+    }
+    const current = piSessions.get(r.sessionId) ?? "/pi/sessions/default.jsonl";
+    const next = env.STANDIN_ROLLBACK_SESSION ?? `${current}.rolled-${r.beforeTurn ?? r.toTurn}`;
+    piSessions.set(r.sessionId, next);
+    return { ok: true, engineSessionId: next };
+  },
+  fork: (r) => {
+    if (r.atTurn === "unknown-turn") {
+      throw Object.assign(new Error("Pi does not know that turn."), { name: "UnknownTurn", kind: "invalid_request" });
+    }
+    if (env.STANDIN_FORK_FAIL) {
+      throw Object.assign(new Error("A Pi extension cancelled the session fork."), { name: "PiForkCancelled", kind: "engine" });
+    }
+    const current = piSessions.get(r.sessionId) ?? "/pi/sessions/default.jsonl";
+    const forked = env.STANDIN_FORK_SESSION ?? `${current}.forked${r.atTurn ? `-${r.atTurn}` : ""}`;
+    return { engineSessionId: forked };
   },
   steer: (r) => ({ outcome: String(r.text).includes("reject") ? "rejected" : "accepted", messageId: r.messageId }),
   stopTask: () => ({ stopped: true }),
@@ -559,8 +706,11 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     operation: request.operation,
     engineSessionId: request.engineSessionId,
     resumeAt: request.resumeAt,
+    beforeTurn: request.beforeTurn,
+    toTurn: request.toTurn,
+    atTurn: request.atTurn,
     confinement: Boolean(request.confinement),
-    ...((family === "acp" || family === "cursor") ? { options: request.options, sessionId: request.sessionId, agent: request.agent, cwd: request.cwd } : {}),
+    ...((family === "acp" || family === "cursor" || family === "pi") ? { options: request.options, sessionId: request.sessionId, agent: request.agent, cwd: request.cwd } : {}),
   });
   const handler = handlers[request.type];
   try {

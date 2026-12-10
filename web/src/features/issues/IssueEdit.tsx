@@ -3,13 +3,12 @@ import { useEffect, useId, useRef, useState } from "react";
 import { ApiFailure } from "../../api/client";
 import { Button } from "../../ui/controls";
 import { issuesApi, markNotOffered } from "./api";
-import type { IssueCandidates, IssueDetail } from "./contract";
-import { ASSIGNEES_MAX, BODY_MAX, LABELS_MAX, byteLength, routeAbsent, updateProblem } from "./edit";
-import { capText, reasonOf } from "./model";
-import { PlannedControl } from "./Planned";
+import type { IssueCandidates, IssueDetail, IssuePerson, TrackerKind } from "./contract";
+import { ASSIGNEES_MAX, BODY_MAX, LABELS_MAX, assigneeChoice, byteLength, routeAbsent, updateProblem } from "./edit";
+import { capText, reasonOf, trackerName } from "./model";
 
 /**
- * The editors of an issue page (issue-write-description, -description-refused, -labels, -assignees, -not-offered): the description, and
+ * The editors of an issue page (issue-write-title, issue-write-description, -description-refused, -labels, -assignees, -not-offered): the title, the description, and
  * the label and assignee pickers the create dialog shares. Every one of them follows the same rules:
  *
  * - The text is the tracker's, and what the person types goes back as a field value. It is shown only through React text and a
@@ -19,7 +18,7 @@ import { PlannedControl } from "./Planned";
  * - A failed write changes nothing on the page and loses nothing typed: the draft or the selection stays, and the form says why.
  * - A list over a limit is refused on this side (`updateProblem`) before anything is sent.
  * - A 405, a 404 that is not `not_found`, or the SPA fallback's own 404 `not_found` (its message is `NO_SUCH_ROUTE`) means this
- *   service has no such route: the controls go back to Planned. A route's own `not_found` is its answer about the issue, and
+ *   service has no such route: the controls are omitted. A route's own `not_found` is its answer about the issue, and
  *   stays one.
  */
 
@@ -28,7 +27,7 @@ export type IssueWriter = (call: () => Promise<IssueDetail>) => Promise<IssueDet
 
 export interface EditProps {
   issue: IssueDetail;
-  /** Whether the service has said it offers the writes. Otherwise the controls are the Planned pills. */
+  /** Whether the service has said it offers the writes. Otherwise the controls are omitted. */
   offered: boolean;
   write: IssueWriter;
   writing: boolean;
@@ -65,9 +64,7 @@ export function useDescriptionEditor({ issue, offered, write, writing }: EditPro
       setError(failureWords(failure));
     }
   };
-  const pencil = !offered && !editing ? (
-    <PlannedControl label="Edit description" what="Editing the description" className="iss-icb"><Pencil size={13} aria-hidden /></PlannedControl>
-  ) : (
+  const pencil = !offered && !editing ? null : (
     <button type="button" className="iss-icb" aria-label="Edit description" aria-expanded={editing} disabled={editing || writing} onClick={() => { setDraft(issue.body); setError(null); setEditing(true); }}>
       <Pencil size={13} aria-hidden />
     </button>
@@ -97,7 +94,70 @@ export function useDescriptionEditor({ issue, offered, write, writing }: EditPro
   return { pencil, editor, editing };
 }
 
+/**
+ * The issue's title in its page bar: the heading, and the pencil that edits it. While the form is open it takes the heading's
+ * place in the bar, as the pull request page does; there is no separate card for it. It writes through the page's own guard,
+ * so it shares the one-write-at-a-time rule with the description and the pickers, and a draft stays beside its refusal.
+ * The panel tab stays read only: its comment says the tracker is where an issue is written.
+ */
+export function IssueTitle({ issue, offered, write, writing }: EditProps) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const input = useRef<HTMLInputElement>(null);
+  useEffect(() => { if (editing) input.current?.focus(); }, [editing]);
+  const problem = updateProblem({ title: draft });
+  const unchanged = draft === issue.title;
+  const save = async () => {
+    if (writing || problem || unchanged) return;
+    setError(null);
+    try {
+      const done = await write(() => issuesApi().update(issue, { title: draft }));
+      if (done) setEditing(false);
+    } catch (failure) {
+      // The draft stays exactly as it was typed.
+      setError(failureWords(failure));
+    }
+  };
+  if (editing) {
+    return (
+      <form
+        className="iss-title-form"
+        onSubmit={(event) => { event.preventDefault(); void save(); }}
+        onKeyDown={(event) => { if (event.key === "Escape" && !writing) { event.stopPropagation(); setEditing(false); } }}
+      >
+        <input
+          ref={input}
+          aria-label="Title"
+          value={draft}
+          disabled={writing}
+          aria-invalid={problem !== null || undefined}
+          onChange={(event) => setDraft(event.target.value)}
+        />
+        <Button small tone="primary" type="submit" busy={writing} disabled={problem !== null || unchanged}>Save</Button>
+        <Button small onClick={() => setEditing(false)} disabled={writing}>Cancel</Button>
+        {problem ? <p className="iss-edit-error" role="alert">{problem}</p> : null}
+        {error ? <p className="iss-edit-error" role="alert">{error}</p> : null}
+      </form>
+    );
+  }
+  const pencil = !offered ? null : (
+    <button type="button" className="iss-icb" aria-label="Edit title" aria-expanded={false} disabled={writing} onClick={() => { setDraft(issue.title); setError(null); setEditing(true); }}>
+      <Pencil size={13} aria-hidden />
+    </button>
+  );
+  return (
+    <span className="iss-title-line">
+      <h1 tabIndex={-1} data-page-title>{issue.title}</h1>
+      {pencil}
+    </span>
+  );
+}
+
 type Kind = "labels" | "assignees";
+
+/** The trackers whose issues hold one assignee at most (the core refuses a second with 400, which stays as a backstop). */
+const ONE_ASSIGNEE: readonly TrackerKind[] = ["azure_devops", "linear"];
 
 /** One row of a picker: the key the list checks it by, the words it shows, and an assignee's login when the row is a person. */
 interface Item {
@@ -137,15 +197,15 @@ interface PickerProps {
   current: string[];
   /** What is already chosen, drawn first and checked: the issue's own labels and people, or nothing for a new issue. */
   mine: { labels: string[]; assignees: { login: string }[] };
-  /** Whether the service offers the writes; otherwise the plus is the Planned pill. */
+  /** Whether the service offers the writes; otherwise the plus is omitted. */
   offered: boolean;
   /** A write in flight: the picker's own controls are off. */
   busy: boolean;
   /** The plus's accessible name and the picker's heading, in the frame's words ("Change labels", "Choose labels"). */
   label: string;
   heading: string;
-  /** Called with the whole new set on Apply; a rejection is shown as the page does and keeps the picker open. */
-  save(choice: PickChoice): Promise<boolean> | boolean;
+  /** Called with the whole new set on Apply and the candidates it was resolved from; a rejection is shown as the page does and keeps the picker open. */
+  save(choice: PickChoice, candidates: readonly IssuePerson[]): Promise<boolean> | boolean;
 }
 
 /**
@@ -162,7 +222,9 @@ export function Picker({ kind, target, current, mine, offered, busy, label, head
   const request = useRef<AbortController | null>(null);
   const group = useId();
   const noun = kind === "labels" ? "labels" : "assignees";
-  const limit = kind === "labels" ? LABELS_MAX : ASSIGNEES_MAX;
+  // Azure DevOps and Linear hold one assignee at most: a pick replaces the person, and Unassign clears it.
+  const single = kind === "assignees" && ONE_ASSIGNEE.includes(target.tracker);
+  const limit = kind === "labels" ? LABELS_MAX : single ? 1 : ASSIGNEES_MAX;
   useEffect(() => () => request.current?.abort(), []);
 
   const load = () => {
@@ -184,9 +246,7 @@ export function Picker({ kind, target, current, mine, offered, busy, label, head
   };
   const close = () => { request.current?.abort(); setOpen(false); };
 
-  if (!offered && !open) {
-    return <PlannedControl label={label} what={kind === "labels" ? "Changing labels" : "Changing assignees"}><Plus size={13} aria-hidden /></PlannedControl>;
-  }
+  if (!offered && !open) return null;
   const button = (
     <button type="button" className="iss-icb" aria-label={label} aria-expanded={open} disabled={open || busy} onClick={openIt}>
       <Plus size={13} aria-hidden />
@@ -198,24 +258,30 @@ export function Picker({ kind, target, current, mine, offered, busy, label, head
   const items = itemsFor(kind, mine, candidates);
   const wanted = filter.trim().toLowerCase();
   const shown = items.filter((item) => item.name.toLowerCase().includes(wanted)).slice(0, 250);
-  // A `Map`, not an object: a login comes from the tracker and could be `__proto__`.
-  const ids = new Map((candidates?.assignees ?? []).map((who) => [who.login, who.id] as const));
   const chosen = items.filter((item) => picked.has(item.id));
   const tooMany = picked.size > limit;
   const unchanged = picked.size === current.length && current.every((id) => picked.has(id));
   const problem = tooMany ? `An issue can have at most ${limit} ${noun}.` : null;
+  const pickOne = (id: string | null) => setPicked(new Set(id === null ? [] : [id]));
+  const replaced = single && current.length === 1 && picked.size === 1 && !picked.has(current[0]!) ? { from: current[0]!, to: [...picked][0]! } : null;
   const toggle = (id: string) => setPicked((now) => { const next = new Set(now); if (next.has(id)) next.delete(id); else next.add(id); return next; });
   const apply = async () => {
     if (busy || problem || unchanged || read.status !== "ready") return;
     setError(null);
-    const choice: PickChoice = kind === "labels"
-      ? { labels: chosen.map((item) => item.name) }
-      // A person goes out by the candidate's id, never by a login typed by hand. A current assignee the candidates do not
-      // carry has no id here; the candidates are built for GitHub only, and GitHub addresses a person by login, so the
-      // issue's own login is what the write sends for her (docs/issues.md, "As built, GitHub").
-      : { assignees: chosen.flatMap((item) => item.login === undefined ? [] : [{ login: item.login, id: ids.get(item.login) ?? item.login }]) };
+    let choice: PickChoice;
+    if (kind === "labels") {
+      choice = { labels: chosen.map((item) => item.name) };
+    } else {
+      // A person goes out by the candidate's `id`, never by a login typed by hand. A current assignee the candidates do not
+      // carry has no id here: GitHub, Forgejo and Azure DevOps take her login as one, while GitLab and Linear key a person by
+      // another id, so that apply is refused here rather than dropping her or sending her login as an id. A display name two
+      // candidates carry is refused by the same call, and the candidates go with the ids so the wire body can check them again.
+      const built = assigneeChoice(target.tracker, chosen.flatMap((item) => item.login === undefined ? [] : [item.login]), candidates?.assignees ?? []);
+      if ("problem" in built) { setError(built.problem); return; }
+      choice = { assignees: built.people };
+    }
     try {
-      if (await save(choice)) setOpen(false);
+      if (await save(choice, candidates?.assignees ?? [])) setOpen(false);
     } catch (failure) {
       setError(failureWords(failure));
     }
@@ -224,7 +290,7 @@ export function Picker({ kind, target, current, mine, offered, busy, label, head
     <>
       {button}
       <form className="iss-edit iss-pick-form" role="group" aria-labelledby={group} onSubmit={(event) => { event.preventDefault(); void apply(); }} onKeyDown={(event) => { if (event.key === "Escape" && !busy) { event.stopPropagation(); close(); } }}>
-        <b id={group}>{heading}</b>
+        <b id={group}>{single ? "Assign one person" : heading}</b>
         {read.status === "loading" ? <p className="iss-quiet" role="status">Loading {noun}…</p> : null}
         {read.status === "error" ? (
           <div className="iss-start-fail" role="alert">
@@ -236,15 +302,26 @@ export function Picker({ kind, target, current, mine, offered, busy, label, head
           <>
             <input type="search" aria-label={`Filter ${noun}`} placeholder={`Filter ${noun}`} value={filter} onChange={(event) => setFilter(event.target.value)} />
             <ul className="iss-pick-items">
+              {single && current.length > 0 ? (
+                <li>
+                  <label>
+                    <input type="radio" name={group} checked={picked.size === 0} disabled={busy} onChange={() => pickOne(null)} />
+                    <span>Unassign</span>
+                  </label>
+                </li>
+              ) : null}
               {shown.length === 0 ? <li className="iss-quiet">{items.length === 0 ? `No ${noun} to choose from.` : `No ${noun} match.`}</li> : shown.map((item) => (
                 <li key={item.id}>
                   <label>
-                    <input type="checkbox" checked={picked.has(item.id)} disabled={busy} onChange={() => toggle(item.id)} />
+                    {single
+                      ? <input type="radio" name={group} checked={picked.has(item.id)} disabled={busy} onChange={() => pickOne(item.id)} />
+                      : <input type="checkbox" checked={picked.has(item.id)} disabled={busy} onChange={() => toggle(item.id)} />}
                     <span>{capText(item.name, 80)}</span>
                   </label>
                 </li>
               ))}
             </ul>
+            {replaced ? <p className="iss-quiet">Choosing {replaced.to} replaces {replaced.from}. Only one person can be assigned on {trackerName(target.tracker)}.</p> : null}
             {read.data.truncated ? <p className="iss-quiet">The list is cut short. One that is missing may still exist.</p> : null}
           </>
         ) : null}
@@ -271,9 +348,9 @@ export function PickerEditor({ kind, issue, offered, write, writing }: EditProps
       busy={writing}
       label={kind === "labels" ? "Change labels" : "Change assignees"}
       heading={kind === "labels" ? "Change labels" : "Change assignees"}
-      save={async (choice) => {
+      save={async (choice, candidates) => {
         const input = kind === "labels" ? { labels: choice.labels ?? [] } : { assignees: (choice.assignees ?? []).map((who) => who.id) };
-        return (await write(() => issuesApi().update(issue, input))) !== null;
+        return (await write(() => issuesApi().update(issue, input, candidates))) !== null;
       }}
     />
   );

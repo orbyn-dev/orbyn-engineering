@@ -23,9 +23,9 @@ it("says a missing SDK fails the run, and names the CLI path only for Claude", (
 });
 
 it("reads an auth error as an expired sign-in with the engine's own command", () => {
-  const gap = engineGap(engine(), host({ last_error: { kind: "auth", message: "401", causes: [] } }));
+  const gap = engineGap(engine(), host({ last_error_kind: "auth" }));
   expect(gap).toMatchObject({ kind: "expired", chip: { label: "Expired" }, action: "sign_in_again", sentence: "Your sign-in expired. Sign in with claude." });
-  expect(engineGap(engine(), host({ last_error: { kind: "network", message: "x", causes: [] } }))).toBeNull();
+  expect(engineGap(engine(), host({ last_error_kind: "network" }))).toBeNull();
 });
 
 it("shows a host that is not ready in the picker, and models for one that is", () => {

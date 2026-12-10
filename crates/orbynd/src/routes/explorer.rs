@@ -72,6 +72,13 @@ fn refresh_of(query: &HashMap<String, String>) -> bool {
     matches!(query.get("refresh").map(String::as_str), Some("1" | "true"))
 }
 
+fn repo_id_of(query: &HashMap<String, String>) -> Option<String> {
+    query
+        .get("repo_id")
+        .filter(|value| !value.is_empty())
+        .cloned()
+}
+
 /// `?thread=<id>` names the thread asking, so a worktree another thread is running in
 /// comes back read-only for it.
 async fn worktrees(
@@ -80,11 +87,13 @@ async fn worktrees(
     Query(query): Params,
 ) -> ApiResult<impl IntoResponse> {
     let thread = Some(param(&query, "thread")).filter(|thread| !thread.is_empty());
+    let refresh = refresh_of(&query);
     Ok(Json(
-        state
-            .core
-            .explorer_worktrees(&id, thread, refresh_of(&query))
-            .await?,
+        orbyn_core::in_repo(
+            repo_id_of(&query),
+            state.core.explorer_worktrees(&id, thread, refresh),
+        )
+        .await?,
     ))
 }
 
@@ -95,17 +104,17 @@ async fn tree(
     Path((id, worktree)): Path<(String, String)>,
     Query(query): Params,
 ) -> ApiResult<impl IntoResponse> {
+    let path = param(&query, "path");
+    let filter = param(&query, "filter");
+    let refresh = refresh_of(&query);
     Ok(Json(
-        state
-            .core
-            .explorer_tree(
-                &id,
-                &worktree,
-                param(&query, "path"),
-                param(&query, "filter"),
-                refresh_of(&query),
-            )
-            .await?,
+        orbyn_core::in_repo(
+            repo_id_of(&query),
+            state
+                .core
+                .explorer_tree(&id, &worktree, path, filter, refresh),
+        )
+        .await?,
     ))
 }
 
@@ -114,12 +123,50 @@ async fn file(
     Path((id, worktree)): Path<(String, String)>,
     Query(query): Params,
 ) -> ApiResult<impl IntoResponse> {
+    let path = param(&query, "path");
     Ok(Json(
-        state
-            .core
-            .explorer_file(&id, &worktree, param(&query, "path"))
-            .await?,
+        orbyn_core::in_repo(
+            repo_id_of(&query),
+            state.core.explorer_file(&id, &worktree, path),
+        )
+        .await?,
     ))
+}
+
+/// The lease on the worktrees a client watches, and the hint it starts with: one `data_changed` per project, so a client catches up
+/// after the watch became live (also after focus or a reconnect). It is the same hint as the shell event stream. Shared by
+/// `GET /api/explorer/events` and the multiplexed stream's `explorer:` topic.
+pub(super) async fn explorer_lease(
+    core: &std::sync::Arc<orbyn_core::Core>,
+    raw: &str,
+) -> Result<
+    (
+        Vec<ShellEvent>,
+        Vec<std::sync::Arc<orbyn_core::project::explorer::ExplorerWatch>>,
+    ),
+    CoreError,
+> {
+    let pairs = watch_pairs(raw)?;
+    let watches = core.explorer_watch(&pairs).await?;
+    let ready = pairs
+        .into_iter()
+        .map(|(project, _)| project)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .map(|project| ShellEvent::DataChanged {
+            what: format!("explorer:{project}"),
+        })
+        .collect();
+    Ok((ready, watches))
+}
+
+/// The project and worktree id pairs of a watch request, as the explorer's own stream and the `vcs-branch:` topic read them.
+pub(super) fn watch_pairs(raw: &str) -> Result<Vec<(String, String)>, CoreError> {
+    if raw.len() > 8192 {
+        return Err(CoreError::Invalid("Too many worktrees to watch.".into()));
+    }
+    serde_json::from_str(raw)
+        .map_err(|_| CoreError::Invalid("Expected project and worktree id pairs.".into()))
 }
 
 /// This stream owns the leases; actual changes use the existing shell event channel.
@@ -127,26 +174,12 @@ async fn events(
     State(state): State<AppState>,
     Query(query): Params,
 ) -> ApiResult<Sse<impl Stream<Item = Result<Event, Infallible>>>> {
-    let raw = param(&query, "worktrees");
-    if raw.len() > 8192 {
-        return Err(CoreError::Invalid("Too many worktrees to watch.".into()).into());
-    }
-    let pairs: Vec<(String, String)> = serde_json::from_str(raw)
-        .map_err(|_| CoreError::Invalid("Expected project and worktree id pairs.".into()))?;
-    let watches = state.core.explorer_watch(&pairs).await?;
-    // A ready frame lets the client catch up after the watch became live, including
-    // after focus or a reconnect. It is the same hint as the shell event stream.
-    let projects = pairs
+    let (ready, watches) = explorer_lease(&state.core, param(&query, "worktrees")).await?;
+    let frames = ready
         .into_iter()
-        .map(|(project, _)| project)
-        .collect::<BTreeSet<_>>();
-    let frames = projects
-        .into_iter()
-        .map(|project| {
+        .map(|event| {
             Ok(Event::default()
-                .json_data(ShellEvent::DataChanged {
-                    what: format!("explorer:{project}"),
-                })
+                .json_data(event)
                 .expect("a topic serializes"))
         })
         .collect::<Vec<Result<Event, Infallible>>>();

@@ -196,6 +196,11 @@ mod tests {
         );
         assert!(!super::source(Some("../x")).1);
         assert!(!super::source(None).1);
+        // `build.rs` names the commit when it can, so the playbook of this build agrees with whatever it named.
+        assert_eq!(
+            playbook.source_exact,
+            option_env!("ORBYN_SOURCE_REVISION").is_some()
+        );
     }
 
     use super::*;

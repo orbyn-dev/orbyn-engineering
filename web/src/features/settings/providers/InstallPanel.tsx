@@ -1,9 +1,10 @@
 import { Check, Info, TriangleAlert } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { addRegistryEntry, api, engineInstalls } from "../api";
 import type { EngineStatus } from "../../../api/types";
 import type { InstallOutcome } from "../../../generated/InstallOutcome";
 import { toFailure, useAsync } from "../../../lib/useAsync";
+import { useConnection } from "../../../product/state/connection";
 import { useWorkspace } from "../../../product/state/workspace";
 import { Button, LinkButton } from "../../../ui/controls";
 import { SettingRow } from "../rows/SettingRow";
@@ -29,7 +30,8 @@ export function useInstallView(engine: EngineStatus) {
   const latest = installs.data?.outcomes.find((outcome) => outcome.kind !== "remove") ?? null;
   const fresh = latest !== null && (!latest.ok || Date.now() - Date.parse(latest.finished_at) < DONE_SHOWN_MS);
   const shown = running ? null : fresh ? latest : null;
-  return { running, shown, live: running ? live : undefined, vendorPage: installs.data?.vendor_page ?? null };
+  const installCommand = engine.install_command ?? installs.data?.install_command ?? null;
+  return { running, shown, live: running ? live : undefined, vendorPage: installs.data?.vendor_page ?? null, installCommand, reload };
 }
 
 export type InstallView = ReturnType<typeof useInstallView>;
@@ -70,9 +72,11 @@ export function InstallBanner({ engine, view }: { engine: EngineStatus; view: In
     try {
       // A registry agent is installed again through the registry, not as a recommended version.
       if (outcome.kind === "install" && engine.id.startsWith("acp-")) await addRegistryEntry(engine.id.slice(4), undefined);
+      else if (outcome.kind === "install" && !engine.installed && (engine.install_command || view.installCommand)) await api.installEngine(engine.id);
       else if (outcome.kind === "install") await api.installRecommended(engine.id);
       else await api.updateEngine(engine.id);
       await refreshEngines();
+      view.reload();
     } catch (failure) { setError(toFailure(failure).message); } finally { setAgain(false); }
   };
   const copy = async () => {
@@ -95,7 +99,7 @@ export function InstallBody({ view }: { view: InstallView }) {
     return (
       <>
         {view.live ? <InstallLog command={view.live.command} lines={view.live.lines} /> : null}
-        <p className="pa-cap">An update can’t be stopped once it starts: stopping an installer halfway could leave the engine half-written. You can close this page; it keeps going.</p>
+        <p className="pa-cap">Updates can’t be cancelled mid-install. You can close this page while it runs.</p>
       </>
     );
   }
@@ -104,28 +108,74 @@ export function InstallBody({ view }: { view: InstallView }) {
 }
 
 /**
- * An engine that is not installed. Orbyn installs no native engine itself: before the
- * program exists no installer provably owns it, so the card links to the vendor's own page.
+ * An engine that is not installed. When an official install command is available, offers
+ * one-click install alongside the vendor's instructions page and an on-demand re-check.
  */
 export function VendorInstall({ engine, view, checking, onCheck }: { engine: EngineStatus; view: InstallView; checking: boolean; onCheck(): void }) {
   const page = view.vendorPage;
+  const installCommand = engine.install_command ?? view.installCommand;
+  const offline = useConnection((state) => state.offline);
+  const remote = useConnection((state) => state.remote);
+  const refreshEngines = useWorkspace((state) => state.refreshEngines);
+  const [installing, setInstalling] = useState(false);
+  const [installError, setInstallError] = useState<string | null>(null);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+  const busy = installing || view.running;
+  const install = async () => {
+    if (busy) return;
+    setInstalling(true);
+    setInstallError(null);
+    try {
+      await api.installEngine(engine.id);
+      await refreshEngines();
+      if (mounted.current) view.reload();
+    } catch (failure) {
+      if (mounted.current) {
+        setInstallError(toFailure(failure).message);
+        view.reload();
+      }
+    } finally {
+      if (mounted.current) setInstalling(false);
+    }
+  };
   // "Orbyn looks again when you come back": returning to the window checks once.
   useEffect(() => {
-    const back = () => { if (!checking) onCheck(); };
+    const back = () => { if (!checking && !busy) onCheck(); };
     window.addEventListener("focus", back);
     return () => window.removeEventListener("focus", back);
-  }, [checking, onCheck]);
+  }, [busy, checking, onCheck]);
   return (
     <>
       <SettingsBanner icon={<Info size={16} aria-hidden />} tone="info">{engine.name} isn’t installed on this computer.</SettingsBanner>
       <SettingRow title="Install"
         description={page
-          ? `Follow ${engine.name}’s own instructions on its official install page, ${page.domain}. Orbyn installs nothing itself.`
-          : `Follow ${engine.name}’s own install instructions. Orbyn installs nothing itself.`}>
+          ? `Install using ${engine.name}’s instructions (${page.domain}).`
+          : `Install using ${engine.name}’s own instructions.`}>
         {page ? <LinkButton small href={page.url} target="_blank" rel="noreferrer noopener">Open {engine.name}’s instructions · {page.domain}</LinkButton> : null}
       </SettingRow>
-      <SettingRow title="After installing" description="Orbyn looks again when you come back, or on demand.">
-        <Button small busy={checking} onClick={onCheck}>Check again</Button>
+      <SettingRow
+        title="After installing"
+        description="Orbyn looks again when you come back, or on demand."
+        error={installError && !(view.shown && !view.shown.ok) ? installError : undefined}
+      >
+        {installCommand ? (
+          <Button
+            tone="primary"
+            small
+            aria-label={`Install ${engine.name}`}
+            title={installCommand}
+            busy={busy}
+            disabled={busy || offline || remote}
+            onClick={() => void install()}
+          >
+            {busy ? "Installing…" : `Install ${engine.name}`}
+          </Button>
+        ) : null}
+        <Button small busy={checking} disabled={busy} onClick={onCheck}>Check again</Button>
       </SettingRow>
     </>
   );

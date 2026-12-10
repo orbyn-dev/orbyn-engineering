@@ -15,6 +15,7 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/usage", get(usage).post(usage))
         .route("/api/usage/refresh", post(refresh_usage))
+        .route("/api/usage/scan", get(scan_progress))
         .route("/api/limits", get(limits_overview))
         .route("/api/threads/{id}/limits", get(thread_limits))
         .route("/api/engines/{id}/limits", get(engine_limits))
@@ -38,6 +39,14 @@ fn period(query: &HashMap<String, String>) -> ApiResult<Option<u32>> {
 /// Set once Usage has been read, which is what makes the next launch warm the scan.
 pub const USAGE_OPENED: &str = "usage_opened";
 
+fn device_selector(query: &HashMap<String, String>) -> Option<&str> {
+    query
+        .get("device")
+        .map(String::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+}
+
 async fn usage(
     State(state): State<AppState>,
     Query(query): Query<HashMap<String, String>>,
@@ -47,14 +56,21 @@ async fn usage(
     }
     let settings = state.core.store.settings()?;
     let days = period(&query)?;
+    let device = device_selector(&query);
     // Cursor bills to the account: bring its history up to date when the person saved a key. A
     // failure leaves the report as the store holds it.
     let _ = state.core.refresh_cursor_usage(days).await;
+    if state.core.account.is_usage_sync_active() {
+        let core = state.core.clone();
+        tokio::spawn(async move {
+            let _ = core.sync_usage_now().await;
+        });
+    }
     Ok(Json(
         state
             .core
             .usage
-            .report(Some(&state.core.store), &settings, days)
+            .report_for_device(Some(&state.core.store), &settings, days, device)
             .await?,
     ))
 }
@@ -67,16 +83,29 @@ async fn refresh_usage(
     state.core.usage.forget();
     let settings = state.core.store.settings()?;
     let days = period(&query)?;
+    let device = device_selector(&query);
     // Cursor bills to the account: bring its history up to date when the person saved a key. A
     // failure leaves the report as the store holds it.
     let _ = state.core.refresh_cursor_usage(days).await;
+    if state.core.account.is_usage_sync_active() {
+        let _ = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            state.core.sync_usage_now(),
+        )
+        .await;
+    }
     Ok(Json(
         state
             .core
             .usage
-            .report(Some(&state.core.store), &settings, days)
+            .report_for_device(Some(&state.core.store), &settings, days, device)
             .await?,
     ))
+}
+
+/// How far the usage scan has got, while it runs. It never waits on the scan.
+async fn scan_progress(State(state): State<AppState>) -> impl IntoResponse {
+    Json(state.core.usage.scan_progress())
 }
 
 fn forced(query: &HashMap<String, String>) -> bool {

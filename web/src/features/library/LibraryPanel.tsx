@@ -9,7 +9,7 @@ import { libraryApi, useLibrary, useSuggestions, type LibraryData } from "./api"
 import type { EnvSet, Kind, Prompt, RepoEnvSet, RepoPrompt, RepoWorkflow, Suggestions, SuggestionFile, Workflow } from "./contract";
 import { ImportLibraryDialog } from "./ImportLibraryDialog";
 import { ItemForm } from "./ItemForm";
-import { exportFileName, importNotice, plain, sourceLabel } from "./model";
+import { duplicateWorkflowName, exportFileName, importNotice, plain, sourceLabel, workflowReadOnlyState } from "./model";
 import { DeleteItem, EnvSetPage, PromptPage, WorkflowPage } from "./Pages";
 import { UseDialog, type UseMode } from "./UseDialog";
 import "./library.css";
@@ -87,6 +87,8 @@ function LibraryBody({ threadId, projectId, data, reload, typeIntoTerminal, tab,
   const suggestions: Suggestions = repoRead.data ?? { workflows: [], prompts: [], env_sets: [], problems: [] };
   const copying = useRef(false);
   const [busyCopy, setBusyCopy] = useState(false);
+  const duplicating = useRef(false);
+  const [busyDuplicate, setBusyDuplicate] = useState(false);
   // One hidden picker for the one Import action; the file is read and dry-run in the sheet, never here.
   const picker = useRef<HTMLInputElement>(null);
   const picks = useRef(0);
@@ -123,6 +125,33 @@ function LibraryBody({ threadId, projectId, data, reload, typeIntoTerminal, tab,
     }
   };
 
+  const duplicateOne = async (workflow: Workflow) => {
+    if (duplicating.current) return;
+    duplicating.current = true;
+    setBusyDuplicate(true);
+    setNotice("");
+    try {
+      const nextName = duplicateWorkflowName(workflow.name, data.workflows);
+      const created = await libraryApi().createWorkflow({
+        name: nextName,
+        description: workflow.description,
+        command: workflow.command,
+        params: workflow.params,
+        env_set_ids: workflow.env_set_ids,
+      });
+      setTab("personal");
+      setPick({ origin: "personal", kind: "workflow", key: created.id });
+      setNotice(`Duplicated ${plain(created.name, 40)} to Personal. You can edit it now.`);
+      reload();
+    } catch (failure) {
+      const known = failure instanceof ApiFailure ? new Map([["name_taken", "Personal already has an item with that name. Rename or delete it first."], ["library_limit", "The library is full for workflows. Delete one to add another."]]).get(failure.code) : undefined;
+      setNotice(known ?? `Couldn’t duplicate it. ${failure instanceof ApiFailure ? plain(failure.message, 160) : "Something went wrong."}`);
+    } finally {
+      duplicating.current = false;
+      setBusyDuplicate(false);
+    }
+  };
+
   // Export is one toolbar button and no screen of its own: the service builds the document, the browser saves it, nothing is written.
   // A multi-click gesture saves one file: only its first click counts, and `exporting` covers an export still pending.
   const exporting = useRef(false);
@@ -135,7 +164,7 @@ function LibraryBody({ threadId, projectId, data, reload, typeIntoTerminal, tab,
     try {
       const document = await libraryApi().exportLibrary();
       saveBlob(exportFileName(document.exported_at), new Blob([JSON.stringify(document, null, 2)], { type: "application/json" }));
-      setNotice("Exported the library to a JSON file. It holds every kind; an env set goes by key name only, never a value.");
+      setNotice("Exported library to JSON (env sets include key names only, never values).");
     } catch (failure) {
       const older = failure instanceof ApiFailure && (failure.status === 404 || failure.code === "not_found");
       setNotice(older ? "This service has no library export. Update Orbyn, then try again." : `Couldn’t export the library. ${failure instanceof ApiFailure ? plain(failure.message, 160) : "Something went wrong."}`);
@@ -161,7 +190,7 @@ function LibraryBody({ threadId, projectId, data, reload, typeIntoTerminal, tab,
   const personal = tab === "personal" ? [
     section("workflow", workflows.map((one) => row("personal", "workflow", one.id, one.name, `${from(one.source)}${one.description || "No description"} · ${count(one.params.length, "parameter")}`))),
     section("prompt", prompts.map((one) => row("personal", "prompt", one.id, one.name, `${from(one.source)}${one.description || "No description"} · ${count(one.params.length, "parameter")}`))),
-    section("env_set", sets.map((one) => row("personal", "env_set", one.id, one.name, `${count(one.keys.length, "variable")}${one.status === "planned" ? " · Planned" : ""}`))),
+    section("env_set", sets.map((one) => row("personal", "env_set", one.id, one.name, `${count(one.keys.length, "variable")}${one.status === "planned" ? " · Names only" : ""}`))),
   ] : [];
   const repo = tab === "repo" ? [
     section("workflow", repoWorkflows.map((one) => row("repo", "workflow", refKey(one), one.name, `${one.description || "No description"} · ${count(one.params.length, "parameter")}`))),
@@ -182,8 +211,12 @@ function LibraryBody({ threadId, projectId, data, reload, typeIntoTerminal, tab,
     const copy = () => { if (repoItem) void copyOne(selected as RepoWorkflow | RepoPrompt | RepoEnvSet); };
     if (pick.kind === "workflow") {
       const one = selected as Workflow | RepoWorkflow;
-      return <WorkflowPage workflow={one} repo={repoItem} sets={data.envSets} hasThread busyCopy={busyCopy} onCopy={copy}
-        onUse={(mode) => setOpen({ what: "use", mode, kind: "workflow", item: one as Workflow })} onEdit={() => setOpen({ what: "form", kind: "workflow", item: one as Workflow })} onDelete={() => setOpen({ what: "delete", kind: "workflow", id: (one as Workflow).id, name: one.name })} />;
+      const locked = workflowReadOnlyState(one, repoItem).readOnly;
+      return <WorkflowPage workflow={one} repo={repoItem} sets={data.envSets} hasThread={Boolean(threadId)} busyCopy={busyCopy} busyDuplicate={busyDuplicate} onCopy={copy}
+        onDuplicate={repoItem ? undefined : () => void duplicateOne(one as Workflow)}
+        onUse={(mode) => setOpen({ what: "use", mode, kind: "workflow", item: one as Workflow })}
+        onEdit={() => { if (!locked) setOpen({ what: "form", kind: "workflow", item: one as Workflow }); }}
+        onDelete={() => { if (!locked) setOpen({ what: "delete", kind: "workflow", id: (one as Workflow).id, name: one.name }); }} />;
     }
     if (pick.kind === "prompt") {
       const one = selected as Prompt | RepoPrompt;
@@ -191,7 +224,7 @@ function LibraryBody({ threadId, projectId, data, reload, typeIntoTerminal, tab,
         onUse={(mode) => setOpen({ what: "use", mode, kind: "prompt", item: one as Prompt })} onEdit={() => setOpen({ what: "form", kind: "prompt", item: one as Prompt })} onDelete={() => setOpen({ what: "delete", kind: "prompt", id: (one as Prompt).id, name: one.name })} />;
     }
     const one = selected as EnvSet | RepoEnvSet;
-    return <EnvSetPage set={one} repo={repoItem} busyCopy={busyCopy} onCopy={copy} onChanged={reload}
+    return <EnvSetPage set={one} repo={repoItem} threadId={threadId} hasThread={Boolean(threadId)} busyCopy={busyCopy} onCopy={copy} onChanged={reload}
       onEdit={() => setOpen({ what: "form", kind: "env_set", item: one as EnvSet })} onDelete={() => setOpen({ what: "delete", kind: "env_set", id: (one as EnvSet).id, name: one.name })} />;
   })() : null;
 
@@ -200,7 +233,6 @@ function LibraryBody({ threadId, projectId, data, reload, typeIntoTerminal, tab,
       <div className="lib-head" role="tablist" aria-label="Library">
         <button type="button" role="tab" aria-selected={tab === "repo"} className="lib-tab" onClick={() => setTab("repo")}>From repo · {repoTotal}</button>
         <button type="button" role="tab" aria-selected={tab === "personal"} className="lib-tab" onClick={() => setTab("personal")}>Personal · {personalTotal}</button>
-        <span className="lib-spacer" />
 
         <input
           ref={picker}
@@ -214,10 +246,11 @@ function LibraryBody({ threadId, projectId, data, reload, typeIntoTerminal, tab,
             if (file) setImportFile({ file, nonce: (picks.current += 1) });
           }}
         />
-        <Button small tone="quiet" icon={<Download size={14} aria-hidden />} busy={busyExport} onClick={(event) => { if (event.detail <= 1) void exportAll(); }}>Export</Button>
-        <Button small tone="quiet" icon={<Upload size={14} aria-hidden />} onClick={() => picker.current?.click()}>Import</Button>
-
-        <Button small icon={<Plus size={14} aria-hidden />} onClick={() => setOpen({ what: "form", kind: null, item: null })}>New item</Button>
+        <div className="lib-head-actions">
+          <Button small tone="quiet" icon={<Download size={14} aria-hidden />} busy={busyExport} onClick={(event) => { if (event.detail <= 1) void exportAll(); }}>Export</Button>
+          <Button small tone="quiet" icon={<Upload size={14} aria-hidden />} onClick={() => picker.current?.click()}>Import</Button>
+          <Button small icon={<Plus size={14} aria-hidden />} onClick={() => setOpen({ what: "form", kind: null, item: null })}>New item</Button>
+        </div>
       </div>
       <label className="lib-search">
         <Search size={14} aria-hidden />
@@ -236,7 +269,7 @@ function LibraryBody({ threadId, projectId, data, reload, typeIntoTerminal, tab,
       {total === 0 && !needle ? (
         <div className="lib-empty">
           <b>{tab === "repo" ? "No team items in this repo" : "Nothing saved on this computer"}</b>
-          <p className="field-hint">{tab === "repo" ? <>Orbyn shows the workflows, prompts and env sets your team already keeps in <code>.orbyn/</code>. It reads them; it does not create or change anything in the repo. Save your own in Personal.</> : "Save a command you repeat, a prompt you reuse or a set of variables. They are not in the repo and stay on this computer."}</p>
+          <p className="field-hint">{tab === "repo" ? <>Reads workflows, prompts, and env sets from <code>.orbyn/</code> without modifying the repo.</> : "Save reusable commands, prompts, or env sets locally."}</p>
           <Button onClick={() => setOpen({ what: "form", kind: null, item: null })}>{tab === "repo" ? "New personal item" : "New item"}</Button>
         </div>
       ) : (
@@ -252,7 +285,7 @@ function LibraryBody({ threadId, projectId, data, reload, typeIntoTerminal, tab,
           onClose={() => setOpen(null)} />
       ) : null}
       {open?.what === "use" ? (
-        <UseDialog item={open.item} kind={open.kind} mode={open.mode} where={{ thread_id: threadId }}
+        <UseDialog item={open.item} kind={open.kind} mode={open.mode} where={{ thread_id: threadId }} sets={data.envSets}
           onRun={() => undefined}
           onInsert={(mode, text) => place(threadId, mode, text, typeIntoTerminal)}
           onClose={() => setOpen(null)} />

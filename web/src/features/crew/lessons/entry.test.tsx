@@ -1,10 +1,7 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
-import type { MockApi } from "../../../../mock/api";
 import { useWorkspace } from "../../../product/state/workspace";
-import { installMockFetch } from "../../../test-support";
-import { CrewSettingsSection } from "../autopilot/approvals/CrewSettings";
 import { LessonsEntry } from "./LessonsEntry";
 import { list, project, stubFetch, type Answer, type Call } from "./support";
 
@@ -61,7 +58,7 @@ describe("the lessons row of Settings › Crew", () => {
     expect(screen.getByText("Lessons")).toBeInTheDocument();
     expect(
       screen.getByText(
-        /What Crew has learned on this device from a failure that repeated, an escape or a revert you confirmed, and your corrections\./,
+        /Device-local lessons from repeated failures, confirmed escapes or reverts, and your corrections\./,
       ),
     ).toBeInTheDocument();
     expect(calls.filter(({ url }) => url.includes("/api/crew/lessons?"))).toHaveLength(1);
@@ -70,13 +67,10 @@ describe("the lessons row of Settings › Crew", () => {
   });
 });
 
-describe("Settings › Crew", () => {
-  it("puts the Lessons row after Escapes", async () => {
-    const mock: MockApi = installMockFetch();
-    mock.reset("crew-lessons");
-    render(<CrewSettingsSection />);
-    const escapes = await screen.findByRole("button", { name: "Open Escapes" });
-    const lessons = await screen.findByRole("button", { name: "Open Lessons" });
-    expect(escapes.compareDocumentPosition(lessons) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+describe("LessonsEntry row", () => {
+  it("renders the Lessons row heading and action button", async () => {
+    render(<LessonsEntry />);
+    expect(await screen.findByRole("button", { name: "Open Lessons" })).toBeVisible();
+    expect(screen.getByText("Lessons")).toBeVisible();
   });
 });

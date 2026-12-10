@@ -5,6 +5,7 @@
 mod board;
 pub(in crate::crew) mod config;
 pub(super) mod deliver;
+mod lane;
 mod ledger;
 mod notify;
 mod post;

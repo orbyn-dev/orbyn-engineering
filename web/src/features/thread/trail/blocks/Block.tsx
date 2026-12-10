@@ -21,7 +21,7 @@ function stopNote(state: CallState): ReactNode {
   return state === "stopped" ? "Stopped" : null;
 }
 
-export function Block({ item, running, state, ms, cwd, live = false }: { item: ToolItem; running: boolean; state: CallState; ms: number | null; cwd: string | null; live?: boolean }) {
+export function Block({ item, running, state, ms, cwd, live = false, onNavigate }: { item: ToolItem; running: boolean; state: CallState; ms: number | null; cwd: string | null; live?: boolean; onNavigate?: () => void }) {
   const kind = callKind(item);
   const origin = { threadId: useThreadOfTimeline() ?? "", cwd: cwd ?? "" };
   const revealFile = useUi((s) => s.revealFile);
@@ -59,9 +59,9 @@ export function Block({ item, running, state, ms, cwd, live = false }: { item: T
     path,
     shown,
     stopped,
-    revealFile,
-    revealDiff,
-    showInBrowser,
+    revealFile: (...args) => { onNavigate?.(); revealFile(...args); },
+    revealDiff: (...args) => { onNavigate?.(); revealDiff(...args); },
+    showInBrowser: (...args) => { onNavigate?.(); showInBrowser(...args); },
     timing,
   };
 

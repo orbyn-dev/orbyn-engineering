@@ -1,9 +1,8 @@
 import { CircleCheck, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft, MessageSquare, SquareCheck } from "lucide-react";
-import type { PullListEntry } from "../../../api/types";
 import { compactAge } from "../../../lib/format";
 import { Button, IconButton } from "../../../ui/controls";
 import { ChecksCell, ChecksResult, CommentsCell, ReviewersCell, YourReviewCell, type CellEnv } from "./PullCells";
-import { changesNeedYou, checksView, yourReview, type PullDetails } from "../model/pullModel";
+import { changesNeedYou, checksView, yourReview, type PullDetails, type PullRowEntry } from "../model/pullModel";
 import { useLayoutWidth } from "../../../lib/useLayout";
 import { detailsKey, type DetailsByKey } from "../model/pullModel";
 import { RunMark } from "./RunMark";
@@ -14,7 +13,7 @@ import { RunMark } from "./RunMark";
  * not arrived, leave the word as it was rather than hiding a row's merge. While the details are still on their way
  * (`waiting`) no "Ready to merge" is drawn at all, so a row never says it can merge and then turns into Conflicts.
  */
-export const stateWord = (pull: PullListEntry["pull"], mergeable?: string | null, waiting = false) =>
+export const stateWord = (pull: PullRowEntry["pull"], mergeable?: string | null, waiting = false) =>
   pull.state === "merged"
     ? "Merged"
     : pull.state === "closed"
@@ -75,7 +74,7 @@ export function PullsSkeleton() {
  * neutral label (amber only on the person's own pull request), and the small amber Review asked marker when a review
  * is asked of the person. Only CSS shows it, under 600 px; the hidden cells it replaces are not read out then.
  */
-function PhoneLine({ entry, details, env }: { entry: PullListEntry; details: PullDetails | undefined; env: CellEnv }) {
+function PhoneLine({ entry, details, env }: { entry: PullRowEntry; details: PullDetails | undefined; env: CellEnv }) {
   const view = checksView(entry.pull);
   const mine = details ? yourReview(details, env.viewers) : undefined;
   const asked = mine !== undefined && mine !== null && mine.tone === "act" && mine.label === "Review requested";
@@ -95,22 +94,27 @@ function PhoneLine({ entry, details, env }: { entry: PullListEntry; details: Pul
 }
 
 export interface PullRowsProps {
-  rows: readonly PullListEntry[];
+  rows: readonly PullRowEntry[];
   details: DetailsByKey;
   /** The pull requests a crew run made, by `detailsKey`: the rows the marker leads. */
   runs: ReadonlySet<string>;
   env: CellEnv;
-  picked: readonly PullListEntry[];
+  picked: readonly PullRowEntry[];
   revealed: boolean;
   /** Merging needs the forge, so it is not offered with no network. */
   online: boolean;
   projectName(id: string): string;
-  onPick(entry: PullListEntry): void;
-  onOpen(entry: PullListEntry): void;
-  onReopen(entry: PullListEntry): void;
-  onReady(entry: PullListEntry): void;
-  onMerge(entry: PullListEntry): void;
-  onClose(entry: PullListEntry): void;
+  /** Overrides the second-line project/repository label (returns null to omit when one repo is chosen). */
+  rowLabel?(entry: PullRowEntry): string | null;
+  onPick(entry: PullRowEntry): void;
+  /** Opens the pull request on its first tab. */
+  onOpen(entry: PullRowEntry): void;
+  /** Opens the pull request at its Run page, which is the row's Crew run marker. */
+  onOpenRun(entry: PullRowEntry): void;
+  onReopen(entry: PullRowEntry): void;
+  onReady(entry: PullRowEntry): void;
+  onMerge(entry: PullRowEntry): void;
+  onClose(entry: PullRowEntry): void;
 }
 
 export function PullRows(props: PullRowsProps) {
@@ -120,15 +124,19 @@ export function PullRows(props: PullRowsProps) {
   return (
     <ul className="pull-rows" data-reveal={props.revealed || undefined}>
       {rows.map((entry) => {
-        const { project_id: project, pull } = entry;
-        const isPicked = picked.some((one) => one.project_id === project && one.pull.number === pull.number);
-        const row = details.get(detailsKey(project, pull.number));
+        const { project_id: project, repo_id: repoId, pull } = entry;
+        const rowKey = detailsKey(project, pull.number, repoId);
+        const isPicked = picked.some(
+          (one) => one.project_id === project && one.pull.number === pull.number && (one.repo_id ?? null) === (repoId ?? null),
+        );
+        const row = details.get(rowKey);
+        const placeName = props.rowLabel ? props.rowLabel(entry) : props.projectName(project);
         // Whether it merges cleanly comes with the row's details, so the word waits for them.
         // Details still on their way: mergeability is unknown, so the row claims no merge yet. A failed read keeps the old word.
         const word = stateWord(pull, row?.mergeable, row === undefined && env.status !== "failed" && env.status !== "ready");
         return (
           <li
-            key={`${project}:${pull.number}`}
+            key={rowKey}
             onClick={(event) => {
               if (!(event.target as HTMLElement).closest("button, input, a, .pull-cell[tabindex]")) props.onOpen(entry);
             }}
@@ -146,18 +154,22 @@ export function PullRows(props: PullRowsProps) {
                 onChange={() => props.onPick(entry)}
               />
             </span>
-            <button type="button" className="pull-open" onClick={() => props.onOpen(entry)}>
-              <span className="pull-row-title">
-                <span className="pull-row-name" data-quiet={pull.draft || pull.state !== "open" || undefined}>
-                  {pull.title}
+            {/* The title opens the pull request; the metadata line sits beside it, so the marker on it is a control of
+                its own rather than a button inside the row's button. */}
+            <span className="pull-titleline">
+              <button type="button" className="pull-open" onClick={() => props.onOpen(entry)}>
+                <span className="pull-row-title">
+                  <span className="pull-row-name" data-quiet={pull.draft || pull.state !== "open" || undefined}>
+                    {pull.title}
+                  </span>
+                  {word ? <span className="pull-state-word">{word}</span> : null}
                 </span>
-                {word ? <span className="pull-state-word">{word}</span> : null}
-              </span>
-              <small>
-                {runs.has(detailsKey(project, pull.number)) ? <RunMark first /> : null}
-                {[`#${pull.number}`, pull.head, props.projectName(project), pull.author].filter(Boolean).join(" · ")}
+              </button>
+              <small className="pull-row-meta">
+                {runs.has(rowKey) ? <RunMark first pull={pull.number} onOpen={() => props.onOpenRun(entry)} /> : null}
+                {[`#${pull.number}`, pull.head, placeName, pull.author].filter(Boolean).join(" · ")}
               </small>
-            </button>
+            </span>
             {phone ? <PhoneLine entry={entry} details={row} env={env} /> : null}
             <ChecksCell entry={entry} env={env} />
             <ReviewersCell entry={entry} details={row} env={env} />

@@ -5,7 +5,7 @@ import { engineName } from "./text";
 /**
  * The silence strip under the terminal drawer's tab row (Engineer Designs attention-badge): the engine console on screen stopped
  * printing and waits for the person. Copy and treatment come from the frame: an amber dot, "Waiting for you" in the amber text,
- * then the engine and how long it has been silent. Answer here is not built (attention-answer, Planned), so the strip has no action.
+ * then the engine and how long it has been silent. The strip has no action: the answer controls live on the thread's item (TerminalAttention).
  * It leaves with the waiting item, when the event clears or the item is dismissed on this window.
  */
 export function SilenceStrip({ threadId, terminalIds }: { threadId: string; terminalIds: readonly string[] }) {

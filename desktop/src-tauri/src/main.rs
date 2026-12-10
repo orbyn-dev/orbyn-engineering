@@ -14,7 +14,9 @@ mod menu;
 mod person_key;
 mod power;
 mod presence;
+mod quick_launcher;
 mod restart_policy;
+mod run_page_save;
 mod shell_state;
 mod snap_overlay;
 mod snapshot;
@@ -28,7 +30,7 @@ use menu::Zoom;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 use tauri::menu::{Menu, MenuItem};
-use tauri::tray::TrayIconBuilder;
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::webview::{NewWindowResponse, WebviewWindowBuilder};
 use tauri::{AppHandle, Manager, RunEvent, WebviewWindow, WindowEvent};
 use tauri_plugin_deep_link::DeepLinkExt;
@@ -46,6 +48,15 @@ struct WaitingLinks(Mutex<Vec<String>>);
 
 pub(crate) fn main_window(app: &AppHandle) -> Option<WebviewWindow> {
     app.get_webview_window("main")
+}
+
+pub(crate) fn core_app_url(app: &AppHandle) -> Option<url::Url> {
+    app.state::<Core>()
+        .0
+        .lock()
+        .expect("core slot")
+        .as_ref()
+        .map(CoreProcess::app_url)
 }
 
 pub(crate) fn reveal(app: &AppHandle) {
@@ -128,6 +139,10 @@ fn launch_core(app: &AppHandle) {
         show_failure(app, &error, false);
         return;
     }
+    if let Err(error) = quick_launcher::destroy_overlay_windows(app) {
+        show_failure(app, &error, false);
+        return;
+    }
     let state = app.state::<Core>();
     let mut slot = state.0.lock().expect("core slot");
     if let Some(previous) = slot.take() {
@@ -192,6 +207,9 @@ fn launch_core(app: &AppHandle) {
                 viewport,
                 screenshot,
                 allowed_ms,
+                console_ms,
+                metrics,
+                probe,
             } => {
                 // A request from a service this shell no longer runs is answered by nobody: the
                 // next service asks again for the work it still has.
@@ -209,6 +227,9 @@ fn launch_core(app: &AppHandle) {
                             viewport,
                             screenshot,
                             allowed_ms,
+                            console_ms,
+                            metrics,
+                            probe,
                         },
                     );
                 }
@@ -460,13 +481,40 @@ fn open_window(app: &AppHandle) -> tauri::Result<()> {
 
 fn install_tray(app: &AppHandle) -> tauri::Result<()> {
     let open = MenuItem::with_id(app, "open", "Open Orbyn Engineering", true, None::<&str>)?;
+    let launcher = MenuItem::with_id(
+        app,
+        "open-quick-launcher",
+        "Open quick launcher",
+        true,
+        None::<&str>,
+    )?;
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&open, &quit])?;
+    let menu = Menu::with_items(app, &[&open, &launcher, &quit])?;
     let mut tray = TrayIconBuilder::with_id(activity::TRAY)
-        .tooltip("Orbyn Engineering")
+        .tooltip("Orbyn — idle")
         .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                rect,
+                ..
+            } = event
+            {
+                let app = tray.app_handle().clone();
+                let _ = tray.app_handle().run_on_main_thread(move || {
+                    quick_launcher::toggle_menubar_popover(&app, Some(rect));
+                });
+            }
+        })
         .on_menu_event(|app, event| match event.id().as_ref() {
             "open" => reveal(app),
+            "open-quick-launcher" => {
+                let handle = app.clone();
+                let _ =
+                    app.run_on_main_thread(move || quick_launcher::open_quick_launcher(&handle));
+            }
             "quit" => app.exit(0),
             _ => {}
         });
@@ -554,17 +602,19 @@ fn main() {
         .manage(Core(Mutex::new(None)))
         .manage(presence::Presence::default())
         .manage(snapshot::SnapShot::default())
+        .manage(quick_launcher::QuickLauncher::default())
         .manage(Restarts::default())
         .manage(ServiceGeneration::default())
         .manage(app_update::Updates::default())
         .manage(WaitingLinks(Mutex::new(Vec::new())))
         .manage(ServicePort::default())
+        .manage(run_page_save::SavedRunPages::default())
         .manage(Zoom::default())
         .manage(activity::KeepAwake::default())
         .manage(menu::QuitItem::default())
         .menu(menu::build)
         .on_menu_event(menu::on_event)
-        .invoke_handler(tauri::generate_handler![restart_core, show_core_log, quit_core, presence::crew_presence, person_key::person_key, folder_picker::pick_folder, snapshot::snapshot_state, snapshot::snapshot_configure, snapshot::snapshot_capture, snapshot::snapshot_take, snapshot::snapshot_discard, snapshot::snapshot_setup, window_frame::window_menu_run, window_frame::window_set_maximize_rect])
+        .invoke_handler(tauri::generate_handler![restart_core, show_core_log, quit_core, presence::crew_presence, person_key::person_key, folder_picker::pick_folder, run_page_save::save_run_page, run_page_save::reveal_saved_run_page, snapshot::snapshot_state, snapshot::snapshot_configure, snapshot::snapshot_capture, snapshot::snapshot_take, snapshot::snapshot_discard, snapshot::snapshot_setup, quick_launcher::quick_launcher_state, quick_launcher::quick_launcher_configure, quick_launcher::quick_launcher_setup, quick_launcher::quick_launcher_open, quick_launcher::quick_launcher_hide, quick_launcher::menubar_action, window_frame::window_menu_run, window_frame::window_set_maximize_rect])
         .setup(|app| {
             core_process::startup_phase("setup-started");
             let handle = app.handle().clone();
@@ -572,15 +622,17 @@ fn main() {
             core_process::startup_phase("window-ready");
             install_tray(&handle)?;
             core_process::startup_phase("tray-ready");
+            handle.state::<quick_launcher::QuickLauncher>().apply_shortcut(&handle);
             let links = handle.clone();
             app.deep_link().on_open_url(move |event| {
                 for url in event.urls() {
                     open_link(&links, url.to_string());
                 }
             });
-            // The installer registers the scheme; a portable copy does it here.
+            // The installer registers the configured schemes; a portable copy does it here.
+            // A check build with no configured schemes must not replace the person's handler.
             #[cfg(windows)]
-            let _ = app.deep_link().register("orbyn");
+            let _ = app.deep_link().register_all();
             if let Ok(Some(urls)) = app.deep_link().get_current() {
                 for url in urls {
                     open_link(&handle, url.to_string());
@@ -596,8 +648,24 @@ fn main() {
         })
         .on_window_event(|window, event| match event {
             // Closing keeps agents running; Quit in the tray stops them.
-            WindowEvent::CloseRequested { api, .. } if window_actions::hide_on_close(window.label()) => {
+            WindowEvent::CloseRequested { api, .. }
+                if window_actions::hide_on_close(window.label())
+                    || window.label() == quick_launcher::MENUBAR_WINDOW
+                    || window.label() == quick_launcher::LAUNCHER_WINDOW =>
+            {
                 api.prevent_close();
+                let _ = window.hide();
+            }
+            WindowEvent::Focused(false)
+                if window.label() == quick_launcher::MENUBAR_WINDOW
+                    || window.label() == quick_launcher::LAUNCHER_WINDOW =>
+            {
+                if window.label() == quick_launcher::MENUBAR_WINDOW {
+                    window
+                        .app_handle()
+                        .state::<quick_launcher::QuickLauncher>()
+                        .note_menubar_blur();
+                }
                 let _ = window.hide();
             }
             WindowEvent::Destroyed => {

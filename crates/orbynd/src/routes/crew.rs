@@ -80,6 +80,26 @@ pub const GUARDS: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/crew/flow/tasks/{id}/lanes",
+        "core crew_add_review_lane: local only, person transport, Preview, valid role/lane and optional bounded instructions/engine/tier/when, secret/leak screened, standard tier refused on security or locked lanes, distinct-engine 409 conflict, 64-lane cap, removed/merged/stopped/cancelled 409 refused, audited in same transaction; no model tool",
+    ),
+    (
+        "POST",
+        "/api/crew/flow/tasks/{id}/lanes/cancel",
+        "core crew_cancel_added_lane: local only, person transport, Preview, cancels only a person-added lane (never waives repo-rule or default lanes), cancels non-final launched task via audited cancel, audited in same transaction; no model tool",
+    ),
+    (
+        "POST",
+        "/api/crew/oracle/settings",
+        "core crew_set_oracle_settings: Preview, per-project opt-in oracle settings (default Off), validated command/engine and rounds, audited in the same transaction; no agent tool; local only",
+    ),
+    (
+        "POST",
+        "/api/crew/oracle/tasks/{id}/run",
+        "core crew_run_oracle_for_task: Preview, read-only independent oracle run on a passed task's candidate commit in a scratch checkout, audited; no agent tool; local only",
+    ),
+    (
+        "POST",
         "/api/crew/review/{id}/consent",
         "core crew_review_consent: local only, person transport, exact pending request id with pinned head and round, once or wait, ten-minute expiry, atomic single consumption; no client actor or grant flag; no model tool",
     ),
@@ -87,6 +107,16 @@ pub const GUARDS: &[(&str, &str, &str)] = &[
         "POST",
         "/api/crew/review/{id}/remove-lane",
         "core crew_remove_review_lane: local only, person transport, nonempty bounded reason, required lane from pinned base or default risk lanes, locked lane refused, durable waiver and audit, never clears findings; no model tool",
+    ),
+    (
+        "POST",
+        "/api/crew/flow/findings/{id}/dismiss",
+        "core crew_dismiss_finding: local only, person transport, optional one-line bounded reason, finding is not from a finding_check second review, durable immutable dismissal and audit row first, never runs a model; no model tool",
+    ),
+    (
+        "POST",
+        "/api/crew/flow/messages/send",
+        "core crew_send_lane_message: local only, person transport, Preview, active worker target only (rejects all/core/person/ended), H1 key-leak and H2 secret refusal, audited; no hop limit",
     ),
     (
         "POST",
@@ -122,6 +152,11 @@ pub const GUARDS: &[(&str, &str, &str)] = &[
         "POST",
         "/api/crew/autopilot/review/{id}/comment",
         "core crew_answer_review: the stored merge, the whole commit the person saw, 1 to 2000 characters, redacted; local only",
+    ),
+    (
+        "POST",
+        "/api/crew/autopilot/review/{id}/comment-preview",
+        "core autopilot_comment_preview: the brief a comment would give the fix task, built by the function the comment answer uses, for the stored merge and the whole commit the person saw; reads only, nothing is stored, started or logged; local only",
     ),
     (
         "POST",
@@ -191,7 +226,7 @@ pub const GUARDS: &[(&str, &str, &str)] = &[
     (
         "POST",
         "/api/crew/tasks",
-        "core crew_start_from_brief: Preview, a trusted project, a one-line goal of 1 to 200 characters, a brief of 1 to 8000 and evidence read server-side from a terminal block of the same project (another project's thread, an unknown thread, terminal or block, and a still-running block are one not_found), redacted and cut to 16 KiB; a known crew profile, everything secret-scanned and redacted before storage; one start per project per 5 seconds (409 too_soon); a Medium person-started task through the router whose key is the project's writable files and a size cap; audit ids and counts only; no agent tool reaches it; local only",
+        "core crew_start_from_brief: Preview, a trusted project, a one-line goal of 1 to 200 characters, a brief of 1 to 8000 and evidence read server-side from a terminal block of the same project (another project's thread, an unknown thread, terminal or block, and a still-running block are one not_found), redacted and cut to 16 KiB; a known crew profile (checking seen_revision, ack_grants, and project engine availability), everything secret-scanned and redacted before storage; one start per project per 5 seconds (409 too_soon); a Medium person-started task through the router whose key is the project's writable files and a size cap; audit ids and counts only; no agent tool reaches it; local only",
     ),
     (
         "POST",
@@ -216,7 +251,12 @@ pub const GUARDS: &[(&str, &str, &str)] = &[
     (
         "POST",
         "/api/crew/tasks/{id}/reassign",
-        "core crew_reassign: as retry-elsewhere (a task whose worker never ran, no other window acting, the person's cancel with its audit rows, a message to the lead) but with the engine the card was dropped on named in the body; that engine must be on, signed in and allowed to run crew workers and not the one that refused (409 task_busy otherwise); no agent tool reaches it; local only",
+        "core crew_reassign: reassigns a task that could not start or an active non-final task (not a final task or background run) to the engine named in the body; that engine must be on, signed in, not reviewer_only, allowed to run crew workers, and not the current/refusing engine (409 task_busy otherwise); preserves task history via the person's cancel and notifies the lead; no agent tool reaches it; local only",
+    ),
+    (
+        "POST",
+        "/api/crew/needs-you/answer",
+        "core crew_answer_bus_question: Preview, non-empty bounded reply (1 to 4000 characters), secret-scanned and key-checked (H2/H1), open worker crew_ask question addressed to lead on a live task, stamped as Lead answer with audit row first, wakes any paused crew_ask call directly and otherwise delivers to the worker; no agent tool; local only",
     ),
     (
         "POST",
@@ -235,13 +275,33 @@ pub const GUARDS: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/crew/flow/runs/{id}/verify",
+        "core crew_flow_run_verify: Preview, no body; read-only check of the task's stored Ed25519 run proof signature and object hashes on this device; answers verified with signed timestamp, mismatch or unsigned; local only",
+    ),
+    (
+        "POST",
         "/api/crew/tasks/{id}/rerun-checks",
         "core crew_rerun_checks: the person's re-run of the key's checks only; the task must be passed, or stopped for a benign reason after its checks ran live (a safety stop is refused), with a key and a checkout, no live verification, no open worker run, no other re-run on the device and a 10 second gap per task (409 task_busy); the intent audit row before any command, every command screened by the always-denied list and the blast-radius guard (a refused check is not run), bounded in time, the outcome row after with counts only; no Evidence or Gate is stored; the answer has counts and the ids of refused checks, never a command, output or claim, and no state changes; optional reason 1 to 200 characters, redacted; no agent tool reaches it; local only",
     ),
     (
         "POST",
+        "/api/crew/tasks/{id}/prove-head",
+        "core crew_prove_head: the person's proof of a passed task's checks on its pull request's current head; no body; the task must be passed with a key and a forge intent the forge numbered (422 unsupported), no live verification, re-run or other proof on the device and a 10 second gap per task (409 task_busy); the intent audit row first, then the forge is asked for the pull request through the origin the intent pinned (the same number, source and target, and open: else 409 task_busy), its head is fetched as an object only and checked out detached in a scratch folder of its own, never the person's checkout or the task's; every command of the key screened as a re-run's is, bounded in time, the outcome row after with counts and the head only; the Evidence is stored keyed to that head in its own table and never as the task's Evidence or Gate, and no state changes; the answer has counts, the head and the ids of refused checks, never a command, output or claim; no agent tool reaches it; local only",
+    ),
+    (
+        "POST",
+        "/api/crew/tasks/{id}/checks",
+        "core crew_add_task_check: the person saves a new persistent check definition from a closed task's report after a single confirmation dialog; Preview only, task must be final (409 task_busy if active), validates kind, proves, optional does_not_prove and typed params, refuses secrets, screens any command with N1-N10 and the blast-radius guard, enforces at most 50 saved checks per task, writes crew.task.add_check audit row and crew_task_checks row in one transaction; never modifies crew_answer_keys, crew_evidence or crew_gates and never re-runs checks or starts a worker; no agent tool reaches it; local only",
+    ),
+    (
+        "POST",
         "/api/crew/tasks/{id}/checks/{check}/decide",
         "core crew_decide_manual_check: the person's answer to a `manual` check of a task that waits for it; the task must be needs_person and the id must be a manual check of its key that is still waiting, else invalid; the audit row first, then the check's row from awaiting to passed or failed (a repeat writes nothing, the opposite is refused), then the person's own checks-stage Gate; when no check of the task waits any more it goes back to verifying and the key runs again in its own checkout, so a pass ends the task and a denial is the worker's reason through the ordinary loop guard; the answer is the checks still waiting; no command, output or key text reaches the caller; no agent tool reaches it; local only",
+    ),
+    (
+        "POST",
+        "/api/crew/backtest/settings",
+        "core crew_backtest_save_settings: Preview, a person's opt-in per-project settings in project_preferences (never synced); positive non-zero per-engine token caps (never summed), valid lane/engine/model triples, bounded history_days (1..=365), no money words, audit row crew.backtest.settings; local only",
     ),
     (
         "POST",
@@ -375,8 +435,33 @@ pub const GUARDS: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/crew/flow/tasks/{id}/artifacts/prune",
+        "core prune_crew_task_artifacts: Preview, valid closed task id and closed linked fix tasks only, deletes local PNG/log blobs without following symlinks and records crew_artifact_prunes + audit row; no agent tool reaches it; local only",
+    ),
+    (
+        "POST",
         "/api/crew/lead/{thread_id}/close",
         "core crew_close_lead: Preview; every non-final task the thread leads is cancelled one by one through the audited cancel with a fixed reason, ids only in the answer; one that ended meanwhile is skipped and one that could not be stopped is named and the loop goes on; the thread's own close or archive proceeds either way; no agent tool reaches it; local only",
+    ),
+    (
+        "PUT",
+        "/api/crew/settings",
+        "core crew_save_global_settings: Preview, person transport, validates parallel cap, turn budget, and roster, audited in same transaction; local only",
+    ),
+    (
+        "PUT",
+        "/api/crew/projects/{id}/profile",
+        "core crew_save_project_profile: Preview, person transport, known project, enforces Region A transitions, StrictDepthOne max_depth=1, and NoSilentModelSwap, audited in same transaction; local only",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/profile/probe",
+        "core crew_probe_project_profile: Preview, person transport, known project, probes installed/signed-in providers and repo stack into Proposed state, audited in same transaction; local only",
+    ),
+    (
+        "POST",
+        "/api/crew/threads/{id}/channel/post",
+        "core crew_post_thread_channel: Preview, person transport, enforces SetupGate, NoSilentModelSwap, and DeterministicFirst routing; local only",
     ),
 ];
 
@@ -386,10 +471,19 @@ pub fn routes(state: AppState) -> Router<AppState> {
             "/api/crew/settings/engine-tiers/save",
             post(set_engine_tiers),
         )
+        .route("/api/crew/flow/tasks/{id}/lanes", post(add_review_lane))
+        .route(
+            "/api/crew/flow/tasks/{id}/lanes/cancel",
+            post(cancel_added_lane),
+        )
         .route("/api/crew/review/{task_id}/consent", post(review_consent))
         .route(
             "/api/crew/review/{task_id}/remove-lane",
             post(remove_review_lane),
+        )
+        .route(
+            "/api/crew/flow/findings/{id}/dismiss",
+            post(dismiss_flow_finding),
         )
         .route("/api/crew/autopilot/mode", put(set_mode))
         .route(
@@ -408,6 +502,10 @@ pub fn routes(state: AppState) -> Router<AppState> {
         .route(
             "/api/crew/autopilot/review/{task_id}/comment",
             post(comment),
+        )
+        .route(
+            "/api/crew/autopilot/review/{task_id}/comment-preview",
+            post(comment_preview),
         )
         .route("/api/crew/autopilot/review/{task_id}/revert", post(revert))
         .route("/api/crew/approvals/{id}/approve-once", post(approve_once))
@@ -453,10 +551,20 @@ pub fn routes(state: AppState) -> Router<AppState> {
         .merge(super::crew_areas::routes())
         .merge(super::crew_backtest::writes())
         .merge(super::crew_capacity::writes())
+        .merge(super::crew_channel::writes())
         .merge(super::crew_escapes::writes())
         .merge(super::crew_lessons::writes())
+        .merge(super::crew_oracle::writes())
         .merge(super::crew_skill_proposals::writes())
+        .merge(super::crew_tasks::writes())
+        .merge(super::crew_map::writes())
         .route("/api/crew/tasks/{id}/rerun-checks", post(rerun_checks))
+        .route("/api/crew/tasks/{id}/prove-head", post(prove_head))
+        .route("/api/crew/tasks/{id}/checks", post(add_task_check))
+        .route(
+            "/api/crew/flow/runs/{id}/verify",
+            post(super::crew_tasks::verify_run),
+        )
         .route(
             "/api/crew/tasks/{id}/checks/{check}/decide",
             post(decide_manual_check),
@@ -466,19 +574,20 @@ pub fn routes(state: AppState) -> Router<AppState> {
             post(retry_elsewhere),
         )
         .route("/api/crew/tasks/{id}/reassign", post(reassign))
+        .route("/api/crew/needs-you/answer", post(needs_you_answer))
         .route("/api/crew/needs-you/dismiss", post(needs_you_dismiss))
         .route("/api/crew/needs-you/notify", post(needs_you_notify))
         .route("/api/crew/autopilot/digest/claim", post(digest_claim))
         .route("/api/crew/lead/{thread_id}/close", post(lead_close))
         .route("/api/crew/tasks/{id}/merge", post(merge_request));
-    // Debug builds only, and only when the service started with `ORBYN_DEV_SEED_PROPOSALS` on: a release build has
-    // no module to merge, and an ordinary debug run registers nothing, so the route is absent from the table.
+    // Debug builds only, and only for the flag the service started with (`ORBYN_DEV_SEED_PROPOSALS`,
+    // `ORBYN_DEV_SEED_MERGES`): a release build has no module to merge, and an ordinary debug run registers nothing,
+    // so the routes are absent from the table.
     #[cfg(debug_assertions)]
-    let writes = if state.core.config.dev_seed_proposals {
-        writes.merge(super::crew_dev::routes())
-    } else {
-        writes
-    };
+    let writes = writes.merge(super::crew_dev::routes(
+        state.core.config.dev_seed_proposals,
+        state.core.config.dev_seed_merges,
+    ));
     let writes = writes.route_layer(from_fn_with_state(state.clone(), local_only));
     Router::new()
         .route("/api/crew/preview", get(preview))
@@ -536,12 +645,14 @@ pub fn routes(state: AppState) -> Router<AppState> {
         .route("/api/crew/review/{task_id}/controls", get(review_controls))
         .route("/api/crew/settings/engine-tiers", get(engine_tiers))
         .merge(super::crew_capacity::reads())
+        .merge(super::crew_channel::reads())
         .merge(writes)
         .merge(super::crew_backtest::reads())
         .merge(super::crew_tasks::routes())
         .merge(super::crew_board::routes())
         .merge(super::crew_escapes::routes())
         .merge(super::crew_lessons::routes())
+        .merge(super::crew_oracle::reads())
         .merge(super::crew_skill_proposals::routes())
         .merge(super::crew_map::routes())
         .layer(from_fn_with_state(state, preview_gate))
@@ -708,6 +819,28 @@ async fn set_engine_tiers(
     Ok(Json(state.core.crew_set_engine_tiers(&body).await?))
 }
 
+async fn add_review_lane(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    ApiJson(body): ApiJson<serde_json::Value>,
+) -> ApiResult<impl IntoResponse> {
+    let answer = state.core.crew_add_review_lane(&id, &body).await?;
+    let status = if answer["started"] == true || answer["state"] == "queued" {
+        StatusCode::CREATED
+    } else {
+        StatusCode::OK
+    };
+    Ok((status, Json(answer)))
+}
+
+async fn cancel_added_lane(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    ApiJson(body): ApiJson<serde_json::Value>,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(state.core.crew_cancel_added_lane(&id, &body).await?))
+}
+
 async fn review_consent(
     State(state): State<AppState>,
     Path(task_id): Path<String>,
@@ -724,6 +857,21 @@ async fn remove_review_lane(
     Ok(Json(
         state.core.crew_remove_review_lane(&task_id, &body).await?,
     ))
+}
+
+async fn dismiss_flow_finding(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    body: Bytes,
+) -> ApiResult<impl IntoResponse> {
+    state.core.crew_preview_state()?;
+    let body: serde_json::Value = if body.iter().all(u8::is_ascii_whitespace) {
+        serde_json::json!({})
+    } else {
+        serde_json::from_slice(&body)
+            .map_err(|_| CoreError::Invalid("the body is { \"reason\": text } or empty".into()))?
+    };
+    Ok(Json(state.core.crew_dismiss_finding(&id, &body).await?))
 }
 
 /// The default branch this project remembers, the one the checkout reads now, and whether a start would accept it. Read-only.
@@ -898,7 +1046,7 @@ async fn revert_check(
     State(state): State<AppState>,
     Path(task_id): Path<String>,
 ) -> ApiResult<impl IntoResponse> {
-    Ok(Json(state.core.autopilot_revert_check(&task_id)?))
+    Ok(Json(state.core.autopilot_revert_check(&task_id).await?))
 }
 
 async fn answer(
@@ -938,6 +1086,15 @@ async fn comment(
     ApiJson(body): ApiJson<wire::AutopilotAnswerBody>,
 ) -> ApiResult<impl IntoResponse> {
     answer(state, task_id, body, Answering::Comment).await
+}
+
+/// The brief a comment would create, read only. Class Local: it grants and changes nothing.
+async fn comment_preview(
+    State(state): State<AppState>,
+    Path(task_id): Path<String>,
+    ApiJson(body): ApiJson<wire::AutopilotCommentPreviewBody>,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(state.core.autopilot_comment_preview(&task_id, &body)?))
 }
 
 async fn revert(
@@ -1257,7 +1414,7 @@ async fn retry_elsewhere(
     Ok(Json(state.core.crew_retry_elsewhere(&id, "user").await?))
 }
 
-/// The person drops a card that could not start on an engine chip: cancels it and asks its lead to start it again on that engine.
+/// Reassigns a task (either one that could not start, or an active non-final task) to the named engine: cancels it preserving history and asks its lead to start it again on that engine.
 async fn reassign(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -1274,6 +1431,19 @@ async fn reassign(
 /// Everything that waits for the person, across every crew. Read-only.
 async fn needs_you(State(state): State<AppState>) -> ApiResult<impl IntoResponse> {
     Ok(Json(state.core.crew_needs_you()?))
+}
+
+/// A person answers an open `crew_ask` question directly from the Needs you inbox.
+async fn needs_you_answer(
+    State(state): State<AppState>,
+    ApiJson(body): ApiJson<wire::NeedsYouAnswerBody>,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(
+        state
+            .core
+            .crew_answer_bus_question(&body.question_id, &body.answer, "user")
+            .await?,
+    ))
 }
 
 /// A person hides one dismissible inbox item on this device. Nothing behind the item changes.
@@ -1334,6 +1504,35 @@ async fn rerun_checks(
             .core
             .crew_rerun_checks(&id, body.reason.as_deref(), "user")
             .await?,
+    ))
+}
+
+/// The person's proof of a task's checks on its pull request's current head. No body. The answer is counts, the head and outcomes.
+async fn prove_head(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<impl IntoResponse> {
+    // The flag first: with it off nothing here exists.
+    if !state.core.config.crew_preview {
+        return Err(CoreError::NotFound("route".into()).into());
+    }
+    Ok(Json(state.core.crew_prove_head(&id, "user").await?))
+}
+
+/// Saves a persistent check definition from a closed task's report without re-running the task.
+async fn add_task_check(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    body: Bytes,
+) -> ApiResult<impl IntoResponse> {
+    // The flag first: with it off nothing here exists, and the body is not even read.
+    if !state.core.config.crew_preview {
+        return Err(CoreError::NotFound("route".into()).into());
+    }
+    let body: wire::AddTaskCheckBody = serde_json::from_slice(&body)
+        .map_err(|_| CoreError::Invalid("the body must be a valid check definition".into()))?;
+    Ok(Json(
+        state.core.crew_add_task_check(&id, body, "user").await?,
     ))
 }
 

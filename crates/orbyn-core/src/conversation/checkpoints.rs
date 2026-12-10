@@ -17,7 +17,7 @@ use crate::agents::driver::EngineDriver;
 use crate::app::Core;
 use crate::error::{CoreError, Result};
 use crate::source_control::git;
-use crate::store::AuditRecord;
+use crate::store::{AuditRecord, NativeSessionMove};
 use crate::util::new_id;
 
 /// The ref one folder's checkpoint is kept under. Two repositories of one thread can share a Git common directory:
@@ -37,6 +37,7 @@ pub fn checkpoint_ref(thread_id: &str, run_id: &str, repo_id: Option<&str>, poin
 struct NativeRevert {
     driver: Arc<dyn EngineDriver>,
     session: String,
+    new_session: Option<String>,
 }
 
 /// A refusal with the status and code a client already knows, and plain words for a person.
@@ -617,6 +618,16 @@ impl Core {
             }
             return Err(error);
         }
+        let session_move = native.as_ref().and_then(|revert| {
+            revert
+                .new_session
+                .as_deref()
+                .map(|new_session| NativeSessionMove {
+                    before_run_id: &request.run_id,
+                    old_session: &revert.session,
+                    new_session,
+                })
+        });
         let native = native.is_some();
         let audit = self.audit_record(
             actor,
@@ -628,8 +639,14 @@ impl Core {
                 json!({ "through": through })
             },
         );
-        self.store
-            .record_rewind(thread_id, through, handoff.as_deref(), &audit, native)?;
+        self.store.record_rewind(
+            thread_id,
+            through,
+            handoff.as_deref(),
+            session_move,
+            &audit,
+            native,
+        )?;
         Ok(RewindResult {
             native,
             mode: if native {
@@ -658,7 +675,11 @@ impl Core {
             .revert_session(Path::new(&thread.cwd), &session, &turn)
             .await
         {
-            Ok(()) => Some(NativeRevert { driver, session }),
+            Ok(new_session) => Some(NativeRevert {
+                driver,
+                session,
+                new_session,
+            }),
             Err(error) => {
                 tracing::info!(%error, "native rollback refused; the rewind leaves a handoff");
                 None
@@ -666,7 +687,35 @@ impl Core {
         }
     }
 
-    pub fn fork_thread(&self, id: &str, request: &ForkThread, actor: &str) -> Result<Thread> {
+    async fn fork_natively(
+        &self,
+        parent: &Thread,
+        run_id: Option<&str>,
+        before: bool,
+    ) -> Option<String> {
+        if parent.active_run.is_some() {
+            return None;
+        }
+        let Ok(Some((session, at_turn))) = self.store.native_fork_point(&parent.id, run_id, before)
+        else {
+            return None;
+        };
+        let Ok(driver) = self.engines.driver(&parent.engine) else {
+            return None;
+        };
+        match driver
+            .fork_session(Path::new(&parent.cwd), &session, at_turn.as_deref())
+            .await
+        {
+            Ok(session) => session,
+            Err(error) => {
+                tracing::info!(%error, "native fork refused; the fork leaves a handoff");
+                None
+            }
+        }
+    }
+
+    pub async fn fork_thread(&self, id: &str, request: &ForkThread, actor: &str) -> Result<Thread> {
         let parent = self.store.thread(id)?;
         if parent.active_run.is_some() && request.run_id.is_none() && !request.side {
             return Err(CoreError::ThreadBusy);
@@ -684,13 +733,22 @@ impl Core {
             }
         });
         let relation = if request.side { "side" } else { "fork" };
+        let forked_session = self
+            .fork_natively(&parent, request.run_id.as_deref(), request.before)
+            .await;
         self.audit_thread(
             actor,
             "thread.fork",
             id,
             json!({ "through": through, "relation": relation }),
         )?;
-        self.store.fork_thread(&parent, through, &title, relation)
+        self.store.fork_thread(
+            &parent,
+            through,
+            &title,
+            relation,
+            forked_session.as_deref(),
+        )
     }
 
     /// The next run starts a fresh engine process and session, so it reads skills,
@@ -1099,7 +1157,12 @@ mod tests {
             Err(CoreError::Unsupported("no run".into()))
         }
 
-        async fn revert_session(&self, _cwd: &Path, _session: &str, _turn: &str) -> Result<()> {
+        async fn revert_session(
+            &self,
+            _cwd: &Path,
+            _session: &str,
+            _turn: &str,
+        ) -> Result<Option<String>> {
             self.store
                 .reader()
                 .execute(
@@ -1420,6 +1483,229 @@ mod tests {
             std::fs::read_to_string(f.other_worktree.join("kept.txt")).unwrap(),
             "kept\n",
             "the repository that could not be restored was left as it was"
+        );
+    }
+
+    struct MovingSessionDriver {
+        fail_fork: bool,
+    }
+
+    #[async_trait]
+    impl EngineDriver for MovingSessionDriver {
+        fn descriptor(&self) -> EngineDescriptor {
+            EngineDescriptor {
+                id: "moving".into(),
+                name: "Moving".into(),
+                tier: EngineTier::Terminal,
+                capabilities: EngineCapabilities {
+                    streaming: false,
+                    approvals: false,
+                    resume: true,
+                    mcp: false,
+                    sandbox: false,
+                    managed: true,
+                    skill_delivery: Vec::new(),
+                    goal_control: false,
+                    decline_feedback: false,
+                    permission_modes: PermissionMode::ALL.to_vec(),
+                },
+            }
+        }
+
+        async fn probe(&self) -> EngineProbe {
+            EngineProbe::default()
+        }
+
+        async fn start_run(
+            &self,
+            _spec: RunSpec,
+            _events: mpsc::Sender<EngineEvent>,
+        ) -> Result<RunHandle> {
+            Err(CoreError::Unsupported("no run".into()))
+        }
+
+        async fn revert_session(
+            &self,
+            _cwd: &Path,
+            session: &str,
+            before_turn: &str,
+        ) -> Result<Option<String>> {
+            Ok(Some(format!("{session}->before-{before_turn}")))
+        }
+
+        async fn fork_session(
+            &self,
+            _cwd: &Path,
+            session: &str,
+            at_turn: Option<&str>,
+        ) -> Result<Option<String>> {
+            if self.fail_fork {
+                return Err(CoreError::EngineUnavailable("fork refused".into()));
+            }
+            Ok(Some(match at_turn {
+                Some(turn) => format!("{session}:fork@{turn}"),
+                None => format!("{session}:fork"),
+            }))
+        }
+    }
+
+    #[tokio::test]
+    async fn failed_restore_with_session_moving_revert_leaves_stored_sessions_untouched() {
+        let dir = TempDir::new();
+        let repo = dir.path().join("repo");
+        seed(&repo);
+        let core = open_core(&dir);
+        core.engines
+            .register(Arc::new(MovingSessionDriver { fail_fork: false }));
+        let thread = project_and_thread(&core, &repo, "moving");
+        let first = ran(&core.store, &thread, "first", "s1", Some("t1"));
+        let second = ran(&core.store, &thread, "second", "s1", Some("t2"));
+        let start = head(&repo);
+        core.store.add_checkpoint(&thread, &second, &start).unwrap();
+        core.store.finish_checkpoint(&second, &start).unwrap();
+        std::fs::remove_dir_all(repo.join(".git")).unwrap();
+
+        core.rewind_thread(
+            &thread,
+            &RewindThread {
+                run_id: second.clone(),
+                restore_files: true,
+            },
+            "tester",
+        )
+        .await
+        .expect_err("restore fails without .git");
+
+        assert_eq!(
+            core.store.engine_session(&thread).unwrap().as_deref(),
+            Some("s1")
+        );
+        let first_session: Option<String> = core
+            .store
+            .reader()
+            .query_row(
+                "SELECT engine_session FROM runs WHERE id = ?1",
+                [&first],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(first_session.as_deref(), Some("s1"));
+    }
+
+    #[tokio::test]
+    async fn moving_revert_updates_kept_runs_for_second_rewind_and_native_fork_resolves_turns() {
+        let dir = TempDir::new();
+        let repo = dir.path().join("repo");
+        seed(&repo);
+        let core = open_core(&dir);
+        core.engines
+            .register(Arc::new(MovingSessionDriver { fail_fork: false }));
+        let thread = project_and_thread(&core, &repo, "moving");
+        let r1 = ran(&core.store, &thread, "one", "s0", Some("t1"));
+        let r2 = ran(&core.store, &thread, "two", "s0", Some("t2"));
+        let r3 = ran(&core.store, &thread, "three", "s0", Some("t3"));
+
+        // Fork whole, after r1, and before r2.
+        let whole = core
+            .fork_thread(
+                &thread,
+                &ForkThread {
+                    run_id: None,
+                    title: None,
+                    side: false,
+                    before: false,
+                },
+                "tester",
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            core.store.engine_session(&whole.id).unwrap().as_deref(),
+            Some("s0:fork")
+        );
+        assert!(core.store.pending_handoff(&whole.id).unwrap().is_none());
+
+        let after_r1 = core
+            .fork_thread(
+                &thread,
+                &ForkThread {
+                    run_id: Some(r1.clone()),
+                    title: None,
+                    side: false,
+                    before: false,
+                },
+                "tester",
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            core.store.engine_session(&after_r1.id).unwrap().as_deref(),
+            Some("s0:fork@t1")
+        );
+
+        let before_r2 = core
+            .fork_thread(
+                &thread,
+                &ForkThread {
+                    run_id: Some(r2.clone()),
+                    title: None,
+                    side: false,
+                    before: true,
+                },
+                "tester",
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            core.store.engine_session(&before_r2.id).unwrap().as_deref(),
+            Some("s0:fork@t1")
+        );
+
+        // Fork before the very first run cannot use a native turn cut -> handoff fallback.
+        let before_r1 = core
+            .fork_thread(
+                &thread,
+                &ForkThread {
+                    run_id: Some(r1.clone()),
+                    title: None,
+                    side: false,
+                    before: true,
+                },
+                "tester",
+            )
+            .await
+            .unwrap();
+        assert!(core.store.engine_session(&before_r1.id).unwrap().is_none());
+        assert!(core.store.pending_handoff(&before_r1.id).unwrap().is_some());
+
+        // Double native rewind: s0 -> s0->before-t3 -> s0->before-t3->before-t2.
+        let first = core
+            .rewind_thread(
+                &thread,
+                &RewindThread {
+                    run_id: r3,
+                    restore_files: false,
+                },
+                "tester",
+            )
+            .await
+            .unwrap();
+        assert_eq!(first.mode, RewindMode::Native);
+        let second = core
+            .rewind_thread(
+                &thread,
+                &RewindThread {
+                    run_id: r2,
+                    restore_files: false,
+                },
+                "tester",
+            )
+            .await
+            .unwrap();
+        assert_eq!(second.mode, RewindMode::Native);
+        assert_eq!(
+            core.store.engine_session(&thread).unwrap().as_deref(),
+            Some("s0->before-t3->before-t2")
         );
     }
 }

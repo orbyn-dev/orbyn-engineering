@@ -12,10 +12,10 @@ PR says so. Row: G18 in [parity](parity.md).
 | --- | --- | --- |
 | Merges in the window, reverts, revert rate (a rate from 10 merges) | `GET /api/crew/trust?project=` | Live. Window is the service's own, 60 days (`window_days`); no `days` parameter. |
 | Merges and reverts by engine, by area | the same read | Live. At most 50 rows each, `truncated` says more exist. |
-| The mode each area is on, its record and the changes of mode | `GET /api/crew/autopilot/areas`, `.../areas/history`, `.../thresholds` | Live. Window 14 days. Escapes are not measured. |
+| The mode each area is on, its record and the changes of mode | `GET /api/crew/autopilot/areas`, `.../areas/history`, `.../thresholds` | Live. Window 30 days. Area promotion (`#2973`, `AreaModes.tsx`) and confirmed escapes (`record.escapes`) are live. |
 | Autonomy rate, cycle time, cost per engine, merges per week, who reverted, the merges of a small repo | `GET /api/crew/dashboard` below | **Served** by the service; the production client sends it (a `404` falls back to the trust record and Planned tiles). |
 
-Until that read exists the page draws Autonomy, Cycle time and Cost as Planned tiles (a dash, never a zero), the bars as a Planned "Over time" heading,
+Against a service without that read (a `404`) the page draws Autonomy, Cycle time and Cost as Planned tiles (a dash, never a zero), the bars as a Planned "Over time" heading,
 the 30 and 90 day periods as disabled and Planned, and the Autonomy and Cost columns of the engine table as Planned. The revert rate, the engine and area
 rows and Autopilot by area are real. All projects reads `trust` once per repository (at most 24) and says in the row of one it could not read.
 
@@ -45,7 +45,7 @@ Answer:
 | `areas` | array, at most 50 | `{name, merges, unaided, reverted}`. The first two folders of a path, as in Autopilot by area. No cost: one area's work can use engines counted in different units. |
 | `reverts` | array, at most 20, newest first | `{title, at, by, certain}`; `by` is `person` or `auto`; `certain` is a boolean or `null`. |
 | `recent` | array, at most 20, newest first | `{title, engine, at, needed, checks}`; `needed` is `nothing`, `answer`, `approval` or `other`; `checks` is `passed`, `failed` or `none`. The page lists these only for a repository under `min_rate_sample` merges. |
-| `live` | object | The "Right now" row (KC3): a live count of now, not a figure over the window, so `days` never narrows this block while it does narrow every figure above it. `needs_you` is `[{kind, count}]` from the one needs-you field (`GET /api/crew/needs-you`) narrowed to this repository, dismissed items left out, most items first then by kind: the same field the Inbox and the Taskboard read, though not necessarily the same count (a background run's wait has no board card, and another repository's items are not here). `working` is `[{why, count}]` from the one `working` function: the workers of this repository that own live work now, by why (`running`, `verifying`, `retry`, `fix`), most first then by why. `truncated` is true when the working read hit its 500-worker bound, so `working` covers the newest workers only. Idle is not served: the store keeps no crew member that holds no task, so an idle tile would be invented. |
+| `live` | object | The "Right now" row (KC3): a live count of now, not a figure over the window, so `days` never narrows this block while it does narrow every figure above it. `needs_you` is `[{kind, count}]` from the one needs-you field (`GET /api/crew/needs-you`) narrowed to this repository, dismissed items left out, most items first then by kind: the same field the Inbox and the Taskboard read, though not necessarily the same count (a background run's wait has no board card, and another repository's items are not here). `working` is `[{why, count}]` from the one `working` function: the workers of this repository that own live work now, by why (`running`, `verifying`, `retry`, `fix`), most first then by why. `idle: bool` (`CrewDashboardLive.idle`) is a crew-level state: true when the repository has run Crew work, no worker owns live work, and `needs_you` is empty (a repository that never ran a task is not idle; there is still no count of idle workers). `truncated` is true when the working read hit its 500-worker bound, so `working` covers the newest workers only. |
 | `truncated` | boolean | A list above had more rows than it holds. |
 
 Rules the service keeps and the page relies on:
@@ -154,17 +154,13 @@ The service answers them from records it already keeps (`crates/orbyn-core/src/c
   (`live.test.tsx`) asserts the request and the fallback.
 - Mock: `web/mock/crewDashboard.ts`, used by tests and the dev-only Preview frames (`#/preview/crew/dash-*`). Guard markers in
   `web/scripts/assert-no-previews.mjs` fail a production build that holds it.
-- Page: Settings › Crew › Dashboard at `#/settings/crew/dashboard?repo=<project>`, behind Crew Preview. The project and period are remembered per person
+- Page: the Dashboard sub-view of the Crew Review tab, at `#/crew/review/dashboard?repo=<project>` (Crew Designs "23. Dashboard" draws it
+  inside that tab), behind Crew Preview; a compact `Dashboard` view (`LiveDashboard.tsx` `compact` prop, `#3018`) also renders inside the side panel's `CrewPanelTab`. The Review tab's own row holds the sub-views the app draws (Review queue, Merge queue, Digest and Dashboard), and `AreaModes.tsx` renders area promotions (`#2973`). The
+  page is the same one Settings › Crew used to hold: that row and its `#/settings/crew/dashboard` address are gone, and an old address
+  opens this sub-view with the project it named (`parseRoute`). The project and period are remembered per person
   in browser storage (`orbyn.crew-dashboard`), with a fallback when storage is off.
 - The project menu draws each repository's merges beside its name from `GET /api/crew/dashboard/projects?days=` (the count read above). It reads
   once when the menu opens and keeps the answer for that period for the life of the page (a new period reads once too); while the read runs, and
   on any failure, including a `404` from an older service or Crew Preview off, it draws exactly as before: no count and no error. A count is
   `N merges` right-aligned and muted; a project with no row in the answer has none, All projects none, and `truncated` adds one muted line under
   the list. Each counted row's accessible name is "<name>, N merges".
-
-## Open questions for Eng 2
-
-1. "Needed nothing from the person" needs a definition the records can answer. Is an answered lead question or an approved held command recorded per merge today?
-2. Cycle time starts at the brief. Which record holds that moment for a task that began as a thread or from a background crew trigger?
-3. Which engines report a cost, in which unit, per merge? The designs assume tokens for claude, codex and opencode.
-4. Should `weeks` use the device's local week or UTC? The designs show local.

@@ -12,9 +12,12 @@ pub fn offered(family: &str) -> Vec<PermissionMode> {
     match family {
         // OpenCode has no classifier of its own, so its Auto would be Supervised.
         "opencode" => vec![Supervised, AutoEdits, FullAccess],
-        "fx" => vec![Supervised, Auto],
+        "fx" => vec![Supervised, Auto, FullAccess],
         "muse" => vec![Supervised, FullAccess],
         "pi" => vec![Supervised, AutoEdits, FullAccess],
+        "antigravity" => vec![Supervised, AutoEdits, FullAccess],
+        // Kiro remains `asks: false` until verified on a real install, so it offers only NoApprovals.
+        "kiro" => vec![NoApprovals],
         _ => PermissionMode::ALL.to_vec(),
     }
 }
@@ -43,10 +46,13 @@ mod tests {
 
     #[test]
     fn the_matrix_matches_each_provider() {
-        assert_eq!(offered("fx"), [Supervised, Auto]);
+        assert_eq!(offered("fx"), [Supervised, Auto, FullAccess]);
         assert_eq!(offered("muse"), [Supervised, FullAccess]);
         assert_eq!(offered("pi"), [Supervised, AutoEdits, FullAccess]);
         assert_eq!(offered("opencode"), [Supervised, AutoEdits, FullAccess]);
+        assert_eq!(offered("antigravity"), [Supervised, AutoEdits, FullAccess]);
+        assert_eq!(offered("grok"), PermissionMode::ALL);
+        assert_eq!(offered("kiro"), [NoApprovals]);
         assert_eq!(offered("claude"), PermissionMode::ALL);
         assert_eq!(offered("codex"), PermissionMode::ALL);
         assert_eq!(offered("my-agent"), PermissionMode::ALL);
@@ -57,10 +63,14 @@ mod tests {
         // Pi's stored Auto shows Supervised, not the nearer Auto-accept edits.
         assert_eq!(effective(&offered("pi"), Auto), Supervised);
         assert_eq!(effective(&offered("opencode"), Auto), Supervised);
+        assert_eq!(effective(&offered("antigravity"), Auto), Supervised);
         assert_eq!(effective(&offered("muse"), AutoEdits), Supervised);
-        assert_eq!(effective(&offered("fx"), FullAccess), Supervised);
+        assert_eq!(effective(&offered("fx"), AutoEdits), Supervised);
+        assert_eq!(effective(&offered("fx"), FullAccess), FullAccess);
         assert_eq!(effective(&offered("pi"), FullAccess), FullAccess);
         assert_eq!(effective(&offered("claude"), Auto), Auto);
+        assert!(never_asks(&offered("kiro")));
+        assert_eq!(effective(&offered("kiro"), Supervised), NoApprovals);
     }
 
     #[test]

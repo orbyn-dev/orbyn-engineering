@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { canAddScanned, checkBranchName, cleanScan, cleanTaskFolder, SCAN_ENTRY_CAP } from "./scanModel";
+import { addReposLabel, canAddScanned, checkBranchName, cleanScan, cleanTaskFolder, defaultSelectedScanPaths, REFUSED_TEXT, SCAN_ENTRY_CAP } from "./scanModel";
 
 const entry = (name: string, extra: Record<string, unknown> = {}) => ({ name, path: `/w/${name}`, is_git: true, source: "child", in_project: false, refused: null, ...extra });
 
@@ -60,4 +60,24 @@ it.each(["feat/login", "fix_1", "release/1.2", "a"])("accepts the branch name %s
 
 it.each(["", "  ", "a b", "-x", "a..b", "a//b", "/a", "a/", "a.", "a.lock", "x/.hidden", "@", "a@{b", "a~1", "a^", "a:b", "a?b", "a*b", "a[b", "a\\b", "a\nb"])("refuses the branch name %j", (name) => {
   expect(checkBranchName(name).ok).toBe(false);
+});
+
+it("selects addable scan paths once in order and formats the batch button label", () => {
+  const folders = cleanScan({
+    path: "/w",
+    folders: [
+      entry("in-proj", { in_project: true }),
+      entry("a"),
+      entry("a", { source: "code_workspace" }),
+      entry("bad", { refused: "missing" }),
+      entry("b", { is_git: false }),
+    ],
+  })!.folders;
+  expect(defaultSelectedScanPaths(folders)).toEqual(["/w/a", "/w/b"]);
+  expect(addReposLabel(0)).toBe("Add 0 repositories");
+  expect(addReposLabel(1)).toBe("Add 1 repository");
+  expect(addReposLabel(2)).toBe("Add 2 repositories");
+  expect(REFUSED_TEXT.outside).toContain("Resolves outside");
+  expect(REFUSED_TEXT.missing).toBe("Folder does not exist on disk.");
+  expect(REFUSED_TEXT.not_directory).toBe("Path points to a file, not a folder.");
 });

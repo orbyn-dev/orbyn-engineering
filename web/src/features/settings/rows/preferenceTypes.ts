@@ -26,6 +26,8 @@ export interface PreferenceRow {
   segmented?: boolean;
   parse?(value: string): unknown;
   multiline?: boolean;
+  /** Puts the control under the label, for one that needs the full width. */
+  stacked?: boolean;
   /** Hides the row unless this holds, given any row's current value by key. */
   showWhen?(valueOf: (key: string) => unknown): boolean;
   /** For a value none of the plain controls fit. */

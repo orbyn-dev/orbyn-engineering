@@ -109,9 +109,10 @@ function useWaitingCount(): number {
 }
 
 /** The window's top line: the brand, the page it is on and page-level status. */
-export function TitleBar({ layout, navShown }: { layout: LayoutWidth; navShown: boolean }) {
+export function TitleBar({ layout, navShown, drawerNav }: { layout: LayoutWidth; navShown: boolean; drawerNav?: boolean }) {
   const phone = layout === "phone";
   const small = layout === "small";
+  const useDrawer = drawerNav ?? small;
   const frame = useWindowFrame();
   const lights = frame === "lights";
   const controls = frame === "controls";
@@ -172,7 +173,7 @@ export function TitleBar({ layout, navShown }: { layout: LayoutWidth; navShown: 
   const row = phone;
   return (
     <header className="titlebar"
-      data-nav={shown && !small ? "shown" : "hidden"}
+      data-nav={shown && !useDrawer && !(reading && !phone) ? "shown" : "hidden"}
       data-bar={row ? "row" : "float"}
       data-lights={lights || undefined}
       data-frame={controls ? "windows" : undefined}
@@ -193,8 +194,8 @@ export function TitleBar({ layout, navShown }: { layout: LayoutWidth; navShown: 
               // the sheet over the page, so the places in it are reachable from anywhere. The sidebar
               // shortcut runs the same function.
               () => togglePhoneSidebar(shown)
-            : small
-              ? // On a small window it is a drawer over the thread.
+            : useDrawer
+              ? // On a small window (or medium Settings) it is a drawer over the page.
                 toggleSidebarDrawer
               : reading
                 ? toggleReadingNav

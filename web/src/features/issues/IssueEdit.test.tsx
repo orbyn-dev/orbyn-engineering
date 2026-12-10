@@ -23,7 +23,7 @@ afterEach(() => { setIssuesApi(null); window.location.hash = ""; vi.restoreAllMo
 
 const open = (hash = ISSUE) => { window.location.hash = hash; return render(<IssuesPage />); };
 /** A control that is live: it exists, is enabled, and has no Planned pill. Waits for the service to say it offers the writes. */
-const live = (name: string) => waitFor(() => { const button = screen.getByRole("button", { name }); expect(button).toBeEnabled(); expect(button.parentElement).not.toHaveTextContent("Planned"); return button; });
+const live = (name: string) => waitFor(() => { const button = screen.getByRole("button", { name }); expect(button).toBeEnabled(); return button; });
 const writesOf = (mock: { writes: string[] }) => mock.writes.filter((write) => write.startsWith("update:") || write.startsWith("state:"));
 
 // ---- the description ----
@@ -123,20 +123,18 @@ it("hostile text is a value, never markup: it goes back as typed and is drawn as
   expect(document.querySelector(".iss-body")!.textContent).toContain("<script>alert(2)</script>");
 });
 
-it("while the service does not offer the writes the pencil is a Planned pill and nothing is sent", async () => {
+it("while the service does not offer the writes the description pencil is omitted and nothing is sent", async () => {
   const mock = createIssuesMock({ edits: false });
   setIssuesApi(mock);
-  const user = userEvent.setup();
   open();
-  const pencil = await screen.findByRole("button", { name: "Edit description" });
-  expect(pencil).toBeDisabled();
-  expect(pencil.parentElement).toHaveTextContent("Planned");
-  await user.click(pencil);
+  await screen.findByRole("group", { name: "Facts" });
+  expect(screen.queryByRole("button", { name: "Edit description" })).toBeNull();
+  expect(screen.queryByText("Planned")).toBeNull();
   expect(screen.queryByRole("textbox", { name: "Description" })).toBeNull();
   expect(mock.writes).toEqual([]);
 });
 
-it("a first write that meets 'no such route' says so, keeps the draft, and the pencil goes back to Planned: no success is shown", async () => {
+it("a first write that meets 'no such route' says so, keeps the draft, and the edit controls are omitted: no success is shown", async () => {
   const mock = createIssuesMock();
   mock.update = async () => { throw new ApiFailure("http_404", "The server answered 404.", 404); };
   setIssuesApi(mock);
@@ -148,10 +146,122 @@ it("a first write that meets 'no such route' says so, keeps the draft, and the p
   expect(await screen.findByRole("alert")).toHaveTextContent("This service does not offer editing yet. Nothing changed.");
   expect((screen.getByRole("textbox", { name: "Description" }) as HTMLTextAreaElement).value).toMatch(/ edit$/);
   await user.click(screen.getByRole("button", { name: "Cancel" }));
-  const pencil = screen.getByRole("button", { name: "Edit description" });
-  expect(pencil).toBeDisabled();
-  expect(pencil.parentElement).toHaveTextContent("Planned");
-  expect(screen.getByRole("button", { name: "Change labels" }).parentElement).toHaveTextContent("Planned");
+  expect(screen.queryByRole("button", { name: "Edit description" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Change labels" })).toBeNull();
+  expect(screen.queryByText("Planned")).toBeNull();
+});
+
+// ---- the title ----
+
+it("edits the title: one write with the new title, and the page shows what the service answered", async () => {
+  const mock = createIssuesMock();
+  setIssuesApi(mock);
+  const user = userEvent.setup();
+  open();
+  await user.click(await live("Edit title"));
+  const box = screen.getByRole("textbox", { name: "Title" });
+  expect(box).toHaveValue("Login sends people back to /home");
+  expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+  await user.clear(box);
+  await user.type(box, "Log in returns to the page people came from");
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(screen.queryByRole("textbox", { name: "Title" })).toBeNull());
+  expect(screen.getByRole("heading", { name: "Log in returns to the page people came from" })).toBeVisible();
+  expect(mock.writes).toEqual(["update:412:title"]);
+});
+
+it("a failed title write loses nothing: the draft stays as typed, and the heading is as it was", async () => {
+  const mock = createIssuesMock();
+  setIssuesApi(mock);
+  mock.failNext("update");
+  const user = userEvent.setup();
+  open();
+  await user.click(await live("Edit title"));
+  const box = screen.getByRole("textbox", { name: "Title" });
+  await user.clear(box);
+  await user.type(box, "My careful title");
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("GitHub did not answer. Nothing changed.");
+  expect(screen.getByRole("textbox", { name: "Title" })).toHaveValue("My careful title");
+  expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+  // The retry is the same button, and it works.
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(screen.queryByRole("textbox", { name: "Title" })).toBeNull());
+  expect(screen.getByRole("heading", { name: "My careful title" })).toBeVisible();
+});
+
+it("cancel leaves the title alone and sends nothing", async () => {
+  const mock = createIssuesMock();
+  setIssuesApi(mock);
+  const user = userEvent.setup();
+  open();
+  await user.click(await live("Edit title"));
+  await user.type(screen.getByRole("textbox", { name: "Title" }), " and more");
+  await user.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(screen.queryByRole("textbox", { name: "Title" })).toBeNull();
+  expect(screen.getByRole("heading", { name: "Login sends people back to /home" })).toBeVisible();
+  expect(mock.writes).toEqual([]);
+});
+
+it("refuses an empty or over 256 character title on this side, before anything is sent", async () => {
+  const mock = createIssuesMock();
+  setIssuesApi(mock);
+  const user = userEvent.setup();
+  open();
+  await user.click(await live("Edit title"));
+  const box = screen.getByRole("textbox", { name: "Title" });
+  await user.clear(box);
+  expect(screen.getByRole("alert")).toHaveTextContent("The title cannot be empty.");
+  expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+  await user.click(box);
+  await user.paste("x".repeat(257));
+  expect(screen.getByRole("alert")).toHaveTextContent("over 256 characters");
+  expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  expect(mock.writes).toEqual([]);
+});
+
+it("a title is text, never markup: it goes back as typed and is drawn as text", async () => {
+  const mock = createIssuesMock();
+  setIssuesApi(mock);
+  const user = userEvent.setup();
+  open();
+  await user.click(await live("Edit title"));
+  const box = screen.getByRole("textbox", { name: "Title" });
+  await user.clear(box);
+  await user.click(box);
+  await user.paste('<img src=x onerror="alert(1)"> <b>bold</b>');
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(screen.queryByRole("textbox", { name: "Title" })).toBeNull());
+  expect(screen.getByRole("heading", { name: '<img src=x onerror="alert(1)"> <b>bold</b>' })).toBeVisible();
+  expect(document.querySelector(".topbar img, .topbar b")).toBeNull();
+});
+
+it("while the service does not offer the writes the title pencil is omitted and nothing is sent", async () => {
+  const mock = createIssuesMock({ edits: false });
+  setIssuesApi(mock);
+  open();
+  await screen.findByRole("group", { name: "Facts" });
+  expect(screen.queryByRole("button", { name: "Edit title" })).toBeNull();
+  expect(screen.queryByText("Planned")).toBeNull();
+  expect(screen.queryByRole("textbox", { name: "Title" })).toBeNull();
+  expect(mock.writes).toEqual([]);
+});
+
+it("a first title write that meets 'no such route' says so, keeps the draft, and the title pencil is omitted", async () => {
+  const mock = createIssuesMock();
+  mock.update = async () => { throw new ApiFailure("http_404", "The server answered 404.", 404); };
+  setIssuesApi(mock);
+  const user = userEvent.setup();
+  open();
+  await user.click(await live("Edit title"));
+  await user.type(screen.getByRole("textbox", { name: "Title" }), " edit");
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("This service does not offer editing yet. Nothing changed.");
+  expect(screen.getByRole("textbox", { name: "Title" })).toHaveValue("Login sends people back to /home edit");
+  await user.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(screen.queryByRole("button", { name: "Edit title" })).toBeNull();
+  expect(screen.queryByText("Planned")).toBeNull();
 });
 
 // ---- labels and assignees ----
@@ -324,6 +434,93 @@ it("unchecking a current assignee the candidates do not carry removes it in the 
   expect(within(facts).queryByText("riley", { selector: "dd *" })).toBeNull();
 });
 
+it("on GitLab refuses an apply that would have to send a login as an id, instead of dropping her or reassigning the issue", async () => {
+  const sent: unknown[] = [];
+  // riley is on the issue and the candidates do not carry her: her only mark here is a login, and GitLab keys a person by the
+  // numeric member id, so there is no id to keep her with and no id to send for her (docs/issues.md, "candidates").
+  const candidates: IssueCandidates = { labels: [], assignees: [{ login: "sam", id: "42" }], truncated: true };
+  const gitlabIssue = {
+    tracker: "gitlab" as const, scope: "group/app", key: "7", display_key: "#7", title: "A GitLab issue", url: "https://gitlab.com/group/app/-/issues/7",
+    author: { login: "mika" }, state: { category: "open" as const, name: "Open" }, created_at: "2026-11-01T00:00:00Z", updated_at: "2026-11-02T00:00:00Z",
+    closed_at: null, assignees: [{ login: "riley" }], labels: [], comment_count: 0,
+  };
+  const mock = createIssuesMock({ trackers: [{ tracker: "gitlab", connected: true, scope: "group/app", host: null, detail: null }], issues: [gitlabIssue], candidates });
+  const update = mock.update;
+  mock.update = async (ref, input) => { sent.push(input); return update(ref, input); };
+  setIssuesApi(mock);
+  const user = userEvent.setup();
+  open("#/issues/gitlab/group%2Fapp/7");
+  await user.click(await live("Change assignees"));
+  const picker = await screen.findByRole("group", { name: "Change assignees" });
+  expect(await within(picker).findByRole("checkbox", { name: "riley" })).toBeChecked();
+  await user.click(await within(picker).findByRole("checkbox", { name: /^sam/ }));
+  await user.click(within(picker).getByRole("button", { name: "Apply" }));
+  // Nothing is sent: the whole set would go out as ["riley", "42"], and GitLab would refuse it or address the wrong member.
+  expect(await within(picker).findByRole("alert")).toHaveTextContent(/no id for riley/i);
+  expect(sent).toEqual([]);
+  expect(screen.getByRole("group", { name: "Change assignees" })).toBeVisible();
+  // Unchecking her is the person saying to remove her, and that is a write the tracker can take.
+  await user.click(within(picker).getByRole("checkbox", { name: "riley" }));
+  await user.click(within(picker).getByRole("button", { name: "Apply" }));
+  await waitFor(() => expect(screen.queryByRole("group", { name: "Change assignees" })).toBeNull());
+  expect(sent).toEqual([{ assignees: ["42"] }]);
+});
+
+/** A Linear issue with one assignee, in a scope the candidates below are read for. Linear holds one assignee at most. */
+const linearIssue = {
+  tracker: "linear" as const, scope: "ORB", key: "ORB-7", display_key: "ORB-7", title: "A Linear issue", url: "https://linear.app/orbyn/issue/ORB-7",
+  author: { login: "mika" }, state: { category: "open" as const, name: "Open" }, created_at: "2026-11-01T00:00:00Z", updated_at: "2026-11-02T00:00:00Z",
+  closed_at: null, assignees: [{ login: "riley" }], labels: [], comment_count: 0,
+};
+const linearMock = (candidates: IssueCandidates) => createIssuesMock({
+  trackers: [{ tracker: "linear", connected: true, scope: "ORB", host: null, detail: null }], issues: [linearIssue], candidates,
+});
+
+it("on Linear refuses an apply for a display name two members carry, instead of assigning one of them", async () => {
+  const sent: unknown[] = [];
+  // On Linear a candidate's `login` is the display name a read reports (`crates/orbyn-core/src/issues/linear_edit.rs:283-284`),
+  // so two members can carry "sam" with different workspace user ids, and neither id can say which of them the person picked.
+  const candidates: IssueCandidates = {
+    labels: [],
+    assignees: [
+      { login: "sam", name: "sam", id: "6f1d2c3a-0b1e-4b8f-9a55-0c2d3e4f5a6b" },
+      { login: "sam", name: "sam", id: "9c8b7a65-4d3e-42f1-8a09-7b6c5d4e3f2a" },
+    ],
+    truncated: false,
+  };
+  const mock = linearMock(candidates);
+  const update = mock.update;
+  mock.update = async (ref, input) => { sent.push(input); return update(ref, input); };
+  setIssuesApi(mock);
+  const user = userEvent.setup();
+  open("#/issues/linear/ORB/ORB-7");
+  await user.click(await live("Change assignees"));
+  const picker = await screen.findByRole("group", { name: "Assign one person" });
+  await user.click(await within(picker).findByRole("radio", { name: /^sam/ }));
+  await user.click(within(picker).getByRole("button", { name: "Apply" }));
+  // Nothing is sent: one of those two ids is a different member, and the whole set the write replaces would assign them.
+  expect(sent).toEqual([]);
+  expect(await within(picker).findByRole("alert")).toHaveTextContent(/more than one sam/i);
+  expect(screen.getByRole("group", { name: "Assign one person" })).toBeVisible();
+});
+
+it("on Linear still applies a display name only one candidate carries", async () => {
+  const sent: unknown[] = [];
+  const candidates: IssueCandidates = { labels: [], assignees: [{ login: "sam", name: "sam", id: "6f1d2c3a-0b1e-4b8f-9a55-0c2d3e4f5a6b" }], truncated: false };
+  const mock = linearMock(candidates);
+  const update = mock.update;
+  mock.update = async (ref, input) => { sent.push(input); return update(ref, input); };
+  setIssuesApi(mock);
+  const user = userEvent.setup();
+  open("#/issues/linear/ORB/ORB-7");
+  await user.click(await live("Change assignees"));
+  const picker = await screen.findByRole("group", { name: "Assign one person" });
+  await user.click(await within(picker).findByRole("radio", { name: /^sam/ }));
+  await user.click(within(picker).getByRole("button", { name: "Apply" }));
+  await waitFor(() => expect(screen.queryByRole("group", { name: "Assign one person" })).toBeNull());
+  expect(sent).toEqual([{ assignees: ["6f1d2c3a-0b1e-4b8f-9a55-0c2d3e4f5a6b"] }]);
+});
+
 it("draws hostile candidate names as text and survives a login called __proto__", async () => {
   const candidates: IssueCandidates = {
     labels: [{ name: "<img src=x onerror=alert(1)>" }, { name: "x".repeat(400) }],
@@ -364,7 +561,7 @@ it("a state change is one write with the state's name, and the page shows the is
   expect(mock.writes).toEqual(["state:412:Closed:completed"]);
 });
 
-it("a state that meets 'no such route' says nothing changed, and the row goes back to Planned", async () => {
+it("a state that meets 'no such route' says nothing changed, and the row shows plain state text without Planned", async () => {
   const mock = createIssuesMock();
   mock.setState = async () => { throw new ApiFailure("http_404", "The server answered 404.", 404); };
   setIssuesApi(mock);
@@ -375,7 +572,9 @@ it("a state that meets 'no such route' says nothing changed, and the row goes ba
   await waitFor(() => expect(useUi.getState().toasts.some((toast) => /does not offer state changes yet\. Nothing changed\./.test(toast.text))).toBe(true));
   expect(screen.queryByRole("button", { name: /^State:/ })).toBeNull();
   const facts = screen.getByRole("group", { name: "Facts" });
-  expect(within(facts).getByText("State", { selector: "dt" }).nextElementSibling).toHaveTextContent("Planned");
+  const stateCell = within(facts).getByText("State", { selector: "dt" }).nextElementSibling!;
+  expect(stateCell).toHaveTextContent("Open");
+  expect(stateCell).not.toHaveTextContent("Planned");
 });
 
 it("a tracker with no state to offer shows the state as text, with no button and no Planned pill", async () => {
@@ -391,11 +590,87 @@ it("while one write is in flight no other control on the page can start one", as
   setIssuesApi(mock);
   const user = userEvent.setup();
   open();
+  await live("Edit title");
   await user.click(await screen.findByRole("button", { name: "State: Open" }));
   await user.click(within(await screen.findByRole("menu")).getByRole("menuitem", { name: "Closed" }));
+  expect(screen.getByRole("button", { name: "Edit title" })).toBeDisabled();
   expect(screen.getByRole("button", { name: "Edit description" })).toBeDisabled();
   expect(screen.getByRole("button", { name: "Change labels" })).toBeDisabled();
   expect(screen.getByRole("button", { name: "Change assignees" })).toBeDisabled();
   await waitFor(() => expect(screen.getByRole("button", { name: "Edit description" })).toBeEnabled());
   expect(writesOf(mock)).toHaveLength(1);
+});
+
+// ---- one assignee: Azure DevOps and Linear (issue-write-assignee-single-none, -one, -replace) ----
+
+const LINEAR = "#/issues/linear/Orbyn%20team/ORB-87";
+const openSingle = async () => {
+  const sent: unknown[] = [];
+  const mock = createIssuesMock();
+  const update = mock.update;
+  mock.update = async (ref, input) => { sent.push(input); return update(ref, input); };
+  setIssuesApi(mock);
+  const user = userEvent.setup();
+  open(LINEAR);
+  await user.click(await live("Change assignees"));
+  const picker = await screen.findByRole("group", { name: "Assign one person" });
+  return { sent, user, picker };
+};
+
+it("on Linear with nobody assigned: radio rows, no Unassign row, nothing selected and Apply off", async () => {
+  const { picker } = await openSingle();
+  expect(await within(picker).findAllByRole("radio")).toHaveLength(4);
+  expect(within(picker).queryByRole("checkbox")).toBeNull();
+  expect(within(picker).queryByRole("radio", { name: "Unassign" })).toBeNull();
+  for (const one of within(picker).getAllByRole("radio")) expect(one).not.toBeChecked();
+  expect(within(picker).getByRole("button", { name: "Apply" })).toBeDisabled();
+});
+
+it("choosing a person selects only that one and Apply writes the one candidate id", async () => {
+  const { sent, user, picker } = await openSingle();
+  await user.click(await within(picker).findByRole("radio", { name: /^sam/ }));
+  await user.click(within(picker).getByRole("radio", { name: /^mika/ }));
+  expect(within(picker).getByRole("radio", { name: /^sam/ })).not.toBeChecked();
+  await user.click(within(picker).getByRole("button", { name: "Apply" }));
+  await waitFor(() => expect(screen.queryByRole("group", { name: "Assign one person" })).toBeNull());
+  expect(sent).toEqual([{ assignees: ["u-2"] }]);
+});
+
+it("with one assigned: that person is selected, Unassign is offered, Apply is off until the pick changes, and a new pick says it replaces", async () => {
+  const { sent, user, picker } = await openSingle();
+  await user.click(await within(picker).findByRole("radio", { name: /^riley/ }));
+  await user.click(within(picker).getByRole("button", { name: "Apply" }));
+  await waitFor(() => expect(screen.queryByRole("group", { name: "Assign one person" })).toBeNull());
+
+  await user.click(await live("Change assignees"));
+  const again = await screen.findByRole("group", { name: "Assign one person" });
+  expect(await within(again).findByRole("radio", { name: /^riley/ })).toBeChecked();
+  expect(within(again).getByRole("radio", { name: "Unassign" })).not.toBeChecked();
+  expect(within(again).getByRole("button", { name: "Apply" })).toBeDisabled();
+  expect(again).not.toHaveTextContent("replaces");
+
+  await user.click(within(again).getByRole("radio", { name: /^sam/ }));
+  expect(again).toHaveTextContent("Choosing sam replaces riley. Only one person can be assigned on Linear.");
+  expect(within(again).getByRole("button", { name: "Apply" })).toBeEnabled();
+  await user.click(within(again).getByRole("button", { name: "Apply" }));
+  await waitFor(() => expect(screen.queryByRole("group", { name: "Assign one person" })).toBeNull());
+  expect(sent).toEqual([{ assignees: ["u-1"] }, { assignees: ["u-3"] }]);
+
+  await user.click(await live("Change assignees"));
+  const last = await screen.findByRole("group", { name: "Assign one person" });
+  await user.click(await within(last).findByRole("radio", { name: "Unassign" }));
+  expect(last).not.toHaveTextContent("replaces");
+  await user.click(within(last).getByRole("button", { name: "Apply" }));
+  await waitFor(() => expect(screen.queryByRole("group", { name: "Assign one person" })).toBeNull());
+  expect(sent.at(-1)).toEqual({ assignees: [] });
+});
+
+it("GitHub keeps the multiple-choice picker", async () => {
+  setIssuesApi(createIssuesMock());
+  const user = userEvent.setup();
+  open();
+  await user.click(await live("Change assignees"));
+  const picker = await screen.findByRole("group", { name: "Change assignees" });
+  expect((await within(picker).findAllByRole("checkbox")).length).toBeGreaterThan(1);
+  expect(within(picker).queryByRole("radio")).toBeNull();
 });

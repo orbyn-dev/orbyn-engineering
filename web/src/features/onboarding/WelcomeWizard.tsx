@@ -1,11 +1,16 @@
 import { Check, Copy, RefreshCw } from "lucide-react";
 import { useEffect, useState } from "react";
-import { api, queryPreferences, updatePreferences } from "./api";
+import { api, queryPreferences, scanHistory, updatePreferences } from "./api";
 import { toFailure, useAsync } from "../../lib/useAsync";
 import type { EngineStatus, PermissionMode, Project } from "../../api/types";
+import type { HistorySession } from "../../generated/HistorySession";
+import { AgentsNone } from "./AgentsNone";
+import { HistoryImportStep } from "./HistoryImportStep";
+import { dropFailedImport, hasHistoryImportTask } from "./historyImport";
 import { AddProjectPalette } from "../workspace";
 import { ACCESS, offeredModes, shownAccess } from "../../product/composer/access";
 import { navigate, routeHref } from "../../product/state/route";
+import { WELCOME_STEPS } from "../../product/state/welcomeSteps";
 import { useUi } from "../../product/state/ui";
 import { useWorkspace } from "../../product/state/workspace";
 import { Button } from "../../ui/controls";
@@ -72,8 +77,15 @@ function CopyAction({ command, name }: { command: string; name: string }) {
   );
 }
 
+/** The engine list has been read and not one agent is installed. A failed or pending read is not "none found". */
+const noAgentFound = ({ data, loading, error }: { data: EngineStatus[] | null; loading: boolean; error: unknown }) =>
+  data !== null && !loading && !error && data.every((engine) => !engine.installed);
+
 function AgentsStep() {
-  const known = listedEngines(useWorkspace((state) => state.engines.data) ?? []);
+  const loadable = useWorkspace((state) => state.engines);
+  const refresh = useWorkspace((state) => state.refreshEngines);
+  const known = listedEngines(loadable.data ?? []);
+  if (noAgentFound(loadable)) return <AgentsNone engines={known} onCheckAgain={() => void refresh()} />;
   return (
     <>
       {known.length === 0 ? <p role="status" className="welcome-note">Looking for agents…</p> : null}
@@ -89,7 +101,7 @@ function AgentsStep() {
                 <b>{engine.name}</b>
                 <small>{!engine.installed ? "Not installed" : engine.version ? `${engine.version} · installed` : "Installed"}</small>
               </span>
-              <code className="welcome-agent-next">{ready.next}</code>
+              {ready.next ? <code className="welcome-agent-next">{ready.next}</code> : null}
               <span className="welcome-agent-act">
                 {ready.label === "Ready" ? (
                   <span className="welcome-ready">
@@ -140,7 +152,7 @@ function ProjectsStep({ added, onAdded }: { added: readonly Project[]; onAdded(p
 
 /** The default access mode for new threads, read and saved as the Settings · Chat row does. */
 function useDefaultAccess() {
-  const [saved, setSaved] = useState<PermissionMode>("supervised");
+  const [saved, setSaved] = useState<PermissionMode>("full_access");
   const [revision, setRevision] = useState<{ version: string; row: string } | null>(null);
   useEffect(() => {
     const abort = new AbortController();
@@ -157,13 +169,18 @@ function useDefaultAccess() {
   }, []);
   const save = async (mode: PermissionMode) => {
     if (!revision) return;
-    await updatePreferences({
+    const result = await updatePreferences({
       scope: {},
       membership_version: revision.version,
       if_match: { default_permission_mode: revision.row },
       edits: { default_permission_mode: { op: "set", value: mode } },
     });
     useUi.getState().bumpPreferencesRevision();
+    // Track what the service now holds, so returning to a different choice writes it, an
+    // unchanged choice does not write again, and the next write fences on the latest revision.
+    const row = result.rows?.find((entry) => entry.key === "default_permission_mode");
+    setSaved(mode);
+    if (row) setRevision({ version: result.catalog.version, row: row.revision });
   };
   return { saved, save, loaded: revision !== null };
 }
@@ -191,17 +208,26 @@ function AccessStep({ choice, onChoose, modes }: { choice: PermissionMode; onCho
 }
 
 const STEPS = [
-  { title: "Welcome to Orbyn Engineering", lede: "Agents that work in your projects while you stay in control. Set up in a minute." },
+  { title: "Welcome to Orbyn Engineering", lede: "Agents in your projects, under your control." },
   { title: "Connect an agent", lede: "Pick at least one. You can add more in Settings · Providers." },
   {
     title: "Add a project",
-    lede: "A folder on this computer, or clone one. Type a path to add any folder in place; nothing is copied or installed into it. You can add more later from the sidebar.",
+    lede: "Open a local folder in place or clone a repo.",
   },
   {
     title: "Choose how agents ask",
-    lede: "This sets the access mode new threads start in. You can change it for any thread, and later in Settings · Chat.",
+    lede: "Sets the default access mode for new threads.",
   },
 ] as const;
+
+/** The step after access, shown only when the scan found sessions to bring in. It is the last step either way. */
+const HISTORY_STEP = STEPS.length;
+// Settings and the command palette reopen the welcome at this number; keep it the one the wizard shows last.
+if (WELCOME_STEPS[2].at !== HISTORY_STEP) throw new Error("The welcome's history step moved; update WELCOME_STEPS.");
+
+/** The sessions the import step would bring in: in a trusted project and not already a thread. */
+const importableSessions = (sessions: readonly HistorySession[] | undefined): HistorySession[] =>
+  (sessions ?? []).filter((session) => session.importable && !session.thread_id);
 
 function Stepper({ step }: { step: number }) {
   return (
@@ -229,39 +255,116 @@ export function WelcomeWizard({ onClose }: { onClose(): void }) {
   const [saving, setSaving] = useState(false);
   // What step 2 has added so far; the last one is the project the app opens on.
   const [added, setAdded] = useState<Project[]>([]);
+  // The sessions a fresh scan at Continue found to bring in. Filled by done() after the access save,
+  // so a project added in step 2 counts; the import step reads it as its `sessions` prop.
+  const [toImport, setToImport] = useState<HistorySession[]>([]);
+  // Whether the scan was read for this wizard: the Continue path reads it before opening the step, so only a
+  // wizard reopened straight at the history step still has to look.
+  const [scanned, setScanned] = useState(false);
+  // A failed read is not an empty result: the step says it could not look, and offers Scan again.
+  const [scanFailed, setScanFailed] = useState(false);
+  // A welcome opened again with a finished import that left sessions behind starts from a fresh scan, so the
+  // step can offer them again instead of showing a dead end. Runs once, as the wizard mounts.
+  useState(() => dropFailedImport());
   const finish = () => {
     useUi.getState().setPrefs({ welcomeDone: true });
     setStep(null);
     onClose();
   };
+  // Close the welcome and open the project step 2 added, as the end of the flow does.
+  const finalize = () => {
+    finish();
+    const opened = added.at(-1);
+    navigate(
+      opened
+        ? opened.trusted
+          ? { name: "new", projectId: opened.id }
+          : { name: "trust", projectId: opened.id, threadId: null }
+        : { name: "home" },
+    );
+  };
   const last = step === STEPS.length - 1;
   const first = step === 0;
-  const missing = listedEngines(engines).some((entry) => engineReadiness(entry).label !== "Ready");
+  const enginesRead = useWorkspace((state) => state.engines);
+  const none = noAgentFound(enginesRead);
+  // A read that failed leaves Check again on the step too, whatever list it kept.
+  const missing = !none && (enginesRead.error !== null || listedEngines(engines).some((entry) => engineReadiness(entry).label !== "Ready"));
   const done = async () => {
     setSaving(true);
     try {
       if (choice !== access.saved) await access.save(choice);
-      finish();
-      const opened = added.at(-1);
-      navigate(
-        opened
-          ? opened.trusted
-            ? { name: "new", projectId: opened.id }
-            : { name: "trust", projectId: opened.id, threadId: null }
-          : { name: "home" },
-      );
+      // Once an import has started, re-entering the step (Back then Continue) must reopen it on the same
+      // sessions and observe that task, not rescan: those sessions now carry a thread_id, so a fresh scan
+      // would return a shorter list with a different store key, start a second task and stop the first.
+      if (hasHistoryImportTask()) {
+        setStep(HISTORY_STEP);
+        return;
+      }
+      // No import yet: read the scan fresh now, after the save. A project added in step 2 only makes its
+      // sessions importable once it exists, and the mount-time read happened before that. Open the import
+      // step only when this read finds eligible sessions; a failed read just skips it and finishes.
+      let fresh: HistorySession[] = [];
+      try {
+        fresh = importableSessions((await scanHistory()).sessions);
+      } catch {
+        finalize();
+        return;
+      }
+      setScanned(true);
+      setScanFailed(false);
+      setToImport(fresh);
+      // An empty scan is not an error and not a reason to close: the step says so and offers Scan again.
+      setStep(HISTORY_STEP);
     } catch (failure) {
       pushToast(`Couldn't save the access mode. ${toFailure(failure).message}`);
     } finally {
       setSaving(false);
     }
   };
+  // Scan again, from the step's empty state or on reopening straight at the step. A failed read stays on the step.
+  const scanAgain = async () => {
+    try {
+      setToImport(importableSessions((await scanHistory()).sessions));
+      setScanFailed(false);
+    } catch (failure) {
+      setScanFailed(true);
+      pushToast(`Couldn't scan for agent history. ${toFailure(failure).message}`);
+    } finally {
+      setScanned(true);
+    }
+  };
+  const onHistory = step === HISTORY_STEP;
+  useEffect(() => {
+    if (onHistory && !scanned && !hasHistoryImportTask()) void scanAgain();
+    // Runs when the step opens; scanAgain only reads state setters and the scan.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [onHistory]);
+  if (step === HISTORY_STEP && !scanned && !hasHistoryImportTask()) {
+    // Reopened straight at this step: the scan has not been read yet, so say so rather than claim there is nothing.
+    return (
+      <section className="welcome-wizard" data-step={3} aria-labelledby="welcome-title">
+        <Stepper step={3} />
+        <h2 id="welcome-title">Bring in your agent history</h2>
+        <p role="status" className="welcome-quiet">
+          Looking for past sessions…
+        </p>
+      </section>
+    );
+  }
+  if (step === HISTORY_STEP) {
+    return (
+      <section className="welcome-wizard" data-step={3} aria-labelledby="welcome-title">
+        <Stepper step={3} />
+        <HistoryImportStep sessions={toImport} onBack={() => setStep(STEPS.length - 1)} onFinish={finalize} onScanAgain={scanAgain} scanFailed={scanFailed} />
+      </section>
+    );
+  }
   return (
     <section className="welcome-wizard" data-step={step} aria-labelledby="welcome-title">
       {first ? null : <Stepper step={step} />}
       <h2 id="welcome-title">{STEPS[step]?.title}</h2>
       <p className="welcome-lede" aria-live="polite">
-        {STEPS[step]?.lede}
+        {step === 1 && none ? "Orbyn didn’t find an agent on this computer yet." : STEPS[step]?.lede}
       </p>
       {step === 0 ? (
         <Overview />
@@ -282,7 +385,7 @@ export function WelcomeWizard({ onClose }: { onClose(): void }) {
             <span />
           )
         ) : (
-          <Button small onClick={() => setStep(step - 1)}>
+          <Button small disabled={saving} onClick={() => setStep(step - 1)}>
             Back
           </Button>
         )}

@@ -6,6 +6,7 @@ import { cursorFamily, isBenignSdkRejection } from "./families/cursor.mjs";
 import { fake } from "./families/fake.mjs";
 import { museFamily } from "./families/muse.mjs";
 import { opencodeFamily } from "./families/opencode.mjs";
+import { piFamily } from "./families/pi.mjs";
 import { importSdk } from "./sdkLocation.mjs";
 
 const families = {
@@ -24,8 +25,9 @@ const families = {
 // absolute path to the package's entry file, used by the tests that check a missing SDK); a plain name is imported as usual.
 // Without an override the host loads the folder shipped beside it, else `node_modules` in development (src/sdkLocation.mjs).
 const sdkImport = (override, name) => importSdk(override, name);
-// The Claude SDK path is opt-in until the SDK is bundled (docs/sdk-default-plan.md).
-if (process.env.ORBYN_ENGINE_HOST_CLAUDE === "1") {
+const familyEnabled = (key) => !["0", "false"].includes(process.env[key]);
+// Claude is enabled by default; set ORBYN_ENGINE_HOST_CLAUDE=0 or =false to opt out.
+if (familyEnabled("ORBYN_ENGINE_HOST_CLAUDE")) {
   families.claude = claudeFamily({
     loadSdk: () =>
       sdkImport(process.env.ORBYN_CLAUDE_SDK_MODULE, "@anthropic-ai/claude-agent-sdk").catch((cause) => {
@@ -33,8 +35,8 @@ if (process.env.ORBYN_ENGINE_HOST_CLAUDE === "1") {
       }),
   });
 }
-// Gated until the SDK is bundled and real-run checked (docs/sdk-default-plan.md). The key, if any, is only CURSOR_API_KEY in the environment the core passes at spawn.
-if (process.env.ORBYN_ENGINE_HOST_CURSOR === "1") {
+// Cursor is enabled by default; set ORBYN_ENGINE_HOST_CURSOR=0 or =false to opt out. The key, if any, is only CURSOR_API_KEY in the environment the core passes at spawn.
+if (familyEnabled("ORBYN_ENGINE_HOST_CURSOR")) {
   families.cursor = cursorFamily({
     loadSdk: () =>
       sdkImport(process.env.ORBYN_CURSOR_SDK_MODULE, "@cursor/sdk").catch((cause) => {
@@ -42,6 +44,9 @@ if (process.env.ORBYN_ENGINE_HOST_CURSOR === "1") {
       }),
   });
 }
+// Pi is enabled by default; set ORBYN_ENGINE_HOST_PI=0 or =false to opt out. Pi has no approval gate of its own, so a Pi session runs its tools unattended inside the
+// core's confinement (src/families/pi.mjs). It is the person's own `pi`, never bundled; no SDK.
+if (familyEnabled("ORBYN_ENGINE_HOST_PI")) families.pi = piFamily();
 const name = process.argv[2];
 const family = families[name];
 if (!family) {

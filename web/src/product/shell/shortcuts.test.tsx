@@ -1,7 +1,7 @@
 import { render } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { KeybindingRule } from "../../api/types";
-import { FALLBACK_RULES, isTerminalShortcut, commandShortcut, formatShortcut, matchesKey, runHandlers, setTerminalRules, shortcutForEvent, useCommand } from "./shortcuts";
+import { FALLBACK_RULES, isTerminalShortcut, commandShortcut, formatShortcut, matchesKey, runHandlers, runHandlersOrQueue, setTerminalRules, shortcutForEvent, useCommand } from "./shortcuts";
 
 const command = "script.fixture-action.run";
 const rule = (key: string, when: string | null = null): KeybindingRule => ({ key, command, when, remove: false });
@@ -136,4 +136,45 @@ it("writes the Close tab key as the desktop app or a browser answers to it, and 
   expect(closeTabShortcut(rule("mod+shift+x"), true)).toBe(formatShortcut("mod+shift+x"));
   expect(closeTabShortcut(rule("mod+shift+x"), false)).toBe(formatShortcut("mod+shift+x"));
   expect(closeTabShortcut(rule("mod+w", true), true)).toBeUndefined();
+});
+
+// ---- a command sent before its screen has mounted (a lazy route chunk) ----
+
+it("keeps a command nobody handles yet and runs it when its handler registers", () => {
+  const run = vi.fn();
+  function Late() { useCommand("chat.find", run); return null; }
+  expect(runHandlersOrQueue("chat.find")).toBe(false);
+  expect(run).not.toHaveBeenCalled();
+  render(<Late />);
+  expect(run).toHaveBeenCalledTimes(1);
+  // One slot, taken once: a second screen with the same command does not run it again.
+  render(<Late />);
+  expect(run).toHaveBeenCalledTimes(1);
+});
+
+it("runs at once, and queues nothing, when a handler is already there", () => {
+  const run = vi.fn();
+  function Here() { useCommand("chat.find", run); return null; }
+  render(<Here />);
+  expect(runHandlersOrQueue("chat.find")).toBe(true);
+  expect(run).toHaveBeenCalledTimes(1);
+  render(<Here />);
+  expect(run).toHaveBeenCalledTimes(1);
+});
+
+it("drops a queued command that nothing took within five seconds, and plain runHandlers never queues", () => {
+  vi.useFakeTimers();
+  try {
+    const run = vi.fn();
+    function Late() { useCommand("chat.find", run); return null; }
+    runHandlersOrQueue("chat.find");
+    vi.setSystemTime(Date.now() + 6000);
+    render(<Late />);
+    expect(run).not.toHaveBeenCalled();
+    expect(runHandlers("chat.find")).toBe(true);
+    runHandlers("thread.pin");
+    function Pin() { useCommand("thread.pin", run); return null; }
+    render(<Pin />);
+    expect(run).toHaveBeenCalledTimes(1);
+  } finally { vi.useRealTimers(); }
 });

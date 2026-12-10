@@ -12,6 +12,8 @@ import type { WireThreadEvent } from "../../src/api/types";
 
 const WEB = resolve(import.meta.dirname, "../..");
 const BIN = process.env.ORBYN_BIN ?? resolve(WEB, "../target/debug/orbynd");
+/** The protocol double the fake engines run, beside the service binary. */
+export const FAKE_ENGINE = resolve(BIN, "../orbyn-fake-engine");
 
 /** The shell from `npm run test:e2e:install`, so the service's previews never open an installed browser. */
 function headlessShell(): string {
@@ -220,6 +222,8 @@ export interface Service {
   stop(): Promise<void>;
   /** This launch's person key, only when a shell owns the service (`parentStdin`). */
   personKey?: string;
+  /** Writes one JSON line to the service as the desktop shell would (`parentStdin` only). */
+  shell(message: Record<string, unknown>): void;
   /** What the stand-in `gh` was asked, oldest first. */
   ghCalls(): string[][];
   /** What the stand-in holds for one pull request now. */
@@ -238,16 +242,21 @@ export interface Service {
 }
 
 export interface ServiceOptions {
-  /** Opt in to the freshly built production UI, served by this real service. */
+  /**
+   * Which UI the real service serves. `true` is the production build, served by the service itself; `false` is a Vite dev
+   * server. Left out, the production build is served unless ORBYN_E2E_BUILT_UI=0 asks for the dev server. A build is made once per run by
+   * e2e/global-setup.ts (set ORBYN_E2E_BUILT_UI=0 to skip it). A spec that needs a dev-only behaviour
+   * (the dev-preview person key under `__ORBYN_PREVIEWS__`, modules imported from `/src`) passes `false`.
+   */
   builtUi?: boolean;
   /** Records only protocol-double launches, for controlled ordering assertions. */
   engineLaunchLog?: string;
   /**
    * The real `orbyn-engine-host` program the service runs hosts with (`ORBYN_ENGINE_HOST`), and the
-   * families it may serve: `claude` is on by default as the service has it, and `acp` needs no engine
-   * login. Stop, restart and Try again are then the service's own routes, not a stand-in.
+   * families it may serve: `claude`, `cursor`, `pi`, and `acp` are on by default as the service has them (pass `false`
+   * to opt out). Stop, restart and Try again are then the service's own routes, not a stand-in.
    */
-  engineHost?: { program: string; claude?: boolean; acp?: boolean };
+  engineHost?: { program: string; claude?: boolean; cursor?: boolean; pi?: boolean; acp?: boolean };
   /** Use production automatic provider discovery only in controlled lifecycle tests. */
   discoverKnownEngines?: boolean;
   starred?: boolean;
@@ -277,19 +286,38 @@ export interface ServiceOptions {
   enforcePersonKey?: boolean;
   /** Extra stand-in folders ahead of host PATH; the selected GitHub fixture takes precedence. */
   path?: string[];
-  /** Runs the service with Crew Preview on (`ORBYN_CREW_PREVIEW=1`): its beta routes, writes and hash screens. */
+  /** Controls `ORBYN_CREW_PREVIEW` (default-on in `orbynd`; pass `false` to opt out with `"0"`). */
   crewPreview?: boolean;
   /**
    * Runs the background listener tick at this interval in seconds (60 to 86400), the service's own
    * `ORBYN_CREW_BACKGROUND_WATCH_INTERVAL_SECS`: a spec needs a watch checked without waiting for a real schedule.
    */
   backgroundWatchIntervalSecs?: number;
+  /**
+   * Debug builds only: overrides the background listener tick interval in milliseconds (50 to 86400000) via
+   * `ORBYN_DEV_BACKGROUND_WATCH_INTERVAL_MS`, so multi-window watch specs finish in seconds.
+   */
+  devBackgroundWatchIntervalMs?: number;
+  /**
+   * Shortens a watch's window to this many seconds (`ORBYN_CREW_WATCH_WINDOW_SECS`) instead of `every_hours` hours. Only a
+   * debug service reads it; a spec that passes it needs the debug binary `BIN` points at by default.
+   */
+  watchWindowSecs?: number;
   /** Runs a debug service with `ORBYN_DEV_SEED_PROPOSALS=1`, so `POST /api/crew/dev/seed-proposal` exists (404 otherwise). */
   seedProposals?: boolean;
-  /** Runs the service with Issues on (`ORBYN_ISSUES=1`): its beta routes, the Issues pages and the thread issue links. */
+  /** Runs a debug service with `ORBYN_DEV_SEED_MERGES=1`, so `POST /api/crew/dev/seed-merges` exists (404 otherwise). */
+  seedMerges?: boolean;
+  /**
+   * Runs a debug service with no usable keychain (`ORBYN_E2E_KEYCHAIN_UNAVAILABLE=1`): every keychain call
+   * answers unavailable, as on a machine without one, so a Library env set reads Planned everywhere.
+   */
+  keychainUnavailable?: boolean;
+  /** Controls `ORBYN_ISSUES` (default-on in `orbynd`; pass `false` to opt out with `"0"`). */
   issues?: boolean;
-  /** Runs the service with multi-repository projects on (`ORBYN_MULTI_REPO=1`): repository lists, task folders and repo threads. */
+  /** Controls `ORBYN_MULTI_REPO` (default-on in `orbynd`; pass `false` to opt out with `"0"`). */
   multiRepo?: boolean;
+  /** Debug builds with `--features engine-client` only: local Engine URL (`ORBYN_ENGINE_URL`). */
+  engineUrl?: string;
   /** Extra environment entries for the service process, such as a debug-only override. */
   env?: Record<string, string>;
 }
@@ -365,11 +393,20 @@ export async function startService(options: ServiceOptions = {}): Promise<Servic
     XDG_RUNTIME_DIR: join(dir, ".run"), APPDATA: join(dir, ".appdata/roaming"), LOCALAPPDATA: join(dir, ".appdata/local"),
   };
   for (const path of Object.values(profile)) mkdirSync(path, { recursive: true, mode: 0o700 });
-  const ui = options.builtUi ? resolve(WEB, "dist") : null;
-  if (ui && !existsSync(join(ui, "index.html"))) throw new Error("Build this checkout's production UI first: npm run build");
+  const ui = (options.builtUi ?? process.env.ORBYN_E2E_BUILT_UI !== "0") ? resolve(WEB, "dist") : null;
+  if (ui && !existsSync(join(ui, "index.html"))) throw new Error("Build this checkout's production UI first: npm run build (it is built once per run unless ORBYN_E2E_BUILT_UI=0)");
+  const engineHostEnv = options.engineHost
+    ? {
+        ORBYN_ENGINE_HOST: options.engineHost.program,
+        ...(options.engineHost.claude !== undefined ? { ORBYN_ENGINE_HOST_CLAUDE: options.engineHost.claude ? "1" : "0" } : {}),
+        ...(options.engineHost.cursor !== undefined ? { ORBYN_ENGINE_HOST_CURSOR: options.engineHost.cursor ? "1" : "0" } : {}),
+        ...(options.engineHost.pi !== undefined ? { ORBYN_ENGINE_HOST_PI: options.engineHost.pi ? "1" : "0" } : {}),
+        ...(options.engineHost.acp !== undefined ? { ORBYN_ENGINE_HOST_ACP: options.engineHost.acp ? "1" : "0" } : {}),
+      }
+    : {};
   const service = spawn(BIN, ["serve", "--data-dir", join(dir, "data"), "--workspace-url", makeLibrary(dir), ...(options.parentStdin ? ["--parent-stdin"] : []), ...(ui ? ["--ui-dir", ui] : [])], {
     // A home of its own, so no real engine history or login is read.
-    env: { ...inherited, ...profile, ...engines, ...(options.crewPreview ? { ORBYN_CREW_PREVIEW: "1" } : {}), ...(options.backgroundWatchIntervalSecs ? { ORBYN_CREW_BACKGROUND_WATCH_INTERVAL_SECS: String(options.backgroundWatchIntervalSecs) } : {}), ...(options.seedProposals ? { ORBYN_DEV_SEED_PROPOSALS: "1" } : {}), ...(options.issues ? { ORBYN_ISSUES: "1" } : {}), ...(options.multiRepo ? { ORBYN_MULTI_REPO: "1" } : {}), ...(options.engineHost ? { ORBYN_ENGINE_HOST: options.engineHost.program, ...(options.engineHost.claude === false ? { ORBYN_ENGINE_HOST_CLAUDE: "0" } : {}), ...(options.engineHost.acp ? { ORBYN_ENGINE_HOST_ACP: "1" } : {}) } : {}), ...(options.env ?? {}), ORBYN_KNOWN_ENGINE_IDS: options.discoverKnownEngines ? undefined : "[]", ...(options.registry ? { ORBYN_ACP_REGISTRY_URL: options.registry } : {}), PATH: `${forge ? `${forge.bin}${delimiter}` : ""}${(options.path ?? []).map((dir) => `${dir}${delimiter}`).join("")}${process.env.PATH}`, ORBYN_GH_STATE: forge?.state ?? "", ORBYN_GH_LOG: forge?.log ?? "", ORBYN_BROWSER: previewBrowser(dir), ORBYN_BROWSER_HEADLESS: "1", ORBYN_OFFLINE: "1", ...(options.enforcePersonKey ? {} : { ORBYN_DEV_DISABLE_PERSON_KEY: "1" }), GIT_AUTHOR_NAME: "Test", GIT_AUTHOR_EMAIL: "test@example.com", GIT_COMMITTER_NAME: "Test", GIT_COMMITTER_EMAIL: "test@example.com", CLAUDE_CONFIG_DIR: join(dir, "claude"), CODEX_HOME: join(dir, "codex") },
+    env: { ...inherited, ...profile, ...engines, ...(options.crewPreview === false ? { ORBYN_CREW_PREVIEW: "0" } : options.crewPreview === true ? { ORBYN_CREW_PREVIEW: "1" } : {}), ...(options.backgroundWatchIntervalSecs ? { ORBYN_CREW_BACKGROUND_WATCH_INTERVAL_SECS: String(options.backgroundWatchIntervalSecs) } : {}), ...(options.devBackgroundWatchIntervalMs ? { ORBYN_DEV_BACKGROUND_WATCH_INTERVAL_MS: String(options.devBackgroundWatchIntervalMs) } : {}), ...(options.watchWindowSecs ? { ORBYN_CREW_WATCH_WINDOW_SECS: String(options.watchWindowSecs) } : {}), ...(options.seedProposals ? { ORBYN_DEV_SEED_PROPOSALS: "1" } : {}), ...(options.seedMerges ? { ORBYN_DEV_SEED_MERGES: "1" } : {}), ...(options.keychainUnavailable ? { ORBYN_E2E_KEYCHAIN_UNAVAILABLE: "1" } : {}), ...(options.issues === false ? { ORBYN_ISSUES: "0" } : options.issues === true ? { ORBYN_ISSUES: "1" } : {}), ...(options.multiRepo === false ? { ORBYN_MULTI_REPO: "0" } : options.multiRepo === true ? { ORBYN_MULTI_REPO: "1" } : {}), ...(options.engineUrl !== undefined ? { ORBYN_ENGINE_URL: options.engineUrl } : {}), ...engineHostEnv, ...(options.env ?? {}), ORBYN_KNOWN_ENGINE_IDS: options.discoverKnownEngines ? undefined : "[]", ...(options.registry ? { ORBYN_ACP_REGISTRY_URL: options.registry } : {}), PATH: `${forge ? `${forge.bin}${delimiter}` : ""}${(options.path ?? []).map((dir) => `${dir}${delimiter}`).join("")}${process.env.PATH}`, ORBYN_GH_STATE: forge?.state ?? "", ORBYN_GH_LOG: forge?.log ?? "", ORBYN_BROWSER: previewBrowser(dir), ORBYN_BROWSER_HEADLESS: "1", ORBYN_OFFLINE: "1", ...(options.enforcePersonKey ? {} : { ORBYN_DEV_DISABLE_PERSON_KEY: "1" }), GIT_AUTHOR_NAME: "Test", GIT_AUTHOR_EMAIL: "test@example.com", GIT_COMMITTER_NAME: "Test", GIT_COMMITTER_EMAIL: "test@example.com", CLAUDE_CONFIG_DIR: join(dir, "claude"), CODEX_HOME: join(dir, "codex") },
     stdio: ["pipe", "pipe", "inherit"],
   });
   const ready = await new Promise<{ url: string; token: string; person_key?: string }>((done, fail) => {
@@ -377,7 +414,7 @@ export async function startService(options: ServiceOptions = {}): Promise<Servic
     createInterface({ input: service.stdout }).once("line", (line) => done(JSON.parse(line) as never));
   });
   const port = ui ? null : await freePort();
-  const vite = ui ? null : spawn(process.execPath, [resolve(WEB, "node_modules/vite/bin/vite.js"), "--port", String(port), "--strictPort"], {
+  const vite = ui ? null : spawn(process.execPath, [resolve(WEB, "node_modules/vite/bin/vite.js"), "--port", String(port), "--strictPort", "--bypass-lock"], {
     cwd: WEB,
     env: { ...process.env, ORBYN_API: ready.url, NO_COLOR: "1" },
     stdio: ["ignore", "pipe", "ignore"],
@@ -408,6 +445,10 @@ export async function startService(options: ServiceOptions = {}): Promise<Servic
     remote: join(dir, "github.com/o/r.git"),
     fakeEngine: fake,
     personKey: ready.person_key,
+    shell: (message) => {
+      if (!options.parentStdin || !service.stdin) throw new Error("shell() needs a service started with parentStdin.");
+      service.stdin.write(`${JSON.stringify(message)}\n`);
+    },
     ghPull: (number) =>
       readForgeState(forge?.state ?? "").pulls.find((pull) => pull.number === number) ?? {},
     ghEdit: (number, patch) => {
@@ -553,17 +594,46 @@ export async function projectSettingsUrl(service: Service, projectId: string, se
 }
 
 /**
- * Opens the thread's Details popover and returns it. It is a popover under the thread header's Details button, whether
- * or not the side panel is open; the button shows whether it is on.
+ * Waits for any slide animation on `.context[data-moves]` or `.drawer[data-moves]` to finish so callers measuring
+ * bounds right after opening do not read mid-transition coordinates.
+ */
+async function waitForContextSettled(page: Page) {
+  await page.evaluate(async () => {
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    const targets = document.querySelectorAll<HTMLElement>(".context[data-moves], .drawer[data-moves]");
+    await Promise.all(
+      [...targets].flatMap((el) => el.getAnimations({ subtree: false }).map((a) => a.finished.catch(() => undefined))),
+    );
+  });
+}
+
+/**
+ * Opens the thread's Details tab in the right panel and returns its Thread details group.
  */
 export async function openDetails(page: Page) {
-  const toggle = page.getByRole("button", { name: "Details", exact: true });
-  // A freshly started dev server compiles the page on its first load.
-  await expect(toggle).toBeVisible({ timeout: 30_000 });
-  if ((await toggle.getAttribute("aria-pressed")) !== "true") await toggle.click();
-  const card = page.getByRole("dialog", { name: "Thread details" });
+  const card = page.getByRole("group", { name: "Thread details" });
+  if (!(await card.isVisible())) {
+    const menu = page.getByRole("button", { name: "Thread menu", exact: true });
+    // A freshly started dev server compiles the page on its first load.
+    await expect(menu).toBeVisible({ timeout: 30_000 });
+    await menu.click();
+    await page.getByRole("menuitem", { name: "Details", exact: true }).click();
+  }
   await expect(card).toBeVisible();
+  await waitForContextSettled(page);
   return card;
+}
+
+/**
+ * Toggles the thread's Terminal drawer from the thread header's Thread menu.
+ */
+export async function toggleTerminal(page: Page) {
+  const menu = page.getByRole("button", { name: "Thread menu", exact: true });
+  // A freshly started dev server compiles the page on its first load.
+  await expect(menu).toBeVisible({ timeout: 30_000 });
+  await menu.click();
+  await page.getByRole("menuitem", { name: "Terminal", exact: true }).click();
+  await waitForContextSettled(page);
 }
 
 /**
@@ -592,6 +662,7 @@ export async function openPanelTab(page: Page, name?: string) {
   if ((await toggle.getAttribute("aria-pressed")) !== "true") await toggle.click();
   const panel = page.getByRole("complementary", { name: "Thread context" });
   await expect(panel).toBeVisible();
+  await waitForContextSettled(page);
   if (name === undefined) return panel;
   // The panel starts with no tab: a tab that is not in the strip opens from the + launcher. The Diff tab is named Changes.
   const label = name === "Diff" ? "Changes" : name;

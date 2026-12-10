@@ -51,6 +51,10 @@ can_cancel: boolean,
  */
 can_rerun: boolean, 
 /**
+ * The task may be reassigned to another engine: it could not start, or it has not ended and is not a background run.
+ */
+can_reassign: boolean, 
+/**
  * Checks passed out of run in the final verification; present only on a passed task. A task still verifying, failed or stopped
  * has none: the core keeps no record per verification attempt to count from.
  */
@@ -65,4 +69,16 @@ needs_you?: NeedsYouKind | null,
  * Why its worker owns live work now (KC3), from the one `working` function; `null` when it owns none. Not the column:
  * the column still says the task's run state.
  */
-working?: FlowWorking | null, };
+working?: FlowWorking | null, 
+/**
+ * Structured refusal code (for example `disk_low`) when a could-not-start card carries one.
+ */
+code?: string | null, 
+/**
+ * Free bytes measured on the volume when `code` is `disk_low`.
+ */
+free_bytes?: number | null, 
+/**
+ * Configured free-space floor in GB when `code` is `disk_low`.
+ */
+floor_gb?: number | null, };

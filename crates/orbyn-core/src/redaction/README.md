@@ -6,7 +6,9 @@ decide where each applies (Settings › Secrets, W4).
 | Module | Owns |
 | --- | --- |
 | `builtin` | The recognised formats: id, label, example, the class Crew's refusals name, the patterns |
+| `changes` | The list of state-changing `/api/settings/secrets` routes refused by Autopilot's N1 policy |
 | `custom` | A person's pattern: reading it (text or regular expression), the checks and limits, plain-words errors |
+| `literal` | Exact-match chunk-safe masking (`LiteralMasker`) for environment values in workflow terminal output |
 | `redactor` | The compiled detectors and what they do to text: find, spans, `[hidden: label]`, dots |
 | `prefilter` | The one-pass set that names the detectors that can match, so the rest skip their pass; a pattern too big for a set keeps its own |
 | `settings` | The stored document, its safe defaults and the per-surface and per-project rules |
@@ -22,7 +24,13 @@ decide where each applies (Settings › Secrets, W4).
 | Terminal blocks | Formats left on, then the person's patterns | Yes, one switch |
 | What agents read | The same, unless the project is switched off | Yes, one switch, and one per project |
 
-Terminal blocks are not built yet. One terminal mask exists: a library workflow run's output hides the exact values of its environment sets (`literal`, docs/execution-profiles-and-library.md), by literal match across chunks, whatever these settings say. What agents read is masked once, where a run starts
+Terminal blocks are redacted: a block's command, working directory and output go through the Terminal set before
+they are stored and again before they are answered, a hidden value becoming a run of dots, one per character
+(`host/blocks/store.rs`). A command or working directory over 4096 characters is redacted whole and then cut, so a
+value the cut splits keeps no front. The set does not reach the terminal's own screen or its scrollback. A terminal that
+carries a library workflow run's environment sets keeps no blocks at all: its output hides those exact values
+(`literal`, docs/execution-profiles-and-library.md), by literal match across chunks, whatever these settings say.
+What agents read is masked once, where a run starts
 (`conversation/runs/turn.rs`, so every engine gets it) and where a steer is sent
 (`runs/admission.rs`): the message, queued follow-ups, steers, review text and Crew briefs that go through
 `launch` or `steer`. Each value becomes `[hidden: label]`. The person's own message, queue and timeline keep

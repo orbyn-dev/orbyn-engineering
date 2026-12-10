@@ -708,16 +708,35 @@ fn token_deltas_count_and_unknown_updates_do_nothing() {
         json!({"type": "tool-call-started"}),
         json!({"type": "tool-call-delta"}),
         json!({"type": "partial-tool-call"}),
+        json!({"type": "summary", "text": "ignored"}),
         json!({}),
         json!("not an object"),
     ] {
         assert!(mapper.map(&update).is_empty(), "{update}");
     }
-    assert!(
+    assert!(matches!(
+        mapper
+            .map(&json!({"type": "summary-started"}))
+            .as_slice(),
+        [EngineEvent::Agui(AgUiEvent::Custom { name, value })]
+            if name == "context.compacting" && value["trigger"] == "auto"
+    ));
+    assert!(matches!(
         mapper
             .map(&json!({"type": "summary-completed", "failed": false}))
-            .is_empty()
-    );
+            .as_slice(),
+        [EngineEvent::Agui(AgUiEvent::Custom { name, value })]
+            if name == "context.compacted" && value["trigger"] == "auto"
+    ));
+    assert!(matches!(
+        mapper
+            .map(&json!({"type": "summary-completed", "failed": true, "error": "boom"}))
+            .as_slice(),
+        [EngineEvent::Agui(AgUiEvent::Custom { name, value })]
+            if name == "context.compaction_failed"
+                && value["cancelled"] == false
+                && value["message"] == "boom"
+    ));
     let events = mapper.finish();
     assert_eq!(
         events
@@ -1446,4 +1465,46 @@ fn every_sdk_tool_type_has_readable_result_text() {
         ),
         "No diagnostics"
     );
+}
+
+#[test]
+fn summary_completed_closes_open_turn_before_emitting_context_compacted() {
+    let mut mapper = CursorMapper::default();
+    let opened = mapper.map(&json!({ "type": "text-delta", "text": "before" }));
+    assert_eq!(opened.len(), 2);
+    let completed = mapper.map(&json!({ "type": "summary-completed", "failed": false }));
+    assert!(matches!(
+        completed.as_slice(),
+        [
+            EngineEvent::Agui(AgUiEvent::TextMessageEnd { .. }),
+            EngineEvent::Agui(AgUiEvent::Custom { name, value }),
+        ] if name == "context.compacted" && value["trigger"] == "auto"
+    ));
+
+    let manual_started = mapper.map(&json!({ "type": "summary-started", "trigger": "manual" }));
+    assert!(matches!(
+        manual_started.as_slice(),
+        [EngineEvent::Agui(AgUiEvent::Custom { name, value })]
+            if name == "context.compacting" && value["trigger"] == "manual"
+    ));
+    let manual_completed =
+        mapper.map(&json!({ "type": "summary-completed", "trigger": "manual", "failed": false }));
+    assert!(matches!(
+        manual_completed.as_slice(),
+        [EngineEvent::Agui(AgUiEvent::Custom { name, value })]
+            if name == "context.compacted" && value["trigger"] == "manual"
+    ));
+    let manual_failed = mapper.map(&json!({
+        "type": "summary-completed",
+        "trigger": "manual",
+        "failed": true,
+        "error": "boom",
+    }));
+    assert!(matches!(
+        manual_failed.as_slice(),
+        [EngineEvent::Agui(AgUiEvent::Custom { name, value })]
+            if name == "context.compaction_failed"
+                && value["trigger"] == "manual"
+                && value["message"] == "boom"
+    ));
 }

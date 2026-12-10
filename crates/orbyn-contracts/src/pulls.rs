@@ -52,6 +52,42 @@ pub struct BranchDetail {
     /// latest of any state. `None` means none was opened from it: a pull request needs a branch the
     /// remote has, so a branch that is not pushed is answered without asking the forge.
     pub pull_request: Option<PullRequest>,
+    /// The title a pull request from this branch would carry: the subject of the branch's first
+    /// commit past its base, else the branch name spelled as words. The branch itself supplies it,
+    /// so a branch no thread works on has one too.
+    pub title: String,
+    /// What the branch changes against its base; `None` when no base branch could be found.
+    pub changes: Option<BranchChanges>,
+}
+}
+
+wire! {
+/// What a branch changes against the branch it would merge into, from its own commits
+/// (`git diff base...branch`): committed work only, so no thread or checkout is needed to count it.
+pub struct BranchChanges {
+    /// The branch compared against, such as `origin/main`.
+    pub base: String,
+    pub files: u32,
+    pub additions: u32,
+    pub deletions: u32,
+}
+}
+
+wire! {
+/// Push a branch and open a pull request from it, without a thread: the branch is named, not the
+/// checkout a thread works in (issue 2751, frame `pr-detail-none`). Phases run in this order.
+pub struct BranchAction {
+    pub branch: String,
+    /// A repository of a multi-repository project; absent is the project's own folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub repo_id: Option<String>,
+    /// Push the branch to `origin` first.
+    #[serde(default)]
+    pub push: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub pull_request: Option<crate::PullRequestDraft>,
 }
 }
 
@@ -90,6 +126,11 @@ pub struct PullDetailsRequest {
 wire! {
 pub struct PullDetailsRef {
     pub project_id: String,
+    /// A repository of a multi-repository project; absent is the project's own folder. A pull
+    /// request number belongs to one repository, so the same number may be asked in two.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub repo_id: Option<String>,
     pub number: u64,
     /// The row's `updated_at`, which says whether known details still hold.
     #[serde(default)]
@@ -102,6 +143,10 @@ wire! {
 /// unknown, never zero or partial.
 pub struct PullDetails {
     pub project_id: String,
+    /// The repository the entry asked for; absent for the project's own folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub repo_id: Option<String>,
     pub number: u64,
     /// When the pull request was opened, as the forge writes it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -396,6 +441,19 @@ wire! {
 pub struct SetFilesViewed {
     pub paths: Vec<String>,
     pub viewed: bool,
+}
+}
+
+wire! {
+pub struct RerunPullCheck {
+    pub check: String,
+}
+}
+
+wire! {
+pub struct PullCheckLog {
+    pub check: String,
+    pub log: String,
 }
 }
 

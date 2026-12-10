@@ -1,0 +1,154 @@
+import type { HomeBotRole as BotRole } from "./botRole";
+import { effortFromModelOptionId } from "./crewProfileCodec";
+import type {
+  BotAnimMode,
+  CrewGlobalDefaults,
+  CrewRoleConfig,
+  CrewThreadMode,
+  CrewWorkMode,
+  ProjectCrewProfile,
+  ProjectSetupStatus,
+  WorktreeCleanup,
+} from "./crewProfileTypes";
+
+const VALID_ROLES = new Set<BotRole>(["chief", "build", "review", "research"]);
+const VALID_THREAD_MODES = new Set<CrewThreadMode>(["team", "solo"]);
+const VALID_ANIM_MODES = new Set<BotAnimMode>(["subtle", "expressive", "off"]);
+const VALID_WORK_MODES = new Set<CrewWorkMode>(["isolated", "parallel"]);
+const VALID_CLEANUP_MODES = new Set<WorktreeCleanup>(["on_archive", "on_complete", "manual"]);
+const VALID_STATUSES = new Set<ProjectSetupStatus>(["unconfigured", "probing", "proposed", "ready", "stale"]);
+
+export const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const cloneRoles = (roles: readonly CrewRoleConfig[]): CrewRoleConfig[] =>
+  roles.map((role) => ({ ...role }));
+
+function clampParallel(raw: unknown, fallback: number): number {
+  return typeof raw === "number" && Number.isFinite(raw)
+    ? Math.min(8, Math.max(1, Math.round(raw)))
+    : fallback;
+}
+
+function sanitizeRole(
+  raw: unknown,
+  defaultModelFor: (provider: string) => string,
+): CrewRoleConfig | null {
+  if (!isRecord(raw)) return null;
+  if (typeof raw.id !== "string" || !raw.id) return null;
+  if (typeof raw.role !== "string" || !VALID_ROLES.has(raw.role as BotRole)) return null;
+  const provider = typeof raw.provider === "string" && raw.provider ? raw.provider : "Claude SDK";
+  const model = typeof raw.model === "string" && raw.model ? raw.model : defaultModelFor(provider);
+  return {
+    id: raw.id,
+    role: raw.role as BotRole,
+    name: typeof raw.name === "string" && raw.name ? raw.name : raw.role,
+    responsibility: typeof raw.responsibility === "string" ? raw.responsibility : "",
+    provider,
+    model,
+    effort:
+      typeof raw.effort === "string"
+        ? (effortFromModelOptionId(raw.effort) ?? "Default")
+        : "Default",
+    isolatedWorktree: typeof raw.isolatedWorktree === "boolean" ? raw.isolatedWorktree : raw.role === "build",
+    enabled: typeof raw.enabled === "boolean" ? raw.enabled : true,
+  };
+}
+
+function sanitizeRoles(
+  raw: unknown,
+  fallback: readonly CrewRoleConfig[],
+  defaultModelFor: (provider: string) => string,
+): CrewRoleConfig[] {
+  if (!Array.isArray(raw)) return cloneRoles(fallback);
+  const valid = raw
+    .map((entry) => sanitizeRole(entry, defaultModelFor))
+    .filter((role): role is CrewRoleConfig => role !== null);
+  return valid.length > 0 ? valid : cloneRoles(fallback);
+}
+
+export function sanitizeGlobal(
+  raw: unknown,
+  fallback: CrewGlobalDefaults,
+  defaultModelFor: (provider: string) => string,
+): CrewGlobalDefaults {
+  if (!isRecord(raw)) {
+    return { ...fallback, roles: cloneRoles(fallback.roles) };
+  }
+  return {
+    defaultThreadMode:
+      typeof raw.defaultThreadMode === "string" && VALID_THREAD_MODES.has(raw.defaultThreadMode as CrewThreadMode)
+        ? (raw.defaultThreadMode as CrewThreadMode)
+        : fallback.defaultThreadMode,
+    autoSetupProjects: typeof raw.autoSetupProjects === "boolean" ? raw.autoSetupProjects : fallback.autoSetupProjects,
+    botAnimations:
+      typeof raw.botAnimations === "string" && VALID_ANIM_MODES.has(raw.botAnimations as BotAnimMode)
+        ? (raw.botAnimations as BotAnimMode)
+        : fallback.botAnimations,
+    maxParallelBots: clampParallel(raw.maxParallelBots, fallback.maxParallelBots),
+    turnLimit:
+      typeof raw.turnLimit === "number" && Number.isFinite(raw.turnLimit) && raw.turnLimit > 0
+        ? Math.round(raw.turnLimit)
+        : fallback.turnLimit,
+    worktreeCleanup:
+      typeof raw.worktreeCleanup === "string" && VALID_CLEANUP_MODES.has(raw.worktreeCleanup as WorktreeCleanup)
+        ? (raw.worktreeCleanup as WorktreeCleanup)
+        : fallback.worktreeCleanup,
+    roles: sanitizeRoles(raw.roles, fallback.roles, defaultModelFor),
+  };
+}
+
+export function sanitizeProjectProfile(
+  projectId: string,
+  raw: unknown,
+  global: CrewGlobalDefaults,
+  defaultChecks: readonly string[],
+  defaultModelFor: (provider: string) => string,
+): ProjectCrewProfile | null {
+  if (!isRecord(raw)) return null;
+  const checks = Array.isArray(raw.checks)
+    ? raw.checks.filter((item): item is string => typeof item === "string" && item.trim().length > 0)
+    : [...defaultChecks];
+  const staleReasons = Array.isArray(raw.staleReasons)
+    ? raw.staleReasons.filter((item): item is string => typeof item === "string" && item.trim().length > 0)
+    : undefined;
+  const defaultThreadMode =
+    typeof raw.defaultThreadMode === "string" && VALID_THREAD_MODES.has(raw.defaultThreadMode as CrewThreadMode)
+      ? (raw.defaultThreadMode as CrewThreadMode)
+      : raw.defaultThreadMode === null
+        ? null
+        : undefined;
+  return {
+    projectId: typeof raw.projectId === "string" && raw.projectId ? raw.projectId : projectId,
+    status:
+      typeof raw.status === "string" && VALID_STATUSES.has(raw.status as ProjectSetupStatus)
+        ? (raw.status as ProjectSetupStatus)
+        : "unconfigured",
+    useGlobalDefaults: typeof raw.useGlobalDefaults === "boolean" ? raw.useGlobalDefaults : true,
+    workMode:
+      typeof raw.workMode === "string" && VALID_WORK_MODES.has(raw.workMode as CrewWorkMode)
+        ? (raw.workMode as CrewWorkMode)
+        : "isolated",
+    maxParallelBots: clampParallel(raw.maxParallelBots, global.maxParallelBots),
+    checks,
+    roles: sanitizeRoles(raw.roles, global.roles, defaultModelFor),
+    ...(staleReasons ? { staleReasons } : {}),
+    ...(defaultThreadMode !== undefined ? { defaultThreadMode } : {}),
+  };
+}
+
+export function sanitizeProjects(
+  raw: unknown,
+  global: CrewGlobalDefaults,
+  defaultChecks: readonly string[],
+  defaultModelFor: (provider: string) => string,
+): Record<string, ProjectCrewProfile> {
+  if (!isRecord(raw)) return {};
+  const result: Record<string, ProjectCrewProfile> = {};
+  for (const [key, value] of Object.entries(raw)) {
+    if (key === "__proto__" || key === "constructor" || key === "prototype") continue;
+    const clean = sanitizeProjectProfile(key, value, global, defaultChecks, defaultModelFor);
+    if (clean) result[key] = clean;
+  }
+  return result;
+}

@@ -285,6 +285,9 @@
   opacity: 0;
   transition: opacity var(--m-base-out) var(--m-io);
 }
+.pulls-pop::-webkit-scrollbar-track {
+  margin-block: 8px;
+}
 .pulls-mi {
   display: flex;
   align-items: center;
@@ -326,6 +329,28 @@
   color: var(--color-muted);
   font-family: var(--font-mono);
   font-size: var(--text-kbd);
+}
+.pulls-k[data-zero] {
+  opacity: 0.65;
+}
+.pulls-k.pulls-repo-err {
+  color: var(--color-red, var(--color-danger));
+  font-family: inherit;
+}
+.pulls-repo-scroll {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+.pulls-repo-dot-err {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--color-red, var(--color-danger));
+  display: inline-block;
+  flex: none;
 }
 .pulls-mh {
   padding: 6px 9px 3px;
@@ -630,6 +655,19 @@
   }
 }
 
+/* Below 769 px, selectors can wrap onto their own row under the pills; left-align them instead of floating right. */
+@media (max-width: 768px) {
+  .pulls-tbp {
+    flex-wrap: wrap;
+    max-width: 100%;
+  }
+  .pulls-sels {
+    flex-wrap: wrap;
+    max-width: 100%;
+    margin-left: 0;
+  }
+}
+
 /* Phone: search first, then the pills in one scrolling row, then the three selectors. */
 @media (max-width: 599px) {
   .pulls-tb {
@@ -648,8 +686,7 @@
   }
   /* Rows never wrap: they scroll sideways, the bar hidden, with a 32px fade at the trailing end. */
   .pulls-tbp,
-  .pulls-sels,
-  .pulls-chiprow {
+  .pulls-sels {
     flex-wrap: nowrap;
     min-width: 0;
     padding: 0 16px 8px;
@@ -657,9 +694,14 @@
     scrollbar-width: none;
     mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent);
   }
+  .pulls-chiprow {
+    flex-wrap: wrap;
+    min-width: 0;
+    padding: 0 16px 8px;
+    overflow: visible;
+  }
   .pulls-tbp::-webkit-scrollbar,
-  .pulls-sels::-webkit-scrollbar,
-  .pulls-chiprow::-webkit-scrollbar {
+  .pulls-sels::-webkit-scrollbar {
     display: none;
   }
   .pulls-tbp,

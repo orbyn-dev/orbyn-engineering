@@ -1,8 +1,9 @@
 # Match kit
 
 A pull request that changes `web/` names the screens it built, and a bot posts their screenshots. For development only: it draws **our** app on its
-dev-only mock data (fake data, no account, no network), never the design frames. The designs are private and this repository is public, so
-nothing here reads or publishes them. Comparing with a design stays a local task for whoever has the designs.
+dev-only mock data (fake data, no account, no network), never the design frames. The open-source design frames and briefs live in
+[orbyn-designs](https://github.com/orbyn-dev/orbyn-designs) (and the public product-line docs hub is [orbyn-doc](https://github.com/orbyn-dev/orbyn-doc)), so
+comparing with a design stays a local task against that checkout.
 
 ## Name your frames
 
@@ -16,7 +17,7 @@ The ids are screens from the list below; `@ v56` is the version of the designs t
 `Frames built: none` and gets no comment. A missing or empty line gets a comment asking for it. Nothing is blocked either way.
 
 An exact artifact source revision is also accepted: `Frames built: flow-offline @ git:a582a9ba4fb950d4024ac50541a63e9c01f7669a`.
-Use the actual full Git object id; no numbered published version is implied and no private source URL is needed.
+Use the actual full Git object id from [orbyn-designs](https://github.com/orbyn-dev/orbyn-designs); no numbered published version is implied.
 
 ## What it does
 
@@ -88,6 +89,7 @@ or fail on the network, and what to click first. Use the design's frame id for a
 **Crew, KC3 the Map's Working word** (Crew Designs v147, `needs-one-source-working-not-idle`), on the live Map over the mock's `crew-map-working` scenario: "Working" replaces Running and Verifying on a worker that owns live work, the muted why line sits under its task, and the summary above the engines counts workers, those working and those that need you; no idle count, because the service sends none. `needs-one-source-working-not-idle`
 
 **Crew, KC8 the resumed task's inbox row** (Crew Designs v145, `kc8-resumed-inbox`), on the live inbox over the mock's `crew-worker-stopped-twice` scenario: the Stops row for a task whose worker stopped twice after its one resume, with Dismiss alone and the note under the list; the card, the zoom and the ledger frames are separate. `kc8-resumed-inbox`
+**Crew, KC3 the Inbox's merge that waits for review** (Crew Designs v149+, `needs-one-source-inbox` row 3), on the live inbox over the mock's `crew-merge-waiting` scenario: the Merges row of a merge that landed and waits for the person's review, named by the Review queue read (its candidate branch, engine, model and risk), reading "The merge waits for you" with Open in the Review queue alone; the frame's other rows are separate PRs. `kc3-merge-waiting`
 
 **Crew, KC4 a background start the disk guard refused** (Crew Designs, `kc4-low-disk-background-run`), on the live Background tab over the mock's `crew-background-disk-low` scenario: the newest row of Recent runs reads "Not started · Disk", and the crew's last-run cell says the same. `kc4-low-disk-background-run`
 
@@ -107,7 +109,7 @@ The wide Map tree and the swim lanes, built from the map and message reads: `cre
 Approved review controls: `lane-remove-reason`, `settings-acp-tier-editor`. Crew, Settings › Worker provider (Crew Designs v75): `settings-crew-worker-provider`, `settings-crew-worker-provider-any`, `settings-crew-worker-provider-narrow`. Crew, Settings › Crew's Daily digest row (frame `settings-crew`, designs at git:f6c061bb5da71b7616e9cfc1e197b390a4fab448): `settings-crew`.
 These retain the beta stage list; the planned graph and PR cards are not drawn.
 
-Crew, the escape log and its check frames (Crew Designs v79), on the real escape routes: `escape-log`, `escape-empty`, `escape-low-sample`, `escape-error`, `escape-possible`, `escape-detail`, `escape-detail-tooling`, `escape-confirmed`, `escape-dismissed`, `escape-gap`, `escape-check-proposed`, `escape-check-writing`, `escape-check-approve`, `escape-check-proven`, `escape-check-invalid`, `escape-check-retry`, `escape-check-withdraw`, `escape-check-withdrawn`, `escape-limit` (its banner follows retention: old dismissed, then possible, escapes are removed to make room, confirmed escapes and escapes with a check are kept, and a log of only kept escapes refuses; the kept count reads Not measured), `escape-settings` (on the thresholds read) and the log's narrow variants `escape-narrow-window` and `escape-narrow-panel` (a 640 px window and the 320 px side panel; the panel draws on its own at 320 px). Still drawn samples, matched to v79 because no read carries their data: `escape-report` (the mark dialog, which has no Review queue to open it from), `escape-dashboard` and the Route cards `escape-route-counts` and `escape-route-shifted` (the report and per-area counts routes are not built). The create-check proposal form stays the v20 drawn sample.
+Crew, the escape log and its check frames (Crew Designs v79), on the real escape routes: `escape-log`, `escape-empty`, `escape-low-sample`, `escape-error`, `escape-possible`, `escape-detail`, `escape-detail-tooling`, `escape-confirmed`, `escape-dismissed`, `escape-gap`, `escape-check-proposed`, `escape-check-writing`, `escape-check-approve`, `escape-check-proven`, `escape-check-invalid`, `escape-check-retry`, `escape-check-withdraw`, `escape-check-withdrawn`, `escape-limit` (its banner follows retention: old dismissed, then possible, escapes are removed to make room, confirmed escapes and escapes with a check are kept, and a log of only kept escapes refuses; the kept count reads Not measured), `escape-settings` (on the thresholds read) and the log's narrow variants `escape-narrow-window` and `escape-narrow-panel` (a 640 px window and the 320 px side panel; the panel draws on its own at 320 px). Still drawn samples, matched to v79 because no read carries their data: `escape-report` (the mark dialog, which opens from a merge when Crew Review is live, though still rendered with sample data here), `escape-dashboard` and the Route cards `escape-route-counts` and `escape-route-shifted` (the report and per-area counts routes are not built). The create-check proposal form stays the v20 drawn sample.
 
 Crew, the escape detail below its narrow breakpoint (Crew Designs v149, frames `escape-detail-narrow` and `escape-detail-tooling-narrow`), on the real escape routes over the mock's `crew-escapes` scenario, at a 640 px window: below 640 px of the page's own width (the 322 px column Settings gives the page counts) the two columns become one, the boxes come before the Timeline, and each Timeline row keeps its time on a line above the icon and text. `escape-detail-narrow` (the escape `escape-detail` names), `escape-detail-tooling-narrow` (the one `escape-detail-tooling` names).
 

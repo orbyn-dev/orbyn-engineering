@@ -79,7 +79,7 @@ export function AgentAccessSetting() {
         ) : null}
       </div>
       <p className="ag-status" role="status">
-        {planned ? <><Pill>Planned</Pill> <span>{PLANNED}</span></> : <span>{status}</span>}
+        {planned ? <><Pill>Unavailable</Pill> <span>{PLANNED}</span></> : <span>{status}</span>}
       </p>
       {notice ? <p className="ag-error" role="alert">{notice}</p> : null}
     </section>
@@ -91,11 +91,12 @@ export function AgentAccessSetting() {
  * Allow once and Allow for this thread are the only paths, and a page that cannot send the person key draws none of
  * them. The Planned state keeps the three paths but disables them.
  */
-export function AgentPermissionCard({ request, onAnswer, planned = false, busy = false }: {
+export function AgentPermissionCard({ request, onAnswer, planned = false, busy = false, mirrored = false }: {
   request: AgentDeviceRequest;
   onAnswer(decision: AgentDeviceDecision): void;
   planned?: boolean;
   busy?: boolean;
+  mirrored?: boolean;
 }) {
   const canWrite = canSendPersonKey();
   return (
@@ -104,9 +105,10 @@ export function AgentPermissionCard({ request, onAnswer, planned = false, busy =
       <p className="ag-question">
         Let <b>{plain(request.agent, 60)}</b> use the <b>{plain(request.device, 60)}</b> simulator?
       </p>
+      {mirrored ? <p className="ag-mirror">Same request · mirrored in thread</p> : null}
       <p className="ag-why">It can open the device, tap, type and take screenshots. It cannot install apps without asking again.</p>
       <div className="ag-actions">
-        {planned ? <Pill>Planned</Pill> : null}
+        {planned ? <Pill>Unavailable</Pill> : null}
         {canWrite ? (
           <>
             <button type="button" className="ag-ghost" disabled={planned || busy} onClick={() => onAnswer("deny")}>Deny</button>

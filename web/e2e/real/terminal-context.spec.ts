@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { send, settled, startProject, threadIdOf, type Service } from "./service";
+import { send, settled, startProject, threadIdOf, toggleTerminal, type Service } from "./service";
 
 /** A terminal excerpt becomes a composer chip and reaches the engine as plain prompt text. */
 
@@ -44,7 +44,7 @@ test("a terminal selection becomes a chip that survives navigation and is sent a
   test.setTimeout(90_000);
   const other = await fresh(page, "[scene:usage] other thread");
   const id = await fresh(page, "[scene:usage] context source");
-  await page.getByRole("button", { name: "Terminal", exact: true }).click();
+  await toggleTerminal(page);
   await expect(page.locator(".terminal-drawer-body .xterm-helper-textarea").first()).toBeVisible();
   const line = await run(page, "echo CONTEXT_SENTINEL\n", /^CONTEXT_SENTINEL\s*$/);
   const add = page.getByRole("button", { name: "Add selection", exact: true });

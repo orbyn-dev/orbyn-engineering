@@ -32,7 +32,7 @@ describe("realTranscriptsApi", () => {
     const transcript = file();
 
     await expect(realTranscriptsApi.read("t1", transcript, controller.signal)).resolves.toEqual({
-      id: "a1", title: "Redirect loop on logout", message_count: 214,
+      id: "a1", title: "Redirect loop on logout", message_count: 214, dropped: 2,
     });
 
     const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];

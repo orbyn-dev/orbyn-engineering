@@ -1,8 +1,9 @@
 import { Apple, ArrowLeft, Check, Loader2, Smartphone } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { ApiFailure } from "../../../api/client";
+import { useWaited } from "../../../lib/motion";
 import { useAsync } from "../../../lib/useAsync";
-import { Button, Pill } from "../../../ui/controls";
+import { Button } from "../../../ui/controls";
 import { devicesApi, useApiVersion } from "../api";
 import type { Device, DeviceToolRow, Platform, PlatformStatus } from "../contract";
 import { plain } from "../model";
@@ -65,9 +66,9 @@ const openLabel = (tool: DeviceTool): string => (tool.state === "ready" ? "Hide 
 /**
  * The setup hub (H21): Platform, Tools, Agent access, then a short ready summary. Orbyn installs no toolchain: the
  * vendor's steps are shown and Check again re-reads. The one install is agent-device: its row and state come from
- * GET /api/devices/tools and the button sends the one Person-class POST. The rest of the tool rows and the access
- * toggle stay on the Planned client. Auto-opened when the service reports no available platform; reachable later
- * from the device tab menu.
+ * GET /api/devices/tools and the button sends the one Person-class POST. The platform tool rows fall back to the same
+ * route when the typed Planned client does not answer, and the access step reads and writes the agent-access routes
+ * (H27). Auto-opened when the service reports no available platform; reachable later from the device tab menu.
  */
 export function SetupHub({ platforms, deviceToOpen, initialStep = 1, initialPlatform, initialInstall = null, host, onOpen, onClose }: {
   platforms: readonly PlatformStatus[];
@@ -106,6 +107,7 @@ export function SetupHub({ platforms, deviceToOpen, initialStep = 1, initialPlat
     : [];
   const fromService = tools === null && platform !== null && serviceRows.length === SERVICE_PLATFORM_TOOLS[platform].length;
   const loading = read.status === "loading" || (read.status === "ready" && tools === null && live.status === "loading");
+  const waited = useWaited(loading);
   const failed = read.status === "error" ? plain(read.error.message, 200) : "";
   const planned = read.status === "ready" && tools === null && !fromService && live.status !== "loading";
   const status = platform ? platforms.find((one) => one.platform === platform) : undefined;
@@ -147,7 +149,7 @@ export function SetupHub({ platforms, deviceToOpen, initialStep = 1, initialPlat
     const reread = live.reloadNow();
     try {
       const answer = await devicesPlannedApi().check(platform);
-      if (answer === null) { if (!fromService) setCheckError("Tool checks are Planned. The service has no such route yet."); }
+      if (answer === null) { if (!fromService) setCheckError("Tool checks are not available on this service yet."); }
       else read.setData(answer);
     } catch (error) {
       setCheckError(error instanceof Error ? plain(error.message, 200) : "Couldn’t check the tools.");
@@ -251,9 +253,9 @@ export function SetupHub({ platforms, deviceToOpen, initialStep = 1, initialPlat
             <Button small tone="quiet" onClick={() => void checkAgain()} disabled={checking || installing}>{checking ? "Checking…" : "Check again"}</Button>
           </div>
           {platformMessage ? <p className="dev-setup-message">{platformMessage}</p> : null}
-          {loading ? <p className="dev-note" role="status"><Loader2 size={14} className="spin" aria-hidden /> Checking the tools…</p> : null}
+          {loading ? <p className="dev-note" role="status">{waited ? <Loader2 size={14} className="spin" aria-hidden /> : null} Checking the tools…</p> : null}
           {planned ? (
-            <p className="dev-planned-line" role="status"><Pill>Planned</Pill> <span>Tool checks and setup are not available on this service yet. Orbyn installs no toolchain; a missing tool is fixed with the vendor’s own installer.</span></p>
+            <p className="dev-planned-line" role="status"><span>Tool checks and setup are not available on this service yet. Orbyn installs no toolchain; a missing tool is fixed with the vendor’s own installer.</span></p>
           ) : null}
           {failed ? <p className="field-error" role="alert">{failed}</p> : null}
           {checkError ? <p className="field-error" role="alert">{checkError}</p> : null}

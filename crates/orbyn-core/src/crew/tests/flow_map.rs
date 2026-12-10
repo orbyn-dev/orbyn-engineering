@@ -107,12 +107,14 @@ async fn the_map_has_a_lead_and_the_workers_and_says_how_each_message_was_delive
     assert_eq!(
         keys(alpha),
         [
+            "branch",
             "created_at",
             "effort",
             "engine",
             "engine_status",
             "lease",
             "member",
+            "message_delivery",
             "model",
             "outcome",
             "quiet",
@@ -122,6 +124,7 @@ async fn the_map_has_a_lead_and_the_workers_and_says_how_each_message_was_delive
             "state",
             "subagents",
             "task",
+            "tokens",
             "unread",
             "updated_at",
             "working"
@@ -709,4 +712,348 @@ async fn a_crew_is_idle_only_when_it_ran_work_and_nothing_waits_and_nothing_work
     // Everything finished and nothing waits.
     set(&d.b, "passed");
     assert!(map(&crew).await.idle, "finished work and no wait is idle");
+}
+
+#[tokio::test]
+async fn a_worker_node_names_the_branch_its_run_published() {
+    let w = world(true, arc(|_, root| super::review_support::built(root))).await;
+    let subject = w.built_work().await;
+    let crew = w.task(&subject).crew_id;
+
+    let before = w.core.crew_flow_map(&crew).await.unwrap();
+    let node = before
+        .nodes
+        .iter()
+        .find(|n| n.task.as_deref() == Some(subject.as_str()))
+        .unwrap();
+    assert_eq!(node.branch, None, "nothing was published yet");
+
+    super::flow_artifacts::publish_branch(&w, &subject, "crew/the-work");
+    let after = w.core.crew_flow_map(&crew).await.unwrap();
+    let node = after
+        .nodes
+        .iter()
+        .find(|n| n.task.as_deref() == Some(subject.as_str()))
+        .unwrap();
+    assert_eq!(node.branch.as_deref(), Some("crew/the-work"));
+    let lead = after.nodes.iter().find(|n| n.role == FlowRole::Lead);
+    assert!(
+        lead.is_none_or(|lead| lead.branch.is_none()),
+        "a lead has no branch"
+    );
+}
+
+#[tokio::test]
+async fn worker_nodes_and_results_aggregate_cumulative_tokens_while_lead_stays_null() {
+    use orbyn_contracts::{FlowNodeTokens, RunState, ThreadUsage};
+
+    let d = duo().await;
+    let crew = d.w.task(&d.a).crew_id;
+    let store = &d.w.core.store;
+
+    // Before any usage is recorded, both the lead and workers report None (never 0).
+    let empty_map = d.w.core.crew_flow_map(&crew).await.unwrap();
+    for node in &empty_map.nodes {
+        assert_eq!(node.tokens, None);
+        assert!(node.subagent_rows.is_empty());
+    }
+
+    // Worker `a` runs a first turn (recording usage), finishes, then runs a second turn (recording usage).
+    let wa = d.w.worker(&d.a);
+    let run_a1 = store.thread(&wa).unwrap().active_run.unwrap().id;
+    store
+        .record_usage(
+            &run_a1,
+            &ThreadUsage {
+                total_tokens: Some(150),
+                context_window: None,
+                raw: json!({
+                    "input_tokens": 100,
+                    "cache_read_input_tokens": 20,
+                    "cache_creation_input_tokens": 5,
+                    "output_tokens": 25
+                }),
+            },
+        )
+        .unwrap();
+    store
+        .finish_run(&run_a1, RunState::Completed, None)
+        .unwrap();
+
+    let run_a2 = store
+        .admit_run(crate::store::Admission {
+            thread_id: &wa,
+            prompt: "retry",
+            actor: "system:crew",
+        })
+        .unwrap();
+    store.mark_starting(&run_a2.id).unwrap();
+    store.mark_running(&run_a2.id).unwrap();
+    store
+        .record_usage(
+            &run_a2.id,
+            &ThreadUsage {
+                total_tokens: Some(60),
+                context_window: None,
+                raw: json!({ "input_tokens": 40, "output_tokens": 20 }),
+            },
+        )
+        .unwrap();
+
+    let map = d.w.core.crew_flow_map(&crew).await.unwrap();
+    let lead = map.nodes.iter().find(|n| n.role == FlowRole::Lead).unwrap();
+    assert_eq!(lead.tokens, None, "lead node reports null tokens");
+    assert!(lead.subagent_rows.is_empty(), "lead node has no subagents");
+
+    let node_a = map
+        .nodes
+        .iter()
+        .find(|n| n.task.as_deref() == Some(d.a.as_str()))
+        .unwrap();
+    assert_eq!(
+        node_a.tokens,
+        Some(FlowNodeTokens {
+            input: 165,
+            output: 45,
+            cached: Some(25),
+            total: Some(210),
+            unit: "tokens".to_owned(),
+        }),
+        "worker node sums cumulative tokens across its runs"
+    );
+    let node_b = map
+        .nodes
+        .iter()
+        .find(|n| n.task.as_deref() == Some(d.b.as_str()))
+        .unwrap();
+    assert_eq!(
+        node_b.tokens, None,
+        "worker without recorded usage reports null"
+    );
+
+    // Settling task `a` records cumulative tokens_in / tokens_out on ResultUsage.
+    let task_a = d.w.task(&d.a);
+    let result =
+        d.w.core
+            .record_result(
+                &task_a,
+                orbyn_contracts::ResultState::Failed,
+                None,
+                "check failed",
+                None,
+            )
+            .unwrap();
+    assert_eq!(result.usage.tokens_in, Some(165));
+    assert_eq!(result.usage.tokens_out, Some(45));
+}
+
+#[tokio::test]
+async fn total_only_fallback_and_subagent_rows_respect_reporting_boundary() {
+    use orbyn_contracts::{FlowNodeTokens, FlowSubagents, RunState, ThreadUsage};
+
+    let w = world(true, arc(|_, _| Turn::Silent)).await;
+    let store = &w.core.store;
+    let project_id = store.thread(&w.lead).unwrap().project_id;
+    let stamper = super::fake::stamper();
+    let secret = nonce("subsecret");
+
+    let make_worker = |label: &str, eng: &str| {
+        let brief = stamper
+            .brief(&json!({
+                "kind": "implement",
+                "outcome": format!("Task {label}."),
+                "inputs": [],
+                "files": [{ "path": format!("src/{label}/**"), "mode": "write" }],
+                "allowed_effects": ["read_repo", "write_leased", "run_checks"],
+                "stop_when": ["Done."],
+                "budget": { "turns": 20, "minutes": 30 }
+            }))
+            .unwrap();
+        let key = stamper
+            .answer_key(
+                &json!({
+                    "checks": [{ "id": "chk-run", "kind": "command", "params": { "run": secret.clone() }, "proves": "It runs." }],
+                    "protected_paths": ["tests/**"]
+                }),
+                &brief.id,
+            )
+            .unwrap();
+        let task = store
+            .create_crew_task(&brief, &key, &format!("run-{label}"))
+            .unwrap();
+        store
+            .add_crew_run(&task.id, &w.lead, &format!("worker-{label}"))
+            .unwrap();
+        let decision = crate::crew::route(
+            &crate::crew::RouteInput {
+                brief: &brief,
+                run_id: orbyn_contracts::CrewId::new(format!("run-{label}")).unwrap(),
+                created_at: orbyn_contracts::CrewTimestamp::new("2026-11-12T09:00:00Z").unwrap(),
+                role: None,
+                lane: None,
+                lane_keeps_lead: false,
+                author_engine: None,
+                lead_engine: None,
+                default_engine: None,
+                classes: None,
+            },
+            &[super::fake::engine(eng)],
+            &crate::crew::RouterConfig::default(),
+            &crate::crew::EvalHistory::default(),
+        )
+        .unwrap();
+        store
+            .add_crew_object(&task.id, &CrewObject::RouteDecision(decision))
+            .unwrap();
+        let wt = store
+            .create_thread(crate::store::NewThread {
+                project_id: project_id.clone(),
+                title: format!("worker-{label}"),
+                engine: eng.into(),
+                model: None,
+                cwd: "/repo".into(),
+                worktree: None,
+                skill_profile: None,
+                parent_thread_id: None,
+                relation: None,
+                scratch: false,
+            })
+            .unwrap();
+        store
+            .set_crew_worker(&task.id, &wt.id, "/repo", None)
+            .unwrap();
+        (task.id, wt.id)
+    };
+
+    let (task_claude, w_claude) = make_worker("claude", "claude");
+    let (task_acp, w_acp) = make_worker("acp", "opencode");
+
+    // Total-only fallback on `w_acp`
+    let acp_run = store
+        .admit_run(crate::store::Admission {
+            thread_id: &w_acp,
+            prompt: "work",
+            actor: "system:crew",
+        })
+        .unwrap();
+    store.mark_starting(&acp_run.id).unwrap();
+    store.mark_running(&acp_run.id).unwrap();
+    store
+        .record_usage(
+            &acp_run.id,
+            &ThreadUsage {
+                total_tokens: Some(90),
+                context_window: None,
+                raw: json!({ "tokens": 90 }),
+            },
+        )
+        .unwrap();
+
+    // Child subagent threads for both `w_claude` (Reported) and `w_acp` (NotReported).
+    let sub_c = store
+        .create_thread(crate::store::NewThread {
+            project_id: project_id.clone(),
+            title: format!("Explore {secret}"),
+            engine: "claude".into(),
+            model: None,
+            cwd: "/repo".into(),
+            worktree: None,
+            skill_profile: None,
+            parent_thread_id: Some(w_claude.clone()),
+            relation: Some("subagent".into()),
+            scratch: false,
+        })
+        .unwrap();
+    let sub_run = store
+        .admit_run(crate::store::Admission {
+            thread_id: &sub_c.id,
+            prompt: "explore",
+            actor: "system:subagent",
+        })
+        .unwrap();
+    store.mark_starting(&sub_run.id).unwrap();
+    store.mark_running(&sub_run.id).unwrap();
+    store
+        .record_usage(
+            &sub_run.id,
+            &ThreadUsage {
+                total_tokens: Some(45),
+                context_window: None,
+                raw: json!({ "input_tokens": 30, "output_tokens": 15 }),
+            },
+        )
+        .unwrap();
+    store
+        .finish_run(&sub_run.id, RunState::Completed, None)
+        .unwrap();
+
+    let _sub_acp = store
+        .create_thread(crate::store::NewThread {
+            project_id,
+            title: "Hidden ACP subagent".into(),
+            engine: "opencode".into(),
+            model: None,
+            cwd: "/repo".into(),
+            worktree: None,
+            skill_profile: None,
+            parent_thread_id: Some(w_acp.clone()),
+            relation: Some("subagent".into()),
+            scratch: false,
+        })
+        .unwrap();
+
+    let map = w.core.crew_flow_map("crew-01").await.unwrap();
+    let claude_node = map
+        .nodes
+        .iter()
+        .find(|n| n.task.as_deref() == Some(task_claude.as_str()))
+        .unwrap();
+    assert_eq!(claude_node.subagents, FlowSubagents::Reported);
+    assert_eq!(claude_node.message_delivery, Some(FlowDeliveryMode::Live));
+    assert_eq!(claude_node.subagent_rows.len(), 1);
+    let row = &claude_node.subagent_rows[0];
+    assert!(
+        !row.title.contains(&secret),
+        "subagent title must be scrubbed of key text"
+    );
+    assert_eq!(row.engine, "claude");
+    assert_eq!(row.state.as_deref(), Some("completed"));
+    assert_eq!(
+        row.tokens,
+        Some(FlowNodeTokens {
+            input: 30,
+            output: 15,
+            cached: None,
+            total: Some(45),
+            unit: "tokens".to_owned(),
+        })
+    );
+    let row_json = serde_json::to_string(row).unwrap();
+    assert!(
+        !row_json.contains("thread"),
+        "subagent row never exposes thread id"
+    );
+
+    let acp_node = map
+        .nodes
+        .iter()
+        .find(|n| n.task.as_deref() == Some(task_acp.as_str()))
+        .unwrap();
+    assert_eq!(acp_node.subagents, FlowSubagents::NotReported);
+    assert_eq!(acp_node.message_delivery, Some(FlowDeliveryMode::NextTurn));
+    assert_eq!(
+        acp_node.tokens,
+        Some(FlowNodeTokens {
+            input: 0,
+            output: 0,
+            cached: None,
+            total: Some(90),
+            unit: "tokens".to_owned(),
+        }),
+        "total-only fallback sets input=0, output=0, total=Some(90), unit=\"tokens\""
+    );
+    assert!(
+        acp_node.subagent_rows.is_empty(),
+        "ACP / unreported engines omit subagent_rows"
+    );
 }

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests for the check that ci.yml produces every required check name exactly once."""
+"""Tests for the check that ci.yml produces every check name exactly once."""
 
 import unittest
 from pathlib import Path

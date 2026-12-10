@@ -1,0 +1,139 @@
+/* Unified Claude collapsible row and Add provider actions inside the Providers table. */
+.prov-claude-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.prov-claude-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  min-width: var(--hit);
+  min-height: var(--hit);
+  margin-inline-start: -4px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-muted);
+  cursor: pointer;
+}
+.prov-claude-toggle:hover {
+  background: var(--color-rowHover);
+  color: var(--color-text);
+}
+.prov-claude-toggle:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 1px;
+}
+.prov-chevron {
+  transition: transform 150ms ease;
+}
+.prov-chevron.open {
+  transform: rotate(90deg);
+}
+.prov-mode-badge {
+  font-size: var(--text-meta);
+  font-weight: 500;
+  color: var(--color-muted);
+}
+.prov-claude-panel-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  border-top: 1px solid var(--color-border);
+}
+.prov-claude-panel-row:last-child {
+  border-bottom: 1px solid var(--color-border);
+}
+.prov-claude-panel {
+  padding: 8px 12px 12px 36px;
+  background: var(--color-sunken);
+}
+@media (max-width: 599px) {
+  .prov-claude-panel {
+    padding: 8px 8px 10px 16px;
+  }
+}
+.prov-claude-choices {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.prov-claude-option {
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
+  gap: 8px;
+  align-items: start;
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
+}
+.prov-claude-option:hover:not([aria-disabled="true"]) {
+  background: var(--color-rowHover);
+  border-color: var(--color-borderHover);
+}
+.prov-claude-option:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 1px;
+}
+.prov-claude-option.is-selected {
+  border-color: var(--color-borderStrong);
+  background: var(--color-selected);
+}
+.prov-claude-option[aria-disabled="true"] {
+  cursor: default;
+  opacity: 0.65;
+}
+.prov-radio-dot {
+  width: 16px;
+  height: 16px;
+  border-radius: var(--radius-pill);
+  border: 1.5px solid var(--color-borderHover);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-top: 1px;
+  flex: none;
+}
+.prov-claude-option.is-selected .prov-radio-dot {
+  background: var(--color-primary);
+  border-color: var(--color-primary);
+  color: var(--color-onAccent);
+}
+.prov-claude-option-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: var(--text-small);
+  font-weight: 500;
+  color: var(--color-text);
+}
+.prov-claude-option-desc {
+  display: block;
+  font-size: var(--text-meta);
+  color: var(--color-muted);
+  margin-top: 2px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.prov-claude-error {
+  margin: 6px 0 0;
+  font-size: var(--text-meta);
+}
+.prov-add-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  justify-content: flex-end;
+  align-items: center;
+}

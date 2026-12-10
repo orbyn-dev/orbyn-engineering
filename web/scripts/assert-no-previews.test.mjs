@@ -40,6 +40,10 @@ describe("assert-no-previews", () => {
     expect(run({ "crew.js": real }).status).toBe(0);
   });
 
+  it("passes the live Connections comparison grid, which shares the conn-compare prefix in production", () => {
+    expect(run({ "app-settings.js": `.conn-compare-grid{display:grid}"aria-labelledby":"conn-compare-heading"` }).status).toBe(0);
+  });
+
   it.each([
     ["the Crew hash route", `const r=/^#\\/preview\\/crew\\/([a-z-]+)$/;`],
     ["the Crew route as text", `location.hash="#/preview/crew/review-queue"`],
@@ -74,6 +78,13 @@ describe("assert-no-previews", () => {
     ["the attention preview route as a regex source", `const r=/^#\\/preview\\/attention$/;`],
     ["the attention mock", `module.createAttentionMock({scenario:"many"})`],
     ["the attention preview page", `.atp-thread{max-width:340px}`],
+    ["the connections preview route", `location.hash="#/preview/connections/conn-defs"`],
+    ["the connections preview route as a regex source", `const r=/^#\\/preview\\/connections\\/(conn-defs|conn-compare)$/;`],
+    ["a connections preview shell class", `.conn-preview-stage{display:flex}`],
+    ["a connections preview frame id", `["conn-defs"]`],
+    ["the memory preview route", `location.hash.startsWith("#/preview/memory")`],
+    ["the memory preview route as a regex source", `const r=/^#\\/preview\\/memory\\/([a-z0-9-]+)$/;`],
+    ["the memory preview page", `.mem-preview-root{min-height:100vh}`],
   ])("fails a production bundle holding %s", (_name, text) => {
     const result = run({ "chunk.js": text });
     expect(result.status).toBe(1);

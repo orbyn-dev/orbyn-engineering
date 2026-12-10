@@ -8,6 +8,8 @@ interface DialogProps {
   onClose(): void;
   /** Blocks Escape and Close while a write is in flight. */
   busy?: boolean;
+  /** Shows the header Close button even when footer actions are present. */
+  showClose?: boolean;
   /** Extra classes on the dialog element, for a surface wider than a form. */
   className?: string;
   children: ReactNode;
@@ -22,9 +24,10 @@ const holdsTextField = (dialog: HTMLElement) => dialog.querySelector(TEXT_FIELD)
  * there is nothing to dismiss it, so the header carries Close and a tap on the
  * backdrop closes it, unless it holds a text field. A dialog with footer actions has neither.
  */
-export function Dialog({ title, onClose, busy, className, children, footer }: DialogProps) {
+export function Dialog({ title, onClose, busy, showClose, className, children, footer }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
+  const hasClose = showClose ?? !footer;
 
   useLayoutEffect(() => {
     const dialog = ref.current;
@@ -59,7 +62,7 @@ export function Dialog({ title, onClose, busy, className, children, footer }: Di
     >
       <header className="dialog-head">
         <h2 id={titleId}>{title}</h2>
-        {!footer ? (
+        {hasClose ? (
           <IconButton label="Close" onClick={onClose} disabled={busy}>
             <X size={16} aria-hidden />
           </IconButton>

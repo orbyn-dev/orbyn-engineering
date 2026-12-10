@@ -9,12 +9,11 @@ import { Dialog } from "../../ui/Dialog";
 import { Menu } from "../../ui/Menu";
 import { Presence } from "../../ui/Presence";
 import { issuesApi, markNotOffered, useApiVersion, useCreateRefused } from "./api";
-import { TRACKER_NAMES, type TrackerKind, type TrackerRow } from "./contract";
+import { TRACKER_NAMES, type IssuePerson, type TrackerKind, type TrackerRow } from "./contract";
 import { BODY_MAX, byteLength, createProblem, outcomeUnknown, routeAbsent } from "./edit";
 import { Person } from "./IssuePerson";
 import { Picker, type PickChoice } from "./IssueEdit";
-import { reasonOf } from "./model";
-import { PlannedControl } from "./Planned";
+import { reasonOf, TRACKER_BADGES } from "./model";
 
 /**
  * The New issue control of the Issues page bar and the dialog it opens (issue-write-new, -new-template, -new-refused). One button
@@ -26,10 +25,12 @@ import { PlannedControl } from "./Planned";
  * - A create whose outcome is unknown (the service's own "possibly created" answer) closes the dialog on nothing but Cancel and
  *   Check the list: the page re-reads the list and the same draft is never sent again. Other refusals keep the draft exactly as
  *   it stands and Create issue sends it once more on the next click.
- * - A first "no such route" puts the New issue control back to its Planned pill for the life of the client.
+ * - A first "no such route" omits the New issue control for the life of the client.
  * - The dialog reads the templates and candidates only while it is open: the templates decide whether the Template row is drawn
- *   (GitHub, Forgejo and Azure DevOps answer none), and the candidates decide whether the label and assignee rows are (only GitHub
- *   builds them; GitLab, Forgejo, Azure DevOps and Linear answer 422 "… issue edits arrive in a later update.").
+ *   (Azure DevOps has no template source, and GitHub and Forgejo read repository template files, so a repository without them answers
+ *   none), and the candidates decide whether the label and assignee rows are (all five trackers answer them, because every one builds
+ *   issue edits and its candidates; a tracker whose edit is not built answers 422 "… issue edits arrive in a later update." and
+ *   draws no label or assignee row).
  */
 
 /** The New issue button of the page bar and its dialog. `preferred` is the list's current tracker, when that one is connected. */
@@ -37,11 +38,14 @@ export function NewIssue({ trackers, preferred, onCheckList }: { trackers: Track
   const refused = useCreateRefused();
   const [open, setOpen] = useState(false);
   const rows = trackers.filter((row) => row.connected && (row.scope ?? "") !== "");
-  // A Person-class write: where the page has no shell to send the key, the control is not offered. No connected scope, no dialog.
-  if (!canSendPersonKey() || rows.length === 0) return null;
-  if (refused) {
-    return <PlannedControl label="New issue" what="Creating issues" className="btn btn-primary"><Plus size={14} aria-hidden />New issue</PlannedControl>;
+  // A Person-class write: where the page has no shell to send the key, the control is not offered.
+  if (!canSendPersonKey()) return null;
+  // A connected tracker with no stored scope has nowhere to file: the button stays in its place, dimmed, and NewIssueNote says where
+  // to fix it (issue-write-new-no-scope). Nothing here is a tracker error, so no alert.
+  if (rows.length === 0) {
+    return needsScope(trackers) ? <Button tone="primary" icon={<Plus size={14} aria-hidden />} disabled aria-describedby={NO_SCOPE_ID}>New issue</Button> : null;
   }
+  if (refused) return null;
   return (
     <>
       <Button tone="primary" icon={<Plus size={14} aria-hidden />} onClick={() => setOpen(true)}>New issue</Button>
@@ -58,7 +62,18 @@ export function NewIssue({ trackers, preferred, onCheckList }: { trackers: Track
 }
 
 const scopeOf = (row: TrackerRow): string => row.scope ?? "";
-const badgeOf = (tracker: TrackerKind): string => TRACKER_NAMES[tracker].slice(0, 2).toUpperCase();
+
+const NO_SCOPE_ID = "iss-new-no-scope";
+
+/** A tracker is connected but none has a stored scope. GitHub does not count: its scope comes from the project's remote. */
+const needsScope = (trackers: TrackerRow[]): boolean =>
+  !trackers.some((row) => row.connected && scopeOf(row) !== "") && trackers.some((row) => row.connected && row.tracker !== "github");
+
+/** The quiet line under the page bar that goes with the dimmed New issue button; nothing when the button is live or not offered. */
+export function NewIssueNote({ trackers }: { trackers: TrackerRow[] }) {
+  if (!canSendPersonKey() || !needsScope(trackers)) return null;
+  return <p id={NO_SCOPE_ID} className="iss-quiet iss-noscope">Choose a repository in Settings › Source control to create issues here.</p>;
+}
 
 /** Whether a candidates read means this tracker has no label and people list (`422 unsupported`) or no route at all. */
 const noCandidates = (failure: ApiFailure): boolean => failure.status === 422 || routeAbsent(failure.status, failure.code, failure.message);
@@ -70,6 +85,9 @@ function NewIssueDialog({ rows, preferred, onClose, onCheckList }: { rows: Track
   const [body, setBody] = useState("");
   const [labels, setLabels] = useState<string[]>([]);
   const [assignees, setAssignees] = useState<{ login: string; id: string }[]>([]);
+  // The people list the assignees were picked from, as the picker read it: the create sends it with the ids so the wire body
+  // checks them against that same list (`assigneeIdsProblem`), not against a read that may have moved since.
+  const [assigneeCandidates, setAssigneeCandidates] = useState<readonly IssuePerson[]>([]);
   const [template, setTemplate] = useState("");
   // A template chosen over text the person already wrote: asked about, and nothing is replaced until they say so.
   const [replacing, setReplacing] = useState<string | null>(null);
@@ -102,6 +120,7 @@ function NewIssueDialog({ rows, preferred, onClose, onCheckList }: { rows: Track
     setReplacing(null);
     setLabels([]);
     setAssignees([]);
+    setAssigneeCandidates([]);
     setError(null);
     setUnknown(null);
   };
@@ -125,6 +144,7 @@ function NewIssueDialog({ rows, preferred, onClose, onCheckList }: { rows: Track
     setBusy(true);
     setError(null);
     try {
+      // The candidates the assignees were picked from go with the write, so the wire body checks the ids against that same list.
       const created = await issuesApi().create({
         tracker: picked.tracker,
         scope,
@@ -133,7 +153,7 @@ function NewIssueDialog({ rows, preferred, onClose, onCheckList }: { rows: Track
         ...(labels.length > 0 ? { labels } : {}),
         ...(assignees.length > 0 ? { assignees: assignees.map((who) => who.id) } : {}),
         ...(template !== "" ? { template } : {}),
-      });
+      }, assigneeCandidates);
       onClose();
       navigate({ name: "issues", tracker: created.tracker, scope: created.scope, key: created.key });
     } catch (failure) {
@@ -152,7 +172,7 @@ function NewIssueDialog({ rows, preferred, onClose, onCheckList }: { rows: Track
     }
   };
 
-  const choose = (kind: "labels" | "assignees", save: (pick: PickChoice) => boolean | Promise<boolean>, current: string[]) => (
+  const choose = (kind: "labels" | "assignees", save: (pick: PickChoice, candidates: readonly IssuePerson[]) => boolean | Promise<boolean>, current: string[]) => (
     <Picker
       kind={kind}
       target={{ tracker: picked.tracker, scope }}
@@ -186,7 +206,7 @@ function NewIssueDialog({ rows, preferred, onClose, onCheckList }: { rows: Track
             const rect = event.currentTarget.getBoundingClientRect();
             setTrackerMenu(trackerMenu ? null : { x: rect.left, y: rect.bottom + 4 });
           }}>
-            <span className="iss-badge" aria-hidden>{badgeOf(picked.tracker)}</span>
+            <span className="iss-badge" aria-hidden>{TRACKER_BADGES[picked.tracker]}</span>
             <span className="iss-new-select-value">{TRACKER_NAMES[picked.tracker]} · {scope}</span>
             <ChevronDown size={12} aria-hidden />
           </button>
@@ -242,7 +262,7 @@ function NewIssueDialog({ rows, preferred, onClose, onCheckList }: { rows: Track
             <span className="iss-new-label" id={`${ids}-assignees`}>Assignees</span>
             <div className="iss-new-chosen">
               {assignees.length === 0 ? <span className="iss-quiet">None</span> : assignees.map((who) => <Person key={who.login} login={who.login} />)}
-              {choose("assignees", (choice) => { setAssignees(choice.assignees ?? []); return true; }, assignees.map((who) => who.login))}
+              {choose("assignees", (choice, candidates) => { setAssignees(choice.assignees ?? []); setAssigneeCandidates(candidates); return true; }, assignees.map((who) => who.login))}
             </div>
           </div>
         ) : null}

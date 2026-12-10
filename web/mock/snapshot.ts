@@ -23,6 +23,8 @@ export interface SnapshotMockOptions {
   capture?: "ready" | "failed" | "excluded" | "pending";
   reason?: SnapShotFailureReason;
   appName?: string;
+  /** Text the capture's source carries as source.accessible_text; none by default. */
+  accessibleText?: string;
   /** Whether a setup allow_screen_recording reads back a grant. */
   grantScreenRecording?: boolean;
   grantAccessibility?: boolean;
@@ -73,6 +75,9 @@ const FAILURE_FRAMES: Record<string, SnapShotFailureReason> = {
   "snapshot-failed-narrow": "permission",
 };
 
+/** The window text the snapshot-details frame's capture carries (a sign-in page, one line per element group). */
+export const DETAILS_FRAME_TEXT = "Sign in to Acme\nEmail\nPassword\nForgot password?\nCreate account";
+
 const GRANTED: Partial<SnapShotState> = { permissions: { screen_recording: true, accessibility: true }, needs_setup: null };
 
 export function createSnapshotMock(options: SnapshotMockOptions = {}): SnapShotMock {
@@ -96,6 +101,8 @@ export function createSnapshotMock(options: SnapshotMockOptions = {}): SnapShotM
   let state = baseState(options.state);
   if (options.shortcutConflict) state = { ...state, shortcut_registered: false, shortcut_message: "Another app uses Cmd+Shift+9." };
   let take = takeBase(options.take);
+  // Merge the text into the complete default source: takeBase replaces the whole source with a patch's.
+  if (options.accessibleText !== undefined) take = { ...take, source: { ...take.source, accessible_text: options.accessibleText } };
   let captureMode = options.capture ?? "ready";
   let reason: SnapShotFailureReason = options.reason ?? "capture_error";
   let appName = options.appName ?? "1Password";
@@ -167,6 +174,10 @@ export function createSnapshotMock(options: SnapshotMockOptions = {}): SnapShotM
         state = baseState({ enabled: true, permissions: { screen_recording: true, accessibility: false }, needs_setup: "accessibility" });
       } else if (frame === "snapshot-setup-denied" || frame === "snapshot-setup-narrow") {
         state = baseState({ enabled: true, permissions: { screen_recording: false, accessibility: false }, needs_setup: "screen_recording" });
+      } else if (frame === "snapshot-setup-mac") {
+        // The design: Screen Recording allowed, Accessibility not, shortcut registered, nothing left to set up
+        // (Include accessibility text is off, so Accessibility is optional and needs_setup is null).
+        state = baseState({ enabled: true, permissions: { screen_recording: true, accessibility: false }, needs_setup: null });
       } else if (frame === "snapshot-setup-granted") {
         state = baseState({ enabled: true, ...GRANTED });
       } else if (frame === "snapshot-setup-asked") {
@@ -182,6 +193,8 @@ export function createSnapshotMock(options: SnapshotMockOptions = {}): SnapShotM
         captureMode = "excluded";
         appName = "1Password";
       }
+      // The details frame's capture carries the window's text, so its dialog can draw the Accessibility block.
+      if (frame === "snapshot-details") take = takeBase({ ...take, source: { ...take.source, accessible_text: DETAILS_FRAME_TEXT } });
       reason = FAILURE_FRAMES[frame] ?? "capture_error";
       if (FAILURE_FRAMES[frame]) captureMode = "failed";
     },

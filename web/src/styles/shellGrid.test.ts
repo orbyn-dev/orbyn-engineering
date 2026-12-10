@@ -34,6 +34,26 @@ describe("where the main area sits in the shell grid", () => {
     const reading = rules.find(({ selector }) => selector.startsWith(':root[data-workspace="reading"] .shell:not([data-reading-nav="open"])') && selector.endsWith("> .main"));
     expect(reading?.body).toMatch(/grid-area:\s*1 \/ 1/);
   });
+
+  it("slides the reading sidebar over .main via transform and contain without resizing grid columns", () => {
+    const layouts = stripped(readFileSync(join(process.cwd(), "src/styles/layouts.css"), "utf8"));
+    const grid = rules.find(({ selector }) => selector === ':root[data-workspace="reading"] .shell:is([data-layout="medium"], [data-layout="wide"], [data-layout="xwide"])');
+    expect(grid?.body).toMatch(/grid-template-columns:\s*minmax\(0,\s*1fr\);/);
+    const openMain = rules.find(({ selector }) => selector.startsWith(':root[data-workspace="reading"] .shell[data-reading-nav="open"]') && selector.endsWith("> .main"));
+    expect(openMain?.body).toMatch(/grid-area:\s*1 \/ 1/);
+    expect(openMain?.body).toMatch(/margin-left:\s*var\(--sidebar-w\);/);
+    const baseSidebar = rules.find(({ selector }) => selector === ':root[data-workspace="reading"] .shell:is([data-layout="medium"], [data-layout="wide"], [data-layout="xwide"]) > .sidebar');
+    expect(baseSidebar?.body).toMatch(/contain:\s*layout style paint;/);
+    expect(baseSidebar?.body).toMatch(/will-change:\s*transform;/);
+    const closedSidebar = rules.find(({ selector }) => selector.startsWith(':root[data-workspace="reading"] .shell:not([data-reading-nav="open"])') && selector.endsWith("> .sidebar"));
+    expect(closedSidebar?.body).toMatch(/transform:\s*translate3d\(-100%,\s*0,\s*0\);/);
+    expect(closedSidebar?.body).not.toMatch(/display:\s*none;/);
+    const openSidebar = rules.find(({ selector }) => selector.startsWith(':root[data-workspace="reading"] .shell[data-reading-nav="open"]') && selector.endsWith("> .sidebar"));
+    expect(openSidebar?.body).toMatch(/transform:\s*translate3d\(0,\s*0,\s*0\);/);
+    expect(openSidebar?.body).toMatch(/box-shadow:\s*none;/);
+    expect(layouts).toMatch(/:root\[data-workspace="reading"\] \.shell\[data-reading-nav="open"\]:is\(\[data-layout="medium"\], \[data-layout="wide"\], \[data-layout="xwide"\]\):has\(> \.titlebar\[data-nav="hidden"\]\[data-bar="float"\]\) :is\(\.topbar, \.skills-heading\)\s*\{[^}]*padding-left:\s*28px;/);
+    expect(layouts).toMatch(/@media \(prefers-reduced-motion: reduce\)\s*\{[\s\S]*:root\[data-workspace="reading"\] \.shell:is\(\[data-layout="medium"\], \[data-layout="wide"\], \[data-layout="xwide"\]\) > \.sidebar\s*\{[^}]*transition:\s*none;/);
+  });
 });
 
 describe("what sits under the floating title bar", () => {
@@ -99,5 +119,62 @@ describe("the pull request list's optional columns", () => {
     for (const template of templates.filter((one) => /132px|28px/.test(one))) expect(template, template).toMatch(/var\(--c-yours\)/);
     // The icon steps take the narrow tracks, emptied the same way.
     for (const template of templates.filter((one) => /36px/.test(one))) expect(template, template).toMatch(/var\(--c-yours-n\)/);
+  });
+});
+
+describe("the right panel overlay, bounds, and reading drawer", () => {
+  it("aligns the overlay panel top with --topbar-h and styles .context-scrim with @starting-style", () => {
+    const tokens = readFileSync(join(process.cwd(), "src/styles/tokens.css"), "utf8");
+    const panels = stripped(readFileSync(join(process.cwd(), "src/styles/thread-panels.css"), "utf8"));
+    expect(tokens).toContain("--panel-overlay-top: var(--topbar-h);");
+    expect(panels).toMatch(/\.context-scrim\s*\{[^}]*position:\s*absolute;[^}]*inset:\s*var\(--panel-overlay-top\)\s+0\s+0\s+0;[^}]*background:\s*var\(--color-backdrop\);/);
+    expect(panels).toMatch(/@starting-style\s*\{\s*\.context-scrim\s*\{\s*opacity:\s*0;/);
+  });
+
+  it("pads phone sheets for safe areas and clamps overlay and docked widths", () => {
+    const panels = stripped(readFileSync(join(process.cwd(), "src/styles/thread-panels.css"), "utf8"));
+    expect(panels).toMatch(/\.context\[data-mode="sheet"\]\s*\{[^}]*padding-bottom:\s*env\(safe-area-inset-bottom,\s*0px\)/);
+    expect(panels).toMatch(/\.context\[data-mode="overlay"\]:not\(\[data-maximized\]\)\s*\{[^}]*min-width:\s*min\(var\(--panel-min-w\),\s*60vw,\s*100%\);[^}]*max-width:\s*min\(60vw,\s*100%\);/);
+    expect(panels).toMatch(/\.context\[data-mode="docked"\]:not\(\[data-maximized\]\)\s*\{[^}]*max-width:\s*min\(60vw,\s*calc\(100%\s*-\s*360px\)\);/);
+  });
+
+  it("keeps the reading-mode drawer at --drawer-w (380px) and below the title bar, and clips overlay corners", () => {
+    const tokens = readFileSync(join(process.cwd(), "src/styles/tokens.css"), "utf8");
+    const layouts = stripped(readFileSync(join(process.cwd(), "src/styles/layouts.css"), "utf8"));
+    const panels = stripped(readFileSync(join(process.cwd(), "src/styles/thread-panels.css"), "utf8"));
+    expect(tokens).toContain("--drawer-w: 380px;");
+    const drawer = layouts.match(/:root\[data-workspace="reading"\] \.shell:is\(\[data-layout="wide"\], \[data-layout="xwide"\]\) \.context:not\(\[data-maximized\]\)\s*\{([^}]*)\}/)?.[1] ?? "";
+    expect(drawer).toMatch(/top:\s*calc\(var\(--titlebar-h\)\s*\+\s*8px\);/);
+    expect(drawer).toMatch(/width:\s*var\(--drawer-w\)\s*!important;/);
+    expect(panels).toMatch(/border-top-left-radius:\s*var\(--radius-lg\);[^}]*overflow:\s*clip;/);
+  });
+
+  it("aligns the panel strip at 44px and Windows 32px, adds the end divider, and scopes titlebar clearances", () => {
+    const stripCss = stripped(readFileSync(join(process.cwd(), "src/styles/panelStrip.css"), "utf8"));
+    const panels = stripped(readFileSync(join(process.cwd(), "src/styles/thread-panels.css"), "utf8"));
+    const strip = stripCss.match(/\.ctx-strip\s*\{([^}]*)\}/)?.[1] ?? "";
+    expect(strip).toMatch(/align-items:\s*center;/);
+    expect(strip).toMatch(/padding:\s*0 8px;/);
+    expect(strip).toMatch(/overflow:\s*clip;/);
+
+    const tabs = stripCss.match(/\.ctx-tabs\s*\{([^}]*)\}/)?.[1] ?? "";
+    expect(tabs).toMatch(/align-self:\s*flex-end;/);
+    expect(tabs).toMatch(/height:\s*100%;/);
+    expect(tabs).toMatch(/padding-top:\s*6px;/);
+
+    const tab = stripCss.match(/\.ctx-tab\s*\{([^}]*)\}/)?.[1] ?? "";
+    expect(tab).toMatch(/height:\s*clamp\(26px,\s*calc\(var\(--topbar-h\)\s*-\s*8px\),\s*36px\);/);
+    const selectedTab = stripCss.match(/\.ctx-tab\[data-selected\]\s*\{([^}]*)\}/)?.[1] ?? "";
+    expect(selectedTab).toMatch(/height:\s*clamp\(27px,\s*calc\(var\(--topbar-h\)\s*-\s*7px\),\s*37px\);/);
+
+    const controls = stripCss.match(/\.ctx-add,\s*\.ctx-more,\s*\.ctx-end \.icon-btn\s*\{([^}]*)\}/)?.[1] ?? "";
+    expect(controls).toMatch(/flex-shrink:\s*0;/);
+    expect(controls).not.toMatch(/margin-bottom/);
+
+    expect(stripCss).toMatch(/\.ctx-strip:has\(\.ctx-tabs > \*,\s*\.ctx-more,\s*\.ctx-add\) > \.ctx-end:not\(:empty\)::before\s*\{[^}]*width:\s*1px;[^}]*height:\s*14px;/);
+    expect(stripCss).toMatch(/:is\(:root:not\(\[data-workspace="reading"\]\)\s*\.shell:has\(> \.titlebar\[data-bar="float"\] \.titlebar-end:not\(:empty\)\)\s*\.context\[data-mode="docked"\],\s*\.shell:has\(> \.titlebar\[data-bar="float"\] \.titlebar-end:not\(:empty\)\)\s*\.context\[data-maximized\]\):not\(:has\(> \.drawer-head\)\) > \.ctx-strip/);
+    expect(stripCss).toMatch(/\.shell:has\(> \.titlebar\[data-nav="hidden"\]\[data-bar="float"\]\)\s*\.context\[data-maximized\]:not\(:has\(> \.drawer-head\)\) > \.ctx-strip\s*\{[^}]*padding-left:\s*max\(8px,\s*var\(--bar-lead,\s*0px\)\);/);
+    expect(panels).toMatch(/\.drawer-head \.end \.icon-btn\s*\{[^}]*position:\s*relative;/);
+    expect(panels).toMatch(/\.drawer-head \.end \.icon-btn::after\s*\{[^}]*width:\s*var\(--button-h-sm\);[^}]*height:\s*var\(--button-h-sm\);/);
   });
 });

@@ -1,16 +1,9 @@
 import { Plus, Search } from "lucide-react";
-import {
-  memo,
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Thread } from "../../../api/types";
 import type { ProjectGroupingMode } from "../../../generated/ProjectGroupingMode";
 import { useDraftStore } from "../../../product/state/draftStore";
+import { useConnection } from "../../../product/state/connection";
 import { navigate, type Route } from "../../../product/state/route";
 import { useUi } from "../../../product/state/ui";
 import { useWaitingThreadIds } from "../../../product/state/waitingThreads";
@@ -27,7 +20,6 @@ import {
   emptyProjectsOf,
   foldersOf,
   projectDrop,
-  sectionOf,
   sweepIds,
   drawnOrder,
   ledgerGroupsOf,
@@ -54,11 +46,13 @@ import { DragBoundary, DraftRow, DropPlaceholder, EmptyProjectRow, FolderHeader,
 import { SidebarFoot, SidebarNav, SidebarRail } from "./SidebarChrome";
 import { dropTargetAt, finishDrop, mentionInComposer, sameTarget, sweepVerbs, threadIdAt, type DragState } from "./dragDrop";
 import { DeleteThreadsDialog } from "./DeleteThreadsDialog";
-import { SearchField } from "./ThreadSearchField";
 import { folderMenuItems } from "./folderMenu";
 import { handleTreeKey } from "./treeKeys";
 import { Explorer, LeftBarSwitch } from "../explorer";
-import { searchFields, useJumpHeld, useSelectionDismiss, useSidebarCatalog } from "./sidebarHooks";
+import { useJumpHeld, useSelectionDismiss, useSidebarCatalog, useStableActions } from "./sidebarHooks";
+import { useBotSessionFocus } from "../../crew";
+import { SetupTeamRow } from "./NestedBotRows";
+import { excludeNestedSubagents, useSyncFocusedBot, useThreadBots, type DelegatedBotSummary } from "./threadBots";
 
 const SETTLED_PAGE = 10;
 
@@ -69,7 +63,7 @@ interface MenuState {
   items: MenuItem[];
 }
 
-export const Sidebar = memo(function Sidebar({ route }: { route: Route }) {
+export const Sidebar = memo(function Sidebar({ route, inert = false }: { route: Route; inert?: boolean }) {
   const waitingTerminals = useWaitingThreadIds();
   const jumpHeld = useJumpHeld();
   const projects = useWorkspace((state) => state.projects);
@@ -90,6 +84,8 @@ export const Sidebar = memo(function Sidebar({ route }: { route: Route }) {
   const workingSection = useUi((state) => state.workingSection);
   const workspaceLayout = useUi((state) => state.workspaceLayout);
   const files = useUi((state) => state.leftBarView === "files");
+  const crewPreview = useConnection((state) => state.crewPreview);
+  const focusedBot = useBotSessionFocus((state) => state.focused);
   const ledger = workspaceLayout === "ledger";
   // Ledger sorts by what needs the person, so it replaces the project folders.
   const threadSort = useUi((state) => state.threadSort);
@@ -99,9 +95,6 @@ export const Sidebar = memo(function Sidebar({ route }: { route: Route }) {
   const setPrefs = useUi((state) => state.setPrefs);
   const pushToast = useUi((state) => state.pushToast);
 
-  const [searching, setSearching] = useState(false);
-  const [query, setQuery] = useState("");
-  const [highlight, setHighlight] = useState(0);
   const [settledVisible, setSettledVisible] = useState(SETTLED_PAGE);
   const [selection, setSelection] = useState<ReadonlySet<string>>(new Set());
   const [anchorId, setAnchorId] = useState<string | null>(null);
@@ -117,6 +110,7 @@ export const Sidebar = memo(function Sidebar({ route }: { route: Route }) {
   };
   const [drag, setDrag] = useState<DragState | null>(null);
   const [sweep, setSweep] = useState<{ verb: DropVerb; ids: ReadonlySet<string> } | null>(null);
+  const [collapsedBots, setCollapsedBots] = useState<ReadonlySet<string>>(() => new Set());
 
   const nav = useRef<HTMLElement>(null);
   const tree = useRef<HTMLDivElement>(null);
@@ -131,13 +125,19 @@ export const Sidebar = memo(function Sidebar({ route }: { route: Route }) {
     const all = Object.values(threads);
     return projectFilter.length === 0 ? all : all.filter((thread) => projectFilter.includes(thread.project_id));
   }, [threads, projectFilter]);
+  const threadBots = useThreadBots(scoped, crewPreview);
+  useSyncFocusedBot(threads, threadsLoaded);
 
   // Sectioning reads the clock, so an expired snooze returns on its own; memoized, a keystroke
   // no longer sorts every thread again.
   const sectionClock = useNow(true, 30_000);
   // Ledger lists running threads in its own Running section, not on the Working shelf.
   const sections = useMemo(
-    () => arrangeThreads(scoped, sectionClock, workingSection && !ledger, ledger, waitingTerminals),
+    () =>
+      excludeNestedSubagents(
+        arrangeThreads(scoped, sectionClock, workingSection && !ledger, ledger, waitingTerminals),
+        scoped,
+      ),
     [scoped, sectionClock, workingSection, ledger, waitingTerminals],
   );
   const shown = drag?.target ? projectDrop(sections, drag.id, drag.target) : sections;
@@ -147,18 +147,6 @@ export const Sidebar = memo(function Sidebar({ route }: { route: Route }) {
   shownRef.current = shown;
   const sectionsRef = useRef(sections);
   sectionsRef.current = sections;
-
-  const results = useMemo(() => {
-    const needle = query.trim().toLowerCase();
-    if (!needle) return [];
-    return scoped
-      .filter((thread) => !thread.lifecycle?.archived_at && thread.lifecycle?.relation !== "side")
-      .filter((thread) =>
-        searchFields(thread, list.find((p) => p.id === thread.project_id)?.name ?? "").includes(needle),
-      )
-      .sort((a, b) => b.updated_at.localeCompare(a.updated_at));
-  }, [scoped, list, query]);
-  const isSearching = query.trim() !== "";
 
   const emptyProjects = useMemo(() => emptyProjectsOf(list, projectFilter, threads), [list, projectFilter, threads]);
 
@@ -174,7 +162,7 @@ export const Sidebar = memo(function Sidebar({ route }: { route: Route }) {
   }, [drag]);
   useLayoutEffect(follow);
 
-  const actions: RowActions = {
+  const actions = useStableActions<RowActions>({
     onClick(event, thread) {
       const mod = /mac/i.test(navigator.platform) ? event.metaKey : event.ctrlKey;
       if (mod) {
@@ -324,7 +312,7 @@ export const Sidebar = memo(function Sidebar({ route }: { route: Route }) {
       useDraftStore.getState().drop(thread.id, files);
       navigate({ name: "thread", id: thread.id });
     },
-  };
+  });
 
   const onTreeKey = (event: React.KeyboardEvent) => handleTreeKey(event, { tree, threads, setRenaming, actions });
 
@@ -357,7 +345,7 @@ export const Sidebar = memo(function Sidebar({ route }: { route: Route }) {
     groupOpen: (id) => groupOpen(id) || drag !== null,
     settled: settledRows,
   });
-  orderedRef.current = isSearching ? results : drawn;
+  orderedRef.current = drawn;
   const jumpRank = new Map(
     orderedRef.current
       .filter((thread) => !thread.lifecycle?.settled_at)
@@ -374,6 +362,25 @@ export const Sidebar = memo(function Sidebar({ route }: { route: Route }) {
   const rovingId =
     focusId && threads[focusId] ? focusId : selectedThread && threads[selectedThread] ? selectedThread : firstRow;
 
+  const toggleBots = useCallback((id: string) => {
+    setCollapsedBots((current) => {
+      const next = new Set(current);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
+  }, []);
+  const selectBot = useCallback((parent: Thread, bot: DelegatedBotSummary) => {
+    setSelection(new Set());
+    useBotSessionFocus.getState().focus({
+      id: bot.id,
+      role: bot.role,
+      label: bot.name,
+      threadId: parent.id,
+      state: bot.state,
+    });
+    navigate({ name: "thread", id: parent.id });
+  }, []);
+
   const row = (
     thread: Thread,
     section: SidebarSection,
@@ -388,6 +395,10 @@ export const Sidebar = memo(function Sidebar({ route }: { route: Route }) {
       : sweep?.ids.has(thread.id)
         ? sweep.verb
         : null;
+    const bots = threadBots.byThread.get(thread.id);
+    const botsExpanded = Boolean(bots && bots.length > 0 && !collapsedBots.has(thread.id));
+    const focusedBotId =
+      focusedBot && (!focusedBot.threadId || focusedBot.threadId === thread.id) ? focusedBot.id : null;
     return (
       <ThreadRow
         key={thread.id}
@@ -406,6 +417,11 @@ export const Sidebar = memo(function Sidebar({ route }: { route: Route }) {
         ledger={ledger}
         verb={verb}
         actions={actions}
+        bots={bots}
+        botsExpanded={botsExpanded}
+        focusedBotId={focusedBotId}
+        onToggleBots={toggleBots}
+        onSelectBot={selectBot}
       />
     );
   };
@@ -441,45 +457,28 @@ export const Sidebar = memo(function Sidebar({ route }: { route: Route }) {
   };
 
   return (
-    <nav ref={nav} className="sidebar" aria-label="Workspace">
+    <nav ref={nav} className="sidebar" aria-label="Workspace" aria-hidden={inert || undefined} inert={inert || undefined}>
       <div className="sidebar-search">
         <button type="button" className="search-trigger" onClick={() => setPalette("root")}>
           <Search size={14} aria-hidden />
-          <span>Search or ask</span>
+          <span>Quick jump</span>
           <kbd>{/mac/i.test(navigator.platform) ? "⌘K" : "Ctrl K"}</kbd>
         </button>
       </div>
-      {ledger ? null : <SidebarNav route={route} ledger={false} />}
+      <SidebarNav route={route} />
       {files ? <Explorer route={route} /> : <>
-        <div className="side-label">
+        <div className="sidebar-seg">
           <LeftBarSwitch />
+        </div>
+        <div className="side-label">
+          <span>Projects</span>
           <span className="side-label-tools">
-            <IconButton
-              label={searching ? "Close thread search" : "Search threads"}
-              pressed={searching}
-              onClick={() => {
-                if (searching) setQuery("");
-                setSearching(!searching);
-              }}
-            >
-              <Search size={14} aria-hidden />
-            </IconButton>
             <ProjectFilter projects={list} />
             <IconButton label="Add project" onClick={() => setPalette("add-project")}>
               <Plus size={14} aria-hidden />
             </IconButton>
           </span>
         </div>
-        {searching ? (
-          <SearchField
-            query={query}
-            highlight={highlight}
-            results={results}
-            setQuery={setQuery}
-            setHighlight={setHighlight}
-            setSearching={setSearching}
-          />
-        ) : null}
         <div className="sidebar-scroll" ref={tree} onKeyDown={onTreeKey} data-dragging={dragging || undefined}>
           {projects.error && !projects.data ? (
             <ErrorState compact title="Couldn't load projects" failure={projects.error} onRetry={() => void refreshAll()} />
@@ -487,16 +486,6 @@ export const Sidebar = memo(function Sidebar({ route }: { route: Route }) {
             <ErrorState compact title="Couldn't load threads" failure={threadError} onRetry={() => void refreshAll()} />
           ) : !projects.data || (list.length > 0 && !threadsLoaded) ? (
             <Loading label="Loading threads" rows={5} />
-          ) : isSearching ? (
-            results.length === 0 ? (
-              <p className="sidebar-empty">No matching threads</p>
-            ) : (
-              <ul className="thread-list" role="list" aria-label="Thread search results">
-                {results.map((thread, at) =>
-                  row(thread, sectionOf(thread, Date.now()) ?? "active", false, at === highlight),
-                )}
-              </ul>
-            )
           ) : (
             <>
               {shelfAbove ? <div className="sidebar-groups sidebar-shelf">{workingGroup}</div> : null}
@@ -520,13 +509,15 @@ export const Sidebar = memo(function Sidebar({ route }: { route: Route }) {
                   : foldersView
                   ? folders.map((folder) => {
                       const key = `folder:${folder.key}`;
-                      const collapsed = closedGroups[key] === false;
-                      // A project with no threads keeps its own row: identity, trust state and a way in.
+                      const collapsed = folder.threads.length === 0 ? closedGroups[key] !== true : closedGroups[key] === false;
+                      // Untrusted empty projects keep their warning row; trusted empty projects render as collapsed folders.
                       const bare = folder.projects.filter((project) => emptyProjects.some((empty) => empty.id === project.id));
-                      if (folder.threads.length === 0 && bare.length > 0) {
-                        return bare.map((project) => <EmptyProjectRow key={project.id} project={project} />);
+                      const untrusted = folder.threads.length === 0 ? bare.filter((project) => !project.trusted) : [];
+                      if (folder.threads.length === 0 && untrusted.length === bare.length && untrusted.length > 0) {
+                        return untrusted.map((project) => <EmptyProjectRow key={project.id} project={project} />);
                       }
                       return [
+                        ...untrusted.map((project) => <EmptyProjectRow key={project.id} project={project} />),
                         <FolderHeader
                           key={key}
                           project={folder.project}
@@ -534,10 +525,19 @@ export const Sidebar = memo(function Sidebar({ route }: { route: Route }) {
                           collapsed={collapsed}
                           count={folder.threads.length}
                           needs={folder.threads.filter((thread) => attentionRank(thread, waitingTerminals.has(thread.id)) === 0).length}
-                          onToggle={() => toggleGroup(key, true)}
+                          onToggle={() => toggleGroup(key, folder.threads.length > 0)}
                           onMenu={(event) => folderMenu(event, folder)}
                         />,
-                        ...(collapsed ? [] : folder.threads.map((thread) => row(thread, "active", true, false, true))),
+                        ...(collapsed
+                          ? []
+                          : [
+                              ...(folder.threads.length === 0
+                                ? [<li key={`${key}:empty`} className="folder-empty">No threads</li>]
+                                : folder.threads.map((thread) => row(thread, "active", true, false, true))),
+                              ...(crewPreview && folder.projects.some((p) => threadBots.unconfiguredProjects.has(p.id))
+                                ? [<li key={`${key}:setup`}><SetupTeamRow projectName={folder.label} /></li>]
+                                : []),
+                            ]),
                       ];
                     })
                   : shown.active.map((thread) => row(thread, "active", false))}
@@ -586,7 +586,7 @@ export const Sidebar = memo(function Sidebar({ route }: { route: Route }) {
           )}
         </div>
       </>}
-      <SidebarFoot route={route} ledger={ledger} />
+      <SidebarFoot route={route} />
       <SidebarRail />
       <Presence>{menu ? <Menu {...menu} onClose={() => setMenu(null)} /> : null}</Presence>
       {renamingThread ? <RenameThreadDialog thread={renamingThread} onClose={() => setRenaming(null)} /> : null}

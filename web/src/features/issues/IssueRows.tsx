@@ -1,7 +1,7 @@
 import type { IssueSummary } from "./contract";
 import { compactAge } from "../../lib/format";
 import { IssueGlyph } from "./IssueGlyph";
-import { closedWords, stateWord, trackerName } from "./model";
+import { closedWords, ownStateName, stateWord, trackerName } from "./model";
 
 export function IssuesHead() {
   return (
@@ -28,7 +28,7 @@ export function IssueRows({ issues, onOpen }: { issues: IssueSummary[]; onOpen(i
             <span className="iss-sub">{issue.display_key} · {trackerName(issue.tracker)}{issue.author ? ` · opened by ${issue.author.login}` : ""}{closedWords(issue) ? ` · ${closedWords(issue)}` : ""}</span>
           </span>
           <span className="iss-labels">{issue.labels.slice(0, 3).map((label, at) => <span key={`${at}:${label.name}`} className="iss-label">{label.name}</span>)}</span>
-          <span className="iss-state"><IssueGlyph state={issue.state} />{stateWord(issue.state)}</span>
+          <span className="iss-state"><IssueGlyph state={issue.state} />{stateWord(issue.state)}{ownStateName(issue.state) ? <span className="iss-state-name"> · {ownStateName(issue.state)}</span> : null}</span>
           <span className="iss-people">
             {issue.assignees.length === 0 ? <span className="iss-quiet">None</span> : issue.assignees.slice(0, 3).map((who) => <span key={who.login} className="iss-avatar" title={who.login}>{initials(who.login)}</span>)}
           </span>

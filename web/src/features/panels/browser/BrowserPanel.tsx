@@ -1,6 +1,6 @@
 import { AppWindow, ArrowLeft, ArrowRight, Clock, CloudOff, Crosshair, EyeOff, Hand, Lock, LockOpen, MoreHorizontal, Plus, RotateCw, X } from "lucide-react";
 import { useEffect, useRef, useState, type MouseEvent } from "react";
-import { changePreviewView, clearPreview, closePreview, listPreviewTabs, navigatePreview, openPreview, popOutPreview, previewRecordingEndpoint, reloadPreview, resizePreview, setPreviewControl, stepPreviewHistory } from "../api";
+import { changePreviewView, clearPreview, clearPreviewConsole, closePreview, listPreviewTabs, navigatePreview, openPreview, popOutPreview, previewRecordingEndpoint, reloadPreview, resizePreview, setPreviewControl, stepPreviewHistory, stopPreview } from "../api";
 import type { PickedElement, PreviewTab } from "../../../api/types";
 import { useCommand } from "../../../product/shell/shortcuts";
 import { toFailure, useAsync } from "../../../lib/useAsync";
@@ -12,16 +12,20 @@ import { Button, IconButton } from "../../../ui/controls";
 import { Menu, type MenuItem } from "../../../ui/Menu";
 import { Presence } from "../../../ui/Presence";
 import { SiteIcon } from "./SiteIcon";
+import { AgentControlBanner } from "./AgentControlBanner";
 import { BrowserRecording } from "./BrowserRecording";
 import { PreviewRecordings } from "./previewRecording";
 import { PageBridge } from "./PageBridge";
 import { useBrowserPanels } from "./browserPanels";
 import { inDesktopApp } from "../api";
-import { DEVICES, TAB_POLL_MS, VIEWPORT, addRecent, isLocalUrl, resolveAddress, stepZoom } from "./browserModel";
+import { LoadFailed, LoadingBar } from "./LoadState";
+import { DEVICES, TAB_POLL_MS, VIEWPORT, addRecent, addressPlaceholder, isLocalUrl, resolveAddress, stepZoom } from "./browserModel";
 import { PageView } from "./PageView";
+import { ClearPreviewDialog, clearedName, type ClearKind } from "./ClearPreviewDialog";
 import { StartView } from "./StartView";
 import { deviceChoice, lockedPage, pageSize, type PageSize } from "./viewportResize";
 import { DeviceSizeFields } from "./DeviceSizeFields";
+import { BrowserConsole, ConsoleToggle, visibleConsoleEntries } from "./BrowserConsole";
 
 /** The Browser tab's body when the device has no network and the page needs one. */
 function OfflineNotice({ onRetry }: { onRetry(): void }) {
@@ -68,6 +72,7 @@ export function BrowserView({ threadId, onlyTabId, excludedTabId, onMove, detach
   const [address, setAddress] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [handBusy, setHandBusy] = useState(false);
   const [recordings] = useState(() => new PreviewRecordings());
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const [picking, setPicking] = useState(false);
@@ -81,6 +86,13 @@ export function BrowserView({ threadId, onlyTabId, excludedTabId, onMove, detach
   /** The size at the moment the aspect ratio was locked. Not remembered: the toolbar closing puts it off. */
   const [lock, setLock] = useState<PageSize | null>(null);
   const [sizeProblem, setSizeProblem] = useState<string | null>(null);
+  const [consoleOpen, setConsoleOpen] = useState(false);
+  const [clearedConsoleIds, setClearedConsoleIds] = useState<Record<string, number>>({});
+  /** What is being confirmed, with the tab the menu was opened for: a tab list change must not move it to another tab. */
+  const [confirming, setConfirming] = useState<{ kind: ClearKind; tabId: string } | null>(null);
+  const [clearing, setClearing] = useState(false);
+  /** The clear in flight, read by a Try again from an older render. */
+  const clearRunning = useRef(false);
   const recent = useUi((state) => state.recentUrls);
   const waiting = useUi((state) => state.previewRequest);
   const searchEngine = useUi((state) => state.previewSearchEngine);
@@ -88,11 +100,23 @@ export function BrowserView({ threadId, onlyTabId, excludedTabId, onMove, detach
   const setPrefs = useUi((state) => state.setPrefs);
   const pushToast = useUi((state) => state.pushToast);
   const reload = tabs.reload;
+  const tabsRef = useRef(tabs.data);
+  useEffect(() => {
+    tabsRef.current = tabs.data;
+  });
   useCommand("preview.focusUrl", () => {
     chrome.current?.querySelector<HTMLInputElement>("[data-preview-address]")?.focus();
   }, ownsFocus);
   const list = (tabs.data ?? []).filter((tab) => tab.id !== excludedTabId && (!onlyTabId || tab.id === onlyTabId));
   const active = draftTab ? null : (list.find((tab) => tab.id === activeId) ?? list[0] ?? null);
+  const consoleEntries = active ? visibleConsoleEntries(active.console, clearedConsoleIds[active.id] ?? 0) : [];
+  const consoleErrorCount = consoleEntries.filter((entry) => entry.level === "error").length;
+  const clearConsoleForActive = () => {
+    if (!active) return;
+    const latestId = consoleEntries.at(-1)?.id ?? 0;
+    if (latestId > 0) setClearedConsoleIds((all) => ({ ...all, [active.id]: latestId }));
+    void clearPreviewConsole(threadId, active.id).then(reload, () => undefined);
+  };
 
   const remember = (url: string) => {
     setPrefs({ recentUrls: addRecent(useUi.getState().recentUrls, url) });
@@ -114,10 +138,17 @@ export function BrowserView({ threadId, onlyTabId, excludedTabId, onMove, detach
   const handOver = async (tabId: string, human: boolean) => {
     if (handing.current) return;
     handing.current = true;
+    setHandBusy(true);
     try {
-      await act(() => setPreviewControl(threadId, tabId, human), human ? "Couldn’t take control." : "Couldn’t give control back.");
+      await act(async () => {
+        const updated = await setPreviewControl(threadId, tabId, human);
+        if (updated && typeof updated === "object" && "id" in updated && "control" in updated && tabsRef.current) {
+          tabs.setData(tabsRef.current.map((entry) => (entry.id === tabId ? updated : entry)));
+        }
+      }, human ? "Couldn’t take control." : "Couldn’t give control back.");
     } finally {
       handing.current = false;
+      setHandBusy(false);
     }
   };
   const go = (raw: string) => {
@@ -140,11 +171,29 @@ export function BrowserView({ threadId, onlyTabId, excludedTabId, onMove, detach
   const view = (change: { zoom?: number; appearance?: string; mobile?: boolean }) => {
     if (active) void act(() => changePreviewView(threadId, active.id, change));
   };
+  const stopLoad = () => {
+    if (active) void act(() => stopPreview(threadId, active.id));
+  };
   const reloadPage = (hard: boolean) => {
     if (active) void act(() => reloadPreview(threadId, active.id, hard));
   };
-  const clear = (what: { cookies?: boolean; cache?: boolean }) => {
-    if (active) void act(() => clearPreview(threadId, active.id, what));
+  /** Clears after the person confirmed. A failure keeps the page as it is and offers Try again; a success reloads the page and says so; if only that reload fails, the toast says the clear worked and the page needs a manual reload. */
+  const clear = async (kind: ClearKind, tabId: string) => {
+    if (clearRunning.current) return;
+    clearRunning.current = true;
+    setClearing(true);
+    try {
+      await clearPreview(threadId, tabId, kind === "cookies" ? { cookies: true } : { cache: true });
+      const reloaded = await reloadPreview(threadId, tabId, false).then(() => true, () => false);
+      pushToast(reloaded ? `${clearedName(kind)} cleared · the page reloaded` : `${clearedName(kind)} cleared · reload the page to see it`, "done");
+      reload();
+    } catch (failure) {
+      pushToast(`Couldn't clear ${kind}. ${toFailure(failure).message}`, "failed", { label: "Try again", run: () => void clear(kind, tabId) });
+    } finally {
+      clearRunning.current = false;
+      setClearing(false);
+      setConfirming(null);
+    }
   };
   const chosen = active ? (devices[active.id] ?? "fit") : "fit";
   const size = { width: active?.width ?? 0, height: active?.height ?? 0 };
@@ -246,8 +295,8 @@ export function BrowserView({ threadId, onlyTabId, excludedTabId, onMove, detach
     ...(!detached ? [{ label: "Float over chat", onSelect: () => useUi.getState().setPreviewFloat({ threadId, tabId: tab.id }) }] : []),
     ...(onMove ? [{ label: onlyTabId ? "Move to Browser panel" : "Move to another panel", onSelect: () => onMove(tab.id) }] : []),
     { label: "Open in separate window", disabled: !inDesktopApp(), onSelect: () => void act(() => popOutPreview(threadId, tab.id)) },
-    { label: "Clear cookies", separatorBefore: true, destructive: true, onSelect: () => clear({ cookies: true }) },
-    { label: "Clear cache", destructive: true, onSelect: () => clear({ cache: true }) },
+    { label: "Clear cookies", separatorBefore: true, destructive: true, onSelect: () => setConfirming({ kind: "cookies", tabId: tab.id }) },
+    { label: "Clear cache", destructive: true, onSelect: () => setConfirming({ kind: "cache", tabId: tab.id }) },
   ];
   const step = (back: boolean) => {
     if (!active) return;
@@ -361,7 +410,7 @@ export function BrowserView({ threadId, onlyTabId, excludedTabId, onMove, detach
           data-preview-address
           list={`browser-history-${onlyTabId ?? "main"}`}
           aria-label="Search or enter URL"
-          placeholder="Search or enter URL"
+          placeholder={addressPlaceholder(searchEngine)}
           disabled={Boolean(onlyTabId) && !active}
           defaultValue={shown || address}
           onKeyDown={(event) => {
@@ -381,10 +430,16 @@ export function BrowserView({ threadId, onlyTabId, excludedTabId, onMove, detach
             <IconButton
               label={human ? "Give control back" : "Take control"}
               pressed={human}
+              disabled={handBusy}
               onClick={() => void handOver(active.id, !human)}
             >
               <Hand size={14} aria-hidden />
             </IconButton>
+            <ConsoleToggle
+              open={consoleOpen}
+              errorCount={consoleErrorCount}
+              onToggle={() => setConsoleOpen((open) => !open)}
+            />
             <IconButton
               label="More page actions"
               onClick={(event: MouseEvent<HTMLButtonElement>) => {
@@ -445,8 +500,21 @@ export function BrowserView({ threadId, onlyTabId, excludedTabId, onMove, detach
           {error}
         </p>
       ) : null}
-      {active ? <PageBridge threadId={threadId} tab={active} onChanged={reload} /> : null}
+      {confirming && list.some((one) => one.id === confirming.tabId) ? <ClearPreviewDialog kind={confirming.kind} busy={clearing} onCancel={() => setConfirming(null)} onConfirm={() => void clear(confirming.kind, confirming.tabId)} /> : null}
       {active ? (
+        <AgentControlBanner
+          tab={active}
+          busy={handBusy}
+          disabled={busy && !handBusy}
+          onTakeOver={() => void handOver(active.id, true)}
+          onHandBack={() => void handOver(active.id, false)}
+        />
+      ) : null}
+      {active ? <PageBridge threadId={threadId} tab={active} onChanged={reload} /> : null}
+      {active ? <LoadingBar tab={active} onStop={stopLoad} /> : null}
+      {active?.load === "failed" && active.load_error ? (
+        <LoadFailed tab={active} onReload={go} />
+      ) : active ? (
         <PageView
           threadId={threadId}
           tab={active}
@@ -468,6 +536,15 @@ export function BrowserView({ threadId, onlyTabId, excludedTabId, onMove, detach
         <button type="button" className="browser-size-pill" onClick={() => setToolbar(true)}>
           {`${size.width} by ${size.height}`}<span> · Show device toolbar</span>
         </button>
+      ) : null}
+      {active && consoleOpen ? (
+        <BrowserConsole
+          threadId={threadId}
+          tab={active}
+          entries={consoleEntries}
+          onClear={clearConsoleForActive}
+          onClose={() => setConsoleOpen(false)}
+        />
       ) : null}
       </>}
     </div>

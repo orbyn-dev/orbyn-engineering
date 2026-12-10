@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex};
 use zeroize::Zeroizing;
 
 #[derive(Default)]
-struct Memory(Mutex<HashMap<(String, String), Vec<u8>>>);
+pub(super) struct Memory(Mutex<HashMap<(String, String), Vec<u8>>>);
 
 impl SecretBackend for Memory {
     fn get(&self, s: &str, a: &str) -> std::result::Result<Option<Zeroizing<Vec<u8>>>, Failure> {
@@ -42,7 +42,7 @@ impl SecretBackend for Memory {
     }
 }
 
-fn issue(tracker: TrackerKind, key: &str, updated: &str) -> IssueSummary {
+pub(super) fn issue(tracker: TrackerKind, key: &str, updated: &str) -> IssueSummary {
     IssueSummary {
         tracker,
         scope: "team/app".into(),
@@ -123,7 +123,7 @@ impl IssueSource for Fake {
     }
 }
 
-fn connect(host: Option<&str>, token: Option<&str>) -> ConnectTracker {
+pub(super) fn connect(host: Option<&str>, token: Option<&str>) -> ConnectTracker {
     ConnectTracker {
         host: host.map(str::to_owned),
         scope: Some("team/app".into()),

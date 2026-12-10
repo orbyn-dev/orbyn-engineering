@@ -40,6 +40,27 @@ rules:
           - metavariable-regex:
               metavariable: $REQ
               regex: ^(req|request)$
+      - patterns:
+          - pattern: new URL(<... $REQ.url ...>, ...)
+          - metavariable-regex:
+              metavariable: $REQ
+              regex: ^(req|request)$
+      - patterns:
+          - pattern: $URL.searchParams.get(...)
+          - pattern-either:
+              - pattern-inside: |
+                  const $URL = new URL(<... $REQ.url ...>, ...);
+                  ...
+              - pattern-inside: |
+                  let $URL = new URL(<... $REQ.url ...>, ...);
+                  ...
+              - pattern-inside: |
+                  $URL = new URL(<... $REQ.url ...>, ...);
+                  ...
+              - pattern-inside: new URL(<... $REQ.url ...>, ...).searchParams.get(...)
+          - metavariable-regex:
+              metavariable: $REQ
+              regex: ^(req|request)$
     pattern-sinks:
       - patterns:
           - pattern-either:
@@ -72,3 +93,16 @@ rules:
     message: "Stripping <!-- --> with one regex pass can leave a new comment opener behind: loop until stable or parse the HTML"
     pattern-regex: \.replace\(\s*/<!--
     metadata: {category: security, subcategory: [audit], confidence: LOW, cwe: ["CWE-80: Improper Neutralization of Script-Related HTML Tags"]}
+  - id: orbyn-js-incomplete-multi-char-sanitization
+    languages: [typescript, javascript]
+    severity: WARNING
+    message: "Single-pass replace() stripping a multi-character HTML or path token can leave a newly formed token behind: loop until stable or parse instead"
+    patterns:
+      - pattern-either:
+          - pattern: $S.replace($PAT, "")
+          - pattern: $S.replaceAll($PAT, "")
+      - metavariable-regex:
+          metavariable: $PAT
+          regex: '(?i).*(<\\?/?script|\\\.\\\.\\?/|\\\.\\\.\\\\|\.\./|\.\.\\|-->|\]\]>|javascript:).*'
+      - pattern-not-regex: \.replace\(\s*/<!--
+    metadata: {category: security, subcategory: [audit], confidence: MEDIUM, cwe: ["CWE-116: Improper Encoding or Escaping of Output"], references: ["CodeQL js/incomplete-multi-character-sanitization"]}

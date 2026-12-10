@@ -90,6 +90,9 @@ async fn claude_console_resumes_the_thread_session_and_holds_runs() {
     let dir = TempDir::new();
     let file = dir.path().join("launches");
     let (service, thread) = setup(&dir, options(&file), "claude").await;
+    service
+        .patch(&thread, json!({ "permission_mode": "supervised" }))
+        .await;
     let path = format!("/api/threads/{thread}/console");
 
     let (code, body) = service.send(&path, json!({})).await;
@@ -224,6 +227,9 @@ async fn codex_console_resumes_in_the_checkout() {
     let dir = TempDir::new();
     let file = dir.path().join("launches");
     let (service, thread) = setup(&dir, options(&file), "codex").await;
+    service
+        .patch(&thread, json!({ "permission_mode": "supervised" }))
+        .await;
     service.admit(&thread, "hello").await;
     service.finished(&thread).await;
     let (code, info) = service

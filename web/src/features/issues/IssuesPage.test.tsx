@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -75,7 +77,7 @@ it("shows the connect page, and no list, when no tracker is connected", async ()
   render(<IssuesPage />);
   expect(await screen.findByRole("heading", { name: "Connect a tracker" })).toBeVisible();
   expect(screen.getAllByRole("button", { name: "Connect" })).toHaveLength(5);
-  expect(screen.getByText("Orbyn needs one tracker to list issues. Pick the one this project uses. Nothing is posted or changed without you.")).toBeVisible();
+  expect(screen.getByText("Orbyn needs one tracker to list issues. Nothing changes without you.")).toBeVisible();
   expect(rows()).toHaveLength(0);
 });
 
@@ -277,15 +279,16 @@ it("says so when a page cannot be loaded, keeps what is shown and keeps the row"
   expect(loadMore()).toBeEnabled();
 });
 
-// ---- state change: offered by `states`, Planned without it ----
+// ---- state change: offered by `states`, plain text without it ----
 
-it("the State control is Planned text when the answer carries no states, and nothing is offered or sent", async () => {
+it("the State row is plain text without a Planned badge when the answer carries no states, and nothing is offered or sent", async () => {
   const mock = createIssuesMock({ noStates: true });
   setIssuesApi(mock);
   window.location.hash = "#/issues/github/orbyn-dev%2Forbyn-engineering/412";
   render(<IssuesPage />);
   const facts = await screen.findByRole("group", { name: "Facts" });
-  expect(within(facts).getByText("State", { selector: "dt" }).nextElementSibling).toHaveTextContent("Planned");
+  const stateCell = within(facts).getByText("State", { selector: "dt" }).nextElementSibling!;
+  expect(stateCell).not.toHaveTextContent("Planned");
   expect(within(facts).getByText("Open")).toBeVisible();
   expect(screen.queryByRole("button", { name: /^State:/ })).toBeNull();
   expect(mock.writes).toEqual([]);
@@ -368,15 +371,12 @@ it("never says an open issue was closed, even when a tracker sends a closed_at f
   expect(document.querySelector(".iss-sub")!.textContent).not.toMatch(/closed/);
 });
 
-it("shows Sort: Updated as a Planned control that opens nothing while the service does not offer it", async () => {
+it("omits Sort: Updated while the service does not offer it, with no Planned badge", async () => {
   setIssuesApi(createIssuesMock({ edits: false }));
-  const user = userEvent.setup();
   render(<IssuesPage />);
   await screen.findByRole("button", { name: "Login sends people back to /home" });
-  const sort = screen.getByRole("button", { name: "Sort: Updated" });
-  expect(sort).toBeDisabled();
-  expect(sort.parentElement).toHaveTextContent("Planned");
-  await user.click(sort);
+  expect(screen.queryByRole("button", { name: "Sort: Updated" })).toBeNull();
+  expect(screen.queryByText("Planned")).toBeNull();
   expect(screen.queryByRole("menu")).toBeNull();
   expect(screen.queryByRole("dialog")).toBeNull();
 });
@@ -389,7 +389,7 @@ it("sorts by created date when the service offers it: the query carries `sort`, 
   await screen.findByRole("button", { name: "Login sends people back to /home" });
   const sort = await screen.findByRole("button", { name: "Sort: Updated" });
   await waitFor(() => expect(sort).toBeEnabled());
-  expect(sort.parentElement).not.toHaveTextContent("Planned");
+  expect(screen.queryByText("Planned")).toBeNull();
   await user.click(sort);
   const menu = await screen.findByRole("menu", { name: "Sort issues" });
   expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Updated", "Created"]);
@@ -401,7 +401,7 @@ it("sorts by created date when the service offers it: the query carries `sort`, 
 });
 
 
-it("a sorted list that the service turns down puts Sort back to Planned and asks again in the service's own order", async () => {
+it("a sorted list that the service turns down omits Sort and asks again in the service's own order", async () => {
   const mock = createIssuesMock();
   const real = mock.list;
   mock.list = async (query, ...rest) => {
@@ -416,7 +416,61 @@ it("a sorted list that the service turns down puts Sort back to Planned and asks
   await waitFor(() => expect(sort).toBeEnabled());
   await user.click(sort);
   await user.click(within(await screen.findByRole("menu", { name: "Sort issues" })).getByRole("menuitem", { name: "Created" }));
-  await waitFor(() => expect(screen.getByRole("button", { name: "Sort: Updated" }).parentElement).toHaveTextContent("Planned"));
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Sort: Updated" })).toBeNull());
+  expect(screen.queryByText("Planned")).toBeNull();
   expect(await screen.findByRole("button", { name: "Login sends people back to /home" })).toBeVisible();
   expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("a page the service answers with the tracker in failed keeps the rows, says why, and Load more is the retry with the same cursor", async () => {
+  const mock = createIssuesMock({ pageSize: 4 });
+  const read = mock.list;
+  let broken = true;
+  const sent: Array<Record<string, string> | undefined> = [];
+  mock.list = async (query, signal, cursors) => {
+    const answer = await read(query, signal, cursors);
+    if (!cursors) return answer;
+    sent.push(cursors);
+    return broken ? { ...answer, issues: [], next_cursors: {}, failed: [{ tracker: "github", message: "GitHub did not answer." }] } : answer;
+  };
+  setIssuesApi(mock);
+  const user = userEvent.setup();
+  render(<IssuesPage />);
+  await screen.findByRole("button", { name: "Login sends people back to /home" });
+  await user.click(loadMore()!);
+  expect(await screen.findByRole("alert")).toHaveTextContent("GitHub can’t be reached: GitHub did not answer.");
+  expect(rows()).toHaveLength(4);
+  expect(loadMore()).not.toBeNull();
+  broken = false;
+  await user.click(loadMore()!);
+  await waitFor(() => expect(rows()).toHaveLength(6));
+  expect(screen.queryByText(/can’t be reached/)).toBeNull();
+  expect(sent).toHaveLength(2);
+  expect(sent[1]).toEqual(sent[0]);
+});
+
+it("groups toolbar controls in .iss-ctls so Views does not orphan alone at 768 px, and renders a focus-within ring on .iss-search", async () => {
+  setIssuesApi(createIssuesMock());
+  setViewportWidth(768);
+  render(<IssuesPage />);
+  await screen.findByRole("button", { name: "Login sends people back to /home" });
+  await screen.findByRole("button", { name: "Sort: Updated" });
+  const ctls = document.querySelector<HTMLElement>(".iss-toolbar > .iss-ctls");
+  expect(ctls).not.toBeNull();
+  const labels = [...ctls!.querySelectorAll("button.iss-ctl")].map((button) => button.textContent?.trim());
+  expect(labels).toEqual(["AllAll trackers", "Filters", "Sort: Updated", "Views"]);
+  const css = readFileSync(join(process.cwd(), "src/features/issues/issues.css"), "utf8");
+  expect(css).toMatch(/\.iss-ctls\s*\{[^}]*display:\s*flex;[^}]*flex-wrap:\s*wrap;/s);
+  expect(css).toMatch(/\.iss-search:focus-within\s*\{[^}]*outline:\s*2px solid var\(--color-focus\);/s);
+});
+
+it("spans the full workspace width without centered 1080px islands on Issues", () => {
+  const css = readFileSync(join(process.cwd(), "src/features/issues/issues.css"), "utf8");
+  expect(css).not.toMatch(/max-width:\s*1080px/);
+  for (const selector of [".iss-noscope", ".iss-toolbar", ".iss-table", ".iss-detail"]) {
+    expect(css).not.toMatch(new RegExp(`${selector.replace(".", "\\.")}\\s*\\{[^}]*margin(?:-inline)?:\\s*(?:0\\s+)?auto`, "s"));
+  }
+  expect(css).toMatch(/\.iss-toolbar\s*\{[^}]*padding:\s*4px 28px 12px;/s);
+  expect(css).toMatch(/\.iss-table\s*\{[^}]*padding:\s*0 28px 24px;/s);
+  expect(css).toMatch(/\.iss-detail\s*\{[^}]*padding:\s*8px 28px 32px;/s);
 });

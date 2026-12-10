@@ -179,3 +179,41 @@ fn user_info_on_a_loopback_literal_passes_the_gate_and_the_transport_refuses_it(
         assert_eq!(connected(), before, "{address} built a client");
     }
 }
+
+#[test]
+fn on_gate_accepts_https_and_loopback_and_rejects_insecure_or_userinfo_urls() {
+    let dir = TempDir::new();
+    let on_center = |name: &str, address: &str| {
+        crate::account::AccountCenter::new(
+            AccountGate::On,
+            AccountBackendKind::Engine {
+                address: address.to_owned(),
+            },
+            Arc::new(crate::store::Store::open(&dir.path().join(name), "t").unwrap()),
+            dir.path().join(format!("{name}.kb.json")),
+            Arc::new(std::sync::Mutex::new(())),
+        )
+    };
+    for (i, accepted) in [crate::account::DEFAULT_ENGINE_URL, "http://127.0.0.1:8080"]
+        .iter()
+        .enumerate()
+    {
+        let before = connected();
+        let center = on_center(&format!("on-accepted-{i}.db"), accepted);
+        assert!(center.available(), "{accepted}");
+        assert_eq!(connected(), before + 1, "{accepted}");
+    }
+    for (i, refused) in [
+        "http://api.orbyn.dev",
+        "http://localhost:8080",
+        "https://user@api.orbyn.dev",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let before = connected();
+        let center = on_center(&format!("on-refused-{i}.db"), refused);
+        assert!(!center.available(), "{refused}");
+        assert_eq!(connected(), before, "{refused} built a client");
+    }
+}

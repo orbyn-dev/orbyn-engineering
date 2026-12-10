@@ -105,7 +105,7 @@ pub(super) struct RemoteState {
     pub(super) withdraw_on_read: usize,
 }
 
-type Fake =
+pub(super) type Fake =
     Arc<dyn Fn(Forge, &std::path::Path, &[&str]) -> crate::error::Result<String> + Send + Sync>;
 
 pub(super) async fn fake(setup: &Setup) -> (Arc<Mutex<RemoteState>>, Fake) {
@@ -259,6 +259,13 @@ async fn forge_merge_pending_ci_cannot_merge_and_unknown_response_reconciles_onc
                 .unwrap();
         assert!(matches!(pending.as_slice(), [MergeOutcome::Blocked { .. }]));
         assert_eq!(state.lock().unwrap().merges, 0);
+        // The publish recorded the forge's own address beside the number.
+        let published = s.w.core.store.crew_forge_merge(&s.task).unwrap().unwrap();
+        assert_eq!(published.pull, Some(7));
+        assert_eq!(
+            published.pull_url.as_deref(),
+            Some("https://example.invalid/repo/pull/7")
+        );
         {
             let mut remote = state.lock().unwrap();
             remote.pending = false;
@@ -336,7 +343,7 @@ async fn forge_merge_pending_ci_cannot_merge_and_unknown_response_reconciles_onc
         );
         assert!(
             s.w.core
-                .crew_answer_review(&s.task, ReviewAnswer::Revert, &s.target, NOW + 5)
+                .crew_answer_review(&s.task, ReviewAnswer::Revert(None), &s.target, NOW + 5)
                 .await
                 .is_ok()
         );

@@ -19,7 +19,8 @@ const underHome = (leaf: string) => `${HOME}${leaf}`;
 let service: Service;
 
 test.beforeAll(async () => {
-  service = await startService();
+  // builtUi: false: needs the dev-preview person key, which a production build lacks without a desktop shell (Trust and write actions stay hidden)
+  service = await startService({ builtUi: false });
   await libraryReady(service);
 });
 
@@ -43,26 +44,34 @@ test("an existing folder is added from the browse list, through its rows and the
   await expect(field).toHaveValue(HOME);
 
   // The listing is the real service's browse of the home folder: the home listing includes my-folder (plain) and my-repo (Git).
-  const folder = palette.getByRole("button", { name: underHome("my-folder") });
-  const repo = palette.getByRole("button", { name: underHome("my-repo") });
+  const folder = palette.getByRole("button", { name: "my-folder", exact: true });
+  const repo = palette.getByRole("button", { name: /^my-repo/ });
+  const repoRow = palette.locator(".add-project-entry").filter({ has: page.getByRole("button", { name: /^my-repo/ }) });
+  const folderRow = palette.locator(".add-project-entry").filter({ has: page.getByRole("button", { name: "my-folder", exact: true }) });
   await expect(repo).toBeVisible();
-  await expect(repo.locator(".add-project-hint")).toHaveText("Git");
+  await expect(repoRow.locator(".add-project-git-badge")).toHaveText("Git repo");
+  await expect(palette.getByRole("button", { name: "Add my-repo" })).toBeVisible();
   await expect(folder).toBeVisible();
-  await expect(folder.locator(".add-project-hint")).toHaveText("Folder");
+  await expect(folderRow).not.toContainText("Folder");
 
   // Clicking a listing row descends into it; my-repo holds no folder of its own,
   // so its listing is the parent row alone.
   await repo.click();
   await expect(field).toHaveValue(`${underHome("my-repo")}${SEP}`);
-  await expect(palette.getByRole("button", { name: /^~[\\/]/ })).toHaveCount(0);
-  // The parent row climbs back up, so the listing returns to home.
-  await palette.getByRole("button", { name: basename(home), exact: true }).click();
+  await expect(palette.getByRole("button", { name: /Add [“"]my-repo[”"]/ })).toBeVisible();
+  await expect(palette.locator(".add-project-entry")).toHaveCount(0);
+  // Clicking a breadcrumb segment or the parent row climbs back up to home.
+  await palette.getByRole("navigation", { name: "Breadcrumb" }).getByRole("button", { name: "~" }).click();
+  await expect(field).toHaveValue(HOME);
+  await expect(folder).toBeVisible();
+  await repo.click();
+  await palette.getByRole("button", { name: `Up to ${basename(home)}`, exact: true }).click();
   await expect(field).toHaveValue(HOME);
   await expect(folder).toBeVisible();
 
   // The shortcut add: the active row is added where it is, with Cmd/Ctrl+Enter.
   await folder.hover();
-  await expect(folder).toHaveAttribute("data-active", "true");
+  await expect(folderRow).toHaveAttribute("data-active", "true");
   await field.press("ControlOrMeta+Enter");
   // An untrusted project lands on the trust step, as the typed-path add does.
   await expect(page.getByRole("button", { name: "Trust folder" })).toBeVisible();
@@ -90,9 +99,11 @@ test("adding the same folder twice is refused", async ({ page }) => {
 
   // The browse list refuses the same folder through the shortcut add too.
   await field.fill("~/");
-  await expect(palette.getByRole("button", { name: underHome("my-folder") })).toBeVisible();
-  await palette.getByRole("button", { name: underHome("my-folder") }).hover();
-  await expect(palette.getByRole("button", { name: underHome("my-folder") })).toHaveAttribute("data-active", "true");
+  const folder = palette.getByRole("button", { name: "my-folder", exact: true });
+  const folderRow = palette.locator(".add-project-entry").filter({ has: page.getByRole("button", { name: "my-folder", exact: true }) });
+  await expect(folder).toBeVisible();
+  await folder.hover();
+  await expect(folderRow).toHaveAttribute("data-active", "true");
   await field.click();
   await field.press("ControlOrMeta+Enter");
   await expect(palette.getByRole("alert")).toHaveText("This folder is already a project.");

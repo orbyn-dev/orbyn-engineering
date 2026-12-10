@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { send, settled, startProject } from "./service";
+import { send, settled, startProject, toggleTerminal } from "./service";
 
 /** The engine's own console opens in an Orbyn terminal on the thread's session. */
 
@@ -10,7 +10,7 @@ test("the engine console resumes the thread's session and holds runs until it cl
     await page.setViewportSize({ width: 1400, height: 900 });
     const thread = await service.api<{ id: string }>("POST", "/api/threads", { project_id: projectId, engine: "claude", title: "Console source" });
     await page.goto(`${service.page}#/threads/${thread.id}`);
-    await page.getByRole("button", { name: "Terminal", exact: true }).click();
+    await toggleTerminal(page);
     const drawer = page.locator(".terminal-drawer-body");
     const consoleButton = page.getByRole("button", { name: "Open engine console", exact: true });
 

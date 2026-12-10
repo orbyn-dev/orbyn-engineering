@@ -3,6 +3,7 @@
 import { ApiFailure } from "../../../api/client";
 import type { CrewTaskEvidence } from "../../../generated/CrewTaskEvidence";
 import type { CrewTaskFromBrief } from "../../../generated/CrewTaskFromBrief";
+import type { ProfileGrant } from "../../../generated/ProfileGrant";
 
 /** One line of the goal, as the route takes it. */
 export const GOAL_MAX = 200;
@@ -12,9 +13,8 @@ export const BRIEF_MAX = 8000;
 const GOAL_LENGTH = "Keep the goal to one line of 200 characters or fewer, and the brief under 8,000.";
 const NOT_FOUND = "That terminal output is no longer available. Remove the attachment or run the command again.";
 const FOLDER_UNTRUSTED = "Trust this folder before changing files in it.";
-const CREW_OFF = "Crew Preview is off. Turn it on in Settings > Crew to start a crew.";
+const CREW_OFF = "Crew Preview is off. Turn it on in Settings › Crew to start a crew.";
 const TOO_SOON = "A crew was just started in this project. Wait a few seconds and try again.";
-const CONFIRM = "This profile allows more than your current settings. Pick another profile or No profile to start.";
 const FALLBACK = "Could not start the crew. Try again.";
 
 export interface CrewBriefProject {
@@ -40,6 +40,8 @@ export interface CrewBriefStart {
   brief: string;
   evidence: CrewTaskEvidence | null;
   profile: string | null;
+  seenRevision?: number | null;
+  ackGrants?: ProfileGrant[];
 }
 
 /** One line: every run of whitespace becomes one space, and the ends are trimmed. */
@@ -84,10 +86,8 @@ export function lineCountOf(text: string): number {
 }
 
 export interface StartFailure {
-  /** The line above the buttons, or null when the failure is a note instead. */
-  message: string | null;
-  /** A `confirm_required` note, drawn inline with no extra button. */
-  note: string | null;
+  /** The line above the buttons. */
+  message: string;
   /** The start gap: Start crew stays disabled for five seconds. */
   tooSoon: boolean;
 }
@@ -99,30 +99,28 @@ const serviceSentence = (failure: ApiFailure): string => failure.message.trim() 
  * refusal gets the field rule, because the service's own sentence names caps the person cannot act on.
  */
 export function failureOf(failure: unknown): StartFailure {
-  if (!(failure instanceof ApiFailure)) return { message: FALLBACK, note: null, tooSoon: false };
+  if (!(failure instanceof ApiFailure)) return { message: FALLBACK, tooSoon: false };
   switch (failure.code) {
     case "invalid_input": {
       const message = serviceSentence(failure);
-      return { message: /characters?|one line|too long|length|8,?000|\b200\b/i.test(message) ? GOAL_LENGTH : message, note: null, tooSoon: false };
+      return { message: /characters?|one line|too long|length|8,?000|\b200\b/i.test(message) ? GOAL_LENGTH : message, tooSoon: false };
     }
     case "not_found":
-      return { message: NOT_FOUND, note: null, tooSoon: false };
+      return { message: NOT_FOUND, tooSoon: false };
     case "folder_untrusted":
-      return { message: FOLDER_UNTRUSTED, note: null, tooSoon: false };
+      return { message: FOLDER_UNTRUSTED, tooSoon: false };
     case "crew_off":
-      return { message: CREW_OFF, note: null, tooSoon: false };
+      return { message: CREW_OFF, tooSoon: false };
     case "policy_denied":
-      return { message: serviceSentence(failure), note: null, tooSoon: false };
+      return { message: serviceSentence(failure), tooSoon: false };
     case "too_soon":
-      return { message: TOO_SOON, note: null, tooSoon: true };
-    case "confirm_required":
-      return { message: null, note: CONFIRM, tooSoon: false };
+      return { message: TOO_SOON, tooSoon: true };
     default:
-      return { message: serviceSentence(failure), note: null, tooSoon: false };
+      return { message: serviceSentence(failure), tooSoon: false };
   }
 }
 
-/** The body the route takes: ids only for evidence, and no profile key unless the person chose one. */
+/** The body the route takes: ids only for evidence, and no profile keys unless the person chose one. */
 export function startBody(start: CrewBriefStart): CrewTaskFromBrief {
   return {
     project: start.project,
@@ -130,5 +128,7 @@ export function startBody(start: CrewBriefStart): CrewTaskFromBrief {
     brief: start.brief,
     ...(start.evidence === null ? {} : { evidence: start.evidence }),
     ...(start.profile === null ? {} : { profile: start.profile }),
+    ...(start.seenRevision === null || start.seenRevision === undefined ? {} : { seen_revision: start.seenRevision }),
+    ...(start.ackGrants && start.ackGrants.length > 0 ? { ack_grants: start.ackGrants } : {}),
   };
 }

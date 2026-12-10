@@ -2,10 +2,12 @@ import { CircleAlert, FileDiff as DiffIcon, GitPullRequest, Undo2 } from "lucide
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
 import type { FileDiff } from "../../../api/types";
-import { useAsync } from "../../../lib/useAsync";
+import { toFailure, useAsync } from "../../../lib/useAsync";
 import { useWaited } from "../../../lib/motion";
 import { pullsApi } from "../api";
 import { useWorkspace } from "../../../product/state/workspace";
+import { useOnBranchChange } from "../../workspace";
+import { listedCurrent } from "../../../product/git/branchList";
 import { useThreadLogs } from "../../../product/state/threadLogs";
 import { useUi } from "../../../product/state/ui";
 import { Button } from "../../../ui/controls";
@@ -29,9 +31,11 @@ const TEST_FILE = /(^|\/)(__tests__|tests?|e2e|spec)\/|\.(test|spec)\.[a-z]+$/i;
 /** The list draws this many rows; Show more files adds the rest. */
 const FILE_CAP = 50;
 /** Where an empty scope sends the person: the scope nearest to it that is likelier to have something. */
-const NEAREST: Record<DiffSource, DiffSource> = { worktree: "branch", turn: "worktree", thread: "worktree", branch: "worktree", commit: "branch" };
+const NEAREST: Record<DiffSource, DiffSource> = { worktree: "branch", staged: "worktree", turn: "worktree", thread: "worktree", branch: "worktree", commit: "branch" };
 /** The picker menus' widths in the design. */
 const PICKER_WIDTH = { turn: 330, commit: 380 } as const;
+const pickerWidth = (kind: keyof typeof PICKER_WIDTH) =>
+  Math.min(PICKER_WIDTH[kind], Math.max(240, window.innerWidth - 16));
 const SKELETON = [60, 90, 75, 85, 50, 80, 70];
 
 /** A Jujutsu checkout's working-copy change, as the installed `jj` describes it. */
@@ -204,6 +208,8 @@ export function DiffPanel({ threadId }: { threadId: string }) {
     const scope = `branch&base=${encodeURIComponent(aheadBase)}`;
     return repoId === undefined ? api.diff(threadId, signal, scope) : api.diff(threadId, signal, scope, repoId);
   });
+  // A branch switched outside the app: the branch list, the changes shown, the commits and the branch-ahead check are read again together.
+  useOnBranchChange(thread, () => Promise.all([branches.refreshQuietly(), diff.refreshQuietly(), branchAhead.refreshQuietly(), commits.refreshQuietly()]), listedCurrent(branches));
   const ignoreSpace = useUi((state) => state.diffIgnoreWhitespace);
   const hideTests = useUi((state) => state.diffHideTests);
   const collapsed = useUi((state) => state.diffFilesCollapsed);
@@ -222,7 +228,7 @@ export function DiffPanel({ threadId }: { threadId: string }) {
   const root = useRef<HTMLDivElement>(null);
   const placePicker = (kind: "turn" | "commit") => {
     const head = root.current?.querySelector(".ch2")?.getBoundingClientRect();
-    if (head) setPickerAt({ x: Math.max(8, head.right - PICKER_WIDTH[kind] - 8), y: head.bottom + 4 });
+    if (head) setPickerAt({ x: Math.max(8, head.right - pickerWidth(kind) - 8), y: head.bottom + 4 });
   };
   const openPicker = () => {
     if (source === "turn" || source === "commit") placePicker(source);
@@ -340,6 +346,7 @@ export function DiffPanel({ threadId }: { threadId: string }) {
   const scopeLabel = DIFF_SOURCES.find((entry) => entry.id === source)?.label ?? "";
   const loading = diff.status === "loading";
   const failed = diff.status === "error";
+  const untrusted = failed && toFailure(diff.error).code === "folder_untrusted";
   const added = files.reduce((sum, file) => sum + file.additions, 0);
   const removed = files.reduce((sum, file) => sum + file.deletions, 0);
   // Nothing changed means nothing to open a pull request for. In the working-tree, turn and thread scopes the list holds
@@ -386,6 +393,7 @@ export function DiffPanel({ threadId }: { threadId: string }) {
       canRender={source === "worktree" || source === "thread"}
       bar={bar}
       edits={source === "worktree" && !ignoreSpace ? { revert: hunkActions.revert, saveLine: hunkActions.saveLine } : undefined}
+      staged={source === "staged" ? { unstage: hunkActions.unstage, disabledTip: ignoreSpace ? "Turn off Ignore whitespace to unstage" : undefined } : undefined}
       narrow={width > 0 && width < NARROW}
     />
   ) : null;
@@ -462,7 +470,7 @@ export function DiffPanel({ threadId }: { threadId: string }) {
             y={pickerAt.y}
             label={source === "turn" ? "Turn" : "Commit"}
             heading={source === "turn" ? "Turns in this thread" : `Commits on ${pairBranches?.find((branch) => branch.current)?.name ?? "this branch"}`}
-            minWidth={PICKER_WIDTH[source]}
+            minWidth={pickerWidth(source)}
             items={pickerItems}
             onClose={() => setPickerAt(null)}
           />
@@ -470,6 +478,11 @@ export function DiffPanel({ threadId }: { threadId: string }) {
       </Presence>
       {loading ? (
         <Placeholders />
+      ) : untrusted ? (
+        <div className="x2empty">
+          <DiffIcon size={22} aria-hidden />
+          <h4>Untrusted folder</h4>
+        </div>
       ) : failed ? (
         <div className="x2banner err" role="alert" title={diff.error.message}>
           <span>Couldn’t read the changes.</span>
@@ -480,7 +493,7 @@ export function DiffPanel({ threadId }: { threadId: string }) {
         <div className="x2empty">
           <DiffIcon size={22} aria-hidden />
           <h4>No changes in {scopeLabel}.</h4>
-          {source === "worktree" ? <span>Everything is committed.</span> : null}
+          {source === "worktree" ? <span>Everything is committed.</span> : source === "staged" ? <span>Nothing is staged.</span> : null}
           <button type="button" className="linkish" onClick={() => setSource(NEAREST[source])}>
             Show {DIFF_SOURCES.find((entry) => entry.id === NEAREST[source])?.label} changes
           </button>

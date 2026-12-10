@@ -87,8 +87,8 @@ export function ValueForm({ setId, keyName, replacing, onDone, onPlanned, onCanc
       <p id="lib-value-hint" className="field-hint">Kept in this computer’s keychain. Orbyn never shows it again, and it is not saved anywhere else.</p>
       {problem ? <p className="field-error" role="alert">{problem}</p> : null}
       <div className="lib-actions">
-        <Button small tone="primary" busy={busy} disabled={!hasText} onClick={() => void submit()}>Save value</Button>
         <Button small tone="quiet" disabled={busy} onClick={onCancel}>Cancel</Button>
+        <Button small tone="primary" busy={busy} disabled={!hasText} onClick={() => void submit()}>Save value</Button>
       </div>
     </form>
   );

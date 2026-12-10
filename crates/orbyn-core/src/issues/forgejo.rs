@@ -11,14 +11,21 @@
 
 use super::frame::cut;
 use super::host::{tracker_origin_override, validate_host};
-use super::query::{AssigneeFilter, IssueQuery, StateFilter};
-use super::{IssueEdit, IssueSource, MAX_SCOPE_BYTES, NewIssue, ScopeList};
+use super::query::{AssigneeFilter, IssueQuery, IssueSort, StateFilter};
+use super::template::{
+    MAX_TEMPLATE_NAME_CHARS, decoded, escaped_path, markdown_template, template_file,
+};
+use super::{
+    IssueEdit, IssueSource, MAX_SCOPE_BYTES, MAX_TEMPLATE_BODY_BYTES, MAX_TEMPLATES, NewIssue,
+    ScopeList,
+};
 use crate::error::{CoreError, Result};
 use async_trait::async_trait;
 use orbyn_contracts::{
-    IssueActor, IssueAssigneeCandidate, IssueCandidateLabel, IssueCandidates, IssueCloseReason,
-    IssueComment, IssueCounts, IssueDetail, IssueLabel, IssueReaction, IssueReactionCount,
-    IssueState, IssueStateCategory, IssueSummary, TrackerKind,
+    IssueActivity, IssueActivityKind, IssueActor, IssueAssigneeCandidate, IssueCandidateLabel,
+    IssueCandidates, IssueCloseReason, IssueComment, IssueCounts, IssueDetail, IssueLabel,
+    IssueReaction, IssueReactionCount, IssueState, IssueStateCategory, IssueSummary, IssueTemplate,
+    TrackerKind,
 };
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use reqwest::{Client, Method, StatusCode, Url, redirect};
@@ -48,6 +55,20 @@ const MAX_COMMENTS: usize = 50;
 const LABEL_PAGE: usize = 50;
 const MAX_LABEL_PAGES: u32 = 5;
 const MAX_REACTION_PAGES: u32 = 2;
+/// The folders a repository keeps its issue templates in, in the order Forgejo itself looks: the new `.forgejo`
+/// custom folder first, then `.gitea`, `.github` and `docs`, each under either spelling of the folder name it documents
+/// (docs/issues.md, "As built (#1548)"). The first one that exists, which is the first whose listing answers, is the
+/// one read: the list and the per-id read both resolve the folder here, so they answer the same folder.
+const TEMPLATE_FOLDERS: [&str; 8] = [
+    ".forgejo/ISSUE_TEMPLATE",
+    ".forgejo/issue_template",
+    ".gitea/ISSUE_TEMPLATE",
+    ".gitea/issue_template",
+    ".github/ISSUE_TEMPLATE",
+    ".github/issue_template",
+    "docs/ISSUE_TEMPLATE",
+    "docs/issue_template",
+];
 /// The most labels and the most people one candidates read answers (docs/issues.md, "Issue writes and list
 /// controls"); the route caps the answer again, so a reader cannot exceed it.
 const MAX_CANDIDATES: usize = 200;
@@ -299,6 +320,48 @@ impl Forgejo {
         }
     }
 
+    /// One folder's contents listing, or `None` when the repository has no such folder (docs/issues.md, "As built
+    /// (#1548)"). A `404` for a folder the repository does not have is no folder, and neither is anything else at
+    /// that path: a file named `ISSUE_TEMPLATE` holds no templates. Any other refusal is the read's own.
+    async fn folder_listing(
+        &self,
+        owner: &str,
+        repo: &str,
+        folder: &str,
+    ) -> Result<Option<Vec<Value>>> {
+        let path = format!(
+            "/api/v1/repos/{owner}/{repo}/contents/{}",
+            escaped_path(folder)
+        );
+        match self.fetch(&path, &[], "templates").await {
+            Ok(listed) => Ok(match parse(&listed.body)? {
+                Value::Array(entries) => Some(entries),
+                _ => None,
+            }),
+            Err(CoreError::NotFound(_)) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// The one folder a repository's issue templates are read from, with its listing: the first of
+    /// [`TEMPLATE_FOLDERS`] that exists, which is the first whose listing answers, in Forgejo's own order
+    /// (docs/issues.md, "As built (#1548)").
+    ///
+    /// Both reads of these templates resolve the folder here, so they can only answer the same folder: the list
+    /// offers the markdown files this folder holds, and the per-id read answers no id it does not hold.
+    async fn template_folder(
+        &self,
+        owner: &str,
+        repo: &str,
+    ) -> Result<Option<(&'static str, Vec<Value>)>> {
+        for folder in TEMPLATE_FOLDERS {
+            if let Some(entries) = self.folder_listing(owner, repo, folder).await? {
+                return Ok(Some((folder, entries)));
+            }
+        }
+        Ok(None)
+    }
+
     /// The sets of the issue Forgejo holds that are longer than one read returns, which is what makes every copy of it
     /// the app can hold the cut form (docs/issues.md, "Forgejo as built"). A detail read carries the body but not these
     /// answers, so a write that would replace the body, the labels or the assignees reads the stored issue first.
@@ -411,6 +474,101 @@ impl Forgejo {
                     .is_some_and(|user| user.eq_ignore_ascii_case(login))
         });
         Ok((present, complete))
+    }
+
+    /// One page of the issue timeline: its entries and the total Forgejo says the timeline holds, when it says.
+    async fn timeline_page(
+        &self,
+        issue_path: &str,
+        page: u32,
+    ) -> Option<(Vec<Value>, Option<u64>)> {
+        let fetched = self
+            .fetch(
+                &format!("{issue_path}/timeline"),
+                &[
+                    ("page", page.to_string()),
+                    ("limit", PAGE_LIMIT.to_string()),
+                ],
+                "issue",
+            )
+            .await
+            .ok()?;
+        let Value::Array(rows) = parse(&fetched.body).ok()? else {
+            return None;
+        };
+        let total = fetched
+            .headers
+            .get("x-total-count")
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.trim().parse::<u64>().ok());
+        Some((rows, total))
+    }
+
+    /// The issue's close and reopen events from its timeline, oldest first and at most 50 (the newest when more),
+    /// best effort: a timeline Forgejo will not answer or answers unreadably leaves the issue shown with no event known
+    /// (docs/issues.md). Forgejo lists the whole timeline (comments and all) oldest first, and an admin can cap a page
+    /// below the 50 asked for, so a short page is not the end. With `X-Total-Count` the page size is what the first page
+    /// held, the pages are counted from it and read from the end, so the newest events are found however long the
+    /// timeline is (a total no larger than the first page is not trusted); without it the pages are read forward until one is empty, and a timeline longer than
+    /// [`ACTIVITY_PAGES`] pages is then unknown rather than shown without its end.
+    async fn timeline(&self, issue_path: &str) -> Vec<IssueActivity> {
+        let Some((first, total)) = self.timeline_page(issue_path, 1).await else {
+            return Vec::new();
+        };
+        let mut newest_first: Vec<Vec<IssueActivity>> = Vec::new();
+        match total {
+            // A total no larger than the page read says nothing: some releases set `X-Total-Count` to the length of the
+            // page returned, so it counts only when it exceeds that page and the pages can be counted from it.
+            Some(total) if !first.is_empty() && total > first.len() as u64 => {
+                let size = first.len() as u64;
+                let pages = u32::try_from(total.div_ceil(size))
+                    .unwrap_or(u32::MAX)
+                    .max(1);
+                let mut kept = 0usize;
+                let mut page = pages;
+                let mut read = 0;
+                while page > 1 && kept < MAX_ACTIVITY && read < ACTIVITY_PAGES {
+                    let Some((rows, _)) = self.timeline_page(issue_path, page).await else {
+                        return Vec::new();
+                    };
+                    let events = activity(&rows);
+                    kept += events.len();
+                    newest_first.push(events);
+                    page -= 1;
+                    read += 1;
+                }
+                // The first page is the oldest one: it counts only when the pages above it did not fill the cap.
+                if page == 1 && kept < MAX_ACTIVITY {
+                    newest_first.push(activity(&first));
+                } else if page > 1 && kept < MAX_ACTIVITY {
+                    // The page budget ran out before the start with fewer than the cap found: a tail is not the
+                    // newest 50, so the activity is unknown rather than partial.
+                    return Vec::new();
+                }
+            }
+            _ => {
+                let mut events = activity(&first);
+                let mut full = !first.is_empty();
+                let mut page = 2;
+                while full && page <= ACTIVITY_PAGES {
+                    let Some((rows, _)) = self.timeline_page(issue_path, page).await else {
+                        return Vec::new();
+                    };
+                    full = !rows.is_empty();
+                    events.extend(activity(&rows));
+                    page += 1;
+                }
+                // Every page read held something: more may follow, so the end of the timeline is unknown.
+                if full {
+                    return Vec::new();
+                }
+                newest_first.push(events);
+                newest_first.reverse();
+            }
+        }
+        let mut events: Vec<IssueActivity> = newest_first.into_iter().rev().flatten().collect();
+        let skip = events.len().saturating_sub(MAX_ACTIVITY);
+        events.split_off(skip)
     }
 
     /// The issue's reactions as Forgejo reports them, each under its own content word. `None` when the read fails:
@@ -687,6 +845,29 @@ fn clip(text: &str, max_chars: usize) -> String {
     text.chars().take(max_chars).collect()
 }
 
+/// One markdown issue template from one contents answer: its file name as both its id and its fallback name, plus the
+/// front matter's `name`, `about` and `labels` when the file carries them. `None` when the answer is not a base64 body
+/// this reader can carry, so the list keeps the templates it can read rather than failing on the one it cannot.
+fn read_template(name: &str, file: &Value) -> Option<IssueTemplate> {
+    if file.get("encoding").and_then(Value::as_str) != Some("base64") {
+        return None;
+    }
+    let bytes = decoded(file.get("content").and_then(Value::as_str)?)?;
+    let text = String::from_utf8_lossy(&bytes);
+    let (header, body) = markdown_template(&text);
+    Some(IssueTemplate {
+        // The template's id is its file name: it is what a create names, and the same file answers the same id on
+        // every read.
+        id: name.to_owned(),
+        name: header
+            .name
+            .unwrap_or_else(|| name.chars().take(MAX_TEMPLATE_NAME_CHARS).collect()),
+        description: header.about,
+        body: cut(body, MAX_TEMPLATE_BODY_BYTES).to_owned(),
+        labels: header.labels,
+    })
+}
+
 fn text(value: &Value, key: &str) -> String {
     value
         .get(key)
@@ -825,6 +1006,39 @@ fn summary(host: &str, scope: &str, value: &Value) -> Option<IssueSummary> {
             .and_then(Value::as_u64)
             .map_or(0, |n| u32::try_from(n).unwrap_or(u32::MAX)),
     })
+}
+
+/// How many events one issue read keeps (docs/issues.md); a hostile answer is cut here again.
+const MAX_ACTIVITY: usize = 50;
+/// The most timeline pages one read takes beyond the first. Forgejo lists the whole timeline (comments and all)
+/// oldest first with no way to ask for the newest, so a timeline whose length it does not state is read forward up to
+/// these pages, and one that states it is read from its end.
+const ACTIVITY_PAGES: u32 = 4;
+
+/// The state changes in one `timeline` answer: a close and a reopen, as Forgejo's own timeline dates them, in the
+/// order the answer lists them. Every other entry (comments, labels, references, commits) and an entry nothing dates
+/// is not shown. Forgejo keeps no reason for a close, so none is carried.
+fn activity(entries: &[Value]) -> Vec<IssueActivity> {
+    entries
+        .iter()
+        .filter_map(|entry| {
+            let kind = match entry.get("type").and_then(Value::as_str) {
+                Some("close") => IssueActivityKind::Closed,
+                Some("reopen") => IssueActivityKind::Reopened,
+                _ => return None,
+            };
+            let at = text(entry, "created_at");
+            if at.is_empty() {
+                return None;
+            }
+            Some(IssueActivity {
+                kind,
+                actor: entry.get("user").and_then(actor),
+                at,
+                close_reason: None,
+            })
+        })
+        .collect()
 }
 
 /// The people's comments from this answer, oldest first as Forgejo returns them.
@@ -1041,6 +1255,79 @@ impl IssueSource for Forgejo {
         Ok(detail)
     }
 
+    /// The repository's own issue templates (docs/issues.md, "As built (#1548)"): Forgejo has no template endpoint,
+    /// so the read is the contents API's listing of its template folder and one body per markdown file. A `.yml` or
+    /// `.yaml` issue form is skipped, because its shape needs a YAML reader Orbyn does not carry and a form is not a
+    /// body; a repository whose only templates are forms therefore answers none. A repository with no such folder
+    /// answers none too, never an error.
+    async fn templates(&self, scope: &str) -> Result<Vec<IssueTemplate>> {
+        let (owner, repo) = repository(scope)?;
+        let Some((folder, entries)) = self.template_folder(&owner, &repo).await? else {
+            return Ok(Vec::new());
+        };
+        // Only a `.md` file is a template this reader can carry: a folder, a submodule, `config.yml` and an issue
+        // form (`.yml`/`.yaml`) are not read at all. The 50 places are for templates, so a form, the config or a
+        // folder above a markdown file may not take one of them; one read per markdown file keeps the read count
+        // bounded.
+        //
+        // A template's path is its file name in the one folder resolved above, which is the path the per-id read
+        // builds from the same name: the list and a create cannot be reading different files.
+        let readable = entries.iter().filter_map(|entry| {
+            let name = entry.get("name").and_then(Value::as_str)?;
+            let file = entry.get("type").and_then(Value::as_str) == Some("file");
+            (file && template_file(name)).then_some(name)
+        });
+        let mut templates = Vec::new();
+        for name in readable.take(MAX_TEMPLATES) {
+            let file = self
+                .fetch(
+                    &format!(
+                        "/api/v1/repos/{owner}/{repo}/contents/{}",
+                        escaped_path(&format!("{folder}/{name}"))
+                    ),
+                    &[],
+                    "template",
+                )
+                .await?;
+            if let Some(template) = read_template(name, &parse(&file.body)?) {
+                templates.push(template);
+            }
+        }
+        Ok(templates)
+    }
+
+    /// One template of this repository by id, read as cheaply as the read allows and from the folder `templates`
+    /// resolves (docs/issues.md, "As built (#1548)"). Only a `.md` file is a template, so any other id is no template
+    /// before a request is sent, and an id that folder does not hold is `None`; a failed read is not `None` and
+    /// answers as the list does.
+    ///
+    /// The folder is the first of [`TEMPLATE_FOLDERS`] that exists, so this walks the same order and stops at the
+    /// first folder that exists. A folder's own file answers both whether the folder exists and whether it holds the
+    /// id, which keeps a create to one read when the first folder holds it; only a file that does not answer makes
+    /// that folder's listing the test. A folder whose listing answers is the folder the list reads, and an id it does
+    /// not hold there is no template at all, never a file from a folder the list never offers.
+    async fn template(&self, scope: &str, id: &str) -> Result<Option<IssueTemplate>> {
+        let (owner, repo) = repository(scope)?;
+        if !template_file(id) {
+            return Ok(None);
+        }
+        for folder in TEMPLATE_FOLDERS {
+            let path = format!(
+                "/api/v1/repos/{owner}/{repo}/contents/{}",
+                escaped_path(&format!("{folder}/{id}"))
+            );
+            match self.fetch(&path, &[], "template").await {
+                Ok(file) => return Ok(read_template(id, &parse(&file.body)?)),
+                Err(CoreError::NotFound(_)) => {}
+                Err(error) => return Err(error),
+            }
+            if self.folder_listing(&owner, &repo, folder).await?.is_some() {
+                return Ok(None);
+            }
+        }
+        Ok(None)
+    }
+
     async fn list(&self, scope: &str, query: &IssueQuery) -> Result<ScopeList> {
         let (owner, repo) = repository(scope)?;
         let page = page_of(scope, query)?;
@@ -1062,7 +1349,14 @@ impl IssueSource for Forgejo {
                 }
                 .to_owned(),
             ),
-            ("sort", "recentupdate".to_owned()),
+            (
+                "sort",
+                match query.sort {
+                    IssueSort::Updated => "recentupdate",
+                    IssueSort::Created => "latest",
+                }
+                .to_owned(),
+            ),
             ("limit", per_page.to_string()),
             ("page", page.to_string()),
         ];
@@ -1109,13 +1403,14 @@ impl IssueSource for Forgejo {
             .await?;
         let parsed = parse(&comments.body)?;
         let rows = parsed.as_array().ok_or_else(unreadable)?;
+        let activity = self.timeline(&issue_path).await;
         Ok(IssueDetail {
             summary,
             body: cut(&text(&value, "body"), MAX_BODY_BYTES).to_owned(),
             comments: comments_from(rows),
             linked_pull_requests: Vec::new(),
             linked_threads: Vec::new(),
-            activity: Vec::new(),
+            activity,
             reactions: None,
             states: Some(forgejo_states()),
         })
@@ -1310,3 +1605,7 @@ mod tests;
 #[cfg(test)]
 #[path = "forgejo_edit_tests.rs"]
 mod edit_tests;
+
+#[cfg(test)]
+#[path = "forgejo_activity_tests.rs"]
+mod activity_tests;

@@ -7,7 +7,10 @@
 use orbyn_contracts::VendorPage;
 
 /// Engine id, the vendor's install page and the domain shown beside the link. Each address is
-/// the final one after its redirects, fetched on 2026-11-12; re-check each before the beta.
+/// the final one after its redirects, last fetched on 2026-12-05 (every one answered 200 with
+/// no redirect and the vendor's own install or CLI page). Codex's page is OpenAI's docs site at
+/// learn.chatgpt.com: the older developers.openai.com/codex/cli redirects to it. Re-check each
+/// again before the beta ships.
 const PAGES: &[(&str, &str, &str)] = &[
     (
         "claude",
@@ -31,6 +34,16 @@ const PAGES: &[(&str, &str, &str)] = &[
         "https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli",
         "docs.github.com",
     ),
+    (
+        "antigravity",
+        "https://antigravity.google/docs/getting-started",
+        "antigravity.google",
+    ),
+    ("kiro", "https://kiro.dev/docs/cli/", "kiro.dev"),
+    ("pi", "https://pi.dev", "pi.dev"),
+    ("fx", "https://fx.sh", "fx.sh"),
+    ("grok", "https://docs.grok.com", "docs.grok.com"),
+    ("muse", "https://dev.meta.ai/docs/muse-code", "dev.meta.ai"),
 ];
 
 pub fn vendor_page(engine: &str) -> Option<VendorPage> {
@@ -53,6 +66,12 @@ mod tests {
         "opencode.ai",
         "docs.cline.bot",
         "docs.github.com",
+        "antigravity.google",
+        "kiro.dev",
+        "pi.dev",
+        "fx.sh",
+        "docs.grok.com",
+        "dev.meta.ai",
     ];
 
     #[test]
@@ -83,7 +102,13 @@ mod tests {
 
     #[test]
     fn an_engine_without_a_checked_page_has_no_link() {
-        assert!(vendor_page("antigravity").is_none());
+        assert!(vendor_page("antigravity").is_some());
+        assert!(vendor_page("kiro").is_some());
+        assert!(vendor_page("pi").is_some());
+        assert!(vendor_page("fx").is_some());
+        assert!(vendor_page("grok").is_some());
+        assert!(vendor_page("muse").is_some());
+        assert!(vendor_page("glm").is_none());
         assert!(vendor_page("not-an-engine").is_none());
     }
 }

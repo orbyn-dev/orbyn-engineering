@@ -37,8 +37,14 @@ const placed = (element: HTMLElement) => {
   const rect = element.getBoundingClientRect();
   const width = element.offsetWidth;
   const height = element.offsetHeight;
-  if (rect.left + width > window.innerWidth - 8) element.style.left = `${Math.max(8, window.innerWidth - width - 8)}px`;
-  if (rect.top + height > window.innerHeight - 8) element.style.top = `${Math.max(8, window.innerHeight - height - 8)}px`;
+  const maxLeft = Math.max(8, window.innerWidth - width - 8);
+  const maxTop = Math.max(8, window.innerHeight - height - 8);
+  if (rect.left < 8 || rect.left + width > window.innerWidth - 8) {
+    element.style.left = `${Math.min(Math.max(8, rect.left), maxLeft)}px`;
+  }
+  if (rect.top < 8 || rect.top + height > window.innerHeight - 8) {
+    element.style.top = `${Math.min(Math.max(8, rect.top), maxTop)}px`;
+  }
 };
 
 function MenuList({

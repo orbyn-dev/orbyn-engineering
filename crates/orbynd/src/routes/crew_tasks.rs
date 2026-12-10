@@ -13,9 +13,11 @@ use axum::Json;
 use axum::Router;
 use axum::extract::{Path, State};
 use axum::response::IntoResponse;
-use axum::routing::get;
+use axum::routing::{get, post};
+use orbyn_contracts as wire;
 use orbyn_core::CoreError;
 use orbyn_core::crew::Page;
+use serde_json::json;
 
 use crate::http::{ApiResult, AppState, QueryMap};
 
@@ -26,10 +28,23 @@ pub fn routes() -> Router<AppState> {
         .route("/api/crew/flow/tasks", get(tasks))
         .route("/api/crew/flow/tasks/{id}", get(task))
         .route("/api/crew/flow/tasks/{id}/artifacts", get(task_artifacts))
+        .route(
+            "/api/crew/flow/tasks/{id}/artifacts/diff",
+            get(task_artifacts_diff),
+        )
+        .route("/api/crew/flow/tasks/{id}/gates", get(task_gates))
         .route("/api/crew/flow/tasks/{id}/lanes", get(lanes))
+        .route("/api/crew/flow/tasks/{id}/lanes/{lane_id}", get(lane_by_id))
         .route("/api/crew/flow/tasks/{id}/run", get(run))
         .route("/api/crew/tasks/{id}/ledger", get(task_ledger))
         .route("/api/crew/tasks/{id}/samples", get(task_samples))
+}
+
+pub fn writes() -> Router<AppState> {
+    Router::new().route(
+        "/api/crew/flow/tasks/{id}/artifacts/prune",
+        post(prune_task_artifacts),
+    )
 }
 
 pub(super) fn number(query: &QueryMap, name: &str) -> Result<Option<u32>, CoreError> {
@@ -80,6 +95,35 @@ async fn task_artifacts(
     Ok(Json(state.core.crew_flow_task_artifacts(&id).await?))
 }
 
+/// The task's pinned read-only unified diff (`base..checked_commit`) and checkout head.
+async fn task_artifacts_diff(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(state.core.crew_flow_task_artifacts_diff(&id).await?))
+}
+
+/// The task's read-only gate provenance rows with H1-gated reasons.
+async fn task_gates(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(state.core.crew_flow_task_gates(&id).await?))
+}
+
+/// Prunes local artifact blobs for a closed task (and any closed linked fix tasks) while keeping their hashes.
+async fn prune_task_artifacts(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<impl IntoResponse> {
+    let pruned = state.core.prune_crew_task_artifacts(
+        &id,
+        wire::FlowArtifactPrunedReason::Manual,
+        "person",
+    )?;
+    Ok(Json(json!({ "pruned": pruned })))
+}
+
 /// `lane` (required): the lane's own name, as the task zoom shows it.
 async fn lanes(
     State(state): State<AppState>,
@@ -94,12 +138,28 @@ async fn lanes(
     Ok(Json(state.core.crew_flow_lane(&id, lane).await?))
 }
 
+/// One reviewer lane of a task by its lane name (`lane_id`), as the task zoom shows it.
+async fn lane_by_id(
+    State(state): State<AppState>,
+    Path((id, lane_id)): Path<(String, String)>,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(state.core.crew_flow_lane(&id, &lane_id).await?))
+}
+
 /// One task's Run page: its prompt, the checks the verifier ran, what was not verified and the pull request it made.
 async fn run(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> ApiResult<impl IntoResponse> {
     Ok(Json(state.core.crew_flow_run(&id)?))
+}
+
+/// Verifies one task's signed run proof on this device. No body; read-only cryptographic check, mounted behind `local_only`.
+pub(super) async fn verify_run(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(state.core.crew_flow_run_verify(&id)?))
 }
 
 /// `project` (required) and `number` (required): the Crew task whose run published that project's pull request, for the

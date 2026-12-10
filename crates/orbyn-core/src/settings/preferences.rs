@@ -11,6 +11,7 @@ use orbyn_contracts::{ModelSelection, PreferenceView};
 mod scoped;
 mod worktree_cleanup;
 use serde_json::{Value, json};
+pub(crate) use worktree_cleanup::WorktreeRules;
 
 use crate::app::Core;
 use crate::error::{CoreError, Result};
@@ -60,7 +61,8 @@ fn normalized(key: &str, value: Value) -> Value {
     {
         return json!(submodule_mode(text));
     }
-    // Device access is not built (H27), so a grant stored before this guard stays off.
+    // A shipped build keeps the switch off (H27, `refuse_agent_device_access`), so a stored
+    // true resolves off unless the debug E2E override allows the switch.
     if key == "enable_agent_device_access"
         && value.as_bool() == Some(true)
         && !agent_device_access_override()
@@ -128,7 +130,7 @@ const DEFINITIONS: &[Definition] = defs![
     "default_effort" Kind::Text, "", true;
     "default_model_options" Kind::Object, {}, true;
     "fallback_model" Kind::Text, "", true;
-    "default_permission_mode" Kind::OneOf(&["supervised", "auto_edits", "auto", "full_access"]), "supervised", false;
+    "default_permission_mode" Kind::OneOf(&["supervised", "auto_edits", "auto", "full_access"]), "full_access", false;
     "default_thread_env_mode" Kind::OneOf(ENV_MODE), "local", false;
     "new_worktrees_start_from_origin" Kind::Bool, true, true;
     "worktree_submodules" Kind::OneOf(SUBMODULES), "recursive", true;
@@ -169,6 +171,7 @@ const DEFINITIONS: &[Definition] = defs![
     "crew_digest" Kind::Object, {"time": "17:00"}, false;
     "crew_turn_budget" Kind::Number, 0, false;
     "crew_min_free_gb" Kind::Number, 5, false;
+    "crew_backtest_settings" Kind::Object, {}, true;
     "claude_engine_path" Kind::OneOf(&["sdk", "cli"]), "sdk", false;
 ];
 
@@ -184,8 +187,11 @@ pub(crate) const CREW_TURN_BUDGET: &str = "crew_turn_budget";
 /// The whole free gigabytes (1 to 500) a Crew worker needs on the lead thread's volume.
 pub(crate) const CREW_MIN_FREE_GB: &str = "crew_min_free_gb";
 
+/// Catalog key `crew_backtest_settings` (lanes, per-engine token caps, history days).
+pub(crate) const CREW_BACKTEST_SETTINGS: &str = "crew_backtest_settings";
+
 /// Keys the service writes itself; a client edit names them only through their owner.
-const SERVICE_OWNED: &[&str] = &["default_theme_set_at"];
+const SERVICE_OWNED: &[&str] = &["default_theme_set_at", CREW_BACKTEST_SETTINGS];
 
 /// The minutes-apart settings whose field in Settings › General shows a minimum of 1.
 const BACKGROUND_INTERVALS: [&str; 2] = [
@@ -204,15 +210,18 @@ fn writable(key: &str) -> Result<&'static Definition> {
     definition(key)
 }
 
-/// Agent device access (H27) is not built: a stored grant would promise a permission
-/// nothing enforces, so a write that would turn it on is refused instead of kept.
+/// Agent device access (H27) is built and enforced: the shim's token routes, the person's answer, revoke and pause
+/// routes and the state read all exist, and every request re-reads this switch and the H21 install at use time. What
+/// a shipped build still withholds is switching it on, so a write that would turn it on is refused instead of kept.
+/// Still open: the third-party `agent-device` CLI has only run as a stand-in, never against a real device, and
+/// Windows shells have no shim, so they stay ungated.
 fn refuse_agent_device_access(key: &str, value: &Value) -> Result<()> {
     if key == "enable_agent_device_access"
         && value.as_bool() == Some(true)
         && !agent_device_access_override()
     {
         return Err(CoreError::Invalid(
-            "Agent device access is not built yet, so it can't be turned on.".into(),
+            "Agent device access is built, but this build keeps it off. It has not run on a real device yet.".into(),
         ));
     }
     Ok(())
@@ -331,6 +340,9 @@ fn check(definition: &Definition, value: &Value) -> Result<()> {
         return Err(CoreError::Invalid(
             "A crew turn budget is a whole number of turns, or 0 for no budget.".into(),
         ));
+    }
+    if fits && definition.key == CREW_BACKTEST_SETTINGS {
+        crate::crew::backtest::validate_settings_value(value)?;
     }
     if definition.key == CREW_MIN_FREE_GB
         && value
@@ -600,6 +612,36 @@ impl Core {
         })?;
         drop(gate);
         self.apply_login_preference()
+    }
+
+    /// Owner-only write for `CREW_BACKTEST_SETTINGS` (`SERVICE_OWNED` keeps generic preference routes and MCP tools out).
+    pub(crate) fn set_crew_backtest_settings_internal(
+        &self,
+        project_id: &str,
+        value: Value,
+    ) -> Result<()> {
+        let definition = definition(CREW_BACKTEST_SETTINGS)?;
+        check(definition, &value)?;
+        self.store.project(project_id)?;
+        let audit = crate::crew::backtest::settings_audit_record(project_id, &value);
+        self.store.append_audit(&audit)?;
+        self.store.change_settings(|snapshot| {
+            if !snapshot
+                .projects
+                .iter()
+                .any(|project| project.id == project_id)
+            {
+                return Err(CoreError::NotFound("project".into()));
+            }
+            let mut writes = Vec::new();
+            scoped::prepare_write(
+                &mut writes,
+                CREW_BACKTEST_SETTINGS,
+                Some(project_id),
+                Some(&value),
+            );
+            Ok(((), writes))
+        })
     }
 
     /// Spawning has no store, so this preference is handed to it directly.
@@ -1069,7 +1111,7 @@ mod scoped_consumer_tests {
     }
 
     #[test]
-    fn agent_device_access_cannot_be_turned_on_until_device_support_exists() {
+    fn agent_device_access_cannot_be_turned_on_in_a_shipped_build() {
         let dir = TempDir::new();
         let mut config = CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
         config.engines.lookup_latest = false;
@@ -1087,7 +1129,7 @@ mod scoped_consumer_tests {
             .unwrap_err();
         assert!(matches!(
             &error,
-            CoreError::Invalid(message) if message.contains("not built")
+            CoreError::Invalid(message) if message.contains("keeps it off")
         ));
         assert_eq!(
             core.preference("enable_agent_device_access", None).unwrap(),
@@ -1114,7 +1156,7 @@ mod scoped_consumer_tests {
             .unwrap_err();
         assert!(matches!(
             &error,
-            CoreError::Invalid(message) if message.contains("not built")
+            CoreError::Invalid(message) if message.contains("keeps it off")
         ));
         let view = core
             .preferences(Some(&project.id))

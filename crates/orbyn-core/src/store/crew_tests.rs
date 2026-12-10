@@ -406,6 +406,7 @@ fn a_database_without_crew_tables_gets_them_in_30_to_39() {
             "crew_answer_keys",
             "crew_area_events",
             "crew_area_modes",
+            "crew_artifact_prunes",
             "crew_autopilot_events",
             "crew_autopilot_modes",
             "crew_background",
@@ -429,6 +430,7 @@ fn a_database_without_crew_tables_gets_them_in_30_to_39() {
             "crew_eval_samples",
             "crew_evidence",
             "crew_facts",
+            "crew_finding_dismissals",
             "crew_finding_repros",
             "crew_findings",
             "crew_fixes",
@@ -436,6 +438,7 @@ fn a_database_without_crew_tables_gets_them_in_30_to_39() {
             "crew_forge_merges",
             "crew_gates",
             "crew_guard_targets",
+            "crew_head_proofs",
             "crew_hunks",
             "crew_leases",
             "crew_lessons",
@@ -447,6 +450,8 @@ fn a_database_without_crew_tables_gets_them_in_30_to_39() {
             "crew_messages",
             "crew_needs_you_dismissed",
             "crew_needs_you_notified",
+            "crew_oracle_runs",
+            "crew_oracle_settings",
             "crew_paused_starts",
             "crew_person_commits",
             "crew_provenance_start",
@@ -457,8 +462,11 @@ fn a_database_without_crew_tables_gets_them_in_30_to_39() {
             "crew_review_samples",
             "crew_reviews",
             "crew_route_decisions",
+            "crew_run_signatures",
             "crew_runs",
             "crew_skill_proposals",
+            "crew_solo_merges",
+            "crew_task_checks",
             "crew_tasks",
             "crew_watch_changes",
             "crew_watch_state"
@@ -514,6 +522,7 @@ fn forge_intent(task_id: &str) -> ForgeMerge {
         evidence: Vec::new(),
         note: None,
         merge_sent: false,
+        pull_url: None,
         revision: 0,
     }
 }
@@ -549,6 +558,41 @@ fn forge_intent_keeps_identity_and_rejects_stale_or_backward_writers() {
     refused_by_constraint(
         store.add_crew_forge_merge(&forge_intent(&id)).unwrap_err(),
         "an intent is created once",
+    );
+}
+
+#[test]
+fn a_pull_request_address_is_kept_once_and_only_when_it_is_a_plain_web_address() {
+    use super::usable_pull_url;
+    assert_eq!(
+        usable_pull_url(" https://example.invalid/repo/pull/7\n").as_deref(),
+        Some("https://example.invalid/repo/pull/7")
+    );
+    for bad in [
+        "",
+        "javascript:alert(1)",
+        "file:///etc/passwd",
+        "https://example.invalid/a b",
+        "https://example.invalid/\u{7}",
+        &format!("https://example.invalid/{}", "x".repeat(300)),
+    ] {
+        assert_eq!(usable_pull_url(bad), None, "{bad:?}");
+    }
+    let (_dir, store) = open();
+    let id = task(&store);
+    let mut intent = queued_forge(&store, &id, ForgePhase::AwaitingCi);
+    assert_eq!(intent.pull_url, None);
+    intent.pull_url = Some("https://example.invalid/repo/pull/7".into());
+    store.save_crew_forge_merge(&mut intent).unwrap();
+    assert_eq!(
+        store.crew_forge_merge(&id).unwrap().unwrap().pull_url,
+        intent.pull_url
+    );
+    let mut other = intent.clone();
+    other.pull_url = Some("https://example.invalid/repo/pull/8".into());
+    assert_eq!(
+        refused_invalid(store.save_crew_forge_merge(&mut other).unwrap_err()),
+        "a forge intent keeps its identity"
     );
 }
 

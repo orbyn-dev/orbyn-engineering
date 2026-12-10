@@ -1,0 +1,58 @@
+//! Names the source revision of this build for the triage playbook (`agents/triage.rs`), so its source link points at the exact
+//! commit instead of the main branch.
+//!
+//! Order: an `ORBYN_SOURCE_REVISION` set in the build's environment wins and is passed on unchanged (a release sets it, and so
+//! does anyone who needs a reproducible value). Otherwise the current commit is read from the local checkout with
+//! `git rev-parse HEAD`, only when `git` runs and answers a 40-character hex id. A build outside a git checkout, without `git`,
+//! with a repository that only encloses this workspace, or with any other answer names no revision and still builds. No network is used and nothing here can fail the build.
+
+use std::process::Command;
+
+fn main() {
+    println!("cargo:rerun-if-env-changed=ORBYN_SOURCE_REVISION");
+    if std::env::var_os("ORBYN_SOURCE_REVISION").is_some() {
+        // `option_env!` reads the same variable, so nothing is re-exported.
+        return;
+    }
+    if !own_checkout() {
+        return;
+    }
+    if let Some(head) = git(&["rev-parse", "--git-path", "HEAD"]) {
+        // Rebuild when the checked-out commit changes (a worktree's HEAD is not under `./.git`).
+        println!("cargo:rerun-if-changed={head}");
+    }
+    if let Some(revision) = git(&["rev-parse", "HEAD"]).filter(|rev| is_commit_id(rev)) {
+        println!("cargo:rustc-env=ORBYN_SOURCE_REVISION={revision}");
+    }
+}
+
+/// Whether the repository `git` finds is this workspace's own checkout and not one that merely encloses it (a copy of the
+/// source inside some other repository would otherwise be stamped with that repository's commit).
+fn own_checkout() -> bool {
+    let (Some(top), Ok(manifest)) = (
+        git(&["rev-parse", "--show-toplevel"]),
+        std::env::var("CARGO_MANIFEST_DIR"),
+    ) else {
+        return false;
+    };
+    let workspace = std::path::Path::new(&manifest).join("../..");
+    match (std::fs::canonicalize(top), std::fs::canonicalize(workspace)) {
+        (Ok(top), Ok(workspace)) => top == workspace,
+        _ => false,
+    }
+}
+
+fn is_commit_id(text: &str) -> bool {
+    text.len() == 40 && text.chars().all(|c| c.is_ascii_hexdigit())
+}
+
+/// The trimmed first line `git` prints for `args`, run in this crate's directory; `None` for any failure.
+fn git(args: &[&str]) -> Option<String> {
+    let output = Command::new("git").args(args).output().ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let text = String::from_utf8(output.stdout).ok()?;
+    let line = text.lines().next()?.trim();
+    (!line.is_empty()).then(|| line.to_owned())
+}

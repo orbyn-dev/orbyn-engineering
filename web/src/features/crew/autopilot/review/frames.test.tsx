@@ -28,7 +28,7 @@ const SHOWS: Record<ReviewFrameId, string[]> = {
   "review-empty": ["Nothing to review", "Open the daily digest"],
   "review-overdue": ["1 review is overdue.", "Review overdue"],
   "review-overdue-high": ["1 High review is overdue.", "Its 4-hour window ended at 19:02, 1 h ago."],
-  "review-reverted": ["Reverted automatically · the fix brief is queued", "Open the revert", "Create a check"],
+  "review-reverted": ["Reverted automatically · the fix brief is queued", "Open the revert"],
   "review-batch": ["Batch review · 12 low-risk changes", "Untick all", "Looks good for 12", "12 changes · 160k tokens together · all checks passed"],
   "review-narrow-panel": ["Open in Crew", "top of queue"],
   "review-narrow-window": ["Rotate the signing key", "Use next in the auth redirect"],
@@ -39,7 +39,7 @@ const SHOWS: Record<ReviewFrameId, string[]> = {
   "watch-reverted": ["Main is healthy again at 15:34.", "Why the cause was certain", "What happens to the original work"],
   "watch-asks": ["Crew isn’t certain why, so it is asking you.", "Revert the later one", "What Crew knows"],
   "watch-flow": ["Gate decided by:", "Click a line to open what it carries"],
-  "watch-flaky": ["The failure didn’t reproduce", "Re-run the check", "What Crew saw"],
+  "watch-flaky": ["The failure didn’t reproduce", "Re-run the check", "What Crew saw", "Without 9be4410, it passes."],
   "digest-daily": ["Waiting for your review", "Also today", "Costs are per engine, each in its own unit: Claude Code 412k tokens, Codex 62% of its weekly limit."],
   "digest-empty": ["Nothing merged today", "Open the Review queue"],
 };
@@ -74,18 +74,25 @@ describe("Autopilot review frames (Crew Designs v19)", () => {
     expect(screen.getByRole("tab", { name: "Inbox" })).toBeInTheDocument();
   });
 
-  it("watch-asks and watch-flaky: Re-run the check on main is marked Planned", async () => {
+  it("watch-asks and watch-flaky: Re-run the check on main is disabled without a Planned pill", async () => {
     for (const name of ["watch-asks", "watch-flaky"] as const) {
       const { container, unmount } = await open(name);
       const rerun = [...container.querySelectorAll("button")].filter((button) => button.textContent?.startsWith("Re-run the check"));
       expect(rerun, name).toHaveLength(1);
-      expect(rerun[0]).toHaveTextContent(/^Re-run the checkPlanned$/);
+      expect(rerun[0]).toHaveTextContent(/^Re-run the check$/);
       expect(rerun[0]).toBeDisabled();
       expect(rerun[0]).toHaveAttribute("aria-description", UNAVAILABLE_REASON);
-      expect(rerun[0]!.querySelector(".cx-cwpv")).toHaveTextContent("Planned");
-      expect(container.querySelectorAll("button .cx-cwpv"), name).toHaveLength(1);
+      expect(rerun[0]!.querySelector(".cx-cwpv")).toBeNull();
+      expect(container.querySelectorAll("button .cx-cwpv"), name).toHaveLength(0);
       unmount();
     }
+  });
+
+  it("watch-flaky: the third run draws Crew’s claim, not only its evidence and note", async () => {
+    const { container } = await open("watch-flaky");
+    const rows = [...container.querySelectorAll(".crew-claims li")];
+    expect(rows).toHaveLength(3);
+    expect(rows[2]!.querySelector("b")?.textContent).toBe("Without 9be4410, it passes.");
   });
 
   it.each(REVIEW_FRAMES)("#/preview/crew/%s: every action that would change a repository is disabled and says why", async (name) => {
@@ -95,7 +102,7 @@ describe("Autopilot review frames (Crew Designs v19)", () => {
       expect(control).toBeDisabled();
       expect(control).toHaveAttribute("aria-description", UNAVAILABLE_REASON);
     }
-    for (const label of ["Looks good", "Approve and merge", "Revert both together", "Revert the later one", "Open the revert", "Create a check"]) {
+    for (const label of ["Looks good", "Approve and merge", "Revert both together", "Revert the later one", "Open the revert", "Propose a check"]) {
       for (const button of screen.queryAllByRole("button", { name: label })) expect(button).toBeDisabled();
     }
   });

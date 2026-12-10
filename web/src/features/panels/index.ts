@@ -12,3 +12,19 @@ export { CommandBlocksPreview, commandBlocksPreviewRoute } from "./terminal/bloc
 export { AttentionPreview, attentionPreviewRoute } from "./terminal/attention/previews";
 export { TerminalAttention } from "./terminal/attention/TerminalAttention";
 export { openAttentionTerminal, useTerminalAttention } from "./terminal/attention/useAttention";
+export { RedactionLedger } from "./activity/RedactionLedger";
+export { GateHistoryPage, GatePanel, TaskGateBar, gateApi, notifyGateChanged, setGateApi, useGateHistory, useGateOffered, useThreadGate } from "./gate";
+export type {
+  GateDiffHunk,
+  GateFinding,
+  GateFindingSeverity,
+  GateHistoryCounts,
+  GateHistoryEntry,
+  GateHistoryOutcome,
+  GateHistorySummary,
+  GatePassedCheck,
+  GateStep,
+  GateStepStatus,
+  ThreadGateApi,
+  ThreadGateState,
+} from "./gate";

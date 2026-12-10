@@ -283,6 +283,72 @@ async fn keybindings_merge_the_file_and_survive_a_bad_entry() {
 }
 
 #[tokio::test]
+async fn a_removal_rule_posted_to_keybindings_takes_a_default_out_and_persists() {
+    let dir = TempDir::new();
+    let (service, _) = setup(&dir, fake_engines(), "claude").await;
+    let start = service.json("/api/keybindings").await;
+    let target = start["rules"][0].clone();
+    let (key, command) = (
+        target["key"].as_str().unwrap().to_owned(),
+        target["command"].as_str().unwrap().to_owned(),
+    );
+    assert_eq!(target["custom"], false, "the first rule is a built-in");
+    let (code, view) = service
+        .send(
+            "/api/keybindings",
+            json!({ "key": key, "command": command, "when": target["when"], "remove": true }),
+        )
+        .await;
+    assert_eq!(code, 200, "{view}");
+    let listed = |view: &Value| {
+        view["rules"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|rule| rule["key"] == key.as_str() && rule["command"] == command.as_str())
+    };
+    assert!(
+        !listed(&view),
+        "the returned view drops the removed default"
+    );
+    assert!(!listed(&service.json("/api/keybindings").await));
+    let written = std::fs::read_to_string(view["path"].as_str().unwrap()).unwrap();
+    assert!(
+        written.contains(&key) && written.contains("remove"),
+        "{written}"
+    );
+    let bare = service
+        .client
+        .post(format!("{}/api/keybindings", service.url))
+        .json(&json!({ "key": key, "command": command, "remove": true }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(bare.status().as_u16(), 401);
+    service.stop().await;
+}
+
+#[tokio::test]
+async fn repair_is_refused_while_a_run_is_active_and_runs_after_it_ends() {
+    let dir = TempDir::new();
+    let (service, thread) = setup(&dir, fake_engines(), "claude").await;
+    let run = service.admit(&thread, "[hang]").await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(service.json("/api/diagnostics").await["active_runs"], 1);
+    let (code, body) = service.send("/api/diagnostics/repair", json!({})).await;
+    assert_eq!(code, 409, "{body}");
+    assert_eq!(body["code"], "runs_active");
+    service
+        .send(&format!("/api/runs/{run}/cancel"), json!({}))
+        .await;
+    service.finished(&thread).await;
+    assert_eq!(service.json("/api/diagnostics").await["active_runs"], 0);
+    let (code, _) = service.send("/api/diagnostics/repair", json!({})).await;
+    assert_eq!(code, 204);
+    service.stop().await;
+}
+
+#[tokio::test]
 async fn diagnostics_cleanup_and_the_otlp_check_report_what_happened() {
     let dir = TempDir::new();
     let (service, thread) = setup(&dir, fake_engines(), "claude").await;
@@ -860,5 +926,351 @@ async fn the_triage_playbook_names_this_build_and_stop_refuses_what_it_did_not_s
         .send("/api/diagnostics/processes/1/stop", json!({}))
         .await;
     assert_eq!(stranger, 404);
+    service.stop().await;
+}
+
+/// K34: a build made in this repository's own checkout names its exact commit, so the playbook's source link is that commit
+/// and not the main branch. `ORBYN_SOURCE_REVISION` set in the build's environment wins (a release sets it), so the test
+/// only requires a 40-character commit id in the link, whichever of the two named it. A copy of the source with no `.git`
+/// (a tarball) names none, and then the link is the main branch and says so.
+#[tokio::test]
+async fn a_build_from_a_git_checkout_links_the_playbook_to_its_exact_commit() {
+    let dir = TempDir::new();
+    let (service, _thread) = setup(&dir, fake_engines(), "claude").await;
+    let playbook = service.json("/api/triage/playbook").await;
+    let url = playbook["source_url"].as_str().unwrap();
+    let in_checkout = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.git")
+        .exists();
+    if in_checkout || option_env!("ORBYN_SOURCE_REVISION").is_some() {
+        assert_eq!(playbook["source_exact"], true, "{playbook}");
+        let revision = url
+            .strip_prefix("https://github.com/orbyn-dev/orbyn-engineering/tree/")
+            .unwrap_or_else(|| panic!("an unexpected source link: {url}"));
+        assert!(
+            revision.len() == 40 && revision.chars().all(|c| c.is_ascii_hexdigit()),
+            "the link names a commit, not a branch: {url}"
+        );
+        // And it is the build's own revision: the environment's when it was set, else this checkout's HEAD.
+        let expected = option_env!("ORBYN_SOURCE_REVISION")
+            .map(str::to_owned)
+            .unwrap_or_else(|| {
+                let head = std::process::Command::new("git")
+                    .args(["rev-parse", "HEAD"])
+                    .current_dir(env!("CARGO_MANIFEST_DIR"))
+                    .output()
+                    .expect("git runs in the checkout");
+                String::from_utf8(head.stdout).unwrap().trim().to_owned()
+            });
+        assert_eq!(revision, expected, "the link names another revision");
+        assert!(
+            playbook["prompt"]
+                .as_str()
+                .unwrap()
+                .contains("the source of this exact build"),
+            "{playbook}"
+        );
+    } else {
+        assert_eq!(playbook["source_exact"], false, "{playbook}");
+        assert!(url.ends_with("/tree/main"), "{url}");
+    }
+    service.stop().await;
+}
+
+#[tokio::test]
+async fn an_unrelated_preference_write_sends_no_theme_frame() {
+    let dir = TempDir::new();
+    let (service, _) = setup(&dir, Options::default(), "codex").await;
+    let (code, _) = put(
+        &service,
+        "/api/preferences",
+        json!({ "values": { "default_theme": "paper" } }),
+    )
+    .await;
+    assert_eq!(code, 200);
+    let mut stream = service.sse("/api/environment/events").await;
+    assert_eq!(
+        stream.next().await.expect("the published theme")["name"],
+        "paper"
+    );
+
+    let (code, _) = put(
+        &service,
+        "/api/preferences",
+        json!({ "values": { "branch_name_prefix": "team" } }),
+    )
+    .await;
+    assert_eq!(code, 200);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(2000), stream.next())
+            .await
+            .is_err(),
+        "a write to another preference sends no theme frame"
+    );
+
+    // The theme itself still arrives on the same open stream.
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    let (code, _) = put(
+        &service,
+        "/api/preferences",
+        json!({ "values": { "default_theme": "dusk" } }),
+    )
+    .await;
+    assert_eq!(code, 200);
+    let next = tokio::time::timeout(Duration::from_secs(3), stream.next())
+        .await
+        .expect("the changed theme arrives")
+        .expect("the stream stays open");
+    assert_eq!(next["name"], "dusk");
+    drop(stream);
+    service.stop().await;
+}
+
+#[tokio::test]
+async fn the_settings_write_returns_and_keeps_the_document_and_a_refusal_changes_nothing() {
+    let dir = TempDir::new();
+    let service = Service::start(&dir.path().join("data"), Options::default());
+    let mut accepted = service.json("/api/settings").await;
+    accepted["title_instructions"] = json!("Sentence case");
+    accepted["auto_settle"]["after_days"] = json!(10);
+    accepted["snooze_presets"] = json!([{ "label": "Soon", "minutes": 15 }]);
+    accepted["background_update_checks"] = json!(false);
+    let (code, echoed) = put_value(&service, "/api/settings", accepted.clone()).await;
+    assert_eq!(code, 200, "{echoed}");
+    assert_eq!(echoed, accepted, "the write returns the stored document");
+    assert_eq!(service.json("/api/settings").await, accepted);
+
+    // The write needs the service token, and a refused one changes nothing.
+    let mut other = accepted.clone();
+    other["title_instructions"] = json!("Other");
+    let anonymous = service
+        .client
+        .put(format!("{}/api/settings", service.url))
+        .json(&other)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(anonymous.status(), 401);
+
+    let long = "x".repeat(2_001);
+    let refusals = [
+        (
+            "a snooze of zero minutes",
+            "/snooze_presets/0/minutes",
+            json!(0),
+        ),
+        (
+            "a snooze past 30 days",
+            "/snooze_presets/0/minutes",
+            json!(30 * 24 * 60 + 1),
+        ),
+        (
+            "auto-settle after zero days",
+            "/auto_settle/after_days",
+            json!(0),
+        ),
+        (
+            "auto-settle past a year",
+            "/auto_settle/after_days",
+            json!(366),
+        ),
+        (
+            "overlong title instructions",
+            "/title_instructions",
+            json!(long),
+        ),
+        (
+            "a field of the wrong type",
+            "/auto_settle/after_days",
+            json!("soon"),
+        ),
+        ("a negative snooze", "/snooze_presets/0/minutes", json!(-5)),
+    ];
+    for (what, pointer, bad) in refusals {
+        let mut document = accepted.clone();
+        *document.pointer_mut(pointer).unwrap() = bad;
+        let (code, body) = put_value(&service, "/api/settings", document).await;
+        assert_eq!(code, 400, "{what}: {body}");
+        assert_eq!(
+            service.json("/api/settings").await,
+            accepted,
+            "{what} left the stored settings unchanged"
+        );
+    }
+    let mut missing = accepted.clone();
+    missing.as_object_mut().unwrap().remove("auto_settle");
+    let (code, body) = put_value(&service, "/api/settings", missing).await;
+    assert_eq!(code, 400, "a document without a required field: {body}");
+    assert_eq!(service.json("/api/settings").await, accepted);
+
+    // The limits themselves are allowed, and the stored document survives a restart.
+    let mut edge = accepted.clone();
+    edge["snooze_presets"] = json!(vec![json!({ "label": "x", "minutes": 30 * 24 * 60 }); 8]);
+    edge["auto_settle"]["after_days"] = json!(365);
+    edge["title_instructions"] = json!("y".repeat(2_000));
+    let (code, body) = put_value(&service, "/api/settings", edge.clone()).await;
+    assert_eq!(code, 200, "{body}");
+    let service = service.restart();
+    assert_eq!(service.json("/api/settings").await, edge);
+    service.stop().await;
+}
+
+#[tokio::test]
+async fn reset_app_rejects_missing_or_wrong_confirmation_without_touching_data() {
+    let dir = TempDir::new();
+    let (service, thread) = setup(&dir, fake_engines(), "claude").await;
+    let marker = dir.path().join("data/custom-cache.txt");
+    std::fs::write(&marker, "still here").unwrap();
+
+    for bad_body in [
+        json!({}),
+        json!({ "confirm": "" }),
+        json!({ "confirm": "reset" }),
+        json!({ "confirm": "RESET " }),
+    ] {
+        let (code, body) = service
+            .send("/api/settings/reset-app", bad_body.clone())
+            .await;
+        assert_eq!(code, 400, "body {bad_body} must return 400: {body}");
+        assert_eq!(body["code"], "invalid_input", "{body}");
+    }
+
+    // Database and files remain untouched.
+    assert!(marker.exists());
+    let projects = service.json("/api/projects").await;
+    assert!(!projects.as_array().unwrap().is_empty());
+    let thread_view = service.json(&format!("/api/threads/{thread}")).await;
+    assert_eq!(thread_view["id"], thread);
+    service.stop().await;
+}
+
+#[tokio::test]
+async fn reset_app_requires_person_key_when_enforced() {
+    let dir = TempDir::new();
+    let service = Service::start(
+        &dir.path().join("data"),
+        Options {
+            args: vec!["--parent-stdin".into()],
+            env: vec![("ORBYN_DEV_DISABLE_PERSON_KEY".into(), "0".into())],
+        },
+    );
+
+    // Without x-orbyn-person header, the service token alone is refused with 403.
+    let refused = service
+        .client
+        .post(format!("{}/api/settings/reset-app", service.url))
+        .bearer_auth(&service.token)
+        .json(&json!({ "confirm": "RESET" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(refused.status().as_u16(), 403);
+
+    // With x-orbyn-person header, the reset succeeds.
+    let person_key = service
+        .person_key
+        .as_deref()
+        .expect("desktop launch emits person_key");
+    let ok = service
+        .client
+        .post(format!("{}/api/settings/reset-app", service.url))
+        .bearer_auth(&service.token)
+        .header("x-orbyn-person", person_key)
+        .json(&json!({ "confirm": "RESET" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(ok.status().as_u16(), 200);
+    let body: Value = ok.json().await.unwrap();
+    assert_eq!(body["reset"], true);
+    assert_eq!(body["preserved_repos"], false);
+    service.stop().await;
+}
+
+#[tokio::test]
+async fn reset_app_erases_local_app_data_preserves_user_repos_and_never_follows_symlinks() {
+    let dir = TempDir::new();
+    let (service, thread) = setup(&dir, fake_engines(), "claude").await;
+
+    // External project registered by `setup()`.
+    let thread_view = service.json(&format!("/api/threads/{thread}")).await;
+    let external_project_dir = std::path::PathBuf::from(thread_view["cwd"].as_str().unwrap());
+    let external_file = external_project_dir.join("user-work.txt");
+    std::fs::write(&external_file, "external user repository content").unwrap();
+
+    // Custom preference and app cache/log files in data_dir.
+    let (code, _) = put(
+        &service,
+        "/api/preferences",
+        json!({ "values": { "branch_name_prefix": "custom-before-reset" } }),
+    )
+    .await;
+    assert_eq!(code, 200);
+    let cache_file = dir.path().join("data/model-cache/cached.json");
+    std::fs::create_dir_all(cache_file.parent().unwrap()).unwrap();
+    std::fs::write(&cache_file, "{}").unwrap();
+    let log_file = dir.path().join("data/logs/extra.log");
+    std::fs::create_dir_all(log_file.parent().unwrap()).unwrap();
+    std::fs::write(&log_file, "log line").unwrap();
+
+    // Nested user Git repository inside data_dir/workspace/repo/my-user-repo.
+    let nested_repo = dir.path().join("data/workspace/repo/my-user-repo");
+    std::fs::create_dir_all(&nested_repo).unwrap();
+    run_git(&nested_repo, &["init", "-q", "-b", "main"]);
+    std::fs::write(nested_repo.join("main.rs"), "fn main() {}\n").unwrap();
+
+    // Symlink inside data_dir pointing to an external user folder.
+    let external_symlink_target = dir.path().join("external-linked-folder");
+    std::fs::create_dir_all(&external_symlink_target).unwrap();
+    std::fs::write(external_symlink_target.join("keep.txt"), "must survive").unwrap();
+    let symlink_path = dir.path().join("data/linked-user-dir");
+    #[cfg(unix)]
+    let symlink_created =
+        std::os::unix::fs::symlink(&external_symlink_target, &symlink_path).is_ok();
+    #[cfg(windows)]
+    let symlink_created =
+        std::os::windows::fs::symlink_dir(&external_symlink_target, &symlink_path).is_ok();
+
+    let (code, body) = service
+        .send("/api/settings/reset-app", json!({ "confirm": "RESET" }))
+        .await;
+    assert_eq!(code, 200, "{body}");
+    assert_eq!(body["reset"], true);
+    assert_eq!(body["preserved_repos"], true);
+
+    // Service stays reachable with a clean, empty database and reset preferences.
+    let projects = service.json("/api/projects").await;
+    assert!(projects.as_array().unwrap().is_empty(), "{projects}");
+    let threads = service.json("/api/threads").await;
+    assert!(threads.as_array().unwrap().is_empty(), "{threads}");
+    let prefs = service.json("/api/preferences").await;
+    assert_eq!(value(&prefs, "branch_name_prefix")["source"], "default");
+
+    // App cache and log files were erased.
+    assert!(!cache_file.exists());
+    assert!(!log_file.exists());
+
+    // External registered user project directory was NEVER touched.
+    assert_eq!(
+        std::fs::read_to_string(&external_file).unwrap(),
+        "external user repository content"
+    );
+
+    // Nested user Git repository inside data_dir/workspace/repo was preserved intact.
+    assert_eq!(
+        std::fs::read_to_string(nested_repo.join("main.rs")).unwrap(),
+        "fn main() {}\n"
+    );
+    assert!(nested_repo.join(".git").exists());
+
+    // Symlink in data_dir was removed without following or modifying its target.
+    if symlink_created {
+        assert!(std::fs::symlink_metadata(&symlink_path).is_err());
+        assert_eq!(
+            std::fs::read_to_string(external_symlink_target.join("keep.txt")).unwrap(),
+            "must survive"
+        );
+    }
+
     service.stop().await;
 }

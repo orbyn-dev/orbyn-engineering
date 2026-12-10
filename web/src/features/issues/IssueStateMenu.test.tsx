@@ -1,10 +1,13 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
-import { expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { ApiFailure } from "../../api/client";
 import { useUi } from "../../product/state/ui";
+import { setIssuesApi } from "./api";
 import type { IssueDetail, IssueState } from "./contract";
 import type { IssueWriter } from "./IssueEdit";
 import { IssueStateButton } from "./IssueStateMenu";
+
+afterEach(() => { setIssuesApi(null); });
 
 /**
  * The State row's one-write guard (IssueStateMenu), pinned without timing: the component is rendered on its own, with an `issue`
@@ -115,4 +118,19 @@ it("once the issue shows a state, a claimed choice is released and writes again"
   rerender(<IssueStateButton issue={{ ...ISSUE, state: NOT_PLANNED }} write={write} writing={false} />);
   choose("Closed", "Closed as not planned");
   expect(write).toHaveBeenCalledTimes(2);
+});
+
+it("omits the state menu and any Planned note when states are absent or state changes are not offered", async () => {
+  const { rerender } = render(<IssueStateButton issue={{ ...ISSUE, states: undefined }} write={vi.fn()} writing={false} />);
+  expect(screen.getByText("Open")).toBeVisible();
+  expect(screen.queryByRole("button", { name: /^State:/ })).toBeNull();
+  expect(screen.queryByText("Planned")).toBeNull();
+
+  const failing = heldWriter();
+  rerender(<IssueStateButton issue={ISSUE} write={failing.write} writing={false} />);
+  choose("Closed");
+  await failing.fail(new ApiFailure("http_404", "The server answered 404.", 404));
+  expect(screen.queryByRole("button", { name: /^State:/ })).toBeNull();
+  expect(screen.queryByText("Planned")).toBeNull();
+  expect(screen.getByText("Open")).toBeVisible();
 });

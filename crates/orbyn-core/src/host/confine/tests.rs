@@ -32,7 +32,7 @@ fn terminal_engines_and_codex_are_refused_and_others_are_not() {
     assert!(engine_refusal(EngineTier::Acp, "acp-agent").is_none());
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 #[test]
 fn where_no_restriction_exists_nothing_is_wrapped_and_the_reason_is_plain() {
     assert_eq!(unavailable().as_deref(), Some(UNSUPPORTED_PLATFORM));
@@ -1127,4 +1127,38 @@ mod macos_tests {
         );
         assert!(out.status.success(), "{out:?}");
     }
+}
+
+#[test]
+fn a_read_only_path_inside_a_read_allowance_is_fine_but_one_holding_it_or_in_the_run_folder_is_not()
+{
+    let dir = crate::testing::TempDir::new();
+    let data = dir.path().join("data");
+    let run = data.join("workspace");
+    let library = dir.path().join("library");
+    let hooks = library.join("repo/project/.git/hooks");
+    for folder in [&run, &hooks] {
+        std::fs::create_dir_all(folder).unwrap();
+    }
+    let library = library.canonicalize().unwrap();
+    let hooks = hooks.canonicalize().unwrap();
+    let rules = Confinement::new(&data, &run, &[&library], &[]).unwrap();
+    // The checkout of a crew task sits inside the library; its hooks may be made unwritable.
+    assert!(
+        rules
+            .clone()
+            .with_git_control(std::slice::from_ref(&hooks))
+            .is_ok()
+    );
+    // A path that holds the allowance, or lies in the run folder, is a conflict.
+    assert_refused(
+        rules
+            .clone()
+            .with_git_control(&[dir.path().canonicalize().unwrap()]),
+        "overlaps a place the worker needs",
+    );
+    assert_refused(
+        rules.with_git_control(&[run.canonicalize().unwrap().join("x")]),
+        "overlaps a place the worker needs",
+    );
 }

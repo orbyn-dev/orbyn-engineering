@@ -1,18 +1,21 @@
 /** mock-fixture: deterministic data for the dev server and tests. Never shipped. */
 import type {
   Approval,
+  DeviceUsageSummary,
   EngineStatus,
   EngineTools,
   ToolEntry,
   ToolState,
   EngineUsage,
   FileDiff,
+  ModelUsage,
   Project,
   Run,
   RunState,
   ScheduledTask,
   ServerInfo,
   Thread,
+  UsageReport,
   WireThreadEvent,
   AgUiEvent,
   JsonValue,
@@ -593,6 +596,7 @@ const longAnswer = `The log is the source of truth. Every run event is stored in
 Nothing is lost, because a live subscriber is added **before** the replay query runs. Duplicates are possible at that seam, which is why the client drops a \`seq\` it has already seen.
 
 \`\`\`rust
+// Replay first, then follow live, so a reconnecting client misses nothing.
 let mut live = bus.subscribe(thread_id);
 let replay = store.events_after(thread_id, last_seq)?;
 for event in replay.into_iter().chain(live.dedupe_after(last_seq)) {
@@ -902,6 +906,8 @@ export const diffs: Record<string, FileDiff[]> = {
 +        self.finish(status.into()).await
      }
 `,
+      // One hunk, fully in the index: the Changes tab turns Revert hunk and Edit a line off for it.
+      hunk_staging: ["staged"],
     },
     {
       path: "crates/orbyn-core/tests/approval_expiry_with_a_long_test_file_name_to_check_row_wrapping.rs",
@@ -1139,6 +1145,7 @@ export const usageEngines = (): EngineUsage[] => {
       status: "scanned",
       files_scanned: 3,
       files_skipped: 0,
+      history_path: "~/.claude/projects",
       models: [
         {
           model: "claude-sonnet",
@@ -1156,6 +1163,169 @@ export const usageEngines = (): EngineUsage[] => {
       days,
     },
   ];
+};
+
+const shiftIso = (baseIso: string, deltaMs: number): string => {
+  const parsed = Date.parse(baseIso);
+  return Number.isNaN(parsed) ? baseIso : new Date(parsed + deltaMs).toISOString();
+};
+
+const makeMockEngine = (
+  engine: string,
+  historyPath: string,
+  modelName: string,
+  input: number,
+  output: number,
+  cached: number,
+  cost: number | null,
+  baseIso: string,
+): EngineUsage => {
+  const total = input + output + cached;
+  const yesterdayTokens = Math.floor(total * 0.35);
+  const todayTokens = total - yesterdayTokens;
+  const yesterdayCost = cost === null ? null : Number((cost * 0.35).toFixed(4));
+  const todayCost = cost === null ? null : Number((cost - (yesterdayCost ?? 0)).toFixed(4));
+  const days = [
+    { date: shiftIso(baseIso, -86_400_000).slice(0, 10), tokens: yesterdayTokens, estimated_cost: yesterdayCost },
+    { date: baseIso.slice(0, 10), tokens: todayTokens, estimated_cost: todayCost },
+  ];
+  const model: ModelUsage = {
+    model: modelName,
+    input_tokens: input,
+    output_tokens: output,
+    cache_read_tokens: cached,
+    cache_write_tokens: 0,
+    estimated_cost: cost,
+    cost_split: cost === null ? null : { input: cost * 0.4, output: cost * 0.4, cache_read: cost * 0.2, cache_write: 0 },
+    tiers: [{ tier: "standard", tokens: total, estimated_cost: cost }],
+    unpriced_tokens: cost === null ? total : 0,
+    days,
+  };
+  return {
+    engine,
+    status: "scanned",
+    files_scanned: 4,
+    files_skipped: 0,
+    history_path: historyPath,
+    models: [model],
+    days,
+  };
+};
+
+const mergeMockEngines = (lists: readonly EngineUsage[][]): EngineUsage[] => {
+  const byEngine = new Map<string, EngineUsage>();
+  for (const list of lists) {
+    for (const entry of list) {
+      const existing = byEngine.get(entry.engine);
+      if (!existing) {
+        byEngine.set(entry.engine, {
+          ...entry,
+          models: [...entry.models],
+          days: entry.days.map((day) => ({ ...day })),
+        });
+        continue;
+      }
+      const dayMap = new Map(existing.days.map((day) => [day.date, { ...day }]));
+      for (const day of entry.days) {
+        const prev = dayMap.get(day.date);
+        if (!prev) {
+          dayMap.set(day.date, { ...day });
+        } else {
+          prev.tokens += day.tokens;
+          if (day.estimated_cost !== null) prev.estimated_cost = (prev.estimated_cost ?? 0) + day.estimated_cost;
+        }
+      }
+      byEngine.set(entry.engine, {
+        ...existing,
+        files_scanned: existing.files_scanned + entry.files_scanned,
+        files_skipped: existing.files_skipped + entry.files_skipped,
+        models: [...existing.models, ...entry.models],
+        days: [...dayMap.values()].sort((a, b) => a.date.localeCompare(b.date)),
+      });
+    }
+  }
+  return [...byEngine.values()];
+};
+
+export const usageReportForDevice = (device: string | null, nowIso: string): UsageReport | null => {
+  const macScanned = nowIso;
+  const linuxScanned = shiftIso(nowIso, -2 * 3_600_000);
+  const winScanned = shiftIso(nowIso, -26 * 3_600_000);
+
+  const perDevice: { summary: DeviceUsageSummary; engines: EngineUsage[] }[] = [
+    {
+      summary: {
+        device_id: "mac-self",
+        device_name: "MacBook Pro",
+        os: "macos",
+        is_self: true,
+        scanned_at: macScanned,
+        total_tokens: 6_700_000,
+        total_cost: 6.35,
+        engines: ["claude", "codex", "cursor"],
+      },
+      engines: [
+        ...usageEngines(),
+        makeMockEngine("codex", "~/.codex/sessions", "gpt-5.2-codex", 350_000, 150_000, 1_300_000, 2.1, macScanned),
+        makeMockEngine("cursor", "~/.cursor/chats", "cursor-fast", 400_000, 250_000, 0, null, macScanned),
+      ],
+    },
+    {
+      summary: {
+        device_id: "linux-ws",
+        device_name: "Linux Workstation",
+        os: "linux",
+        is_self: false,
+        scanned_at: linuxScanned,
+        total_tokens: 3_950_000,
+        total_cost: 3.7,
+        engines: ["codex", "opencode", "pi"],
+      },
+      engines: [
+        makeMockEngine("codex", "~/.codex/sessions", "gpt-5.2-codex", 450_000, 250_000, 1_700_000, 2.8, linuxScanned),
+        makeMockEngine("opencode", "~/.opencode/history", "qwen-coder", 600_000, 300_000, 200_000, 0.9, linuxScanned),
+        makeMockEngine("pi", "~/.pi/sessions", "pi-default", 300_000, 150_000, 0, null, linuxScanned),
+      ],
+    },
+    {
+      summary: {
+        device_id: "win-pc",
+        device_name: "Windows Desktop",
+        os: "windows",
+        is_self: false,
+        scanned_at: winScanned,
+        total_tokens: 2_400_000,
+        total_cost: 6.6,
+        engines: ["claude", "grok"],
+      },
+      engines: [
+        makeMockEngine("claude", "~/.claude/projects", "claude-opus", 300_000, 200_000, 1_000_000, 5.25, winScanned),
+        makeMockEngine("grok", "~/.grok/history", "grok-3", 500_000, 400_000, 0, 1.35, winScanned),
+      ],
+    },
+  ];
+
+  const devices = perDevice.map((entry) => entry.summary);
+  if (device === null || device === "" || device === "all") {
+    return {
+      host_id: "mock",
+      scanned_at: nowIso,
+      engines: mergeMockEngines(perDevice.map((entry) => entry.engines)),
+      devices,
+      selected_device: "all",
+    };
+  }
+  const matched = perDevice.find(
+    (entry) => entry.summary.device_id === device || (device === "local" && entry.summary.is_self),
+  );
+  if (!matched) return null;
+  return {
+    host_id: matched.summary.device_id,
+    scanned_at: matched.summary.scanned_at,
+    engines: matched.engines,
+    devices,
+    selected_device: device,
+  };
 };
 
 const effort = {

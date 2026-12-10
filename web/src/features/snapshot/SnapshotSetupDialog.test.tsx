@@ -149,7 +149,7 @@ describe("the setup dialog", () => {
     await waitFor(() => expect(mock.calls).toContainEqual({ command: "snapshot_discard", args: { id: "test-4" } }));
   });
 
-  it("on Windows has no permission step, marks the capture border Planned and keeps accessibility Planned", async () => {
+  it("on Windows has no permission step, describes capture border and keeps accessibility disabled with no Planned pill", async () => {
     mock.setState(macState({ supported: true, platform: "windows", permissions: { screen_recording: false, accessibility: false } }));
     const user = userEvent.setup();
     view();
@@ -157,7 +157,9 @@ describe("the setup dialog", () => {
     const dialog = await screen.findByRole("dialog", { name: "Set up Snap Shot" });
     expect(within(dialog).getByText("Windows asks for no permission for Snap Shot.")).toBeVisible();
     expect(within(dialog).getByText("Capture border")).toBeVisible();
-    expect(within(dialog).getAllByText("Planned").length).toBeGreaterThan(0);
+    expect(within(dialog).getByText("Unavailable on Windows. Captures carry the image only.")).toBeVisible();
+    expect(within(dialog).queryByText("Planned")).toBeNull();
+    expect(screen.queryByText("Planned")).toBeNull();
     expect(screen.getByRole("switch", { name: "Include accessibility text" })).toBeDisabled();
   });
 });

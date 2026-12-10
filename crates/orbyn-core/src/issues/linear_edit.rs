@@ -223,10 +223,9 @@ impl Linear {
             input.insert("assigneeId".into(), json!(assignee));
         }
         let value = self
-            .graph(
+            .graph_write(
                 ISSUE_UPDATE_MUTATION,
                 json!({ "id": issue, "input": Value::Object(input) }),
-                false,
             )
             .await?;
         if value
@@ -263,10 +262,9 @@ impl Linear {
             .ok_or_else(|| CoreError::Invalid("That state is not one Linear offers.".into()))?;
         let issue = self.issue_internal_id(scope, key).await?;
         let value = self
-            .graph(
+            .graph_write(
                 ISSUE_UPDATE_MUTATION,
                 json!({ "id": issue, "input": { "stateId": state_id } }),
-                false,
             )
             .await?;
         if value

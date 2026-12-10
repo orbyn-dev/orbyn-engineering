@@ -144,6 +144,11 @@ async fn a_run_is_cancelled_at_the_daily_cap_and_shows_what_it_spent() {
         (stopped.turns_spent, stopped.state),
         (1, wire::BackgroundRunState::Stopped)
     );
+    assert!(stopped.daily_budget_reached);
+    assert_eq!(stopped.next_window_at.as_deref(), Some(reset.as_str()));
+    let crew = w.core.background_get(&id).unwrap();
+    assert!(crew.daily_budget_reached);
+    assert_eq!(crew.next_window_at.as_deref(), Some(reset.as_str()));
 
     // The task stopped with it, and the ledger holds one row: this run, today, one turn of alpha.
     let tasks = w.core.store.crew_tasks_in_crew(&run.id).unwrap();

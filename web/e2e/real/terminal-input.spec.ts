@@ -1,12 +1,17 @@
+import { chmodSync, copyFileSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
-import { send, settled, startProject, threadIdOf, type Service } from "./service";
+import { FAKE_ENGINE, send, settled, startProject, threadIdOf, toggleTerminal, type Service } from "./service";
 
 /**
- * G15: the smart terminal input (the editor under the terminal) in a real browser against the real service and a real shell.
+ * G15 and G16: the smart terminal input (the editor under the terminal) in a real browser against the real service and a real shell.
  * Cases: Enter runs the line once; Ctrl+R lists it, a secret-looking line is masked and never kept; Tab completes a file name
  * from the real listing; a long paste is held until a second Enter; a multi-line command survives a reload while a secret on
- * any line is never kept; and, when the shell marks its commands (OSC 133 `D;<code>`, as terminal-command-chip.spec.ts prints
- * them), a row shows how the command ended with its mark and `· 1 failed`.
+ * any line is never kept; when the shell marks its commands (OSC 133 `D;<code>`, as terminal-command-chip.spec.ts prints
+ * them), a row shows how the command ended with its mark and `· 1 failed`; Plain English Undo within 10 seconds cancels a
+ * started run and removes a queued prompt, restoring the text to the line; an unreachable engine shows Try again and sends
+ * only on retry once reachable; and a signed-out engine shows Sign in and copies the sign-in command.
  * Not reached: the native window, a real engine's proposal event, PowerShell and cmd, and an in-place service restart.
  */
 
@@ -31,7 +36,7 @@ async function openTerminal(page: Page) {
   await expect(page).toHaveURL(/#\/threads\//);
   const id = threadIdOf(page);
   await settled(service, id);
-  await page.getByRole("button", { name: "Terminal", exact: true }).click();
+  await toggleTerminal(page);
   await expect(field(page)).toBeVisible({ timeout: 30_000 });
 }
 
@@ -167,4 +172,219 @@ test("a row shows how a command ended when the shell marks it", async ({ page })
   await expect(ok.locator(".term-input-when")).not.toContainText("failed");
   await expect(bad.getByLabel("Failed")).toBeVisible();
   await expect(bad.locator(".term-input-when")).toHaveText(/ · 1 failed$/);
+});
+
+/** Writes a Codex stand-in that reports `Not logged in` on `login status` and delegates everything else to `FAKE_ENGINE`. */
+function writeSignedOutCodex(dir: string): string {
+  const script = join(dir, "codex-signed-out.mjs");
+  writeFileSync(
+    script,
+    `import { spawnSync } from "node:child_process";
+const args = process.argv.slice(2);
+if (args[0] === "login" && args[1] === "status") {
+  console.log("Not logged in");
+  process.exit(1);
+}
+const result = spawnSync(${JSON.stringify(FAKE_ENGINE)}, args, { stdio: "inherit" });
+process.exit(result.status ?? 1);
+`,
+  );
+  if (process.platform === "win32") {
+    const cmd = join(dir, "codex.cmd");
+    writeFileSync(cmd, `@echo off\r\n"${process.execPath}" "${script}" %*\r\n`);
+    return cmd;
+  }
+  const wrapper = join(dir, "codex");
+  writeFileSync(wrapper, `#!/bin/sh\nexec '${process.execPath}' '${script}' "$@"\n`);
+  chmodSync(wrapper, 0o755);
+  return wrapper;
+}
+
+test("Plain English Undo within 10 seconds stops a started run and removes a queued prompt, restoring the input line", async ({ page }) => {
+  test.setTimeout(120_000);
+  const { service: hangService, projectId: hangProjectId } = await startProject({
+    fakeEngines: true,
+    env: { ORBYN_FAKE_HANG_ALL: "1" },
+  });
+  try {
+    const title = "G16 Undo";
+    const thread = await hangService.api<{ id: string }>("POST", "/api/threads", {
+      project_id: hangProjectId,
+      engine: "claude",
+      title,
+      model: null,
+      worktree: null,
+      skill_profile: null,
+    });
+    await page.goto(`${hangService.page}#/threads/${thread.id}`);
+    await toggleTerminal(page);
+    await expect(field(page)).toBeVisible({ timeout: 30_000 });
+
+    const firstPrompt = "why does the build fail?";
+    await field(page).fill(firstPrompt);
+    await expect(page.locator(".term-input-chip")).toHaveText("Prompt to Claude Code");
+    await expect(page.locator(".term-input-note")).toContainText("Reads like a question. Enter sends it as a prompt to Claude Code");
+
+    const runStarted = page.waitForResponse(
+      (response) => response.request().method() === "POST" && new URL(response.url()).pathname === `/api/threads/${thread.id}/runs`,
+    );
+    await field(page).press("Enter");
+    const runResponse = await runStarted;
+    expect(runResponse.ok()).toBe(true);
+    expect(runResponse.request().postDataJSON()).toEqual({ prompt: firstPrompt, purpose: "terminal_proposal" });
+    await expect(field(page)).toHaveValue("");
+
+    const undoBar = page.locator(".term-input-undo");
+    await expect(undoBar).toContainText("Sent to Claude Code as a prompt. Undo stops the run that started.");
+    const cancelled = page.waitForResponse(
+      (response) => response.request().method() === "POST" && /^\/api\/runs\/[^/]+\/cancel$/.test(new URL(response.url()).pathname),
+    );
+    await undoBar.getByRole("button", { name: "Undo", exact: true }).click();
+    expect((await cancelled).ok()).toBe(true);
+    await expect(page.locator(".toasts .toast").filter({ hasText: "Stopped the run that started. Your text is back in the line." })).toBeVisible();
+    await expect(field(page)).toHaveValue(firstPrompt);
+    await expect(field(page)).toBeFocused();
+    await expect(undoBar).toHaveCount(0);
+    await settled(hangService, thread.id);
+
+    // A prompt sent while another run is active is queued, and Undo withdraws it from the queue.
+    await field(page).fill("");
+    await send(page, "keep busy", { id: thread.id, title });
+    await expect(page.getByRole("button", { name: "Stop", exact: true })).toBeVisible({ timeout: 15_000 });
+
+    const queuedPrompt = "why did the test fail?";
+    await field(page).fill(queuedPrompt);
+    const queued = page.waitForResponse(
+      (response) => response.request().method() === "POST" && new URL(response.url()).pathname === `/api/threads/${thread.id}/queue`,
+    );
+    await field(page).press("Enter");
+    expect((await queued).ok()).toBe(true);
+    await expect(undoBar).toContainText("Queued behind the current run. Undo takes it out of the queue.");
+    await expect
+      .poll(async () => (await hangService.api<{ prompt: string }[]>("GET", `/api/threads/${thread.id}/queue`)).map((item) => item.prompt))
+      .toEqual([queuedPrompt]);
+
+    const removed = page.waitForResponse(
+      (response) => response.request().method() === "DELETE" && new URL(response.url()).pathname.startsWith("/api/queue/"),
+    );
+    await undoBar.getByRole("button", { name: "Undo", exact: true }).click();
+    expect((await removed).ok()).toBe(true);
+    await expect(page.locator(".toasts .toast").filter({ hasText: "Took it out of the queue. Your text is back in the line." })).toBeVisible();
+    await expect(field(page)).toHaveValue(queuedPrompt);
+    await expect(field(page)).toBeFocused();
+    await expect(undoBar).toHaveCount(0);
+    expect(await hangService.api<unknown[]>("GET", `/api/threads/${thread.id}/queue`)).toEqual([]);
+
+    await expect(rows(page).filter({ hasText: firstPrompt })).toHaveCount(0);
+    await expect(rows(page).filter({ hasText: queuedPrompt })).toHaveCount(0);
+    const terminals = await hangService.api<{ id: string }[]>("GET", `/api/threads/${thread.id}/terminals`);
+    if (terminals.some((entry) => entry.id === "main")) {
+      const scrollback = await hangService.api<{ text: string }>("GET", `/api/threads/${thread.id}/terminals/main/scrollback`);
+      expect(scrollback.text).not.toContain(firstPrompt);
+      expect(scrollback.text).not.toContain(queuedPrompt);
+    }
+
+    await page.getByRole("button", { name: "Stop", exact: true }).click();
+    await settled(hangService, thread.id);
+  } finally {
+    await hangService.stop();
+  }
+});
+
+test("an unreachable engine shows Try again and sends only on retry once reachable, and a signed-out engine shows Sign in", async ({ page, context }) => {
+  test.setTimeout(120_000);
+  const scratch = mkdtempSync(join(tmpdir(), "orbyn-g16-edge-"));
+  const claudePath = join(scratch, process.platform === "win32" ? "claude.exe" : "claude");
+  const codexPath = writeSignedOutCodex(scratch);
+  const { service: edgeService, projectId: edgeProjectId } = await startProject({
+    env: { ORBYN_CLAUDE_BIN: claudePath, ORBYN_CODEX_BIN: codexPath },
+  });
+  try {
+    // Offline / unreachable engine: claude binary is missing initially, so Enter is blocked and Try again checks once.
+    const claudeThread = await edgeService.api<{ id: string }>("POST", "/api/threads", {
+      project_id: edgeProjectId,
+      engine: "claude",
+      title: "G16 Unreachable",
+      model: null,
+      worktree: null,
+      skill_profile: null,
+    });
+    await page.goto(`${edgeService.page}#/threads/${claudeThread.id}`);
+    await toggleTerminal(page);
+    await expect(field(page)).toBeVisible({ timeout: 30_000 });
+
+    const offlinePrompt = "why does the login test fail?";
+    await field(page).fill(offlinePrompt);
+    const note = page.locator(".term-input-note");
+    await expect(page.locator(".term-input-chip")).toHaveText("Not sent");
+    await expect(note).toContainText("Claude Code can't be reached, so this was not sent. It is not run in the shell either.");
+    const tryAgain = note.getByRole("button", { name: "Try again", exact: true });
+    await expect(tryAgain).toBeVisible();
+
+    await field(page).press("Enter");
+    await expect(field(page)).toHaveValue(offlinePrompt);
+    expect((await edgeService.api<{ active_run: unknown }>("GET", `/api/threads/${claudeThread.id}`)).active_run).toBeNull();
+
+    const stillDown = page.waitForResponse(
+      (response) => response.request().method() === "POST" && new URL(response.url()).pathname === "/api/engines/refresh",
+    );
+    await tryAgain.click();
+    expect((await stillDown).status()).toBe(200);
+    await expect(page.locator(".toasts .toast").filter({ hasText: "Claude Code still can't be reached." })).toBeVisible();
+    await expect(field(page)).toHaveValue(offlinePrompt);
+    expect((await edgeService.api<{ active_run: unknown }>("GET", `/api/threads/${claudeThread.id}`)).active_run).toBeNull();
+
+    // Once the engine binary exists, Try again refreshes engines and sends the waiting prompt.
+    if (process.platform === "win32") copyFileSync(FAKE_ENGINE, claudePath);
+    else symlinkSync(FAKE_ENGINE, claudePath);
+
+    const refreshed = page.waitForResponse(
+      (response) => response.request().method() === "POST" && new URL(response.url()).pathname === "/api/engines/refresh",
+    );
+    const sentRun = page.waitForResponse(
+      (response) => response.request().method() === "POST" && new URL(response.url()).pathname === `/api/threads/${claudeThread.id}/runs`,
+    );
+    await tryAgain.click();
+    expect((await refreshed).status()).toBe(200);
+    const runResponse = await sentRun;
+    expect(runResponse.ok()).toBe(true);
+    expect(runResponse.request().postDataJSON()).toEqual({ prompt: offlinePrompt, purpose: "terminal_proposal" });
+    await expect(field(page)).toHaveValue("");
+    await expect(page.locator(".term-input-undo")).toContainText("Sent to Claude Code as a prompt.");
+    await settled(edgeService, claudeThread.id);
+
+    // Signed-out engine: codex reports Not logged in, blocks Enter, and Sign in copies `codex login`.
+    await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: new URL(edgeService.page).origin });
+    const codexThread = await edgeService.api<{ id: string }>("POST", "/api/threads", {
+      project_id: edgeProjectId,
+      engine: "codex",
+      title: "G16 Signed out",
+      model: null,
+      worktree: null,
+      skill_profile: null,
+    });
+    await page.goto(`${edgeService.page}#/threads/${codexThread.id}`);
+    await toggleTerminal(page);
+    await expect(field(page)).toBeVisible({ timeout: 30_000 });
+
+    await page.evaluate(() => navigator.clipboard.writeText("before"));
+    await field(page).fill(offlinePrompt);
+    await expect(page.locator(".term-input-chip")).toHaveText("Not sent");
+    await expect(note).toContainText("Codex is not signed in, so this was not sent. It is not run in the shell either.");
+    const signIn = note.getByRole("button", { name: "Sign in", exact: true });
+    await expect(signIn).toBeVisible();
+
+    await field(page).press("Enter");
+    await expect(field(page)).toHaveValue(offlinePrompt);
+    expect((await edgeService.api<{ active_run: unknown }>("GET", `/api/threads/${codexThread.id}`)).active_run).toBeNull();
+
+    await signIn.click();
+    await expect(page.locator(".toasts .toast").filter({ hasText: "Copied the Codex sign-in command. Run it in a terminal." })).toBeVisible();
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe("codex login");
+    await expect(field(page)).toHaveValue(offlinePrompt);
+    expect((await edgeService.api<{ active_run: unknown }>("GET", `/api/threads/${codexThread.id}`)).active_run).toBeNull();
+  } finally {
+    await edgeService.stop();
+    rmSync(scratch, { recursive: true, force: true });
+  }
 });

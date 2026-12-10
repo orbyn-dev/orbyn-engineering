@@ -1,24 +1,30 @@
-//! The Crew Map, message and fact reads (Preview) over HTTP: `GET /api/crew/flow/map`, `/messages` and `/facts`. All three are
-//! listed in `orbyn_core::crew::changes::READS`, so Autopilot's N1 marker does not treat them as changes. Nothing here writes, opens a
-//! thread or moves a worker. Transport only: `orbyn_core::crew` builds each view by labels (a message's author, kind, time and
-//! delivery; a fact's key and class) and never returns a body, a value, a thread id, a path or the answer key. They are merged into
-//! `crew::routes` before the Preview layer, so with the flag off they answer as a route that is not there.
+//! The Crew Map, message and fact reads and lane-message write (Preview) over HTTP:
+//! `GET /api/crew/flow/map`, `/messages` and `/facts` (listed in `orbyn_core::crew::changes::READS`),
+//! and `POST /api/crew/flow/messages/send` (`writes()`, behind `local_only`, `Person`-class, and
+//! listed in `STATE_CHANGING`). Merged into `crew::routes` before the Preview layer, so with the
+//! flag off every route answers as a route that is not there.
 
 use axum::Json;
 use axum::Router;
 use axum::extract::State;
 use axum::response::IntoResponse;
-use axum::routing::get;
+use axum::routing::{get, post};
+use orbyn_contracts as wire;
 use orbyn_core::CoreError;
 
 use super::crew_tasks::page;
-use crate::http::{ApiResult, AppState, QueryMap};
+use crate::http::{ApiJson, ApiResult, AppState, QueryMap};
 
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/crew/flow/map", get(map))
         .route("/api/crew/flow/messages", get(messages))
         .route("/api/crew/flow/facts", get(facts))
+}
+
+/// The person's write to send a message directly into a worker lane. Merged into the `local_only` block of `crew::routes`.
+pub fn writes() -> Router<AppState> {
+    Router::new().route("/api/crew/flow/messages/send", post(send))
 }
 
 fn crew(query: &QueryMap) -> Result<&str, CoreError> {
@@ -46,4 +52,13 @@ async fn messages(State(state): State<AppState>, query: QueryMap) -> ApiResult<i
 /// `crew` (required).
 async fn facts(State(state): State<AppState>, query: QueryMap) -> ApiResult<impl IntoResponse> {
     Ok(Json(state.core.crew_flow_facts(crew(&query)?)?))
+}
+
+async fn send(
+    State(state): State<AppState>,
+    ApiJson(body): ApiJson<wire::FlowSendMessageBody>,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(
+        state.core.crew_send_lane_message(&body, "user").await?,
+    ))
 }

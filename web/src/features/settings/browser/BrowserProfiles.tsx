@@ -148,7 +148,7 @@ export function BrowserProfilesSection() {
 
   return (
     <>
-      <p className="setting-line-desc">A profile keeps cookies, storage and history between Browser tabs, so a sign-in lasts. A tab with no profile starts clean and forgets everything when it closes. A profile is open in one tab at a time.</p>
+      <p className="setting-line-desc">Profiles keep cookies and sign-ins across Browser tabs, one tab at a time. Tabs without a profile start fresh.</p>
       {refused ? (
         <div className="set-banner err" role="alert"><div>{refused}</div>
           <div className="set-banner-end"><Button small onClick={() => setRefused(null)}>Dismiss</Button></div></div>
@@ -165,7 +165,6 @@ export function BrowserProfilesSection() {
       {read.status === "ready" && profiles.length === 0 && !adding ? (
         <div className="set-empty">
           <b>No profiles yet</b>
-          <span className="t3">Tabs start clean and forget everything when they close. Make a profile to keep a sign-in between tabs.</span>
           <Button icon={<Plus size={13} aria-hidden />} onClick={() => setAdding(true)}>New profile</Button>
         </div>
       ) : null}
@@ -191,12 +190,12 @@ export function BrowserProfilesSection() {
       ) : null}
       {step?.kind === "clear" ? (
         <ConfirmDialog title={`Clear the profile ${cap(step.profile.name, NAME_SHOWN)}?`} tone="danger" cancelFocus confirmLabel="Clear profile" onClose={() => setStep(null)} onConfirm={() => confirm(step)}>
-          <p>Its cookies, storage and history are removed, so you will be signed out of the sites it kept. The profile and its name stay. This can’t be undone.</p>
+          <p>Removes cookies, storage, and history while keeping the profile name. Can’t be undone.</p>
         </ConfirmDialog>
       ) : null}
       {step?.kind === "delete" ? (
         <ConfirmDialog title={`Delete the profile ${cap(step.profile.name, NAME_SHOWN)}?`} tone="danger" cancelFocus confirmLabel="Delete profile" onClose={() => setStep(null)} onConfirm={() => confirm(step)}>
-          <p>The profile, its name and everything it kept are removed from this computer. Tabs can no longer pick it. This can’t be undone.</p>
+          <p>Removes this profile and all stored data from this device. Can’t be undone.</p>
         </ConfirmDialog>
       ) : null}
       {renaming ? <RenameDialog profile={renaming} onClose={() => setStep(null)} onRenamed={(name) => renamed(renaming, name)} /> : null}

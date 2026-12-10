@@ -5,6 +5,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
+use super::secrets::{account_home, proof_secrets};
 use super::{Confinement, ResolvedCommand};
 use crate::error::{CoreError, Result};
 
@@ -74,6 +75,12 @@ pub(super) fn profile(confinement: &Confinement) -> String {
             "(deny file-read* file-write* (subpath (param \"C{index}\")))\n"
         ));
     }
+    // Read-only paths come last of the writes: a file the brief does not name can be read but not changed, renamed over or removed.
+    for index in 0..confinement.read_only.len() {
+        text.push_str(&format!(
+            "(deny file-write* (subpath (param \"O{index}\")))\n"
+        ));
+    }
     // The folders on the way down to an allowance may be looked at (not listed or read), so
     // a path through them can be walked, such as `cd` into the checkout.
     for index in 0..route(confinement).len() {
@@ -133,7 +140,8 @@ fn above(confinement: &Confinement) -> Vec<PathBuf> {
     let mut found: Vec<PathBuf> = Vec::new();
     let roots = std::iter::once(&confinement.data)
         .chain(confinement.transcripts.iter().map(|t| &t.root))
-        .chain(confinement.closed.iter());
+        .chain(confinement.closed.iter())
+        .chain(confinement.read_only.iter());
     for root in roots {
         for folder in root.ancestors() {
             if !found.iter().any(|f| f == folder) {
@@ -210,6 +218,13 @@ fn parameters(confinement: &Confinement) -> Vec<(String, PathBuf)> {
             .enumerate()
             .map(|(index, path)| (format!("C{index}"), path.clone())),
     );
+    all.extend(
+        confinement
+            .read_only
+            .iter()
+            .enumerate()
+            .map(|(index, path)| (format!("O{index}"), path.clone())),
+    );
     for (prefix, paths) in [("M", route(confinement)), ("A", above(confinement))] {
         all.extend(
             paths
@@ -246,115 +261,6 @@ fn wrap_with(
     command.program = TOOL.into();
     command.prefix = prefix;
     Ok(())
-}
-
-/// The credential folders under the home, relative to it. Toolchain folders (`~/.cargo`, `~/.rustup`, npm's) are not listed: a test
-/// needs them.
-const SECRET_FOLDERS: [&str; 8] = [
-    ".ssh",
-    ".aws",
-    ".gnupg",
-    ".config/gh",
-    ".netrc",
-    ".docker",
-    ".kube",
-    "Library/Keychains",
-];
-
-/// The person's credential folders that the proof may not read, named by parameter `S0`, `S1`..., never in the profile text. Under
-/// each home (`HOME`, and the account's own home from the user database when it differs, since the service may start with another
-/// `HOME`) a folder is denied as written, under the home's real path, at its own real path when it is a link (a dotfiles `~/.ssh`),
-/// and at the real path of every link inside it (`~/.ssh/id_ed25519 -> dotfiles/...`). Fails closed: an unset, empty or relative
-/// `HOME`, or a home that does not resolve (either one), is an error, never an empty list, because the proof would then run with no
-/// credential denials at all.
-fn proof_secrets(home: Option<OsString>, account_home: Option<PathBuf>) -> Result<Vec<PathBuf>> {
-    let refuse = |why: &str| {
-        CoreError::EngineUnavailable(format!(
-            "The check cannot be restricted from the credential folders: {why}."
-        ))
-    };
-    let home = home
-        .filter(|home| !home.is_empty())
-        .map(PathBuf::from)
-        .ok_or_else(|| refuse("HOME is not set"))?;
-    if !home.is_absolute() {
-        return Err(refuse("HOME is not an absolute path"));
-    }
-    let account = account_home
-        .filter(|path| path.is_absolute())
-        .ok_or_else(|| refuse("the account's home folder is unknown"))?;
-    let mut found: Vec<PathBuf> = Vec::new();
-    for base in [home, account] {
-        let real_base = std::fs::canonicalize(&base)
-            .map_err(|_| refuse(&format!("{} does not resolve", base.display())))?;
-        for part in SECRET_FOLDERS {
-            for named in [base.join(part), real_base.join(part)] {
-                let resolved = std::fs::canonicalize(&named).ok();
-                for path in std::iter::once(named).chain(resolved.clone()) {
-                    push_unique(&mut found, path);
-                }
-                if let Some(real) = resolved {
-                    let targets = linked_targets(&real, &real_base).ok_or_else(|| {
-                        refuse("a credential folder holds too many entries to check its links")
-                    })?;
-                    for target in targets {
-                        push_unique(&mut found, target);
-                    }
-                }
-            }
-        }
-    }
-    Ok(found)
-}
-
-fn push_unique(found: &mut Vec<PathBuf>, path: PathBuf) {
-    if !found.contains(&path) {
-        found.push(path);
-    }
-}
-
-/// The real path of each link found inside `folder`, left out when it is the home or holds the home, which a rule would turn into a
-/// denial of everything. `None` when the folder is bigger or deeper than the bound: a walk that stops early would leave links
-/// unchecked, so the caller refuses (fails closed) instead.
-fn linked_targets(folder: &Path, home: &Path) -> Option<Vec<PathBuf>> {
-    const DEPTH: usize = 8;
-    const ENTRIES: usize = 2000;
-    let mut targets = Vec::new();
-    let mut seen = 0;
-    let mut pending = vec![(folder.to_path_buf(), 0)];
-    while let Some((dir, depth)) = pending.pop() {
-        let Ok(entries) = std::fs::read_dir(&dir) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            seen += 1;
-            if seen > ENTRIES {
-                return None;
-            }
-            let path = entry.path();
-            let Ok(kind) = entry.file_type() else {
-                continue;
-            };
-            if kind.is_symlink() {
-                if let Ok(real) = std::fs::canonicalize(&path)
-                    && !home.starts_with(&real)
-                {
-                    targets.push(real);
-                }
-            } else if kind.is_dir() {
-                if depth + 1 >= DEPTH {
-                    return None;
-                }
-                pending.push((path, depth + 1));
-            }
-        }
-    }
-    Some(targets)
-}
-
-/// The account's home folder from the user database (not the environment).
-pub(super) fn account_home() -> Option<PathBuf> {
-    crate::util::account_home()
 }
 
 /// Whether the proof's credential denials can be built on this machine (`None`), or why not. Checked before a proof is allowed to

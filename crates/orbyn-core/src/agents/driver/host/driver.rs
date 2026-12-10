@@ -21,7 +21,7 @@ use super::{confinement, options};
 use crate::agents::driver::pipes::resolve_engine;
 use crate::agents::driver::{
     ApprovalSpec, EngineDescriptor, EngineDriver, EngineEvent, EngineProbe, ModelCatalog,
-    NativeSessionReplay, ProbeDir, RunHandle, RunSpec, UpdatePlan, WarmProcess,
+    NativeSessionReplay, ProbeDir, RunHandle, RunKind, RunSpec, UpdatePlan, WarmProcess,
 };
 use crate::error::{CoreError, Result};
 
@@ -55,20 +55,87 @@ pub(super) fn always_sdk() -> PathSetting {
     Arc::new(|| Ok(EnginePath::Sdk))
 }
 
+/// Non-secret check for whether a credential is saved in the OS keychain.
+pub type SavedKeyCheck = Arc<dyn Fn() -> bool + Send + Sync>;
+
 pub struct HostDriver {
     inner: Arc<dyn EngineDriver>,
     pool: Arc<Pool>,
     /// The person's own program (`claude`), which the SDK drives.
     program: String,
+    /// The launch arguments the person configured for `program`; only Pi sends them.
+    args: Vec<String>,
     /// The ACP agent this driver starts; `None` for every other family.
     acp: Option<HostAcpAgent>,
     path: PathSetting,
+    has_saved_key: Option<SavedKeyCheck>,
     /// Tests read the Claude history from a fixture root instead of the person's folder.
     #[cfg(test)]
     history_root: Option<PathBuf>,
 }
 
 impl HostDriver {
+    fn has_cursor_key(&self) -> bool {
+        has_cursor_login_env() || self.has_saved_key.as_ref().is_some_and(|check| check())
+    }
+
+    /// Cursor's `models` RPC through the engine host: requires a saved or env API key and
+    /// never falls back to `cursor-agent` or notes a start failure.
+    async fn cursor_models(&self) -> Result<Option<ModelCatalog>> {
+        if !self.has_cursor_key() {
+            return Err(CoreError::EngineUnavailable(
+                "API key required. Save a Cursor API key under API key storage to load models."
+                    .to_owned(),
+            ));
+        }
+        let connection = self
+            .pool
+            .acquire()
+            .await
+            .map_err(|unavailable| CoreError::EngineUnavailable(unavailable.0))?;
+        match connection.request("models", json!({})).await {
+            Ok(reply) => Ok(Some(cursor_catalog(&reply))),
+            Err(RequestError::Unsupported(_)) => Ok(None),
+            Err(error) => {
+                if self.pool.is_sdk_missing() || error.sdk_missing() {
+                    return Err(CoreError::EngineUnavailable(
+                        "This build does not include the Cursor SDK.".to_owned(),
+                    ));
+                }
+                if let RequestError::Failed(host_error) = &error
+                    && host_error.effective_kind() == ErrorKind::Auth
+                {
+                    return Err(CoreError::EngineUnavailable(
+                        "API key required. Check your saved Cursor API key and try again."
+                            .to_owned(),
+                    ));
+                }
+                Err(refused(error))
+            }
+        }
+    }
+
+    /// Pi's host-wide `models`: the host starts a throwaway `pi` in a private folder with the person's program and
+    /// launch arguments and lists what it reports. A failed request is the caller's error; only a host that does
+    /// not offer the request leaves Pi without a catalog.
+    async fn pi_models(&self) -> Result<Option<ModelCatalog>> {
+        let connection = self
+            .pool
+            .acquire()
+            .await
+            .map_err(|unavailable| CoreError::EngineUnavailable(unavailable.0))?;
+        let probe = ProbeDir::new()?;
+        let mut fields = json!({ "cwd": probe.path(), "piPath": self.program });
+        if !self.args.is_empty() {
+            fields["args"] = json!(self.args);
+        }
+        match connection.request("models", fields).await {
+            Ok(reply) => Ok(Some(acp::catalog(&reply))),
+            Err(RequestError::Unsupported(_)) => Ok(None),
+            Err(error) => Err(refused(error)),
+        }
+    }
+
     /// True for the Claude family while the person's setting is the CLI path: the wrapped Rust driver runs, so it may warm.
     fn warms(&self) -> bool {
         self.pool.family == "claude" && (self.path)().is_ok_and(|path| path == EnginePath::Cli)
@@ -93,8 +160,10 @@ impl HostDriver {
             inner,
             pool,
             program,
+            args: Vec::new(),
             acp,
             path: always_sdk(),
+            has_saved_key: None,
             #[cfg(test)]
             history_root: None,
         }
@@ -106,11 +175,27 @@ impl HostDriver {
             inner,
             pool,
             program: String::new(),
+            args: Vec::new(),
             acp: Some(agent),
             path: always_sdk(),
+            has_saved_key: None,
             #[cfg(test)]
             history_root: None,
         }
+    }
+
+    /// Checks whether a credential is saved in the OS keychain without reading the secret.
+    #[must_use]
+    pub fn with_saved_key(mut self, has_saved_key: SavedKeyCheck) -> Self {
+        self.has_saved_key = Some(has_saved_key);
+        self
+    }
+
+    /// The launch arguments the person configured for the program.
+    #[must_use]
+    pub fn with_args(mut self, args: Vec<String>) -> Self {
+        self.args = args;
+        self
     }
 
     /// Lets the person's setting pick the path for each run.
@@ -144,10 +229,179 @@ impl HostDriver {
         Ok(None)
     }
 
-    /// The turn's text alone: Orbyn's context goes in the system prompt (`options`).
-    fn message(spec: &RunSpec) -> &str {
-        &spec.user_prompt
+    /// Probes the engine, checking bundled `@cursor/sdk` and passive Cursor login state when `family == "cursor"`.
+    pub(super) async fn probe_with_cursor_key(&self, has_cursor_key: bool) -> EngineProbe {
+        if self.pool.family == "cursor" {
+            let mut probe = EngineProbe::default();
+            let host_status = self.pool.status().await;
+            let host_program = self.pool.program();
+            if !host_status.sdk_missing
+                && host_program.is_file()
+                && has_bundled_cursor_sdk(host_program)
+            {
+                probe.path = Some(host_program.to_path_buf());
+            }
+            probe.problem = self.pool.state().problem();
+            // Hosted Cursor runs @cursor/sdk and API key storage, never `cursor-agent login`.
+            probe.sign_in_command = None;
+            probe.auth = Some(if probe.path.is_some() {
+                if has_cursor_key {
+                    orbyn_contracts::AuthState::LoggedIn
+                } else {
+                    orbyn_contracts::AuthState::LoggedOut
+                }
+            } else {
+                orbyn_contracts::AuthState::Unknown
+            });
+            return probe;
+        }
+
+        let mut probe = self.inner.probe().await;
+        if probe.problem.is_none() {
+            probe.problem = self.pool.state().problem();
+        }
+        probe
     }
+
+    /// The turn's text. Orbyn's context goes in the system prompt (`options`) for the families that
+    /// carry one; Pi's options have no such channel, so its message is the whole prompt.
+    /// `/compact` runs a compaction command rather than a prompt, so it goes as the user prompt alone.
+    fn message<'a>(family: &str, spec: &'a RunSpec) -> &'a str {
+        if family == "pi" && spec.kind != RunKind::Compact {
+            &spec.prompt
+        } else {
+            &spec.user_prompt
+        }
+    }
+}
+
+fn has_bundled_cursor_sdk(host_program: &Path) -> bool {
+    let Some(host_dir) = host_program.parent() else {
+        return false;
+    };
+    [
+        "sdk/node_modules/@cursor/sdk",
+        "../Resources/sdk/node_modules/@cursor/sdk",
+        "../node_modules/@cursor/sdk",
+    ]
+    .iter()
+    .any(|rel| host_dir.join(rel).exists())
+}
+
+fn cursor_catalog(value: &Value) -> ModelCatalog {
+    use orbyn_contracts::{ModelInfo, ModelOption, ModelOptionValue};
+
+    let models = value
+        .get("models")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|model| {
+            let id = model.get("id").and_then(Value::as_str)?.to_owned();
+            let variants = model.get("variants").and_then(Value::as_array);
+            let mut default_variant = false;
+            let mut default_params: Vec<(&str, &str)> = Vec::new();
+            for variant in variants.into_iter().flatten() {
+                if variant.get("isDefault").and_then(Value::as_bool) == Some(true) {
+                    default_variant = true;
+                    for param in variant
+                        .get("params")
+                        .and_then(Value::as_array)
+                        .into_iter()
+                        .flatten()
+                    {
+                        if let (Some(pid), Some(pval)) = (
+                            param.get("id").and_then(Value::as_str),
+                            param.get("value").and_then(Value::as_str),
+                        ) {
+                            default_params.push((pid, pval));
+                        }
+                    }
+                }
+            }
+            let options = match model.get("parameters").and_then(Value::as_array) {
+                Some(parameters) => parameters
+                    .iter()
+                    .filter_map(|param| {
+                        let param_id = param.get("id").and_then(Value::as_str)?.to_owned();
+                        let param_label = param
+                            .get("displayName")
+                            .or_else(|| param.get("label"))
+                            .and_then(Value::as_str)
+                            .map(str::to_owned)
+                            .unwrap_or_else(|| param_id.clone());
+                        let values: Vec<ModelOptionValue> = param
+                            .get("values")
+                            .and_then(Value::as_array)
+                            .into_iter()
+                            .flatten()
+                            .filter_map(|val| {
+                                let val_id = val
+                                    .get("value")
+                                    .or_else(|| val.get("id"))
+                                    .and_then(Value::as_str)?
+                                    .to_owned();
+                                let val_label = val
+                                    .get("displayName")
+                                    .or_else(|| val.get("label"))
+                                    .and_then(Value::as_str)
+                                    .map(str::to_owned)
+                                    .unwrap_or_else(|| val_id.clone());
+                                let default = val.get("isDefault").and_then(Value::as_bool)
+                                    == Some(true)
+                                    || default_params
+                                        .iter()
+                                        .any(|(pid, pval)| *pid == param_id && *pval == val_id);
+                                Some(ModelOptionValue {
+                                    id: val_id,
+                                    label: val_label,
+                                    default,
+                                    description: val
+                                        .get("description")
+                                        .and_then(Value::as_str)
+                                        .map(str::to_owned),
+                                })
+                            })
+                            .collect();
+                        (!values.is_empty()).then_some(ModelOption {
+                            id: param_id,
+                            label: param_label,
+                            values,
+                        })
+                    })
+                    .collect(),
+                None => acp::efforts_option(model),
+            };
+            let is_default =
+                model.get("isDefault").and_then(Value::as_bool) == Some(true) || default_variant;
+            Some(ModelInfo {
+                label: model
+                    .get("displayName")
+                    .or_else(|| model.get("name"))
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| id.clone()),
+                description: model
+                    .get("description")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
+                is_default,
+                custom: false,
+                options,
+                input_modalities: Vec::new(),
+                upgrade: None,
+                id,
+            })
+        })
+        .collect();
+    ModelCatalog::engine(models)
+}
+
+fn has_cursor_login_env() -> bool {
+    std::env::var_os("CURSOR_API_KEY").is_some_and(|value| !value.is_empty())
+        || !crate::host::child_env::inherited_login("cursor")
+            .0
+            .is_empty()
 }
 
 /// A request that failed, as the error `start_run` returns.
@@ -175,6 +429,15 @@ fn refused(error: RequestError) -> CoreError {
 /// An `open` that failed, as the error `start_run` returns. ACP's mapping is one place
 /// (`acp::open_failed`) so a later status hook is a one-line change.
 fn begin_failed(family: &str, resume: bool, engine_id: &str, error: RequestError) -> CoreError {
+    if family == "cursor"
+        && let RequestError::Failed(host_error) = &error
+        && host_error.effective_kind() == ErrorKind::Auth
+    {
+        return CoreError::EngineUnavailable(
+            "API key required. Save a Cursor API key under API key storage and try again."
+                .to_owned(),
+        );
+    }
     if family != "acp" {
         return refused(error);
     }
@@ -193,15 +456,56 @@ fn begin_failed(family: &str, resume: bool, engine_id: &str, error: RequestError
     refused(error)
 }
 
+enum BeginError {
+    Open(RequestError),
+    Send(RequestError),
+}
+
+impl BeginError {
+    fn sdk_missing(&self) -> bool {
+        match self {
+            Self::Open(error) | Self::Send(error) => error.sdk_missing(),
+        }
+    }
+}
+
+/// A `send` that failed, as the error `start_run` returns.
+fn send_failed(family: &str, engine_id: &str, error: RequestError) -> CoreError {
+    if let RequestError::Failed(host_error) = &error {
+        match host_error.effective_kind() {
+            ErrorKind::Unsupported => {
+                return CoreError::Unsupported(
+                    host_error
+                        .message_text()
+                        .unwrap_or("This provider does not support this request.")
+                        .to_owned(),
+                );
+            }
+            ErrorKind::InvalidRequest => {
+                return CoreError::Invalid(
+                    host_error
+                        .message_text()
+                        .unwrap_or("Invalid request.")
+                        .to_owned(),
+                );
+            }
+            _ => {}
+        }
+    }
+    begin_failed(family, false, engine_id, error)
+}
+
+#[allow(clippy::too_many_arguments)]
 async fn begin(
     connection: &Arc<Connection>,
+    family: &str,
     spec: &RunSpec,
     options: (Value, Value),
     confinement: Option<Value>,
     send_id: u64,
     message_id: &str,
     resume_at: Option<&str>,
-) -> std::result::Result<(Value, Value), RequestError> {
+) -> std::result::Result<(Value, Value), BeginError> {
     let operation = if spec.resume.is_some() {
         "resume"
     } else {
@@ -227,20 +531,38 @@ async fn begin(
     if let Some(confinement) = confinement {
         open["confinement"] = confinement;
     }
-    let opened = connection.request("open", open).await?;
+    let opened = connection
+        .request("open", open)
+        .await
+        .map_err(BeginError::Open)?;
+    let text = HostDriver::message(family, spec);
+    let message = if family == "pi" && !spec.attachments.is_empty() {
+        let attachments: Vec<String> = spec
+            .attachments
+            .iter()
+            .map(|path| path.to_string_lossy().into_owned())
+            .collect();
+        json!({
+            "text": text,
+            "attachments": attachments,
+        })
+    } else {
+        json!(text)
+    };
     let accepted = connection
         .request_accepting(
             send_id,
             "send",
             json!({
                 "sessionId": spec.run_id,
-                "message": HostDriver::message(spec),
+                "message": message,
                 "messageId": message_id,
                 "options": send_options,
             }),
             send_id,
         )
-        .await?;
+        .await
+        .map_err(BeginError::Send)?;
     Ok((opened, accepted))
 }
 
@@ -248,11 +570,12 @@ async fn begin(
 impl EngineDriver for HostDriver {
     fn descriptor(&self) -> EngineDescriptor {
         let mut descriptor = self.inner.descriptor();
-        // The Cursor SDK has no approval request: its one mode is No approvals, whatever the Rust driver offered.
-        if self.pool.family == "cursor" {
+        // The Cursor SDK and Pi have no approval request: the one mode is No approvals, whatever the Rust driver offered.
+        if matches!(self.pool.family.as_str(), "cursor" | "pi") {
             descriptor.capabilities.permission_modes =
                 vec![orbyn_contracts::PermissionMode::NoApprovals];
         }
+        // Pi reaches Orbyn's MCP tools (skill tools included) through Orbyn's own extension (`pi_extension`).
         descriptor
     }
 
@@ -277,12 +600,23 @@ impl EngineDriver for HostDriver {
     }
 
     fn check_launch_available(&self) -> Result<()> {
+        if self.pool.family == "cursor" {
+            if self.pool.is_sdk_missing() {
+                return Err(CoreError::EngineUnavailable(
+                    "This build does not include the Cursor SDK.".into(),
+                ));
+            }
+            return Ok(());
+        }
         self.inner.check_launch_available()
     }
 
     async fn native_session_capabilities(
         &self,
     ) -> Result<Option<orbyn_contracts::AcpSessionCapabilities>> {
+        if matches!(self.pool.family.as_str(), "muse" | "pi" | "cursor") {
+            return Ok(None);
+        }
         self.inner.native_session_capabilities().await
     }
 
@@ -291,6 +625,11 @@ impl EngineDriver for HostDriver {
         cwd: &Path,
         cursor: Option<&str>,
     ) -> Result<orbyn_contracts::AcpNativeSessionPage> {
+        if matches!(self.pool.family.as_str(), "muse" | "pi" | "cursor") {
+            return Err(CoreError::Unsupported(
+                "This engine cannot list native sessions.".into(),
+            ));
+        }
         self.inner.list_native_sessions(cwd, cursor).await
     }
 
@@ -299,20 +638,25 @@ impl EngineDriver for HostDriver {
         cwd: &Path,
         session_id: &str,
     ) -> Result<NativeSessionReplay> {
+        if matches!(self.pool.family.as_str(), "muse" | "pi" | "cursor") {
+            return Err(CoreError::Unsupported(
+                "This engine cannot load native sessions.".into(),
+            ));
+        }
         self.inner.load_native_session(cwd, session_id).await
     }
 
     async fn delete_native_session(&self, cwd: &Path, session_id: &str) -> Result<()> {
+        if matches!(self.pool.family.as_str(), "muse" | "pi" | "cursor") {
+            return Err(CoreError::Unsupported(
+                "This engine cannot delete native sessions.".into(),
+            ));
+        }
         self.inner.delete_native_session(cwd, session_id).await
     }
 
     async fn probe(&self) -> EngineProbe {
-        let mut probe = self.inner.probe().await;
-        let state = self.pool.state();
-        if probe.problem.is_none() {
-            probe.problem = state.problem();
-        }
-        probe
+        self.probe_with_cursor_key(self.has_cursor_key()).await
     }
 
     fn family(&self) -> String {
@@ -408,6 +752,7 @@ impl EngineDriver for HostDriver {
             "claude" => options::claude(&spec, claude_path.as_deref()),
             "cursor" => options::cursor(&spec),
             "muse" => options::muse(&spec),
+            "pi" => options::pi(&spec, &self.program, &self.args)?,
             "acp" => match self.acp.as_ref() {
                 Some(agent) => options::acp(&spec, agent)?,
                 None => {
@@ -420,13 +765,14 @@ impl EngineDriver for HostDriver {
         };
         // Cursor's model and mode are per-send overrides as well as per-agent options; the
         // host hands them to `agent.send`. Muse takes the effort the same way.
-        let send_options = if matches!(family.as_str(), "cursor" | "muse") {
+        let send_options = if matches!(family.as_str(), "cursor" | "muse" | "pi") {
             options.clone()
         } else {
             json!({})
         };
         let (opened, accepted) = match begin(
             &connection,
+            &family,
             &spec,
             (options, send_options),
             confinement,
@@ -446,7 +792,12 @@ impl EngineDriver for HostDriver {
                 if sdk_missing {
                     self.pool.note_sdk_missing();
                 }
-                let error = begin_failed(&family, spec.resume.is_some(), &engine, error);
+                let error = match error {
+                    BeginError::Open(err) => {
+                        begin_failed(&family, spec.resume.is_some(), &engine, err)
+                    }
+                    BeginError::Send(err) => send_failed(&family, &engine, err),
+                };
                 connection.fire("closeSession", json!({ "sessionId": spec.run_id }));
                 if sdk_missing {
                     // Say what is wrong: the SDK is not in this build, not that the run could not be restricted.
@@ -506,8 +857,8 @@ impl EngineDriver for HostDriver {
         refresh: bool,
         probe: &crate::agents::tools_report::ToolsProbe,
     ) -> Result<Option<orbyn_contracts::EngineTools>> {
-        // Muse Code has no ACP mode: the wrapped driver would start `muse` as an ACP agent, which it is not.
-        if self.pool.family == "muse" {
+        // Muse Code, Pi, and hosted Cursor do not expose ACP tools through a CLI subprocess.
+        if matches!(self.pool.family.as_str(), "muse" | "pi" | "cursor") {
             return Ok(None);
         }
         self.inner.tools(cwd, init, refresh, probe).await
@@ -520,6 +871,12 @@ impl EngineDriver for HostDriver {
     async fn models(&self) -> Result<Option<ModelCatalog>> {
         if self.pool.family == "muse" {
             return Ok(None);
+        }
+        if self.pool.family == "pi" {
+            return self.pi_models().await;
+        }
+        if self.pool.family == "cursor" {
+            return self.cursor_models().await;
         }
         let Some(agent) = &self.acp else {
             return self.inner.models().await;
@@ -575,7 +932,23 @@ impl EngineDriver for HostDriver {
         self.inner.feedback(request).await
     }
 
-    async fn revert_session(&self, cwd: &Path, session: &str, before_turn: &str) -> Result<()> {
+    async fn revert_session(
+        &self,
+        cwd: &Path,
+        session: &str,
+        before_turn: &str,
+    ) -> Result<Option<String>> {
+        if self.pool.family == "pi" {
+            return super::pi_session::revert(
+                &self.pool,
+                &self.program,
+                &self.args,
+                cwd,
+                session,
+                before_turn,
+            )
+            .await;
+        }
         if self.pool.family != "claude" {
             return self.inner.revert_session(cwd, session, before_turn).await;
         }
@@ -596,10 +969,31 @@ impl EngineDriver for HostDriver {
                 Some(cwd),
             )?;
             self.pool.note_resume_at(&engine, session, &at)?;
-            return Ok(());
+            return Ok(None);
         }
         let at = crate::agents::claude_history::resume_point(session, before_turn, Some(cwd))?;
-        self.pool.note_resume_at(&engine, session, &at)
+        self.pool.note_resume_at(&engine, session, &at)?;
+        Ok(None)
+    }
+
+    async fn fork_session(
+        &self,
+        cwd: &Path,
+        session: &str,
+        at_turn: Option<&str>,
+    ) -> Result<Option<String>> {
+        if self.pool.family == "pi" {
+            return super::pi_session::fork(
+                &self.pool,
+                &self.program,
+                &self.args,
+                cwd,
+                session,
+                at_turn,
+            )
+            .await;
+        }
+        self.inner.fork_session(cwd, session, at_turn).await
     }
 
     async fn forget_revert(&self, _cwd: &Path, session: &str) {
@@ -611,6 +1005,13 @@ impl EngineDriver for HostDriver {
     }
 
     async fn catalog_key(&self) -> Option<String> {
+        if self.pool.family == "cursor" {
+            return Some(if self.has_cursor_key() {
+                "key".to_owned()
+            } else {
+                "no-key".to_owned()
+            });
+        }
         self.inner.catalog_key().await
     }
 
@@ -622,11 +1023,14 @@ impl EngineDriver for HostDriver {
     }
 
     fn sign_in_command(&self) -> Option<String> {
+        if self.pool.family == "cursor" {
+            return None;
+        }
         self.inner.sign_in_command()
     }
 
     fn keeps_turn_overrides(&self) -> bool {
-        self.inner.keeps_turn_overrides()
+        self.pool.family == "pi" || self.inner.keeps_turn_overrides()
     }
 
     // A warm process is a CLI process. It exists only while the person's setting is the CLI path (read each time, as a run reads
@@ -667,7 +1071,7 @@ impl EngineDriver for HostDriver {
     }
 
     fn supports_one_shot(&self) -> bool {
-        true
+        self.inner.supports_one_shot()
     }
 
     async fn one_shot(&self, prompt: &str, model: Option<&str>) -> Result<String> {

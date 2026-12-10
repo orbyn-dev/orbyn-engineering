@@ -88,6 +88,14 @@ fn env_flag(name: &str) -> bool {
     std::env::var(name).is_ok_and(|value| value == "1" || value == "true")
 }
 
+fn parse_default_on_flag(raw: Option<&str>) -> bool {
+    !matches!(raw, Some("0" | "false"))
+}
+
+fn env_flag_default_on(name: &str) -> bool {
+    parse_default_on_flag(std::env::var(name).ok().as_deref())
+}
+
 fn known_engine_ids(raw: Option<&std::ffi::OsStr>) -> Result<Option<Vec<String>>, String> {
     raw.map(|value| {
         let value = value
@@ -111,6 +119,28 @@ fn background_watch_interval(raw: Option<&std::ffi::OsStr>) -> Result<Option<Dur
                 "ORBYN_CREW_BACKGROUND_WATCH_INTERVAL_SECS must be 60 to 86400, or unset for off.",
             )?;
         Ok(Duration::from_secs(seconds))
+    })
+    .transpose()
+}
+
+/// Debug and test builds only: overrides the background listeners' interval down to 50ms,
+/// so real-service watch tests can run multi-window transitions in seconds. Release builds
+/// do not compile or read this variable.
+#[cfg(any(test, debug_assertions))]
+fn dev_background_watch_interval(
+    preview: bool,
+    raw: Option<&std::ffi::OsStr>,
+) -> Result<Option<Duration>, String> {
+    if !preview {
+        return Ok(None);
+    }
+    raw.map(|raw| {
+        let millis = raw
+            .to_str()
+            .and_then(|s| s.parse::<u64>().ok())
+            .filter(|ms| (50..=86_400_000).contains(ms))
+            .ok_or("ORBYN_DEV_BACKGROUND_WATCH_INTERVAL_MS must be 50 to 86400000, or unset.")?;
+        Ok(Duration::from_millis(millis))
     })
     .transpose()
 }
@@ -195,6 +225,7 @@ fn core_config(args: &ServeArgs, base_url: String) -> Result<CoreConfig, String>
         .map(|host| {
             host.with_acp(std::env::var("ORBYN_ENGINE_HOST_ACP").ok().as_deref())
                 .with_cursor(std::env::var("ORBYN_ENGINE_HOST_CURSOR").ok().as_deref())
+                .with_pi(std::env::var("ORBYN_ENGINE_HOST_PI").ok().as_deref())
         }),
     };
     if let Ok(seconds) = std::env::var("ORBYN_APPROVAL_TIMEOUT_SECS") {
@@ -210,21 +241,45 @@ fn core_config(args: &ServeArgs, base_url: String) -> Result<CoreConfig, String>
     }
     config.browser_headless = env_flag("ORBYN_BROWSER_HEADLESS");
     config.browser_in_process_gpu = env_flag("ORBYN_BROWSER_IN_PROCESS_GPU");
-    development_account(&mut config);
-    // Crew is Preview and has no screen yet: a developer turns its tools on here.
-    config.crew_preview = env_flag("ORBYN_CREW_PREVIEW");
+    #[cfg(debug_assertions)]
+    development_account(&mut config)?;
+    #[cfg(not(debug_assertions))]
+    apply_release_account(
+        &mut config,
+        std::env::var("ORBYN_ENGINE_URL").ok().as_deref(),
+    )?;
+    // Crew Preview is on by default; ORBYN_CREW_PREVIEW=0 or =false opts out.
+    config.crew_preview = env_flag_default_on("ORBYN_CREW_PREVIEW");
     // Debug builds only: the web real-service specs seed a skill proposal through this test seam. A release build
     // has neither the flag nor the route.
     #[cfg(debug_assertions)]
     {
         config.dev_seed_proposals = env_flag("ORBYN_DEV_SEED_PROPOSALS");
+        config.dev_seed_merges = env_flag("ORBYN_DEV_SEED_MERGES");
         config
             .dev_agent_device_install_url
             .clone_from(&args.dev_agent_device_install_url);
     }
-    config.code_mode = env_flag("ORBYN_CODE_MODE");
-    config.issues = env_flag("ORBYN_ISSUES");
-    config.multi_repo = env_flag("ORBYN_MULTI_REPO");
+    // Debug builds only: a real-service test shortens the hourly cleanup check. A release build ignores it.
+    #[cfg(debug_assertions)]
+    if let Some(millis) = std::env::var("ORBYN_AUTO_CLEANUP_CHECK_MS")
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+        .filter(|millis| *millis > 0)
+    {
+        config.auto_cleanup_check = Duration::from_millis(millis);
+    }
+    // Debug builds only: a real-service test shortens a watch's window. A release build ignores it.
+    #[cfg(debug_assertions)]
+    {
+        config.crew_watch_window_secs = std::env::var("ORBYN_CREW_WATCH_WINDOW_SECS")
+            .ok()
+            .and_then(|value| value.parse::<i64>().ok())
+            .filter(|secs| *secs > 0);
+    }
+    config.code_mode = env_flag_default_on("ORBYN_CODE_MODE");
+    config.issues = env_flag_default_on("ORBYN_ISSUES");
+    config.multi_repo = env_flag_default_on("ORBYN_MULTI_REPO");
     (
         config.crew_merge_required_checks,
         config.crew_merge_watch_interval,
@@ -240,24 +295,97 @@ fn core_config(args: &ServeArgs, base_url: String) -> Result<CoreConfig, String>
     } else {
         None
     };
+    #[cfg(any(test, debug_assertions))]
+    {
+        config.dev_background_watch_interval = dev_background_watch_interval(
+            config.crew_preview,
+            std::env::var_os("ORBYN_DEV_BACKGROUND_WATCH_INTERVAL_MS").as_deref(),
+        )?;
+    }
     Ok(config)
 }
 
-/// Turns on the account's development stand-in, for debug builds only: the gate
-/// `LocalOnly` and an in-memory backend with throwaway accounts (see
-/// `orbyn_core::account::dev`). A release build has neither the stand-in nor this
-/// flag, so the account stays `Off` there. Real sign-in is `Off` until every condition
-/// in docs/account.md, "Sign-in gate", holds.
+/// Turns on a local account backend, for debug builds only: either the in-memory
+/// development stand-in or a loopback Engine (requiring `--features engine-client`).
+/// A release build has neither switch, so the account stays `Off` there. Real sign-in
+/// is `Off` until every condition in docs/account.md, "Sign-in gate", holds.
 #[cfg(debug_assertions)]
-fn development_account(config: &mut CoreConfig) {
-    if env_flag("ORBYN_ACCOUNT_DEV") {
-        config.account_gate = orbyn_core::account::AccountGate::LocalOnly;
-        config.account_backend = orbyn_core::account::AccountBackendKind::Development;
+fn development_account(config: &mut CoreConfig) -> Result<(), String> {
+    let dev = env_flag("ORBYN_ACCOUNT_DEV");
+    let engine_url = std::env::var("ORBYN_ENGINE_URL").ok();
+    apply_development_account(config, dev, engine_url.as_deref())
+}
+
+#[cfg(debug_assertions)]
+fn apply_development_account(
+    config: &mut CoreConfig,
+    dev: bool,
+    engine_url: Option<&str>,
+) -> Result<(), String> {
+    let engine_url = engine_url.map(str::trim).filter(|value| !value.is_empty());
+    match (dev, engine_url) {
+        (true, Some(_)) => Err(
+            "Both the development account stand-in and ORBYN_ENGINE_URL are set; choose one local account backend."
+                .to_owned(),
+        ),
+        (true, None) => {
+            config.account_gate = orbyn_core::account::AccountGate::LocalOnly;
+            config.account_backend = orbyn_core::account::AccountBackendKind::Development;
+            Ok(())
+        }
+        (false, Some(address)) => enable_local_engine(config, address),
+        (false, None) => Ok(()),
     }
 }
 
-#[cfg(not(debug_assertions))]
-fn development_account(_config: &mut CoreConfig) {}
+#[cfg(all(debug_assertions, feature = "engine-client"))]
+fn enable_local_engine(config: &mut CoreConfig, address: &str) -> Result<(), String> {
+    orbyn_core::account::engine::validate_local_address(address).map_err(|_| {
+        "ORBYN_ENGINE_URL must be a loopback IP literal URL such as http://127.0.0.1:8080 (with no credentials)."
+            .to_owned()
+    })?;
+    config.account_gate = orbyn_core::account::AccountGate::LocalOnly;
+    config.account_backend = orbyn_core::account::AccountBackendKind::Engine {
+        address: address.to_owned(),
+    };
+    Ok(())
+}
+
+#[cfg(all(debug_assertions, not(feature = "engine-client")))]
+fn enable_local_engine(_config: &mut CoreConfig, _address: &str) -> Result<(), String> {
+    Err("ORBYN_ENGINE_URL requires building orbynd with `--features engine-client`.".to_owned())
+}
+
+/// Configures the release Orbyn Account backend from `ORBYN_ENGINE_URL` (defaulting to
+/// [`orbyn_core::account::DEFAULT_ENGINE_URL`]).
+#[cfg_attr(debug_assertions, allow(dead_code))]
+fn apply_release_account(config: &mut CoreConfig, engine_url: Option<&str>) -> Result<(), String> {
+    let override_url = engine_url.map(str::trim).filter(|value| !value.is_empty());
+    #[cfg(feature = "engine-client")]
+    {
+        let address = override_url.unwrap_or(orbyn_core::account::DEFAULT_ENGINE_URL);
+        orbyn_core::account::engine::validate_engine_address(address).map_err(|_| {
+            "ORBYN_ENGINE_URL must be an https:// URL or a loopback IP literal URL such as http://127.0.0.1:8080 (with no credentials, query, or path)."
+                .to_owned()
+        })?;
+        config.account_gate = orbyn_core::account::AccountGate::On;
+        config.account_backend = orbyn_core::account::AccountBackendKind::Engine {
+            address: address.to_owned(),
+        };
+        Ok(())
+    }
+    #[cfg(not(feature = "engine-client"))]
+    {
+        let _ = config;
+        if override_url.is_some() {
+            return Err(
+                "ORBYN_ENGINE_URL requires building orbynd with `--features engine-client`."
+                    .to_owned(),
+            );
+        }
+        Ok(())
+    }
+}
 
 /// Returns the stored key digest, creating a key on first remote start. The key
 /// itself is shown once and never stored.
@@ -526,15 +654,16 @@ async fn serve(args: ServeArgs) -> Result<(), String> {
     } else {
         None
     };
-    let crew_background =
-        if core.config.crew_preview && core.config.crew_background_watch_interval.is_some() {
-            let (core, background_stop) = (core.clone(), stop.child_token());
-            Some(tokio::spawn(async move {
-                core.run_crew_background_listeners(background_stop).await
-            }))
-        } else {
-            None
-        };
+    let crew_background = if core.config.crew_preview
+        && core.config.effective_background_watch_interval().is_some()
+    {
+        let (core, background_stop) = (core.clone(), stop.child_token());
+        Some(tokio::spawn(async move {
+            core.run_crew_background_listeners(background_stop).await
+        }))
+    } else {
+        None
+    };
     if args.parent_stdin {
         let (activity, quit) = (core.clone(), stop.clone());
         tokio::spawn(async move { activity.run_shell_activity(quit).await });
@@ -614,8 +743,23 @@ fn telemetry_interval() -> Result<std::time::Duration, String> {
     }
 }
 
-#[tokio::main]
-async fn main() -> std::process::ExitCode {
+fn main() -> std::process::ExitCode {
+    #[cfg(target_os = "linux")]
+    orbyn_core::host::confine::linux::maybe_exec_confined_from_args();
+    let runtime = match tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            eprintln!("Failed to start runtime: {error}");
+            return std::process::ExitCode::FAILURE;
+        }
+    };
+    runtime.block_on(async_main())
+}
+
+async fn async_main() -> std::process::ExitCode {
     tracing_subscriber::registry()
         .with(
             tracing_subscriber::fmt::layer()
@@ -735,7 +879,7 @@ mod crew_merge_config_tests {
 
 #[cfg(test)]
 mod background_watch_interval_tests {
-    use super::background_watch_interval;
+    use super::{background_watch_interval, dev_background_watch_interval};
     use std::ffi::OsStr;
 
     #[test]
@@ -755,6 +899,45 @@ mod background_watch_interval_tests {
                 "ORBYN_CREW_BACKGROUND_WATCH_INTERVAL_SECS must be 60 to 86400, or unset for off.",
                 "{bad}"
             );
+        }
+    }
+
+    #[test]
+    fn dev_background_interval_is_off_without_preview_and_bounded() {
+        assert_eq!(
+            dev_background_watch_interval(false, Some(OsStr::new("bad"))).unwrap(),
+            None
+        );
+        assert_eq!(dev_background_watch_interval(true, None).unwrap(), None);
+        assert_eq!(
+            dev_background_watch_interval(true, Some(OsStr::new("50"))).unwrap(),
+            Some(std::time::Duration::from_millis(50))
+        );
+        assert_eq!(
+            dev_background_watch_interval(true, Some(OsStr::new("86400000"))).unwrap(),
+            Some(std::time::Duration::from_secs(86400))
+        );
+        for bad in ["0", "49", "86400001", "invalid", "-1"] {
+            assert_eq!(
+                dev_background_watch_interval(true, Some(OsStr::new(bad))).unwrap_err(),
+                "ORBYN_DEV_BACKGROUND_WATCH_INTERVAL_MS must be 50 to 86400000, or unset.",
+                "{bad}"
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod default_on_flag_tests {
+    use super::parse_default_on_flag;
+
+    #[test]
+    fn default_on_flags_stay_on_unless_explicitly_disabled() {
+        for raw in [None, Some(""), Some("1"), Some("true")] {
+            assert!(parse_default_on_flag(raw), "{raw:?}");
+        }
+        for raw in [Some("0"), Some("false")] {
+            assert!(!parse_default_on_flag(raw), "{raw:?}");
         }
     }
 }

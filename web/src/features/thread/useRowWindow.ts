@@ -14,6 +14,8 @@ const FIRST_CONTENT_TOP = 24;
 const QUANTUM = 100;
 /** The longest a scroll target waits for its row to mount before giving up. */
 const GOAL_MS = 400;
+/** Last observed transcript viewport height, so switching threads starts with the real height. */
+let lastScrollerHeight = 0;
 
 type Align = "start" | "center";
 interface Goal {
@@ -73,10 +75,11 @@ export function useRowWindow({
   const [target, setTarget] = useState<string | null>(null);
 
   const [view, setView] = useState(() => {
+    const height = lastScrollerHeight > 0 ? lastScrollerHeight : (typeof window === "undefined" ? 800 : window.innerHeight);
     const at = restore ? indexByKey.get(restore.key) : undefined;
     return {
-      top: at === undefined ? 0 : Math.max(0, offsets[at]! - restore!.offset),
-      height: typeof window === "undefined" ? 800 : window.innerHeight,
+      top: at === undefined ? Math.max(0, totalHeight(offsets) - height) : Math.max(0, offsets[at]! - restore!.offset),
+      height,
     };
   });
 
@@ -150,14 +153,14 @@ export function useRowWindow({
       const key = element?.dataset.entry;
       if (!element || !key) return;
       mounted.current.set(key, element);
-      fresh.current.add(key);
+      if (sizes.get(key) === undefined) fresh.current.add(key);
       observer?.observe(element);
       return () => {
         if (mounted.current.get(key) === element) mounted.current.delete(key);
         observer?.unobserve(element);
       };
     },
-    [observer],
+    [observer, sizes],
   );
 
   const endGoal = useCallback(() => {
@@ -238,6 +241,7 @@ export function useRowWindow({
     if (!element) return;
     if (sizes.width > 0 && Math.abs(element.clientWidth - sizes.width) > 1) {
       sizes.retain([]);
+      for (const key of mounted.current.keys()) fresh.current.add(key);
       bump();
     }
     sizes.width = element.clientWidth;
@@ -247,6 +251,7 @@ export function useRowWindow({
   useLayoutEffect(() => {
     const element = scroller.current;
     if (!element) return;
+    if (element.clientHeight > 0) lastScrollerHeight = element.clientHeight;
     if (measureFresh()) {
       bump();
       return;

@@ -40,13 +40,51 @@ function px(body: string, property: string): number {
   return Number(found);
 }
 
+/** The horizontal padding (left/right) from a CSS `padding` shorthand declaration in px. */
+function horizontalPadding(body: string): number {
+  const match = /(?:^|;)\s*padding:\s*([^;]+)/.exec(body)?.[1]?.trim();
+  if (!match) throw new Error("the rule has no padding");
+  const parts = match.split(/\s+/).map((part) => {
+    const pxMatch = /^(-?\d+(?:\.\d+)?)px$/.exec(part);
+    if (!pxMatch) throw new Error(`unexpected padding token: ${part}`);
+    return Number(pxMatch[1]);
+  });
+  if (parts.length === 1) return parts[0]!;
+  if (parts.length === 2 || parts.length === 3) return parts[1]!;
+  throw new Error(`unexpected padding shorthand length: ${match}`);
+}
+
 describe("the row an address names (pb-k55-row-anchor)", () => {
   it("draws the designed ring in the pointer blue, inset, with the halo as a half-second animation", () => {
     const anchored = rule(settings, '.settings-page [data-anchored="true"]');
     expect(anchored).toMatch(/box-shadow:\s*inset 0 0 0 2px var\(--color-blueSolid\)/);
     expect(anchored).toMatch(/background:\s*var\(--color-selected\)/);
-    expect(anchored).toMatch(/animation:\s*set-anchor-halo 500ms ease-out/);
-    expect(settings).toMatch(/@keyframes set-anchor-halo\s*\{[\s\S]*?0 0 0 5px color-mix\(in srgb, var\(--color-blueSolid\) 30%, transparent\)/);
+    expect(anchored).toMatch(/animation:\s*set-anchor-halo var\(--m-hover\) var\(--m-out\)/);
+    expect(settings).toMatch(
+      /@keyframes set-anchor-halo\s*\{\s*from\s*\{\s*box-shadow:\s*inset 0 0 0 2px var\(--color-blueSolid\),\s*0 0 0 3px color-mix\(in srgb, var\(--color-blueSolid\) 30%, transparent\);\s*\}\s*to\s*\{\s*box-shadow:\s*inset 0 0 0 2px var\(--color-blueSolid\),\s*0 0 0 3px transparent;\s*\}\s*\}/,
+    );
+  });
+
+  it("fits the 2 px inset ring and transient halo inside the narrow 375 px gutter without clipping", () => {
+    const phone = media(pages, 640);
+    const body = (() => {
+      for (const [, selectors = "", decls = ""] of phone.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+        if (selectors.trim() === ".settings-body") return decls;
+      }
+      return "";
+    })();
+    const bodyPadX = horizontalPadding(body);
+    const anchored = rule(settings, '.settings-page [data-anchored="true"]');
+    const marginInline = px(anchored, "margin-inline");
+    expect(marginInline).toBeLessThan(0);
+    const keyframe = /@keyframes set-anchor-halo\s*\{([\s\S]*?)\n\}/.exec(settings)?.[1] ?? "";
+    const spreads = [...keyframe.matchAll(/,\s*0 0 0 (\d+(?:\.\d+)?)px/g)].map((m) => Number(m[1]));
+    expect(spreads).toEqual([3, 3]);
+    // At <= 640 px (including 375 px), `.settings-body` keeps 16 px padding and `[data-anchored="true"]` pulls out 12 px,
+    // leaving 4 px of gutter inside `.settings-scroll` so the 3 px halo never clips 1 px L/R while the 2 px ring stays inset.
+    const gutter = bodyPadX + marginInline;
+    expect(gutter).toBeGreaterThanOrEqual(Math.max(...spreads));
+    expect(anchored).toMatch(/box-shadow:\s*inset 0 0 0 2px/);
   });
 
   it("suppresses the native [tabindex] focus ring that ties the anchored row's specificity", () => {
@@ -70,7 +108,7 @@ describe("the row an address names (pb-k55-row-anchor)", () => {
 
 describe("the phone settings section row (pb-k55-chips)", () => {
   it("gives a tabbed chip's ring room inside the row's scroller instead of clipping it", () => {
-    const phone = media(pages, 599);
+    const phone = media(pages, 640);
     const nav = (() => {
       for (const [, selectors = "", body = ""] of phone.matchAll(/([^{}]+)\{([^{}]*)\}/g)) if (selectors.trim() === ".settings-nav") return body;
       return "";

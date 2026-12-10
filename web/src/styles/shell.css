@@ -66,8 +66,13 @@
   grid-area: 1 / 1;
 }
 /* The bar's right end (environment pill, waiting count) takes the corner; the page header's actions stop short of it. */
-.shell :is(.topbar, .settings-head, .skills-heading) {
+.shell:has(> .titlebar[data-bar="float"]) :is(.topbar, .settings-head, .skills-heading) {
   padding-right: max(28px, calc(var(--bar-end-w, 0px) + 14px + 12px));
+}
+@media (max-width: 640px) {
+  .shell:has(> .titlebar[data-bar="float"]) .settings-head {
+    padding-right: max(16px, calc(var(--bar-end-w, 0px) + 14px + 12px));
+  }
 }
 .shell:has(> .titlebar[data-nav="hidden"][data-bar="float"]) :is(.topbar, .skills-heading) {
   padding-left: max(28px, var(--bar-lead, 0px));
@@ -174,6 +179,7 @@
   min-width: 0;
   padding: 46px 10px 10px;
   background: var(--color-sidebar);
+  contain: layout style;
 }
 /* The phone (under 600 px): the sidebar is its home page, and over any other page it is a full-screen
    sheet that takes the page's place, with a Close link of its own (Engineer Designs, "Phone layout
@@ -195,12 +201,12 @@
   display: flex;
   flex: none;
   align-items: center;
-  height: 36px;
-  padding: 6px 16px 0;
+  min-height: 44px;
+  padding: 6px 12px 4px;
 }
 .sidebar-sheet > .sidebar {
   flex: 1 1 auto;
-  padding-top: 6px;
+  padding-top: 2px;
 }
 /* Small windows (600 to 899 px): the sidebar is a drawer over the thread, opened from the title bar's
    sidebar button, with a scrim over the rest. The title bar stays in its own row; its buttons sit
@@ -208,7 +214,7 @@
 .sidebar-drawer {
   display: contents;
 }
-.shell[data-layout="small"] .sidebar {
+.shell:is([data-layout="small"], [data-nav-mode="drawer"]) .sidebar {
   position: absolute;
   z-index: 8;
   top: 0;
@@ -216,7 +222,7 @@
   left: 0;
   width: var(--sidebar-w);
 }
-.shell[data-layout="small"] .sidebar-rail {
+.shell:is([data-layout="small"], [data-nav-mode="drawer"]) .sidebar-rail {
   display: none;
 }
 .drawer-scrim {
@@ -224,11 +230,13 @@
   z-index: 7;
   inset: 0;
   background: var(--color-backdrop);
+  transition: opacity var(--m-slow) var(--m-out);
 }
-.shell[data-layout="small"] > .titlebar {
+@starting-style { .drawer-scrim { opacity: 0; } }
+.shell:is([data-layout="small"], [data-nav-mode="drawer"]) > .titlebar {
   z-index: auto;
 }
-.shell[data-layout="small"] > .titlebar > :not(.titlebar-drag) {
+.shell:is([data-layout="small"], [data-nav-mode="drawer"]) > .titlebar > :not(.titlebar-drag) {
   z-index: 9;
 }
 /* Collapsed on a docked window, the sidebar stays mounted: out of the grid and unpainted, so showing it
@@ -242,10 +250,9 @@
 }
 .sidebar-search {
   flex: none;
-  margin: 0 0 4px;
+  margin: 0 0 6px;
 }
-.search-trigger,
-.search-field {
+.search-trigger {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -253,47 +260,32 @@
   min-width: 0;
   height: 32px;
   padding: 0 10px;
+  border: 0;
   border-radius: var(--radius-9);
-  background: var(--color-chip);
+  background: var(--color-raised);
   color: var(--color-muted);
   font-size: var(--text-nav);
-}
-.search-trigger > svg,
-.search-field > svg {
-  color: var(--color-faint);
-}
-.search-trigger {
-  border: 0;
   text-align: left;
   cursor: pointer;
+}
+.search-trigger > svg {
+  flex: none;
+  color: var(--color-faint);
 }
 .search-trigger:hover > svg {
   color: var(--color-muted);
 }
 .search-trigger kbd {
-  margin-left: auto;
-  font-family: var(--font-mono);
-  font-size: var(--text-caption);
-}
-.search-field {
   flex: none;
-  width: auto;
-  margin-bottom: 4px;
-}
-.search-field input {
-  min-height: 0;
-  height: var(--hit);
+  margin-left: auto;
   padding: 0;
   border: 0;
   background: transparent;
-  font-size: var(--text-nav);
+  color: var(--color-muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-kbd);
 }
-.search-field input:focus-visible {
-  outline: none;
-}
-.search-field:focus-within {
-  color: var(--color-text);
-}
+.search-trigger > span, .undo-notice > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sidebar-nav {
   display: flex;
   flex-direction: column;
@@ -303,13 +295,14 @@
 .nav-row {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 9px;
   height: 28px;
   padding: 0 8px;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-sm);
   color: var(--color-textSoft);
-  font-size: var(--text-small);
+  font-size: var(--text-nav);
   text-decoration: none;
+  transition: background-color var(--m-fast) var(--m-io), color var(--m-fast) var(--m-io);
 }
 .nav-row:hover {
   background: var(--color-rowHover);
@@ -323,6 +316,14 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* A bare number at the end of a row, in the muted ink (the Crew row's needs-you count, the Pull requests count). */
+.nav-count {
+  flex: none;
+  margin-left: auto;
+  color: var(--color-muted);
+  font-size: var(--text-label);
+  font-variant-numeric: tabular-nums;
 }
 .brand {
   display: inline-flex;
@@ -371,6 +372,7 @@
   flex-direction: column;
   flex: 1;
   min-height: 0;
+  overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 0 0 4px;
@@ -421,10 +423,13 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  min-height: 30px;
-  padding: 0 8px;
-  border-radius: var(--radius-md);
+  min-width: 0;
+  min-height: 28px;
+  padding: 0 8px 0 14px;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
   color: var(--color-textSoft);
+  font-size: 12.5px;
   text-decoration: none;
   transition: background-color var(--m-fast) var(--m-io);
 }
@@ -436,14 +441,6 @@
   --row-state: var(--color-selected);
   background: var(--color-selected);
   color: var(--color-text);
-}
-.row-glyph {
-  display: inline-grid;
-  place-items: center;
-  flex: none;
-  width: 14px;
-  height: 14px;
-  color: var(--color-muted);
 }
 .group-head {
   height: 32px;
@@ -468,8 +465,24 @@
 .row-age {
   flex: none;
   color: var(--color-muted);
-  font-size: var(--text-meta);
+  font-family: var(--font-mono);
+  font-size: 11px;
   font-variant-numeric: tabular-nums;
+}
+.thread-row .status-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+.thread-row .status-dot.tone-ink {
+  background: var(--color-text);
+}
+.thread-row .status-dot.tone-warn {
+  background: var(--color-warn);
+}
+.thread-row .status-dot.tone-danger {
+  background: var(--color-danger);
 }
 .row-status {
   display: inline-flex;
@@ -484,16 +497,16 @@
   flex: 1 1 0;
   min-width: 3ch;
   overflow: hidden;
-  font-size: var(--text-small);
-  line-height: 1.45;
+  font-size: 12.5px;
+  line-height: 1.35;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.thread-row-empty {
-  flex: none;
-  color: var(--color-muted);
-  font-size: var(--text-meta);
-}
+.thread-row > .group-count { margin-right: 0; color: var(--color-muted); font-size: var(--text-meta); }
+.thread-row[data-untrusted] { height: auto; min-height: 40px; padding-block: 5px; }
+.empty-project-text { display: flex; flex-direction: column; flex: 1 1 0; min-width: 0; gap: 1px; }
+.empty-project-text .thread-row-title { flex: none; }
+.empty-project-text .row-status { font-size: var(--text-label); line-height: 1.25; }
 .sidebar-groups {
   flex: none;
   margin-top: auto;
@@ -563,6 +576,7 @@ input.dialog-field-mono {
 .thread-row:has(.row-woke, .row-pin) .row-trailing {
   margin-right: 70px;
 }
+@container thread-row (max-width: 240px) { .thread-row:has(.row-woke, .row-pin) .row-trailing { margin-right: 0; } }
 /* Scoped to the sidebar row: Settings tables name their own button cells `row-actions` too, and must not be hidden. */
 .thread-row .row-actions {
   position: absolute;
@@ -596,6 +610,23 @@ li[data-selected] .thread-row .row-actions,
   opacity: 1;
   pointer-events: auto;
   transition-delay: 0s;
+}
+/* Reduced motion keeps only opacity in the transition list (base.css), so visibility would flip at once. Tab then loses the strip
+   in the instant the row blurs and before the Snooze button takes focus, and focus falls to the page. Keep the visibility delay
+   on the hidden state, as without reduced motion, and none on the shown state. */
+@media (prefers-reduced-motion: reduce) {
+  .thread-row .row-actions {
+    transition-property: opacity, visibility !important;
+    transition-duration: var(--m-fast), 0s !important;
+    transition-delay: 0s, var(--m-fast) !important;
+  }
+  li:hover > .thread-row .row-actions,
+  li[data-selected] .thread-row .row-actions,
+  .thread-row[data-revealed] .row-actions,
+  .thread-row:focus-visible .row-actions,
+  .thread-row:has(:focus-visible) .row-actions {
+    transition-delay: 0s !important;
+  }
 }
 .row-action {
   display: inline-flex;
@@ -690,24 +721,32 @@ li[data-highlight] .thread-row {
 .folder-head:first-child {
   margin-top: 0;
 }
+/* The plus floats over the row's right end, so the row keeps its footprint free (`padding-right: 28px` above). */
 .folder-toggle {
+  position: relative;
   display: flex;
   align-items: center;
   flex: 1;
   gap: 10px;
   min-width: 0;
-  height: 28px;
-  padding: 0 8px;
+  height: 24px;
+  padding: 0 28px 0 18px;
   border: 0;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-sm);
   background: transparent;
-  color: var(--color-textSoft);
-  font-size: var(--text-small);
+  color: var(--color-muted);
+  font-size: var(--text-label);
+  font-weight: 600;
   cursor: pointer;
 }
-.folder-toggle {
-  position: relative;
+.folder-toggle .group-count {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--color-muted);
+  margin-right: 0;
+  font-weight: 500;
 }
+.folder-empty { padding: 4px 10px 4px 28px; color: var(--color-muted); font-size: var(--text-meta); }
 .folder-toggle:hover {
   background: var(--color-rowHover);
 }
@@ -715,10 +754,10 @@ li[data-highlight] .thread-row {
 .folder-chev {
   position: absolute;
   top: 50%;
-  left: -4px;
+  left: 0;
   margin-top: -6px;
   opacity: 0;
-  transition: opacity var(--m-fast), transform var(--m-fast) var(--m-io);
+  transition: opacity var(--m-fast) var(--m-io), transform var(--m-fast) var(--m-io);
 }
 .folder-toggle:hover .folder-chev,
 .folder-toggle:focus-visible .folder-chev {
@@ -754,17 +793,15 @@ li[data-highlight] .thread-row {
   border-radius: 6px;
   color: var(--color-muted);
   opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--m-fast) var(--m-io), background-color var(--m-fast) var(--m-io), color var(--m-fast) var(--m-io);
 }
 .folder-head:hover > .folder-new,
 .folder-head:has(:focus-visible) > .folder-new {
   opacity: 1;
+  pointer-events: auto;
 }
-/* The plus floats over the row's right end, so the row keeps its footprint free: the toggle ends short of it and
-   carries the reservation for whatever sits last, the name, the waiting count or the collapsed total, whatever the
-   count's width. Reserved always, so nothing shifts when the plus appears. */
-.folder-head .folder-toggle {
-  padding-right: 34px;
-}
+@media (hover: none) { .folder-head > .folder-new { opacity: 1; pointer-events: auto; } }
 .folder-head > .folder-new:focus-visible {
   outline: 2px solid var(--color-text);
   outline-offset: 1px;
@@ -786,8 +823,8 @@ li[data-highlight] .thread-row {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  width: 288px;
-  max-height: 320px;
+  width: min(288px, calc(100vw - 16px));
+  max-height: min(320px, calc(100dvh - 16px));
   padding: 4px;
   border-radius: var(--radius-lg);
   background: var(--color-raised);
@@ -860,9 +897,6 @@ li[data-highlight] .thread-row {
 .group + .group {
   margin-top: 3px;
 }
-.group-head {
-  transition: color var(--m-fast);
-}
 [data-panel-motion="on"] .sidebar {
   transition: translate var(--panel-duration) var(--ease-drawer);
 }
@@ -871,6 +905,7 @@ li[data-highlight] .thread-row {
     translate: -32px 0;
   }
 }
+@media (prefers-reduced-motion: reduce) { @starting-style { [data-panel-motion="on"] .sidebar { opacity: 0; translate: none; } } }
 .group-list {
   margin-top: 5px;
 }
@@ -886,6 +921,7 @@ li[data-highlight] .thread-row {
   color: var(--color-muted);
   font-size: var(--text-label);
   cursor: pointer;
+  transition: color var(--m-fast) var(--m-io), background-color var(--m-fast) var(--m-io);
 }
 .group-head:hover {
   color: var(--color-text);
@@ -895,6 +931,7 @@ li[data-highlight] .thread-row {
   text-align: left;
 }
 .group-count {
+  flex: none;
   margin-right: 8px;
   font-variant-numeric: tabular-nums;
 }
@@ -917,15 +954,14 @@ details[open] > summary > .chev {
   flex-direction: column;
   flex: none;
   gap: 1px;
-  padding-top: 4px;
+  margin-top: auto;
+  border-top: 1px solid var(--color-border);
+  padding: 6px 0 2px;
 }
 .sidebar-foot > .undo-notice {
   flex: none;
   padding: 0 8px;
   height: 28px;
-}
-.sidebar-nav[data-ledger] {
-  margin-bottom: 4px;
 }
 .sidebar-rail {
   position: absolute;
@@ -946,7 +982,7 @@ details[open] > summary > .chev {
   width: 2px;
   background: var(--color-focus);
   opacity: 0;
-  transition: opacity var(--m-fast);
+  transition: opacity var(--m-fast) var(--m-io);
 }
 .sidebar-rail:hover::after,
 .sidebar-rail:focus-visible::after,
@@ -967,25 +1003,17 @@ details[open] > summary > .chev {
   font-variant-numeric: tabular-nums;
 }
 .thread-row[data-nested] {
-  min-height: 25px;
-  padding-left: 32px;
-  font-size: var(--text-nav);
-}
-/* Under a project the status sits at the right: the glyph moves in front of the status text. */
-.thread-row[data-nested] .row-glyph {
-  order: 1;
-}
-.thread-row[data-nested] .row-glyph:empty {
-  display: none;
+  min-height: 28px;
+  padding-left: 14px;
+  font-size: 12.5px;
 }
 .thread-row[data-nested] .row-trailing {
   order: 2;
 }
 .thread-row[data-nested] .thread-row-title {
-  font-size: var(--text-nav);
+  font-size: 12.5px;
 }
-.thread-row[data-nested] .row-status,
-.thread-row[data-nested] .row-age {
+.thread-row[data-nested] .row-status {
   font-size: var(--text-label);
 }
 .ledger-head {
@@ -1142,6 +1170,7 @@ details[open] > summary > .chev {
   color: var(--color-muted);
   font-size: var(--text-small);
   cursor: pointer;
+  transition: background-color var(--m-fast) var(--m-io), color var(--m-fast) var(--m-io);
 }
 .route-tabs button:hover {
   color: var(--color-text);
@@ -1276,28 +1305,14 @@ details[open] > summary > .chev {
   white-space: nowrap;
 }
 .update-pill {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  flex: none;
-  min-height: 28px;
-  margin: 0 8px 4px;
-  padding: 3px 10px;
-  border: 0;
-  border-radius: var(--radius-pill);
-  background: var(--color-sunken);
-  color: var(--color-textSoft);
-  font-size: var(--text-meta);
-  white-space: normal;
-  cursor: pointer;
+  display: flex; align-items: center; justify-content: center; gap: 6px; flex: none;
+  height: 28px; min-height: 28px; max-width: calc(100% - 16px); margin: 0 8px 4px; padding: 0 8px;
+  overflow: hidden; border: 0; border-radius: var(--radius-pill); background: var(--color-sunken);
+  color: var(--color-textSoft); font-size: var(--text-meta); line-height: 1; white-space: nowrap; cursor: pointer;
 }
-.update-pill > svg {
-  flex: none;
-}
-.update-pill:hover {
-  background: var(--color-selected);
-}
+.update-pill > svg { flex: none; }
+.update-pill > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.update-pill:hover { background: var(--color-selected); }
 .update-kind {
   color: var(--color-muted);
 }
@@ -1309,19 +1324,18 @@ details[open] > summary > .chev {
 }
 
 @media (max-width: 599px) {
-  .sidebar {
-    border-right: 0;
-    height: 100dvh;
-  }
-  .page {
-    padding: 8px 16px 32px;
-  }
+  .sidebar { border-right: 0; height: 100%; min-height: 0; }
+  .titlebar-end { position: static; margin-left: auto; min-width: 0; overflow: hidden; }
+  .page { padding: 8px 16px 32px; }
 }
 .hero-picker {
   position: fixed;
   z-index: 40;
   text-align: left;
 }
+.filter-popup, .hero-picker { transition: opacity var(--m-base) var(--m-out), translate var(--m-base) var(--m-out), scale var(--m-base) var(--m-out); }
+@starting-style { .filter-popup, .hero-picker { opacity: 0; translate: 0 -4px; scale: 0.98; } }
+@media (prefers-reduced-motion: reduce) { @starting-style { .filter-popup, .hero-picker { opacity: 0; translate: none; scale: none; } } }
 
 /* Number badges while the jump modifier is held. */
 [data-jump-hint]::after {
@@ -1434,35 +1448,40 @@ li[data-file-over] .thread-row {
   border-radius: var(--radius-pill);
   background: var(--color-borderStrong);
 }
-.quit-progress::after {
-  content: "";
+.quit-progress-fill {
   display: block;
-  width: 0;
+  width: 100%;
   height: 100%;
   border-radius: var(--radius-pill);
   background: var(--color-text);
+  transform: scaleX(0);
+  transform-origin: 0 50%;
+  transition: transform var(--m-fast) var(--m-out);
 }
 /* Progress, not decoration: the fill runs linearly for the whole hold, and a release resets
    it over --m-fast. It keeps this timing under reduced motion. */
-.quit-progress::after {
-  transition: width var(--m-fast) var(--m-out);
-}
-.quit-progress[data-holding]::after {
-  width: 100%;
-  transition: width var(--hold-ms) linear;
+.quit-progress[data-holding] .quit-progress-fill {
+  transform: scaleX(1);
+  transition: transform var(--hold-ms) linear;
 }
 @media (prefers-reduced-motion: reduce) {
-  .quit-progress::after {
-    transition-property: width !important;
+  .quit-progress-fill {
+    transition-property: transform !important;
     transition-duration: var(--m-fast) !important;
     transition-timing-function: var(--m-out) !important;
   }
-  .quit-progress[data-holding]::after {
+  .quit-progress[data-holding] .quit-progress-fill {
     transition-duration: var(--hold-ms) !important;
     transition-timing-function: linear !important;
   }
 }
-/* A field's focus ring sits outside its box, so the dialog body must not clip it. */
+/* Keep a field's focus ring inside the padded box while tall dialogs scroll vertically. */
 .dialog-body:has(.dialog-field) {
-  overflow: visible;
+  min-height: 0;
+  padding: 12px 22px 4px;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+.dialog-body:has(.dialog-field):last-child {
+  padding-bottom: 20px;
 }

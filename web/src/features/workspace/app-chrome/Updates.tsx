@@ -244,17 +244,17 @@ export function UpdatePill() {
   return (
     <>
       {failed ? (
-        <button type="button" className="update-pill" data-failed onClick={() => setOpen(true)}>
+        <button type="button" className="update-pill" data-failed title="Update failed" onClick={() => setOpen(true)}>
           <AlertCircle size={14} aria-hidden />
-          Update failed
+          <span>Update failed</span>
         </button>
       ) : run?.running ? (
-        <button type="button" className="update-pill" onClick={() => setOpen(true)}>
+        <button type="button" className="update-pill" title={`Updating ${done + 1}/${steps.length}`} onClick={() => setOpen(true)}>
           <Loader2 size={14} className="spin" aria-hidden />
-          Updating {done + 1}/{steps.length}
+          <span>Updating {done + 1}/{steps.length}</span>
         </button>
       ) : (
-        <button type="button" className="update-pill" aria-label={spoken} onClick={() => setOpen(true)}>
+        <button type="button" className="update-pill" aria-label={spoken} title={label} onClick={() => setOpen(true)}>
           <Logo size={16} />
           <span>{label}</span>
         </button>

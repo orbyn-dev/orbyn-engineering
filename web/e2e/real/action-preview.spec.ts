@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { createServer } from "node:http";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { startProject, type Service } from "./service";
+import { openDetails, startProject, toggleTerminal, type Service } from "./service";
 
 for (const entry of ["terminal", "details"] as const) {
   test(`${entry} action opens its saved preview and selects the new tab`, async ({ page }) => {
@@ -32,14 +32,12 @@ for (const entry of ["terminal", "details"] as const) {
       const old = await fixture.api<{ id: string }>("POST", `${threadBase}/previews`, { url: `${origin}/existing` });
       await page.goto(`${fixture.page}#/threads/${thread.id}`);
       if (entry === "terminal") {
-        await page.getByRole("button", { name: "Terminal", exact: true }).click();
+        await toggleTerminal(page);
         await page.getByRole("button", { name: "Run a script", exact: true }).click();
         await page.getByRole("menuitem", { name: "Preview action", exact: true }).click();
       } else {
         // The side panel no longer opens by itself at this width, so the Details card is opened first.
-        const card = page.getByRole("dialog", { name: "Thread details" });
-        if (!(await card.isVisible())) await page.getByRole("button", { name: "Details", exact: true }).click();
-        await expect(card).toBeVisible();
+        const card = await openDetails(page);
         await card.getByRole("button", { name: /^Scripts/ }).click();
         await card.getByRole("button", { name: "Run Preview action", exact: true }).click();
       }
@@ -88,7 +86,7 @@ test("an action with automatic preview disabled runs without opening a browser",
     const thread = await service.api<{ id: string }>("POST", "/api/threads", { project_id: projectId, engine: "codex", title: "Manual preview" });
     const base = `/api/threads/${thread.id}`;
     await page.goto(`${service.page}#/threads/${thread.id}`);
-    await page.getByRole("button", { name: "Terminal", exact: true }).click();
+    await toggleTerminal(page);
     await page.getByRole("button", { name: "Run a script", exact: true }).click();
     await page.getByRole("menuitem", { name: "Manual preview", exact: true }).click();
     await expect.poll(async () => {
@@ -108,7 +106,7 @@ test("a rejected preview URL does not report the launched command as failed", as
     const thread = await service.api<{ id: string }>("POST", "/api/threads", { project_id: projectId, engine: "codex", title: "Rejected preview" });
     const base = `/api/threads/${thread.id}`;
     await page.goto(`${service.page}#/threads/${thread.id}`);
-    await page.getByRole("button", { name: "Terminal", exact: true }).click();
+    await toggleTerminal(page);
     await page.getByRole("button", { name: "Run a script", exact: true }).click();
     await page.getByRole("menuitem", { name: "Rejected preview", exact: true }).click();
     await expect(page.getByText(/^Could not open preview\./)).toBeVisible();

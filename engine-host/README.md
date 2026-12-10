@@ -1,19 +1,20 @@
 # orbyn-engine-host
 
-The Node host that runs engine SDKs (Claude, Cursor, OpenCode, Muse, ACP and Codex; later Pi) for the
+The Node host that runs engine SDKs (Claude, Cursor, OpenCode, Muse, ACP, Codex and Pi) for the
 Rust core over newline-JSON on stdio. The wire contract is [docs/engine-host-protocol.md](../docs/engine-host-protocol.md);
 change that document in the same PR as any frame change.
 
-Status: skeleton. The `fake` family drives the `HostDriver` tests; `claude` and `cursor` (each behind a flag), `opencode`, `muse`, `codex` and `acp` (with per-agent entries for droid, omp, kimi, kiro, mistral-vibe and glm) are the real ones. Not part of the Rust
-workspace or the web lint scope; it has its own `package.json`.
+Status: active sidecar with 7 engine families — `claude`, `cursor`, `pi`, `opencode`, `muse`, `codex` and `acp` (with per-agent entries for `droid`, `omp`, `kimi`, `kiro`, `mistral-vibe` and `glm`) all enabled by default when the host runs (`claude`, `cursor` and `pi` opt out via `ORBYN_ENGINE_HOST_{CLAUDE,CURSOR,PI}=0` or `false`); plus `fake` for `HostDriver` tests. Covered by protocol/replay tests in `test/` and CI E2E (`web/e2e/real/engine-host.spec.ts` in `ci.yml`). Not part of the Rust workspace or the web lint scope; it has its own `package.json`.
 
 ```bash
 cd engine-host && npm test
 node src/main.mjs fake
 ```
 
-Layout: `src/frame.mjs` (encode, decode, error shape), `src/host.mjs` (handshake and dispatch),
-`src/families/` (one file per family), `test/` (protocol tests against the fake family).
+Layout: `src/main.mjs` (CLI entrypoint and family registration), `src/host.mjs` (handshake and dispatch),
+`src/frame.mjs` (encode, decode, error shape), `src/asyncQueue.mjs` (stream queue), `src/sdkLocation.mjs` (SDK resolution),
+`src/families/` (one file per family), `scripts/` (`build-sea.mjs`, `prepare-sdks.mjs`, `sdk-packages.mjs`),
+`entitlements.plist`, `THIRD_PARTY_NOTICES.md`, `test/` (protocol and replay tests).
 
 ## Adding a family
 
@@ -34,7 +35,7 @@ A family is one file in `src/families/` that exports `{ name, sdk: {name, versio
    fail `open` with `kind: "unsupported"`. Log env keys you add before the engine starts.
 6. Register the family in `src/main.mjs` (behind an env flag if a licence or terms gate applies; never bundle an SDK
    that is not MIT or approved: mark it `external` in `scripts/build-sea.mjs`). The Claude and Cursor SDK gates were lifted
-   on 2026-11-22 on the condition that Orbyn Engineering is open source for public use; both are used as dependencies only
+   on 2026-11-22 for Orbyn Engineering under its public source-available [PolyForm Strict License 1.0.0](../LICENSE) (personal, non-commercial use); both are used as dependencies only
    and ship with the notices their licences ask for. Both are exact-pinned dependencies in `package.json` (`@anthropic-ai/claude-agent-sdk` 0.3.321, `@cursor/sdk` 1.4.2) with their licence texts in `THIRD_PARTY_NOTICES.md`; neither is bundled into the single executable: both ship as a `node_modules` folder beside it (see Single executable below).
 7. Test by replaying recorded transcripts: copy them unmodified into `test/fixtures/<family>/` with their licence notice in
    `test/fixtures/NOTICE`, drive the family through `runHost` with in-process streams (see `claude.test.mjs`, `replay.mjs`),
@@ -51,9 +52,7 @@ Checked on macOS arm64 with Node 22.16: the binary answers the handshake and a f
 ad hoc signed with the hardened runtime and `entitlements.plist` (allow-jit, allow-unsigned-executable-memory,
 disable-library-validation, the set T3 ships). Decision (owner): ad hoc signing only, for the host and the app,
 as `release.yml` does without the `APPLE_*` secrets. Developer ID signing and notarization: Planned.
-Not checked: launching the ad hoc signed host from inside the ad hoc signed app bundle (`externalBin`), Windows,
-Linux, Intel macOS (T3 found SEA crashes there, so Intel keeps the Rust drivers).
-The Tauri `externalBin` wiring and `scripts/check-desktop-assets.mjs` entry come with the first real family.
+Checked: `scripts/prepare-bundle.mjs` stages the SEA on macOS arm64 (and Windows x64) as `binaries/orbyn-engine-host-<triple>` (empty placeholders elsewhere) and `scripts/check-desktop-assets.mjs` verifies it before Tauri builds (`tauri.conf.json` lists `binaries/orbyn-engine-host` in `externalBin`). Launching the ad hoc signed host from inside a stand-in ad hoc signed app bundle on macOS arm64 verified by hand (below). Not checked: a full `tauri build` bundle, Windows, Linux, Intel macOS (T3 found SEA crashes there, so Intel keeps the Rust drivers).
 
 ### SDK folder
 
@@ -74,23 +73,21 @@ Claude SDK from a `sdk/` folder beside it and from `../Resources/sdk` in a `Cont
 neither. Not checked: a real `tauri build` bundle, a real SDK turn, a Developer ID signed bundle (Tauri does not sign `Resources` files
 itself, so a `--release` check would flag them), other platforms.
 
-## Claude family (behind a flag)
+## Claude family
 
 `src/families/claude.mjs` runs `query()` from `@anthropic-ai/claude-agent-sdk` over the person's own
-`claude` (`options.claudePath`). The host itself starts the family only with `ORBYN_ENGINE_HOST_CLAUDE=1`, which the Rust side sets in the host's environment.
-On the service the flag is opt-out: a missing or empty `ORBYN_ENGINE_HOST_CLAUDE` means on and only `0` turns it off (`1` stays valid).
+`claude` (`options.claudePath`). The host enables the family by default; set `ORBYN_ENGINE_HOST_CLAUDE=0` or `false` to opt out (`1` and empty stay enabled).
 The person's `claude_engine_path` setting (`sdk`, the default, or `cli`) is read at the start of each run; `cli` runs through the Rust CLI driver and
 the host is not touched. Nothing falls back on its own. Both paths resume the same transcript files.
 The SDK is **not bundled into the executable** (esbuild `external`); it is an exact-pinned dependency. In development it loads from
-`node_modules`; in the app it loads from the `sdk` folder beside the host (see Single executable below); with neither, the family fails with a plain message.
+`node_modules`; in the app it loads from the `sdk` folder beside the host or `../Resources/sdk` in the macOS app bundle (see SDK folder above); with neither, the family fails with a plain message.
 
 Done and tested against replayed transcripts (T3 Code, MIT, `test/fixtures/NOTICE`): multi-turn session on
 one query, permission frames with once-only allow and deny, cancel through `interrupt()`, session and turn
 ids, background task frames, a run held open by a background agent or workflow, confinement through
 `spawnClaudeCodeProcess` (argv prefix and env allowlist).
 
-Not done, so Planned: the leftover-turn echo rule on a real run, `AskUserQuestion` against the real SDK, and any run
-against the real SDK or a real `claude`.
+Not done, so Planned: the leftover-turn echo rule on a real run, `AskUserQuestion` against the real SDK, and `rollback`, `readHistory` and `readSubagent` against the real SDK or a real `claude` (only a basic turn-end check ran against real `claude` below).
 
 `AskUserQuestion` is a `question` frame answered with `answers`.
 
@@ -107,11 +104,11 @@ background agent or workflow runs is held, and the follow-up turn's result ends 
 transcript, and a real run (SDK 0.3.321, `claude` 2.1.327, haiku) showed `command_lifecycle` `queued` then `started`
 for the prompt's uuid before the result. A leftover turn has not been seen on a real run.
 
-## Cursor family (behind a flag)
+## Cursor family
 
 `src/families/cursor.mjs` runs the public surface of `@cursor/sdk` (`Agent.create`/`Agent.resume`, `agent.send` with `onDelta`,
-`run.wait`/`steer`/`cancel`, `agent.close`). It starts only with `ORBYN_ENGINE_HOST_CURSOR=1`; without it `cursor` is an unknown
-family (exit 2). The SDK (licence "SEE LICENSE IN LICENSE.md", about 20 MB with native binaries) is an exact-pinned **dependency**, not
+`run.wait`/`steer`/`cancel`, `agent.close`). It is enabled by default; setting `ORBYN_ENGINE_HOST_CURSOR=0` or `false` disables it (`cursor` becomes an unknown
+family, exit 2). The SDK (licence "SEE LICENSE IN LICENSE.md", about 20 MB with native binaries) is an exact-pinned **dependency**, not
 bundled into the single executable (esbuild `external`). The host loads it with a dynamic import, or from the file named by
 `ORBYN_CURSOR_SDK_MODULE`; if it cannot, `open` fails with "The Cursor SDK is not available in this build." (`kind: "unsupported"`).
 The app bundle ships it in the `sdk` folder beside the host (see Single executable).
@@ -145,9 +142,9 @@ Read-only readers (`models`, `usage`; fake `fetch` tests only): see the T3 compa
 Not done, so Planned: any run against the real `@cursor/sdk` (the transcripts were recorded by T3, and the error class names,
 the `session_lost` message match and the `CURSOR_API_KEY` handoff are unverified); loading the SDK from disk in the single executable
 (its webpack chunks and native binaries; T3 loads it with `createRequire`); background shells as `background` frames (T3 reads an
-SDK-internal hook, no transcript covers it) and `stopTask`; `readHistory`, `rollback`, `fork`; attachments;
-subagent, todo and plan transcripts (`proposed_plan`'s recorded personal folder was scrubbed to `/home/user`); per-session
-confinement; Windows.
+SDK-internal hook, no transcript covers it) and `stopTask`; `readHistory`, `rollback`, `fork`; attachments; per-session
+confinement; Windows. A real `cursor-agent acp` run needs the binary, which is not installed on the build host.
+The subagent, todo and plan transcripts are replayed (`proposed_plan`'s recorded personal folder was scrubbed to `/home/user`).
 
 ## OpenCode family
 
@@ -183,6 +180,8 @@ exactly once from `session.execution.*`, error kinds. Sessions are created askin
   `kind: "host"` instead of cutting.
 - **`stopTask`**: a shell through `shell.remove`, a subagent through `session.interrupt` on its session (`stopped` is the server's `interrupted`).
 - **`background`**: `session.background` on the run's session; its effect is not documented (see below).
+
+`spawnServer` (the real process launcher) is tested against a stand-in program in `test/opencodeServer.test.mjs`: banner parsing (split, IPv6, colored), env and folder, early exit, missing program, stop.
 
 Real runs (macOS arm64, `opencode` 2.2.5, free model `opencode/beam-free`, empty temp folder, cost 0): a one-word reply completed with usage;
 a file write raised one `permission` frame (tool `edit`), allowed once, the file was written and the run completed. `models`
@@ -221,6 +220,47 @@ never ends in the recordings); `stopTask`, `readHistory`, `rollback`, fork; atta
 (Muse's reject choice takes feedback, field unverified); session MCP; a person's message during a held run; the Linux `env`
 trampoline. Windows launchers (`.cmd` and `.bat` under cmd.exe, PATH and PATHEXT) and verbatim turn roots follow T3 and are unit tested
 with injected platform and file checks only; no Windows run.
+
+## Pi family
+
+`src/families/pi.mjs` drives the person's own `pi` (`options.piPath`, default `pi`; never bundled, no SDK) over its own newline-JSON RPC
+(`pi --mode rpc`), not ACP. Start it with `orbyn-engine-host pi`; set `ORBYN_ENGINE_HOST_PI=0` or `false` to opt out (the host answers `unknown family`, exit 2).
+One `pi` process per open session. `confinement.argvPrefix` prefixes the command, `confinement.env` is its whole environment (without
+`confinement` the host's environment is used) and `confinement.cwd` its directory. `options.args` adds launch arguments after `--mode rpc [--session <file>]`
+(for example `--provider`, `--model`, `--no-extensions`); the host refuses `--mode`, `--session`, `--print`, `--fork`, `--resume`, `--continue`,
+`--approve` and `--api-key` (a key in argv is visible to every process: credentials come in the environment the core allows) and positional
+prompts. `options.model` (`provider/model`, resolved through the pairs Pi reports) and `options.effort` (Pi's thinking level) are applied at
+`open` and on each `send`, and only when Pi's own `get_state` says they differ. `open` with `operation: "fork"` is `unsupported`; the `fork` request copies an open session (below).
+
+**Pi has no approval gate of its own.** T3 Code gets one by injecting an extension of its own (a permission hook over `ctx.ui.confirm`); this
+host injects nothing and invents nothing, so a Pi session runs its tools unattended inside the core's confinement. There are no `permission` or
+`question` frames from this family, `respond` has nothing to answer, and the core must not offer a Supervised mode for Pi. Extension dialogs
+(`select`, `confirm`, `input`, `editor`) are answered `cancelled`, never confirmed. Agent work Pi starts on its own outside a run stops the
+session (T3 does the same: it would run tools unseen).
+
+Done and tested against replayed T3 Code recordings of Pi 1.0.0 (MIT, `test/fixtures/NOTICE`; `test/replayPi.mjs` notes what the replay
+tolerates): open (create, resume from the session file), prompt with Pi's own events passed through as `delta` (only `agent_end` loses its
+message list, which repeats the conversation), the run ending once after `agent_settled` and an idle probe (`get_state`: not streaming, not
+compacting, nothing queued), token usage summed from the assistant `message_end` events, the turn id (the run's first user message entry, sent
+in a `session` frame before `runDone`), multi-turn, steer (`prompt` with `streamingBehavior: "steer"`: `queued` when Pi queues it),
+cancel (`clear_queue`, then `abort`), `/compact [instructions]` as its own run (Pi's `compact` command; a refusal such as "Nothing to
+compact" is a failed run), `models` (with a `sessionId` from that open Pi, else a throwaway `pi --mode rpc --no-session --offline`: `get_state`, then `get_available_models`, thinking levels from each model's `thinkingLevelMap`), rollback through Pi's `fork` (a new session file; the result carries it as an optional `engineSessionId`), a rebuilt turn
+list after a resume, `fork` (a throwaway `pi --mode rpc --offline --no-extensions --no-tools --fork <file>` cut before the turn after `atTurn`, as T3's `forkSessionIntoCwd`; tested with the recorded `fork` and `get_state` replies, no recording holds a `--fork` process), `usage` (the last run's total and Pi's `get_session_stats` counters, tested with the recorded replies), attachments (by path: a gif, jpeg, png or webp up to 10 MiB also goes as the prompt's `images`, every attachment is listed by path in the text, as T3 does; the frame is T3's, tested without a recording of it), `readHistory` (Pi's `get_messages`: the active branch's messages unchanged; the reply shape is T3's `readThreadSnapshot`, no recording holds it, so it is tested with the messages T3 recorded), model errors with Pi's auto-retry, and a lost process (`runDone` failed, thread `broken`).
+
+**One extension, hash-checked.** `options.extensionPath` and `options.extensionSha256` (and the same two fields on a `models` request) name the only extension the host loads: it is hashed right before every launch (`open`, `models`, `fork`) and before a `rollback`, Pi gets the resolved path, a missing or changed file is `PiExtensionTampered`, and any other `--extension`/`-e` (foreign, second, relative, symlinked elsewhere, or any with none named) is `PiExtensionRefused`. The bearer goes through `confinement.env` only. A `fork` at a turn removes the uncut copy `pi --fork` leaves (the copy this fork made, in the source's sessions folder, by header id; anything else is kept). Tested on stand-ins; observed once on real Pi 1.8.0 (LOCAL-MODEL: qwen3:0.6b through Ollama, throwaway `PI_CODING_AGENT_DIR`): the allowed file loaded and its tool was called, a foreign and a second `--extension` and a wrong hash were refused, a file changed after open refused the next fork and rollback, and a fork at a turn left one new file where it left two before. Not built: the core writing Orbyn's extension file and sending these options.
+
+Observed once against real `@earendil-works/pi-coding-agent` 1.8.0 (2026-12-05) with a local model (qwen3:0.6b through Ollama), the host unmodified: `models`, open, two turns, `readHistory`, `usage`, `fork`, `rollback`, and an `--extension` tool that sent an environment bearer to a local endpoint. 1.8.0 has `get_entries` and sends `agent_settled`; 0.73.1 (deprecated package) has neither, so the host refuses a Pi without `get_entries` as `PiTooOld` and settles after `agent_end` when no `agent_settled` follows. `get_messages` on 1.8.0 starts with a `system` message (`sections`). Sessions are JSONL under `<PI_CODING_AGENT_DIR>/sessions/--<cwd with / as ->--/<ISO timestamp>_<uuidv7>.jsonl`: a `session` header line (`version` 3, `id`, `timestamp`, `cwd`), then entries with `id` and `parentId` (`model_change`, `thinking_level_change`, `message`). Pi writes the file only after the first assistant message, and `--fork` with a cut leaves a full copy of the source beside the cut one, which the host now removes.
+
+Observed without a credential on 2026-12-05 with the host unmodified (official npm package `@earendil-works/pi-coding-agent`, https://www.npmjs.com/package/@earendil-works/pi-coding-agent, installed with `--ignore-scripts` into a throwaway folder and an isolated `HOME`, both removed afterwards; 0.80.5, 1.0.0 and 1.8.0): `get_state` answers a placeholder model (`unknown`, `reasoning` false, `thinkingLevel` `off`), `get_available_models` answers `{models: []}` (so `models` answers an empty list, host-wide and for an open session), `usage` zero counters, `readHistory` `[]`, and a prompt fails with Pi's text "No API key found for the selected model." plus "Use /login to log into a provider via OAuth or API key." and the paths of its `providers.md` and `models.md`; the host's `send` answers `PiRpcError` and no run starts. 0.80.5, the minimum, has `get_entries` and opens. The recorded 1.0.0 model has `type: "chat"`; the placeholder has none (the host reads neither). `hello.sdk.version` is the constant `1.0.0` whatever Pi is installed. MCP injection stays unbuilt: an extension is a file loaded with `--extension <path>` exporting a default function that takes Pi's extension API, and 1.8.0 also reads MCP servers from `~/.pi/agent/mcp.json` (the project's `.pi/mcp.json` after trust); 0.80.5 has no built-in MCP.
+
+Not done, so Planned: runs against hosted models or a signed-in Pi provider (observed once only with a local Ollama qwen3:0.6b model above; the meaning of `--approve` in Pi stays unobserved,
+which is why the host refuses it); an approval gate (needs an extension of our own, and a decision on Pi's trust model; until then Pi is
+unattended); question frames for extension dialogs; MCP injection (`mcpInjection.ts`, `mcpExtensionSource.ts`: T3's extension also carries its MCP
+bridge); the account-wide `usage.ts` reader of Pi's session files (not an RPC; `usage` here is per session); the core reading the `models` result (the host answers it, see the protocol; `textGeneration.ts`, `modelCapabilities.ts` beyond the thinking levels and the `get_commands` skills probe are not ported);
+text generation (`textGeneration.ts`); `open` `operation: "fork"` (the core's contract for it is unsettled) and T3's recovery of a fork target from sibling session files; images on a steer; slash commands
+and skills discovery (`get_commands`); holding a prompt while Pi compacts on its own (Pi refuses prompts then; the send fails); subagent and async-run
+widgets; rollback targets inside a run (a steered message is a turn of its own after a resume); Windows launchers (`.cmd` under `cmd.exe`) are
+unit tested with injected platform checks only, no Windows run.
 
 ## Codex family
 
@@ -359,24 +399,25 @@ Kiro 2.32.0 to 2.33.1 sessions (simple, multi-turn, queued turn, a read-only too
 tool, subagents, cloud config, compaction, effort, fork from a turn, steering, model switch, subagent interrupt and an
 unknown model) through the real family with `agent.id = "kiro"`. `test/acpAgents.test.mjs` covers the synthetic
 Droid/OMP forms, Kimi tool titles, Mistral Vibe levels, GLM/Kimi bare names, Kiro launch/config/autopilot, `/compact` and
-native steer. Nothing here has run against a real agent or model yet.
+native steer. For Kiro the host drops the cloud-config tool call (`fetch_cloud_config`) and cuts the `[STEERING steer-...]` note out of a steered reply (`src/families/kiroFilters.mjs`, from T3's provider-kiro; replayed with `kiro_message_steering` and `test/kiroFilters.test.mjs`). Nothing here has run against a real agent or model yet.
 
-Not done, so Planned: any run against a real agent or model; Kiro's cloud-config and `[STEERING ...]` note filters
-(the host streams the engine's updates untouched), its native session list/delete and `_session/steer` note handling;
+Not done, so Planned: any run against a real agent or model; Kiro's native session list/delete and `_session/steer` note handling;
 background work, `stopTask`, `background`, `rollback`, `readHistory` and a `usage` request (ACP has no background event;
 usage rides the update stream); `session/resume` for agents that do not advertise `loadSession`; `additionalDirectories`;
 T3's per-agent MCP transport preference (mcpTransport.ts) and its fs/terminal/URL-elicitation client policy (never
 ported); attachments against a real agent; Windows.
 
-## Differences from T3 Code on purpose (Muse, Cursor and Codex)
+## Differences from T3 Code on purpose (Muse, Cursor, Codex and Pi)
 
 Compared with T3 `packages/provider-muse` (`sdk.ts`, `adapter.ts`), `packages/provider-cursor` (`CursorAgentSdk.ts`,
 `CursorAgentSdkWorker.ts`, `adapter.ts`) and `packages/effect-codex-app-server` plus the Codex adapter files named in the section above,
 commit 9168ca7. Kept different: policy stays in Rust, so Muse always starts asking (`promptUnmatched`, `:ask-me`) where T3 maps full
 access to `allowAll` and `:unrestricted`; Muse requests no `sessionMcp` capability (no session MCP yet); Cursor has no approvals; the pooled
-Cursor host takes no `argvPrefix`; the Cursor SDK is not bundled into the executable (it ships in the `sdk` folder) and is behind `ORBYN_ENGINE_HOST_CURSOR=1`; the API key is only
+Cursor host takes no `argvPrefix`; the Cursor SDK is not bundled into the executable (it ships in the `sdk` folder) and is enabled by default unless `ORBYN_ENGINE_HOST_CURSOR=0` or `false`; the API key is only
 `CURSOR_API_KEY` at spawn and is redacted; no keychain or stored key. Codex keeps T3's asking shape (`on-request`, read-only or
-workspace-write), never T3's full-access `never`/`dangerFullAccess`, and one app-server per confinement group rather than one per provider.
+workspace-write), never T3's full-access `never`/`dangerFullAccess`, and one app-server per confinement group rather than one per provider. Pi: no injected
+extension (so no approval gate and no MCP bridge, see the Pi section), no `--approve` or `--api-key` launch arguments, `agent_end` forwarded without its message
+list, reads of Pi's state only where a decision needs them (T3 also reads session stats after every turn and renames the session).
 
 Readers added (read-only, through the existing `models` and `usage` requests, capabilities `models` and `usage` on Cursor, Muse and Codex; not a
 protocol bump). Cursor, from `provider-cursor` `CursorSdkCatalog.ts` (`/v1/me`, `/v1/models`, 30 minute cache, account label dropped when a team

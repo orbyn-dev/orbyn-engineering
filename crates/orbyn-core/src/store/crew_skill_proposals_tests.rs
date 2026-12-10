@@ -222,6 +222,9 @@ fn the_group_read_finds_three_active_lessons_and_skips_people_hidden_disabled_an
                 evidence: Vec::new(),
                 edited_by_person: source == "person",
                 names_path: false,
+                seen_count: None,
+                window_days: None,
+                correction_subtype: None,
             })
             .unwrap()
             .unwrap()
@@ -327,6 +330,9 @@ fn sources_are_ready_only_while_every_lesson_is_active_visible_and_live() {
                 evidence: Vec::new(),
                 edited_by_person: false,
                 names_path: false,
+                seen_count: None,
+                window_days: None,
+                correction_subtype: None,
             })
             .unwrap()
             .unwrap()

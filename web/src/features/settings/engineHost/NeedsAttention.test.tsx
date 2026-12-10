@@ -12,7 +12,7 @@ const host = (id: string, patch: Partial<HostRow>): HostRow => ({ id, name: id, 
 const engines = [
   engine("claude", "Claude Code"), engine("cursor", "Cursor"), engine("codex", "Codex"), engine("opencode", "OpenCode", { installed: false }),
 ];
-const hosts = [host("claude", { sdk_missing: true, has_driver: true }), host("cursor", { sdk_missing: true }), host("codex", { last_error: { kind: "auth", message: "401", causes: [] } })];
+const hosts = [host("claude", { sdk_missing: true, has_driver: true }), host("cursor", { sdk_missing: true }), host("codex", { last_error_kind: "auth" })];
 
 it("draws nothing while the service answers 404 for the engine host", async () => {
   const fetching = vi.fn(async (_url: string, _init?: RequestInit) => new Response(JSON.stringify({ code: "not_found", message: "No such route." }), { status: 404, headers: { "content-type": "application/json" } }));
@@ -29,7 +29,7 @@ it("lists SDK missing and Expired with the one action each offers, and leaves No
   const user = userEvent.setup();
   render(<NeedsAttentionGroup engines={engines} onOpen={onOpen} />);
   const table = await screen.findByRole("table", { name: "Needs attention" });
-  expect(screen.getByText("Engines that can’t run yet, and why. Each row says one thing and offers the one action that can change it.")).toBeVisible();
+  expect(screen.getByText("Engines that can’t run yet and why.")).toBeVisible();
   const rowOf = (name: string) => within(within(table).getByText(name, { selector: ".name" }).closest("[role=row]") as HTMLElement);
   expect(rowOf("Claude Code").getByText("This build does not include the Claude Code SDK, so a run on Claude Code fails with that message. Choose Claude (CLI) in Claude path to run it.")).toBeVisible();
   expect(rowOf("Claude Code").getByText("SDK missing")).toBeVisible();
@@ -44,14 +44,14 @@ it("lists SDK missing and Expired with the one action each offers, and leaves No
   expect(onOpen.mock.calls).toEqual([["claude"], ["codex"]]);
 });
 
-it("keeps the row but offers no action that would open a page the beta has not built, for an engine outside it", async () => {
-  setEngineHostApi(createEngineHostMock({ hosts: [host("cursor", { last_error: { kind: "auth", message: "401", causes: [] } })] }));
+it("keeps the row but offers no action that would open a page for an engine without a detail view", async () => {
+  setEngineHostApi(createEngineHostMock({ hosts: [host("custom_acp", { last_error_kind: "auth" })] }));
   const onOpen = vi.fn();
-  render(<NeedsAttentionGroup engines={[engine("cursor", "Cursor")]} onOpen={onOpen} />);
+  render(<NeedsAttentionGroup engines={[engine("custom_acp", "Custom ACP")]} onOpen={onOpen} />);
   const table = await screen.findByRole("table", { name: "Needs attention" });
-  const row = within(within(table).getByText("Cursor", { selector: ".name" }).closest("[role=row]") as HTMLElement);
-  // Cursor’s page is out of the beta, so the row says what happened and offers nothing to press.
-  expect(row.getByText("Your sign-in expired. Sign in with cursor.")).toBeVisible();
+  const row = within(within(table).getByText("Custom ACP", { selector: ".name" }).closest("[role=row]") as HTMLElement);
+  // Custom ACP has no detail page, so the row says what happened and offers nothing to press.
+  expect(row.getByText("Your sign-in expired. Sign in with custom_acp.")).toBeVisible();
   expect(row.getByText("Expired")).toBeVisible();
   expect(row.queryByRole("button")).toBeNull();
   expect(onOpen).not.toHaveBeenCalled();

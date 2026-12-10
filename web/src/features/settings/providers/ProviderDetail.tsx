@@ -10,6 +10,7 @@ import { navigate } from "../../../product/state/route";
 import { useWorkspace } from "../../../product/state/workspace";
 import { Button, CopyCommand, IconButton } from "../../../ui/controls";
 import { ConfirmDialog, Dialog } from "../../../ui/Dialog";
+import { useCrewFlag } from "../../crew";
 import { CodeModeSetting } from "../../codemode";
 import { SettingGroup, SettingRow } from "../rows/SettingRow";
 import { NativeSessions } from "../maintenance/NativeSessions";
@@ -95,6 +96,13 @@ function Models({ engine }: { engine: EngineStatus }) {
   );
 }
 
+/** True when an OpenCode version string reports a major version below the 2.0.0 minimum. */
+function isOpenCodeOneX(version: string | null): boolean {
+  if (!version) return false;
+  const match = /^v?(\d+)/i.exec(version.trim());
+  return match !== null && Number(match[1]) < 2;
+}
+
 /** One provider, opened from its row: version, login, location, models, feedback and removal. */
 export function ProviderDetail({ engine, store, onBack, onEdit }: {
   engine: EngineStatus;
@@ -109,8 +117,14 @@ export function ProviderDetail({ engine, store, onBack, onEdit }: {
   // Remove is refused while a thread runs on this engine; the row says which one and links to it.
   const running = useWorkspace((state) => Object.values(state.threads).find((thread) => thread.engine === engine.id && thread.active_run !== null));
   const instance = store.instances.find((entry) => entry.id === engine.id);
-  const opencode = (engine.instance_of ?? engine.id) === "opencode";
+  const family = engine.instance_of ?? engine.id;
+  const opencode = family === "opencode";
   const claudePath = engine.id === "claude";
+  // Crew tiers, and the page that holds them, exist only while the service says Crew is on: the
+  // tier read answers 404 otherwise, so the row is left out rather than linking to a page this device lacks.
+  const crewOn = useCrewFlag();
+  const showCrewTiers = crewOn && ["claude", "codex", "opencode"].includes(family);
+  const openCodeLimited = opencode && engine.installed && (isOpenCodeOneX(engine.version) || (engine.version !== null && engine.support === "below_minimum"));
   const removable = instance !== undefined || engine.tier !== "native";
   const hasNewer = engine.latest !== null && engine.latest !== engine.version;
   const recheck = async () => {
@@ -133,14 +147,27 @@ export function ProviderDetail({ engine, store, onBack, onEdit }: {
       {issue || engine.problem ? <SettingsBanner tone="err" actions={<Button small busy={checking} onClick={() => void recheck()}>Check again</Button>}>
         {issue ?? `${engine.path ? `Couldn’t run ${engine.path}. ` : ""}${engine.problem}`}
       </SettingsBanner> : null}
-      {claudePath ? <ClaudePathBanner /> : <EngineHostBanner engineId={engine.id} />}
+      {claudePath ? <ClaudePathBanner /> : <EngineHostBanner engineId={family} />}
       {failure ? <p className="field-error" role="alert">{failure}</p> : null}
       {!engine.installed ? <VendorInstall engine={engine} view={install} checking={checking} onCheck={() => void recheck()} /> : null}
       <InstallBanner engine={engine} view={install} />
       {failed && install.shown ? <InstallLog command={install.shown.command ?? null} lines={install.shown.output} failed /> : null}
       {opencode && engine.compatibility ? <SettingsBanner icon={<Info size={16} aria-hidden />}>{engine.compatibility.message}</SettingsBanner> : null}
       <SettingGroup>
-        <SettingRow title="Version" description={engine.version === null ? "Unknown" : install.running && engine.latest ? `${engine.version} · updating to ${engine.latest}` : hasNewer ? `${engine.version} · ${engine.latest} is available` : engine.version}>
+        <SettingRow
+          title="Version"
+          tag={openCodeLimited ? <span className="set-pill warn">Limited support</span> : undefined}
+          description={
+            engine.version === null
+              ? (opencode ? <span className="t3">Version not reported</span> : "Unknown")
+              : install.running && engine.latest
+                ? `${engine.version} · updating to ${engine.latest}`
+                : hasNewer
+                  ? `${engine.version} · ${engine.latest} is available`
+                  : engine.version
+          }
+          note={openCodeLimited ? "OpenCode 1.x has limited support; upgrade to 2.0+ for full tool support" : undefined}
+        >
           {opencode ? <Button small busy={checking} onClick={() => void recheck()}>Check for update</Button> : <>
             <UpdateAction engine={engine} />
             {hasNewer || install.running ? null : <Button small busy={checking} onClick={() => void recheck()}>Check for update</Button>}
@@ -152,19 +179,19 @@ export function ProviderDetail({ engine, store, onBack, onEdit }: {
           {engine.auth === "logged_out" ? <Button small busy={checking} onClick={() => void recheck()}>Check again</Button> : null}
         </SettingRow>
         <KeyStorageRow engineId={engine.id} />
-        <SettingRow title="Location"><code className="set-path">{engine.path ?? "Not found"}</code></SettingRow>
+        <SettingRow title="Location"><code className="set-path" title={engine.path ?? undefined}>{engine.path ?? "Not found"}</code></SettingRow>
         {claudePath ? <ClaudePathSettings /> : null}
       </SettingGroup>
-      {claudePath ? null : <EngineHostCard engineId={engine.id} />}
+      {claudePath ? null : <EngineHostCard engineId={family} />}
       <EngineGapCard engine={engine} />
       {engine.installed && !engine.update_command && engine.manual_hint && !engine.compatibility ? <p className="setting-line-desc">{engine.manual_hint}</p> : null}
       {engine.installed && !opencode ? <CodeModeSetting engine={engine} /> : null}
       {engine.installed ? (engine.auth === "logged_out"
         ? <><p className="set-grp">Models</p><div className="set-card"><span className="t3">Sign in to see the models this account can use.</span></div></>
         : <Models engine={engine} />) : null}
-      {opencode ? <SettingGroup>
-        <SettingRow title="Crew tier mapping" description="Crew maps its tiers to OpenCode models in Settings › Crew.">
-          <Button small disabled>Open Settings › Crew</Button><span className="set-pill planned dot">Planned</span>
+      {showCrewTiers ? <SettingGroup>
+        <SettingRow title="Crew tiers" description="Crew tier mapping in Settings › Crew.">
+          <Button small onClick={() => navigate({ name: "settings", section: "crew" })}>Open Settings › Crew</Button>
         </SettingRow>
       </SettingGroup> : null}
       {engine.installed && !opencode ? <NativeSessions engine={engine} /> : null}

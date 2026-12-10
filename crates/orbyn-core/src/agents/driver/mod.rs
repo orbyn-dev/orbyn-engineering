@@ -123,6 +123,8 @@ pub struct RunSpec {
     /// A JSON Schema the engine enforces on this turn's final message itself (M20), for an engine that takes one natively
     /// (`EngineDriver::native_result_schema`). The core still validates the message it gets; this only constrains it.
     pub result_schema: Option<serde_json::Value>,
+    /// Paths to files attached to this turn (masked copies where applicable).
+    pub attachments: Vec<PathBuf>,
 }
 
 /// A separate, ephemeral approval turn. It has no checkout, session, attachments,
@@ -338,10 +340,23 @@ pub enum GoalAction {
     Resume,
 }
 
+fn compact_remainder(text: &str) -> Option<&str> {
+    let prefix = text.get(..8)?;
+    if !prefix.eq_ignore_ascii_case("/compact") {
+        return None;
+    }
+    let rest = &text[8..];
+    if rest.is_empty() || rest.starts_with(char::is_whitespace) {
+        Some(rest)
+    } else {
+        None
+    }
+}
+
 impl RunKind {
     pub fn parse(prompt: &str) -> Self {
         let text = prompt.trim();
-        if text == "/compact" {
+        if compact_remainder(text).is_some() {
             return Self::Compact;
         }
         match text.strip_prefix("/goal ").map(str::trim) {
@@ -353,6 +368,12 @@ impl RunKind {
             }
             _ => Self::Turn,
         }
+    }
+
+    /// Returns the trimmed non-empty remainder after `/compact` when `prompt` parses as `Self::Compact`.
+    pub fn compact_instructions(prompt: &str) -> Option<&str> {
+        let rest = compact_remainder(prompt.trim())?.trim();
+        (!rest.is_empty()).then_some(rest)
     }
 }
 
@@ -549,17 +570,31 @@ pub trait EngineDriver: Send + Sync {
     /// Drops `before_turn` and every later turn from `session`'s own history, for a
     /// rewind that keeps the session. Files are not touched. For the Claude host,
     /// `before_turn` is the run's prompt message id: the host's own turn id is a counter
-    /// and never appears in the session file. The default says this engine has no native
+    /// and never appears in the session file. Returns `Ok(None)` when the session stayed
+    /// in place, or `Ok(Some(new_session))` when the engine moved to a new session id/file
+    /// (as Pi's fork-based rollback does). The default says this engine has no native
     /// rollback, and the rewind leaves a handoff instead.
     async fn revert_session(
         &self,
         _cwd: &std::path::Path,
         _session: &str,
         _before_turn: &str,
-    ) -> Result<()> {
+    ) -> Result<Option<String>> {
         Err(crate::error::CoreError::Unsupported(
             "This engine has no native rollback.".into(),
         ))
+    }
+
+    /// Forks `session` into a new native engine session up to `at_turn` (or the whole
+    /// session when `None`). `Ok(None)` means this engine has no native fork and the
+    /// thread falls back to a handoff.
+    async fn fork_session(
+        &self,
+        _cwd: &std::path::Path,
+        _session: &str,
+        _at_turn: Option<&str>,
+    ) -> Result<Option<String>> {
+        Ok(None)
     }
 
     /// Drops a rewind point this driver noted for `session`, when the rewind that noted
@@ -912,7 +947,15 @@ mod tests {
 
     #[test]
     fn slash_commands_are_recognized_only_when_exact() {
+        assert_eq!(RunKind::parse("/compact"), RunKind::Compact);
         assert_eq!(RunKind::parse(" /compact "), RunKind::Compact);
+        assert_eq!(RunKind::parse("/COMPACT"), RunKind::Compact);
+        assert_eq!(RunKind::parse("/Compact"), RunKind::Compact);
+        assert_eq!(RunKind::parse("/compact keep errors"), RunKind::Compact);
+        assert_eq!(
+            RunKind::parse("/COMPACT\n  keep errors  "),
+            RunKind::Compact
+        );
         assert_eq!(
             RunKind::parse("/goal tests pass"),
             RunKind::Goal(GoalAction::Set("tests pass".into()))
@@ -930,8 +973,28 @@ mod tests {
             RunKind::Goal(GoalAction::Resume)
         );
         assert_eq!(RunKind::parse("/goal"), RunKind::Turn);
+        assert_eq!(RunKind::parse("/compaction"), RunKind::Turn);
+        assert_eq!(RunKind::parse("/compactfoo"), RunKind::Turn);
         assert_eq!(RunKind::parse("/compactly please"), RunKind::Turn);
         assert_eq!(RunKind::parse("please /compact"), RunKind::Turn);
+        assert_eq!(RunKind::parse("é"), RunKind::Turn);
+    }
+
+    #[test]
+    fn compact_instructions_returns_trimmed_non_empty_remainder() {
+        assert_eq!(RunKind::compact_instructions("/compact"), None);
+        assert_eq!(RunKind::compact_instructions("  /COMPACT  "), None);
+        assert_eq!(
+            RunKind::compact_instructions("/compact keep errors"),
+            Some("keep errors")
+        );
+        assert_eq!(
+            RunKind::compact_instructions("  /Compact\t keep\nerrors  "),
+            Some("keep\nerrors")
+        );
+        assert_eq!(RunKind::compact_instructions("/compaction foo"), None);
+        assert_eq!(RunKind::compact_instructions("/compactfoo bar"), None);
+        assert_eq!(RunKind::compact_instructions("please /compact foo"), None);
     }
 
     #[test]

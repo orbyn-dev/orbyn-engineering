@@ -12,6 +12,26 @@
   width: 6px;
   height: 6px;
 }
+.ask-label .ask-more {
+  color: var(--color-muted);
+  font-weight: 400;
+}
+/* A masked answer: the lock sits inside the field the question card draws. */
+.question .question-secret {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+  padding-left: var(--control-pad-x);
+  border-radius: var(--radius-sm);
+  background: var(--color-background);
+  color: var(--color-muted);
+}
+.question .question-secret input {
+  margin-top: 0;
+  padding-left: 0;
+  background: transparent;
+}
 .approval[data-pending] {
   gap: 6px;
   padding: 12px 14px;
@@ -135,6 +155,14 @@
   color: var(--color-muted);
   font-size: var(--text-meta);
   line-height: 16px;
+}
+/* A decided approval's line, as frame tc-denied-resolved draws it: the outcome word in the first
+   ink step, the time it was decided in the third, so the time recedes behind the word. */
+.approval:not([data-pending]) .approval-line {
+  color: var(--color-text);
+}
+.approval-time {
+  color: var(--color-muted);
 }
 .approval-line button {
   padding: 0;
@@ -300,6 +328,32 @@
   color: var(--color-muted);
   font-size: var(--text-small);
 }
+.compaction-mark {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 0;
+  color: var(--color-muted);
+  font-size: var(--text-meta);
+}
+.compaction-mark[data-state="error"] {
+  color: var(--color-danger);
+}
+.compaction-line {
+  flex: 1;
+  min-width: 16px;
+  height: 1px;
+  background: var(--color-border);
+}
+.compaction-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.compaction-label > svg {
+  flex: none;
+}
 .notice-error {
   display: flex;
   gap: 8px;
@@ -325,4 +379,18 @@
   align-items: center;
   flex-wrap: wrap;
   margin-top: 2px;
+}
+/* Frame unmanaged-thread-first-action: neutral note once beneath the first tool row of an unmanaged engine. */
+.unmanaged-first-action {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+  color: var(--color-textSoft);
+  font-size: var(--text-small);
+}
+.unmanaged-first-action-pill {
+  gap: 6px;
+  font-weight: 500;
 }

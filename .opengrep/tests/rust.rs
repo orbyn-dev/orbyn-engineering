@@ -20,14 +20,26 @@ fn spawn(cmd: &str, db: &Db, name: &str) {
     unsafe { libc_call() };
 }
 
+fn read_helper(path: &str) {
+    // ruleid: orbyn-rust-request-path-to-fs
+    let _ = std::fs::read(path);
+}
+
+fn read_safe_helper(path: &str) {
+    // ok: orbyn-rust-request-path-to-fs
+    let _ = std::fs::read(path);
+}
+
 fn serve(request: &Request, root: &Path) {
     let path = request.uri().path().to_owned();
     // ruleid: orbyn-rust-request-path-to-fs
     let _ = std::fs::read(&path);
+    read_helper(&path);
     // ok: orbyn-rust-request-path-to-fs
     let confined = resolve(root, &path).unwrap_or_default();
     // ok: orbyn-rust-request-path-to-fs
     let _ = std::fs::read(&confined);
+    read_safe_helper(&confined);
     // ok: orbyn-rust-request-path-to-fs
     let _ = std::fs::read(root.join("index.html"));
     // ok: orbyn-rust-request-path-to-fs
@@ -74,4 +86,27 @@ fn log(token: &str, name: &str, count: usize, api_key: String) {
     println!("{} tokens counted", count);
     // ok: orbyn-rust-secret-named-value-in-log
     tracing::info!("redacted {}", redact(token));
+}
+
+fn urls() -> [&'static str; 9] {
+    [
+        // ruleid: orbyn-rust-cleartext-http-url
+        "http://api.example.com/v1",
+        // ruleid: orbyn-rust-cleartext-http-url
+        "http://10.0.0.1:8080/health",
+        // ruleid: orbyn-rust-cleartext-http-url
+        "http://127.0.0.1.evil.com/",
+        // ruleid: orbyn-rust-cleartext-http-url
+        "http://localhost.evil.com/",
+        // ok: orbyn-rust-cleartext-http-url
+        "https://api.example.com/v1",
+        // ok: orbyn-rust-cleartext-http-url
+        "http://127.0.0.1:8080/health",
+        // ok: orbyn-rust-cleartext-http-url
+        "http://localhost:3000/api",
+        // ok: orbyn-rust-cleartext-http-url
+        "http://[::1]:5173/",
+        // ok: orbyn-rust-cleartext-http-url
+        "http://",
+    ]
 }

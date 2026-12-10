@@ -113,7 +113,7 @@ describe("Welcome page", () => {
 });
 
 describe("agents", () => {
-  it("shows each agent with its status and its one next step", () => {
+  it("welcome-agents: shows each agent with its status and its one next step", () => {
     load([engine({}), engine({ id: "codex", name: "Codex", auth: "logged_out", version: null }), engine({ id: "oc", name: "OpenCode", installed: false, version: null })]);
     render(<WelcomePage />);
     const rows = within(screen.getByRole("list", { name: "Agents on this computer" })).getAllByRole("listitem");
@@ -222,7 +222,9 @@ describe("Issue trackers section", () => {
     expect(rows[2]).toHaveTextContent("Needs attention");
     expect(screen.getByRole("alert")).toHaveTextContent("Azure DevOps needs attention: Azure DevOps did not accept the token. Replace the token or remove it in Settings › Source control.");
     expect(rows[3]).toHaveTextContent("Not connected");
-    expect(screen.getByText("Issues appear in the left bar once a tracker is connected.")).toBeVisible();
+    expect(screen.getByText("Host and API tokens are kept in your keychain.")).toBeVisible();
+    expect(screen.queryByText("Beta")).toBeNull();
+    expect(screen.queryByText("Issues appear in the left bar once a tracker is connected.")).toBeNull();
     expect(document.querySelector("input[type=password]")).toBeNull();
     await user.click(within(rows[3]!).getByRole("button", { name: "Add a token for Forgejo" }));
     expect(window.location.hash).toBe("#/settings/source-control");
@@ -231,5 +233,47 @@ describe("Issue trackers section", () => {
     expect(window.location.hash).toBe("#/settings/source-control");
     expect(within(rows[0]!).queryByRole("button")).toBeNull();
     expect(writes()).toHaveLength(0);
+  });
+});
+
+describe("Welcome page, the marks of an engine Orbyn cannot ask before (frame engine-picker-welcome-agents)", () => {
+  const acp = (id: string, name: string, over: Partial<EngineStatus> = {}) =>
+    engine({ id, name, tier: "acp", capabilities: { managed: false } as EngineStatus["capabilities"], ...over });
+
+  it("shows Unmanaged and Not verified pills after the status word of an Unmanaged ACP engine, Not verified alone for Kimi Code, and none for Claude Code (frame engine-picker-welcome-agents)", async () => {
+    mock.reset("default");
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      if (String(input).includes("/api/providers")) {
+        return new Response(JSON.stringify({ providers: [{ id: "kiro", labels: ["not_verified"] }, { id: "kimi", labels: ["not_verified"] }, { id: "claude", labels: [] }] }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      return new Response("{}", { status: 404 });
+    });
+    load([
+      engine({ capabilities: { managed: true } as EngineStatus["capabilities"] }),
+      acp("kiro", "Kiro"),
+      acp("kimi", "Kimi Code", { capabilities: { managed: true } as EngineStatus["capabilities"] }),
+    ]);
+    render(<WelcomePage />);
+    const rowOf = (name: string) => screen.getByText(name, { selector: "b" }).closest("li")!;
+    await waitFor(() => expect(within(rowOf("Kiro")).getByText("Not verified")).toBeVisible());
+    expect(within(rowOf("Kiro")).getByText("Unmanaged")).toBeVisible();
+    expect(within(rowOf("Kiro")).getByText("Ready")).toBeVisible();
+    expect(within(rowOf("Kimi Code")).getByText("Not verified")).toBeVisible();
+    expect(within(rowOf("Kimi Code")).queryByText("Unmanaged")).toBeNull();
+    expect(within(rowOf("Claude Code")).queryByText("Unmanaged")).toBeNull();
+    expect(within(rowOf("Claude Code")).queryByText("Not verified")).toBeNull();
+    // The pills sit after the status word, in its own cell.
+    const status = within(rowOf("Kiro")).getByText("Ready").parentElement!;
+    expect([...status.children].map((node) => node.textContent)).toEqual(["Ready", "Unmanaged", "Not verified"]);
+  });
+
+  it("draws no pill and no placeholder while the capabilities and the provider list are not known (frame engine-picker-welcome-agents)", () => {
+    vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("offline"));
+    load([acp("kiro", "Kiro", { capabilities: undefined as never })]);
+    render(<WelcomePage />);
+    const row = screen.getByText("Kiro", { selector: "b" }).closest("li")!;
+    expect(within(row).queryByText("Unmanaged")).toBeNull();
+    expect(within(row).queryByText("Not verified")).toBeNull();
+    expect(within(row).getByText("Ready")).toBeVisible();
   });
 });

@@ -34,6 +34,7 @@ fn update_all_takes_only_an_owned_newer_engine_that_is_not_an_instance() {
 use super::*;
 use crate::store::{Admission, NewProject, NewThread};
 use crate::testing::TempDir;
+use orbyn_contracts::VersionSupport;
 
 fn manager(dir: &TempDir) -> EngineManager {
     EngineManager::new(
@@ -62,7 +63,7 @@ async fn opencode_status_reads_its_version_without_claiming_unsigned_support() {
         .unwrap();
         std::fs::write(
             dir.path().join("node_modules/fake/cli.js"),
-            "if (process.argv[2] !== '--version') process.exit(1); console.log('1.2.3')",
+            "if (process.argv[2] !== '--version') process.exit(1); console.log('1.15.0')",
         )
         .unwrap();
     }
@@ -71,7 +72,7 @@ async fn opencode_status_reads_its_version_without_claiming_unsigned_support() {
         use std::os::unix::fs::PermissionsExt;
         std::fs::write(
             &script,
-            "#!/bin/sh\n[ \"$1\" = --version ] || exit 1\necho 1.2.3\n",
+            "#!/bin/sh\n[ \"$1\" = --version ] || exit 1\necho 1.15.0\n",
         )
         .unwrap();
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -90,7 +91,7 @@ async fn opencode_status_reads_its_version_without_claiming_unsigned_support() {
         )
         .unwrap();
     let status = engines.status_of(driver.as_ref(), true).await;
-    assert_eq!(status.version.as_deref(), Some("1.2.3"));
+    assert_eq!(status.version.as_deref(), Some("1.15.0"));
     assert_eq!(status.support, VersionSupport::Unknown);
     assert!(status.compatibility.is_none());
     // The test-only manifest stands in for a future owner-signed OpenCode entry.
@@ -116,7 +117,7 @@ async fn opencode_status_reads_its_version_without_claiming_unsigned_support() {
         .unwrap();
     let named = engines.status("my-open").await.unwrap();
     assert_eq!(named.instance_of.as_deref(), Some("opencode"));
-    assert_eq!(named.version.as_deref(), Some("1.2.3"));
+    assert_eq!(named.version.as_deref(), Some("1.15.0"));
     assert_eq!(named.support, VersionSupport::BelowMinimum);
     let other = engines
         .custom_driver_for(
@@ -1286,4 +1287,672 @@ fn a_turned_off_engine_is_refused_by_the_name_the_status_list_shows() {
             .public_message(),
         "own-work is turned off."
     );
+}
+
+fn manager_with_pi_flag(dir: &TempDir, pi_flag: Option<&str>) -> EngineManager {
+    let host = crate::agents::driver::host::HostConfig::from_env(
+        Some("/nonexistent/orbyn-engine-host".into()),
+        Some("0"),
+    )
+    .unwrap()
+    .with_pi(pi_flag);
+    EngineManager::new(
+        Arc::new(Store::open(&dir.path().join("store.sqlite3"), "test").unwrap()),
+        Arc::new(TerminalManager::default()),
+        reqwest::Client::new(),
+        EngineConfig {
+            engine_host: Some(host),
+            ..EngineConfig::default()
+        },
+    )
+}
+
+#[tokio::test]
+async fn pi_is_on_by_default_unless_opted_out_and_offers_only_no_approvals() {
+    use orbyn_contracts::PermissionMode;
+    // No host at all, or a host with Pi opted out (`0` or `false`): no Pi engine exists.
+    let dir = TempDir::new();
+    assert!(matches!(
+        manager(&dir).driver("pi"),
+        Err(CoreError::NotFound(_))
+    ));
+    for flag in [Some("0"), Some("false")] {
+        let dir = TempDir::new();
+        let engines = manager_with_pi_flag(&dir, flag);
+        assert!(engines.known_engine_for("pi").is_none(), "{flag:?}");
+        assert!(
+            matches!(engines.driver("pi"), Err(CoreError::NotFound(_))),
+            "{flag:?}"
+        );
+    }
+    if cfg!(all(target_os = "macos", target_arch = "x86_64")) {
+        return;
+    }
+    for flag in [None, Some(""), Some("1"), Some("true")] {
+        let dir = TempDir::new();
+        let engines = manager_with_pi_flag(&dir, flag);
+        assert!(engines.known_engine_for("pi").is_some(), "{flag:?}");
+        let driver = engines.driver("pi").expect("Pi is on by default");
+        let descriptor = driver.descriptor();
+        assert_eq!(descriptor.id, "pi");
+        assert_eq!(descriptor.name, "Pi");
+        assert_eq!(
+            descriptor.capabilities.permission_modes,
+            [PermissionMode::NoApprovals],
+            "Pi never asks, so Supervised is not offered"
+        );
+        // Wrapped by the host: Claude stays present too.
+        assert!(engines.driver("claude").is_ok());
+    }
+}
+
+#[test]
+fn cursor_is_not_duplicated_when_host_slot_and_path_both_exist_and_respects_opt_out() {
+    use orbyn_contracts::PermissionMode;
+
+    let bin = TempDir::new();
+    let program = bin
+        .path()
+        .join(format!("cursor-agent{}", std::env::consts::EXE_SUFFIX));
+    std::fs::copy(std::env::current_exe().unwrap(), &program).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let search = std::env::join_paths([bin.path()]).unwrap();
+    assert!(known_engine("cursor").unwrap().found_in(&search));
+
+    let make_manager = |cursor_flag: Option<&str>, known_engine_ids: Option<Vec<String>>| {
+        let dir = TempDir::new();
+        let host = crate::agents::driver::host::HostConfig::from_env(
+            Some("/nonexistent/orbyn-engine-host".into()),
+            Some("0"),
+        )
+        .unwrap()
+        .with_cursor(cursor_flag);
+        let engines = EngineManager::new(
+            Arc::new(Store::open(&dir.path().join("store.sqlite3"), "test").unwrap()),
+            Arc::new(TerminalManager::default()),
+            reqwest::Client::new(),
+            EngineConfig {
+                known_engine_ids,
+                engine_host: Some(host),
+                ..EngineConfig::default()
+            },
+        );
+        (dir, engines)
+    };
+
+    if !cfg!(all(target_os = "macos", target_arch = "x86_64")) {
+        let (_dir, engines) = make_manager(None, None);
+        let drivers = engines.all_drivers_with(|e| e.found_in(&search)).unwrap();
+        let cursors: Vec<_> = drivers
+            .iter()
+            .filter(|d| d.descriptor().id == "cursor")
+            .collect();
+        assert_eq!(cursors.len(), 1, "cursor must not be duplicated");
+        assert_eq!(
+            cursors[0].descriptor().capabilities.permission_modes,
+            [PermissionMode::NoApprovals],
+            "default-on host slot wraps cursor"
+        );
+    }
+
+    // `known_engine_ids: Some(vec![])` leaves cursor out even when the host slot is on.
+    let (_dir, empty_known) = make_manager(None, Some(Vec::new()));
+    let drivers = empty_known
+        .all_drivers_with(|e| e.found_in(&search))
+        .unwrap();
+    assert!(drivers.iter().all(|d| d.descriptor().id != "cursor"));
+
+    // Opting out of the cursor host slot leaves cursor out when not on PATH, and falls back to ACP when on PATH.
+    let (_dir, opted_out) = make_manager(Some("0"), None);
+    let absent = opted_out.all_drivers_with(|_| false).unwrap();
+    assert!(absent.iter().all(|d| d.descriptor().id != "cursor"));
+    let from_path = opted_out.all_drivers_with(|e| e.found_in(&search)).unwrap();
+    let cursors: Vec<_> = from_path
+        .iter()
+        .filter(|d| d.descriptor().id == "cursor")
+        .collect();
+    assert_eq!(cursors.len(), 1);
+    assert_eq!(
+        cursors[0].descriptor().capabilities.permission_modes,
+        PermissionMode::ALL,
+        "opted-out host slot leaves the known ACP driver untouched"
+    );
+}
+
+#[tokio::test]
+async fn saving_pi_instances_refuses_invalid_launch_arguments_and_accepts_valid_ones() {
+    use std::collections::BTreeMap;
+
+    use crate::Core;
+    use crate::app::CoreConfig;
+
+    let dir = TempDir::new();
+    let mut config = CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
+    config.engines.lookup_latest = false;
+    config.engines.engine_host = Some(
+        crate::agents::driver::host::HostConfig::from_env(
+            Some("/nonexistent/orbyn-engine-host".into()),
+            Some("0"),
+        )
+        .unwrap()
+        .with_pi(Some("1")),
+    );
+    let core = Core::open(config).unwrap();
+    if cfg!(all(target_os = "macos", target_arch = "x86_64")) {
+        // HostConfig disables the engine host on macOS x86_64; register `pi` locally so
+        // `check_instances` still exercises `instances::check -> pi_args::check`.
+        core.store
+            .save_custom_engine(
+                &CustomEngine {
+                    id: "pi".into(),
+                    name: "Pi".into(),
+                    tier: EngineTier::Acp,
+                    target: "pi".into(),
+                    args: Vec::new(),
+                },
+                "test",
+            )
+            .unwrap();
+    }
+
+    let save = |instances: serde_json::Value| {
+        core.set_preferences(
+            None,
+            &BTreeMap::from([(instances::PREFERENCE.to_owned(), instances)]),
+        )
+    };
+
+    for bad_args in [
+        serde_json::json!(["--mode", "json"]),
+        serde_json::json!(["--extension", "/tmp/ext.mjs"]),
+        serde_json::json!(["-e=/tmp/ext.mjs"]),
+        serde_json::json!(["--provider", "openrouter"]),
+        serde_json::json!(["hello"]),
+    ] {
+        let err = save(serde_json::json!([
+            { "id": "pi-work", "driver": "pi", "args": bad_args }
+        ]))
+        .unwrap_err();
+        assert!(
+            matches!(err, CoreError::Invalid(_)),
+            "expected Invalid for {bad_args}, got {err:?}"
+        );
+    }
+
+    save(serde_json::json!([{
+        "id": "pi-work",
+        "driver": "pi",
+        "args": ["--provider", "openrouter", "--model", "deepseek/v4", "--thinking=high", "--account", "work"]
+    }]))
+    .unwrap();
+    assert!(core.engines.driver("pi-work").is_ok());
+
+    // Even if a stored custom `pi` engine carries invalid args, building its driver refuses them.
+    core.store
+        .save_custom_engine(
+            &CustomEngine {
+                id: "pi".into(),
+                name: "Pi".into(),
+                tier: EngineTier::Acp,
+                target: "pi".into(),
+                args: vec!["--api-key".into(), "secret".into()],
+            },
+            "test",
+        )
+        .unwrap();
+    assert!(matches!(
+        core.engines.driver("pi"),
+        Err(CoreError::Invalid(_))
+    ));
+}
+
+#[cfg(unix)]
+fn write_probe_script(dir: &std::path::Path, name: &str, body: &str) -> String {
+    use std::os::unix::fs::PermissionsExt;
+    let path = dir.join(name);
+    std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    path.to_string_lossy().into_owned()
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn probe_status_reads_kiro_fx_antigravity_and_skips_engine_host() {
+    use orbyn_contracts::PermissionMode;
+
+    let dir = TempDir::new();
+    let mut engines = manager(&dir);
+
+    let kiro_script = write_probe_script(
+        dir.path(),
+        "fake-kiro",
+        concat!(
+            "if [ \"$1\" = --version ]; then echo v2.27.0; exit 0; fi\n",
+            "if [ \"$1\" = whoami ] && [ \"$2\" = --format ] && [ \"$3\" = json ]; then\n",
+            "  printf '{\"account\":\"alice@example.com\"}'\n",
+            "  exit 0\n",
+            "fi\n",
+            "exit 1\n",
+        ),
+    );
+    let kiro = engines
+        .custom_driver_for(
+            CustomEngine {
+                id: "kiro".into(),
+                name: "Kiro".into(),
+                tier: EngineTier::Acp,
+                target: kiro_script,
+                args: vec!["acp".into()],
+            },
+            "kiro",
+        )
+        .unwrap();
+    let kiro_status = engines.status_of(kiro.as_ref(), false).await;
+    assert_eq!(kiro_status.version.as_deref(), Some("2.27.0"));
+    assert_eq!(kiro_status.auth, AuthState::LoggedIn);
+    assert_eq!(kiro_status.account.as_deref(), Some("alice@example.com"));
+    assert_eq!(kiro_status.support, VersionSupport::Unknown);
+
+    let fx_script = write_probe_script(
+        dir.path(),
+        "fake-fx",
+        concat!(
+            "if [ \"$1\" = --version ]; then echo 0.0.12; exit 0; fi\n",
+            "if [ \"$1\" = status ] && [ \"$2\" = --json ]; then\n",
+            "  printf '{\"auth\":\"missing\",\"modes\":[\"ask\",\"auto\"]}'\n",
+            "  exit 0\n",
+            "fi\n",
+            "exit 1\n",
+        ),
+    );
+    let fx = engines
+        .custom_driver_for(
+            CustomEngine {
+                id: "fx".into(),
+                name: "fx".into(),
+                tier: EngineTier::Acp,
+                target: fx_script,
+                args: vec!["acp".into()],
+            },
+            "fx",
+        )
+        .unwrap();
+    let fx_status = engines.status_of(fx.as_ref(), false).await;
+    assert_eq!(fx_status.version.as_deref(), Some("0.0.12"));
+    assert_eq!(fx_status.auth, AuthState::LoggedOut);
+    assert_eq!(fx_status.support, VersionSupport::BelowMinimum);
+    assert!(fx_status.compatibility.is_none());
+    assert!(
+        !fx_status
+            .capabilities
+            .permission_modes
+            .contains(&PermissionMode::FullAccess),
+        "FullAccess must be filtered out when fx status --json omits full-access"
+    );
+    assert!(
+        fx_status
+            .capabilities
+            .permission_modes
+            .contains(&PermissionMode::Supervised)
+    );
+
+    let agy_script = write_probe_script(
+        dir.path(),
+        "fake-agy",
+        "if [ \"$1\" = --version ]; then echo agy_acp_server_1.5.0; exit 0; fi\nexit 1\n",
+    );
+    let agy = engines
+        .custom_driver_for(
+            CustomEngine {
+                id: "antigravity".into(),
+                name: "Antigravity".into(),
+                tier: EngineTier::Acp,
+                target: agy_script,
+                args: Vec::new(),
+            },
+            "antigravity",
+        )
+        .unwrap();
+    let agy_status = engines.status_of(agy.as_ref(), false).await;
+    assert_eq!(agy_status.version.as_deref(), Some("1.5.0"));
+    assert_eq!(agy_status.support, VersionSupport::BelowMinimum);
+    assert!(agy_status.compatibility.is_none());
+
+    // Signed manifest compatibility works for any family, not only Native/opencode.
+    engines.manifest = serde_json::from_value(
+        serde_json::json!({"engines": {"antigravity": {"minimum": "1.5.1", "tested": ["1.5.1"]}}}),
+    )
+    .unwrap();
+    let agy_signed = engines.status_of(agy.as_ref(), false).await;
+    assert_eq!(agy_signed.support, VersionSupport::BelowMinimum);
+    assert!(agy_signed.compatibility.is_some());
+
+    // Never execute `orbyn-engine-host --version`.
+    let marker = dir.path().join("host-executed");
+    let host_script = write_probe_script(
+        dir.path(),
+        "orbyn-engine-host",
+        &format!("touch '{}'\necho 9.9.9\n", marker.display()),
+    );
+    let hosted_pi = engines
+        .custom_driver_for(
+            CustomEngine {
+                id: "pi".into(),
+                name: "Pi".into(),
+                tier: EngineTier::Acp,
+                target: host_script,
+                args: Vec::new(),
+            },
+            "pi",
+        )
+        .unwrap();
+    let pi_host_status = engines.status_of(hosted_pi.as_ref(), false).await;
+    assert_eq!(pi_host_status.version, None);
+    assert!(
+        !marker.exists(),
+        "probe_status must not execute orbyn-engine-host"
+    );
+
+    // Cursor CLI discovery never executes `--version` (ACP/host probes path and auth state only).
+    let cursor_marker = dir.path().join("cursor-executed");
+    let cursor_script = write_probe_script(
+        dir.path(),
+        "cursor-agent",
+        &format!("touch '{}'\necho 0.166.0\n", cursor_marker.display()),
+    );
+    let cursor = engines
+        .custom_driver_for(
+            CustomEngine {
+                id: "cursor".into(),
+                name: "Cursor".into(),
+                tier: EngineTier::Acp,
+                target: cursor_script,
+                args: Vec::new(),
+            },
+            "cursor",
+        )
+        .unwrap();
+    let cursor_status = engines.status_of(cursor.as_ref(), false).await;
+    assert_eq!(cursor_status.version, None);
+    assert!(
+        !cursor_marker.exists(),
+        "probe_status must not run --version on cursor binaries"
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn antigravity_instance_program_override_recomputes_launch_args() {
+    let dir = TempDir::new();
+    let engines = manager(&dir);
+
+    let server_args_file = dir.path().join("server-args.txt");
+    let server_script = write_probe_script(
+        dir.path(),
+        "agy_acp_server",
+        &format!(
+            "printf '%s\\n' \"$*\" > '{}'\nexit 1",
+            server_args_file.display()
+        ),
+    );
+    let server_instance = ProviderInstance {
+        id: "agy-server".into(),
+        driver: "antigravity".into(),
+        name: None,
+        accent: None,
+        enabled: true,
+        program: Some(server_script),
+        args: Vec::new(),
+        auto_compact_window: None,
+    };
+    let server_driver = engines.instance_driver(&server_instance).unwrap();
+    let _ = server_driver.models().await;
+    assert_eq!(std::fs::read_to_string(&server_args_file).unwrap(), "\n");
+
+    let cli_args_file = dir.path().join("cli-args.txt");
+    let cli_script = write_probe_script(
+        dir.path(),
+        "agy",
+        &format!(
+            "printf '%s\\n' \"$*\" > '{}'\nexit 1",
+            cli_args_file.display()
+        ),
+    );
+    let cli_instance = ProviderInstance {
+        id: "agy-cli".into(),
+        driver: "antigravity".into(),
+        name: None,
+        accent: None,
+        enabled: true,
+        program: Some(cli_script),
+        args: Vec::new(),
+        auto_compact_window: None,
+    };
+    let cli_driver = engines.instance_driver(&cli_instance).unwrap();
+    let _ = cli_driver.models().await;
+    assert_eq!(std::fs::read_to_string(&cli_args_file).unwrap(), "acp\n");
+}
+
+#[tokio::test]
+async fn install_engine_refuses_unsupported_and_unknown_engines_without_recording_outcome() {
+    let dir = TempDir::new();
+    let engines = manager(&dir);
+    for id in ["grok", "muse", "cline", "nobody"] {
+        let err = engines.install_engine(id, "test").await.unwrap_err();
+        assert!(
+            matches!(err, CoreError::UpdateUnavailable(_)),
+            "expected UpdateUnavailable for {id}, got {err:?}"
+        );
+        assert!(
+            engines.installs(id).await.unwrap().outcomes.is_empty(),
+            "refused install for {id} must not record an outcome"
+        );
+    }
+}
+
+#[tokio::test]
+async fn install_with_plan_fails_cleanly_when_installer_exits_nonzero() {
+    let dir = TempDir::new();
+    let engines = manager(&dir);
+    let plan = install::InstallPlan {
+        program: "node".into(),
+        args: vec!["-e".into(), FAILING_INSTALLER.into()],
+        display_command: "node -e fail".into(),
+        lock_key: "test-fail".into(),
+    };
+    let err = engines
+        .install_with_plan("opencode", "test", Some(plan))
+        .await
+        .unwrap_err();
+    assert!(!err.to_string().contains("ghp_abcdefghijklmnop"), "{err}");
+    let kept = engines.installs("opencode").await.unwrap().outcomes;
+    assert_eq!(kept.len(), 1);
+    let outcome = &kept[0];
+    assert!(!outcome.ok);
+    assert_eq!(outcome.kind, orbyn_contracts::InstallKind::Install);
+    assert_eq!(outcome.exit_status, Some(243));
+    assert_eq!(
+        outcome.reason.as_deref(),
+        Some("The installer stopped with an error (exit status 243).")
+    );
+    assert_eq!(
+        outcome.output.last().map(String::as_str),
+        Some("npm error last line")
+    );
+}
+
+#[tokio::test]
+async fn install_command_returns_command_only_when_missing() {
+    let dir = TempDir::new();
+    let missing_claude = dir.path().join("no-claude");
+    let mut config = EngineConfig {
+        claude_program: missing_claude.to_string_lossy().into_owned(),
+        lookup_latest: false,
+        ..EngineConfig::default()
+    };
+    let engines = EngineManager::new(
+        Arc::new(Store::open(&dir.path().join("store1.sqlite3"), "test").unwrap()),
+        Arc::new(TerminalManager::default()),
+        reqwest::Client::new(),
+        config.clone(),
+    );
+    assert_eq!(
+        engines.install_command("claude").await,
+        install::install_command("claude")
+    );
+    assert_eq!(engines.install_command("grok").await, None);
+    // `manager` has no engine_host, so host-only `pi` is unavailable and suppressed.
+    assert_eq!(engines.install_command("pi").await, None);
+    assert!(matches!(
+        engines.install_engine("pi", "test").await,
+        Err(CoreError::UpdateUnavailable(_))
+    ));
+
+    #[cfg(unix)]
+    {
+        let installed_claude = write_probe_script(
+            dir.path(),
+            "claude",
+            "if [ \"$1\" = --version ]; then echo '2.1.150 (Claude Code)'; exit 0; fi\nexit 1\n",
+        );
+        config.claude_program = installed_claude;
+        let present = EngineManager::new(
+            Arc::new(Store::open(&dir.path().join("store2.sqlite3"), "test").unwrap()),
+            Arc::new(TerminalManager::default()),
+            reqwest::Client::new(),
+            config,
+        );
+        assert_eq!(present.install_command("claude").await, None);
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn install_with_plan_emits_sse_records_outcome_and_reprobes_installed_engine() {
+    let dir = TempDir::new();
+    let target = dir.path().join("claude");
+    let config = EngineConfig {
+        claude_program: target.to_string_lossy().into_owned(),
+        codex_program: dir.path().join("no-codex").to_string_lossy().into_owned(),
+        known_engine_ids: Some(Vec::new()),
+        lookup_latest: false,
+        ..EngineConfig::default()
+    };
+    let engines = Arc::new(EngineManager::new(
+        Arc::new(Store::open(&dir.path().join("store.sqlite3"), "test").unwrap()),
+        Arc::new(TerminalManager::default()),
+        reqwest::Client::new(),
+        config,
+    ));
+    assert!(!engines.status("claude").await.unwrap().installed);
+
+    let script = format!(
+        "printf 'downloading\\n'\n\
+         cat <<'EOF' > '{}'\n\
+         #!/bin/sh\n\
+         if [ \"$1\" = --version ]; then echo '2.1.150 (Claude Code)'; exit 0; fi\n\
+         exit 1\n\
+         EOF\n\
+         chmod 755 '{}'\n\
+         printf 'installed\\n'\n",
+        target.display(),
+        target.display()
+    );
+    let plan = install::InstallPlan {
+        program: "/bin/sh".into(),
+        args: vec!["-c".into(), script],
+        display_command: "curl -fsSL https://claude.ai/install.sh | bash".into(),
+        lock_key: "install:claude".into(),
+    };
+    let mut events = engines.update_events();
+    let status = engines
+        .install_with_plan("claude", "person", Some(plan))
+        .await
+        .unwrap();
+    assert!(status.installed);
+    assert!(!status.updating);
+    assert_eq!(status.version.as_deref(), Some("2.1.150"));
+    assert_eq!(engines.install_command("claude").await, None);
+
+    let EngineUpdateProgress::Started { engine, command } = next(&mut events).await else {
+        panic!("expected Started event first");
+    };
+    assert_eq!(engine, "claude");
+    assert_eq!(command, "curl -fsSL https://claude.ai/install.sh | bash");
+    let mut outputs = Vec::new();
+    loop {
+        match next(&mut events).await {
+            EngineUpdateProgress::Output { engine, line } => {
+                assert_eq!(engine, "claude");
+                outputs.push(line);
+            }
+            EngineUpdateProgress::Finished {
+                engine,
+                version,
+                error,
+            } => {
+                assert_eq!(engine, "claude");
+                assert_eq!(version.as_deref(), Some("2.1.150"));
+                assert_eq!(error, None);
+                break;
+            }
+            other => panic!("unexpected event {other:?}"),
+        }
+    }
+    assert_eq!(outputs, ["downloading", "installed"]);
+
+    let kept = engines.installs("claude").await.unwrap().outcomes;
+    assert_eq!(kept.len(), 1);
+    assert!(kept[0].ok);
+    assert_eq!(kept[0].kind, orbyn_contracts::InstallKind::Install);
+    assert_eq!(kept[0].to_version.as_deref(), Some("2.1.150"));
+
+    let audit = engines.store.list_audit(None, 20).unwrap();
+    let actions: Vec<&str> = audit.iter().map(|row| row.action.as_str()).collect();
+    assert!(actions.contains(&"engine.install"));
+    assert!(actions.contains(&"engine.install.result"));
+}
+
+#[tokio::test]
+async fn recycle_host_for_credentials_clears_caches_and_ignores_unknown_families() {
+    let dir = TempDir::new();
+    let host_dir = dir.path().join("Contents/MacOS");
+    std::fs::create_dir_all(&host_dir).unwrap();
+    let host_program = host_dir.join("orbyn-engine-host");
+    std::fs::write(&host_program, b"").unwrap();
+    std::fs::create_dir_all(host_dir.join("../Resources/sdk/node_modules/@cursor/sdk")).unwrap();
+
+    let host = crate::agents::driver::host::HostConfig::from_env(
+        Some(host_program.into_os_string()),
+        Some("0"),
+    )
+    .unwrap()
+    .with_cursor(Some("1"));
+    let engines = EngineManager::new(
+        Arc::new(Store::open(&dir.path().join("store.sqlite3"), "test").unwrap()),
+        Arc::new(TerminalManager::default()),
+        reqwest::Client::new(),
+        EngineConfig {
+            lookup_latest: false,
+            engine_host: Some(host),
+            ..EngineConfig::default()
+        },
+    );
+
+    if !cfg!(all(target_os = "macos", target_arch = "x86_64")) {
+        let statuses = engines.statuses(false).await.unwrap();
+        let cursor = statuses.iter().find(|s| s.id == "cursor").unwrap();
+        assert!(cursor.installed);
+        assert_eq!(cursor.auth, AuthState::LoggedOut);
+        assert_eq!(cursor.sign_in_command, None);
+    }
+
+    let before = engines.change_epoch();
+    engines.recycle_host_for_credentials("cursor").await;
+    engines.recycle_host_for_credentials("not-a-family").await;
+    assert!(engines.change_epoch() >= before + 2);
 }

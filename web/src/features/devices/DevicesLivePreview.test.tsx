@@ -6,14 +6,13 @@ import { setDevicesPlannedApi } from "./planned";
 
 afterEach(() => { setDevicesApi(null); setDevicesPlannedApi(null); });
 
-it("draws the touch frame with its screen sketch, bar and Planned pieces", async () => {
+it("draws the touch frame with its screen sketch, bar and tools button without Planned pills", async () => {
   render(<DevicesLivePreview frame="device-input-touch" />);
   expect(await screen.findByRole("img", { name: "Live screen of iPhone 17 Pro" })).toBeVisible();
   expect(screen.getByText("Running")).toBeVisible();
-  expect(screen.getByText("Live screen · Planned")).toBeVisible();
-  expect(screen.getByText("Record · Planned")).toBeVisible();
-  expect(screen.getByText("Type text · Planned")).toBeVisible();
-  expect(screen.getByText("Device tools · Planned")).toBeVisible();
+  expect(screen.queryByText(/· Planned/)).toBeNull();
+  expect(screen.getByRole("button", { name: "Type text" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Device tools" })).toHaveTextContent("Device tools");
 });
 
 it("draws the typing frame with the field under the device and its Send action", async () => {
@@ -28,7 +27,7 @@ it("draws the Android frame with its list, orientation and built toolbar", async
   const list = await screen.findByRole("list", { name: "Devices" });
   expect(within(list).getByText("Android 15")).toBeVisible();
   expect(within(list).getByText("iOS 26.0")).toBeVisible();
-  expect(await screen.findByText("No screenshot yet. The live screen is Planned.")).toBeVisible();
+  expect(await screen.findByText("No screenshot yet. Live screen is unavailable.")).toBeVisible();
   expect(screen.getByLabelText("Orientation")).toHaveTextContent("Portrait");
   const bar = await screen.findByRole("toolbar", { name: "Device controls" });
   for (const name of ["Back", "Home", "Recents", "Rotate", "Screenshot", "Power off"]) expect(within(bar).getByRole("button", { name })).toBeEnabled();

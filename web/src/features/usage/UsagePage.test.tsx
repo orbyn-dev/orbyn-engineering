@@ -20,7 +20,7 @@ function deferred<T>() {
 function report(tokens: number, model = "local-model"): UsageReport {
   return {
     host_id: "local", scanned_at: "2026-11-05T00:00:00Z",
-    engines: [{ engine: "claude", status: "scanned", files_scanned: 1, files_skipped: 0,
+    engines: [{ engine: "claude", status: "scanned", files_scanned: 1, files_skipped: 0, history_path: null,
       models: [{ model, input_tokens: tokens, output_tokens: 0, cache_read_tokens: 0,
         cache_write_tokens: 0, estimated_cost: null, cost_split: null,
         tiers: [{ tier: "standard", tokens, estimated_cost: null }], unpriced_tokens: tokens, days: [] }], days: [] }],
@@ -40,22 +40,22 @@ it("keeps the same period mounted and uses the refresh response without another 
   render(<UsagePage />);
   expect(await screen.findByRole("row", { name: /local-model/ })).toHaveTextContent("101");
   const original = row();
-  await userEvent.click(screen.getByRole("button", { name: "Refresh usage" }));
+  await userEvent.click(screen.getByRole("button", { name: "Scan again" }));
   expect(row()).toBe(original);
   expect(screen.getByRole("status")).toHaveTextContent("Refreshing usage");
   await act(async () => refresh.resolve(report(202)));
   expect(row()).toBe(original);
   expect(row()).toHaveTextContent("202");
   expect(api.usage).toHaveBeenCalledTimes(1);
-  expect(screen.getByRole("button", { name: "Refresh usage" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Scan again" })).toBeEnabled();
 });
 
-it("retains unpriced figures on refresh failure and retries the refresh", async () => {
+it("usage-env-error: retains unpriced figures on refresh failure and retries the refresh", async () => {
   const refresh = deferred<UsageReport>();
   vi.spyOn(api, "refreshUsage").mockReturnValueOnce(refresh.promise).mockResolvedValue(report(303));
   render(<UsagePage />);
   await screen.findByRole("row", { name: /local-model/ });
-  await userEvent.click(screen.getByRole("button", { name: "Refresh usage" }));
+  await userEvent.click(screen.getByRole("button", { name: "Scan again" }));
   await act(async () => refresh.reject(new ApiFailure("unavailable", "Local scan failed.", 503)));
   expect(row()).toHaveTextContent("101");
   expect(row()).toHaveTextContent("Unpriced");
@@ -73,7 +73,7 @@ it.each(["success", "failure"])("rejects an old period refresh %s without cleari
   vi.mocked(api.usage).mockImplementation((days) => days === 7 ? week.promise : Promise.resolve(report(101)));
   render(<UsagePage />);
   await screen.findByRole("row", { name: /local-model/ });
-  await userEvent.click(screen.getByRole("button", { name: "Refresh usage" }));
+  await userEvent.click(screen.getByRole("button", { name: "Scan again" }));
   await userEvent.click(screen.getByRole("radio", { name: "7 days" }));
   expect(screen.queryByRole("row", { name: /local-model/ })).toBeNull();
   await act(async () => {
@@ -82,10 +82,11 @@ it.each(["success", "failure"])("rejects an old period refresh %s without cleari
   });
   expect(screen.queryByRole("row", { name: /local-model/ })).toBeNull();
   expect(screen.queryByRole("alert")).toBeNull();
-  expect(screen.getByRole("button", { name: "Refresh usage" })).toBeDisabled();
+  // The new period has no figures yet, so there is no scan line to scan from.
+  expect(screen.queryByRole("button", { name: "Scan again" })).toBeNull();
   await act(async () => week.resolve(report(707)));
   expect(row()).toHaveTextContent("707");
-  expect(screen.getByRole("button", { name: "Refresh usage" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Scan again" })).toBeEnabled();
 });
 
 it("retries an initial read without pretending a previous report exists", async () => {
@@ -105,7 +106,7 @@ it("does not revive a refresh after leaving and returning to its period", async 
     .mockResolvedValueOnce(report(303));
   render(<UsagePage />);
   await screen.findByRole("row", { name: /local-model/ });
-  await userEvent.click(screen.getByRole("button", { name: "Refresh usage" }));
+  await userEvent.click(screen.getByRole("button", { name: "Scan again" }));
   await userEvent.click(screen.getByRole("radio", { name: "7 days" }));
   await waitFor(() => expect(row()).toHaveTextContent("707"));
   await userEvent.click(screen.getByRole("radio", { name: "30 days" }));
@@ -123,12 +124,12 @@ it("keeps provider selection when the same-period report refreshes", async () =>
   render(<UsagePage />);
   await screen.findByRole("row", { name: /local-model/ });
   await userEvent.click(screen.getByRole("button", { name: "All providers" }));
-  await userEvent.click(screen.getByRole("menuitem", { name: "claude" }));
+  await userEvent.click(screen.getByRole("menuitem", { name: "Claude" }));
   expect(screen.queryByRole("row", { name: /second-model/ })).toBeNull();
-  await userEvent.click(screen.getByRole("button", { name: "Refresh usage" }));
+  await userEvent.click(screen.getByRole("button", { name: "Scan again" }));
   await waitFor(() => expect(row()).toHaveTextContent("202"));
   expect(screen.queryByRole("row", { name: /second-model/ })).toBeNull();
-  expect(screen.getByRole("button", { name: "claude" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Claude" })).toBeVisible();
 });
 
 it("splits cost by token type and tier and keeps an unpriced tier unknown", async () => {
@@ -183,22 +184,23 @@ it("draws a provider share bar and a daily cost chart for the period", async () 
   render(<UsagePage />);
   await screen.findByRole("row", { name: /local-model/ });
   const tokens = screen.getByRole("group", { name: "Share of tokens" });
-  expect(within(tokens).getByLabelText("claude 75.0%")).toBeInTheDocument();
-  expect(within(tokens).getByLabelText("codex 25.0%")).toBeInTheDocument();
+  expect(within(tokens).getByLabelText("Claude 75.0%")).toBeInTheDocument();
+  expect(within(tokens).getByLabelText("Codex 25.0%")).toBeInTheDocument();
   await userEvent.click(screen.getByRole("radio", { name: "Cost" }));
-  expect(within(screen.getByRole("group", { name: "Share of priced cost" })).getByLabelText("claude 100.0%")).toBeInTheDocument();
+  expect(within(screen.getByRole("group", { name: "Share of priced cost" })).getByLabelText("Claude 100.0%")).toBeInTheDocument();
   expect(screen.getByRole("img", { name: "Daily estimated cost by engine" })).toBeInTheDocument();
 });
 
-it("says what the local scan read, including engines with no history and unreadable files", async () => {
+it("usage-env-filter: the scan line details name engines with no history and unreadable files", async () => {
   const data = report(5);
   data.engines[0] = { ...data.engines[0]!, files_scanned: 3, files_skipped: 1 };
-  data.engines.push({ engine: "codex", status: "no_history", files_scanned: 0, files_skipped: 0, models: [], days: [] });
+  data.engines.push({ engine: "codex", status: "no_history", files_scanned: 0, files_skipped: 0, history_path: null, models: [], days: [] });
   vi.mocked(api.usage).mockResolvedValue(data);
   render(<UsagePage />);
-  const status = await screen.findByLabelText("Scan status");
-  expect(status).toHaveTextContent("claude: 3 files, 1 unreadable");
-  expect(status).toHaveTextContent("codex: no local history");
+  await userEvent.click(await screen.findByRole("button", { name: "Details" }));
+  const details = screen.getByRole("list", { name: "Scan details" });
+  expect(details).toHaveTextContent("Claude: 1 file could not be read.");
+  expect(details).toHaveTextContent("Codex: no history on this computer.");
 });
 
 const engine = (id: string, name: string, over: Record<string, unknown> = {}) =>
@@ -230,6 +232,42 @@ it("keeps the last figures and says so when a person's refresh fails", async () 
   await userEvent.click(screen.getAllByRole("button", { name: "Try again" })[0]!);
   await waitFor(() => expect(read).toHaveBeenCalledTimes(3));
   expect(read).toHaveBeenLastCalledWith(true, expect.any(AbortSignal));
+});
+
+it("J19: usage-checked-page-failed, usage-checked-page-minutes: a failed refresh after 12 minutes says it is showing the answer from 12 min ago", async () => {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+  try {
+    const read = vi.spyOn(api, "limits").mockResolvedValueOnce(limitsOf([
+      { engine: "codex", checked_at: "", limits: {}, plan: null, windows: [codexWindow({ used_percent: 37 })] },
+    ])).mockRejectedValue(new ApiFailure("unavailable", "Limits unavailable.", 503));
+    useWorkspace.setState({ engines: { data: [engine("codex", "Codex")], error: null, loading: false } });
+    await openLimits();
+    expect(await screen.findByText("Checked just now")).toBeVisible();
+    act(() => { vi.advanceTimersByTime(12 * 60_000); });
+    expect(screen.getByText("Checked 12 min ago")).toBeVisible();
+    await userEvent.setup({ advanceTimers: vi.advanceTimersByTime }).click(screen.getByRole("button", { name: "Refresh limits" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn\u2019t check limits. Showing the answer from 12 min ago.");
+    expect(screen.getByRole("meter")).toHaveAttribute("aria-valuenow", "37");
+    expect(screen.getByText("Checked 12 min ago")).toBeVisible();
+    expect(read).toHaveBeenCalledTimes(2);
+  } finally { vi.useRealTimers(); }
+});
+
+it("J19: a service limits event whose read fails blanks the figures and reports the error, since another account may have signed in", async () => {
+  const read = vi.spyOn(api, "limits").mockResolvedValueOnce(limitsOf([
+    { engine: "codex", checked_at: "", limits: {}, plan: null, windows: [codexWindow({ used_percent: 37 })] },
+  ])).mockRejectedValue(new ApiFailure("unavailable", "Limits unavailable.", 503));
+  useWorkspace.setState({ engines: { data: [engine("codex", "Codex")], error: null, loading: false } });
+  const stop = startDataRefresh();
+  try {
+    await openLimits();
+    expect(await screen.findByRole("meter")).toHaveAttribute("aria-valuenow", "37");
+    act(() => { dataChanged("limits"); });
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Limits unavailable.");
+    expect(screen.queryByRole("meter")).toBeNull();
+    expect(screen.queryByText(/Showing the answer from/)).toBeNull();
+  } finally { stop(); }
 });
 
 it("keeps the figures and reads Checking\u2026 while a refresh is on its way", async () => {
@@ -316,19 +354,19 @@ it("moves between the Usage and Limits tabs with the arrow keys and reads a mete
   expect(usage).toHaveAttribute("aria-selected", "true");
 });
 
-it("reads Not reported for Claude Code even when its driver sends a window, with no bar and no figure", async () => {
+it("usage-claude-windows: reads Not reported for Claude Code even when its driver sends a window, with no bar and no figure", async () => {
   vi.spyOn(api, "limits").mockResolvedValue(
     limitsOf([{ engine: "claude", checked_at: "", limits: {}, plan: "Personal", windows: [codexWindow({ used_percent: 41 })] }]),
   );
   await openLimits();
-  expect(await screen.findByRole("heading", { name: "claude \u00b7 Personal" })).toBeVisible();
+  expect(await screen.findByRole("heading", { name: "Claude \u00b7 Personal" })).toBeVisible();
   expect(screen.getByText("Not reported")).toBeVisible();
-  expect(screen.getByText(/claude doesn\u2019t report one\. Usage is on the Usage tab\./)).toBeVisible();
+  expect(screen.getByText(/Claude doesn\u2019t report one\. Usage is on the Usage tab\./)).toBeVisible();
   expect(screen.queryByRole("meter")).toBeNull();
   expect(screen.queryByText(/% used/)).toBeNull();
 });
 
-it("shows a Codex window with its percentage and reset time, neutral at the cap and never amber", async () => {
+it("usage-claude-windows-near, usage-claude-windows-reached: shows a Codex window with its percentage and reset time, neutral at the cap and never amber", async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   try {
     const soon = new Date(Date.now() + 38 * 60_000);
@@ -364,7 +402,7 @@ it("shows a Codex window with its percentage and reset time, neutral at the cap 
   }
 });
 
-it("sends a signed-out Codex to Providers and checks again, engine status included", async () => {
+it("usage-claude-windows-signedout: sends a signed-out Codex to Providers and checks again, engine status included", async () => {
   const read = vi.spyOn(api, "limits").mockResolvedValue(limitsOf([], [{ engine: "codex", reason: "Not signed in." }]));
   const refreshEngines = vi.fn(async () => {});
   useWorkspace.setState({ engines: { data: [engine("claude", "Claude Code"), engine("codex", "Codex", { auth: "logged_out" })], error: null, loading: false }, refreshEngines });
@@ -386,7 +424,7 @@ it("shows signed out, not the cached windows, when the engine is logged out", as
   expect(screen.queryByText(/% used/)).toBeNull();
 });
 
-it("says a Codex read failed with no last figure, and Try again asks that engine only", async () => {
+it("usage-providers-error: says a Codex read failed with no last figure, and Try again asks that engine only", async () => {
   const all = vi.spyOn(api, "limits").mockResolvedValue(limitsOf([], [{ engine: "codex", reason: "boom" }]));
   const one = vi.spyOn(api, "engineLimits").mockRejectedValue(new Error("still down"));
   useWorkspace.setState({ engines: { data: [engine("codex", "Codex"), engine("opencode", "OpenCode Go")], error: null, loading: false } });
@@ -446,16 +484,16 @@ it("checks limits again when the app comes back into view, but not while the ans
 });
 
 for (const used of [62, 100]) {
-  it(`keeps the full Claude Code line with Codex at ${used}%`, async () => {
+  it(`usage-limits-unreported: keeps the full Claude Code line with Codex at ${used}%`, async () => {
     const claude = { engine: "claude", checked_at: "", limits: {}, plan: null, windows: [] };
     const codex = { engine: "codex", checked_at: "", limits: {}, plan: null, windows: [codexWindow({ used_percent: used })] };
     vi.spyOn(api, "limits").mockResolvedValue(limitsOf([claude, codex]));
     await openLimits();
-    expect(await screen.findByText(/claude doesn\u2019t report one\. Usage is on the Usage tab\./)).toBeVisible();
+    expect(await screen.findByText(/Claude doesn\u2019t report one\. Usage is on the Usage tab\./)).toBeVisible();
   });
 }
 
-it("uses the short Claude Code line when Codex is signed out", async () => {
+it("usage-claude-windows-signedout: uses the short Claude Code line when Codex is signed out", async () => {
   vi.spyOn(api, "limits").mockResolvedValue(limitsOf([{ engine: "claude", checked_at: "", limits: {}, plan: null, windows: [] }]));
   useWorkspace.setState({ engines: { data: [engine("claude", "Claude Code"), engine("codex", "Codex", { auth: "logged_out" })], error: null, loading: false } });
   await openLimits();
@@ -469,7 +507,7 @@ it("draws Cu for Cursor and X for Codex on the provider tiles", async () => {
   expect(await screen.findByText("Cu")).toBeInTheDocument();
 });
 
-it("keeps Claude Code's row while Codex is asked, with a placeholder bar and no figure", async () => {
+it("usage-claude-windows-loading: keeps Claude Code's row while Codex is asked, with a placeholder bar and no figure", async () => {
   vi.spyOn(api, "limits").mockReturnValue(new Promise(() => {}));
   useWorkspace.setState({ engines: { data: [engine("claude", "Claude Code"), engine("codex", "Codex")], error: null, loading: false } });
   render(<UsagePage />);
@@ -508,18 +546,18 @@ it("stops loading Limits after the wait and offers to try again", async () => {
   }
 });
 
-it("sets Limits 16px below the tabs, with the group label first", async () => {
+it("usage-limits: sets Limits 16px below the tabs, with the group label first", async () => {
   vi.spyOn(api, "limits").mockResolvedValue(limitsOf([{ engine: "claude", checked_at: "", limits: {}, plan: null, windows: [] }]));
   const { container } = render(<UsagePage />);
   await screen.findByRole("row", { name: /local-model/ });
   await userEvent.click(screen.getByRole("tab", { name: "Limits" }));
-  await screen.findByRole("heading", { name: "claude" });
+  await screen.findByRole("heading", { name: "Claude" });
   expect(container.querySelector(".usage-body[data-limits]")).not.toBeNull();
   const css = (await import("node:fs")).readFileSync("src/features/usage/usage.css", "utf8");
   expect(css).toMatch(/\.limit-group h2 \{\s*padding: 16px 0 4px/);
 });
 
-it("says the history is being read, once: the first visit only, after the wait", async () => {
+it("usage-first-load: says the history is being read, once: the first visit only, after the wait", async () => {
   localStorage.removeItem("orbyn.usage.seen.v1");
   const slow = deferred<UsageReport>();
   vi.mocked(api.usage).mockReturnValue(slow.promise);
@@ -544,7 +582,7 @@ it("says the history is being read, once: the first visit only, after the wait",
   }
 });
 
-it("shows Checking your limits… after the wait while Limits loads, and the skeleton before", async () => {
+it("usage-first-load: shows Checking your limits… after the wait while Limits loads, and the skeleton before", async () => {
   vi.spyOn(api, "limits").mockReturnValue(new Promise(() => {}));
   render(<UsagePage />);
   await screen.findByRole("row", { name: /local-model/ });
@@ -556,5 +594,140 @@ it("shows Checking your limits… after the wait while Limits loads, and the ske
     expect(screen.getByText("Checking your limits…")).toBeVisible();
   } finally {
     vi.useRealTimers();
+  }
+});
+
+it("usage: names the page, the Usage and Limits tabs, the periods, the provider filter, the totals and the model table", async () => {
+  render(<UsagePage />);
+  const line = await screen.findByRole("row", { name: /local-model/ });
+  expect(screen.getByRole("heading", { level: 1, name: "Usage" })).toBeVisible();
+  expect(screen.getByRole("tab", { name: "Usage" })).toHaveAttribute("aria-selected", "true");
+  expect(screen.getByRole("tab", { name: "Limits" })).toHaveAttribute("aria-selected", "false");
+  const periods = screen.getByRole("radiogroup", { name: "Usage period" });
+  for (const label of ["Past 24h", "7 days", "30 days", "90 days"]) expect(within(periods).getByRole("radio", { name: label })).toBeVisible();
+  expect(screen.getByRole("button", { name: /All providers/ })).toBeVisible();
+  const totals = screen.getByRole("region", { name: "Totals" });
+  expect(totals).toHaveTextContent("Processed tokens");
+  expect(totals).toHaveTextContent("Cache hits");
+  expect(screen.getByRole("heading", { name: "Breakdown" })).toBeVisible();
+  for (const head of ["Model", "Cost", "Cache hit", "Share", "Tokens"]) expect(screen.getByRole("columnheader", { name: head })).toBeVisible();
+  expect(line).toHaveTextContent("101");
+});
+
+it("usage-providers, usage-providers-unsupported: gives each provider a Not reported row with its tile and why, under one intro", async () => {
+  vi.spyOn(api, "limits").mockResolvedValue(limitsOf([]));
+  useWorkspace.setState({
+    engines: {
+      data: [engine("opencode", "OpenCode Go"), engine("antigravity", "Antigravity"), engine("cursor-agent", "Cursor"), engine("grok", "Grok")],
+      error: null, loading: false,
+    },
+  });
+  await openLimits();
+  const group = await screen.findByRole("region", { name: "Reported by each engine" });
+  expect(within(group).getByRole("heading", { name: "Reported by each engine" })).toBeVisible();
+  expect(within(group).getByText(/Orbyn reads a limit through the engine\u2019s own CLI or a supported session protocol, not from token files or a provider\u2019s quota endpoint, so a provider with no such route says so\./)).toBeVisible();
+  const names = ["OpenCode Go", "Antigravity", "Cursor", "Grok"];
+  for (const name of names) {
+    const rowOf = within(group).getByText(name).closest(".limit-prow") as HTMLElement;
+    expect(within(rowOf).getByText("No supported route yet")).toBeVisible();
+    expect(within(rowOf).getByText("Not reported")).toBeVisible();
+  }
+  for (const tile of ["O", "A", "Cu", "G"]) expect(within(group).getByText(tile)).toBeInTheDocument();
+  expect(within(group).queryByRole("button")).toBeNull();
+  expect(screen.queryByRole("meter")).toBeNull();
+  expect(screen.queryByText(/% used/)).toBeNull();
+});
+
+it("#2747: omits reset sub-line, reset clock, and placeholder text when resets_at is null", async () => {
+  vi.spyOn(api, "limits").mockResolvedValue(
+    limitsOf([
+      {
+        engine: "codex", checked_at: "", limits: {}, plan: null,
+        windows: [
+          codexWindow({ id: "primary", label: "5 hours", used_percent: 42, window_minutes: 300, resets_at: null }),
+          codexWindow({ id: "secondary", label: "7 days", used_percent: 93, window_minutes: 10080, resets_at: null }),
+        ],
+      },
+    ]),
+  );
+  useWorkspace.setState({ engines: { data: [engine("codex", "Codex")], error: null, loading: false } });
+  await openLimits();
+
+  const five = await screen.findByRole("group", { name: "5-hour window" });
+  expect(within(five).getByRole("meter", { name: "5-hour window" })).toHaveAttribute("aria-valuenow", "42");
+  expect(five).toHaveTextContent("42% used");
+  expect(five.querySelector("small")).toBeNull();
+  expect(five.querySelector(".limit-at")).toBeNull();
+  expect(five).not.toHaveTextContent(/Resets|Unknown|N\/A|—/);
+
+  const week = screen.getByRole("group", { name: "Weekly limit" });
+  expect(within(week).getByRole("meter", { name: "Weekly limit" })).toHaveAttribute("aria-valuenow", "93");
+  expect(week).toHaveTextContent("93% used");
+  expect(week).toHaveTextContent("Near the limit");
+  expect(week.querySelector("small")).toBeNull();
+  expect(week.querySelector(".limit-at")).toBeNull();
+  expect(week).not.toHaveTextContent(/Resets|Unknown|N\/A|—/);
+});
+
+it("renders Connected computers and switches device when clicking a peer PC row", async () => {
+  const peerId = "peer-win";
+  const devices = [
+    { device_id: "self", device_name: "Mac Mini", os: "macos", is_self: true, scanned_at: new Date().toISOString(), total_tokens: 101, total_cost: null, engines: ["claude"] },
+    { device_id: peerId, device_name: "Windows Rig", os: "windows", is_self: false, scanned_at: new Date().toISOString(), total_tokens: 500, total_cost: 2.5, engines: ["codex"] },
+  ];
+  vi.mocked(api.usage).mockImplementation(async (_days, _signal, device) => {
+    if (device === peerId) {
+      return {
+        ...report(500, "win-model"),
+        host_id: peerId,
+        selected_device: peerId,
+        devices,
+      };
+    }
+    return { ...report(101), devices, selected_device: "all" };
+  });
+  try {
+    render(<UsagePage />);
+    const table = await screen.findByRole("table", { name: "Connected computers" });
+    expect(within(table).getByRole("button", { name: "Mac Mini" })).toBeVisible();
+    const peerBtn = within(table).getByRole("button", { name: "Windows Rig" });
+    expect(peerBtn).toBeVisible();
+    await userEvent.click(peerBtn);
+    expect(api.usage).toHaveBeenCalledWith(30, expect.any(AbortSignal), peerId);
+    expect(await screen.findByRole("row", { name: /win-model/ })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Environment" })).toHaveTextContent("Windows Rig");
+  } finally {
+    localStorage.removeItem("orbyn.usage.v1");
+  }
+});
+
+it("shows Show all providers reset button when selecting an inactive provider", async () => {
+  render(<UsagePage />);
+  await screen.findByRole("row", { name: /local-model/ });
+  await userEvent.click(screen.getByRole("button", { name: /OpenCode/ }));
+  expect(screen.getByText("No usage for OpenCode in this period.")).toBeVisible();
+  const reset = screen.getByRole("button", { name: "Show all providers" });
+  expect(reset).toBeVisible();
+  await userEvent.click(reset);
+  expect(screen.getByRole("row", { name: /local-model/ })).toBeVisible();
+  expect(screen.getByRole("button", { name: "All providers" })).toBeVisible();
+});
+
+it("recovers from 404 on a saved unknown peer device via Show all computers", async () => {
+  localStorage.setItem("orbyn.usage.v1", JSON.stringify({ days: 30, metric: "tokens", device: "gone-peer" }));
+  vi.mocked(api.usage).mockImplementation(async (_days, _signal, device) => {
+    if (device === "gone-peer") throw new ApiFailure("not_found", "Unknown device.", 404);
+    return report(101);
+  });
+  try {
+    render(<UsagePage />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Unknown device.");
+    const recover = screen.getByRole("button", { name: "Show all computers" });
+    expect(recover).toBeVisible();
+    await userEvent.click(recover);
+    expect(await screen.findByRole("row", { name: /local-model/ })).toBeVisible();
+    expect(screen.queryByRole("alert")).toBeNull();
+  } finally {
+    localStorage.removeItem("orbyn.usage.v1");
   }
 });

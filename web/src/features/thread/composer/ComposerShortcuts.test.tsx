@@ -130,7 +130,7 @@ describe("composer menu shortcuts (K41)", () => {
     go("#/threads/t-approval");
     render(<App />);
     // The key lives on the thread's header, so it works with the Details popover closed.
-    await screen.findByRole("button", { name: "Details" });
+    await screen.findByRole("button", { name: "Thread menu" });
     // Real wait: asserts that nothing more happens after a pause; there is no event to wait for.
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
     await chord(user, "g");
@@ -144,14 +144,14 @@ describe("composer menu shortcuts (K41)", () => {
     go("#/threads/t-approval");
     render(<App />);
     // The key lives on the thread's header, so it works with the Details popover closed.
-    await screen.findByRole("button", { name: "Details" });
+    await screen.findByRole("button", { name: "Thread menu" });
     // Real wait: asserts that nothing more happens after a pause; there is no event to wait for.
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
     await chord(user, "g");
     const dialog = await screen.findByRole("dialog", { name: "Switch branch" });
     expect(within(dialog).getByRole("textbox", { name: "Search branches" })).toHaveAttribute("placeholder", "Find a branch");
     expect(await within(dialog).findByText("Current")).toBeInTheDocument();
-    expect(within(dialog).getByText("Choosing a branch switches to it.")).toBeInTheDocument();
+    expect(within(dialog).getByText("Pick a branch to switch.")).toBeInTheDocument();
     expect(within(dialog).getByRole("button", { name: "Close" })).toBeInTheDocument();
   });
 

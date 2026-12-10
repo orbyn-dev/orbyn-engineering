@@ -6,6 +6,11 @@ rust-version.workspace = true
 publish.workspace = true
 license-file.workspace = true
 
+[features]
+default = ["engine-client"]
+# Engine device client for Orbyn Account sign-in.
+engine-client = ["orbyn-core/engine-client"]
+
 [[bin]]
 name = "orbynd"
 path = "src/main.rs"

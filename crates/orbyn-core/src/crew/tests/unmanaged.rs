@@ -36,7 +36,7 @@ const UNMANAGED: [&str; 7] = [
     "mistral-vibe",
     "omp",
     "deepseek",
-    "fx",
+    "pi",
 ];
 
 #[test]

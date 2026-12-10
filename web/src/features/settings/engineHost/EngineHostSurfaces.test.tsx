@@ -26,7 +26,7 @@ it("lists one row per host with its chip and its line, as the frame does", async
   render(<EngineHostGroup />);
   const table = await screen.findByRole("table", { name: "Engine host" });
   expect(within(table).getAllByRole("row").filter((row) => row.querySelector(".name"))).toHaveLength(8);
-  expect(screen.getByText("One helper program runs each engine family. Orbyn starts it, stops it when it is idle and restarts it if it crashes.")).toBeVisible();
+  expect(screen.getByText("Runs each engine family; starts on demand and restarts on crash.")).toBeVisible();
   expect(within(rowOf("Claude Code · Personal")).getByText("Running")).toBeVisible();
   expect(within(rowOf("Claude Code · Personal")).getByText("Host 0.1.0 · protocol 1 · since 09:12")).toBeVisible();
   expect(within(rowOf("Codex")).getByText("Restart 3 of 5 · next try in 4 s")).toBeVisible();
@@ -135,4 +135,74 @@ it("opens nothing on the card for a crash that left neither how it ended nor wor
   expect(text.tagName).toBe("PRE");
   expect(text.textContent).toBe("line one\n<b>two</b> https://example.com");
   expect(text.querySelector("a, b")).toBeNull();
+});
+
+it("enginehost-crashed-try-again, -busy, -failed: the card draws Try again beside Crashed, shows the spinner while sent, and says why in red when it fails", async () => {
+  const crashed: HostRow = { id: "codex", name: "Codex", state: "crashed", stopped_at: new Date(2026, 10, 21, 9, 41).toISOString(), failed_threads: 2, can_retry: true,
+    last_error: { message: "The host process closed its output.", causes: [] } };
+  const mock = createEngineHostMock({ hosts: [crashed], delayMs: 30 });
+  setEngineHostApi(mock);
+  const user = userEvent.setup();
+  const { unmount } = render(<EngineHostCard engineId="codex" />);
+  const button = await screen.findByRole("button", { name: "Try again" });
+  expect(within(button.closest(".setting-line") as HTMLElement).getByText("Crashed")).toBeVisible();
+  expect(screen.getByText("Stopped at 09:41. 2 threads failed.")).toBeVisible();
+  await user.click(button);
+  expect(button).toHaveAttribute("aria-busy", "true");
+  expect(screen.queryByRole("dialog")).toBeNull();
+  await waitFor(() => expect(mock.writes).toEqual(["retry:codex"]));
+  unmount();
+
+  const failing = createEngineHostMock({ hosts: [crashed] });
+  failing.retry = async () => { throw new Error("The service did not answer. Nothing changed."); };
+  setEngineHostApi(failing);
+  render(<EngineHostCard engineId="codex" />);
+  await user.click(await screen.findByRole("button", { name: "Try again" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("The service did not answer. Nothing changed.");
+  expect(screen.getByRole("button", { name: "Try again" })).toBeEnabled();
+  expect(screen.getByText("Crashed")).toBeVisible();
+});
+
+it("engine-new-opencode-serve-stopped: OpenCode serve offers Start when stopped or not started, Restart when running or failed, and posts to /restart", async () => {
+  const user = userEvent.setup();
+  for (const state of ["stopped", "not_started"] as const) {
+    const calls: { url: string; method: string }[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      calls.push({ url, method: init?.method ?? "GET" });
+      if ((init?.method ?? "GET") === "GET") {
+        return new Response(JSON.stringify([{ family: "opencode", state, restart_count: 0 }]), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      return new Response(JSON.stringify({ family: "opencode", state: "starting", restart_count: 0 }), { status: 200, headers: { "content-type": "application/json" } });
+    }));
+    const { unmount } = render(<EngineHostCard engineId="opencode" />);
+    const start = await screen.findByRole("button", { name: "Start" });
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Restart" })).toBeNull();
+    await user.click(start);
+    await waitFor(() => expect(calls.some((call) => call.method === "POST" && call.url === "/api/engine-host/opencode/restart")).toBe(true));
+    unmount();
+    setEngineHostApi(null);
+    vi.unstubAllGlobals();
+  }
+
+  for (const state of ["running", "crashed", "cant_start", "restarting"] as const) {
+    const row: HostRow = { id: "opencode_serve", name: "OpenCode", state, can_retry: state === "crashed" || state === "cant_start" };
+    const mock = createEngineHostMock({ hosts: [row] });
+    setEngineHostApi(mock);
+    const { unmount } = render(<><EngineHostCard engineId="opencode" /><EngineHostGroup /></>);
+    const restarts = await screen.findAllByRole("button", { name: "Restart" });
+    expect(restarts).toHaveLength(2);
+    expect(screen.queryByRole("button", { name: "Start" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    await user.click(restarts[0]!);
+    await waitFor(() => expect(mock.writes).toEqual(["retry:opencode_serve"]));
+    unmount();
+    setEngineHostApi(null);
+  }
+
+  const nonWritable = { ...createEngineHostMock({ hosts: [{ id: "opencode", name: "OpenCode", state: "stopped", can_retry: false }] }), writable: false };
+  setEngineHostApi(nonWritable);
+  render(<EngineHostCard engineId="opencode" />);
+  expect(await screen.findByText("Stopped")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Start" })).toBeNull();
 });

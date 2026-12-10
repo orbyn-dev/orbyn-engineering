@@ -94,15 +94,10 @@
   background: var(--color-selected);
   color: var(--color-text);
   box-shadow: inset 0 0 0 1.5px var(--color-focus);
-  transition: box-shadow var(--x2-drop-ms, 80ms) var(--m-io);
+  transition: box-shadow var(--x2-drop-ms, var(--m-fast)) var(--m-io);
 }
 .x2tree[data-motion="still"] .x2r.x2r-drop {
   transition: none;
-}
-@media (prefers-reduced-motion: reduce) {
-  .x2r.x2r-drop {
-    transition: none;
-  }
 }
 .x2drag-ghost {
   position: fixed;

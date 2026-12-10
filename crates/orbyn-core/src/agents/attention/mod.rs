@@ -3,8 +3,9 @@
 //! The console's pty output is read in memory, cleaned and redacted, and only then
 //! appended to the thread's own event log as `CUSTOM orbyn.terminal_attention`. The
 //! wait is quiet time plus a question-like last line, or the pty's no-echo mode.
-//! Nothing here writes to a terminal, and no answer route exists.
+//! Only an answer the person chose in the thread (`answer`) writes to a terminal.
 
+pub(crate) mod answer;
 pub(crate) mod excerpt;
 pub(crate) mod heuristic;
 
@@ -519,6 +520,8 @@ fn waiting_notice(thread_id: &str, terminal_id: &str, active: &Active) -> Notice
 pub(crate) struct AttentionHub {
     registry: Mutex<Registry>,
     watching: Mutex<HashMap<Key, String>>,
+    /// When each thread's recent answers were taken, for the answer route's rate limit.
+    answers: Mutex<HashMap<String, Vec<Instant>>>,
 }
 
 impl AttentionHub {
@@ -849,5 +852,7 @@ fn now_ms(started: Instant) -> i64 {
     i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX)
 }
 
+#[cfg(test)]
+mod answer_tests;
 #[cfg(test)]
 mod tests;

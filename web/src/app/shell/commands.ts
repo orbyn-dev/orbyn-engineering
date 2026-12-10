@@ -71,7 +71,7 @@ export function runShellCommand(command: string, route: Route): boolean {
       // does, so a phone can open and close that sheet from the keyboard.
       const width = layoutForWidth(window.innerWidth);
       if (width === "phone") togglePhoneSidebar(route.name === "home" && !noProjects());
-      else if (width === "small") toggleSidebarDrawer();
+      else if (width === "small" || (width === "medium" && route.name === "settings")) toggleSidebarDrawer();
       else if (ui.workspaceLayout === "reading") useReadingNav.getState().toggle();
       else ui.toggleSidebar();
       return true;
@@ -188,7 +188,8 @@ function cycleFocus(step: number): boolean {
   if (areas.length === 0) return false;
   const current = areas.findIndex((area, at) => {
     const selector = FOCUS_AREAS[at] ?? "";
-    return area === document.activeElement || document.activeElement?.closest(selector.split(",")[0]?.split(" ")[0] ?? "") != null;
+    const rootSelector = selector.split(",")[0]?.match(/^(?:[^\s[]+|\[[^\]]*\])+/)?.[0] ?? "";
+    return area.contains(document.activeElement) || (rootSelector !== "" && document.activeElement?.closest(rootSelector) != null);
   });
   const next = areas[(current + step + areas.length) % areas.length];
   if (next && !next.hasAttribute("tabindex") && next.tagName === "DIV") next.tabIndex = -1;

@@ -29,15 +29,15 @@ export function NeedsAttentionGroup({ engines, onOpen }: { engines: EngineStatus
   if (rows.length === 0) return null;
   return (
     <>
-      <div className="set-grp">Needs attention <span className="set-pill planned dot">Planned</span></div>
-      <p className="setting-line-desc eh-caption">Engines that can’t run yet, and why. Each row says one thing and offers the one action that can change it.</p>
+      <div className="set-grp">Needs attention</div>
+      <p className="setting-line-desc eh-caption">Engines that can’t run yet and why.</p>
       <div className="set-tbl eh-table" role="table" aria-label="Needs attention">
         {rows.map(({ engine, gap }) => (
           <div key={engine.id} role="row" className="set-tr">
             <span role="cell"><span className="set-mark">{plain(engine.name).charAt(0).toUpperCase()}</span></span>
             <span role="cell"><span className="name">{plain(engine.name)}</span><br /><span className="sub eh-sub">{gap.sentence}</span></span>
             <span role="cell" className="eh-chips"><HostPill chip={gap.chip} /></span>
-            <span role="cell">
+            <span role="cell" className="row-actions">
               {/* Both actions are rows of the engine's detail page: an engine whose page the beta has not built keeps its words. */}
               {hasProviderDetail(engine) && gap.action === "open" ? <Button small onClick={() => onOpen(engine.id)}>Open</Button> : null}
               {hasProviderDetail(engine) && gap.action === "sign_in_again" ? <Button small onClick={() => onOpen(engine.id)}>Sign in again</Button> : null}

@@ -21,8 +21,9 @@ export function readTree(projectId: string, worktreeId: string, path: string, op
 }
 
 /** A file of a worktree, read-only. */
-export function readExplorerFile(projectId: string, worktreeId: string, path: string, signal?: AbortSignal) {
-  return request<ExplorerFile>("GET", `${base(projectId)}/${q(worktreeId)}/file?path=${q(path)}`, undefined, signal);
+export function readExplorerFile(projectId: string, worktreeId: string, path: string, signal?: AbortSignal, repoId?: string) {
+  const repo = repoId ? `&repo_id=${q(repoId)}` : "";
+  return request<ExplorerFile>("GET", `${base(projectId)}/${q(worktreeId)}/file?path=${q(path)}${repo}`, undefined, signal);
 }
 
 /**

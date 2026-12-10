@@ -1,7 +1,7 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { send, settled, startProject, threadIdOf, type Service } from "./service";
+import { send, settled, startProject, threadIdOf, toggleTerminal, type Service } from "./service";
 
 /** A workspace path in the terminal opens as a file preview, whatever the Chat setting says. */
 
@@ -55,7 +55,7 @@ async function clickLine(page: Page, line: Locator, offset: number) {
 }
 
 async function openTerminal(page: Page) {
-  await page.getByRole("button", { name: "Terminal", exact: true }).click();
+  await toggleTerminal(page);
   await expect(page.locator(".terminal-drawer-body .xterm-helper-textarea").first()).toBeVisible();
 }
 

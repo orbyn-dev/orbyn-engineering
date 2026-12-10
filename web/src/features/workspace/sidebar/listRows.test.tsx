@@ -36,21 +36,26 @@ beforeEach(() => {
 });
 
 describe("EmptyProjectRow", () => {
-  it("opens a trusted project and says it has no threads yet", () => {
+  it("opens a trusted project and shows a quiet 0 count without inline empty copy", () => {
     const view = render(<EmptyProjectRow project={project()} />);
     const link = screen.getByRole("link", { name: "Open Alpha" });
     expect(link).toHaveAttribute("href", "#/projects/p1");
     expect(link).toHaveTextContent("Alpha");
-    expect(within(link).getByText("No threads yet")).toBeVisible();
+    expect(within(link).getByLabelText("0 threads")).toHaveTextContent("0");
+    expect(screen.queryByText("No threads yet")).toBeNull();
     expect(view.container.querySelector(".project-monogram")).not.toBeNull();
     expect(screen.queryByText("Not trusted")).toBeNull();
   });
 
-  it("sends an untrusted project to trust review and warns that it is not trusted", () => {
+  it("sends an untrusted project to trust review and stacks Not trusted below the name", () => {
     const view = render(<EmptyProjectRow project={project({ trusted: false })} />);
     const link = screen.getByRole("link", { name: "Review trust for Alpha" });
     expect(link).toHaveAttribute("href", "#/trust/p1");
-    expect(within(link).getByText("Not trusted")).toBeVisible();
+    expect(link).toHaveAttribute("data-untrusted", "true");
+    const stack = link.querySelector(".empty-project-text");
+    expect(stack).not.toBeNull();
+    expect(within(stack as HTMLElement).getByText("Alpha")).toHaveClass("thread-row-title");
+    expect(within(stack as HTMLElement).getByText("Not trusted")).toBeVisible();
     expect(within(link).queryByText("No threads yet")).toBeNull();
     expect(view.container.querySelector(".row-status.tone-warn")).not.toBeNull();
   });
@@ -212,7 +217,7 @@ describe("FolderHeader", () => {
     expect(toggle).toHaveTextContent("Alpha");
     expect(view.container.querySelector(".project-swatch")).not.toBeNull();
     expect(view.container.querySelector(".project-icon-visual")).toBeNull();
-    expect(view.container.querySelector(".group-count")).toBeNull();
+    expect(view.container.querySelector(".group-count")).toHaveTextContent("0");
     expect(view.container.querySelector(".folder-needs")).toBeNull();
     const plus = screen.getByRole("link", { name: "New thread in Alpha" });
     expect(plus).toHaveAttribute("href", "#/new/p1");
@@ -225,7 +230,12 @@ describe("FolderHeader", () => {
     expect(onMenu).toHaveBeenCalledTimes(1);
   });
 
-  it("shows the fold count and how many threads wait on the person", () => {
+  it("shows the count whether expanded or collapsed and how many threads wait on the person", () => {
+    const open = folder({}, { collapsed: false, count: 5, needs: 2 });
+    expect(screen.getByRole("button", { name: /Alpha/ })).toHaveAttribute("aria-expanded", "true");
+    expect(open.view.container.querySelector(".group-count")).toHaveTextContent("5");
+    open.view.unmount();
+
     const { view } = folder({}, { collapsed: true, count: 5, needs: 2 });
     const toggle = screen.getByRole("button", { name: /Alpha/ });
     expect(toggle).toHaveAttribute("aria-expanded", "false");

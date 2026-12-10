@@ -1,0 +1,142 @@
+import { AlertCircle, Eye, FileEdit, Terminal } from "lucide-react";
+import { memo, useEffect, useRef } from "react";
+import type { TimelineEntry } from "../../../product/timeline/timeline";
+import type { ToolItem } from "../../../product/timeline/types";
+import { OpenStateScope } from "../../../ui/openState";
+import { Markdown } from "../../content";
+import { TimelineRow } from "../items";
+import { ThreadScope } from "../MessageActions";
+import { TimelineThread } from "../timelineThread";
+import type { BotToolCallItem, DelegatedBotSummaryExt } from "./botSessionTypes";
+
+export interface BotSessionTranscriptProps {
+  bot: DelegatedBotSummaryExt;
+  entries: readonly TimelineEntry[];
+  runningTools: ToolItem[];
+  live: boolean;
+  loading: boolean;
+  fallbackToolCalls: readonly BotToolCallItem[];
+  fallbackSummary: string | null;
+  fallbackError: string | null;
+}
+
+const STICKY_BOTTOM_THRESHOLD_PX = 32;
+const MemoTimelineRow = memo(TimelineRow);
+
+function emptyStateCopyOf(bot: DelegatedBotSummaryExt): string {
+  if ((bot.state === "queued" || bot.state === "dormant") && bot.queue_depth > 0) {
+    const noun = bot.queue_depth === 1 ? "task" : "tasks";
+    return `Queued behind ${bot.queue_depth} ${noun} — or message ${bot.bot_name} directly below.`;
+  }
+  return `No messages yet — message ${bot.bot_name} directly below.`;
+}
+
+/**
+ * Live scrollable `(thread, bot)` transcript body for `BotSessionPanel`.
+ * Uses the native Chief-of-Staff `TimelineRow` primitives for Markdown, reasoning,
+ * tool trails, and inline approvals, and auto-scrolls to bottom unless scrolled up.
+ */
+export function BotSessionTranscript({
+  bot,
+  entries,
+  runningTools,
+  live,
+  loading,
+  fallbackToolCalls,
+  fallbackSummary,
+  fallbackError,
+}: BotSessionTranscriptProps) {
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const stickToBottomRef = useRef(true);
+
+  const handleScroll = () => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    stickToBottomRef.current = distanceFromBottom <= STICKY_BOTTOM_THRESHOLD_PX;
+  };
+
+  useEffect(() => {
+    stickToBottomRef.current = true;
+  }, [bot.bot_id]);
+
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el || !stickToBottomRef.current) return;
+    el.scrollTop = el.scrollHeight;
+  }, [entries, fallbackToolCalls, fallbackSummary, fallbackError]);
+
+  const workerThreadId = bot.worker_thread_id ?? null;
+  const hasContent =
+    entries.length > 0 ||
+    fallbackToolCalls.length > 0 ||
+    Boolean(fallbackSummary) ||
+    Boolean(fallbackError);
+
+  return (
+    <div
+      ref={scrollRef}
+      className="crew-dbody"
+      role="log"
+      tabIndex={0}
+      aria-label={`${bot.bot_name} session transcript`}
+      onScroll={handleScroll}
+    >
+      {loading && !hasContent ? (
+        <div
+          className="crew-bskel"
+          role="status"
+          aria-busy="true"
+          aria-label={`Loading ${bot.bot_name} session`}
+        >
+          <span className="crew-bskel-line" aria-hidden="true" />
+          <span className="crew-bskel-line crew-bskel-line-short" aria-hidden="true" />
+        </div>
+      ) : !hasContent ? (
+        <p className="crew-chat-empty">{emptyStateCopyOf(bot)}</p>
+      ) : (
+        <TimelineThread.Provider value={workerThreadId}>
+          <ThreadScope.Provider value={workerThreadId}>
+            <OpenStateScope.Provider value={`bot-panel:${workerThreadId ?? bot.bot_id}`}>
+            <div className="crew-chat">
+              {entries.map((entry) => (
+                <div key={entry.key} className={`item item-${entry.kind}`} data-entry={entry.key}>
+                  <MemoTimelineRow entry={entry} live={live} tools={runningTools} />
+                </div>
+              ))}
+              {fallbackToolCalls.map((call) => (
+                <div key={call.id} className="crew-tc crew-tc-standalone">
+                  {call.running ? (
+                    <span className="crew-spin-sm" aria-hidden="true" />
+                  ) : call.kind === "edit" ? (
+                    <FileEdit size={13} aria-hidden />
+                  ) : call.kind === "read" ? (
+                    <Eye size={13} aria-hidden />
+                  ) : (
+                    <Terminal size={13} aria-hidden />
+                  )}
+                  <code className="crew-tc-code">{call.label}</code>
+                </div>
+              ))}
+              {fallbackSummary ? (
+                <div className="crew-chat-summary">
+                  <span className="crew-chat-msg-role">Summary</span>
+                  <div className="msg-assistant">
+                    <Markdown text={fallbackSummary} />
+                  </div>
+                </div>
+              ) : null}
+              {fallbackError ? (
+                <div className="crew-chat-error" role="alert">
+                  <AlertCircle size={14} aria-hidden />
+                  <span>{fallbackError}</span>
+                </div>
+              ) : null}
+            </div>
+            </OpenStateScope.Provider>
+          </ThreadScope.Provider>
+        </TimelineThread.Provider>
+      )}
+    </div>
+  );
+}

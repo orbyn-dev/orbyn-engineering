@@ -1,7 +1,12 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { useUi } from "../../product/state/ui";
-import { PanelResizer } from "./PanelHost";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { api } from "../../api/client";
+import type { Thread } from "../../api/types";
+import { fileTabId, useUi } from "../../product/state/ui";
+import { installMockFetch, setViewportWidth } from "../../test-support";
+import { WithFilePanel } from "./FilePanel";
+import { PanelHost, PanelResizer } from "./PanelHost";
 
 beforeEach(() => {
   Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 1400 });
@@ -158,4 +163,108 @@ it("writes the width on the panel only, leaving the composer lane to the column"
   expect(lane.getAttribute("style")).toBeNull();
   expect(lane.querySelector("textarea")?.getAttribute("style")).toBeNull();
   expect(view.container.querySelector(".thread-stage")?.getAttribute("style")).toBeNull();
+});
+
+describe("overlay scrim, reading drawer width, and Escape close", () => {
+  const thread = { id: "thread-1", engine: "claude" } as Thread;
+  const FILE = fileTabId({ kind: "thread", path: "notes.md" });
+
+  beforeEach(() => {
+    installMockFetch();
+    vi.spyOn(api, "diff").mockResolvedValue([]);
+    vi.spyOn(api, "keybindings").mockResolvedValue({ rules: [], issues: [] } as never);
+    useUi.setState({
+      panelOpen: true,
+      panelTab: "diff",
+      panelTabOrder: ["diff", "browser", "activity", FILE],
+      panelTabsClosed: [],
+      panelWidth: 540,
+      workspaceLayout: "console",
+    });
+  });
+
+  afterEach(() => {
+    useUi.setState({ workspaceLayout: "console", panelWidth: null });
+  });
+
+  it("renders a button scrim immediately before overlay PanelHost and omits it when docked, sheet, or maximized", async () => {
+    const user = userEvent.setup();
+    const onReturn = vi.fn();
+    const view = render(
+      <PanelHost thread={thread} mode="overlay" closing={false} moves={false} maximized={false} onToggleMaximize={() => {}} onReturn={onReturn} />,
+    );
+    const scrim = view.container.querySelector<HTMLButtonElement>("button.context-scrim");
+    const aside = screen.getByRole("complementary", { name: "Thread context" });
+    expect(scrim).not.toBeNull();
+    expect(scrim).toHaveAttribute("type", "button");
+    expect(scrim).toHaveAttribute("tabindex", "-1");
+    expect(scrim).toHaveAttribute("aria-label", "Dismiss side panel");
+    expect(scrim?.nextElementSibling).toBe(aside);
+
+    await user.click(scrim!);
+    expect(onReturn).toHaveBeenCalledTimes(1);
+
+    view.rerender(
+      <PanelHost thread={thread} mode="overlay" closing={false} moves={false} maximized={true} onToggleMaximize={() => {}} onReturn={onReturn} />,
+    );
+    expect(view.container.querySelector(".context-scrim")).toBeNull();
+
+    view.rerender(
+      <PanelHost thread={thread} mode="docked" closing={false} moves={false} maximized={false} onToggleMaximize={() => {}} onReturn={onReturn} />,
+    );
+    expect(view.container.querySelector(".context-scrim")).toBeNull();
+  });
+
+  it("omits inline width and PanelResizer on reading-mode docked drawers in both PanelHost and WithFilePanel", () => {
+    useUi.setState({ workspaceLayout: "reading", panelWidth: 540 });
+    const hostView = render(
+      <PanelHost thread={thread} mode="docked" closing={false} moves={false} maximized={false} onToggleMaximize={() => {}} onReturn={() => {}} />,
+    );
+    const aside = screen.getByRole("complementary", { name: "Thread context" });
+    expect(aside.style.width).toBe("");
+    expect(screen.queryByRole("separator", { name: "Resize panel" })).toBeNull();
+    hostView.unmount();
+
+    setViewportWidth(1200);
+    useUi.setState({ workspaceLayout: "reading", panelOpen: true, panelTab: FILE, panelWidth: 540 });
+    const fileView = render(
+      <WithFilePanel>
+        <div>Home content</div>
+      </WithFilePanel>,
+    );
+    const filesAside = screen.getByRole("complementary", { name: "Files" });
+    expect(filesAside.style.width).toBe("");
+    expect(screen.queryByRole("separator", { name: "Resize panel" })).toBeNull();
+    fileView.unmount();
+
+    // Non-reading docked panel and reading overlay still render the resizer.
+    useUi.setState({ workspaceLayout: "console", panelWidth: 540 });
+    render(
+      <PanelHost thread={thread} mode="docked" closing={false} moves={false} maximized={false} onToggleMaximize={() => {}} onReturn={() => {}} />,
+    );
+    expect(screen.getByRole("separator", { name: "Resize panel" })).toBeInTheDocument();
+  });
+
+  it("renders the overlay scrim and closes on scrim click or Escape in WithFilePanel", async () => {
+    const user = userEvent.setup();
+    setViewportWidth(800);
+    useUi.setState({ panelOpen: true, panelTab: FILE });
+    const view = render(
+      <WithFilePanel>
+        <div>Home content</div>
+      </WithFilePanel>,
+    );
+    const scrim = view.container.querySelector<HTMLButtonElement>("button.context-scrim");
+    const aside = screen.getByRole("complementary", { name: "Files" });
+    expect(scrim).not.toBeNull();
+    expect(scrim?.nextElementSibling).toBe(aside);
+    expect(aside).toHaveAttribute("data-mode", "overlay");
+
+    await user.click(scrim!);
+    expect(useUi.getState().panelOpen).toBe(false);
+
+    act(() => useUi.setState({ panelOpen: true, panelTab: FILE }));
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(useUi.getState().panelOpen).toBe(false));
+  });
 });

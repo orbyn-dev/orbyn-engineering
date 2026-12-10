@@ -102,6 +102,7 @@ fn merge_row(w: &World, task: &str, at: i64) -> MergeRecord {
         comment: None,
         watch: "unknown".into(),
         reverted_commit: None,
+        reverted_reason: None,
         needs_person: None,
     }
 }
@@ -178,7 +179,7 @@ async fn a_lowered_area_makes_a_high_risk_diff_wait_while_the_others_still_merge
     let note = waiting.note.clone().unwrap();
     assert!(note.contains("waits for a person"), "{note}");
     assert!(
-        note.contains("Area src/db is on On: 0 reverts in 14 days · 0 merges"),
+        note.contains("Area src/db is on On: 0 reverts in 30 days · 0 merges"),
         "{note}"
     );
     let queued =
@@ -397,6 +398,7 @@ async fn the_lowest_area_of_the_diff_decides() {
 #[tokio::test]
 async fn an_area_lowered_after_queuing_holds_the_merge_when_it_is_processed() {
     let m = db(Mode::Full).await;
+    crate::crew::fixtures::promote_area(&m.w.core, &project_of(&m.w), "src/db", NOW);
     let high = passed(&m.w, &[HIGH], "Add a migration.").await;
     let entry =
         m.w.core
@@ -448,6 +450,7 @@ async fn an_unreadable_area_fails_closed_as_off_with_a_ledger_event() {
 #[tokio::test]
 async fn a_breaker_that_fails_after_a_revert_is_in_the_ledger_and_tried_again() {
     let m = db(Mode::Full).await;
+    crate::crew::fixtures::promote_area(&m.w.core, &project_of(&m.w), "src/db", NOW - 1);
     let id = passed(&m.w, &[MEDIUM], "Tune a query.").await;
     m.w.core
         .crew_queue_merge(&id, &m.target, NOW)
@@ -460,7 +463,7 @@ async fn a_breaker_that_fails_after_a_revert_is_in_the_ledger_and_tried_again() 
     m.w.core.store.break_area_modes_for_test();
     let reverted =
         m.w.core
-            .crew_answer_review(&id, ReviewAnswer::Revert, &m.target, NOW + 5)
+            .crew_answer_review(&id, ReviewAnswer::Revert(None), &m.target, NOW + 5)
             .await
             .unwrap();
     assert!(reverted.is_some(), "the revert itself stands");
@@ -484,31 +487,30 @@ async fn a_breaker_that_fails_after_a_revert_is_in_the_ledger_and_tried_again() 
 #[tokio::test]
 async fn a_failed_breaker_trips_the_area_at_the_next_merge_without_a_second_revert() {
     let mut r = rig().await;
-    // The two oldest merges are the ones reverted below; the rest fill the window.
+    crate::crew::fixtures::promote_area(&r.w.core, &r.project, "src/a", NOW - 10 * DAY);
+    // One merge reverted below; the rest fill the window.
     let first = r.merge(&["src/a"], NOW - 5 * DAY).await;
-    let second = r.merge(&["src/a"], NOW - 4 * DAY).await;
-    for i in 2..5 {
+    for i in 1..5 {
         r.merge(&["src/a"], NOW - (5 - i) * DAY).await;
     }
-    r.revert(&first, NOW);
-    // The second revert reaches the breaker while the table is damaged.
+    // The revert reaches the breaker while the table is damaged.
     let commit = format!("{:040x}", 0xfeed_u64);
-    r.w.core.store.set_merge_reverted(&second, &commit).unwrap();
-    let record = r.w.core.store.crew_merge(&second).unwrap().unwrap();
+    r.w.core.store.set_merge_reverted(&first, &commit).unwrap();
+    let record = r.w.core.store.crew_merge(&first).unwrap().unwrap();
     r.w.core.store.break_area_modes_for_test();
     let error =
         r.w.core
             .area_breaker_after_revert(&record, &commit, NOW)
             .unwrap_err();
     r.w.core
-        .area_breaker_failed(&second, "revert", Some(&commit), &error);
+        .area_breaker_failed(&first, "revert", Some(&commit), &error);
     r.w.core.store.fix_area_modes_for_test();
-    assert!(r.mode("src/a").is_none(), "not recorded yet");
+    assert_eq!(r.mode("src/a").unwrap().state, "follows", "not demoted yet");
     // The next merge looks at the revert again.
     r.merge_recorded(&["src/a"], NOW + 1).await;
     assert_eq!(r.mode("src/a").unwrap().state, "demoted");
-    assert_eq!(r.kinds("src/a"), ["demoted"]);
-    assert_eq!(events(&r.w, &second, "area_breaker_failed").len(), 2);
+    assert_eq!(r.kinds("src/a"), ["promoted", "demoted"]);
+    assert_eq!(events(&r.w, &first, "area_breaker_failed").len(), 2);
 }
 
 async fn lowered_rig() -> (Rig, Vec<String>) {
@@ -522,9 +524,9 @@ async fn a_person_keeps_the_ceiling_and_the_trail_names_the_audit_row() {
     let (r, _) = lowered_rig().await;
     let before = r.row("src/a", NOW);
     assert_eq!(before.now, wire::AutopilotMode::On);
-    let seen = seen(5, 2, Some(NOW));
+    let seen = seen(5, 1, Some(NOW));
     let mut body = choose(&r.project, "src/a", "keep_ceiling", seen.clone());
-    body.reason = Some("The two reverts were one bad deploy.".into());
+    body.reason = Some("The revert was one bad deploy.".into());
     let row =
         r.w.core
             .autopilot_area_override(&body, NOW + 60)
@@ -534,7 +536,7 @@ async fn a_person_keeps_the_ceiling_and_the_trail_names_the_audit_row() {
     assert_eq!(row.now, wire::AutopilotMode::Full);
     assert_eq!(row.person_override.as_ref().unwrap().choice, "keep_ceiling");
     let trail = r.w.core.store.area_events(&r.project, "src/a", 10).unwrap();
-    assert_eq!(trail.len(), 2);
+    assert_eq!(trail.len(), 3);
     let event = trail
         .iter()
         .find(|event| event.kind == "override_set")
@@ -574,13 +576,13 @@ async fn a_person_keeps_the_ceiling_and_the_trail_names_the_audit_row() {
         .autopilot_area_override(&body, NOW + 120)
         .await
         .unwrap();
-    assert_eq!(r.kinds("src/a"), ["demoted", "override_set"]);
+    assert_eq!(r.kinds("src/a"), ["promoted", "demoted", "override_set"]);
 }
 
 #[tokio::test]
 async fn a_choice_is_refused_above_the_ceiling_without_an_acknowledgement_or_on_an_old_record() {
     let (r, _) = lowered_rig().await;
-    let good = || choose(&r.project, "src/a", "keep_ceiling", seen(5, 2, Some(NOW)));
+    let good = || choose(&r.project, "src/a", "keep_ceiling", seen(5, 1, Some(NOW)));
     for choice in ["full", "on", "", "keep ceiling"] {
         let mut body = good();
         body.choice = choice.to_owned();
@@ -601,10 +603,10 @@ async fn a_choice_is_refused_above_the_ceiling_without_an_acknowledgement_or_on_
         CoreError::Invalid(_)
     ));
     for old in [
-        seen(5, 1, Some(NOW)),
-        seen(4, 2, Some(NOW)),
-        seen(5, 2, Some(NOW - 1)),
-        seen(5, 2, None),
+        seen(5, 2, Some(NOW)),
+        seen(4, 1, Some(NOW)),
+        seen(5, 1, Some(NOW - 1)),
+        seen(5, 1, None),
     ] {
         let mut body = good();
         body.seen = old;
@@ -619,18 +621,27 @@ async fn a_choice_is_refused_above_the_ceiling_without_an_acknowledgement_or_on_
             "a record the person did not see"
         );
     }
-    // An area the breaker never touched has nothing to keep.
-    let other = choose(&r.project, "src/z", "keep_ceiling", seen(0, 0, None));
+    // An area already on Follows has nothing to keep; an Earning area can keep the ceiling.
+    crate::crew::fixtures::promote_area(&r.w.core, &r.project, "src/promoted", NOW);
+    let promoted = choose(&r.project, "src/promoted", "keep_ceiling", seen(0, 0, None));
     assert!(matches!(
         r.w.core
-            .autopilot_area_override(&other, NOW)
+            .autopilot_area_override(&promoted, NOW)
             .await
             .unwrap_err(),
         CoreError::Invalid(_)
     ));
+    let earning = choose(&r.project, "src/z", "keep_ceiling", seen(0, 0, None));
+    let kept =
+        r.w.core
+            .autopilot_area_override(&earning, NOW)
+            .await
+            .unwrap();
+    assert_eq!(kept.state, wire::AutopilotAreaState::Overridden);
+    assert_eq!(kept.now, wire::AutopilotMode::Full);
     assert_eq!(
         r.kinds("src/a"),
-        ["demoted"],
+        ["promoted", "demoted"],
         "every refusal left the trail alone"
     );
     assert_eq!(CoreError::Stale("x".into()).status(), 409);
@@ -642,7 +653,7 @@ async fn a_new_trip_ends_keep_ceiling_and_follow_returns_the_area_to_the_record(
     let (mut r, _) = lowered_rig().await;
     r.w.core
         .autopilot_area_override(
-            &choose(&r.project, "src/a", "keep_ceiling", seen(5, 2, Some(NOW))),
+            &choose(&r.project, "src/a", "keep_ceiling", seen(5, 1, Some(NOW))),
             NOW + 10,
         )
         .await
@@ -653,6 +664,7 @@ async fn a_new_trip_ends_keep_ceiling_and_follow_returns_the_area_to_the_record(
     assert_eq!(
         r.kinds("src/a"),
         [
+            "promoted",
             "demoted",
             "override_set",
             "override_cleared",
@@ -748,7 +760,7 @@ async fn the_risk_report_the_review_queue_and_the_digest_carry_the_areas() {
     assert_eq!(report.area_modes.len(), 1);
     assert_eq!(
         area_mode(&report.area_modes, "src/a").line,
-        "Area src/a is on On: 2 reverts in 14 days · 5 merges"
+        "Area src/a is on On: 1 revert in 30 days · 5 merges"
     );
     let review =
         r.w.core
@@ -760,12 +772,12 @@ async fn the_risk_report_the_review_queue_and_the_digest_carry_the_areas() {
             && area_mode(&item.area_modes, "src/a").mode == wire::AutopilotMode::On
     }));
     let digest = r.w.core.autopilot_digest(NOW + 1, Some(24)).unwrap();
-    assert_eq!(digest.areas_changed.len(), 1);
+    assert!(!digest.areas_changed.is_empty());
     let changed = digest
         .areas_changed
         .iter()
-        .find(|changed| changed.area == "src/a")
-        .expect("the area's change row");
+        .find(|changed| changed.area == "src/a" && changed.kind == "demoted")
+        .expect("the area's demoted change row");
     assert_eq!(changed.kind, "demoted");
     assert!(!digest.quiet);
     let quiet = rig().await;
@@ -778,7 +790,7 @@ async fn a_revert_that_lands_while_the_person_waits_makes_the_choice_stale() {
     let (r, tasks) = lowered_rig().await;
     let core = r.w.core.clone();
     let holder = r.w.core.clone();
-    let body = choose(&r.project, "src/a", "keep_ceiling", seen(5, 2, Some(NOW)));
+    let body = choose(&r.project, "src/a", "keep_ceiling", seen(5, 1, Some(NOW)));
     // A merge is being checked: it holds the merge lock while the person's choice waits for it.
     let guard = holder.crew_merges.lock().await;
     let waiting = tokio::spawn(async move { core.autopilot_area_override(&body, NOW + 1).await });
@@ -790,7 +802,7 @@ async fn a_revert_that_lands_while_the_person_waits_makes_the_choice_stale() {
     assert!(matches!(error, CoreError::Stale(_)), "{error}");
     assert_eq!(
         r.kinds("src/a"),
-        ["demoted", "recovery_reset"],
+        ["promoted", "demoted", "recovery_reset"],
         "no override was written"
     );
 }
@@ -800,22 +812,28 @@ async fn a_return_ends_keep_ceiling_in_the_trail_and_an_area_name_is_checked() {
     let (r, tasks) = lowered_rig().await;
     r.w.core
         .autopilot_area_override(
-            &choose(&r.project, "src/a", "keep_ceiling", seen(5, 2, Some(NOW))),
+            &choose(&r.project, "src/a", "keep_ceiling", seen(5, 1, Some(NOW))),
             NOW + 1,
         )
         .await
         .unwrap();
     let mut r = r;
-    for d in 1..=5 {
+    for d in 1..=10 {
         r.merge(&["src/a"], NOW + d * DAY).await;
     }
     // The check only needs a task of the project; this one is named by the brief it carried.
     r.w.core
-        .area_restore_check(&merge_named(&r, &tasks, "Task 1."), NOW + 14 * DAY)
+        .area_restore_check(&merge_named(&r, &tasks, "Task 1."), NOW + 30 * DAY)
         .unwrap();
     assert_eq!(
         r.kinds("src/a"),
-        ["demoted", "override_set", "override_cleared", "restored"]
+        [
+            "promoted",
+            "demoted",
+            "override_set",
+            "override_cleared",
+            "restored"
+        ]
     );
     assert!(r.mode("src/a").unwrap().person_override.is_none());
     for bad in [

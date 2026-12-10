@@ -2,15 +2,21 @@
    suggestions. Colours come from tokens only; the frame owns the heading and buttons. */
 
 /* Welcome steps, above home. */
+.home-stack {
+  overflow-y: auto;
+}
 .welcome-wizard {
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
+  justify-content: safe center;
   gap: 10px;
   width: 100%;
-  padding: 0 28px 40px;
+  padding: calc(var(--titlebar-h) + 12px) 32px 40px;
   text-align: center;
+}
+.shell[data-layout="phone"] .welcome-wizard {
+  padding-top: 24px;
 }
 .welcome-wizard h2 {
   margin: 0;
@@ -28,10 +34,13 @@
   align-items: stretch;
   justify-content: flex-start;
   gap: 14px;
-  max-width: 720px;
-  margin: 0 auto;
-  padding: 26px 28px;
+  max-width: none;
+  margin: 0;
+  padding: calc(var(--titlebar-h) + 20px) 32px 40px;
   text-align: left;
+}
+.shell[data-layout="phone"] .welcome-wizard:not([data-step="0"]) {
+  padding-top: 20px;
 }
 .welcome-wizard:not([data-step="0"]) h2 {
   font-size: var(--text-page);
@@ -133,6 +142,7 @@
 }
 .welcome-wizard-actions {
   display: flex;
+  flex-wrap: wrap;
   justify-content: center;
   gap: 8px;
   margin-top: 4px;
@@ -143,6 +153,7 @@
 }
 .welcome-actions-end {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
 }
 .welcome-stepper {
@@ -173,6 +184,22 @@
   border-radius: var(--radius-lg);
   background: var(--color-surface);
   box-shadow: 0 0 0 1px var(--color-borderStrong);
+}
+.welcome-menu .palette-list button {
+  flex-wrap: wrap;
+  padding-block: 5px;
+}
+.welcome-menu .palette-list button > svg {
+  flex: none;
+}
+.welcome-menu .palette-title {
+  min-width: 0;
+}
+.welcome-menu .add-project-hint {
+  white-space: normal;
+  padding-left: 8px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 .welcome-choices {
   display: flex;
@@ -259,6 +286,12 @@ input.welcome-radio:checked {
   font-size: var(--text-label);
 }
 @media (max-width: 640px) {
+  .welcome-wizard,
+  .welcome-wizard:not([data-step="0"]),
+  .no-projects,
+  .empty-project {
+    padding-inline: 16px;
+  }
   .welcome-steps {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -270,6 +303,10 @@ input.welcome-radio:checked {
     grid-column: 2 / -1;
     grid-row: 2;
   }
+  .welcome-agents .welcome-agent-act {
+    grid-column: 3;
+    grid-row: 1;
+  }
 }
 
 /* The empty home. */
@@ -277,11 +314,14 @@ input.welcome-radio:checked {
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
+  justify-content: safe center;
   gap: 10px;
   height: 100%;
-  padding: 0 28px 40px;
+  padding: calc(var(--titlebar-h) + 12px) 32px 40px;
   text-align: center;
+}
+.shell[data-layout="phone"] .no-projects {
+  padding-top: 24px;
 }
 .no-projects h1 {
   margin: 0;
@@ -381,7 +421,7 @@ input.welcome-radio:checked {
 .trust-facts div {
   display: flex;
   justify-content: space-between;
-  align-items: center;
+  align-items: flex-start;
   gap: 16px;
   min-height: 26px;
   color: var(--color-muted);
@@ -413,30 +453,6 @@ input.welcome-radio:checked {
   height: auto;
   min-height: 24px;
   font-size: var(--text-small);
-}
-.draft-suggestions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 8px;
-  margin-top: 6px;
-}
-.draft-suggestions button {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  height: 32px;
-  padding: 0 12px;
-  border: 0;
-  border-radius: var(--radius-lg);
-  background: var(--color-chip);
-  color: var(--color-textSoft);
-  font-size: var(--text-nav);
-  cursor: pointer;
-}
-.draft-suggestions button:hover {
-  background: var(--color-selected);
-  color: var(--color-text);
 }
 .draft-naming {
   margin: 6px 0 0;
@@ -492,7 +508,7 @@ input.welcome-radio:checked {
 .draft-stage.thread-stage[data-hero] .composer-lane {
   position: static;
   display: flex;
-  height: 100%;
+  min-height: 100%;
   align-items: stretch;
   pointer-events: auto;
 }
@@ -517,7 +533,12 @@ input.welcome-radio:checked {
 }
 .draft-stage.thread-stage[data-hero] .composer {
   flex: none;
-  padding-bottom: 0;
+  padding-bottom: max(8px, env(safe-area-inset-bottom));
+}
+.draft-stage .composer-bar {
+  flex-wrap: wrap;
+  height: auto;
+  min-height: 42px;
 }
 .draft-stage.thread-stage[data-hero] .composer-context {
   position: static;
@@ -536,9 +557,37 @@ input.welcome-radio:checked {
   font-family: inherit;
 }
 .welcome-agent-act {
-  display: flex;
+  display: inline-flex;
   align-items: center;
+  justify-content: flex-end;
   min-width: 0;
+}
+.welcome-agents .welcome-agent-act {
+  grid-column: 4;
+}
+.welcome-none {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+}
+.welcome-none h3,
+.welcome-none p {
+  margin: 0;
+}
+.welcome-none p {
+  color: var(--color-muted);
+  font-size: var(--text-meta);
+}
+.welcome-none-makers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--color-textSoft);
+  font-size: var(--text-meta);
 }
 .welcome-quiet {
   margin: 0;
@@ -551,10 +600,13 @@ input.welcome-radio:checked {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  justify-content: center;
+  justify-content: safe center;
   gap: 10px;
   height: 100%;
-  padding: 0 28px 40px;
+  padding: calc(var(--titlebar-h) + 12px) 32px 40px;
+}
+.shell[data-layout="phone"] .empty-project {
+  padding-top: 24px;
 }
 .empty-project-mark {
   display: block;
@@ -585,9 +637,12 @@ input.welcome-radio:checked {
   flex-direction: column;
   gap: 22px;
   width: 100%;
-  max-width: 760px;
-  margin: 0 auto;
-  padding: 28px 28px 40px;
+  max-width: none;
+  margin: 0;
+  padding: calc(var(--titlebar-h) + 20px) 32px 40px;
+}
+.shell[data-layout="phone"] .welcome-page {
+  padding-top: 20px;
 }
 .welcome-page header h1 {
   margin: 0;
@@ -609,13 +664,17 @@ input.welcome-radio:checked {
 }
 .welcome-banner {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   padding: 10px 12px;
   border-radius: var(--radius-lg);
   background: var(--color-chip);
   color: var(--color-text);
   font-size: var(--text-small);
+}
+.welcome-page .trk-welcome-warn svg {
+  flex: none;
 }
 .welcome-banner > span {
   flex: 1;
@@ -663,17 +722,17 @@ input.welcome-radio:checked {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.welcome-agent-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
 .welcome-agent-state {
   color: var(--color-muted);
   font-size: var(--text-label);
 }
 .welcome-agent-state[data-state="signin"] {
   color: var(--color-text);
-}
-.welcome-agent-act {
-  display: inline-flex;
-  justify-content: flex-end;
-  min-width: 0;
 }
 .welcome-project-row {
   display: grid;
@@ -730,9 +789,19 @@ input.welcome-radio:checked {
   }
   .welcome-agent-row {
     grid-template-columns: 28px minmax(0, 1fr) auto;
+    gap: 6px 12px;
   }
-  .welcome-agent-state {
-    display: none;
+  .welcome-agent-status {
+    grid-column: 2 / -1;
+    grid-row: 2;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    justify-self: start;
+  }
+  .welcome-agent-row .welcome-agent-act {
+    grid-column: 3;
+    grid-row: 1;
   }
   .welcome-project-row {
     grid-template-columns: auto minmax(0, 1fr) auto;
@@ -740,4 +809,56 @@ input.welcome-radio:checked {
   .welcome-project-row > .welcome-quiet:last-child {
     display: none;
   }
+}
+
+/* The last step's import progress: a thin bar over a reading/of-total line, as the welcome-history-importing frame draws it. */
+.welcome-import-prog {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.welcome-import-bar {
+  display: block;
+  width: 100%;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--color-sunken);
+  overflow: hidden;
+}
+.welcome-import-bar > i {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: var(--color-text);
+  transform-origin: 0 50%;
+  transition: transform var(--m-fast) var(--m-out);
+}
+.welcome-import-prog small {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--color-muted);
+  font-size: var(--text-meta);
+  font-variant-numeric: tabular-nums;
+}
+.welcome-import-failed {
+  margin: 0;
+  color: var(--color-textSoft);
+  font-size: var(--text-meta);
+}
+
+/* The history choice: a few rows tall, then the list scrolls under a header that stays put. */
+.welcome-history-scroll {
+  max-height: 200px;
+  overflow-y: auto;
+  border-radius: 6px;
+}
+.welcome-history-scroll::-webkit-scrollbar-track {
+  margin-block: 8px;
+}
+.welcome-history-scroll .pick-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--color-background);
 }

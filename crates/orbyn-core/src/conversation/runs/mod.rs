@@ -132,6 +132,7 @@ struct RunContext<'a> {
     skill_tools: bool,
     files: &'a [PathBuf],
     handoff: Option<&'a str>,
+    pub crew_coordinator: Option<&'a str>,
 }
 
 /// The short bootstrap in front of each run's prompt. It leads with what the engine
@@ -213,6 +214,12 @@ fn run_context(context: &RunContext<'_>) -> String {
         text.push_str(handoff);
         text.push('\n');
     }
+    if let Some(coordinator) = context.crew_coordinator {
+        text.push_str(coordinator);
+        if !coordinator.ends_with('\n') {
+            text.push('\n');
+        }
+    }
     text.push_str("</orbyn_context>");
     text
 }
@@ -254,6 +261,7 @@ pub(crate) struct RunServices {
     pub renders_dir: PathBuf,
     pub setups: Arc<crate::project::project_setup::SetupManager>,
     pub terminals: Arc<crate::host::terminal::TerminalManager>,
+    pub previews: Arc<crate::browser::preview::PreviewManager>,
 }
 
 pub struct RunManager {
@@ -273,6 +281,7 @@ pub struct RunManager {
     setups: Arc<crate::project::project_setup::SetupManager>,
     /// A live engine console owns its thread's session, so no run is admitted.
     terminals: Arc<crate::host::terminal::TerminalManager>,
+    previews: Arc<crate::browser::preview::PreviewManager>,
     active: Mutex<HashMap<String, ActiveRun>>,
     /// Runs stopped because their parent was. Reporting back would start the parent
     /// again, undoing the Stop.
@@ -327,6 +336,7 @@ struct ActiveRun {
     /// Steers sent to the engine, as typed, by message id: the engine got them masked, so a
     /// refused one is queued again from here and the person's text is not lost.
     steers: HashMap<String, String>,
+    is_compact: bool,
 }
 
 /// The `CUSTOM steer.state` marker for one steer, as the timeline reads it.
@@ -374,6 +384,7 @@ impl RunManager {
             renders_dir,
             setups,
             terminals,
+            previews,
         } = services;
         Self {
             store,
@@ -391,6 +402,7 @@ impl RunManager {
             renders_dir,
             setups,
             terminals,
+            previews,
             active: Mutex::new(HashMap::new()),
             stopped_with_parent: Mutex::new(HashSet::new()),
             limit_signals: Mutex::new(HashMap::new()),
@@ -407,6 +419,11 @@ impl RunManager {
     pub(crate) fn bind_crew(&self, core: &Arc<crate::app::Core>) {
         let _ = self.crew.set(Arc::downgrade(core));
         core.recover_crew_tasks_soon();
+    }
+
+    /// Binds the Crew core handle if not already bound, without scheduling startup recovery.
+    pub(crate) fn ensure_crew_bound(&self, core: &Arc<crate::app::Core>) {
+        let _ = self.crew.set(Arc::downgrade(core));
     }
 
     /// Tells the Crew group that a run ended. It looks the thread up itself and does nothing

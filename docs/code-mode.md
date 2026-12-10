@@ -442,7 +442,7 @@ by the web side against the shapes here.
 
 ## As built: run record, routes and the switch
 
-Tables `code_runs` and `code_run_calls` (migration 63). Behind `CoreConfig::code_mode` (`ORBYN_CODE_MODE=1`): with it off every
+Tables `code_runs` and `code_run_calls` (migration 63). Behind `CoreConfig::code_mode` (on by default; `ORBYN_CODE_MODE=0` or `=false` opts out): with it off every
 route below answers `404`.
 
 - **Recording.** A run's row is written before its task starts (id, thread, script, SHA-256, the seed and start time a replay needs,

@@ -3,8 +3,8 @@ import { ApiFailure } from "../../api/client";
 import { Button, Field } from "../../ui/controls";
 import { Dialog } from "../../ui/Dialog";
 import { libraryApi } from "./api";
-import type { Param, ProfileGrant, Prompt, Workflow } from "./contract";
-import { capped, confirmFromFailure, isOneLine, plain, startValues, valueProblems, valuesBody, type RunConfirmation } from "./model";
+import { LIMITS, type EnvSet, type Param, type ProfileGrant, type Prompt, type Workflow } from "./contract";
+import { capped, confirmFromFailure, describeAppliedSets, isOneLine, plain, startValues, valueProblems, valuesBody, type RunConfirmation } from "./model";
 import { RunConfirm } from "./RunConfirm";
 
 export type UseMode = "run" | "terminal" | "composer" | "copy";
@@ -30,19 +30,23 @@ const VERB: Record<UseMode, string> = { run: "Run", terminal: "Insert into the t
  * command of more than one line is refused for that mode, because a newline in a terminal is Enter. Parameter values here are plain
  * text, not secrets: an environment value never comes into this form.
  */
-export function UseDialog({ item, kind, mode, where, onRun, onInsert, onClose }: {
+export function UseDialog({ item, kind, mode, where, sets = [], onRun, onInsert, onClose }: {
   item: Workflow | Prompt;
   kind: "workflow" | "prompt";
   mode: UseMode;
   /** Where a run goes: the thread whose checkout is open. */
   where: { thread_id: string };
+  /** Personal environment sets available to select for a workflow run. */
+  sets?: readonly EnvSet[];
   onRun(terminalId: string): void;
   /** For the three modes that do not call the service again: the rendered text goes where the person chose. Returns a note to show, or null. */
   onInsert(mode: Exclude<UseMode, "run">, text: string): Promise<string | null> | string | null;
   onClose(): void;
 }) {
   const params: Param[] = item.params;
+  const defaultSetIds = kind === "workflow" && "env_set_ids" in item ? item.env_set_ids : [];
   const [values, setValues] = useState<Record<string, string>>(() => startValues(params));
+  const [selectedSetIds, setSelectedSetIds] = useState<string[]>(() => [...defaultSetIds]);
   const [text, setText] = useState<{ for: string; text: string } | null>(null);
   const [renderFailure, setRenderFailure] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -53,6 +57,9 @@ export function UseDialog({ item, kind, mode, where, onRun, onInsert, onClose }:
   const turn = useRef(0);
   const problems = valueProblems(params, values);
   const key = JSON.stringify(valuesBody(params, values));
+  const tooManySets = kind === "workflow" && mode === "run" && selectedSetIds.length > LIMITS.envSetsPerWorkflow;
+  const setsChanged = selectedSetIds.length !== defaultSetIds.length || selectedSetIds.some((id, index) => id !== defaultSetIds[index]);
+  const appliedEnv = kind === "workflow" && mode === "run" ? describeAppliedSets(sets, selectedSetIds) : null;
 
   // The service's answer for these values. Latest wins: a slow answer for older values is dropped, never shown.
   useEffect(() => {
@@ -76,7 +83,7 @@ export function UseDialog({ item, kind, mode, where, onRun, onInsert, onClose }:
   const shown = rendered === null ? null : capped(rendered, kind === "workflow" ? 4200 : 33_000);
   const oneLine = rendered !== null && isOneLine(rendered);
   const blocked = mode === "terminal" && rendered !== null && !oneLine;
-  const ready = rendered !== null && !blocked && problems.size === 0 && !busy && done === null;
+  const ready = rendered !== null && !blocked && !tooManySets && problems.size === 0 && !busy && done === null;
 
   // `ack` is only ever what the service named on the 409 just before, handed back by the sheet; it is never kept.
   const go = async (ack: readonly string[] = []) => {
@@ -86,7 +93,11 @@ export function UseDialog({ item, kind, mode, where, onRun, onInsert, onClose }:
     setFailure(null);
     try {
       if (mode === "run") {
-        const answer = await libraryApi().runWorkflow(item.id, valuesBody(params, values), where, ack as ProfileGrant[]);
+        const api = libraryApi();
+        const body = valuesBody(params, values);
+        const answer = setsChanged
+          ? await api.runWorkflow(item.id, body, where, ack as ProfileGrant[], selectedSetIds)
+          : await api.runWorkflow(item.id, body, where, ack as ProfileGrant[]);
         onRun(plain(answer.terminal_id, 60));
         setDone("Started in a terminal. Its output is there.");
       } else {
@@ -136,9 +147,47 @@ export function UseDialog({ item, kind, mode, where, onRun, onInsert, onClose }:
           {shown ? <pre className="lib-pre" data-testid="rendered">{shown.text}{shown.cut ? "…" : ""}</pre> : <p className="field-hint">{problems.size > 0 ? "The text can’t be built until every parameter is valid." : renderFailure ?? "Building the text…"}</p>}
           {renderFailure && shown === null && problems.size === 0 ? <p className="field-error" role="alert">{renderFailure}</p> : null}
         </div>
-        {kind === "workflow" && mode === "run" ? <p className="field-hint">It starts in a terminal for this thread’s checkout, like typing it there. Any environment sets it lists are applied by the run, and their values are masked in the output when they match exactly.</p> : null}
-        {mode === "terminal" ? <p className="field-hint">It is typed into the terminal line without Enter. Nothing runs until you press Enter there.</p> : null}
-        {blocked ? <p className="field-error" role="alert">This command has more than one line, so it can’t be typed into the terminal line without running. Use Run…, or copy it.</p> : null}
+        {kind === "workflow" && mode === "run" && sets.length > 0 ? (
+          <fieldset className="lib-sets">
+            <legend className="lib-label">Environment sets (up to {LIMITS.envSetsPerWorkflow}), applied for this run</legend>
+            {sets.map((set) => {
+              const keyList = set.keys.map((entry) => plain(entry.name, 40)).join(", ");
+              return (
+                <label className="lib-check" key={set.id}>
+                  <input
+                    type="checkbox"
+                    checked={selectedSetIds.includes(set.id)}
+                    onChange={(event) => setSelectedSetIds((held) => (event.target.checked ? [...held, set.id] : held.filter((id) => id !== set.id)))}
+                  />
+                  <span>
+                    {plain(set.name, 40)}
+                    {keyList ? <span className="field-hint"> ({keyList})</span> : <span className="field-hint"> (no variables)</span>}
+                  </span>
+                </label>
+              );
+            })}
+            {tooManySets ? <p className="field-error" role="alert">Choose at most {LIMITS.envSetsPerWorkflow}.</p> : null}
+            {appliedEnv && selectedSetIds.length > 0 ? (
+              <div className="lib-env-summary" aria-label="Selected environment keys">
+                {appliedEnv.setKeys.length > 0 ? (
+                  <p className="field-hint">
+                    Will set {appliedEnv.setKeys.length} {appliedEnv.setKeys.length === 1 ? "variable" : "variables"}:{" "}
+                    <code>{appliedEnv.setKeys.map((name) => plain(name, 80)).join(", ")}</code>.
+                  </p>
+                ) : null}
+                {appliedEnv.missingKeys.length > 0 ? (
+                  <p className="field-hint">
+                    {appliedEnv.missingKeys.length} {appliedEnv.missingKeys.length === 1 ? "variable has" : "variables have"} no value here:{" "}
+                    <code>{appliedEnv.missingKeys.map((name) => plain(name, 80)).join(", ")}</code>.
+                  </p>
+                ) : null}
+              </div>
+            ) : null}
+          </fieldset>
+        ) : null}
+        {kind === "workflow" && mode === "run" ? <p className="field-hint">Runs in a thread terminal; applied env values are masked in output when matched.</p> : null}
+        {mode === "terminal" ? <p className="field-hint">Typed into the terminal line without Enter; nothing runs until you press Enter.</p> : null}
+        {blocked ? <p className="field-error" role="alert">Multi-line commands can’t be typed into the terminal line. Use Run… or copy instead.</p> : null}
         {failure ? <p className="field-error" role="alert">{failure}</p> : null}
         {done ? <p className="lib-done" role="status">{done}</p> : null}
       </form>
