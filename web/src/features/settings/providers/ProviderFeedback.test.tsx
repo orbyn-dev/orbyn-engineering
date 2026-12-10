@@ -78,7 +78,8 @@ describe("codex feedback", () => {
         body: { reason: "it broke", include_logs: true, thread_id: null },
       }]),
     );
-    expect(await screen.findByRole("status")).toHaveTextContent("report-1");
+    // The models list keeps its own (empty) status region mounted, so find the feedback one by its text.
+    expect((await screen.findByText(/report-1/)).closest("[role=status]")).toHaveTextContent("report-1");
   });
 
   it("keeps the dialog open and reports a failed send", async () => {
@@ -111,7 +112,8 @@ describe("codex feedback", () => {
     await user.click(send);
     expect(engineWrites()).toHaveLength(1);
     slow.release();
-    expect(await screen.findByRole("status")).toHaveTextContent("report-1");
+    // The models list keeps its own (empty) status region mounted, so find the feedback one by its text.
+    expect((await screen.findByText(/report-1/)).closest("[role=status]")).toHaveTextContent("report-1");
     expect(engineWrites()).toHaveLength(1);
     expect(screen.queryByRole("dialog")).toBeNull();
   });

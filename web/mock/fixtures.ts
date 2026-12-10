@@ -1338,13 +1338,20 @@ const effort = {
   ],
 };
 
+// OpenCode lists models by provider, so its page shows the vendor groups (Settings > Providers > OpenCode).
+const openCodeModels = [
+  ["anthropic", "claude-sonnet-4-5", "Claude Sonnet"], ["anthropic", "claude-opus-4-1", "Claude Opus"],
+  ["openai", "gpt-5", "GPT-5"], ["openai", "gpt-5-mini", "GPT-5 mini"],
+  ["deepseek", "deepseek-v4", "DeepSeek V4"],
+].map(([vendor, id, name], at) => ({ id: `${vendor}/${id}`, label: `${vendor}/${name}`, description: null, is_default: at === 0, custom: false, options: [] }));
+
 export const engineModels = (engine: string) => ({
   engine,
   source: "documented",
   error: null,
   fallback: false,
   checked_at: iso(0),
-  models: [
+  models: engine === "opencode" ? openCodeModels : [
     { id: "sonnet", label: "Claude Sonnet", description: null, is_default: true, custom: false, options: [effort] },
     { id: "opus", label: "Claude Opus", description: null, is_default: false, custom: false, options: [effort] },
     { id: "haiku", label: "Claude Haiku", description: null, is_default: false, custom: false, options: [] },

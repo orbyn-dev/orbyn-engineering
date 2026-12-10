@@ -1,100 +1,27 @@
-import { ArrowDown, ArrowUp, ChevronLeft, Info, Plus } from "lucide-react";
+import { ChevronLeft, Info } from "lucide-react";
 import { useState } from "react";
 import { api } from "../api";
 import type { EngineStatus } from "../../../api/types";
 import { authLabels } from "../../../product/runs/stateLabels";
 import { toFailure } from "../../../lib/useAsync";
-import { arrangeModels, modelKey, useEngineModels, useModelStore } from "../../../product/state/modelStore";
-import { useUi } from "../../../product/state/ui";
 import { navigate } from "../../../product/state/route";
 import { useWorkspace } from "../../../product/state/workspace";
-import { Button, CopyCommand, IconButton } from "../../../ui/controls";
-import { ConfirmDialog, Dialog } from "../../../ui/Dialog";
+import { Button, CopyCommand } from "../../../ui/controls";
+import { ConfirmDialog } from "../../../ui/Dialog";
 import { useCrewFlag } from "../../crew";
 import { CodeModeSetting } from "../../codemode";
 import { SettingGroup, SettingRow } from "../rows/SettingRow";
 import { NativeSessions } from "../maintenance/NativeSessions";
 import { SettingsBanner } from "../rows/SettingsBanner";
 import { InstallBanner, InstallBody, InstallLog, useInstallView, VendorInstall } from "./InstallPanel";
-import { FeedbackAction, hasFeedback, UpdateAction, useCustomModels } from "./ProviderParts";
+import { FeedbackAction, hasFeedback, UpdateAction } from "./ProviderParts";
+import { Models } from "./ProviderModels";
 import type { InstanceStore } from "./ProviderInstances";
 import { patchInstance } from "./providerInstanceData";
 import { EngineHostBanner, EngineHostCard } from "../engineHost/HostCard";
 import { ClaudePathBanner, ClaudePathSettings } from "./ClaudePath";
 import { KeyStorageRow } from "../engineHost/KeyStorage";
 import { EngineGapCard } from "../engineHost/NeedsAttention";
-
-function AddModelDialog({ onClose, add, disabled, error }: { onClose(): void; add(id: string, label: string): Promise<boolean>; disabled: boolean; error: string | null }) {
-  const [id, setId] = useState("");
-  const [label, setLabel] = useState("");
-  return (
-    <Dialog title="Add custom model" onClose={onClose} className="provider-dialog"
-      footer={<><Button data-dialog-focus onClick={onClose}>Cancel</Button>
-        <Button tone="primary" disabled={disabled || !id.trim()} onClick={() => void add(id, label).then((saved) => { if (saved) onClose(); })}>Add model</Button></>}>
-      <div className="fld"><label htmlFor="custom-model-id">Model id</label><input id="custom-model-id" value={id} spellCheck={false} onChange={(event) => setId(event.target.value)} /></div>
-      <div className="fld"><label htmlFor="custom-model-label">Display name</label><input id="custom-model-label" value={label} onChange={(event) => setLabel(event.target.value)} /></div>
-      {/* A refused save keeps the draft here, so its reason shows here and not behind the dialog. */}
-      {error ? <p className="field-error" role="alert">{error}</p> : null}
-    </Dialog>
-  );
-}
-
-function Models({ engine }: { engine: EngineStatus }) {
-  const hidden = useUi((state) => state.modelHidden);
-  const order = useUi((state) => state.modelOrder);
-  const setPrefs = useUi((state) => state.setPrefs);
-  const listed = useEngineModels(engine.id);
-  const refreshing = useModelStore((state) => state.loading[engine.id] ?? false);
-  const error = useModelStore((state) => state.errors[engine.id] ?? null);
-  const reload = useModelStore((state) => state.reload);
-  const custom = useCustomModels(engine);
-  const [adding, setAdding] = useState(false);
-  const models = arrangeModels(engine.id, listed?.models ?? [], [], order);
-  const customIds = new Set(custom.mine.map((model) => model.id));
-  // A custom model moves past the next custom model; built-in models keep their place.
-  const customAt = models.flatMap((model, at) => customIds.has(model.id) ? [at] : []);
-  const move = (at: number, step: number) => {
-    const target = customAt[customAt.indexOf(at) + step];
-    if (target === undefined) return;
-    const keys = models.map((model) => modelKey(engine.id, model.id));
-    const [key] = keys.splice(at, 1);
-    if (!key) return;
-    keys.splice(target, 0, key);
-    setPrefs({ modelOrder: [...order.filter((entry) => !keys.includes(entry)), ...keys] });
-  };
-  return (
-    <>
-      <p className="set-grp">Models</p>
-      {error ? <p className="banner banner-warn" role="status">Couldn't refresh models. {error}{models.length > 0 ? " Showing the last available list." : " Try refreshing again."}</p> : null}
-      <SettingGroup>
-        {models.map((model, at) => {
-          const key = modelKey(engine.id, model.id);
-          const shown = !hidden.includes(key);
-          return (
-            <SettingRow key={model.id} title={model.label}>
-              {customIds.has(model.id) ? <>
-                <span className="set-pill">Custom</span>
-                <span className="set-model-moves">
-                  <IconButton label={`Move ${model.label} up`} disabled={at === customAt[0]} onClick={() => move(at, -1)}><ArrowUp size={14} aria-hidden /></IconButton>
-                  <IconButton label={`Move ${model.label} down`} disabled={at === customAt[customAt.length - 1]} onClick={() => move(at, 1)}><ArrowDown size={14} aria-hidden /></IconButton>
-                </span>
-                <button type="button" className="set-red-link" aria-label={`Remove ${model.label}`} disabled={custom.disabled} onClick={() => void custom.remove(model.id)}>Remove</button>
-              </> : null}
-              <input type="checkbox" role="switch" aria-label={`Show ${model.label}`} checked={shown}
-                onChange={() => setPrefs({ modelHidden: shown ? [...hidden, key] : hidden.filter((entry) => entry !== key) })} />
-            </SettingRow>
-          );
-        })}
-      </SettingGroup>
-      {custom.error ? <p className="field-error" role="alert">{custom.error}{custom.retry ? <Button small onClick={custom.retry}>Retry</Button> : null}</p> : null}
-      <div className="set-tools">
-        <Button small disabled={custom.disabled} onClick={() => setAdding(true)}><Plus size={13} aria-hidden />Add custom model</Button>
-        <Button small busy={refreshing} aria-label={`Refresh ${engine.name} models`} onClick={() => void reload(engine.id)}>Refresh models</Button>
-      </div>
-      {adding ? <AddModelDialog onClose={() => setAdding(false)} disabled={custom.disabled} add={custom.add} error={custom.error} /> : null}
-    </>
-  );
-}
 
 /** True when an OpenCode version string reports a major version below the 2.0.0 minimum. */
 function isOpenCodeOneX(version: string | null): boolean {
