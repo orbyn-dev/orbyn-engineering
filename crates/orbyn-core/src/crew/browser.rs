@@ -376,9 +376,23 @@ impl Core {
     }
 
     /// Where a task's page evidence is kept: under the data directory, one folder per task.
+    ///
+    /// The folder is named by the task id's digest alone. A task id is `sha256:` and 64 hex digits, and `:` is
+    /// not a legal file name character on Windows, so the id cannot name a folder there. Dropping the prefix
+    /// loses nothing: every id that names evidence is built as `sha256:{digest}` (`evidence_files.rs`), so the
+    /// id is still recovered from the folder's name. A second hash family would have to appear in the name.
     pub(super) fn crew_page_evidence_dir(&self, task_id: &str) -> PathBuf {
-        self.config.data_dir.join("crew-evidence").join(task_id)
+        self.config
+            .data_dir
+            .join("crew-evidence")
+            .join(evidence_folder_name(task_id))
     }
+}
+
+/// The name of one task's evidence folder: its id's digest alone. `sha256:` is the same prefix on every id that
+/// names evidence, and `:` is not a legal Windows file name character, so the folder drops it.
+fn evidence_folder_name(task_id: &str) -> &str {
+    task_id.strip_prefix("sha256:").unwrap_or(task_id)
 }
 
 /// What a page check needs besides the worktree: the host and where its images go.

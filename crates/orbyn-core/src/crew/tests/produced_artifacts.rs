@@ -387,3 +387,43 @@ async fn a_failed_command_keeps_its_redacted_output_as_a_log_artifact() {
     assert!(kept.contains("check-output-marker"), "{kept}");
     assert_eq!(digest(kept.as_bytes()), hash);
 }
+
+/// #3149: a task id is `sha256:` and a hex digest, and `:` is not a legal Windows file name character, so a
+/// folder named by the id cannot be made there. The folder is named by the digest alone: this filesystem makes
+/// it, and the stored id is still recovered from its name.
+#[tokio::test]
+async fn a_task_id_names_an_evidence_folder_the_filesystem_accepts_and_the_id_survives() {
+    let w = world(true, arc(|_, root| built_noting(root))).await;
+    let digest = "0f5a8650e2b69865bc2649f4fa5a74cb81cff3847bd778b02860a172e02f184a";
+    let id = format!("sha256:{digest}");
+    let directory = w.core.crew_page_evidence_dir(&id);
+    let name = directory
+        .file_name()
+        .and_then(|name| name.to_str())
+        .expect("the folder has a name")
+        .to_owned();
+
+    // What Windows refuses in a file name; the other targets allow these, so only their absence proves the fix.
+    for refused in [':', '<', '>', '"', '/', '\\', '|', '?', '*'] {
+        assert!(
+            !name.contains(refused),
+            "the folder {name:?} holds {refused:?}"
+        );
+    }
+    // The filesystem itself is the judge: the folder and a kept file in it can be made on this host.
+    std::fs::create_dir_all(directory.join("objects")).expect("the evidence folder is made");
+    std::fs::write(
+        directory.join("objects").join("kept.png"),
+        b"\x89PNG\r\n\x1a\n",
+    )
+    .expect("a file is kept in it");
+    assert_eq!(
+        name, digest,
+        "the folder is the digest alone: `sha256:` is the same prefix on every id"
+    );
+    assert_eq!(
+        format!("sha256:{name}"),
+        id,
+        "the task id is recovered from the folder's name"
+    );
+}

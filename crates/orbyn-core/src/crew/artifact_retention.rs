@@ -1,5 +1,5 @@
 //! Closed-task Crew evidence artifact retention and manual pruning.
-//! Local `.png` and `.log` blobs under `crew-evidence/<task_id>` are deleted once a task and any
+//! Local `.png` and `.log` blobs under `crew-evidence/<task id's digest>` are deleted once a task and any
 //! linked fix tasks are closed, while immutable `crew_evidence` rows keep their content hashes and
 //! `crew_artifact_prunes` records when and why each blob was removed.
 

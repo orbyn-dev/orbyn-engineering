@@ -223,10 +223,12 @@ test("retains log artifact on closed task, enforces person key on manual prune, 
   expect(artifact.pruned_reason ?? null).toBeNull();
 
   const hex = artifact.hash.slice("sha256:".length);
+  // #3149: the folder is the task id's digest alone, because `:` cannot name a folder on Windows.
+  const evidenceFolder = task.replace(/^sha256:/, "");
   const blobPath = join(
     service.dataDir,
     "crew-evidence",
-    task,
+    evidenceFolder,
     "objects",
     `${hex}.log`,
   );
