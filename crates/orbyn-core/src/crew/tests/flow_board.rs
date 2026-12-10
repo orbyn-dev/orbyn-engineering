@@ -93,6 +93,10 @@ async fn a_finished_task_is_one_card_and_its_reviewer_is_not() {
         card.can_rerun,
         "a passed task with a checkout may be re-run"
     );
+    assert!(
+        !card.can_reassign,
+        "a passed task is final, so no reassign is offered"
+    );
     assert!(card.reason.is_none());
     let stored = w.core.store.crew_evidence(&subject).unwrap();
     assert!(!stored.is_empty(), "the task ran its checks");
@@ -118,6 +122,9 @@ async fn a_finished_task_is_one_card_and_its_reviewer_is_not() {
     assert_eq!((kind.count, view.kinds.len()), (1, 1), "{view:?}");
 
     // A card has these fields and no cell or check text; its checks are two counts.
+    // `can_reassign` is a plain bool like `can_cancel`, so it serialises on every card and belongs in this list; the
+    // list predates the field (28cbf6a3c, "crew: support reassigning active non-final board cards") and was corrected
+    // here, not weakened: the value it carries on this card is asserted above.
     let mut keys: Vec<String> = serde_json::to_value(card)
         .unwrap()
         .as_object()
@@ -130,6 +137,7 @@ async fn a_finished_task_is_one_card_and_its_reviewer_is_not() {
         keys,
         [
             "can_cancel",
+            "can_reassign",
             "can_rerun",
             "checks",
             "could_not_start",

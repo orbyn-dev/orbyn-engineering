@@ -475,8 +475,10 @@ async fn refused_failing_check(w: &World, id: &str, at: i64) -> wire::Background
     change_of_kind(&rows, wire::BackgroundWatchChangeKind::Failing).clone()
 }
 
-/// One refused start: its change row, its sentence and the Needs you row it keeps raised. The words are code-owned,
-/// so they never carry a path, the crew's name or the command.
+/// One refused start: its change row, its sentence and the Needs you rows it keeps raised. `live` names the rows the
+/// world's own state adds beside the watch's own, in the order the inbox lists them after it: the live low-disk pause
+/// raises one per scoped project below the floor before any start fails. The words are code-owned, so they never carry a
+/// path, the crew's name or the command.
 fn assert_refused_start(
     w: &World,
     id: &str,
@@ -484,7 +486,8 @@ fn assert_refused_start(
     row: &wire::BackgroundWatchChange,
     code: &str,
     sentence: &str,
-) {
+    live: &[String],
+) -> Vec<wire::NeedsYouItem> {
     assert_eq!(row.kind, wire::BackgroundWatchChangeKind::Failing);
     assert_eq!(row.action, wire::BackgroundWatchChangeAction::NeedsYou);
     assert_eq!(row.reason_code.as_deref(), Some(code));
@@ -497,13 +500,24 @@ fn assert_refused_start(
     );
     assert!(!why.contains("git"), "{why}");
     let items = w.core.crew_needs_you().unwrap().items;
+    // The rows and their order, so a third row, or either of these in the other place, still fails.
+    let mut expected = vec![id];
+    expected.extend(live.iter().map(String::as_str));
     assert_eq!(
-        items.len(),
-        1,
-        "the refused start keeps the Needs you row: {items:?}"
+        items
+            .iter()
+            .map(|item| item.id.as_str())
+            .collect::<Vec<_>>(),
+        expected,
+        "the refused start keeps its Needs you row, and only the rows this world adds: {items:?}"
     );
     let item = needs_you_row(&items, wire::NeedsYouKind::WatchFailing);
     assert_eq!(item.crew_id.as_deref(), Some(id));
+    assert!(
+        item.code.is_none(),
+        "the watch's own row names its kind, not a refusal code"
+    );
+    items
 }
 
 #[test]
@@ -537,13 +551,32 @@ async fn a_refused_start_for_low_disk_records_the_code_and_sentence() {
     crate::host::disk::set_free_for_test(&w.repo, Some(7 * GIB / 2));
 
     let row = refused_failing_check(&w, &id, NOW + BUCKET).await;
-    assert_refused_start(
+    // The live low-disk pause in `Core::crew_needs_you` (needs_you.rs) adds one row per scoped project whose volume is
+    // under the floor, beside this start's own refused row, because it warns before any start fails; `set_free_for_test`
+    // above fakes 3.5 GiB on the project's volume, so the project's row is here too. The one-row expectation this
+    // replaced predated that pause.
+    let live = format!("disk-low:{}", project(&w));
+    let items = assert_refused_start(
         &w,
         &id,
         "Low disk",
         &row,
         "disk_low",
         "Not started: not enough free space. Free space and try again.",
+        std::slice::from_ref(&live),
+    );
+    let paused = needs_you_row(&items, wire::NeedsYouKind::CouldNotStart);
+    assert_eq!(paused.id, live, "the project's live row, not the watch's");
+    assert_eq!(paused.code.as_deref(), Some("disk_low"));
+    assert_eq!(
+        paused.free_bytes,
+        Some(7 * GIB / 2),
+        "the test's own fake free space, not the host's"
+    );
+    assert_eq!(paused.floor_gb, Some(5));
+    assert!(
+        !paused.dismissible,
+        "the live pause clears when space returns, not by dismissal"
     );
     // The disk refusal keeps its stopped not-started run beside the change row, with no stop reason.
     let runs = runs(&w, &id);
@@ -579,6 +612,7 @@ async fn a_refused_start_with_no_engine_records_the_code_and_sentence() {
         &row,
         "no_engine",
         "No engine is set up for this template. Choose one in Settings.",
+        &[],
     );
 }
 
@@ -600,6 +634,7 @@ async fn a_refused_start_in_an_untrusted_folder_records_the_code_and_sentence() 
         &row,
         "folder_untrusted",
         "This folder is not trusted yet. Trust it in Settings.",
+        &[],
     );
 }
 
@@ -644,6 +679,7 @@ async fn a_refused_start_when_the_project_is_gone_records_crew_gone() {
         &row,
         "crew_gone",
         "This watch no longer exists.",
+        &[],
     );
 }
 
@@ -678,6 +714,7 @@ async fn a_refused_start_that_settings_do_not_allow_records_not_allowed() {
         &row,
         "not_allowed",
         "Your settings do not allow this start.",
+        &[],
     );
 }
 
@@ -696,5 +733,6 @@ async fn a_refused_start_for_any_other_reason_records_the_catch_all_code() {
         &row,
         "refused",
         "The start was refused. Open the run list for details.",
+        &[],
     );
 }
