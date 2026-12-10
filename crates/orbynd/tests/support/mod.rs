@@ -107,7 +107,21 @@ pub fn canonical(path: impl AsRef<Path>) -> PathBuf {
 pub const FAKE: &str = env!("CARGO_BIN_EXE_orbyn-fake-engine");
 const ORBYND: &str = env!("CARGO_BIN_EXE_orbynd");
 
+/// A folder under the system temp folder, removed when this guard drops.
+///
+/// The same guard as `orbyn_core::testing::TempDir`, and for the same reason: a removal
+/// fails while a handle inside the folder is still open, which on Windows leaves the
+/// whole tree behind. The retries only cover a handle that is about to let go; a fixture
+/// that keeps a service, a child process or a store alive has to declare its `TempDir`
+/// **after** that field, because struct fields drop in declaration order.
 pub struct TempDir(PathBuf);
+
+/// How many times a removal is retried before the guard reports the folder as left
+/// behind. A process that has just exited can hold a file for a moment.
+const REMOVAL_ATTEMPTS: u32 = 5;
+
+/// The pause between removal attempts.
+const REMOVAL_PAUSE: Duration = Duration::from_millis(20);
 
 impl TempDir {
     pub fn new() -> Self {
@@ -123,7 +137,32 @@ impl TempDir {
 
 impl Drop for TempDir {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        let mut failure = None;
+        for attempt in 0..REMOVAL_ATTEMPTS {
+            match std::fs::remove_dir_all(&self.0) {
+                Ok(()) => return,
+                // Another owner of the same path removed it.
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+                Err(error) => {
+                    failure = Some(error);
+                    if attempt + 1 < REMOVAL_ATTEMPTS {
+                        std::thread::sleep(REMOVAL_PAUSE);
+                    }
+                }
+            }
+        }
+        // Never panic here: a panic while unwinding aborts the whole test binary. Say it
+        // instead, so a folder that outlives its test is a visible leak rather than silent
+        // growth in the temp folder; this guard threw its error away before, which is how
+        // the leak went unnoticed.
+        if let Some(error) = failure {
+            use std::io::Write as _;
+            let _ = writeln!(
+                std::io::stderr(),
+                "TempDir left {} behind: {error}",
+                self.0.display()
+            );
+        }
     }
 }
 
