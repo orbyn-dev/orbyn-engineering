@@ -40,6 +40,9 @@ Product UI/UX Designer before it is built; never invent it. Public files may lin
 
 ## Checks
 
+`engine-host` is a separate npm package: `cd engine-host && npm ci && npm test` runs
+its tests, which neither command below reaches.
+
 ```bash
 cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
 ```
@@ -47,6 +50,10 @@ cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings
 ```bash
 cd web && npm run check && npm test
 ```
+
+`desktop/src-tauri` is excluded from the root workspace and has its own `Cargo.lock`, so
+both commands above never build or test it: run `cargo test` in `desktop/src-tauri` too
+when you change the shell ([desktop/README.md](desktop/README.md#testing)).
 
 ## Delivery
 

@@ -427,7 +427,7 @@ impl Azure {
     /// Moves the work item to one of the states its type offers and answers it as it is now stored. Azure DevOps
     /// keeps no close reason, so the reason a person chose is not stored and the answer's
     /// `IssueState.close_reason` is `null`. The type's states are read before the write, so a name the type does
-    /// not offer is `400 invalid` with nothing written.
+    /// not offer is `400 invalid_input` with nothing written.
     pub(super) async fn set_work_item_state(
         &self,
         scope: &str,

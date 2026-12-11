@@ -9,6 +9,10 @@ tables are the list the beta commits to. Frame ids are the ids in [orbyn-designs
 
 From [parity.md](../parity.md) on main at `ae67b34a`, counted with `scripts/count-parity.py`: 533 in-scope rows, of which 396 are done and **100 are partial, 33 open and 4 not doable**. Excluded rows (mobile, remote pairing, hosted) stay out. "Remaining" is the row's own note, shortened; read the row in parity.md before starting.
 
+Re-checked against the code on 2026-12-09: 32 rows below named a gap the code no longer has, and each now names the file
+that decides it. A row marked built is code-complete and its note says which live, hardware or packaged observation is
+still missing; rows still marked open or partial keep a claim the code did not settle.
+
 ### A. Threads and sidebar (2)
 
 | Row | State | What | Remaining |
@@ -20,12 +24,12 @@ From [parity.md](../parity.md) on main at `ae67b34a`, counted with `scripts/coun
 
 | Row | State | What | Remaining |
 | --- | --- | --- | --- |
-| B8 | open | HEIC conversion and resizing: JPEG conversion, shrinks oversized photos |  |
+| B8 | partial | HEIC conversion and resizing: JPEG conversion, shrinks oversized photos | resizing is built (`crates/orbyn-core/src/conversation/photo_conversion.rs` shrinks a PNG, JPEG or WebP over the image limit); the HEIC-to-JPEG conversion is not built, as that module's own header records, and no packaged-app run is recorded |
 | B41 | partial | PR chips: `#` browse, number and text search | a prompt link is implemented; the referenced PR chip is not |
 | B42 | partial | Thread chips: `@` lookup, on-demand read by the agent | a prompt link is implemented; the referenced thread chip is not |
 | B43 | partial | Drag threads to composer: multi-select, cross-environment transcript file | a local thread link is implemented; transcript-file drag is not established |
 | B47 | partial | Question attachments: files in custom answers, kept per question |  |
-| B61 | partial | Steer delivery states: each mid-turn message reports pending, delivered or failed by id; a failed one returns to the queue; engines with no mid-turn input hold it for the next turn | per-message pending, delivered and failed timeline marks are missing |
+| B61 | partial | Steer delivery states: each mid-turn message reports pending, delivered or failed by id; a failed one returns to the queue; engines with no mid-turn input hold it for the next turn | the per-message marks are built: `web/src/product/state/steerMarks.ts` keeps pending, delivered and failed per id and `web/src/features/thread/SteerMark.test.tsx` covers the rows (`web/e2e/real/steer-marks.spec.ts`); a real engine's mid-turn message is not recorded |
 
 ### C. Timeline and rendered output (6)
 
@@ -55,12 +59,12 @@ From [parity.md](../parity.md) on main at `ae67b34a`, counted with `scripts/coun
 
 | Row | State | What | Remaining |
 | --- | --- | --- | --- |
-| F3 | open | Multi-account host picker: account per host, host off |  |
+| F3 | partial | Multi-account host picker: account per host, host off | turning a source-control host on and off is built (`web/src/features/settings/sections/useHostSwitch.ts`) and ran against the real service; the account-per-host picker is not built |
 | F12 | partial | Add existing folder: picker with filesystem browse | the row records service completion without client evidence |
 | F16 | partial | Initialize Git: vcs init from project | Orbyn runs `git init` only when it creates a new project folder; nothing initialises Git inside an already-added project that is not a Git repository |
 | F18 | partial | AI commit and PR text: generated messages, titles, descriptions | generation supports the guarded Claude one-shot path only; Codex and unproven drivers are refused because a strict tool-free boundary is unproven, with manual text retained; qualification uses… |
 | F19 | partial | Writing style: repo conventions or custom, follows templates | uses F18's guarded-provider subset; scoped settings, history/custom instructions and base-tree templates have offline fixture qualification, no live model quality or packaged macOS writing observation |
-| F25 | partial | Branch naming: static, semantic or custom | semantic and custom branch naming are missing |
+| F25 | built | Branch naming: static, semantic or custom | `web/src/features/settings/sections/WorktreesSection.tsx:11-12` offers semantic and custom beside the static mode, and `web/src/features/onboarding/DraftView/NamingBranch.tsx` waits for the generated name in both modes |
 | F30 | partial | Storage cleanup: worktree rules, keep-when policy, reports | inactive, merged, deleted and unchanged worktree rules, keep-when choices, automatic scheduling, concurrent thread-creation admission and final native/Windows qualification |
 
 ### H. Browser preview and devices (19)
@@ -69,22 +73,22 @@ From [parity.md](../parity.md) on main at `ae67b34a`, counted with `scripts/coun
 | --- | --- | --- | --- |
 | H6 | partial | Agent cursor: visual trace of agent input | packaged macOS and Windows desktop qualification |
 | H8 | partial | Recording: frame rate, key and mouse press overlays | packaged macOS and Windows desktop qualification |
-| H10 | partial | Browser profiles: named profiles, clear profile | the profile settings surface is missing |
-| H16 | partial | Take control: agent/human handover, read-only watch | agent control of a preview is missing |
+| H10 | partial | Browser profiles: named profiles, clear profile | named profiles, rename, clear and delete are built (`web/src/features/settings/browser/BrowserProfiles.tsx` over `/api/browser-profiles`, `crates/orbynd/src/routes/preview.rs:39-42`, route-tested in `crates/orbynd/tests/preview.rs`); a packaged desktop run is not recorded |
+| H16 | partial | Take control: agent/human handover, read-only watch | the agent-to-person handover is built: `web/src/features/panels/browser/AgentControlBanner.tsx` draws agent control, takeover and the hand-back confirmation, mounted at `web/src/features/panels/browser/BrowserPanel.tsx:505`; an agent driving a real page in the packaged app is not recorded |
 | H17 | partial | Remote clipboard, file picker, downloads: bridged to device | not observed in the packaged desktop app, where the clipboard and a blob download go through the system web view |
 | H20 | partial | Device panel: live iOS Simulator or Android Emulator | the panel, its per-device view and tabs and its live screen are built, the live screen polling the service's own `frame` action; it has not run against a real adb, emulator or simulator |
-| H21 | partial | Device setup: three-step hub, platform, agent access | the three-step hub, the platform choice, the agent-device row and its one install, and the agent-access switch are built; the adb, emulator and xcrun rows show no vendor steps because the service sends none, and the agent-device CLI stays with H27 |
+| H21 | partial | Device setup: three-step hub, platform, agent access | the three-step hub, the platform choice, the agent-device row and its one install, and the agent-access switch are built (`web/src/features/devices/setup/SetupHub.tsx`, `web/src/features/devices/setup/ToolRow.tsx`); the adb, emulator and xcrun rows show no vendor steps because the service sends none, and the agent-device CLI this row deferred is built under H27 |
 | H22 | partial | Device tabs and float: multiple tabs, rename, float over chat | tabs, rename, close, the `+` picker and the float over chat are built and mounted in the app shell, and the tabs ran on a real Mac; the service was exercised for listing only, so no device action ran on a real device |
 | H23 | partial | Device input: touch, type, Home, Back, Recents, rotate, power | Back, Home, Recents, Rotate and Power off are built, and Android tap, swipe, scroll and typing send the service's own actions; iOS Home and Rotate stay Planned, and no real device received touch or text |
-| H24 | open | 3D device view: model with fold and hinge controls |  |
-| H25 | open | Android fold controls: fold or unfold |  |
+| H24 | partial | 3D device view: model with fold and hinge controls | the fold, pose and hinge controls are built in 2D (`web/src/features/devices/DeviceView.tsx`, hinge 1 to 179 with Closed, Half open and Open presets); the 3D model is excluded by the owner's ruling (no 3D assets), so the row's 3D view is not doable |
+| H25 | built | Android fold controls: fold or unfold | `DeviceAction::Fold` and `Unfold` (`crates/orbyn-contracts/src/devices.rs:145`) are sent by `web/src/features/devices/DeviceView.tsx`; they ran against the stand-in adb only |
 | H26 | partial | Device tools drawer: appearance, text, accessibility, location, permissions, push | the drawer, its six tabs and the service's read, write and push routes are built and ran on a real iOS simulator; the accessibility tree is still Planned and Android ran only against a stand-in adb |
-| H27 | open | Agent devices: `agent-device` CLI, permission toggle |  |
-| H31 | open | Device tool versions: check and auto install |  |
-| H33 | open | SnapShots: window capture to draft with app metadata |  |
-| H34 | open | SnapShot setup by platform: accessibility data, GNOME, KDE, Hyprland, Niri, shortcut, sound |  |
+| H27 | built | Agent devices: `agent-device` CLI, permission toggle | the `agent-device` CLI is built (`crates/orbyn-core/src/devices/agent_device.rs`, one install route `crates/orbynd/src/routes/devices.rs:31`) and the permission toggle is `web/src/features/devices/agent/AgentDevice.tsx` over `web/src/features/devices/agent/useAgentAccess.ts`; no real device has used either |
+| H31 | built | Device tool versions: check and auto install | `GET /api/devices/tools` reads each tool's version (`crates/orbyn-core/src/devices/versions.rs`) and `POST /api/devices/tools/agent-device/install` installs it (`crates/orbynd/src/routes/devices.rs:31`); both ran against stand-in tools only |
+| H33 | built | SnapShots: window capture to draft with app metadata | `desktop/src-tauri/src/snapshot/flow.rs` captures a window with its `app_name` and `web/src/features/snapshot/useSnapshotDraftFlow.tsx` puts it in a draft; capture ran on macOS and Windows, not Linux |
+| H34 | partial | SnapShot setup by platform: accessibility data, GNOME, KDE, Hyprland, Niri, shortcut, sound | the screen-recording setup, the shortcut, the sound and the accessibility switch are built (`desktop/src-tauri/src/snapshot/setup.rs`, `settings.rs`, `shortcut.rs`); the Linux platforms (GNOME, KDE, Hyprland, Niri) have no capture or setup code, since the shell's snapshot backends are `macos.rs` and `windows.rs` |
 | H35 | not doable | Preview more menu: hard reload, DevTools, separate preview window, move to another panel, device toolbar toggle, light/dark/system appearance, zoom, clear cookies, clear cache | native DevTools cannot inspect the remote page through its streamed JPEG frame; the other menu actions use the live preview service |
-| H36 | partial | Device toolbar: responsive mode, viewport presets, rotate, drag handles to resize the page | no typed size and no aspect-ratio lock, so a drag is free-form; the page keeps its box after the toolbar is hidden but offers no handles then |
+| H36 | partial | Device toolbar: responsive mode, viewport presets, rotate, drag handles to resize the page | a typed size is built (`web/src/features/panels/browser/DeviceSizeFields.tsx`) and so is the aspect-ratio lock (`web/src/features/panels/browser/viewportResize.ts:132`); the page still keeps its box after the toolbar is hidden and offers no handles then |
 | H42 | partial | Agent browser access: global switch, per-project override, and device support onboarding flag | the local device-support flag is stored but has no effect |
 
 ### I. Providers (29)
@@ -92,19 +96,19 @@ From [parity.md](../parity.md) on main at `ae67b34a`, counted with `scripts/coun
 | Row | State | What | Remaining |
 | --- | --- | --- | --- |
 | I9 | partial | Codex feedback: send feedback upstream | the route and dialog are covered by a fake-engine service test and component tests, not by a run against installed Codex; Windows and the packaged app are unobserved |
-| I10 | open | App access approvals: MCP elicitation handling |  |
+| I10 | partial | App access approvals: MCP elicitation handling | the Codex driver answers `mcpServer/elicitation/request` for a plain approval (`crates/orbyn-core/src/agents/driver/codex/protocol.rs:298`), with unit and wire tests, and a data or URL form is cancelled, never accepted; the person's signed-in Codex with a server that raises one is unobserved |
 | I11 | partial | Claude provider: uses Claude Code login and config | installed Claude Code 2.1.318 on the build host reported `loggedIn: false, authMethod: none` (`claude auth status`), so an authenticated turn against the real provider is unobserved; Windows is… |
 | I15 | partial | Claude skills: config, project and plugin sources | discovery reads names and descriptions only, and the build host has no authenticated Claude session, so an installed CLI loading and running these skills is unobserved; Windows is unobserved |
-| I17 | open | Cursor provider: official SDK local agent runtime | `cursor-agent` is not installed on the build host, so its ACP launch, models and approvals are unobserved; the SDK runtime is not built |
-| I20 | open | Grok provider: ACP adapter with xAI extension | xAI's Grok Build (`@xai-official/grok`) is not installed here, so its ACP session, models and the xAI extension are unobserved and not built; Windows unobserved |
+| I17 | partial | Cursor provider: official SDK local agent runtime | the SDK runtime is built (`engine-host/src/families/cursor.mjs` drives `@cursor/sdk` Agent.create and resume, and `crates/orbyn-core/src/agents/driver/host/cursor_delta/mod.rs` maps its updates); `cursor-agent` is not installed on the build host, so its launch, models and approvals are unobserved |
+| I20 | partial | Grok provider: ACP adapter with xAI extension | the ACP adapter is built (`engine-host/src/families/acpAgents.mjs:312`, with the engine entry at `crates/orbyn-core/src/agents/engines/known.rs:125`); xAI's Grok Build is not installed here, so its session, models and the xAI extension are unobserved, and Windows is unobserved |
 | I21 | partial | OpenCode provider: local or external server, 1.x and 2.x | OpenCode 1.x and Windows are unobserved; an external OpenCode server and stored passwords stay excluded |
-| I22 | open | Antigravity provider: Google ACP agent | an Antigravity ACP server, its session and models are unobserved; Windows unobserved |
+| I22 | partial | Antigravity provider: Google ACP agent | the ACP entry is built (`engine-host/src/families/acpAgents.mjs:304`); an Antigravity ACP server, its session and models are unobserved, and Windows is unobserved |
 | I24 | not doable | Antigravity runtime: managed install and removal | (#174) a managed Antigravity runtime means Orbyn downloading and removing the engine itself, which rule 9 and the install rule forbid: an engine is installed only by the person, through the… |
-| I25 | open | Pi provider: RPC integration with MCP injection | no `pi` program on the build host, so the protocol, its 0.80.5 minimum and MCP injection cannot be observed and no driver is built; a mock-only driver would complete nothing |
-| I26 | open | Muse Code provider: opt-in, Supervised and Full access | no `muse` program on the build host, so its protocol and Supervised and Full access flags are unobserved and no driver is built; its login and keys stay excluded |
-| I27 | open | fx provider: Supervised and Auto with effort | no `fx` program on the build host, so its launch, Supervised `ask` mode, effort option and `fx status` default model are unobserved; Windows unobserved |
+| I25 | partial | Pi provider: RPC integration with MCP injection | the driver is built (`engine-host/src/families/pi.mjs`, the RPC family with MCP injection); no `pi` program is on the build host, so its protocol and the 0.80.5 minimum are unobserved |
+| I26 | partial | Muse Code provider: opt-in, Supervised and Full access | the driver is built (`engine-host/src/families/muse.mjs`); no `muse` program is on the build host, so its protocol and the Supervised and Full access flags are unobserved, and its login and keys stay excluded |
+| I27 | partial | fx provider: Supervised and Auto with effort | the ACP entry is built (`engine-host/src/families/acpAgents.mjs:294`); no `fx` program is on the build host, so its launch, `ask` mode, effort option and `fx status` default model are unobserved |
 | I31 | partial | ACP v1/v2 negotiation: preview protocol with fallback | Orbyn does not speak ACP 2 (its renamed initialize, session and auth shapes), and no agent on the build host speaks it, so neither the v2 path nor the v1-shaped 2 fallback is observed against a… |
-| I34 | open | Named ACP agents: Claude, Copilot, Devin, Droid adapters | `copilot`, `devin` and `droid` are not installed on the build host, so their launches are proved with the fake agent only; Droid's elicitation question forms are not built, because Orbyn's ACP… |
+| I34 | partial | Named ACP agents: Claude, Copilot, Devin, Droid adapters | Claude has its own family (`engine-host/src/families/claude.mjs`) and Copilot and Devin go through the ACP family's default entry; Droid's elicitation question forms are built (`engine-host/src/families/acpAgents.mjs:42`, `:270`); `copilot`, `devin` and `droid` are not installed on the build host, so their launches are proved with the fake agent only |
 | I38 | partial | Provider install flow: start, cancel, subscribe, remove | Windows unobserved |
 | I39 | partial | Provider updates: per-provider and update-all | Windows unobserved |
 | I40 | partial | Model catalog: refreshed discovery with manifest | Claude discovery on Windows and Claude in the packaged app are unobserved; the macOS engine copies are task-owned, so their installer ownership is not claimed |
@@ -113,7 +117,7 @@ From [parity.md](../parity.md) on main at `ae67b34a`, counted with `scripts/coun
 | I46 | open | fx behavior: shared machine login, Default model from `fx status`, Medium effort start, `$` skill dedupe rules, steer stops the turn, mode saved as fx default, sub-agent threads with shortened replies that wait on permission, unsupported list (plan, full access, commit and PR text, titles) | I27 and an installed fx with its own login |
 | I47 | open | Muse behavior: host key from login, server-inherited key ignored, per-instance key wins, custom models for inaccessible ones, no `$` skills, fork copies context, no rewind, no in-app install or sign-in | I26 and an installed Muse with its own login |
 | I48 | open | Pi behavior: 0.80.5 minimum, launch-argument validation, remote login paste, native resume, rollback and fork, extension dialogs in composer, notifications in work log, `$` skills, untrusted-folder notice, Pi default fallback model, thinking-level defaults | I25 and an installed Pi at 0.80.5 or later |
-| I49 | open | OpenCode behavior: 1.14.19 minimum, 2.x detection, Limited support label on 1.x, local helper vs external URL and password, `.env` approvals, Allow once vs for workspace, 30-second config cache, reconnect on next prompt | the 1.14.19 minimum belongs in the signed tested-versions manifest, which only the owner's key can sign, and the Limited support label on 1.x follows from it; Windows unobserved |
+| I49 | partial | OpenCode behavior: 1.14.19 minimum, 2.x detection, Limited support label on 1.x, local helper vs external URL and password, `.env` approvals, Allow once vs for workspace, 30-second config cache, reconnect on next prompt | 2.x detection and the Limited support label on 1.x are built without a manifest entry (`web/src/features/settings/providers/ProviderDetail.tsx:100`, `:127`, `:159`), and 1.14.19 is an unsigned `minimum_version` floor (`crates/orbyn-core/src/agents/engines/manifest.rs:144`); the signed `tested-versions.json` entry still needs the owner's key, and Windows is unobserved |
 | I50 | open | Cursor behavior: per-instance sign-in, API key override, Change account and Sign out stop that instance's threads, `auto` maps to default model, read-only task sub-agent threads, interrupt-and-restart steering, Windows sandbox rules | I17 and an installed Cursor agent with its own login |
 | I51 | partial | Version compatibility warning: provider card flags versions with known problems and offers recommended version install | the recommendation is the signed `recommended` pin or the newest tested version, so the owner maintains advisories by signing them into `agents/engines/tested-versions.json`; both card states are… |
 | I52 | partial | Update route by installer: Homebrew, npm, pnpm, Yarn, Bun, Volta, Vite+ detected; mise handled manually; Cursor and Antigravity update with the app | Cursor and Antigravity app-bundled updates need those providers (I17, I22) |
@@ -148,22 +152,22 @@ From [parity.md](../parity.md) on main at `ae67b34a`, counted with `scripts/coun
 | K30 | partial | OpenTelemetry export: per-signal OTLP URL with test | traces have no producer because the service records no spans; native and Windows qualification |
 | K34 | partial | Triage: playbook thread with source for server version | no release tags exist yet; a build made in a git checkout names its exact commit (`build.rs`, or `ORBYN_SOURCE_REVISION` when set), so the link is that commit; the source is linked, not checked out |
 | K35 | partial | Welcome wizard: computers, agents, project import | not walked end to end against a real `orbynd` with real Claude or Codex history |
-| K36 | partial | Agent history import: scans Claude, Codex, Pi with limits | Pi is not an engine here; a real Claude or Codex resume of an imported session was not observed |
+| K36 | partial | Agent history import: scans Claude, Codex, Pi with limits | Pi history is scanned (`crates/orbyn-core/src/agents/history_import.rs:1`, `:43`) and Pi is an engine (`crates/orbyn-core/src/agents/engines/known.rs:218`, `engine-host/src/families/pi.mjs`); a real Claude or Codex resume of an imported session was not observed |
 | K38 | partial | GitHub star prompt: occasional prompt | one real restart in a packaged app (the page origin is the bundled one, not per launch, so storage is shared by design) and packaged Windows/macOS walkthrough |
 | K48 | partial | Reserved keys: mod+w never closes the desktop window; browsers need alt+w style rebind | the packaged desktop window was not observed with mod+w |
-| K49 | open | Snap Shot settings: shortcut (including both Shift keys), sound choice, flash, animations, include accessibility data, setup dialog |  |
+| K49 | built | Snap Shot settings: shortcut (including both Shift keys), sound choice, flash, animations, include accessibility data, setup dialog | `desktop/src-tauri/src/snapshot/settings.rs` keeps the shortcut, sound, flash, animations and accessibility switches (`ShortcutKind`, `Chord`, `Sound`), the both-Shift rule is `desktop/src-tauri/src/snapshot/modifier_gesture.rs`, and the surface is `web/src/features/snapshot/SnapshotSettingsSection.tsx` with `SnapshotSetupDialog.tsx` |
 
 ### L. Remote access, pairing and auth (1)
 
 | Row | State | What | Remaining |
 | --- | --- | --- | --- |
-| L27 | open | Scoped access: 16 permission scopes, guarded RPCs |  |
+| L27 | partial | Scoped access: 16 permission scopes, guarded RPCs | the local guards are built, as the route classes in `crates/orbynd/src/routes/classes.rs` with the launch token, Host, Origin and `Person` checks, and they ran against the real service; the 16 remote permission scopes are remote access, which this appendix excludes |
 
 ### N. MCP tools for agents (1)
 
 | Row | State | What | Remaining |
 | --- | --- | --- | --- |
-| N11 | open | Devices: `device_list`, `_open`, `_screenshot`, `_close` |  |
+| N11 | built | Devices: `device_list`, `_open`, `_screenshot`, `_close` | `orbyn_device_list`, `orbyn_device_screenshot` and `orbyn_device_open` are built (`crates/orbyn-core/src/tools/mcp/tools/definitions.rs:631`, `:638`, `:697`) and ran on a real iOS simulator; `_close` was dropped by the Lead's 5 December 2026 ruling because the service keeps no thread-scoped panel state (`docs/devices.md:700`) |
 
 ### O. CLI (9)
 
@@ -185,15 +189,15 @@ From [parity.md](../parity.md) on main at `ae67b34a`, counted with `scripts/coun
 | --- | --- | --- | --- |
 | P3 | partial | Auto updater: state machine with release notes | no signed release or update endpoint exists, so a real check, download, install and relaunch has not run on macOS or Windows |
 | P4 | partial | Update everything: providers, servers, desktop in order | the desktop update step has not run through a released update |
-| P6 | open | Update tracks: Stable and Nightly switching | a published Nightly release and its own update endpoint; the CLI installers already take ORBYN_CHANNEL=nightly (P26) |
+| P6 | partial | Update tracks: Stable and Nightly switching | the Stable, Beta and Nightly switch is built (`web/src/features/settings/maintenance/UpdateTrack.tsx`); no published Nightly release or its own update endpoint exists yet, and P26's installers already take `ORBYN_CHANNEL=nightly` |
 | P9 | partial | Deep links: protocol and Linux URL handler | Windows deep-link opening has not been observed |
 | P12 | partial | CLI shim: installs `t3` from app | Windows CLI installation has unit evidence only |
 | P13 | partial | Application menu: native menus | Windows application menus have not been exercised |
 | P15 | partial | Running-thread keep-alive: blocks sleep during work | Windows keep-awake behavior has not been observed |
 | P20 | not doable | V1 local storage merge: drafts, stash, layout, theme | Orbyn has no predecessor released local-storage format to merge; there is no legacy source for this upgrade |
 | P22 | partial | Windows foreground: focus handling | no Windows run has shown the window coming to the foreground, and CI does not check focus |
-| P23 | open | View menu: reload, force reload, DevTools, actual size, zoom in and out (including keypad keys), full screen |  |
-| P24 | open | Edit and Window menus: paste as plain text, macOS Speech, minimize, zoom, File menu Settings and Close Window |  |
+| P23 | built | View menu: reload, force reload, DevTools, actual size, zoom in and out (including keypad keys), full screen | the native View menu is built (`desktop/src-tauri/src/menu.rs:293-315`: Reload, Force Reload, Actual Size, Zoom In and Out, Full Screen) with DevTools behind the `devtools` build flag (`menu.rs:172`); the menu bar itself stays P13's row |
+| P24 | built | Edit and Window menus: paste as plain text, macOS Speech, minimize, zoom, File menu Settings and Close Window | the native Edit and Window menus are built (`desktop/src-tauri/src/menu.rs:276` Paste as Text, `:283` Speech, `:321` Minimize and Maximize, File's Settings and Close Window at `:244` and `:264`); `web/src/app/WindowMenu.tsx` is the Windows toolbar that runs the same shell ids |
 | P25 | partial | Desktop packaging channels: winget, Homebrew cask, deb (self-updating with password prompt), AUR stable and nightly, Nix, GitHub Releases | no public signed release exists, so no winget manifest or Homebrew cask can name an asset and checksum; GitHub Releases has no published assets yet |
 | P26 | partial | CLI install scripts: shell and PowerShell installers to `~/.local/bin`, nightly channel and exact-version pins, Intel Mac desktop only | no release has published the archives, no nightly release exists, install.ps1 has run only in CI, and the macOS archive binaries are not Developer ID signed; Intel Macs get the command too, since… |
 | P30 | partial | Idle-gated update install: install and restart only with no run active and two idle minutes; modes Automatic, Notify, Off | the shell-side update behavior still needs native evidence |
@@ -208,11 +212,11 @@ From [parity.md](../parity.md) on main at `ae67b34a`, counted with `scripts/coun
 | --- | --- | --- | --- |
 | R1 | partial | Projects (10): listEntries, listIgnoredFiles, readFile, searchContents, searchEntries, writeFile, mutate, ensureScratch, createNew, createFromThread | exact `createFromThread` behavior beyond scratch promotion remains unqualified under… |
 | R2 | partial | Shell, filesystem, sessions, assets (9): shell.openInEditor; filesystem.browse, getMetadata; agentSessions.scan, import; assets.createUrl, persistChatAttachments; attachments.createUploadUrl, delete | `getMetadata`, broad Claude/Codex/Pi scan/import (K36, [#180](https://github.com/orbyn-dev/orbyn-engineering/issues/180)), and equivalence of asset-URL creation, chat-attachment persistence and… |
-| R3 | partial | MCP Apps (4): callTool, toolInfo, readResource, updateModelContext | toolInfo has no route; a page's own `resources/read` is refused by the host, so readResource beyond the page itself is not served; Codex is the only source |
+| R3 | partial | MCP Apps (4): callTool, toolInfo, readResource, updateModelContext | `toolInfo` is served (`crates/orbynd/src/routes/mcp_apps.rs:31`); a page's own `resources/read` is still refused by the host, so `readResource` beyond the page itself is not served, and Codex is the only source |
 | R4 | partial | Provider (15): uploadFeedback; auth start, complete, respond, cancel, logout, subscribe; consumeResetCredit; chatgpt reconnect-profile, import-profile, handoff.subscribe; install start, cancel, subscribe, remove | preserve I9's qualification limits and [#186](https://github.com/orbyn-dev/orbyn-engineering/issues/186); install cancellation/progress gaps belong to I38/I39… |
 | R5 | partial | VCS and git (11): vcs pull, refreshStatus, listRefs, createWorktree, removeWorktree, createRef, switchRef, init; git runStackedAction, resolvePullRequest, preparePullRequestThread | removeWorktree removes only a linked worktree under the project's sibling `<repo>-wt` root with no thread working in it; F16 Git init, exact resolvePullRequest and stacked-action equivalence remain audit limits in… |
 | R6 | partial | Review and terminal (10): review getBranchCommits, getDiffPreview, getDiffFileContents; terminal open, attach, observe, write, resize, clear, close | retain the existing service completion declaration without inferring a fresh desktop/platform run. Terminal context chips and resumed engine consoles are G5/G14… |
-| R7 | partial | Preview and devices (19): preview open, resize, adjust, close, list, clearProfile, reportProfiles, reportStatus, stopLocalServer; device configure, list, testHost, easAccount, simlockIdentity, open, close, shutdown, detail, action | device configuration/list/open/close/shutdown/detail/action and local toolchain support H20–H27/H31 are unimplemented, not mobile exclusions; retain H24's existing 3D-asset and H25's… |
+| R7 | partial | Preview and devices (19): preview open, resize, adjust, close, list, clearProfile, reportProfiles, reportStatus, stopLocalServer; device configure, list, testHost, easAccount, simlockIdentity, open, close, shutdown, detail, action | `GET /api/devices`, `{id}`, `{id}/actions`, `{id}/start`, `/restart`, `/shutdown` and `{id}/tools` are built (`crates/orbynd/src/routes/devices.rs:29-42`), and H31's toolchain versions are the `/api/devices/tools` routes; `device.configure`, `device.testHost`, `device.easAccount` and `device.simlockIdentity` stay excluded by the lead's rulings, not unimplemented |
 | R8 | partial | Server core (14): probe, getConfig, getNpmRelease, refreshProviders, updateProvider, updateServer, updateServerWithProgress, commitDesktopUpdate, upsertKeybinding, removeKeybinding, runStorageCleanup, getStorageCleanupReport, getDatabaseStorage, updateSettings | UI removal and full progress/commit semantics remain unqualified in [#185](https://github.com/orbyn-dev/orbyn-engineering/issues/185). K1/K2/K9 gaps belong to… |
 | R9 | partial | ACP Registry (11): search, prepareAgent, uninstallManagedBinary, acceptUrlAuth, listSessions, importSession, deleteSession, listProviders, setProvider, disableProvider, logout | exact prepareAgent and internal provider-selection method parity remains in [#185](https://github.com/orbyn-dev/orbyn-engineering/issues/185); I31/I32/I34 negotiation, CLI-owned sign-in and… |
 | R10 | partial | Diagnostics and usage (13): discoverSourceControl, getTraceDiagnostics, getProcessDiagnostics, getHostResources, getProcessResourceHistory, getResourceTelemetryHistory, retryResourceTelemetry, checkOtlpEndpoint, prepareTriage, signalProcess, reportClientActivity, getUsageSummary, refreshUsageRates | warning events are not trace diagnostics; aggregate service-tree memory history is not full host resources, per-process history or resource-telemetry history/retry parity. Stop is not arbitrary… |
@@ -224,6 +228,11 @@ From [parity.md](../parity.md) on main at `ae67b34a`, counted with `scripts/coun
 ## Appendix B: designed screens not yet built
 
 The list below is a 2026-11-11 snapshot. [design-inventory.md](../design-inventory.md) was recounted on 2026-11-20 and finds 44 of its 231 Phase 0 screens still unimplemented (38 missing, 4 preview-only, 2 unverified), so this appendix over-counts: check the row there before starting.
+
+Re-checked on 2026-12-09: 84 of the 176 rows below name a state that the code, or the recount's own cited file, contradicts
+(for example `conn-service-down` is drawn in `web/src/features/thread/ConnectionStatus.tsx:30`, and `t-skills` in
+`web/src/features/skills/SkillsPage.tsx`); the states stay as the 2026-11-11 snapshot, so read [design-inventory.md](../design-inventory.md)
+before quoting one.
 
 ### Tool calls, every state (35)
 

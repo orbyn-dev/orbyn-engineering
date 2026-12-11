@@ -10,6 +10,6 @@ import type { TrackerKind } from "./TrackerKind";
  */
 export type CreateIssue = { tracker: TrackerKind, scope: string, title: string, body?: string | null, labels: Array<string>, assignees: Array<string>, 
 /**
- * The id of one of the tracker's templates for this scope; an id the tracker does not report is `400 invalid`.
+ * The id of one of the tracker's templates for this scope; an id the tracker does not report is `400 invalid_input`.
  */
 template?: string | null, };

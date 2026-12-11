@@ -64,7 +64,7 @@ in the query for a `GET`; absent means the primary repository, so a one-reposito
   `PUT /api/threads/{id}/files/content` with `{ path, content, base_revision }`. There is no separate hunk-revert
   route. Both take `repo_id` (query on the read, body on the write); absent means the primary repository. The
   service resolves `path` against that repository's worktree only and refuses a path that does not belong to it
-  (`400 invalid`: absolute, `..`, a symlink out of the worktree), so a same-named file in another repository is
+  (`400 invalid_input`: absolute, `..`, a symlink out of the worktree), so a same-named file in another repository is
   never read or written. The `revision` a read returns belongs to that repository's file, so a write with
   another repository's revision is a conflict. A `repo_id` that is not one of the thread's repositories is
   `404 not_found`; an untrusted one is `409 repo_untrusted`. The write stays Person-class.
@@ -158,7 +158,7 @@ type ScannedFolder = { name: string; path: string; is_git: boolean; source: "chi
 ### Workspace import (`.code-workspace`)
 
 The same route. When `path` is a `.code-workspace` file, or a folder with exactly one at its top, the service
-reads that file (at most 256 KiB, JSON with comments and trailing commas; anything else is `400 invalid`)
+reads that file (at most 256 KiB, JSON with comments and trailing commas; anything else is `400 invalid_input`)
 and returns its `folders` as `source: "code_workspace"` entries, `code_workspace_file` naming the file. An
 entry is `{ path, name? }`, at most 64; each is resolved against the file's folder and canonicalized.
 A folder that resolves outside the file's own folder, or whose path has a drive prefix, is listed with
@@ -172,7 +172,7 @@ folder: they go to `add-folder` and then wait for `trust`.
 
 The usual `{ code, message }`. `repo_untrusted` (409), `repo_exists` (409), `repo_limit` (409: more than
 `max_per_thread`), `clone_refused` (400), `not_git` (409: an action that needs Git on a folder that has
-none), `permission_mode_unsupported` (400), `not_found` (404), `invalid` (400). A scan that finds nothing is
+none), `permission_mode_unsupported` (400), `not_found` (404), `invalid_input` (400). A scan that finds nothing is
 an answer with an empty `folders`, not an error.
 
 ## Clone and path input
@@ -241,7 +241,7 @@ The web client for the project repository routes (`web/src/features/repos/`) use
   The dialog shows the Planned pill with the service's message on the repository step, leaves Publish off and shows no success.
 - **Answers and codes.** `remove` is `204` with no body. A `404` on the list is "not offered": nothing is drawn, no error is shown and
   no other call is made. Error codes pass through as `{ code, message }`: `repo_exists`, `repo_limit`, `repo_untrusted` (409),
-  `clone_refused`, `invalid` (400), `not_found` (404), `unsupported` (422).
+  `clone_refused`, `invalid_input` (400), `not_found` (404), `unsupported` (422).
 - `StartThreadInput`, `TaskFolder`, `ThreadRepo` and the `repo_id` request fields are the generated types; the mock (`web/mock/repos.ts`, hidden behind the preview flag)
   follows the generated shapes and the service's answers above.
 
@@ -368,11 +368,11 @@ The new-thread dialog, the Repos popover and the client now use the generated `S
 - **Paths, methods, bodies and answers matched** (`POST .../repo-threads` answers the `Thread`; `POST /api/threads/{id}/repos` `{ repo_id }`
   answers `ThreadRepo`; `GET .../task-folder`). `StartThreadInput.message` and `branch_name` are `string | null` and sent only when set.
 - **One repository is `400`, not a normal start.** The dialog allowed "Start in 1 repository". The service refuses fewer than two
-  (`400 invalid`), so Start is off below two ticked repositories, with a note that one repository uses the normal New thread. Past the
+  (`400 invalid_input`), so Start is off below two ticked repositories, with a note that one repository uses the normal New thread. Past the
   limit (checked first) is `409 repo_limit`; the dialog also stops ticking at `max_per_thread` from the list.
-- **A taken branch name is `400 invalid`** ("<repo> already has a branch named <name>."), not `409`. A base branch that is not a local
-  branch is `400 invalid` too, and a repository still cloning is `400`, not `repo_untrusted`.
-- **Messages are the service's own and are shown as written**, with the dialog kept open: `repo_limit`, `not_git`, `invalid`,
+- **A taken branch name is `400 invalid_input`** ("<repo> already has a branch named <name>."), not `409`. A base branch that is not a local
+  branch is `400 invalid_input` too, and a repository still cloning is `400`, not `repo_untrusted`.
+- **Messages are the service's own and are shown as written**, with the dialog kept open: `repo_limit`, `not_git`, `invalid_input`,
   `not_found` and `permission_mode_unsupported` (this one with a short lead-in). `409 repo_untrusted` also reads the repository list again
   and offers "Trust <name>…" (the existing trust dialog, one click one write) for each chosen repository that list now shows as not trusted.
   Trusting does not start the thread; the person presses Start again. The client check (two to eight, a branch name by
