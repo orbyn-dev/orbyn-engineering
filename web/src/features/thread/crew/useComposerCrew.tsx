@@ -238,6 +238,10 @@ export function useComposerCrew(
         } catch {
           // Solo-once fallback proceeds directly when channel route is offline/404.
         }
+        if (activeThreadModes.get(thread.id)?.soloOnce) {
+          activeThreadModes.delete(thread.id);
+          notifyModeListeners(thread.id);
+        }
         if (lastThreadIdRef.current === thread.id) {
           setSoloOnce(false);
           setModeOverride(null);
