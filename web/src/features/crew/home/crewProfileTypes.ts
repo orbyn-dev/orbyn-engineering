@@ -29,6 +29,8 @@ export interface ProjectCrewProfile {
   roles: CrewRoleConfig[];
   staleReasons?: string[];
   defaultThreadMode?: CrewThreadMode | null;
+  turnLimit?: number;
+  worktreeCleanup?: WorktreeCleanup;
 }
 
 export interface CrewGlobalDefaults {
