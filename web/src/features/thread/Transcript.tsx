@@ -17,6 +17,7 @@ import { registerTimelineScroll, runIdOf } from "../codemode";
 import { OpenStateScope } from "../../ui/openState";
 import { isCrewWakePrompt } from "../../product/timeline/botResult";
 import { isBareCompactPrompt } from "../../product/timeline/compaction";
+import { isCrewWakePrompt } from "./runFailures";
 import { isUnmanaged } from "../../product/engines/unmanaged";
 import { engineById, useWorkspace } from "../../product/state/workspace";
 import { UnmanagedFirstAction } from "./UnmanagedFirstAction";

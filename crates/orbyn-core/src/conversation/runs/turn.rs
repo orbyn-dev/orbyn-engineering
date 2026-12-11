@@ -8,6 +8,54 @@ struct StartedRun {
     codex_resumed: bool,
 }
 
+enum StartResult {
+    Started(StartedRun),
+    Completed,
+    Cancelled,
+}
+
+/// Tracks genuinely held human approvals and questions for one run, so a channel
+/// bot enters `WaitingApproval` only while at least one human decision is pending
+/// and exits as soon as the last one resolves.
+#[derive(Clone)]
+struct HumanWaitTracker {
+    crew: Option<Arc<crate::app::Core>>,
+    thread_id: String,
+    pending: Arc<Mutex<usize>>,
+}
+
+impl HumanWaitTracker {
+    fn new(crew: Option<Arc<crate::app::Core>>, thread_id: String) -> Self {
+        Self {
+            crew,
+            thread_id,
+            pending: Arc::new(Mutex::new(0)),
+        }
+    }
+
+    fn observe(&self, waiting: bool) {
+        let Some(core) = &self.crew else {
+            return;
+        };
+        let mut count = self
+            .pending
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if waiting {
+            let was = *count;
+            *count += 1;
+            if was == 0 {
+                core.crew_channel_observe_approval(&self.thread_id, true);
+            }
+        } else {
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                core.crew_channel_observe_approval(&self.thread_id, false);
+            }
+        }
+    }
+}
+
 impl RunManager {
     #[allow(clippy::too_many_arguments)]
     pub(super) async fn attempt(
@@ -46,7 +94,7 @@ impl RunManager {
             .start(thread, scope, message, run_dir, token, &stops.cancel, retry)
             .await
         {
-            Ok(Some(started)) => {
+            Ok(StartResult::Started(started)) => {
                 let outcome = self
                     .pump(
                         thread,
@@ -75,7 +123,8 @@ impl RunManager {
                 }
                 outcome
             }
-            Ok(None) => EngineOutcome::Cancelled,
+            Ok(StartResult::Completed) => EngineOutcome::Completed,
+            Ok(StartResult::Cancelled) => EngineOutcome::Cancelled,
             Err(CoreError::RunClosed | CoreError::StaleOwner) => EngineOutcome::Cancelled,
             Err(CoreError::SessionLost) => EngineOutcome::SessionLost,
             Err(error) => EngineOutcome::Failed(error.public_message()),
@@ -92,12 +141,23 @@ impl RunManager {
         token: &mut Option<String>,
         cancel: &CancellationToken,
         retry: bool,
-    ) -> Result<Option<StartedRun>> {
+    ) -> Result<StartResult> {
         if !retry {
             self.store.mark_starting(&scope.run_id)?;
         }
         let driver = self.engines.driver(&thread.engine)?;
         let descriptor = driver.descriptor();
+        let kind = RunKind::parse(&prompt);
+        // Engines without native `goal_control` (everything except Codex) keep the goal solely
+        // in Orbyn's thread store. Clearing it needs no workspace prep, checkpoint, or LLM turn.
+        if kind == RunKind::Goal(GoalAction::Clear) && !descriptor.capabilities.goal_control {
+            if cancel.is_cancelled() {
+                return Ok(StartResult::Cancelled);
+            }
+            self.store.set_goal(&thread.id, None)?;
+            self.store.mark_running(&scope.run_id)?;
+            return Ok(StartResult::Completed);
+        }
         let root = self.workspace.root()?;
         let library_thread = Path::new(&thread.cwd) == root;
         let checkout = if library_thread {
@@ -135,12 +195,11 @@ impl RunManager {
         let mut warm = self.engines.take_warm(&thread.id).filter(|entry| {
             entry.engine == thread.engine && previous.as_deref() == Some(entry.after_run.as_str())
         });
-        let kind = RunKind::parse(&prompt);
         let chosen = self
             .selection_for_run(thread, driver.as_ref(), &scope.run_id)
             .await?;
         if cancel.is_cancelled() {
-            return Ok(None);
+            return Ok(StartResult::Cancelled);
         }
         let mut handoff = self.store.run_handoff(&scope.run_id)?;
         let mut resume = self.store.run_engine_session(&scope.run_id)?;
@@ -196,7 +255,7 @@ impl RunManager {
         // From here the run's token is its own, whether or not the process is adopted.
         let warm = warm.map(crate::agents::engines::warm::WarmEntry::adopt);
         if cancel.is_cancelled() {
-            return Ok(None);
+            return Ok(StartResult::Cancelled);
         }
         let (revision, dirty) = self.workspace.identity().await?;
         let native = descriptor.tier == EngineTier::Native;
@@ -324,7 +383,7 @@ impl RunManager {
             context.push_str(&held.text());
         }
         if cancel.is_cancelled() {
-            return Ok(None);
+            return Ok(StartResult::Cancelled);
         }
         let is_compact = sent_kind == RunKind::Compact;
         let codex_resumed = driver.family() == "codex" && resume.is_some();
@@ -401,7 +460,7 @@ impl RunManager {
         {
             core.accept_worker_held(&thread.id, held);
         }
-        Ok(Some(StartedRun {
+        Ok(StartResult::Started(StartedRun {
             handle,
             events: receiver,
             is_compact,
@@ -550,6 +609,7 @@ impl RunManager {
             tracing::debug!(?outcome, "could not record an app note");
         }
         let crew = self.crew.get().and_then(std::sync::Weak::upgrade);
+        let wait_tracker = HumanWaitTracker::new(crew.clone(), scope.thread_id.clone());
         let early_outcome = if is_compact {
             let compacting = AgUiEvent::Custom {
                 name: "context.compacting".into(),
@@ -644,16 +704,6 @@ impl RunManager {
                                 }
                                 if let Some(core) = &crew {
                                     core.crew_channel_observe_event(&scope.thread_id, &event);
-                                    if own_turn
-                                        && matches!(
-                                            &event,
-                                            AgUiEvent::ToolCallStart { .. }
-                                                | AgUiEvent::ToolCallEnd { .. }
-                                                | AgUiEvent::TextMessageContent { .. }
-                                        )
-                                    {
-                                        core.crew_channel_observe_approval(&scope.thread_id, false);
-                                    }
                                 }
                                 match &event {
                                     AgUiEvent::Custom { name, .. } if name == "context.compacting" => {
@@ -893,15 +943,18 @@ impl RunManager {
                             EngineEvent::Question(ask) => {
                                 let desk = self.questions.clone();
                                 let run_id = scope.run_id.clone();
+                                let tracker = wait_tracker.clone();
                                 tokio::spawn(async move {
-                                    let _ = ask.reply.send(desk.ask(&run_id, ask.questions).await);
+                                    let answers = desk
+                                        .ask_with_wait(&run_id, ask.questions, |waiting| {
+                                            tracker.observe(waiting);
+                                        })
+                                        .await;
+                                    let _ = ask.reply.send(answers);
                                 });
                             }
                             EngineEvent::Permission(request) => {
-                                if let Some(core) = &crew {
-                                    core.crew_channel_observe_approval(&scope.thread_id, true);
-                                }
-                                self.answer(scope, request);
+                                self.answer(scope, request, wait_tracker.clone());
                             }
                             EngineEvent::McpApp(app) => {
                                 if let Some(marker) = self.store_app(&thread.id, &app)
@@ -1027,7 +1080,9 @@ impl RunManager {
     }
 
     /// Runs the gate on its own task so a long wait does not stall the event log.
-    fn answer(&self, scope: &RunScope, request: PermissionRequest) {
+    /// Signals `tracker` only when the gate actually queues a durable human approval
+    /// and clears it immediately when that approval resolves.
+    fn answer(&self, scope: &RunScope, request: PermissionRequest, tracker: HumanWaitTracker) {
         let gate = self.gate.clone();
         let scope = scope.clone();
         tokio::spawn(async move {
@@ -1046,7 +1101,11 @@ impl RunManager {
                 detail,
                 paths,
             };
-            let verdict = gate.request(&scope, ask).await;
+            let verdict = gate
+                .request_with_wait(&scope, ask, |waiting| {
+                    tracker.observe(waiting);
+                })
+                .await;
             let _ = reply.send(verdict);
         });
     }

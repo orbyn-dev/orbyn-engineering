@@ -120,3 +120,39 @@ fn an_ordinary_failure_has_no_code() {
     ));
     assert_eq!(failure(outcome).code, None);
 }
+
+#[test]
+fn transport_errors_classify_as_network_with_retry_info() {
+    for raw in [
+        "Internal error: fetch failed: ECONNREFUSED 127.0.0.1:443",
+        "getaddrinfo ENOTFOUND api.openai.com",
+        "provider.transport: upstream unavailable",
+        "read ECONNRESET",
+        "connect ETIMEDOUT 198.51.100.1:443",
+    ] {
+        let payload = serde_json::json!({
+            "type": "runDone",
+            "sendId": 1,
+            "ok": false,
+            "error": { "method": "send", "cause": { "name": "AcpError", "message": raw, "kind": "engine" } },
+            "result": { "reason": "failed", "threadDisposition": "reusable" }
+        })
+        .to_string();
+        let (outcome, _) = map_family("acp", &done(&payload));
+        let f = failure(outcome);
+        assert!(
+            f.message
+                .starts_with(crate::agents::driver::diagnostics::NETWORK_FAILURE_PREFIX),
+            "expected clean network failure for {raw}: {}",
+            f.message
+        );
+        assert_eq!(
+            f.retry,
+            Some(RetryInfo {
+                after_ms: None,
+                why: RetryWhy::Network
+            }),
+            "expected RetryWhy::Network for {raw}"
+        );
+    }
+}
