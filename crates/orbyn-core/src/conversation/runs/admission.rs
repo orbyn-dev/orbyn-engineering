@@ -674,6 +674,9 @@ impl RunManager {
         self.attachment_files(thread_id, attachments)?;
         let chosen = selection::merged(&selection::of_thread(&thread), wanted);
         self.engines.check_selection(&thread.engine, &chosen)?;
+        if !crew_note && let Some(core) = self.crew.get().and_then(std::sync::Weak::upgrade) {
+            core.note_crew_human_message(thread_id);
+        }
         let message = if crew_note {
             self.store
                 .enqueue_crew_note(thread_id, prompt, attachments, wanted)?

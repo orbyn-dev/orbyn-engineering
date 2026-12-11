@@ -2844,6 +2844,18 @@ redirects the Chief of Staff to `crew_delegate` (naming the enabled Crew bots).
 Solo-mode threads, non-Ready profiles, Crew worker threads, and Orbyn/Crew MCP
 tools are unaffected.
 
+When Chief of Staff delegates one or more channel bots via `crew_delegate` during a
+parent turn (`DelegationOrigin::ChiefOfStaff`), `ChannelWakeCoordinator` buffers
+settled outcomes (`Done`, `Failed`, `Stopped`) by `(parent_thread_id, batch_run_id)`.
+Once the parent turn completes `Completed` and every bot in that batch settles
+(unless all were manually `Stopped`, the parent was cancelled/failed, or the
+project's consecutive auto-wake cap `turn_budget` is reached), the core enqueues
+one consolidated `crew_note` wake turn wrapped in
+`<crew-bot-results batch_run_id="…" count="…" trust="data">…</crew-bot-results>`
+(redacted, closing-tag escaped, bounded to 24,000 chars). Human `@mention` and
+drawer replies (`DelegationOrigin::Human`) never auto-wake the parent, and parent
+`cancel` / `force_stop` clears pending wake batches.
+
 A run writes only inside its selected checkout. The gate denies a file change
 outside it before policy runs, comparing canonical absolute paths after resolving
 `..` and symlinks, so no rule or person can widen it. A relative path is resolved
