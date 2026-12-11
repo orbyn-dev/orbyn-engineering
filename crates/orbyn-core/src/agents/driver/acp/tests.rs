@@ -572,6 +572,31 @@ fn a_turn_that_stopped_early_or_without_a_reason_is_not_success() {
     }
 }
 
+#[test]
+fn refusal_stop_reason_explains_policy_filter_and_preserves_provider_detail() {
+    use super::permissions::stop_outcome;
+
+    let EngineOutcome::Failed(bare) = stop_outcome(&json!({ "stopReason": "refusal" })) else {
+        panic!("refusal must fail");
+    };
+    assert!(
+        bare.contains("content-filter") && bare.contains("/compact"),
+        "bare refusal must give actionable guidance: {bare}"
+    );
+
+    let EngineOutcome::Failed(detailed) = stop_outcome(&json!({
+        "stopReason": "refusal",
+        "error": { "message": "Request blocked due to prohibited content guidelines." }
+    })) else {
+        panic!("detailed refusal must fail");
+    };
+    assert!(
+        detailed.contains("Request blocked due to prohibited content guidelines.")
+            && detailed.contains("/compact"),
+        "detailed refusal must keep provider detail and guidance: {detailed}"
+    );
+}
+
 /// OpenCode 1.15.10 against a database a newer OpenCode already migrated fails inside
 /// its own prompt handler and still answers the call: `end_turn`, no updates, no `usage`.
 /// A turn that really ran reports its tokens, so a silent one without them is a failure

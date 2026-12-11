@@ -6,7 +6,10 @@ import { useUi } from "../../product/state/ui";
 import type { AgUiEvent, JsonValue, Run, Thread, WireThreadEvent } from "../../api/types";
 import { useThreadLogs } from "../../product/state/threadLogs";
 import { useWorkspace } from "../../product/state/workspace";
+import { useConnection } from "../../product/state/connection";
 import { applyEvents, emptyLog } from "../../product/timeline/projection";
+import * as crewFeature from "../crew";
+import { clearInitialThreadModes } from "./crew/useComposerCrew";
 import { ContextFullBanner, isContextNearlyFull, LimitBanner, ThreadErrorBanner } from "./ThreadBanners";
 
 const wire = (seq: number, event: AgUiEvent): WireThreadEvent => ({
@@ -39,7 +42,12 @@ const thread: Thread = { id: "t", project_id: "p", title: "Limited", engine: "co
   lifecycle: { pinned_at: null, archived_at: null, settled_at: null, snoozed_until: null, unread: false, auto_settle: null,
     position: 0, parent_thread_id: null, relation: null, permission_mode: "supervised",
     limit: { message: "Usage limit reached", stopped_at: "2026-11-01T00:00:00Z", resets_at: reset, resume_at: null } } };
-afterEach(() => { vi.restoreAllMocks(); useUi.setState({ toasts: [] }); });
+afterEach(() => {
+  vi.restoreAllMocks();
+  useUi.setState({ toasts: [] });
+  useConnection.setState({ crewPreview: false });
+  clearInitialThreadModes();
+});
 
 it("schedules and cancels auto-resume through the existing thread patch", async () => {
   const user = userEvent.setup(); const patch = vi.spyOn(api, "patchThread").mockResolvedValue(thread);
@@ -193,6 +201,112 @@ describe("ThreadErrorBanner", () => {
     render(<ThreadErrorBanner thread={failed} />);
     await user.click(screen.getByRole("button", { name: "Retry" }));
     expect(run).toHaveBeenCalledExactlyOnceWith("t", "Find out why login sends people back to /home.");
+  });
+
+  it("skips <crew-bot-results> wake prompts when finding the retryable user prompt", async () => {
+    const user = userEvent.setup();
+    const run = vi.spyOn(api, "startRun").mockResolvedValue({} as never);
+    useThreadLogs.setState({
+      logs: {
+        t: applyEvents("t", emptyLog, [
+          ...prompt,
+          wire(4, { type: "TEXT_MESSAGE_START", messageId: "w1", role: "user" }),
+          wire(5, {
+            type: "TEXT_MESSAGE_CONTENT",
+            messageId: "w1",
+            delta: '<crew-bot-results trust="data"><bot id="review">Done</bot></crew-bot-results>',
+          }),
+          wire(6, { type: "TEXT_MESSAGE_END", messageId: "w1" }),
+          wire(9, { type: "RUN_ERROR", message: "OpenCode exited unexpectedly.", code: "engine_failed" }),
+        ]),
+      },
+    });
+    render(<ThreadErrorBanner thread={failed} />);
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(run).toHaveBeenCalledExactlyOnceWith("t", "Find out why login sends people back to /home.");
+  });
+
+  it("omits Retry when only an internal wake prompt exists with no human message", () => {
+    useThreadLogs.setState({
+      logs: {
+        t: applyEvents("t", emptyLog, [
+          wire(1, { type: "TEXT_MESSAGE_START", messageId: "w1", role: "user" }),
+          wire(2, {
+            type: "TEXT_MESSAGE_CONTENT",
+            messageId: "w1",
+            delta: '<crew-bot-results trust="data"><bot id="build">Done</bot></crew-bot-results>',
+          }),
+          wire(3, { type: "TEXT_MESSAGE_END", messageId: "w1" }),
+          wire(9, { type: "RUN_ERROR", message: "OpenCode exited unexpectedly.", code: "engine_failed" }),
+        ]),
+      },
+    });
+    render(<ThreadErrorBanner thread={failed} />);
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Dismiss error" })).toBeVisible();
+  });
+
+  it("drops blind Retry on provider content-filter and policy refusals", () => {
+    for (const message of [
+      "The agent stopped before finishing (refusal).",
+      "The provider refused this request due to content-filter or policy restrictions. Modify your prompt or run /compact to clear earlier context, then try again.",
+      "The engine declined to continue this request.",
+    ]) {
+      useThreadLogs.setState({
+        logs: {
+          t: applyEvents("t", emptyLog, [
+            wire(1, { type: "TEXT_MESSAGE_START", messageId: "g1", role: "user" }),
+            wire(2, { type: "TEXT_MESSAGE_CONTENT", messageId: "g1", delta: "/goal fix all issues" }),
+            wire(3, { type: "TEXT_MESSAGE_END", messageId: "g1" }),
+            wire(9, { type: "RUN_ERROR", message, code: "engine_failed" }),
+          ]),
+        },
+      });
+      const view = render(<ThreadErrorBanner thread={failed} />);
+      expect(screen.getByText(message)).toBeVisible();
+      expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+      expect(screen.getByRole("button", { name: "Dismiss error" })).toBeVisible();
+      view.unmount();
+    }
+  });
+
+  it("routes Retry through Crew channel rules on a Crew-enabled Team thread", async () => {
+    const user = userEvent.setup();
+    useConnection.setState({ crewPreview: true });
+    crewFeature.useCrewProfiles.setState((state) => ({
+      projects: {
+        ...state.projects,
+        p: {
+          ...state.getProjectProfile("p"),
+          status: "ready",
+          defaultThreadMode: "team",
+        },
+      },
+    }));
+    vi.spyOn(crewFeature.useCrewProfiles.getState(), "hydrateProject").mockResolvedValue(undefined as never);
+    const channelPost = vi.spyOn(crewFeature, "postThreadChannel").mockResolvedValueOnce({
+      thread_id: "t",
+      state: "dispatched",
+      target: { kind: "direct_bot", bot_id: "build" },
+      llm_routing_calls: 0,
+      stale_reasons: [],
+      delegated_bots: [],
+    });
+    const startRun = vi.spyOn(api, "startRun").mockResolvedValue({} as never);
+    useThreadLogs.setState({
+      logs: {
+        t: applyEvents("t", emptyLog, [
+          wire(1, { type: "TEXT_MESSAGE_START", messageId: "u1", role: "user" }),
+          wire(2, { type: "TEXT_MESSAGE_CONTENT", messageId: "u1", delta: "@build fix the tests" }),
+          wire(3, { type: "TEXT_MESSAGE_END", messageId: "u1" }),
+          wire(9, { type: "RUN_ERROR", message: "Engine crashed.", code: "engine_failed" }),
+        ]),
+      },
+    });
+    render(<ThreadErrorBanner thread={failed} />);
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(channelPost).toHaveBeenCalledTimes(1));
+    expect(startRun).not.toHaveBeenCalled();
   });
 });
 

@@ -26,10 +26,44 @@ pub(super) fn stop_outcome(reply: &Value) -> EngineOutcome {
         Some("cancelled") => EngineOutcome::Cancelled,
         Some("max_tokens") => stopped("it ran out of tokens"),
         Some("max_turn_requests") => stopped("it reached its limit of model requests for one turn"),
-        Some("refusal") => stopped("it refused to continue"),
+        Some("refusal") => refusal_outcome(reply),
         Some(reason) => stopped(&format!("it gave the reason \"{reason}\"")),
         None => stopped("it did not say why"),
     }
+}
+
+fn refusal_detail(reply: &Value) -> Option<String> {
+    for pointer in [
+        "/error/message",
+        "/message",
+        "/reason",
+        "/_meta/error/message",
+        "/_meta/refusal",
+        "/_meta/reason",
+    ] {
+        if let Some(text) = reply
+            .pointer(pointer)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            return Some(text.to_owned());
+        }
+    }
+    None
+}
+
+fn refusal_outcome(reply: &Value) -> EngineOutcome {
+    let message = match refusal_detail(reply) {
+        Some(detail) => format!(
+            "The provider refused this request due to content-filter or policy restrictions ({detail}). \
+             Modify your prompt or run /compact to clear earlier context, then try again."
+        ),
+        None => "The provider refused this request due to content-filter or policy restrictions. \
+                 Modify your prompt or run /compact to clear earlier context, then try again."
+            .to_owned(),
+    };
+    EngineOutcome::Failed(message)
 }
 
 /// `stop_outcome`, told how many events the agent sent during the turn and which program it

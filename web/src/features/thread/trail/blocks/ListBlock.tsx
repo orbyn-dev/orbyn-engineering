@@ -1,16 +1,21 @@
 import { FileText, Folder, FolderOpen, ChevronDown } from "lucide-react";
 import type { ToolItem } from "../../../../product/timeline/types";
 import { useOpenState } from "../../../../ui/openState";
-import { ENTRIES_SHOWN, pluralize } from "../../toolCalls";
+import { DROPPED_OUTPUT_LABEL, ENTRIES_SHOWN, isDroppedOutputNotice, pluralize } from "../../toolCalls";
 import { BlockHead, Dot, FooterText, MoreBar } from "./BlockParts";
 import { InspectItem } from "./InspectItem";
 
 export function ListBlock({ item, entries, duration, onOpen, shown }: { item: ToolItem; entries: string[]; duration: string | null; onOpen: (() => void) | null; shown: string | null }) {
   const [all, setAll] = useOpenState(`rows-all:${item.key}`, false);
+  const dropped = isDroppedOutputNotice(item.result ?? item.output);
   return (
     <div className="cb">
       <BlockHead lead={<Folder size={14} />}>{shown ?? "Folder"}</BlockHead>
-      {entries.length ? (
+      {dropped ? (
+        <div className="co mute tool-empty" data-find-skip>
+          {DROPPED_OUTPUT_LABEL}
+        </div>
+      ) : entries.length ? (
         <div className={`rs ${all ? "" : entries.length > ENTRIES_SHOWN ? "cap6" : ""}`}>
           {entries.map((name, at) => (
             <div key={at} className="r1 one">
@@ -22,7 +27,7 @@ export function ListBlock({ item, entries, duration, onOpen, shown }: { item: To
       ) : (
         <div className="co mute tool-empty">Nothing here</div>
       )}
-      {entries.length > ENTRIES_SHOWN ? (
+      {!dropped && entries.length > ENTRIES_SHOWN ? (
         <MoreBar
           icon={<ChevronDown size={14} aria-hidden className={all ? "up" : undefined} />}
           label={all ? "Show less" : `Show all ${entries.length} entries`}
@@ -32,7 +37,7 @@ export function ListBlock({ item, entries, duration, onOpen, shown }: { item: To
       ) : null}
       <div className="cf">
         <FooterText>
-          {pluralize(entries.length, "entry", "entries")}
+          {dropped ? "Output not kept" : pluralize(entries.length, "entry", "entries")}
           {duration ? <> <Dot />{duration}</> : null}
         </FooterText>
         {onOpen ? (
