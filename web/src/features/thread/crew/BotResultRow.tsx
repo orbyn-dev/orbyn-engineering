@@ -1,10 +1,12 @@
-import { Check, ChevronRight } from "lucide-react";
+import { Check, ChevronRight, Reply } from "lucide-react";
 import type { CrewBotRole } from "../../../generated/CrewBotRole";
 import { botTabId, useUi } from "../../../product/state/ui";
 import type { BotResultItem } from "../../../product/timeline/types";
 import { Markdown } from "../../content";
 import { BotFace } from "../../crew";
+import { useThreadOfTimeline } from "../timelineThread";
 import { botFaceRoleOf } from "./botMapping";
+import { useCrewReplyTargets } from "./useComposerCrew";
 import "./crewThread.css";
 
 const KNOWN_ROLES: readonly CrewBotRole[] = [
@@ -54,6 +56,8 @@ function splitLeadSummary(summary: string): { lead: string; isLong: boolean; lin
  */
 export function BotResultRow({ item }: { item: BotResultItem }) {
   const openPanelTab = useUi((state) => state.openPanelTab);
+  const threadId = useThreadOfTimeline();
+  const setReplyTarget = useCrewReplyTargets((state) => state.setReplyTarget);
   const role = botFaceRoleOf(toCrewBotRole(item.role), item.botId);
   const worktree = worktreeLabel(item.worktree);
   const cardClass =
@@ -97,6 +101,23 @@ export function BotResultRow({ item }: { item: BotResultItem }) {
               Stopped
             </span>
           )}
+          {threadId ? (
+            <button
+              type="button"
+              className="crew-ropen"
+              aria-label={`Reply to ${item.botName} task ${item.taskId}`}
+              onClick={() =>
+                setReplyTarget(threadId, {
+                  taskId: item.taskId,
+                  botId: item.botId,
+                  botName: item.botName,
+                })
+              }
+            >
+              <Reply size={12} aria-hidden="true" />
+              <span>Reply</span>
+            </button>
+          ) : null}
           <button
             type="button"
             className="crew-ropen"

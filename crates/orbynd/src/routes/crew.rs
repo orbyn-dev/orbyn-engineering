@@ -463,6 +463,16 @@ pub const GUARDS: &[(&str, &str, &str)] = &[
         "/api/crew/threads/{id}/channel/post",
         "core crew_post_thread_channel: Preview, person transport, enforces SetupGate, NoSilentModelSwap, and DeterministicFirst routing; local only",
     ),
+    (
+        "POST",
+        "/api/crew/threads/{id}/bots/{bot_id}/stop",
+        "core crew_stop_thread_bot: Preview, person transport, stops only the targeted bot's worker run and pauses/settles its drain slot; local only",
+    ),
+    (
+        "POST",
+        "/api/crew/threads/{id}/stop-all",
+        "core crew_stop_all_thread_bots: Preview, person transport, cancels all active bot runs on the thread, clears queued bot tasks and wakes, and resets ThreadChannelService::stop_all; local only",
+    ),
 ];
 
 pub fn routes(state: AppState) -> Router<AppState> {

@@ -1648,6 +1648,7 @@ mod tests {
                     bot_id: "build".to_owned(),
                     bot_name: "Builder".to_owned(),
                     role: CrewBotRole::Builder,
+                    worktree_isolated: true,
                     task_id: "task-lease-1".to_owned(),
                     depth: 0,
                     origin: DelegationOrigin::ChiefOfStaff,
@@ -1655,6 +1656,10 @@ mod tests {
                     worktree: Some(worktree.to_string_lossy().into_owned()),
                     owned_paths: vec!["src/**".to_owned()],
                     waiting_approval: false,
+                    turn_budget: 20,
+                    turns_used: 1,
+                    step_count: 0,
+                    turn_budget_hit: false,
                 },
             );
         }

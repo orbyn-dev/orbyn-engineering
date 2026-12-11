@@ -367,9 +367,145 @@ async fn remote_caller_is_refused_on_all_crew_channel_writes() {
             "/api/crew/threads/th-remote/channel/post".to_owned(),
             Some(json!({ "project_id": project, "text": "hello" })),
         ),
+        (
+            "POST",
+            "/api/crew/threads/th-remote/bots/builder/stop".to_owned(),
+            None,
+        ),
+        (
+            "POST",
+            "/api/crew/threads/th-remote/stop-all".to_owned(),
+            None,
+        ),
     ] {
         let (status, resp) = served.call(method, &path, body, true).await;
         assert_eq!(status, 403, "{method} {path} must be local_only");
         assert_eq!(resp["code"], "local_only");
     }
+}
+
+#[tokio::test]
+async fn stop_bot_cancels_only_target_bot_and_stop_all_clears_channel_with_person_key() {
+    use orbyn_contracts::{
+        BotEffort, BotFaceShape, CrewBotConfig, CrewBotRole, CrewThreadMode, ProjectCrewProfile,
+        ProjectCrewProfileState,
+    };
+
+    let served = serve(false).await;
+    let project = fixtures::add_project(&served.core, &served.dir.to_string_lossy());
+    let thread = served
+        .core
+        .store
+        .create_thread(orbyn_core::store::NewThread {
+            project_id: project.clone(),
+            title: "CoS parent".into(),
+            engine: "codex".into(),
+            model: None,
+            cwd: served.dir.to_string_lossy().into_owned(),
+            worktree: None,
+            skill_profile: None,
+            parent_thread_id: None,
+            relation: None,
+            scratch: false,
+        })
+        .unwrap();
+    // Simulate an active parent Chief of Staff run that MUST NOT be cancelled by Stop Bot!
+    let parent_run = served
+        .core
+        .store
+        .admit_run(orbyn_core::store::Admission {
+            thread_id: &thread.id,
+            prompt: "parent task",
+            actor: "test",
+        })
+        .unwrap();
+
+    let builder = CrewBotConfig {
+        id: "builder".into(),
+        name: "Builder".into(),
+        role: CrewBotRole::Builder,
+        face_shape: BotFaceShape::Squircle,
+        face_color: "#4F8EF7".into(),
+        provider: "codex".into(),
+        model: "default".into(),
+        effort: BotEffort::High,
+        worktree_isolated: true,
+        enabled: true,
+    };
+    let reviewer = CrewBotConfig {
+        id: "reviewer".into(),
+        name: "Reviewer".into(),
+        role: CrewBotRole::Reviewer,
+        face_shape: BotFaceShape::Hex,
+        face_color: "#22C55E".into(),
+        provider: "claude".into(),
+        model: "default".into(),
+        effort: BotEffort::High,
+        worktree_isolated: false,
+        enabled: true,
+    };
+    let profile = ProjectCrewProfile {
+        project_id: project.clone(),
+        state: ProjectCrewProfileState::Ready,
+        stale_reasons: Vec::new(),
+        default_thread_mode: Some(CrewThreadMode::Team),
+        roster: vec![builder.clone(), reviewer.clone()],
+        max_parallel_bots: 4,
+        turn_budget: 20,
+        cleanup_worktrees: true,
+        max_depth: 1,
+        checks: Vec::new(),
+        detected_stack: Vec::new(),
+        updated_at: None,
+    };
+
+    served
+        .core
+        .dispatch_bot_delegation_for_test(&thread.id, &profile, &builder, "build feature")
+        .unwrap();
+    served
+        .core
+        .dispatch_bot_delegation_for_test(&thread.id, &profile, &reviewer, "review feature")
+        .unwrap();
+    let sched = served.core.crew_bot_drain();
+    sched.try_acquire(&thread.id, "builder", 4).unwrap();
+    sched.grant_execution(&thread.id, "builder").unwrap();
+
+    let stop_bot_url = format!("/api/crew/threads/{}/bots/builder/stop", thread.id);
+    let stop_all_url = format!("/api/crew/threads/{}/stop-all", thread.id);
+
+    // Without person key -> 403
+    let (status, _) = served.call("POST", &stop_bot_url, None, false).await;
+    assert_eq!(status, 403);
+    let (status, _) = served.call("POST", &stop_all_url, None, false).await;
+    assert_eq!(status, 403);
+
+    // Stop ONLY builder -> builder pauses ("Stopped"), reviewer stays queued, parent CoS run stays active!
+    let (status, body) = served.call("POST", &stop_bot_url, None, true).await;
+    assert_eq!(status, 200, "{body}");
+    let bots = body["bots"].as_array().unwrap();
+    let builder_after = bots.iter().find(|b| b["bot_id"] == "builder").unwrap();
+    let reviewer_after = bots.iter().find(|b| b["bot_id"] == "reviewer").unwrap();
+    assert_eq!(builder_after["state"], "paused", "{builder_after}");
+    assert_eq!(builder_after["status_label"], "Stopped", "{builder_after}");
+    assert_eq!(reviewer_after["state"], "queued", "{reviewer_after}");
+    let parent_run_after = served.core.store.run(&parent_run.id).unwrap();
+    assert!(
+        !parent_run_after.state.is_terminal(),
+        "Stop Bot must never cancel the parent Chief of Staff run: {parent_run_after:?}"
+    );
+
+    // Stop All -> cancels/clears all bots and transitions channel to idle, still leaving parent run alone!
+    let (status, body) = served.call("POST", &stop_all_url, None, true).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["state"], "idle", "{body}");
+    for bot in body["bots"].as_array().unwrap() {
+        assert_eq!(bot["state"], "dormant", "{bot}");
+        assert_eq!(bot["queue_depth"], 0, "{bot}");
+        assert!(bot["active_task_id"].is_null(), "{bot}");
+        assert_eq!(bot["owned_paths"], json!([]), "{bot}");
+        assert_eq!(bot["active_tool_calls"], json!([]), "{bot}");
+    }
+    let parent_run_after_all = served.core.store.run(&parent_run.id).unwrap();
+    assert!(!parent_run_after_all.state.is_terminal());
 }

@@ -100,6 +100,33 @@ export function postThreadChannel(
   );
 }
 
+/** Stops a single delegated bot on a thread (`POST /api/crew/threads/{id}/bots/{bot_id}/stop`). */
+export function stopThreadBot(
+  threadId: string,
+  botId: string,
+  signal?: AbortSignal,
+): Promise<ThreadBotsResponse> {
+  return request<ThreadBotsResponse>(
+    "POST",
+    `/api/crew/threads/${q(threadId)}/bots/${q(botId)}/stop`,
+    undefined,
+    signal,
+  );
+}
+
+/** Stops all delegated bots and clears queued bot work on a thread (`POST /api/crew/threads/{id}/stop-all`). */
+export function stopAllThreadBots(
+  threadId: string,
+  signal?: AbortSignal,
+): Promise<ThreadBotsResponse> {
+  return request<ThreadBotsResponse>(
+    "POST",
+    `/api/crew/threads/${q(threadId)}/stop-all`,
+    undefined,
+    signal,
+  );
+}
+
 export type ThreadChannelEventKind = "snapshot" | "update";
 
 export interface ThreadChannelStreamHandlers {

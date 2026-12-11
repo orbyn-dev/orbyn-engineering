@@ -888,15 +888,21 @@ impl RunManager {
                             EngineEvent::Question(ask) => {
                                 let desk = self.questions.clone();
                                 let run_id = scope.run_id.clone();
+                                let thread_id = scope.thread_id.clone();
+                                let crew = crew.clone();
+                                if let Some(core) = &crew {
+                                    core.crew_channel_observe_approval(&thread_id, true);
+                                }
                                 tokio::spawn(async move {
-                                    let _ = ask.reply.send(desk.ask(&run_id, ask.questions).await);
+                                    let answers = desk.ask(&run_id, ask.questions).await;
+                                    if let Some(core) = &crew {
+                                        core.crew_channel_observe_approval(&thread_id, false);
+                                    }
+                                    let _ = ask.reply.send(answers);
                                 });
                             }
                             EngineEvent::Permission(request) => {
-                                if let Some(core) = &crew {
-                                    core.crew_channel_observe_approval(&scope.thread_id, true);
-                                }
-                                self.answer(scope, request);
+                                self.answer(scope, request, crew.clone());
                             }
                             EngineEvent::McpApp(app) => {
                                 if let Some(marker) = self.store_app(&thread.id, &app)
@@ -1022,7 +1028,12 @@ impl RunManager {
     }
 
     /// Runs the gate on its own task so a long wait does not stall the event log.
-    fn answer(&self, scope: &RunScope, request: PermissionRequest) {
+    fn answer(
+        &self,
+        scope: &RunScope,
+        request: PermissionRequest,
+        crew: Option<Arc<crate::app::Core>>,
+    ) {
         let gate = self.gate.clone();
         let scope = scope.clone();
         tokio::spawn(async move {
@@ -1041,7 +1052,14 @@ impl RunManager {
                 detail,
                 paths,
             };
-            let verdict = gate.request(&scope, ask).await;
+            let thread_id = scope.thread_id.clone();
+            let verdict = gate
+                .request_with_wait_observer(&scope, ask, move |waiting| {
+                    if let Some(core) = &crew {
+                        core.crew_channel_observe_approval(&thread_id, waiting);
+                    }
+                })
+                .await;
             let _ = reply.send(verdict);
         });
     }

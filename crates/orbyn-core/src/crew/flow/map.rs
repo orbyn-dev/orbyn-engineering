@@ -86,7 +86,9 @@ fn status_of(facts: &ProviderFacts) -> FlowEngineStatus {
         Some(Unavailable::NotInstalled) => FlowEngineStatus::NotInstalled,
         Some(Unavailable::SignedOut) => FlowEngineStatus::SignedOut,
         Some(Unavailable::SignInUnconfirmed) => FlowEngineStatus::SignInUnconfirmed,
-        Some(Unavailable::Broken(_)) => FlowEngineStatus::Broken,
+        Some(Unavailable::Broken(_) | Unavailable::StartFailed(_) | Unavailable::Problem(_)) => {
+            FlowEngineStatus::Broken
+        }
     }
 }
 

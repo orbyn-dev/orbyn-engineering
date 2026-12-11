@@ -1,4 +1,6 @@
+import { X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { create } from "zustand";
 import { ApiFailure } from "../../../api/client";
 import type { Thread } from "../../../api/types";
 import {
@@ -18,6 +20,33 @@ export interface CrewMentionBot {
   statusLabel: string;
 }
 
+export interface CrewReplyTarget {
+  taskId: string;
+  botId: string;
+  botName: string;
+}
+
+export const useCrewReplyTargets = create<{
+  byThread: Record<string, CrewReplyTarget | undefined>;
+  setReplyTarget: (threadId: string, target: CrewReplyTarget) => void;
+  clearReplyTarget: (threadId: string) => void;
+}>((set) => ({
+  byThread: {},
+  setReplyTarget(threadId, target) {
+    set((state) => ({
+      byThread: { ...state.byThread, [threadId]: target },
+    }));
+  },
+  clearReplyTarget(threadId) {
+    set((state) => {
+      if (!(threadId in state.byThread)) return state;
+      const next = { ...state.byThread };
+      delete next[threadId];
+      return { byThread: next };
+    });
+  },
+}));
+
 export type ChannelRouteOutcome = "admit" | "dispatched" | "blocked";
 
 /** Carries a user's Team/Solo mode chosen in DraftView onto the newly created thread. */
@@ -28,12 +57,24 @@ export function hasBotMentionInText(
   bots: readonly { id: string; name: string }[],
 ): boolean {
   const tokens = new Set<string>(["everyone"]);
+  const names: string[] = [];
   for (const bot of bots) {
     if (bot.id.trim()) tokens.add(bot.id.trim().toLowerCase());
-    const firstWord = bot.name.trim().split(/\s+/)[0];
+    const trimmedName = bot.name.trim();
+    if (trimmedName) names.push(trimmedName.toLowerCase());
+    const firstWord = trimmedName.split(/\s+/)[0];
     if (firstWord) tokens.add(firstWord.toLowerCase());
-    const compact = bot.name.trim().replace(/\s+/g, "").toLowerCase();
+    const compact = trimmedName.replace(/\s+/g, "").toLowerCase();
     if (compact) tokens.add(compact);
+  }
+  const quoted = /(?:^|\s)@["']([^"']+)["']/g;
+  for (const match of text.matchAll(quoted)) {
+    const candidate = match[1]?.trim().toLowerCase();
+    if (!candidate) continue;
+    const compactCandidate = candidate.replace(/\s+/g, "");
+    if (tokens.has(candidate) || tokens.has(compactCandidate) || names.includes(candidate)) {
+      return true;
+    }
   }
   const re = /(?:^|\s)@([A-Za-z0-9_-]+)(?![./A-Za-z0-9_-])/g;
   for (const match of text.matchAll(re)) {
@@ -81,6 +122,8 @@ export function useComposerCrew(
   const storedProfile = useCrewProfiles((state) => state.projects[thread.project_id]);
   const hydrateProject = useCrewProfiles((state) => state.hydrateProject);
   const applySetupGate = useCrewProfiles((state) => state.applySetupGate);
+  const replyTarget = useCrewReplyTargets((state) => state.byThread[thread.id]);
+  const clearReplyTarget = useCrewReplyTargets((state) => state.clearReplyTarget);
 
   const [modeOverride, setModeOverride] = useState<CrewThreadMode | null>(
     () => initialThreadModes.get(thread.id)?.mode ?? null,
@@ -149,7 +192,7 @@ export function useComposerCrew(
     crewEnabled &&
     mode === "team" &&
     !soloOnce &&
-    (profileStatus === "unconfigured" || profileStatus === "stale");
+    profileStatus !== "ready";
 
   const modeToggle: ReactNode = crewEnabled ? (
     <ThreadModeToggle
@@ -175,11 +218,29 @@ export function useComposerCrew(
     />
   ) : null;
 
+  const replyBanner: ReactNode =
+    crewEnabled && replyTarget ? (
+      <div className="crew-reply-bar" role="status" aria-label={`Replying to ${replyTarget.botName}`}>
+        <span className="crew-reply-bar-copy">
+          Replying to <strong>{replyTarget.botName}</strong>
+          <span className="crew-rtask">{replyTarget.taskId}</span>
+        </span>
+        <button
+          type="button"
+          className="crew-reply-bar-dismiss"
+          aria-label="Clear task reply"
+          onClick={() => clearReplyTarget(thread.id)}
+        >
+          <X size={12} aria-hidden="true" />
+        </button>
+      </div>
+    ) : null;
+
   /**
    * Routes through `POST /api/crew/threads/{id}/channel/post` in Team mode.
-   * Enforces SetupGate and NoSilentModelSwap for Stale projects and explicit `@Bot`
-   * mentions, while letting plain prompts on Unconfigured projects run directly
-   * alongside the non-blocking "Set up team" banner.
+   * Enforces SetupGate and NoSilentModelSwap for Stale, Proposed, and Probing projects
+   * and explicit `@Bot` mentions / task replies, while letting plain prompts on Unconfigured
+   * projects run directly alongside the non-blocking "Set up team" banner.
    */
   const routeChannelPost = async (
     text: string,
@@ -188,6 +249,7 @@ export function useComposerCrew(
     if (!crewEnabled) return "admit";
     const enabledBots = roles.filter((entry) => entry.enabled && entry.role !== "chief");
     const hasMention = hasBotMentionInText(text, enabledBots);
+    const activeReplyTaskId = replyTarget?.taskId ?? null;
     if (mode === "solo" || soloOnce) {
       if (soloOnce) {
         try {
@@ -207,7 +269,7 @@ export function useComposerCrew(
       return "admit";
     }
 
-    if (profileStatus === "unconfigured" && !hasMention) {
+    if (profileStatus === "unconfigured" && !hasMention && !activeReplyTaskId) {
       return "admit";
     }
     if (hasMention && hasAttachments) {
@@ -222,7 +284,7 @@ export function useComposerCrew(
         project_id: thread.project_id,
         text,
         mode: "team",
-        reply_to_task_id: null,
+        reply_to_task_id: activeReplyTaskId,
         run_solo_once: false,
         estimated_files: null,
         requires_new_test: false,
@@ -230,7 +292,15 @@ export function useComposerCrew(
       switch (decision.target.kind) {
         case "setup_gate": {
           applySetupGate(thread.project_id, decision.stale_reasons);
-          if (decision.stale_reasons.length > 0 || hasMention) {
+          const latestStatus =
+            useCrewProfiles.getState().projects[thread.project_id]?.status ?? profileStatus;
+          if (
+            decision.stale_reasons.length > 0 ||
+            hasMention ||
+            Boolean(activeReplyTaskId) ||
+            latestStatus === "proposed" ||
+            latestStatus === "probing"
+          ) {
             setError(setupGateMessage(decision.stale_reasons));
             return "blocked";
           }
@@ -241,6 +311,7 @@ export function useComposerCrew(
         case "everyone":
         case "reply_to_task":
         case "continue":
+          if (activeReplyTaskId) clearReplyTarget(thread.id);
           return "dispatched";
         case "cos_direct":
         case "cos_plan":
@@ -253,7 +324,12 @@ export function useComposerCrew(
           ? failure.status === 0 || failure.status === 404 || failure.status === 501
           : true;
       if (offlineOrLegacy) {
-        if (profileStatus === "stale" || (profileStatus === "unconfigured" && hasMention)) {
+        if (
+          profileStatus === "stale" ||
+          profileStatus === "proposed" ||
+          profileStatus === "probing" ||
+          (profileStatus === "unconfigured" && (hasMention || Boolean(activeReplyTaskId)))
+        ) {
           setError(setupGateMessage(storedProfile?.staleReasons));
           return "blocked";
         }
@@ -270,6 +346,7 @@ export function useComposerCrew(
     mentionBots,
     modeToggle,
     setupBanner,
+    replyBanner,
     routeChannelPost,
   };
 }

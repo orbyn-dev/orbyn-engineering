@@ -1,3 +1,5 @@
+import { Square } from "lucide-react";
+import { useState } from "react";
 import type { DelegatedBotSummary } from "../../../generated/DelegatedBotSummary";
 import { BotFace, useCrewProfiles } from "../../crew";
 import {
@@ -6,6 +8,7 @@ import {
   botFaceStateOf,
   botPillToneOf,
   botStatusLabelOf,
+  isDelegatedBotLive,
 } from "./botMapping";
 import "./crewThread.css";
 
@@ -14,17 +17,43 @@ export function ThreadDelegationCard({
   bots,
   worktreeByBotId,
   onSelectBot,
+  onStopAll,
 }: {
   bots: readonly DelegatedBotSummary[];
   worktreeByBotId?: Readonly<Record<string, string | null | undefined>>;
   onSelectBot: (botId: string) => void;
+  onStopAll?: () => Promise<unknown> | void;
 }) {
   const animated = useCrewProfiles((state) => state.global.botAnimations !== "off");
+  const [stoppingAll, setStoppingAll] = useState(false);
   const delegated = bots.filter((bot) => bot.bot_id !== "chief");
   if (delegated.length === 0) return null;
+  const hasLiveBots = delegated.some(isDelegatedBotLive);
+
+  const handleStopAll = () => {
+    if (!onStopAll || stoppingAll) return;
+    setStoppingAll(true);
+    void Promise.resolve(onStopAll())
+      .catch(() => undefined)
+      .finally(() => setStoppingAll(false));
+  };
 
   return (
     <div className="crew-delcard" role="region" aria-label="Delegated bots">
+      {onStopAll && hasLiveBots ? (
+        <div className="crew-delhead">
+          <span className="crew-delhead-title">Delegated bots</span>
+          <button
+            type="button"
+            className="crew-stop-all"
+            disabled={stoppingAll}
+            onClick={handleStopAll}
+          >
+            <Square size={11} aria-hidden="true" />
+            <span>{stoppingAll ? "Stopping…" : "Stop all"}</span>
+          </button>
+        </div>
+      ) : null}
       {delegated.map((bot) => {
         const role = botFaceRoleOf(bot.role, bot.bot_id);
         const state = botFaceStateOf(bot.state);

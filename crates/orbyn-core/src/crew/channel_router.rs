@@ -24,8 +24,9 @@ use orbyn_contracts::{
 use tokio::sync::broadcast;
 
 use crate::conversation::automations::rfc3339;
-use crate::crew::bot_drain::BotDrainScheduler;
+use crate::crew::bot_drain::{BotDrainScheduler, HelperModelOverride};
 use crate::error::{CoreError, Result};
+use crate::store::Store;
 use crate::util::{new_id, unix_now};
 
 const CHANNEL_BROADCAST_CAPACITY: usize = 256;
@@ -51,10 +52,13 @@ struct TrackedTask {
     is_builder_root: bool,
     paused: bool,
     reported: bool,
+    failed: bool,
+    turns_used: u32,
 }
 
 #[derive(Clone, Debug, Default)]
 struct ThreadChannelRecord {
+    project_id: Option<String>,
     state: ThreadChannelState,
     last_mode: Option<CrewThreadMode>,
     bots: HashMap<String, DelegatedBotSummary>,
@@ -82,7 +86,21 @@ impl ThreadChannelRecord {
         )
     }
 
+    fn any_live_bots(&self) -> bool {
+        self.bots.values().any(|b| {
+            matches!(
+                b.state,
+                BotSessionState::Queued
+                    | BotSessionState::Acquiring
+                    | BotSessionState::Executing
+                    | BotSessionState::Compacting
+                    | BotSessionState::Paused
+            )
+        })
+    }
+
     fn sync_roles_from(&mut self, profile: &ProjectCrewProfile) {
+        self.project_id = Some(profile.project_id.clone());
         for bot in &profile.roster {
             self.known_roles.insert(bot.id.clone(), bot.role);
         }
@@ -167,20 +185,221 @@ fn running_tool_status_label(tool_calls: &[BotToolCallSummary]) -> String {
         .unwrap_or_else(|| "Working".to_owned())
 }
 
-/// Extracts `@token` mentions in order from message text (lowercased, without leading `@`).
-fn extract_mentions(text: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    for raw in text.split_whitespace() {
-        if let Some(rest) = raw.strip_prefix('@') {
-            let cleaned = rest
-                .trim_end_matches(|c: char| !c.is_alphanumeric() && c != '_' && c != '-')
-                .to_ascii_lowercase();
-            if !cleaned.is_empty() {
-                out.push(cleaned);
+fn compact_bot_name(name: &str) -> String {
+    name.split_whitespace()
+        .collect::<String>()
+        .to_ascii_lowercase()
+}
+
+fn first_word_bot_name(name: &str) -> Option<String> {
+    name.split_whitespace()
+        .next()
+        .map(str::to_ascii_lowercase)
+        .filter(|w| !w.is_empty())
+}
+
+/// Returns true if `needle` matches `bot` by exact `id`, full `name`, or space-stripped compact
+/// `name` (case-insensitive).
+pub(crate) fn bot_matches_identifier(bot: &CrewBotConfig, needle: &str) -> bool {
+    let trimmed = needle.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let compact_needle = compact_bot_name(trimmed);
+    bot.id.eq_ignore_ascii_case(trimmed)
+        || bot.name.eq_ignore_ascii_case(trimmed)
+        || (!compact_needle.is_empty() && compact_bot_name(&bot.name) == compact_needle)
+}
+
+fn is_mention_boundary_before(text: &str, at_byte: usize) -> bool {
+    if at_byte == 0 {
+        return true;
+    }
+    text[..at_byte]
+        .chars()
+        .next_back()
+        .is_some_and(|c| c.is_whitespace() || matches!(c, '(' | '[' | '{' | ',' | ';'))
+}
+
+fn is_mention_token_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '_' || c == '-'
+}
+
+fn has_path_suffix(rest: &str) -> bool {
+    let mut chars = rest.chars();
+    match (chars.next(), chars.next()) {
+        (Some('.' | '/'), Some(next)) => is_mention_token_char(next),
+        _ => false,
+    }
+}
+
+fn matches_case_insensitive_phrase(rest: &str, phrase: &str) -> Option<usize> {
+    let phrase_trimmed = phrase.trim();
+    if phrase_trimmed.is_empty() {
+        return None;
+    }
+    let phrase_words: Vec<&str> = phrase_trimmed.split_whitespace().collect();
+    if phrase_words.is_empty() {
+        return None;
+    }
+    let mut cursor = 0usize;
+    for (idx, word) in phrase_words.iter().enumerate() {
+        if idx > 0 {
+            let ws_len = rest[cursor..]
+                .chars()
+                .take_while(|c| c.is_whitespace())
+                .map(char::len_utf8)
+                .sum::<usize>();
+            if ws_len == 0 {
+                return None;
+            }
+            cursor += ws_len;
+        }
+        let slice = &rest[cursor..];
+        let mut word_bytes = 0usize;
+        let mut s_chars = slice.chars();
+        let mut w_chars = word.chars();
+        loop {
+            match (w_chars.next(), s_chars.next()) {
+                (Some(wc), Some(sc)) if wc.eq_ignore_ascii_case(&sc) => {
+                    word_bytes += sc.len_utf8();
+                }
+                (None, _) => break,
+                _ => return None,
             }
         }
+        cursor += word_bytes;
     }
-    out
+    let tail = &rest[cursor..];
+    if tail.chars().next().is_some_and(is_mention_token_char) || has_path_suffix(tail) {
+        return None;
+    }
+    Some(cursor)
+}
+
+/// Checks whether `text` contains a standalone `@everyone` mention (ignoring file paths/emails).
+fn has_everyone_mention(text: &str) -> bool {
+    for (at_byte, ch) in text.char_indices() {
+        if ch != '@' || !is_mention_boundary_before(text, at_byte) {
+            continue;
+        }
+        let after = &text[at_byte + 1..];
+        if matches_case_insensitive_phrase(after, "everyone").is_some() {
+            return true;
+        }
+    }
+    false
+}
+
+/// Resolves `@Name` / `@id` / `@"Multi Word"` / `@FirstWord` / `@CompactName` mentions in order
+/// against `enabled_bots`, staying aligned with frontend `hasBotMentionInText` while ignoring file
+/// references such as `@README.md` or `@src/lib.rs`.
+fn resolve_mentioned_bots<'a>(
+    text: &str,
+    enabled_bots: &[&'a CrewBotConfig],
+) -> Vec<&'a CrewBotConfig> {
+    let mut matched: Vec<&'a CrewBotConfig> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+
+    // Sort multi-word full-name candidates longest-first so `@QA Lead` wins over `@QA`.
+    let mut by_name_len: Vec<&'a CrewBotConfig> = enabled_bots.to_vec();
+    by_name_len.sort_by_key(|a| std::cmp::Reverse(a.name.trim().len()));
+
+    let mut byte_idx = 0usize;
+    while byte_idx < text.len() {
+        let Some(rel_at) = text[byte_idx..].find('@') else {
+            break;
+        };
+        let at_byte = byte_idx + rel_at;
+        byte_idx = at_byte + 1;
+        if !is_mention_boundary_before(text, at_byte) {
+            continue;
+        }
+        let after = &text[at_byte + 1..];
+        if after.is_empty() {
+            break;
+        }
+
+        // 1. Quoted multi-word mention: `@"QA Lead"` or `@'QA Lead'`.
+        if let Some(quote) = after.chars().next().filter(|&c| c == '"' || c == '\'') {
+            let inner = &after[quote.len_utf8()..];
+            if let Some(end_rel) = inner.find(quote) {
+                let candidate = inner[..end_rel].trim();
+                if let Some(cfg) = enabled_bots
+                    .iter()
+                    .find(|b| bot_matches_identifier(b, candidate))
+                    .copied()
+                {
+                    if seen.insert(cfg.id.clone()) {
+                        matched.push(cfg);
+                    }
+                    byte_idx = at_byte + 1 + quote.len_utf8() + end_rel + quote.len_utf8();
+                    continue;
+                }
+            }
+        }
+
+        // 2. Unquoted full multi-word bot name match (longest name first).
+        if let Some((cfg, consumed)) = by_name_len.iter().find_map(|b| {
+            let trimmed = b.name.trim();
+            if trimmed.contains(char::is_whitespace) {
+                matches_case_insensitive_phrase(after, trimmed).map(|len| (*b, len))
+            } else {
+                None
+            }
+        }) {
+            if seen.insert(cfg.id.clone()) {
+                matched.push(cfg);
+            }
+            byte_idx = at_byte + 1 + consumed;
+            continue;
+        }
+
+        // 3. Single-token mention `@token` (aligned with frontend `/(?:^|\s)@([A-Za-z0-9_-]+)(?![./A-Za-z0-9_-])/`).
+        let token_len: usize = after
+            .chars()
+            .take_while(|c| is_mention_token_char(*c))
+            .map(char::len_utf8)
+            .sum();
+        if token_len == 0 {
+            continue;
+        }
+        let tail = &after[token_len..];
+        if has_path_suffix(tail) {
+            byte_idx = at_byte + 1 + token_len;
+            continue;
+        }
+        let token = after[..token_len].to_ascii_lowercase();
+        let found = enabled_bots
+            .iter()
+            .find(|b| b.id.eq_ignore_ascii_case(&token) || b.name.eq_ignore_ascii_case(&token))
+            .or_else(|| {
+                enabled_bots
+                    .iter()
+                    .find(|b| compact_bot_name(&b.name) == token)
+            })
+            .or_else(|| {
+                let mut first_matches = enabled_bots
+                    .iter()
+                    .filter(|b| first_word_bot_name(&b.name).as_deref() == Some(token.as_str()));
+                let first = first_matches.next()?;
+                if first_matches.next().is_none() {
+                    Some(first)
+                } else {
+                    // Ambiguous first word across multiple bots: match first only if exact prefix; avoid misrouting.
+                    None
+                }
+            })
+            .copied();
+        if let Some(cfg) = found
+            && seen.insert(cfg.id.clone())
+        {
+            matched.push(cfg);
+        }
+        byte_idx = at_byte + 1 + token_len;
+    }
+
+    matched
 }
 
 pub(crate) fn is_continue_command(text: &str) -> bool {
@@ -271,6 +490,98 @@ impl ThreadChannelService {
         Ok(ThreadChannelState::Routing)
     }
 
+    /// Transitions every thread belonging to `project_id` currently waiting in `SetupGate`
+    /// out to `Routing`, emitting live SSE updates for each transitioned thread.
+    pub fn on_project_profile_ready(&self, project_id: &str) -> Vec<String> {
+        let waiting: Vec<String> = {
+            let threads = self.threads.lock().expect("channel_router mutex poisoned");
+            threads
+                .iter()
+                .filter(|(_, rec)| {
+                    rec.project_id.as_deref() == Some(project_id)
+                        && rec.state == ThreadChannelState::SetupGate
+                })
+                .map(|(thread_id, _)| thread_id.clone())
+                .collect()
+        };
+        let mut transitioned = Vec::new();
+        for thread_id in waiting {
+            if self.on_profile_ready(&thread_id).is_ok() {
+                transitioned.push(thread_id);
+            }
+        }
+        transitioned
+    }
+
+    /// Rehydrates Region B thread summaries from persisted Region D FIFO queue items on startup
+    /// so restarted daemons immediately surface queued bots before the first drain runs.
+    pub fn rehydrate_persisted_queues(&self, store: &Store) {
+        let queued_items = self.scheduler.all_queued_items();
+        if queued_items.is_empty() {
+            return;
+        }
+        let mut profiles: HashMap<String, ProjectCrewProfile> = HashMap::new();
+        let mut threads = self.threads.lock().expect("channel_router mutex poisoned");
+        for item in queued_items {
+            let profile = profiles.entry(item.project_id.clone()).or_insert_with(|| {
+                store
+                    .project_crew_profile(&item.project_id)
+                    .ok()
+                    .flatten()
+                    .unwrap_or_else(|| ProjectCrewProfile::unconfigured(&item.project_id))
+            });
+            let rec = threads.entry(item.thread_id.clone()).or_default();
+            rec.sync_roles_from(profile);
+            let cfg = profile
+                .roster
+                .iter()
+                .find(|b| b.id == item.bot_id)
+                .cloned()
+                .unwrap_or_else(|| CrewBotConfig {
+                    id: item.bot_id.clone(),
+                    name: item.bot_id.clone(),
+                    role: CrewBotRole::Custom,
+                    face_shape: orbyn_contracts::BotFaceShape::Circle,
+                    face_color: "#64748B".to_owned(),
+                    provider: item.provider.clone().unwrap_or_default(),
+                    model: item.model.clone().unwrap_or_else(|| "default".to_owned()),
+                    effort: item.effort.unwrap_or_default(),
+                    worktree_isolated: item.is_writer,
+                    enabled: true,
+                });
+            let builder_root = is_builder_writer(&cfg);
+            if !rec.tasks.iter().any(|t| t.task_id == item.task_id) {
+                rec.tasks.push(TrackedTask {
+                    task_id: item.task_id.clone(),
+                    bot_id: cfg.id.clone(),
+                    origin: item.origin.clone(),
+                    batch_run_id: item.batch_run_id.clone(),
+                    is_builder_root: builder_root,
+                    paused: false,
+                    reported: false,
+                    failed: false,
+                    turns_used: 0,
+                });
+            }
+            if builder_root {
+                rec.has_substantial_builder_diff = true;
+            }
+            let snap = self.scheduler.snapshot(&item.thread_id, &cfg.id);
+            let queue_depth = snap.as_ref().map_or(1, |s| s.queue_depth);
+            let state = snap.as_ref().map_or(BotSessionState::Queued, |s| s.state);
+            let summary = summary_from_config(
+                &item.thread_id,
+                &cfg,
+                state,
+                Some(item.task_id.clone()),
+                queue_depth,
+                rec.bots.get(&cfg.id),
+            );
+            rec.bots.insert(cfg.id.clone(), summary);
+            rec.state = ThreadChannelState::Dispatched;
+        }
+    }
+
     /// Routes a posted message through Region B, enforcing `NoSilentModelSwap`, `SetupGate`,
     /// `DeterministicFirst`, and `NoSidebarSpam`.
     pub fn post(
@@ -351,82 +662,53 @@ impl ThreadChannelService {
 
         let enabled_bots: Vec<&CrewBotConfig> =
             profile.roster.iter().filter(|b| b.enabled).collect();
-
-        // 0. DeterministicFirst: explicit target_bot_id (direct drawer reply, 0 LLM calls).
-        if let Some(target) = request
+        let explicit_target = request
             .target_bot_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+
+        // 0. DeterministicFirst: reply_to_task_id (0 LLM calls).
+        // Evaluated before `target_bot_id` so drawer replies carrying both `reply_to_task_id` and
+        // `target_bot_id` route deterministically to the referenced task; if both are present and
+        // the task id is no longer tracked (e.g., after daemon restart), fall through to `target_bot_id`.
+        if let Some(reply_task_id) = request
+            .reply_to_task_id
             .as_deref()
             .map(str::trim)
             .filter(|s| !s.is_empty())
         {
-            let cfg = enabled_bots
-                .iter()
-                .find(|b| b.id.eq_ignore_ascii_case(target) || b.name.eq_ignore_ascii_case(target))
-                .copied()
-                .ok_or_else(|| {
-                    CoreError::Invalid(format!(
-                        "bot '{target}' is not enabled or not found in project crew profile"
-                    ))
-                })?;
-
-            if is_continue_command(&request.text)
-                && let Some((task_id, bot_id, bots)) =
-                    self.resume_paused_task(thread_id, profile, recorded_mode, Some(&cfg.id))?
-            {
-                self.emit(thread_id, ThreadChannelState::Dispatched, bots.clone());
-                return Ok(ThreadPostDecision {
-                    thread_id: thread_id.to_owned(),
-                    state: ThreadChannelState::Dispatched,
-                    target: ThreadRouteTarget::Continue { task_id, bot_id },
-                    llm_routing_calls: 0,
-                    stale_reasons: Vec::new(),
-                    delegated_bots: bots,
-                });
-            }
-
-            let (_, bots) = self.dispatch_to_bots(
-                thread_id,
-                profile,
-                &[cfg],
-                &request.text,
-                Some(recorded_mode),
-            )?;
-            self.emit(thread_id, ThreadChannelState::Dispatched, bots.clone());
-            return Ok(ThreadPostDecision {
-                thread_id: thread_id.to_owned(),
-                state: ThreadChannelState::Dispatched,
-                target: ThreadRouteTarget::DirectBot {
-                    bot_id: cfg.id.clone(),
-                },
-                llm_routing_calls: 0,
-                stale_reasons: Vec::new(),
-                delegated_bots: bots,
-            });
-        }
-
-        // 1. DeterministicFirst: reply_to_task_id (0 LLM calls).
-        if let Some(reply_task_id) = request
-            .reply_to_task_id
-            .as_deref()
-            .filter(|s| !s.trim().is_empty())
-        {
-            let (bot_id, bots) = {
-                let mut threads = self.threads.lock().expect("channel_router mutex poisoned");
-                let rec = threads.get_mut(thread_id).ok_or_else(|| {
-                    CoreError::NotFound(format!("task '{reply_task_id}' in thread '{thread_id}'"))
-                })?;
-                rec.sync_roles_from(profile);
-                let found_bot_id = rec
-                    .tasks
-                    .iter()
-                    .rev()
-                    .find(|t| t.task_id == reply_task_id)
-                    .map(|t| t.bot_id.clone())
-                    .ok_or_else(|| {
-                        CoreError::NotFound(format!(
-                            "task '{reply_task_id}' in thread '{thread_id}'"
-                        ))
-                    })?;
+            let task_lookup: Option<(String, bool)> = {
+                let threads = self.threads.lock().expect("channel_router mutex poisoned");
+                threads.get(thread_id).and_then(|rec| {
+                    rec.tasks
+                        .iter()
+                        .rev()
+                        .find(|t| t.task_id == reply_task_id)
+                        .map(|t| (t.bot_id.clone(), t.paused))
+                })
+            };
+            if let Some((found_bot_id, is_paused)) = task_lookup {
+                if is_continue_command(&request.text)
+                    && is_paused
+                    && let Some((task_id, bot_id, bots)) = self.resume_paused_task(
+                        thread_id,
+                        profile,
+                        recorded_mode,
+                        Some(&found_bot_id),
+                    )?
+                {
+                    let state = self.thread_bots(thread_id).state;
+                    self.emit(thread_id, state, bots.clone());
+                    return Ok(ThreadPostDecision {
+                        thread_id: thread_id.to_owned(),
+                        state,
+                        target: ThreadRouteTarget::Continue { task_id, bot_id },
+                        llm_routing_calls: 0,
+                        stale_reasons: Vec::new(),
+                        delegated_bots: bots,
+                    });
+                }
 
                 let cfg = enabled_bots
                     .iter()
@@ -438,33 +720,92 @@ impl ThreadChannelService {
                         ))
                     })?;
 
-                let snap = self.enqueue_for_bot(
-                    thread_id,
-                    &profile.project_id,
-                    cfg,
-                    reply_task_id.to_owned(),
-                    &request.text,
-                )?;
-                let summary = summary_from_config(
-                    thread_id,
-                    cfg,
-                    snap.state,
-                    snap.active_task_id.or(Some(reply_task_id.to_owned())),
-                    snap.queue_depth,
-                    rec.bots.get(&cfg.id),
-                );
-                rec.bots.insert(cfg.id.clone(), summary);
-                rec.last_mode = Some(recorded_mode);
-                rec.state = ThreadChannelState::Dispatched;
-                (found_bot_id, rec.sorted_bots())
-            };
-            self.emit(thread_id, ThreadChannelState::Dispatched, bots.clone());
+                let (state, bots) = {
+                    let mut threads = self.threads.lock().expect("channel_router mutex poisoned");
+                    let rec = threads.entry(thread_id.to_owned()).or_default();
+                    rec.sync_roles_from(profile);
+                    self.settle_paused_for_new_dispatch(thread_id, rec, &cfg.id);
+                    let snap = self.enqueue_for_bot(
+                        thread_id,
+                        &profile.project_id,
+                        cfg,
+                        reply_task_id.to_owned(),
+                        &request.text,
+                    )?;
+                    let summary = summary_from_config(
+                        thread_id,
+                        cfg,
+                        snap.state,
+                        snap.active_task_id.or(Some(reply_task_id.to_owned())),
+                        snap.queue_depth,
+                        rec.bots.get(&cfg.id),
+                    );
+                    rec.bots.insert(cfg.id.clone(), summary);
+                    rec.last_mode = Some(recorded_mode);
+                    let next_state = Self::next_state_for_dispatch(rec.state, &[cfg]);
+                    rec.state = next_state;
+                    (next_state, rec.sorted_bots())
+                };
+                self.emit(thread_id, state, bots.clone());
+                return Ok(ThreadPostDecision {
+                    thread_id: thread_id.to_owned(),
+                    state,
+                    target: ThreadRouteTarget::ReplyToTask {
+                        task_id: reply_task_id.to_owned(),
+                        bot_id: found_bot_id,
+                    },
+                    llm_routing_calls: 0,
+                    stale_reasons: Vec::new(),
+                    delegated_bots: bots,
+                });
+            } else if explicit_target.is_none() {
+                return Err(CoreError::NotFound(format!(
+                    "task '{reply_task_id}' in thread '{thread_id}'"
+                )));
+            }
+        }
+
+        // 1. DeterministicFirst: explicit target_bot_id (direct drawer reply, 0 LLM calls).
+        if let Some(target) = explicit_target {
+            let cfg = enabled_bots
+                .iter()
+                .find(|b| bot_matches_identifier(b, target))
+                .copied()
+                .ok_or_else(|| {
+                    CoreError::Invalid(format!(
+                        "bot '{target}' is not enabled or not found in project crew profile"
+                    ))
+                })?;
+
+            if is_continue_command(&request.text)
+                && let Some((task_id, bot_id, bots)) =
+                    self.resume_paused_task(thread_id, profile, recorded_mode, Some(&cfg.id))?
+            {
+                let state = self.thread_bots(thread_id).state;
+                self.emit(thread_id, state, bots.clone());
+                return Ok(ThreadPostDecision {
+                    thread_id: thread_id.to_owned(),
+                    state,
+                    target: ThreadRouteTarget::Continue { task_id, bot_id },
+                    llm_routing_calls: 0,
+                    stale_reasons: Vec::new(),
+                    delegated_bots: bots,
+                });
+            }
+
+            let (state, _, bots) = self.dispatch_to_bots(
+                thread_id,
+                profile,
+                &[cfg],
+                &request.text,
+                Some(recorded_mode),
+            )?;
+            self.emit(thread_id, state, bots.clone());
             return Ok(ThreadPostDecision {
                 thread_id: thread_id.to_owned(),
-                state: ThreadChannelState::Dispatched,
-                target: ThreadRouteTarget::ReplyToTask {
-                    task_id: reply_task_id.to_owned(),
-                    bot_id,
+                state,
+                target: ThreadRouteTarget::DirectBot {
+                    bot_id: cfg.id.clone(),
                 },
                 llm_routing_calls: 0,
                 stale_reasons: Vec::new(),
@@ -477,10 +818,11 @@ impl ThreadChannelService {
             && let Some((task_id, bot_id, bots)) =
                 self.resume_paused_task(thread_id, profile, recorded_mode, None)?
         {
-            self.emit(thread_id, ThreadChannelState::Dispatched, bots.clone());
+            let state = self.thread_bots(thread_id).state;
+            self.emit(thread_id, state, bots.clone());
             return Ok(ThreadPostDecision {
                 thread_id: thread_id.to_owned(),
-                state: ThreadChannelState::Dispatched,
+                state,
                 target: ThreadRouteTarget::Continue { task_id, bot_id },
                 llm_routing_calls: 0,
                 stale_reasons: Vec::new(),
@@ -488,25 +830,24 @@ impl ThreadChannelService {
             });
         }
 
-        // 3. DeterministicFirst: @everyone and @Name (single or multiple, 0 LLM calls).
-        let mentions = extract_mentions(&request.text);
-        if mentions.iter().any(|m| m == "everyone") {
+        // 3. DeterministicFirst: @everyone and @Name (single or multiple, including multi-word names, 0 LLM calls).
+        if has_everyone_mention(&request.text) {
             if enabled_bots.is_empty() {
                 return Err(CoreError::Invalid(
                     "no enabled bots in project crew profile".into(),
                 ));
             }
-            let (bot_ids, bots) = self.dispatch_to_bots(
+            let (state, bot_ids, bots) = self.dispatch_to_bots(
                 thread_id,
                 profile,
                 &enabled_bots,
                 &request.text,
                 Some(recorded_mode),
             )?;
-            self.emit(thread_id, ThreadChannelState::Dispatched, bots.clone());
+            self.emit(thread_id, state, bots.clone());
             return Ok(ThreadPostDecision {
                 thread_id: thread_id.to_owned(),
-                state: ThreadChannelState::Dispatched,
+                state,
                 target: ThreadRouteTarget::Everyone { bot_ids },
                 llm_routing_calls: 0,
                 stale_reasons: Vec::new(),
@@ -514,18 +855,9 @@ impl ThreadChannelService {
             });
         }
 
-        let mut matched_bots: Vec<&CrewBotConfig> = Vec::new();
-        let mut seen_bot_ids: HashSet<String> = HashSet::new();
-        for mention in &mentions {
-            if let Some(cfg) = enabled_bots.iter().find(|b| {
-                b.id.to_ascii_lowercase() == *mention || b.name.to_ascii_lowercase() == *mention
-            }) && seen_bot_ids.insert(cfg.id.clone())
-            {
-                matched_bots.push(cfg);
-            }
-        }
+        let matched_bots = resolve_mentioned_bots(&request.text, &enabled_bots);
         if !matched_bots.is_empty() {
-            let (bot_ids, bots) = self.dispatch_to_bots(
+            let (state, bot_ids, bots) = self.dispatch_to_bots(
                 thread_id,
                 profile,
                 &matched_bots,
@@ -539,10 +871,10 @@ impl ThreadChannelService {
             } else {
                 ThreadRouteTarget::DirectBots { bot_ids }
             };
-            self.emit(thread_id, ThreadChannelState::Dispatched, bots.clone());
+            self.emit(thread_id, state, bots.clone());
             return Ok(ThreadPostDecision {
                 thread_id: thread_id.to_owned(),
-                state: ThreadChannelState::Dispatched,
+                state,
                 target,
                 llm_routing_calls: 0,
                 stale_reasons: Vec::new(),
@@ -572,8 +904,51 @@ impl ThreadChannelService {
         })
     }
 
-    /// Resumes the latest paused task (optionally scoped to `filter_bot_id`), syncing with
-    /// `BotDrainScheduler` without emitting while the mutex is held.
+    fn next_state_for_dispatch(
+        current: ThreadChannelState,
+        targets: &[&CrewBotConfig],
+    ) -> ThreadChannelState {
+        if targets.iter().any(|cfg| is_builder_writer(cfg)) {
+            return ThreadChannelState::Dispatched;
+        }
+        if current == ThreadChannelState::Reviewing
+            && targets.iter().all(|cfg| cfg.role == CrewBotRole::Reviewer)
+        {
+            return ThreadChannelState::Reviewing;
+        }
+        if current == ThreadChannelState::Verifying
+            && targets.iter().all(|cfg| cfg.role == CrewBotRole::Tester)
+        {
+            return ThreadChannelState::Verifying;
+        }
+        ThreadChannelState::Dispatched
+    }
+
+    fn settle_paused_for_new_dispatch(
+        &self,
+        thread_id: &str,
+        rec: &mut ThreadChannelRecord,
+        bot_id: &str,
+    ) {
+        if let Some(snap) = self.scheduler.snapshot(thread_id, bot_id)
+            && snap.state == BotSessionState::Paused
+        {
+            let _ = self
+                .scheduler
+                .settle_interrupted_turn(thread_id, bot_id, false);
+        }
+        for task in rec
+            .tasks
+            .iter_mut()
+            .filter(|t| t.bot_id == bot_id && t.paused)
+        {
+            task.paused = false;
+        }
+    }
+
+    /// Resumes the latest paused task (optionally scoped to `filter_bot_id`) by re-enqueueing it
+    /// onto `BotDrainScheduler` (`Paused -> Queued`) so `kick_channel_drain` acquires a slot and
+    /// launches a real engine run without wedging in `Executing`.
     fn resume_paused_task(
         &self,
         thread_id: &str,
@@ -594,17 +969,38 @@ impl ThreadChannelService {
             return Ok(None);
         };
 
-        // Sync with BotDrainScheduler if the session is Paused (enforces max_parallel_bots & SingleWriteLease).
-        let next_bot_state = if let Some(snap) = self.scheduler.snapshot(thread_id, &bot_id) {
-            if snap.state == BotSessionState::Paused {
+        let resume_prompt = format!(
+            "Continue task `{task_id}` from where you stopped and finish the remaining work."
+        );
+        let snap = if let Some(existing) = self.scheduler.snapshot(thread_id, &bot_id) {
+            if existing.state == BotSessionState::Paused {
                 self.scheduler
-                    .resume(thread_id, &bot_id, profile.max_parallel_bots)?
-                    .state
+                    .requeue_paused(thread_id, &bot_id, Some(resume_prompt))?
+            } else if let Some(cfg) = profile.roster.iter().find(|b| b.id == bot_id && b.enabled) {
+                self.enqueue_for_bot(
+                    thread_id,
+                    &profile.project_id,
+                    cfg,
+                    task_id.clone(),
+                    &resume_prompt,
+                )?
             } else {
-                BotSessionState::Executing
+                return Err(CoreError::Invalid(format!(
+                    "bot '{bot_id}' for paused task '{task_id}' is disabled or removed"
+                )));
             }
+        } else if let Some(cfg) = profile.roster.iter().find(|b| b.id == bot_id && b.enabled) {
+            self.enqueue_for_bot(
+                thread_id,
+                &profile.project_id,
+                cfg,
+                task_id.clone(),
+                &resume_prompt,
+            )?
         } else {
-            BotSessionState::Executing
+            return Err(CoreError::Invalid(format!(
+                "bot '{bot_id}' for paused task '{task_id}' is disabled or removed"
+            )));
         };
 
         if let Some(paused_task) = rec
@@ -614,10 +1010,16 @@ impl ThreadChannelService {
             .find(|t| t.task_id == task_id && t.paused)
         {
             paused_task.paused = false;
+            // Explicit user "continue" grants a fresh turn budget window.
+            paused_task.turns_used = 0;
         }
         if let Some(summary) = rec.bots.get_mut(&bot_id) {
-            summary.state = next_bot_state;
-            summary.status_label = status_label_for(next_bot_state);
+            summary.state = snap.state;
+            summary.status_label = status_label_for(snap.state);
+            summary.active_task_id = snap.active_task_id.or_else(|| Some(task_id.clone()));
+            summary.queue_depth = snap.queue_depth;
+            summary.active_tool_calls.clear();
+            summary.last_error = None;
         }
         rec.last_mode = Some(recorded_mode);
         rec.state = ThreadChannelState::Dispatched;
@@ -633,7 +1035,7 @@ impl ThreadChannelService {
         targets: &[&CrewBotConfig],
         prompt: &str,
         last_mode: Option<CrewThreadMode>,
-    ) -> Result<(Vec<String>, Vec<DelegatedBotSummary>)> {
+    ) -> Result<(ThreadChannelState, Vec<String>, Vec<DelegatedBotSummary>)> {
         // Pre-validate that no target session is Retired before enqueueing any of them.
         for cfg in targets {
             if let Some(snap) = self.scheduler.snapshot(thread_id, &cfg.id)
@@ -656,6 +1058,7 @@ impl ThreadChannelService {
         let mut bot_ids = Vec::with_capacity(targets.len());
         for cfg in targets {
             let task_id = format!("task-{}", new_id());
+            self.settle_paused_for_new_dispatch(thread_id, rec, &cfg.id);
             let snap =
                 self.enqueue_for_bot(thread_id, &profile.project_id, cfg, task_id.clone(), prompt)?;
             let builder_root = is_builder_writer(cfg);
@@ -667,6 +1070,8 @@ impl ThreadChannelService {
                 is_builder_root: builder_root,
                 paused: false,
                 reported: false,
+                failed: false,
+                turns_used: 0,
             });
             if builder_root {
                 rec.has_substantial_builder_diff = true;
@@ -684,8 +1089,9 @@ impl ThreadChannelService {
             rec.bots.insert(cfg.id.clone(), summary);
             bot_ids.push(cfg.id.clone());
         }
-        rec.state = ThreadChannelState::Dispatched;
-        Ok((bot_ids, rec.sorted_bots()))
+        let next_state = Self::next_state_for_dispatch(rec.state, targets);
+        rec.state = next_state;
+        Ok((next_state, bot_ids, rec.sorted_bots()))
     }
 
     fn enqueue_for_bot(
@@ -717,37 +1123,240 @@ impl ThreadChannelService {
     }
 
     /// Marks a tracked task as paused/stopped so deterministic `"continue"` can resume it,
-    /// syncing with `BotDrainScheduler` if the bot is currently `Executing`.
+    /// syncing with `BotDrainScheduler` if the bot is currently `Executing | Compacting | Acquiring`.
     pub fn mark_task_paused(&self, thread_id: &str, task_id: &str) -> Result<()> {
-        let mut threads = self.threads.lock().expect("channel_router mutex poisoned");
-        let rec = threads
-            .get_mut(thread_id)
-            .ok_or_else(|| CoreError::NotFound(format!("thread '{thread_id}'")))?;
-        let bot_id = rec
-            .tasks
-            .iter()
-            .find(|t| t.task_id == task_id)
-            .map(|t| t.bot_id.clone())
-            .ok_or_else(|| CoreError::NotFound(format!("task '{task_id}'")))?;
+        let payload = {
+            let mut threads = self.threads.lock().expect("channel_router mutex poisoned");
+            let rec = threads
+                .get_mut(thread_id)
+                .ok_or_else(|| CoreError::NotFound(format!("thread '{thread_id}'")))?;
+            let bot_id = rec
+                .tasks
+                .iter()
+                .find(|t| t.task_id == task_id)
+                .map(|t| t.bot_id.clone())
+                .ok_or_else(|| CoreError::NotFound(format!("task '{task_id}'")))?;
 
-        if let Some(snap) = self.scheduler.snapshot(thread_id, &bot_id)
-            && snap.state == BotSessionState::Executing
-        {
-            self.scheduler.pause(thread_id, &bot_id)?;
-        }
+            if let Some(snap) = self.scheduler.snapshot(thread_id, &bot_id)
+                && matches!(
+                    snap.state,
+                    BotSessionState::Executing
+                        | BotSessionState::Compacting
+                        | BotSessionState::Acquiring
+                )
+            {
+                self.scheduler.pause(thread_id, &bot_id)?;
+            }
 
-        if let Some(task) = rec.tasks.iter_mut().find(|t| t.task_id == task_id) {
-            task.paused = true;
-        }
-        if let Some(bot) = rec.bots.get_mut(&bot_id) {
-            bot.state = BotSessionState::Paused;
-            bot.status_label = status_label_for(BotSessionState::Paused);
-        }
+            if let Some(task) = rec.tasks.iter_mut().find(|t| t.task_id == task_id) {
+                task.paused = true;
+            }
+            if let Some(bot) = rec.bots.get_mut(&bot_id) {
+                bot.state = BotSessionState::Paused;
+                bot.status_label = status_label_for(BotSessionState::Paused);
+                bot.active_tool_calls.clear();
+            }
+            (rec.state, rec.sorted_bots())
+        };
+        self.emit(thread_id, payload.0, payload.1);
         Ok(())
     }
 
-    /// Reports a builder root task done; when all builder root tasks are reported, transitions
-    /// `Dispatched -> Reviewing`.
+    /// Pauses an active bot task (e.g. on user `Stop bot`, `TurnBudgetHit`, or interrupted run)
+    /// so deterministic `"continue"` can resume it, updating summary fields and emitting SSE.
+    pub fn pause_bot_task(
+        &self,
+        thread_id: &str,
+        bot_id: &str,
+        task_id: &str,
+        status_label: String,
+        last_summary: Option<String>,
+        last_error: Option<String>,
+    ) -> Option<BotDrainSnapshot> {
+        let snap = self.scheduler.stop_bot(thread_id, bot_id).ok()?;
+        let payload = {
+            let mut threads = self.threads.lock().expect("channel_router mutex poisoned");
+            let rec = threads.get_mut(thread_id)?;
+            if snap.state == BotSessionState::Paused
+                && let Some(task) = rec.tasks.iter_mut().rev().find(|t| t.task_id == task_id)
+            {
+                task.paused = true;
+            }
+            if let Some(bot) = rec.bots.get_mut(bot_id) {
+                bot.state = snap.state;
+                bot.active_task_id = snap.active_task_id.clone();
+                bot.queue_depth = snap.queue_depth;
+                bot.owned_paths = snap.owned_paths.clone();
+                bot.status_label = status_label;
+                bot.active_tool_calls.clear();
+                if last_summary.is_some() {
+                    bot.last_summary = last_summary;
+                }
+                bot.last_error = last_error;
+            }
+            if rec.state == ThreadChannelState::Dispatched
+                && !rec.has_substantial_builder_diff
+                && !rec.any_live_bots()
+            {
+                rec.state = ThreadChannelState::Idle;
+            }
+            (rec.state, rec.sorted_bots())
+        };
+        self.emit(thread_id, payload.0, payload.1);
+        Some(snap)
+    }
+
+    /// Records a started turn for `task_id` and returns the updated total turn count for that task.
+    pub fn record_task_turn_started(&self, thread_id: &str, task_id: &str) -> u32 {
+        let mut threads = self.threads.lock().expect("channel_router mutex poisoned");
+        let Some(rec) = threads.get_mut(thread_id) else {
+            return 1;
+        };
+        let Some(task) = rec.tasks.iter_mut().rev().find(|t| t.task_id == task_id) else {
+            return 1;
+        };
+        task.turns_used = task.turns_used.saturating_add(1);
+        task.turns_used
+    }
+
+    /// Reads how many turns `task_id` has spent since dispatch or last user `"continue"`.
+    pub fn task_turns_used(&self, thread_id: &str, task_id: &str) -> u32 {
+        let threads = self.threads.lock().expect("channel_router mutex poisoned");
+        threads
+            .get(thread_id)
+            .and_then(|rec| {
+                rec.tasks
+                    .iter()
+                    .rev()
+                    .find(|t| t.task_id == task_id)
+                    .map(|t| t.turns_used)
+            })
+            .unwrap_or(0)
+    }
+
+    /// Marks `task_id` as failed; if no non-failed builder root tasks remain and no bots are live,
+    /// releases `has_substantial_builder_diff` and settles `Dispatched -> Idle`.
+    pub fn mark_task_failed(&self, thread_id: &str, task_id: &str) {
+        let payload = {
+            let mut threads = self.threads.lock().expect("channel_router mutex poisoned");
+            let Some(rec) = threads.get_mut(thread_id) else {
+                return;
+            };
+            if let Some(task) = rec.tasks.iter_mut().rev().find(|t| t.task_id == task_id) {
+                task.failed = true;
+                task.paused = false;
+            }
+            let any_surviving_builder = rec.tasks.iter().any(|t| t.is_builder_root && !t.failed);
+            if rec.has_substantial_builder_diff && !any_surviving_builder {
+                rec.has_substantial_builder_diff = false;
+                if rec.state == ThreadChannelState::Dispatched && !rec.any_live_bots() {
+                    rec.state = ThreadChannelState::Idle;
+                    Some((rec.state, rec.sorted_bots()))
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        };
+        if let Some((state, bots)) = payload {
+            self.emit(thread_id, state, bots);
+        }
+    }
+
+    /// Settles `Reviewing -> Idle` when a project roster has no enabled `Reviewer` bot configured
+    /// so single-bot projects are never left permanently wedged in `Reviewing`.
+    pub fn settle_without_reviewer(&self, thread_id: &str) -> ThreadChannelState {
+        let payload = {
+            let mut threads = self.threads.lock().expect("channel_router mutex poisoned");
+            let Some(rec) = threads.get_mut(thread_id) else {
+                return ThreadChannelState::Idle;
+            };
+            if rec.state == ThreadChannelState::Reviewing && !rec.any_live_bots() {
+                rec.has_substantial_builder_diff = false;
+                rec.state = ThreadChannelState::Idle;
+                Some((rec.state, rec.sorted_bots()))
+            } else {
+                None
+            }
+        };
+        if let Some((state, bots)) = payload {
+            self.emit(thread_id, state, bots);
+            state
+        } else {
+            self.thread_bots(thread_id).state
+        }
+    }
+
+    /// Implements Region C `Failed -> Running` retry or reassignment on `ThreadChannelService`,
+    /// re-enqueueing the failed task onto `target_bot` and emitting a live SSE update.
+    pub fn retry_or_reassign_failed_task(
+        &self,
+        thread_id: &str,
+        failed_bot_id: &str,
+        target_bot: &CrewBotConfig,
+        profile: &ProjectCrewProfile,
+        override_cfg: Option<HelperModelOverride>,
+    ) -> Result<(String, BotDrainSnapshot, Vec<DelegatedBotSummary>)> {
+        let reassign_to = (target_bot.id != failed_bot_id).then_some(target_bot.id.as_str());
+        let (task_id, snap) = self.scheduler.retry_failed_task(
+            thread_id,
+            failed_bot_id,
+            reassign_to,
+            override_cfg,
+        )?;
+        let (state, bots) = {
+            let mut threads = self.threads.lock().expect("channel_router mutex poisoned");
+            let rec = threads.entry(thread_id.to_owned()).or_default();
+            rec.sync_roles_from(profile);
+            let builder_root = is_builder_writer(target_bot);
+            if let Some(task) = rec.tasks.iter_mut().rev().find(|t| t.task_id == task_id) {
+                task.bot_id = target_bot.id.clone();
+                task.is_builder_root = builder_root;
+                task.failed = false;
+                task.paused = false;
+                task.reported = false;
+                task.turns_used = 0;
+            } else {
+                rec.tasks.push(TrackedTask {
+                    task_id: task_id.clone(),
+                    bot_id: target_bot.id.clone(),
+                    origin: DelegationOrigin::ChiefOfStaff,
+                    batch_run_id: None,
+                    is_builder_root: builder_root,
+                    paused: false,
+                    reported: false,
+                    failed: false,
+                    turns_used: 0,
+                });
+            }
+            if builder_root {
+                rec.has_substantial_builder_diff = true;
+                rec.reviewer_approved = false;
+                rec.checks_passed = false;
+            }
+            let mut summary = summary_from_config(
+                thread_id,
+                target_bot,
+                snap.state,
+                snap.active_task_id
+                    .clone()
+                    .or_else(|| Some(task_id.clone())),
+                snap.queue_depth,
+                rec.bots.get(&target_bot.id),
+            );
+            summary.last_error = None;
+            rec.bots.insert(target_bot.id.clone(), summary);
+            let next_state = Self::next_state_for_dispatch(rec.state, &[target_bot]);
+            rec.state = next_state;
+            (next_state, rec.sorted_bots())
+        };
+        self.emit(thread_id, state, bots.clone());
+        Ok((task_id, snap, bots))
+    }
+
+    /// Reports a builder root task done; when all non-failed builder root tasks are reported,
+    /// transitions `Dispatched -> Reviewing`.
     pub fn report_builder_task(
         &self,
         thread_id: &str,
@@ -773,7 +1382,7 @@ impl ThreadChannelService {
             let all_reported = rec
                 .tasks
                 .iter()
-                .filter(|t| t.is_builder_root)
+                .filter(|t| t.is_builder_root && !t.failed)
                 .all(|t| t.reported);
             if all_reported {
                 rec.state = ThreadChannelState::Reviewing;
@@ -1006,10 +1615,11 @@ impl ThreadChannelService {
         let is_writer =
             cfg.worktree_isolated || (cfg.role == CrewBotRole::Builder && !owned_paths.is_empty());
 
-        let (snap, sorted_bots) = {
+        let (state, snap, sorted_bots) = {
             let mut threads = self.threads.lock().expect("channel_router mutex poisoned");
             let rec = threads.entry(thread_id.to_owned()).or_default();
             rec.sync_roles_from(profile);
+            self.settle_paused_for_new_dispatch(thread_id, rec, &cfg.id);
 
             let snap = self.scheduler.enqueue(BotQueueItem {
                 task_id: task_id.clone(),
@@ -1039,6 +1649,8 @@ impl ThreadChannelService {
                 is_builder_root: builder_root,
                 paused: false,
                 reported: false,
+                failed: false,
+                turns_used: 0,
             });
             if builder_root {
                 rec.has_substantial_builder_diff = true;
@@ -1060,15 +1672,12 @@ impl ThreadChannelService {
                 summary.owned_paths = owned_paths;
             }
             rec.bots.insert(cfg.id.clone(), summary);
-            rec.state = ThreadChannelState::Dispatched;
-            (snap, rec.sorted_bots())
+            let next_state = Self::next_state_for_dispatch(rec.state, &[cfg]);
+            rec.state = next_state;
+            (next_state, snap, rec.sorted_bots())
         };
 
-        self.emit(
-            thread_id,
-            ThreadChannelState::Dispatched,
-            sorted_bots.clone(),
-        );
+        self.emit(thread_id, state, sorted_bots.clone());
         Ok((task_id, snap, sorted_bots))
     }
 
@@ -1220,7 +1829,7 @@ impl ThreadChannelService {
         });
     }
 
-    /// Syncs a bot summary when a turn finishes, marking any leftover running tools stopped,
+    /// Syncs a bot summary when a turn finishes, clearing stale `owned_paths` / `active_tool_calls`,
     /// updating `last_summary` / `last_error`, and emitting SSE.
     pub fn sync_bot_finished(
         &self,
@@ -1242,26 +1851,15 @@ impl ThreadChannelService {
             bot.state = snap.state;
             bot.active_task_id = snap.active_task_id.clone();
             bot.queue_depth = snap.queue_depth;
+            bot.owned_paths = snap.owned_paths.clone();
             bot.status_label = status_label;
-            for tc in &mut bot.active_tool_calls {
-                tc.running = false;
-            }
+            bot.active_tool_calls.clear();
             bot.last_summary = last_summary;
             bot.last_error = last_error;
 
-            let any_live = rec.bots.values().any(|b| {
-                matches!(
-                    b.state,
-                    BotSessionState::Queued
-                        | BotSessionState::Acquiring
-                        | BotSessionState::Executing
-                        | BotSessionState::Compacting
-                        | BotSessionState::Paused
-                )
-            });
             if rec.state == ThreadChannelState::Dispatched
                 && !rec.has_substantial_builder_diff
-                && !any_live
+                && !rec.any_live_bots()
             {
                 rec.state = ThreadChannelState::Idle;
             }
@@ -1277,13 +1875,20 @@ impl ThreadChannelService {
             let mut threads = self.threads.lock().expect("channel_router mutex poisoned");
             let rec = threads.entry(thread_id.to_owned()).or_default();
             rec.state = ThreadChannelState::Idle;
+            rec.has_substantial_builder_diff = false;
+            rec.reviewer_approved = false;
+            rec.checks_passed = false;
+            rec.review_rounds = 0;
+            for task in &mut rec.tasks {
+                task.paused = false;
+            }
             for bot in rec.bots.values_mut() {
                 bot.state = BotSessionState::Dormant;
                 bot.status_label = status_label_for(BotSessionState::Dormant);
+                bot.active_task_id = None;
                 bot.queue_depth = 0;
-                for tc in &mut bot.active_tool_calls {
-                    tc.running = false;
-                }
+                bot.owned_paths.clear();
+                bot.active_tool_calls.clear();
             }
             rec.sorted_bots()
         };
@@ -1473,10 +2078,9 @@ mod tests {
             .unwrap();
         assert_eq!(d_cont.llm_routing_calls, 0);
         assert!(matches!(d_cont.target, ThreadRouteTarget::Continue { .. }));
-        assert_eq!(
-            sched.snapshot("th-2", "builder").unwrap().state,
-            BotSessionState::Executing
-        );
+        let cont_snap = sched.snapshot("th-2", "builder").unwrap();
+        assert_eq!(cont_snap.state, BotSessionState::Queued);
+        assert_eq!(cont_snap.queued_task_ids.first(), Some(&task_id));
 
         // stop_all releases scheduler state back to Dormant
         svc.stop_all("th-2");
@@ -1869,14 +2473,13 @@ mod tests {
         assert_eq!(
             d_resume.target,
             ThreadRouteTarget::Continue {
-                task_id: builder_task,
+                task_id: builder_task.clone(),
                 bot_id: "builder".to_owned(),
             }
         );
-        assert_eq!(
-            sched.snapshot("th-target", "builder").unwrap().state,
-            BotSessionState::Executing
-        );
+        let resume_snap = sched.snapshot("th-target", "builder").unwrap();
+        assert_eq!(resume_snap.state, BotSessionState::Queued);
+        assert_eq!(resume_snap.queued_task_ids.first(), Some(&builder_task));
         assert_eq!(
             sched.snapshot("th-target", "reviewer").unwrap().state,
             BotSessionState::Paused
@@ -1997,5 +2600,239 @@ mod tests {
         let decoded: BotQueueItem = serde_json::from_value(legacy_json).unwrap();
         assert_eq!(decoded.origin, DelegationOrigin::Human);
         assert_eq!(decoded.batch_run_id, None);
+    }
+
+    #[test]
+    fn sync_bot_finished_and_stop_all_clear_owned_paths_tool_calls_and_task_id() {
+        let sched = Arc::new(BotDrainScheduler::new());
+        let svc = ThreadChannelService::new(sched.clone());
+        let profile = ready_profile();
+        let reviewer = &profile.roster[1];
+        let builder = &profile.roster[0];
+
+        svc.dispatch_bot_delegation(
+            "th-clean",
+            &profile,
+            reviewer,
+            "inspect",
+            vec!["crates/a.rs".to_owned()],
+            0,
+        )
+        .unwrap();
+        let acq = sched.try_acquire("th-clean", "reviewer", 4).unwrap();
+        svc.sync_bot_acquiring("th-clean", "reviewer", &acq);
+        let exec = sched.grant_execution("th-clean", "reviewer").unwrap();
+        svc.sync_bot_executing(
+            "th-clean",
+            "reviewer",
+            &exec,
+            "child-1",
+            None,
+            vec!["crates/a.rs".to_owned()],
+        );
+        for i in 0..5 {
+            svc.record_bot_tool_start("th-clean", "reviewer", &format!("tc-{i}"), "read_file");
+        }
+        let done = sched.complete_turn("th-clean", "reviewer").unwrap();
+        svc.sync_bot_finished(
+            "th-clean",
+            "reviewer",
+            &done,
+            "Done".to_owned(),
+            Some("Clean".to_owned()),
+            None,
+        );
+        let after = svc.thread_bots("th-clean");
+        assert_eq!(after.state, ThreadChannelState::Idle);
+        let rev = &after.bots[0];
+        assert!(rev.owned_paths.is_empty(), "stale owned_paths must clear");
+        assert!(
+            rev.active_tool_calls.is_empty(),
+            "stale active_tool_calls must clear on finish"
+        );
+        assert!(rev.active_task_id.is_none());
+
+        // stop_all clears active_task_id, owned_paths, active_tool_calls, and review latches.
+        svc.dispatch_bot_delegation(
+            "th-clean",
+            &profile,
+            builder,
+            "edit",
+            vec!["crates/b.rs".to_owned()],
+            0,
+        )
+        .unwrap();
+        let acq = sched.try_acquire("th-clean", "builder", 4).unwrap();
+        svc.sync_bot_acquiring("th-clean", "builder", &acq);
+        let exec = sched.grant_execution("th-clean", "builder").unwrap();
+        svc.sync_bot_executing(
+            "th-clean",
+            "builder",
+            &exec,
+            "child-2",
+            Some("/wt/b".to_owned()),
+            vec!["crates/b.rs".to_owned()],
+        );
+        svc.record_bot_tool_start("th-clean", "builder", "tc-edit", "edit_file");
+
+        assert_eq!(svc.stop_all("th-clean"), ThreadChannelState::Idle);
+        let stopped = svc.thread_bots("th-clean");
+        assert_eq!(stopped.state, ThreadChannelState::Idle);
+        for bot in &stopped.bots {
+            assert_eq!(bot.state, BotSessionState::Dormant);
+            assert!(bot.active_task_id.is_none(), "{bot:?}");
+            assert!(bot.owned_paths.is_empty(), "{bot:?}");
+            assert!(bot.active_tool_calls.is_empty(), "{bot:?}");
+            assert_eq!(bot.queue_depth, 0);
+        }
+    }
+
+    #[test]
+    fn on_project_profile_ready_transitions_only_matching_setup_gate_threads() {
+        let sched = Arc::new(BotDrainScheduler::new());
+        let svc = ThreadChannelService::new(sched);
+        let global = CrewGlobalSettings::default();
+        let unconf_p1 = ProjectCrewProfile::unconfigured("proj-1");
+        let unconf_p2 = ProjectCrewProfile::unconfigured("proj-2");
+
+        svc.post("th-a", &post_req("hi"), &unconf_p1, &global)
+            .unwrap();
+        svc.post("th-b", &post_req("hi"), &unconf_p1, &global)
+            .unwrap();
+        let mut req_p2 = post_req("hi");
+        req_p2.project_id = "proj-2".to_owned();
+        svc.post("th-c", &req_p2, &unconf_p2, &global).unwrap();
+
+        let transitioned = svc.on_project_profile_ready("proj-1");
+        assert_eq!(transitioned.len(), 2);
+        assert_eq!(svc.thread_bots("th-a").state, ThreadChannelState::Routing);
+        assert_eq!(svc.thread_bots("th-b").state, ThreadChannelState::Routing);
+        assert_eq!(svc.thread_bots("th-c").state, ThreadChannelState::SetupGate);
+    }
+
+    #[test]
+    fn multi_word_mentions_and_reply_to_task_priority_route_deterministically() {
+        let sched = Arc::new(BotDrainScheduler::new());
+        let svc = ThreadChannelService::new(sched.clone());
+        let mut profile = ready_profile();
+        profile.roster.push(CrewBotConfig {
+            id: "qa-lead".to_owned(),
+            name: "QA Lead".to_owned(),
+            role: CrewBotRole::Tester,
+            face_shape: BotFaceShape::Circle,
+            face_color: "#F59E0B".to_owned(),
+            provider: "claude".to_owned(),
+            model: "default".to_owned(),
+            effort: BotEffort::Medium,
+            worktree_isolated: false,
+            enabled: true,
+        });
+        profile.roster.push(CrewBotConfig {
+            id: "ui-bot".to_owned(),
+            name: "UI Designer".to_owned(),
+            role: CrewBotRole::Designer,
+            face_shape: BotFaceShape::Circle,
+            face_color: "#EC4899".to_owned(),
+            provider: "claude".to_owned(),
+            model: "default".to_owned(),
+            effort: BotEffort::Medium,
+            worktree_isolated: false,
+            enabled: true,
+        });
+        let global = CrewGlobalSettings::default();
+
+        // Full multi-word name, quoted name, compact name, and first-word match.
+        for prompt in [
+            "@QA Lead verify the login flow",
+            "@\"QA Lead\" verify the login flow",
+            "@QALead verify the login flow",
+            "@QA verify the login flow",
+        ] {
+            let d = svc
+                .post("th-mw", &post_req(prompt), &profile, &global)
+                .unwrap();
+            assert_eq!(d.llm_routing_calls, 0);
+            assert_eq!(
+                d.target,
+                ThreadRouteTarget::DirectBot {
+                    bot_id: "qa-lead".to_owned()
+                },
+                "failed for prompt: {prompt}"
+            );
+        }
+
+        // File path & email must NOT trigger bot mentions.
+        let file_ref = svc
+            .post(
+                "th-file",
+                &post_req("Please read @README.md and email dev@qa.com"),
+                &profile,
+                &global,
+            )
+            .unwrap();
+        assert_eq!(file_ref.target, ThreadRouteTarget::CoSDirect);
+
+        // reply_to_task_id takes precedence over target_bot_id AND works alongside context blocks.
+        let initial = svc
+            .post(
+                "th-reply",
+                &post_req("@builder implement feature"),
+                &profile,
+                &global,
+            )
+            .unwrap();
+        let task_id = initial.delegated_bots[0].active_task_id.clone().unwrap();
+        let mut both = post_req("Context: file src/lib.rs\n\nAlso add unit tests");
+        both.reply_to_task_id = Some(task_id.clone());
+        both.target_bot_id = Some("builder".to_owned());
+        let d_both = svc.post("th-reply", &both, &profile, &global).unwrap();
+        assert_eq!(d_both.llm_routing_calls, 0);
+        assert_eq!(
+            d_both.target,
+            ThreadRouteTarget::ReplyToTask {
+                task_id: task_id.clone(),
+                bot_id: "builder".to_owned(),
+            }
+        );
+
+        // Stale reply_to_task_id with explicit target_bot_id falls through cleanly to DirectBot.
+        let mut fallback = post_req("follow up after restart");
+        fallback.reply_to_task_id = Some("task-old-pre-restart".to_owned());
+        fallback.target_bot_id = Some("builder".to_owned());
+        let d_fb = svc.post("th-reply", &fallback, &profile, &global).unwrap();
+        assert_eq!(
+            d_fb.target,
+            ThreadRouteTarget::DirectBot {
+                bot_id: "builder".to_owned()
+            }
+        );
+
+        // Pausing a bot and sending a new non-continue @mention unblocks and queues immediately.
+        sched.try_acquire("th-reply", "builder", 4).unwrap();
+        sched.grant_execution("th-reply", "builder").unwrap();
+        svc.pause_bot_task(
+            "th-reply",
+            "builder",
+            &task_id,
+            "Stopped".to_owned(),
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            sched.snapshot("th-reply", "builder").unwrap().state,
+            BotSessionState::Paused
+        );
+        svc.post(
+            "th-reply",
+            &post_req("@builder switch to bugfix"),
+            &profile,
+            &global,
+        )
+        .unwrap();
+        assert_eq!(
+            sched.snapshot("th-reply", "builder").unwrap().state,
+            BotSessionState::Queued
+        );
     }
 }

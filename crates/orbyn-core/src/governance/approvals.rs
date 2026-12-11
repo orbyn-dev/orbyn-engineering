@@ -277,12 +277,27 @@ impl ApprovalGate {
     /// precedes the effect. The future can be dropped safely: an abandoned
     /// approval expires rather than staying pending.
     pub async fn request(&self, scope: &RunScope, ask: ActionAsk) -> Verdict {
+        self.request_with_wait_observer(scope, ask, |_| {}).await
+    }
+
+    /// Like [`request`](Self::request), invoking `on_wait(true)` ONLY when the action actually
+    /// blocks waiting on a human approval row and `on_wait(false)` as soon as that wait ends
+    /// (including on cancellation or drop). Auto-approved / auto-denied actions never call `on_wait`.
+    pub async fn request_with_wait_observer<F>(
+        &self,
+        scope: &RunScope,
+        ask: ActionAsk,
+        on_wait: F,
+    ) -> Verdict
+    where
+        F: Fn(bool) + Send + Sync,
+    {
         let writes = match (ask.kind, ask.paths.is_empty()) {
             (ActionKind::FileChange, false) => ask.paths.clone(),
             (ActionKind::FileChange, true) => vec![ask.target.clone()],
             _ => Vec::new(),
         };
-        match self.request_inner(scope, ask).await {
+        match self.request_inner(scope, ask, &on_wait).await {
             Ok(verdict) => {
                 // The last moment before the write, so the old bytes are still there.
                 if verdict.is_allowed() {
@@ -378,7 +393,15 @@ impl ApprovalGate {
         Ok(Some(self.deny_protected(scope, &ask.target, ask.kind)?))
     }
 
-    async fn request_inner(&self, scope: &RunScope, mut ask: ActionAsk) -> Result<Verdict> {
+    async fn request_inner<F>(
+        &self,
+        scope: &RunScope,
+        mut ask: ActionAsk,
+        on_wait: &F,
+    ) -> Result<Verdict>
+    where
+        F: Fn(bool) + Send + Sync,
+    {
         if let (ActionKind::FileChange, Some(write_scope)) = (ask.kind, &scope.write_scope)
             && Path::new(&ask.target).is_relative()
         {
@@ -484,7 +507,16 @@ impl ApprovalGate {
             decision,
             via: current_via(),
         })?;
+        struct WaitObserverGuard<'a, F: Fn(bool)>(&'a F);
+        impl<F: Fn(bool)> Drop for WaitObserverGuard<'_, F> {
+            fn drop(&mut self) {
+                (self.0)(false);
+            }
+        }
+        on_wait(true);
+        let _wait_guard = WaitObserverGuard(on_wait);
         let outcome = tokio::time::timeout(self.timeout, receiver).await;
+        drop(_wait_guard);
         pending.settled = true;
         let state = match outcome {
             Ok(Ok(state)) => state,

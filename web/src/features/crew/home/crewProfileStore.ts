@@ -526,7 +526,11 @@ export const useCrewProfiles = create<CrewProfileStoreState>()(
             state.projects[projectId] ??
             buildDefaultProjectProfile(projectId, state.global, "unconfigured");
           const status: ProjectSetupStatus =
-            staleReasons.length > 0 ? "stale" : base.status === "stale" ? "stale" : "unconfigured";
+            staleReasons.length > 0
+              ? "stale"
+              : base.status === "stale" || base.status === "proposed" || base.status === "probing"
+                ? base.status
+                : "unconfigured";
           return {
             projects: {
               ...state.projects,

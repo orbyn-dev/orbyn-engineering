@@ -79,7 +79,7 @@ export function useDraftCrewControls(projectId: string | null, busy: boolean): {
     projectId !== null &&
     mode === "team" &&
     !soloOnce &&
-    (profileStatus === "unconfigured" || profileStatus === "stale");
+    profileStatus !== "ready";
 
   const blockedMessage =
     profileStatus === "stale" && storedProfile?.staleReasons && storedProfile.staleReasons.length > 0
@@ -100,7 +100,9 @@ export function useDraftCrewControls(projectId: string | null, busy: boolean): {
 
   const isBlockedFor = (text: string): boolean => {
     if (!crewEnabled || projectId === null || mode === "solo" || soloOnce) return false;
-    if (profileStatus === "stale") return true;
+    if (profileStatus === "stale" || profileStatus === "proposed" || profileStatus === "probing") {
+      return true;
+    }
     return profileStatus === "unconfigured" && hasBotMentionInText(text, enabledBots);
   };
 
@@ -176,7 +178,14 @@ export function useDraftCrewControls(projectId: string | null, busy: boolean): {
       switch (decision.target.kind) {
         case "setup_gate": {
           applySetupGate(projectId, decision.stale_reasons);
-          if (decision.stale_reasons.length > 0 || hasMention) {
+          const latestStatus =
+            useCrewProfiles.getState().projects[projectId]?.status ?? profileStatus;
+          if (
+            decision.stale_reasons.length > 0 ||
+            hasMention ||
+            latestStatus === "proposed" ||
+            latestStatus === "probing"
+          ) {
             forgetInitialThreadMode(threadId);
             setError(
               decision.stale_reasons.length > 0
@@ -204,7 +213,12 @@ export function useDraftCrewControls(projectId: string | null, busy: boolean): {
           ? failure.status === 0 || failure.status === 404 || failure.status === 501
           : true;
       if (offlineOrLegacy) {
-        if (profileStatus === "stale" || (profileStatus === "unconfigured" && hasMention)) {
+        if (
+          profileStatus === "stale" ||
+          profileStatus === "proposed" ||
+          profileStatus === "probing" ||
+          (profileStatus === "unconfigured" && hasMention)
+        ) {
           forgetInitialThreadMode(threadId);
           setError(blockedMessage);
           return "blocked";

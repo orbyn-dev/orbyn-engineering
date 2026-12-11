@@ -108,6 +108,9 @@ impl Machine {
             Some(Unavailable::Broken(_)) => {
                 return Availability::of(ProfileEngineState::CannotStart, "Can't start");
             }
+            Some(Unavailable::StartFailed(msg) | Unavailable::Problem(msg)) => {
+                return Availability::of(ProfileEngineState::CannotStart, &msg);
+            }
             Some(Unavailable::SignedOut) => {
                 return Availability::of(ProfileEngineState::CannotStart, "Signed out");
             }

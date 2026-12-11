@@ -16,7 +16,8 @@ use tokio::sync::broadcast;
 use crate::agents::provider_facts::ProviderFacts;
 use crate::agents::selection::is_default_model_sentinel;
 use crate::app::Core;
-use crate::crew::channel_router::is_continue_command;
+use crate::crew::bot_drain::HelperModelOverride;
+use crate::crew::channel_router::{bot_matches_identifier, is_continue_command};
 use crate::crew::profile::{
     ProjectCrewStore, ReviewerSetupError, custom_models_for_engine, resolve_reviewer_bot,
 };
@@ -139,7 +140,7 @@ impl Core {
     }
 
     pub async fn crew_save_project_profile(
-        &self,
+        self: &Arc<Self>,
         project_id: &str,
         profile: ProjectCrewProfile,
     ) -> Result<ProjectCrewProfile> {
@@ -152,14 +153,60 @@ impl Core {
         let (models, custom) = self
             .crew_models_for_roster(&profile.roster, &statuses)
             .await;
-        self.project_crew_store().save_profile_with_models(
+        let saved = self.project_crew_store().save_profile_with_models(
             project_id,
             profile,
             Some(&statuses),
             &models,
             &custom,
             "person",
-        )
+        )?;
+        // Region B: transition threads waiting in `SetupGate` out to `Routing` once `Ready`,
+        // and kick any persisted/queued bot work for this project.
+        if saved.state == ProjectCrewProfileState::Ready {
+            self.crew_channels.on_project_profile_ready(project_id);
+            if !self
+                .crew_bot_drain
+                .queued_sessions_for_project(project_id)
+                .is_empty()
+            {
+                self.runs.ensure_crew_bound(self);
+                self.kick_channel_drain(project_id.to_owned());
+            }
+        }
+        Ok(saved)
+    }
+
+    /// Probes an `Unconfigured` project automatically when `CrewGlobalSettings.auto_setup_new_projects`
+    /// is enabled, transitioning `Unconfigured -> Probing -> Proposed` without confirming `Ready`.
+    pub async fn crew_auto_probe_if_enabled(
+        &self,
+        project_id: &str,
+    ) -> Result<Option<SetupProbeProposal>> {
+        self.crew_preview_only()?;
+        require_non_empty_id("project_id", project_id)?;
+        let project = self.store.project(project_id)?;
+        let crew_store = self.project_crew_store();
+        let global = crew_store.global_settings()?;
+        if !global.auto_setup_new_projects {
+            return Ok(None);
+        }
+        let stored = crew_store.profile(project_id)?;
+        if stored.state != ProjectCrewProfileState::Unconfigured {
+            return Ok(None);
+        }
+        let repo_root = PathBuf::from(&project.path);
+        let statuses = self.engines.statuses(false).await?;
+        let (models, custom) = self.crew_models_for_available(&statuses).await;
+        let proposal = crew_store.probe_and_propose_with_models(
+            project_id,
+            Some(repo_root.as_path()),
+            &statuses,
+            &models,
+            &custom,
+            "system:auto_setup",
+        )?;
+        Ok(Some(proposal))
     }
 
     pub async fn crew_probe_project_profile(&self, project_id: &str) -> Result<SetupProbeProposal> {
@@ -200,6 +247,78 @@ impl Core {
         Ok(self.crew_channels.subscribe())
     }
 
+    pub fn crew_stop_thread_bot(
+        self: &Arc<Self>,
+        thread_id: &str,
+        bot_id: &str,
+    ) -> Result<ThreadBotsResponse> {
+        self.crew_preview_only()?;
+        require_non_empty_id("thread_id", thread_id)?;
+        require_non_empty_id("bot_id", bot_id)?;
+        self.stop_channel_bot(thread_id, bot_id)
+    }
+
+    pub fn crew_stop_all_thread_bots(
+        self: &Arc<Self>,
+        thread_id: &str,
+    ) -> Result<ThreadBotsResponse> {
+        self.crew_preview_only()?;
+        require_non_empty_id("thread_id", thread_id)?;
+        self.stop_all_channel_bots(thread_id)
+    }
+
+    /// Retries or reassigns the most recently failed task on `(thread_id, failed_bot_id)`
+    /// (`Failed -> Running`) and kicks the project's channel drain.
+    pub async fn crew_retry_failed_bot_task(
+        self: &Arc<Self>,
+        thread_id: &str,
+        project_id: &str,
+        failed_bot_id: &str,
+        target_bot_id: Option<&str>,
+        override_cfg: Option<HelperModelOverride>,
+    ) -> Result<ThreadBotsResponse> {
+        self.crew_preview_only()?;
+        require_non_empty_id("thread_id", thread_id)?;
+        require_non_empty_id("project_id", project_id)?;
+        require_non_empty_id("failed_bot_id", failed_bot_id)?;
+        self.store.project(project_id)?;
+        let statuses = self.engines.statuses(false).await?;
+        let crew_store = self.project_crew_store();
+        let stored = crew_store.profile(project_id)?;
+        let (models, custom) = self.crew_models_for_roster(&stored.roster, &statuses).await;
+        let profile = crew_store
+            .profile_with_staleness_and_models(project_id, &statuses, &models, &custom)?;
+        if profile.state != ProjectCrewProfileState::Ready {
+            return Err(CoreError::Invalid(format!(
+                "Project Crew profile is {:?}; cannot retry failed task until Ready",
+                profile.state
+            )));
+        }
+        let target_needle = target_bot_id
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(failed_bot_id);
+        let target_bot = profile
+            .roster
+            .iter()
+            .find(|b| b.enabled && bot_matches_identifier(b, target_needle))
+            .ok_or_else(|| {
+                CoreError::Invalid(format!(
+                    "bot '{target_needle}' is not enabled or not found in project crew profile"
+                ))
+            })?;
+        self.runs.ensure_crew_bound(self);
+        self.crew_channels.retry_or_reassign_failed_task(
+            thread_id,
+            failed_bot_id,
+            target_bot,
+            &profile,
+            override_cfg,
+        )?;
+        self.kick_channel_drain(project_id.to_owned());
+        Ok(self.crew_channels.thread_bots(thread_id))
+    }
+
     pub async fn crew_post_thread_channel(
         self: &Arc<Self>,
         thread_id: &str,
@@ -208,14 +327,14 @@ impl Core {
         self.crew_preview_only()?;
         require_non_empty_id("thread_id", thread_id)?;
         require_non_empty_id("project_id", &request.project_id)?;
-        self.store.project(&request.project_id)?;
+        let project = self.store.project(&request.project_id)?;
         self.runs.ensure_crew_bound(self);
         let global = self.project_crew_store().global_settings()?;
         let statuses = self.engines.statuses(false).await?;
         let crew_store = self.project_crew_store();
         let stored = crew_store.profile(&request.project_id)?;
         let (models, custom) = self.crew_models_for_roster(&stored.roster, &statuses).await;
-        let profile = crew_store.profile_with_staleness_and_models(
+        let mut profile = crew_store.profile_with_staleness_and_models(
             &request.project_id,
             &statuses,
             &models,
@@ -225,6 +344,29 @@ impl Core {
             .mode
             .or(profile.default_thread_mode)
             .unwrap_or(global.default_thread_mode);
+
+        // Wire `CrewGlobalSettings.auto_setup_new_projects`: automatically run SetupProber on an
+        // unconfigured project in Team mode so a Proposed profile is ready for human confirmation,
+        // while keeping SetupGate closed until the person confirms Ready.
+        if effective_mode == CrewThreadMode::Team
+            && !request.run_solo_once
+            && profile.state == ProjectCrewProfileState::Unconfigured
+            && global.auto_setup_new_projects
+        {
+            let repo_root = PathBuf::from(&project.path);
+            let (avail_models, avail_custom) = self.crew_models_for_available(&statuses).await;
+            if let Ok(proposal) = crew_store.probe_and_propose_with_models(
+                &request.project_id,
+                Some(repo_root.as_path()),
+                &statuses,
+                &avail_models,
+                &avail_custom,
+                "system:auto_setup",
+            ) {
+                profile = proposal.profile;
+            }
+        }
+
         if let Some(target) = request
             .target_bot_id
             .as_deref()
@@ -235,17 +377,29 @@ impl Core {
             && effective_mode == CrewThreadMode::Team
             && profile.state == ProjectCrewProfileState::Ready
             && !is_continue_command(&request.text)
-            && profile.roster.iter().any(|b| {
-                b.enabled
-                    && (b.id.eq_ignore_ascii_case(target) || b.name.eq_ignore_ascii_case(target))
-            })
+            && profile
+                .roster
+                .iter()
+                .any(|b| b.enabled && bot_matches_identifier(b, target))
             && let Some(bot_id) = self.try_steer_channel_bot(thread_id, target, &request.text)?
         {
             let current = self.crew_channels.thread_bots(thread_id);
+            let route_target = match request
+                .reply_to_task_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                Some(task_id) => ThreadRouteTarget::ReplyToTask {
+                    task_id: task_id.to_owned(),
+                    bot_id,
+                },
+                None => ThreadRouteTarget::DirectBot { bot_id },
+            };
             return Ok(ThreadPostDecision {
                 thread_id: thread_id.to_owned(),
                 state: current.state,
-                target: ThreadRouteTarget::DirectBot { bot_id },
+                target: route_target,
                 llm_routing_calls: 0,
                 stale_reasons: Vec::new(),
                 delegated_bots: current.bots,
@@ -254,12 +408,15 @@ impl Core {
         let decision = self
             .crew_channels
             .post(thread_id, request, &profile, &global)?;
-        if decision.state == ThreadChannelState::Dispatched
-            && !matches!(
-                decision.target,
-                ThreadRouteTarget::CoSDirect | ThreadRouteTarget::SetupGate
-            )
-        {
+        if matches!(
+            decision.state,
+            ThreadChannelState::Dispatched
+                | ThreadChannelState::Reviewing
+                | ThreadChannelState::Verifying
+        ) && !matches!(
+            decision.target,
+            ThreadRouteTarget::CoSDirect | ThreadRouteTarget::SetupGate
+        ) {
             self.kick_channel_drain(request.project_id.clone());
         }
         Ok(decision)

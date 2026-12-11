@@ -22,6 +22,8 @@ export {
   probeProjectCrewProfile,
   putCrewSettings,
   putProjectCrewProfile,
+  stopAllThreadBots,
+  stopThreadBot,
   subscribeThreadChannel,
   type ThreadChannelEventKind,
   type ThreadChannelStreamHandlers,

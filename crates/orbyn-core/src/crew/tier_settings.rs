@@ -57,7 +57,9 @@ impl Core {
                         Unavailable::SignInUnconfirmed => {
                             "Sign-in status could not be confirmed".into()
                         }
-                        Unavailable::Broken(_) => "Engine unavailable".into(),
+                        Unavailable::Broken(_)
+                        | Unavailable::StartFailed(_)
+                        | Unavailable::Problem(_) => "Engine unavailable".into(),
                     })
                 };
                 orbyn_contracts::CrewAcpTierEngine {

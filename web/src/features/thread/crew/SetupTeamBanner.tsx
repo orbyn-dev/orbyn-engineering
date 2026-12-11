@@ -15,21 +15,32 @@ export function SetupTeamBanner({
   staleReasons?: readonly string[];
   onRunSoloOnce: () => void;
 }) {
-  if (status !== "unconfigured" && status !== "stale") return null;
+  if (status === "ready") return null;
   const stale = status === "stale";
+  const proposed = status === "proposed";
+  const probing = status === "probing";
+  const title = stale
+    ? "Team setup needs attention"
+    : proposed
+      ? "Confirm proposed team setup"
+      : probing
+        ? "Detecting project team setup"
+        : "Set up team for this project";
   const detail =
     stale && staleReasons && staleReasons.length > 0
       ? staleReasons.join(" · ")
       : stale
         ? "One or more Crew bot providers need attention before delegating."
-        : "Assign your Chief of Staff and specialist bots before running in Team mode.";
+        : proposed
+          ? "Review and save the proposed team setup before running in Team mode."
+          : probing
+            ? "Finish team setup before running in Team mode, or choose Run Solo once."
+            : "Assign your Chief of Staff and specialist bots before running in Team mode.";
 
   return (
     <div className="crew-setup-banner" role="status" aria-label="Set up team">
       <div className="crew-setup-banner-copy">
-        <span className="crew-setup-banner-title">
-          {stale ? "Team setup needs attention" : "Set up team for this project"}
-        </span>
+        <span className="crew-setup-banner-title">{title}</span>
         <span className="crew-setup-banner-sub">{detail}</span>
       </div>
       <div className="crew-setup-banner-acts">
