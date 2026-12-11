@@ -2863,6 +2863,12 @@ Autopilot is `Off`), and under `Supervised` / `AutoEdits` with Autopilot enabled
 auto-approves safe read-only actions, in-lease writes inside `owned_paths`, and
 configured project profile `checks` commands.
 
+When a worktree-isolated `crew_delegate` channel bot's `owned_paths` all target a
+single nested Git repository under `<project>/repo/<slug>`, `crew_bot_worktree`
+verifies the nested checkout stays inside the trusted project (and is not an
+explicitly untrusted registered project), creates `<nested>-wt/crew-bot-<bot>`,
+and strips the `repo/<slug>/` prefix from the active bot's `owned_paths` lease.
+
 A run writes only inside its selected checkout. The gate denies a file change
 outside it before policy runs, comparing canonical absolute paths after resolving
 `..` and symlinks, so no rule or person can widen it. A relative path is resolved

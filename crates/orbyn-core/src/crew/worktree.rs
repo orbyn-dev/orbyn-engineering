@@ -78,6 +78,67 @@ fn bot_worktree_purpose(bot_id: &str) -> std::result::Result<String, String> {
     Ok(purpose)
 }
 
+/// Resolves a single nested Git repository under `<project_root>/repo/<slug>` when every
+/// non-empty entry in `owned_paths` targets that nested repo. Returns the nested repository
+/// path and the `owned_paths` stripped of their `repo/<slug>/` prefix (mapping bare `repo/<slug>`
+/// to `"**"`). Returns `None` when paths target the outer repository, span multiple repos, escape
+/// `project_root`, or do not point at a Git repository.
+pub(crate) fn resolve_nested_target_repo(
+    project_root: &Path,
+    owned_paths: &[String],
+) -> Option<(PathBuf, Vec<String>)> {
+    if owned_paths.is_empty() {
+        return None;
+    }
+    let mut shared_slug: Option<String> = None;
+    let mut stripped = Vec::with_capacity(owned_paths.len());
+    for raw in owned_paths {
+        let normalized = raw.trim().replace('\\', "/");
+        let normalized = normalized.trim_start_matches("./");
+        let rest = normalized.strip_prefix("repo/")?;
+        let (slug, tail) = match rest.split_once('/') {
+            Some((s, t)) => (s, t),
+            None => (rest, ""),
+        };
+        if slug.is_empty()
+            || slug == "."
+            || slug == ".."
+            || slug.starts_with('.')
+            || slug.contains('/')
+            || slug.contains('\\')
+        {
+            return None;
+        }
+        if tail.split('/').any(|part| part == "..") {
+            return None;
+        }
+        match &shared_slug {
+            None => shared_slug = Some(slug.to_owned()),
+            Some(existing) if existing == slug => {}
+            Some(_) => return None,
+        }
+        let rel = tail.trim_start_matches('/');
+        stripped.push(if rel.is_empty() || rel == "**" {
+            "**".to_owned()
+        } else {
+            rel.to_owned()
+        });
+    }
+    let slug = shared_slug?;
+    let candidate = project_root.join("repo").join(slug);
+    // Require a primary `.git` directory (never a `.git` gitdir pointer file that could escape
+    // `project_root` or resolve to an untrusted repository outside the workspace).
+    if !candidate.join(".git").is_dir() {
+        return None;
+    }
+    let root_canon = crate::util::canonicalize(project_root).ok()?;
+    let cand_canon = crate::util::canonicalize(&candidate).ok()?;
+    if !cand_canon.starts_with(&root_canon) || cand_canon == root_canon {
+        return None;
+    }
+    Some((cand_canon, stripped))
+}
+
 impl Core {
     /// Whether this start gives its worker a checkout of its own (issue #436): a brief whose lease
     /// writes something, under the flag, and not a correction review, which keeps the checkout it
@@ -91,27 +152,68 @@ impl Core {
     }
 
     /// Creates or reuses a worktree under sibling `<repo>-wt/` for a channel-delegated Crew bot.
-    /// Returns `Ok(None)` when the project folder is not a Git repository (e.g. non-git temp dir).
+    /// When all `owned_paths` target a single nested Git repository under `repo/<slug>`, creates
+    /// `<nested>-wt/crew-bot-<bot>` against that nested repository and returns the stripped
+    /// `owned_paths` relative to that worktree. Returns `Ok(None)` when the resolved folder is
+    /// not a Git repository (e.g. non-git temp dir).
     pub(super) async fn crew_bot_worktree(
         &self,
         project_id: &str,
         bot_id: &str,
-    ) -> std::result::Result<Option<Worktree>, String> {
+        owned_paths: &[String],
+    ) -> std::result::Result<Option<(Worktree, Vec<String>)>, String> {
         let project = self
             .store
             .project(project_id)
             .map_err(|e| e.public_message())?;
-        let repo = PathBuf::from(&project.path);
+        let project_root = PathBuf::from(&project.path);
+        let root_canon = crate::util::canonicalize(&project_root).ok();
+        let (repo, effective_owned_paths, is_nested) = if let Some((nested, stripped)) =
+            resolve_nested_target_repo(&project_root, owned_paths)
+        {
+            // Fail closed on store errors and refuse if the nested repo is registered as untrusted.
+            let projects = self.store.list_projects().map_err(|e| e.public_message())?;
+            let untrusted_nested = projects.iter().any(|p| {
+                !p.trusted
+                    && crate::util::canonicalize(Path::new(&p.path))
+                        .is_ok_and(|p_canon| p_canon == nested)
+            });
+            if untrusted_nested {
+                return Err("nested target repository is not trusted".to_owned());
+            }
+            (nested, stripped, true)
+        } else {
+            (project_root, owned_paths.to_vec(), false)
+        };
         if !repo.join(".git").exists() {
             return Ok(None);
         }
         let Ok(primary) = git::primary_checkout(&repo).await else {
             return Ok(None);
         };
+        if is_nested {
+            let primary_canon = crate::util::canonicalize(&primary)
+                .map_err(|_| "nested target repository could not be resolved".to_owned())?;
+            let Some(ref root_canon) = root_canon else {
+                return Err("project root could not be resolved".to_owned());
+            };
+            if !primary_canon.starts_with(root_canon) || primary_canon == *root_canon {
+                return Err("nested target repository resolves outside trusted project".to_owned());
+            }
+            let projects = self.store.list_projects().map_err(|e| e.public_message())?;
+            let untrusted_primary = projects.iter().any(|p| {
+                !p.trusted
+                    && crate::util::canonicalize(Path::new(&p.path))
+                        .is_ok_and(|p_canon| p_canon == primary_canon)
+            });
+            if untrusted_primary {
+                return Err("nested target repository is not trusted".to_owned());
+            }
+        }
         let purpose = bot_worktree_purpose(bot_id)?;
         self.ensure_crew_worktree(&project.id, &repo, &primary, &purpose, None)
             .await
-            .map(|wt| Some(wt.worktree))
+            .map(|wt| Some((wt.worktree, effective_owned_paths)))
             .map_err(|e| e.message)
     }
 
@@ -449,4 +551,171 @@ async fn listed(repo: &Path, path: &Path) -> Result<bool> {
         worktree.path == path
             || (wanted.is_some() && crate::util::canonicalize(&worktree.path).ok() == wanted)
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::CoreConfig;
+    use crate::store::NewProject;
+    use crate::testing::TempDir;
+    use std::process::Command;
+
+    fn init_git(dir: &Path) {
+        std::fs::create_dir_all(dir).unwrap();
+        let run = |args: &[&str]| {
+            let out = Command::new("git")
+                .args(args)
+                .current_dir(dir)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "git {args:?} failed: {out:?}");
+        };
+        run(&["init", "-q", "-b", "main"]);
+        run(&["config", "user.email", "test@example.com"]);
+        run(&["config", "user.name", "Test"]);
+        run(&["config", "commit.gpgsign", "false"]);
+        std::fs::write(dir.join("README.md"), "# demo\n").unwrap();
+        run(&["add", "."]);
+        run(&["commit", "-q", "-m", "initial"]);
+    }
+
+    #[test]
+    fn resolve_nested_target_repo_extracts_single_nested_git_root_and_strips_prefix() {
+        let dir = TempDir::new();
+        let outer = dir.path().join("workspace");
+        let nested_a = outer.join("repo").join("app-a");
+        let nested_b = outer.join("repo").join("app-b");
+        let non_git = outer.join("repo").join("plain");
+        std::fs::create_dir_all(nested_a.join(".git")).unwrap();
+        std::fs::create_dir_all(nested_b.join(".git")).unwrap();
+        std::fs::create_dir_all(&non_git).unwrap();
+
+        let (root, stripped) = resolve_nested_target_repo(
+            &outer,
+            &[
+                "repo/app-a/crates/core/**".to_owned(),
+                "repo/app-a/Cargo.toml".to_owned(),
+            ],
+        )
+        .expect("single nested git repo must resolve");
+        assert_eq!(root, crate::util::canonicalize(&nested_a).unwrap());
+        assert_eq!(
+            stripped,
+            vec!["crates/core/**".to_owned(), "Cargo.toml".to_owned()]
+        );
+
+        // Bare repo/<slug> and repo/<slug>/** map to "**".
+        let (_, bare) = resolve_nested_target_repo(&outer, &["repo/app-a".to_owned()]).unwrap();
+        assert_eq!(bare, vec!["**".to_owned()]);
+        let (_, glob_all) =
+            resolve_nested_target_repo(&outer, &["repo/app-a/**".to_owned()]).unwrap();
+        assert_eq!(glob_all, vec!["**".to_owned()]);
+
+        // A `.git` file (gitdir pointer / linked worktree) is rejected so it cannot escape.
+        let linked = outer.join("repo").join("linked-wt");
+        std::fs::create_dir_all(&linked).unwrap();
+        std::fs::write(
+            linked.join(".git"),
+            "gitdir: /outside/repo/.git/worktrees/x\n",
+        )
+        .unwrap();
+        assert!(
+            resolve_nested_target_repo(&outer, &["repo/linked-wt/src/**".to_owned()]).is_none()
+        );
+
+        // Mixed outer + nested, multi-repo, traversal, or non-git all return None.
+        assert!(resolve_nested_target_repo(&outer, &[]).is_none());
+        assert!(
+            resolve_nested_target_repo(
+                &outer,
+                &["repo/app-a/src/**".to_owned(), "AGENTS.md".to_owned()]
+            )
+            .is_none()
+        );
+        assert!(
+            resolve_nested_target_repo(
+                &outer,
+                &[
+                    "repo/app-a/src/**".to_owned(),
+                    "repo/app-b/src/**".to_owned()
+                ]
+            )
+            .is_none()
+        );
+        assert!(
+            resolve_nested_target_repo(&outer, &["repo/app-a/../outside/x".to_owned()]).is_none()
+        );
+        assert!(resolve_nested_target_repo(&outer, &["repo/plain/a.txt".to_owned()]).is_none());
+    }
+
+    #[tokio::test]
+    async fn crew_bot_worktree_uses_nested_repo_wt_and_respects_untrusted_nested_registration() {
+        let dir = TempDir::new();
+        let outer = dir.path().join("outer-skills");
+        init_git(&outer);
+        let nested = outer.join("repo").join("target-app");
+        init_git(&nested);
+
+        let mut config = CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
+        config.engines.lookup_latest = false;
+        config.engines.claude_program = "orbyn-test-no-such-claude".into();
+        config.engines.codex_program = "orbyn-test-no-such-codex".into();
+        config.engines.known_engine_ids = Some(Vec::new());
+        config.crew_preview = true;
+        let core = std::sync::Arc::new(Core::open(config).unwrap());
+
+        let outer_proj = core
+            .store
+            .add_project(NewProject {
+                path: outer.to_string_lossy().as_ref(),
+                name: "outer-skills",
+                is_git: true,
+                managed: false,
+                scratch: false,
+            })
+            .unwrap();
+        core.store.trust_project(&outer_proj.id, "test").unwrap();
+
+        // 1. Scoped owned_paths inside repo/target-app create target-app-wt/crew-bot-build
+        //    and strip the repo/target-app/ prefix.
+        let (wt, scoped) = core
+            .crew_bot_worktree(
+                &outer_proj.id,
+                "build",
+                &["repo/target-app/src/**".to_owned()],
+            )
+            .await
+            .unwrap()
+            .expect("nested repo worktree created");
+        assert!(
+            wt.path.contains("target-app-wt"),
+            "worktree must live under target-app-wt, got {}",
+            wt.path
+        );
+        assert_eq!(scoped, vec!["src/**".to_owned()]);
+
+        // 2. If nested repo is registered as its own untrusted project, fail closed.
+        let _nested_untrusted = core
+            .store
+            .add_project(NewProject {
+                path: nested.to_string_lossy().as_ref(),
+                name: "target-app",
+                is_git: true,
+                managed: false,
+                scratch: false,
+            })
+            .unwrap();
+        let err = core
+            .crew_bot_worktree(
+                &outer_proj.id,
+                "build",
+                &["repo/target-app/src/**".to_owned()],
+            )
+            .await
+            .unwrap_err();
+        assert!(err.contains("not trusted"), "expected trust refusal: {err}");
+
+        core.runs.shutdown().await;
+    }
 }

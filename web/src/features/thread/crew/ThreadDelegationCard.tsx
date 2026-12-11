@@ -38,7 +38,11 @@ export function ThreadDelegationCard({
               : tone === "idle"
                 ? "crew-fpill crew-fpill-idle crew-fpill-end"
                 : "crew-fpill crew-fpill-end";
-        const worktree = worktreeByBotId?.[bot.bot_id] ?? bot.worktree ?? null;
+        const rawWorktree = worktreeByBotId?.[bot.bot_id] ?? bot.worktree ?? null;
+        const worktree =
+          rawWorktree && (/^(\/|[A-Za-z]:[\\/])/.test(rawWorktree))
+            ? (rawWorktree.split(/[\\/]/).filter(Boolean).pop() ?? rawWorktree)
+            : rawWorktree;
         return (
           <button
             key={bot.bot_id}

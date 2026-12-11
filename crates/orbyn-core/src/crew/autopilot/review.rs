@@ -274,7 +274,7 @@ impl Core {
                 .map(|r| r.owned_paths.clone())
                 .unwrap_or_default()
         };
-        let write_grants = parse_channel_owned_patterns(&active_owned_paths);
+        let write_lease = parse_channel_write_lease(&active_owned_paths);
         let check_commands: Vec<String> =
             crate::crew::profile::ProjectCrewStore::new(self.store.clone())
                 .profile(&scope.project_id)
@@ -293,34 +293,57 @@ impl Core {
         ctx.lease_base = Some(&lease_base);
         ctx.read_only_tool = is_safe_read_only_tool(read_tool.as_ref(), &lease_base, &worktree);
 
+        // Hard rules (N1, N2, N4-N10: account files, secrets, force-push main, `.orbyn/crew.json`,
+        // deploys, etc.) hold fail-closed across all action kinds and permission modes. N3
+        // (un-allowlisted network hosts) stays `Review::Pass` on channel bots so `Supervised` asks
+        // the person and `FullAccess` can still run `gh`/`npm`/`curl`.
+        if let Some(refusal) = refuse_in(&ctx) {
+            if refusal.id == "N3" {
+                return Review::Pass;
+            }
+            return Review::Deny(denied_words(refusal.id, refusal.rule));
+        }
+
         if ask.kind == ActionKind::FileChange {
-            // Hard rules (N1-N7: protected files, secrets, account files) and explicit owned_paths
-            // write leases hold fail-closed before mode or Autopilot auto-approve.
-            if let Some(refusal) = refuse_in(&ctx) {
-                return Review::Deny(denied_words(refusal.id, refusal.rule));
-            }
-            if !write_grants.is_empty()
-                && !channel_write_in_lease(ask, &worktree, &lease_base, &write_grants)
-            {
-                return Review::Deny(
-                    "This write is outside the bot's leased owned_paths.".to_owned(),
-                );
+            match &write_lease {
+                ChannelWriteLease::Invalid => {
+                    return Review::Deny(
+                        "This bot's owned_paths lease could not be validated; write refused."
+                            .to_owned(),
+                    );
+                }
+                ChannelWriteLease::Patterns(grants)
+                    if !channel_write_in_lease(ask, &worktree, &lease_base, grants) =>
+                {
+                    return Review::Deny(
+                        "This write is outside the bot's leased owned_paths.".to_owned(),
+                    );
+                }
+                ChannelWriteLease::WholeWorktree
+                    if !channel_write_in_worktree(ask, &worktree, &lease_base) =>
+                {
+                    return Review::Deny(
+                        "This write is outside the bot's leased worktree.".to_owned(),
+                    );
+                }
+                _ => {}
             }
             if injection_in(&ask.summary)
                 .or_else(|| injection_in(&ask.target))
                 .is_some()
             {
-                return Review::Pass;
+                return Review::Person;
             }
-        } else {
-            if injection_in(&ask.summary)
-                .or_else(|| injection_in(&ask.target))
-                .or_else(|| injection_in_value(&ask.detail))
-                .is_some()
-                || refuse_in(&ctx).is_some()
-            {
-                return Review::Pass;
-            }
+        } else if injection_in(&ask.summary)
+            .or_else(|| injection_in(&ask.target))
+            .or_else(|| injection_in_value(&ask.detail))
+            .is_some()
+        {
+            return Review::Person;
+        }
+
+        if !matches!(self.guard_of(&ctx, &worktree).await, Ok(None)) {
+            return Review::Person;
         }
 
         if !matches!(
@@ -334,13 +357,30 @@ impl Core {
         {
             return Review::Pass;
         }
-        if !matches!(self.guard_of(&ctx, &worktree).await, Ok(None)) {
-            return Review::Pass;
+
+        if ask.kind == ActionKind::FileChange
+            && matches!(write_lease, ChannelWriteLease::WholeWorktree)
+        {
+            let sensitive = ctx
+                .paths
+                .iter()
+                .any(|p| super::tier::is_ci(p) || is_env_file_path(p))
+                || super::tier::is_ci(&ask.target)
+                || is_env_file_path(&ask.target);
+            return if sensitive {
+                Review::Pass
+            } else {
+                Review::Approved
+            };
         }
+        let write_grants: &[orbyn_contracts::CrewPathPattern] = match &write_lease {
+            ChannelWriteLease::Patterns(grants) => grants.as_slice(),
+            _ => &[],
+        };
         let tiered = tier(
             &ctx,
             &Grants {
-                writes: &write_grants,
+                writes: write_grants,
                 check_commands: &check_commands,
             },
         );
@@ -980,13 +1020,33 @@ async fn default_branch(worktree: &Path) -> Option<String> {
     name.strip_prefix("origin/").map(str::to_owned)
 }
 
-/// Parses `owned_paths` strings from a channel bot delegation into [`CrewPathPattern`]s.
-fn parse_channel_owned_patterns(owned_paths: &[String]) -> Vec<orbyn_contracts::CrewPathPattern> {
-    let mut out = Vec::new();
+/// Parsed write lease for an active `crew_delegate` channel bot.
+enum ChannelWriteLease {
+    /// No `owned_paths` were supplied; writes stay subject to policy / person.
+    Unscoped,
+    /// Whole-worktree grant (`"**"` or `"."`), e.g. a nested repo delegation for `repo/<slug>`.
+    WholeWorktree,
+    /// One or more validated path patterns inside the worktree.
+    Patterns(Vec<orbyn_contracts::CrewPathPattern>),
+    /// Non-empty `owned_paths` contained an unparseable pattern; fail closed on writes.
+    Invalid,
+}
+
+/// Parses `owned_paths` strings from a channel bot delegation into a [`ChannelWriteLease`].
+fn parse_channel_write_lease(owned_paths: &[String]) -> ChannelWriteLease {
+    if owned_paths.is_empty() {
+        return ChannelWriteLease::Unscoped;
+    }
+    let mut patterns = Vec::new();
+    let mut whole_worktree = false;
     for raw in owned_paths {
         let trimmed = raw.trim().replace('\\', "/");
         let trimmed = trimmed.trim_start_matches("./");
         if trimmed.is_empty() {
+            return ChannelWriteLease::Invalid;
+        }
+        if trimmed == "**" || trimmed == "." || trimmed == "./" {
+            whole_worktree = true;
             continue;
         }
         let candidate = if trimmed.ends_with('/') {
@@ -994,11 +1054,55 @@ fn parse_channel_owned_patterns(owned_paths: &[String]) -> Vec<orbyn_contracts::
         } else {
             trimmed.to_owned()
         };
-        if let Ok(pattern) = orbyn_contracts::CrewPathPattern::new(candidate) {
-            out.push(pattern);
+        match orbyn_contracts::CrewPathPattern::new(candidate) {
+            Ok(pattern) => patterns.push(pattern),
+            Err(_) => return ChannelWriteLease::Invalid,
         }
     }
-    out
+    if whole_worktree {
+        ChannelWriteLease::WholeWorktree
+    } else if patterns.is_empty() {
+        ChannelWriteLease::Invalid
+    } else {
+        ChannelWriteLease::Patterns(patterns)
+    }
+}
+
+/// True for `.env` / `.env.*` filenames that a whole-worktree grant must never auto-approve.
+fn is_env_file_path(path: &str) -> bool {
+    let name = Path::new(path)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or(path)
+        .to_ascii_lowercase();
+    name == ".env" || name.starts_with(".env.")
+}
+
+/// Returns true only when every write target in `ask` resolves inside `worktree`.
+fn channel_write_in_worktree(ask: &ActionAsk, worktree: &Path, lease_base: &Path) -> bool {
+    let targets: Vec<&str> = if ask.paths.is_empty() {
+        vec![ask.target.as_str()]
+    } else {
+        ask.paths.iter().map(String::as_str).collect()
+    };
+    if targets.is_empty() {
+        return false;
+    }
+    let root = crate::util::canonicalize(worktree).unwrap_or_else(|_| worktree.to_path_buf());
+    for raw in targets {
+        let candidate = if Path::new(raw).is_absolute() {
+            PathBuf::from(raw)
+        } else {
+            lease_base.join(raw)
+        };
+        let Some(resolved) = crate::governance::approvals::resolve_existing(&candidate) else {
+            return false;
+        };
+        if !resolved.starts_with(&root) {
+            return false;
+        }
+    }
+    true
 }
 
 /// Returns true only when every write target in `ask` resolves inside `worktree` and is covered
@@ -1623,6 +1727,74 @@ mod tests {
         // Out-of-lease write stays denied even with Autopilot Off.
         assert!(matches!(
             core.crew_review_action(&bot_supervised, &out_of_lease_write)
+                .await,
+            Review::Deny(_)
+        ));
+
+        // 6. Whole-worktree grant ("**") auto-approves in-worktree writes when Autopilot is on,
+        //    while still denying protected files.
+        core.set_crew_autopilot_mode(&ModeScope::Repo(project.id.clone()), Mode::Full)
+            .unwrap();
+        {
+            let mut reg = core
+                .crew_channel_runs
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            reg.active_by_child
+                .get_mut("bot-child-lease")
+                .unwrap()
+                .owned_paths = vec!["**".to_owned()];
+        }
+        let crew_config_write = ActionAsk {
+            kind: ActionKind::FileChange,
+            target: ".orbyn/crew.json".into(),
+            summary: "Edit .orbyn/crew.json".into(),
+            detail: json!({}),
+            paths: vec![".orbyn/crew.json".into()],
+        };
+        assert_eq!(
+            core.crew_review_action(&bot_supervised, &out_of_lease_write)
+                .await,
+            Review::Approved
+        );
+        // `.env` is never silently auto-approved by a whole-worktree grant, and `.orbyn/crew.json`
+        // is denied fail-closed by hard rule N7.
+        assert_eq!(
+            core.crew_review_action(&bot_supervised, &protected_write)
+                .await,
+            Review::Pass
+        );
+        assert!(matches!(
+            core.crew_review_action(&bot_supervised, &crew_config_write)
+                .await,
+            Review::Deny(ref msg) if msg.contains("N7")
+        ));
+
+        // 7. Unparseable owned_paths fail closed on FileChange even in FullAccess.
+        {
+            let mut reg = core
+                .crew_channel_runs
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            reg.active_by_child
+                .get_mut("bot-child-lease")
+                .unwrap()
+                .owned_paths = vec!["src/*.rs".to_owned()];
+        }
+        let bot_full = scope(
+            "bot-child-lease",
+            &project.id,
+            PermissionMode::FullAccess,
+            &worktree,
+        );
+        assert!(matches!(
+            core.crew_review_action(&bot_full, &in_lease_write).await,
+            Review::Deny(_)
+        ));
+
+        // 8. Hard-rule command (e.g., force-push main) is denied even in FullAccess.
+        assert!(matches!(
+            core.crew_review_action(&bot_full, &command_ask("git push --force origin main"))
                 .await,
             Review::Deny(_)
         ));

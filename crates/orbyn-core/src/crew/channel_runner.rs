@@ -615,9 +615,13 @@ impl Core {
             }
 
             let mut worktree_path = item.worktree_path.clone();
+            let mut effective_owned_paths = item.owned_paths.clone();
             if bot_cfg.worktree_isolated && self.config.crew_writer_worktrees {
-                match self.crew_bot_worktree(project_id, &bot_cfg.id).await {
-                    Ok(Some(wt)) => {
+                match self
+                    .crew_bot_worktree(project_id, &bot_cfg.id, &item.owned_paths)
+                    .await
+                {
+                    Ok(Some((wt, scoped_paths))) => {
                         if let Err(err) = self.crew_bot_drain.set_active_worktree(
                             &thread_id,
                             &bot_id,
@@ -634,6 +638,7 @@ impl Core {
                             continue;
                         }
                         worktree_path = Some(wt.path);
+                        effective_owned_paths = scoped_paths;
                     }
                     Ok(None) => {}
                     Err(msg) => {
@@ -689,7 +694,7 @@ impl Core {
                 origin: item.origin.clone(),
                 batch_run_id: item.batch_run_id.clone(),
                 worktree: worktree_path.clone(),
-                owned_paths: item.owned_paths.clone(),
+                owned_paths: effective_owned_paths.clone(),
                 waiting_approval: false,
             };
 
@@ -1194,7 +1199,7 @@ impl Core {
             .map(|text| text.trim().to_owned())
             .filter(|text| !text.is_empty());
 
-        let (snap, status_label, summary, error) = match run_state {
+        let (snap, status_label, wake_status, summary, error) = match run_state {
             RunState::Completed => {
                 let snap = match self
                     .crew_bot_drain
@@ -1215,7 +1220,7 @@ impl Core {
                 } else {
                     "Done".to_owned()
                 };
-                (snap, label, handoff, None)
+                (snap, label, "Done".to_owned(), handoff, None)
             }
             RunState::Failed => {
                 let Ok(snap) = self.crew_bot_drain.settle_interrupted_turn(
@@ -1226,7 +1231,7 @@ impl Core {
                     return;
                 };
                 let err = run_error.or_else(|| Some("Bot run failed.".to_owned()));
-                (snap, "Failed".to_owned(), handoff, err)
+                (snap, "Failed".to_owned(), "Failed".to_owned(), handoff, err)
             }
             RunState::Admitted
             | RunState::Starting
@@ -1241,7 +1246,13 @@ impl Core {
                 ) else {
                     return;
                 };
-                (snap, "Stopped".to_owned(), handoff, run_error)
+                (
+                    snap,
+                    "Stopped".to_owned(),
+                    "Stopped".to_owned(),
+                    handoff,
+                    run_error,
+                )
             }
         };
 
@@ -1261,7 +1272,7 @@ impl Core {
             &active.task_id,
             Some(child_thread_id),
             active.worktree.as_deref(),
-            &status_label,
+            &wake_status,
             summary.as_deref(),
             error.as_deref(),
         );
@@ -1272,7 +1283,7 @@ impl Core {
                 bot_id: active.bot_id.clone(),
                 bot_name: active.bot_name.clone(),
                 task_id: active.task_id.clone(),
-                status: status_label,
+                status: wake_status,
                 summary,
                 error,
             },
