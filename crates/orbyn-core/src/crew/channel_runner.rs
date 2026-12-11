@@ -1815,9 +1815,25 @@ mod tests {
         thread_id: &str,
         expected_outcomes: usize,
     ) -> (usize, Option<String>) {
+        let mut last_seen = String::new();
         for _ in 0..200 {
             let bots = core.crew_thread_bots(thread_id).unwrap();
             let events = core.store.events_after(thread_id, 0, 100).unwrap();
+            last_seen = format!(
+                "bots={:?} events={:?}",
+                bots.bots
+                    .iter()
+                    .map(|b| (&b.bot_id, b.state, b.queue_depth, &b.last_error))
+                    .collect::<Vec<_>>(),
+                events
+                    .iter()
+                    .filter_map(|row| match &row.event {
+                        AgUiEvent::Custom { name, value } =>
+                            Some((name.clone(), value.get("status").cloned())),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+            );
             let failed_count = events
                 .iter()
                 .filter(|row| {
@@ -1837,7 +1853,7 @@ mod tests {
             }
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
-        panic!("queued items remained stranded on thread '{thread_id}'");
+        panic!("queued items remained stranded on thread '{thread_id}': {last_seen}");
     }
 
     #[tokio::test]
