@@ -2937,6 +2937,7 @@ mod tests {
     async fn crew_delegate_validates_owned_paths_supports_target_repo_and_persists_worktree() {
         use crate::governance::approvals::RunScope;
         use crate::tools::mcp::McpBinding;
+        use serde_json::json;
         use std::process::Command;
 
         let init_git = |dir: &std::path::Path| {
@@ -3110,8 +3111,11 @@ mod tests {
         use tokio_util::sync::CancellationToken;
 
         use crate::agents::driver::EngineOutcome;
+        use crate::crew::channel_runner::ActiveChannelBotRun;
         use crate::governance::approvals::RunScope;
         use crate::tools::mcp::McpBinding;
+        use orbyn_contracts::{DelegationOrigin, RunState};
+        use serde_json::{Value, json};
 
         struct QuickReplyDriver {
             replies: Arc<Mutex<Vec<String>>>,

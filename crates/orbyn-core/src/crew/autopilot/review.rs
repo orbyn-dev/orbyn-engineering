@@ -2699,8 +2699,8 @@ mod tests {
         use crate::crew::channel_runner::ActiveChannelBotRun;
         use crate::store::{NewProject, NewThread};
         use orbyn_contracts::{
-            BotEffort, BotFaceShape, CrewBotConfig, CrewBotRole, CrewThreadMode, DelegationOrigin,
-            NewPolicyRule, PolicyEffect, ProjectCrewProfile, ProjectCrewProfileState,
+            BotEffort, BotFaceShape, CreatePolicyRule, CrewBotConfig, CrewBotRole, CrewThreadMode,
+            DelegationOrigin, PolicyEffect, ProjectCrewProfile, ProjectCrewProfileState,
         };
         use std::time::Duration;
 
@@ -2792,7 +2792,14 @@ mod tests {
             .save_project_crew_profile(&profile, "test")
             .unwrap();
 
-        let (bot_run, _) = core.store.admit_run(&bot_child.id, "run", "test").unwrap();
+        let bot_run = core
+            .store
+            .admit_run(crate::store::Admission {
+                thread_id: &bot_child.id,
+                prompt: "run",
+                actor: "test",
+            })
+            .unwrap();
         {
             let mut reg = core
                 .crew_channel_runs
@@ -2844,12 +2851,19 @@ mod tests {
 
         // 2. Policy-denied Chief of Staff edit releases its provisional reservation via note_denied
         //    so two subsequent allowed edits still succeed within the 2-file threshold.
-        let (cos_run, _) = core.store.admit_run(&parent.id, "edit", "test").unwrap();
+        let cos_run = core
+            .store
+            .admit_run(crate::store::Admission {
+                thread_id: &parent.id,
+                prompt: "edit",
+                actor: "test",
+            })
+            .unwrap();
         let blocked_abs = worktree.join("src/a.rs").to_string_lossy().into_owned();
         core.store
             .add_rule(
-                &NewPolicyRule {
-                    name: "block a.rs".into(),
+                &CreatePolicyRule {
+                    note: Some("block a.rs".into()),
                     kind: ActionKind::FileChange,
                     pattern: blocked_abs,
                     engine: None,
