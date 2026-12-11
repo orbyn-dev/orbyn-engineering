@@ -241,7 +241,7 @@ impl RunManager {
         // own folder; the person's file stays as uploaded (docs/attachments-transcripts.md).
         let files = self.masked_attachment_copies(&thread.project_id, &files, run_dir)?;
         let crew = self.crew.get().and_then(std::sync::Weak::upgrade);
-        let crew_coordinator = if kind == RunKind::Turn {
+        let crew_coordinator = if injects_crew_coordinator(&kind) {
             crew.as_ref()
                 .and_then(|core| core.chief_of_staff_context(thread))
         } else {
@@ -1100,6 +1100,10 @@ fn shows_work(event: &EngineEvent, user_messages: &mut std::collections::HashSet
     }
 }
 
+fn injects_crew_coordinator(kind: &RunKind) -> bool {
+    matches!(kind, RunKind::Turn | RunKind::Goal(_))
+}
+
 #[cfg(test)]
 mod reply_tests {
     use super::*;
@@ -1165,5 +1169,15 @@ mod reply_tests {
             event: serde_json::json!({ "type": "MESSAGES_SNAPSHOT" }),
             source: None,
         })));
+    }
+
+    #[test]
+    fn goal_turns_inject_chief_of_staff_coordinator_context() {
+        assert!(injects_crew_coordinator(&RunKind::Turn));
+        assert!(injects_crew_coordinator(&RunKind::Goal(GoalAction::Set(
+            "resolve issues".into()
+        ))));
+        assert!(injects_crew_coordinator(&RunKind::Goal(GoalAction::Clear)));
+        assert!(!injects_crew_coordinator(&RunKind::Compact));
     }
 }

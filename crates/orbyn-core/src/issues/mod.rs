@@ -607,11 +607,32 @@ impl Core {
         };
         let remote = crate::source_control::git::text(&url);
         let connections = self.store.tracker_connections()?;
+        // Fast path: match the project's remote URL against GitHub (if `gh` is available)
+        // or stored tracker connections before touching keychain status for unrelated trackers.
+        if crate::host::process::resolve("gh").is_some() {
+            let gh_conn = connections
+                .iter()
+                .find(|c| c.tracker == TrackerKind::Github)
+                .cloned()
+                .unwrap_or(TrackerConnection {
+                    tracker: TrackerKind::Github,
+                    host: None,
+                    scopes: Vec::new(),
+                });
+            if let Some(scope) =
+                scope_of_remote(&gh_conn, &remote).filter(|scope| !scope.is_empty())
+            {
+                return Ok(Some(ProjectReader {
+                    tracker: TrackerKind::Github,
+                    scope,
+                }));
+            }
+        }
         for row in self
             .issue_trackers()
             .await?
             .into_iter()
-            .filter(|row| row.connected)
+            .filter(|row| row.connected && row.tracker != TrackerKind::Github)
         {
             let connection = connections
                 .iter()
@@ -1037,7 +1058,14 @@ impl Core {
                 None => cache.dropped,
             }
         };
-        let fresh = self.issue_source(kind)?.list(scope, query).await?;
+        let fresh = tokio::time::timeout(
+            Duration::from_secs(25),
+            self.issue_source(kind)?.list(scope, query),
+        )
+        .await
+        .map_err(|_| {
+            CoreError::TrackerUnavailable("The issue tracker took too long to answer.".into())
+        })??;
         self.issues
             .cache
             .lock()

@@ -1175,6 +1175,106 @@ fn stop_outcome_for_allows_silent_end_turn_on_compact() {
     );
 }
 
+#[test]
+fn deferred_tool_call_update_raw_input_emits_tool_call_args_once() {
+    let mut mapper = UpdateMapper::default();
+    let start = mapper.on_update(&json!({
+        "sessionUpdate": "tool_call",
+        "toolCallId": "call_1",
+        "title": "edit",
+        "rawInput": {}
+    }));
+    assert!(
+        !start
+            .iter()
+            .any(|e| matches!(e, EngineEvent::Agui(AgUiEvent::ToolCallArgs { .. }))),
+        "empty rawInput {{}} must not emit ToolCallArgs on initial pending tool_call: {start:?}"
+    );
+
+    let progress = mapper.on_update(&json!({
+        "sessionUpdate": "tool_call_update",
+        "toolCallId": "call_1",
+        "status": "in_progress",
+        "rawInput": { "path": "src/main.rs" }
+    }));
+    assert!(
+        matches!(
+            progress.as_slice(),
+            [EngineEvent::Agui(AgUiEvent::ToolCallArgs { tool_call_id, delta })]
+                if tool_call_id == "call_1" && delta == r#"{"path":"src/main.rs"}"#
+        ),
+        "expected ToolCallArgs on first populated update: {progress:?}"
+    );
+
+    let finish = mapper.on_update(&json!({
+        "sessionUpdate": "tool_call_update",
+        "toolCallId": "call_1",
+        "status": "completed",
+        "rawInput": { "path": "src/main.rs" },
+        "rawOutput": "ok"
+    }));
+    assert!(
+        !finish
+            .iter()
+            .any(|e| matches!(e, EngineEvent::Agui(AgUiEvent::ToolCallArgs { .. }))),
+        "must not duplicate ToolCallArgs after already emitted: {finish:?}"
+    );
+    assert!(
+        finish
+            .iter()
+            .any(|e| matches!(e, EngineEvent::Agui(AgUiEvent::ToolCallEnd { tool_call_id }) if tool_call_id == "call_1")),
+        "expected ToolCallEnd on completion: {finish:?}"
+    );
+}
+
+#[test]
+fn tool_call_with_populated_raw_input_does_not_duplicate_on_update() {
+    let mut mapper = UpdateMapper::default();
+    let start = mapper.on_update(&json!({
+        "sessionUpdate": "tool_call",
+        "toolCallId": "call_2",
+        "title": "read",
+        "rawInput": { "path": "README.md" }
+    }));
+    assert!(
+        start.iter().any(|e| matches!(
+            e,
+            EngineEvent::Agui(AgUiEvent::ToolCallArgs { tool_call_id, delta })
+                if tool_call_id == "call_2" && delta == r#"{"path":"README.md"}"#
+        )),
+        "expected ToolCallArgs on initial populated tool_call: {start:?}"
+    );
+    let finish = mapper.on_update(&json!({
+        "sessionUpdate": "tool_call_update",
+        "toolCallId": "call_2",
+        "status": "completed",
+        "rawInput": { "path": "README.md" },
+        "rawOutput": "hello"
+    }));
+    assert!(
+        !finish
+            .iter()
+            .any(|e| matches!(e, EngineEvent::Agui(AgUiEvent::ToolCallArgs { .. }))),
+        "must not duplicate ToolCallArgs when already emitted on tool_call: {finish:?}"
+    );
+}
+
+#[test]
+fn denied_acp_permission_surfaces_reason_instead_of_silent_cancelled() {
+    let slot: super::permissions::DenialSlot =
+        std::sync::Arc::new(std::sync::Mutex::new(Some("Refused by N1".into())));
+    assert_eq!(
+        super::resolve_denied_outcome(EngineOutcome::Cancelled, false, &slot),
+        EngineOutcome::Failed("Refused by N1".into())
+    );
+    let slot_user: super::permissions::DenialSlot =
+        std::sync::Arc::new(std::sync::Mutex::new(Some("Refused by N1".into())));
+    assert_eq!(
+        super::resolve_denied_outcome(EngineOutcome::Cancelled, true, &slot_user),
+        EngineOutcome::Cancelled
+    );
+}
+
 async fn run_compact_peer(scenario: &str, kiro: bool) -> (Vec<EngineEvent>, Vec<Value>) {
     use crate::agents::driver::{EngineDriver, RunKind, RunSpec};
     use crate::agents::engines::known::known_engine;
