@@ -32,6 +32,9 @@ impl Core {
             self.terminals.close(id);
             self.previews.close_thread(id);
         }
+        if patch.archived == Some(true) {
+            self.retire_crew_channel_thread(id, &thread.project_id);
+        }
         if patch.settled == Some(true) {
             self.run_hook_scripts(id, |script| script.run_on_settle);
         }
@@ -39,12 +42,16 @@ impl Core {
     }
 
     pub fn delete_thread(&self, id: &str, actor: &str) -> Result<()> {
+        let project_id = self.store.thread(id).ok().map(|t| t.project_id);
         let files = self.store.family_attachment_paths(id)?;
         for deleted in self.store.delete_thread(id, actor)? {
             self.setups.forget(&deleted);
             self.terminals.close(&deleted);
             self.previews.close_thread(&deleted);
             self.remove_renders(&deleted);
+        }
+        if let Some(project_id) = project_id {
+            self.retire_crew_channel_thread(id, &project_id);
         }
         for file in files {
             let _ = std::fs::remove_file(file);

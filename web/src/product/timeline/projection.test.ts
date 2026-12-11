@@ -750,6 +750,109 @@ describe("context.compacted", () => {
     expect(batch2.items[0]?.kind).toBe("bot_result");
   });
 
+  it("projects subagent.activity metadata (model, effort, toolCount, transcriptPath, recentText) across harnesses", () => {
+    const log = applyEvents("t", emptyLog, [
+      ev(1, { type: "TOOL_CALL_START", toolCallId: "toolu_1", toolCallName: "Agent" }),
+      ev(2, {
+        type: "CUSTOM",
+        name: "subagent.activity",
+        value: {
+          parentToolCallId: "toolu_1",
+          model: "claude-haiku-4-5-20251001",
+          toolCount: 2,
+          tools: ["Read", "Grep"],
+          tool: "Grep",
+          text: "Scanning auth files",
+          status: "running",
+        },
+      }),
+      ev(3, {
+        type: "CUSTOM",
+        name: "subagent.activity",
+        value: {
+          parentToolCallId: "toolu_1",
+          toolCount: 1,
+          tools: ["Bash"],
+          tool: "Bash",
+          status: "running",
+        },
+      }),
+      ev(4, { type: "TOOL_CALL_RESULT", messageId: "m1", toolCallId: "toolu_1", content: "4 files", role: "tool" }),
+      ev(5, {
+        type: "CUSTOM",
+        name: "subagent.activity",
+        value: {
+          id: "codex-sub-1",
+          tool: "spawn_agent",
+          status: "inProgress",
+          agentPath: "root/reviewer",
+          model: "gpt-5.4-mini",
+          reasoningEffort: "high",
+        },
+      }),
+      ev(6, {
+        type: "CUSTOM",
+        name: "subagent.activity",
+        value: {
+          id: "cursor-sub-1",
+          parentToolCallId: "cursor-call-1",
+          agentPath: "Read package.json",
+          kind: "tool-call-started",
+          tool: "read",
+          status: "running",
+          model: "claude-4.5-haiku",
+          transcriptPath: "/tmp/cursor/agent-1.jsonl",
+        },
+      }),
+      ev(7, {
+        type: "CUSTOM",
+        name: "subagent.activity",
+        value: {
+          id: "cursor-sub-1",
+          parentToolCallId: "cursor-call-1",
+          kind: "text-delta",
+          tool: "text",
+          status: "running",
+          text: "Reading package.json",
+        },
+      }),
+    ]);
+
+    expect(log.subagents).toEqual([
+      {
+        id: "toolu_1",
+        parentToolCallId: "toolu_1",
+        tool: "Bash",
+        status: "completed",
+        agentPath: null,
+        model: "claude-haiku-4-5-20251001",
+        toolCount: 3,
+        recentTools: ["Read", "Grep", "Bash"],
+        recentText: "Scanning auth files",
+      },
+      {
+        id: "codex-sub-1",
+        tool: "spawn_agent",
+        status: "inProgress",
+        agentPath: "root/reviewer",
+        model: "gpt-5.4-mini",
+        effort: "high",
+      },
+      {
+        id: "cursor-sub-1",
+        parentToolCallId: "cursor-call-1",
+        tool: "text",
+        status: "running",
+        agentPath: "Read package.json",
+        model: "claude-4.5-haiku",
+        toolCount: 1,
+        recentTools: ["read"],
+        transcriptPath: "/tmp/cursor/agent-1.jsonl",
+        recentText: "Reading package.json",
+      },
+    ]);
+  });
+
   it("replaces complete JSON object tool args on update while preserving streaming partial JSON chunks", () => {
     const replaced = applyEvents("t", emptyLog, [
       ev(1, { type: "TOOL_CALL_START", toolCallId: "shell-1", toolCallName: "shell" }),

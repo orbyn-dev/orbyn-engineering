@@ -1,4 +1,5 @@
 import type { EngineModels, ModelInfo } from "../../../api/types";
+import { ProviderLogo } from "../../../product/ui/ProviderLogo";
 import { Button } from "../../../ui/controls";
 import { BotFace } from "../bot-faces";
 import {
@@ -48,7 +49,6 @@ export function CrewTemplateTable({
     >
       <div className="crew-template-row crew-template-head" role="row">
         <span role="columnheader">Role</span>
-        <span role="columnheader">Provider</span>
         <span role="columnheader">Model</span>
         <span role="columnheader">Effort</span>
         <span role="columnheader" data-align="center">Isolated</span>
@@ -118,57 +118,60 @@ export function CrewTemplateTable({
               </div>
             </div>
 
-            <div className="crew-template-cell" role="cell" data-label="Provider">
-              <select
-                className="crew-table-select"
-                aria-label={`Provider for ${roleLabel}`}
-                value={roleEntry.provider}
-                onChange={(event) => {
-                  const nextProvider = event.target.value;
-                  const nextModel = defaultModelForProvider(liveModelsFor(nextProvider));
-                  const nextEffort = defaultEffortForModel(
-                    nextProvider,
-                    nextModel,
-                    roleEntry.effort,
-                    byEngine[toWireProvider(nextProvider)],
-                  );
-                  onUpdateRole(roleEntry.id, {
-                    provider: nextProvider,
-                    model: nextModel,
-                    effort: nextEffort,
-                  });
-                }}
-              >
-                {providerOptions.map((provider) => (
-                  <option key={provider} value={provider}>
-                    {provider}
-                  </option>
-                ))}
-              </select>
-            </div>
-
             <div className="crew-template-cell" role="cell" data-label="Model">
-              <select
-                className="crew-table-select"
-                aria-label={`Model for ${roleLabel}`}
-                value={selectedModel}
-                onChange={(event) => {
-                  const nextModel = event.target.value;
-                  const nextEffort = defaultEffortForModel(
-                    roleEntry.provider,
-                    nextModel,
-                    roleEntry.effort,
-                    engineEntry,
-                  );
-                  onUpdateRole(roleEntry.id, { model: nextModel, effort: nextEffort });
-                }}
-              >
-                {modelOptions.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
+              <div className="crew-model-combo">
+                <span className="crew-provider-picker">
+                  <ProviderLogo provider={roleEntry.provider} size={14} decorative />
+                  <select
+                    className="crew-provider-overlay"
+                    aria-label={`Provider for ${roleLabel}`}
+                    title={`Provider: ${roleEntry.provider}`}
+                    value={roleEntry.provider}
+                    onChange={(event) => {
+                      const nextProvider = event.target.value;
+                      const nextModel = defaultModelForProvider(liveModelsFor(nextProvider));
+                      const nextEffort = defaultEffortForModel(
+                        nextProvider,
+                        nextModel,
+                        roleEntry.effort,
+                        byEngine[toWireProvider(nextProvider)],
+                      );
+                      onUpdateRole(roleEntry.id, {
+                        provider: nextProvider,
+                        model: nextModel,
+                        effort: nextEffort,
+                      });
+                    }}
+                  >
+                    {providerOptions.map((provider) => (
+                      <option key={provider} value={provider}>
+                        {provider}
+                      </option>
+                    ))}
+                  </select>
+                </span>
+                <select
+                  className="crew-model-inline-select"
+                  aria-label={`Model for ${roleLabel}`}
+                  value={selectedModel}
+                  onChange={(event) => {
+                    const nextModel = event.target.value;
+                    const nextEffort = defaultEffortForModel(
+                      roleEntry.provider,
+                      nextModel,
+                      roleEntry.effort,
+                      engineEntry,
+                    );
+                    onUpdateRole(roleEntry.id, { model: nextModel, effort: nextEffort });
+                  }}
+                >
+                  {modelOptions.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
             </div>
 
             <div className="crew-template-cell" role="cell" data-label="Effort">

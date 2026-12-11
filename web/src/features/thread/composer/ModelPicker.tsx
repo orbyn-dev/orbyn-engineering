@@ -4,7 +4,7 @@ import { createPortal } from "react-dom";
 import type { EngineStatus } from "../../../api/types";
 import { useCommand } from "../../../product/shell/shortcuts";
 import { useUi } from "../../../product/state/ui";
-import { EngineGlyph } from "../../../product/ui/badges";
+import { isOllamaProxyModel, ProviderLogo, resolveProviderBrand } from "../../../product/ui/ProviderLogo";
 import {
   ClaudeHostActions, claudeHostDown, claudeHostSentence, claudeHostWaiting, engineGap, pickerGap, PickerGapRow, useEngineHosts,
   type Gap, type HostRow,
@@ -410,6 +410,7 @@ function ModelPopover({
                   input.current?.focus();
                 }}
               >
+                {chipEngine ? <ProviderLogo engine={chipEngine} size={14} decorative /> : null}
                 {label}
                 <UnmanagedLabel engine={chipEngine} variant="chip" />
               </button>
@@ -423,7 +424,10 @@ function ModelPopover({
           {visible.map(({ section, rows: groupRows, state }) => (
             <div key={section.key} role="group" aria-label={section.name} aria-describedby={showNotVerified(section) ? notVerifiedId(section.engine.id) : undefined}>
               <div className="model-heading" aria-hidden>
-                {section.name}
+                <span className="model-group-title">
+                  <ProviderLogo engine={section.engine} size={16} decorative />
+                  <span>{section.name}</span>
+                </span>
                 <UnmanagedLabel engine={section.engine} />
                 <NotVerifiedLabel show={showNotVerified(section)} id={notVerifiedId(section.engine.id)} />
               </div>
@@ -444,6 +448,7 @@ function ModelPopover({
               ) : groupRows.map((entry) => {
                 const at = indexOf.get(entry) ?? -1;
                 const on = isSelected(entry);
+                const viaOllama = resolveProviderBrand(section.engine) !== "ollama" && isOllamaProxyModel(entry.row.model);
                 return (
                   <div
                     key={`${section.key}:${modelKey(entry.row.engine, entry.row.model.id)}`}
@@ -456,7 +461,15 @@ function ModelPopover({
                     onClick={() => pick(entry)}
                   >
                     <span className="model-row-text">
-                      <b>{entry.row.model.label}</b>
+                      <span className="model-option-top">
+                        <b>{entry.row.model.label}</b>
+                        {viaOllama ? (
+                          <span className="model-via-pill">
+                            <ProviderLogo provider="ollama" size={12} decorative />
+                            <span>via Ollama</span>
+                          </span>
+                        ) : null}
+                      </span>
                       {entry.row.model.description ? <small>{entry.row.model.description}</small> : null}
                     </span>
                     {on ? <Check size={14} className="model-check" aria-hidden /> : null}
@@ -519,7 +532,7 @@ export function ModelPickerTrigger({
         data-model-trigger
         onClick={(event) => setAnchor(anchor ? null : event.currentTarget.getBoundingClientRect())}
       >
-        {engine ? <EngineGlyph name={engine.name} /> : null}
+        {engine ? <ProviderLogo engine={engine} size={14} decorative /> : null}
         <span>{name}</span>
         {showUnmanaged ? <UnmanagedLabel engine={engine} /> : null}
         {/* The designs draw the model chip with its down chevron (`#i-down`), so a picker says it opens one. */}

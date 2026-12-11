@@ -682,7 +682,13 @@ impl Core {
         };
         let project_id = project.id.clone();
         let remembered = self.store.remembered_selection(&request.engine)?;
-        let default = self.project_default_selection(&request.engine, &project_id)?;
+        let chief_default = if project.scratch {
+            None
+        } else {
+            self.chief_default_selection(&project_id, &request.engine)
+        };
+        let default =
+            chief_default.or(self.project_default_selection(&request.engine, &project_id)?);
         let model = request
             .model
             .clone()

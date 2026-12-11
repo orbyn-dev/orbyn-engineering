@@ -1,13 +1,14 @@
 import { AlarmClock, Check, ChevronRight, CircleCheck, Clock, GitBranch, Pin, PinOff, X } from "lucide-react";
 import { memo, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import type { Project, Thread } from "../../../api/types";
+import type { EngineStatus, Project, Thread } from "../../../api/types";
 import { compactAge } from "../../../lib/format";
 import { isUnmanaged, unmanagedReason } from "../../../product/engines/unmanaged";
 import { runStateLabels } from "../../../product/runs/stateLabels";
 import { routeHref } from "../../../product/state/route";
 import { engineById, useWorkspace } from "../../../product/state/workspace";
-import { EngineGlyph, ProjectBadge } from "../../../product/ui/badges";
+import { ProjectBadge } from "../../../product/ui/badges";
+import { ProviderLogo } from "../../../product/ui/ProviderLogo";
 import { BotFace, useBotSessionFocus } from "../../crew";
 import type { DropVerb, SidebarSection } from "./groups";
 import { IssueMark } from "../../issues";
@@ -124,6 +125,7 @@ function ThreadHoverCard({
   projectName,
   project,
   branch,
+  engine,
   engineName,
   anchor,
 }: {
@@ -131,6 +133,7 @@ function ThreadHoverCard({
   projectName: string;
   project?: Project;
   branch: string | null;
+  engine?: EngineStatus | null;
   engineName: string;
   anchor: DOMRect;
 }) {
@@ -150,7 +153,7 @@ function ThreadHoverCard({
           </div>
         ) : null}
         <div>
-          <EngineGlyph name={engineName} />
+          <ProviderLogo engine={engine ?? { id: thread.engine, name: engineName }} size={14} decorative />
           <span>{thread.model ? `${engineName}, ${thread.model}` : engineName}</span>
         </div>
         {state ? (
@@ -571,6 +574,7 @@ export const ThreadRow = memo(function ThreadRow({
           projectName={projectName}
           project={project}
           branch={branch}
+          engine={engine}
           engineName={engineName}
           anchor={hover}
         />

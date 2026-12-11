@@ -377,10 +377,11 @@ impl Core {
             && effective_mode == CrewThreadMode::Team
             && profile.state == ProjectCrewProfileState::Ready
             && !is_continue_command(&request.text)
-            && profile
-                .roster
-                .iter()
-                .any(|b| b.enabled && bot_matches_identifier(b, target))
+            && profile.roster.iter().any(|b| {
+                b.enabled
+                    && !b.id.eq_ignore_ascii_case("chief")
+                    && bot_matches_identifier(b, target)
+            })
             && let Some(bot_id) = self.try_steer_channel_bot(thread_id, target, &request.text)?
         {
             let current = self.crew_channels.thread_bots(thread_id);
