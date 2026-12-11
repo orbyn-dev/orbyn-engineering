@@ -1,20 +1,25 @@
 #!/bin/sh
 # Opt-in pre-push hook: the same cheap checks as the "Cheap checks" job of
-# .github/workflows/ci.yml, only for the paths a push changes, in a few seconds.
+# .github/workflows/ci.yml, plus the scripts unit tests that job does not name and
+# that no workflow runs, only for the paths a push changes, in a few seconds.
 # Install with scripts/install-hooks.sh. Skip once with: git push --no-verify
 #
-# Mirrors the lint job, nothing more:
+# Mirrors the lint job, then runs the scripts tests nothing else runs:
 #   Rust scope  (crates/, Cargo.toml/lock, desktop/src-tauri/, scripts/, web/src/generated/,
 #                .github/workflows/, docs/crew/protocol/):
 #       cargo fmt --all --check
 #       cargo test -p orbyn-contracts, then a clean `web/src/generated`
 #       python3 scripts/test_check_rust_arch.py && python3 scripts/check_rust_arch.py
 #       python3 scripts/test_check_ci_required_names.py && python3 scripts/check_ci_required_names.py
+#       python3 scripts/test_ci_timing.py
+#       python3 scripts/test_main_red.py
+#       node --test scripts/host-plan.test.mjs scripts/node-host-check.test.mjs
+#                   scripts/smoke-app-install.test.mjs
 #   Web scope   (web/): npm run check, in web, only when web/node_modules exists
-# It runs no build, clippy or other test. `cargo test -p orbyn-contracts` is the one
-# exception: it regenerates the committed wire types, which is what CI compares.
-# It checks your working tree, not the pushed commits: commit or stash first. A check
-# it cannot run prints a SKIPPED line.
+# It runs no build, no clippy and no Rust test other than `cargo test -p orbyn-contracts`,
+# which regenerates the committed wire types (what CI compares). It checks your working
+# tree, not the pushed commits: commit or stash first. A check it cannot run prints a
+# SKIPPED line.
 
 root=$(git rev-parse --show-toplevel) || exit 1
 cd "$root" || exit 1
@@ -94,6 +99,17 @@ if [ -n "$do_rust" ]; then
   fi
   check "python3 scripts/test_check_rust_arch.py && python3 scripts/check_rust_arch.py"
   check "python3 scripts/test_check_ci_required_names.py && python3 scripts/check_ci_required_names.py"
+  # The scripts unit tests no workflow runs: every pull-request workflow is disabled_manually,
+  # so this hook is their only runner. scripts/ is Rust scope, so a change to a test or to the
+  # module it tests runs them. The Python suites use a fake gh; the Node ones only temp folders:
+  # no network and no build.
+  check "python3 scripts/test_ci_timing.py"
+  check "python3 scripts/test_main_red.py"
+  if command -v node >/dev/null 2>&1; then
+    check "node --test scripts/host-plan.test.mjs scripts/node-host-check.test.mjs scripts/smoke-app-install.test.mjs"
+  else
+    echo "pre-push: SKIPPED node --test for the scripts unit tests: node is not installed."
+  fi
 fi
 
 if [ -n "$do_web" ]; then

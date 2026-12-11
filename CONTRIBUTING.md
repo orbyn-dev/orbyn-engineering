@@ -165,8 +165,10 @@ point at each other.
 `.githooks/pre-push` runs the cheap checks of CI's "Cheap checks" job before a push, for the
 paths you changed: `cargo fmt --all --check`, `cargo test -p orbyn-contracts` (which
 regenerates the committed wire types), the script checks, and `npm run check` in `web`
-when `web/node_modules` exists (it prints a SKIPPED line otherwise). It runs no other
-build or test.
+when `web/node_modules` exists (it prints a SKIPPED line otherwise). It also runs the five
+`scripts/` unit tests no workflow names — `test_ci_timing.py` and `test_main_red.py`, plus
+`host-plan`, `node-host-check` and `smoke-app-install` under `node --test` — because every
+pull-request workflow is disabled manually. It runs no other build or test.
 It is opt-in: run `sh scripts/install-hooks.sh` once per clone (undo with
 `git config --unset core.hooksPath`), and skip it once with `git push --no-verify`. Test it
 with `sh scripts/test_pre_push_hook.sh`.
