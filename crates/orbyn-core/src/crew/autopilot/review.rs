@@ -192,7 +192,7 @@ impl Core {
             if let Some(denial) = self.deny_chief_of_staff_internal_subagent(scope, ask) {
                 return denial;
             }
-            return self.review_channel_bot_read_only(scope, ask).await;
+            return self.review_channel_bot(scope, ask).await;
         };
         match self.review_for_task(&task, &run, scope, ask).await {
             Ok(review) => review,
@@ -253,16 +253,8 @@ impl Core {
         )))
     }
 
-    async fn review_channel_bot_read_only(&self, scope: &RunScope, ask: &ActionAsk) -> Review {
-        if !self.is_channel_bot_thread(&scope.thread_id)
-            || !matches!(
-                scope.mode,
-                orbyn_contracts::PermissionMode::Supervised
-                    | orbyn_contracts::PermissionMode::AutoEdits
-            )
-            || !matches!(ask.kind, ActionKind::Command | ActionKind::Tool)
-            || self.crew_project_mode(&scope.project_id) == Mode::Off
-        {
+    async fn review_channel_bot(&self, scope: &RunScope, ask: &ActionAsk) -> Review {
+        if !self.is_channel_bot_thread(&scope.thread_id) {
             return Review::Pass;
         }
         let Some(worktree) = scope.write_scope.as_ref().map(|w| w.checkout.clone()) else {
@@ -272,6 +264,24 @@ impl Core {
             .write_scope
             .as_ref()
             .map_or_else(|| worktree.clone(), |w| w.engine_cwd.clone());
+        let active_owned_paths: Vec<String> = {
+            let reg = self
+                .crew_channel_runs
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            reg.active_by_child
+                .get(&scope.thread_id)
+                .map(|r| r.owned_paths.clone())
+                .unwrap_or_default()
+        };
+        let write_grants = parse_channel_owned_patterns(&active_owned_paths);
+        let check_commands: Vec<String> =
+            crate::crew::profile::ProjectCrewStore::new(self.store.clone())
+                .profile(&scope.project_id)
+                .ok()
+                .map(|p| p.checks)
+                .unwrap_or_default();
+
         let ground = Ground::read(self, &worktree, None).await;
         let scene = ground.scene(&[]);
         let read_tool = read_only_tool_paths(ask);
@@ -282,20 +292,56 @@ impl Core {
         let mut ctx = context(ask.kind, &ask.target, &merged_paths, &scene);
         ctx.lease_base = Some(&lease_base);
         ctx.read_only_tool = is_safe_read_only_tool(read_tool.as_ref(), &lease_base, &worktree);
-        if injection_in(&ask.summary)
-            .or_else(|| injection_in(&ask.target))
-            .or_else(|| injection_in_value(&ask.detail))
-            .is_some()
-            || refuse_in(&ctx).is_some()
-            || !matches!(self.guard_of(&ctx, &worktree).await, Ok(None))
+
+        if ask.kind == ActionKind::FileChange {
+            // Hard rules (N1-N7: protected files, secrets, account files) and explicit owned_paths
+            // write leases hold fail-closed before mode or Autopilot auto-approve.
+            if let Some(refusal) = refuse_in(&ctx) {
+                return Review::Deny(denied_words(refusal.id, refusal.rule));
+            }
+            if !write_grants.is_empty()
+                && !channel_write_in_lease(ask, &worktree, &lease_base, &write_grants)
+            {
+                return Review::Deny(
+                    "This write is outside the bot's leased owned_paths.".to_owned(),
+                );
+            }
+            if injection_in(&ask.summary)
+                .or_else(|| injection_in(&ask.target))
+                .is_some()
+            {
+                return Review::Pass;
+            }
+        } else {
+            if injection_in(&ask.summary)
+                .or_else(|| injection_in(&ask.target))
+                .or_else(|| injection_in_value(&ask.detail))
+                .is_some()
+                || refuse_in(&ctx).is_some()
+            {
+                return Review::Pass;
+            }
+        }
+
+        if !matches!(
+            scope.mode,
+            orbyn_contracts::PermissionMode::Supervised
+                | orbyn_contracts::PermissionMode::AutoEdits
+        ) || !matches!(
+            ask.kind,
+            ActionKind::Command | ActionKind::Tool | ActionKind::FileChange
+        ) || self.crew_project_mode(&scope.project_id) == Mode::Off
         {
+            return Review::Pass;
+        }
+        if !matches!(self.guard_of(&ctx, &worktree).await, Ok(None)) {
             return Review::Pass;
         }
         let tiered = tier(
             &ctx,
             &Grants {
-                writes: &[],
-                check_commands: &[],
+                writes: &write_grants,
+                check_commands: &check_commands,
             },
         );
         if tiered.need == Need::Nothing {
@@ -934,6 +980,67 @@ async fn default_branch(worktree: &Path) -> Option<String> {
     name.strip_prefix("origin/").map(str::to_owned)
 }
 
+/// Parses `owned_paths` strings from a channel bot delegation into [`CrewPathPattern`]s.
+fn parse_channel_owned_patterns(owned_paths: &[String]) -> Vec<orbyn_contracts::CrewPathPattern> {
+    let mut out = Vec::new();
+    for raw in owned_paths {
+        let trimmed = raw.trim().replace('\\', "/");
+        let trimmed = trimmed.trim_start_matches("./");
+        if trimmed.is_empty() {
+            continue;
+        }
+        let candidate = if trimmed.ends_with('/') {
+            format!("{trimmed}**")
+        } else {
+            trimmed.to_owned()
+        };
+        if let Ok(pattern) = orbyn_contracts::CrewPathPattern::new(candidate) {
+            out.push(pattern);
+        }
+    }
+    out
+}
+
+/// Returns true only when every write target in `ask` resolves inside `worktree` and is covered
+/// by at least one pattern in `grants`.
+fn channel_write_in_lease(
+    ask: &ActionAsk,
+    worktree: &Path,
+    lease_base: &Path,
+    grants: &[orbyn_contracts::CrewPathPattern],
+) -> bool {
+    let targets: Vec<&str> = if ask.paths.is_empty() {
+        vec![ask.target.as_str()]
+    } else {
+        ask.paths.iter().map(String::as_str).collect()
+    };
+    if targets.is_empty() {
+        return false;
+    }
+    let root = crate::util::canonicalize(worktree).unwrap_or_else(|_| worktree.to_path_buf());
+    for raw in targets {
+        let candidate = if Path::new(raw).is_absolute() {
+            PathBuf::from(raw)
+        } else {
+            lease_base.join(raw)
+        };
+        let Some(resolved) = crate::governance::approvals::resolve_existing(&candidate) else {
+            return false;
+        };
+        let Ok(rel) = resolved.strip_prefix(&root) else {
+            return false;
+        };
+        let rel_str = rel.to_string_lossy().replace('\\', "/");
+        if !grants
+            .iter()
+            .any(|pattern| crate::crew::checks::covers(pattern, &rel_str))
+        {
+            return false;
+        }
+    }
+    true
+}
+
 /// Returns true when `tool` names an engine's built-in internal subagent primitive rather than
 /// an Orbyn MCP / Crew delegation tool. Also handles descriptive ACP `toolCall.title` strings
 /// such as `"Task: audit skills"` or `"subagent (explore)"` by inspecting the leading token.
@@ -1355,6 +1462,170 @@ mod tests {
             core.crew_review_action(&parent_full, &subagent_ask).await,
             Review::Pass
         );
+
+        core.runs.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn channel_bot_autopilot_approves_in_lease_writes_and_checks_and_denies_out_of_lease_or_protected()
+     {
+        use crate::crew::channel_runner::ActiveChannelBotRun;
+        use crate::store::NewProject;
+        use orbyn_contracts::{
+            BotEffort, BotFaceShape, CrewBotConfig, CrewBotRole, CrewThreadMode, DelegationOrigin,
+            ProjectCrewProfile, ProjectCrewProfileState,
+        };
+
+        let dir = TempDir::new();
+        let worktree = dir.path().join("repo");
+        std::fs::create_dir_all(worktree.join("src")).unwrap();
+        std::fs::create_dir_all(worktree.join("docs")).unwrap();
+        std::fs::write(worktree.join("src/lib.rs"), "pub fn a() {}\n").unwrap();
+        std::fs::write(worktree.join("docs/guide.md"), "# Guide\n").unwrap();
+        std::fs::write(worktree.join(".env"), "SECRET=1\n").unwrap();
+
+        let mut config = CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
+        config.engines.lookup_latest = false;
+        config.engines.claude_program = "orbyn-test-no-such-claude".into();
+        config.engines.codex_program = "orbyn-test-no-such-codex".into();
+        config.engines.known_engine_ids = Some(Vec::new());
+        config.crew_preview = true;
+        let core = Arc::new(Core::open(config).unwrap());
+        let project = core
+            .store
+            .add_project(NewProject {
+                path: worktree.to_string_lossy().as_ref(),
+                name: "repo",
+                is_git: false,
+                managed: false,
+                scratch: false,
+            })
+            .unwrap();
+
+        let profile = ProjectCrewProfile {
+            project_id: project.id.clone(),
+            state: ProjectCrewProfileState::Ready,
+            stale_reasons: Vec::new(),
+            default_thread_mode: Some(CrewThreadMode::Team),
+            max_parallel_bots: 2,
+            turn_budget: 20,
+            cleanup_worktrees: true,
+            max_depth: 1,
+            checks: vec!["cargo test -p orbyn-core".into()],
+            detected_stack: Vec::new(),
+            roster: vec![CrewBotConfig {
+                id: "build".into(),
+                name: "Builder".into(),
+                role: CrewBotRole::Builder,
+                face_shape: BotFaceShape::Squircle,
+                face_color: "#4F8EF7".into(),
+                provider: "opencode".into(),
+                model: "default".into(),
+                effort: BotEffort::Medium,
+                worktree_isolated: true,
+                enabled: true,
+            }],
+            updated_at: None,
+        };
+        core.store
+            .save_project_crew_profile(&profile, "test")
+            .unwrap();
+
+        {
+            let mut reg = core
+                .crew_channel_runs
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            reg.active_by_child.insert(
+                "bot-child-lease".to_owned(),
+                ActiveChannelBotRun {
+                    parent_thread_id: "parent-1".to_owned(),
+                    project_id: project.id.clone(),
+                    bot_id: "build".to_owned(),
+                    bot_name: "Builder".to_owned(),
+                    role: CrewBotRole::Builder,
+                    task_id: "task-lease-1".to_owned(),
+                    depth: 0,
+                    origin: DelegationOrigin::ChiefOfStaff,
+                    batch_run_id: Some("run-1".to_owned()),
+                    worktree: Some(worktree.to_string_lossy().into_owned()),
+                    owned_paths: vec!["src/**".to_owned()],
+                    waiting_approval: false,
+                },
+            );
+        }
+
+        let bot_supervised = scope(
+            "bot-child-lease",
+            &project.id,
+            PermissionMode::Supervised,
+            &worktree,
+        );
+        let in_lease_write = ActionAsk {
+            kind: ActionKind::FileChange,
+            target: "src/lib.rs".into(),
+            summary: "Edit src/lib.rs".into(),
+            detail: json!({}),
+            paths: vec!["src/lib.rs".into()],
+        };
+        let out_of_lease_write = ActionAsk {
+            kind: ActionKind::FileChange,
+            target: "docs/guide.md".into(),
+            summary: "Edit docs/guide.md".into(),
+            detail: json!({}),
+            paths: vec!["docs/guide.md".into()],
+        };
+        let protected_write = ActionAsk {
+            kind: ActionKind::FileChange,
+            target: ".env".into(),
+            summary: "Edit .env".into(),
+            detail: json!({}),
+            paths: vec![".env".into()],
+        };
+
+        // 1. In-lease write is auto-approved under Supervised when Autopilot is on.
+        assert_eq!(
+            core.crew_review_action(&bot_supervised, &in_lease_write)
+                .await,
+            Review::Approved
+        );
+        // 2. Configured project check command is auto-approved.
+        assert_eq!(
+            core.crew_review_action(&bot_supervised, &command_ask("cargo test -p orbyn-core"))
+                .await,
+            Review::Approved
+        );
+        // 3. Out-of-lease write is denied fail-closed.
+        assert!(matches!(
+            core.crew_review_action(&bot_supervised, &out_of_lease_write)
+                .await,
+            Review::Deny(ref msg) if msg.contains("owned_paths")
+        ));
+        // 4. Protected secret file write is denied by hard rule.
+        assert!(matches!(
+            core.crew_review_action(&bot_supervised, &protected_write)
+                .await,
+            Review::Deny(_)
+        ));
+        // 5. Autopilot Mode::Off falls back to Pass for in-lease writes and checks.
+        core.set_crew_autopilot_mode(&ModeScope::Repo(project.id.clone()), Mode::Off)
+            .unwrap();
+        assert_eq!(
+            core.crew_review_action(&bot_supervised, &in_lease_write)
+                .await,
+            Review::Pass
+        );
+        assert_eq!(
+            core.crew_review_action(&bot_supervised, &command_ask("cargo test -p orbyn-core"))
+                .await,
+            Review::Pass
+        );
+        // Out-of-lease write stays denied even with Autopilot Off.
+        assert!(matches!(
+            core.crew_review_action(&bot_supervised, &out_of_lease_write)
+                .await,
+            Review::Deny(_)
+        ));
 
         core.runs.shutdown().await;
     }
