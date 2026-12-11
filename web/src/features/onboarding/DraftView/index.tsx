@@ -187,6 +187,7 @@ export function DraftView({ projectId }: { projectId: string | null }) {
       skill_profile: null,
     });
     putThread(thread);
+    draftCrew.rememberForThread(thread.id);
     const attached = await Promise.all(files.map((file) => api.uploadAttachment(thread.id, file)));
     const shots = await Promise.all(snapShots.map(async (shot) => {
       try {
@@ -198,10 +199,23 @@ export function DraftView({ projectId }: { projectId: string | null }) {
         throw failure;
       }
     }));
+    const attachmentIds = [...attached, ...shots].map((file) => file.id);
+    const routeOutcome = await draftCrew.routeChannelPost(
+      thread.id,
+      text,
+      attachmentIds.length > 0,
+      setError,
+    );
+    if (routeOutcome === "blocked") {
+      return null;
+    }
+    if (routeOutcome === "dispatched") {
+      return thread;
+    }
     const run = await api.startRun(
       thread.id,
       text,
-      [...attached, ...shots].map((file) => file.id),
+      attachmentIds,
       {
         ...(pickedEffort ? { effort: pickedEffort } : {}),
         ...(Object.keys(extras).length > 0 ? { options: extras } : {}),
@@ -229,6 +243,10 @@ export function DraftView({ projectId }: { projectId: string | null }) {
   const submitDraft = async (background: boolean) => {
     const text = prompt.trim();
     if (!text || busy || checkoutLoading || checkoutError || modelDefaults.loading || modelDefaults.error || !engine || untrusted()) return;
+    if (draftCrew.isBlockedFor(text)) {
+      setError(draftCrew.blockedMessage);
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
@@ -240,6 +258,7 @@ export function DraftView({ projectId }: { projectId: string | null }) {
             ? uniquePurpose(worktree)
             : slugify(worktree) || uniquePurpose(text);
       const thread = await launch({ engine: engine.id, model: pickedModel }, purpose, text);
+      if (!thread) return;
       setPrompt("");
       setFiles([]);
       setSnapShots([]);
@@ -417,7 +436,7 @@ export function DraftView({ projectId }: { projectId: string | null }) {
                         No engine
                       </span>
                     )}
-                    <button type="submit" className="send-btn" aria-label="Send" disabled={!prompt.trim() || busy || checkoutLoading || !!checkoutError || modelDefaults.loading || !!modelDefaults.error || !engine}>
+                    <button type="submit" className="send-btn" aria-label="Send" disabled={!prompt.trim() || busy || checkoutLoading || !!checkoutError || modelDefaults.loading || !!modelDefaults.error || !engine || draftCrew.isBlockedFor(prompt.trim())}>
                       <ArrowUp size={16} aria-hidden />
                     </button>
                   </div>

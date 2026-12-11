@@ -20,6 +20,21 @@ export interface CrewMentionBot {
 
 export type ChannelRouteOutcome = "admit" | "dispatched" | "blocked";
 
+/** Carries a user's Team/Solo mode chosen in DraftView onto the newly created thread. */
+const initialThreadModes = new Map<string, { mode: CrewThreadMode; soloOnce: boolean }>();
+
+export function rememberInitialThreadMode(
+  threadId: string,
+  mode: CrewThreadMode,
+  soloOnce = false,
+): void {
+  initialThreadModes.set(threadId, { mode, soloOnce });
+}
+
+export function clearInitialThreadModes(): void {
+  initialThreadModes.clear();
+}
+
 function setupGateMessage(staleReasons?: readonly string[]): string {
   if (staleReasons && staleReasons.length > 0) {
     return `Team setup needs attention: ${staleReasons.join(" · ")}. Use Set up team or Run Solo once.`;
@@ -44,17 +59,28 @@ export function useComposerCrew(
   const hydrateProject = useCrewProfiles((state) => state.hydrateProject);
   const applySetupGate = useCrewProfiles((state) => state.applySetupGate);
 
-  const [modeOverride, setModeOverride] = useState<CrewThreadMode | null>(null);
-  const [soloOnce, setSoloOnce] = useState(false);
+  const [modeOverride, setModeOverride] = useState<CrewThreadMode | null>(
+    () => initialThreadModes.get(thread.id)?.mode ?? null,
+  );
+  const [soloOnce, setSoloOnce] = useState(
+    () => initialThreadModes.get(thread.id)?.soloOnce ?? false,
+  );
 
   useEffect(() => {
-    setModeOverride(null);
-    setSoloOnce(false);
+    const remembered = initialThreadModes.get(thread.id);
+    if (remembered) {
+      initialThreadModes.delete(thread.id);
+      setModeOverride(remembered.mode);
+      setSoloOnce(remembered.soloOnce);
+    } else {
+      setModeOverride(null);
+      setSoloOnce(false);
+    }
     if (!crewEnabled || !thread.project_id) return;
     const abort = new AbortController();
     void hydrateProject(thread.project_id, abort.signal);
     return () => abort.abort();
-  }, [crewEnabled, thread.project_id, hydrateProject]);
+  }, [crewEnabled, thread.id, thread.project_id, hydrateProject]);
 
   const mode: CrewThreadMode =
     modeOverride ?? storedProfile?.defaultThreadMode ?? globalMode;
@@ -65,9 +91,18 @@ export function useComposerCrew(
     if (!crewEnabled || mode !== "team") return [];
     const roleMap: Record<string, BotRole> = {
       chief: "chief_of_staff",
+      chief_of_staff: "chief_of_staff",
       build: "builder",
+      builder: "builder",
       review: "reviewer",
+      reviewer: "reviewer",
       research: "researcher",
+      researcher: "researcher",
+      design: "designer",
+      designer: "designer",
+      qa: "qa",
+      tester: "qa",
+      custom: "custom",
     };
     return roles
       .filter((entry) => entry.enabled && entry.role !== "chief")
@@ -115,7 +150,10 @@ export function useComposerCrew(
    * mentions, while letting plain prompts on Unconfigured projects run directly
    * alongside the non-blocking "Set up team" banner.
    */
-  const routeChannelPost = async (text: string): Promise<ChannelRouteOutcome> => {
+  const routeChannelPost = async (
+    text: string,
+    hasAttachments = false,
+  ): Promise<ChannelRouteOutcome> => {
     if (!crewEnabled) return "admit";
     const hasMention = /(^|\s)@[A-Za-z0-9_-]+/.test(text);
     if (mode === "solo" || soloOnce) {
@@ -139,6 +177,12 @@ export function useComposerCrew(
 
     if (profileStatus === "unconfigured" && !hasMention) {
       return "admit";
+    }
+    if (hasMention && hasAttachments) {
+      setError(
+        "Direct @bot mentions do not forward attachments yet. Remove attachments or send to Chief of Staff without @mention.",
+      );
+      return "blocked";
     }
 
     try {

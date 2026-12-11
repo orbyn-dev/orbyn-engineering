@@ -178,7 +178,10 @@ export function Composer({
 
   const trigger = menuDismissed ? null : triggerAt(draft, caret);
   const suggestId = useId();
-  const lookupKey = trigger ? `${thread.id}:${crew.mode}:${trigger.char}:${trigger.query}` : `${thread.id}:idle`;
+  const mentionKey = crew.mentionBots.map((bot) => `${bot.id}:${bot.name}:${bot.role}`).join(",");
+  const lookupKey = trigger
+    ? `${thread.id}:${crew.mode}:${mentionKey}:${trigger.char}:${trigger.query}`
+    : `${thread.id}:idle`;
   const lookup = useAsync<Suggestion[]>(lookupKey, (signal) => loadSuggestions(trigger, thread, skillsInSlash, signal, crew.mentionBots), { enabled: trigger !== null });
   const matches = useMemo(() => (trigger ? (lookup.data ?? []).slice(0, MENU_ROWS) : []), [trigger, lookup.data]);
   const menuOpen = matches.length > 0;
@@ -259,11 +262,14 @@ export function Composer({
     setError(null);
     if (!withoutApprovals) gate.clear();
     try {
-      const routeOutcome = await crew.routeChannelPost(prompt.trim());
+      const hasOutboundAttachments = attachments.length > 0 || transcripts.ids.length > 0;
+      const routeOutcome = await crew.routeChannelPost(prompt.trim(), hasOutboundAttachments);
       if (routeOutcome === "blocked") return false;
       if (routeOutcome === "dispatched") {
-        setAttachments([]);
-        transcripts.consume();
+        if (!hasOutboundAttachments) {
+          setAttachments([]);
+          transcripts.consume();
+        }
         consumeChips(thread.id, chips);
         setRecall(null);
         const current = useUi.getState().drafts[thread.id] ?? "";

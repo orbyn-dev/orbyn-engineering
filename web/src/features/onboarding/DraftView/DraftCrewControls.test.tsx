@@ -63,4 +63,60 @@ describe("DraftCrewControls", () => {
     expect(screen.getByRole("tablist", { name: "Reply scope" })).toBeInTheDocument();
     expect(screen.queryByRole("status", { name: "Set up team" })).toBeNull();
   });
+
+  it("blocks stale projects and unconfigured @mentions, while allowing plain unconfigured prompts", () => {
+    useCrewProfiles.getState().saveProjectProfile("proj-stale", {
+      status: "stale",
+      staleReasons: ["Builder model unavailable"],
+    });
+    const staleRef: { current: ReturnType<typeof useDraftCrewControls> | null } = { current: null };
+    function StaleProbe() {
+      staleRef.current = useDraftCrewControls("proj-stale", false);
+      return null;
+    }
+    const { unmount } = render(<StaleProbe />);
+    expect(staleRef.current!.isBlockedFor("fix the login bug")).toBe(true);
+    unmount();
+
+    const uncfgRef: { current: ReturnType<typeof useDraftCrewControls> | null } = { current: null };
+    function UncfgProbe() {
+      uncfgRef.current = useDraftCrewControls("proj-uncfg", false);
+      return null;
+    }
+    render(<UncfgProbe />);
+    expect(uncfgRef.current!.isBlockedFor("hello")).toBe(false);
+    expect(uncfgRef.current!.isBlockedFor("@Builder fix it")).toBe(true);
+  });
+
+  it("routes @mention posts via postThreadChannel on ready Team drafts", async () => {
+    useCrewProfiles.getState().saveProjectProfile("proj-ready", { status: "ready" });
+    vi.restoreAllMocks();
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes("/channel/post")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              target: { kind: "direct_bot", bot_id: "build" },
+              stale_reasons: [],
+              enqueued_task_ids: ["task-1"],
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          ),
+        );
+      }
+      return Promise.reject(new Error("offline"));
+    });
+    const ref: { current: ReturnType<typeof useDraftCrewControls> | null } = { current: null };
+    function Probe() {
+      ref.current = useDraftCrewControls("proj-ready", false);
+      return null;
+    }
+    render(<Probe />);
+    const setError = vi.fn();
+    const outcome = await ref.current!.routeChannelPost("th-1", "@Builder check this", false, setError);
+    expect(outcome).toBe("dispatched");
+    expect(fetchSpy).toHaveBeenCalled();
+    expect(setError).not.toHaveBeenCalled();
+  });
 });
