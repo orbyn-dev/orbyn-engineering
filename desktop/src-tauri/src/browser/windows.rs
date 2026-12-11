@@ -235,19 +235,19 @@ pub(super) fn capture(
         _window
             .0
             .with_webview(move |webview| {
-                if let Err(why) = start(
-                    &webview,
-                    &requested,
+                if let Err(why) = start(PageStart {
+                    webview: &webview,
+                    url: &requested,
                     viewport,
                     deadline,
-                    watched_by_start,
-                    started.clone(),
+                    ended: watched_by_start,
+                    events: started.clone(),
                     process,
                     job,
                     closed,
-                    guarded,
-                    recording,
-                ) {
+                    latest: guarded,
+                    record_console: recording,
+                }) {
                     let _ = started.send(Event::Failed(why));
                 }
             })
@@ -331,11 +331,11 @@ pub(super) fn capture(
     let _ = answers.send(outcome);
 }
 
-/// Puts the guards and the page's own area in place on the window's own thread, and only then asks
-/// for the page.
-fn start(
-    webview: &tauri::webview::PlatformWebview,
-    url: &url::Url,
+/// One page's job context, handed to the window's own thread as one value: the webview to guard, the
+/// address to ask it for, the limit, the channels the guards answer on and the job's own names.
+struct PageStart<'a> {
+    webview: &'a tauri::webview::PlatformWebview,
+    url: &'a url::Url,
     viewport: (u32, u32),
     deadline: Instant,
     ended: Arc<AtomicBool>,
@@ -345,7 +345,24 @@ fn start(
     closed: Arc<AtomicBool>,
     latest: Arc<Mutex<Option<u64>>>,
     record_console: bool,
-) -> Result<(), String> {
+}
+
+/// Puts the guards and the page's own area in place on the window's own thread, and only then asks
+/// for the page.
+fn start(setup: PageStart<'_>) -> Result<(), String> {
+    let PageStart {
+        webview,
+        url,
+        viewport,
+        deadline,
+        ended,
+        events,
+        process,
+        job,
+        closed,
+        latest,
+        record_console,
+    } = setup;
     let core: ICoreWebView2 = unsafe { webview.controller().CoreWebView2() }
         .map_err(|error| format!("The page's browser is not ready: {error}."))?;
 
