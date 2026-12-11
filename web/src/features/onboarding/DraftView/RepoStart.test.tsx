@@ -4,7 +4,11 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../mock/api";
 import { createReposMock } from "../../../../mock/repos";
 import type { EngineModels, EngineStatus } from "../../../api/types";
+import { api } from "../../../api/client";
+import { useConnection } from "../../../product/state/connection";
 import { useModelStore } from "../../../product/state/modelStore";
+import { DEFAULT_CREW_GLOBAL, useCrewProfiles } from "../../crew/home/crewProfileStore";
+import { toWireProjectProfile } from "../../crew/home/crewProfileCodec";
 import { setReposApi } from "../../repos";
 import { installMockFetch } from "../../../test-support";
 import { RepoStart } from "./RepoStart";
@@ -127,4 +131,44 @@ it("says Orbyn cannot ask for a non-Cursor engine in the repository dialog", asy
   const dialog = await screen.findByRole("dialog", { name: /New thread in orbyn/ });
   expect(within(dialog).getByText("Orbyn cannot ask before Kiro acts. Supervised and Auto-accept edits are not available here.")).toBeVisible();
   expect(within(dialog).queryByText(/sandbox/i)).toBeNull();
+});
+
+it("wires Crew SetupGate, Team|Solo toggle, and @mention routing into multi-repo NewThreadDialog", async () => {
+  useConnection.setState({ crewPreview: true });
+  const readyProfile = {
+    ...useCrewProfiles.getState().getProjectProfile("p1"),
+    status: "ready" as const,
+  };
+  mock.crewChannel.handle(
+    "PUT",
+    "/api/crew/projects/p1/profile",
+    toWireProjectProfile(readyProfile, DEFAULT_CREW_GLOBAL),
+  );
+  useCrewProfiles.setState({
+    global: structuredClone(DEFAULT_CREW_GLOBAL),
+    projects: { p1: readyProfile },
+  });
+
+  const repos = createReposMock();
+  setReposApi(repos);
+  const startRunSpy = vi.spyOn(api, "startRun");
+  const fetchSpy = vi.spyOn(globalThis, "fetch");
+
+  draw();
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "Repositories: 4" }));
+  const dialog = await screen.findByRole("dialog", { name: /New thread in orbyn/ });
+  expect(within(dialog).getByText("Mode")).toBeVisible();
+  expect(within(dialog).getByRole("tab", { name: "Team" })).toHaveAttribute("aria-selected", "true");
+
+  // Direct @Builder routes via /channel/post without passing message to startThread or starting CoS run.
+  await user.type(within(dialog).getByRole("textbox", { name: "First message" }), "@Builder fix login");
+  await user.click(within(dialog).getByRole("button", { name: "Start in 2 repositories" }));
+
+  await waitFor(() => expect(repos.writes).toHaveLength(1));
+  expect(repos.starts[0]).not.toHaveProperty("message");
+  expect(startRunSpy).not.toHaveBeenCalled();
+  expect(
+    fetchSpy.mock.calls.some(([url]) => String(url).includes("/channel/post")),
+  ).toBe(true);
 });

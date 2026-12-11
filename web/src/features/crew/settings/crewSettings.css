@@ -192,6 +192,22 @@
   gap: 8px 16px;
 }
 
+.crew-block-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.crew-settings .crew-role-type-add {
+  width: auto;
+  min-width: 104px;
+  height: 28px;
+  min-height: 28px;
+  padding: 0 24px 0 8px;
+  font-size: var(--text-meta);
+}
+
 .crew-block-titles {
   display: flex;
   flex-direction: column;
@@ -236,6 +252,11 @@
   border-bottom: 1px solid var(--color-border);
 }
 
+.crew-template-table[data-has-removable="true"] .crew-template-row {
+  grid-template-columns: minmax(112px, 1.2fr) minmax(88px, 0.9fr) minmax(112px, 1.2fr) minmax(88px, 0.8fr) 68px 116px;
+  min-width: 624px;
+}
+
 .crew-template-head {
   min-height: 28px;
   color: var(--color-muted);
@@ -268,6 +289,15 @@
 
 .crew-template-cell[data-align="end"] {
   justify-content: flex-end;
+  gap: 6px;
+}
+
+.crew-role-end-controls {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  flex: none;
 }
 
 .crew-role-cell {
@@ -276,6 +306,14 @@
   gap: 6px;
   min-width: 0;
   width: 100%;
+}
+
+.crew-role-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1 1 80px;
+  min-width: 0;
 }
 
 .crew-role-cell .bf-root {
@@ -298,16 +336,27 @@
   background: var(--bot-build);
 }
 
+.crew-role-dot[data-role="design"] {
+  background: var(--bot-designer);
+}
+
 .crew-role-dot[data-role="review"] {
   background: var(--bot-review);
+}
+
+.crew-role-dot[data-role="qa"] {
+  background: var(--bot-qa);
 }
 
 .crew-role-dot[data-role="research"] {
   background: var(--bot-research);
 }
 
+.crew-role-dot[data-role="custom"] {
+  background: var(--color-primary);
+}
+
 .crew-settings .crew-role-cell .crew-role-name-input {
-  flex: 1 1 80px;
   min-width: 0;
   width: 100%;
   height: 28px;
@@ -321,6 +370,18 @@
   font-weight: 500;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.crew-settings .crew-role-cell .crew-role-type-select {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  height: 24px;
+  min-height: 24px;
+  padding: 0 20px 0 4px;
+  background-position: right 4px center;
+  font-size: var(--text-label);
+  color: var(--color-muted);
 }
 
 .crew-settings .crew-role-cell .crew-role-name-input:hover,
@@ -347,16 +408,13 @@
 }
 
 @media (max-width: 768px) {
-  .crew-template-head {
-    display: none;
-  }
-
   .crew-template-table {
     border-top: 0;
     gap: 10px;
   }
 
-  .crew-template-row {
+  .crew-template-row:not(.crew-template-head),
+  .crew-template-table[data-has-removable="true"] .crew-template-row:not(.crew-template-head) {
     display: flex;
     flex-direction: column;
     align-items: stretch;
@@ -366,6 +424,11 @@
     border: 1px solid var(--color-border);
     border-radius: var(--radius-lg);
     background: var(--color-sunken);
+  }
+
+  .crew-template-head,
+  .crew-template-table[data-has-removable="true"] .crew-template-head {
+    display: none;
   }
 
   .crew-template-cell {
