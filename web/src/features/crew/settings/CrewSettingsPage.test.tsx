@@ -408,14 +408,26 @@ describe("Settings › Crew (CrewSettingsPage)", () => {
     const headers = within(table).getAllByRole("columnheader");
     expect(headers.map((h) => h.textContent)).toEqual([
       "Role",
-      "Provider",
       "Model",
       "Effort",
       "Isolated",
       "Enabled",
     ]);
-    expect(headers[4]).toHaveAttribute("data-align", "center");
-    expect(headers[5]).toHaveAttribute("data-align", "end");
+    expect(headers[3]).toHaveAttribute("data-align", "center");
+    expect(headers[4]).toHaveAttribute("data-align", "end");
+
+    const logos = Array.from(table.querySelectorAll<SVGSVGElement>(".crew-model-combo svg.provider-logo"));
+    expect(logos).toHaveLength(4);
+    expect(logos.map((el) => el.getAttribute("data-provider"))).toEqual([
+      "claude",
+      "codex",
+      "claude",
+      "opencode",
+    ]);
+    for (const logo of logos) {
+      expect(logo).toHaveAttribute("width", "14");
+      expect(logo).toHaveAttribute("height", "14");
+    }
 
     const chiefEffort = screen.getByRole("combobox", { name: "Effort for Chief of Staff" });
     expect(within(chiefEffort).getAllByRole("option").map((o) => o.textContent)).toEqual([
@@ -447,9 +459,11 @@ describe("Settings › Crew (CrewSettingsPage)", () => {
       "Default",
     ]);
 
-    // Switching Reviewer from Claude High to OpenCode resets effort to Default
+    // Switching Reviewer from Claude High to OpenCode resets effort to Default and updates ProviderLogo
     await user.selectOptions(screen.getByRole("combobox", { name: "Provider for Reviewer" }), "OpenCode");
     expect(useCrewProfiles.getState().global.roles.find((r) => r.id === "review")?.effort).toBe("Default");
+    const updatedLogos = Array.from(table.querySelectorAll<SVGSVGElement>(".crew-model-combo svg.provider-logo"));
+    expect(updatedLogos[2]).toHaveAttribute("data-provider", "opencode");
     const reviewerEffort = screen.getByRole("combobox", { name: "Effort for Reviewer" });
     expect(within(reviewerEffort).getAllByRole("option").map((o) => o.textContent)).toEqual(["Default"]);
     expect(reviewerEffort).toHaveAttribute("title", "Uses the model's default reasoning effort");

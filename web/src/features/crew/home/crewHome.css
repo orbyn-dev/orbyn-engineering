@@ -205,6 +205,7 @@
 .ch-model-pill {
   display: inline-flex;
   align-items: center;
+  gap: 5px;
   max-width: 100%;
   padding: 2px 8px;
   border-radius: var(--radius-pill);
@@ -216,6 +217,13 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.ch-model-pill-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
 }
 
 .ch-card-task {
@@ -513,26 +521,22 @@
 }
 
 .ch-role-table th:nth-child(3) {
-  width: 14%;
+  width: 26%;
 }
 
 .ch-role-table th:nth-child(4) {
-  width: 16%;
-}
-
-.ch-role-table th:nth-child(5) {
   width: 12%;
 }
 
-.ch-role-table th:nth-child(6) {
+.ch-role-table th:nth-child(5) {
   width: 76px;
 }
 
-.ch-role-table th:nth-child(7) {
+.ch-role-table th:nth-child(6) {
   width: 68px;
 }
 
-.ch-role-table[data-has-removable="true"] th:nth-child(7) {
+.ch-role-table[data-has-removable="true"] th:nth-child(6) {
   width: 124px;
 }
 
@@ -642,6 +646,77 @@
   text-overflow: ellipsis;
   overflow: hidden;
   white-space: nowrap;
+}
+
+.ch-model-combo {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+  min-height: 32px;
+  height: 32px;
+  padding: 0 2px;
+  border: 1px solid var(--color-borderStrong);
+  border-radius: var(--radius-md);
+  background: var(--color-background);
+}
+
+.ch-model-combo:has(:focus-visible) {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 1px;
+}
+
+.ch-provider-picker {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  flex: none;
+  border-radius: var(--radius-sm);
+}
+
+.ch-provider-picker:hover {
+  background: var(--color-hover);
+}
+
+.ch-provider-picker:has(:focus-visible) {
+  background: var(--color-hover);
+  outline: 2px solid var(--color-focus);
+  outline-offset: -1px;
+}
+
+.ch-provider-overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  padding: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.ch-model-inline-select {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  border: 0;
+  border-radius: 0;
+  background-color: transparent;
+  padding: 0 20px 0 4px;
+  background-position: right 4px center;
+  font-size: var(--text-meta);
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.ch-model-inline-select:focus-visible {
+  outline: none;
 }
 
 .ch-rules-list {

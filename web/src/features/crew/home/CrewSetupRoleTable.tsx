@@ -1,5 +1,6 @@
 import type { JSX } from "react";
 import type { EngineModels, ModelInfo } from "../../../api/types";
+import { ProviderLogo } from "../../../product/ui/ProviderLogo";
 import { Button } from "../../../ui/controls";
 import { BotFace } from "../bot-faces";
 import {
@@ -52,7 +53,6 @@ export function CrewSetupRoleTable({
         <tr>
           <th scope="col">Role</th>
           <th scope="col">Responsibility</th>
-          <th scope="col">Provider</th>
           <th scope="col">Model</th>
           <th scope="col">Effort</th>
           <th scope="col" data-align="center">Isolated</th>
@@ -128,41 +128,45 @@ export function CrewSetupRoleTable({
               </td>
               <td>{role.responsibility}</td>
               <td>
-                <select
-                  aria-label={`${roleLabel} provider`}
-                  className="ch-role-select"
-                  value={role.provider}
-                  onChange={(event) => onProviderChange(role, event.target.value)}
-                >
-                  {providerOptions.map((provider) => (
-                    <option key={provider} value={provider}>
-                      {provider}
-                    </option>
-                  ))}
-                </select>
-              </td>
-              <td>
-                <select
-                  aria-label={`${roleLabel} model`}
-                  className="ch-role-select"
-                  value={selectedModel}
-                  onChange={(event) => {
-                    const nextModel = event.target.value;
-                    const nextEffort = defaultEffortForModel(
-                      role.provider,
-                      nextModel,
-                      role.effort,
-                      engineEntry,
-                    );
-                    onUpdateRole(role.id, { model: nextModel, effort: nextEffort });
-                  }}
-                >
-                  {modelOptions.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
+                <div className="ch-model-combo">
+                  <span className="ch-provider-picker">
+                    <ProviderLogo provider={role.provider} size={14} decorative />
+                    <select
+                      aria-label={`${roleLabel} provider`}
+                      title={`Provider: ${role.provider}`}
+                      className="ch-provider-overlay"
+                      value={role.provider}
+                      onChange={(event) => onProviderChange(role, event.target.value)}
+                    >
+                      {providerOptions.map((provider) => (
+                        <option key={provider} value={provider}>
+                          {provider}
+                        </option>
+                      ))}
+                    </select>
+                  </span>
+                  <select
+                    aria-label={`${roleLabel} model`}
+                    className="ch-model-inline-select"
+                    value={selectedModel}
+                    onChange={(event) => {
+                      const nextModel = event.target.value;
+                      const nextEffort = defaultEffortForModel(
+                        role.provider,
+                        nextModel,
+                        role.effort,
+                        engineEntry,
+                      );
+                      onUpdateRole(role.id, { model: nextModel, effort: nextEffort });
+                    }}
+                  >
+                    {modelOptions.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </td>
               <td>
                 <select
