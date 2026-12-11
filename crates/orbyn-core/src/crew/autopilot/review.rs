@@ -2732,6 +2732,7 @@ mod tests {
                 scratch: false,
             })
             .unwrap();
+        core.store.trust_project(&project.id, "test").unwrap();
         let parent = core
             .store
             .create_thread(NewThread {
