@@ -25,11 +25,23 @@ it("answers null, with no error, when the list is 404, and then asks for no thre
 
 it("reads the list and the thread's repositories without the person key, and a 404 thread is null", async () => {
   const view = { repositories: [row], clone_directory: null, max_per_thread: 8 };
-  const fetching = stub(json(view), json([]), json({ code: "not_found", message: "x" }, 404));
+  const fetching = stub(json(view), json([]), json({ code: "not_found", message: "x" }, 404), json([]));
   expect(await reposApi().list("p1")).toEqual(view);
   expect(await reposApi().threadRepos("t1")).toEqual([]);
   expect(await reposApi().threadRepos("t2")).toBeNull();
+  // Once multi-repo is known to be offered, an ordinary thread's 404 does not disable later thread reads.
+  expect(await reposApi().threadRepos("t3")).toEqual([]);
   expect(call(fetching, 1)).toMatchObject({ method: "GET", path: "/api/threads/t1/repos", key: null });
+});
+
+it("caches feature-off on a threadRepos 404 when multi-repo has not been offered, stopping repeated 404 requests", async () => {
+  const fetching = stub(json({ code: "not_found", message: "repositories not found" }, 404));
+  expect(await reposApi().threadRepos("t1")).toBeNull();
+  expect(await reposApi().threadRepos("t1")).toBeNull();
+  expect(await reposApi().threadRepos("t2")).toBeNull();
+  expect(await reposApi().taskFolder("t1")).toBeNull();
+  expect(fetching).toHaveBeenCalledTimes(1);
+  expect(call(fetching)).toMatchObject({ method: "GET", path: "/api/threads/t1/repos", key: null });
 });
 
 it("treats an answer that is not a repository list as nothing", async () => {

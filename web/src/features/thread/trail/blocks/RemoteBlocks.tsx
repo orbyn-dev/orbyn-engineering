@@ -1,5 +1,5 @@
 import { Globe, GitFork, Link2, Plug } from "lucide-react";
-import { argEntries, callLabel, plain, subagentTask, isWebAddress, hostOf } from "../../toolCalls";
+import { argEntries, callLabel, plain, pluralize, subagentEffort, subagentModel, subagentTask, isWebAddress, hostOf } from "../../toolCalls";
 import { BlockHead, Kvs } from "./BlockParts";
 import { InspectItem } from "./InspectItem";
 import type { BlockContext } from "./types";
@@ -53,15 +53,33 @@ export function mcpBlock({ item, cwd, out, timing }: BlockContext) {
   );
 }
 
-/** A subagent's task and result. */
-export function subagentBlock({ item, cwd, body, out, timing }: BlockContext) {
+/** A subagent's model, task, result, tool count and nested activity (tc-subagent). */
+export function subagentBlock({ item, cwd, body, out, duration, timing, subagent }: BlockContext) {
+  const name = callLabel(item, cwd).object ?? "Subagent";
+  const model = subagent?.model ?? subagentModel(body);
+  const effort = subagent?.effort ?? subagentEffort(body);
+  const meta = [model, effort].filter(Boolean).join(" · ");
   const rows: [string, string][] = [];
   const task = subagentTask(body) ?? "";
   if (task) rows.push(["Task", task]);
   if (out) rows.push(["Result", plain(out)]);
+  const toolCount = subagent?.toolCount ?? 0;
+  if (toolCount > 0) {
+    const used = [pluralize(toolCount, "tool call", "tool calls")];
+    if (duration) used.push(duration);
+    rows.push(["Used", used.join(" · ")]);
+  }
+  if (subagent?.recentTools && subagent.recentTools.length > 0) {
+    rows.push(["Tools", subagent.recentTools.join(", ")]);
+  }
+  if (subagent?.recentText) rows.push(["Activity", subagent.recentText]);
+  if (subagent?.transcriptPath) rows.push(["Transcript", subagent.transcriptPath]);
   return (
     <div className="cb">
-      <BlockHead lead={<GitFork size={14} />}>{callLabel(item, cwd).object ?? "Subagent"}</BlockHead>
+      <BlockHead lead={<GitFork size={14} />}>
+        {name}
+        {meta ? ` · ${meta}` : ""}
+      </BlockHead>
       {rows.length ? <Kvs rows={rows} /> : null}
       <div className="cf">
         {timing()}

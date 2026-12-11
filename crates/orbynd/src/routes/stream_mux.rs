@@ -341,43 +341,101 @@ async fn start(
             })
         }
         Topic::VcsBranch(pairs) => {
-            // The explorer's lease keeps the watch alive and answers the explorer's refusals; the first read adds the Git one.
+            // Validate pairs, acquire the explorer lease, and reject non-Git projects synchronously,
+            // then run the initial Git reads inside the task so subscribe returns 204 immediately.
+            let parsed = watch_pairs(&pairs)?;
             let (_, watches) = explorer_lease(&core, &pairs).await?;
-            let follow = core.vcs_branch_follow(&watch_pairs(&pairs)?).await?;
-            let frames = stream::unfold(follow, |mut follow| async move {
-                follow.next().await.map(|item| (item, follow))
-            });
-            spawn_worktree_follow(hub, id, tx, key, watches, frames)
+            ensure_git_projects(&core, &parsed)?;
+            spawn_worktree_follow(hub, id, tx, key, watches, async move {
+                let follow = core.vcs_branch_follow(&parsed).await?;
+                Ok(stream::unfold(follow, |mut follow| async move {
+                    follow.next().await.map(|item| (item, follow))
+                }))
+            })
         }
         Topic::VcsStatus(pairs) => {
-            // The explorer's lease keeps the watch alive and answers the explorer's refusals; the first read adds the Git one.
+            // Validate pairs, acquire the explorer lease, and reject non-Git projects synchronously,
+            // then run the initial Git reads inside the task so subscribe returns 204 immediately.
+            let parsed = watch_pairs(&pairs)?;
             let (_, watches) = explorer_lease(&core, &pairs).await?;
-            let follow = core.vcs_status_follow(&watch_pairs(&pairs)?).await?;
-            let frames = stream::unfold(follow, |mut follow| async move {
-                follow.next().await.map(|item| (item, follow))
-            });
-            spawn_worktree_follow(hub, id, tx, key, watches, frames)
+            ensure_git_projects(&core, &parsed)?;
+            spawn_worktree_follow(hub, id, tx, key, watches, async move {
+                let follow = core.vcs_status_follow(&parsed).await?;
+                Ok(stream::unfold(follow, |mut follow| async move {
+                    follow.next().await.map(|item| (item, follow))
+                }))
+            })
         }
     })
 }
 
-fn spawn_worktree_follow<T, S>(
+fn ensure_git_projects(core: &Core, pairs: &[(String, String)]) -> Result<(), CoreError> {
+    for (project_id, _) in pairs {
+        let project = core.store.project(project_id)?;
+        if !project.is_git {
+            return Err(CoreError::Invalid(
+                "That folder is not a Git repository.".into(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn vcs_close_reason(error: &CoreError) -> &'static str {
+    match error {
+        CoreError::NotFound(_) => "not_found",
+        CoreError::FolderUntrusted | CoreError::FolderUntrustedFiles => "forbidden",
+        CoreError::Invalid(_) => "refused",
+        CoreError::Gone(_) => "gone",
+        _ => "unavailable",
+    }
+}
+
+fn spawn_worktree_follow<T, S, F>(
     hub: Arc<Hub>,
     id: String,
     tx: mpsc::Sender<Out>,
     key: String,
     watches: Vec<Arc<orbyn_core::project::explorer::ExplorerWatch>>,
-    frames: S,
+    init: F,
 ) -> JoinHandle<()>
 where
     T: serde::Serialize + Send + 'static,
     S: Stream<Item = T> + Send + 'static,
+    F: std::future::Future<Output = Result<S, CoreError>> + Send + 'static,
 {
     tokio::spawn(async move {
-        tokio::pin!(frames);
-        let ended =
-            futures_util::future::select_all(watches.iter().map(|watch| Box::pin(watch.stopped())));
+        let ended = async {
+            if watches.is_empty() {
+                std::future::pending::<()>().await;
+            } else {
+                futures_util::future::select_all(
+                    watches.iter().map(|watch| Box::pin(watch.stopped())),
+                )
+                .await;
+            }
+        };
         tokio::pin!(ended);
+        let frames = tokio::select! {
+            result = init => match result {
+                Ok(frames) => frames,
+                Err(error) => {
+                    put(
+                        &hub,
+                        &id,
+                        &tx,
+                        control(&key, "closed", Some(vcs_close_reason(&error))),
+                    )
+                    .await;
+                    return;
+                }
+            },
+            () = &mut ended => {
+                put(&hub, &id, &tx, control(&key, "closed", Some("gone"))).await;
+                return;
+            }
+        };
+        tokio::pin!(frames);
         loop {
             tokio::select! {
                 next = frames.next() => {
@@ -387,7 +445,7 @@ where
                         return;
                     }
                 }
-                _ = &mut ended => break,
+                () = &mut ended => break,
             }
         }
         put(&hub, &id, &tx, control(&key, "closed", Some("gone"))).await;
@@ -434,5 +492,62 @@ mod tests {
         );
         assert!(matches!(hub.sender(&id, "alice"), Err(CoreError::Gone(_))));
         drop(rx);
+    }
+
+    #[tokio::test]
+    async fn worktree_follow_returns_immediately_and_streams_frames_once_async_setup_completes() {
+        let hub = Arc::new(Hub::with_patience(Duration::from_secs(1)));
+        let (id, mut rx, _lease) = hub.open("alice").unwrap();
+        let tx = hub.sender(&id, "alice").unwrap();
+        let (release, ready) = tokio::sync::oneshot::channel::<()>();
+        let topic = "vcs-status:[[\"p1\",\"wt-1\"]]".to_owned();
+        let handle = spawn_worktree_follow(
+            hub.clone(),
+            id.clone(),
+            tx,
+            topic.clone(),
+            Vec::new(),
+            async move {
+                let _ = ready.await;
+                Ok(stream::iter(vec![
+                    json!({ "branch": "main", "changed": 0 }),
+                ]))
+            },
+        );
+        // The subscribe path returned a JoinHandle without awaiting `ready`.
+        assert!(rx.try_recv().is_err());
+        release.send(()).unwrap();
+        let first = rx.recv().await.expect("initial snapshot frame");
+        assert_eq!(first.topic, topic);
+        match first.body {
+            Body::Event(payload) => assert_eq!(payload["branch"], "main"),
+            Body::Control(word, reason) => panic!("expected event, got control {word} {reason:?}"),
+        }
+        let closed = rx.recv().await.expect("closed frame when stream ends");
+        assert!(matches!(closed.body, Body::Control("closed", Some("gone"))));
+        let _ = handle.await;
+    }
+
+    #[tokio::test]
+    async fn worktree_follow_emits_closed_control_when_async_setup_fails() {
+        let hub = Arc::new(Hub::with_patience(Duration::from_secs(1)));
+        let (id, mut rx, _lease) = hub.open("alice").unwrap();
+        let tx = hub.sender(&id, "alice").unwrap();
+        let topic = "vcs-branch:[[\"p1\",\"wt-1\"]]".to_owned();
+        let handle = spawn_worktree_follow::<Value, stream::Empty<Value>, _>(
+            hub.clone(),
+            id.clone(),
+            tx,
+            topic.clone(),
+            Vec::new(),
+            async { Err(CoreError::NotFound("worktree".into())) },
+        );
+        let frame = rx.recv().await.expect("closed control frame");
+        assert_eq!(frame.topic, topic);
+        assert!(matches!(
+            frame.body,
+            Body::Control("closed", Some("not_found"))
+        ));
+        let _ = handle.await;
     }
 }

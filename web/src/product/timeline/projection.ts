@@ -3,6 +3,7 @@ import { compactedUsage, compactingActivity, compactionSettledNotice, isRunningC
 import { readMcpAppMarker } from "./mcpAppBridge";
 import { readPiNotify } from "./piNotify";
 import { approvalFromContent, diffFiles, outcomeType, planSteps } from "./snapshots";
+import { applySubagentActivity, settleSubagentForTool } from "./subagent";
 import type { RunSpan, SentAttachment, SubagentActivity, ThreadItem, ThreadLog, TimelineEntry, WorkflowState } from "./types";
 import type { AgUiEvent, JsonValue, WireThreadEvent } from "../../api/types";
 
@@ -235,6 +236,7 @@ function applyEvent(fold: Fold, wire: WireThreadEvent, engineName: string | null
         done: true,
         endedAt: item.endedAt ?? wire.ts,
       }));
+      fold.subagents = settleSubagentForTool(fold.subagents, event.toolCallId, "completed");
       break;
     case "ACTIVITY_SNAPSHOT": {
       const key = scoped("act", event.messageId);
@@ -350,6 +352,11 @@ function applyEvent(fold: Fold, wire: WireThreadEvent, engineName: string | null
         const outcome = body?.outcome;
         if (typeof body?.toolCallId === "string" && (outcome === "success" || outcome === "failure")) {
           patch(fold, scoped("tool", body.toolCallId), "tool", (item) => ({ ...item, outcome }));
+          fold.subagents = settleSubagentForTool(
+            fold.subagents,
+            body.toolCallId,
+            outcome === "failure" ? "failed" : "completed",
+          );
         }
       } else if (event.name === "mcp_app.context") {
         const body = record(event.value);
@@ -388,16 +395,7 @@ function applyEvent(fold: Fold, wire: WireThreadEvent, engineName: string | null
           patch(fold, scoped("tool", body.toolCallId), "tool", (item) => ({ ...item, exitCode: code }));
         }
       } else if (event.name === "subagent.activity") {
-        const body = record(event.value);
-        const text = (key: string) => {
-          const value = body?.[key];
-          return typeof value === "string" ? value : null;
-        };
-        const id = text("id");
-        if (id) {
-          const next = { id, tool: text("tool"), status: text("status"), agentPath: text("agentPath") };
-          fold.subagents = [...fold.subagents.filter((agent) => agent.id !== id), next];
-        }
+        fold.subagents = applySubagentActivity(fold.subagents, event.value);
       } else if (event.name === "context.compacting") {
         const { key, content } = compactingActivity(event.value, wire.run_id);
         put(fold, { ...base, key, kind: "activity", activityType: "context-compaction", content });

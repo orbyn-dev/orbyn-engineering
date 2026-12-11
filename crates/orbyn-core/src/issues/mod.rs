@@ -177,6 +177,10 @@ pub(crate) struct IssueEdit<'a> {
 #[async_trait]
 pub(crate) trait IssueSource: Send + Sync {
     async fn list(&self, scope: &str, query: &IssueQuery) -> Result<ScopeList>;
+    /// Like [`Self::list`], when the caller discards `counts` and wants to avoid extra count queries.
+    async fn list_without_counts(&self, scope: &str, query: &IssueQuery) -> Result<ScopeList> {
+        self.list(scope, query).await
+    }
     async fn get(&self, scope: &str, key: &str) -> Result<IssueDetail>;
     /// The scopes the tracker itself names when a connection stores none. Only Linear needs this: a team key
     /// cannot be read from a git remote (docs/issues.md, "Linear as built").
@@ -477,8 +481,17 @@ impl IssueDesk {
 
     /// The key one listing is cached under: its connection's tracker and scope, then every filter, sort, limit and
     /// page the query carries. [`Self::scope_prefix`] names the part a write drops.
-    fn list_key(kind: TrackerKind, scope: &str, query: &IssueQuery) -> String {
-        format!("{}{query:?}", Self::scope_prefix(kind, scope))
+    fn list_key(
+        kind: TrackerKind,
+        scope: &str,
+        query: &IssueQuery,
+        include_counts: bool,
+    ) -> String {
+        if include_counts {
+            format!("{}{query:?}", Self::scope_prefix(kind, scope))
+        } else {
+            format!("{}nocounts:{query:?}", Self::scope_prefix(kind, scope))
+        }
     }
 
     /// What every cached listing of one connection's scope starts with: the tracker and the scope, each ending at a
@@ -600,14 +613,23 @@ impl Core {
         if project.scratch || !project.is_git || !project.trusted {
             return Ok(None);
         }
-        let root = std::path::Path::new(&project.path);
+        self.checkout_issue_reader(std::path::Path::new(&project.path))
+            .await
+    }
+
+    /// Resolves the issue reader for one git checkout path (its `origin` remote matched against
+    /// connected trackers). Callers must have already verified folder trust.
+    pub(crate) async fn checkout_issue_reader(
+        &self,
+        root: &std::path::Path,
+    ) -> Result<Option<ProjectReader>> {
         let Ok(url) = crate::source_control::git::git(root, &["remote", "get-url", "origin"]).await
         else {
             return Ok(None);
         };
         let remote = crate::source_control::git::text(&url);
         let connections = self.store.tracker_connections()?;
-        // Fast path: match the project's remote URL against GitHub (if `gh` is available)
+        // Fast path: match the checkout's remote URL against GitHub (if `gh` is available)
         // or stored tracker connections before touching keychain status for unrelated trackers.
         if crate::host::process::resolve("gh").is_some() {
             let gh_conn = connections
@@ -663,7 +685,18 @@ impl Core {
         scope: &str,
         query: &IssueQuery,
     ) -> Result<ScopeList> {
-        self.scope_list(tracker, scope, query).await
+        self.scope_list_inner(tracker, scope, query, true).await
+    }
+
+    /// Like [`Self::scope_issues`], for callers that discard `counts` (such as `orbyn_issue_list`)
+    /// so trackers like GitHub skip extra Search API count queries.
+    pub(crate) async fn scope_issues_without_counts(
+        &self,
+        tracker: TrackerKind,
+        scope: &str,
+        query: &IssueQuery,
+    ) -> Result<ScopeList> {
+        self.scope_list_inner(tracker, scope, query, false).await
     }
 
     /// What the project's tracker reports about dependency or advisory updates. GitHub answers from its
@@ -1043,7 +1076,18 @@ impl Core {
         scope: &str,
         query: &IssueQuery,
     ) -> Result<ScopeList> {
-        let id = IssueDesk::list_key(kind, scope, query);
+        self.scope_list_inner(kind, scope, query, true).await
+    }
+
+    async fn scope_list_inner(
+        &self,
+        kind: TrackerKind,
+        scope: &str,
+        query: &IssueQuery,
+        include_counts: bool,
+    ) -> Result<ScopeList> {
+        let id = IssueDesk::list_key(kind, scope, query, include_counts);
+        let counted_id = (!include_counts).then(|| IssueDesk::list_key(kind, scope, query, true));
         // The answer is asked for without the lock, so a write can drop this scope while the request is out. The count
         // read here says whether that happened: if it did, the answer is the tracker as it was before the write and it
         // stays out of the cache, so the next listing reads the tracker again instead of serving a page a write undid.
@@ -1053,15 +1097,23 @@ impl Core {
                 .cache
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
-            match cache.get(&id) {
-                Some(hit) => return Ok(hit),
-                None => cache.dropped,
+            if let Some(hit) = counted_id
+                .as_deref()
+                .and_then(|key| cache.get(key))
+                .or_else(|| cache.get(&id))
+            {
+                return Ok(hit);
             }
+            cache.dropped
         };
-        let fresh = tokio::time::timeout(
-            Duration::from_secs(25),
-            self.issue_source(kind)?.list(scope, query),
-        )
+        let source = self.issue_source(kind)?;
+        let fresh = tokio::time::timeout(Duration::from_secs(25), async {
+            if include_counts {
+                source.list(scope, query).await
+            } else {
+                source.list_without_counts(scope, query).await
+            }
+        })
         .await
         .map_err(|_| {
             CoreError::TrackerUnavailable("The issue tracker took too long to answer.".into())
