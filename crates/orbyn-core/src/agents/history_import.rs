@@ -710,8 +710,10 @@ mod tests {
             .clone()
     }
 
-    /// Pi's own layout: `sessions/--<cwd with "/" as "-">--/<time with ":" as "-">_<uuid>.jsonl`,
-    /// a `session` line, then entries that form a tree through `parentId`.
+    /// Pi's own layout: `sessions/--<cwd with its separators as "-">--/<time with ":" as
+    /// "-">_<uuid>.jsonl`, a `session` line, then entries that form a tree through `parentId`.
+    /// On Windows the drive colon is replaced as well, since a folder name cannot hold one:
+    /// `C:\Users\ana\proj` is `--C--Users-ana-proj--`. The scan below never reads this name.
     fn pi_file(agent: &Path, cwd: &str, stamp: &str, id: &str) -> PathBuf {
         let folder = format!(
             "--{}--",
@@ -972,5 +974,178 @@ mod tests {
         assert_eq!(pi_stats(&file, &mut spent).map(|s| s.messages), Some(2));
         assert_eq!(spent, size);
         assert!(pi_stats(&dir.path().join("missing.jsonl"), &mut spent).is_none());
+    }
+
+    #[test]
+    fn a_pi_file_is_found_under_any_folder_name_because_the_scan_never_reads_it() {
+        let dir = TempDir::new();
+        let core = core(&dir);
+        let folder = dir.path().join("pi-work");
+        std::fs::create_dir_all(&folder).unwrap();
+        let cwd = folder.to_str().unwrap().to_owned();
+        let agent = dir.path().join("pi-agent");
+        let id = "019b0000-0000-7000-8000-000000000004";
+        // A name Pi never writes, two folders down: the scan goes by the `.jsonl` file and
+        // the `cwd` in the `session` line, so Pi's `--<folder>--` spelling decides nothing.
+        let file = agent
+            .join("sessions")
+            .join("not-pis-name")
+            .join("nested")
+            .join("one.jsonl");
+        write(&file, &pi_lines(id, &cwd, "Explain the build", 1));
+        let (scan, _) = pi_scan(&core, &agent);
+        assert_eq!(scan.sessions.len(), 1, "{scan:?}");
+        assert_eq!(scan.sessions[0].cwd, cwd);
+        assert_eq!(scan.sessions[0].title, "Explain the build");
+    }
+
+    /// A Pi folder recorded with the drive letter and backslashes, in other case than the
+    /// project is registered with: Windows paths are case-insensitive, so it is the same
+    /// folder and the same project.
+    #[cfg(windows)]
+    #[test]
+    fn a_windows_drive_folder_lists_and_matches_its_project_whatever_the_case() {
+        let dir = TempDir::new();
+        let core = core(&dir);
+        let folder = dir.path().join("pi-work");
+        std::fs::create_dir_all(&folder).unwrap();
+        // The real folder, as it is written: a drive letter and backslashes on Windows.
+        let cwd = folder.to_str().unwrap().to_owned();
+        assert!(Path::new(&cwd).is_absolute(), "{cwd}");
+        // The same folder in other case, spelled through the prefix that already resolves.
+        let shouted = dir.path().join("PI-WORK").to_str().unwrap().to_owned();
+        assert_ne!(shouted, cwd, "the test needs a second spelling");
+        let agent = dir.path().join("pi-agent");
+        let id = "019b0000-0000-7000-8000-000000000010";
+        write(
+            &pi_file(&agent, &shouted, "2026-12-05T10-00-00-000Z", id),
+            &pi_lines(id, &shouted, "Fix   the\nbuild", 2),
+        );
+
+        let (scan, _) = pi_scan(&core, &agent);
+        assert_eq!(scan.sessions.len(), 1, "{scan:?}");
+        assert_eq!(scan.sessions[0].cwd, shouted);
+        assert_eq!(scan.sessions[0].title, "Fix the build");
+        assert!(scan.sessions[0].project_id.is_none(), "{scan:?}");
+
+        // The folder registered as it is written is the project of the other spelling.
+        let project = pi_project(&core, &cwd);
+        let (scan, _) = pi_scan(&core, &agent);
+        assert_eq!(
+            scan.sessions[0].project_id.as_deref(),
+            Some(project.id.as_str()),
+            "{scan:?}"
+        );
+        assert!(!scan.sessions[0].importable);
+        core.store.trust_project(&project.id, "test").unwrap();
+        let request = ImportHistorySession {
+            engine: "pi".into(),
+            session_id: id.into(),
+        };
+        let imported = core
+            .import_from(pi_scan(&core, &agent).1, &request)
+            .unwrap();
+        assert!(imported.imported);
+        let thread = core.store.thread(&imported.thread_id).unwrap();
+        assert_eq!(thread.cwd, project.path);
+    }
+
+    /// A UNC folder is absolute on Windows, so the session is listed and left for a project
+    /// to claim; a folder with no drive (`C:proj`, `\Users\ana`) names none on its own.
+    #[cfg(windows)]
+    #[test]
+    fn a_windows_scan_takes_a_unc_folder_and_refuses_a_folder_with_no_drive() {
+        let dir = TempDir::new();
+        let core = core(&dir);
+        let agent = dir.path().join("pi-agent");
+        let unc = r"\\server\share\proj";
+        let unc_id = "019b0000-0000-7000-8000-000000000011";
+        write(
+            &pi_file(&agent, unc, "2026-12-05T10-00-00-000Z", unc_id),
+            &pi_lines(unc_id, unc, "List the share", 1),
+        );
+        for (index, cwd) in [r"C:proj", r"\Users\ana\proj"].into_iter().enumerate() {
+            let id = format!("019b0000-0000-7000-8000-00000000002{index}");
+            let stamp = format!("2026-12-05T10-0{index}-00-000Z");
+            write(
+                &pi_file(&agent, cwd, &stamp, &id),
+                &pi_lines(&id, cwd, "No drive", 1),
+            );
+        }
+
+        let (scan, _) = pi_scan(&core, &agent);
+        assert_eq!(scan.sessions.len(), 1, "{scan:?}");
+        assert_eq!(scan.sessions[0].cwd, unc);
+        assert_eq!(scan.sessions[0].title, "List the share");
+        assert!(scan.sessions[0].project_id.is_none(), "{scan:?}");
+    }
+
+    /// Pi's folder name on Windows: the separators and the drive colon become `-`, because
+    /// a Windows folder name cannot hold a colon (`--C:-Users-ana-proj--` is refused by the
+    /// system). The name is the test's layout only; the scan never reads it.
+    #[cfg(windows)]
+    #[test]
+    fn a_windows_pi_folder_name_replaces_the_drive_colon_and_both_separators() {
+        let file = pi_file(
+            Path::new(r"C:\agent"),
+            r"C:\Users\ana\proj",
+            "2026-12-05T10-00-00-000Z",
+            "019b0000-0000-7000-8000-000000000012",
+        );
+        let name = file
+            .parent()
+            .unwrap()
+            .file_name()
+            .unwrap()
+            .to_str()
+            .unwrap();
+        assert_eq!(name, "--C--Users-ana-proj--");
+        assert!(
+            !name.contains(':'),
+            "a Windows folder name cannot hold a colon"
+        );
+        assert_eq!(
+            file.file_name().unwrap().to_str().unwrap(),
+            "2026-12-05T10-00-00-000Z_019b0000-0000-7000-8000-000000000012.jsonl"
+        );
+    }
+
+    /// Windows links are reparse points, which `file_type` reports as neither a file nor a
+    /// folder, so the scan leaves them alone as it does on Unix. A machine without the
+    /// privilege to make a link cannot run this case.
+    #[cfg(windows)]
+    #[test]
+    fn a_windows_pi_scan_follows_no_link_out_of_the_agent_folder() {
+        let dir = TempDir::new();
+        let core = core(&dir);
+        let folder = dir.path().join("pi-work");
+        std::fs::create_dir_all(&folder).unwrap();
+        let cwd = folder.to_str().unwrap().to_owned();
+        let agent = dir.path().join("pi-agent");
+        let kept = "019b0000-0000-7000-8000-000000000013";
+        write(
+            &pi_file(&agent, &cwd, "2026-12-05T10-00-00-000Z", kept),
+            &pi_lines(kept, &cwd, "kept", 1),
+        );
+        let outside = dir.path().join("outside");
+        let leak = "019b0000-0000-7000-8000-000000000014";
+        let leaked = pi_file(&outside, &cwd, "2026-12-05T10-01-00-000Z", leak);
+        write(&leaked, &pi_lines(leak, &cwd, "outside", 1));
+        let sessions = agent.join("sessions");
+        let file_link = std::os::windows::fs::symlink_file(&leaked, sessions.join("leak.jsonl"));
+        let dir_link =
+            std::os::windows::fs::symlink_dir(outside.join("sessions"), sessions.join("linked"));
+        if file_link.is_err() || dir_link.is_err() {
+            return;
+        }
+
+        let (scan, _) = pi_scan(&core, &agent);
+        let ids: Vec<&str> = scan
+            .sessions
+            .iter()
+            .map(|s| s.session_id.as_str())
+            .collect();
+        assert_eq!(ids, [kept], "{scan:?}");
+        assert!(!format!("{scan:?}").contains("outside"));
     }
 }
