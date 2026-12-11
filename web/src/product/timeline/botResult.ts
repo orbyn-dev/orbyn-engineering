@@ -1,0 +1,58 @@
+import type { JsonValue } from "../../api/types";
+import type { BotResultItem, BotResultStatus } from "./types";
+
+function record(value: JsonValue | undefined): { [key in string]?: JsonValue } | null {
+  if (value === undefined) return null;
+  return typeof value === "object" && value !== null && !Array.isArray(value) ? value : null;
+}
+
+function normalizeStatus(raw: string | null): BotResultStatus {
+  const lower = (raw ?? "").trim().toLowerCase();
+  if (lower === "failed" || lower === "error") return "Failed";
+  if (lower === "stopped" || lower === "cancelled" || lower === "canceled") return "Stopped";
+  return "Done";
+}
+
+/** Defensively parses a `crew.bot_result` custom event payload into a `BotResultItem`. */
+export function readBotResult(
+  value: JsonValue | undefined,
+  base: { seq: number; ts: string; runId: string | null },
+): BotResultItem | null {
+  const body = record(value);
+  if (!body) return null;
+  const str = (key: string): string | null => {
+    const v = body[key];
+    return typeof v === "string" && v.trim().length > 0 ? v : null;
+  };
+  const botId = str("botId");
+  const taskId = str("taskId");
+  if (!botId || !taskId) return null;
+  return {
+    ...base,
+    key: `bot_result:${taskId}:${base.seq}`,
+    kind: "bot_result",
+    botId,
+    botName: str("botName") ?? botId,
+    role: str("role") ?? "custom",
+    taskId,
+    workerThreadId: str("workerThreadId"),
+    worktree: str("worktree"),
+    status: normalizeStatus(str("status")),
+    summary: str("summary"),
+    error: str("error"),
+    fallbackMessageId: str("messageId"),
+  };
+}
+
+/** True when a legacy synthetic `crew-bot-*` assistant chunk matches an already projected bot task. */
+export function matchesLegacyBotResultMessage(
+  messageId: string,
+  delta: string,
+  taskIds: ReadonlySet<string>,
+): boolean {
+  if (!messageId.startsWith("crew-bot-") || taskIds.size === 0) return false;
+  for (const taskId of taskIds) {
+    if (delta.includes(`\`${taskId}\``)) return true;
+  }
+  return false;
+}

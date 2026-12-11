@@ -1,6 +1,12 @@
+import type { CSSProperties } from "react";
 import { useUi } from "../../../product/state/ui";
 import "./botFaces.css";
-import { DEFAULT_BOT_STATUS_LABEL, type BotStatusPillProps } from "./types";
+import { motionPhase } from "./phase";
+import {
+  DEFAULT_BOT_STATUS_LABEL,
+  type BotAnimMode,
+  type BotStatusPillProps,
+} from "./types";
 
 /** Elevated or compact sidebar status pill paired with BotFace state and optional role tint. */
 export function BotStatusPill({
@@ -10,11 +16,20 @@ export function BotStatusPill({
   compact = false,
   muted = false,
   animated,
+  animMode,
+  phaseSeed,
   className,
 }: BotStatusPillProps) {
   const botAnimations = useUi((ui) => ui.botAnimations);
-  const isAnimated = animated ?? botAnimations;
+  const botAnimMode = useUi((ui) => ui.botAnimMode);
+  const isAnimated = animated ?? (botAnimations && botAnimMode !== "off");
+  const resolvedAnimMode: BotAnimMode = !isAnimated
+    ? "off"
+    : animMode ?? (botAnimMode === "expressive" ? "expressive" : "subtle");
   const text = label ?? DEFAULT_BOT_STATUS_LABEL[state];
+  const style = {
+    "--bf-phase": String(motionPhase(`${role ?? "custom"}:${phaseSeed ?? text}`)),
+  } as CSSProperties;
 
   return (
     <span
@@ -24,6 +39,8 @@ export function BotStatusPill({
       data-compact={compact ? "true" : "false"}
       data-muted={muted ? "true" : "false"}
       data-animated={isAnimated ? "true" : "false"}
+      data-anim-mode={resolvedAnimMode}
+      style={style}
     >
       {state === "compacting" ? (
         <span className="bf-pill-spin" aria-hidden="true" />

@@ -1,15 +1,12 @@
+import { matchesLegacyBotResultMessage, readBotResult } from "./botResult";
 import { compactedUsage, compactingActivity, compactionSettledNotice, isRunningCompactionActivity } from "./compaction";
 import { readMcpAppMarker } from "./mcpAppBridge";
 import { readPiNotify } from "./piNotify";
-import type { DiffSummaryItem, PlanStep, RunSpan, SentAttachment, SubagentActivity, ThreadItem, ThreadLog, TimelineEntry, WorkflowState } from "./types";
-import type {
-  ActionKind,
-  AgUiEvent,
-  Approval,
-  ApprovalState,
-  JsonValue,
-  WireThreadEvent,
-} from "../../api/types";
+import { approvalFromContent, diffFiles, outcomeType, planSteps } from "./snapshots";
+import type { RunSpan, SentAttachment, SubagentActivity, ThreadItem, ThreadLog, TimelineEntry, WorkflowState } from "./types";
+import type { AgUiEvent, JsonValue, WireThreadEvent } from "../../api/types";
+
+export { approvalFromContent };
 
 const WORKFLOW_STATES: readonly string[] = ["running", "completed", "failed", "stopped"];
 export const emptyLog: ThreadLog = {
@@ -38,93 +35,6 @@ function isWireSource(value: JsonValue | undefined): boolean {
     && typeof source.window_title === "string";
 }
 
-const ACTION_KINDS: readonly string[] = ["command", "file_change", "tool", "computer", "browser", "network"] satisfies ActionKind[];
-const APPROVAL_STATES: readonly string[] = ["pending", "allowed", "denied", "expired"] satisfies ApprovalState[];
-
-/** Reads an approval from an activity snapshot; null when it isn't one. */
-export function approvalFromContent(
-  content: JsonValue,
-  threadId: string,
-  runId: string | null,
-  ts: string,
-): Approval | null {
-  const body = record(content);
-  if (!body) return null;
-  const id = body.id ?? body.approval_id;
-  if (typeof id !== "string") return null;
-  const str = (key: string) => {
-    const value = body[key];
-    return typeof value === "string" ? value : null;
-  };
-  const kind = str("kind");
-  const state = str("state");
-  return {
-    id,
-    thread_id: str("thread_id") ?? threadId,
-    run_id: str("run_id") ?? runId ?? "",
-    kind: kind && ACTION_KINDS.includes(kind) ? (kind as ActionKind) : "tool",
-    summary: str("summary") ?? "Approval requested",
-    detail: body.detail ?? null,
-    state: state && APPROVAL_STATES.includes(state) ? (state as ApprovalState) : "pending",
-    decided_by: str("decided_by"),
-    decided_at: str("decided_at"),
-    created_at: str("created_at") ?? ts,
-    via: viaFrom(body.via),
-  };
-}
-
-/** The Code Mode origin of an approval, read loosely: it is only drawn, never decided on. */
-function viaFrom(value: unknown): Approval["via"] {
-  if (typeof value !== "object" || value === null) return null;
-  const { code_run: run, call, script_sha256: sha } = value as Record<string, unknown>;
-  return typeof run === "string" && typeof call === "number" && typeof sha === "string"
-    ? { code_run: run, call, script_sha256: sha }
-    : null;
-}
-
-function planSteps(content: JsonValue): PlanStep[] {
-  const body = record(content);
-  const raw = Array.isArray(content)
-    ? content
-    : (body?.steps ?? body?.entries ?? body?.items ?? null);
-  if (!Array.isArray(raw)) return [];
-  const steps: PlanStep[] = [];
-  for (const entry of raw) {
-    if (typeof entry === "string") {
-      steps.push({ text: entry, status: null });
-      continue;
-    }
-    const step = record(entry);
-    if (!step) continue;
-    const text = step.title ?? step.text ?? step.content ?? step.description;
-    if (typeof text !== "string") continue;
-    steps.push({ text, status: typeof step.status === "string" ? step.status : null });
-  }
-  return steps;
-}
-
-function diffFiles(content: JsonValue): DiffSummaryItem["files"] {
-  const body = record(content);
-  const raw = Array.isArray(content) ? content : (body?.files ?? null);
-  if (!Array.isArray(raw)) return [];
-  const files: DiffSummaryItem["files"] = [];
-  for (const entry of raw) {
-    const file = record(entry);
-    if (!file || typeof file.path !== "string") continue;
-    files.push({
-      path: file.path,
-      additions: typeof file.additions === "number" ? file.additions : null,
-      deletions: typeof file.deletions === "number" ? file.deletions : null,
-    });
-  }
-  return files;
-}
-
-function outcomeType(outcome: JsonValue | null): string | null {
-  const body = outcome === null ? null : record(outcome);
-  return typeof body?.type === "string" ? body.type : null;
-}
-
 /** Mutable working copy used while folding one batch. */
 interface Fold {
   threadId: string;
@@ -136,6 +46,16 @@ interface Fold {
   usage: JsonValue | null;
   /** What each run's message carried, by run id. */
   sent: Record<string, readonly SentAttachment[]>;
+  suppressedMessages: Set<string>;
+  botResultTaskIds: Set<string>;
+}
+
+function removeItemByKey(fold: Fold, key: string): void {
+  const at = fold.index.get(key);
+  if (at === undefined) return;
+  fold.items.splice(at, 1);
+  fold.index.clear();
+  for (let i = 0; i < fold.items.length; i += 1) fold.index.set(fold.items[i]!.key, i);
 }
 
 /** A note that is the same every time, or one worded from the event and the thread's engine. */
@@ -238,6 +158,7 @@ function applyEvent(fold: Fold, wire: WireThreadEvent, engineName: string | null
       log("Run failed", event.message, "error");
       break;
     case "TEXT_MESSAGE_START": {
+      if (fold.suppressedMessages.has(event.messageId)) break;
       const carried = event.role === "user" && wire.run_id ? fold.sent[wire.run_id] : undefined;
       put(fold, {
         ...base,
@@ -250,13 +171,19 @@ function applyEvent(fold: Fold, wire: WireThreadEvent, engineName: string | null
       });
       break;
     }
-    case "TEXT_MESSAGE_CONTENT":
-      patch(fold, scoped("msg", event.messageId), "message", (item) => ({
-        ...item,
-        text: item.text + event.delta,
-      }));
+    case "TEXT_MESSAGE_CONTENT": {
+      if (fold.suppressedMessages.has(event.messageId)) break;
+      const key = scoped("msg", event.messageId);
+      if (matchesLegacyBotResultMessage(event.messageId, event.delta, fold.botResultTaskIds)) {
+        fold.suppressedMessages.add(event.messageId);
+        removeItemByKey(fold, key);
+        break;
+      }
+      patch(fold, key, "message", (item) => ({ ...item, text: item.text + event.delta }));
       break;
+    }
     case "TEXT_MESSAGE_END":
+      if (fold.suppressedMessages.has(event.messageId)) break;
       patch(fold, scoped("msg", event.messageId), "message", (item) => ({ ...item, done: true }));
       break;
     case "REASONING_MESSAGE_START":
@@ -384,6 +311,21 @@ function applyEvent(fold: Fold, wire: WireThreadEvent, engineName: string | null
             const item = fold.items[at];
             if (item?.kind === "message") fold.items[at] = { ...item, attachments: sent };
           }
+        }
+      } else if (event.name === "crew.bot_result") {
+        const result = readBotResult(event.value, base);
+        if (result) {
+          put(fold, result);
+          fold.botResultTaskIds.add(result.taskId);
+          if (result.fallbackMessageId) {
+            fold.suppressedMessages.add(result.fallbackMessageId);
+            removeItemByKey(fold, scoped("msg", result.fallbackMessageId));
+          }
+          log(
+            `${result.botName} (${result.status})`,
+            result.error ?? result.summary,
+            result.status === "Failed" ? "error" : "neutral",
+          );
         }
       } else if (event.name === "engine.retrying") {
         const message = record(event.value)?.message;
@@ -530,6 +472,16 @@ function fold(
   incremental: boolean,
   engineName: string | null,
 ): Pick<ThreadLog, "items" | "timeline" | "runs" | "subagents" | "usage" | "sent"> {
+  const suppressedMessages = new Set<string>();
+  const botResultTaskIds = new Set<string>();
+  if (incremental) {
+    for (const item of log.items) {
+      if (item.kind === "bot_result") {
+        botResultTaskIds.add(item.taskId);
+        if (item.fallbackMessageId) suppressedMessages.add(item.fallbackMessageId);
+      }
+    }
+  }
   const working: Fold = incremental
     ? {
         threadId,
@@ -540,6 +492,8 @@ function fold(
         subagents: [...log.subagents],
         usage: log.usage,
         sent: { ...log.sent },
+        suppressedMessages,
+        botResultTaskIds,
       }
     : {
         threadId,
@@ -550,6 +504,8 @@ function fold(
         subagents: [],
         usage: null,
         sent: {},
+        suppressedMessages,
+        botResultTaskIds,
       };
   for (const event of withoutRewound(events)) applyEvent(working, event, engineName);
   const { items, timeline, runs, subagents, usage, sent } = working;

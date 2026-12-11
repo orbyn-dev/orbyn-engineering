@@ -57,7 +57,7 @@ import { FavoriteEditorShortcut } from "./OpenInEditor";
 import { ProjectActionShortcuts } from "./ProjectActionShortcuts";
 import { RedactionOffChip } from "./RedactionOffChip";
 import { ThreadEngineMarks } from "./ThreadEngineMarks";
-import { CrewSummaryCard } from "../crew";
+import { CrewSummaryCard, isBotWaitingApproval } from "../crew";
 import type { DelegatedBotSummary } from "../../generated/DelegatedBotSummary";
 import { ThreadBotStrip } from "./crew/ThreadBotStrip";
 import { botStatusLabelOf, isDelegatedBotLive } from "./crew/botMapping";
@@ -207,7 +207,9 @@ function RunStatusLine({
   const putThread = useWorkspace((store) => store.putThread);
 
   if (!active && activeBots.length > 0) {
-    const label = activeBots.length === 1 ? "1 bot working" : `${activeBots.length} bots working`;
+    const allWaiting = activeBots.every((bot) => isBotWaitingApproval(bot));
+    const verb = allWaiting ? "waiting" : "working";
+    const label = activeBots.length === 1 ? `1 bot ${verb}` : `${activeBots.length} bots ${verb}`;
     const detail = activeBots.map((bot) => `${bot.bot_name} (${botStatusLabelOf(bot)})`).join(", ");
     return (
       <div className="thread-state run-status-row" role="status">
@@ -387,6 +389,7 @@ export function ThreadView({ id }: { id: string }) {
   const hero =
     !docked &&
     !hasContent &&
+    crewChannel.bots.length === 0 &&
     stream === "live" &&
     thread !== undefined &&
     thread.imported_at === undefined &&

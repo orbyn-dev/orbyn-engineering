@@ -94,6 +94,7 @@ const staysVisible = (item: ThreadItem): boolean => {
     case "diff":
       return true;
     case "stopped":
+    case "bot_result":
       return true;
     case "message":
       return item.role === "user";
