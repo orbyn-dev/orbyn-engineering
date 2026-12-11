@@ -31,6 +31,29 @@ function emptyStateCopyOf(bot: DelegatedBotSummaryExt): string {
   return `No messages yet — message ${bot.bot_name} directly below.`;
 }
 
+function emptyLiveCopyOf(bot: DelegatedBotSummaryExt): string {
+  if (bot.state === "acquiring") return `Starting ${bot.bot_name}…`;
+  if (bot.state === "compacting") return `Compacting ${bot.bot_name}…`;
+  if (bot.state === "queued") return `Starting ${bot.bot_name}…`;
+  if (!bot.worker_thread_id) return `Starting ${bot.bot_name}…`;
+  const trimmed = bot.status_label.trim();
+  if (trimmed && /^working\s*·/i.test(trimmed)) return trimmed;
+  return "Working…";
+}
+
+function liveFooterCopyOf(
+  bot: DelegatedBotSummaryExt,
+  runningTools: readonly ToolItem[],
+): string {
+  if (runningTools.length === 1) return `Running ${runningTools[0]!.name}…`;
+  if (runningTools.length > 1) return `Running ${runningTools.length} tools…`;
+  if (bot.state === "compacting") return "Compacting context…";
+  if (bot.state === "acquiring") return `Starting ${bot.bot_name}…`;
+  const trimmed = bot.status_label.trim();
+  if (trimmed && /^working\s*·/i.test(trimmed)) return trimmed;
+  return "Working…";
+}
+
 /**
  * Live scrollable `(thread, bot)` transcript body for `BotSessionPanel`.
  * Uses the native Chief-of-Staff `TimelineRow` primitives for Markdown, reasoning,
@@ -64,7 +87,7 @@ export function BotSessionTranscript({
     const el = scrollRef.current;
     if (!el || !stickToBottomRef.current) return;
     el.scrollTop = el.scrollHeight;
-  }, [entries, fallbackToolCalls, fallbackSummary, fallbackError]);
+  }, [entries, fallbackToolCalls, fallbackSummary, fallbackError, live]);
 
   const workerThreadId = bot.worker_thread_id ?? null;
   const hasContent =
@@ -72,6 +95,7 @@ export function BotSessionTranscript({
     fallbackToolCalls.length > 0 ||
     Boolean(fallbackSummary) ||
     Boolean(fallbackError);
+  const showActiveEmpty = live || (bot.state === "queued" && bot.queue_depth === 0);
 
   return (
     <div
@@ -93,7 +117,14 @@ export function BotSessionTranscript({
           <span className="crew-bskel-line crew-bskel-line-short" aria-hidden="true" />
         </div>
       ) : !hasContent ? (
-        <p className="crew-chat-empty">{emptyStateCopyOf(bot)}</p>
+        showActiveEmpty ? (
+          <div className="crew-chat-live crew-chat-live-empty" role="status" aria-live="polite">
+            <span className="crew-spin-sm" aria-hidden="true" />
+            <span>{emptyLiveCopyOf(bot)}</span>
+          </div>
+        ) : (
+          <p className="crew-chat-empty">{emptyStateCopyOf(bot)}</p>
+        )
       ) : (
         <TimelineThread.Provider value={workerThreadId}>
           <ThreadScope.Provider value={workerThreadId}>
@@ -130,6 +161,12 @@ export function BotSessionTranscript({
                 <div className="crew-chat-error" role="alert">
                   <AlertCircle size={14} aria-hidden />
                   <span>{fallbackError}</span>
+                </div>
+              ) : null}
+              {live ? (
+                <div className="crew-chat-live" role="status" aria-live="polite">
+                  <span className="crew-spin-sm" aria-hidden="true" />
+                  <span>{liveFooterCopyOf(bot, runningTools)}</span>
                 </div>
               ) : null}
             </div>

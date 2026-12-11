@@ -5,7 +5,9 @@ import * as client from "../../api/client";
 import type { Thread } from "../../api/types";
 import type { ThreadFamily } from "../../generated/ThreadFamily";
 import { useWorkspace } from "../../product/state/workspace";
+import { botTabId, useUi } from "../../product/state/ui";
 import { setViewportWidth } from "../../test-support";
+import { useBotSessionFocus } from "../crew";
 import { FamilyChip, FamilyLine, FamilyPanel } from "./index";
 
 const make = (id: string, parent: string | null, relation: string | null, title = `Thread ${id}`): Thread =>
@@ -98,6 +100,70 @@ describe("Linked chip", () => {
     render(<FamilyChip thread={fork} />);
     await waitFor(() => expect(spy).toHaveBeenCalled());
     await waitFor(() => expect(screen.queryByRole("button", { name: "Linked threads" })).toBeNull());
+  });
+
+  it("routes Crew subagent worker clicks to the parent thread's native bot:<botId> panel tab instead of navigating to a read-only subagent page", async () => {
+    useBotSessionFocus.getState().clear();
+    useUi.setState({ panelOpen: false, panelTab: "details" });
+    const crewWorker = make("w-rev", "a", "subagent", "Crew @review");
+    const crewBuildWorker = make("w-build", "a", "subagent", "Worker custom title");
+    useWorkspace.setState({
+      threads: { a: root, b: fork, "w-rev": crewWorker, "w-build": crewBuildWorker },
+    } as never);
+    serve([root, fork, crewWorker, crewBuildWorker]);
+    const user = userEvent.setup();
+
+    render(
+      <FamilyChip
+        thread={fork}
+        bots={[
+          {
+            thread_id: "a",
+            bot_id: "build",
+            bot_name: "Builder",
+            role: "builder",
+            face_shape: "squircle",
+            face_color: "#4F8EF7",
+            state: "dormant",
+            status_label: "Done",
+            active_task_id: null,
+            queue_depth: 0,
+            worker_thread_id: "w-build",
+          },
+        ]}
+      />,
+    );
+
+    await user.click(await screen.findByRole("button", { name: "Linked threads" }));
+    const dialog = await screen.findByRole("dialog", { name: "Linked threads" });
+
+    // Clicking Crew @review focuses parent "a" + opens bot:review right-panel tab (NOT #/threads/w-rev).
+    await user.click(within(dialog).getByRole("link", { name: /Crew @review/ }));
+    expect(window.location.hash).toBe("#/threads/a");
+    expect(useUi.getState().panelOpen).toBe(true);
+    expect(useUi.getState().panelTab).toBe(botTabId("review"));
+    expect(useBotSessionFocus.getState().focused).toMatchObject({
+      id: "review",
+      label: "Reviewer",
+      threadId: "a",
+      workerThreadId: "w-rev",
+    });
+
+    // Wait for popover close before reopening for the second click check.
+    const chip = screen.getByRole("button", { name: "Linked threads" });
+    await waitFor(() => expect(chip).toHaveAttribute("aria-expanded", "false"));
+    await user.click(chip);
+    const reopened = await screen.findByRole("dialog", { name: "Linked threads" });
+    await user.click(within(reopened).getByRole("link", { name: /Worker custom title/ }));
+    expect(window.location.hash).toBe("#/threads/a");
+    expect(useUi.getState().panelTab).toBe(botTabId("build"));
+    expect(useBotSessionFocus.getState().focused).toMatchObject({
+      id: "build",
+      label: "Builder",
+      threadId: "a",
+      workerThreadId: "w-build",
+    });
+    useBotSessionFocus.getState().clear();
   });
 });
 

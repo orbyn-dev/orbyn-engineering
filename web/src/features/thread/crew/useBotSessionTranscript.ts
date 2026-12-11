@@ -113,6 +113,8 @@ export function useBotSessionTranscript(
   propToolCalls?: readonly BotToolCallItem[],
 ): BotSessionTranscriptState {
   const workerThreadId = bot.worker_thread_id ?? null;
+  const activeState = isBotActiveState(bot.state) ? bot.state : null;
+  const activeTaskId = bot.active_task_id ?? null;
   const [log, setLog] = useState<ThreadLog>(() =>
     workerThreadId ? (getCachedTranscript(workerThreadId) ?? emptyLog) : emptyLog,
   );
@@ -125,6 +127,12 @@ export function useBotSessionTranscript(
   const lastSeqRef = useRef(
     workerThreadId ? (transcriptCache.get(workerThreadId)?.lastSeq ?? 0) : 0,
   );
+  const metaFetchRef = useRef<{
+    workerThreadId: string | null;
+    activeState: string | null;
+    activeTaskId: string | null;
+  }>({ workerThreadId: null, activeState: null, activeTaskId: null });
+  const metaAbortRef = useRef<AbortController | null>(null);
   const optimisticCounterRef = useRef(0);
 
   useEffect(() => {
@@ -132,8 +140,42 @@ export function useBotSessionTranscript(
   }, [bot.bot_id]);
 
   useEffect(() => {
-    setThreadMeta(null);
+    return () => {
+      metaAbortRef.current?.abort();
+      metaAbortRef.current = null;
+    };
+  }, [workerThreadId]);
 
+  useEffect(() => {
+    if (!workerThreadId) {
+      metaAbortRef.current?.abort();
+      metaAbortRef.current = null;
+      metaFetchRef.current = { workerThreadId: null, activeState: null, activeTaskId: null };
+      setThreadMeta(null);
+      return;
+    }
+
+    const prev = metaFetchRef.current;
+    const workerChanged = prev.workerThreadId !== workerThreadId;
+    const enteredActive = activeState !== null && activeState !== prev.activeState;
+    const taskChanged = activeTaskId !== null && activeTaskId !== prev.activeTaskId;
+    metaFetchRef.current = { workerThreadId, activeState, activeTaskId };
+
+    if (!workerChanged && !enteredActive && !taskChanged) return;
+    if (workerChanged) setThreadMeta(null);
+
+    metaAbortRef.current?.abort();
+    const abort = new AbortController();
+    metaAbortRef.current = abort;
+    void api
+      .thread(workerThreadId, abort.signal)
+      .then((thread) => {
+        if (!abort.signal.aborted) setThreadMeta(thread);
+      })
+      .catch(() => undefined);
+  }, [workerThreadId, activeState, activeTaskId]);
+
+  useEffect(() => {
     if (!workerThreadId) {
       lastSeqRef.current = 0;
       setLog(emptyLog);
@@ -154,20 +196,18 @@ export function useBotSessionTranscript(
     }
 
     const abort = new AbortController();
-    void api
-      .thread(workerThreadId, abort.signal)
-      .then((thread) => {
-        if (!abort.signal.aborted) setThreadMeta(thread);
-      })
-      .catch(() => undefined);
+    let pendingResync = false;
 
     const stop = followThread(workerThreadId, {
       lastSeq: () => lastSeqRef.current,
       onEvents: (events: WireThreadEvent[]) => {
         if (abort.signal.aborted || events.length === 0) return;
         setLoading(false);
+        const replaceFromEmpty = pendingResync;
+        pendingResync = false;
         setLog((prev) => {
-          const next = applyEvents(workerThreadId, prev, events, null);
+          const base = replaceFromEmpty ? emptyLog : prev;
+          const next = applyEvents(workerThreadId, base, events, null);
           lastSeqRef.current = next.lastSeq;
           setCachedTranscript(workerThreadId, next);
           return next;
@@ -175,9 +215,8 @@ export function useBotSessionTranscript(
       },
       onResync: () => {
         if (abort.signal.aborted) return;
+        pendingResync = true;
         lastSeqRef.current = 0;
-        transcriptCache.delete(workerThreadId);
-        setLog(emptyLog);
       },
       onStatus: (status) => {
         if (abort.signal.aborted) return;
@@ -253,8 +292,16 @@ export function useBotSessionTranscript(
   }, [log.items, optimistic, bot.bot_id, bot.bot_name]);
 
   const rawActiveRunId = threadMeta?.active_run?.id ?? null;
+  const liveLogRunId = useMemo(() => {
+    if (!isBotActiveState(bot.state)) return null;
+    const openRuns = Object.entries(log.runs).filter(([, span]) => span.endedAt == null);
+    if (openRuns.length === 0) return null;
+    return openRuns[openRuns.length - 1]![0];
+  }, [bot.state, log.runs]);
   const activeRunId =
-    rawActiveRunId && log.runs[rawActiveRunId]?.endedAt == null ? rawActiveRunId : null;
+    rawActiveRunId && log.runs[rawActiveRunId]?.endedAt == null
+      ? rawActiveRunId
+      : liveLogRunId;
   const entries = useMemo(
     () => arrangeTimeline(timelineItems, log.runs, activeRunId),
     [timelineItems, log.runs, activeRunId],

@@ -56,10 +56,14 @@ export type { SkillProposal, SkillProposalLesson } from "./lessons/proposals/typ
 export {
   BotFace,
   BotStatusPill,
+  CREW_MENTION_RE,
   DEFAULT_BOT_STATUS_LABEL,
   ROLE_META,
+  canonicalBotIdMatches,
+  parseCrewSubagentMention,
   readCrewFlowCrewsSafe,
   readCrewThreadBotsSafe,
+  resolveCrewSubagentBot,
   useBotSessionFocus,
   type BotFaceProps,
   type BotRole,
@@ -69,6 +73,8 @@ export {
   type BotSize,
   type BotState,
   type BotStatusPillProps,
+  type CrewRosterEntryLike,
   type FocusedBotSession,
+  type ResolvedCrewSubagentBot,
   type ThreadBotsReadResult,
 } from "./bot-faces";

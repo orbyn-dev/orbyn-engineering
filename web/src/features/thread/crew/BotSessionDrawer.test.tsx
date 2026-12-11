@@ -674,4 +674,152 @@ describe("Interactive BotSessionPanel", () => {
     expect(within(log2).getByText("Cached reply ready.")).toBeInTheDocument();
     expect(within(log2).queryByRole("status", { name: "Loading Builder session" })).toBeNull();
   });
+
+  it("does not flash blank on SSE onResync and atomically replaces the transcript when replay arrives", () => {
+    let capturedHandlers!: sse.StreamHandlers;
+    vi.spyOn(sse, "followThread").mockImplementation((_id, handlers) => {
+      capturedHandlers = handlers;
+      handlers.onStatus("live");
+      return () => undefined;
+    });
+    vi.spyOn(api, "thread").mockResolvedValue({
+      id: "worker-resync",
+      project_id: "proj-1",
+      title: "Crew @build",
+      engine: "claude",
+      model: "sonnet-4-6",
+      cwd: "/repo",
+      worktree: null,
+      skill_profile: null,
+      scratch: false,
+      created_at: "2026-12-08T00:00:00Z",
+      updated_at: "2026-12-08T00:00:00Z",
+      active_run: null,
+      last_run_state: null,
+    });
+
+    render(
+      <BotSessionPanel
+        bot={{ ...ACTIVE_BOT, worker_thread_id: "worker-resync" }}
+        threadId="thread-main"
+        projectId="proj-1"
+      />,
+    );
+
+    act(() => {
+      capturedHandlers?.onEvents([
+        wire(1, { type: "TEXT_MESSAGE_START", messageId: "a1", role: "assistant" }),
+        wire(2, { type: "TEXT_MESSAGE_CONTENT", messageId: "a1", delta: "First turn output." }),
+        wire(3, { type: "TEXT_MESSAGE_END", messageId: "a1" }),
+      ]);
+    });
+
+    const log = screen.getByRole("log", { name: "Builder session transcript" });
+    expect(within(log).getByText("First turn output.")).toBeInTheDocument();
+
+    // Resync must keep showing existing content without flashing blank or "No messages yet".
+    act(() => {
+      capturedHandlers?.onResync?.();
+    });
+    expect(capturedHandlers?.lastSeq()).toBe(0);
+    expect(within(log).getByText("First turn output.")).toBeInTheDocument();
+    expect(within(log).queryByText(/No messages yet/)).toBeNull();
+
+    // Replay batch atomically replaces the transcript from seq 1.
+    act(() => {
+      capturedHandlers?.onEvents([
+        wire(1, { type: "TEXT_MESSAGE_START", messageId: "a2", role: "assistant" }),
+        wire(2, { type: "TEXT_MESSAGE_CONTENT", messageId: "a2", delta: "Resynced fresh output." }),
+        wire(3, { type: "TEXT_MESSAGE_END", messageId: "a2" }),
+      ]);
+    });
+    expect(within(log).queryByText("First turn output.")).toBeNull();
+    expect(within(log).getByText("Resynced fresh output.")).toBeInTheDocument();
+  });
+
+  it("shows active working state instead of No messages yet when live with no events, renders live footer on multi-turn runs, and refreshes threadMeta on turn 2", async () => {
+    let capturedHandlers: sse.StreamHandlers | null = null;
+    vi.spyOn(sse, "followThread").mockImplementation((_id, handlers) => {
+      capturedHandlers = handlers;
+      handlers.onStatus("live");
+      return () => undefined;
+    });
+    const baseThread: Thread = {
+      id: "worker-turn2",
+      project_id: "proj-1",
+      title: "Crew @build",
+      engine: "claude",
+      model: "sonnet-4-6",
+      cwd: "/repo",
+      worktree: null,
+      skill_profile: null,
+      scratch: false,
+      created_at: "2026-12-08T00:00:00Z",
+      updated_at: "2026-12-08T00:00:00Z",
+      active_run: null,
+      last_run_state: "completed",
+    };
+    const threadSpy = vi
+      .spyOn(api, "thread")
+      .mockResolvedValueOnce(baseThread)
+      .mockResolvedValueOnce({
+        ...baseThread,
+        active_run: {
+          id: "run-2",
+          thread_id: "worker-turn2",
+          state: "running",
+          error: null,
+          started_at: "2026-12-08T10:05:00Z",
+          ended_at: null,
+        },
+      });
+
+    // Active bot with no worker_thread_id yet must show Starting <Bot>… (never "No messages yet").
+    const { rerender } = render(
+      <BotSessionPanel
+        bot={{ ...ACTIVE_BOT, state: "acquiring", worker_thread_id: null }}
+        threadId="thread-main"
+        projectId="proj-1"
+      />,
+    );
+    const log = screen.getByRole("log", { name: "Builder session transcript" });
+    expect(within(log).getByText("Starting Builder…")).toBeInTheDocument();
+    expect(within(log).queryByText(/No messages yet/)).toBeNull();
+
+    // Settled persistent bot thread on mount: fetches api.thread once, shows turn 1 transcript, no live footer.
+    rerender(
+      <BotSessionPanel
+        bot={{ ...DORMANT_BOT, worker_thread_id: "worker-turn2" }}
+        threadId="thread-main"
+        projectId="proj-1"
+      />,
+    );
+    await waitFor(() => expect(threadSpy).toHaveBeenCalledTimes(1));
+    act(() => {
+      capturedHandlers?.onEvents([
+        wire(1, { type: "TEXT_MESSAGE_START", messageId: "a1", role: "assistant" }),
+        wire(2, { type: "TEXT_MESSAGE_CONTENT", messageId: "a1", delta: "Turn 1 complete." }),
+        wire(3, { type: "TEXT_MESSAGE_END", messageId: "a1" }),
+      ]);
+    });
+    expect(within(log).getByText("Turn 1 complete.")).toBeInTheDocument();
+    expect(within(log).queryByText("Working…")).toBeNull();
+
+    // Turn 2 starts on the SAME persistent worker_thread_id: refreshes api.thread and shows live footer.
+    rerender(
+      <BotSessionPanel
+        bot={{
+          ...ACTIVE_BOT,
+          state: "executing",
+          active_task_id: "task-turn-2",
+          worker_thread_id: "worker-turn2",
+        }}
+        threadId="thread-main"
+        projectId="proj-1"
+      />,
+    );
+    await waitFor(() => expect(threadSpy).toHaveBeenCalledTimes(2));
+    expect(within(log).getByText("Turn 1 complete.")).toBeInTheDocument();
+    expect(within(log).getByText("Working…")).toBeInTheDocument();
+  });
 });
