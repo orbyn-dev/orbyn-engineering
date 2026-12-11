@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { followTopic, openHubStreams, resetStreamHub, type HubSink } from "./streamHub";
+import { followTopic, openHubStreams, resetStreamHub, resubscribeTopic, type HubSink } from "./streamHub";
 
 const encoder = new TextEncoder();
 
@@ -382,5 +382,65 @@ describe("the window's single event stream", () => {
     stopA();
     stopB();
     expect(openHubStreams()).toBe(0);
+  });
+
+  it("does not head-of-line block thread subscriptions behind slow VCS or explorer subscribes", async () => {
+    let releaseVcs: (response: Response) => void = () => undefined;
+    const service = standIn({
+      subscribe: (body) =>
+        String(body["topic"]).startsWith("vcs-status:")
+          ? new Promise<Response>((resolve) => (releaseVcs = resolve))
+          : new Response(null, { status: 204 }),
+    });
+    const vcs = sink();
+    const thread = sink({ lastSeq: () => 12 });
+    const stopVcs = followTopic('vcs-status:[["p1","w1"]]', vcs.value, () => vi.fn());
+    const stopThread = followTopic("thread:t1", thread.value, () => vi.fn());
+    await settle();
+
+    // Thread subscribed and went live immediately even while vcs-status is still pending.
+    expect(thread.statuses).toContain("live");
+    expect(vcs.statuses).not.toContain("live");
+    expect(service.posts.map((post) => post.body["topic"])).toEqual([
+      'vcs-status:[["p1","w1"]]',
+      "thread:t1",
+    ]);
+
+    // Stopping vcs-status mid-subscribe still orders its unsubscribe after its own subscribe.
+    stopVcs();
+    await settle();
+    expect(service.posts.filter((post) => post.path.endsWith("/unsubscribe"))).toHaveLength(0);
+
+    releaseVcs(new Response(null, { status: 204 }));
+    await settle();
+    expect(
+      service.posts
+        .filter((post) => post.path.endsWith("/unsubscribe"))
+        .map((post) => post.body["topic"]),
+    ).toEqual(['vcs-status:[["p1","w1"]]']);
+
+    stopThread();
+    expect(openHubStreams()).toBe(0);
+  });
+
+  it("resubscribeTopic replays a live topic from its updated lastSeq without dropping the stream", async () => {
+    const service = standIn();
+    let seq = 5;
+    const thread = sink({ lastSeq: () => seq });
+    const stop = followTopic("thread:t1", thread.value, () => vi.fn());
+    await settle();
+    seq = 42;
+    resubscribeTopic("thread:t1");
+    await settle();
+    expect(service.gets()).toBe(1);
+    expect(
+      service.posts
+        .filter((post) => post.path.endsWith("/subscribe"))
+        .map((post) => [post.body["topic"], post.body["last_seq"]]),
+    ).toEqual([
+      ["thread:t1", 5],
+      ["thread:t1", 42],
+    ]);
+    stop();
   });
 });
