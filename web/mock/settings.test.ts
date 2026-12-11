@@ -49,6 +49,37 @@ it("returns typed model defaults and the same scoped override sources to the dra
   api.reset();
 });
 
+it("offers a project override only where the service allows one, and refuses it elsewhere", () => {
+  const api = createMockApi();
+  const project = (api.handle("GET", "/api/projects").body as { id: string }[])[0]!;
+  const scope = { selection: { kind: "checkout" as const, group_key: `mock:${project.id}`, project_id: project.id } };
+  const keys = ["response_streaming_mode", "default_permission_mode", "default_thread_env_mode", "default_model", "crew_backtest_settings"];
+  const read = api.handle("POST", "/api/settings/preferences/query", { scope, keys }).body as ScopedPreferencesResult;
+  const scoped = Object.fromEntries(read.rows.map((row) => [row.key, row.project_scoped]));
+  // crates/orbyn-core/src/settings/preferences.rs DEFINITIONS: these three are device-only
+  // (project: false since 8c3f1cfc5, "old per-project values are ignored"); the backtest
+  // settings are the project-scoped key the mock's catalogue was missing.
+  expect(scoped).toMatchObject({
+    response_streaming_mode: false, default_permission_mode: false, default_thread_env_mode: false,
+    default_model: true, crew_backtest_settings: true,
+  });
+  const write = (key: string, value: string) => api.handle("PUT", "/api/settings/preferences", {
+    scope, membership_version: read.catalog.version,
+    if_match: Object.fromEntries(read.rows.map((row) => [row.key, row.revision])),
+    edits: { [key]: { op: "set", value } },
+  });
+  // preferences.rs set_preferences: a project write of a key that is not set per project is refused.
+  expect(write("default_permission_mode", "supervised")).toMatchObject({ status: 400, body: { code: "invalid_input", message: "default_permission_mode is not set per project." } });
+  expect(write("default_thread_env_mode", "worktree")).toMatchObject({ status: 400, body: { code: "invalid_input", message: "default_thread_env_mode is not set per project." } });
+  expect(write("response_streaming_mode", "turn")).toMatchObject({ status: 400, body: { code: "invalid_input", message: "response_streaming_mode is not set per project." } });
+  // The legacy project route is the same write, so it refuses the same way.
+  expect(api.handle("PUT", `/api/projects/${project.id}/preferences`, { values: { response_streaming_mode: "turn" } }))
+    .toMatchObject({ status: 400, body: { code: "invalid_input", message: "response_streaming_mode is not set per project." } });
+  // A key the service does allow per project still saves at the project's scope.
+  expect(write("default_model", "mock-model")).toMatchObject({ status: 200 });
+  api.reset();
+});
+
 it("reads and saves a checkout's preferences through the legacy routes when checkouts of one repository are grouped", () => {
   const api = createMockApi();
   api.reset("settings-checkouts");
