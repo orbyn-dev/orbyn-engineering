@@ -96,15 +96,7 @@ pub(super) fn answer_request(
                     .to_owned(),
             )
         } else {
-            ask_paths(
-                &events,
-                kind,
-                target.clone(),
-                summary,
-                params.clone(),
-                paths,
-            )
-            .await
+            ask_paths(&events, kind, target, summary, params.clone(), paths).await
         };
         if let Verdict::Deny(reason) = &verdict
             && !cancel.is_cancelled()
@@ -125,7 +117,6 @@ pub(super) fn answer_request(
                         name: "permission.denied".into(),
                         value: json!({
                             "toolCallId": tool_call_id,
-                            "target": target,
                             "reason": reason,
                         }),
                     }

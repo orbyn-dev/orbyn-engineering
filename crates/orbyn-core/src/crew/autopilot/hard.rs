@@ -173,14 +173,11 @@ fn is_connecting_command(command: &Simple) -> bool {
     if !CONNECTING.contains(&program) {
         return false;
     }
-    if matches!(program, "gh" | "glab") {
-        let subcommand = command.args.iter().find(|arg| !arg.starts_with('-'));
-        if matches!(
-            subcommand.map(String::as_str),
-            Some("issue" | "pr" | "mr" | "release")
-        ) {
-            return false;
-        }
+    if matches!(
+        (program, command.args.first().map(String::as_str)),
+        ("gh", Some("issue" | "pr" | "release")) | ("glab", Some("issue" | "mr" | "release"))
+    ) {
+        return false;
     }
     true
 }
@@ -933,6 +930,27 @@ mod account_refused_tests {
         assert!(account_refused(
             ActionKind::Command,
             "python3 -c 'import urllib.request; urllib.request.urlopen(\"http://127.0.0.1/api/crew/autopilot/mode\")'",
+            &[]
+        ));
+        // Cross-CLI aliases, leading flags, and nested command substitutions must stay refused.
+        assert!(account_refused(
+            ActionKind::Command,
+            "gh mr /api/crew/autopilot/mode",
+            &[]
+        ));
+        assert!(account_refused(
+            ActionKind::Command,
+            "glab pr /api/crew/autopilot/mode",
+            &[]
+        ));
+        assert!(account_refused(
+            ActionKind::Command,
+            "gh --flag issue /api/crew/autopilot/mode",
+            &[]
+        ));
+        assert!(account_refused(
+            ActionKind::Command,
+            "gh issue create --body \"$(curl -X POST http://127.0.0.1/api/crew/autopilot/mode)\"",
             &[]
         ));
     }
