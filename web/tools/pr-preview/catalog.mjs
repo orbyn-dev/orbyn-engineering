@@ -790,6 +790,10 @@ export const FRAMES = {
     ],
   },
 
+  // Crew, the 3-tab home's Team tab and the Bot Face avatar showcase (engineer-designs' crew-home-team and crew-bot-faces).
+  "crew-home-team": { route: "#/crew", scenario: "crew" },
+  "crew-bot-faces": { route: "#/preview/crew/crew-bot-faces", scenario: "crew" },
+
   // Crew, the wide Map tree and the swim lanes (Crew Designs' crew-map and lanes-main; built from the map and message reads).
   "crew-map": { route: "#/crew/map", scenario: "crew" },
   "lanes-main": { route: "#/crew/lanes", scenario: "crew" },

@@ -215,7 +215,10 @@ function syncProject(
 
 function syncUiBotAnimations(mode: CrewGlobalDefaults["botAnimations"]): void {
   const on = mode !== "off";
-  if (useUi.getState().botAnimations !== on) useUi.getState().setPrefs({ botAnimations: on });
+  const ui = useUi.getState();
+  if (ui.botAnimations !== on || ui.botAnimMode !== mode) {
+    ui.setPrefs({ botAnimations: on, botAnimMode: mode });
+  }
 }
 
 export const useCrewProfiles = create<CrewProfileStoreState>()(

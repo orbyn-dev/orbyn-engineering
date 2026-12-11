@@ -35,7 +35,7 @@ export function ThreadBotStrip({
             onClick={() => onSelectBot(selected ? null : bot.bot_id)}
           >
             <span className={botBadgeClassOf(role, bot)} aria-hidden="true" />
-            <BotFace role={role} state={state} size={28} halo animated={animated} />
+            <BotFace role={role} state={state} size={28} halo animated={animated} phaseSeed={bot.bot_id} />
           </button>
         );
       })}

@@ -20,6 +20,7 @@ import { toCanonicalBotRole } from "./botRole";
 import { friendlyTaskTitle } from "./crewFormat";
 import { useCrewProfiles, type CrewRoleConfig } from "./crewProfileStore";
 import { useCrewActivityData } from "./useCrewActivityData";
+import { useCrewTeamPresence } from "./useCrewTeamPresence";
 import "./crewHome.css";
 
 export type CrewHomeTab = "team" | "activity" | "inbox";
@@ -65,7 +66,6 @@ export function CrewHome({
 
   const visibleProjects = useVisibleProjects();
   const rawProjects = useWorkspace((state) => state.projects.data);
-  const threadsMap = useWorkspace((state) => state.threads);
   const projects = useMemo(
     () =>
       visibleProjects ??
@@ -139,6 +139,7 @@ export function CrewHome({
   const activeLabel = activeCrews[0]
     ? friendlyTaskTitle(activeCrews[0].label, "Active team run")
     : undefined;
+  const teamPresence = useCrewTeamPresence(tab === "team" ? selectedProjectId : null);
 
   const sharedNeeds = useSharedNeeds();
   const [aloneNeedsCount, setAloneNeedsCount] = useState(0);
@@ -179,48 +180,25 @@ export function CrewHome({
     selectTab(target.id);
   };
 
-  const handleOpenSession = (role: CrewRoleConfig) => {
-    const parentThread = selectedProjectId
-      ? Object.values(threadsMap)
-          .filter(
-            (thread) =>
-              thread.project_id === selectedProjectId &&
-              !thread.scratch &&
-              !thread.lifecycle?.archived_at &&
-              !thread.lifecycle?.settled_at &&
-              !thread.lifecycle?.parent_thread_id &&
-              thread.lifecycle?.relation !== "subagent",
-          )
-          .sort((a, b) => {
-            const ta = Date.parse(a.updated_at || a.created_at) || 0;
-            const tb = Date.parse(b.updated_at || b.created_at) || 0;
-            return tb - ta;
-          })[0]
-      : undefined;
-
-    if (parentThread) {
-      if (role.role !== "chief") {
-        useBotSessionFocus.getState().focus({
-          id: role.id,
-          role: toCanonicalBotRole(role.role),
-          parentThreadId: parentThread.id,
-          threadId: parentThread.id,
-          name: role.name,
-          label: role.name,
-        });
-      } else {
-        useBotSessionFocus.getState().clear();
-      }
-      navigate({ name: "thread", id: parentThread.id });
+  const handleOpenSession = (role: CrewRoleConfig, threadId?: string) => {
+    if (!threadId) {
+      navigate({ name: "new", projectId: selectedProjectId });
       return;
     }
 
-    if (activityItems.length > 0) {
-      selectTab("activity");
-      return;
+    if (role.role !== "chief") {
+      useBotSessionFocus.getState().focus({
+        id: role.id,
+        role: toCanonicalBotRole(role.role),
+        parentThreadId: threadId,
+        threadId,
+        name: role.name,
+        label: role.name,
+      });
+    } else {
+      useBotSessionFocus.getState().clear();
     }
-
-    navigate({ name: "new", projectId: selectedProjectId });
+    navigate({ name: "thread", id: threadId });
   };
 
   const handleSetup = (projectId: string) => {
@@ -332,6 +310,7 @@ export function CrewHome({
             projects={projects}
             activeCrewsCount={activeCrews.length}
             activeLabel={activeLabel}
+            presence={teamPresence}
             onOpenSession={handleOpenSession}
             onEditRole={(id) =>
               navigate({

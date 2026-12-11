@@ -148,7 +148,7 @@ describe("CrewHome", () => {
     expect(within(cards[3]!).getByText("OpenCode · Default")).toBeVisible();
 
     expect(await screen.findByText("Planning")).toBeVisible();
-    expect(screen.getByText("Building")).toBeVisible();
+    expect(screen.getByText("Building app")).toBeVisible();
     expect(team).toHaveTextContent("Coordinating Active team run");
     expect(team).not.toHaveTextContent("crew-redirec");
   });
@@ -165,11 +165,8 @@ describe("CrewHome", () => {
     expect(screen.getByRole("tab", { name: /^Activity/ })).toHaveAttribute("aria-selected", "true");
   });
 
-  it("Open session jumps to recent active parent thread, focusing non-chief roles, and never opens Flow", async () => {
+  it("shows live thread state and opens the only live thread from Open in thread", async () => {
     const user = userEvent.setup();
-    const olderThread = makeThread("t-old", "p-app", "Older thread", {
-      updated_at: "2026-11-06T10:00:00Z",
-    });
     const archivedThread = makeThread("t-arch", "p-app", "Archived thread", {
       updated_at: "2026-11-08T10:00:00Z",
       lifecycle: {
@@ -200,22 +197,23 @@ describe("CrewHome", () => {
         permission_mode: "supervised",
       },
     });
-    const newestParent = makeThread("t-parent", "p-app", "Redirect allow-list", {
+    const parent = makeThread("t-parent", "p-app", "Redirect allow-list", {
       updated_at: "2026-11-07T15:00:00Z",
     });
 
     useWorkspace.setState({
       threads: {
-        [olderThread.id]: olderThread,
         [archivedThread.id]: archivedThread,
         [subagentThread.id]: subagentThread,
-        [newestParent.id]: newestParent,
+        [parent.id]: parent,
       },
     });
 
     render(<CrewHome />);
     const builderCard = screen.getByRole("listitem", { name: "Builder" });
-    await user.click(within(builderCard).getByRole("button", { name: "Open session" }));
+    const openBuilder = await within(builderCard).findByRole("button", { name: "Open in thread" });
+    expect(builderCard).toHaveTextContent("Building app · Redirect allow-list");
+    await user.click(openBuilder);
 
     expect(window.location.hash).toBe("#/threads/t-parent");
     expect(useBotSessionFocus.getState().focused).toMatchObject({
@@ -227,33 +225,52 @@ describe("CrewHome", () => {
 
     window.location.hash = "#/crew/team";
     const chiefCard = screen.getByRole("listitem", { name: "Chief of Staff" });
-    await user.click(within(chiefCard).getByRole("button", { name: "Open session" }));
+    await user.click(await within(chiefCard).findByRole("button", { name: "Open in thread" }));
     expect(window.location.hash).toBe("#/threads/t-parent");
     expect(useBotSessionFocus.getState().focused).toBeNull();
   });
 
-  it("Open session falls back to Activity when runs exist and New when project has no threads or runs", async () => {
+  it("lists every live thread for a bot and opens the chosen one from Sessions", async () => {
     const user = userEvent.setup();
-    const first = render(<CrewHome />);
+    const older = makeThread("t-old", "p-app", "Build OAuth callback", {
+      updated_at: "2026-11-06T10:00:00Z",
+    });
+    const newer = makeThread("t-new", "p-app", "Redirect allow-list", {
+      updated_at: "2026-11-07T15:00:00Z",
+    });
+    useWorkspace.setState({ threads: { [older.id]: older, [newer.id]: newer } });
 
-    await waitFor(() =>
-      expect(screen.getByRole("tab", { name: /^Activity/ })).toHaveTextContent(/Activity\s*\d+/),
-    );
+    render(<CrewHome />);
     const builderCard = screen.getByRole("listitem", { name: "Builder" });
-    await user.click(within(builderCard).getByRole("button", { name: "Open session" }));
-    expect(window.location.hash).toBe("#/crew/activity");
-    expect(screen.getByRole("tab", { name: /^Activity/ })).toHaveAttribute("aria-selected", "true");
-    first.unmount();
+    const trigger = await within(builderCard).findByRole("button", { name: "Sessions (2)" });
+    await user.click(trigger);
 
-    mock.reset("crew-empty");
-    const second = render(<CrewHome />);
-    await waitFor(() =>
-      expect(screen.getByRole("listitem", { name: "Builder" })).toBeVisible(),
-    );
-    const emptyBuilder = screen.getByRole("listitem", { name: "Builder" });
-    await user.click(within(emptyBuilder).getByRole("button", { name: "Open session" }));
+    const menu = screen.getByRole("menu", { name: "Builder sessions" });
+    const items = within(menu).getAllByRole("menuitem");
+    expect(items).toHaveLength(2);
+    expect(items[0]).toHaveTextContent("Redirect allow-list");
+    expect(items[1]).toHaveTextContent("Build OAuth callback");
+    await waitFor(() => expect(items[0]).toHaveFocus());
+
+    await user.keyboard("{ArrowDown}");
+    expect(items[1]).toHaveFocus();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("menu", { name: "Builder sessions" })).toBeNull();
+    await waitFor(() => expect(trigger).toHaveFocus());
+
+    await user.click(trigger);
+    await user.click(within(screen.getByRole("menu", { name: "Builder sessions" })).getAllByRole("menuitem")[1]!);
+    expect(window.location.hash).toBe("#/threads/t-old");
+    expect(useBotSessionFocus.getState().focused).toMatchObject({ threadId: "t-old" });
+  });
+
+  it("starts a new thread from the Team tab when the project has no live bot run", async () => {
+    const user = userEvent.setup();
+    render(<CrewHome />);
+
+    const builderCard = screen.getByRole("listitem", { name: "Builder" });
+    await user.click(within(builderCard).getByRole("button", { name: "New thread" }));
     expect(window.location.hash).toBe("#/new/p-app");
-    second.unmount();
   });
 
   it("reflects global role updates and formats model labels from live engine catalogs", () => {

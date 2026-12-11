@@ -15,6 +15,7 @@ export {
 export {
   DEFAULT_BOT_STATUS_LABEL,
   ROLE_META,
+  type BotAnimMode,
   type BotFaceProps,
   type BotRole,
   type BotRoleMeta,
