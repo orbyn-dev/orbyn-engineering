@@ -1,6 +1,7 @@
-import { ApiFailure } from "../../api/client";
+import { api, ApiFailure } from "../../api/client";
 import { useId, useMemo, useState, type ReactNode } from "react";
 import { navigate } from "../../product/state/route";
+import { useThreadLogs } from "../../product/state/threadLogs";
 import { useUi } from "../../product/state/ui";
 import { useWorkspace } from "../../product/state/workspace";
 import { Button, Field, Pill } from "../../ui/controls";
@@ -11,6 +12,23 @@ import { canJoinThread, defaultTicks, plain, repoState, startLabel, STATE_LABEL 
 import { TrustDialog } from "./Dialogs";
 import { checkBranchName } from "./scanModel";
 import "./repos.css";
+
+/** Optional Crew routing & SetupGate controls handed in by the host composer (`DraftView`/`RepoStart`). */
+export interface NewThreadCrewControls {
+  crewEnabled: boolean;
+  blockedMessage: string;
+  modeToggle: ReactNode;
+  setupBanner: ReactNode;
+  isBlockedFor: (text: string) => boolean;
+  preflightCheck: (text: string, hasAttachments: boolean) => Promise<string | null>;
+  rememberForThread: (threadId: string) => void;
+  routeChannelPost: (
+    threadId: string,
+    text: string,
+    hasAttachments: boolean,
+    setError: (message: string | null) => void,
+  ) => Promise<"admit" | "dispatched" | "blocked">;
+}
 
 function Choice({ row, ticked, branch, disabled, limitReached, onTick, onBranch }: {
   row: RepoRow; ticked: boolean; branch: string; disabled: boolean; limitReached: boolean; onTick(on: boolean): void; onBranch(branch: string): void;
@@ -58,13 +76,14 @@ const isBranchFailure = (failure: unknown): failure is ApiFailure =>
  * and `permissionControl`, with the choice they edit as `start`, so this feature does not import the thread feature (which imports
  * this one). `note` is the one sentence that says which permission modes the engine does not offer.
  */
-export function NewThreadDialog({ projectId, projectName, start, engineControl, permissionControl, note, onClose }: {
+export function NewThreadDialog({ projectId, projectName, start, engineControl, permissionControl, crew, note, onClose }: {
   projectId: string;
   projectName: string;
   /** The engine, model and permission the thread starts with, as the host's pickers hold them right now. */
   start: Pick<StartThreadInput, "engine" | "model" | "permission_mode">;
   engineControl: ReactNode;
   permissionControl: ReactNode;
+  crew?: NewThreadCrewControls;
   note?: string | null;
   onClose(): void;
 }) {
@@ -119,9 +138,10 @@ export function NewThreadDialog({ projectId, projectName, start, engineControl, 
     change({ ticked: joinable.filter((row) => picked.has(row.id)).map((row) => row.id) });
   };
   const selectNone = () => change({ ticked: [] });
+  const crewBlocked = Boolean(crew?.crewEnabled && messageText.trim() !== "" && crew.isBlockedFor(messageText.trim()));
   return (
     <>
-    <ActionDialog title={<>New thread in {plain(projectName)} <Pill tone="info">Beta</Pill></>} confirmLabel={startLabel(ticked.length)} disabled={needsTwo || ticked.length > limit || !view || branchBad} className="repos-new-thread"
+    <ActionDialog title={<>New thread in {plain(projectName)} <Pill tone="info">Beta</Pill></>} confirmLabel={startLabel(ticked.length)} disabled={needsTwo || ticked.length > limit || !view || branchBad || crewBlocked} className="repos-new-thread"
       onClose={onClose}
       onFailure={(failure) => {
         if (!isBranchFailure(failure)) return false;
@@ -131,13 +151,38 @@ export function NewThreadDialog({ projectId, projectName, start, engineControl, 
       onConfirm={async () => {
         setBranchServerError(null);
         const message = messageText.trim();
-        const thread = await reposApi().startThread(projectId, { repos: ticked.map((repoId) => ({ repo_id: repoId, base_branch: baseOf(rows.find((row) => row.id === repoId)!) })), ...start, ...(taskFolder && branchCheck?.ok ? { branch_name: branchCheck.name } : {}), ...(message === "" ? {} : { message }) })
+        const routeViaCrew = Boolean(crew?.crewEnabled && message !== "");
+        if (routeViaCrew && crew) {
+          const preBlock = await crew.preflightCheck(message, false);
+          if (preBlock) throw new ApiFailure("setup_gate", preBlock, 409);
+        }
+        const thread = await reposApi().startThread(projectId, {
+          repos: ticked.map((repoId) => ({ repo_id: repoId, base_branch: baseOf(rows.find((row) => row.id === repoId)!) })),
+          ...start,
+          ...(taskFolder && branchCheck?.ok ? { branch_name: branchCheck.name } : {}),
+          ...(message === "" || routeViaCrew ? {} : { message }),
+        })
           .catch((failure: unknown) => {
             // The engine does not offer this permission mode: say so, and the dialog stays open for another choice.
             if (failure instanceof ApiFailure && failure.code === "permission_mode_unsupported") throw new ApiFailure(failure.code, `This engine does not offer that permission. ${failure.message} Pick another permission and start again.`, failure.status);
             return onRefused(failure);
           });
+        if (routeViaCrew && crew) {
+          let routeError: string | null = null;
+          const outcome = await crew.routeChannelPost(thread.id, message, false, (msg) => {
+            routeError = msg;
+          });
+          if (outcome === "blocked") {
+            await api.deleteThread(thread.id).catch(() => undefined);
+            throw new ApiFailure("setup_gate", routeError ?? crew.blockedMessage, 409);
+          }
+          if (outcome === "admit") {
+            const run = await api.startRun(thread.id, message, []);
+            useThreadLogs.getState().addPrompt(thread.id, { runId: run.id, text: message });
+          }
+        }
         putThread(thread);
+        crew?.rememberForThread(thread.id);
         pushToast(`Started a thread in ${ticked.length === 1 ? "1 repository" : `${ticked.length} repositories`}`);
         navigate({ name: "thread", id: thread.id });
       }}>
@@ -170,6 +215,8 @@ export function NewThreadDialog({ projectId, projectName, start, engineControl, 
       <Field label="First message" hint="Optional. The thread starts on this message. Leave it empty to start without one.">
         {(field) => <textarea {...field} rows={3} value={messageText} onChange={(event) => setMessageText(event.target.value)} />}
       </Field>
+      {crew?.setupBanner}
+      {crew?.modeToggle ? <Row label="Mode">{crew.modeToggle}</Row> : null}
       <Row label="Engine">{engineControl}</Row>
       <Row label="Permission">{permissionControl}</Row>
       {note ? <p className="field-hint" role="note">{note}</p> : null}

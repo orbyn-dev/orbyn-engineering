@@ -104,7 +104,7 @@ export function useThreadBotPanelTabs({
       const bot = bots.find((entry) => entry.bot_id === botId);
       if (bot) {
         const role = botFaceRoleOf(bot.role, bot.bot_id);
-        const state = botFaceStateOf(bot.state);
+        const state = botFaceStateOf(bot);
         return {
           label: bot.bot_name,
           icon: <BotFace role={role} state={state} size={16} animated={animated} />,
