@@ -35,6 +35,21 @@ pub enum DelegatedTaskState {
 }
 
 wire! {
+/// Who initiated a channel bot task so the runtime can distinguish human `@mention` / drawer
+/// replies from Chief-of-Staff `crew_delegate` batches and bounded sub-bot delegations.
+#[derive(Default)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum DelegationOrigin {
+    #[default]
+    Human,
+    ChiefOfStaff,
+    Bot {
+        bot_id: String,
+    },
+}
+}
+
+wire! {
 /// One task queued in a `(thread_id, bot_id)` FIFO drain queue.
 pub struct BotQueueItem {
     pub task_id: String,
@@ -53,6 +68,13 @@ pub struct BotQueueItem {
     /// Recursion depth (`0` = Task Lead bot, `1` = bounded sub-worker).
     #[serde(default)]
     pub depth: u8,
+    /// Who initiated this queued bot task.
+    #[serde(default)]
+    pub origin: DelegationOrigin,
+    /// Parent run ID that spawned this delegation batch (present for Chief-of-Staff `crew_delegate`).
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub batch_run_id: Option<String>,
     /// Provider assigned to this execution (sub-workers inherit parent Crew Bot's provider unless overridden).
     #[serde(default)]
     #[ts(optional = nullable)]
