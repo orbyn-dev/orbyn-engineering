@@ -14,6 +14,8 @@ import { TimelineThread } from "./timelineThread";
 
 const NO_REPLY = "No reply: the engine finished without answering. Send your message again.";
 const LOST = "The engine lost this conversation.";
+const NETWORK_FAILURE =
+  "Could not reach the model provider (connection refused). Check your connection and send your message again.";
 
 const wire = (seq: number, event: AgUiEvent): WireThreadEvent => ({
   seq,
@@ -151,6 +153,14 @@ it("thread-run-no-reply, thread-run-no-reply-narrow: the run card says Run faile
 
 it("thread-run-session-lost, thread-run-session-lost-narrow: the run card says Run failed with the lost-conversation sentence and Resend, the line above the composer repeats it with Dismiss error, and neither has Retry or an error-code pill", () => {
   expectRunFailed(LOST);
+});
+
+it("offers 1-click Resend on a network/transport failure and drops the error-code pill and duplicate Retry", async () => {
+  const user = userEvent.setup();
+  const run = vi.spyOn(api, "startRun").mockResolvedValue({} as never);
+  expectRunFailed(NETWORK_FAILURE);
+  await user.click(screen.getByRole("button", { name: "Resend" }));
+  expect(run).toHaveBeenCalledExactlyOnceWith("t", "Find out why login sends people back to /home.");
 });
 
 it("x-side-error: a failed side question says Couldn’t answer with the service's words and a Retry that asks it again", async () => {
