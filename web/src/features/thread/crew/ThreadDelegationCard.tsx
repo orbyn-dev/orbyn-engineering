@@ -56,9 +56,9 @@ export function ThreadDelegationCard({
       ) : null}
       {delegated.map((bot) => {
         const role = botFaceRoleOf(bot.role, bot.bot_id);
-        const state = botFaceStateOf(bot.state);
+        const state = botFaceStateOf(bot);
         const statusLabel = botStatusLabelOf(bot);
-        const tone = botPillToneOf(bot.state, bot.last_error);
+        const tone = botPillToneOf(bot);
         const pillClass =
           tone === "err"
             ? "crew-fpill crew-fpill-err crew-fpill-end"
@@ -86,7 +86,7 @@ export function ThreadDelegationCard({
             ) : null}
             {worktree ? <span className="crew-worktree-pill">{worktree}</span> : null}
             <span className={pillClass}>
-              <i className={botDotClassOf(role, bot.state)} aria-hidden="true" />
+              <i className={botDotClassOf(role, bot)} aria-hidden="true" />
               {statusLabel}
             </span>
           </button>

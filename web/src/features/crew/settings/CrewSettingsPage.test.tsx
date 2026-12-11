@@ -1,12 +1,14 @@
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../mock/api";
 import type { EngineModels, EngineStatus, Project } from "../../../api/types";
 import { useModelStore } from "../../../product/state/modelStore";
 import { useWorkspace } from "../../../product/state/workspace";
 import { installMockFetch } from "../../../test-support";
+import { toWireGlobalSettings, toWireProjectProfile } from "../home/crewProfileCodec";
 import { buildDefaultProjectProfile, DEFAULT_CREW_GLOBAL, useCrewProfiles } from "../home/crewProfileStore";
+import { auditA11y } from "../shared/a11yAudit.test-support";
 import { CrewSettingsPage } from "./CrewSettingsPage";
 
 const makeProject = (id: string, name: string): Project => ({
@@ -44,10 +46,15 @@ beforeEach(() => {
 });
 
 describe("Settings › Crew (CrewSettingsPage)", () => {
-  it("switches scope between Global defaults, live inherited defaults, and a per-project override, and resets to defaults", async () => {
+  it("switches scope between Global defaults, live inherited defaults, and a per-project override, and persists resets to backend", async () => {
     const user = userEvent.setup();
     const inheritedProfile = buildDefaultProjectProfile("p-web", DEFAULT_CREW_GLOBAL, "ready");
     inheritedProfile.useGlobalDefaults = true;
+    mock.crewChannel.handle(
+      "PUT",
+      "/api/crew/projects/p-web/profile",
+      toWireProjectProfile(inheritedProfile, DEFAULT_CREW_GLOBAL),
+    );
     useCrewProfiles.setState({ projects: { "p-web": inheritedProfile } });
 
     render(<CrewSettingsPage />);
@@ -79,8 +86,52 @@ describe("Settings › Crew (CrewSettingsPage)", () => {
     const resetButton = within(scopeBar).getByRole("button", { name: "Reset to global defaults" });
     await user.click(resetButton);
     expect(useCrewProfiles.getState().projects["p-app"]?.useGlobalDefaults).toBe(true);
-    expect(useCrewProfiles.getState().projects["p-app"]?.status).toBe("unconfigured");
     expect(within(scopeBar).queryByRole("button", { name: "Reset to global defaults" })).toBeNull();
+
+    // Verify backend persisted the reset so re-hydrating does not resurrect the old override.
+    await waitFor(async () => {
+      const hydrated = await useCrewProfiles.getState().hydrateProject("p-app");
+      expect(hydrated.useGlobalDefaults).toBe(true);
+    });
+  });
+
+  it("hydrates global settings and project profiles from backend on mount instead of stale local defaults", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    mock.crewChannel.handle("PUT", "/api/crew/settings", {
+      default_thread_mode: "solo",
+      auto_setup_new_projects: false,
+      bot_animations: "full",
+      default_roster: toWireProjectProfile(
+        buildDefaultProjectProfile("p-app", DEFAULT_CREW_GLOBAL, "ready"),
+        DEFAULT_CREW_GLOBAL,
+      ).roster,
+      max_parallel_bots: 5,
+      turn_budget: 60,
+      cleanup_worktrees: false,
+    });
+    mock.crewChannel.handle("PUT", "/api/crew/projects/p-app/profile", {
+      ...toWireProjectProfile(
+        buildDefaultProjectProfile("p-app", DEFAULT_CREW_GLOBAL, "proposed"),
+        DEFAULT_CREW_GLOBAL,
+      ),
+      state: "proposed",
+    });
+
+    render(<CrewSettingsPage />);
+
+    const threadTabs = screen.getByRole("tablist", { name: "Default new thread mode" });
+    await waitFor(() => {
+      expect(within(threadTabs).getByRole("tab", { name: "Solo" })).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+    });
+    expect(screen.getByRole("switch", { name: "Auto-setup new projects" })).not.toBeChecked();
+    expect(screen.getByText("Proposal ready")).toBeVisible();
+    expect(fetchSpy.mock.calls.some(([url]) => String(url).includes("/api/crew/settings"))).toBe(true);
+    expect(
+      fetchSpy.mock.calls.some(([url]) => String(url).includes("/api/crew/projects/p-app/profile")),
+    ).toBe(true);
   });
 
   it("updates Basics segmented controls and the Auto-setup new projects switch", async () => {
@@ -402,5 +453,158 @@ describe("Settings › Crew (CrewSettingsPage)", () => {
     const reviewerEffort = screen.getByRole("combobox", { name: "Effort for Reviewer" });
     expect(within(reviewerEffort).getAllByRole("option").map((o) => o.textContent)).toEqual(["Default"]);
     expect(reviewerEffort).toHaveAttribute("title", "Uses the model's default reasoning effort");
+  });
+
+  it("preserves activeTurnLimit, activeWorktreeCleanup, maxParallelBots, and roles across all project-scoped override handlers", async () => {
+    const user = userEvent.setup();
+    const globalRoles = DEFAULT_CREW_GLOBAL.roles.map((role) =>
+      role.id === "review" ? { ...role, enabled: false } : { ...role },
+    );
+    const seededGlobal = {
+      ...DEFAULT_CREW_GLOBAL,
+      defaultThreadMode: "team" as const,
+      maxParallelBots: 5,
+      turnLimit: 60,
+      worktreeCleanup: "manual" as const,
+      roles: globalRoles,
+    };
+    const appInitial = {
+      ...buildDefaultProjectProfile("p-app", DEFAULT_CREW_GLOBAL, "unconfigured"),
+      useGlobalDefaults: true,
+      maxParallelBots: 2,
+      turnLimit: 40,
+      worktreeCleanup: "on_archive" as const,
+      defaultThreadMode: null,
+    };
+    const webInitial = {
+      ...buildDefaultProjectProfile("p-web", DEFAULT_CREW_GLOBAL, "unconfigured"),
+      useGlobalDefaults: true,
+      maxParallelBots: 2,
+      turnLimit: 40,
+      worktreeCleanup: "on_archive" as const,
+      defaultThreadMode: null,
+    };
+    mock.crewChannel.handle("PUT", "/api/crew/settings", toWireGlobalSettings(seededGlobal));
+    mock.crewChannel.handle(
+      "PUT",
+      "/api/crew/projects/p-app/profile",
+      toWireProjectProfile(appInitial, seededGlobal),
+    );
+    mock.crewChannel.handle(
+      "PUT",
+      "/api/crew/projects/p-web/profile",
+      toWireProjectProfile(webInitial, seededGlobal),
+    );
+    useCrewProfiles.setState({
+      global: seededGlobal,
+      projects: {
+        "p-app": appInitial,
+        "p-web": webInitial,
+      },
+    });
+
+    render(<CrewSettingsPage />);
+    const scopeBar = screen.getByRole("region", { name: "Settings scope" });
+    const scopeSelect = within(scopeBar).getByRole("combobox", { name: "Applying settings for" });
+
+    // Select p-app and toggle Default new thread mode -> must keep displayed global turnLimit/worktreeCleanup/maxParallelBots/roles.
+    await user.selectOptions(scopeSelect, "p-app");
+    const threadTabs = screen.getByRole("tablist", { name: "Default new thread mode" });
+    await user.click(within(threadTabs).getByRole("tab", { name: "Solo" }));
+
+    const appProfile = useCrewProfiles.getState().projects["p-app"];
+    expect(appProfile).toMatchObject({
+      useGlobalDefaults: false,
+      status: "ready",
+      defaultThreadMode: "solo",
+      turnLimit: 60,
+      worktreeCleanup: "manual",
+      maxParallelBots: 5,
+    });
+    expect(appProfile?.roles.find((r) => r.id === "review")?.enabled).toBe(false);
+    expect(useCrewProfiles.getState().global.defaultThreadMode).toBe("team");
+
+    // Select p-web and edit via sibling handlers (maxParallelBots, turnLimit, cleanup, updateRole, addRole, removeRole).
+    await user.selectOptions(scopeSelect, "p-web");
+    await user.click(screen.getByRole("button", { name: "Advanced" }));
+    await user.click(screen.getByRole("button", { name: "Increase max parallel bots" }));
+
+    expect(useCrewProfiles.getState().projects["p-web"]).toMatchObject({
+      useGlobalDefaults: false,
+      maxParallelBots: 6,
+      turnLimit: 60,
+      worktreeCleanup: "manual",
+    });
+    expect(useCrewProfiles.getState().projects["p-web"]?.roles.find((r) => r.id === "review")?.enabled).toBe(false);
+
+    await user.selectOptions(screen.getByRole("combobox", { name: "Turn limit per task" }), "24");
+    await user.selectOptions(screen.getByRole("combobox", { name: "Clean up bot worktrees" }), "on_complete");
+    await user.click(screen.getByRole("switch", { name: "Enable Builder" }));
+    await user.selectOptions(screen.getByRole("combobox", { name: "New role type" }), "design");
+    await user.click(screen.getByRole("button", { name: "+ Add custom role" }));
+
+    const webAfterAdd = useCrewProfiles.getState().projects["p-web"];
+    expect(webAfterAdd).toMatchObject({
+      maxParallelBots: 6,
+      turnLimit: 24,
+      worktreeCleanup: "on_complete",
+    });
+    expect(webAfterAdd?.roles.find((r) => r.id === "build")?.enabled).toBe(false);
+    expect(webAfterAdd?.roles.some((r) => r.role === "design")).toBe(true);
+
+    // Global defaults remain untouched by project-scoped edits.
+    expect(useCrewProfiles.getState().global).toMatchObject({
+      maxParallelBots: 5,
+      turnLimit: 60,
+      worktreeCleanup: "manual",
+    });
+  });
+
+  it("lets users pick design/qa/custom role types, toggle isolatedWorktree on writer roles, and remove custom roles", async () => {
+    const user = userEvent.setup();
+    const { container } = render(<CrewSettingsPage />);
+
+    const table = screen.getByRole("table", { name: "Default team template" });
+    expect(table).not.toHaveAttribute("data-has-removable");
+
+    await user.selectOptions(screen.getByRole("combobox", { name: "New role type" }), "design");
+    await user.click(screen.getByRole("button", { name: "+ Add custom role" }));
+
+    expect(table).toHaveAttribute("data-has-removable", "true");
+    expect(container.querySelector('.crew-role-dot[data-role="design"]')).not.toBeNull();
+    const designerWorktree = within(table).getByRole("switch", {
+      name: "Isolated worktree for Designer",
+    });
+    expect(designerWorktree).toBeChecked();
+    await user.click(designerWorktree);
+    expect(
+      useCrewProfiles.getState().global.roles.find((r) => r.role === "design")?.isolatedWorktree,
+    ).toBe(false);
+
+    // Switching inline role type to QA keeps isolated worktree toggle and applies qa dot.
+    const roleTypeSelect = within(table).getByRole("combobox", { name: "Role type for Designer" });
+    await user.selectOptions(roleTypeSelect, "qa");
+    expect(container.querySelector('.crew-role-dot[data-role="qa"]')).not.toBeNull();
+    expect(
+      within(table).getByRole("switch", { name: "Isolated worktree for Designer" }),
+    ).not.toBeChecked();
+
+    // Switching inline role type to Reviewer turns it Read-only.
+    await user.selectOptions(roleTypeSelect, "review");
+    expect(
+      within(table).queryByRole("switch", { name: "Isolated worktree for Designer" }),
+    ).toBeNull();
+
+    // Switching inline role type to Custom restores isolatedWorktree switch (checked by default from read-only).
+    await user.selectOptions(roleTypeSelect, "custom");
+    expect(
+      within(table).getByRole("switch", { name: "Isolated worktree for Designer" }),
+    ).toBeChecked();
+    expect(auditA11y(container)).toEqual([]);
+
+    // Removing the custom role restores table column layout without data-has-removable.
+    await user.click(within(table).getByRole("button", { name: "Remove Designer" }));
+    expect(within(table).getAllByRole("row").slice(1)).toHaveLength(4);
+    expect(table).not.toHaveAttribute("data-has-removable");
   });
 });

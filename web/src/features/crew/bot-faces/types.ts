@@ -25,6 +25,8 @@ export type BotShape =
 
 export type BotSize = 16 | 24 | 28 | 40 | 56 | 64;
 
+export type BotAnimMode = "subtle" | "expressive" | "off";
+
 export const DEFAULT_BOT_STATUS_LABEL: Record<BotState, string> = {
   idle: "Idle",
   thinking: "Thinking",
@@ -95,6 +97,9 @@ export interface BotFaceProps {
   color?: string;
   halo?: boolean;
   animated?: boolean;
+  animMode?: BotAnimMode;
+  /** Stable seed for the phase offset, so bots in one grid do not move in lockstep. */
+  phaseSeed?: string;
   label?: string;
   className?: string;
 }
@@ -106,6 +111,9 @@ export interface BotStatusPillProps {
   compact?: boolean;
   muted?: boolean;
   animated?: boolean;
+  animMode?: BotAnimMode;
+  /** Stable seed for the phase offset, so pills in one strip do not pulse in lockstep. */
+  phaseSeed?: string;
   className?: string;
 }
 

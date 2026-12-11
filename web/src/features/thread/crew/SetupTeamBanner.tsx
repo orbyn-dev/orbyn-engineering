@@ -3,7 +3,7 @@ import { Button } from "../../../ui/controls";
 import type { ProjectSetupStatus } from "../../crew";
 import "./crewThread.css";
 
-/** Calm inline prompt shown when Team mode is selected on an unconfigured or stale project profile. */
+/** Calm inline prompt shown when Team mode is selected on a non-ready project profile. */
 export function SetupTeamBanner({
   projectId,
   status,
@@ -19,22 +19,24 @@ export function SetupTeamBanner({
   const stale = status === "stale";
   const proposed = status === "proposed";
   const probing = status === "probing";
+
   const title = stale
     ? "Team setup needs attention"
     : proposed
-      ? "Confirm proposed team setup"
+      ? "Review proposed team setup"
       : probing
-        ? "Detecting project team setup"
+        ? "Scanning project for team setup"
         : "Set up team for this project";
+
   const detail =
     stale && staleReasons && staleReasons.length > 0
       ? staleReasons.join(" · ")
       : stale
         ? "One or more Crew bot providers need attention before delegating."
         : proposed
-          ? "Review and save the proposed team setup before running in Team mode."
+          ? "Chief of Staff prepared a team proposal. Confirm setup before delegating in Team mode."
           : probing
-            ? "Finish team setup before running in Team mode, or choose Run Solo once."
+            ? "Detecting installed providers and repository checks. Finish setup or run Solo once."
             : "Assign your Chief of Staff and specialist bots before running in Team mode.";
 
   return (

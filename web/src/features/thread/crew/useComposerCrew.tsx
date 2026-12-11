@@ -9,6 +9,7 @@ import {
   useCrewProfiles,
   type BotRole,
   type CrewThreadMode,
+  type ProjectSetupStatus,
 } from "../../crew";
 import { SetupTeamBanner } from "./SetupTeamBanner";
 import { ThreadModeToggle } from "./ThreadModeToggle";
@@ -49,8 +50,46 @@ export const useCrewReplyTargets = create<{
 
 export type ChannelRouteOutcome = "admit" | "dispatched" | "blocked";
 
-/** Carries a user's Team/Solo mode chosen in DraftView onto the newly created thread. */
-const initialThreadModes = new Map<string, { mode: CrewThreadMode; soloOnce: boolean }>();
+export const CREW_THREAD_MODES_STORAGE_KEY = "orbyn.crew.threadModes.v1";
+const MAX_PERSISTED_THREAD_MODES = 200;
+
+/** In-memory fallback used only when `window.localStorage` is unavailable. */
+const memoryThreadModes = new Map<string, CrewThreadMode>();
+
+function readPersistedThreadModes(): Map<string, CrewThreadMode> {
+  try {
+    const raw = window.localStorage.getItem(CREW_THREAD_MODES_STORAGE_KEY);
+    if (!raw) return new Map();
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+      return new Map();
+    }
+    const map = new Map<string, CrewThreadMode>();
+    for (const [id, mode] of Object.entries(parsed as Record<string, unknown>)) {
+      if (mode === "team" || mode === "solo") map.set(id, mode);
+    }
+    return map;
+  } catch {
+    return new Map(memoryThreadModes);
+  }
+}
+
+function writePersistedThreadModes(map: Map<string, CrewThreadMode>): void {
+  while (map.size > MAX_PERSISTED_THREAD_MODES) {
+    const oldest = map.keys().next().value;
+    if (oldest === undefined) break;
+    map.delete(oldest);
+  }
+  try {
+    window.localStorage.setItem(
+      CREW_THREAD_MODES_STORAGE_KEY,
+      JSON.stringify(Object.fromEntries(map)),
+    );
+  } catch {
+    memoryThreadModes.clear();
+    for (const [k, v] of map) memoryThreadModes.set(k, v);
+  }
+}
 
 export function hasBotMentionInText(
   text: string,
@@ -84,24 +123,49 @@ export function hasBotMentionInText(
   return false;
 }
 
+export function getRememberedThreadMode(threadId: string): CrewThreadMode | null {
+  return readPersistedThreadModes().get(threadId) ?? null;
+}
+
 export function rememberInitialThreadMode(
   threadId: string,
   mode: CrewThreadMode,
 ): void {
-  initialThreadModes.set(threadId, { mode, soloOnce: false });
+  const map = readPersistedThreadModes();
+  map.delete(threadId);
+  map.set(threadId, mode);
+  writePersistedThreadModes(map);
 }
 
 export function forgetInitialThreadMode(threadId: string): void {
-  initialThreadModes.delete(threadId);
+  const map = readPersistedThreadModes();
+  if (map.delete(threadId)) writePersistedThreadModes(map);
 }
 
 export function clearInitialThreadModes(): void {
-  initialThreadModes.clear();
+  memoryThreadModes.clear();
+  try {
+    window.localStorage.removeItem(CREW_THREAD_MODES_STORAGE_KEY);
+  } catch {
+    // Storage disabled.
+  }
 }
 
-function setupGateMessage(staleReasons?: readonly string[]): string {
+const DISPATCHED_ATTACHMENT_WARNING =
+  "Message routed to a Crew bot without forwarding attachments. Your attachments were kept so you can send them to Chief of Staff.";
+
+function setupGateMessage(
+  staleReasons?: readonly string[],
+  status?: ProjectSetupStatus,
+): string {
   if (staleReasons && staleReasons.length > 0) {
     return `Team setup needs attention: ${staleReasons.join(" · ")}. Use Set up team or Run Solo once.`;
+  }
+  if (status === "proposed") {
+    return "Review and confirm your proposed team setup before sending in Team mode, or choose Run Solo once.";
+  }
+  if (status === "probing") {
+    return "Team setup scan is still in progress. Finish setup before sending in Team mode, or choose Run Solo once.";
   }
   return "Set up your project team before sending in Team mode, or choose Run Solo once.";
 }
@@ -126,7 +190,7 @@ export function useComposerCrew(
   const clearReplyTarget = useCrewReplyTargets((state) => state.clearReplyTarget);
 
   const [modeOverride, setModeOverride] = useState<CrewThreadMode | null>(
-    () => initialThreadModes.get(thread.id)?.mode ?? null,
+    () => getRememberedThreadMode(thread.id),
   );
   const [soloOnce, setSoloOnce] = useState(false);
   const lastThreadIdRef = useRef(thread.id);
@@ -134,20 +198,15 @@ export function useComposerCrew(
   useEffect(() => {
     if (lastThreadIdRef.current !== thread.id) {
       lastThreadIdRef.current = thread.id;
-      const remembered = initialThreadModes.get(thread.id);
-      if (remembered) {
-        initialThreadModes.delete(thread.id);
-        setModeOverride(remembered.mode);
-      } else {
-        setModeOverride(null);
-      }
+      setModeOverride(getRememberedThreadMode(thread.id));
       setSoloOnce(false);
-    } else if (initialThreadModes.has(thread.id)) {
-      const remembered = initialThreadModes.get(thread.id)!;
-      initialThreadModes.delete(thread.id);
-      setModeOverride(remembered.mode);
+    } else {
+      const remembered = getRememberedThreadMode(thread.id);
+      if (remembered !== null && modeOverride === null && !soloOnce) {
+        setModeOverride(remembered);
+      }
     }
-  }, [thread.id]);
+  }, [thread.id, modeOverride, soloOnce]);
 
   useEffect(() => {
     if (!crewEnabled || !thread.project_id) return;
@@ -156,8 +215,9 @@ export function useComposerCrew(
     return () => abort.abort();
   }, [crewEnabled, thread.project_id, hydrateProject]);
 
-  const mode: CrewThreadMode =
-    modeOverride ?? storedProfile?.defaultThreadMode ?? globalMode;
+  const mode: CrewThreadMode = soloOnce
+    ? "solo"
+    : (modeOverride ?? storedProfile?.defaultThreadMode ?? globalMode);
   const profileStatus = storedProfile?.status ?? "unconfigured";
   const roles = storedProfile?.roles ?? globalRoles;
 
@@ -189,10 +249,10 @@ export function useComposerCrew(
   }, [crewEnabled, mode, roles]);
 
   const showSetupBanner =
-    crewEnabled &&
-    mode === "team" &&
-    !soloOnce &&
-    profileStatus !== "ready";
+    crewEnabled
+    && mode === "team"
+    && !soloOnce
+    && profileStatus !== "ready";
 
   const modeToggle: ReactNode = crewEnabled ? (
     <ThreadModeToggle
@@ -201,6 +261,7 @@ export function useComposerCrew(
       onChange={(next) => {
         setModeOverride(next);
         setSoloOnce(false);
+        rememberInitialThreadMode(thread.id, next);
       }}
     />
   ) : null;
@@ -212,7 +273,6 @@ export function useComposerCrew(
       staleReasons={storedProfile?.staleReasons}
       onRunSoloOnce={() => {
         setSoloOnce(true);
-        setModeOverride("solo");
         setError(null);
       }}
     />
@@ -237,10 +297,12 @@ export function useComposerCrew(
     ) : null;
 
   /**
-   * Routes through `POST /api/crew/threads/{id}/channel/post` in Team mode.
-   * Enforces SetupGate and NoSilentModelSwap for Stale, Proposed, and Probing projects
-   * and explicit `@Bot` mentions / task replies, while letting plain prompts on Unconfigured
-   * projects run directly alongside the non-blocking "Set up team" banner.
+   * Routes through `POST /api/crew/threads/{id}/channel/post` in both Team and Solo modes.
+   * Explicit Solo sends `{ mode: "solo", run_solo_once: false }` so backend `ThreadChannelService`
+   * records `last_mode = Some(Solo)` and disables `<chief_of_staff_coordinator>` & Team guardrails.
+   * Enforces SetupGate and NoSilentModelSwap for Stale/Proposed/Probing projects and explicit `@Bot`
+   * mentions / task replies, while letting plain prompts on Unconfigured projects run directly
+   * alongside the banner.
    */
   const routeChannelPost = async (
     text: string,
@@ -251,20 +313,22 @@ export function useComposerCrew(
     const hasMention = hasBotMentionInText(text, enabledBots);
     const activeReplyTaskId = replyTarget?.taskId ?? null;
     if (mode === "solo" || soloOnce) {
-      if (soloOnce) {
-        try {
-          await postThreadChannel(thread.id, {
-            project_id: thread.project_id,
-            text,
-            mode: "solo",
-            reply_to_task_id: null,
-            run_solo_once: true,
-            estimated_files: null,
-            requires_new_test: false,
-          });
-        } catch {
-          // Solo-once fallback proceeds directly when channel route is offline/404.
-        }
+      const wasSoloOnce = soloOnce;
+      try {
+        await postThreadChannel(thread.id, {
+          project_id: thread.project_id,
+          text,
+          mode: "solo",
+          reply_to_task_id: null,
+          run_solo_once: wasSoloOnce,
+          estimated_files: null,
+          requires_new_test: false,
+        });
+      } catch {
+        // Solo fallback proceeds directly when channel route is offline/404.
+      }
+      if (wasSoloOnce && lastThreadIdRef.current === thread.id) {
+        setSoloOnce(false);
       }
       return "admit";
     }
@@ -294,14 +358,17 @@ export function useComposerCrew(
           applySetupGate(thread.project_id, decision.stale_reasons);
           const latestStatus =
             useCrewProfiles.getState().projects[thread.project_id]?.status ?? profileStatus;
+          const isGatedStatus =
+            latestStatus === "stale"
+            || latestStatus === "proposed"
+            || latestStatus === "probing";
           if (
-            decision.stale_reasons.length > 0 ||
-            hasMention ||
-            Boolean(activeReplyTaskId) ||
-            latestStatus === "proposed" ||
-            latestStatus === "probing"
+            decision.stale_reasons.length > 0
+            || hasMention
+            || Boolean(activeReplyTaskId)
+            || isGatedStatus
           ) {
-            setError(setupGateMessage(decision.stale_reasons));
+            setError(setupGateMessage(decision.stale_reasons, latestStatus));
             return "blocked";
           }
           return "admit";
@@ -312,6 +379,9 @@ export function useComposerCrew(
         case "reply_to_task":
         case "continue":
           if (activeReplyTaskId) clearReplyTarget(thread.id);
+          if (hasAttachments) {
+            setError(DISPATCHED_ATTACHMENT_WARNING);
+          }
           return "dispatched";
         case "cos_direct":
         case "cos_plan":
@@ -325,12 +395,12 @@ export function useComposerCrew(
           : true;
       if (offlineOrLegacy) {
         if (
-          profileStatus === "stale" ||
-          profileStatus === "proposed" ||
-          profileStatus === "probing" ||
-          (profileStatus === "unconfigured" && (hasMention || Boolean(activeReplyTaskId)))
+          profileStatus === "stale"
+          || profileStatus === "proposed"
+          || profileStatus === "probing"
+          || (profileStatus === "unconfigured" && (hasMention || Boolean(activeReplyTaskId)))
         ) {
-          setError(setupGateMessage(storedProfile?.staleReasons));
+          setError(setupGateMessage(storedProfile?.staleReasons, profileStatus));
           return "blocked";
         }
         return "admit";

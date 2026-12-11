@@ -1,33 +1,40 @@
-import { X } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type JSX, type KeyboardEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type JSX } from "react";
 import { useModelStore } from "../../../product/state/modelStore";
 import { navigate, routeHref, useRoute } from "../../../product/state/route";
 import { useUi } from "../../../product/state/ui";
 import { useVisibleProjects, useWorkspace } from "../../../product/state/workspace";
 import { Button } from "../../../ui/controls";
 import { BotFace } from "../bot-faces";
-import { toCanonicalBotRole, type HomeBotRole as BotRole } from "./botRole";
-import { toWireProvider } from "./crewProfileCodec";
+import { SetupRulesCard } from "./CrewProjectSetupRules";
+import {
+  CUSTOM_BOT_ROLE_OPTIONS,
+  isCoreRoleId,
+  type CustomBotRole,
+} from "./botRole";
+import { buildCustomCrewRole, toWireProvider } from "./crewProfileCodec";
 import {
   CREW_PROVIDERS,
-  DEFAULT_CREW_MODEL,
   buildProposedProfile,
   defaultEffortForModel,
   defaultModelForProvider,
-  effortOptionsForModel,
   isAuthoritativeEngineModels,
-  isDefaultCrewModel,
-  modelOptionsForProvider,
   normalizeProviderName,
   useCrewProfiles,
-  type CrewEffort,
   type CrewRoleConfig,
   type CrewWorkMode,
   type ProjectCrewProfile,
 } from "./crewProfileStore";
+import { CrewSetupRoleTable } from "./CrewSetupRoleTable";
 import "./crewHome.css";
 
-const ROLE_CYCLE: readonly BotRole[] = ["build", "review", "research", "chief"];
+function cloneDraft(profile: ProjectCrewProfile): ProjectCrewProfile {
+  return {
+    ...profile,
+    checks: [...profile.checks],
+    roles: profile.roles.map((role) => ({ ...role })),
+    ...(profile.staleReasons ? { staleReasons: [...profile.staleReasons] } : {}),
+  };
+}
 
 export function CrewProjectSetup({
   projectId: propProjectId,
@@ -81,6 +88,9 @@ function CrewProjectSetupForm({
   const storedProject = useCrewProfiles(
     (state) => state.projects[effectiveProjectId],
   );
+  const hydrateGlobal = useCrewProfiles((state) => state.hydrateGlobal);
+  const hydrateProject = useCrewProfiles((state) => state.hydrateProject);
+  const probeProject = useCrewProfiles((state) => state.probeProject);
   const saveProjectProfile = useCrewProfiles((state) => state.saveProjectProfile);
 
   useEffect(() => {
@@ -96,13 +106,18 @@ function CrewProjectSetupForm({
     return isAuthoritativeEngineModels(entry) ? entry.models : undefined;
   };
 
+  const userEditedRef = useRef(false);
+  const enginesRef = useRef(engines);
+  const byEngineRef = useRef(byEngine);
+  const globalRef = useRef(global);
+  enginesRef.current = engines;
+  byEngineRef.current = byEngine;
+  globalRef.current = global;
+
+  const [probing, setProbing] = useState(false);
   const [draft, setDraft] = useState<ProjectCrewProfile>(() => {
     if (storedProject && storedProject.status === "ready") {
-      return {
-        ...storedProject,
-        checks: [...storedProject.checks],
-        roles: storedProject.roles.map((role) => ({ ...role })),
-      };
+      return cloneDraft(storedProject);
     }
     return buildProposedProfile(
       effectiveProjectId,
@@ -112,9 +127,56 @@ function CrewProjectSetupForm({
       byEngine,
     );
   });
-  const [addingCheck, setAddingCheck] = useState(false);
-  const [checkDraft, setCheckDraft] = useState("");
-  const workModeRef = useRef<HTMLDivElement>(null);
+  const [newRoleType, setNewRoleType] = useState<CustomBotRole>("build");
+
+  useEffect(() => {
+    const abort = new AbortController();
+    void (async () => {
+      await hydrateGlobal(abort.signal);
+      if (abort.signal.aborted) return;
+      const hydrated = await hydrateProject(effectiveProjectId, abort.signal);
+      if (abort.signal.aborted || userEditedRef.current) return;
+      if (hydrated.status === "unconfigured" || hydrated.status === "stale") {
+        setProbing(true);
+        try {
+          const probed = await probeProject(
+            effectiveProjectId,
+            enginesRef.current ?? undefined,
+            byEngineRef.current,
+            abort.signal,
+          );
+          if (!abort.signal.aborted && !userEditedRef.current) {
+            setDraft(cloneDraft(probed));
+          }
+        } finally {
+          if (!abort.signal.aborted) setProbing(false);
+        }
+        return;
+      }
+      setDraft(cloneDraft(hydrated));
+    })();
+    return () => abort.abort();
+  }, [effectiveProjectId, hydrateGlobal, hydrateProject, probeProject]);
+
+  // Keep an unedited non-ready draft reconciled when engine statuses / live model catalogs load.
+  useEffect(() => {
+    if (userEditedRef.current || probing) return;
+    setDraft((current) => {
+      if (current.status === "ready") return current;
+      const reconciled = buildProposedProfile(
+        effectiveProjectId,
+        current,
+        globalRef.current,
+        engines ?? undefined,
+        byEngine,
+      );
+      return {
+        ...reconciled,
+        status: current.status,
+        checks: [...current.checks],
+      };
+    });
+  }, [effectiveProjectId, engines, byEngine, probing]);
 
   const installedProviders = useMemo(() => {
     const detected = (engines ?? [])
@@ -134,6 +196,7 @@ function CrewProjectSetupForm({
   const animated = uiAnimations && global.botAnimations !== "off";
 
   const updateRole = (id: string, patch: Partial<CrewRoleConfig>) => {
+    userEditedRef.current = true;
     setDraft((current) => ({
       ...current,
       roles: current.roles.map((role) =>
@@ -142,33 +205,32 @@ function CrewProjectSetupForm({
     }));
   };
 
-  const handleAddRole = () => {
+  const handleAddRole = (roleType: CustomBotRole) => {
+    userEditedRef.current = true;
     setDraft((current) => {
-      const index = current.roles.length + 1;
-      const botRole = ROLE_CYCLE[(index - 1) % ROLE_CYCLE.length] ?? "build";
       const provider = installedProviders[0] ?? "Claude SDK";
       const model = defaultModelForProvider(liveModelsFor(provider));
-      const next: CrewRoleConfig = {
-        id: `role-${Date.now()}-${index}`,
-        role: botRole,
-        name: `Specialist ${index}`,
-        responsibility: "Handles focused project tasks",
+      const effort = defaultEffortForModel(
         provider,
         model,
-        effort: defaultEffortForModel(
-          provider,
-          model,
-          "Default",
-          byEngine[toWireProvider(provider)],
-        ),
-        isolatedWorktree: botRole === "build",
-        enabled: true,
-      };
+        "Default",
+        byEngine[toWireProvider(provider)],
+      );
+      const next = buildCustomCrewRole(roleType, current.roles, provider, model, effort);
       return {
         ...current,
         roles: [...current.roles, next],
       };
     });
+  };
+
+  const handleRemoveRole = (id: string) => {
+    if (isCoreRoleId(id)) return;
+    userEditedRef.current = true;
+    setDraft((current) => ({
+      ...current,
+      roles: current.roles.filter((role) => role.id !== id),
+    }));
   };
 
   const handleProviderChange = (role: CrewRoleConfig, provider: string) => {
@@ -183,30 +245,12 @@ function CrewProjectSetupForm({
   };
 
   const setWorkMode = (workMode: CrewWorkMode) => {
+    userEditedRef.current = true;
     setDraft((current) => ({ ...current, workMode }));
   };
 
-  const onWorkModeKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (
-      event.key !== "ArrowLeft" &&
-      event.key !== "ArrowRight" &&
-      event.key !== "ArrowUp" &&
-      event.key !== "ArrowDown"
-    ) {
-      return;
-    }
-    event.preventDefault();
-    const next: CrewWorkMode =
-      draft.workMode === "isolated" ? "parallel" : "isolated";
-    setWorkMode(next);
-    requestAnimationFrame(() => {
-      workModeRef.current
-        ?.querySelector<HTMLElement>(`[data-mode="${next}"]`)
-        ?.focus();
-    });
-  };
-
   const stepParallelBots = (delta: number) => {
+    userEditedRef.current = true;
     setDraft((current) => ({
       ...current,
       maxParallelBots: Math.min(8, Math.max(1, current.maxParallelBots + delta)),
@@ -214,36 +258,47 @@ function CrewProjectSetupForm({
   };
 
   const removeCheck = (command: string) => {
+    userEditedRef.current = true;
     setDraft((current) => ({
       ...current,
       checks: current.checks.filter((item) => item !== command),
     }));
   };
 
-  const submitCheck = () => {
-    const trimmed = checkDraft.trim();
-    if (trimmed && !draft.checks.includes(trimmed)) {
-      setDraft((current) => ({
-        ...current,
-        checks: [...current.checks, trimmed],
-      }));
-    }
-    setCheckDraft("");
-    setAddingCheck(false);
+  const addCheck = (command: string) => {
+    userEditedRef.current = true;
+    setDraft((current) => ({
+      ...current,
+      checks: current.checks.includes(command) ? current.checks : [...current.checks, command],
+    }));
   };
 
-  const handleRescan = () => {
-    const proposed = buildProposedProfile(
-      effectiveProjectId,
-      draft,
-      global,
-      engines ?? undefined,
-      byEngine,
-    );
-    setDraft(proposed);
+  const rescanAbortRef = useRef<AbortController | null>(null);
+  useEffect(() => () => rescanAbortRef.current?.abort(), []);
+
+  const handleRescan = async () => {
+    rescanAbortRef.current?.abort();
+    const abort = new AbortController();
+    rescanAbortRef.current = abort;
+    userEditedRef.current = false;
+    setProbing(true);
+    try {
+      const probed = await probeProject(
+        effectiveProjectId,
+        engines ?? undefined,
+        byEngine,
+        abort.signal,
+      );
+      if (!abort.signal.aborted) {
+        setDraft(cloneDraft(probed));
+      }
+    } finally {
+      if (!abort.signal.aborted) setProbing(false);
+    }
   };
 
   const handleSave = () => {
+    rescanAbortRef.current?.abort();
     saveProjectProfile(effectiveProjectId, {
       ...draft,
       projectId: effectiveProjectId,
@@ -298,13 +353,19 @@ function CrewProjectSetupForm({
           <div className="ch-banner-copy">
             <strong>Chief of Staff proposal</strong>
             <span>
-              Detected {installedProviders.join(", ")} on this device. Review
-              the suggested roles for {projectName}.
+              {probing
+                ? `Scanning ${projectName} for repository stack, checks, and providers…`
+                : `Detected ${installedProviders.join(", ")} on this device. Review the suggested roles for ${projectName}.`}
             </span>
           </div>
           <div className="ch-banner-actions">
-            <Button tone="secondary" small onClick={handleRescan}>
-              Re-scan
+            <Button
+              tone="secondary"
+              small
+              disabled={probing}
+              onClick={() => void handleRescan()}
+            >
+              {probing ? "Scanning…" : "Re-scan"}
             </Button>
             <Button tone="primary" small onClick={handleSave}>
               Save team setup
@@ -315,247 +376,43 @@ function CrewProjectSetupForm({
         <section className="ch-section-card" aria-label="Role mapping">
           <div className="ch-section-head">
             <h2>Team roles</h2>
-            <Button tone="quiet" small onClick={handleAddRole}>
-              + Add role
-            </Button>
-          </div>
-          <table className="ch-role-table">
-            <thead>
-              <tr>
-                <th scope="col">Role</th>
-                <th scope="col">Responsibility</th>
-                <th scope="col">Provider</th>
-                <th scope="col">Model</th>
-                <th scope="col">Effort</th>
-              </tr>
-            </thead>
-            <tbody>
-              {draft.roles.map((role) => {
-                const engineEntry = byEngine[toWireProvider(role.provider)];
-                const modelOptions = modelOptionsForProvider(
-                  role.provider,
-                  role.model,
-                  liveModelsFor(role.provider),
-                );
-                const selectedModel = isDefaultCrewModel(role.model)
-                  ? DEFAULT_CREW_MODEL
-                  : role.model.trim();
-                const effortOptions = effortOptionsForModel(
-                  role.provider,
-                  selectedModel,
-                  role.effort,
-                  engineEntry,
-                );
-                return (
-                  <tr key={role.id}>
-                    <td>
-                      <div className="ch-role-cell">
-                        <BotFace
-                          role={toCanonicalBotRole(role.role)}
-                          state="idle"
-                          size={28}
-                          halo
-                          animated={animated}
-                        />
-                        <b>{role.name}</b>
-                      </div>
-                    </td>
-                    <td>{role.responsibility}</td>
-                    <td>
-                      <select
-                        aria-label={`${role.name} provider`}
-                        className="ch-role-select"
-                        value={role.provider}
-                        onChange={(event) =>
-                          handleProviderChange(role, event.target.value)
-                        }
-                      >
-                        {providerOptions.map((provider) => (
-                          <option key={provider} value={provider}>
-                            {provider}
-                          </option>
-                        ))}
-                      </select>
-                    </td>
-                    <td>
-                      <select
-                        aria-label={`${role.name} model`}
-                        className="ch-role-select"
-                        value={selectedModel}
-                        onChange={(event) => {
-                          const nextModel = event.target.value;
-                          const nextEffort = defaultEffortForModel(
-                            role.provider,
-                            nextModel,
-                            role.effort,
-                            engineEntry,
-                          );
-                          updateRole(role.id, { model: nextModel, effort: nextEffort });
-                        }}
-                      >
-                        {modelOptions.map((opt) => (
-                          <option key={opt.value} value={opt.value}>
-                            {opt.label}
-                          </option>
-                        ))}
-                      </select>
-                    </td>
-                    <td>
-                      <select
-                        aria-label={`${role.name} effort`}
-                        className="ch-role-select"
-                        value={role.effort}
-                        title={
-                          effortOptions.length === 1 && role.effort === "Default"
-                            ? "Uses the model's default reasoning effort"
-                            : undefined
-                        }
-                        onChange={(event) =>
-                          updateRole(role.id, {
-                            effort: event.target.value as CrewEffort,
-                          })
-                        }
-                      >
-                        {effortOptions.map((opt) => (
-                          <option key={opt.value} value={opt.value}>
-                            {opt.label}
-                          </option>
-                        ))}
-                      </select>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </section>
-
-        <section className="ch-section-card" aria-label="Workspace rules">
-          <div className="ch-rules-list">
-            <div className="ch-rule-row">
-              <div className="ch-rule-copy">
-                <b>Work mode</b>
-                <small>
-                  Keep each bot in its own worktree or share one checkout
-                </small>
-              </div>
-              <div
-                ref={workModeRef}
-                className="segmented"
-                role="radiogroup"
-                aria-label="Work mode"
-                onKeyDown={onWorkModeKeyDown}
+            <div className="ch-role-add">
+              <select
+                aria-label="New role type"
+                className="ch-role-type-add"
+                value={newRoleType}
+                onChange={(event) => setNewRoleType(event.target.value as CustomBotRole)}
               >
-                <button
-                  type="button"
-                  role="radio"
-                  data-mode="isolated"
-                  aria-checked={draft.workMode === "isolated"}
-                  tabIndex={draft.workMode === "isolated" ? 0 : -1}
-                  onClick={() => setWorkMode("isolated")}
-                >
-                  Isolated
-                </button>
-                <button
-                  type="button"
-                  role="radio"
-                  data-mode="parallel"
-                  aria-checked={draft.workMode === "parallel"}
-                  tabIndex={draft.workMode === "parallel" ? 0 : -1}
-                  onClick={() => setWorkMode("parallel")}
-                >
-                  Parallel
-                </button>
-              </div>
-            </div>
-
-            <div className="ch-rule-row">
-              <div className="ch-rule-copy">
-                <b>Max parallel bots</b>
-                <small>Concurrent workers allowed in this repository</small>
-              </div>
-              <div className="ch-stepper" role="group" aria-label="Max parallel bots">
-                <button
-                  type="button"
-                  className="ch-stepper-btn"
-                  aria-label="Decrease max parallel bots"
-                  disabled={draft.maxParallelBots <= 1}
-                  onClick={() => stepParallelBots(-1)}
-                >
-                  −
-                </button>
-                <span className="ch-stepper-val">{draft.maxParallelBots}</span>
-                <button
-                  type="button"
-                  className="ch-stepper-btn"
-                  aria-label="Increase max parallel bots"
-                  disabled={draft.maxParallelBots >= 8}
-                  onClick={() => stepParallelBots(1)}
-                >
-                  +
-                </button>
-              </div>
-            </div>
-
-            <div className="ch-rule-row">
-              <div className="ch-rule-copy">
-                <b>Checks before closing</b>
-                <small>Commands bots must pass before finishing</small>
-              </div>
-              <div className="ch-checks-wrap">
-                {draft.checks.map((check) => (
-                  <span key={check} className="ch-check-pill">
-                    <span>{check}</span>
-                    <button
-                      type="button"
-                      className="ch-check-remove"
-                      aria-label={`Remove ${check}`}
-                      onClick={() => removeCheck(check)}
-                    >
-                      <X size={12} aria-hidden="true" />
-                    </button>
-                  </span>
+                {CUSTOM_BOT_ROLE_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
                 ))}
-                {addingCheck ? (
-                  <form
-                    className="ch-check-form"
-                    onSubmit={(event) => {
-                      event.preventDefault();
-                      submitCheck();
-                    }}
-                  >
-                    <input
-                      type="text"
-                      className="ch-check-input"
-                      aria-label="New check command"
-                      placeholder="e.g. npm run lint"
-                      value={checkDraft}
-                      onChange={(event) => setCheckDraft(event.target.value)}
-                      onKeyDown={(event) => {
-                        if (event.key === "Escape") {
-                          setCheckDraft("");
-                          setAddingCheck(false);
-                        }
-                      }}
-                      autoFocus
-                    />
-                    <Button type="submit" tone="secondary" small>
-                      Add
-                    </Button>
-                  </form>
-                ) : (
-                  <Button
-                    tone="quiet"
-                    small
-                    onClick={() => setAddingCheck(true)}
-                  >
-                    + Add check
-                  </Button>
-                )}
-              </div>
+              </select>
+              <Button tone="quiet" small onClick={() => handleAddRole(newRoleType)}>
+                + Add role
+              </Button>
             </div>
           </div>
+          <CrewSetupRoleTable
+            roles={draft.roles}
+            providerOptions={providerOptions}
+            byEngine={byEngine}
+            animated={animated}
+            liveModelsFor={liveModelsFor}
+            onProviderChange={handleProviderChange}
+            onUpdateRole={updateRole}
+            onRemoveRole={handleRemoveRole}
+          />
         </section>
+
+        <SetupRulesCard
+          draft={draft}
+          onWorkMode={setWorkMode}
+          onStepParallelBots={stepParallelBots}
+          onAddCheck={addCheck}
+          onRemoveCheck={removeCheck}
+        />
       </div>
     </div>
   );

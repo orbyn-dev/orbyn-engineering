@@ -1,8 +1,9 @@
 import { create } from "zustand";
 import { persist, type PersistStorage, type StorageValue } from "zustand/middleware";
-import type { EngineModels, EngineStatus, ModelInfo } from "../../../api/types";
+import { ApiFailure } from "../../../api/client";
+import type { EngineModels } from "../../../api/types";
 import { useUi } from "../../../product/state/ui";
-import type { HomeBotRole as BotRole } from "./botRole";
+import type { CustomBotRole } from "./botRole";
 import {
   getCrewSettings,
   getProjectCrewProfile,
@@ -12,6 +13,7 @@ import {
 } from "./crewChannelApi";
 import {
   DEFAULT_CREW_MODEL,
+  buildCustomCrewRole,
   defaultEffortForModel,
   effortOptionsForModel,
   fromWireGlobalSettings,
@@ -20,9 +22,25 @@ import {
   isDefaultCrewModel,
   toWireGlobalSettings,
   toWireProjectProfile,
-  toWireProvider,
   type CrewEffortOption,
 } from "./crewProfileCodec";
+import {
+  CREW_PROVIDERS,
+  DEFAULT_CHECKS,
+  DEFAULT_CREW_GLOBAL,
+  DEFAULT_CREW_ROLES,
+  PROVIDER_MODELS,
+  buildDefaultProjectProfile,
+  buildProposedProfile,
+  cloneRoles,
+  defaultModelForProvider,
+  formatCrewModelLabel,
+  modelOptionsForProvider,
+  modelsForProvider,
+  normalizeProviderName,
+  type CrewModelOption,
+  type EngineProbeInput,
+} from "./crewProfileModel";
 import { isRecord, sanitizeGlobal, sanitizeProjects } from "./crewProfileSanitize";
 import type {
   BotAnimMode,
@@ -37,12 +55,26 @@ import type {
 } from "./crewProfileTypes";
 
 export {
+  CREW_PROVIDERS,
+  DEFAULT_CHECKS,
+  DEFAULT_CREW_GLOBAL,
   DEFAULT_CREW_MODEL,
+  DEFAULT_CREW_ROLES,
+  PROVIDER_MODELS,
+  buildDefaultProjectProfile,
+  buildProposedProfile,
   defaultEffortForModel,
+  defaultModelForProvider,
   effortOptionsForModel,
+  formatCrewModelLabel,
   isAuthoritativeEngineModels,
   isDefaultCrewModel,
+  modelOptionsForProvider,
+  modelsForProvider,
+  normalizeProviderName,
   type CrewEffortOption,
+  type CrewModelOption,
+  type EngineProbeInput,
 };
 
 export type {
@@ -58,228 +90,6 @@ export type {
 };
 
 export const CREW_PROFILES_STORAGE_KEY = "orbyn.crew.profiles.v1";
-
-export const DEFAULT_CHECKS: readonly string[] = ["npm test", "cargo test"];
-
-export interface CrewModelOption {
-  value: string;
-  label: string;
-  unrecognized?: boolean;
-}
-
-export const PROVIDER_MODELS: Record<string, readonly string[]> = {
-  "Claude SDK": [],
-  Codex: [],
-  OpenCode: [],
-  "Gemini CLI": [],
-};
-
-export const CREW_PROVIDERS: readonly string[] = Object.keys(PROVIDER_MODELS);
-
-export function defaultModelForProvider(liveModels?: readonly ModelInfo[]): string {
-  return (liveModels?.find((m) => m.is_default) ?? liveModels?.[0])?.id ?? DEFAULT_CREW_MODEL;
-}
-
-export function modelOptionsForProvider(
-  _provider: string,
-  currentModel?: string,
-  liveModels?: readonly ModelInfo[],
-): CrewModelOption[] {
-  const options: CrewModelOption[] = [
-    { value: DEFAULT_CREW_MODEL, label: "Provider default" },
-  ];
-  const seen = new Set<string>([DEFAULT_CREW_MODEL]);
-  for (const m of liveModels ?? []) {
-    if (!m.id || seen.has(m.id)) continue;
-    seen.add(m.id);
-    options.push({ value: m.id, label: m.label || m.id });
-  }
-  const trimmedCurrent = currentModel?.trim();
-  if (
-    trimmedCurrent &&
-    !isDefaultCrewModel(trimmedCurrent) &&
-    !seen.has(trimmedCurrent)
-  ) {
-    const hasLive = Boolean(liveModels && liveModels.length > 0);
-    options.unshift({
-      value: trimmedCurrent,
-      label: hasLive ? `${trimmedCurrent} (unrecognized)` : trimmedCurrent,
-      unrecognized: hasLive,
-    });
-  }
-  return options;
-}
-
-export function modelsForProvider(
-  provider: string,
-  currentModel?: string,
-  liveModels?: readonly ModelInfo[],
-): string[] {
-  return modelOptionsForProvider(provider, currentModel, liveModels).map((o) => o.value);
-}
-
-export function formatCrewModelLabel(
-  model?: string | null,
-  liveModels?: readonly ModelInfo[],
-): string {
-  if (isDefaultCrewModel(model)) return "Default";
-  const trimmed = model!.trim();
-  return liveModels?.find((m) => m.id === trimmed)?.label || trimmed;
-}
-
-export const DEFAULT_CREW_ROLES: readonly CrewRoleConfig[] = [
-  {
-    id: "chief",
-    role: "chief",
-    name: "Chief of Staff",
-    responsibility: "Plans work, delegates tasks, summarizes results",
-    provider: "Claude SDK",
-    model: DEFAULT_CREW_MODEL,
-    effort: "Medium",
-    isolatedWorktree: false,
-    enabled: true,
-  },
-  {
-    id: "build",
-    role: "build",
-    name: "Builder",
-    responsibility: "Edits code and runs tests in isolated worktrees",
-    provider: "Codex",
-    model: DEFAULT_CREW_MODEL,
-    effort: "High",
-    isolatedWorktree: true,
-    enabled: true,
-  },
-  {
-    id: "review",
-    role: "review",
-    name: "Reviewer",
-    responsibility: "Audits diffs and checks before merge",
-    provider: "Claude SDK",
-    model: DEFAULT_CREW_MODEL,
-    effort: "High",
-    isolatedWorktree: false,
-    enabled: true,
-  },
-  {
-    id: "research",
-    role: "research",
-    name: "Researcher",
-    responsibility: "Reads codebases and traces edge cases",
-    provider: "OpenCode",
-    model: DEFAULT_CREW_MODEL,
-    effort: "Default",
-    isolatedWorktree: false,
-    enabled: true,
-  },
-];
-
-const cloneRoles = (roles: readonly CrewRoleConfig[]): CrewRoleConfig[] =>
-  roles.map((role) => ({ ...role }));
-
-export const DEFAULT_CREW_GLOBAL: CrewGlobalDefaults = {
-  defaultThreadMode: "team",
-  autoSetupProjects: true,
-  botAnimations: "subtle",
-  maxParallelBots: 3,
-  turnLimit: 40,
-  worktreeCleanup: "on_archive",
-  roles: cloneRoles(DEFAULT_CREW_ROLES),
-};
-
-export type EngineProbeInput = EngineStatus | string;
-
-export function normalizeProviderName(input: EngineProbeInput): string {
-  const raw = typeof input === "string" ? input : input.id || input.name;
-  const key = raw.trim().toLowerCase();
-  if (key.includes("claude")) return "Claude SDK";
-  if (key.includes("codex")) return "Codex";
-  if (key.includes("opencode")) return "OpenCode";
-  if (key.includes("gemini")) return "Gemini CLI";
-  return typeof input === "string" ? input : input.name || input.id;
-}
-
-function installedProvidersOf(installedEngines?: readonly EngineProbeInput[]): string[] {
-  if (!installedEngines || installedEngines.length === 0) return [];
-  const list = installedEngines
-    .filter((entry) => typeof entry === "string" || entry.installed !== false)
-    .map(normalizeProviderName)
-    .filter(Boolean);
-  return [...new Set(list)];
-}
-
-export function buildDefaultProjectProfile(
-  projectId: string,
-  global: CrewGlobalDefaults,
-  status: ProjectSetupStatus = "unconfigured",
-): ProjectCrewProfile {
-  return {
-    projectId,
-    status,
-    useGlobalDefaults: true,
-    workMode: "isolated",
-    maxParallelBots: Math.min(8, Math.max(1, global.maxParallelBots)),
-    checks: [...DEFAULT_CHECKS],
-    roles: cloneRoles(global.roles),
-  };
-}
-
-/**
- * Purely computes a suggested ProjectCrewProfile from the current/global config
- * and detected installed engines without mutating persisted store state.
- */
-export function buildProposedProfile(
-  projectId: string,
-  current: ProjectCrewProfile | undefined,
-  global: CrewGlobalDefaults,
-  installedEngines?: readonly EngineProbeInput[],
-  modelsByEngine?: Record<string, EngineModels>,
-): ProjectCrewProfile {
-  const baseRoles =
-    current && !current.useGlobalDefaults ? current.roles : global.roles;
-  const base =
-    current ?? buildDefaultProjectProfile(projectId, global, "proposed");
-  const installed = installedProvidersOf(installedEngines);
-  const roles = cloneRoles(baseRoles).map((role) => {
-    const nextProvider =
-      installed.length === 0 || installed.includes(role.provider)
-        ? role.provider
-        : installed[0]!;
-    const providerChanged = nextProvider !== role.provider;
-    const entry = modelsByEngine?.[toWireProvider(nextProvider)];
-    const live = isAuthoritativeEngineModels(entry) ? entry.models : undefined;
-    let nextModel: string;
-    if (providerChanged) {
-      nextModel = defaultModelForProvider(live);
-    } else if (!live) {
-      nextModel = isDefaultCrewModel(role.model) ? DEFAULT_CREW_MODEL : role.model;
-    } else if (isDefaultCrewModel(role.model)) {
-      nextModel = defaultModelForProvider(live);
-    } else if (live.some((m) => m.id === role.model)) {
-      nextModel = role.model;
-    } else {
-      const target = role.model.trim().toLowerCase();
-      const matches = live.filter((m) => m.label.trim().toLowerCase() === target);
-      nextModel = matches.length === 1 ? matches[0]!.id : defaultModelForProvider(live);
-    }
-    const nextEffort = defaultEffortForModel(nextProvider, nextModel, role.effort, entry);
-    return {
-      ...role,
-      provider: nextProvider,
-      model: nextModel,
-      effort: nextEffort,
-    };
-  });
-  return {
-    ...base,
-    projectId,
-    status: "proposed",
-    useGlobalDefaults: false,
-    maxParallelBots: Math.min(8, Math.max(1, base.maxParallelBots)),
-    checks: [...base.checks],
-    roles,
-  };
-}
 
 type PersistedCrewProfiles = {
   global: CrewGlobalDefaults;
@@ -321,7 +131,7 @@ export interface CrewProfileStoreState {
   hydrateProject(projectId: string, signal?: AbortSignal): Promise<ProjectCrewProfile>;
   setGlobal(patch: Partial<CrewGlobalDefaults>): void;
   updateGlobalRole(id: string, patch: Partial<CrewRoleConfig>): void;
-  addGlobalRole(): void;
+  addGlobalRole(role?: CustomBotRole): void;
   removeGlobalRole(id: string): void;
   getProjectProfile(projectId: string): ProjectCrewProfile;
   saveProjectProfile(projectId: string, profile: Partial<ProjectCrewProfile>): void;
@@ -331,13 +141,14 @@ export interface CrewProfileStoreState {
     projectId: string,
     installedEngines?: readonly EngineProbeInput[],
     modelsByEngine?: Record<string, EngineModels>,
-  ): ProjectCrewProfile;
+    signal?: AbortSignal,
+  ): Promise<ProjectCrewProfile>;
 }
 
-const ROLE_CYCLE: readonly BotRole[] = ["build", "review", "research", "chief"];
-
 let globalSeq = 0;
+let globalWriteChain: Promise<void> = Promise.resolve();
 const projectSeq = new Map<string, number>();
+const projectWriteChains = new Map<string, Promise<void>>();
 
 const nextProjectSeq = (projectId: string): number => {
   const seq = (projectSeq.get(projectId) ?? 0) + 1;
@@ -348,36 +159,66 @@ const nextProjectSeq = (projectId: string): number => {
 const isLatestProjectSeq = (projectId: string, seq: number): boolean =>
   projectSeq.get(projectId) === seq;
 
+function enqueueGlobalWrite(task: () => Promise<void>): void {
+  globalWriteChain = globalWriteChain.then(task, task).catch(() => undefined);
+}
+
+function enqueueProjectWrite(projectId: string, task: () => Promise<void>): void {
+  const prev = projectWriteChains.get(projectId) ?? Promise.resolve();
+  const next = prev.then(task, task).catch(() => undefined);
+  projectWriteChains.set(projectId, next);
+  void next.finally(() => {
+    if (projectWriteChains.get(projectId) === next) {
+      projectWriteChains.delete(projectId);
+    }
+  });
+}
+
 function syncGlobal(
   next: CrewGlobalDefaults,
   reconcile: (wire: CrewGlobalDefaults) => void,
 ): void {
   const seq = ++globalSeq;
-  void putCrewSettings(toWireGlobalSettings(next))
-    .then((wire) => {
+  const payload = toWireGlobalSettings(next);
+  enqueueGlobalWrite(async () => {
+    if (seq !== globalSeq) return;
+    try {
+      const wire = await putCrewSettings(payload);
       if (seq === globalSeq) reconcile(fromWireGlobalSettings(wire, next));
-    })
-    .catch(() => undefined);
+    } catch {
+      // Offline or isolated test environment; keep optimistic local state.
+    }
+  });
 }
 
 function syncProject(
   profile: ProjectCrewProfile,
   global: CrewGlobalDefaults,
   reconcile: (next: ProjectCrewProfile) => void,
-): void {
+  onError?: (error: unknown, seq: number) => void,
+): number {
   const seq = nextProjectSeq(profile.projectId);
-  void putProjectCrewProfile(profile.projectId, toWireProjectProfile(profile, global))
-    .then((wire) => {
+  const payload = toWireProjectProfile(profile, global);
+  enqueueProjectWrite(profile.projectId, async () => {
+    if (!isLatestProjectSeq(profile.projectId, seq)) return;
+    try {
+      const wire = await putProjectCrewProfile(profile.projectId, payload);
       if (isLatestProjectSeq(profile.projectId, seq)) {
-        reconcile(fromWireProjectProfile(wire, global, profile));
+        reconcile(fromWireProjectProfile(wire, global, profile, true));
       }
-    })
-    .catch(() => undefined);
+    } catch (error) {
+      onError?.(error, seq);
+    }
+  });
+  return seq;
 }
 
 function syncUiBotAnimations(mode: CrewGlobalDefaults["botAnimations"]): void {
   const on = mode !== "off";
-  if (useUi.getState().botAnimations !== on) useUi.getState().setPrefs({ botAnimations: on });
+  const ui = useUi.getState();
+  if (ui.botAnimations !== on || ui.botAnimMode !== mode) {
+    ui.setPrefs({ botAnimations: on, botAnimMode: mode });
+  }
 }
 
 export const useCrewProfiles = create<CrewProfileStoreState>()(
@@ -390,6 +231,8 @@ export const useCrewProfiles = create<CrewProfileStoreState>()(
       projects: {},
 
       async hydrateGlobal(signal) {
+        await globalWriteChain;
+        if (signal?.aborted) return;
         const seq = ++globalSeq;
         try {
           const wire = await getCrewSettings(signal);
@@ -403,13 +246,15 @@ export const useCrewProfiles = create<CrewProfileStoreState>()(
       },
 
       async hydrateProject(projectId, signal) {
+        await (projectWriteChains.get(projectId) ?? Promise.resolve());
+        if (signal?.aborted) return get().getProjectProfile(projectId);
         const seq = nextProjectSeq(projectId);
         try {
           const wire = await getProjectCrewProfile(projectId, signal);
           if (signal?.aborted || !isLatestProjectSeq(projectId, seq)) {
             return get().getProjectProfile(projectId);
           }
-          const next = fromWireProjectProfile(wire, get().global, get().projects[projectId]);
+          const next = fromWireProjectProfile(wire, get().global, get().projects[projectId], false);
           set((state) => ({
             projects: { ...state.projects, [projectId]: next },
           }));
@@ -447,23 +292,17 @@ export const useCrewProfiles = create<CrewProfileStoreState>()(
         if (nextGlobal) syncGlobal(nextGlobal, (reconciled) => set({ global: reconciled }));
       },
 
-      addGlobalRole() {
+      addGlobalRole(role = "build") {
         let nextGlobal: CrewGlobalDefaults | null = null;
         set((state) => {
           const existing = state.global.roles;
-          const index = existing.length + 1;
-          const botRole = ROLE_CYCLE[(index - 1) % ROLE_CYCLE.length] ?? "build";
-          const next: CrewRoleConfig = {
-            id: `role-${Date.now()}-${index}`,
-            role: botRole,
-            name: `Specialist ${index}`,
-            responsibility: "Handles focused project tasks",
-            provider: "Claude SDK",
-            model: DEFAULT_CREW_MODEL,
-            effort: "Default",
-            isolatedWorktree: botRole === "build",
-            enabled: true,
-          };
+          const next = buildCustomCrewRole(
+            role,
+            existing,
+            "Claude SDK",
+            DEFAULT_CREW_MODEL,
+            "Default",
+          );
           nextGlobal = { ...state.global, roles: [...existing, next] };
           return { global: nextGlobal };
         });
@@ -541,41 +380,113 @@ export const useCrewProfiles = create<CrewProfileStoreState>()(
       },
 
       resetProjectToDefaults(projectId) {
-        nextProjectSeq(projectId);
-        // Region A forbids PUT transitions back to `unconfigured` (409); reset local state cleanly.
-        set((state) => ({
-          projects: {
-            ...state.projects,
-            [projectId]: buildDefaultProjectProfile(projectId, state.global, "unconfigured"),
-          },
+        const state = get();
+        const existing = state.projects[projectId];
+        const nextStatus: ProjectSetupStatus =
+          existing && existing.status !== "unconfigured" ? existing.status : "unconfigured";
+        const resetProfile: ProjectCrewProfile = {
+          ...buildDefaultProjectProfile(projectId, state.global, nextStatus),
+          useGlobalDefaults: true,
+          defaultThreadMode: null,
+          staleReasons: nextStatus === "stale" ? [...(existing?.staleReasons ?? [])] : [],
+        };
+        set((current) => ({
+          projects: { ...current.projects, [projectId]: resetProfile },
         }));
+        syncProject(
+          resetProfile,
+          get().global,
+          (reconciled) =>
+            set((current) => ({
+              projects: { ...current.projects, [projectId]: reconciled },
+            })),
+          (error, seq) => {
+            if (
+              resetProfile.status === "ready"
+              && isLatestProjectSeq(projectId, seq)
+              && error instanceof ApiFailure
+              && error.status === 400
+            ) {
+              const staleFallback: ProjectCrewProfile = {
+                ...resetProfile,
+                status: "stale",
+                staleReasons: error.message ? [error.message] : [],
+              };
+              set((current) => ({
+                projects: { ...current.projects, [projectId]: staleFallback },
+              }));
+              syncProject(staleFallback, get().global, (reconciled) =>
+                set((current) => ({
+                  projects: { ...current.projects, [projectId]: reconciled },
+                })),
+              );
+            }
+          },
+        );
       },
 
-      probeProject(projectId, installedEngines, modelsByEngine) {
-        const state = get();
+      async probeProject(projectId, installedEngines, modelsByEngine, signal) {
         const seq = nextProjectSeq(projectId);
-        const proposed = buildProposedProfile(
-          projectId,
-          state.projects[projectId],
-          state.global,
-          installedEngines,
-          modelsByEngine,
-        );
+        const before = get();
+        const base =
+          before.projects[projectId]
+          ?? buildDefaultProjectProfile(projectId, before.global, "unconfigured");
         set((current) => ({
-          projects: { ...current.projects, [projectId]: proposed },
+          projects: { ...current.projects, [projectId]: { ...base, status: "probing" } },
         }));
-        void probeProjectCrewProfile(projectId)
-          .then((proposal) => {
-            if (!isLatestProjectSeq(projectId, seq)) return;
-            const latest = get();
-            if (latest.projects[projectId]?.status === "ready") return;
-            const hydrated = fromWireProjectProfile(proposal.profile, latest.global, latest.projects[projectId]);
-            set((current) => ({
-              projects: { ...current.projects, [projectId]: hydrated },
-            }));
-          })
-          .catch(() => undefined);
-        return proposed;
+        try {
+          const proposal = await probeProjectCrewProfile(projectId, signal);
+          if (signal?.aborted || !isLatestProjectSeq(projectId, seq)) {
+            return get().getProjectProfile(projectId);
+          }
+          const latest = get();
+          if (latest.projects[projectId]?.status === "ready") {
+            return latest.projects[projectId]!;
+          }
+          const hydrated = fromWireProjectProfile(
+            proposal.profile,
+            latest.global,
+            latest.projects[projectId],
+            false,
+          );
+          const checks =
+            proposal.detected_checks.length > 0 ? [...proposal.detected_checks] : hydrated.checks;
+          const next =
+            installedEngines || modelsByEngine
+              ? {
+                  ...buildProposedProfile(
+                    projectId,
+                    { ...hydrated, useGlobalDefaults: false },
+                    latest.global,
+                    installedEngines,
+                    modelsByEngine,
+                  ),
+                  status: hydrated.status,
+                  staleReasons: hydrated.staleReasons,
+                  checks,
+                }
+              : { ...hydrated, checks };
+          set((current) => ({
+            projects: { ...current.projects, [projectId]: next },
+          }));
+          return next;
+        } catch {
+          if (signal?.aborted || !isLatestProjectSeq(projectId, seq)) {
+            return get().getProjectProfile(projectId);
+          }
+          const latest = get();
+          const fallback = buildProposedProfile(
+            projectId,
+            base,
+            latest.global,
+            installedEngines,
+            modelsByEngine,
+          );
+          set((current) => ({
+            projects: { ...current.projects, [projectId]: fallback },
+          }));
+          return fallback;
+        }
       },
     }),
     {
