@@ -243,8 +243,9 @@ export function DraftView({ projectId }: { projectId: string | null }) {
   const submitDraft = async (background: boolean) => {
     const text = prompt.trim();
     if (!text || busy || checkoutLoading || checkoutError || modelDefaults.loading || modelDefaults.error || !engine || untrusted()) return;
-    if (draftCrew.isBlockedFor(text)) {
-      setError(draftCrew.blockedMessage);
+    const preBlock = draftCrew.preLaunchBlockReason(text, files.length > 0 || snapShots.length > 0);
+    if (preBlock) {
+      setError(preBlock);
       return;
     }
     setBusy(true);
@@ -258,7 +259,10 @@ export function DraftView({ projectId }: { projectId: string | null }) {
             ? uniquePurpose(worktree)
             : slugify(worktree) || uniquePurpose(text);
       const thread = await launch({ engine: engine.id, model: pickedModel }, purpose, text);
-      if (!thread) return;
+      if (!thread) {
+        setBusy(false);
+        return;
+      }
       setPrompt("");
       setFiles([]);
       setSnapShots([]);

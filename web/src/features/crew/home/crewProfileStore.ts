@@ -375,6 +375,11 @@ function syncProject(
     .catch(() => undefined);
 }
 
+function syncUiBotAnimations(mode: CrewGlobalDefaults["botAnimations"]): void {
+  const on = mode !== "off";
+  if (useUi.getState().botAnimations !== on) useUi.getState().setPrefs({ botAnimations: on });
+}
+
 export const useCrewProfiles = create<CrewProfileStoreState>()(
   persist(
     (set, get) => ({
@@ -587,8 +592,3 @@ export const useCrewProfiles = create<CrewProfileStoreState>()(
     },
   ),
 );
-
-const syncUiBotAnimations = (mode: CrewGlobalDefaults["botAnimations"]) => {
-  const on = mode !== "off";
-  if (useUi.getState().botAnimations !== on) useUi.getState().setPrefs({ botAnimations: on });
-};

@@ -7,6 +7,8 @@ import {
   type CrewThreadMode,
 } from "../../crew";
 import {
+  forgetInitialThreadMode,
+  hasBotMentionInText,
   rememberInitialThreadMode,
   SetupTeamBanner,
   ThreadModeToggle,
@@ -24,6 +26,7 @@ export function useDraftCrewControls(projectId: string | null, busy: boolean): {
   modeToggle: ReactNode;
   setupBanner: ReactNode;
   isBlockedFor: (text: string) => boolean;
+  preLaunchBlockReason: (text: string, hasAttachments: boolean) => string | null;
   rememberForThread: (threadId: string) => void;
   routeChannelPost: (
     threadId: string,
@@ -34,6 +37,7 @@ export function useDraftCrewControls(projectId: string | null, busy: boolean): {
 } {
   const crewEnabled = useCrewFlag();
   const globalMode = useCrewProfiles((state) => state.global.defaultThreadMode);
+  const globalRoles = useCrewProfiles((state) => state.global.roles);
   const storedProfile = useCrewProfiles((state) =>
     projectId ? state.projects[projectId] : undefined,
   );
@@ -54,6 +58,9 @@ export function useDraftCrewControls(projectId: string | null, busy: boolean): {
   const mode: CrewThreadMode =
     modeOverride ?? storedProfile?.defaultThreadMode ?? globalMode;
   const profileStatus = storedProfile?.status ?? "unconfigured";
+  const enabledBots = (storedProfile?.roles ?? globalRoles).filter(
+    (entry) => entry.enabled && entry.role !== "chief",
+  );
 
   const modeToggle: ReactNode =
     crewEnabled && projectId !== null ? (
@@ -94,14 +101,29 @@ export function useDraftCrewControls(projectId: string | null, busy: boolean): {
   const isBlockedFor = (text: string): boolean => {
     if (!crewEnabled || projectId === null || mode === "solo" || soloOnce) return false;
     if (profileStatus === "stale") return true;
-    const hasMention = /(^|\s)@[A-Za-z0-9_-]+/.test(text);
-    return profileStatus === "unconfigured" && hasMention;
+    return profileStatus === "unconfigured" && hasBotMentionInText(text, enabledBots);
+  };
+
+  const preLaunchBlockReason = (text: string, hasAttachments: boolean): string | null => {
+    if (isBlockedFor(text)) return blockedMessage;
+    if (
+      crewEnabled &&
+      projectId !== null &&
+      mode === "team" &&
+      !soloOnce &&
+      hasAttachments &&
+      hasBotMentionInText(text, enabledBots)
+    ) {
+      return "Direct @bot mentions do not forward attachments yet. Remove attachments or send to Chief of Staff without @mention.";
+    }
+    return null;
   };
 
   const rememberForThread = (threadId: string) => {
     if (!crewEnabled || projectId === null) return;
-    if (modeOverride !== null || soloOnce) {
-      rememberInitialThreadMode(threadId, mode, soloOnce);
+    // Only carry an explicit Solo/Team toggle onto the opened thread; Run Solo once is spent on this initial turn.
+    if (modeOverride !== null && !soloOnce) {
+      rememberInitialThreadMode(threadId, mode);
     }
   };
 
@@ -112,7 +134,7 @@ export function useDraftCrewControls(projectId: string | null, busy: boolean): {
     setError: (message: string | null) => void,
   ): Promise<ChannelRouteOutcome> => {
     if (!crewEnabled || projectId === null) return "admit";
-    const hasMention = /(^|\s)@[A-Za-z0-9_-]+/.test(text);
+    const hasMention = hasBotMentionInText(text, enabledBots);
     if (mode === "solo" || soloOnce) {
       if (soloOnce) {
         try {
@@ -135,6 +157,7 @@ export function useDraftCrewControls(projectId: string | null, busy: boolean): {
       return "admit";
     }
     if (hasMention && hasAttachments) {
+      forgetInitialThreadMode(threadId);
       setError(
         "Direct @bot mentions do not forward attachments yet. Remove attachments or send to Chief of Staff without @mention.",
       );
@@ -154,6 +177,7 @@ export function useDraftCrewControls(projectId: string | null, busy: boolean): {
         case "setup_gate": {
           applySetupGate(projectId, decision.stale_reasons);
           if (decision.stale_reasons.length > 0 || hasMention) {
+            forgetInitialThreadMode(threadId);
             setError(
               decision.stale_reasons.length > 0
                 ? `Team setup needs attention: ${decision.stale_reasons.join(" · ")}. Use Set up team or Run Solo once.`
@@ -181,11 +205,13 @@ export function useDraftCrewControls(projectId: string | null, busy: boolean): {
           : true;
       if (offlineOrLegacy) {
         if (profileStatus === "stale" || (profileStatus === "unconfigured" && hasMention)) {
+          forgetInitialThreadMode(threadId);
           setError(blockedMessage);
           return "blocked";
         }
         return "admit";
       }
+      forgetInitialThreadMode(threadId);
       setError(
         failure instanceof ApiFailure
           ? failure.message
@@ -202,6 +228,7 @@ export function useDraftCrewControls(projectId: string | null, busy: boolean): {
     modeToggle,
     setupBanner,
     isBlockedFor,
+    preLaunchBlockReason,
     rememberForThread,
     routeChannelPost,
   };

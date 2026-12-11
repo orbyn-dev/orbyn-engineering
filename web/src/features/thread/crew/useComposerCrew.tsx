@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ApiFailure } from "../../../api/client";
 import type { Thread } from "../../../api/types";
 import {
@@ -23,12 +23,35 @@ export type ChannelRouteOutcome = "admit" | "dispatched" | "blocked";
 /** Carries a user's Team/Solo mode chosen in DraftView onto the newly created thread. */
 const initialThreadModes = new Map<string, { mode: CrewThreadMode; soloOnce: boolean }>();
 
+export function hasBotMentionInText(
+  text: string,
+  bots: readonly { id: string; name: string }[],
+): boolean {
+  const tokens = new Set<string>(["everyone"]);
+  for (const bot of bots) {
+    if (bot.id.trim()) tokens.add(bot.id.trim().toLowerCase());
+    const firstWord = bot.name.trim().split(/\s+/)[0];
+    if (firstWord) tokens.add(firstWord.toLowerCase());
+    const compact = bot.name.trim().replace(/\s+/g, "").toLowerCase();
+    if (compact) tokens.add(compact);
+  }
+  const re = /(?:^|\s)@([A-Za-z0-9_-]+)(?![./A-Za-z0-9_-])/g;
+  for (const match of text.matchAll(re)) {
+    const token = match[1]?.toLowerCase();
+    if (token && tokens.has(token)) return true;
+  }
+  return false;
+}
+
 export function rememberInitialThreadMode(
   threadId: string,
   mode: CrewThreadMode,
-  soloOnce = false,
 ): void {
-  initialThreadModes.set(threadId, { mode, soloOnce });
+  initialThreadModes.set(threadId, { mode, soloOnce: false });
+}
+
+export function forgetInitialThreadMode(threadId: string): void {
+  initialThreadModes.delete(threadId);
 }
 
 export function clearInitialThreadModes(): void {
@@ -62,25 +85,33 @@ export function useComposerCrew(
   const [modeOverride, setModeOverride] = useState<CrewThreadMode | null>(
     () => initialThreadModes.get(thread.id)?.mode ?? null,
   );
-  const [soloOnce, setSoloOnce] = useState(
-    () => initialThreadModes.get(thread.id)?.soloOnce ?? false,
-  );
+  const [soloOnce, setSoloOnce] = useState(false);
+  const lastThreadIdRef = useRef(thread.id);
 
   useEffect(() => {
-    const remembered = initialThreadModes.get(thread.id);
-    if (remembered) {
+    if (lastThreadIdRef.current !== thread.id) {
+      lastThreadIdRef.current = thread.id;
+      const remembered = initialThreadModes.get(thread.id);
+      if (remembered) {
+        initialThreadModes.delete(thread.id);
+        setModeOverride(remembered.mode);
+      } else {
+        setModeOverride(null);
+      }
+      setSoloOnce(false);
+    } else if (initialThreadModes.has(thread.id)) {
+      const remembered = initialThreadModes.get(thread.id)!;
       initialThreadModes.delete(thread.id);
       setModeOverride(remembered.mode);
-      setSoloOnce(remembered.soloOnce);
-    } else {
-      setModeOverride(null);
-      setSoloOnce(false);
     }
+  }, [thread.id]);
+
+  useEffect(() => {
     if (!crewEnabled || !thread.project_id) return;
     const abort = new AbortController();
     void hydrateProject(thread.project_id, abort.signal);
     return () => abort.abort();
-  }, [crewEnabled, thread.id, thread.project_id, hydrateProject]);
+  }, [crewEnabled, thread.project_id, hydrateProject]);
 
   const mode: CrewThreadMode =
     modeOverride ?? storedProfile?.defaultThreadMode ?? globalMode;
@@ -155,7 +186,8 @@ export function useComposerCrew(
     hasAttachments = false,
   ): Promise<ChannelRouteOutcome> => {
     if (!crewEnabled) return "admit";
-    const hasMention = /(^|\s)@[A-Za-z0-9_-]+/.test(text);
+    const enabledBots = roles.filter((entry) => entry.enabled && entry.role !== "chief");
+    const hasMention = hasBotMentionInText(text, enabledBots);
     if (mode === "solo" || soloOnce) {
       if (soloOnce) {
         try {

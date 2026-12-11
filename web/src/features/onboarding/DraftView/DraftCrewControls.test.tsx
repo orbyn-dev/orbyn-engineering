@@ -85,7 +85,10 @@ describe("DraftCrewControls", () => {
     }
     render(<UncfgProbe />);
     expect(uncfgRef.current!.isBlockedFor("hello")).toBe(false);
+    expect(uncfgRef.current!.isBlockedFor("check @README.md")).toBe(false);
     expect(uncfgRef.current!.isBlockedFor("@Builder fix it")).toBe(true);
+    expect(uncfgRef.current!.preLaunchBlockReason("@Builder fix it", true)).toBeTruthy();
+    expect(uncfgRef.current!.preLaunchBlockReason("check @README.md", true)).toBeNull();
   });
 
   it("routes @mention posts via postThreadChannel on ready Team drafts", async () => {
