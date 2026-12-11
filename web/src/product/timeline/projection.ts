@@ -27,6 +27,31 @@ function record(value: JsonValue | undefined): { [key in string]?: JsonValue } |
   return typeof value === "object" && value !== null && !Array.isArray(value) ? value : null;
 }
 
+/** True when `text` is a complete standalone JSON object (never a partial streaming chunk). */
+function isJsonObjectText(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed.startsWith("{") || !trimmed.endsWith("}")) return false;
+  try {
+    const value: unknown = JSON.parse(trimmed);
+    return typeof value === "object" && value !== null && !Array.isArray(value);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Merges incoming `TOOL_CALL_ARGS` deltas. Streaming JSON chunks concatenate as usual, while a
+ * complete replacement JSON object (e.g. ACP `tool_call_update` populating a partial `rawInput`
+ * placeholder from `tool_call`) replaces the earlier complete object instead of producing invalid
+ * concatenated `{...}{...}` JSON.
+ */
+function mergeToolArgs(current: string, delta: string): string {
+  if (current === "") return delta;
+  if (delta === "") return current;
+  if (isJsonObjectText(current) && isJsonObjectText(delta)) return delta;
+  return current + delta;
+}
+
 /** The optional Snap Shot source on a sent attachment (docs/snapshots.md), read defensively. */
 function isWireSource(value: JsonValue | undefined): boolean {
   const source = record(value);
@@ -223,7 +248,7 @@ function applyEvent(fold: Fold, wire: WireThreadEvent, engineName: string | null
     case "TOOL_CALL_ARGS":
       patch(fold, scoped("tool", event.toolCallId), "tool", (item) => ({
         ...item,
-        args: item.args + event.delta,
+        args: mergeToolArgs(item.args, event.delta),
       }));
       break;
     case "TOOL_CALL_END":
@@ -347,6 +372,22 @@ function applyEvent(fold: Fold, wire: WireThreadEvent, engineName: string | null
             output: item.output + delta,
           }));
         }
+      } else if (event.name === "permission.denied") {
+        const body = record(event.value);
+        const reason = typeof body?.reason === "string" ? body.reason.trim() : "";
+        const toolCallId = typeof body?.toolCallId === "string" ? body.toolCallId.trim() : "";
+        const text = reason
+          ? /^permission denied\b/i.test(reason) ? reason : `Permission denied: ${reason}`
+          : "Permission denied.";
+        put(fold, {
+          ...base,
+          key: `notice:${wire.seq}`,
+          kind: "notice",
+          tone: "neutral",
+          text,
+          code: "permission.denied",
+        });
+        log("Permission denied", reason || null, "attention", toolCallId ? scoped("tool", toolCallId) : undefined);
       } else if (event.name === "tool.outcome") {
         const body = record(event.value);
         const outcome = body?.outcome;

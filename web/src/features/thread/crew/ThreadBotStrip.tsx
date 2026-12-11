@@ -20,7 +20,7 @@ export function ThreadBotStrip({
     <div className="crew-strip" role="group" aria-label="Active bots">
       {bots.map((bot) => {
         const role = botFaceRoleOf(bot.role, bot.bot_id);
-        const state = botFaceStateOf(bot.state);
+        const state = botFaceStateOf(bot);
         const statusLabel = botStatusLabelOf(bot);
         const selected = selectedBotId === bot.bot_id;
         return (
@@ -34,8 +34,8 @@ export function ThreadBotStrip({
             data-bot-strip-id={bot.bot_id}
             onClick={() => onSelectBot(selected ? null : bot.bot_id)}
           >
-            <span className={botBadgeClassOf(role, bot.state)} aria-hidden="true" />
-            <BotFace role={role} state={state} size={28} halo animated={animated} />
+            <span className={botBadgeClassOf(role, bot)} aria-hidden="true" />
+            <BotFace role={role} state={state} size={28} halo animated={animated} phaseSeed={bot.bot_id} />
           </button>
         );
       })}

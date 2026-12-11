@@ -52,6 +52,7 @@ enum Topic {
     Shell,
     EngineUpdates,
     Thread(String),
+    CrewChannel(String),
     Explorer(String),
     VcsBranch(String),
     VcsStatus(String),
@@ -71,6 +72,9 @@ impl Topic {
             _ => match raw.split_once(':') {
                 Some(("thread", id)) if !id.is_empty() && id.len() <= 128 => {
                     Ok(Self::Thread(id.to_owned()))
+                }
+                Some(("crew-channel", id)) if !id.is_empty() && id.len() <= 128 => {
+                    Ok(Self::CrewChannel(id.to_owned()))
                 }
                 Some(("explorer", pairs)) if !pairs.is_empty() => {
                     Ok(Self::Explorer(pairs.to_owned()))
@@ -257,6 +261,43 @@ async fn start(
                 }
                 // The thread was deleted.
                 put(&hub, &id, &tx, control(&key, "closed", Some("not_found"))).await;
+            })
+        }
+        Topic::CrewChannel(thread_id) => {
+            // Subscribe BEFORE snapshot to match `/api/crew/threads/{id}/channel/stream` race-freedom.
+            let mut rx = core.crew_subscribe_thread_channel()?;
+            let initial = core.crew_thread_channel_snapshot(&thread_id)?;
+            tokio::spawn(async move {
+                if let Some(out) =
+                    event(&key, None, &json!({ "kind": "snapshot", "event": initial }))
+                    && !put(&hub, &id, &tx, out).await
+                {
+                    return;
+                }
+                loop {
+                    match rx.recv().await {
+                        Ok(ev) if ev.thread_id == thread_id => {
+                            if let Some(out) =
+                                event(&key, None, &json!({ "kind": "update", "event": ev }))
+                                && !put(&hub, &id, &tx, out).await
+                            {
+                                return;
+                            }
+                        }
+                        Ok(_) => continue,
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                            if let Ok(snap) = core.crew_thread_channel_snapshot(&thread_id)
+                                && let Some(out) =
+                                    event(&key, None, &json!({ "kind": "snapshot", "event": snap }))
+                                && !put(&hub, &id, &tx, out).await
+                            {
+                                return;
+                            }
+                        }
+                        Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                    }
+                }
+                put(&hub, &id, &tx, control(&key, "closed", Some("gone"))).await;
             })
         }
         Topic::Environment => tokio::spawn(async move {
@@ -549,5 +590,14 @@ mod tests {
             Body::Control("closed", Some("not_found"))
         ));
         let _ = handle.await;
+    }
+
+    #[test]
+    fn parses_crew_channel_topics_and_rejects_empty_ids() {
+        assert!(matches!(
+            Topic::parse("crew-channel:thread-123"),
+            Ok(Topic::CrewChannel(ref id)) if id == "thread-123"
+        ));
+        assert!(Topic::parse("crew-channel:").is_err());
     }
 }

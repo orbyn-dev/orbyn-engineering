@@ -197,6 +197,8 @@ export interface Prefs {
   crewNotificationTriggers: CrewNotificationTriggers;
   /** Calm GPU-composited micro-animations on Crew bot faces; respects prefers-reduced-motion. */
   botAnimations: boolean;
+  /** Motion level the Crew setting asks for; `off` also turns `botAnimations` off. */
+  botAnimMode: "subtle" | "expressive" | "off";
   confirmUnpin: boolean;
   confirmArchive: boolean;
   confirmDelete: boolean;

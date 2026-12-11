@@ -3,6 +3,7 @@ import type { AgUiEvent, JsonValue, WireThreadEvent } from "../../api/types";
 import { applyEvents, emptyLog } from "./projection";
 import { isCompactingThread } from "./compaction";
 import { arrangeTimeline } from "./timeline";
+import { toolFailed, traceTool } from "./toolTrace";
 
 const ev = (seq: number, event: AgUiEvent): WireThreadEvent => ({
   seq,
@@ -850,5 +851,77 @@ describe("context.compacted", () => {
         recentText: "Reading package.json",
       },
     ]);
+  });
+
+  it("replaces complete JSON object tool args on update while preserving streaming partial JSON chunks", () => {
+    const replaced = applyEvents("t", emptyLog, [
+      ev(1, { type: "TOOL_CALL_START", toolCallId: "shell-1", toolCallName: "shell" }),
+      ev(2, { type: "TOOL_CALL_ARGS", toolCallId: "shell-1", delta: '{"cwd":"/repo"}' }),
+      ev(3, { type: "TOOL_CALL_ARGS", toolCallId: "shell-1", delta: '{"command":"cargo test","cwd":"/repo"}' }),
+      ev(4, { type: "TOOL_CALL_END", toolCallId: "shell-1" }),
+      ev(5, { type: "CUSTOM", name: "tool.finished", value: { toolCallId: "shell-1", exitCode: 101 } }),
+      ev(6, { type: "CUSTOM", name: "tool.outcome", value: { toolCallId: "shell-1", outcome: "failure" } }),
+      ev(7, { type: "TOOL_CALL_RESULT", messageId: "m1", toolCallId: "shell-1", content: "test failed", role: "tool" }),
+    ]);
+    const tool = replaced.items[0];
+    expect(tool?.kind).toBe("tool");
+    if (tool?.kind === "tool") {
+      expect(tool.args).toBe('{"command":"cargo test","cwd":"/repo"}');
+      expect(traceTool(tool)).toEqual({ action: "command", label: "cargo test", command: "cargo test" });
+      expect(tool.exitCode).toBe(101);
+      expect(tool.outcome).toBe("failure");
+      expect(toolFailed(tool)).toBe(true);
+    }
+
+    // Streaming partial JSON chunks still concatenate normally, even when a nested object chunk is valid JSON.
+    const streamed = applyEvents("t", emptyLog, [
+      ev(1, { type: "TOOL_CALL_START", toolCallId: "stream-1", toolCallName: "shell" }),
+      ev(2, { type: "TOOL_CALL_ARGS", toolCallId: "stream-1", delta: '{"a"' }),
+      ev(3, { type: "TOOL_CALL_ARGS", toolCallId: "stream-1", delta: ':1,"nested":' }),
+      ev(4, { type: "TOOL_CALL_ARGS", toolCallId: "stream-1", delta: '{"b":2}' }),
+      ev(5, { type: "TOOL_CALL_ARGS", toolCallId: "stream-1", delta: "}" }),
+    ]);
+    const streamedTool = streamed.items[0];
+    expect(streamedTool?.kind).toBe("tool");
+    if (streamedTool?.kind === "tool") {
+      expect(streamedTool.args).toBe('{"a":1,"nested":{"b":2}}');
+      expect(JSON.parse(streamedTool.args)).toEqual({ a: 1, nested: { b: 2 } });
+    }
+  });
+
+  it("projects CUSTOM permission.denied into a timeline notice and log entry even when the run completes", () => {
+    const log = applyEvents("t", emptyLog, [
+      ev(1, { type: "RUN_STARTED", threadId: "t", runId: "r" }),
+      ev(2, { type: "TOOL_CALL_START", toolCallId: "c1", toolCallName: "Edit" }),
+      ev(3, {
+        type: "CUSTOM",
+        name: "permission.denied",
+        value: { toolCallId: "c1", reason: "Refused by N1: changing account, device or sign-in state" },
+      }),
+      ev(4, { type: "TEXT_MESSAGE_START", messageId: "a1", role: "assistant" }),
+      ev(5, { type: "TEXT_MESSAGE_CONTENT", messageId: "a1", delta: "I skipped that action." }),
+      ev(6, { type: "TEXT_MESSAGE_END", messageId: "a1" }),
+      ev(7, { type: "RUN_FINISHED", threadId: "t", runId: "r", outcome: { type: "success" } }),
+    ]);
+    expect(log.items.filter((item) => item.kind === "notice")).toEqual([
+      {
+        key: "notice:3",
+        seq: 3,
+        ts: "2026-10-31T10:00:00Z",
+        runId: "r",
+        kind: "notice",
+        tone: "neutral",
+        text: "Permission denied: Refused by N1: changing account, device or sign-in state",
+        code: "permission.denied",
+      },
+    ]);
+    expect(log.timeline).toContainEqual({
+      seq: 3,
+      ts: "2026-10-31T10:00:00Z",
+      label: "Permission denied",
+      detail: "Refused by N1: changing account, device or sign-in state",
+      tone: "attention",
+      call: "tool:r:c1",
+    });
   });
 });
