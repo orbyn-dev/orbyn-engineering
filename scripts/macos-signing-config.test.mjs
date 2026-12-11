@@ -177,3 +177,54 @@ test("the guard reads jobs at any indentation, every command of a chained step a
   assert.deepEqual(signerBuildProblems(signerJob(`${APP} --config '{"bundle":{"createUpdaterArtifacts": false}}'`, SIGNER)), []);
   assert.equal(signerBuildProblems(signerJob(`${APP} --config '{"bundle":{"createUpdaterArtifacts": true}}'`, SIGNER)).length, 1);
 });
+
+/**
+ * The text of a named step, from its `- name:` line to the next step at the same indentation.
+ * @param {string} workflow the workflow's YAML text
+ * @param {string} name the step name
+ * @returns {string|undefined} the step, or undefined when no step carries that name
+ */
+function stepText(workflow, name) {
+  const lines = workflow.replaceAll("\r\n", "\n").split("\n");
+  const head = lines.findIndex((line) => /^\s*- name: /.test(line) && line.trim() === `- name: ${name}`);
+  if (head < 0) return undefined;
+  const indent = lines[head].search(/\S/);
+  const step = [lines[head]];
+  for (const line of lines.slice(head + 1)) {
+    if (line.search(/\S/) === indent && line.trimStart().startsWith("- ")) break;
+    step.push(line);
+  }
+  return step.join("\n");
+}
+
+// The credential path, refused on purpose until the split in #2418 lands (#877). Tauri signs every binary from
+// bundle.macOS.entitlements, which tauri.conf.json no longer sets, so a Developer ID build made by Tauri alone gives
+// the engine host no entitlements: it crashes at launch, and verify-macos-release.sh passes it anyway because the
+// seal and the notarization ticket are both valid. The job fails before building instead, so the broken build cannot
+// be produced. A repository without the Apple secrets is unaffected: the step's condition is false there.
+test("release.yml refuses a Developer ID build before it builds", () => {
+  const workflow = read(".github", "workflows", "release.yml");
+  const step = stepText(workflow, "Refuse a Developer ID build");
+  assert.ok(step, "release.yml has the step that refuses a Developer ID build");
+  const condition = step.split("\n").find((line) => /^\s*if: /.test(line));
+  assert.ok(condition, "the refusal is conditional");
+  // Gated on the job env, which carries the secrets: a step `if` cannot read the secrets context.
+  assert.doesNotMatch(condition, /secrets\./, "a step if cannot read secrets; the job env carries them");
+  assert.match(condition, /runner\.os == 'macOS'/, "the refusal is macOS-only");
+  assert.match(condition, /env\.APPLE_SIGNING_IDENTITY != ''/);
+  assert.match(condition, /env\.APPLE_CERTIFICATE != ''/);
+  assert.match(step, /^\s*exit 1$/m, "the step fails the job, so the broken build is not made");
+  assert.match(step, /#877/);
+  assert.match(step, /#2418/, "the message names the split that has to land first");
+  // Ordered before the build, so a credentialed run fails in seconds instead of after one.
+  assert.ok(
+    workflow.indexOf("Refuse a Developer ID build") < workflow.search(/npx tauri build/),
+    "the refusal comes before the build",
+  );
+});
+
+test("the step reader finds a named step and stops at the next one", () => {
+  assert.equal(stepText("jobs:\n  package:\n    steps:\n      - run: echo hi\n", "Refuse a Developer ID build"), undefined);
+  const workflow = "jobs:\n  package:\n    steps:\n      - name: Refuse a Developer ID build\n        run: exit 1\n      - run: echo hi\n";
+  assert.equal(stepText(workflow, "Refuse a Developer ID build"), "      - name: Refuse a Developer ID build\n        run: exit 1");
+});
