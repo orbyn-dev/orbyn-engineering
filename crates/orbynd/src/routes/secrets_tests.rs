@@ -7,8 +7,8 @@ use std::sync::Arc;
 use orbyn_core::redaction::changes::{READS, STATE_CHANGING, changes_redaction_state};
 use orbyn_core::{Core, CoreConfig};
 use serde_json::{Value, json};
-use tokio::net::TcpListener;
 
+use super::fixture::{Server, TempDir};
 use super::router;
 use super::tests::registered;
 use crate::http::AppState;
@@ -17,13 +17,12 @@ use crate::http::access::Access;
 struct Served {
     port: u16,
     routes: BTreeSet<(String, String)>,
-    dir: std::path::PathBuf,
+    _served: Server,
 }
 
 async fn serve(name: &str, remote: bool) -> Served {
-    let dir = std::env::temp_dir().join(format!("orbynd-secrets-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let folder = TempDir::new(&format!("orbynd-secrets-{name}"));
+    let dir = folder.path().to_owned();
     let core =
         Arc::new(Core::open(CoreConfig::new(dir.clone(), "http://127.0.0.1:1".into())).unwrap());
     let app = router(AppState {
@@ -34,10 +33,12 @@ async fn serve(name: &str, remote: bool) -> Served {
         images: Arc::new(orbyn_core::browser::remote_images::ImageProxy::default()),
     });
     let routes = registered(&app);
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let port = listener.local_addr().unwrap().port();
-    tokio::spawn(async move { axum::serve(listener, app).await });
-    Served { port, routes, dir }
+    let served = Server::start(app, folder);
+    Served {
+        port: served.port(),
+        routes,
+        _served: served,
+    }
 }
 
 impl Served {
@@ -73,12 +74,6 @@ impl Served {
             .filter(|(_, path)| path.starts_with("/api/settings/secrets"))
             .cloned()
             .collect()
-    }
-}
-
-impl Drop for Served {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 
@@ -159,9 +154,8 @@ async fn the_routes_and_the_core_marker_list_the_same_routes() {
 
 #[tokio::test]
 async fn ledger_route_returns_redacted_entries_and_rejects_bad_queries() {
-    let dir = std::env::temp_dir().join(format!("orbynd-secrets-ledger-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let folder = TempDir::new("orbynd-secrets-ledger");
+    let dir = folder.path().to_owned();
     let core =
         Arc::new(Core::open(CoreConfig::new(dir.clone(), "http://127.0.0.1:1".into())).unwrap());
     core.change_redaction_format("local", "jwt", false).unwrap();
@@ -172,9 +166,8 @@ async fn ledger_route_returns_redacted_entries_and_rejects_bad_queries() {
         ui_dir: None,
         images: Arc::new(orbyn_core::browser::remote_images::ImageProxy::default()),
     });
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let port = listener.local_addr().unwrap().port();
-    tokio::spawn(async move { axum::serve(listener, app).await });
+    let served = Server::start(app, folder);
+    let port = served.port();
     let client = reqwest::Client::new();
     let get = |path: &str| {
         client
@@ -201,6 +194,4 @@ async fn ledger_route_returns_redacted_entries_and_rejects_bad_queries() {
 
     let bad = get("/api/settings/secrets/ledger?limit=0").await.unwrap();
     assert_eq!(bad.status().as_u16(), 400);
-
-    let _ = std::fs::remove_dir_all(&dir);
 }

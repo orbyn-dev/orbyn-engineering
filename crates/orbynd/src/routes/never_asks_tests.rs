@@ -1,7 +1,7 @@
 //! The routes of an engine that never asks (Cursor on the host): the typed 409 bodies, the one-turn override and the per-project
 //! notice, with their person key and audit rows. The engine is a stand-in named `cursor`; no real Cursor turn runs.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -10,8 +10,8 @@ use orbyn_core::agents::engines::stand_in::StandIn;
 use orbyn_core::crew::fixtures;
 use orbyn_core::{Core, CoreConfig};
 use serde_json::{Value, json};
-use tokio::net::TcpListener;
 
+use super::fixture::{Server, TempDir};
 use super::router;
 use crate::http::AppState;
 use crate::http::access::Access;
@@ -55,24 +55,12 @@ struct Served {
     core: Arc<Core>,
     project: String,
     thread: String,
-    dir: PathBuf,
-}
-
-impl Drop for Served {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
-    }
+    _served: Server,
 }
 
 async fn serve() -> Served {
-    let dir = std::env::temp_dir().join(format!(
-        "orbynd-never-asks-{}-{}",
-        std::process::id(),
-        orbyn_core::util::new_id()
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
-    // Temp folders sit behind a symlink on macOS, and the workspace refuses those.
-    let dir = std::fs::canonicalize(&dir).unwrap();
+    let folder = TempDir::new("orbynd-never-asks");
+    let dir = folder.path().to_owned();
     let root = dir.join("library");
     library(&root);
     let mut config = CoreConfig::new(dir.join("data"), "http://127.0.0.1:1".into());
@@ -126,15 +114,14 @@ async fn serve() -> Served {
         images: Arc::new(orbyn_core::browser::remote_images::ImageProxy::default()),
     };
     let app = router(state);
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let port = listener.local_addr().unwrap().port();
-    tokio::spawn(async move { axum::serve(listener, app).await });
+    let served = Server::start(app, folder);
+    let port = served.port();
     Served {
         port,
         core,
         project: project.id,
         thread: thread.id,
-        dir,
+        _served: served,
     }
 }
 

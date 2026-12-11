@@ -2,15 +2,14 @@
 //! in its keys, and the fields a screen reads stay readable. The row itself is never rewritten. A
 //! redaction setting that does not read fails the whole read instead of showing the rows unscrubbed.
 
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use orbyn_contracts::{PatternKind, PatternScope, RedactionPatternInput};
 use orbyn_core::store::AuditRecord;
 use orbyn_core::{Core, CoreConfig};
 use serde_json::{Value, json};
-use tokio::net::TcpListener;
 
+use super::fixture::{Server, TempDir};
 use super::router;
 use crate::http::AppState;
 use crate::http::access::Access;
@@ -18,13 +17,12 @@ use crate::http::access::Access;
 struct Served {
     port: u16,
     core: Arc<Core>,
-    dir: PathBuf,
+    _served: Server,
 }
 
 async fn serve(name: &str) -> Served {
-    let dir = std::env::temp_dir().join(format!("orbynd-audit-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let folder = TempDir::new(&format!("orbynd-audit-{name}"));
+    let dir = folder.path().to_owned();
     let mut config = CoreConfig::new(dir.join("data"), "http://127.0.0.1:1".into());
     config.engines.lookup_latest = false;
     let core = Arc::new(Core::open(config).unwrap());
@@ -35,10 +33,13 @@ async fn serve(name: &str) -> Served {
         ui_dir: None,
         images: Arc::new(orbyn_core::browser::remote_images::ImageProxy::default()),
     });
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let port = listener.local_addr().unwrap().port();
-    tokio::spawn(async move { axum::serve(listener, app).await });
-    Served { port, core, dir }
+    let served = Server::start(app, folder);
+    let port = served.port();
+    Served {
+        port,
+        core,
+        _served: served,
+    }
 }
 
 impl Served {
@@ -96,12 +97,6 @@ impl Served {
             .await
             .unwrap();
         (response.status().as_u16(), response.text().await.unwrap())
-    }
-}
-
-impl Drop for Served {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 

@@ -462,7 +462,8 @@ mod tests {
         use std::time::Duration;
         use tokio::sync::mpsc;
 
-        let root = std::env::temp_dir().join(format!("orbyn-ui-read-limit-{}", std::process::id()));
+        let folder = crate::routes::fixture::TempDir::new("orbyn-ui-read-limit");
+        let root = folder.path().to_owned();
         std::fs::create_dir_all(root.join("assets")).unwrap();
         std::fs::write(root.join("assets/app.js"), vec![b'a'; 4096]).unwrap();
         std::fs::write(root.join("assets/plain.js"), b"identity").unwrap();
@@ -551,7 +552,6 @@ mod tests {
         assert!(!identity.headers().contains_key(header::CONTENT_ENCODING));
         assert_eq!(second.await.unwrap().status(), StatusCode::OK);
         assert_eq!(third.await.unwrap().status(), StatusCode::OK);
-        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]

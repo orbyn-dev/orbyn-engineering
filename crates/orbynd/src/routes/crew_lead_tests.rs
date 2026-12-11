@@ -7,9 +7,9 @@ use std::sync::Arc;
 use orbyn_core::store::{NewProject, NewThread};
 use orbyn_core::{Core, CoreConfig};
 use serde_json::{Value, json};
-use tokio::net::TcpListener;
 
 use super::crew_tasks_tests::seed_task;
+use super::fixture::{Server, TempDir};
 use super::router;
 use crate::http::AppState;
 use crate::http::access::Access;
@@ -18,11 +18,12 @@ pub(super) struct Served {
     pub(super) port: u16,
     pub(super) core: Arc<Core>,
     dir: std::path::PathBuf,
+    _served: Server,
 }
 
 pub(super) async fn serve(name: &str, preview: bool, remote: bool) -> Served {
-    let dir = std::env::temp_dir().join(format!("orbynd-lead-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    let folder = TempDir::new(&format!("orbynd-lead-{name}"));
+    let dir = folder.path().to_owned();
     std::fs::create_dir_all(dir.join("work")).unwrap();
     let mut config = CoreConfig::new(dir.join("data"), "http://127.0.0.1:1".into());
     config.crew_preview = preview;
@@ -35,10 +36,14 @@ pub(super) async fn serve(name: &str, preview: bool, remote: bool) -> Served {
         ui_dir: None,
         images: Arc::new(orbyn_core::browser::remote_images::ImageProxy::default()),
     });
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let port = listener.local_addr().unwrap().port();
-    tokio::spawn(async move { axum::serve(listener, app).await });
-    Served { port, core, dir }
+    let served = Server::start(app, folder);
+    let port = served.port();
+    Served {
+        port,
+        core,
+        dir,
+        _served: served,
+    }
 }
 
 impl Served {
@@ -105,12 +110,6 @@ impl Served {
 
     fn close_path(&self, thread: &str) -> String {
         format!("/api/crew/lead/{thread}/close")
-    }
-}
-
-impl Drop for Served {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 

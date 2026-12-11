@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 use tokio::net::TcpListener;
 use zeroize::Zeroizing;
 
+use super::fixture::{Server, TempDir};
 use super::router;
 use crate::http::AppState;
 use crate::http::access::Access;
@@ -69,13 +70,12 @@ struct Served {
     port: u16,
     core: Arc<Core>,
     memory: Arc<Memory>,
-    dir: std::path::PathBuf,
+    _served: Server,
 }
 
 async fn serve(name: &str, remote: bool) -> Served {
-    let dir = std::env::temp_dir().join(format!("orbynd-engcred-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let folder = TempDir::new(&format!("orbynd-engcred-{name}"));
+    let dir = folder.path().to_owned();
     let memory = Arc::new(Memory::default());
     let core = Arc::new(
         Core::open(CoreConfig::new(dir.clone(), "http://127.0.0.1:1".into()))
@@ -89,14 +89,13 @@ async fn serve(name: &str, remote: bool) -> Served {
         ui_dir: None,
         images: Arc::new(orbyn_core::browser::remote_images::ImageProxy::default()),
     });
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let port = listener.local_addr().unwrap().port();
-    tokio::spawn(async move { axum::serve(listener, app).await });
+    let served = Server::start(app, folder);
+    let port = served.port();
     Served {
         port,
         core,
         memory,
-        dir,
+        _served: served,
     }
 }
 
@@ -145,12 +144,6 @@ impl Served {
             .await;
         assert_eq!(status, 200);
         body
-    }
-}
-
-impl Drop for Served {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 
@@ -431,7 +424,7 @@ async fn a_message_built_from_a_key_shaped_string_is_redacted_on_its_way_out() {
         .with_state(state);
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
-    tokio::spawn(async move { axum::serve(listener, router).await });
+    let server = tokio::spawn(async move { axum::serve(listener, router).await });
     let response = reqwest::get(format!("http://127.0.0.1:{port}/boom"))
         .await
         .unwrap();
@@ -439,6 +432,10 @@ async fn a_message_built_from_a_key_shaped_string_is_redacted_on_its_way_out() {
     let text = response.text().await.unwrap();
     assert!(!text.contains("0123456789abcdef"), "{text}");
     assert!(text.contains("[hidden: API key]"), "{text}");
+    // The task served the store the fixture's folder holds: stop it, and wait until it is
+    // dropped, so the folder is not left behind.
+    server.abort();
+    let _ = server.await;
 }
 
 /// Whether `text` holds any run of `len` characters of `key`.

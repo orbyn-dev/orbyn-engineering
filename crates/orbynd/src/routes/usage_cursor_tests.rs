@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 use tokio::net::TcpListener;
 use zeroize::Zeroizing;
 
+use super::fixture::{Server, TempDir};
 use super::router;
 use crate::http::AppState;
 use crate::http::access::Access;
@@ -91,11 +92,15 @@ async fn fake_dashboard(billed_ms: u64) -> (String, Seen) {
     (base, seen)
 }
 
-async fn serve(name: &str, base: &str) -> (u16, Arc<Core>) {
-    let dir =
-        std::env::temp_dir().join(format!("orbynd-cursor-usage-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+struct Served {
+    port: u16,
+    core: Arc<Core>,
+    _served: Server,
+}
+
+async fn serve(name: &str, base: &str) -> Served {
+    let folder = TempDir::new(&format!("orbynd-cursor-usage-{name}"));
+    let dir = folder.path().to_owned();
     let mut config = CoreConfig::new(dir.clone(), "http://127.0.0.1:1".into());
     config.engines.lookup_latest = false;
     config.engines.known_engine_ids = Some(Vec::new());
@@ -111,10 +116,13 @@ async fn serve(name: &str, base: &str) -> (u16, Arc<Core>) {
         ui_dir: None,
         images: Arc::new(orbyn_core::browser::remote_images::ImageProxy::default()),
     });
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let port = listener.local_addr().unwrap().port();
-    tokio::spawn(async move { axum::serve(listener, app).await });
-    (port, core)
+    let served = Server::start(app, folder);
+    let port = served.port();
+    Served {
+        port,
+        core,
+        _served: served,
+    }
 }
 
 async fn call(port: u16, method: &str, path: &str) -> (u16, String) {
@@ -144,23 +152,29 @@ async fn usage_routes_read_the_cursor_account_only_with_the_setting_on_and_a_key
     let now =
         u64::try_from(time::OffsetDateTime::now_utc().unix_timestamp_nanos() / 1_000_000).unwrap();
     let (base, seen) = fake_dashboard(now - 3_600_000).await;
-    let (port, core) = serve("route", &base).await;
+    let served = serve("route", &base).await;
 
     // Setting off, nothing saved: the route answers and Cursor is asked for nothing.
-    let (status, text) = call(port, "GET", "/api/usage?days=7").await;
+    let (status, text) = call(served.port, "GET", "/api/usage?days=7").await;
     assert_eq!(status, 200, "{text}");
     assert!(cursor_row(&text).is_none());
     assert!(seen.lock().unwrap().is_empty());
 
     // Setting on, no key: still nothing is asked.
-    core.set_engine_credentials_opt_in("cursor", true).unwrap();
-    let (status, text) = call(port, "GET", "/api/usage?days=7").await;
+    served
+        .core
+        .set_engine_credentials_opt_in("cursor", true)
+        .unwrap();
+    let (status, text) = call(served.port, "GET", "/api/usage?days=7").await;
     assert_eq!(status, 200, "{text}");
     assert!(seen.lock().unwrap().is_empty());
 
     // Key saved: the route trades the key, reads the window and the report carries the spend.
-    core.save_engine_credentials_key("cursor", API_KEY).unwrap();
-    let (status, text) = call(port, "GET", "/api/usage?days=7").await;
+    served
+        .core
+        .save_engine_credentials_key("cursor", API_KEY)
+        .unwrap();
+    let (status, text) = call(served.port, "GET", "/api/usage?days=7").await;
     assert_eq!(status, 200, "{text}");
     assert!(
         seen.lock()
@@ -173,14 +187,14 @@ async fn usage_routes_read_the_cursor_account_only_with_the_setting_on_and_a_key
     assert!(!text.contains(API_KEY) && !text.contains(DASHBOARD_TOKEN));
 
     // The refresh route answers the same report, with no secret in it either.
-    let (status, text) = call(port, "POST", "/api/usage/refresh?days=7").await;
+    let (status, text) = call(served.port, "POST", "/api/usage/refresh?days=7").await;
     assert_eq!(status, 200, "{text}");
     assert_eq!(cursor_row(&text).unwrap()["models"][0]["input_tokens"], 321);
     assert!(!text.contains(API_KEY) && !text.contains(DASHBOARD_TOKEN));
 
     // A bad period is refused before Cursor is asked anything more.
     let asked = seen.lock().unwrap().len();
-    let (status, _) = call(port, "GET", "/api/usage?days=soon").await;
+    let (status, _) = call(served.port, "GET", "/api/usage?days=soon").await;
     assert_eq!(status, 400);
     assert_eq!(seen.lock().unwrap().len(), asked);
 }
