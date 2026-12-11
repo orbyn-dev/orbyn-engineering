@@ -1089,10 +1089,18 @@ impl EngineDriver for HostDriver {
     }
 
     fn supports_one_shot(&self) -> bool {
+        if matches!(self.pool.family.as_str(), "muse" | "pi" | "cursor") {
+            return false;
+        }
         self.inner.supports_one_shot()
     }
 
     async fn one_shot(&self, prompt: &str, model: Option<&str>) -> Result<String> {
+        if matches!(self.pool.family.as_str(), "muse" | "pi" | "cursor") {
+            return Err(CoreError::Unsupported(
+                "This engine cannot answer a one-off request.".into(),
+            ));
+        }
         self.inner.one_shot(prompt, model).await
     }
 

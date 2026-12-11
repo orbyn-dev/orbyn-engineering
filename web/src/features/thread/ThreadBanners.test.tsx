@@ -166,6 +166,13 @@ describe("ThreadErrorBanner", () => {
     expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
   });
 
+  it("drops Retry from a provider network/transport failure so Resend on the failed run owns it", () => {
+    failedLog("Could not reach the model provider (connection refused). Check your connection and send your message again.");
+    render(<ThreadErrorBanner thread={failed} />);
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Dismiss error" })).toBeTruthy();
+  });
+
   it("leaves the host failures to the failed run's own actions instead of a second Retry", () => {
     for (const code of ["engine_host_stopped", "engine_unavailable"]) {
       useThreadLogs.setState({

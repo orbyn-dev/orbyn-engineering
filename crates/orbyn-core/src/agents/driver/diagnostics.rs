@@ -228,19 +228,74 @@ pub fn outward(text: &str) -> String {
     clean(&without_tokens)
 }
 
+/// Prefix shared with the web client (`runFailures.ts`) so transient transport failures
+/// show an actionable message and 1-click Resend.
+pub const NETWORK_FAILURE_PREFIX: &str = "Could not reach the model provider";
+
+/// True when engine error text indicates a transient network or provider transport failure.
+pub fn is_network_failure(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    [
+        "econnrefused",
+        "enotfound",
+        "econnreset",
+        "etimedout",
+        "ehostunreach",
+        "enetunreach",
+        "provider.transport",
+        "connection refused",
+        "connection reset",
+        "fetch failed",
+        "getaddrinfo",
+    ]
+    .iter()
+    .any(|phrase| lower.contains(phrase))
+}
+
+/// Formats a transport or network failure into a concise, actionable sentence without
+/// exposing raw JSON-RPC boilerplate, URLs or credentials.
+pub fn network_failure_message(text: &str) -> String {
+    let trimmed = text.trim();
+    if trimmed.starts_with(NETWORK_FAILURE_PREFIX) {
+        return trimmed.to_owned();
+    }
+    let lower = trimmed.to_lowercase();
+    let detail = if lower.contains("econnrefused") || lower.contains("connection refused") {
+        "connection refused"
+    } else if lower.contains("enotfound") || lower.contains("getaddrinfo") {
+        "host not found"
+    } else if lower.contains("econnreset") || lower.contains("connection reset") {
+        "connection reset"
+    } else if lower.contains("etimedout") {
+        "connection timed out"
+    } else if lower.contains("ehostunreach") || lower.contains("enetunreach") {
+        "network unreachable"
+    } else {
+        "network error"
+    };
+    format!(
+        "{NETWORK_FAILURE_PREFIX} ({detail}). Check your connection and send your message again."
+    )
+}
+
 /// The message for a failed run: clean, and pointing at the vendor's own sign-in when
-/// that is the cause. Orbyn never runs that command for anyone.
+/// that is the cause, or an actionable network sentence on transient transport errors.
+/// Orbyn never runs a sign-in command for anyone.
 pub fn failure_message(text: &str, sign_in: Option<&str>) -> String {
     let cleaned = outward(text);
-    if !is_sign_in_failure(&cleaned) {
-        return cleaned;
+    if is_sign_in_failure(&cleaned) {
+        return match sign_in {
+            Some(command) => {
+                format!("This engine is not signed in. Run `{command}`, then try again.")
+            }
+            None => "This engine is not signed in. Sign in through its own CLI, then try again."
+                .to_owned(),
+        };
     }
-    match sign_in {
-        Some(command) => format!("This engine is not signed in. Run `{command}`, then try again."),
-        None => {
-            "This engine is not signed in. Sign in through its own CLI, then try again.".to_owned()
-        }
+    if is_network_failure(&cleaned) {
+        return network_failure_message(&cleaned);
     }
+    cleaned
 }
 
 #[cfg(test)]
@@ -399,5 +454,29 @@ mod tests {
         let shown_key = outward(with_key);
         assert!(!shown_key.contains("sk-proj-"), "{shown_key}");
         assert_eq!(shown_key, HIDDEN_LINE);
+    }
+
+    #[test]
+    fn transport_errors_are_classified_with_clean_actionable_network_messages() {
+        for (raw, expected_detail) in [
+            (
+                "Internal error: fetch failed: ECONNREFUSED 127.0.0.1:443",
+                "connection refused",
+            ),
+            ("getaddrinfo ENOTFOUND api.anthropic.com", "host not found"),
+            ("provider.transport: upstream disconnected", "network error"),
+            ("read ECONNRESET", "connection reset"),
+            ("connect ETIMEDOUT 192.0.2.1:443", "connection timed out"),
+        ] {
+            assert!(is_network_failure(raw), "{raw}");
+            let msg = failure_message(raw, None);
+            assert!(msg.starts_with(NETWORK_FAILURE_PREFIX), "{msg}");
+            assert!(msg.contains(expected_detail), "{msg}");
+            // Idempotent when passed through failure_message a second time.
+            assert_eq!(failure_message(&msg, None), msg);
+        }
+        assert!(!is_network_failure("invalid api key"));
+        assert!(!is_network_failure("overloaded"));
+        assert!(!is_network_failure("disk full"));
     }
 }
