@@ -2856,6 +2856,13 @@ one consolidated `crew_note` wake turn wrapped in
 drawer replies (`DelegationOrigin::Human`) never auto-wake the parent, and parent
 `cancel` / `force_stop` clears pending wake batches.
 
+For active `crew_delegate` channel bots, Autopilot (`review_channel_bot`) enforces
+hard rules (`N1`–`N7`) and explicit `owned_paths` write leases fail-closed on
+`FileChange` actions (denying out-of-lease and protected writes even when
+Autopilot is `Off`), and under `Supervised` / `AutoEdits` with Autopilot enabled
+auto-approves safe read-only actions, in-lease writes inside `owned_paths`, and
+configured project profile `checks` commands.
+
 A run writes only inside its selected checkout. The gate denies a file change
 outside it before policy runs, comparing canonical absolute paths after resolving
 `..` and symlinks, so no rule or person can widen it. A relative path is resolved
