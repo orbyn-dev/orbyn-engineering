@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ApiFailure } from "../../../api/client";
 import type { Thread } from "../../../api/types";
 import {
@@ -19,6 +19,44 @@ export interface CrewMentionBot {
 }
 
 export type ChannelRouteOutcome = "admit" | "dispatched" | "blocked";
+
+/** Carries a user's Team/Solo mode chosen in DraftView onto the newly created thread. */
+const initialThreadModes = new Map<string, { mode: CrewThreadMode; soloOnce: boolean }>();
+
+export function hasBotMentionInText(
+  text: string,
+  bots: readonly { id: string; name: string }[],
+): boolean {
+  const tokens = new Set<string>(["everyone"]);
+  for (const bot of bots) {
+    if (bot.id.trim()) tokens.add(bot.id.trim().toLowerCase());
+    const firstWord = bot.name.trim().split(/\s+/)[0];
+    if (firstWord) tokens.add(firstWord.toLowerCase());
+    const compact = bot.name.trim().replace(/\s+/g, "").toLowerCase();
+    if (compact) tokens.add(compact);
+  }
+  const re = /(?:^|\s)@([A-Za-z0-9_-]+)(?![./A-Za-z0-9_-])/g;
+  for (const match of text.matchAll(re)) {
+    const token = match[1]?.toLowerCase();
+    if (token && tokens.has(token)) return true;
+  }
+  return false;
+}
+
+export function rememberInitialThreadMode(
+  threadId: string,
+  mode: CrewThreadMode,
+): void {
+  initialThreadModes.set(threadId, { mode, soloOnce: false });
+}
+
+export function forgetInitialThreadMode(threadId: string): void {
+  initialThreadModes.delete(threadId);
+}
+
+export function clearInitialThreadModes(): void {
+  initialThreadModes.clear();
+}
 
 function setupGateMessage(staleReasons?: readonly string[]): string {
   if (staleReasons && staleReasons.length > 0) {
@@ -44,12 +82,31 @@ export function useComposerCrew(
   const hydrateProject = useCrewProfiles((state) => state.hydrateProject);
   const applySetupGate = useCrewProfiles((state) => state.applySetupGate);
 
-  const [modeOverride, setModeOverride] = useState<CrewThreadMode | null>(null);
+  const [modeOverride, setModeOverride] = useState<CrewThreadMode | null>(
+    () => initialThreadModes.get(thread.id)?.mode ?? null,
+  );
   const [soloOnce, setSoloOnce] = useState(false);
+  const lastThreadIdRef = useRef(thread.id);
 
   useEffect(() => {
-    setModeOverride(null);
-    setSoloOnce(false);
+    if (lastThreadIdRef.current !== thread.id) {
+      lastThreadIdRef.current = thread.id;
+      const remembered = initialThreadModes.get(thread.id);
+      if (remembered) {
+        initialThreadModes.delete(thread.id);
+        setModeOverride(remembered.mode);
+      } else {
+        setModeOverride(null);
+      }
+      setSoloOnce(false);
+    } else if (initialThreadModes.has(thread.id)) {
+      const remembered = initialThreadModes.get(thread.id)!;
+      initialThreadModes.delete(thread.id);
+      setModeOverride(remembered.mode);
+    }
+  }, [thread.id]);
+
+  useEffect(() => {
     if (!crewEnabled || !thread.project_id) return;
     const abort = new AbortController();
     void hydrateProject(thread.project_id, abort.signal);
@@ -65,9 +122,18 @@ export function useComposerCrew(
     if (!crewEnabled || mode !== "team") return [];
     const roleMap: Record<string, BotRole> = {
       chief: "chief_of_staff",
+      chief_of_staff: "chief_of_staff",
       build: "builder",
+      builder: "builder",
       review: "reviewer",
+      reviewer: "reviewer",
       research: "researcher",
+      researcher: "researcher",
+      design: "designer",
+      designer: "designer",
+      qa: "qa",
+      tester: "qa",
+      custom: "custom",
     };
     return roles
       .filter((entry) => entry.enabled && entry.role !== "chief")
@@ -115,9 +181,13 @@ export function useComposerCrew(
    * mentions, while letting plain prompts on Unconfigured projects run directly
    * alongside the non-blocking "Set up team" banner.
    */
-  const routeChannelPost = async (text: string): Promise<ChannelRouteOutcome> => {
+  const routeChannelPost = async (
+    text: string,
+    hasAttachments = false,
+  ): Promise<ChannelRouteOutcome> => {
     if (!crewEnabled) return "admit";
-    const hasMention = /(^|\s)@[A-Za-z0-9_-]+/.test(text);
+    const enabledBots = roles.filter((entry) => entry.enabled && entry.role !== "chief");
+    const hasMention = hasBotMentionInText(text, enabledBots);
     if (mode === "solo" || soloOnce) {
       if (soloOnce) {
         try {
@@ -139,6 +209,12 @@ export function useComposerCrew(
 
     if (profileStatus === "unconfigured" && !hasMention) {
       return "admit";
+    }
+    if (hasMention && hasAttachments) {
+      setError(
+        "Direct @bot mentions do not forward attachments yet. Remove attachments or send to Chief of Staff without @mention.",
+      );
+      return "blocked";
     }
 
     try {

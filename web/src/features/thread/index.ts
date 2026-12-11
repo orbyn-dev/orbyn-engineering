@@ -6,3 +6,9 @@ export { ThreadView } from "./ThreadView";
 export { TranscriptImportHost } from "./transcriptFile/TranscriptImportHost";
 export { SetupTeamBanner } from "./crew/SetupTeamBanner";
 export { ThreadModeToggle } from "./crew/ThreadModeToggle";
+export {
+  forgetInitialThreadMode,
+  hasBotMentionInText,
+  rememberInitialThreadMode,
+  type ChannelRouteOutcome,
+} from "./crew/useComposerCrew";

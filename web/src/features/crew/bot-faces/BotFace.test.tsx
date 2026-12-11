@@ -154,6 +154,26 @@ describe("BotFace", () => {
     rerender(<BotFace role="researcher" state="working" animated={false} />);
     expect(container.querySelector(".bf-root")).toHaveAttribute("data-animated", "false");
   });
+
+  it("respects Settings -> Crew global botAnimations off toggle on BotFace and BotStatusPill", async () => {
+    const { DEFAULT_CREW_GLOBAL, useCrewProfiles } = await import("../home/crewProfileStore");
+    useUi.setState({ botAnimations: true });
+    useCrewProfiles.setState({ global: structuredClone(DEFAULT_CREW_GLOBAL) });
+    act(() => {
+      useCrewProfiles.getState().setGlobal({ botAnimations: "off" });
+    });
+    const { container } = render(
+      <>
+        <BotFace role="builder" state="working" />
+        <BotStatusPill state="working" />
+      </>,
+    );
+    expect(container.querySelector(".bf-root")).toHaveAttribute("data-animated", "false");
+    expect(container.querySelector(".bf-pill")).toHaveAttribute("data-animated", "false");
+    act(() => {
+      useCrewProfiles.getState().setGlobal({ botAnimations: "subtle" });
+    });
+  });
 });
 
 describe("BotStatusPill", () => {

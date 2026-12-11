@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { persist, type PersistStorage, type StorageValue } from "zustand/middleware";
 import type { EngineModels, EngineStatus, ModelInfo } from "../../../api/types";
+import { useUi } from "../../../product/state/ui";
 import type { HomeBotRole as BotRole } from "./botRole";
 import {
   getCrewSettings,
@@ -374,6 +375,11 @@ function syncProject(
     .catch(() => undefined);
 }
 
+function syncUiBotAnimations(mode: CrewGlobalDefaults["botAnimations"]): void {
+  const on = mode !== "off";
+  if (useUi.getState().botAnimations !== on) useUi.getState().setPrefs({ botAnimations: on });
+}
+
 export const useCrewProfiles = create<CrewProfileStoreState>()(
   persist(
     (set, get) => ({
@@ -388,7 +394,9 @@ export const useCrewProfiles = create<CrewProfileStoreState>()(
         try {
           const wire = await getCrewSettings(signal);
           if (signal?.aborted || seq !== globalSeq) return;
-          set((state) => ({ global: fromWireGlobalSettings(wire, state.global) }));
+          const next = fromWireGlobalSettings(wire, get().global);
+          set({ global: next });
+          syncUiBotAnimations(next.botAnimations);
         } catch {
           // Offline or isolated test environment; keep persisted local defaults.
         }
@@ -412,16 +420,17 @@ export const useCrewProfiles = create<CrewProfileStoreState>()(
       },
 
       setGlobal(patch) {
-        let nextGlobal: CrewGlobalDefaults | null = null;
-        set((state) => {
-          nextGlobal = {
-            ...state.global,
-            ...patch,
-            ...(patch.roles ? { roles: cloneRoles(patch.roles) } : {}),
-          };
-          return { global: nextGlobal };
+        const next: CrewGlobalDefaults = {
+          ...get().global,
+          ...patch,
+          ...(patch.roles ? { roles: cloneRoles(patch.roles) } : {}),
+        };
+        set({ global: next });
+        syncUiBotAnimations(next.botAnimations);
+        syncGlobal(next, (reconciled) => {
+          syncUiBotAnimations(reconciled.botAnimations);
+          set({ global: reconciled });
         });
-        if (nextGlobal) syncGlobal(nextGlobal, (reconciled) => set({ global: reconciled }));
       },
 
       updateGlobalRole(id, patch) {
@@ -577,11 +586,8 @@ export const useCrewProfiles = create<CrewProfileStoreState>()(
         const defaultModelFor = () => DEFAULT_CREW_MODEL;
         const global = sanitizeGlobal(persisted.global, current.global, defaultModelFor);
         const projects = sanitizeProjects(persisted.projects, global, DEFAULT_CHECKS, defaultModelFor);
-        return {
-          ...current,
-          global,
-          projects,
-        };
+        syncUiBotAnimations(global.botAnimations);
+        return { ...current, global, projects };
       },
     },
   ),
