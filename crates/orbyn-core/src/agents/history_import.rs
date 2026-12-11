@@ -240,7 +240,10 @@ pub(crate) fn find_session_file(kind: Kind, root: &Path, session: &str) -> Optio
     let (files, _) = history_files(kind, root);
     files.into_iter().find_map(|found| {
         if kind == Kind::Pi {
-            return (found.path.to_str() == Some(session)).then_some(found.path);
+            // Pi resumes by its session file, and the recorded name keeps whichever separator the
+            // host wrote: compare the path (whose components read `/` and `\` alike on Windows),
+            // never the text, or a listing's `\` fails to match a recorded `/`.
+            return (found.path.as_path() == Path::new(session)).then_some(found.path);
         }
         let head = read_head(kind, &found.path)?;
         (head.session_id.as_str() == session).then_some(found.path)

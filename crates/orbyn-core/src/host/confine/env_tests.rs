@@ -438,10 +438,16 @@ fn the_system_git_config_is_on_the_read_only_list() {
     let named = etc.join("named-gitconfig");
     let home = dir.path().join("home");
 
+    // A rule names the path resolved, with the file's own name kept, so the expectation is the same
+    // composition: resolving the folder also takes on Windows' verbatim prefix (`\\?\H:\…`).
+    let resolved = std::fs::canonicalize(&etc).unwrap();
+    let built_in_rule = resolved.join("gitconfig");
+    let named_rule = resolved.join("named-gitconfig");
+
     let mut user = UserGit::build(&|_| None, built_in.clone());
     user.homes = vec![home.clone()];
     let paths = user.paths().unwrap();
-    assert!(paths.contains(&built_in), "{paths:?}");
+    assert!(paths.contains(&built_in_rule), "{paths:?}");
 
     let mut user = UserGit::build(
         &|name| (name == "GIT_CONFIG_SYSTEM").then(|| named.clone()),
@@ -449,6 +455,6 @@ fn the_system_git_config_is_on_the_read_only_list() {
     );
     user.homes = vec![home];
     let paths = user.paths().unwrap();
-    assert!(paths.contains(&named), "{paths:?}");
-    assert!(!paths.contains(&built_in), "{paths:?}");
+    assert!(paths.contains(&named_rule), "{paths:?}");
+    assert!(!paths.contains(&built_in_rule), "{paths:?}");
 }

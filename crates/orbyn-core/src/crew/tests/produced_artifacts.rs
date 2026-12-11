@@ -350,13 +350,21 @@ async fn the_pixel_difference_is_recorded_as_a_diff_and_the_capture_as_a_screens
     );
 }
 
+/// Prints the marker and then fails: two steps joined the way each host's shell joins them. The check
+/// runs through [`crate::host::terminal::shell_command`], which is `cmd /C` on Windows, where `;` is
+/// part of the echoed text rather than a separator.
+#[cfg(not(windows))]
+const FAILING_CHECK: &str = "echo check-output-marker; exit 3";
+#[cfg(windows)]
+const FAILING_CHECK: &str = "echo check-output-marker & exit /b 3";
+
 #[tokio::test]
 async fn a_failed_command_keeps_its_redacted_output_as_a_log_artifact() {
     let w = world(true, arc(|_, root| built_noting(root))).await;
     let (reply, error) = w.start(
         brief(json!({ "engine": { "id": "alpha", "assigned_by": "person" } })),
         json!({ "checks": [{ "id": "chk-fail", "kind": "command",
-            "params": { "run": "echo check-output-marker; exit 3" }, "proves": "It exits 0." }], "protected_paths": [] })
+            "params": { "run": FAILING_CHECK }, "proves": "It exits 0." }], "protected_paths": [] })
     ).await;
     assert!(!error, "{reply}");
     let id = reply["task"].as_str().unwrap();
@@ -386,4 +394,56 @@ async fn a_failed_command_keeps_its_redacted_output_as_a_log_artifact() {
     .unwrap();
     assert!(kept.contains("check-output-marker"), "{kept}");
     assert_eq!(digest(kept.as_bytes()), hash);
+}
+
+/// #3149: a task id is `sha256:` and a hex digest, and `:` is not a legal Windows file name character, so a
+/// folder named by the id cannot be made there. Windows encodes the colon the way a worker home name is
+/// encoded (`host::confine::codex::home_name`); POSIX keeps the id verbatim, so evidence already on disk stays
+/// where the one function that names the folder looks. The folder is made and a file kept in it here, because
+/// the filesystem is the judge, and the task id is read back out of the name the folder got.
+#[tokio::test]
+async fn a_task_id_names_an_evidence_folder_the_filesystem_accepts_and_the_id_survives() {
+    let w = world(true, arc(|_, root| built_noting(root))).await;
+    let digest = "0f5a8650e2b69865bc2649f4fa5a74cb81cff3847bd778b02860a172e02f184a";
+    let id = format!("sha256:{digest}");
+    let directory = w.core.crew_page_evidence_dir(&id);
+    let name = directory
+        .file_name()
+        .and_then(|name| name.to_str())
+        .expect("the folder has a name")
+        .to_owned();
+
+    // The filesystem itself is the judge: the folder and a kept file in it are made on this host.
+    std::fs::create_dir_all(directory.join("objects")).expect("the evidence folder is made");
+    std::fs::write(
+        directory.join("objects").join("kept.png"),
+        b"\x89PNG\r\n\x1a\n",
+    )
+    .expect("a file is kept in it");
+
+    // What Windows refuses in a file name; the other targets allow these, so only their absence proves the fix.
+    #[cfg(windows)]
+    {
+        for refused in [':', '<', '>', '"', '/', '\\', '|', '?', '*'] {
+            assert!(
+                !name.contains(refused),
+                "the folder {name:?} holds {refused:?}"
+            );
+        }
+        assert_eq!(
+            name,
+            format!("sha256%3A{digest}"),
+            "Windows encodes the colon as `%3A`, as a worker home name does"
+        );
+    }
+    // POSIX names the folder by the id itself, so the evidence already on disk is where it is read from.
+    #[cfg(not(windows))]
+    assert_eq!(name, id, "POSIX names the folder by the id itself");
+
+    // Either way the id survives in the name: the whole id is there, so no hash family can be confused.
+    assert_eq!(
+        name.replace("%3A", ":"),
+        id,
+        "the task id is recovered from the folder's name"
+    );
 }

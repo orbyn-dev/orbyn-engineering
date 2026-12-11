@@ -98,7 +98,23 @@ fn a_value_goes_to_the_keychain_and_nowhere_else() {
             .iter()
             .all(|(service, _)| service == ENV_DEV_SERVICE)
     );
-    // Nothing in the data folder (SQLite, its journal, any file) holds the bytes.
+    // No answer, audit row or error holds it.
+    let everything = json!({
+        "summary": f.core.library_summary().unwrap(),
+        "list": f.core.list_env_sets().unwrap(),
+        "one": f.core.get_env_set(&set.id).unwrap(),
+        "audit": f.core.store.list_audit(None, 500).unwrap(),
+        "export": f.core.export_library_sync_for_test(),
+    })
+    .to_string();
+    assert!(!everything.contains(SECRET));
+    let set = f.core.get_env_set(&set.id).unwrap();
+    assert!(set.keys[0].present);
+    // Nothing in the data folder (SQLite, its journal, any file) holds the bytes. The database is
+    // closed first: SQLite keeps byte-range locks on its `-wal` and `-shm` files while a connection
+    // is open, and Windows refuses to read a locked range where a Unix lock is only advisory.
+    // Closing checkpoints the WAL into the database file and removes both sidecars.
+    drop(f.core);
     let mut files = vec![f.dir.path().join("data")];
     while let Some(path) = files.pop() {
         if path.is_dir() {
@@ -112,18 +128,6 @@ fn a_value_goes_to_the_keychain_and_nowhere_else() {
             );
         }
     }
-    // No answer, audit row or error holds it.
-    let everything = json!({
-        "summary": f.core.library_summary().unwrap(),
-        "list": f.core.list_env_sets().unwrap(),
-        "one": f.core.get_env_set(&set.id).unwrap(),
-        "audit": f.core.store.list_audit(None, 500).unwrap(),
-        "export": f.core.export_library_sync_for_test(),
-    })
-    .to_string();
-    assert!(!everything.contains(SECRET));
-    let set = f.core.get_env_set(&set.id).unwrap();
-    assert!(set.keys[0].present);
 }
 
 impl Core {

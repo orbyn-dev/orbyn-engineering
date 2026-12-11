@@ -25,6 +25,9 @@ impl MockOps {
         self.times.lock().unwrap().insert(pid, time.to_owned());
     }
 
+    /// Only the adoption test drops a pid, and adoption needs an OS start time the service can read
+    /// (unix only, see `a_restarted_core_still_observes_the_emulator_it_started_exit`).
+    #[cfg(unix)]
     fn forget(&self, pid: u32) {
         self.times.lock().unwrap().remove(&pid);
     }
@@ -126,7 +129,12 @@ async fn start_spawns_the_fixed_argv_with_the_listed_name_and_writes_a_sidecar()
     assert_eq!(sidecar["avd"], "Pixel_8");
     assert_eq!(sidecar["expected_stop"], false);
     assert!(sidecar["pid"].as_u64().unwrap() > 1);
+    // The start time is the OS probe's answer, and only `/proc` or `ps` can give one (`ps_start_time`
+    // is `None` off unix): on Windows the sidecar records none, and the pid is never signalled.
+    #[cfg(unix)]
     assert!(sidecar["start_time"].is_string(), "{sidecar}");
+    #[cfg(not(unix))]
+    assert!(sidecar["start_time"].is_null(), "{sidecar}");
 }
 
 #[tokio::test]
@@ -249,6 +257,11 @@ async fn a_crash_is_cleared_by_a_later_start_and_by_ten_minutes() {
     assert!(devices.emulators.crash_of("Pixel_8").is_none());
 }
 
+/// A restarted core watches the emulator it adopted by the start time the sidecar recorded, and only
+/// `/proc` or `ps` can give one (`ps_start_time` is `None` off unix). Off unix a sidecar holds no start
+/// time, so `Emulators::adopt` deletes it rather than adopt an unverifiable pid, and the emulator is
+/// stopped only through `adb emu kill`.
+#[cfg(unix)]
 #[tokio::test]
 async fn a_restarted_core_still_observes_the_emulator_it_started_exit() {
     let fake = Fake::new();
