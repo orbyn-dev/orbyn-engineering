@@ -146,6 +146,11 @@ describe("CrewHome", () => {
     expect(within(cards[1]!).getByText("Codex · Default")).toBeVisible();
     expect(within(cards[2]!).getByText("Claude SDK · Default")).toBeVisible();
     expect(within(cards[3]!).getByText("OpenCode · Default")).toBeVisible();
+    expect(
+      cards.map((card) =>
+        card.querySelector(".ch-model-pill svg.provider-logo")?.getAttribute("data-provider"),
+      ),
+    ).toEqual(["claude", "codex", "claude", "opencode"]);
 
     expect(await screen.findByText("Planning")).toBeVisible();
     expect(screen.getByText("Building app")).toBeVisible();

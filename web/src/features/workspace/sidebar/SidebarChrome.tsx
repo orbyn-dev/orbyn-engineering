@@ -4,12 +4,15 @@ import { Brain, ChartColumn, Clock, GitPullRequest, Settings, SquarePen } from "
 import { Fragment, useRef, useState, type ReactNode } from "react";
 import { routeHref, type Route } from "../../../product/state/route";
 import { DEFAULT_SIDEBAR_WIDTH, useUi } from "../../../product/state/ui";
+import { useWorkspace } from "../../../product/state/workspace";
+import { ProviderLogo, resolveProviderBrand, type ProviderBrand } from "../../../product/ui/ProviderLogo";
 import { UpdatePill } from "../app-chrome/Updates";
 import { CrewNavRow } from "../../crew";
 import { IssuesNav } from "../../issues";
 import { PullsCount } from "../../pulls";
 import { SkillsNav } from "../../skills";
 import { undoLabel, undoLatest, useUndoNotice } from "./threadUndo";
+import "./sidebarEngines.css";
 
 const MIN_WIDTH = 180;
 const MAX_WIDTH = 420;
@@ -146,6 +149,16 @@ export function SidebarNav({ route, ledger: _ledger }: { route: Route; ledger?: 
 export function SidebarFoot({ route }: { route: Route }) {
   const account = useSignedInAccount();
   const layout = useLayoutWidth();
+  const engines = useWorkspace((state) => state.engines.data);
+  const activeEngines = (engines ?? []).filter((engine) => engine.installed);
+  const brands: ProviderBrand[] = [];
+  for (const engine of activeEngines) {
+    const brand = resolveProviderBrand(engine);
+    if (!brands.includes(brand)) {
+      brands.push(brand);
+      if (brands.length >= 3) break;
+    }
+  }
   // Signed in, the footer shows the avatar, the sync status and the gear. In a narrow window the status
   // is one icon in the title bar and the footer keeps its plain Settings row.
   const synced = account !== null && layout !== "small" && layout !== "phone";
@@ -157,7 +170,27 @@ export function SidebarFoot({ route }: { route: Route }) {
       {synced ? (
         <SyncFooter view={account.view} reload={account.reload} settingsCurrent={current} />
       ) : (
-        <NavRow label="Settings" icon={<Settings size={15} aria-hidden />} route={{ name: "settings", section: null }} current={current} />
+        <div className="sidebar-foot-row">
+          <NavRow label="Settings" icon={<Settings size={15} aria-hidden />} route={{ name: "settings", section: null }} current={current} />
+          {activeEngines.length > 0 ? (
+            <a
+              className="sidebar-engines-pill"
+              href={routeHref({ name: "settings", section: "providers" })}
+              aria-current={route.name === "settings" && route.section === "providers" ? "page" : undefined}
+              title={`${activeEngines.map((engine) => engine.name).join(", ")} active`}
+              aria-label={`${activeEngines.length} active ${activeEngines.length === 1 ? "engine" : "engines"}: ${activeEngines.map((engine) => engine.name).join(", ")}`}
+            >
+              <i className="sidebar-engines-dot" aria-hidden="true" />
+              <span className="sidebar-engines-icons">
+                {brands.map((brand) => (
+                  <ProviderLogo key={brand} provider={brand} size={13} decorative />
+                ))}
+              </span>
+              <span className="sidebar-engines-label">Engines</span>
+              <span className="sidebar-engines-count">{activeEngines.length}</span>
+            </a>
+          ) : null}
+        </div>
       )}
     </div>
   );

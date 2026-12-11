@@ -2,6 +2,7 @@ import type { JSX } from "react";
 import type { Project } from "../../../api/types";
 import { useModelStore } from "../../../product/state/modelStore";
 import { useUi } from "../../../product/state/ui";
+import { ProviderLogo } from "../../../product/ui/ProviderLogo";
 import { Button } from "../../../ui/controls";
 import { BotFace, BotStatusPill, type BotState } from "../bot-faces";
 import { toCanonicalBotRole } from "./botRole";
@@ -159,7 +160,10 @@ export function CrewTeamTab({
               </div>
               <h2 className="ch-card-title">{role.name}</h2>
               <span className="ch-model-pill">
-                {role.provider} · {formatCrewModelLabel(role.model, byEngine[toWireProvider(role.provider)]?.models)}
+                <ProviderLogo provider={role.provider} size={14} decorative />
+                <span className="ch-model-pill-text">
+                  {role.provider} · {formatCrewModelLabel(role.model, byEngine[toWireProvider(role.provider)]?.models)}
+                </span>
               </span>
               <p className="ch-card-task">{card.taskLine}</p>
               <div className="ch-card-actions">

@@ -1,5 +1,6 @@
 import { Loader2 } from "lucide-react";
 import { useRef, useState, type FormEvent, type ReactNode } from "react";
+import { ProviderLogo } from "../../../product/ui/ProviderLogo";
 import { Button } from "../../../ui/controls";
 import { ConfirmDialog, Dialog } from "../../../ui/Dialog";
 import { SettingRow } from "../rows/SettingRow";
@@ -237,7 +238,7 @@ function GroupRow({ row, replace }: { row: KeyStorage; replace(next: KeyStorage)
   return (
     <>
       <div role="row" className="set-tr">
-        <span role="cell"><span className="set-mark">{entry.name.charAt(0).toUpperCase()}</span></span>
+        <span role="cell"><span className="set-mark set-mark-logo" title={entry.name}><ProviderLogo provider={row.engine_id} size={16} decorative /></span></span>
         <span role="cell"><span className="name">{entry.name}</span><br /><span className="sub eh-sub">{line(entry.name, entry.choice, "list")}</span></span>
         <span role="cell" className="eh-chips"><StateChip chip={chipOf(entry.choice)} /></span>
         <span role="cell" className="row-actions">{entry.actions("list")}</span>
