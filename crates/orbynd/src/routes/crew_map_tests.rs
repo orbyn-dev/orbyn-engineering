@@ -2,6 +2,7 @@
 //! read), and not there with the flag off. What each view holds is checked by the core tests (`crew::tests::flow_map`); the table,
 //! credential and flag-off walks of `crew_tests.rs` cover these routes too, since they sit under `/api/crew`.
 
+use orbyn_core::crew::fixtures::{self, ThreadSeed};
 use serde_json::json;
 
 use super::crew_tasks_tests::serve;
@@ -67,46 +68,15 @@ fn the_map_route_never_asks_the_registry_to_refresh() {
 #[tokio::test]
 async fn map_route_reports_worker_cumulative_tokens_and_null_for_lead() {
     use orbyn_contracts::ThreadUsage;
-    use orbyn_core::store::{Admission, NewProject, NewThread};
 
     let app = serve("map-tokens", true, false).await;
-    let project = app
-        .core
-        .store
-        .add_project(NewProject {
-            path: "/tmp/orbynd-map-tokens",
-            name: "map-tokens",
-            is_git: true,
-            managed: false,
-            scratch: false,
-        })
-        .unwrap();
+    let project = fixtures::project(&app.core, "/tmp/orbynd-map-tokens", "map-tokens", true);
     app.core.store.trust_project(&project.id, "tester").unwrap();
-    let worker_thread = app
-        .core
-        .store
-        .create_thread(NewThread {
-            project_id: project.id,
-            title: "worker".into(),
-            engine: "claude".into(),
-            model: None,
-            cwd: "/tmp/orbynd-map-tokens".into(),
-            worktree: None,
-            skill_profile: None,
-            parent_thread_id: None,
-            relation: None,
-            scratch: false,
-        })
-        .unwrap();
-    let run = app
-        .core
-        .store
-        .admit_run(Admission {
-            thread_id: &worker_thread.id,
-            prompt: "work",
-            actor: "system:crew",
-        })
-        .unwrap();
+    let worker_thread = fixtures::thread(
+        &app.core,
+        ThreadSeed::new(&project.id, "worker", "claude", "/tmp/orbynd-map-tokens"),
+    );
+    let run = fixtures::admit_run(&app.core, &worker_thread.id, "work", "system:crew");
     app.core.store.mark_starting(&run.id).unwrap();
     app.core.store.mark_running(&run.id).unwrap();
     app.core

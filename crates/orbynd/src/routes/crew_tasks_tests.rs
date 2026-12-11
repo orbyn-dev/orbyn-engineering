@@ -9,6 +9,7 @@ use std::sync::Arc;
 use orbyn_contracts as wire;
 use orbyn_contracts::{CrewObject, object_id};
 use orbyn_core::crew::Stamper;
+use orbyn_core::crew::fixtures::{self, ThreadSeed};
 use orbyn_core::{Core, CoreConfig};
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
@@ -234,18 +235,7 @@ async fn a_lane_is_read_by_path_with_full_detail_for_local_and_remote_without_le
         .store
         .set_crew_worker(&task, secret_thread, secret_worktree, None)
         .unwrap();
-    app.core
-        .store
-        .add_crew_review(&orbyn_core::store::CrewReview {
-            task_id: reviewer.clone(),
-            subject_id: task.clone(),
-            lane: "correctness".into(),
-            role: "review".into(),
-            round: 1,
-            commit: commit.clone(),
-            check_of: None,
-        })
-        .unwrap();
+    fixtures::review(&app.core, &reviewer, &task, "correctness", &commit);
 
     let path = format!("/api/crew/flow/tasks/{task}/lanes/correctness");
     let (status, body) = app.get(&path).await;
@@ -276,19 +266,7 @@ async fn a_lane_is_read_by_path_with_full_detail_for_local_and_remote_without_le
     let remote = serve("lane-by-id-remote", true, true).await;
     let (r_task, _) = seed_task(&remote.core, "lane-remote-subject");
     let (r_reviewer, _) = seed_task(&remote.core, "lane-remote-reviewer");
-    remote
-        .core
-        .store
-        .add_crew_review(&orbyn_core::store::CrewReview {
-            task_id: r_reviewer,
-            subject_id: r_task.clone(),
-            lane: "correctness".into(),
-            role: "review".into(),
-            round: 1,
-            commit,
-            check_of: None,
-        })
-        .unwrap();
+    fixtures::review(&remote.core, &r_reviewer, &r_task, "correctness", &commit);
     let (status, remote_body) = remote
         .get(&format!("/api/crew/flow/tasks/{r_task}/lanes/correctness"))
         .await;
@@ -647,39 +625,9 @@ async fn a_task_ledger_is_read_by_task_and_an_unknown_task_is_not_there() {
 /// A project whose own folder is `repo`, and one task of it whose forge intent published pull request `pull`. Returns the
 /// project's id and the task's id.
 fn seed_run_link(app: &Served, name: &str, repo: &str, pull: u64) -> (String, String) {
-    let project = app
-        .core
-        .store
-        .add_project(orbyn_core::store::NewProject {
-            path: repo,
-            name,
-            is_git: false,
-            managed: false,
-            scratch: false,
-        })
-        .unwrap();
+    let project = fixtures::project(&app.core, repo, name, false);
     let (task, _) = seed_task(&app.core, name);
-    app.core
-        .store
-        .add_crew_forge_merge(&orbyn_core::store::ForgeMerge {
-            task_id: task.clone(),
-            repo: project.path.clone(),
-            remote: "origin".into(),
-            branch: "main".into(),
-            source: "crew/task-1".into(),
-            candidate: "a".repeat(40),
-            base: "b".repeat(40),
-            combined: None,
-            pull: Some(pull),
-            phase: orbyn_core::store::ForgePhase::Prepared,
-            merge_commit: None,
-            evidence: Vec::new(),
-            note: None,
-            merge_sent: false,
-            pull_url: None,
-            revision: 0,
-        })
-        .unwrap();
+    fixtures::forge_merge(&app.core, &task, &project.path, pull, None);
     (project.id, task)
 }
 
@@ -745,27 +693,13 @@ async fn a_pull_requests_run_link_names_the_task_that_made_it_and_nothing_else()
 async fn the_run_read_names_the_pull_requests_address_and_published_head() {
     let app = serve("run-url", true, false).await;
     let (task, _) = seed_task(&app.core, "run-url");
-    app.core
-        .store
-        .add_crew_forge_merge(&orbyn_core::store::ForgeMerge {
-            task_id: task.clone(),
-            repo: "/checkout/run-url".into(),
-            remote: "origin".into(),
-            branch: "main".into(),
-            source: "crew/task-1".into(),
-            candidate: "a".repeat(40),
-            base: "b".repeat(40),
-            combined: None,
-            pull: Some(7),
-            phase: orbyn_core::store::ForgePhase::Prepared,
-            merge_commit: None,
-            evidence: Vec::new(),
-            note: None,
-            merge_sent: false,
-            pull_url: Some("https://example.invalid/repo/pull/7".into()),
-            revision: 0,
-        })
-        .unwrap();
+    fixtures::forge_merge(
+        &app.core,
+        &task,
+        "/checkout/run-url",
+        7,
+        Some("https://example.invalid/repo/pull/7"),
+    );
     let (status, run) = app.get(&format!("/api/crew/flow/tasks/{task}/run")).await;
     assert_eq!(status, 200);
     assert_eq!(run["pull"]["number"], 7);
@@ -948,49 +882,20 @@ async fn verify_run_endpoint_checks_gate_auth_remote_and_proof_states() {
 async fn dismiss_finding_route_requires_person_key_is_local_only_and_updates_flow() {
     let access = Access::new("token", vec![], None).with_person_key(Some("person-key"));
     let app = serve_with("dismiss-finding", true, false, access).await;
-    let project = app
-        .core
-        .store
-        .add_project(orbyn_core::store::NewProject {
-            path: "/checkout/dismiss-finding",
-            name: "dismiss-finding",
-            is_git: false,
-            managed: false,
-            scratch: false,
-        })
-        .unwrap();
-    let lead_thread = app
-        .core
-        .store
-        .create_thread(orbyn_core::store::NewThread {
-            project_id: project.id.clone(),
-            title: "Lead title".into(),
-            engine: "alpha".into(),
-            model: None,
-            cwd: project.path.clone(),
-            worktree: None,
-            skill_profile: None,
-            parent_thread_id: None,
-            relation: None,
-            scratch: false,
-        })
-        .unwrap();
-    let worker_thread = app
-        .core
-        .store
-        .create_thread(orbyn_core::store::NewThread {
-            project_id: project.id.clone(),
-            title: "Worker title".into(),
-            engine: "alpha".into(),
-            model: None,
-            cwd: project.path.clone(),
-            worktree: None,
-            skill_profile: None,
-            parent_thread_id: None,
-            relation: None,
-            scratch: false,
-        })
-        .unwrap();
+    let project = fixtures::project(
+        &app.core,
+        "/checkout/dismiss-finding",
+        "dismiss-finding",
+        false,
+    );
+    let lead_thread = fixtures::thread(
+        &app.core,
+        ThreadSeed::new(&project.id, "Lead title", "alpha", &project.path),
+    );
+    let worker_thread = fixtures::thread(
+        &app.core,
+        ThreadSeed::new(&project.id, "Worker title", "alpha", &project.path),
+    );
     let stamper = Stamper {
         crew_id: wire::CrewId::new(lead_thread.id.clone()).unwrap(),
         engine: wire::CrewToken::new("claude").unwrap(),
@@ -1064,22 +969,15 @@ async fn dismiss_finding_route_requires_person_key_is_local_only_and_updates_flo
         .store
         .create_crew_task(&lane_brief, &lane_key, "run-lane-dismiss")
         .unwrap();
-    let lane_thread = app
-        .core
-        .store
-        .create_thread(orbyn_core::store::NewThread {
-            project_id: project.id,
-            title: "Security reviewer title".into(),
-            engine: "beta".into(),
-            model: None,
-            cwd: project.path.clone(),
-            worktree: None,
-            skill_profile: None,
-            parent_thread_id: None,
-            relation: None,
-            scratch: false,
-        })
-        .unwrap();
+    let lane_thread = fixtures::thread(
+        &app.core,
+        ThreadSeed::new(
+            &project.id,
+            "Security reviewer title",
+            "beta",
+            &project.path,
+        ),
+    );
     let worker_tid = worker_thread.id.clone();
     let lane_tid = lane_thread.id.clone();
     app.core
@@ -1091,18 +989,7 @@ async fn dismiss_finding_route_requires_person_key_is_local_only_and_updates_flo
         .set_crew_worker(&lane_task.id, &lane_tid, &project.path, None)
         .unwrap();
     let commit = "a".repeat(40);
-    app.core
-        .store
-        .add_crew_review(&orbyn_core::store::CrewReview {
-            task_id: lane_task.id.clone(),
-            subject_id: task.clone(),
-            lane: "security".into(),
-            role: "review".into(),
-            round: 1,
-            commit: commit.clone(),
-            check_of: None,
-        })
-        .unwrap();
+    fixtures::review(&app.core, &lane_task.id, &task, "security", &commit);
     let mut finding = json!({
         "v": 0, "type": "finding", "id": "",
         "crew_id": row.crew_id,

@@ -18,7 +18,6 @@
     "crates/orbynd/src/routes/crew_lessons_tests.rs": 1,
     "crates/orbynd/src/routes/crew_skill_proposals_tests.rs": 2,
     "crates/orbynd/src/routes/crew_start_from_brief_tests.rs": 2,
-    "crates/orbynd/src/routes/crew_tasks_tests.rs": 3,
     "crates/orbynd/src/routes/governance_tests.rs": 1,
     "crates/orbynd/src/routes/library_tests.rs": 1,
     "crates/orbynd/src/routes/photo_conversion_tests.rs": 1,

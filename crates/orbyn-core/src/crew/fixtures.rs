@@ -3,9 +3,13 @@
 
 use std::path::Path;
 
+use orbyn_contracts::{Project, Run, Thread, Worktree};
 use serde_json::json;
 
-use crate::store::{ForgeMerge, ForgePhase, LessonEvidence, MergeEntry, MergeRecord};
+use crate::store::{
+    Admission, CrewReview, ForgeMerge, ForgePhase, LessonEvidence, MergeEntry, MergeRecord,
+    NewProject, NewThread,
+};
 
 /// A merge that reached `branch` in `repo`, with `text` in each free-text field.
 pub fn merge_record(task: &str, repo: &str, branch: &str, text: &str) -> MergeRecord {
@@ -253,4 +257,114 @@ pub fn held_start(
             .mark_paused_start_started(project, kind, key, at)
             .unwrap();
     }
+}
+
+/// A live project at `path` named `name`, `is_git` as given, and the row it was stored as (its id and path are what a route
+/// test goes on to use).
+pub fn project(core: &crate::Core, path: &str, name: &str, is_git: bool) -> Project {
+    core.store
+        .add_project(NewProject {
+            path,
+            name,
+            is_git,
+            managed: false,
+            scratch: false,
+        })
+        .unwrap()
+}
+
+/// What a route test varies when it stores a thread; everything else is a lead's row.
+pub struct ThreadSeed<'a> {
+    pub project_id: &'a str,
+    pub title: &'a str,
+    pub engine: &'a str,
+    pub cwd: &'a str,
+    /// The worktree a worker writes in, which a lead does not have.
+    pub worktree: Option<Worktree>,
+    /// The lead a worker answers to.
+    pub parent_thread_id: Option<&'a str>,
+}
+
+impl<'a> ThreadSeed<'a> {
+    /// A thread with no worktree and no parent: a lead, or a lane's reviewer.
+    pub fn new(project_id: &'a str, title: &'a str, engine: &'a str, cwd: &'a str) -> Self {
+        Self {
+            project_id,
+            title,
+            engine,
+            cwd,
+            worktree: None,
+            parent_thread_id: None,
+        }
+    }
+}
+
+/// Stores the thread `seed` names, and returns its row.
+pub fn thread(core: &crate::Core, seed: ThreadSeed<'_>) -> Thread {
+    core.store
+        .create_thread(NewThread {
+            project_id: seed.project_id.to_owned(),
+            title: seed.title.to_owned(),
+            engine: seed.engine.to_owned(),
+            model: None,
+            cwd: seed.cwd.to_owned(),
+            worktree: seed.worktree,
+            skill_profile: None,
+            parent_thread_id: seed.parent_thread_id.map(str::to_owned),
+            relation: None,
+            scratch: false,
+        })
+        .unwrap()
+}
+
+/// `lane`'s first-round review of `subject_id` by the task `task_id`, at `commit`: the row a reviewer's task holds before its
+/// finding is written.
+pub fn review(core: &crate::Core, task_id: &str, subject_id: &str, lane: &str, commit: &str) {
+    core.store
+        .add_crew_review(&CrewReview {
+            task_id: task_id.to_owned(),
+            subject_id: subject_id.to_owned(),
+            lane: lane.to_owned(),
+            role: "review".to_owned(),
+            round: 1,
+            commit: commit.to_owned(),
+            check_of: None,
+        })
+        .unwrap();
+}
+
+/// A prepared forge intent that published pull request `pull` (at `pull_url` when the forge named one) for `task` in `repo`.
+pub fn forge_merge(core: &crate::Core, task: &str, repo: &str, pull: u64, pull_url: Option<&str>) {
+    core.store
+        .add_crew_forge_merge(&ForgeMerge {
+            task_id: task.to_owned(),
+            repo: repo.to_owned(),
+            remote: "origin".to_owned(),
+            branch: "main".to_owned(),
+            source: "crew/task-1".to_owned(),
+            candidate: "a".repeat(40),
+            base: "b".repeat(40),
+            combined: None,
+            pull: Some(pull),
+            phase: ForgePhase::Prepared,
+            merge_commit: None,
+            evidence: Vec::new(),
+            note: None,
+            merge_sent: false,
+            pull_url: pull_url.map(str::to_owned),
+            revision: 0,
+        })
+        .unwrap();
+}
+
+/// Admits an engine run of `thread_id` with `prompt` by `actor`, before anything marks it starting: the run a usage view reads.
+/// Returns its row.
+pub fn admit_run(core: &crate::Core, thread_id: &str, prompt: &str, actor: &str) -> Run {
+    core.store
+        .admit_run(Admission {
+            thread_id,
+            prompt,
+            actor,
+        })
+        .unwrap()
 }

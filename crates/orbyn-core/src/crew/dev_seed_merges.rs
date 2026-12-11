@@ -78,14 +78,19 @@ async fn require_commit(folder: &Path, field: &str, sha: &str) -> Result<()> {
     if !is_sha(sha) {
         return Err(invalid(format!("{field} must be 40 lowercase hex digits")));
     }
-    let found = tokio::process::Command::new("git")
+    let mut command = tokio::process::Command::new("git");
+    command
         .arg("-C")
         .arg(folder)
         .args(["cat-file", "-e", &format!("{sha}^{{commit}}")])
         .env("GIT_TERMINAL_PROMPT", "0")
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    // Routed like every other Git Orbyn starts: the checkout is the person's own, and the service's account material must not
+    // reach the Git that runs in it (docs/account-threat-model.md, control 2).
+    crate::host::child_env::for_tool(command.as_std_mut());
+    let found = command
         .status()
         .await
         .map_err(|error| CoreError::Git(format!("git did not run: {error}")))?;
