@@ -500,15 +500,15 @@ fn assert_refused_start(
     );
     assert!(!why.contains("git"), "{why}");
     let items = w.core.crew_needs_you().unwrap().items;
-    // The rows and their order, so a third row, or either of these in the other place, still fails.
+    // Compare the exact row set regardless of wall-clock order between the fixed test timestamp
+    // and the project's live created_at, so a third row or a missing row still fails after 2027.
+    let mut actual: Vec<&str> = items.iter().map(|item| item.id.as_str()).collect();
+    actual.sort_unstable();
     let mut expected = vec![id];
     expected.extend(live.iter().map(String::as_str));
+    expected.sort_unstable();
     assert_eq!(
-        items
-            .iter()
-            .map(|item| item.id.as_str())
-            .collect::<Vec<_>>(),
-        expected,
+        actual, expected,
         "the refused start keeps its Needs you row, and only the rows this world adds: {items:?}"
     );
     let item = needs_you_row(&items, wire::NeedsYouKind::WatchFailing);
