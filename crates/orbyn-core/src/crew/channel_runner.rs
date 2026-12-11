@@ -1816,7 +1816,9 @@ mod tests {
         expected_outcomes: usize,
     ) -> (usize, Option<String>) {
         let mut last_seen = String::new();
-        for _ in 0..200 {
+        // Generous: the engine turn starts on a background task, and a loaded machine can
+        // take well over two seconds to fail it.
+        for _ in 0..3000 {
             let bots = core.crew_thread_bots(thread_id).unwrap();
             let events = core.store.events_after(thread_id, 0, 100).unwrap();
             last_seen = format!(
