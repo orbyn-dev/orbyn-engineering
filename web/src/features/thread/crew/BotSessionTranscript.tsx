@@ -1,17 +1,18 @@
 import { AlertCircle, Eye, FileEdit, Terminal } from "lucide-react";
 import { memo, useEffect, useRef } from "react";
 import type { TimelineEntry } from "../../../product/timeline/timeline";
-import type { ToolItem } from "../../../product/timeline/types";
+import type { RunSpan, ToolItem } from "../../../product/timeline/types";
 import { OpenStateScope } from "../../../ui/openState";
 import { Markdown } from "../../content";
 import { TimelineRow } from "../items";
 import { ThreadScope } from "../MessageActions";
-import { TimelineThread } from "../timelineThread";
+import { TimelineRuns, TimelineThread } from "../timelineThread";
 import type { BotToolCallItem, DelegatedBotSummaryExt } from "./botSessionTypes";
 
 export interface BotSessionTranscriptProps {
   bot: DelegatedBotSummaryExt;
   entries: readonly TimelineEntry[];
+  runs?: Readonly<Record<string, RunSpan>>;
   runningTools: ToolItem[];
   live: boolean;
   loading: boolean;
@@ -62,6 +63,7 @@ function liveFooterCopyOf(
 export function BotSessionTranscript({
   bot,
   entries,
+  runs,
   runningTools,
   live,
   loading,
@@ -127,6 +129,7 @@ export function BotSessionTranscript({
         )
       ) : (
         <TimelineThread.Provider value={workerThreadId}>
+          <TimelineRuns.Provider value={runs ?? null}>
           <ThreadScope.Provider value={workerThreadId}>
             <OpenStateScope.Provider value={`bot-panel:${workerThreadId ?? bot.bot_id}`}>
             <div className="crew-chat">
@@ -172,6 +175,7 @@ export function BotSessionTranscript({
             </div>
             </OpenStateScope.Provider>
           </ThreadScope.Provider>
+          </TimelineRuns.Provider>
         </TimelineThread.Provider>
       )}
     </div>

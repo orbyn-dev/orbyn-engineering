@@ -66,6 +66,10 @@
   background: var(--color-warn);
 }
 
+.crew-sbadge-err {
+  background: var(--color-danger);
+}
+
 .crew-sbadge-idle {
   background: var(--color-borderStrong);
 }

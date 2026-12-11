@@ -1,15 +1,23 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { followThread, type StreamStatus } from "../../../api/sse";
 import type { Thread, WireThreadEvent } from "../../../api/types";
+import { useWorkspace } from "../../../product/state/workspace";
 import { applyEvents, emptyLog } from "../../../product/timeline/projection";
 import { arrangeTimeline, runningTools, type TimelineEntry } from "../../../product/timeline/timeline";
-import type { MessageItem, ThreadItem, ThreadLog, ToolItem } from "../../../product/timeline/types";
+import type { MessageItem, RunSpan, ThreadItem, ThreadLog, ToolItem } from "../../../product/timeline/types";
+import { refreshNeedsYou } from "../../crew";
 import { api } from "../api";
 import {
   isBotActiveState,
   type BotToolCallItem,
   type DelegatedBotSummaryExt,
 } from "./botSessionTypes";
+
+const refreshesApprovals = (event: WireThreadEvent): boolean =>
+  event.event.type === "RUN_STARTED"
+  || event.event.type === "RUN_FINISHED"
+  || event.event.type === "RUN_ERROR"
+  || (event.event.type === "ACTIVITY_SNAPSHOT" && event.event.activityType === "approval");
 
 interface OptimisticMessage {
   id: string;
@@ -18,6 +26,7 @@ interface OptimisticMessage {
 
 export interface BotSessionTranscriptState {
   entries: TimelineEntry[];
+  runs: Readonly<Record<string, RunSpan>>;
   runningTools: ToolItem[];
   live: boolean;
   loading: boolean;
@@ -202,6 +211,8 @@ export function useBotSessionTranscript(
       lastSeq: () => lastSeqRef.current,
       onEvents: (events: WireThreadEvent[]) => {
         if (abort.signal.aborted || events.length === 0) return;
+        const previousSeq = lastSeqRef.current;
+        const fresh = events.filter((event) => event.seq > previousSeq);
         setLoading(false);
         const replaceFromEmpty = pendingResync;
         pendingResync = false;
@@ -212,6 +223,17 @@ export function useBotSessionTranscript(
           setCachedTranscript(workerThreadId, next);
           return next;
         });
+        if (fresh.some(refreshesApprovals)) {
+          void useWorkspace.getState().refreshApprovals();
+          if (
+            fresh.some(
+              (event) =>
+                event.event.type === "ACTIVITY_SNAPSHOT" && event.event.activityType === "approval",
+            )
+          ) {
+            refreshNeedsYou();
+          }
+        }
       },
       onResync: () => {
         if (abort.signal.aborted) return;
@@ -292,16 +314,18 @@ export function useBotSessionTranscript(
   }, [log.items, optimistic, bot.bot_id, bot.bot_name]);
 
   const rawActiveRunId = threadMeta?.active_run?.id ?? null;
-  const liveLogRunId = useMemo(() => {
-    if (!isBotActiveState(bot.state)) return null;
-    const openRuns = Object.entries(log.runs).filter(([, span]) => span.endedAt == null);
-    if (openRuns.length === 0) return null;
-    return openRuns[openRuns.length - 1]![0];
-  }, [bot.state, log.runs]);
-  const activeRunId =
-    rawActiveRunId && log.runs[rawActiveRunId]?.endedAt == null
-      ? rawActiveRunId
-      : liveLogRunId;
+  const activeRunId = useMemo(() => {
+    if (rawActiveRunId && log.runs[rawActiveRunId]?.endedAt == null) return rawActiveRunId;
+    const openRuns = Object.entries(log.runs).filter(([, span]) => span.endedAt === null);
+    if (openRuns.length > 0) {
+      openRuns.sort(
+        (a, b) => (Date.parse(b[1].startedAt) || 0) - (Date.parse(a[1].startedAt) || 0),
+      );
+      return openRuns[0]![0];
+    }
+    if (rawActiveRunId && !(rawActiveRunId in log.runs)) return rawActiveRunId;
+    return null;
+  }, [log.runs, rawActiveRunId]);
   const entries = useMemo(
     () => arrangeTimeline(timelineItems, log.runs, activeRunId),
     [timelineItems, log.runs, activeRunId],
@@ -348,6 +372,7 @@ export function useBotSessionTranscript(
 
   return {
     entries,
+    runs: log.runs,
     runningTools: activeTools,
     live,
     loading,

@@ -325,7 +325,7 @@ export function useThreadBotPanelTabs({
       const bot = resolveBotForTab(botId);
       if (bot) {
         const role = botFaceRoleOf(bot.role, bot.bot_id);
-        const state = botFaceStateOf(bot.state);
+        const state = botFaceStateOf(bot);
         return {
           label: bot.bot_name,
           icon: <BotFace role={role} state={state} size={16} animated={animated} />,
@@ -367,11 +367,11 @@ export function useThreadBotPanelTabs({
       }
       return (
         <BotSessionPanel
-          key={bot.bot_id}
+          key={`${thread.id}:${bot.bot_id}`}
           bot={bot}
           threadId={thread.id}
           projectId={thread.project_id}
-          worktree={thread.worktree?.branch ?? null}
+          worktree={bot.worktree ?? thread.worktree?.branch ?? null}
           onStop={
             thread.active_run
               ? () => {

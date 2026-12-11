@@ -768,6 +768,35 @@ describe("sidebar nested bots and Chief of Staff rows", () => {
       muted: true,
       statusLabel: "Done",
     });
+    expect(
+      mapWireDelegatedBot("t1", { ...base, status_label: "", last_error: "Token expired" }),
+    ).toMatchObject({
+      state: "failed",
+      muted: false,
+      statusLabel: "Failed",
+    });
+    expect(
+      mapWireDelegatedBot("t1", {
+        ...base,
+        state: "executing",
+        status_label: "Waiting on approval",
+      }),
+    ).toMatchObject({
+      state: "waiting",
+      muted: false,
+      statusLabel: "Waiting on approval",
+    });
+    expect(
+      mapWireDelegatedBot("t1", {
+        ...base,
+        state: "queued",
+        status_label: "Queued · waiting on write lease",
+      }),
+    ).toMatchObject({
+      state: "idle",
+      muted: true,
+      statusLabel: "Queued · waiting on write lease",
+    });
   });
 
   it("renders live GET /api/crew/threads/{id}/bots responses with status_label, custom shape/color, and setup_gate", async () => {
